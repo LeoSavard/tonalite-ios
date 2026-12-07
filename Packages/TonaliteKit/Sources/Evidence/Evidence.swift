@@ -75,7 +75,27 @@ public enum EvidenceCatalog {
         // Float32 arithmetic against Double: anything visible is a bug.
         maxMeanDeltaE: 0.001, maxP99DeltaE: 0.005)
 
-    public static let all: [EvidenceCase] = [rec2020ToDisplayP3]
+    /// The display kernel (Present.metal) drawing a row of pixels at their own size, half a stop up: each output pixel
+    /// is the input converted to Display P3 and multiplied by 2^0.5. Bilinear sampling at pixel centres is exact.
+    public static let presentStops = 0.5
+    public static let present = EvidenceCase(
+        name: "present.rec2020-to-p3-half-stop",
+        count: 4096, seed: 0x9E5E_17ED, inputScale: 1.5,
+        reference: { RGBColorSpace.rec2020.conversion(to: .displayP3) * $0 * Foundation.pow(2, presentStops) },
+        outputSpace: .displayP3,
+        maxMeanDeltaE: 0.001, maxP99DeltaE: 0.005)
+
+    /// The decoder (Decode.ImageDecoder) reading an 8-bit sRGB PNG of the inputs: linear Rec. 2020 out. The PNG holds
+    /// each input rounded to 8 bits; the reference rounds the same way, then applies the sRGB curve and primaries.
+    public static let decodeSRGB = EvidenceCase(
+        name: "decode.srgb-png-to-rec2020",
+        count: 4096, seed: 0x5_26B0_0DEC, inputScale: 1,
+        reference: { RGBColorSpace.sRGB.conversion(to: .rec2020) * SRGB.decode(SRGB.quantize8($0)) },
+        outputSpace: .rec2020,
+        // Half-float storage, and Core Image's own sRGB curve: small, invisible differences.
+        maxMeanDeltaE: 0.05, maxP99DeltaE: 0.2)
+
+    public static let all: [EvidenceCase] = [rec2020ToDisplayP3, present, decodeSRGB]
 
     public static func named(_ name: String) -> EvidenceCase? { all.first { $0.name == name } }
 }

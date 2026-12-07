@@ -127,3 +127,29 @@ struct DeltaETests {
         }
     }
 }
+
+@Suite("Transfer functions")
+struct TransferFunctionTests {
+    @Test("sRGB decodes and encodes back, across the linear segment and the power curve", arguments: [
+        0.0, 0.002, 0.04045, 0.05, 0.18, 0.5, 1.0, 1.5, -0.2,
+    ])
+    func roundTrip(v: Double) {
+        // The standard's two breakpoints (0.04045 encoded, 0.0031308 linear) don't quite meet: a value right at the
+        // breakpoint comes back 3e-8 off. Everywhere else the round trip is exact to rounding.
+        let tolerance = abs(v - 0.04045) < 1e-9 ? 1e-7 : 1e-12
+        #expect(abs(SRGB.encode(SRGB.decode(v)) - v) < tolerance)
+    }
+
+    @Test("sRGB's published points: 0.5 encoded is 0.2140 linear; 1 is 1")
+    func published() {
+        #expect(abs(SRGB.decode(0.5) - 0.214041) < 1e-6)
+        #expect(SRGB.decode(1) == 1)
+    }
+
+    @Test("8-bit quantisation rounds to the nearest of 256 levels and clamps")
+    func quantize() {
+        #expect(SRGB.quantize8(0.5) == 128.0 / 255)
+        #expect(SRGB.quantize8(1.2) == 1)
+        #expect(SRGB.quantize8(-0.1) == 0)
+    }
+}

@@ -1,0 +1,120 @@
+// SPDX-License-Identifier: Apache-2.0
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+// Mac-only: the decoder (Core Image onto a Metal texture) against the plain-Swift references.
+
+#if canImport(Metal) && canImport(CoreImage) && canImport(ImageIO)
+import ColorScience
+import CoreGraphics
+import Decode
+import Evidence
+import Foundation
+import ImageIO
+import Metal
+import Render
+import Testing
+import UniformTypeIdentifiers
+
+extension RenderTests {
+    @Test("The decoder turns an sRGB PNG into linear Rec. 2020")
+    func decodeSRGB() throws {
+        let gpu = try GPU()
+        let decoder = ImageDecoder(gpu: gpu)
+        try run(EvidenceCatalog.decodeSRGB) { rgb in
+            let width = rgb.count / 3
+            var bytes = [UInt8](repeating: 255, count: width * 4)
+            for i in 0..<width {
+                for c in 0..<3 { bytes[4 * i + c] = UInt8(SRGB.quantize8(Double(rgb[3 * i + c])) * 255) }
+            }
+            let url = try writePNG(bytes, width: width, height: 1)
+            defer { try? FileManager.default.removeItem(at: url) }
+            let decoded = try decoder.decode(url, maxDimension: 8192)
+            #expect(!decoded.isRAW)
+            #expect(decoded.texture.width == width && decoded.texture.height == 1)
+            let pixels = try readRGBA(decoded.texture, gpu: gpu)
+            var result = [Float](repeating: 0, count: width * 3)
+            for i in 0..<width {
+                for c in 0..<3 { result[3 * i + c] = pixels[4 * i + c] }
+            }
+            return result
+        }
+    }
+
+    @Test("The decoder keeps the image the right way up")
+    func decodeOrientation() throws {
+        let gpu = try GPU()
+        // 3 × 2: the top-left pixel red, the bottom-right blue, the rest black.
+        var bytes = [UInt8](repeating: 0, count: 3 * 2 * 4)
+        for i in 0..<6 { bytes[4 * i + 3] = 255 }
+        bytes[0] = 255
+        bytes[4 * 5 + 2] = 255
+        let url = try writePNG(bytes, width: 3, height: 2)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let decoded = try ImageDecoder(gpu: gpu).decode(url, maxDimension: 64)
+        let p = try readRGBA(decoded.texture, gpu: gpu)
+        func pixel(_ x: Int, _ y: Int) -> SIMD3<Float> {
+            let i = 4 * (y * 3 + x)
+            return SIMD3(p[i], p[i + 1], p[i + 2])
+        }
+        #expect(pixel(0, 0).x > 0.5 && pixel(0, 0).z < 0.1, "top-left should be red: \(pixel(0, 0))")
+        #expect(pixel(2, 1).z > 0.5 && pixel(2, 1).x < 0.1, "bottom-right should be blue: \(pixel(2, 1))")
+        #expect(pixel(2, 0).x < 0.01 && pixel(0, 1).z < 0.01)
+    }
+
+    @Test("A downscaled decode fits the requested size")
+    func decodeDownscale() throws {
+        let gpu = try GPU()
+        let bytes = [UInt8](repeating: 128, count: 400 * 300 * 4)
+        let url = try writePNG(bytes, width: 400, height: 300)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let decoded = try ImageDecoder(gpu: gpu).decode(url, maxDimension: 100)
+        #expect(decoded.texture.width == 100 && decoded.texture.height == 75)
+        #expect(decoded.fullSize == CGSize(width: 400, height: 300))
+    }
+}
+
+/// Writes 8-bit sRGB RGBA pixels as a PNG in the temporary directory.
+private func writePNG(_ bytes: [UInt8], width: Int, height: Int) throws -> URL {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent("decode-\(UUID()).png")
+    guard let provider = CGDataProvider(data: Data(bytes) as CFData),
+          let image = CGImage(
+            width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
+            provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent),
+          let destination = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil)
+    else { throw RenderError.commandFailed("could not make the PNG") }
+    CGImageDestinationAddImage(destination, image, nil)
+    guard CGImageDestinationFinalize(destination) else { throw RenderError.commandFailed("could not write the PNG") }
+    return url
+}
+
+/// Reads an `rgba16Float` texture back as Float32 RGBA, through a shared buffer (the texture may be private).
+private func readRGBA(_ texture: MTLTexture, gpu: GPU) throws -> [Float] {
+    let count = texture.width * texture.height * 4
+    guard let buffer = gpu.device.makeBuffer(length: count * 2, options: .storageModeShared),
+          let commands = gpu.queue.makeCommandBuffer(), let blit = commands.makeBlitCommandEncoder()
+    else { throw RenderError.commandFailed("readback") }
+    blit.copy(
+        from: texture, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),
+        sourceSize: MTLSize(width: texture.width, height: texture.height, depth: 1),
+        to: buffer, destinationOffset: 0, destinationBytesPerRow: texture.width * 8,
+        destinationBytesPerImage: count * 2)
+    blit.endEncoding()
+    commands.commit()
+    commands.waitUntilCompleted()
+    let halves = buffer.contents().bindMemory(to: UInt16.self, capacity: count)
+    return (0..<count).map { halfToFloat(halves[$0]) }
+}
+
+/// IEEE 754 binary16 to Float, without `Float16` (which Intel Macs lack).
+private func halfToFloat(_ h: UInt16) -> Float {
+    let sign: Float = (h & 0x8000) != 0 ? -1 : 1
+    let exponent = Int((h >> 10) & 0x1F)
+    let fraction = Float(h & 0x3FF)
+    switch exponent {
+    case 0: return sign * fraction * 0x1p-24                      // subnormal
+    case 31: return fraction == 0 ? sign * .infinity : .nan
+    default: return sign * (1 + fraction / 1024) * Float(sign: .plus, exponent: exponent - 15, significand: 1)
+    }
+}
+#endif

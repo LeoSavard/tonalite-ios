@@ -49,10 +49,11 @@ flowchart LR
 |---|---|---|
 | `ColorScience` | Colour spaces from their primaries, chromatic adaptation, CIELAB, CIEDE2000 | Started |
 | `Develop` | The recipe, and the Swift reference of each develop step | Next |
-| `Render` | Metal kernels and the render graph | Started: the colour-matrix kernel |
+| `Render` | Metal kernels, the render graph, the photo view (`PhotoRenderer`, extended dynamic range) | Started: colour matrix, display |
+| `Decode` | Files to linear Rec. 2020 textures: `CIRAWFilter` with its look off, other formats with their HDR gain map | Started |
 | `Evidence` | Signed, checkable results of Mac-only tests (docs/CI.md) | Started |
-| `Library` | PhotoKit: browsing, loading, saving adjustment data | Needs Xcode |
-| `Neural` | Vision requests and Core ML models, producing masks as textures | Needs Xcode |
+| `Library` | PhotoKit: access, a photo's original (its RAW first), and later saving adjustment data | Started: loading |
+| `Neural` | Vision requests and Core ML models, producing masks as textures | Not started |
 
 ## Milestones
 
