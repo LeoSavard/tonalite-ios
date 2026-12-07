@@ -53,10 +53,16 @@ public struct EvidenceCase: Sendable {
     /// The expected outputs, from the same Float32 inputs the GPU saw.
     public func expected() -> [SIMD3<Double>] {
         let input = inputs()
-        return (0..<count).map { i in
-            reference(SIMD3(Double(input[3 * i]), Double(input[3 * i + 1]), Double(input[3 * i + 2])))
-        }
+        return (0..<count).map { i in reference(triple(input, i)) }
     }
+}
+
+/// The `i`th RGB triple of a flat Float32 array, in double precision.
+@inline(__always) func triple(_ values: [Float], _ i: Int) -> SIMD3<Double> {
+    let r: Double = Double(values[3 * i])
+    let g: Double = Double(values[3 * i + 1])
+    let b: Double = Double(values[3 * i + 2])
+    return SIMD3(r, g, b)
 }
 
 /// Every Mac-only case. The Mac must produce an output for each one, and the checker checks each one.
@@ -140,7 +146,7 @@ public enum EvidenceCheck {
         var deltas = [Double]()
         deltas.reserveCapacity(evidenceCase.count)
         for i in 0..<evidenceCase.count {
-            let got = SIMD3(Double(output[3 * i]), Double(output[3 * i + 1]), Double(output[3 * i + 2]))
+            let got = triple(output, i)
             guard got.x.isFinite, got.y.isFinite, got.z.isFinite else {
                 return EvidenceResult(
                     name: evidenceCase.name, meanDeltaE: .nan, p99DeltaE: .nan, maxDeltaE: .nan, passed: false,

@@ -16,6 +16,21 @@
 - Each run is a throwaway rootless container, with no access to the rest of the machine.
 - The token it posts statuses with is fine-grained: this repository only, "commit statuses: write", nothing else.
 
+### Running it
+
+- `dev/beelink-ci` is the runner. `dev/beelink-ci install`, from a checkout on the Beelink, copies it to
+  `~/tonalite-ci/bin/tonalite-ci` and starts a systemd user timer that runs a pass every two minutes (lingering is
+  on, so it runs with nobody logged in). Reinstall after changing the script: the timer never runs the repository's
+  copy directly.
+- Each pass fetches, then for every branch head runs `dev/test` and, once the Mac's note exists,
+  `dev/check-mac-evidence`, each in a fresh `swift:6.3-noble` container with no network. Results post as the commit
+  statuses `beelink/linux-tests` and `beelink/mac-evidence`.
+- State and logs: `~/tonalite-ci/state/<commit>.{linux,evidence}` (delete one to rerun it) and
+  `~/tonalite-ci/logs/` (`ci.log`, and one log per run). `journalctl --user -u tonalite-ci` for the service.
+- The GitHub token, if installed, is `~/.config/tonalite-ci/github-token` (mode 600). Without it the runner still
+  tests and logs, and posts nothing.
+- The machine's trusted Mac keys: `~/.config/tonalite/allowed_signers`.
+
 ## Keeping modules testable on Linux
 
 The engine's reference code (colour science, the develop steps' Swift references, the recipe) is plain Swift:

@@ -47,7 +47,8 @@ echo "signature: good, by $principal"
 
 # 2. For this commit, and intact.
 mkdir "$work/e"
-tar -xzf "$work/evidence.tar.gz" -C "$work/e" --no-same-owner
+tar -xzf "$work/evidence.tar.gz" -C "$work/e" --no-same-owner 2>/dev/null \
+  || { echo "FAIL: unreadable archive" >&2; exit 1; }
 field() { sed -n "s/^$1: //p" "$work/e/MANIFEST"; }
 [[ "$(field commit)" == "$commit" ]] || { echo "FAIL: evidence is for $(field commit), not $commit" >&2; exit 1; }
 [[ "$(field tree)" == "$(git rev-parse "$commit^{tree}")" ]] || { echo "FAIL: tree differs" >&2; exit 1; }

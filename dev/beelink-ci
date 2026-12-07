@@ -1,0 +1,132 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+# Everyday CI on the owner's Linux machine (docs/CI.md). Run by a systemd user timer; one pass:
+#   1. fetch the repository's branches (only the owner's: forks' pull requests are never fetched) and the Mac evidence;
+#   2. each branch head not yet tested: the Linux tests (dev/test) in a throwaway container with no network;
+#   3. each branch head: check its Mac evidence (dev/check-mac-evidence) once it appears;
+#   4. post both results to GitHub as commit statuses, if a token is installed.
+#
+# This file is the source. The machine runs the copy installed by `dev/beelink-ci install`, so a commit can't change
+# what runs there until the owner reinstalls it.
+set -euo pipefail
+
+base="${TONALITE_CI_HOME:-$HOME/tonalite-ci}"
+remote=https://github.com/LeoSavard/tonalite-ios.git
+api=https://api.github.com/repos/LeoSavard/tonalite-ios
+image=docker.io/library/swift:6.3-noble
+token_file="$HOME/.config/tonalite-ci/github-token"
+signers="$HOME/.config/tonalite/allowed_signers"
+
+if [[ "${1:-}" == install ]]; then
+  # From a checkout: install this script and the systemd units, and start the timer.
+  src="$(cd "$(dirname "$0")" && pwd)/beelink-ci"
+  mkdir -p "$base/bin" "$HOME/.config/systemd/user"
+  install -m 755 "$src" "$base/bin/tonalite-ci"
+  cat > "$HOME/.config/systemd/user/tonalite-ci.service" <<EOF
+[Unit]
+Description=Tonalité for iPhone: CI pass (tests and Mac evidence)
+
+[Service]
+Type=oneshot
+ExecStart=$base/bin/tonalite-ci
+Nice=5
+EOF
+  cat > "$HOME/.config/systemd/user/tonalite-ci.timer" <<EOF
+[Unit]
+Description=Tonalité for iPhone: CI every two minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=2min
+
+[Install]
+WantedBy=timers.target
+EOF
+  systemctl --user daemon-reload
+  systemctl --user enable --now tonalite-ci.timer
+  echo "installed $base/bin/tonalite-ci; timer: $(systemctl --user is-active tonalite-ci.timer)"
+  exit 0
+fi
+
+mkdir -p "$base/state" "$base/logs" "$base/work"
+exec 9> "$base/lock"
+flock -n 9 || exit 0  # a pass is already running
+
+log() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$*" >> "$base/logs/ci.log"; }
+
+# A commit status on GitHub; skipped without a token. The token is read from its file, never put on a command line.
+status() {  # commit state context description
+  [[ -r "$token_file" ]] || return 0
+  local body description
+  description="$(printf '%s' "${4:0:139}" | tr -d '"\\' | tr '\n\t' '  ')"
+  body="$(printf '{"state":"%s","context":"%s","description":"%s"}' "$2" "$3" "$description")"
+  curl -fsS -o /dev/null -X POST "$api/statuses/$1" \
+    -H "Accept: application/vnd.github+json" -H @<(printf 'Authorization: Bearer %s\n' "$(< "$token_file")") \
+    -d "$body" || log "could not post $3=$2 for $1"
+}
+
+# Runs a command in a throwaway container, in a checkout of the commit. No network: everything is fetched before.
+in_container() {  # commit logfile command...
+  local commit="$1" logfile="$2"
+  shift 2
+  local wt="$base/work/$commit"
+  rm -rf "$wt"
+  git -C "$base/repo" worktree prune
+  git -C "$base/repo" worktree add -q --detach "$wt" "$commit"
+  local rc=0
+  podman run --rm --network=none --memory=10g --cpus=11 \
+    -v "$base:$base:z" -v "$HOME/.config/tonalite:/signers:ro,z" \
+    -e TONALITE_EVIDENCE_SIGNERS=/signers/allowed_signers \
+    -w "$wt" "$image" "$@" > "$logfile" 2>&1 || rc=$?
+  git -C "$base/repo" worktree remove --force "$wt" || rm -rf "$wt"
+  return $rc
+}
+
+[[ -d "$base/repo/.git" ]] || git clone -q "$remote" "$base/repo"
+git -C "$base/repo" fetch -q --prune origin \
+  '+refs/heads/*:refs/remotes/origin/*' '+refs/notes/mac-evidence:refs/notes/mac-evidence' 2> /dev/null \
+  || git -C "$base/repo" fetch -q --prune origin '+refs/heads/*:refs/remotes/origin/*'
+
+mapfile -t heads < <(git -C "$base/repo" for-each-ref --format='%(objectname)' refs/remotes/origin \
+  --exclude=refs/remotes/origin/HEAD | sort -u)
+
+for commit in "${heads[@]}"; do
+  short="${commit:0:12}"
+
+  # The Linux tests, once per commit.
+  if [[ ! -e "$base/state/$commit.linux" ]]; then
+    status "$commit" pending beelink/linux-tests "Running on the Beelink"
+    log "linux $short: start"
+    if in_container "$commit" "$base/logs/$commit.linux.log" ./dev/test; then
+      echo success > "$base/state/$commit.linux"
+      summary="$(grep -E 'Test run with' "$base/logs/$commit.linux.log" | tail -1 | sed 's/^. //')"
+      status "$commit" success beelink/linux-tests "${summary:-passed}"
+    else
+      echo failure > "$base/state/$commit.linux"
+      status "$commit" failure beelink/linux-tests "Failed: see logs/$commit.linux.log on the Beelink"
+    fi
+    log "linux $short: $(< "$base/state/$commit.linux")"
+  fi
+
+  # The Mac evidence, once it exists.
+  evidence="$(cat "$base/state/$commit.evidence" 2> /dev/null || true)"
+  if [[ "$evidence" != success && "$evidence" != failure ]]; then
+    if git -C "$base/repo" notes --ref=mac-evidence list "$commit" > /dev/null 2>&1; then
+      log "evidence $short: checking"
+      if in_container "$commit" "$base/logs/$commit.evidence.log" ./dev/check-mac-evidence "$commit" --no-fetch; then
+        echo success > "$base/state/$commit.evidence"
+        gpu="$(sed -n 's/^evidence: for .*(\(.*\))$/\1/p' "$base/logs/$commit.evidence.log" | head -1)"
+        status "$commit" success beelink/mac-evidence "Mac results signed and recomputed${gpu:+: $gpu}"
+      else
+        echo failure > "$base/state/$commit.evidence"
+        reason="$(grep -m1 -E 'FAIL' "$base/logs/$commit.evidence.log" || true)"
+        status "$commit" failure beelink/mac-evidence "${reason:-Evidence check failed}"
+      fi
+      log "evidence $short: $(< "$base/state/$commit.evidence")"
+    elif [[ "$evidence" != pending ]]; then
+      echo pending > "$base/state/$commit.evidence"
+      status "$commit" pending beelink/mac-evidence "Waiting for Mac evidence (dev/mac-evidence)"
+    fi
+  fi
+done
