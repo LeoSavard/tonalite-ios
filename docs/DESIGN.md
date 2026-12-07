@@ -77,7 +77,8 @@ flowchart LR
 
 ## Your own server
 
-*Decided 2026-12-07: optional, helper mode first, paired with device tokens. Not built yet.*
+*Decided 2026-12-07: optional, helper mode first, paired with device tokens. Not built yet. The server's side: tonality-editor's
+docs/DEVICES.md.*
 
 The app is complete on its own. A user who runs Tonalité (LeoSavard/tonality-editor) can pair it, and the app then
 offers what only the server can do, as the web editor is already a client of that server.
@@ -93,9 +94,10 @@ later merges (HDR, panorama, focus stack). The live preview, histogram, loupe, V
 stay on the phone.
 
 **Helper mode, first.** The photo stays in the phone's library.
-- **Uploads.** The app sends a photo's original once, named by its SHA-256: the server answers whether it has it
-  already, so a second job on the same photo uploads nothing. The server keeps uploads in its cache, never in its
-  photo folders, and lets them expire.
+- **Uploads.** The app sends a photo's original once, named by the server's own key for a file (its SHA-1). If the
+  server has the file already, the app proves it holds it too (a hash of the file and the server's random nonce),
+  and nothing is uploaded. The server keeps uploads in its cache, never in its photo folders, and lets them
+  expire.
 - **Jobs.** The app asks for jobs on an upload: masks by name, or an export of an edit. Jobs report progress; the
   app fetches results when they are ready.
 - **Results.** A mask comes back as a raster the app caches; the recipe stores only the mask's name, as both
