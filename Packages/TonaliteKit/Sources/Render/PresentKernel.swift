@@ -28,14 +28,14 @@ public final class PresentKernel {
     public func encode(
         into commands: MTLCommandBuffer, source: MTLTexture, destination: MTLTexture, placement: CGRect,
         stops: Float = 0, displaySpace: RGBColorSpace = .displayP3, background: SIMD3<Float> = SIMD3(0.02, 0.02, 0.02),
-        clip: Clipping = Clipping()
+        clip: Clipping = Clipping(), nearest: Bool = false
     ) {
         guard let encoder = commands.makeComputeCommandEncoder() else { return }
         var matrix = RGBColorSpace.rec2020.conversion(to: displaySpace).metalFloat3x3
         var params = PresentParams(
             origin: SIMD2(Float(placement.minX), Float(placement.minY)),
             size: SIMD2(Float(placement.width), Float(placement.height)),
-            gain: Float(exp2(Double(stops))), pad0: 0, background: SIMD4(background, 1),
+            gain: Float(exp2(Double(stops))), nearest: nearest ? 1 : 0, background: SIMD4(background, 1),
             clip: SIMD4(clip.high ? 1 : 0, clip.low ? 1 : 0, clip.highLevel, clip.lowLevel))
         encoder.label = "present"
         encoder.setComputePipelineState(pipeline)
@@ -72,7 +72,7 @@ struct PresentParams {
     var origin: SIMD2<Float>
     var size: SIMD2<Float>
     var gain: Float
-    var pad0: Float
+    var nearest: Float
     var background: SIMD4<Float>
     var clip: SIMD4<Float>
 }

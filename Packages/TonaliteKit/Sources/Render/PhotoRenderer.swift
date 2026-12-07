@@ -40,6 +40,8 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
     /// Around the photo: linear Display P3. A mid-grey by default (Tonalité's `ground`, #3a3a3a), because a dark or
     /// tinted surround changes how the eye reads white balance and contrast.
     public var background = SIMD3<Float>(repeating: 0.0423) { didSet { view?.requestDraw() } }
+    /// Show each image pixel as a sharp square when the image is enlarged (the loupe), rather than smoothed.
+    public var pixelated = false { didSet { view?.requestDraw() } }
     /// Mark pixels at the screen's white (red) and at black (blue).
     public var showClipping = (high: false, low: false) { didSet { view?.requestDraw() } }
     /// Called with the developed photo's histogram after draws, at most one being counted at a time.
@@ -105,7 +107,8 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
             present.encode(
                 into: commands, source: developed, destination: target, placement: placement, background: background,
                 clip: Clipping(
-                    high: showClipping.high, low: showClipping.low, highLevel: levels.high, lowLevel: levels.low))
+                    high: showClipping.high, low: showClipping.low, highLevel: levels.high, lowLevel: levels.low),
+                nearest: pixelated)
             countTones(developed, headroom: headroom, into: commands)
         } else {
             present.encode(into: commands, source: blank, destination: target, placement: .zero, background: background)

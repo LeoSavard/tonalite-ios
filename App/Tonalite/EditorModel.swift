@@ -32,6 +32,8 @@ final class EditorModel {
         var isRAW: Bool
         var pixelWidth: Int
         var pixelHeight: Int
+        /// Width over height, upright, as shown.
+        var aspect: Double
     }
 
     static let format = EditFormat(
@@ -49,7 +51,10 @@ final class EditorModel {
     var recipe = EditRecipe() {
         didSet {
             guard recipe != oldValue else { return }
-            if comparing == nil { renderer?.recipe = recipe }
+            if comparing == nil {
+                renderer?.recipe = recipe
+                loupeRenderer?.recipe = recipe
+            }
             changed()
         }
     }
@@ -99,6 +104,62 @@ final class EditorModel {
             renderer?.onHistogram = nil
             histogram = nil
         }
+    }
+
+    // MARK: Loupe
+
+    /// The detail at full resolution, around a point of the photo: Tonalité's loupe, on the device.
+    let loupeRenderer: PhotoRenderer?
+    var loupeOn = false { didSet { refreshLoupe() } }
+    /// Where the loupe looks: 0…1 across and down the photo.
+    var loupeCenter = CGPoint(x: 0.5, y: 0.5) { didSet { refreshLoupe() } }
+    /// 1, 1.5 or 2: one image pixel is this many screen pixels.
+    var loupeScale = UserDefaults.standard.object(forKey: "loupeScale") as? Double ?? 1 {
+        didSet {
+            UserDefaults.standard.set(loupeScale, forKey: "loupeScale")
+            refreshLoupe()
+        }
+    }
+    static let loupeScales = [1.0, 1.5, 2.0]
+    /// The loupe's side on the screen, in pixels: set by its view.
+    var loupePixels = 0 { didSet { if loupePixels != oldValue { refreshLoupe() } } }
+    private(set) var loupeLoading = false
+    /// The open photo's file, for the loupe's full-resolution tiles.
+    private var sourceURL: URL?
+    private var loupeTask: Task<Void, Never>?
+
+    func nextLoupeScale() {
+        let i = Self.loupeScales.firstIndex(of: loupeScale) ?? 0
+        loupeScale = Self.loupeScales[(i + 1) % Self.loupeScales.count]
+    }
+
+    /// A new tile 250 ms after the last move: decoded at full resolution, developed with the edit as it is then.
+    private func refreshLoupe() {
+        loupeTask?.cancel()
+        guard loupeOn, let decoder, let url = sourceURL, loupePixels > 0 else { return }
+        let center = loupeCenter
+        let size = min(2048, Int((Double(loupePixels) / loupeScale).rounded()))
+        loupeTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled else { return }
+            self?.loupeLoading = true
+            let tile = try? await Task.detached(priority: .userInitiated) {
+                try decoder.decodeRegion(url, center: center, size: size)
+            }.value
+            guard let self, !Task.isCancelled else { return }
+            self.loupeLoading = false
+            if let tile { self.loupeRenderer?.image = tile.texture }
+        }
+    }
+
+    /// The loupe develops as the photo does.
+    private func prepareLoupe(isRAW: Bool, asShot: Chromaticity, url: URL) {
+        loupeRenderer?.image = nil
+        loupeRenderer?.isRAW = isRAW
+        loupeRenderer?.asShot = asShot
+        loupeRenderer?.recipe = recipe
+        sourceURL = url
+        refreshLoupe()
     }
 
     // MARK: Undo
@@ -228,7 +289,9 @@ final class EditorModel {
     /// While a finger holds a version: show it instead of the edit.
     func compare(_ id: String?) {
         comparing = id
-        renderer?.recipe = id.flatMap { edit?.history.node($0)?.recipe } ?? recipe
+        let shown = id.flatMap { edit?.history.node($0)?.recipe } ?? recipe
+        renderer?.recipe = shown
+        loupeRenderer?.recipe = shown
     }
 
     func stopComparing() { compare(nil) }
@@ -303,12 +366,16 @@ final class EditorModel {
             let gpu = try GPU()
             let renderer = try PhotoRenderer(gpu: gpu)
             let exporter = try Exporter(gpu: gpu)
+            let loupe = try PhotoRenderer(gpu: gpu)
+            loupe.pixelated = true
+            loupeRenderer = loupe
             self.renderer = renderer
             self.exporter = exporter
             decoder = ImageDecoder(gpu: gpu)
             connectHistogram()
         } catch {
             renderer = nil
+            loupeRenderer = nil
             decoder = nil
             exporter = nil
             phase = .failed("The GPU couldn't start: \(error)")
@@ -360,9 +427,11 @@ final class EditorModel {
                 renderer?.recipe = current
                 startHistory(at: current)
                 filename = original.filename
+                prepareLoupe(isRAW: decoded.isRAW, asShot: decoded.asShot, url: original.url)
                 info = PhotoInfo(
                     isRAW: decoded.isRAW, pixelWidth: Int(decoded.fullSize.width),
-                    pixelHeight: Int(decoded.fullSize.height))
+                    pixelHeight: Int(decoded.fullSize.height),
+                    aspect: Double(decoded.texture.width) / Double(max(decoded.texture.height, 1)))
                 phase = .showing
             } catch is CancellationError {
                 // A newer choice replaced this one.
@@ -403,9 +472,12 @@ final class EditorModel {
                 commit()
             }
             filename = URL(fileURLWithPath: path).lastPathComponent
+            prepareLoupe(isRAW: decoded.isRAW, asShot: decoded.asShot, url: URL(fileURLWithPath: path))
+            if arguments.contains("-TonaliteLoupe") { loupeOn = true }
             info = PhotoInfo(
                 isRAW: decoded.isRAW, pixelWidth: Int(decoded.fullSize.width),
-                pixelHeight: Int(decoded.fullSize.height))
+                pixelHeight: Int(decoded.fullSize.height),
+                    aspect: Double(decoded.texture.width) / Double(max(decoded.texture.height, 1)))
             phase = .showing
         } catch {
             phase = .failed("\(error)")
@@ -495,6 +567,8 @@ final class EditorModel {
         edit = nil
         editKey = nil
         stopComparing()
+        loupeTask?.cancel()
+        sourceURL = nil
         if let original { try? FileManager.default.removeItem(at: original.url) }
         original = nil
         session = nil

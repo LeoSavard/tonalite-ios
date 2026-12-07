@@ -61,6 +61,29 @@ public final class ImageDecoder: @unchecked Sendable {
     /// Decodes `url`, reduced so that its long edge is at most `maxDimension` pixels (never enlarged).
     public func decode(_ url: URL, maxDimension: Int) throws -> DecodedImage {
         let (image, isRAW, fullSize, asShot) = try load(url, maxDimension: CGFloat(maxDimension))
+        let texture = try render(image, label: url.lastPathComponent)
+        return DecodedImage(texture: texture, isRAW: isRAW, fullSize: fullSize, asShot: asShot)
+    }
+
+    /// Decodes a `size` × `size` square of `url` at full resolution, centred on `center` (0…1 across and down the
+    /// upright image), moved inside the image where it would cross an edge: the loupe's tile. Core Image decodes only
+    /// what the square needs. Its texture is the tile; the rest describes the whole photo.
+    public func decodeRegion(_ url: URL, center: CGPoint, size: Int) throws -> DecodedImage {
+        let (image, isRAW, fullSize, asShot) = try load(url, maxDimension: .greatestFiniteMagnitude)
+        let extent = image.extent.integral
+        let side = CGFloat(size)
+        let w = min(side, extent.width), h = min(side, extent.height)
+        // Core Image's y runs up from the bottom.
+        var x = extent.minX + center.x * extent.width - w / 2
+        var y = extent.maxY - center.y * extent.height - h / 2
+        x = min(max(x, extent.minX), extent.maxX - w).rounded()
+        y = min(max(y, extent.minY), extent.maxY - h).rounded()
+        let tile = try render(image.cropped(to: CGRect(x: x, y: y, width: w, height: h)), label: "loupe")
+        return DecodedImage(texture: tile, isRAW: isRAW, fullSize: fullSize, asShot: asShot)
+    }
+
+    /// Renders `image` (its own extent) into a new linear Rec. 2020 half-float texture.
+    private func render(_ image: CIImage, label: String) throws -> MTLTexture {
         let extent = image.extent.integral
         guard extent.width > 0, extent.height > 0, extent.width.isFinite, extent.height.isFinite else {
             throw DecodeError.emptyImage
@@ -70,7 +93,7 @@ public final class ImageDecoder: @unchecked Sendable {
         descriptor.usage = [.shaderRead, .shaderWrite]
         descriptor.storageMode = .private
         guard let texture = gpu.device.makeTexture(descriptor: descriptor) else { throw DecodeError.noTexture }
-        texture.label = url.lastPathComponent
+        texture.label = label
 
         // Metal's rows run top to bottom, Core Image's bottom to top: the destination flips.
         let destination = CIRenderDestination(mtlTexture: texture, commandBuffer: nil)
@@ -80,7 +103,7 @@ public final class ImageDecoder: @unchecked Sendable {
             toRender: image.transformed(by: CGAffineTransform(translationX: -extent.minX, y: -extent.minY)),
             to: destination)
         _ = try task.waitUntilCompleted()
-        return DecodedImage(texture: texture, isRAW: isRAW, fullSize: fullSize, asShot: asShot)
+        return texture
     }
 
     /// Whether the file is a RAW, by its content (ImageIO reads the header), not its name. CIRAWFilter alone won't

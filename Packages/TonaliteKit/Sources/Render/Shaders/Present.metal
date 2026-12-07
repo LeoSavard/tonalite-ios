@@ -12,7 +12,7 @@ struct PresentParams {
     float2 origin;     // where the image's top-left corner lands, in destination pixels
     float2 size;       // the image's size on the destination, in pixels
     float gain;        // linear multiplier (2^stops)
-    float pad0;
+    float nearest;     // 1: each image pixel a sharp square when enlarged (the loupe); 0: bilinear
     float4 background; // linear display RGB outside the image
     float4 clip;       // show at white (0/1), show at black (0/1), the at-white and at-black levels
 };
@@ -31,7 +31,9 @@ kernel void present_linear(
     float3 colour = p.background.rgb;
     if (all(uv >= 0.0f) && all(uv <= 1.0f)) {
         constexpr sampler bilinear(filter::linear, address::clamp_to_edge, coord::normalized);
-        colour = toDisplay * (src.sample(bilinear, uv).rgb * p.gain);
+        constexpr sampler pixels(filter::nearest, address::clamp_to_edge, coord::normalized);
+        const float3 rgb = p.nearest > 0.5f ? src.sample(pixels, uv).rgb : src.sample(bilinear, uv).rgb;
+        colour = toDisplay * (rgb * p.gain);
         const float m = max(colour.r, max(colour.g, colour.b));
         if (p.clip.x > 0.5f && m >= p.clip.z) {
             colour = float3(1.0f, 0.0f, 0.0f);

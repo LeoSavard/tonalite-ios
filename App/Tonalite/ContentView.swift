@@ -178,6 +178,7 @@ struct ContentView: View {
             if let renderer = model.renderer, editing || model.phase == .loading {
                 PhotoCanvas(renderer: renderer)
             }
+            if editing && !clean { LoupeOverlay(model: model) }
             if editing { onPhoto }
             placeholder
             activity
@@ -207,6 +208,12 @@ struct ContentView: View {
             } else {
                 Button("The photo alone", systemImage: "eye.slash") { clean = true }
                     .controlButton(.overPhoto)
+                Button("Loupe", systemImage: model.loupeOn ? "magnifyingglass.circle.fill" : "magnifyingglass") {
+                    model.loupeOn.toggle()
+                }
+                .controlButton(.overPhoto)
+                .accessibilityAddTraits(model.loupeOn ? .isSelected : [])
+                .accessibilityHint("Shows the detail at full resolution; tap the photo to move it")
             }
             Spacer()
         }
