@@ -2,6 +2,8 @@
 
 Read `docs/DESIGN.md` before changing behaviour: it records the architecture and why. This is a new app, not a port
 of Tonalité (LeoSavard/tonality-editor): use the platform's own idioms, not Tonalité's server and browser patterns.
+The exception is the look and the controls' behaviour, which follow Tonalité's style guide (its docs/STYLE.md) by the
+owner's choice, built natively in SwiftUI (`App/Tonalite/Style.swift`).
 
 ## Platform
 

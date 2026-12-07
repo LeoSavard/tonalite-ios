@@ -36,6 +36,8 @@ final class EditorModel {
 
     private(set) var phase: Phase = .empty
     private(set) var info: PhotoInfo?
+    /// The photo's file name, as it came into the library.
+    private(set) var filename: String?
     /// Something to tell the user once (a failed save, an edit we can't continue).
     var notice: String?
 
@@ -50,6 +52,57 @@ final class EditorModel {
 
     var hasUnsavedChanges: Bool { recipe != savedRecipe }
     var canRevert: Bool { session?.isEdited ?? false }
+
+    /// Whether the edit is saved, in words, for the line under the photo's name (as in Tonalité's status line).
+    var status: (text: String, kind: StatusKind) {
+        switch phase {
+        case .saving: ("Saving…", .working)
+        case .loading: ("Opening…", .working)
+        default:
+            if hasUnsavedChanges { ("Unsaved", .unsaved) }
+            else if session?.isEdited ?? false { ("Saved", .saved) }
+            else { ("Original", .saved) }
+        }
+    }
+
+    enum StatusKind { case saved, unsaved, working }
+
+    // MARK: Undo
+
+    /// The recipe as of the last finished gesture, and the ones before and after it.
+    private var committed = EditRecipe()
+    private(set) var undoStack: [EditRecipe] = []
+    private(set) var redoStack: [EditRecipe] = []
+    var canUndo: Bool { !undoStack.isEmpty && phase == .showing }
+    var canRedo: Bool { !redoStack.isEmpty && phase == .showing }
+
+    /// A gesture ended: what the recipe is now is a step undo can go back from.
+    func commit() {
+        guard recipe != committed else { return }
+        undoStack.append(committed)
+        redoStack.removeAll()
+        committed = recipe
+    }
+
+    func undo() {
+        guard let previous = undoStack.popLast() else { return }
+        redoStack.append(recipe)
+        recipe = previous
+        committed = previous
+    }
+
+    func redo() {
+        guard let next = redoStack.popLast() else { return }
+        undoStack.append(recipe)
+        recipe = next
+        committed = next
+    }
+
+    private func startHistory(at recipe: EditRecipe) {
+        undoStack.removeAll()
+        redoStack.removeAll()
+        committed = recipe
+    }
 
     let renderer: PhotoRenderer?
     private let decoder: ImageDecoder?
@@ -118,6 +171,8 @@ final class EditorModel {
                 asShot = WhiteBalance(decoded.asShot)
                 savedRecipe = stored
                 recipe = stored
+                startHistory(at: stored)
+                filename = original.filename
                 info = PhotoInfo(
                     isRAW: decoded.isRAW, pixelWidth: Int(decoded.fullSize.width),
                     pixelHeight: Int(decoded.fullSize.height))
@@ -148,6 +203,9 @@ final class EditorModel {
             if let json = argument("TonaliteRecipe") {
                 recipe = try EditRecipe.decoded(Data(json.utf8))
             }
+            startHistory(at: EditRecipe())
+            commit()
+            filename = URL(fileURLWithPath: path).lastPathComponent
             info = PhotoInfo(
                 isRAW: decoded.isRAW, pixelWidth: Int(decoded.fullSize.width),
                 pixelHeight: Int(decoded.fullSize.height))
@@ -195,6 +253,7 @@ final class EditorModel {
                 try await PhotoLibrary.revert(localIdentifier: photoID)
                 savedRecipe = EditRecipe()
                 recipe = EditRecipe()
+                commit()
                 await refreshSession()
             } catch {
                 notice = "Couldn't revert: \(error.localizedDescription)"
@@ -206,6 +265,7 @@ final class EditorModel {
     /// Clears every control, without saving.
     func reset() {
         recipe = EditRecipe()
+        commit()
     }
 
     /// A new editing session after Photos changed the photo, so the next save builds on the current version.

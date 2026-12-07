@@ -30,6 +30,9 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
     public var asShot: Chromaticity = WhitePoint.d65 { didSet { view?.requestDraw() } }
     /// The edit being shown.
     public var recipe = EditRecipe() { didSet { view?.requestDraw() } }
+    /// Around the photo: linear Display P3. A mid-grey by default (Tonalité's `ground`, #3a3a3a), because a dark or
+    /// tinted surround changes how the eye reads white balance and contrast.
+    public var background = SIMD3<Float>(repeating: 0.0423) { didSet { view?.requestDraw() } }
 
     private weak var view: MTKView?
     private var developed: MTLTexture?
@@ -84,9 +87,10 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
             let placement = PresentKernel.fit(
                 CGSize(width: image.width, height: image.height),
                 in: CGSize(width: target.width, height: target.height))
-            present.encode(into: commands, source: developed, destination: target, placement: placement)
+            present.encode(
+                into: commands, source: developed, destination: target, placement: placement, background: background)
         } else {
-            present.encode(into: commands, source: blank, destination: target, placement: .zero)
+            present.encode(into: commands, source: blank, destination: target, placement: .zero, background: background)
         }
         commands.present(drawable)
         commands.commit()

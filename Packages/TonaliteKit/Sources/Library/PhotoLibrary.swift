@@ -34,6 +34,8 @@ public enum PhotoLibrary {
         public let url: URL
         public let isRAW: Bool
         public let typeIdentifier: String
+        /// The name the file had when it came into the library (IMG_1234.DNG).
+        public let filename: String
     }
 
     /// Copies the photo's original to a temporary file, downloading it from iCloud if need be. Prefers the RAW: an
@@ -55,7 +57,8 @@ public enum PhotoLibrary {
         options.isNetworkAccessAllowed = true
         try await PHAssetResourceManager.default().writeData(for: resource, toFile: url, options: options)
         return Original(
-            url: url, isRAW: type?.conforms(to: .rawImage) ?? false, typeIdentifier: resource.uniformTypeIdentifier)
+            url: url, isRAW: type?.conforms(to: .rawImage) ?? false, typeIdentifier: resource.uniformTypeIdentifier,
+            filename: resource.originalFilename)
     }
 
     /// The RAW original if there is one, else the original photo. Never an edited render (`fullSizePhoto`).

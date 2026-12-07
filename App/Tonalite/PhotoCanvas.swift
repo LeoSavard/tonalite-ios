@@ -11,7 +11,7 @@ struct PhotoCanvas: UIViewRepresentable {
 
     func makeUIView(context: Context) -> MTKView {
         let view = MTKView(frame: .zero)
-        view.backgroundColor = .black
+        view.backgroundColor = UIColor(red: 0x3A / 255.0, green: 0x3A / 255.0, blue: 0x3A / 255.0, alpha: 1)
         renderer.attach(to: view)
         return view
     }
