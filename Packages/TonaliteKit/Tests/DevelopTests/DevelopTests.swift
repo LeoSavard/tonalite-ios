@@ -64,7 +64,10 @@ struct EditRecipeTests {
         var r = EditRecipe()
         r.exposure = 1.25
         r.whiteBalance = WhiteBalance(temperature: 4100, tint: -7)
-        r.shadows = 0.5
+        r.shadows = 50
+        r.curve = [CurvePoint(0, 0), CurvePoint(0.4, 0.45), CurvePoint(1, 1)]
+        r.mixer.bands[2] = MixerBand(hue: 10, saturation: -20, luminance: 5)
+        r.grading.midtones = GradeWheel(hue: 200, saturation: 20, luminance: 0)
         let data = try r.encoded()
         let back = try EditRecipe.decoded(data)
         #expect(back == r)
@@ -77,80 +80,140 @@ struct EditRecipeTests {
         #expect(r.exposure == 0.5 && r.process == 1 && r.whiteBalance == nil && r.contrast == 0)
         #expect(throws: RecipeError.self) { try EditRecipe.decoded(Data(#"{"process":99}"#.utf8)) }
         #expect(EditRecipe().isDefault && !r.isDefault)
+        let partial = try EditRecipe.decoded(Data(
+            #"{"mixer":{"bands":[{},{"hue":20}]},"grading":{"shadows":{"hue":220,"saturation":40}}}"#.utf8))
+        #expect(partial.mixer.bands[1] == MixerBand(hue: 20) && partial.mixer.bands[0].isZero)
+        #expect(partial.grading.shadows == GradeWheel(hue: 220, saturation: 40) && partial.grading.blending == 50)
     }
 }
 
 @Suite("Develop, process 1")
 struct DevelopTests {
-    static let grey = SIMD3<Double>(repeating: midGrey)
+    static let grey = RGB(repeating: 0.18)
 
-    @Test("The default recipe keeps mid-grey, at any headroom", arguments: [1.0, 2.0, 8.0])
-    func midGreyKept(headroom: Double) {
-        let p = DevelopParameters(EditRecipe(), asShot: WhitePoint.d65, headroom: headroom)
-        #expect(Develop.apply(Self.grey, p).distance(to: Self.grey) < 1e-12)
+    static func parameters(_ r: EditRecipe = EditRecipe(), headroom: Double = 1, isRAW: Bool) -> DevelopParameters {
+        DevelopParameters(r, asShot: WhitePoint.d65, headroom: headroom, isRAW: isRAW)
     }
 
-    @Test("Black stays black, and nothing exceeds the headroom")
-    func bounds() {
-        var r = EditRecipe()
-        r.exposure = 3
-        r.saturation = 1
-        let p = DevelopParameters(r, asShot: WhitePoint.d65, headroom: 2.5)
-        #expect(Develop.apply(.zero, p) == .zero)
-        for v in [0.5, 4.0, 100.0, 1e6] {
-            let out = Develop.apply(SIMD3(v, v * 0.3, v * 0.01), p)
-            #expect(out.max() <= 2.5 && out.min() >= 0)
+    @Test("The default recipe keeps grey, RAW or not, at any headroom", arguments: [1.0, 2.0, 8.0])
+    func greyKept(headroom: Double) {
+        for isRAW in [true, false] {
+            let out = Develop.apply(Self.grey, Self.parameters(headroom: headroom, isRAW: isRAW))
+            #expect(out.distance(to: Self.grey) < 1e-6, "isRAW \(isRAW): \(out)")
         }
     }
 
-    @Test("Exposure of one stop doubles linear values below the display map")
-    func exposure() {
-        var r = EditRecipe()
-        r.exposure = 1
-        // A huge headroom makes the display map nearly the identity near mid-grey.
-        let p = DevelopParameters(r, asShot: WhitePoint.d65, headroom: 1e9)
-        let out = Develop.apply(SIMD3(repeating: 0.05), p)
-        #expect(out.distance(to: SIMD3(repeating: 0.1)) < 1e-6)
+    @Test("The base curve puts grey on its encoded value, whatever Blacks and Whites", arguments: [-100.0, 0, 100])
+    func pivot(blacks: Double) {
+        for whites in [-100.0, 0, 100] {
+            var r = EditRecipe()
+            r.blacks = blacks
+            r.whites = whites
+            #expect(abs(Develop.rawCurve(0, Self.parameters(r, isRAW: true)) - Tone.greyEncoded) < 1e-9)
+        }
     }
 
-    @Test("Saturation −1 gives grey of the same luminance")
+    @Test("A developed file at the defaults is unchanged, within Display P3")
+    func developedIdentity() {
+        let p = Self.parameters(isRAW: false)
+        for d in [RGB(0.5, 0.2, 0.1), RGB(0.05, 0.6, 0.9), RGB(0.9, 0.9, 0.2), RGB(0.01, 0.01, 0.02)] {
+            let c = p.fromDisplay * d
+            #expect(Develop.apply(c, p).distance(to: c) < 1e-6, "\(d)")
+        }
+    }
+
+    @Test("Black stays black, and nothing exceeds the headroom", arguments: [1.0, 2.5])
+    func bounds(headroom: Double) {
+        var r = EditRecipe()
+        r.exposure = 3
+        r.saturation = 100
+        r.vibrance = 100
+        for isRAW in [true, false] {
+            let p = Self.parameters(r, headroom: headroom, isRAW: isRAW)
+            #expect(Develop.apply(.zero, p).max() < 1e-9)
+            for v in [0.5, 4.0, 100.0, 1e6] {
+                let out = p.toDisplay * Develop.apply(RGB(v, v * 0.3, v * 0.01), p)
+                #expect(out.max() <= headroom + 1e-9 && out.min() >= -1e-9, "isRAW \(isRAW), \(v): \(out)")
+            }
+        }
+    }
+
+    @Test("Saturation −100 gives grey")
     func desaturate() {
         var r = EditRecipe()
-        r.saturation = -1
-        let p = DevelopParameters(r, asShot: WhitePoint.d65, headroom: 1e9)
-        let out = Develop.apply(SIMD3(0.3, 0.1, 0.05), p)
-        #expect(abs(out.x - out.y) < 1e-12 && abs(out.z - out.y) < 1e-12)
+        r.saturation = -100
+        for isRAW in [true, false] {
+            let out = Develop.apply(RGB(0.3, 0.1, 0.05), Self.parameters(r, isRAW: isRAW))
+            // OKLab's neutral axis: Tonalité's Rec. 2020 matrix rows sum to 1 within 5e-4, so equal channels within that.
+            let lab = OKLab.from(out)
+            #expect(abs(lab.y) < 1e-7 && abs(lab.z) < 1e-7, "isRAW \(isRAW): \(lab)")
+            #expect(abs(out.x - out.y) < 1e-3 * out.y && abs(out.z - out.y) < 1e-3 * out.y, "isRAW \(isRAW): \(out)")
+        }
     }
 
-    @Test("Every tone setting keeps the curve increasing")
-    func monotonic() {
-        for c in [-1.0, 0, 1] {
-            for h in [-1.0, 0, 1] {
-                for s in [-1.0, 0, 1] {
+    @Test("Every light setting keeps the light increasing")
+    func lightMonotone() {
+        for k in [-70.0, 0, 100] {
+            for h in [-100.0, 0, 100] {
+                for s in [-100.0, 0, 100] {
                     var r = EditRecipe()
-                    r.contrast = c
+                    r.contrast = k
                     r.highlights = h
                     r.shadows = s
-                    let p = DevelopParameters(r, asShot: WhitePoint.d65, headroom: 4)
+                    let p = Self.parameters(r, isRAW: true)
                     var last = -Double.infinity
                     for i in 0...200 {
-                        let t = -10 + Double(i) * 0.1
-                        let v = Develop.toneStops(t, p)
-                        #expect(v > last, "contrast \(c), highlights \(h), shadows \(s) at \(t)")
+                        let u = -10 + Double(i) * 0.1
+                        let v = Tone.lightStops(u, h: p.lightH, s: p.lightS, k: p.lightK)
+                        #expect(v > last, "contrast \(k), highlights \(h), shadows \(s) at \(u)")
                         last = v
                     }
+                    #expect(abs(Tone.lightStops(0, h: p.lightH, s: p.lightS, k: p.lightK)) < 1e-12)
                 }
             }
         }
     }
 
-    @Test("Highlights and shadows leave mid-grey alone")
-    func anchors() {
-        var r = EditRecipe()
-        r.highlights = 1
-        r.shadows = -1
-        r.contrast = 0.5
-        let p = DevelopParameters(r, asShot: WhitePoint.d65, headroom: 1)
-        #expect(Develop.apply(Self.grey, p).distance(to: Self.grey) < 1e-12)
+    @Test("The base curve rises, from 0, at any headroom", arguments: [1.0, 4.0])
+    func baseCurveMonotone(headroom: Double) {
+        for blacks in [-100.0, 0, 100] {
+            for whites in [-100.0, 0, 100] {
+                var r = EditRecipe()
+                r.blacks = blacks
+                r.whites = whites
+                let p = Self.parameters(r, headroom: headroom, isRAW: true)
+                var last = -1e-12
+                for i in 0...240 {
+                    let v = Develop.rawCurve(-12 + Double(i) * 0.1, p)
+                    #expect(v >= last, "blacks \(blacks), whites \(whites)")
+                    last = v
+                }
+                #expect(abs(Tone.decode(last) - headroom) < 1e-6)
+            }
+        }
+    }
+
+    @Test("The monotone cubic never overshoots its points")
+    func monotoneCubic() throws {
+        let spline = try #require(MonotoneCubic([
+            CurvePoint(0, 0), CurvePoint(0.2, 0.05), CurvePoint(0.25, 0.6), CurvePoint(0.7, 0.62), CurvePoint(1, 1),
+        ]))
+        var last = 0.0
+        for i in 0...1000 {
+            let v = spline.value(Double(i) / 1000)
+            #expect(v >= last - 1e-12)
+            last = v
+        }
+        #expect(Tone.curveLUT([CurvePoint(0, 0), CurvePoint(1, 1)]).enumerated().allSatisfy {
+            abs($0.element - Double($0.offset) / Double(Tone.lutSize - 1)) < 1e-12
+        })
+    }
+
+    @Test("OKLab and JMh round-trip")
+    func roundTrips() {
+        for c in [RGB(0.18, 0.18, 0.18), RGB(0.6, 0.1, 0.05), RGB(0.02, 0.3, 0.7), RGB(2, 1.5, 0.3)] {
+            #expect(OKLab.to(OKLab.from(c)).distance(to: c) < 1e-6, "OKLab \(c)")
+            #expect(JMh.to(JMh.from(c)).distance(to: c) < 1e-6, "JMh \(c)")
+        }
     }
 }

@@ -1,21 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
 // The editor's tools as data, named, grouped and scaled as in Tonalité's editor (tonality-editor,
-// web/src/lib/editor/catalog.ts): groups in the tool strip, tools as tabs in a group, sliders in a tool. Only what the
-// develop step can do yet is listed; the other groups come with their milestones.
+// web/src/lib/editor/catalog.ts and lib/ui/sections): groups in the tool strip, tools as tabs in a group, sliders in a
+// tool. The recipe stores what the sliders show (Tonalité's units), so a slider reads and writes it directly. Only what
+// the develop step can do yet is listed; the other groups come with their milestones.
 
 import ColorScience
 import Develop
 import SwiftUI
 
-/// One entry of the tool strip.
+/// One entry of the tool strip, in the order a photo is usually worked on (Tonalité's).
 enum ToolGroup: String, CaseIterable, Identifiable {
-    case light, colour
+    case rendering, light, colour
 
     var id: Self { self }
 
     var label: String {
         switch self {
+        case .rendering: "Rendering"
         case .light: "Light"
         case .colour: "Colour"
         }
@@ -23,6 +25,7 @@ enum ToolGroup: String, CaseIterable, Identifiable {
 
     var symbol: String {
         switch self {
+        case .rendering: "square.grid.3x3.topleft.filled"
         case .light: "sun.max"
         case .colour: "circle.hexagongrid"
         }
@@ -30,140 +33,178 @@ enum ToolGroup: String, CaseIterable, Identifiable {
 
     var tools: [Tool] {
         switch self {
-        case .light: [.light]
-        case .colour: [.whiteBalance, .mixer]
+        case .rendering: [.rendering]
+        case .light: [.light, .curve]
+        case .colour: [.whiteBalance, .mixer, .grading]
         }
     }
 }
 
-/// One tool: a set of sliders, a tab of its group.
+/// One tool: a tab of its group.
 enum Tool: String, CaseIterable, Identifiable {
-    case light, whiteBalance, mixer
+    case rendering, light, curve, whiteBalance, mixer, grading
 
     var id: Self { self }
 
     var label: String {
         switch self {
+        case .rendering: "Tone rendering"
         case .light: "Light"
+        case .curve: "Curve"
         case .whiteBalance: "White balance"
         case .mixer: "Mixer"
+        case .grading: "Grading"
         }
     }
 
     var group: ToolGroup { ToolGroup.allCases.first { $0.tools.contains(self) }! }
 
-    var adjustments: [Adjustment] {
+    /// A tool that is only sliders: its sliders. The others draw their own panel (ToolPanels.swift).
+    func sliders(developed: Bool) -> [Adjustment] {
         switch self {
-        case .light: [.exposure, .contrast, .highlights, .shadows]
+        case .light: [.exposure(developed: developed), .contrast, .highlights, .shadows, .whites, .blacks]
         case .whiteBalance: [.temperature, .tint]
-        case .mixer: [.saturation]
+        default: []
         }
     }
 }
 
 /// One slider: its scale on screen, and how it reads and writes the recipe.
-enum Adjustment: String, CaseIterable, Identifiable {
-    case exposure, contrast, highlights, shadows, temperature, tint, saturation
+struct Adjustment: Identifiable {
+    let id: String
+    let label: String
+    var range: ClosedRange<Double> = -100...100
+    var step = 1.0
+    var bipolar = true
+    /// Drawn on the track instead of its plain fill (white balance).
+    var gradient: [Color]?
+    var format: (Double) -> String = { signed($0, decimals: 0) }
+    /// Where the detent is, and what a double tap goes back to.
+    var defaultValue: (_ asShot: WhiteBalance) -> Double = { _ in 0 }
+    let get: (_ recipe: EditRecipe, _ asShot: WhiteBalance) -> Double
+    let set: (_ value: Double, _ recipe: inout EditRecipe, _ asShot: WhiteBalance) -> Void
 
-    var id: Self { self }
-
-    var label: String {
-        switch self {
-        case .exposure: "Exposure"
-        case .contrast: "Contrast"
-        case .highlights: "Highlights"
-        case .shadows: "Shadows"
-        case .temperature: "Temperature"
-        case .tint: "Tint"
-        case .saturation: "Saturation"
-        }
+    /// A slider straight onto one of the recipe's numbers.
+    init(
+        _ id: String, _ label: String, _ path: WritableKeyPath<EditRecipe, Double>,
+        range: ClosedRange<Double> = -100...100, step: Double = 1, bipolar: Bool = true, defaultValue: Double = 0,
+        format: @escaping (Double) -> String = { signed($0, decimals: 0) }
+    ) {
+        self.id = id
+        self.label = label
+        self.range = range
+        self.step = step
+        self.bipolar = bipolar
+        self.format = format
+        self.defaultValue = { _ in defaultValue }
+        get = { r, _ in r[keyPath: path] }
+        set = { v, r, _ in r[keyPath: path] = v }
     }
 
-    var range: ClosedRange<Double> {
-        switch self {
-        case .exposure: -5...5
-        case .contrast: -70...100
-        case .highlights, .shadows, .saturation: -100...100
-        case .temperature: 2000...12000
-        case .tint: -150...150
-        }
-    }
-
-    var step: Double {
-        switch self {
-        case .exposure: 0.01
-        case .temperature: 10
-        default: 1
-        }
-    }
-
-    /// Where the detent is, and what a double tap goes back to: the camera's white for white balance.
-    func defaultValue(asShot: WhiteBalance) -> Double {
-        switch self {
-        case .temperature: asShot.temperature.rounded()
-        case .tint: asShot.tint.rounded()
-        default: 0
-        }
-    }
-
-    var bipolar: Bool { self != .temperature }
-
-    /// White balance's tracks show which way is which, as in Tonalité.
-    var gradient: [Color]? {
-        switch self {
-        case .temperature: [Color(hex: 0x5F7FB6), Color(hex: 0x9AA0A6), Color(hex: 0xC9A15F)]
-        case .tint: [Color(hex: 0x6F9F6F), Color(hex: 0x9AA0A6), Color(hex: 0xB07AA6)]
-        default: nil
-        }
-    }
-
-    func format(_ v: Double) -> String {
-        switch self {
-        case .exposure: "\(signed(v, decimals: 2)) EV"
-        case .temperature: "\(Int(v.rounded())) K"
-        default: signed(v, decimals: 0)
-        }
-    }
-
-    func value(_ recipe: EditRecipe, asShot: WhiteBalance) -> Double {
-        let wb = recipe.whiteBalance ?? asShot
-        return switch self {
-        case .exposure: recipe.exposure
-        case .contrast: recipe.contrast * 100
-        case .highlights: recipe.highlights * 100
-        case .shadows: recipe.shadows * 100
-        case .saturation: recipe.saturation * 100
-        case .temperature: recipe.whiteBalance == nil ? defaultValue(asShot: asShot) : wb.temperature
-        case .tint: recipe.whiteBalance == nil ? defaultValue(asShot: asShot) : wb.tint
-        }
-    }
-
-    func set(_ v: Double, in recipe: inout EditRecipe, asShot: WhiteBalance) {
-        switch self {
-        case .exposure: recipe.exposure = v
-        case .contrast: recipe.contrast = v / 100
-        case .highlights: recipe.highlights = v / 100
-        case .shadows: recipe.shadows = v / 100
-        case .saturation: recipe.saturation = v / 100
-        case .temperature, .tint:
-            let shown = WhiteBalance(
-                temperature: Adjustment.temperature.value(recipe, asShot: asShot),
-                tint: Adjustment.tint.value(recipe, asShot: asShot))
-            var wb = recipe.whiteBalance ?? shown
-            if self == .temperature { wb.temperature = v } else { wb.tint = v }
-            // Back on both of the camera's values is as shot: no white balance in the recipe.
-            let atDefault = abs(wb.temperature - Adjustment.temperature.defaultValue(asShot: asShot)) < 0.5
-                && abs(wb.tint - Adjustment.tint.defaultValue(asShot: asShot)) < 0.5
-            recipe.whiteBalance = atDefault ? nil : wb
-        }
+    init(
+        id: String, label: String, range: ClosedRange<Double>, step: Double, bipolar: Bool, gradient: [Color]?,
+        format: @escaping (Double) -> String, defaultValue: @escaping (WhiteBalance) -> Double,
+        get: @escaping (EditRecipe, WhiteBalance) -> Double, set: @escaping (Double, inout EditRecipe, WhiteBalance) -> Void
+    ) {
+        self.id = id
+        self.label = label
+        self.range = range
+        self.step = step
+        self.bipolar = bipolar
+        self.gradient = gradient
+        self.format = format
+        self.defaultValue = defaultValue
+        self.get = get
+        self.set = set
     }
 
     func isDefault(_ recipe: EditRecipe, asShot: WhiteBalance) -> Bool {
-        abs(value(recipe, asShot: asShot) - defaultValue(asShot: asShot)) < step / 2
+        abs(get(recipe, asShot) - defaultValue(asShot)) < step / 2
+    }
+
+    // MARK: Light
+
+    /// A developed file has no headroom past white to recover: ±2 EV is already most of what it holds.
+    static func exposure(developed: Bool) -> Adjustment {
+        Adjustment("exposure", "Exposure", \.exposure, range: developed ? -2...2 : -5...5, step: 0.01) {
+            "\(signed($0, decimals: 2)) EV"
+        }
+    }
+
+    static var contrast: Adjustment { Adjustment("contrast", "Contrast", \.contrast, range: -70...100) }
+    static var highlights: Adjustment { Adjustment("highlights", "Highlights", \.highlights) }
+    static var shadows: Adjustment { Adjustment("shadows", "Shadows", \.shadows) }
+    static var whites: Adjustment { Adjustment("whites", "Whites", \.whites) }
+    static var blacks: Adjustment { Adjustment("blacks", "Blacks", \.blacks) }
+
+    // MARK: Rendering
+
+    static var gamutMap: Adjustment { Adjustment(
+        "gamut-map", "Out-of-gamut colour", \.gamutMap, range: 0...100, bipolar: false, defaultValue: 100
+    ) { $0 < 0.5 ? "Clip" : "\(Int($0.rounded()))" } }
+
+    // MARK: Colour
+
+    static var saturation: Adjustment { Adjustment("saturation", "Saturation", \.saturation) }
+    static var vibrance: Adjustment { Adjustment("vibrance", "Vibrance", \.vibrance) }
+
+    static func band(_ index: Int, _ field: WritableKeyPath<MixerBand, Double>, name: String) -> Adjustment {
+        let base: WritableKeyPath<EditRecipe, MixerBand> = \.mixer.bands[index]
+        let fieldName = field == \.hue ? "hue" : field == \.saturation ? "saturation" : "luminance"
+        return Adjustment(
+            "mix-\(index)-\(fieldName)", "\(name) \(fieldName)", base.appending(path: field))
+    }
+
+    static func gradeLuminance(_ wheel: WritableKeyPath<ColorGrading, GradeWheel>, name: String) -> Adjustment {
+        let base: WritableKeyPath<EditRecipe, ColorGrading> = \.grading
+        return Adjustment("grade-\(name)-luminance", "Luminance", base.appending(path: wheel.appending(path: \.luminance)))
+    }
+
+    static var blending: Adjustment { Adjustment(
+        "grade-blending", "Blending", \.grading.blending, range: 0...100, bipolar: false, defaultValue: 50
+    ) { "\(Int($0.rounded()))" } }
+    static var balance: Adjustment { Adjustment("grade-balance", "Balance", \.grading.balance) }
+
+    // MARK: White balance
+
+    static var temperature: Adjustment { whiteBalance(
+        "temperature", "Temperature", range: 2000...12000, step: 10,
+        gradient: [Color(hex: 0x5F7FB6), Color(hex: 0x9AA0A6), Color(hex: 0xC9A15F)],
+        format: { "\(Int($0.rounded())) K" }, field: \.temperature) }
+    static var tint: Adjustment { whiteBalance(
+        "tint", "Tint", range: -150...150, step: 1,
+        gradient: [Color(hex: 0x6F9F6F), Color(hex: 0x9AA0A6), Color(hex: 0xB07AA6)],
+        format: { signed($0, decimals: 0) }, field: \.tint) }
+
+    /// The camera's white is the detent; back on both of its values is as shot: no white balance in the recipe.
+    private static func whiteBalance(
+        _ id: String, _ label: String, range: ClosedRange<Double>, step: Double, gradient: [Color],
+        format: @escaping (Double) -> String, field: WritableKeyPath<WhiteBalance, Double>
+    ) -> Adjustment {
+        Adjustment(
+            id: id, label: label, range: range, step: step, bipolar: field == \.tint, gradient: gradient,
+            format: format, defaultValue: { $0[keyPath: field].rounded() },
+            get: { r, asShot in
+                r.whiteBalance?[keyPath: field] ?? asShot[keyPath: field].rounded()
+            },
+            set: { v, r, asShot in
+                let camera = WhiteBalance(temperature: asShot.temperature.rounded(), tint: asShot.tint.rounded())
+                var wb = r.whiteBalance ?? camera
+                wb[keyPath: field] = v
+                let atDefault = abs(wb.temperature - camera.temperature) < 0.5 && abs(wb.tint - camera.tint) < 0.5
+                r.whiteBalance = atDefault ? nil : wb
+            })
     }
 }
 
-private func signed(_ v: Double, decimals: Int) -> String {
+/// The mixer's eight bands, as Tonalité names and shows them.
+enum MixerBands {
+    static let names = ["Red", "Orange", "Yellow", "Green", "Aqua", "Blue", "Purple", "Magenta"]
+    static var swatches: [Color] { [0xC0392B, 0xD9822B, 0xC9B52E, 0x3F9A4A, 0x2F9C9C, 0x3B62C4, 0x7B4BB8, 0xB8418F]
+        .map { Color(hex: $0) } }
+}
+
+func signed(_ v: Double, decimals: Int) -> String {
     let r = v.rounded(toPlaces: decimals)
     let text = abs(r).formatted(.number.precision(.fractionLength(decimals)))
     // A minus sign, as typeset text has; a plus on positive values; zero bare.

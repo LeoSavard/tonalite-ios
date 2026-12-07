@@ -5,6 +5,7 @@
 
 #if canImport(Metal)
 import ColorScience
+import Develop
 import Evidence
 import CoreGraphics
 import Foundation
@@ -53,15 +54,17 @@ struct RenderTests {
         }
     }
 
-    @Test("The develop kernel matches Develop.apply, every control moved")
-    func develop() throws {
+    @Test("The develop kernel matches Develop.apply, every control moved", arguments: [
+        (EvidenceCatalog.develop, EvidenceCatalog.developRAW),
+        (EvidenceCatalog.developHDR, EvidenceCatalog.developRAWHDR),
+        (EvidenceCatalog.developFile, EvidenceCatalog.developDeveloped),
+    ])
+    func develop(evidenceCase: EvidenceCase, parameters: DevelopParameters) throws {
         let gpu = try GPU()
         let kernel = try DevelopKernel(gpu: gpu)
-        try run(EvidenceCatalog.develop) { rgb in
+        try run(evidenceCase) { rgb in
             try Self.throughTextures(gpu, rgb) { commands, source, destination in
-                kernel.encode(
-                    into: commands, source: source, destination: destination,
-                    parameters: EvidenceCatalog.developParameters)
+                kernel.encode(into: commands, source: source, destination: destination, parameters: parameters)
             }
         }
     }

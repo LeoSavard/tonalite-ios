@@ -15,3 +15,14 @@ Published methods implemented from their papers (no code copied):
   Temperature Control System for HDTV Applications", Journal of the Korean Physical Society 41(6), 2002.
 - Bradford chromatic adaptation: K. M. Lam, "Metamerism and Colour Constancy", PhD thesis, University of Bradford,
   1985.
+- OKLab: B. Ottosson, "A perceptual color space for image processing", 2020 (bottosson.github.io/posts/oklab).
+- CAM16 (J, M, h): C. Li, Z. Li, Z. Wang, Y. Xu, M. R. Luo, G. Cui, M. Melgosa, M. H. Brill, M. Pointer,
+  "Comprehensive color solutions: CAM16, CAT16, and CAM16-UCS", Color Research & Application 42(6), 2017.
+- Monotone cubic interpolation: F. N. Fritsch, R. E. Carlson, "Monotone Piecewise Cubic Interpolation", SIAM Journal
+  on Numerical Analysis 17(2), 1980.
+- Hue-preserving tone curve (the tone pad's per-channel blend): Adobe, Digital Negative (DNG) Specification 1.7,
+  the "RGBTone" curve.
+
+Ported from Tonalité (tonality-editor, the owner's own Apache-2.0 work): its develop math (light, base curve, tone
+pad, mixer, vibrance, colour grading, output). Within it:
+- ACES Reference Gamut Compression: Academy Software Foundation (Apache-2.0), as Tonalité credits it.

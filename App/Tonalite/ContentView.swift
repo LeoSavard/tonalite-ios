@@ -244,47 +244,7 @@ struct ContentView: View {
     // MARK: Tool strip
 
     private func strip(vertical: Bool) -> some View {
-        let items = ForEach(ToolGroup.allCases) { g in
-            let on = tool.group == g && !toolsHidden && !clean
-            Button {
-                if on {
-                    toolsHidden = true
-                } else {
-                    if tool.group != g { tool = g.tools[0] }
-                    toolsHidden = false
-                    clean = false
-                }
-            } label: {
-                VStack(spacing: 4) {
-                    Image(systemName: g.symbol)
-                        .font(.system(size: 22))
-                        .frame(width: 48, height: 32)
-                        .background {
-                            let shape = RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous)
-                            if on { shape.fill(Color.pickGround).strokeBorder(Color.pick, lineWidth: 1) }
-                        }
-                    Text(g.label).font(.system(size: 13)).lineLimit(1)
-                }
-                .foregroundStyle(on ? Color.fg : Color.fg2)
-                .frame(width: Metrics.stripItem, height: Metrics.strip)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityAddTraits(on ? .isSelected : [])
-        }
-        return Group {
-            if vertical {
-                ScrollView(.vertical) { VStack(spacing: 0) { items } }
-                    .frame(width: Metrics.stripItem)
-                    .background(Color.strip.ignoresSafeArea())
-            } else {
-                ScrollView(.horizontal) { HStack(spacing: 0) { items } }
-                    .frame(height: Metrics.strip)
-                    .background(Color.strip.ignoresSafeArea(edges: .bottom))
-            }
-        }
-        .scrollIndicators(.hidden)
-        .scrollBounceBehavior(.basedOnSize)
+        ToolStrip(tool: $tool, toolsHidden: $toolsHidden, clean: $clean, vertical: vertical)
     }
 }
 
@@ -313,9 +273,7 @@ struct ToolSheet: View {
             .padding(.bottom, 8)
             ZStack(alignment: .trailing) {
                 ScrollView {
-                    VStack(spacing: 0) {
-                        ForEach(tool.adjustments) { slider($0) }
-                    }
+                    ToolPanel(model: model, tool: tool)
                     .padding(.leading, 16)
                     .padding(.trailing, 40)
                     .padding(.bottom, 12)
@@ -388,15 +346,57 @@ struct ToolSheet: View {
         }
         .scrollIndicators(.hidden)
     }
+}
 
-    private func slider(_ a: Adjustment) -> some View {
-        @Bindable var model = model
-        let value = Binding(
-            get: { a.value(model.recipe, asShot: model.asShot) },
-            set: { a.set($0, in: &model.recipe, asShot: model.asShot) })
-        return ToneSlider(
-            label: LocalizedStringKey(a.label), accessibilityName: a.label, value: value, range: a.range,
-            step: a.step, defaultValue: a.defaultValue(asShot: model.asShot), bipolar: a.bipolar,
-            gradient: a.gradient, format: a.format, onCommit: model.commit)
+/// The tool strip: one entry per group; tapping the open group's hides its sheet.
+struct ToolStrip: View {
+    @Binding var tool: Tool
+    @Binding var toolsHidden: Bool
+    @Binding var clean: Bool
+    let vertical: Bool
+
+    var body: some View {
+        let current = toolsHidden || clean ? nil : tool.group
+        let items = ForEach(ToolGroup.allCases) { g in
+            let on = current == g
+            Button {
+                if on {
+                    toolsHidden = true
+                } else {
+                    if tool.group != g { tool = g.tools[0] }
+                    toolsHidden = false
+                    clean = false
+                }
+            } label: {
+                VStack(spacing: 4) {
+                    Image(systemName: g.symbol)
+                        .font(.system(size: 22))
+                        .frame(width: 48, height: 32)
+                        .background {
+                            let shape = RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous)
+                            if on { shape.fill(Color.pickGround).strokeBorder(Color.pick, lineWidth: 1) }
+                        }
+                    Text(g.label).font(.system(size: 13)).lineLimit(1)
+                }
+                .foregroundStyle(on ? Color.fg : Color.fg2)
+                .frame(width: Metrics.stripItem, height: Metrics.strip)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(on ? .isSelected : [])
+        }
+        return Group {
+            if vertical {
+                ScrollView(.vertical) { VStack(spacing: 0) { items } }
+                    .frame(width: Metrics.stripItem)
+                    .background(Color.strip.ignoresSafeArea())
+            } else {
+                ScrollView(.horizontal) { HStack(spacing: 0) { items } }
+                    .frame(height: Metrics.strip)
+                    .background(Color.strip.ignoresSafeArea(edges: .bottom))
+            }
+        }
+        .scrollIndicators(.hidden)
+        .scrollBounceBehavior(.basedOnSize)
     }
 }

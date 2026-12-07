@@ -78,7 +78,7 @@ public final class Exporter: @unchecked Sendable {
         texture.label = "export, headroom \(headroom)"
         develop.encode(
             into: commands, source: source, destination: texture,
-            parameters: DevelopParameters(recipe, asShot: decoded.asShot, headroom: headroom))
+            parameters: DevelopParameters(recipe, asShot: decoded.asShot, headroom: headroom, isRAW: decoded.isRAW))
         commands.commit()
         commands.waitUntilCompleted()
         guard let image = CIImage(mtlTexture: texture, options: [.colorSpace: linearRec2020]) else {

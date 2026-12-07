@@ -97,28 +97,51 @@ public enum EvidenceCatalog {
         maxMeanDeltaE: 0.05, maxP99DeltaE: 0.2)
 
     /// The develop kernel (Develop.metal) with every control moved, on a RAW-like image (white D50 as shot, values up
-    /// to four times SDR white), for a screen with one stop of headroom.
+    /// to eight times SDR white), at SDR: Tonalité's rendering exactly.
     public static let developRecipe: EditRecipe = {
         var r = EditRecipe()
         r.exposure = 0.7
         r.whiteBalance = WhiteBalance(temperature: 4500, tint: 12)
-        r.contrast = 0.35
-        r.highlights = -0.6
-        r.shadows = 0.4
-        r.saturation = 0.25
+        r.contrast = 35
+        r.highlights = -60
+        r.shadows = 40
+        r.whites = 20
+        r.blacks = -15
+        r.curve = [CurvePoint(0, 0), CurvePoint(0.25, 0.2), CurvePoint(0.7, 0.78), CurvePoint(1, 1)]
+        r.perChannel = 60
+        r.toWhite = 40
+        r.gamutMap = 100
+        r.saturation = 25
+        r.vibrance = 20
+        r.mixer.bands[0] = MixerBand(hue: 30, saturation: -20, luminance: 10)
+        r.mixer.bands[5] = MixerBand(hue: -15, saturation: 40, luminance: -20)
+        r.grading.shadows = GradeWheel(hue: 220, saturation: 30, luminance: -10)
+        r.grading.highlights = GradeWheel(hue: 45, saturation: 25, luminance: 5)
         return r
     }()
-    public static let developParameters = DevelopParameters(
-        developRecipe, asShot: WhitePoint.d50, headroom: 2)
-    public static let develop = EvidenceCase(
-        name: "develop.process1-all-controls",
-        count: 4096, seed: 0xDE7E_1010, inputScale: 4,
-        reference: { Develop.apply($0, developParameters) },
-        outputSpace: .rec2020,
-        // Float32 log2 and exp2 against Double: still nothing visible.
-        maxMeanDeltaE: 0.005, maxP99DeltaE: 0.02)
+    public static let developRAW = DevelopParameters(developRecipe, asShot: WhitePoint.d50, headroom: 1, isRAW: true)
+    public static let developRAWHDR = DevelopParameters(developRecipe, asShot: WhitePoint.d50, headroom: 4, isRAW: true)
+    public static let developDeveloped = DevelopParameters(
+        developRecipe, asShot: WhitePoint.d65, headroom: 1, isRAW: false)
 
-    public static let all: [EvidenceCase] = [rec2020ToDisplayP3, present, decodeSRGB, develop]
+    // Float32 log2, exp2 and pow against Double, through CAM16 and a bisection: still nothing visible.
+    public static let develop = EvidenceCase(
+        name: "develop.raw-sdr-all-controls",
+        count: 4096, seed: 0xDE7E_1010, inputScale: 8,
+        reference: { Develop.apply($0, developRAW) },
+        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1)
+    public static let developHDR = EvidenceCase(
+        name: "develop.raw-hdr4-all-controls",
+        count: 4096, seed: 0xDE7E_1011, inputScale: 8,
+        reference: { Develop.apply($0, developRAWHDR) },
+        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1)
+    public static let developFile = EvidenceCase(
+        name: "develop.developed-file-all-controls",
+        count: 4096, seed: 0xDE7E_1012, inputScale: 1,
+        reference: { Develop.apply($0, developDeveloped) },
+        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1)
+
+    public static let all: [EvidenceCase] = [rec2020ToDisplayP3, present, decodeSRGB, develop, developHDR, developFile]
 
     public static func named(_ name: String) -> EvidenceCase? { all.first { $0.name == name } }
 }

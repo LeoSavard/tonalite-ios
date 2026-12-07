@@ -1,92 +1,214 @@
 // SPDX-License-Identifier: Apache-2.0
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
-// The develop step, process 1: the reference. Shaders/Develop.metal does exactly this, per pixel, and the Mac's
-// evidence holds the two together (docs/CI.md).
+// The develop step, process 1: Tonalité's core rendering (tonality-editor, shaders/client/develop.wgsl, DESIGN.md
+// §7), in double precision. Shaders/Develop.metal does exactly this per pixel, and the Mac's evidence holds the two
+// together (docs/CI.md). In order, on linear Rec. 2020:
 //
-// Linear Rec. 2020, scene-referred in; linear Rec. 2020, display-referred out (0 to the display's headroom):
-//   1. white balance: a 3×3 matrix (ChromaticAdaptation.rebalance);
-//   2. exposure: a gain of 2^stops;
-//   3. tone, on luminance only so colours keep their ratios: in stops from mid-grey (t), highlights and shadows add
-//      up to ±2 stops, weighted towards the bright (t from 0 to +4) and dark (t from −6 to 0) ends, then contrast
-//      scales t by 2^contrast;
-//   4. saturation: away from or towards the pixel's own luminance;
-//   5. the display map: luminance x → a·x / (1 + b·x), which keeps mid-grey and approaches the headroom
-//      (a placeholder tone curve until the owner chooses one by eye), then each channel limited to 0…headroom.
+//  1. white balance (a 3×3 matrix from the decoder's as-shot white to the chosen one) and exposure;
+//  2. the light: Highlights, Shadows and Contrast on each pixel's luminance, in stops from grey;
+//  3. a RAW: the look stage on the scene's light (the mixer's bands and Vibrance, in J, M, h), gamut compression;
+//  4. the tone map: a RAW's base curve (black and white points, logistic toe, straight segment and shoulder) or a
+//     developed file's levels, then the user's curve; luminance scaled, so hue is kept; a RAW's per-channel blend
+//     (the tone pad's X) and bright colours toward white (its Y);
+//  5. Saturation in OKLab; a developed file's mixer (OKLab) and Vibrance; colour grading;
+//  6. the output: Display P3, colour beyond it met at constant lightness and hue (a RAW) or clipped, limited to the
+//     screen's headroom.
+//
+// Not yet here, from Tonalité's core: Highlights by region (it needs the local-contrast map), Texture, Clarity,
+// Dehaze, masks, film, black and white, grain, lens corrections.
 
 import ColorScience
 import Foundation
 
-/// Rec. 2020's luminance weights (ITU-R BT.2020).
-public let rec2020Luma = SIMD3<Double>(0.2627, 0.6780, 0.0593)
-
-/// Mid-grey: 18 % reflectance.
-public let midGrey = 0.18
-
 /// Everything the develop step needs, worked out once per recipe (not per pixel).
-public struct DevelopParameters: Sendable, Hashable {
+public struct DevelopParameters: Sendable {
+    /// A RAW (scene-referred) rather than a developed file (JPEG, HEIC: already rendered by the camera).
+    public var isRAW: Bool
     public var whiteBalance: Matrix3
     public var gain: Double
-    public var contrastSlope: Double
-    public var highlights: Double
-    public var shadows: Double
+    /// Highlights' and Shadows' slope changes, and Contrast's slope less one.
+    public var lightH: Double
+    public var lightS: Double
+    public var lightK: Double
+    /// A RAW's base curve: black and white points (stops from grey), the toe's steepness and pivot.
+    public var black: Double
+    public var white: Double
+    public var toeK: Double
+    public var toePivot: Double
+    /// The screen's headroom over grey, in stops, and the white point it shifts the shoulder to (HDR).
+    public var headroomStops: Double
+    public var shoulderWhite: Double
+    /// A developed file's levels (−1…1) and shoulder knee.
+    public var levelsBlack: Double
+    public var levelsWhite: Double
+    public var knee: Double
+    /// The user's curve, `Tone.lutSize` entries.
+    public var curve: [Double]
+    public var perChannel: Double
+    public var toWhite: Double
+    public var gamutMap: Double
     public var saturation: Double
+    public var vibrance: Double
+    /// The mixer's bands: hue (radians), chroma factor less one, lightness.
+    public var mixer: [RGB]
+    public var mixerOn: Bool
+    /// The grading wheels' (a, b, lightness) shifts, shadows, midtones, highlights, global; their split.
+    public var grade: [RGB]
+    public var gradeOn: Bool
+    public var gradeMid: Double
+    public var gradeExponent: Double
+    /// The brightest the output may be, relative to SDR white: 1 for SDR, more on an HDR screen.
     public var headroom: Double
-    public var mapA: Double
-    public var mapB: Double
+    public var toDisplay: Matrix3
+    public var fromDisplay: Matrix3
 
     /// - Parameters:
     ///   - asShot: the white the decoder made neutral (CIRAWFilter's neutral chromaticity; D65 for other files).
-    ///   - headroom: the brightest the output may be, relative to SDR white: 1 for SDR, more on an HDR screen.
-    public init(_ recipe: EditRecipe, asShot: Chromaticity, headroom: Double) {
-        let target = recipe.whiteBalance?.chromaticity ?? asShot
+    ///   - headroom: the brightest the output may be, relative to SDR white.
+    ///   - isRAW: whether the source is scene-referred (a RAW through CIRAWFilter with its look off).
+    public init(_ r: EditRecipe, asShot: Chromaticity, headroom: Double, isRAW: Bool) {
+        self.isRAW = isRAW
+        let target = r.whiteBalance?.chromaticity ?? asShot
         whiteBalance = ChromaticAdaptation.rebalance(in: .rec2020, asShot: asShot, target: target)
-        gain = exp2(clamp(recipe.exposure, -5, 5))
-        contrastSlope = exp2(clamp(recipe.contrast, -1, 1))
-        highlights = clamp(recipe.highlights, -1, 1)
-        shadows = clamp(recipe.shadows, -1, 1)
-        saturation = 1 + clamp(recipe.saturation, -1, 1)
+        gain = exp2(clamp(r.exposure, -5, 5))
+        lightH = clamp(r.highlights, -100, 100) / 100 * Tone.lightSlopeRange
+        lightS = clamp(r.shadows, -100, 100) / 100 * Tone.lightSlopeRange
+        lightK = max(clamp(r.contrast, -70, 100) / 100 * Tone.lightContrastGain, -0.9)
+
         self.headroom = max(1, headroom)
-        // a·x / (1 + b·x) with f(midGrey) = midGrey and f(∞) = headroom.
-        mapB = 1 / (self.headroom - midGrey)
-        mapA = self.headroom * mapB
+        black = Tone.cameraBlackEV - clamp(r.blacks, -100, 100) / 100 * 3
+        white = Tone.cameraWhiteEV - clamp(r.whites, -100, 100) / 100 * 2
+        toeK = Tone.contrastScale
+        toePivot = Tone.pivot(black: black, white: white, k: toeK)
+        headroomStops = Tone.headroomStops + log2(self.headroom)
+        shoulderWhite = white + log2(self.headroom)
+        levelsBlack = clamp(r.blacks, -100, 100) / 100
+        levelsWhite = clamp(r.whites, -100, 100) / 100
+        knee = r.exposure > 0 ? clamp(1 - 0.3 * r.exposure, 0.4, 1) : 1
+        curve = Tone.curveLUT(r.curve)
+
+        perChannel = isRAW ? clamp(r.perChannel, 0, 100) / 100 : 0
+        toWhite = isRAW ? clamp(r.toWhite, 0, 100) / 100 : 0
+        gamutMap = isRAW ? clamp(r.gamutMap, 0, 100) / 100 : 0
+        saturation = clamp(r.saturation, -100, 100) / 100
+        vibrance = clamp(r.vibrance, -100, 100) / 100
+        mixer = r.mixer.bands.map {
+            RGB(clamp($0.hue, -100, 100) / 100 * 30 * .pi / 180, clamp($0.saturation, -100, 100) / 100,
+                clamp($0.luminance, -100, 100) / 100 * 0.15)
+        }
+        mixerOn = !r.mixer.isZero
+        let g = r.grading
+        grade = [g.shadows, g.midtones, g.highlights, g.global].map { w in
+            let c = clamp(w.saturation, 0, 100) / 100 * 0.06
+            let h = w.hue * .pi / 180
+            return RGB(c * cos(h), c * sin(h), clamp(w.luminance, -100, 100) / 100 * 0.15)
+        }
+        gradeOn = grade.contains { $0 != .zero }
+        gradeMid = 0.5 - clamp(g.balance, -100, 100) / 100 * 0.25
+        gradeExponent = 2 * pow(0.25, clamp(g.blending, 0, 100) / 100)
+
+        toDisplay = RGBColorSpace.rec2020.conversion(to: .displayP3)
+        fromDisplay = RGBColorSpace.displayP3.conversion(to: .rec2020)
     }
+
+    /// The display's white, encoded: where a developed file's shoulder lands.
+    public var encodedTop: Double { headroom <= 1 ? 1 : Tone.encode(headroom) }
 }
 
 public enum Develop {
-    /// One pixel, in double precision.
-    public static func apply(_ input: SIMD3<Double>, _ p: DevelopParameters) -> SIMD3<Double> {
-        var rgb = p.whiteBalance * input * p.gain
-
-        let y = dot(rec2020Luma, rgb)
-        if y > 1e-6 {
-            let t = log2(y / midGrey)
-            let shaped = t + 2 * p.highlights * smoothstep(0, 4, t) + 2 * p.shadows * (1 - smoothstep(-6, 0, t))
-            rgb *= midGrey * exp2(p.contrastSlope * shaped) / y
+    /// One pixel: linear Rec. 2020 in (scene-referred for a RAW), linear Rec. 2020 out (display-referred, 0 to the
+    /// headroom, within Display P3).
+    public static func apply(_ input: RGB, _ p: DevelopParameters) -> RGB {
+        var c = p.whiteBalance * input * p.gain
+        c = light(c, p)
+        if p.isRAW, p.mixerOn || p.vibrance != 0 {
+            c = ColourSteps.sceneLook(c, p.mixer, bandsOn: p.mixerOn, vibrance: p.vibrance)
         }
-
-        let y2 = dot(rec2020Luma, rgb)
-        rgb = SIMD3(repeating: y2) + p.saturation * (rgb - SIMD3(repeating: y2))
-
-        let y3 = dot(rec2020Luma, rgb)
-        if y3 > 1e-6 {
-            rgb *= (p.mapA * y3 / (1 + p.mapB * y3)) / y3
+        var e: Double
+        if p.isRAW {
+            c = ColourSteps.gamutCompress(c)
+            let y = dot(c, luma2020)
+            e = y <= 1e-10 ? 0 : rawCurve(log2(y / 0.18), p)
+        } else {
+            e = displayCurve(c, p)
         }
-        return SIMD3(clamp(rgb.x, 0, p.headroom), clamp(rgb.y, 0, p.headroom), clamp(rgb.z, 0, p.headroom))
+        e = Tone.sample(p.curve, e)
+        let before = c
+        c = toneApply(c, e, developed: !p.isRAW)
+        if p.perChannel > 0 {
+            let lowest = 0.18 * exp2(p.black - 4)
+            let x = RGB(
+                log2(max(before.x, lowest) / 0.18), log2(max(before.y, lowest) / 0.18),
+                log2(max(before.z, lowest) / 0.18))
+            let o = RGB(
+                Tone.decode(Tone.sample(p.curve, rawCurve(x.x, p))),
+                Tone.decode(Tone.sample(p.curve, rawCurve(x.y, p))),
+                Tone.decode(Tone.sample(p.curve, rawCurve(x.z, p))))
+            c = mix(c, ColourSteps.hueHold(before, o), p.perChannel)
+        }
+        c = ColourSteps.toWhite(c, p.toWhite)
+        c = ColourSteps.saturate(c, p.saturation)
+        if !p.isRAW, p.mixerOn { c = ColourSteps.mixerOKLab(c, p.mixer) }
+        if !p.isRAW, p.vibrance != 0 { c = ColourSteps.sceneLook(c, p.mixer, bandsOn: false, vibrance: p.vibrance) }
+        if p.gradeOn { c = ColourSteps.grade(c, p.grade, mid: p.gradeMid, exponent: p.gradeExponent) }
+        return output(c, p)
     }
 
-    /// The tone step's curve alone, in stops from mid-grey: what the luminance of a pixel `t` stops from mid-grey
-    /// becomes (before the display map). For tests and, later, a curve display.
-    public static func toneStops(_ t: Double, _ p: DevelopParameters) -> Double {
-        p.contrastSlope * (t + 2 * p.highlights * smoothstep(0, 4, t) + 2 * p.shadows * (1 - smoothstep(-6, 0, t)))
+    /// The light stage: a new luminance, the colour's ratios kept.
+    static func light(_ c: RGB, _ p: DevelopParameters) -> RGB {
+        if p.lightH == 0, p.lightS == 0, p.lightK == 0 { return c }
+        let y = dot(c, luma2020)
+        if y <= 1e-10 { return c }
+        let u = log2(y / 0.18)
+        let v = Tone.lightStops(u, h: p.lightH, s: p.lightS, k: p.lightK)
+        return c * exp2(v - u)
     }
-}
 
-@inline(__always) func dot(_ a: SIMD3<Double>, _ b: SIMD3<Double>) -> Double { (a * b).sum() }
+    /// A RAW's base curve: the encoded value it gives light `u` stops from grey.
+    public static func rawCurve(_ u: Double, _ p: DevelopParameters) -> Double {
+        if u >= 0 {
+            return Tone.encode(0.18 * exp2(Tone.straightStops(
+                u, white: p.shoulderWhite, order: Tone.shoulderOrder, headroom: p.headroomStops)))
+        }
+        let x = clamp((u - p.black) / (p.white - p.black), 0, 1)
+        return Tone.normalized(x, p.toeK, p.toePivot)
+    }
 
-@inline(__always) func clamp(_ x: Double, _ lo: Double, _ hi: Double) -> Double { min(max(x, lo), hi) }
+    /// A developed file's tones: its own encoded luminance, a shoulder when exposure pushes it past white, levels.
+    static func displayCurve(_ c: RGB, _ p: DevelopParameters) -> Double {
+        let y = max(dot(c, luma2020), 0)
+        var e = Tone.encode(y)
+        let top = p.encodedTop
+        if e > p.knee {
+            e = p.knee < top ? p.knee + (top - p.knee) * (1 - exp((p.knee - e) / (top - p.knee))) : top
+        }
+        let inLo = max(-p.levelsBlack, 0) * Tone.blacksRange
+        let outLo = max(p.levelsBlack, 0) * Tone.blacksRange
+        let inHi = 1 - max(p.levelsWhite, 0) * Tone.whitesRange
+        let outHi = 1 + min(p.levelsWhite, 0) * Tone.whitesRange
+        let x = (e - inLo) / (inHi - inLo)
+        if x > 1, p.headroom > 1 {
+            // Past SDR white on an HDR screen: what the file holds above it, at its own slope, up to the screen.
+            return min(outHi + (x - 1) * (inHi - inLo), top)
+        }
+        return outLo + (outHi - outLo) * clamp(x, 0, 1)
+    }
 
-/// Metal's smoothstep: 0 below `e0`, 1 above `e1`, a cubic between. `e0 < e1`, as Metal requires.
-@inline(__always) public func smoothstep(_ e0: Double, _ e1: Double, _ x: Double) -> Double {
-    let t = clamp((x - e0) / (e1 - e0), 0, 1)
-    return t * t * (3 - 2 * t)
+    /// `c` scaled to the luminance the curves settled on, `e` encoded.
+    static func toneApply(_ c: RGB, _ e: Double, developed: Bool) -> RGB {
+        let yOut = Tone.decode(e)
+        let y = dot(c, luma2020)
+        if y <= 1e-10 { return developed ? RGB(repeating: yOut) : .zero }
+        return c * (yOut / y)
+    }
+
+    /// To Display P3, colour beyond it met (a RAW) or clipped, limited to the headroom, and back to Rec. 2020.
+    static func output(_ c: RGB, _ p: DevelopParameters) -> RGB {
+        var d = p.toDisplay * c
+        if p.gamutMap > 0 {
+            d = ColourSteps.gamutMapJMh(c, toDisplay: p.toDisplay, amount: p.gamutMap, ceiling: p.headroom)
+        }
+        d = RGB(clamp(d.x, 0, p.headroom), clamp(d.y, 0, p.headroom), clamp(d.z, 0, p.headroom))
+        return p.fromDisplay * d
+    }
 }

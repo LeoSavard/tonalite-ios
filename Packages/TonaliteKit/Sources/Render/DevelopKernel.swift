@@ -3,27 +3,44 @@
 // The develop step on the GPU (Shaders/Develop.metal), from the same parameters as its reference (Develop.apply).
 
 #if canImport(Metal)
+import ColorScience
 import Develop
 import Metal
 
 public final class DevelopKernel {
     private let pipeline: MTLComputePipelineState
+    private let device: MTLDevice
+    /// The user's curve as a buffer (16 KB: past what setBytes may carry), kept while the curve doesn't change.
+    private var lutBuffer: MTLBuffer?
+    private var lutCurve: [Double] = []
 
     public init(gpu: GPU) throws {
         pipeline = try gpu.pipeline("develop_image")
+        device = gpu.device
+    }
+
+    private func lut(for curve: [Double]) -> MTLBuffer? {
+        if let lutBuffer, curve == lutCurve { return lutBuffer }
+        let floats = curve.map(Float.init)
+        lutBuffer = floats.withUnsafeBytes {
+            device.makeBuffer(bytes: $0.baseAddress!, length: $0.count, options: .storageModeShared)
+        }
+        lutCurve = curve
+        return lutBuffer
     }
 
     /// Develops `source` into `destination` (the same size).
     public func encode(
         into commands: MTLCommandBuffer, source: MTLTexture, destination: MTLTexture, parameters: DevelopParameters
     ) {
-        guard let encoder = commands.makeComputeCommandEncoder() else { return }
+        guard let lut = lut(for: parameters.curve), let encoder = commands.makeComputeCommandEncoder() else { return }
         var uniforms = DevelopUniforms(parameters)
         encoder.label = "develop"
         encoder.setComputePipelineState(pipeline)
         encoder.setTexture(source, index: 0)
         encoder.setTexture(destination, index: 1)
         encoder.setBytes(&uniforms, length: MemoryLayout<DevelopUniforms>.stride, index: 0)
+        encoder.setBuffer(lut, offset: 0, index: 1)
         let w = pipeline.threadExecutionWidth
         let h = max(1, pipeline.maxTotalThreadsPerThreadgroup / w)
         encoder.dispatchThreads(
@@ -33,33 +50,46 @@ public final class DevelopKernel {
     }
 }
 
-/// Mirrors `DevelopUniforms` in Develop.metal: three float4, then eight floats (80 bytes).
+/// Mirrors `DevelopUniforms` in Develop.metal: float4s only, so Swift and Metal agree on the layout.
 struct DevelopUniforms {
-    var wb0: SIMD4<Float>
-    var wb1: SIMD4<Float>
-    var wb2: SIMD4<Float>
-    var gain: Float
-    var contrastSlope: Float
-    var highlights: Float
-    var shadows: Float
-    var saturation: Float
-    var headroom: Float
-    var mapA: Float
-    var mapB: Float
+    typealias F4 = SIMD4<Float>
+    var wb: (F4, F4, F4)
+    var toDisplay: (F4, F4, F4)
+    var fromDisplay: (F4, F4, F4)
+    var light: F4
+    var toe: F4
+    var shoulder: F4
+    var levels: F4
+    var look: F4
+    var flags: F4
+    var gradeSplit: F4
+    var mixer: (F4, F4, F4, F4, F4, F4, F4, F4)
+    var grade: (F4, F4, F4, F4)
 
     init(_ p: DevelopParameters) {
-        let c = p.whiteBalance.transposed.rows
-        wb0 = SIMD4(Float(c.0.x), Float(c.0.y), Float(c.0.z), 0)
-        wb1 = SIMD4(Float(c.1.x), Float(c.1.y), Float(c.1.z), 0)
-        wb2 = SIMD4(Float(c.2.x), Float(c.2.y), Float(c.2.z), 0)
-        gain = Float(p.gain)
-        contrastSlope = Float(p.contrastSlope)
-        highlights = Float(p.highlights)
-        shadows = Float(p.shadows)
-        saturation = Float(p.saturation)
-        headroom = Float(p.headroom)
-        mapA = Float(p.mapA)
-        mapB = Float(p.mapB)
+        func columns(_ m: Matrix3) -> (F4, F4, F4) {
+            let c = m.transposed.rows
+            return (F4(c.0), F4(c.1), F4(c.2))
+        }
+        func f4(_ v: SIMD3<Double>) -> F4 { F4(Float(v.x), Float(v.y), Float(v.z), 0) }
+        wb = columns(p.whiteBalance)
+        toDisplay = columns(p.toDisplay)
+        fromDisplay = columns(p.fromDisplay)
+        light = F4(Float(p.lightH), Float(p.lightS), Float(p.lightK), Float(p.gain))
+        toe = F4(Float(p.black), Float(p.white), Float(p.toeK), Float(p.toePivot))
+        shoulder = F4(Float(p.headroomStops), Float(p.shoulderWhite), Float(p.headroom), Float(p.encodedTop))
+        levels = F4(Float(p.levelsBlack), Float(p.levelsWhite), Float(p.knee), p.isRAW ? 1 : 0)
+        look = F4(Float(p.perChannel), Float(p.toWhite), Float(p.gamutMap), Float(p.saturation))
+        flags = F4(Float(p.vibrance), p.mixerOn ? 1 : 0, p.gradeOn ? 1 : 0, 0)
+        gradeSplit = F4(Float(p.gradeMid), Float(p.gradeExponent), 0, 0)
+        let m = p.mixer.map(f4)
+        mixer = (m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7])
+        let g = p.grade.map(f4)
+        grade = (g[0], g[1], g[2], g[3])
     }
+}
+
+private extension SIMD4 where Scalar == Float {
+    init(_ v: SIMD3<Double>) { self.init(Float(v.x), Float(v.y), Float(v.z), 0) }
 }
 #endif

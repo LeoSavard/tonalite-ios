@@ -1,54 +1,409 @@
 // SPDX-License-Identifier: Apache-2.0
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
-// The develop step, process 1. Reference: Develop.apply (Sources/Develop/Develop.swift); keep the two identical.
+// The develop step, process 1: Tonalité's core rendering. Reference: Sources/Develop (Develop.swift, Tone.swift,
+// Colour.swift), which describes each step; keep the two identical. Ported from Tonalité's WGSL (tonality-editor,
+// shaders/develop/*.wgsl and shaders/common/*.wgsl, the owner's Apache-2.0 work).
 
 #include <metal_stdlib>
 using namespace metal;
 
 struct DevelopUniforms {
-    float4 wb0, wb1, wb2;   // the white balance matrix's columns (w unused)
-    float gain;
-    float contrastSlope;
-    float highlights;
-    float shadows;
-    float saturation;
-    float headroom;
-    float mapA;
-    float mapB;
+    float4 wb[3];         // white balance, columns
+    float4 toDisplay[3];  // Rec. 2020 → Display P3, columns
+    float4 fromDisplay[3];
+    float4 light;         // Highlights, Shadows, Contrast − 1, exposure gain
+    float4 toe;           // black, white (stops from grey), steepness, pivot
+    float4 shoulder;      // headroom over grey (stops), shoulder's white, headroom, encoded top
+    float4 levels;        // developed: black, white (−1…1), knee; w: 1 for a RAW
+    float4 look;          // per channel, to white, gamut map, saturation
+    float4 flags;         // vibrance, mixer on, grading on, unused
+    float4 gradeSplit;    // crossover, exponent
+    float4 mixer[8];      // hue (radians), chroma − 1, lightness
+    float4 grade[4];      // a, b, lightness: shadows, midtones, highlights, global
 };
 
-constant float3 kLuma = float3(0.2627f, 0.6780f, 0.0593f);
-constant float kMidGrey = 0.18f;
+constant float3 kLuma = float3(0.2627002120f, 0.6779980715f, 0.0593017165f);
+constant float kTau = 6.283185307f;
+constant float kPi = 3.141592654f;
+constant float kHeadroomStops = 2.47393119f;
+constant int kLutSize = 4096;
 
-static float3 develop(float3 rgb, constant DevelopUniforms &u) {
-    rgb = float3x3(u.wb0.xyz, u.wb1.xyz, u.wb2.xyz) * rgb * u.gain;
+static float3x3 mat(constant float4 *c) { return float3x3(c[0].xyz, c[1].xyz, c[2].xyz); }
+static float sgn(float x) { return x > 0.0f ? 1.0f : (x < 0.0f ? -1.0f : 0.0f); }
 
-    const float y = dot(kLuma, rgb);
-    if (y > 1e-6f) {
-        const float t = log2(y / kMidGrey);
-        const float shaped = t + 2.0f * u.highlights * smoothstep(0.0f, 4.0f, t)
-            + 2.0f * u.shadows * (1.0f - smoothstep(-6.0f, 0.0f, t));
-        rgb *= kMidGrey * exp2(u.contrastSlope * shaped) / y;
+// MARK: Transfer, extended past 1
+
+static float encode1(float y) {
+    if (y <= 0.0f) { return 0.0f; }
+    return y <= 0.0031308f ? 12.92f * y : 1.055f * pow(y, 1.0f / 2.4f) - 0.055f;
+}
+
+static float decode1(float e) {
+    if (e <= 0.0f) { return 0.0f; }
+    return e <= 0.04045f ? e / 12.92f : pow((e + 0.055f) / 1.055f, 2.4f);
+}
+
+// MARK: OKLab on linear Rec. 2020
+
+static float3 toOKLab(float3 c) {
+    const float3 l0 = float3(0.6166884418f, 0.3601590705f, 0.0230432935f);
+    const float3 l1 = float3(0.2651401962f, 0.6358564847f, 0.0990302336f);
+    const float3 l2 = float3(0.1001506451f, 0.2040043234f, 0.6963246774f);
+    const float l = sgn(dot(l0, c)) * pow(abs(dot(l0, c)), 1.0f / 3.0f);
+    const float m = sgn(dot(l1, c)) * pow(abs(dot(l1, c)), 1.0f / 3.0f);
+    const float s = sgn(dot(l2, c)) * pow(abs(dot(l2, c)), 1.0f / 3.0f);
+    return float3(
+        0.2104542553f * l + 0.7936177850f * m - 0.0040720468f * s,
+        1.9779984951f * l - 2.4285922050f * m + 0.4505937099f * s,
+        0.0259040371f * l + 0.7827717662f * m - 0.8086757660f * s);
+}
+
+static float3 fromOKLab(float3 lab) {
+    const float l = lab.x + 0.3963377774f * lab.y + 0.2158037573f * lab.z;
+    const float m = lab.x - 0.1055613458f * lab.y - 0.0638541728f * lab.z;
+    const float s = lab.x - 0.0894841775f * lab.y - 1.2914855480f * lab.z;
+    const float3 lms = float3(l * l * l, m * m * m, s * s * s);
+    return float3(
+        dot(float3(2.1401404110f, -1.2463559505f, 0.1064317259f), lms),
+        dot(float3(-0.8848324528f, 2.1631727207f, -0.2783615921f), lms),
+        dot(float3(-0.0485790580f, -0.4544909080f, 1.5023562946f), lms));
+}
+
+// MARK: J, M, h (CAM16)
+
+constant float kFL = 0.464159067f;
+constant float kFL4 = 0.825404267f;
+constant float kAW = 31.739314277f;
+constant float kNBB = 1.000304005f;
+constant float kCZ = 1.137056021f;
+constant float kNC = 0.900000000f;
+constant float kTK = 0.895217885f;
+
+static float jmhAdapt(float x) {
+    const float t = pow(kFL * abs(x) / 100.0f, 0.42f);
+    return sgn(x) * 400.0f * t / (t + 27.13f) + 0.1f;
+}
+
+static float jmhUnadapt(float y) {
+    const float v = y - 0.1f;
+    const float a = min(abs(v), 399.999f);
+    return sgn(v) * (100.0f / kFL) * pow(27.13f * a / (400.0f - a), 1.0f / 0.42f);
+}
+
+static float3 toJMh(float3 c) {
+    const float3 i = float3(
+        dot(float3(43.709755436f, 50.987830805f, 5.302413761f), c),
+        dot(float3(15.444390512f, 76.900909283f, 7.654700208f), c),
+        dot(float3(1.063189878f, 5.497354400f, 93.439455725f), c));
+    const float3 ra = float3(jmhAdapt(i.x), jmhAdapt(i.y), jmhAdapt(i.z));
+    const float a = ra.x - 12.0f * ra.y / 11.0f + ra.z / 11.0f;
+    const float b = (ra.x + ra.y - 2.0f * ra.z) / 9.0f;
+    const float h = atan2(b, a);
+    const float bigA = (2.0f * ra.x + ra.y + ra.z / 20.0f - 0.305f) * kNBB;
+    const float j = 100.0f * pow(max(bigA / kAW, 0.0f), kCZ);
+    const float et = 0.25f * (cos(h + 2.0f) + 3.8f);
+    const float t = (50000.0f / 13.0f * kNC * kNBB * et * sqrt(a * a + b * b)) / (ra.x + ra.y + 21.0f / 20.0f * ra.z);
+    const float chroma = pow(max(t, 0.0f), 0.9f) * sqrt(j / 100.0f) * kTK;
+    return float3(j, chroma * kFL4, h);
+}
+
+static float3 fromJMh(float3 jmh) {
+    const float j = jmh.x;
+    if (j <= 0.0f) { return float3(0.0f); }
+    const float chroma = max(jmh.y, 0.0f) / kFL4;
+    const float t = pow(chroma / (sqrt(j / 100.0f) * kTK), 1.0f / 0.9f);
+    const float bigA = kAW * pow(j / 100.0f, 1.0f / kCZ);
+    const float p2 = bigA / kNBB + 0.305f;
+    const float p3 = 21.0f / 20.0f;
+    float a = 0.0f, b = 0.0f;
+    if (t > 0.0f) {
+        const float et = 0.25f * (cos(jmh.z + 2.0f) + 3.8f);
+        const float p1 = 50000.0f / 13.0f * kNC * kNBB * et / t;
+        const float s = sin(jmh.z), co = cos(jmh.z);
+        if (abs(s) >= abs(co)) {
+            b = p2 * (2.0f + p3) * (460.0f / 1403.0f)
+                / (p1 / s + (2.0f + p3) * (220.0f / 1403.0f) * (co / s) - 27.0f / 1403.0f + p3 * (6300.0f / 1403.0f));
+            a = b * co / s;
+        } else {
+            a = p2 * (2.0f + p3) * (460.0f / 1403.0f)
+                / (p1 / co + (2.0f + p3) * (220.0f / 1403.0f) - (27.0f / 1403.0f - p3 * (6300.0f / 1403.0f)) * (s / co));
+            b = a * s / co;
+        }
     }
+    const float3 ra = float3(
+        (460.0f * p2 + 451.0f * a + 288.0f * b) / 1403.0f,
+        (460.0f * p2 - 891.0f * a - 261.0f * b) / 1403.0f,
+        (460.0f * p2 - 220.0f * a - 6300.0f * b) / 1403.0f);
+    const float3 rgb = float3(jmhUnadapt(ra.x), jmhUnadapt(ra.y), jmhUnadapt(ra.z));
+    return float3(
+        dot(float3(0.029877755f, -0.019804712f, -0.000073043f), rgb),
+        dot(float3(-0.006001806f, 0.017058695f, -0.001056889f), rgb),
+        dot(float3(0.000013146f, -0.000778274f, 0.010765129f), rgb));
+}
 
-    const float y2 = dot(kLuma, rgb);
-    rgb = y2 + u.saturation * (rgb - y2);
+// MARK: Steps
 
-    const float y3 = dot(kLuma, rgb);
-    if (y3 > 1e-6f) {
-        rgb *= (u.mapA * y3 / (1.0f + u.mapB * y3)) / y3;
+static float gcCurve(float d, float lim, float thr) {
+    if (d < thr) { return d; }
+    const float scl = (lim - thr) / pow(pow((1.0f - thr) / (lim - thr), -1.2f) - 1.0f, 1.0f / 1.2f);
+    const float nd = (d - thr) / scl;
+    return thr + scl * nd / pow(1.0f + pow(nd, 1.2f), 1.0f / 1.2f);
+}
+
+static float3 gamutCompress(float3 c) {
+    const float3x3 toAP1 = float3x3(
+        float3(0.9748949779f, 0.0021795628f, 0.0047972397f),
+        float3(0.0195991086f, 0.9955354689f, 0.0245320167f),
+        float3(0.0055059135f, 0.0022849683f, 0.9706707437f));
+    const float3x3 fromAP1 = float3x3(
+        float3(1.0258247477f, -0.0022343695f, -0.0050133515f),
+        float3(-0.0200531909f, 1.0045865019f, -0.0252900718f),
+        float3(-0.0057715569f, -0.0023521324f, 1.0303034232f));
+    const float3 ap = toAP1 * c;
+    const float ach = max(ap.x, max(ap.y, ap.z));
+    if (ach <= 0.0f) { return float3(0.0f); }
+    const float3 d = (float3(ach) - ap) / ach;
+    const float3 cd = float3(gcCurve(d.x, 1.147f, 0.815f), gcCurve(d.y, 1.264f, 0.803f), gcCurve(d.z, 1.312f, 0.880f));
+    return fromAP1 * (float3(ach) - cd * ach);
+}
+
+static float3 bandBlend(float h, constant float *centres, constant float4 *bands) {
+    for (int i = 0; i < 8; i++) {
+        const int j = (i + 1) % 8;
+        const float c0 = centres[i];
+        float c1 = centres[j];
+        float hh = h;
+        if (j == 0) {
+            c1 += kTau;
+            if (hh < c0) { hh += kTau; }
+        }
+        if (hh >= c0 && hh < c1) {
+            const float t = (hh - c0) / (c1 - c0);
+            const float w0 = 0.5f + 0.5f * cos(kPi * t);
+            return w0 * bands[i].xyz + (1.0f - w0) * bands[j].xyz;
+        }
     }
-    return clamp(rgb, 0.0f, u.headroom);
+    return float3(0.0f);
+}
+
+constant float kOKLabCentres[8] = { 0.436f, 0.960f, 1.745f, 2.443f, 3.403f, 4.538f, 5.149f, 5.760f };
+constant float kJMhCentres[8] = { 0.401029f, 0.913919f, 1.745626f, 2.468817f, 3.425141f, 4.601849f, 5.237861f, 5.839686f };
+
+static float3 mixerOKLab(float3 c, constant float4 *bands) {
+    const float3 lab = toOKLab(c);
+    const float chroma = length(lab.yz);
+    if (chroma < 1e-5f) { return c; }
+    float h = atan2(lab.z, lab.y);
+    if (h < 0.0f) { h += kTau; }
+    const float3 adj = bandBlend(h, kOKLabCentres, bands);
+    const float g = smoothstep(0.02f, 0.08f, chroma);
+    const float hue = h + adj.x * g;
+    const float nc = chroma * max(1.0f + adj.y * g, 0.0f);
+    return fromOKLab(float3(lab.x + adj.z * g, nc * cos(hue), nc * sin(hue)));
+}
+
+static float3 sceneLook(float3 c, constant float4 *bands, bool bandsOn, float vibrance) {
+    const float3 jmh = toJMh(c);
+    if (jmh.y < 1e-4f) { return c; }
+    float h = jmh.z;
+    if (h < 0.0f) { h += kTau; }
+    float j2 = jmh.x, m2 = jmh.y, h2 = h;
+    if (bandsOn) {
+        const float3 adj = bandBlend(h, kJMhCentres, bands);
+        const float g = smoothstep(3.0f, 12.0f, jmh.y);
+        h2 = h + adj.x * g;
+        m2 = jmh.y * max(1.0f + adj.y * g, 0.0f);
+        j2 = max(jmh.x + adj.z * 100.0f * g, 0.0f);
+    }
+    if (vibrance != 0.0f) {
+        const float weak = 1.0f - smoothstep(0.0f, 40.0f, m2);
+        m2 = m2 * max(1.0f + 0.6f * vibrance * weak, 0.0f);
+    }
+    return fromJMh(float3(j2, m2, h2));
+}
+
+static float3 toWhite(float3 c, float amount) {
+    if (amount <= 0.0f) { return c; }
+    const float3 jmh = toJMh(c);
+    const float up = smoothstep(0.62f, 0.98f, jmh.x / 100.0f);
+    if (up <= 0.0f) { return c; }
+    return fromJMh(float3(jmh.x, jmh.y * (1.0f - amount * up), jmh.z));
+}
+
+static float3 saturate(float3 c, float amount) {
+    if (amount == 0.0f) { return c; }
+    const float3 lab = toOKLab(c);
+    return fromOKLab(float3(lab.x, lab.yz * max(1.0f + amount, 0.0f)));
+}
+
+static float3 colorGrade(float3 c, constant DevelopUniforms &u) {
+    float3 lab = toOKLab(c);
+    const float l = clamp(lab.x, 0.0f, 1.0f);
+    const float m = clamp(u.gradeSplit.x, 0.05f, 0.95f);
+    const float s = pow(clamp(1.0f - l / m, 0.0f, 1.0f), u.gradeSplit.y);
+    const float h = pow(clamp((l - m) / (1.0f - m), 0.0f, 1.0f), u.gradeSplit.y);
+    const float3 shift = s * u.grade[0].xyz + (1.0f - s - h) * u.grade[1].xyz + h * u.grade[2].xyz + u.grade[3].xyz;
+    lab.x = max(lab.x + shift.z, 0.0f);
+    lab = float3(lab.x, lab.y + shift.x, lab.z + shift.y);
+    return fromOKLab(lab);
+}
+
+static float3 hueHold(float3 c, float3 o) {
+    const float hi = max(c.x, max(c.y, c.z));
+    const float lo = min(c.x, min(c.y, c.z));
+    if (hi - lo < 1e-7f) { return o; }
+    const float ohi = max(o.x, max(o.y, o.z));
+    const float olo = min(o.x, min(o.y, o.z));
+    return float3(olo) + (ohi - olo) * (c - float3(lo)) / (hi - lo);
+}
+
+static bool fits(float3 d, float ceiling) {
+    return all(d >= float3(-1e-4f)) && all(d <= float3(ceiling + 1e-4f));
+}
+
+static float3 gamutMapJMh(float3 c, float3x3 toDisplay, float amount, float ceiling) {
+    const float3 jmh = toJMh(c);
+    if (jmh.y <= 1e-4f) { return toDisplay * c; }
+    const float3 grey = toDisplay * fromJMh(float3(jmh.x, 0.0f, jmh.z));
+    if (!fits(grey, ceiling)) { return grey; }
+    float hi = max(jmh.y * 2.0f, 1.0f);
+    for (int i = 0; i < 6; i++) {
+        if (!fits(toDisplay * fromJMh(float3(jmh.x, hi, jmh.z)), ceiling)) { break; }
+        hi = hi * 2.0f;
+    }
+    float lo = 0.0f;
+    for (int i = 0; i < 14; i++) {
+        const float mid = 0.5f * (lo + hi);
+        if (fits(toDisplay * fromJMh(float3(jmh.x, mid, jmh.z)), ceiling)) { lo = mid; } else { hi = mid; }
+    }
+    const float edge = max(lo, 1e-6f);
+    const float r = jmh.y / edge;
+    const float k = 1.0f - 0.25f * min(amount, 1.0f);
+    float r2 = r;
+    if (r > k) { r2 = k + (1.0f - k) * tanh(min((r - k) / (1.0f - k), 10.0f)); }
+    return toDisplay * fromJMh(float3(jmh.x, r2 * edge, jmh.z));
+}
+
+// MARK: Tone
+
+static float ramp(float t) {
+    const float x = clamp(t, 0.0f, 1.0f);
+    return x * x * x * (1.0f - 0.5f * x) + max(t - 1.0f, 0.0f);
+}
+
+static float3 lightApply(float3 c, float4 light) {
+    if (light.x == 0.0f && light.y == 0.0f && light.z == 0.0f) { return c; }
+    const float y = dot(c, kLuma);
+    if (y <= 1e-10f) { return c; }
+    const float u = log2(y / 0.18f);
+    const float v = (1.0f + light.z) * (u + light.x * ramp(u - 0.5f) + light.y * ramp(-u - 0.5f));
+    return c * exp2(v - u);
+}
+
+static float logistic(float x, float k, float p) { return 1.0f / (1.0f + exp(-k * (x - p))); }
+
+static float straightStops(float u, float white, float headroom) {
+    const float w = max(white, 1e-6f);
+    if (w <= headroom) { return u; }
+    const float n = 3.0f;
+    const float k = clamp((n * headroom - w) / (n - 1.0f), 0.0f, headroom);
+    if (u <= k) { return u; }
+    if (u >= w) { return headroom; }
+    const float t = (u - k) / (w - k);
+    return k + (headroom - k) * (1.0f - pow(1.0f - t, n));
+}
+
+static float rawCurve(float u, constant DevelopUniforms &u_) {
+    if (u >= 0.0f) { return encode1(0.18f * exp2(straightStops(u, u_.shoulder.y, u_.shoulder.x))); }
+    const float x = clamp((u - u_.toe.x) / (u_.toe.y - u_.toe.x), 0.0f, 1.0f);
+    const float s0 = logistic(0.0f, u_.toe.z, u_.toe.w);
+    const float s1 = logistic(1.0f, u_.toe.z, u_.toe.w);
+    return (logistic(x, u_.toe.z, u_.toe.w) - s0) / (s1 - s0);
+}
+
+static float displayCurve(float3 c, constant DevelopUniforms &u) {
+    const float y = max(dot(c, kLuma), 0.0f);
+    float e = encode1(y);
+    const float top = u.shoulder.w;
+    const float knee = u.levels.z;
+    if (e > knee) {
+        e = knee < top ? knee + (top - knee) * (1.0f - exp((knee - e) / (top - knee))) : top;
+    }
+    const float inLo = max(-u.levels.x, 0.0f) * 0.1f;
+    const float outLo = max(u.levels.x, 0.0f) * 0.1f;
+    const float inHi = 1.0f - max(u.levels.y, 0.0f) * 0.2f;
+    const float outHi = 1.0f + min(u.levels.y, 0.0f) * 0.2f;
+    const float x = (e - inLo) / (inHi - inLo);
+    if (x > 1.0f && u.shoulder.z > 1.0f) { return min(outHi + (x - 1.0f) * (inHi - inLo), top); }
+    return outLo + (outHi - outLo) * clamp(x, 0.0f, 1.0f);
+}
+
+static float curveSample(constant float *lut, float v) {
+    if (v > 1.0f) { return lut[kLutSize - 1] + (v - 1.0f); }
+    const float f = clamp(v, 0.0f, 1.0f) * float(kLutSize - 1);
+    const int i0 = min(int(floor(f)), kLutSize - 1);
+    const int i1 = min(i0 + 1, kLutSize - 1);
+    return mix(lut[i0], lut[i1], f - floor(f));
+}
+
+static float3 toneApply(float3 c, float e, bool developed) {
+    const float yOut = decode1(e);
+    const float y = dot(c, kLuma);
+    if (y <= 1e-10f) { return developed ? float3(yOut) : float3(0.0f); }
+    return c * (yOut / y);
+}
+
+// MARK: The step
+
+static float3 develop(float3 input, constant DevelopUniforms &u, constant float *lut) {
+    const bool raw = u.levels.w > 0.5f;
+    const bool mixerOn = u.flags.y > 0.5f;
+    const float vibrance = u.flags.x;
+    float3 c = mat(u.wb) * input * u.light.w;
+    c = lightApply(c, u.light);
+    if (raw && (mixerOn || vibrance != 0.0f)) { c = sceneLook(c, u.mixer, mixerOn, vibrance); }
+    float e;
+    if (raw) {
+        c = gamutCompress(c);
+        const float y = dot(c, kLuma);
+        e = y <= 1e-10f ? 0.0f : rawCurve(log2(y / 0.18f), u);
+    } else {
+        e = displayCurve(c, u);
+    }
+    e = curveSample(lut, e);
+    const float3 before = c;
+    c = toneApply(c, e, !raw);
+    if (u.look.x > 0.0f) {
+        const float lowest = 0.18f * exp2(u.toe.x - 4.0f);
+        const float3 x = log2(max(before, float3(lowest)) / 0.18f);
+        const float3 o = float3(
+            decode1(curveSample(lut, rawCurve(x.x, u))),
+            decode1(curveSample(lut, rawCurve(x.y, u))),
+            decode1(curveSample(lut, rawCurve(x.z, u))));
+        c = mix(c, hueHold(before, o), u.look.x);
+    }
+    c = toWhite(c, u.look.y);
+    c = saturate(c, u.look.w);
+    if (!raw && mixerOn) { c = mixerOKLab(c, u.mixer); }
+    if (!raw && vibrance != 0.0f) { c = sceneLook(c, u.mixer, false, vibrance); }
+    if (u.flags.z > 0.5f) { c = colorGrade(c, u); }
+
+    const float3x3 toDisplay = mat(u.toDisplay);
+    const float headroom = u.shoulder.z;
+    float3 d = u.look.z > 0.0f ? gamutMapJMh(c, toDisplay, u.look.z, headroom) : toDisplay * c;
+    d = clamp(d, 0.0f, headroom);
+    return mat(u.fromDisplay) * d;
 }
 
 kernel void develop_image(
     texture2d<float, access::read> src [[texture(0)]],
     texture2d<float, access::write> dst [[texture(1)]],
     constant DevelopUniforms &u [[buffer(0)]],
+    constant float *lut [[buffer(1)]],
     uint2 gid [[thread_position_in_grid]])
 {
     if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) {
         return;
     }
-    dst.write(float4(develop(src.read(gid).rgb, u), 1.0f), gid);
+    dst.write(float4(develop(src.read(gid).rgb, u, lut), 1.0f), gid);
 }

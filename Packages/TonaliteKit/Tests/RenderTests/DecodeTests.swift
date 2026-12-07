@@ -110,7 +110,7 @@ extension RenderTests {
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
         ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
         let topLeft = rgba[4 * (2 * w + 2)], bottomRight = rgba[4 * ((h - 3) * w + w - 3)]
-        let sdr = DevelopParameters(recipe, asShot: WhitePoint.d65, headroom: 1)
+        let sdr = DevelopParameters(recipe, asShot: WhitePoint.d65, headroom: 1, isRAW: false)
         func expected(_ level: UInt8) -> Int {
             let linear = SRGB.decode(Double(level) / 255)
             return Int((SRGB.encode(Develop.apply(SIMD3(repeating: linear), sdr).x) * 255).rounded())

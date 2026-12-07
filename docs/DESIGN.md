@@ -69,12 +69,23 @@ flowchart LR
 
 ## Process 1, the first develop step
 
-Exposure, white balance, tone and saturation, in that order, in linear Rec. 2020 (`Develop.swift` describes each step).
-White balance undoes the decoder's neutralisation of the as-shot white and neutralises the chosen one, with Bradford.
-Tone works on luminance in stops from mid-grey, so colours keep their ratios. The display map, `a·x / (1 + b·x)`,
-keeps mid-grey and approaches the screen's headroom; it, the tone shapes, and the export's HDR headroom (two stops)
-are **placeholders** until the owner chooses by eye from an A/B on real photos. A changed curve is a new process
-number: saved edits keep rendering with the process they name.
+Tonalité's own develop math (tonality-editor: crates/color, shaders/develop, DESIGN.md §7), ported to plain Swift
+(`Develop.swift`, `Tone.swift`, `Colour.swift`) and mirrored per pixel in `Develop.metal`; the Mac's evidence holds the
+two together for a RAW at SDR, a RAW on an HDR screen and a developed file. The recipe stores Tonalité's slider units.
+In order, in linear Rec. 2020: white balance and exposure; the light (Highlights, Shadows and Contrast on luminance in
+stops from grey); for a RAW, the mixer's bands and Vibrance on the scene in J, M, h and gamut compression (ACES RGC);
+the tone map (a RAW's base curve from Blacks and Whites, with a logistic toe and a shoulder; a developed file's levels)
+and the user's curve, luminance scaled so hue is kept; the tone pad (X: per-channel blend with hue held; Y: bright
+colours toward white); Saturation in OKLab; for a developed file the mixer in OKLab and Vibrance; colour grading; out
+to Display P3, colour beyond it met at constant lightness and hue (a RAW) or clipped.
+
+What is not Tonalité's: on an HDR screen (headroom H over SDR white) the shoulder reaches H, its white point moves up
+log2(H) stops, the user's curve continues past 1 at slope 1, and a developed file keeps what it holds above white.
+At H = 1 it is exactly Tonalité's rendering. This, and the export's HDR headroom (two stops), are **placeholders**
+until the owner chooses by eye from an A/B on real photos. Not yet ported: Highlights by region (it needs the
+local-contrast map), Texture, Clarity, Dehaze, masks, black and white, film, lens corrections; Tonalité's baseline
+exposure for RAWs (1.15 EV) is not applied yet, pending a look at CIRAWFilter's own baseline on the device. A changed
+curve is a new process number: saved edits keep rendering with the process they name.
 
 Saving renders the full image in one piece for now (three half-float copies of it: about 1.2 GB for 48 MP). Tiled
 rendering, as planned above, replaces this if the iPhone's memory limit is reached.

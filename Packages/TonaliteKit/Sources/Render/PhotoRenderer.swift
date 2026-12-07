@@ -28,6 +28,8 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
     }
     /// The white the decoder made neutral.
     public var asShot: Chromaticity = WhitePoint.d65 { didSet { view?.requestDraw() } }
+    /// Whether the photo is a RAW (scene-referred) rather than a developed file.
+    public var isRAW = false { didSet { view?.requestDraw() } }
     /// The edit being shown.
     public var recipe = EditRecipe() { didSet { view?.requestDraw() } }
     /// Around the photo: linear Display P3. A mid-grey by default (Tonalité's `ground`, #3a3a3a), because a dark or
@@ -82,7 +84,7 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
         commands.label = "photo view"
         let target = drawable.texture
         if let image, let developed = developedTexture(like: image) {
-            let parameters = DevelopParameters(recipe, asShot: asShot, headroom: headroom(view))
+            let parameters = DevelopParameters(recipe, asShot: asShot, headroom: headroom(view), isRAW: isRAW)
             developKernel.encode(into: commands, source: image, destination: developed, parameters: parameters)
             let placement = PresentKernel.fit(
                 CGSize(width: image.width, height: image.height),

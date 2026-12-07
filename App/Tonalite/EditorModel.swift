@@ -50,6 +50,8 @@ final class EditorModel {
     /// The camera's white, as temperature and tint: what the white balance controls show until moved.
     private(set) var asShot = WhiteBalance(WhitePoint.d65)
 
+    /// A developed file (JPEG, HEIC…), not a RAW: the tone pad doesn't apply, exposure has less room.
+    var isDeveloped: Bool { !(info?.isRAW ?? true) }
     var hasUnsavedChanges: Bool { recipe != savedRecipe }
     var canRevert: Bool { session?.isEdited ?? false }
 
@@ -167,6 +169,7 @@ final class EditorModel {
                 self.session = session
                 let stored = storedRecipe(session)
                 renderer?.asShot = decoded.asShot
+                renderer?.isRAW = decoded.isRAW
                 renderer?.image = decoded.texture
                 asShot = WhiteBalance(decoded.asShot)
                 savedRecipe = stored
@@ -198,6 +201,7 @@ final class EditorModel {
         do {
             let decoded = try decoder.decode(URL(fileURLWithPath: path), maxDimension: longEdge)
             renderer?.asShot = decoded.asShot
+            renderer?.isRAW = decoded.isRAW
             renderer?.image = decoded.texture
             asShot = WhiteBalance(decoded.asShot)
             if let json = argument("TonaliteRecipe") {
