@@ -20,9 +20,12 @@ Published methods implemented from their papers (no code copied):
   "Comprehensive color solutions: CAM16, CAT16, and CAM16-UCS", Color Research & Application 42(6), 2017.
 - Monotone cubic interpolation: F. N. Fritsch, R. E. Carlson, "Monotone Piecewise Cubic Interpolation", SIAM Journal
   on Numerical Analysis 17(2), 1980.
+- Pool-adjacent-violators (monotone regression, Match the camera's tone map): M. Ayer, H. D. Brunk, G. M. Ewing,
+  W. T. Reid, E. Silverman, "An Empirical Distribution Function for Sampling with Incomplete Information", Annals of
+  Mathematical Statistics 26(4), 1955.
 - Hue-preserving tone curve (the tone pad's per-channel blend): Adobe, Digital Negative (DNG) Specification 1.7,
   the "RGBTone" curve.
 
 Ported from Tonalité (tonality-editor, the owner's own Apache-2.0 work): its develop math (light, base curve, tone
-pad, mixer, vibrance, colour grading, output). Within it:
+pad, mixer, vibrance, colour grading, output), its histogram, loupe and Match the camera. Within it:
 - ACES Reference Gamut Compression: Academy Software Foundation (Apache-2.0), as Tonalité credits it.

@@ -82,6 +82,43 @@ public final class ImageDecoder: @unchecked Sendable {
         return DecodedImage(texture: tile, isRAW: isRAW, fullSize: fullSize, asShot: asShot)
     }
 
+    /// Where the camera's own rendering of a RAW came from.
+    public enum CameraRendering: String, Sendable {
+        /// The JPEG the camera embedded in the file.
+        case embeddedPreview
+        /// Apple's default rendering of the RAW (its look on), when the file has no usable preview.
+        case appleDefault
+    }
+
+    /// The camera's own rendering of a RAW, `width × height`, sRGB 8-bit RGBA, upright as the RAW decodes: the
+    /// JPEG it embedded when that has the RAW's proportions, else Apple's default rendering. Nil for other files.
+    public func cameraRendering(_ url: URL, width: Int, height: Int) throws -> (rgba: [UInt8], from: CameraRendering)? {
+        guard Self.isRAW(url), let raw = CIRAWFilter(imageURL: url), let decoded = raw.outputImage else { return nil }
+        let aspect = decoded.extent.width / max(decoded.extent.height, 1)
+        var image = decoded
+        var from = CameraRendering.appleDefault
+        if let preview = raw.previewImage, preview.extent.height > 0,
+           abs(preview.extent.width / preview.extent.height - aspect) / aspect < 0.03
+        {
+            image = preview
+            from = .embeddedPreview
+        } else if let apple = CIRAWFilter(imageURL: url)?.outputImage {
+            // A fresh filter keeps Apple's defaults: its boost, tone mapping and gamut mapping on.
+            image = apple
+        }
+        let e = image.extent
+        let scaled = image
+            .transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY))
+            .transformed(by: CGAffineTransform(scaleX: CGFloat(width) / e.width, y: CGFloat(height) / e.height))
+        var rgba = [UInt8](repeating: 0, count: width * height * 4)
+        let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!
+        // A bitmap's rows run top to bottom already, as the developed texture's do.
+        context.render(
+            scaled, toBitmap: &rgba, rowBytes: width * 4, bounds: CGRect(x: 0, y: 0, width: width, height: height),
+            format: .RGBA8, colorSpace: sRGB)
+        return (rgba, from)
+    }
+
     /// Renders `image` (its own extent) into a new linear Rec. 2020 half-float texture.
     private func render(_ image: CIImage, label: String) throws -> MTLTexture {
         let extent = image.extent.integral

@@ -166,4 +166,28 @@ private func halfToFloat(_ h: UInt16) -> Float {
     default: return sign * (1 + fraction / 1024) * Float(sign: .plus, exponent: exponent - 15, significand: 1)
     }
 }
+@Suite("Match the camera, on the GPU")
+struct CameraMatchTests {
+    /// Opt-in, on a real RAW: TONALITE_RAW_SAMPLE=<path> (never committed: the owner's photos stay theirs).
+    @Test(
+        "Match the camera brings a RAW closer to its camera rendering",
+        .enabled(if: ProcessInfo.processInfo.environment["TONALITE_RAW_SAMPLE"] != nil))
+    func onARAW() async throws {
+        let url = URL(fileURLWithPath: ProcessInfo.processInfo.environment["TONALITE_RAW_SAMPLE"]!)
+        let gpu = try GPU()
+        let outcome = try await CameraMatch.run(url: url, start: EditRecipe(), gpu: gpu, decoder: ImageDecoder(gpu: gpu))
+        print("match-camera: from \(outcome.from), ΔE \(outcome.fit.before) → \(outcome.fit.after), \(outcome.fit.renders) renders")
+        print("match-camera: \(String(decoding: try outcome.fit.recipe.encoded(), as: UTF8.self))")
+        #expect(outcome.fit.after <= outcome.fit.before)
+    }
+
+    @Test("Match the camera refuses a file that isn't a RAW")
+    func needsRAW() async throws {
+        let gpu = try GPU()
+        let png = try writePNG([UInt8](repeating: 128, count: 4 * 4 * 4), width: 4, height: 4)
+        await #expect(throws: CameraMatch.Failure.self) {
+            _ = try await CameraMatch.run(url: png, start: EditRecipe(), gpu: gpu, decoder: ImageDecoder(gpu: gpu))
+        }
+    }
+}
 #endif

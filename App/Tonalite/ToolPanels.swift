@@ -87,6 +87,23 @@ struct RenderingPanel: View {
                 .frame(width: 64, alignment: .leading)
             }
             SliderRow(model: model, adjustment: .gamutMap, disabled: developed)
+            if !developed { matchCamera }
+        }
+        .padding(.top, 4)
+    }
+
+    /// Tonalité's Match the camera: the look fitted to the camera's own rendering, as ordinary settings.
+    private var matchCamera: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Button {
+                model.matchCamera()
+            } label: {
+                Label("Match the camera", systemImage: "camera.aperture")
+            }
+            .controlButton(.panel)
+            .disabled(model.matching)
+            Caption(text: model.matchStatus
+                ?? "Sets the tone pad, curve, colour and mixer so the photo looks as the camera rendered it. White balance stays as shot.")
         }
         .padding(.top, 4)
     }

@@ -162,6 +162,41 @@ final class EditorModel {
         refreshLoupe()
     }
 
+    // MARK: Match the camera
+
+    /// What Match the camera is doing, while it works; what it did, after.
+    private(set) var matchStatus: String?
+    private(set) var matching = false
+
+    /// Fits the look to the camera's own rendering of this RAW (Tonalité's Match the camera), as one change.
+    func matchCamera() {
+        guard let decoder, let gpu = renderer?.gpu, let url = sourceURL, !matching, !isDeveloped else { return }
+        matching = true
+        matchStatus = "Comparing with the camera…"
+        let start = recipe
+        Task {
+            do {
+                let outcome = try await Task.detached(priority: .userInitiated) {
+                    try await CameraMatch.run(url: url, start: start, gpu: gpu, decoder: decoder) { step in
+                        Task { @MainActor [weak self] in self?.matchStatus = step }
+                    }
+                }.value
+                let fit = outcome.fit
+                if fit.after < fit.before {
+                    recipe = fit.recipe
+                    commit()
+                }
+                let from = outcome.from == .embeddedPreview ? "the camera's preview" : "Apple's rendering"
+                matchStatus = fit.after < fit.before
+                    ? String(format: "Matched to %@: difference %.1f → %.1f.", from, fit.before, fit.after)
+                    : "Already as close to \(from) as these controls get."
+            } catch {
+                matchStatus = "Couldn't match the camera: \(error)"
+            }
+            matching = false
+        }
+    }
+
     // MARK: Undo
 
     /// The recipe as of the last finished gesture, and the ones before and after it.
@@ -443,7 +478,7 @@ final class EditorModel {
 
     #if DEBUG
     /// For checking the app without the picker or Photos access (simulator screenshots): `-TonaliteOpenFile <path>`
-    /// shows that file, `-TonaliteRecipe '<json>'` applies a recipe to it, and `-TonaliteClip` marks clipping. Its history is kept in the app; nothing
+    /// shows that file, `-TonaliteRecipe '<json>'` applies a recipe to it, and `-TonaliteClip` marks clipping, `-TonaliteLoupe` opens the loupe and `-TonaliteMatch` matches the camera. Its history is kept in the app; nothing
     /// can be saved to Photos.
     func openForTesting(longEdge: Int) {
         // Read raw: UserDefaults would parse the JSON as a property list.
@@ -474,6 +509,7 @@ final class EditorModel {
             filename = URL(fileURLWithPath: path).lastPathComponent
             prepareLoupe(isRAW: decoded.isRAW, asShot: decoded.asShot, url: URL(fileURLWithPath: path))
             if arguments.contains("-TonaliteLoupe") { loupeOn = true }
+            if arguments.contains("-TonaliteMatch") { matchCamera() }
             info = PhotoInfo(
                 isRAW: decoded.isRAW, pixelWidth: Int(decoded.fullSize.width),
                 pixelHeight: Int(decoded.fullSize.height),

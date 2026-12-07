@@ -6,7 +6,8 @@
 #   `swift test` copies .metal files without compiling them). Runs everything, Mac-only tests included.
 # - Linux, or a Mac with only the Command Line Tools: `swift test`, the plain-Swift modules. On Linux the Metal
 #   modules compile to nothing; with only the Command Line Tools the Metal tests fail (no compiled shaders).
-# Extra arguments go to the test command. TONALITE_EVIDENCE_DIR, if set, is passed to the tests (dev/mac-evidence).
+# Extra arguments go to the test command. TONALITE_EVIDENCE_DIR, if set, is passed to the tests (dev/mac-evidence);
+# TONALITE_RAW_SAMPLE=<a RAW file> runs Match the camera on it.
 set -euo pipefail
 cd "$(dirname "$0")/../Packages/TonaliteKit"
 
@@ -16,6 +17,7 @@ if [[ "$(uname)" == Darwin ]]; then dev="$(xcode-select -p)"; fi
 if [[ "$dev" == *.app/Contents/Developer ]]; then
   # xcodebuild passes TEST_RUNNER_<NAME> to the tests as <NAME>.
   if [[ -n "${TONALITE_EVIDENCE_DIR:-}" ]]; then export TEST_RUNNER_TONALITE_EVIDENCE_DIR="$TONALITE_EVIDENCE_DIR"; fi
+  if [[ -n "${TONALITE_RAW_SAMPLE:-}" ]]; then export TEST_RUNNER_TONALITE_RAW_SAMPLE="$TONALITE_RAW_SAMPLE"; fi
   exec xcodebuild test -scheme TonaliteKit-Package -destination 'platform=macOS' \
     -derivedDataPath "${TONALITE_DERIVED_DATA:-$HOME/.cache/tonalite-ios-dd}" "$@"
 fi
