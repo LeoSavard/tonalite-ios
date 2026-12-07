@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+# Run the engine's tests on a Mac. With Xcode, plain `swift test` works; with only the Command Line Tools, Swift
+# Testing is there but outside the default search paths, so point the compiler and the loader at it.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+args=()
+dev="$(xcode-select -p)"
+if [[ "$dev" == */CommandLineTools ]]; then
+  lib="$dev/Library/Developer"
+  args=(-Xswiftc "-F$lib/Frameworks" -Xlinker "-F$lib/Frameworks"
+        -Xlinker -rpath -Xlinker "$lib/Frameworks" -Xlinker -rpath -Xlinker "$lib/usr/lib")
+fi
+exec swift test --package-path Packages/TonaliteKit ${args[@]+"${args[@]}"} "$@"
