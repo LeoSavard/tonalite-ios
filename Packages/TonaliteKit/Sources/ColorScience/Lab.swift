@@ -3,7 +3,6 @@
 // CIE 1976 L*a*b* (CIE 15:2004), with the exact rational constants rather than the rounded 0.008856 / 903.3.
 
 import Foundation
-import simd
 
 public struct Lab: Sendable, Hashable {
     public var l: Double

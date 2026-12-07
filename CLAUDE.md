@@ -27,5 +27,7 @@ of Tonalité (LeoSavard/tonality-editor): use the platform's own idioms, not Ton
 
 ## Releases
 
-- Release and TestFlight builds are built and signed in CI, never on a developer's Mac.
+- Release and TestFlight builds are built and signed by GitHub Actions on a major-release tag, never on a
+  developer's Mac. GitHub Actions runs nothing else: everyday CI is on the owner's Linux machine (docs/CI.md).
+- Engine reference code stays plain Swift (no Apple-only frameworks) so it tests on Linux; see docs/CI.md.
 - Colour and tone are the owner's call by eye: build an A/B, propose photos, wait for the choice.

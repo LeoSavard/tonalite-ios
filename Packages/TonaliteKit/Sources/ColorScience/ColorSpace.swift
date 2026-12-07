@@ -2,8 +2,6 @@
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
 // RGB colour spaces defined by their primaries and white point, and their matrices to and from CIE XYZ.
 
-import simd
-
 /// A CIE 1931 xy chromaticity.
 public struct Chromaticity: Sendable, Hashable {
     public var x: Double
@@ -58,18 +56,18 @@ public struct RGBColorSpace: Sendable, Hashable {
         white: WhitePoint.d65)
 
     /// Linear RGB to XYZ, scaled so that RGB (1, 1, 1) is the white point at Y = 1 (SMPTE RP 177).
-    public var toXYZ: simd_double3x3 {
-        let primaries = simd_double3x3(columns: (red.xyz(), green.xyz(), blue.xyz()))
+    public var toXYZ: Matrix3 {
+        let primaries = Matrix3(columns: red.xyz(), green.xyz(), blue.xyz())
         let scale = primaries.inverse * white.xyz()
-        return primaries * simd_double3x3(diagonal: scale)
+        return primaries * Matrix3(diagonal: scale)
     }
 
     /// XYZ to linear RGB.
-    public var fromXYZ: simd_double3x3 { toXYZ.inverse }
+    public var fromXYZ: Matrix3 { toXYZ.inverse }
 
     /// Linear RGB in this space to linear RGB in `other`. Both must share a white point; otherwise adapt
     /// first (`ChromaticAdaptation`).
-    public func conversion(to other: RGBColorSpace) -> simd_double3x3 {
+    public func conversion(to other: RGBColorSpace) -> Matrix3 {
         precondition(white == other.white, "different white points: adapt first")
         return other.fromXYZ * toXYZ
     }

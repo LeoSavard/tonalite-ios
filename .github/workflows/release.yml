@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+# Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+# GitHub Actions runs for major releases only: a tag vN.0.0. Everyday CI runs on the owner's own machine (docs/CI.md).
+# The release build and signing steps join this workflow at milestone 7 (docs/DESIGN.md).
+name: major-release
+on:
+  push:
+    tags: ['v[0-9]+.0.0']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v5
+      - run: swift --version
+      - run: ./dev/test

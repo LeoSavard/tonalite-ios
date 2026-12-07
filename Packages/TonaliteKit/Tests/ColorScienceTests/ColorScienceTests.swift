@@ -2,13 +2,10 @@
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
 
 import Testing
-import simd
 @testable import ColorScience
 
-private func close(_ a: simd_double3x3, _ rows: [SIMD3<Double>], within tolerance: Double) -> Bool {
-    (0..<3).allSatisfy { r in
-        (0..<3).allSatisfy { c in abs(a[c][r] - rows[r][c]) <= tolerance }
-    }
+private func close(_ a: Matrix3, _ rows: [SIMD3<Double>], within tolerance: Double) -> Bool {
+    a.maxDifference(to: Matrix3(rows: rows[0], rows[1], rows[2])) <= tolerance
 }
 
 @Suite("Colour spaces")
@@ -36,8 +33,8 @@ struct ColorSpaceTests {
     ])
     func whiteRoundTrip(space: RGBColorSpace) {
         let white = space.toXYZ * SIMD3(1, 1, 1)
-        #expect(simd_distance(white, space.white.xyz()) < 1e-12)
-        #expect(simd_distance(space.fromXYZ * white, SIMD3(1, 1, 1)) < 1e-12)
+        #expect(white.distance(to: space.white.xyz()) < 1e-12)
+        #expect((space.fromXYZ * white).distance(to: SIMD3(1, 1, 1)) < 1e-12)
     }
 
     @Test("Conversions between spaces compose and invert")
@@ -57,7 +54,7 @@ struct AdaptationTests {
     @Test("Bradford takes the source white to the destination white exactly")
     func whites() {
         let m = ChromaticAdaptation.matrix(from: WhitePoint.d65, to: WhitePoint.d50)
-        #expect(simd_distance(m * WhitePoint.d65.xyz(), WhitePoint.d50.xyz()) < 1e-12)
+        #expect((m * WhitePoint.d65.xyz()).distance(to: WhitePoint.d50.xyz()) < 1e-12)
     }
 
     @Test("Bradford D65 to D50 agrees with the commonly published matrix")
@@ -90,7 +87,7 @@ struct LabTests {
         SIMD3(0.2, 0.3, 0.4), SIMD3(0.9, 0.8, 0.1), SIMD3(0.001, 0.002, 0.0015), SIMD3(0.0, 0.0, 0.0),
     ])
     func roundTrip(xyz: SIMD3<Double>) {
-        #expect(simd_distance(Lab(xyz: xyz).xyz(), xyz) < 1e-12)
+        #expect(Lab(xyz: xyz).xyz().distance(to: xyz) < 1e-12)
     }
 
     @Test("Mid grey (Y = 0.18) is L* ≈ 49.5")

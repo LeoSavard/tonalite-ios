@@ -24,7 +24,7 @@
 | Recipe | A versioned `Codable` struct | Small (it is stored in the library for every edited photo), with a process version so an old edit keeps rendering the same. |
 | Export | ImageIO | HEIC, JPEG, 10-bit HEIF, TIFF and DNG, with the original's metadata carried over. |
 | Code layout | One app target; the engine in local Swift packages (`Packages/TonaliteKit`) | Engine modules build and test with `swift test`, without the app. The app target holds only UI and wiring. |
-| Releases | Built and signed in CI | The developer's Mac is not trusted to produce release binaries. |
+| Releases and CI | GitHub Actions for major releases only; everyday CI on the owner's Linux machine (docs/CI.md) | The developer's Mac is not trusted to produce release binaries; GitHub minutes are kept for releases. |
 
 ## The pipeline
 
@@ -55,7 +55,7 @@ flowchart LR
 
 ## Milestones
 
-1. **Foundation**: repository, rules, `ColorScience` with tests, CI running them.
+1. **Foundation**: repository, rules, `ColorScience` with tests, CI on the Beelink (docs/CI.md).
 2. **See a photo**: pick a photo from the library, decode it with `CIRAWFilter`, show it linear on the HDR screen.
 3. **First edit**: exposure, white balance, tone and saturation in Metal; save to Photos; revert; reopen.
 4. **Export**, through ImageIO.
