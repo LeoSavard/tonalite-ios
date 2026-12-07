@@ -27,14 +27,16 @@ public final class PresentKernel {
     /// Encodes the draw. `placement` is where the image goes, in destination pixels; `stops` is an exposure gain.
     public func encode(
         into commands: MTLCommandBuffer, source: MTLTexture, destination: MTLTexture, placement: CGRect,
-        stops: Float = 0, displaySpace: RGBColorSpace = .displayP3, background: SIMD3<Float> = SIMD3(0.02, 0.02, 0.02)
+        stops: Float = 0, displaySpace: RGBColorSpace = .displayP3, background: SIMD3<Float> = SIMD3(0.02, 0.02, 0.02),
+        clip: Clipping = Clipping()
     ) {
         guard let encoder = commands.makeComputeCommandEncoder() else { return }
         var matrix = RGBColorSpace.rec2020.conversion(to: displaySpace).metalFloat3x3
         var params = PresentParams(
             origin: SIMD2(Float(placement.minX), Float(placement.minY)),
             size: SIMD2(Float(placement.width), Float(placement.height)),
-            gain: Float(exp2(Double(stops))), pad0: 0, background: SIMD4(background, 1))
+            gain: Float(exp2(Double(stops))), pad0: 0, background: SIMD4(background, 1),
+            clip: SIMD4(clip.high ? 1 : 0, clip.low ? 1 : 0, clip.highLevel, clip.lowLevel))
         encoder.label = "present"
         encoder.setComputePipelineState(pipeline)
         encoder.setTexture(source, index: 0)
@@ -50,12 +52,28 @@ public final class PresentKernel {
     }
 }
 
-/// Mirrors `PresentParams` in Present.metal: float2, float2, float, float, float4 (16-byte aligned).
+/// Which clipped pixels to mark, and the display-linear levels that count as at white and at black.
+public struct Clipping: Sendable, Equatable {
+    public var high = false
+    public var low = false
+    public var highLevel: Float = 1
+    public var lowLevel: Float = 0
+
+    public init(high: Bool = false, low: Bool = false, highLevel: Float = 1, lowLevel: Float = 0) {
+        self.high = high
+        self.low = low
+        self.highLevel = highLevel
+        self.lowLevel = lowLevel
+    }
+}
+
+/// Mirrors `PresentParams` in Present.metal: float2, float2, float, float, float4, float4 (16-byte aligned).
 struct PresentParams {
     var origin: SIMD2<Float>
     var size: SIMD2<Float>
     var gain: Float
     var pad0: Float
     var background: SIMD4<Float>
+    var clip: SIMD4<Float>
 }
 #endif

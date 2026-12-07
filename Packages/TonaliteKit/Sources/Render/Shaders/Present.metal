@@ -2,7 +2,8 @@
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
 // Shows a linear Rec. 2020 image on the screen: scaled to fit, multiplied by a gain, converted to the display's
 // linear space. Values above 1 stay above 1: on an HDR screen (extended dynamic range) they are brighter than SDR
-// white, up to the screen's headroom. Reference: Evidence "present.*".
+// white, up to the screen's headroom. With clipping shown (Tonalité's view.wgsl), a pixel at the screen's white is
+// red and one at black blue. Reference: Evidence "present.*".
 
 #include <metal_stdlib>
 using namespace metal;
@@ -13,6 +14,7 @@ struct PresentParams {
     float gain;        // linear multiplier (2^stops)
     float pad0;
     float4 background; // linear display RGB outside the image
+    float4 clip;       // show at white (0/1), show at black (0/1), the at-white and at-black levels
 };
 
 kernel void present_linear(
@@ -30,6 +32,12 @@ kernel void present_linear(
     if (all(uv >= 0.0f) && all(uv <= 1.0f)) {
         constexpr sampler bilinear(filter::linear, address::clamp_to_edge, coord::normalized);
         colour = toDisplay * (src.sample(bilinear, uv).rgb * p.gain);
+        const float m = max(colour.r, max(colour.g, colour.b));
+        if (p.clip.x > 0.5f && m >= p.clip.z) {
+            colour = float3(1.0f, 0.0f, 0.0f);
+        } else if (p.clip.y > 0.5f && m <= p.clip.w) {
+            colour = float3(0.0f, 0.0f, 1.0f);
+        }
     }
     dst.write(float4(colour, 1.0f), gid);
 }

@@ -110,6 +110,47 @@ struct RenderTests {
         return result
     }
 
+    @Test("The histogram counts what the screen shows, as a plain count does", arguments: [1.0, 3.0])
+    func histogram(headroom: Double) throws {
+        let gpu = try GPU()
+        let kernel = try HistogramKernel(gpu: gpu)
+        let buffer = try #require(kernel.makeBuffer())
+        var random = SplitMix64(seed: 0x4157_0001)
+        let n = 8192
+        // Linear Rec. 2020 up to 1.2 × the headroom; a few exact blacks.
+        let rgb: [Float] = (0..<n * 3).map { i in
+            i % 997 < 3 ? 0 : Float(random.unit() * 1.2 * headroom)
+        }
+        _ = try Self.throughTextures(gpu, rgb) { commands, source, _ in
+            kernel.encode(into: commands, developed: source, buffer: buffer, headroom: headroom, stride: 1)
+        }
+        let gpuCounts = HistogramKernel.read(buffer)
+
+        // The same count in Double.
+        let toP3 = RGBColorSpace.rec2020.conversion(to: .displayP3)
+        func encode(_ v: Double) -> Double { v <= 0.0031308 ? 12.92 * max(v, 0) : 1.055 * pow(v, 1 / 2.4) - 0.055 }
+        func bin(_ e: Double) -> Int { min(Int(max(e, 0) * 256), 255) }
+        let levels = HistogramKernel.thresholds(headroom: headroom)
+        var red = [Int](repeating: 0, count: 256), luma = red
+        var atWhite = 0, atBlack = 0
+        for i in 0..<n {
+            let c = toP3 * SIMD3(Double(rgb[3 * i]), Double(rgb[3 * i + 1]), Double(rgb[3 * i + 2]))
+            let e = SIMD3(encode(c.x), encode(c.y), encode(c.z))
+            red[bin(e.x)] += 1
+            luma[bin(0.2126 * e.x + 0.7152 * e.y + 0.0722 * e.z)] += 1
+            let m = c.max()
+            if m >= Double(levels.high) { atWhite += 1 }
+            if m <= Double(levels.low) { atBlack += 1 }
+        }
+        #expect(gpuCounts.total == UInt32(n))
+        // Float32 against Double: a value on a bin's edge may land in the next. A handful, out of 8192.
+        let redOff = zip(gpuCounts.red, red).map { abs(Int($0) - $1) }.reduce(0, +)
+        let lumaOff = zip(gpuCounts.luma, luma).map { abs(Int($0) - $1) }.reduce(0, +)
+        #expect(redOff <= 8 && lumaOff <= 8, "red \(redOff), luma \(lumaOff)")
+        #expect(abs(Int(gpuCounts.atWhite) - atWhite) <= 2 && abs(Int(gpuCounts.atBlack) - atBlack) <= 2)
+        #expect(atWhite > 0 && atBlack > 0)
+    }
+
     @Test("Fitting keeps the aspect ratio and centres the image")
     func fit() {
         let r = PresentKernel.fit(CGSize(width: 6000, height: 4000), in: CGSize(width: 1206, height: 2622))

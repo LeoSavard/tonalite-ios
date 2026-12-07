@@ -78,6 +78,29 @@ final class EditorModel {
 
     enum StatusKind { case saved, unsaved, working }
 
+    // MARK: Histogram and clipping
+
+    /// The developed photo's tones, as the screen shows them; nil while hidden.
+    private(set) var histogram: HistogramData?
+    var showHistogram = UserDefaults.standard.object(forKey: "showHistogram") as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(showHistogram, forKey: "showHistogram")
+            connectHistogram()
+        }
+    }
+    /// Mark pixels at the screen's white in red, and at black in blue.
+    var clipHigh = false { didSet { renderer?.showClipping.high = clipHigh } }
+    var clipLow = false { didSet { renderer?.showClipping.low = clipLow } }
+
+    private func connectHistogram() {
+        if showHistogram {
+            renderer?.onHistogram = { [weak self] data in self?.histogram = data }
+        } else {
+            renderer?.onHistogram = nil
+            histogram = nil
+        }
+    }
+
     // MARK: Undo
 
     /// The recipe as of the last finished gesture, and the ones before and after it.
@@ -283,6 +306,7 @@ final class EditorModel {
             self.renderer = renderer
             self.exporter = exporter
             decoder = ImageDecoder(gpu: gpu)
+            connectHistogram()
         } catch {
             renderer = nil
             decoder = nil
@@ -350,7 +374,7 @@ final class EditorModel {
 
     #if DEBUG
     /// For checking the app without the picker or Photos access (simulator screenshots): `-TonaliteOpenFile <path>`
-    /// shows that file, and `-TonaliteRecipe '<json>'` applies a recipe to it. Its history is kept in the app; nothing
+    /// shows that file, `-TonaliteRecipe '<json>'` applies a recipe to it, and `-TonaliteClip` marks clipping. Its history is kept in the app; nothing
     /// can be saved to Photos.
     func openForTesting(longEdge: Int) {
         // Read raw: UserDefaults would parse the JSON as a property list.
@@ -370,6 +394,10 @@ final class EditorModel {
             recipe = current
             renderer?.recipe = current
             startHistory(at: current)
+            if arguments.contains("-TonaliteClip") {
+                clipHigh = true
+                clipLow = true
+            }
             if let json = argument("TonaliteRecipe") {
                 recipe = try EditRecipe.decoded(Data(json.utf8))
                 commit()

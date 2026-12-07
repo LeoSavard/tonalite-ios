@@ -18,6 +18,11 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
     public let gpu: GPU
     private let developKernel: DevelopKernel
     private let present: PresentKernel
+    private let histogramKernel: HistogramKernel
+    private let histogramBuffer: MTLBuffer?
+    /// A histogram is being read back; a newer draw asks for another when it arrives.
+    private var histogramBusy = false
+    private var histogramStale = false
 
     /// The photo as decoded, linear Rec. 2020, scene-referred.
     public var image: MTLTexture? {
@@ -35,6 +40,10 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
     /// Around the photo: linear Display P3. A mid-grey by default (Tonalité's `ground`, #3a3a3a), because a dark or
     /// tinted surround changes how the eye reads white balance and contrast.
     public var background = SIMD3<Float>(repeating: 0.0423) { didSet { view?.requestDraw() } }
+    /// Mark pixels at the screen's white (red) and at black (blue).
+    public var showClipping = (high: false, low: false) { didSet { view?.requestDraw() } }
+    /// Called with the developed photo's histogram after draws, at most one being counted at a time.
+    public var onHistogram: (@MainActor (HistogramData) -> Void)?
 
     private weak var view: MTKView?
     private var developed: MTLTexture?
@@ -43,6 +52,8 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
         self.gpu = gpu
         developKernel = try DevelopKernel(gpu: gpu)
         present = try PresentKernel(gpu: gpu)
+        histogramKernel = try HistogramKernel(gpu: gpu)
+        histogramBuffer = histogramKernel.makeBuffer()
     }
 
     /// Sets the view up for linear, extended-range output in Display P3, and takes over its drawing.
@@ -84,18 +95,47 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
         commands.label = "photo view"
         let target = drawable.texture
         if let image, let developed = developedTexture(like: image) {
-            let parameters = DevelopParameters(recipe, asShot: asShot, headroom: headroom(view), isRAW: isRAW)
+            let headroom = headroom(view)
+            let parameters = DevelopParameters(recipe, asShot: asShot, headroom: headroom, isRAW: isRAW)
             developKernel.encode(into: commands, source: image, destination: developed, parameters: parameters)
             let placement = PresentKernel.fit(
                 CGSize(width: image.width, height: image.height),
                 in: CGSize(width: target.width, height: target.height))
+            let levels = HistogramKernel.thresholds(headroom: headroom)
             present.encode(
-                into: commands, source: developed, destination: target, placement: placement, background: background)
+                into: commands, source: developed, destination: target, placement: placement, background: background,
+                clip: Clipping(
+                    high: showClipping.high, low: showClipping.low, highLevel: levels.high, lowLevel: levels.low))
+            countTones(developed, headroom: headroom, into: commands)
         } else {
             present.encode(into: commands, source: blank, destination: target, placement: .zero, background: background)
         }
         commands.present(drawable)
         commands.commit()
+    }
+
+    /// Counts the developed photo's tones for the histogram, unless a count is still being read back.
+    private func countTones(_ developed: MTLTexture, headroom: Double, into commands: MTLCommandBuffer) {
+        guard onHistogram != nil, let buffer = histogramBuffer else { return }
+        if histogramBusy {
+            histogramStale = true
+            return
+        }
+        histogramBusy = true
+        histogramKernel.encode(into: commands, developed: developed, buffer: buffer, headroom: headroom)
+        nonisolated(unsafe) let counted = buffer
+        commands.addCompletedHandler { [weak self] _ in
+            let data = HistogramKernel.read(counted)
+            Task { @MainActor in
+                guard let self else { return }
+                self.histogramBusy = false
+                self.onHistogram?(data)
+                if self.histogramStale {
+                    self.histogramStale = false
+                    self.view?.requestDraw()
+                }
+            }
+        }
     }
 
     /// The developed image's texture, made once per photo.

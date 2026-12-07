@@ -19,6 +19,7 @@
 // On its side: the photo, then a column with the bar and the sheet, then the strip as a column at the edge.
 
 import PhotosUI
+import Render
 import SwiftUI
 
 struct ContentView: View {
@@ -130,6 +131,7 @@ struct ContentView: View {
                 Button("Save to Photos", systemImage: "square.and.arrow.down") { model.save() }
                     .controlButton(.quiet).disabled(model.phase != .showing || !model.hasUnsavedChanges)
                 Menu {
+                    Toggle("Histogram", systemImage: "chart.bar.xaxis", isOn: Bindable(model).showHistogram)
                     Button("Reset adjustments", systemImage: "arrow.counterclockwise") { model.reset() }
                         .disabled(model.recipe.isDefault)
                     Button("Revert to original", systemImage: "arrow.uturn.backward.circle", role: .destructive) {
@@ -183,8 +185,20 @@ struct ContentView: View {
         .clipped()
     }
 
-    /// On the photo, at its right edge: the photo alone, and the way back from it.
+    /// On the photo: the histogram at its left edge; at its right, the photo alone and the way back from it.
     private var onPhoto: some View {
+        @Bindable var model = model
+        return HStack(alignment: .top) {
+            if model.showHistogram && !clean {
+                HistogramView(data: model.histogram, clipHigh: $model.clipHigh, clipLow: $model.clipLow)
+            }
+            Spacer()
+            photoButtons
+        }
+        .padding(8)
+    }
+
+    private var photoButtons: some View {
         VStack {
             if clean {
                 Button("Show the tools", systemImage: "eye") { clean = false }
@@ -196,8 +210,6 @@ struct ContentView: View {
             }
             Spacer()
         }
-        .frame(maxWidth: .infinity, alignment: .trailing)
-        .padding(8)
     }
 
     @ViewBuilder private var placeholder: some View {
