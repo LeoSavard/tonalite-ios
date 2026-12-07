@@ -18,6 +18,7 @@ struct ToolPanel: View {
             case .curve: CurvePanel(model: model)
             case .mixer: MixerPanel(model: model)
             case .grading: GradingPanel(model: model)
+            case .history: HistoryPanel(model: model)
             case .light, .whiteBalance:
                 ForEach(tool.sliders(developed: model.isDeveloped)) { SliderRow(model: model, adjustment: $0) }
             }

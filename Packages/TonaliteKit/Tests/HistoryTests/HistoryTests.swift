@@ -1,0 +1,153 @@
+// SPDX-License-Identifier: Apache-2.0
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+// The history tree's rules (Tonalité's), and the store: plain Swift, so these run on Linux too.
+
+import ColorScience
+import Develop
+import Foundation
+import History
+import Testing
+
+@Suite("History")
+struct HistoryTests {
+    let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+
+    func recipe(exposure: Double = 0, whites: Double = 0, temperature: Double? = nil) -> EditRecipe {
+        var r = EditRecipe()
+        r.exposure = exposure
+        r.whites = whites
+        if let temperature { r.whiteBalance = WhiteBalance(temperature: temperature, tint: 0) }
+        return r
+    }
+
+    @Test("A new history is the original; an edit Photos held becomes its child")
+    func begin() {
+        #expect(History().nodes.count == 1 && History().head == History.original)
+        let h = History(current: recipe(exposure: 1), now: t0)
+        #expect(h.nodes.count == 2 && h.headNode.kind == .imported && h.headNode.parent == History.original)
+    }
+
+    @Test("Checkpoints on the same setting fold into one step; another setting starts the next")
+    func folding() {
+        var h = History(now: t0)
+        #expect(h.commit(recipe(exposure: 0.3), base: h.head, checkpoint: true, session: "s", now: t0) == .added(forked: false))
+        #expect(h.commit(recipe(exposure: 0.6), base: h.head, checkpoint: true, session: "s", now: t0 + 10) == .amended)
+        // Exposure again, with Whites nudged in the same pause: still the same step.
+        #expect(h.commit(recipe(exposure: 0.7, whites: 5), base: h.head, checkpoint: true, session: "s", now: t0 + 20) == .amended)
+        #expect(h.nodes.count == 2)
+        // Only white balance: a new step.
+        let wb = recipe(exposure: 0.7, whites: 5, temperature: 4000)
+        #expect(h.commit(wb, base: h.head, checkpoint: true, session: "s", now: t0 + 30) == .added(forked: false))
+        #expect(h.nodes.count == 3)
+        // Temperature then tint: one white balance.
+        var tint = wb
+        tint.whiteBalance?.tint = 10
+        #expect(h.commit(tint, base: h.head, checkpoint: true, session: "s", now: t0 + 40) == .amended)
+    }
+
+    @Test("A step stops folding after three minutes, for another session, a label, or a save")
+    func sealing() {
+        var h = History(now: t0)
+        h.commit(recipe(exposure: 0.3), base: h.head, checkpoint: true, session: "s", now: t0)
+        #expect(h.commit(recipe(exposure: 0.4), base: h.head, checkpoint: true, session: "s", now: t0 + 181) == .added(forked: false))
+        #expect(h.commit(recipe(exposure: 0.5), base: h.head, checkpoint: true, session: "other", now: t0 + 182) == .added(forked: false))
+        h.setLabel(h.head, "  Warm  ")
+        #expect(h.headNode.label == "Warm")
+        #expect(h.commit(recipe(exposure: 0.6), base: h.head, checkpoint: true, session: "other", now: t0 + 183) == .added(forked: false))
+        h.commit(recipe(exposure: 0.6), base: h.head, checkpoint: false, session: "other", now: t0 + 184)
+        #expect(h.headNode.kind == .save)
+        #expect(h.commit(recipe(exposure: 0.7), base: h.head, checkpoint: true, session: "other", now: t0 + 185) == .added(forked: false))
+    }
+
+    @Test("Folding back to where the step began removes the step")
+    func undone() {
+        var h = History(now: t0)
+        h.commit(recipe(exposure: 0.3), base: h.head, checkpoint: true, session: "s", now: t0)
+        #expect(h.commit(recipe(), base: h.head, checkpoint: true, session: "s", now: t0 + 5) == .undone)
+        #expect(h.nodes.count == 1 && h.head == History.original)
+    }
+
+    @Test("Saving from an older version branches; checkout and delete-after")
+    func branches() {
+        var h = History(now: t0)
+        h.commit(recipe(exposure: 1), base: h.head, checkpoint: false, session: "s", now: t0)
+        let first = h.head
+        h.commit(recipe(exposure: 1, whites: 20), base: h.head, checkpoint: false, session: "s", now: t0 + 1)
+        let second = h.head
+        #expect(h.checkout(first) == recipe(exposure: 1))
+        #expect(h.commit(recipe(exposure: 1, whites: -20), base: first, checkpoint: false, session: "s", now: t0 + 2)
+            == .added(forked: false))
+        #expect(h.children(of: first).count == 2)
+        // Checked out elsewhere, then saving from a stale base: a fork.
+        h.checkout(second)
+        #expect(h.commit(recipe(exposure: 2), base: first, checkpoint: false, session: "s", now: t0 + 3) == .added(forked: true))
+        h.setLabel(second, "Keep")
+        let deleted = h.deleteAfter(first)
+        #expect(deleted.count == 3 && deleted.labels == ["Keep"])
+        #expect(h.head == first && h.nodes.count == 2)
+        #expect(h.deleteAfter(History.original).count == 1 && h.nodes.count == 1)
+    }
+
+    @Test("Past 300 nodes the oldest plain steps are squashed; the original, labels and exports stay")
+    func prune() {
+        var h = History(now: t0)
+        h.commit(recipe(exposure: 0.01), base: h.head, checkpoint: false, session: "s", now: t0)
+        h.setLabel(h.head, "First")
+        h.commit(recipe(exposure: 0.02), base: h.head, checkpoint: false, session: "s", now: t0)
+        h.markExported()
+        let exported = h.head
+        for i in 3...400 {
+            h.commit(recipe(exposure: Double(i) / 100), base: h.head, checkpoint: false, session: "s", now: t0 + Double(i))
+        }
+        #expect(h.nodes.count == History.maxNodes)
+        #expect(h.node(History.original) != nil && h.nodes.contains { $0.label == "First" } && h.node(exported) != nil)
+        #expect(h.headNode.recipe.exposure == 4)
+        // Still a tree: every parent exists and comes before its child.
+        for (i, n) in h.nodes.enumerated() where n.parent != nil {
+            #expect(h.nodes[..<i].contains { $0.id == n.parent })
+        }
+    }
+
+    @Test("Summaries name what a step changed")
+    func summary() {
+        #expect(Setting.summary(from: EditRecipe(), to: recipe(exposure: 0.3, whites: -12)) == "Exposure +0.30 EV · Whites −12")
+        var many = recipe(exposure: 1, whites: 1)
+        many.contrast = 5
+        many.saturation = 10
+        #expect(Setting.summary(from: EditRecipe(), to: many) == "Exposure +1.00 EV · Contrast +5 · Whites +1 · 1 more")
+        #expect(Setting.summary(from: many, to: many) == "No changes")
+    }
+
+    @Test("Sections between them cover the whole recipe")
+    func sections() {
+        var source = recipe(exposure: 1, whites: 3, temperature: 4000)
+        source.curve = [CurvePoint(0, 0), CurvePoint(0.5, 0.6), CurvePoint(1, 1)]
+        source.perChannel = 80
+        source.mixer.bands[2].hue = 10
+        source.grading.balance = 20
+        var target = EditRecipe()
+        for s in VersionSection.allCases { s.copy(from: source, into: &target) }
+        #expect(target == source)
+        var light = EditRecipe()
+        VersionSection.light.copy(from: source, into: &light)
+        #expect(light.exposure == 1 && light.whiteBalance == nil && light.perChannel == 50)
+    }
+
+    @Test("The store keeps a history and a draft, and opens the draft only on its own version")
+    func store() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("tonalite-store-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = EditStore(directory: dir)
+        var h = History(now: t0)
+        h.commit(recipe(exposure: 1), base: h.head, checkpoint: false, session: "s", now: t0)
+        var edit = PhotoEdit(history: h, draft: .init(recipe: recipe(exposure: 2), base: h.head, saved: t0))
+        try store.save(edit, for: "ABC/L0/001")
+        #expect(store.url(for: "ABC/L0/001").lastPathComponent == "ABC_L0_001.json")
+        let back = try #require(try store.load("ABC/L0/001"))
+        #expect(back == edit && back.current == recipe(exposure: 2))
+        edit.draft?.base = History.original
+        #expect(edit.current == recipe(exposure: 1))
+        try store.remove("ABC/L0/001")
+        #expect(try store.load("ABC/L0/001") == nil)
+    }
+}

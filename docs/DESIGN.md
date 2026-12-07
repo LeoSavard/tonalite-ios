@@ -22,6 +22,7 @@
 | Rendering | Metal compute, written in Metal Shading Language | No translation layer. Half-float (`rgba16Float`) textures in linear Rec. 2020; an `MTKView` with extended dynamic range, so highlights use the iPhone's HDR screen. |
 | Neural | Vision first, Core ML second | Vision's subject, person and sky masks, faces and saliency run on the Neural Engine with no model to ship. Core ML for anything else, with permissively licensed weights only. Depth from the photo's own depth data (Portrait mode) before any model. |
 | Edits | PhotoKit adjustment data | Edits are saved in the Photos library as our recipe (`PHAdjustmentData`) plus a rendered image. Apple Photos shows the result and can revert it; reopening in our app restores the full recipe. The Files app is a second source of photos. |
+| Saving | In the app, at Tonalité's pace; Photos on export | The owner's choice (2026-12-07): edits live in the app and save themselves as the web editor does: a draft 500 ms after a change, a checkpoint 4 s after a gesture ends, a save when the app leaves the screen. Each photo's history is a tree with Tonalité's rules (`History`): a checkpoint folds into the current step while it is under three minutes old and adjusts a setting the step already did; editing from an older version branches; past 300 versions the plainest are squashed. Save to Photos renders and stores the current version in the library (as above), and that version is kept for good. An edit Photos holds that the history lacks (another device's) becomes the current version on opening. |
 | Recipe | A versioned `Codable` struct | Small (it is stored in the library for every edited photo), with a process version so an old edit keeps rendering the same. |
 | Export | ImageIO | HEIC, JPEG, 10-bit HEIF, TIFF and DNG, with the original's metadata carried over. |
 | Code layout | One app target; the engine in local Swift packages (`Packages/TonaliteKit`) | Engine modules build and test with `swift test`, without the app. The app target holds only UI and wiring. |
@@ -55,6 +56,7 @@ flowchart LR
 | `Export` | The full-size render: an SDR HEIC with an HDR gain map, the original's metadata kept | Started |
 | `Evidence` | Signed, checkable results of Mac-only tests (docs/CI.md) | Started |
 | `Library` | PhotoKit: access, a photo's original (its RAW first), saving an edit (adjustment data and render), reverting | Started |
+| `History` | Each photo's edit history (a tree of versions, Tonalité's folding rules, summaries) and the app's store of it (a JSON file per photo in Application Support) | Started |
 | `Neural` | Vision requests and Core ML models, producing masks as textures | Not started |
 
 ## Milestones

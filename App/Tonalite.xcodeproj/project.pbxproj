@@ -13,6 +13,7 @@
 		7A1000000000000000000004 /* Develop in Frameworks */ = {isa = PBXBuildFile; productRef = 7A1100000000000000000004 /* Develop */; };
 		7A1000000000000000000005 /* Export in Frameworks */ = {isa = PBXBuildFile; productRef = 7A1100000000000000000005 /* Export */; };
 		7A1000000000000000000006 /* ColorScience in Frameworks */ = {isa = PBXBuildFile; productRef = 7A1100000000000000000006 /* ColorScience */; };
+		7A1000000000000000000007 /* History in Frameworks */ = {isa = PBXBuildFile; productRef = 7A1100000000000000000007 /* History */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -34,6 +35,7 @@
 				7A1000000000000000000004 /* Develop in Frameworks */,
 				7A1000000000000000000005 /* Export in Frameworks */,
 				7A1000000000000000000006 /* ColorScience in Frameworks */,
+				7A1000000000000000000007 /* History in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -82,6 +84,7 @@
 				7A1100000000000000000004 /* Develop */,
 				7A1100000000000000000005 /* Export */,
 				7A1100000000000000000006 /* ColorScience */,
+				7A1100000000000000000007 /* History */,
 			);
 			productName = Tonalite;
 			productReference = 7A2000000000000000000001 /* Tonalite.app */;
@@ -300,6 +303,10 @@
 		7A1100000000000000000006 /* ColorScience */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = ColorScience;
+		};
+		7A1100000000000000000007 /* History */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = History;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

@@ -23,6 +23,7 @@ import SwiftUI
 
 struct ContentView: View {
     @State private var model = EditorModel()
+    @Environment(\.scenePhase) private var scenePhase
     @State private var selection: PhotosPickerItem?
     @State private var choosing = false
     @State private var tool = Tool.light
@@ -98,6 +99,10 @@ struct ContentView: View {
             Button("Revert to original", role: .destructive) { model.revert() }
         } message: {
             Text("Removes every edit from this photo in your library, other apps' edits included.")
+        }
+        .onChange(of: scenePhase) { _, phase in
+            // Leaving the screen saves what is in progress, as leaving the page does in Tonalité.
+            if phase != .active { model.saveNow() }
         }
         .preferredColorScheme(.dark)
         .tint(Color.pick)

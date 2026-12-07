@@ -11,7 +11,7 @@ import SwiftUI
 
 /// One entry of the tool strip, in the order a photo is usually worked on (Tonalité's).
 enum ToolGroup: String, CaseIterable, Identifiable {
-    case rendering, light, colour
+    case rendering, light, colour, history
 
     var id: Self { self }
 
@@ -20,6 +20,7 @@ enum ToolGroup: String, CaseIterable, Identifiable {
         case .rendering: "Rendering"
         case .light: "Light"
         case .colour: "Colour"
+        case .history: "History"
         }
     }
 
@@ -28,6 +29,7 @@ enum ToolGroup: String, CaseIterable, Identifiable {
         case .rendering: "square.grid.3x3.topleft.filled"
         case .light: "sun.max"
         case .colour: "circle.hexagongrid"
+        case .history: "clock.arrow.circlepath"
         }
     }
 
@@ -36,13 +38,14 @@ enum ToolGroup: String, CaseIterable, Identifiable {
         case .rendering: [.rendering]
         case .light: [.light, .curve]
         case .colour: [.whiteBalance, .mixer, .grading]
+        case .history: [.history]
         }
     }
 }
 
 /// One tool: a tab of its group.
 enum Tool: String, CaseIterable, Identifiable {
-    case rendering, light, curve, whiteBalance, mixer, grading
+    case rendering, light, curve, whiteBalance, mixer, grading, history
 
     var id: Self { self }
 
@@ -54,6 +57,7 @@ enum Tool: String, CaseIterable, Identifiable {
         case .whiteBalance: "White balance"
         case .mixer: "Mixer"
         case .grading: "Grading"
+        case .history: "History"
         }
     }
 

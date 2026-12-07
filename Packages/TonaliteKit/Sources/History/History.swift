@@ -1,0 +1,321 @@
+// SPDX-License-Identifier: Apache-2.0
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+// A photo's edit history as a tree, with Tonalité's rules (tonality-editor, crates/xmp/src/history.rs; DESIGN.md §4,
+// "Edit history"): the root is the original; every save or checkpoint is a node under the one it was edited from, so
+// editing from an older version starts a branch instead of discarding what came after it. A checkpoint taken while the
+// same step is still going on folds into it, so a minute of dragging one slider is one step, not forty; a step lasts
+// three minutes at most, so an afternoon's editing still leaves a trail.
+//
+// Unlike Tonalité's, which lives in an XMP sidecar and stores differences, a node here holds its whole recipe: a recipe
+// is a few hundred bytes, and the history stays in the app (EditStore), never in the photo.
+
+import ColorScience
+import Develop
+import Foundation
+
+public struct History: Codable, Sendable, Equatable {
+    public static let original = "original"
+    /// Past this many nodes, the least interesting are squashed into their children.
+    public static let maxNodes = 300
+    /// How long one checkpoint keeps absorbing later checkpoints of the same session.
+    public static let amendWindow: TimeInterval = 180
+
+    public enum Kind: String, Codable, Sendable {
+        /// The untouched original.
+        case original
+        /// The edit Photos already held when the history began.
+        case imported
+        /// A save the person asked for, or the app leaving the screen.
+        case save
+        /// A checkpoint after a pause in editing; folds later checkpoints in until sealed.
+        case auto
+    }
+
+    public struct Node: Codable, Sendable, Equatable, Identifiable {
+        public var id: String
+        public var parent: String?
+        public var recipe: EditRecipe
+        /// When the step began: folding a checkpoint in doesn't move it.
+        public var created: Date
+        /// When it last changed.
+        public var updated: Date
+        public var kind: Kind
+        public var label: String?
+        /// The editing session (one opening of the photo) that made it, so only its own checkpoints fold together.
+        public var session: String?
+        /// Saved to Photos from this version: it is never rewritten or squashed.
+        public var exported = false
+    }
+
+    public private(set) var head: String
+    /// In creation order: a node always comes after its parent.
+    public private(set) var nodes: [Node]
+
+    /// A new history: the original, and, when Photos already holds an edit, that edit as its child.
+    public init(current: EditRecipe = EditRecipe(), now: Date = Date()) {
+        let root = Node(
+            id: Self.original, parent: nil, recipe: EditRecipe(), created: now, updated: now, kind: .original)
+        nodes = [root]
+        head = Self.original
+        if current != EditRecipe() {
+            let node = Node(
+                id: Self.newID(), parent: Self.original, recipe: current, created: now, updated: now, kind: .imported)
+            nodes.append(node)
+            head = node.id
+        }
+    }
+
+    public func node(_ id: String) -> Node? { nodes.first { $0.id == id } }
+    public var headNode: Node { node(head)! }
+
+    public func children(of id: String) -> [Node] { nodes.filter { $0.parent == id } }
+
+    /// What `commit` did.
+    public enum Outcome: Equatable, Sendable {
+        /// Nothing changed since the base: the head moved there, or stayed.
+        case unchanged
+        /// Folded into the head checkpoint.
+        case amended
+        /// Folded back to where the step began: the step is gone.
+        case undone
+        /// A new node.
+        case added(forked: Bool)
+    }
+
+    /// Records `recipe`, edited from `base`, as the new head.
+    @discardableResult
+    public mutating func commit(
+        _ recipe: EditRecipe, base: String, checkpoint: Bool, session: String?, now: Date = Date()
+    ) -> Outcome {
+        guard let baseNode = node(base) else { return .unchanged }
+        let forked = base != head
+        if baseNode.recipe == recipe {
+            head = base
+            // A save the person asked for seals the checkpoint it would have folded into.
+            if !checkpoint, amendable(base: base, session: session, now: now) { update(base) { $0.kind = .save } }
+            return .unchanged
+        }
+        if !forked, amendable(base: base, session: session, now: now), continues(recipe) {
+            let parent = baseNode.parent!
+            if node(parent)?.recipe == recipe {
+                nodes.removeAll { $0.id == base }
+                head = parent
+                return .undone
+            }
+            update(base) {
+                $0.recipe = recipe
+                $0.updated = now
+                $0.kind = checkpoint ? .auto : .save
+            }
+            return .amended
+        }
+        let n = Node(
+            id: Self.newID(), parent: base, recipe: recipe, created: now, updated: now,
+            kind: checkpoint ? .auto : .save, session: session)
+        nodes.append(n)
+        head = n.id
+        prune()
+        return .added(forked: forked)
+    }
+
+    /// May a save fold into the head? Only this session's own recent, unlabelled, unexported checkpoint that nothing
+    /// has branched from.
+    private func amendable(base: String, session: String?, now: Date) -> Bool {
+        let h = headNode
+        return h.id == base && h.kind == .auto && session != nil && h.session == session && h.label == nil
+            && !h.exported && children(of: h.id).isEmpty && now.timeIntervalSince(h.created) < Self.amendWindow
+    }
+
+    /// Does the new recipe go on adjusting a setting the head step already adjusted? Then it belongs to that step, with
+    /// whatever else changed in the same pause.
+    private func continues(_ recipe: EditRecipe) -> Bool {
+        let h = headNode
+        guard let parent = h.parent.flatMap(node) else { return false }
+        let before = Setting.changed(from: parent.recipe, to: h.recipe)
+        return !before.isDisjoint(with: Setting.changed(from: h.recipe, to: recipe))
+    }
+
+    /// Makes `id` current (nothing is removed) and returns its recipe.
+    @discardableResult
+    public mutating func checkout(_ id: String) -> EditRecipe? {
+        guard let n = node(id) else { return nil }
+        head = id
+        return n.recipe
+    }
+
+    /// Every node after `id`, on every branch, in creation order. Not `id` itself.
+    public func after(_ id: String) -> [Node] {
+        var inside: Set<String> = [id]
+        var out: [Node] = []
+        for n in nodes where n.parent.map(inside.contains) ?? false {
+            inside.insert(n.id)
+            out.append(n)
+        }
+        return out
+    }
+
+    /// Deletes everything after `id` and makes it current. On the original this is the reset. Returns how many
+    /// versions went and the names among them.
+    @discardableResult
+    public mutating func deleteAfter(_ id: String) -> (count: Int, labels: [String]) {
+        guard node(id) != nil else { return (0, []) }
+        let gone = after(id)
+        let ids = Set(gone.map(\.id))
+        nodes.removeAll { ids.contains($0.id) }
+        head = id
+        return (gone.count, gone.compactMap(\.label))
+    }
+
+    public mutating func setLabel(_ id: String, _ label: String?) {
+        let trimmed = label?.trimmingCharacters(in: .whitespacesAndNewlines)
+        update(id) { $0.label = trimmed?.isEmpty == false ? trimmed : nil }
+    }
+
+    /// The head was saved to Photos.
+    public mutating func markExported() {
+        update(head) {
+            $0.exported = true
+            if $0.kind == .auto { $0.kind = .save }
+        }
+    }
+
+    /// Past `maxNodes`, squash the oldest node that carries nothing worth keeping (not the original, the head, a
+    /// label, an export, or a fork point) into its only child. Recipes are whole, so the child needs no change.
+    private mutating func prune() {
+        while nodes.count > Self.maxNodes {
+            guard let i = nodes.firstIndex(where: { n in
+                n.kind != .original && n.id != head && n.label == nil && !n.exported && children(of: n.id).count == 1
+            }) else { return }
+            let gone = nodes.remove(at: i)
+            if let c = nodes.firstIndex(where: { $0.parent == gone.id }) { nodes[c].parent = gone.parent }
+        }
+    }
+
+    private mutating func update(_ id: String, _ change: (inout Node) -> Void) {
+        if let i = nodes.firstIndex(where: { $0.id == id }) { change(&nodes[i]) }
+    }
+
+    static func newID() -> String {
+        String(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(12)).lowercased()
+    }
+}
+
+// MARK: Sections of a version
+
+/// A part of an edit that can be taken from one version into another, as Tonalité's "use a section" does: the light,
+/// the colour, or the tone rendering.
+public enum VersionSection: String, CaseIterable, Sendable {
+    case light, colour, rendering
+
+    public var label: String {
+        switch self {
+        case .light: "Light"
+        case .colour: "Colour"
+        case .rendering: "Tone rendering"
+        }
+    }
+
+    public func copy(from source: EditRecipe, into target: inout EditRecipe) {
+        switch self {
+        case .light:
+            target.exposure = source.exposure
+            target.contrast = source.contrast
+            target.highlights = source.highlights
+            target.shadows = source.shadows
+            target.whites = source.whites
+            target.blacks = source.blacks
+            target.curve = source.curve
+        case .colour:
+            target.whiteBalance = source.whiteBalance
+            target.saturation = source.saturation
+            target.vibrance = source.vibrance
+            target.mixer = source.mixer
+            target.grading = source.grading
+        case .rendering:
+            target.perChannel = source.perChannel
+            target.toWhite = source.toWhite
+            target.gamutMap = source.gamutMap
+        }
+    }
+}
+
+// MARK: Settings, as the editor presents them
+
+/// One control, as a person sees it: what a step adjusted, and how a step is summarised.
+public enum Setting {
+    /// The settings that differ between two recipes. Temperature and tint are one white balance; a grading wheel's
+    /// hue and strength are one colour.
+    public static func changed(from a: EditRecipe, to b: EditRecipe) -> Set<String> {
+        Set(differences(from: a, to: b).map(\.setting))
+    }
+
+    /// "Exposure +0.30 EV · Whites −12": what a step did, in the order the tools show it, at most `limit` settings.
+    public static func summary(from a: EditRecipe, to b: EditRecipe, limit: Int = 3) -> String {
+        let d = differences(from: a, to: b)
+        if d.isEmpty { return "No changes" }
+        var seen = Set<String>()
+        let unique = d.filter { seen.insert($0.setting).inserted }
+        let shown = unique.prefix(limit).map(\.text)
+        let more = unique.count - shown.count
+        return (shown + (more > 0 ? ["\(more) more"] : [])).joined(separator: " · ")
+    }
+
+    struct Difference {
+        let setting: String
+        let text: String
+    }
+
+    static func differences(from a: EditRecipe, to b: EditRecipe) -> [Difference] {
+        var out: [Difference] = []
+        func number(_ setting: String, _ label: String, _ x: Double, _ y: Double, _ format: (Double) -> String) {
+            if x != y { out.append(Difference(setting: setting, text: "\(label) \(format(y))")) }
+        }
+        let plain = { (v: Double) in signed(v, decimals: 0) }
+        number("exposure", "Exposure", a.exposure, b.exposure) { "\(signed($0, decimals: 2)) EV" }
+        number("contrast", "Contrast", a.contrast, b.contrast, plain)
+        number("highlights", "Highlights", a.highlights, b.highlights, plain)
+        number("shadows", "Shadows", a.shadows, b.shadows, plain)
+        number("whites", "Whites", a.whites, b.whites, plain)
+        number("blacks", "Blacks", a.blacks, b.blacks, plain)
+        if a.whiteBalance != b.whiteBalance {
+            let text = b.whiteBalance.map { "White balance \(Int($0.temperature.rounded())) K, tint \(signed($0.tint, decimals: 0))" }
+                ?? "White balance as shot"
+            out.append(Difference(setting: "whiteBalance", text: text))
+        }
+        if a.curve != b.curve { out.append(Difference(setting: "curve", text: "Curve")) }
+        number("perChannel", "Rendering X", a.perChannel, b.perChannel) { "\(Int($0.rounded()))" }
+        number("toWhite", "Rendering Y", a.toWhite, b.toWhite) { "\(Int($0.rounded()))" }
+        number("gamutMap", "Out-of-gamut colour", a.gamutMap, b.gamutMap) { $0 < 0.5 ? "clip" : "\(Int($0.rounded()))" }
+        number("saturation", "Saturation", a.saturation, b.saturation, plain)
+        number("vibrance", "Vibrance", a.vibrance, b.vibrance, plain)
+        for (i, name) in bandNames.enumerated() {
+            let x = a.mixer.bands[i], y = b.mixer.bands[i]
+            number("mixer.\(i).hue", "\(name) hue", x.hue, y.hue, plain)
+            number("mixer.\(i).saturation", "\(name) saturation", x.saturation, y.saturation, plain)
+            number("mixer.\(i).luminance", "\(name) luminance", x.luminance, y.luminance, plain)
+        }
+        let wheels: [(String, KeyPath<ColorGrading, GradeWheel>)] = [
+            ("Shadows", \.shadows), ("Midtones", \.midtones), ("Highlights", \.highlights), ("Global", \.global),
+        ]
+        for (name, path) in wheels {
+            let x = a.grading[keyPath: path], y = b.grading[keyPath: path]
+            if x.hue != y.hue || x.saturation != y.saturation {
+                out.append(Difference(setting: "grading.\(name).colour", text: "\(name) grade"))
+            }
+            number("grading.\(name).luminance", "\(name) grade luminance", x.luminance, y.luminance, plain)
+        }
+        number("grading.blending", "Grade blending", a.grading.blending, b.grading.blending) { "\(Int($0.rounded()))" }
+        number("grading.balance", "Grade balance", a.grading.balance, b.grading.balance, plain)
+        return out
+    }
+
+    static let bandNames = ["Red", "Orange", "Yellow", "Green", "Aqua", "Blue", "Purple", "Magenta"]
+}
+
+/// A minus sign, as typeset text has; a plus on positive values; zero bare.
+func signed(_ v: Double, decimals: Int) -> String {
+    let scale = pow(10, Double(decimals))
+    let r = (v * scale).rounded() / scale
+    let text = String(format: "%.\(decimals)f", abs(r))
+    return r > 0 ? "+" + text : r < 0 ? "−" + text : text
+}

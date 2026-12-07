@@ -1,7 +1,7 @@
 // swift-tools-version: 6.2
 // SPDX-License-Identifier: Apache-2.0
 // The engine of Tonalité for iPhone, as packages that build and test without the app.
-// Plain-Swift modules (ColorScience, Evidence, evidence-check) build on Linux too. Render (Metal), Decode (Core
+// Plain-Swift modules (ColorScience, Develop, History, Evidence, evidence-check) build on Linux too. Render (Metal), Decode (Core
 // Image) and Library (PhotoKit) need Apple platforms; on Linux their sources compile to nothing (docs/CI.md).
 
 import PackageDescription
@@ -16,6 +16,7 @@ let package = Package(
         .library(name: "Decode", targets: ["Decode"]),
         .library(name: "Export", targets: ["Export"]),
         .library(name: "Library", targets: ["Library"]),
+        .library(name: "History", targets: ["History"]),
         .executable(name: "evidence-check", targets: ["evidence-check"]),
     ],
     targets: [
@@ -26,10 +27,12 @@ let package = Package(
         .target(name: "Decode", dependencies: ["Render", "Develop", "ColorScience"]),
         .target(name: "Export", dependencies: ["Decode", "Render", "Develop", "ColorScience"]),
         .target(name: "Library"),
+        .target(name: "History", dependencies: ["Develop", "ColorScience"]),
         .executableTarget(name: "evidence-check", dependencies: ["Evidence"]),
         .testTarget(name: "ColorScienceTests", dependencies: ["ColorScience"]),
         .testTarget(name: "EvidenceTests", dependencies: ["Evidence"]),
         .testTarget(name: "DevelopTests", dependencies: ["Develop", "ColorScience"]),
+        .testTarget(name: "HistoryTests", dependencies: ["History", "Develop", "ColorScience"]),
         .testTarget(name: "RenderTests", dependencies: ["Render", "Decode", "Export", "Develop", "Evidence", "ColorScience"]),
     ],
     swiftLanguageModes: [.v6]

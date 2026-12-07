@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
-// The editor's state: the open photo, its edit (the recipe), and saving that edit back to Photos.
+// The editor's state: the open photo, its edit (the recipe), the edit's history, and exporting it to Photos.
+// Edits live in the app (EditStore) and save themselves at the web editor's pace: a draft half a second after a change,
+// a checkpoint in the history four seconds after a gesture ends, a save when the app leaves the screen. Photos gets
+// the edit when the person exports it (Save to Photos).
 
 import ColorScience
 import Decode
 import Develop
 import Export
 import Foundation
+import History
 import Library
 import Observation
 import PhotosUI
@@ -41,29 +45,34 @@ final class EditorModel {
     /// Something to tell the user once (a failed save, an edit we can't continue).
     var notice: String?
 
-    /// The edit being made. Every change redraws.
+    /// The edit being made. Every change redraws, and is kept: a draft soon, a checkpoint after the gesture.
     var recipe = EditRecipe() {
-        didSet { renderer?.recipe = recipe }
+        didSet {
+            guard recipe != oldValue else { return }
+            if comparing == nil { renderer?.recipe = recipe }
+            changed()
+        }
     }
-    /// The edit as Photos has it: what Save would replace.
+    /// The edit as Photos has it: what Save to Photos would replace.
     private(set) var savedRecipe = EditRecipe()
     /// The camera's white, as temperature and tint: what the white balance controls show until moved.
     private(set) var asShot = WhiteBalance(WhitePoint.d65)
 
     /// A developed file (JPEG, HEIC…), not a RAW: the tone pad doesn't apply, exposure has less room.
     var isDeveloped: Bool { !(info?.isRAW ?? true) }
+    /// Photos doesn't have this edit yet.
     var hasUnsavedChanges: Bool { recipe != savedRecipe }
     var canRevert: Bool { session?.isEdited ?? false }
 
     /// Whether the edit is saved, in words, for the line under the photo's name (as in Tonalité's status line).
     var status: (text: String, kind: StatusKind) {
         switch phase {
-        case .saving: ("Saving…", .working)
+        case .saving: ("Saving to Photos…", .working)
         case .loading: ("Opening…", .working)
         default:
-            if hasUnsavedChanges { ("Unsaved", .unsaved) }
-            else if session?.isEdited ?? false { ("Saved", .saved) }
-            else { ("Original", .saved) }
+            if let edit, recipe != edit.history.headNode.recipe { ("Saving…", .working) }
+            else if edit?.history.head == History.original { ("Original", .saved) }
+            else { ("Saved", .saved) }
         }
     }
 
@@ -78,12 +87,14 @@ final class EditorModel {
     var canUndo: Bool { !undoStack.isEmpty && phase == .showing }
     var canRedo: Bool { !redoStack.isEmpty && phase == .showing }
 
-    /// A gesture ended: what the recipe is now is a step undo can go back from.
+    /// A gesture ended: what the recipe is now is a step undo can go back from, and, after a pause, a checkpoint.
     func commit() {
-        guard recipe != committed else { return }
-        undoStack.append(committed)
-        redoStack.removeAll()
-        committed = recipe
+        if recipe != committed {
+            undoStack.append(committed)
+            redoStack.removeAll()
+            committed = recipe
+        }
+        scheduleCheckpoint()
     }
 
     func undo() {
@@ -91,6 +102,7 @@ final class EditorModel {
         redoStack.append(recipe)
         recipe = previous
         committed = previous
+        scheduleCheckpoint()
     }
 
     func redo() {
@@ -98,6 +110,152 @@ final class EditorModel {
         undoStack.append(recipe)
         recipe = next
         committed = next
+        scheduleCheckpoint()
+    }
+
+    // MARK: Saving in the app, and the history
+
+    /// A pause after a gesture saves a checkpoint; a change waits this long before it is kept as a draft.
+    static let checkpointDelay = Duration.seconds(4)
+    static let draftDelay = Duration.milliseconds(500)
+
+    /// The open photo's history and draft, as stored.
+    private(set) var edit: PhotoEdit?
+    /// Where the open photo's edit is kept: its library identifier.
+    private var editKey: String?
+    private let store = try? EditStore.standard()
+    /// This opening of the photo: its own checkpoints fold together.
+    private var editSession = UUID().uuidString
+    private var draftTask: Task<Void, Never>?
+    private var checkpointTask: Task<Void, Never>?
+    /// A version shown while a finger holds its row in History, instead of the edit.
+    private(set) var comparing: String?
+
+    var history: History? { edit?.history }
+
+    /// Continuous change: keep a draft soon; a checkpoint waits for the gesture to end.
+    private func changed() {
+        checkpointTask?.cancel()
+        draftTask?.cancel()
+        guard edit != nil else { return }
+        draftTask = Task { [weak self] in
+            try? await Task.sleep(for: Self.draftDelay)
+            guard !Task.isCancelled, let self, var edit = self.edit else { return }
+            edit.draft = self.recipe == edit.history.headNode.recipe
+                ? nil : PhotoEdit.Draft(recipe: self.recipe, base: edit.history.head, saved: Date())
+            self.edit = edit
+            self.persist()
+        }
+    }
+
+    private func scheduleCheckpoint() {
+        checkpointTask?.cancel()
+        guard edit != nil else { return }
+        checkpointTask = Task { [weak self] in
+            try? await Task.sleep(for: Self.checkpointDelay)
+            guard !Task.isCancelled else { return }
+            self?.record(checkpoint: true)
+        }
+    }
+
+    /// Records the edit as it is now in the history: a checkpoint, or a save (leaving the app, exporting).
+    private func record(checkpoint: Bool) {
+        checkpointTask?.cancel()
+        draftTask?.cancel()
+        guard var edit else { return }
+        edit.history.commit(recipe, base: edit.history.head, checkpoint: checkpoint, session: editSession)
+        edit.draft = nil
+        self.edit = edit
+        persist()
+    }
+
+    /// The app is leaving the screen: whatever is in progress is saved now.
+    func saveNow() {
+        guard edit != nil else { return }
+        record(checkpoint: false)
+    }
+
+    private func persist() {
+        guard let store, let edit, let editKey else { return }
+        do {
+            try store.save(edit, for: editKey)
+        } catch {
+            notice = "Couldn't keep this edit: \(error.localizedDescription)"
+        }
+    }
+
+    /// Opens a version: it becomes the edit (one undo step), and the next change builds on it, branching if it has
+    /// later versions.
+    func open(version id: String) {
+        guard var edit, let r = edit.history.checkout(id) else { return }
+        checkpointTask?.cancel()
+        edit.draft = nil
+        self.edit = edit
+        stopComparing()
+        recipe = r
+        draftTask?.cancel()
+        if recipe != committed {
+            undoStack.append(committed)
+            redoStack.removeAll()
+            committed = recipe
+        }
+        persist()
+    }
+
+    /// While a finger holds a version: show it instead of the edit.
+    func compare(_ id: String?) {
+        comparing = id
+        renderer?.recipe = id.flatMap { edit?.history.node($0)?.recipe } ?? recipe
+    }
+
+    func stopComparing() { compare(nil) }
+
+    func setLabel(_ id: String, _ label: String?) {
+        edit?.history.setLabel(id, label)
+        persist()
+    }
+
+    /// Deletes every version after `id` and opens it. It can't be undone.
+    func deleteAfter(_ id: String) {
+        guard edit != nil else { return }
+        checkpointTask?.cancel()
+        draftTask?.cancel()
+        edit?.history.deleteAfter(id)
+        edit?.draft = nil
+        let r = edit?.history.headNode.recipe ?? EditRecipe()
+        recipe = r
+        draftTask?.cancel()
+        startHistory(at: r)
+        persist()
+    }
+
+    /// Takes one section of another version into the edit: its light, its colour, its tone rendering.
+    func use(_ section: VersionSection, from id: String) {
+        guard let other = edit?.history.node(id)?.recipe else { return }
+        section.copy(from: other, into: &recipe)
+        commit()
+    }
+
+    /// Starts keeping `key`'s edit: its stored history, or a new one from what Photos holds. An edit Photos holds that
+    /// the history doesn't (made on another device) becomes the current version.
+    private func beginEdit(key: String, photos: EditRecipe) -> EditRecipe {
+        editKey = key
+        editSession = UUID().uuidString
+        var stored: PhotoEdit
+        do {
+            stored = try store?.load(key) ?? PhotoEdit(history: History(current: photos))
+        } catch {
+            notice = "This photo's saved history couldn't be read; it starts again from the edit Photos holds."
+            stored = PhotoEdit(history: History(current: photos))
+        }
+        if !stored.history.nodes.contains(where: { $0.recipe == photos }) {
+            stored.history.commit(photos, base: History.original, checkpoint: false, session: nil)
+            stored.history.markExported()
+            stored.draft = nil
+        }
+        edit = stored
+        persist()
+        return stored.current
     }
 
     private func startHistory(at recipe: EditRecipe) {
@@ -173,8 +331,10 @@ final class EditorModel {
                 renderer?.image = decoded.texture
                 asShot = WhiteBalance(decoded.asShot)
                 savedRecipe = stored
-                recipe = stored
-                startHistory(at: stored)
+                let current = beginEdit(key: id, photos: stored)
+                recipe = current
+                renderer?.recipe = current
+                startHistory(at: current)
                 filename = original.filename
                 info = PhotoInfo(
                     isRAW: decoded.isRAW, pixelWidth: Int(decoded.fullSize.width),
@@ -190,7 +350,8 @@ final class EditorModel {
 
     #if DEBUG
     /// For checking the app without the picker or Photos access (simulator screenshots): `-TonaliteOpenFile <path>`
-    /// shows that file, and `-TonaliteRecipe '<json>'` applies a recipe to it. Nothing can be saved.
+    /// shows that file, and `-TonaliteRecipe '<json>'` applies a recipe to it. Its history is kept in the app; nothing
+    /// can be saved to Photos.
     func openForTesting(longEdge: Int) {
         // Read raw: UserDefaults would parse the JSON as a property list.
         let arguments = ProcessInfo.processInfo.arguments
@@ -204,11 +365,15 @@ final class EditorModel {
             renderer?.isRAW = decoded.isRAW
             renderer?.image = decoded.texture
             asShot = WhiteBalance(decoded.asShot)
+            // The file's history is kept like a library photo's, under its path.
+            let current = beginEdit(key: "file:" + path, photos: EditRecipe())
+            recipe = current
+            renderer?.recipe = current
+            startHistory(at: current)
             if let json = argument("TonaliteRecipe") {
                 recipe = try EditRecipe.decoded(Data(json.utf8))
+                commit()
             }
-            startHistory(at: EditRecipe())
-            commit()
             filename = URL(fileURLWithPath: path).lastPathComponent
             info = PhotoInfo(
                 isRAW: decoded.isRAW, pixelWidth: Int(decoded.fullSize.width),
@@ -220,9 +385,11 @@ final class EditorModel {
     }
     #endif
 
-    /// Renders the edit at full size and saves it to the photo in Photos (which asks the user first).
+    /// Renders the edit at full size and saves it to the photo in Photos (which asks the user first). The version it
+    /// came from is kept in the history for good.
     func save() {
         guard let exporter, let session, let original, let photoID, phase == .showing else { return }
+        record(checkpoint: false)
         let recipe = recipe
         phase = .saving
         Task {
@@ -240,6 +407,10 @@ final class EditorModel {
                     }
                 }
                 savedRecipe = recipe
+                if edit?.history.headNode.recipe == recipe {
+                    edit?.history.markExported()
+                    persist()
+                }
                 await refreshSession()
             } catch {
                 notice = "Couldn't save: \(error.localizedDescription)"
@@ -248,7 +419,7 @@ final class EditorModel {
         }
     }
 
-    /// Takes the photo in Photos back to its original, and the editor back to no edit.
+    /// Takes the photo in Photos back to its original, and the editor to the original version.
     func revert() {
         guard let photoID, phase == .showing else { return }
         phase = .saving
@@ -256,8 +427,8 @@ final class EditorModel {
             do {
                 try await PhotoLibrary.revert(localIdentifier: photoID)
                 savedRecipe = EditRecipe()
-                recipe = EditRecipe()
-                commit()
+                // The history keeps every version; the original is current again.
+                open(version: History.original)
                 await refreshSession()
             } catch {
                 notice = "Couldn't revert: \(error.localizedDescription)"
@@ -292,6 +463,10 @@ final class EditorModel {
     }
 
     private func close() {
+        saveNow()
+        edit = nil
+        editKey = nil
+        stopComparing()
         if let original { try? FileManager.default.removeItem(at: original.url) }
         original = nil
         session = nil
