@@ -7,6 +7,7 @@
 // their HDR gain map applied where they have one, then linearised by Core Image's colour management.
 
 #if canImport(CoreImage) && canImport(Metal)
+import ColorScience
 import CoreImage
 import CoreImage.CIFilterBuiltins
 import Metal
@@ -36,6 +37,9 @@ public struct DecodedImage: @unchecked Sendable {
     public let isRAW: Bool
     /// The file's own size, before any reduction for the screen.
     public let fullSize: CGSize
+    /// The white the decoder made neutral: the camera's as-shot white for a RAW, D65 for other files (already
+    /// balanced, and in a D65 colour space).
+    public let asShot: Chromaticity
 }
 
 /// Decodes files with Core Image on the shared GPU. Core Image contexts are thread-safe (`@unchecked Sendable`).
@@ -56,7 +60,7 @@ public final class ImageDecoder: @unchecked Sendable {
 
     /// Decodes `url`, reduced so that its long edge is at most `maxDimension` pixels (never enlarged).
     public func decode(_ url: URL, maxDimension: Int) throws -> DecodedImage {
-        let (image, isRAW, fullSize) = try load(url, maxDimension: CGFloat(maxDimension))
+        let (image, isRAW, fullSize, asShot) = try load(url, maxDimension: CGFloat(maxDimension))
         let extent = image.extent.integral
         guard extent.width > 0, extent.height > 0, extent.width.isFinite, extent.height.isFinite else {
             throw DecodeError.emptyImage
@@ -76,7 +80,7 @@ public final class ImageDecoder: @unchecked Sendable {
             toRender: image.transformed(by: CGAffineTransform(translationX: -extent.minX, y: -extent.minY)),
             to: destination)
         _ = try task.waitUntilCompleted()
-        return DecodedImage(texture: texture, isRAW: isRAW, fullSize: fullSize)
+        return DecodedImage(texture: texture, isRAW: isRAW, fullSize: fullSize, asShot: asShot)
     }
 
     /// Whether the file is a RAW, by its content (ImageIO reads the header), not its name. CIRAWFilter alone won't
@@ -88,7 +92,7 @@ public final class ImageDecoder: @unchecked Sendable {
         return type.conforms(to: .rawImage)
     }
 
-    private func load(_ url: URL, maxDimension: CGFloat) throws -> (CIImage, Bool, CGSize) {
+    private func load(_ url: URL, maxDimension: CGFloat) throws -> (CIImage, Bool, CGSize, Chromaticity) {
         if Self.isRAW(url), let raw = CIRAWFilter(imageURL: url) {
             let native = raw.nativeSize
             let longEdge = max(native.width, native.height)
@@ -99,18 +103,21 @@ public final class ImageDecoder: @unchecked Sendable {
             raw.extendedDynamicRangeAmount = 1  // keep highlights above 1
             raw.isGamutMappingEnabled = false   // keep colours outside the display gamut; Rec. 2020 holds them
             guard let image = raw.outputImage else { throw DecodeError.unreadable(url) }
-            return (image, true, native)
+            let neutral = raw.neutralChromaticity
+            let asShot = neutral.x > 0 && neutral.y > 0
+                ? Chromaticity(x: Double(neutral.x), y: Double(neutral.y)) : WhitePoint.d65
+            return (image, true, native, asShot)
         }
         guard let image = CIImage(contentsOf: url, options: [.applyOrientationProperty: true, .expandToHDR: true])
         else { throw DecodeError.unreadable(url) }
         let size = image.extent.size
         let scale = min(1, maxDimension / max(size.width, size.height, 1))
-        guard scale < 1 else { return (image, false, size) }
+        guard scale < 1 else { return (image, false, size, WhitePoint.d65) }
         let lanczos = CIFilter.lanczosScaleTransform()
         lanczos.inputImage = image
         lanczos.scale = Float(scale)
         lanczos.aspectRatio = 1
-        return (lanczos.outputImage ?? image, false, size)
+        return (lanczos.outputImage ?? image, false, size, WhitePoint.d65)
     }
 }
 #endif

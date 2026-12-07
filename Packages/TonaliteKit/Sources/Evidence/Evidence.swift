@@ -7,6 +7,7 @@
 // docs/CI.md, "Evidence from Mac-only tests".
 
 import ColorScience
+import Develop
 import Foundation
 
 /// A deterministic pseudo-random generator (SplitMix64, Steele, Lea and Flood 2014), so the inputs are the same on
@@ -95,7 +96,29 @@ public enum EvidenceCatalog {
         // Half-float storage, and Core Image's own sRGB curve: small, invisible differences.
         maxMeanDeltaE: 0.05, maxP99DeltaE: 0.2)
 
-    public static let all: [EvidenceCase] = [rec2020ToDisplayP3, present, decodeSRGB]
+    /// The develop kernel (Develop.metal) with every control moved, on a RAW-like image (white D50 as shot, values up
+    /// to four times SDR white), for a screen with one stop of headroom.
+    public static let developRecipe: EditRecipe = {
+        var r = EditRecipe()
+        r.exposure = 0.7
+        r.whiteBalance = WhiteBalance(temperature: 4500, tint: 12)
+        r.contrast = 0.35
+        r.highlights = -0.6
+        r.shadows = 0.4
+        r.saturation = 0.25
+        return r
+    }()
+    public static let developParameters = DevelopParameters(
+        developRecipe, asShot: WhitePoint.d50, headroom: 2)
+    public static let develop = EvidenceCase(
+        name: "develop.process1-all-controls",
+        count: 4096, seed: 0xDE7E_1010, inputScale: 4,
+        reference: { Develop.apply($0, developParameters) },
+        outputSpace: .rec2020,
+        // Float32 log2 and exp2 against Double: still nothing visible.
+        maxMeanDeltaE: 0.005, maxP99DeltaE: 0.02)
+
+    public static let all: [EvidenceCase] = [rec2020ToDisplayP3, present, decodeSRGB, develop]
 
     public static func named(_ name: String) -> EvidenceCase? { all.first { $0.name == name } }
 }

@@ -1,0 +1,114 @@
+// SPDX-License-Identifier: Apache-2.0
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+// Renders an edit at full size into a HEIC for Photos: an SDR picture (Display P3, 8-bit) that every viewer shows,
+// with an HDR gain map that brighter screens use to show the highlights above SDR white. The same develop step as
+// the screen, run twice: at headroom 1 for the SDR picture and at `hdrHeadroom` for the HDR one; Core Image works
+// out the gain map from the pair.
+
+#if canImport(CoreImage) && canImport(Metal) && canImport(ImageIO)
+import ColorScience
+import CoreImage
+import Decode
+import Develop
+import Foundation
+import ImageIO
+import Metal
+import Render
+
+public enum ExportError: Error, CustomStringConvertible {
+    case noTexture
+    case encodeFailed
+
+    public var description: String {
+        switch self {
+        case .noTexture: "not enough GPU memory to render the photo at full size"
+        case .encodeFailed: "couldn't write the edited photo"
+        }
+    }
+}
+
+/// Full-size rendering. Thread-safe as `ImageDecoder` is; meant to run off the main actor.
+public final class Exporter: @unchecked Sendable {
+    /// How much brighter than SDR white the HDR rendition may go: two stops. A placeholder until the owner chooses
+    /// by eye (docs/DESIGN.md).
+    public static let hdrHeadroom = 4.0
+
+    private let gpu: GPU
+    private let decoder: ImageDecoder
+    private let develop: DevelopKernel
+    private let context: CIContext
+    private let linearRec2020 = CGColorSpace(name: CGColorSpace.extendedLinearITUR_2020)!
+
+    public init(gpu: GPU) throws {
+        self.gpu = gpu
+        decoder = ImageDecoder(gpu: gpu)
+        develop = try DevelopKernel(gpu: gpu)
+        context = CIContext(mtlCommandQueue: gpu.queue, options: [
+            .workingColorSpace: linearRec2020,
+            .workingFormat: CIFormat.RGBAh,
+            .cacheIntermediates: false,
+            .name: "Tonalité export",
+        ])
+    }
+
+    /// Renders `recipe` applied to the photo at `source` (its original file) into a HEIC at `destination`.
+    public func renderHEIC(source: URL, recipe: EditRecipe, to destination: URL) throws {
+        let decoded = try decoder.decode(source, maxDimension: .max)
+        let sdr = try developed(decoded, recipe, headroom: 1)
+        let hdr = try developed(decoded, recipe, headroom: Self.hdrHeadroom)
+
+        let properties = Self.carriedProperties(from: source)
+        let options: [CIImageRepresentationOption: Any] = [.hdrImage: hdr]
+        guard let p3 = CGColorSpace(name: CGColorSpace.displayP3) else { throw ExportError.encodeFailed }
+        try context.writeHEIFRepresentation(
+            of: sdr.settingProperties(properties), to: destination, format: .RGBA8, colorSpace: p3,
+            options: options)
+    }
+
+    /// The photo developed for `headroom`, as a Core Image image (the right way up, linear Rec. 2020).
+    private func developed(_ decoded: DecodedImage, _ recipe: EditRecipe, headroom: Double) throws -> CIImage {
+        let source = decoded.texture
+        let d = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .rgba16Float, width: source.width, height: source.height, mipmapped: false)
+        d.usage = [.shaderRead, .shaderWrite]
+        d.storageMode = .private
+        guard let texture = gpu.device.makeTexture(descriptor: d),
+              let commands = gpu.queue.makeCommandBuffer()
+        else { throw ExportError.noTexture }
+        texture.label = "export, headroom \(headroom)"
+        develop.encode(
+            into: commands, source: source, destination: texture,
+            parameters: DevelopParameters(recipe, asShot: decoded.asShot, headroom: headroom))
+        commands.commit()
+        commands.waitUntilCompleted()
+        guard let image = CIImage(mtlTexture: texture, options: [.colorSpace: linearRec2020]) else {
+            throw ExportError.noTexture
+        }
+        // Metal's rows run top to bottom, Core Image's bottom to top.
+        return image.oriented(.downMirrored)
+    }
+
+    /// The original's metadata that still describes the edit: capture details (Exif, GPS, IPTC, TIFF), but not its
+    /// orientation (the render is upright), its size, or Apple's notes on its own HDR rendering.
+    static func carriedProperties(from url: URL) -> [String: Any] {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let all = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any]
+        else { return [:] }
+        var kept = [String: Any]()
+        for key in [kCGImagePropertyExifDictionary, kCGImagePropertyGPSDictionary, kCGImagePropertyIPTCDictionary] {
+            if let value = all[key as String] { kept[key as String] = value }
+        }
+        if var tiff = all[kCGImagePropertyTIFFDictionary as String] as? [String: Any] {
+            tiff[kCGImagePropertyTIFFOrientation as String] = 1
+            kept[kCGImagePropertyTIFFDictionary as String] = tiff
+        }
+        if var exif = kept[kCGImagePropertyExifDictionary as String] as? [String: Any] {
+            exif.removeValue(forKey: kCGImagePropertyExifPixelXDimension as String)
+            exif.removeValue(forKey: kCGImagePropertyExifPixelYDimension as String)
+            kept[kCGImagePropertyExifDictionary as String] = exif
+        }
+        kept[kCGImagePropertyOrientation as String] = 1
+        return kept
+    }
+}
+#endif

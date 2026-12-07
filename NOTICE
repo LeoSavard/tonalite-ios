@@ -11,3 +11,7 @@ Published methods implemented from their papers (no code copied):
   2005.
 - SplitMix64 pseudo-random generator: G. L. Steele Jr., D. Lea, C. H. Flood, "Fast Splittable Pseudorandom Number
   Generators", OOPSLA 2014.
+- Planckian locus approximation: B. Kang, O. Moon, C. Hong, H. Lee, B. Cho, Y. Kim, "Design of Advanced Color
+  Temperature Control System for HDTV Applications", Journal of the Korean Physical Society 41(6), 2002.
+- Bradford chromatic adaptation: K. M. Lam, "Metamerism and Colour Constancy", PhD thesis, University of Bradford,
+  1985.

@@ -6,6 +6,8 @@
 import ColorScience
 import CoreGraphics
 import Decode
+import Develop
+import Export
 import Evidence
 import Foundation
 import ImageIO
@@ -69,6 +71,53 @@ extension RenderTests {
         let decoded = try ImageDecoder(gpu: gpu).decode(url, maxDimension: 100)
         #expect(decoded.texture.width == 100 && decoded.texture.height == 75)
         #expect(decoded.fullSize == CGSize(width: 400, height: 300))
+    }
+
+    @Test("An export is a full-size HEIC with an HDR gain map, upright, mid-grey kept")
+    func exportHEIC() throws {
+        let gpu = try GPU()
+        // 64 × 48: sRGB mid-grey (118, about 0.18 linear) with a white top-left quarter.
+        let (w, h) = (64, 48)
+        var bytes = [UInt8](repeating: 118, count: w * h * 4)
+        for y in 0..<h / 2 {
+            for x in 0..<w / 2 { for c in 0..<3 { bytes[4 * (y * w + x) + c] = 255 } }
+        }
+        let source = try writePNG(bytes, width: w, height: h)
+        let output = FileManager.default.temporaryDirectory.appendingPathComponent("export-\(UUID()).heic")
+        defer {
+            try? FileManager.default.removeItem(at: source)
+            try? FileManager.default.removeItem(at: output)
+        }
+        var recipe = EditRecipe()
+        recipe.exposure = 1
+        try Exporter(gpu: gpu).renderHEIC(source: source, recipe: recipe, to: output)
+
+        let image = try #require(CGImageSourceCreateWithURL(output as CFURL, nil))
+        #expect(CGImageSourceGetType(image) as String? == UTType.heic.identifier)
+        let props = try #require(CGImageSourceCopyPropertiesAtIndex(image, 0, nil) as? [String: Any])
+        #expect(props[kCGImagePropertyPixelWidth as String] as? Int == w)
+        #expect(props[kCGImagePropertyPixelHeight as String] as? Int == h)
+        let gainMap = CGImageSourceCopyAuxiliaryDataInfoAtIndex(image, 0, kCGImageAuxiliaryDataTypeISOGainMap)
+            ?? CGImageSourceCopyAuxiliaryDataInfoAtIndex(image, 0, kCGImageAuxiliaryDataTypeHDRGainMap)
+        #expect(gainMap != nil, "no gain map")
+
+        // Read back as 8-bit sRGB: each tone as the reference develops it at SDR, and the white corner still top-left.
+        let cg = try #require(CGImageSourceCreateImageAtIndex(image, 0, nil))
+        var rgba = [UInt8](repeating: 0, count: w * h * 4)
+        let ctx = try #require(CGContext(
+            data: &rgba, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+        let topLeft = rgba[4 * (2 * w + 2)], bottomRight = rgba[4 * ((h - 3) * w + w - 3)]
+        let sdr = DevelopParameters(recipe, asShot: WhitePoint.d65, headroom: 1)
+        func expected(_ level: UInt8) -> Int {
+            let linear = SRGB.decode(Double(level) / 255)
+            return Int((SRGB.encode(Develop.apply(SIMD3(repeating: linear), sdr).x) * 255).rounded())
+        }
+        // HEVC at 8 bits: a few levels of difference.
+        #expect(abs(Int(topLeft) - expected(255)) <= 4, "white: \(topLeft), expected \(expected(255))")
+        #expect(abs(Int(bottomRight) - expected(118)) <= 4, "grey: \(bottomRight), expected \(expected(118))")
     }
 }
 

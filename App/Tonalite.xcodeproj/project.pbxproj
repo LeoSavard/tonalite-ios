@@ -10,6 +10,9 @@
 		7A1000000000000000000001 /* Render in Frameworks */ = {isa = PBXBuildFile; productRef = 7A1100000000000000000001 /* Render */; };
 		7A1000000000000000000002 /* Decode in Frameworks */ = {isa = PBXBuildFile; productRef = 7A1100000000000000000002 /* Decode */; };
 		7A1000000000000000000003 /* Library in Frameworks */ = {isa = PBXBuildFile; productRef = 7A1100000000000000000003 /* Library */; };
+		7A1000000000000000000004 /* Develop in Frameworks */ = {isa = PBXBuildFile; productRef = 7A1100000000000000000004 /* Develop */; };
+		7A1000000000000000000005 /* Export in Frameworks */ = {isa = PBXBuildFile; productRef = 7A1100000000000000000005 /* Export */; };
+		7A1000000000000000000006 /* ColorScience in Frameworks */ = {isa = PBXBuildFile; productRef = 7A1100000000000000000006 /* ColorScience */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -28,6 +31,9 @@
 				7A1000000000000000000001 /* Render in Frameworks */,
 				7A1000000000000000000002 /* Decode in Frameworks */,
 				7A1000000000000000000003 /* Library in Frameworks */,
+				7A1000000000000000000004 /* Develop in Frameworks */,
+				7A1000000000000000000005 /* Export in Frameworks */,
+				7A1000000000000000000006 /* ColorScience in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -73,6 +79,9 @@
 				7A1100000000000000000001 /* Render */,
 				7A1100000000000000000002 /* Decode */,
 				7A1100000000000000000003 /* Library */,
+				7A1100000000000000000004 /* Develop */,
+				7A1100000000000000000005 /* Export */,
+				7A1100000000000000000006 /* ColorScience */,
 			);
 			productName = Tonalite;
 			productReference = 7A2000000000000000000001 /* Tonalite.app */;
@@ -279,6 +288,18 @@
 		7A1100000000000000000003 /* Library */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = Library;
+		};
+		7A1100000000000000000004 /* Develop */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = Develop;
+		};
+		7A1100000000000000000005 /* Export */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = Export;
+		};
+		7A1100000000000000000006 /* ColorScience */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = ColorScience;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

@@ -47,12 +47,13 @@ flowchart LR
 
 | Module | Holds | State |
 |---|---|---|
-| `ColorScience` | Colour spaces from their primaries, chromatic adaptation, CIELAB, CIEDE2000 | Started |
-| `Develop` | The recipe, and the Swift reference of each develop step | Next |
-| `Render` | Metal kernels, the render graph, the photo view (`PhotoRenderer`, extended dynamic range) | Started: colour matrix, display |
-| `Decode` | Files to linear Rec. 2020 textures: `CIRAWFilter` with its look off, other formats with their HDR gain map | Started |
+| `ColorScience` | Colour spaces from their primaries, chromatic adaptation, white balance (temperature and tint), CIELAB, CIEDE2000 | Started |
+| `Develop` | The recipe (`EditRecipe`, process 1), and the Swift reference of each develop step | Started: exposure, white balance, tone, saturation |
+| `Render` | Metal kernels, the render graph, the photo view (`PhotoRenderer`, extended dynamic range) | Started: colour matrix, develop, display |
+| `Decode` | Files to linear Rec. 2020 textures: `CIRAWFilter` with its look off, other formats with their HDR gain map; the as-shot white | Started |
+| `Export` | The full-size render: an SDR HEIC with an HDR gain map, the original's metadata kept | Started |
 | `Evidence` | Signed, checkable results of Mac-only tests (docs/CI.md) | Started |
-| `Library` | PhotoKit: access, a photo's original (its RAW first), and later saving adjustment data | Started: loading |
+| `Library` | PhotoKit: access, a photo's original (its RAW first), saving an edit (adjustment data and render), reverting | Started |
 | `Neural` | Vision requests and Core ML models, producing masks as textures | Not started |
 
 ## Milestones
@@ -65,7 +66,18 @@ flowchart LR
 6. **Detail and lens**: sharpening, noise reduction, the lens corrections stored in the file.
 7. **TestFlight**: signed builds from CI.
 
+## Process 1, the first develop step
+
+Exposure, white balance, tone and saturation, in that order, in linear Rec. 2020 (`Develop.swift` describes each step).
+White balance undoes the decoder's neutralisation of the as-shot white and neutralises the chosen one, with Bradford.
+Tone works on luminance in stops from mid-grey, so colours keep their ratios. The display map, `a·x / (1 + b·x)`,
+keeps mid-grey and approaches the screen's headroom; it, the tone shapes, and the export's HDR headroom (two stops)
+are **placeholders** until the owner chooses by eye from an A/B on real photos. A changed curve is a new process
+number: saved edits keep rendering with the process they name.
+
+Saving renders the full image in one piece for now (three half-float copies of it: about 1.2 GB for 48 MP). Tiled
+rendering, as planned above, replaces this if the iPhone's memory limit is reached.
+
 ## Open questions for the owner
 
 - The app's public name and bundle identifier (placeholder: `com.leosavard.tonalite`).
-- Which iPhone is the test device: it sets the GPU and Neural Engine we tune for first.

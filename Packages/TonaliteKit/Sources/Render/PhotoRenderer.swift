@@ -1,28 +1,42 @@
 // SPDX-License-Identifier: Apache-2.0
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
-// Draws the photo being edited into an MTKView, on demand, in extended dynamic range.
+// Draws the photo being edited into an MTKView, on demand, in extended dynamic range: develop (the recipe, for this
+// screen's headroom), then present (fit, Display P3).
 
 #if canImport(MetalKit)
 import ColorScience
+import Develop
 import Metal
 import MetalKit
 import QuartzCore
+#if canImport(UIKit)
+import UIKit
+#endif
 
-/// Owns the view's drawing. The view draws only when something changes (`setNeedsDisplay`), not every frame.
 @MainActor
 public final class PhotoRenderer: NSObject, MTKViewDelegate {
     public let gpu: GPU
+    private let developKernel: DevelopKernel
     private let present: PresentKernel
 
-    /// The photo, linear Rec. 2020.
-    public var image: MTLTexture? { didSet { view?.requestDraw() } }
-    /// Exposure for viewing, in stops.
-    public var stops: Float = 0 { didSet { view?.requestDraw() } }
+    /// The photo as decoded, linear Rec. 2020, scene-referred.
+    public var image: MTLTexture? {
+        didSet {
+            developed = nil
+            view?.requestDraw()
+        }
+    }
+    /// The white the decoder made neutral.
+    public var asShot: Chromaticity = WhitePoint.d65 { didSet { view?.requestDraw() } }
+    /// The edit being shown.
+    public var recipe = EditRecipe() { didSet { view?.requestDraw() } }
 
     private weak var view: MTKView?
+    private var developed: MTLTexture?
 
     public init(gpu: GPU) throws {
         self.gpu = gpu
+        developKernel = try DevelopKernel(gpu: gpu)
         present = try PresentKernel(gpu: gpu)
     }
 
@@ -51,20 +65,43 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
         MainActor.assumeIsolated { render(view) }
     }
 
+    /// How much brighter than SDR white the screen can show right now (1 on an SDR screen).
+    private func headroom(_ view: MTKView) -> Double {
+        #if canImport(UIKit)
+        return Double(max(1, view.window?.windowScene?.screen.currentEDRHeadroom ?? 1))
+        #else
+        return 1
+        #endif
+    }
+
     private func render(_ view: MTKView) {
         guard let drawable = view.currentDrawable, let commands = gpu.queue.makeCommandBuffer() else { return }
         commands.label = "photo view"
         let target = drawable.texture
-        if let image {
+        if let image, let developed = developedTexture(like: image) {
+            let parameters = DevelopParameters(recipe, asShot: asShot, headroom: headroom(view))
+            developKernel.encode(into: commands, source: image, destination: developed, parameters: parameters)
             let placement = PresentKernel.fit(
                 CGSize(width: image.width, height: image.height),
                 in: CGSize(width: target.width, height: target.height))
-            present.encode(into: commands, source: image, destination: target, placement: placement, stops: stops)
+            present.encode(into: commands, source: developed, destination: target, placement: placement)
         } else {
             present.encode(into: commands, source: blank, destination: target, placement: .zero)
         }
         commands.present(drawable)
         commands.commit()
+    }
+
+    /// The developed image's texture, made once per photo.
+    private func developedTexture(like image: MTLTexture) -> MTLTexture? {
+        if let developed, developed.width == image.width, developed.height == image.height { return developed }
+        let d = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .rgba16Float, width: image.width, height: image.height, mipmapped: false)
+        d.usage = [.shaderRead, .shaderWrite]
+        d.storageMode = .private
+        developed = gpu.device.makeTexture(descriptor: d)
+        developed?.label = "developed"
+        return developed
     }
 
     /// A 1×1 texture to bind when there is no photo; the kernel draws only the background then.
@@ -75,9 +112,7 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
         return gpu.device.makeTexture(descriptor: d)!
     }()
 }
-#endif
 
-#if canImport(MetalKit)
 extension MTKView {
     /// Asks for one draw, on iOS and macOS alike.
     func requestDraw() {

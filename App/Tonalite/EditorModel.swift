@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
-// The editor's state: which photo is open, and loading one from the library onto the GPU.
+// The editor's state: the open photo, its edit (the recipe), and saving that edit back to Photos.
 
+import ColorScience
 import Decode
+import Develop
+import Export
 import Foundation
 import Library
 import Observation
+import PhotosUI
 import Render
 import SwiftUI
-import PhotosUI
 
 @MainActor
 @Observable
@@ -17,6 +20,7 @@ final class EditorModel {
         case empty
         case loading
         case showing
+        case saving
         case failed(String)
     }
 
@@ -26,37 +30,66 @@ final class EditorModel {
         var pixelHeight: Int
     }
 
+    static let format = EditFormat(
+        identifier: EditRecipe.formatIdentifier, version: EditRecipe.formatVersion,
+        readableVersions: [EditRecipe.formatVersion])
+
     private(set) var phase: Phase = .empty
     private(set) var info: PhotoInfo?
+    /// Something to tell the user once (a failed save, an edit we can't continue).
+    var notice: String?
 
-    /// Exposure for viewing, in stops. Milestone 3 makes it part of the edit.
-    var stops: Float = 0 {
-        didSet { renderer?.stops = stops }
+    /// The edit being made. Every change redraws.
+    var recipe = EditRecipe() {
+        didSet { renderer?.recipe = recipe }
     }
+    /// The edit as Photos has it: what Save would replace.
+    private(set) var savedRecipe = EditRecipe()
+    /// The camera's white, as temperature and tint: what the white balance controls show until moved.
+    private(set) var asShot = WhiteBalance(WhitePoint.d65)
+
+    var hasUnsavedChanges: Bool { recipe != savedRecipe }
+    var canRevert: Bool { session?.isEdited ?? false }
 
     let renderer: PhotoRenderer?
     private let decoder: ImageDecoder?
+    private let exporter: Exporter?
     private var loading: Task<Void, Never>?
+
+    /// The open photo: its library identifier, its original file (kept for the full-size render when saving), and
+    /// its Photos editing session.
+    private var photoID: String?
+    private var original: PhotoLibrary.Original?
+    private var session: PhotoEditSession?
 
     init() {
         do {
             let gpu = try GPU()
-            renderer = try PhotoRenderer(gpu: gpu)
+            let renderer = try PhotoRenderer(gpu: gpu)
+            let exporter = try Exporter(gpu: gpu)
+            self.renderer = renderer
+            self.exporter = exporter
             decoder = ImageDecoder(gpu: gpu)
         } catch {
             renderer = nil
             decoder = nil
+            exporter = nil
             phase = .failed("The GPU couldn't start: \(error)")
         }
     }
 
-    /// Opens a photo chosen in the picker, decoded to fit `longEdge` pixels (the screen's long side).
+    /// Opens a photo chosen in the picker, decoded to fit `longEdge` pixels (the screen's long side), and continues
+    /// its edit if Tonalité made it.
     func open(_ item: PhotosPickerItem, longEdge: Int) {
-        guard let decoder else { return }
         guard let id = item.itemIdentifier else {
             phase = .failed("That photo isn't in your library.")
             return
         }
+        open(localIdentifier: id, longEdge: longEdge)
+    }
+
+    func open(localIdentifier id: String, longEdge: Int) {
+        guard let decoder else { return }
         loading?.cancel()
         phase = .loading
         loading = Task {
@@ -66,17 +99,28 @@ final class EditorModel {
                 return
             }
             do {
+                let session = try await PhotoLibrary.beginEditing(localIdentifier: id, format: Self.format)
                 let original = try await PhotoLibrary.original(localIdentifier: id)
-                defer { try? FileManager.default.removeItem(at: original.url) }
                 let decoded = try await Task.detached(priority: .userInitiated) {
                     try decoder.decode(original.url, maxDimension: longEdge)
                 }.value
-                try Task.checkCancellation()
+                if Task.isCancelled {
+                    try? FileManager.default.removeItem(at: original.url)
+                    return
+                }
+                close()
+                photoID = id
+                self.original = original
+                self.session = session
+                let stored = storedRecipe(session)
+                renderer?.asShot = decoded.asShot
                 renderer?.image = decoded.texture
+                asShot = WhiteBalance(decoded.asShot)
+                savedRecipe = stored
+                recipe = stored
                 info = PhotoInfo(
                     isRAW: decoded.isRAW, pixelWidth: Int(decoded.fullSize.width),
                     pixelHeight: Int(decoded.fullSize.height))
-                stops = 0
                 phase = .showing
             } catch is CancellationError {
                 // A newer choice replaced this one.
@@ -84,5 +128,109 @@ final class EditorModel {
                 phase = .failed("\(error)")
             }
         }
+    }
+
+    #if DEBUG
+    /// For checking the app without the picker or Photos access (simulator screenshots): `-TonaliteOpenFile <path>`
+    /// shows that file, and `-TonaliteRecipe '<json>'` applies a recipe to it. Nothing can be saved.
+    func openForTesting(longEdge: Int) {
+        // Read raw: UserDefaults would parse the JSON as a property list.
+        let arguments = ProcessInfo.processInfo.arguments
+        func argument(_ name: String) -> String? {
+            arguments.firstIndex(of: "-\(name)").flatMap { $0 + 1 < arguments.count ? arguments[$0 + 1] : nil }
+        }
+        guard let decoder, let path = argument("TonaliteOpenFile") else { return }
+        do {
+            let decoded = try decoder.decode(URL(fileURLWithPath: path), maxDimension: longEdge)
+            renderer?.asShot = decoded.asShot
+            renderer?.image = decoded.texture
+            asShot = WhiteBalance(decoded.asShot)
+            if let json = argument("TonaliteRecipe") {
+                recipe = try EditRecipe.decoded(Data(json.utf8))
+            }
+            info = PhotoInfo(
+                isRAW: decoded.isRAW, pixelWidth: Int(decoded.fullSize.width),
+                pixelHeight: Int(decoded.fullSize.height))
+            phase = .showing
+        } catch {
+            phase = .failed("\(error)")
+        }
+    }
+    #endif
+
+    /// Renders the edit at full size and saves it to the photo in Photos (which asks the user first).
+    func save() {
+        guard let exporter, let session, let original, let photoID, phase == .showing else { return }
+        let recipe = recipe
+        phase = .saving
+        Task {
+            do {
+                if recipe.isDefault {
+                    // Nothing to keep: the original is the edit.
+                    try await PhotoLibrary.revert(localIdentifier: photoID)
+                } else {
+                    let edit = try recipe.encoded()
+                    let source = original.url
+                    try await PhotoLibrary.save(session, edit: edit) { destination in
+                        try await Task.detached(priority: .userInitiated) {
+                            try exporter.renderHEIC(source: source, recipe: recipe, to: destination)
+                        }.value
+                    }
+                }
+                savedRecipe = recipe
+                await refreshSession()
+            } catch {
+                notice = "Couldn't save: \(error.localizedDescription)"
+            }
+            phase = .showing
+        }
+    }
+
+    /// Takes the photo in Photos back to its original, and the editor back to no edit.
+    func revert() {
+        guard let photoID, phase == .showing else { return }
+        phase = .saving
+        Task {
+            do {
+                try await PhotoLibrary.revert(localIdentifier: photoID)
+                savedRecipe = EditRecipe()
+                recipe = EditRecipe()
+                await refreshSession()
+            } catch {
+                notice = "Couldn't revert: \(error.localizedDescription)"
+            }
+            phase = .showing
+        }
+    }
+
+    /// Clears every control, without saving.
+    func reset() {
+        recipe = EditRecipe()
+    }
+
+    /// A new editing session after Photos changed the photo, so the next save builds on the current version.
+    private func refreshSession() async {
+        guard let photoID else { return }
+        session = try? await PhotoLibrary.beginEditing(localIdentifier: photoID, format: Self.format)
+    }
+
+    private func storedRecipe(_ session: PhotoEditSession) -> EditRecipe {
+        if let data = session.storedEdit {
+            do {
+                return try EditRecipe.decoded(data)
+            } catch {
+                notice = "\(error) Saving will replace it."
+            }
+        } else if session.hasForeignEdit {
+            notice = "This photo was edited in another app. Tonalité starts from the original; saving replaces that edit."
+        }
+        return EditRecipe()
+    }
+
+    private func close() {
+        if let original { try? FileManager.default.removeItem(at: original.url) }
+        original = nil
+        session = nil
+        photoID = nil
     }
 }
