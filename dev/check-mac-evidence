@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+# Check a Mac's signed evidence for a commit (dev/mac-evidence), on any machine with git, OpenSSH and Swift:
+#   1. the signature, against an allowed-signers file kept OUTSIDE the repository (a commit can't change who is
+#      trusted): TONALITE_EVIDENCE_SIGNERS, default ~/.config/tonalite/allowed_signers;
+#   2. that it was made for exactly this commit and tree, and every file's hash;
+#   3. the outputs themselves, by recomputing every reference here (evidence-check).
+#
+#   dev/check-mac-evidence [commit] [--no-fetch]      exit 0: the evidence holds
+set -euo pipefail
+cd "$(dirname "$0")/.."
+commit=HEAD
+fetch=1
+for arg in "$@"; do
+  case "$arg" in
+    --no-fetch) fetch=0 ;;
+    *) commit="$arg" ;;
+  esac
+done
+commit="$(git rev-parse --verify "$commit^{commit}")"
+signers="${TONALITE_EVIDENCE_SIGNERS:-$HOME/.config/tonalite/allowed_signers}"
+namespace=tonalite-mac-evidence
+[[ -r "$signers" ]] || { echo "no allowed signers file at $signers" >&2; exit 1; }
+
+if (( fetch )); then
+  git fetch -q origin '+refs/notes/mac-evidence:refs/notes/mac-evidence' || { echo "no evidence on origin" >&2; exit 1; }
+fi
+
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+if ! git notes --ref=mac-evidence show "$commit" > "$work/note.txt" 2>/dev/null; then
+  echo "no Mac evidence for $commit" >&2
+  exit 1
+fi
+[[ "$(head -1 "$work/note.txt")" == "tonalite-mac-evidence 1" ]] || { echo "unknown evidence format" >&2; exit 1; }
+sed -n '/^-----BEGIN SSH SIGNATURE-----$/,/^-----END SSH SIGNATURE-----$/p' "$work/note.txt" > "$work/evidence.sig"
+sed -n '/^payload:$/,$p' "$work/note.txt" | tail -n +2 | base64 -d > "$work/evidence.tar.gz"
+
+# 1. Who signed it. Nothing from the payload is unpacked before this passes.
+principal="$(ssh-keygen -Y find-principals -s "$work/evidence.sig" -f "$signers" -n "$namespace" 2>/dev/null | head -1)" \
+  || true
+[[ -n "$principal" ]] || { echo "FAIL: signed by a key not in $signers" >&2; exit 1; }
+ssh-keygen -Y verify -q -f "$signers" -I "$principal" -n "$namespace" -s "$work/evidence.sig" \
+  < "$work/evidence.tar.gz" > /dev/null || { echo "FAIL: bad signature" >&2; exit 1; }
+echo "signature: good, by $principal"
+
+# 2. For this commit, and intact.
+mkdir "$work/e"
+tar -xzf "$work/evidence.tar.gz" -C "$work/e" --no-same-owner
+field() { sed -n "s/^$1: //p" "$work/e/MANIFEST"; }
+[[ "$(field commit)" == "$commit" ]] || { echo "FAIL: evidence is for $(field commit), not $commit" >&2; exit 1; }
+[[ "$(field tree)" == "$(git rev-parse "$commit^{tree}")" ]] || { echo "FAIL: tree differs" >&2; exit 1; }
+if command -v sha256sum > /dev/null; then sum=(sha256sum); else sum=(shasum -a 256); fi
+(cd "$work/e" && "${sum[@]}" --quiet -c SHA256SUMS) || { echo "FAIL: a file doesn't match its hash" >&2; exit 1; }
+listed="$(sed 's/^[0-9a-f]*  //' "$work/e/SHA256SUMS" | LC_ALL=C sort)"
+present="$(cd "$work/e" && find . -type f ! -name SHA256SUMS | sed 's|^\./||' | LC_ALL=C sort)"
+[[ "$listed" == "$present" ]] || { echo "FAIL: files not covered by SHA256SUMS" >&2; exit 1; }
+echo "evidence: for $commit, made $(field created) on $(field machine) ($(field model), $(field gpu))"
+
+# 3. The outputs, recomputed here.
+swift run --quiet --package-path Packages/TonaliteKit evidence-check "$work/e"

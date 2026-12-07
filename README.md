@@ -15,10 +15,11 @@ they show up in Apple's Photos app and can be reverted at any time.
 
 | Path | What it is |
 |---|---|
-| `Packages/TonaliteKit` | The engine, as Swift packages that build and test without the app: `ColorScience` (colour spaces, adaptation, colour difference). Rendering (`Render`, Metal), the photo library (`Library`, PhotoKit) and on-device models (`Neural`, Vision and Core ML) follow. |
+| `Packages/TonaliteKit` | The engine, as Swift packages that build and test without the app: `ColorScience` (colour spaces, adaptation, colour difference), `Render` (Metal kernels), `Evidence` (checkable results of Mac-only tests). The photo library (`Library`, PhotoKit) and on-device models (`Neural`, Vision and Core ML) follow. |
+| `docs/CI.md` | Where tests run, and the signed evidence from Mac-only tests. |
 | `docs/DESIGN.md` | Architecture and the decisions behind it. |
 
-Run the engine's tests on a Mac: `swift test --package-path Packages/TonaliteKit`.
+Run the engine's tests: `dev/test` (through Xcode on a Mac, `swift test` on Linux).
 
 ## Licence
 

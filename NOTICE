@@ -9,3 +9,5 @@ Published methods implemented from their papers (no code copied):
 - CIEDE2000 colour difference: G. Sharma, W. Wu, E. N. Dalal, "The CIEDE2000 Color-Difference Formula:
   Implementation Notes, Supplementary Test Data, and Mathematical Observations", Color Research & Application 30(1),
   2005.
+- SplitMix64 pseudo-random generator: G. L. Steele Jr., D. Lea, C. H. Flood, "Fast Splittable Pseudorandom Number
+  Generators", OOPSLA 2014.

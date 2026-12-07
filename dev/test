@@ -1,15 +1,30 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
-# Run the engine's tests on a Mac. With Xcode, plain `swift test` works; with only the Command Line Tools, Swift
-# Testing is there but outside the default search paths, so point the compiler and the loader at it.
+# Run the engine's tests.
+# - A Mac with Xcode: through xcodebuild, which compiles the Metal shaders as the app will (SwiftPM's own
+#   `swift test` copies .metal files without compiling them). Runs everything, Mac-only tests included.
+# - Linux, or a Mac with only the Command Line Tools: `swift test`, the plain-Swift modules. On Linux the Metal
+#   modules compile to nothing; with only the Command Line Tools the Metal tests fail (no compiled shaders).
+# Extra arguments go to the test command. TONALITE_EVIDENCE_DIR, if set, is passed to the tests (dev/mac-evidence).
 set -euo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../Packages/TonaliteKit"
+
+dev=""
+if [[ "$(uname)" == Darwin ]]; then dev="$(xcode-select -p)"; fi
+
+if [[ "$dev" == *.app/Contents/Developer ]]; then
+  # xcodebuild passes TEST_RUNNER_<NAME> to the tests as <NAME>.
+  if [[ -n "${TONALITE_EVIDENCE_DIR:-}" ]]; then export TEST_RUNNER_TONALITE_EVIDENCE_DIR="$TONALITE_EVIDENCE_DIR"; fi
+  exec xcodebuild test -scheme TonaliteKit-Package -destination 'platform=macOS' \
+    -derivedDataPath "${TONALITE_DERIVED_DATA:-$HOME/.cache/tonalite-ios-dd}" "$@"
+fi
+
 args=()
-dev="$(xcode-select -p)"
 if [[ "$dev" == */CommandLineTools ]]; then
+  # Swift Testing is there but outside the default search paths.
   lib="$dev/Library/Developer"
   args=(-Xswiftc "-F$lib/Frameworks" -Xlinker "-F$lib/Frameworks"
         -Xlinker -rpath -Xlinker "$lib/Frameworks" -Xlinker -rpath -Xlinker "$lib/usr/lib")
 fi
-exec swift test --package-path Packages/TonaliteKit ${args[@]+"${args[@]}"} "$@"
+exec swift test ${args[@]+"${args[@]}"} "$@"

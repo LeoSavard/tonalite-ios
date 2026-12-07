@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+# On a Mac with Xcode: run every test, Mac-only ones included, on the commit checked out, and attach signed
+# evidence of the result to that commit as a git note (refs/notes/mac-evidence), pushed to origin.
+# Other machines check it with dev/check-mac-evidence (docs/CI.md, "Evidence from Mac-only tests").
+#
+#   dev/mac-evidence [--no-push]
+#
+# Signing key: TONALITE_EVIDENCE_KEY (default ~/.ssh/tonalite_mac_evidence), an SSH key used for nothing else.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+push=1
+[[ "${1:-}" == --no-push ]] && push=0
+
+key="${TONALITE_EVIDENCE_KEY:-$HOME/.ssh/tonalite_mac_evidence}"
+namespace=tonalite-mac-evidence
+[[ -r "$key" ]] || { echo "no signing key at $key" >&2; exit 1; }
+[[ "$(uname)" == Darwin ]] || { echo "evidence comes from a Mac" >&2; exit 1; }
+
+# The evidence speaks for a commit, so the checkout must be exactly that commit.
+if [[ -n "$(git status --porcelain --untracked-files=normal)" ]]; then
+  echo "the working tree has changes: commit or stash them first" >&2
+  exit 1
+fi
+commit="$(git rev-parse HEAD)"
+tree="$(git rev-parse 'HEAD^{tree}')"
+
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+out="$work/evidence"
+mkdir "$out"
+
+echo "testing $commit ..."
+if ! TONALITE_EVIDENCE_DIR="$out" ./dev/test > "$out/test.log" 2>&1; then
+  tail -30 "$out/test.log" >&2
+  echo "tests failed: no evidence written" >&2
+  exit 1
+fi
+
+# Check our own outputs before signing them, with the same checker the other machines run.
+swift run --quiet --package-path Packages/TonaliteKit evidence-check "$out" | tee "$work/check.txt"
+
+{
+  echo "format: 1"
+  echo "repository: $(git config --get remote.origin.url || echo unknown)"
+  echo "commit: $commit"
+  echo "tree: $tree"
+  echo "created: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  echo "machine: $(scutil --get LocalHostName 2>/dev/null || hostname -s)"
+  echo "model: $(sysctl -n hw.model)"
+  echo "macos: $(sw_vers -productVersion) ($(sw_vers -buildVersion))"
+  echo "xcode: $(xcodebuild -version | tr '\n' ' ' | sed 's/ *$//')"
+  echo "gpu: $(cat "$out/gpu.txt" 2>/dev/null || echo unknown)"
+  echo "tests: passed"
+} > "$out/MANIFEST"
+(cd "$out" && find . -type f ! -name SHA256SUMS | sed 's|^\./||' | LC_ALL=C sort | xargs shasum -a 256 > SHA256SUMS)
+
+tar -czf "$work/evidence.tar.gz" -C "$out" .
+ssh-keygen -Y sign -q -f "$key" -n "$namespace" "$work/evidence.tar.gz"
+
+# The note: the signature (already text), then the payload in base64.
+{
+  echo "tonalite-mac-evidence 1"
+  cat "$work/evidence.tar.gz.sig"
+  echo "payload:"
+  base64 < "$work/evidence.tar.gz" | fold -w 76
+} > "$work/note.txt"
+
+git fetch -q origin '+refs/notes/mac-evidence:refs/notes/mac-evidence' 2>/dev/null || true
+git notes --ref=mac-evidence add -f -F "$work/note.txt" "$commit"
+echo "evidence attached to $commit ($(wc -c < "$work/note.txt" | tr -d ' ') bytes)"
+if (( push )); then
+  git push -q origin refs/notes/mac-evidence
+  echo "pushed refs/notes/mac-evidence"
+fi

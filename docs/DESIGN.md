@@ -49,7 +49,8 @@ flowchart LR
 |---|---|---|
 | `ColorScience` | Colour spaces from their primaries, chromatic adaptation, CIELAB, CIEDE2000 | Started |
 | `Develop` | The recipe, and the Swift reference of each develop step | Next |
-| `Render` | Metal kernels and the render graph | Needs Xcode (Metal compiler) |
+| `Render` | Metal kernels and the render graph | Started: the colour-matrix kernel |
+| `Evidence` | Signed, checkable results of Mac-only tests (docs/CI.md) | Started |
 | `Library` | PhotoKit: browsing, loading, saving adjustment data | Needs Xcode |
 | `Neural` | Vision requests and Core ML models, producing masks as textures | Needs Xcode |
 

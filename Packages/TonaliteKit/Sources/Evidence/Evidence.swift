@@ -1,0 +1,174 @@
+// SPDX-License-Identifier: Apache-2.0
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+// Evidence from tests that only a Mac can run (Metal, Vision, Core ML), in a form any machine can check.
+//
+// Each case has fixed inputs and a reference in plain Swift. The Mac runs the real implementation (a Metal kernel)
+// on the inputs and writes its raw output; the checker, on any platform, recomputes the reference and compares.
+// docs/CI.md, "Evidence from Mac-only tests".
+
+import ColorScience
+import Foundation
+
+/// A deterministic pseudo-random generator (SplitMix64, Steele, Lea and Flood 2014), so the inputs are the same on
+/// every platform and every run. The standard library's generator is not reproducible.
+public struct SplitMix64: RandomNumberGenerator, Sendable {
+    private var state: UInt64
+
+    public init(seed: UInt64) { state = seed }
+
+    public mutating func next() -> UInt64 {
+        state &+= 0x9E37_79B9_7F4A_7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+        return z ^ (z >> 31)
+    }
+
+    /// A Double in [0, 1) from the top 53 bits, the same on every platform.
+    public mutating func unit() -> Double { Double(next() >> 11) * 0x1p-53 }
+}
+
+/// One Mac-only test case: its inputs, what the right answer is, and how close the Mac must come.
+public struct EvidenceCase: Sendable {
+    public let name: String
+    /// How many RGB triples.
+    public let count: Int
+    public let seed: UInt64
+    /// Inputs are drawn uniformly from 0 to this, above 1 to include HDR values.
+    public let inputScale: Double
+    /// The reference, in double precision: an input triple to the expected output triple.
+    public let reference: @Sendable (SIMD3<Double>) -> SIMD3<Double>
+    /// The linear RGB space the output is in, so the comparison can measure colour difference.
+    public let outputSpace: RGBColorSpace
+    /// The limits on CIEDE2000 between the Mac's output and the reference.
+    public let maxMeanDeltaE: Double
+    public let maxP99DeltaE: Double
+
+    /// The inputs, as Float32 RGB triples: what the GPU receives.
+    public func inputs() -> [Float] {
+        var rng = SplitMix64(seed: seed)
+        return (0..<(count * 3)).map { _ in Float(rng.unit() * inputScale) }
+    }
+
+    /// The expected outputs, from the same Float32 inputs the GPU saw.
+    public func expected() -> [SIMD3<Double>] {
+        let input = inputs()
+        return (0..<count).map { i in
+            reference(SIMD3(Double(input[3 * i]), Double(input[3 * i + 1]), Double(input[3 * i + 2])))
+        }
+    }
+}
+
+/// Every Mac-only case. The Mac must produce an output for each one, and the checker checks each one.
+public enum EvidenceCatalog {
+    public static let rec2020ToDisplayP3 = EvidenceCase(
+        name: "color-matrix.rec2020-to-p3",
+        count: 4096, seed: 0x7AC0_2020, inputScale: 1.5,
+        reference: { RGBColorSpace.rec2020.conversion(to: .displayP3) * $0 },
+        outputSpace: .displayP3,
+        // Float32 arithmetic against Double: anything visible is a bug.
+        maxMeanDeltaE: 0.001, maxP99DeltaE: 0.005)
+
+    public static let all: [EvidenceCase] = [rec2020ToDisplayP3]
+
+    public static func named(_ name: String) -> EvidenceCase? { all.first { $0.name == name } }
+}
+
+/// The evidence directory's file for a case: Float32 RGB triples, little-endian, nothing else.
+public enum EvidenceFile {
+    public static func url(for evidenceCase: EvidenceCase, in directory: URL) -> URL {
+        directory.appendingPathComponent("\(evidenceCase.name).f32")
+    }
+
+    public static func write(_ values: [Float], to url: URL) throws {
+        var data = Data(capacity: values.count * 4)
+        for v in values {
+            withUnsafeBytes(of: v.bitPattern.littleEndian) { data.append(contentsOf: $0) }
+        }
+        try data.write(to: url)
+    }
+
+    public static func read(_ url: URL) throws -> [Float] {
+        let data = try Data(contentsOf: url)
+        guard data.count % 4 == 0 else { throw EvidenceError.malformed(url.lastPathComponent) }
+        return stride(from: 0, to: data.count, by: 4).map { offset in
+            let bits = data[data.startIndex + offset..<data.startIndex + offset + 4]
+                .enumerated().reduce(UInt32(0)) { $0 | UInt32($1.element) << (8 * UInt32($1.offset)) }
+            return Float(bitPattern: bits)
+        }
+    }
+}
+
+public enum EvidenceError: Error, CustomStringConvertible {
+    case malformed(String)
+    case missing(String)
+
+    public var description: String {
+        switch self {
+        case .malformed(let f): "\(f): not a whole number of Float32 values"
+        case .missing(let f): "\(f): missing"
+        }
+    }
+}
+
+/// The comparison of one case's output with its reference.
+public struct EvidenceResult: Sendable, CustomStringConvertible {
+    public let name: String
+    public let meanDeltaE: Double
+    public let p99DeltaE: Double
+    public let maxDeltaE: Double
+    public let passed: Bool
+    public let problem: String?
+
+    public var description: String {
+        if let problem { return "FAIL \(name): \(problem)" }
+        let stats = String(format: "mean ΔE00 %.5f, p99 %.5f, max %.5f", meanDeltaE, p99DeltaE, maxDeltaE)
+        return "\(passed ? "ok  " : "FAIL") \(name): \(stats)"
+    }
+}
+
+public enum EvidenceCheck {
+    /// Compares `output` (Float32 triples in the case's output space) with the case's reference.
+    public static func compare(_ evidenceCase: EvidenceCase, output: [Float]) -> EvidenceResult {
+        guard output.count == evidenceCase.count * 3 else {
+            return EvidenceResult(
+                name: evidenceCase.name, meanDeltaE: .nan, p99DeltaE: .nan, maxDeltaE: .nan, passed: false,
+                problem: "\(output.count) values, expected \(evidenceCase.count * 3)")
+        }
+        let toXYZ = evidenceCase.outputSpace.toXYZ
+        let expected = evidenceCase.expected()
+        var deltas = [Double]()
+        deltas.reserveCapacity(evidenceCase.count)
+        for i in 0..<evidenceCase.count {
+            let got = SIMD3(Double(output[3 * i]), Double(output[3 * i + 1]), Double(output[3 * i + 2]))
+            guard got.x.isFinite, got.y.isFinite, got.z.isFinite else {
+                return EvidenceResult(
+                    name: evidenceCase.name, meanDeltaE: .nan, p99DeltaE: .nan, maxDeltaE: .nan, passed: false,
+                    problem: "value \(i) is not finite")
+            }
+            deltas.append(DeltaE.ciede2000(Lab(xyz: toXYZ * expected[i]), Lab(xyz: toXYZ * got)))
+        }
+        deltas.sort()
+        let mean = deltas.reduce(0, +) / Double(deltas.count)
+        let p99 = deltas[min(deltas.count - 1, Int((Double(deltas.count) * 0.99).rounded(.up)) - 1)]
+        let maximum = deltas.last ?? 0
+        let passed = mean <= evidenceCase.maxMeanDeltaE && p99 <= evidenceCase.maxP99DeltaE
+        return EvidenceResult(
+            name: evidenceCase.name, meanDeltaE: mean, p99DeltaE: p99, maxDeltaE: maximum, passed: passed,
+            problem: nil)
+    }
+
+    /// Checks every case in the catalog against the outputs in `directory`.
+    public static func check(directory: URL) -> [EvidenceResult] {
+        EvidenceCatalog.all.map { evidenceCase in
+            let url = EvidenceFile.url(for: evidenceCase, in: directory)
+            do {
+                return compare(evidenceCase, output: try EvidenceFile.read(url))
+            } catch {
+                return EvidenceResult(
+                    name: evidenceCase.name, meanDeltaE: .nan, p99DeltaE: .nan, maxDeltaE: .nan, passed: false,
+                    problem: "\(error)")
+            }
+        }
+    }
+}
