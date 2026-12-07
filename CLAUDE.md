@@ -10,7 +10,9 @@ owner's choice, built natively in SwiftUI (`App/Tonalite/Style.swift`).
 - iOS 26 minimum, Swift 6 with strict concurrency, SwiftUI. No UIKit unless SwiftUI can't do it, and then wrapped.
 - Apple frameworks first: Metal (rendering), Core Image's `CIRAWFilter` (RAW decode), Vision and Core ML (neural),
   PhotoKit (library and edits), ImageIO (export and metadata). They ship with the OS and need no licence work.
-- All image and neural processing happens on the device. No server, no network calls for processing.
+- The app is complete on its own: all image and neural processing happens on the device by default. The user's own
+  Tonalité server is an optional helper for heavy work (docs/DESIGN.md, "Your own server"): never a third-party
+  server, and nothing leaves the phone until the user has paired a server and turned the feature on.
 - Engine code lives in `Packages/TonaliteKit` and must build and test with `swift test` without the app or a
   simulator where possible. Keep the app target thin.
 

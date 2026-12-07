@@ -5,7 +5,8 @@
 ## Goals
 
 1. A RAW editor for iPhone, released to the public on the App Store.
-2. Every pixel and every model runs on the phone: Metal on the GPU, Vision and Core ML on the Neural Engine.
+2. Every pixel and every model runs on the phone by default: Metal on the GPU, Vision and Core ML on the Neural Engine.
+   The user's own Tonalité server can take heavy work, if they pair one ("Your own server").
 3. Built from Apple's frameworks and our own code. Third-party code only under plainly permissive licences
    (CLAUDE.md, "Licensing").
 4. Edits are non-destructive and live in the user's Photos library.
@@ -20,7 +21,7 @@
 | Licence | Apache-2.0, public repository | Same as Tonalité; patent grant; compatible with the App Store. |
 | RAW decode | Core Image `CIRAWFilter` | Apple's decoder, shipped with the OS: Apple ProRAW and the camera list Apple maintains, no licence obligations. It returns linear, scene-referred data when its look is turned off (`boostAmount = 0`, no default tone curve). A decoder of our own (DNG first, from the public spec) only if we need control `CIRAWFilter` doesn't give. LibRaw is out: LGPL/CDDL. |
 | Rendering | Metal compute, written in Metal Shading Language | No translation layer. Half-float (`rgba16Float`) textures in linear Rec. 2020; an `MTKView` with extended dynamic range, so highlights use the iPhone's HDR screen. |
-| Neural | Vision first, Core ML second | Vision's subject, person and sky masks, faces and saliency run on the Neural Engine with no model to ship. Core ML for anything else, with permissively licensed weights only. Depth from the photo's own depth data (Portrait mode) before any model. |
+| Neural | Vision first, Core ML second | Vision's subject and person masks, faces and saliency run on the Neural Engine with no model to ship. Vision has no sky (or any scene) segmentation: an iPhone photo's own mattes (sky, skin, hair, teeth, glasses, Portrait), which Core Image reads from the file, come first; other cameras' sky comes from the user's server, or later a permissive model. Core ML for anything else, with permissively licensed weights only. Depth from the photo's own depth data (Portrait mode) before any model. |
 | Edits | PhotoKit adjustment data | Edits are saved in the Photos library as our recipe (`PHAdjustmentData`) plus a rendered image. Apple Photos shows the result and can revert it; reopening in our app restores the full recipe. The Files app is a second source of photos. |
 | Inspecting | Tonalité's histogram, clipping marks and loupe, on the device | The histogram counts the developed photo as the screen shows it, on the GPU, after each draw. The loupe decodes only a square of the file at full resolution (Core Image), developed with the same recipe. |
 | Match the camera | Ported from Tonalité, compared at 240 pixels on the GPU | The camera's rendering is the JPEG embedded in the RAW when it has the RAW's proportions, else Apple's default rendering. Two additions to Tonalité's search: it also tries the photo's own spot on the tone pad (a new photo's 50, 25 is off its grid), and a fit that ends further away than it began changes nothing. A DNG saved by Lightroom embeds Lightroom's rendering, not the camera's. |
@@ -28,6 +29,7 @@
 | Recipe | A versioned `Codable` struct | Small (it is stored in the library for every edited photo), with a process version so an old edit keeps rendering the same. |
 | Export | ImageIO | HEIC, JPEG, 10-bit HEIF, TIFF and DNG, with the original's metadata carried over. |
 | Code layout | One app target; the engine in local Swift packages (`Packages/TonaliteKit`) | Engine modules build and test with `swift test`, without the app. The app target holds only UI and wiring. |
+| Your own server | Optional; helper mode first; paired with a device token | The owner's choice (2026-12-07). The app is complete without one. Heavy work (model masks, full-resolution export, batches, merges) can go to the user's own Tonalité server. A device token, not Tailscale alone, so a phone can reach a server behind the user's own domain. Details below. |
 | Releases and CI | GitHub Actions for major releases only; everyday CI on the owner's Linux machine (docs/CI.md) | The developer's Mac is not trusted to produce release binaries; GitHub minutes are kept for releases. |
 
 ## The pipeline
@@ -68,9 +70,79 @@ flowchart LR
 2. **See a photo**: pick a photo from the library, decode it with `CIRAWFilter`, show it linear on the HDR screen.
 3. **First edit**: exposure, white balance, tone and saturation in Metal; save to Photos; revert; reopen.
 4. **Export**, through ImageIO.
-5. **Masks**: Vision's subject, person and sky masks, and local adjustments through them.
+5. **Masks**: Vision's subject and person masks, the photo's own mattes (sky, skin, hair: iPhone photos), brush and
+   gradients, and local adjustments through them. Waits for the first run on the iPhone.
 6. **Detail and lens**: sharpening, noise reduction, the lens corrections stored in the file.
 7. **TestFlight**: signed builds from CI.
+
+## Your own server
+
+*Decided 2026-12-07: optional, helper mode first, paired with device tokens. Not built yet.*
+
+The app is complete on its own. A user who runs Tonalité (LeoSavard/tonality-editor) can pair it, and the app then
+offers what only the server can do, as the web editor is already a client of that server.
+
+**What goes to the server.** What the phone can't do, or does poorly. The model masks Vision lacks are first:
+- the sky for any camera (the server's depth model and its skyline matting);
+- hair-accurate edges;
+- depth;
+- skin, hair and clothes.
+
+Then lens blur and haze by depth, full-resolution exports, batches ("this look on 200 frames, exported"), and
+later merges (HDR, panorama, focus stack). The live preview, histogram, loupe, Vision masks and Match the camera
+stay on the phone.
+
+**Helper mode, first.** The photo stays in the phone's library.
+- **Uploads.** The app sends a photo's original once, named by its SHA-256: the server answers whether it has it
+  already, so a second job on the same photo uploads nothing. The server keeps uploads in its cache, never in its
+  photo folders, and lets them expire.
+- **Jobs.** The app asks for jobs on an upload: masks by name, or an export of an edit. Jobs report progress; the
+  app fetches results when they are ready.
+- **Results.** A mask comes back as a raster the app caches; the recipe stores only the mask's name, as both
+  editors already do, so the edit stays small. An export comes back as a file, saved to the library as the
+  rendered version.
+- **The edit format.** The edit the server receives is Tonalité's own (`EditParams`), translated from the recipe.
+  Process 1 is Tonalité's develop math, so what the phone has maps field for field. Fields the phone doesn't know
+  are never dropped.
+- **Library mode, later.** The app browses the server's folders and edits a photo there, developed on the phone from
+  the server's proxy and saved into the photo's own history (`If-Match`; a conflict becomes a branch).
+
+**Pairing and device tokens.** Tonalité has no sign-in of its own; today something in front of it (a login proxy,
+Tailscale) decides who reaches it. A native app can't pass a browser login, and a phone shouldn't need Tailscale to
+reach a server behind the user's own domain. So the server gets a `devices` module:
+- **Making a code.** In the web editor, Settings → Connect a phone shows a QR code: the server's address and a
+  one-time code (single use, ten minutes). Only someone who can already use the editor can make one.
+- **The token.** The app trades the code for a device token: 256 random bits, shown to the device once and kept in
+  its Keychain. The server keeps only the token's SHA-256, with the device's name and last use.
+- **Revoking.** Settings lists the devices, and any one can be revoked.
+- **Scope.** A token reaches only the device routes, all under one prefix (`/api/device/…`): capabilities,
+  uploads, and jobs on its own uploads. It can't browse folders or open the library: library mode will be a scope
+  the user grants a device separately.
+- **Behind a domain.** The proxy keeps its login for everything else, and passes only requests to that prefix that
+  carry a bearer token. Tonalité checks the token itself.
+- **Hardening.** Failed attempts are rate-limited, uploads have a size limit, and HTTPS only. Uploaded files are
+  parsed only once a device is known.
+- **Without a domain**, the same token works over a tailnet.
+
+**On the phone.**
+- **Settings → Your server.** Scan the code, Wi-Fi only (on by default), what it may send, and the server's state.
+- **Offers follow the server.** The app offers a server feature only when the server's capabilities list its
+  module ("Sky (from your server)").
+- **Background transfers.** Uploads and downloads use a background `URLSession`, so they go on while the app is
+  suspended; a local notification says when a result is back. The server can't push: Apple's push service needs
+  the app's own key.
+- **Offline is the normal case.** Nothing waits on the server.
+
+**Checks.** An evidence case holds the phone's develop of an edit to the server's develop of the same edit (Tonalité's
+bounds: mean ΔE2000 ≤ 0.5, p99 ≤ 2). The models stay on the server and never ship in the app, so the app's rule on
+weights is unchanged.
+
+**Order.**
+1. The server's `devices` module and the app's pairing.
+2. Masks in helper mode.
+3. Exports and batches.
+4. Library mode.
+5. Merges, once the server's editor has them.
 
 ## Process 1, the first develop step
 
