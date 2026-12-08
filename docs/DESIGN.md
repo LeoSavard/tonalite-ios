@@ -34,6 +34,7 @@
 | Export | Tonalité's Export sheet, written with ImageIO | As the web editor's: JPEG (quality 60–100) or a 16-bit TIFF, at full size or a long edge of 4096, 2048 or 1024 pixels, in sRGB, Display P3 or Rec.2020, with the original's metadata carried over. In one step, as the web's: the file is made and handed to where Save to says, Photos (a photo of its own, beside the original) or the share sheet. Export is in the sheet's top bar and the sheet opens at full height (the owner's report, 2026-12-08). The choices are remembered, except the colour, which starts from Settings' output space. HEIC with an HDR gain map and DNG come later. |
 | Code layout | One app target; the engine in local Swift packages (`Packages/TonaliteKit`) | Engine modules build and test with `swift test`, without the app. The app target holds only UI and wiring. |
 | Your own server | Optional; helper mode first; paired with a device token | The owner's choice (2026-12-07). The app is complete without one. Heavy work (model masks, full-resolution export, batches, merges) can go to the user's own Tonalité server. A device token, not Tailscale alone, so a phone can reach a server behind the user's own domain. Details below. |
+| The owner's notes from the iPhone (2026-12-08) | Out-of-gamut colour starts at Clip; View splits the edit against the version compared and shows the camera's rendering beside it; press and hold the photo for the version compared; History drawn as a tree; From Photos and From Files; the hand also sets the side of the tools on its side; a vertical swipe over the sliders scrolls; fine mode ends at a touch elsewhere; the tone pad takes typed numbers and has a fine mode; colour film | Each the owner's note, made on the web editor too where it has the same screen (tonality-editor branch `owner-notes-2026-12-08`). Out-of-gamut colour at Clip: a new photo's recipe has 0; a recipe stored before, which always named it, keeps what it named, and one that names none was made when 100 was the start. The split shows the version compared on the left of a line that drags, the edit on the right, both the same recipe's renderer passes on one screen (`PhotoRenderer.split`, the present kernel's column span). The camera's rendering is the JPEG the RAW embeds, or Apple's default rendering, in a pane beside the edit at the same zoom and position, decoded once per photo at the screen's size (`ImageDecoder.cameraTexture`). The tone pad's fine mode shows a fifth of the pad around its marker with a line per step; the web's pad has none yet. Colour film is the server's per-channel rendering (below). |
 | Releases and CI | GitHub Actions for major releases only; everyday CI on the owner's Linux machine (docs/CI.md) | The developer's Mac is not trusted to produce release binaries; GitHub minutes are kept for releases. |
 
 ## The pipeline
@@ -167,14 +168,17 @@ weights is unchanged.
 ## The develop step (process 2)
 
 Tonalité's own develop math (tonality-editor: crates/color, shaders/develop, DESIGN.md §7), ported to plain Swift
-(`Develop.swift`, `Tone.swift`, `Colour.swift`) and mirrored per pixel in `Develop.metal`; the Mac's evidence holds the
-two together for a RAW at SDR, a RAW on an HDR screen and a developed file, and for Highlights by region on two
-images. The recipe stores Tonalité's slider units. In order, in linear Rec. 2020: white balance and exposure; the light
-(Highlights, Shadows and Contrast on luminance in stops from grey, Highlights below zero by region, below); for a RAW, the mixer's bands and Vibrance on the scene in J, M, h and gamut compression (ACES RGC);
-the tone map (a RAW's base curve from Blacks and Whites, with a logistic toe and a shoulder; a developed file's levels)
-and the user's curve, luminance scaled so hue is kept; the tone pad (X: per-channel blend with hue held; Y: bright
-colours toward white); Saturation in OKLab; for a developed file the mixer in OKLab and Vibrance; colour grading; out
-to Display P3, colour beyond it met at constant lightness and hue (a RAW) or clipped.
+(`Develop.swift`, `Tone.swift`, `Colour.swift`) and mirrored per pixel in `Develop.metal`; the Mac's evidence holds
+the two together for a RAW at SDR, a RAW on an HDR screen, a developed file and colour film, and for Highlights by
+region on two images. The recipe stores Tonalité's slider units. In order, in linear Rec. 2020: white balance and
+exposure; the light (Highlights, Shadows and Contrast on luminance in stops from grey, Highlights below zero by
+region, below); for a RAW, the mixer's bands and Vibrance on the scene in J, M, h and gamut compression (ACES RGC);
+the tone map (a RAW's base curve from Blacks and Whites, with a logistic toe and a shoulder; a developed file's
+levels) and the user's curve, luminance scaled so hue is kept; the tone pad (X: per-channel blend with hue held; Y:
+bright colours toward white); colour film, for a RAW (each channel through the base curve and the user's curve on its
+own, after interlayer effects spread the channels apart in log exposure, mixed with the neutral rendering by its
+amount: the server's `film_curve_in`); Saturation in OKLab; for a developed file the mixer in OKLab and Vibrance;
+colour grading; out to Display P3, colour beyond it met at constant lightness and hue (a RAW) or clipped.
 
 **Checked against the server's shaders (2026-12-08).** The same 763 linear Rec. 2020 colours (a grey ramp over 15
 stops; 18 hues at three strengths over 9 stops, some beyond Display P3) developed by the server's WGSL (its develop
@@ -190,7 +194,7 @@ What is not Tonalité's: on an HDR screen (headroom H over SDR white) the should
 log2(H) stops, the user's curve continues past 1 at slope 1, and a developed file keeps what it holds above white.
 At H = 1 it is exactly Tonalité's rendering. This, and the export's HDR headroom (two stops), are **placeholders**
 until the owner chooses by eye from an A/B on real photos. Not yet ported: Texture, Clarity, Dehaze, masks, black and
-white, film, lens corrections. A changed curve is a new process number: saved edits keep rendering with the process they
+white, film stocks and halation, grain, negatives, lens corrections. A changed curve is a new process number: saved edits keep rendering with the process they
 name.
 
 **Highlights by region** (the owner's decision, 2026-12-08: "apply the same process on the phone as the server";

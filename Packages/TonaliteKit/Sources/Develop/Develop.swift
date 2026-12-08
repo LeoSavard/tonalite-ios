@@ -51,6 +51,10 @@ public struct DevelopParameters: Sendable {
     public var perChannel: Double
     public var toWhite: Double
     public var gamutMap: Double
+    /// Film rendering (`Film`): how far toward it, 0…1 (0 is the neutral rendering), and the interlayer spread in
+    /// log exposure. A RAW only.
+    public var filmAmount: Double
+    public var filmSpread: Double
     public var saturation: Double
     public var vibrance: Double
     /// The mixer's bands: hue (radians), chroma factor less one, lightness.
@@ -95,6 +99,8 @@ public struct DevelopParameters: Sendable {
         perChannel = isRAW ? clamp(r.perChannel, 0, 100) / 100 : 0
         toWhite = isRAW ? clamp(r.toWhite, 0, 100) / 100 : 0
         gamutMap = isRAW ? clamp(r.gamutMap, 0, 100) / 100 : 0
+        filmAmount = isRAW ? r.film.map { clamp($0.amount, 0, 100) / 100 } ?? 0 : 0
+        filmSpread = isRAW ? r.film.map { clamp($0.interlayer, 0, 100) / 100 * Film.interlayerSpread } ?? 0 : 0
         saturation = clamp(r.saturation, -100, 100) / 100
         vibrance = clamp(r.vibrance, -100, 100) / 100
         mixer = r.mixer.bands.map {
@@ -153,11 +159,27 @@ public enum Develop {
             c = mix(c, ColourSteps.hueHold(before, o), p.perChannel)
         }
         c = ColourSteps.toWhite(c, p.toWhite)
+        if p.filmAmount > 0 { c = mix(c, film(before, p), p.filmAmount) }
         c = ColourSteps.saturate(c, p.saturation)
         if !p.isRAW, p.mixerOn { c = ColourSteps.mixerOKLab(c, p.mixer) }
         if !p.isRAW, p.vibrance != 0 { c = ColourSteps.sceneLook(c, p.mixer, bandsOn: false, vibrance: p.vibrance) }
         if p.gradeOn { c = ColourSteps.grade(c, p.grade, mid: p.gradeMid, exponent: p.gradeExponent) }
         return output(c, p)
+    }
+
+    /// Film rendering (Tonalité's `film_curve_in`, shaders/develop/film.wgsl): each channel through the base curve
+    /// and the user's curve on its own, after interlayer effects spread the channels apart in log exposure. `c` is
+    /// the light the tone curve takes.
+    static func film(_ c: RGB, _ p: DevelopParameters) -> RGB {
+        // A channel at zero has no log: hold it four stops under the black point, where the curve is flat anyway.
+        let lowest = 0.18 * exp2(p.black - 4)
+        let x = RGB(log2(max(c.x, lowest) / 0.18), log2(max(c.y, lowest) / 0.18), log2(max(c.z, lowest) / 0.18))
+        let mean = (x.x + x.y + x.z) / 3
+        let s = x + (x - RGB(repeating: mean)) * p.filmSpread
+        return RGB(
+            Tone.decode(Tone.sample(p.curve, rawCurve(s.x, p))),
+            Tone.decode(Tone.sample(p.curve, rawCurve(s.y, p))),
+            Tone.decode(Tone.sample(p.curve, rawCurve(s.z, p))))
     }
 
     /// The light stage: a new luminance, the colour's ratios kept. Highlights' ramp is read at the pixel's level

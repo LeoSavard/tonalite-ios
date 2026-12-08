@@ -121,7 +121,29 @@ public final class ImageDecoder: @unchecked Sendable {
     /// The camera's own rendering of a RAW, `width × height`, sRGB 8-bit RGBA, upright as the RAW decodes: the
     /// JPEG it embedded when that has the RAW's proportions, else Apple's default rendering. Nil for other files.
     public func cameraRendering(_ url: URL, width: Int, height: Int) throws -> (rgba: [UInt8], from: CameraRendering)? {
-        guard Self.isRAW(url), let raw = CIRAWFilter(imageURL: url), let decoded = raw.outputImage else { return nil }
+        guard let (scaled, from) = Self.camera(url, width: width, height: height) else { return nil }
+        var rgba = [UInt8](repeating: 0, count: width * height * 4)
+        let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!
+        // A bitmap's rows run top to bottom already, as the developed texture's do.
+        context.render(
+            scaled, toBitmap: &rgba, rowBytes: width * 4, bounds: CGRect(x: 0, y: 0, width: width, height: height),
+            format: .RGBA8, colorSpace: sRGB)
+        return (rgba, from)
+    }
+
+    /// The camera's own rendering of a RAW (as `cameraRendering` chooses it), `width × height`, as a linear Rec. 2020
+    /// texture: shown beside the edit, at the edit's zoom (the web's "Camera's rendering"). Nil for other files.
+    public func cameraTexture(_ url: URL, width: Int, height: Int) throws -> CameraTexture? {
+        guard let (scaled, from) = Self.camera(url, width: width, height: height) else { return nil }
+        let frame = CGRect(x: 0, y: 0, width: width, height: height)
+        return CameraTexture(texture: try render(scaled.cropped(to: frame), label: "camera's rendering"), from: from)
+    }
+
+    /// A RAW's camera rendering, scaled to `width × height` at the origin: the JPEG it embeds when that has the RAW's
+    /// proportions, else Apple's default rendering. Nil for other files.
+    private static func camera(_ url: URL, width: Int, height: Int) -> (CIImage, CameraRendering)? {
+        // A fresh filter keeps Apple's defaults: its boost, tone mapping and gamut mapping on.
+        guard isRAW(url), let raw = CIRAWFilter(imageURL: url), let decoded = raw.outputImage else { return nil }
         let aspect = decoded.extent.width / max(decoded.extent.height, 1)
         var image = decoded
         var from = CameraRendering.appleDefault
@@ -130,21 +152,17 @@ public final class ImageDecoder: @unchecked Sendable {
         {
             image = preview
             from = .embeddedPreview
-        } else if let apple = CIRAWFilter(imageURL: url)?.outputImage {
-            // A fresh filter keeps Apple's defaults: its boost, tone mapping and gamut mapping on.
-            image = apple
         }
         let e = image.extent
-        let scaled = image
+        return (image
             .transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY))
-            .transformed(by: CGAffineTransform(scaleX: CGFloat(width) / e.width, y: CGFloat(height) / e.height))
-        var rgba = [UInt8](repeating: 0, count: width * height * 4)
-        let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!
-        // A bitmap's rows run top to bottom already, as the developed texture's do.
-        context.render(
-            scaled, toBitmap: &rgba, rowBytes: width * 4, bounds: CGRect(x: 0, y: 0, width: width, height: height),
-            format: .RGBA8, colorSpace: sRGB)
-        return (rgba, from)
+            .transformed(by: CGAffineTransform(scaleX: CGFloat(width) / e.width, y: CGFloat(height) / e.height)), from)
+    }
+
+    /// The camera's rendering, as a texture, and where it came from.
+    public struct CameraTexture: @unchecked Sendable {
+        public let texture: MTLTexture
+        public let from: CameraRendering
     }
 
     /// Renders `image` (its own extent) into a new texture: linear Rec. 2020 half floats by default; not `managed`,

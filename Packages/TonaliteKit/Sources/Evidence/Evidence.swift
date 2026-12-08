@@ -216,9 +216,23 @@ public enum EvidenceCatalog {
         }
     }
 
+    /// Film rendering (`Film`) on the develop recipe, at SDR: each channel through the curves on its own, spread
+    /// apart by interlayer effects, mixed with the neutral rendering.
+    public static let filmRecipe: EditRecipe = {
+        var r = developRecipe
+        r.film = Film(amount: 80, interlayer: 70)
+        return r
+    }()
+    public static let developFilmRAW = DevelopParameters(filmRecipe, asShot: WhitePoint.d50, headroom: 1, isRAW: true)
+    public static let developFilm = EvidenceCase(
+        name: "develop.raw-sdr-film",
+        count: 4096, seed: 0xDE7E_1017, inputScale: 8,
+        reference: { Develop.apply($0, developFilmRAW) },
+        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1)
+
     public static let all: [EvidenceCase] = [
         rec2020ToDisplayP3, present, decodeSRGB, develop, developHDR, developFile, developRegion, developRegionWide,
-        skyEdge, skyEdgeWide,
+        skyEdge, skyEdgeWide, developFilm,
     ]
 
     public static func named(_ name: String) -> EvidenceCase? { all.first { $0.name == name } }

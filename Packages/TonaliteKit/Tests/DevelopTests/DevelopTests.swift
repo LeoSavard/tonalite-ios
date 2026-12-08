@@ -93,6 +93,7 @@ struct EditRecipeTests {
         r.curve = [CurvePoint(0, 0), CurvePoint(0.4, 0.45), CurvePoint(1, 1)]
         r.mixer.bands[2] = MixerBand(hue: 10, saturation: -20, luminance: 5)
         r.grading.midtones = GradeWheel(hue: 200, saturation: 20, luminance: 0)
+        r.film = Film(amount: 70, interlayer: 30)
         let data = try r.encoded()
         let back = try EditRecipe.decoded(data)
         #expect(back == r)
@@ -109,6 +110,12 @@ struct EditRecipeTests {
             #"{"mixer":{"bands":[{},{"hue":20}]},"grading":{"shadows":{"hue":220,"saturation":40}}}"#.utf8))
         #expect(partial.mixer.bands[1] == MixerBand(hue: 20) && partial.mixer.bands[0].isZero)
         #expect(partial.grading.shadows == GradeWheel(hue: 220, saturation: 40) && partial.grading.blending == 50)
+        // No film is the neutral rendering, and left out; a film with no numbers is a new one's. Tonalité's stock,
+        // light and halation, not here yet, are passed over.
+        let stored = String(decoding: try EditRecipe().encoded(), as: UTF8.self)
+        #expect(r.film == nil && !stored.contains("film"))
+        let film = try EditRecipe.decoded(Data(#"{"film":{"stock":"x","halation":20}}"#.utf8))
+        #expect(film.film == Film(amount: 100, interlayer: 45))
     }
 
     @Test("The file's tone map: on for a new edit and one stored before the switch, off kept")
@@ -184,6 +191,32 @@ struct DevelopTests {
             #expect(abs(lab.y) < 1e-7 && abs(lab.z) < 1e-7, "isRAW \(isRAW): \(lab)")
             #expect(abs(out.x - out.y) < 1e-3 * out.y && abs(out.z - out.y) < 1e-3 * out.y, "isRAW \(isRAW): \(out)")
         }
+    }
+
+    @Test("Film keeps grey; a developed file has no film rendering; amount 0 is the neutral rendering")
+    func filmNeutral() {
+        var r = EditRecipe()
+        r.film = Film()
+        let out = Develop.apply(Self.grey, Self.parameters(r, isRAW: true))
+        #expect(out.distance(to: Self.grey) < 1e-6, "\(out)")
+        let developed = Self.parameters(r, isRAW: false)
+        #expect(developed.filmAmount == 0)
+        let c = RGB(0.4, 0.15, 0.05)
+        r.film = Film(amount: 0, interlayer: 100)
+        #expect(Develop.apply(c, Self.parameters(r, isRAW: true)) == Develop.apply(c, Self.parameters(isRAW: true)))
+    }
+
+    @Test("Interlayer effects spread a colour apart, and film's curves move it from the neutral rendering")
+    func filmSpreads() {
+        func chroma(_ interlayer: Double?) -> Double {
+            var r = EditRecipe()
+            r.film = interlayer.map { Film(amount: 100, interlayer: $0) }
+            let lab = OKLab.from(Develop.apply(RGB(0.3, 0.18, 0.1), Self.parameters(r, isRAW: true)))
+            return (lab.y * lab.y + lab.z * lab.z).squareRoot()
+        }
+        #expect(chroma(100) > chroma(45))
+        #expect(chroma(45) > chroma(0))
+        #expect(abs(chroma(0) - chroma(nil)) > 1e-4, "film's per-channel curves differ from the neutral rendering")
     }
 
     @Test("Every light setting keeps the light increasing")

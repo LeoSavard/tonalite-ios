@@ -39,8 +39,9 @@ public struct EditRecipe: Codable, Sendable, Hashable {
     public var perChannel: Double = 50
     /// 0–100, the tone pad's Y: bright colours taken toward white.
     public var toWhite: Double = 25
-    /// 0–100: colour beyond the display met at constant lightness and hue (100), or clipped per channel (0).
-    public var gamutMap: Double = 100
+    /// 0–100: colour beyond the display met at constant lightness and hue (100), or clipped per channel (0). A new
+    /// photo starts clipped (the owner's choice, 2026-12-08: "Out-of-gamut colour should be at Clip by default").
+    public var gamutMap: Double = 0
 
     // MARK: Colour
 
@@ -52,6 +53,11 @@ public struct EditRecipe: Codable, Sendable, Hashable {
     public var vibrance: Double = 0
     public var mixer = Mixer()
     public var grading = ColorGrading()
+
+    // MARK: Effects
+
+    /// Colour film rendering, for a RAW (Tonalité's `Film`): `nil` is the neutral rendering.
+    public var film: Film?
 
     /// 2 (2026-12-08): white balance in Tonalité's units, as the server reads them (`WhiteBalance`), held on green as
     /// the server balances. A process 1 recipe's white is read in its own units and kept: `init(from:)` converts it.
@@ -97,7 +103,8 @@ public struct EditRecipe: Codable, Sendable, Hashable {
         cameraToneMap = try c.decodeIfPresent(Bool.self, forKey: .cameraToneMap) ?? d.cameraToneMap
         perChannel = try c.decodeIfPresent(Double.self, forKey: .perChannel) ?? d.perChannel
         toWhite = try c.decodeIfPresent(Double.self, forKey: .toWhite) ?? d.toWhite
-        gamutMap = try c.decodeIfPresent(Double.self, forKey: .gamutMap) ?? d.gamutMap
+        // Every recipe stored so far names it; one that doesn't was made when a new photo started at 100.
+        gamutMap = try c.decodeIfPresent(Double.self, forKey: .gamutMap) ?? 100
         whiteBalance = try c.decodeIfPresent(WhiteBalance.self, forKey: .whiteBalance)
         if process == 1 {
             // Process 1's temperature and tint named another white (`WhiteBalance.process1`): the same white, in
@@ -111,6 +118,36 @@ public struct EditRecipe: Codable, Sendable, Hashable {
         vibrance = try c.decodeIfPresent(Double.self, forKey: .vibrance) ?? d.vibrance
         mixer = try c.decodeIfPresent(Mixer.self, forKey: .mixer) ?? d.mixer
         grading = try c.decodeIfPresent(ColorGrading.self, forKey: .grading) ?? d.grading
+        film = try c.decodeIfPresent(Film.self, forKey: .film)
+    }
+}
+
+/// Film rendering (Tonalité's `Film`, crates/color/src/params.rs): each of red, green and blue through the base
+/// curve on its own, as a colour film's three emulsion layers each have their own characteristic curve, instead of
+/// one curve on luminance with the hue held. Highlights fade toward white and midtones gain colour, as on film.
+/// Before the curves, each layer's development holds its neighbours back (interlayer effects, from the inhibitors
+/// couplers release), modelled as a spread in log exposure away from the pixel's mean: more separation, more
+/// colour, greys untouched. A RAW only: a developed file was already rendered by whatever wrote it. Tonalité's
+/// stocks (a film's datasheet, rendered spectrally) and halation are not here yet (docs/PORT.md).
+public struct Film: Codable, Sendable, Hashable {
+    /// 0–100: how far from the neutral rendering toward film's.
+    public var amount: Double = 100
+    /// 0–100: interlayer effects, at 100 a spread of `interlayerSpread` in log exposure.
+    public var interlayer: Double = 45
+
+    /// Interlayer 100 → each channel moves this far again from the mean of the three, in log exposure
+    /// (`FILM_INTERLAYER`).
+    public static let interlayerSpread = 0.6
+
+    public init(amount: Double = 100, interlayer: Double = 45) {
+        self.amount = amount
+        self.interlayer = interlayer
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        amount = try c.decodeIfPresent(Double.self, forKey: .amount) ?? 100
+        interlayer = try c.decodeIfPresent(Double.self, forKey: .interlayer) ?? 45
     }
 }
 

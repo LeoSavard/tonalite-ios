@@ -2,8 +2,9 @@
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
 // Tonalité's gestures on the photo (web/src/lib/editor/editor.svelte.ts, "gestures on the photo"; the arithmetic is
 // Viewport.swift, its viewport.ts): pinch to zoom around the fingers, one finger to pan while zoomed, a double tap for
-// 100 % and back to fit. With the loupe on, a tap puts it there, as on the web; at fit, where a finger has nothing to
-// pan, a drag also takes it along (the owner asked for a loupe that moves, 2026-12-07).
+// 100 % and back to fit, press and hold to see the photo as shot (or the version compared, as the web's `setBefore`).
+// With the loupe on, a tap puts it there, as on the web; at fit, where a finger has nothing to pan, a drag also takes
+// it along (the owner asked for a loupe that moves, 2026-12-07).
 
 import Render
 import SwiftUI
@@ -15,6 +16,10 @@ struct PhotoGestures: View {
     @Environment(\.displayScale) private var displayScale
     @State private var pinchFrom: Viewport?
     @State private var dragged: CGSize?
+    /// A finger has held the photo still long enough (the web's 450 ms): the compared version shows until it lifts.
+    @GestureState private var held = false
+    /// When the last hold ended: the lift that ends a hold is no tap for the loupe.
+    @State private var heldUntil = Date.distantPast
 
     var body: some View {
         GeometryReader { g in
@@ -27,15 +32,29 @@ struct PhotoGestures: View {
                     model.viewport = model.viewport.doubleTapped(
                         at: v.location, image: image, in: g.size, pixelsPerPoint: displayScale)
                 })
+                .simultaneousGesture(
+                    LongPressGesture(minimumDuration: 0.45, maximumDistance: 8)
+                        .sequenced(before: DragGesture(minimumDistance: 0))
+                        .updating($held) { value, state, _ in
+                            if case .second(true, _) = value { state = true }
+                        })
+                .onChange(of: held) { _, on in
+                    model.holding = on
+                    if !on { heldUntil = Date() }
+                }
+                .sensoryFeedback(.impact(weight: .light), trigger: held) { _, on in on }
                 .simultaneousGesture(SpatialTapGesture(count: 1).onEnded { v in
-                    guard model.loupeOn, let image = model.shownSize,
+                    guard Date().timeIntervalSince(heldUntil) > 0.3, model.loupeOn, let image = model.shownSize,
                           let at = model.viewport.imagePoint(v.location, image: image, in: g.size) else { return }
                     model.loupeCenter = at
                 })
                 .accessibilityElement()
                 .accessibilityLabel("Photo")
                 .accessibilityValue(zoomDescription(g.size))
-                .accessibilityHint("Pinch or double-tap to zoom")
+                .accessibilityHint("Pinch or double-tap to zoom; press and hold to see it \(model.comparedName.lowercased())")
+                .accessibilityAction(named: "Show \(model.comparedName.lowercased())") {
+                    model.holding.toggle()
+                }
                 .accessibilityAddTraits(.allowsDirectInteraction)
                 .accessibilityIdentifier("photo")
         }

@@ -19,7 +19,8 @@
 //   │  ☀ Light   ◎ Colour          │  the tool strip, 60
 //   └──────────────────────────────┘
 //
-// On its side: the photo, then a column with the bar and the sheet, then the strip as a column at the edge.
+// On its side: the photo, then a column with the bar and the sheet, then the strip as a column at the edge; the other
+// way round for the left hand (Settings → Hand).
 
 import History
 import PhotosUI
@@ -29,6 +30,7 @@ import SwiftUI
 struct ContentView: View {
     @State private var model = EditorModel()
     @Bindable private var inbox = SharedInbox.shared
+    @Bindable private var settings = AppSettings.shared
     @Environment(\.scenePhase) private var scenePhase
     @State private var selection: PhotosPickerItem?
     @State private var choosing = false
@@ -52,7 +54,9 @@ struct ContentView: View {
             let longEdge = Int((max(geometry.size.width, geometry.size.height) * displayScale).rounded(.up))
             Group {
                 if model.phase == .empty {
-                    HomeView(choose: { choosing = true }, open: { model.openRecent($0, longEdge: longEdge) })
+                    HomeView(
+                        choose: { choosing = true }, open: { model.openRecent($0, longEdge: longEdge) },
+                        openFile: { model.receive($0, longEdge: longEdge) })
                 } else {
                     editor(geometry)
                 }
@@ -107,6 +111,8 @@ struct ContentView: View {
                 if phase == .inactive { model.keepThumbnail() }
             }
         }
+        // Every touch, seen and let through: fine mode ends when the person moves on (Touches.swift).
+        .background(TouchWatcher())
         .preferredColorScheme(.dark)
         .tint(Color.pick)
     }
@@ -124,19 +130,14 @@ struct ContentView: View {
         let landscape = geometry.size.width > geometry.size.height
         return Group {
             if landscape {
+                // The tools on the hand's side (Settings → Hand): the strip at that edge, the column, then the photo.
+                let left = settings.hand == .left
                 HStack(spacing: 0) {
+                    if left, editing { strip(vertical: true) }
+                    if left { column(geometry) }
                     photo
-                    VStack(spacing: 0) {
-                        topBar
-                        if editing && !toolsHidden {
-                            ToolSheet(model: model, tool: $tool, side: true, share: $sheetShare, screenHeight: geometry.size.height)
-                        } else {
-                            Spacer()
-                        }
-                    }
-                    .frame(width: 272)
-                    .background(Color.panel.ignoresSafeArea())
-                    if editing { strip(vertical: true) }
+                    if !left { column(geometry) }
+                    if !left, editing { strip(vertical: true) }
                 }
             } else {
                 VStack(spacing: 0) {
@@ -150,6 +151,20 @@ struct ContentView: View {
                 }
             }
         }
+    }
+
+    /// On its side: the top bar and the open group's sheet, beside the photo.
+    private func column(_ geometry: GeometryProxy) -> some View {
+        VStack(spacing: 0) {
+            topBar
+            if editing && !toolsHidden {
+                ToolSheet(model: model, tool: $tool, side: true, share: $sheetShare, screenHeight: geometry.size.height)
+            } else {
+                Spacer()
+            }
+        }
+        .frame(width: 272)
+        .background(Color.panel.ignoresSafeArea())
     }
 
     /// Tonalité's `setClean`: the photo alone hides every overlay and the tools; leaving it puts the tools back as
@@ -220,17 +235,72 @@ struct ContentView: View {
     private var photo: some View {
         ZStack {
             Color.ground
-            if let renderer = model.renderer, editing || model.phase == .loading {
-                PhotoCanvas(renderer: renderer)
+            // With the camera's rendering: the edit and the camera's, each half the photo's place, across it when it
+            // is wider than tall, else one over the other (Tonalité's PhotoView).
+            GeometryReader { g in
+                let across = g.size.width > g.size.height
+                let layout = across ? AnyLayout(HStackLayout(spacing: 1)) : AnyLayout(VStackLayout(spacing: 1))
+                layout {
+                    editPane
+                    if editing && model.showCamera { cameraPane }
+                }
+                .background(Color.line)
             }
-            if editing { PhotoGestures(model: model, loupeMoving: $loupeMoving) }
-            if editing && !clean { LoupeOverlay(model: model, moving: loupeMoving) }
-            if editing && !clean { zoomReadout }
             if editing { onPhoto }
             placeholder
             activity
         }
         .clipped()
+    }
+
+    /// The edit: the photo, its gestures, the loupe, the split's line and the zoom.
+    private var editPane: some View {
+        ZStack {
+            Color.ground
+            if let renderer = model.renderer, editing || model.phase == .loading {
+                PhotoCanvas(renderer: renderer)
+            }
+            if editing { PhotoGestures(model: model, loupeMoving: $loupeMoving) }
+            if editing && !clean { LoupeOverlay(model: model, moving: loupeMoving) }
+            if editing && !clean && model.split { SplitLine(model: model) }
+            if editing && !clean && model.holding { holdingLabel }
+            if editing && !clean { zoomReadout }
+        }
+        .clipped()
+    }
+
+    /// The camera's own rendering, at the edit's zoom and position; the same gestures move both.
+    private var cameraPane: some View {
+        ZStack(alignment: .topLeading) {
+            Color.ground
+            if let camera = model.cameraRenderer { PhotoCanvas(renderer: camera) }
+            PhotoGestures(model: model, loupeMoving: $loupeMoving)
+                .accessibilityLabel("The camera's own rendering, at the edit's zoom and position")
+            if model.cameraLoading {
+                ProgressView().tint(Color.fg).frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            if !clean {
+                Text(model.cameraFrom == .appleDefault ? "Camera (Apple's rendering)" : "Camera")
+                    .font(.caption).foregroundStyle(Color.fg)
+                    .padding(.horizontal, 8).padding(.vertical, 4)
+                    .background(Color.ground, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                    .padding(8)
+                    .allowsHitTesting(false)
+            }
+        }
+        .clipped()
+    }
+
+    /// What a held photo shows, named, as Tonalité's split names it.
+    private var holdingLabel: some View {
+        Text(model.comparedName)
+            .font(.caption).foregroundStyle(Color.fg)
+            .padding(.horizontal, 8).padding(.vertical, 4)
+            .background(Color.ground, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+            .padding(.bottom, 12)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 
     /// Tonalité's OnPhoto: one column of buttons down the photo's right edge — the photo alone, the histogram, the
@@ -332,6 +402,51 @@ struct ContentView: View {
 
     private func strip(vertical: Bool) -> some View {
         ToolStrip(tool: $tool, toolsHidden: $toolsHidden, clean: $clean, vertical: vertical)
+    }
+}
+
+/// Tonalité's split: the compared version left of a line, the edit right of it; the line is dragged to move it.
+struct SplitLine: View {
+    let model: EditorModel
+
+    var body: some View {
+        @Bindable var model = model
+        GeometryReader { g in
+            let x = g.size.width * model.splitAt
+            ZStack(alignment: .top) {
+                Rectangle().fill(Color.fg.opacity(0.8)).frame(width: 2)
+                HStack(spacing: 0) {
+                    Text(model.comparedName).fixedSize()
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(Color.ground, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                        .frame(width: 160, alignment: .trailing)
+                        .padding(.trailing, 6)
+                    Text("Edit").fixedSize()
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(Color.ground, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                        .frame(width: 160, alignment: .leading)
+                        .padding(.leading, 6)
+                }
+                .font(.caption).foregroundStyle(Color.fg)
+                .padding(.top, 8)
+                .allowsHitTesting(false)
+            }
+            .frame(width: 44)
+            .frame(maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .position(x: x, y: g.size.height / 2)
+            .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("split")).onChanged { v in
+                model.splitAt = min(max(v.location.x / max(g.size.width, 1), 0.02), 0.98)
+            })
+            .accessibilityElement()
+            .accessibilityLabel("Split between \(model.comparedName.lowercased()) and the edit")
+            .accessibilityValue("\(Int((model.splitAt * 100).rounded())) %")
+            .accessibilityAdjustableAction { direction in
+                let step = direction == .increment ? 0.05 : -0.05
+                model.splitAt = min(max(model.splitAt + step, 0.02), 0.98)
+            }
+        }
+        .coordinateSpace(.named("split"))
     }
 }
 

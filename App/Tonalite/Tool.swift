@@ -11,7 +11,7 @@ import SwiftUI
 
 /// One entry of the tool strip, in the order a photo is usually worked on (Tonalité's).
 enum ToolGroup: String, CaseIterable, Identifiable {
-    case rendering, light, colour, history
+    case rendering, light, colour, effects, history
 
     var id: Self { self }
 
@@ -20,6 +20,7 @@ enum ToolGroup: String, CaseIterable, Identifiable {
         case .rendering: "Rendering"
         case .light: "Light"
         case .colour: "Colour"
+        case .effects: "Effects"
         case .history: "History"
         }
     }
@@ -29,6 +30,7 @@ enum ToolGroup: String, CaseIterable, Identifiable {
         case .rendering: "square.grid.3x3.topleft.filled"
         case .light: "sun.max"
         case .colour: "circle.hexagongrid"
+        case .effects: "sparkle"
         case .history: "clock.arrow.circlepath"
         }
     }
@@ -38,6 +40,7 @@ enum ToolGroup: String, CaseIterable, Identifiable {
         case .rendering: [.rendering]
         case .light: [.light, .curve]
         case .colour: [.whiteBalance, .mixer, .grading]
+        case .effects: [.film]
         case .history: [.history]
         }
     }
@@ -45,10 +48,11 @@ enum ToolGroup: String, CaseIterable, Identifiable {
 
 /// One tool: a tab of its group.
 enum Tool: String, CaseIterable, Identifiable {
-    case rendering, light, curve, whiteBalance, mixer, grading, history
+    case rendering, light, curve, whiteBalance, mixer, grading, film, history
 
     var id: Self { self }
 
+    /// Tonalité's tool is "Black & white and film" (its `FILM_LABEL`); only colour film is here yet.
     var label: String {
         switch self {
         case .rendering: "Tone rendering"
@@ -57,6 +61,7 @@ enum Tool: String, CaseIterable, Identifiable {
         case .whiteBalance: "White balance"
         case .mixer: "Mixer"
         case .grading: "Grading"
+        case .film: "Film"
         case .history: "History"
         }
     }
@@ -146,7 +151,7 @@ struct Adjustment: Identifiable {
     // MARK: Rendering
 
     static var gamutMap: Adjustment { Adjustment(
-        "gamut-map", "Out-of-gamut colour", \.gamutMap, range: 0...100, bipolar: false, defaultValue: 100
+        "gamut-map", "Out-of-gamut colour", \.gamutMap, range: 0...100, bipolar: false, defaultValue: 0
     ) { $0 < 0.5 ? "Clip" : "\(Int($0.rounded()))" } }
 
     // MARK: Colour
@@ -172,6 +177,25 @@ struct Adjustment: Identifiable {
         "grade-blending", "Blending", \.grading.blending, range: 0...100, bipolar: false, defaultValue: 50
     ) { "\(Int($0.rounded()))" } }
     static var balance: Adjustment { Adjustment("grade-balance", "Balance", \.grading.balance) }
+
+    // MARK: Film
+
+    static var filmAmount: Adjustment { film("film-amount", "Amount", \.amount, defaultValue: 100) { "\(Int($0.rounded())) %" } }
+    static var filmInterlayer: Adjustment {
+        film("film-interlayer", "Interlayer effects", \.interlayer, defaultValue: 45) { "\(Int($0.rounded()))" }
+    }
+
+    /// One of film rendering's numbers, shown while the edit has it (`EditRecipe.film`).
+    private static func film(
+        _ id: String, _ label: String, _ field: WritableKeyPath<Film, Double>, defaultValue: Double,
+        format: @escaping (Double) -> String
+    ) -> Adjustment {
+        Adjustment(
+            id: id, label: label, range: 0...100, step: 1, bipolar: false, gradient: nil, format: format,
+            defaultValue: { _ in defaultValue },
+            get: { r, _ in r.film?[keyPath: field] ?? defaultValue },
+            set: { v, r, _ in r.film?[keyPath: field] = v })
+    }
 
     // MARK: White balance
 

@@ -22,6 +22,7 @@ struct DevelopUniforms {
     float4 grade[4];      // a, b, lightness: shadows, midtones, highlights, global
     float4 region;        // Highlights by region: how far, 0…1; map texels per pixel (x, y); 1 with a map
     float4 origin;        // where this image's first pixel sits in the map's frame, in pixels; unused ×2
+    float4 film;          // film rendering: amount 0…1 (0 neutral), interlayer spread in log exposure; unused ×2
 };
 
 constant float3 kLuma = float3(0.2627002120f, 0.6779980715f, 0.0593017165f);
@@ -370,6 +371,19 @@ static float curveSample(constant float *lut, float v) {
     return mix(lut[i0], lut[i1], f - floor(f));
 }
 
+// Film rendering (Tonalité's `film_curve_in`, shaders/develop/film.wgsl; `Develop.film`): each channel through the
+// base curve and the user's curve on its own, after interlayer effects spread the channels apart in log exposure.
+static float3 film(float3 c, constant DevelopUniforms &u, constant float *lut) {
+    // A channel at zero has no log: hold it four stops under the black point, where the curve is flat anyway.
+    const float lowest = 0.18f * exp2(u.toe.x - 4.0f);
+    const float3 x = log2(max(c, float3(lowest)) / 0.18f);
+    const float3 s = x + u.film.y * (x - float3((x.x + x.y + x.z) / 3.0f));
+    return float3(
+        decode1(curveSample(lut, rawCurve(s.x, u))),
+        decode1(curveSample(lut, rawCurve(s.y, u))),
+        decode1(curveSample(lut, rawCurve(s.z, u))));
+}
+
 static float3 toneApply(float3 c, float e, bool developed) {
     const float yOut = decode1(e);
     const float y = dot(c, kLuma);
@@ -407,6 +421,7 @@ static float3 develop(float3 input, constant DevelopUniforms &u, constant float 
         c = mix(c, hueHold(before, o), u.look.x);
     }
     c = toWhite(c, u.look.y);
+    if (raw && u.film.x > 0.0f) { c = mix(c, film(before, u, lut), u.film.x); }
     c = saturate(c, u.look.w);
     if (!raw && mixerOn) { c = mixerOKLab(c, u.mixer); }
     if (!raw && vibrance != 0.0f) { c = sceneLook(c, u.mixer, false, vibrance); }

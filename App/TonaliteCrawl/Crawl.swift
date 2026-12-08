@@ -419,7 +419,7 @@ final class Crawler {
 
         step("\(name): back to Home") {
             tap("Back to Tonalité", at: name)
-            if !app.buttons["Open a photo"].waitForExistence(timeout: 5) { problem(name, "navigation", "Home did not come back") }
+            if !app.buttons["open.photos"].waitForExistence(timeout: 5) { problem(name, "navigation", "Home did not come back") }
         }
     }
 

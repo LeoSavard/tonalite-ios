@@ -24,9 +24,9 @@ SwiftUI.*
 
 | Web (`web/src/`) | iOS (`App/Tonalite/`) | State |
 |---|---|---|
-| `routes/+page.svelte` (Home: Recent, folders) | `HomeView.swift`, `RecentStore.swift` | Recent as a grid with each edit's thumbnail. Missing: selecting several, batch copy and export. Folders are the Photos library. |
+| `routes/+page.svelte` (Home: Recent, folders) | `HomeView.swift`, `RecentStore.swift` | Recent as a grid with each edit's thumbnail; open From Photos or From Files, two buttons (the owner, 2026-12-08). Missing: selecting several, batch copy and export. Folders are the Photos library and the Files app. |
 | Opening a file from a folder or from Immich | `SharedInbox.swift`, `EditorModel.receive`, `Decode/ReceivedFiles.swift` | The platform's stand-in: the share sheet. Another app (Immich's share menu, Files, Mail) shares a photo; Tonalité reads it by its content, keeps it by its hash, lists it in Recent, and Export makes the photo of it (DESIGN.md, "Photos from other apps"). |
-| `routes/settings/+page.svelte`, `lib/settings.ts` | `SettingsView.swift`, `AppSettings.swift` | Output space, clipping warnings, hand, then Your server. Missing: models, Immich (not on a phone). |
+| `routes/settings/+page.svelte`, `lib/settings.ts` | `SettingsView.swift`, `AppSettings.swift` | Output space, clipping warnings, hand (left-handed on the left, right-handed on the right; on its side the tools follow the hand, the owner's note, 2026-12-08, made on the web too), then Your server. Missing: models, Immich (not on a phone). |
 | `lib/modules/devices/Devices.svelte` (the server's Settings → Devices) | `ServerSettings.swift`, `YourServer.swift`, TonaliteKit `Server` | The phone's half: the QR code's `tonalite://pair` link, or the address and code typed; the token in the Keychain; the server's state; unpair. |
 | `routes/help/glossary/` and `lib/glossary/` | `GlossaryView.swift`, `Resources/glossary.json` | All 40 entries with their formulas, from `dev/sync-from-web`. |
 | `lib/ui/kit/Info.svelte` | `InfoButton` (`SettingsView.swift`) | In Settings, View and Match the camera. Missing: on each tool's sliders. |
@@ -36,17 +36,17 @@ SwiftUI.*
 | `lib/editor/StatusLine.svelte`, `save-status.ts` | `ContentView.swift`, `EditorModel.status` | "Unsaved", "Saving…", "Saved". |
 | `lib/surfaces/phone/OnPhoto.svelte` | `ContentView.swift` (`onPhoto`) | The column (photo alone, histogram, loupe, View) and the histogram beside it. |
 | `lib/surfaces/phone/ToolSheet.svelte` | `ToolSheet` (`ContentView.swift`) | Tabs, the hand's scrolling strip, the resizable sheet. |
-| `lib/surfaces/phone/ToolStrip.svelte` | `ToolStrip` (`ContentView.swift`) | Rendering, Light, Colour, History. The other groups come with their tools. |
+| `lib/surfaces/phone/ToolStrip.svelte` | `ToolStrip` (`ContentView.swift`) | Rendering, Light, Colour, Effects, History. The other groups come with their tools. |
 | `EditorSurface.svelte` (`setClean`) | `ContentView.setClean` | The tools come back as they were. |
-| `lib/editor/ViewControls.svelte` | `ViewSheet.swift` | Match the camera, output space. Missing: focus peaking, split, the camera's rendering, soft proof, AF point. |
-| `lib/editor/viewport.ts`, the photo's gestures in `editor.svelte.ts`, the zoom readout in `PhotoView.svelte` | TonaliteKit `Render/Viewport.swift`, `PhotoGestures.swift` | Pinch (fit to 16×), a finger pans while zoomed, double tap 100 % and back, the "N %" readout. Like the web, zoom enlarges the editing preview; the loupe shows full resolution. Missing: press and hold for the original, the wheel (no wheel on a phone). |
+| `lib/editor/ViewControls.svelte` | `ViewSheet.swift` | Split against the version compared (as shot or any version, chosen in View or History), the camera's rendering beside the edit for a RAW, Match the camera, output space. Missing: focus peaking, soft proof, AF point. |
+| `lib/editor/viewport.ts`, the photo's gestures in `editor.svelte.ts`, the zoom readout in `PhotoView.svelte` | TonaliteKit `Render/Viewport.swift`, `PhotoGestures.swift` | Pinch (fit to 16×), a finger pans while zoomed, double tap 100 % and back, the "N %" readout. Like the web, zoom enlarges the editing preview; the loupe shows full resolution. Press and hold shows the version compared (as shot unless another is chosen). Missing: the wheel (no wheel on a phone). |
 | `lib/ui/ExportSheet.svelte`, `lib/modules/immich/ExportDestination.svelte` | `ExportSheet.swift`, `ShareSheet.swift`, `Export/Exporter.swift` | JPEG and 16-bit TIFF, sizes, colour spaces; Save to Photos (a photo of its own) or Share (the share sheet opens when the file is ready): one step, as the web's export hands the file over the moment it's made. The phone's own: Export in the sheet's top bar and the sheet at full height (the owner's report, 2026-12-08: at half height the button sat against the home indicator, and what followed it was out of sight); save the edit into the original in Photos, revert. The web's sheet on a phone has its button at the bottom too: a question for the owner. |
 | `lib/ui/Histogram.svelte` | `HistogramView.swift` | Done, with the clipping marks. |
 | `lib/ui/Loupe.svelte` | `LoupeView.swift` | At the top left; a tap on the photo moves it, and a drag at fit (the owner asked for a loupe that moves). |
-| `lib/ui/HistoryPanel.svelte`, `tools/history/` | `HistoryPanel.swift` | The tree, Back to original, open, name, use a section of a version, delete later versions. Missing: compare. |
-| `lib/ui/Slider.svelte` | `ToneSlider.swift` | Done. |
+| `lib/ui/HistoryPanel.svelte`, `tools/history/` | `HistoryPanel.swift` | The tree, drawn as the web draws it (newest at the top, a branch in its own lane), Back to original, open, name, compare, use a section of a version, delete later versions; press and hold a version to see it on the photo (made on the web too, 2026-12-08). |
+| `lib/ui/Slider.svelte` | `ToneSlider.swift`, `Touches.swift` | Done. A sideways drag moves it and a vertical one scrolls the sheet (the web's `touch-action: pan-y`); fine mode ends at a touch anywhere else, as the web's does. |
 | `lib/ui/CurveEditor.svelte` | `CurveEditor` (`ToolPanels.swift`) | Done (master curve). Missing: the channel curves. |
-| `lib/ui/TonePad.svelte` | `TonePad` (`ToolPanels.swift`) | Done. |
+| `lib/ui/TonePad.svelte` | `TonePad` (`ToolPanels.swift`) | Done, with X and Y to type. Fine (a fifth of the pad, a line per step) is the phone's for now (the owner, 2026-12-08): not on the web yet. |
 | `lib/ui/ColorWheel.svelte` | `ColorWheel` (`ToolPanels.swift`) | Done. |
 | `lib/ui/ColorMixer.svelte` | `MixerPanel` (`ToolPanels.swift`) | Saturation and vibrance. Missing: the per-hue mixer. |
 | `lib/ui/sections/LightSection.svelte` | `.light` and `CameraToneMapRow` (`ToolPanels.swift`) | Done: the ProRAW tone map switch where the photo carries one, then the six sliders. |
@@ -54,9 +54,10 @@ SwiftUI.*
 | `lib/editor/match-camera.ts` | `Match` (TonaliteKit) | Done. |
 | `lib/state/edit-session.svelte.ts` | `EditorModel.swift`, `History` (TonaliteKit) | Draft, checkpoint and save timing; the history tree. |
 | `lib/editor/Notices.svelte` | `EditorModel.notice` | One notice at a time. |
-| `tools/crop`, `presence`, `lut`, `mono`, `depth`, `detail`, `retouch`, `lens`, `masks` | — | Not started: each with its engine step (docs/DESIGN.md, "Milestones"). |
+| `lib/ui/sections/MonoSection.svelte` (Look), `lib/modules/film/FilmRendering.svelte` | `FilmPanel` (`ToolPanels.swift`), `Film` and `Develop.film` (TonaliteKit) | Colour film's per-channel rendering: Amount and Interlayer effects, the server's `film_curve_in` in Metal. The tool is "Film" until black and white joins it as "Black & white and film". Missing: black and white, stocks (a film's datasheet as a file, imported and rendered spectrally: `crates/color/src/stock.rs`, `slide.rs`, `spectral.rs`), halation, grain, negatives. |
+| `tools/crop`, `presence`, `lut`, `depth`, `detail`, `retouch`, `lens`, `masks` | — | Not started: each with its engine step (docs/DESIGN.md, "Milestones"). |
 | `lib/modules/masks` (model masks) | — | From the user's server first (docs/DESIGN.md, "Your own server"). |
-| `lib/modules/immich`, `intake`, `copies`, `film`, `luts`, `proof` | — | Later; Immich and intake are the server's. |
+| `lib/modules/immich`, `intake`, `copies`, `luts`, `proof`; `film` beyond colour film's curves | — | Later; Immich and intake are the server's. |
 
 ## Tools
 

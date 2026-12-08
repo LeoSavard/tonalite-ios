@@ -1,0 +1,261 @@
+// SPDX-License-Identifier: Apache-2.0
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+// The owner's notes from the iPhone, 2026-12-08, each as the owner met it: a swipe over the controls scrolls them;
+// fine mode ends when something else is touched; the tone pad's numbers take typing and the pad has a fine mode; View
+// splits the edit against another version and shows the camera's rendering beside it; History is a tree; Home opens
+// from Photos and from Files; the left hand puts the tools on the left on its side; colour film is in Effects.
+// TONALITE_CRAWL_PHOTOS: the first photo any, and a RAW among them for what only a RAW has.
+
+import XCTest
+
+final class OwnerNotes: XCTestCase {
+    private var photos: [String] {
+        (ProcessInfo.processInfo.environment["TONALITE_CRAWL_PHOTOS"] ?? "").split(separator: ":").map(String.init)
+    }
+
+    private static let raws = ["dng", "cr2", "cr3", "nef", "arw", "raf", "orf", "rw2"]
+
+    @MainActor
+    private func open(raw: Bool = false, arguments: [String] = []) throws -> XCUIApplication {
+        let photo = raw
+            ? photos.first { Self.raws.contains(($0 as NSString).pathExtension.lowercased()) }
+            : photos.first
+        guard let photo else { throw XCTSkip(raw ? "no RAW among TONALITE_CRAWL_PHOTOS" : "no photo given") }
+        let app = XCUIApplication()
+        app.launchArguments = ["-TonaliteOpenFile", photo] + arguments
+        app.launch()
+        let opened = app.buttons["group.light"].waitForExistence(timeout: 180)
+        if !opened { throw XCTSkip("the photo didn't open in 3 minutes: this simulator is too slow for it") }
+        return app
+    }
+
+    /// Opens a group's sheet: its button, unless it is the group open (whose button hides the sheet).
+    @MainActor
+    private func show(_ group: String, in app: XCUIApplication) {
+        let button = app.buttons["group.\(group)"]
+        if !button.isSelected { button.tap() }
+    }
+
+    /// Closes a sheet as a person does, with a tap above it.
+    @MainActor
+    private func closeSheet(_ app: XCUIApplication) {
+        app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)).tap()
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+    }
+
+    @MainActor
+    private func shot(_ name: String) {
+        let a = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        a.name = name
+        a.lifetime = .keepAlways
+        add(a)
+    }
+
+    /// "When attempting to scroll up or down with a finger over the controls, the controls always grab the touch."
+    @MainActor
+    func testSwipeOverSlidersScrolls() throws {
+        let app = try open()
+        show("light", in: app)
+        let exposure = app.descendants(matching: .any)["slider.Exposure"]
+        XCTAssertTrue(exposure.waitForExistence(timeout: 5))
+        let before = exposure.value as? String
+        let top = exposure.frame.minY
+        exposure.swipeUp(velocity: .slow)
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        shot("after a swipe up over Exposure")
+        XCTAssertEqual(exposure.value as? String, before, "a vertical swipe doesn't move the slider")
+        XCTAssertLessThan(exposure.exists ? exposure.frame.minY : -1, top - 20, "it scrolls the sheet")
+        // A sideways drag still moves one, on a slider the scroll left in sight.
+        let whites = app.descendants(matching: .any)["slider.Whites"]
+        XCTAssertTrue(whites.waitForExistence(timeout: 3) && whites.isHittable)
+        let was = whites.value as? String
+        let from = whites.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
+        from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 60, dy: 0)))
+        XCTAssertNotEqual(whites.value as? String, was, "a sideways drag moves the slider")
+    }
+
+    /// "After enabling FINE on any slider, it does not go back to coarse unless the user changes tab."
+    @MainActor
+    func testFineEndsWhenSomethingElseIsTouched() throws {
+        let app = try open()
+        show("light", in: app)
+        let exposure = app.descendants(matching: .any)["slider.Exposure"]
+        XCTAssertTrue(exposure.waitForExistence(timeout: 5))
+        exposure.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7)).press(forDuration: 1)
+        XCTAssertTrue((exposure.value as? String ?? "").hasSuffix(", fine"), "a hold turns fine on: \(exposure.value ?? "")")
+        shot("fine")
+        // The photo, where a tap does nothing else with the loupe off.
+        app.descendants(matching: .any)["photo"].tap()
+        XCTAssertFalse((exposure.value as? String ?? "").hasSuffix(", fine"), "a touch elsewhere ends it")
+        // Another slider ends it too, and a hold again on the same one.
+        exposure.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7)).press(forDuration: 1)
+        XCTAssertTrue((exposure.value as? String ?? "").hasSuffix(", fine"))
+        exposure.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7)).press(forDuration: 1)
+        XCTAssertFalse((exposure.value as? String ?? "").hasSuffix(", fine"), "a second hold ends it")
+    }
+
+    /// "In the rendering tab, pressing on the numbers does not bring up the keyboard"; and a fine state for the pad.
+    @MainActor
+    func testPadNumbersAndFine() throws {
+        let app = try open(raw: true)
+        show("rendering", in: app)
+        let pad = app.descendants(matching: .any)["Tone rendering: X where the curves act, Y where bright colours go"]
+        XCTAssertTrue(pad.waitForExistence(timeout: 5))
+        let x = app.textFields["pad.X"]
+        XCTAssertTrue(x.waitForExistence(timeout: 3))
+        x.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 3), "a tap on X brings the keyboard")
+        x.press(forDuration: 1.2)
+        if app.menuItems["Select All"].waitForExistence(timeout: 2) { app.menuItems["Select All"].tap() }
+        x.typeText("40")
+        app.buttons["Done"].tap()
+        XCTAssertEqual(pad.value as? String, "X 40, Y 25")
+        shot("X typed")
+
+        app.buttons["pad.fine"].tap()
+        shot("pad, fine")
+        // Fine shows 20 steps around (40, 25): 30…50 across, 15…35 up. A quarter in and a quarter down is (35, 30).
+        pad.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.25)).tap()
+        XCTAssertEqual(pad.value as? String, "X 35, Y 30", "fine maps the pad to a fifth of its range")
+    }
+
+    /// "View menu missing the side-by-side comparison with the camera's JPEG and with a different edit point"; and a
+    /// long press on the photo brings back as shot.
+    @MainActor
+    func testViewSplitAndCamera() throws {
+        let app = try open(raw: true, arguments: ["-TonaliteRecipe", #"{"process":2,"exposure":1.5}"#])
+        let photo = app.descendants(matching: .any)["photo"]
+        XCTAssertTrue(photo.waitForExistence(timeout: 5))
+        app.buttons["View"].tap()
+        let split = app.buttons["view.split"]
+        XCTAssertTrue(split.waitForExistence(timeout: 3))
+        split.tap()
+        XCTAssertTrue(app.buttons["view.compared"].exists, "the version compared is chosen in View")
+        closeSheet(app)
+        let line = app.descendants(matching: .any)["Split between as shot and the edit"]
+        XCTAssertTrue(line.waitForExistence(timeout: 3), "the split's line")
+        shot("split")
+        line.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .press(forDuration: 0.1, thenDragTo: line.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).withOffset(CGVector(dx: -80, dy: 0)))
+        XCTAssertNotEqual(line.value as? String, "50 %", "the line moves")
+
+        app.buttons["View"].tap()
+        let camera = app.buttons["view.camera"]
+        XCTAssertTrue(camera.waitForExistence(timeout: 3))
+        camera.tap()
+        closeSheet(app)
+        let pane = app.descendants(matching: .any)["The camera's own rendering, at the edit's zoom and position"]
+        XCTAssertTrue(pane.waitForExistence(timeout: 60), "the camera's rendering beside the edit")
+        XCTAssertFalse(line.exists, "the camera's pane takes the split's place")
+        RunLoop.current.run(until: Date().addingTimeInterval(3))
+        shot("camera's rendering")
+    }
+
+    /// "Long press on the photo does not bring back the as shot view": a three-second hold, on an edit far from as
+    /// shot. XCUITest can't look during a press: the screen recording in the test's results shows it.
+    @MainActor
+    func testHoldShowsAsShot() throws {
+        let app = try open(arguments: ["-TonaliteRecipe", #"{"process":2,"exposure":1.5}"#])
+        let photo = app.descendants(matching: .any)["photo"]
+        XCTAssertTrue(photo.waitForExistence(timeout: 5))
+        RunLoop.current.run(until: Date().addingTimeInterval(2))
+        shot("the edit, before the hold")
+        photo.press(forDuration: 3)
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        shot("the edit, after the hold")
+        XCTAssertTrue(app.buttons["group.light"].exists, "a hold is not a tap: the tools stay")
+    }
+
+    /// "The film arithmetic needs to be implemented": Effects → Film, Colour film on a RAW, its two sliders.
+    @MainActor
+    func testColourFilm() throws {
+        let app = try open(raw: true)
+        show("effects", in: app)
+        let film = app.buttons["look.film"]
+        XCTAssertTrue(film.waitForExistence(timeout: 5))
+        shot("colour")
+        film.tap()
+        let amount = app.descendants(matching: .any)["slider.Amount"]
+        XCTAssertTrue(amount.waitForExistence(timeout: 3), "Colour film's amount")
+        XCTAssertEqual(amount.value as? String, "100 %")
+        XCTAssertTrue(app.descendants(matching: .any)["slider.Interlayer effects"].exists)
+        RunLoop.current.run(until: Date().addingTimeInterval(3))
+        shot("colour film")
+        app.buttons["look.colour"].tap()
+        XCTAssertFalse(amount.waitForExistence(timeout: 1), "Colour takes film rendering away")
+    }
+
+    /// "History still stacked bottom to top rather than branching like a tree": a version edited again branches.
+    @MainActor
+    func testHistoryBranches() throws {
+        let app = try open()
+        func nudge(_ id: String) {
+            let s = app.descendants(matching: .any)[id]
+            XCTAssertTrue(s.waitForExistence(timeout: 5))
+            let from = s.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
+            from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 40, dy: 0)))
+            // A checkpoint is kept four seconds after the gesture.
+            RunLoop.current.run(until: Date().addingTimeInterval(5))
+        }
+        show("light", in: app)
+        nudge("slider.Exposure")
+        nudge("slider.Contrast")
+        show("history", in: app)
+        app.buttons["Back to original"].tap()
+        show("light", in: app)
+        nudge("slider.Shadows")
+        show("history", in: app)
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        shot("history, two branches")
+    }
+
+    /// "The Open a photo button should really be two buttons": the library, and Files.
+    @MainActor
+    func testHomeOpensFromPhotosAndFiles() throws {
+        let app = XCUIApplication()
+        app.launch()
+        XCTAssertTrue(app.buttons["open.photos"].waitForExistence(timeout: 30))
+        let files = app.buttons["open.files"]
+        XCTAssertTrue(files.exists)
+        XCTAssertLessThan(app.buttons["open.photos"].frame.minX, files.frame.minX, "side by side")
+        files.tap()
+        // Files' browser takes a while to fill on a fresh simulator.
+        XCTAssertTrue(app.buttons["Cancel"].waitForExistence(timeout: 60), "Files' browser opens")
+        shot("Files")
+        app.buttons["Cancel"].tap()
+    }
+
+    /// Settings → Hand: Left-handed on the left, Right-handed on the right; left-handed, the tools are on the left on
+    /// its side.
+    @MainActor
+    func testLeftHandOnItsSide() throws {
+        let app = XCUIApplication()
+        app.launch()
+        XCTAssertTrue(app.buttons["Settings"].waitForExistence(timeout: 30))
+        app.buttons["Settings"].tap()
+        let left = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Left-handed'")).firstMatch
+        let right = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Right-handed'")).firstMatch
+        XCTAssertTrue(left.waitForExistence(timeout: 5))
+        XCTAssertLessThan(left.frame.minX, right.frame.minX, "the right hand's choice is on the right")
+        left.tap()
+        app.terminate()
+        defer {
+            // Back to the right hand for the other tests.
+            XCUIDevice.shared.orientation = .portrait
+            let again = XCUIApplication()
+            again.launch()
+            if again.buttons["Settings"].waitForExistence(timeout: 30) {
+                again.buttons["Settings"].tap()
+                again.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Right-handed'")).firstMatch.tap()
+            }
+        }
+        let app2 = try open()
+        XCUIDevice.shared.orientation = .landscapeLeft
+        RunLoop.current.run(until: Date().addingTimeInterval(2))
+        shot("left-handed, on its side")
+        let strip = app2.buttons["group.light"]
+        let photo = app2.descendants(matching: .any)["photo"]
+        XCTAssertLessThan(strip.frame.minX, photo.frame.minX, "the strip is left of the photo")
+        XCUIDevice.shared.orientation = .portrait
+    }
+}

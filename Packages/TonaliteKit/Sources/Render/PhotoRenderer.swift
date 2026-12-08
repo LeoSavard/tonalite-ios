@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
 // Draws the photo being edited into an MTKView, on demand, in extended dynamic range: develop (the recipe, for this
-// screen's headroom), then present (fit, Display P3).
+// screen's headroom), then present (fit, Display P3). With a split, a second recipe is developed too and drawn left of
+// the line (Tonalité's split, web/src/lib/editor/editor.svelte.ts). An image that is already a rendering (the
+// camera's own, beside the edit) is shown as it is.
 
 #if canImport(MetalKit)
 import ColorScience
@@ -46,6 +48,10 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
     public var isRAW = false { didSet { view?.requestDraw() } }
     /// The edit being shown.
     public var recipe = EditRecipe() { didSet { view?.requestDraw() } }
+    /// Another version, left of a vertical line `at` this share of the view's width; the edit is right of it.
+    public var split: (recipe: EditRecipe, at: Double)? { didSet { view?.requestDraw() } }
+    /// Whether the image is developed with the recipe; off, it is shown as it is (a rendering already).
+    public var develops = true { didSet { view?.requestDraw() } }
     /// Around the photo: linear Display P3. A mid-grey by default (Tonalité's `ground`, #3a3a3a), because a dark or
     /// tinted surround changes how the eye reads white balance and contrast.
     public var background = SIMD3<Float>(repeating: 0.0423) { didSet { view?.requestDraw() } }
@@ -65,6 +71,8 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
 
     private weak var view: MTKView?
     private var developed: MTLTexture?
+    /// The split's other side, developed.
+    private var compared: MTLTexture?
     /// The image's own map, made the first time an edit needs it.
     private var region: RegionMap?
     /// A draw was asked for while the app was in the background, where iOS refuses work on the GPU: it is made
@@ -149,12 +157,9 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
         guard let drawable = view.currentDrawable, let commands = gpu.queue.makeCommandBuffer() else { return }
         commands.label = "photo view"
         let target = drawable.texture
-        if let image, let developed = developedTexture(like: image) {
+        if let image, let developed = develops ? developedTexture(like: image) : image {
             let headroom = headroom(view)
-            let parameters = DevelopParameters(recipe, asShot: asShot, headroom: headroom, isRAW: isRAW)
-            developKernel.encode(
-                into: commands, source: image, destination: developed, parameters: parameters,
-                region: parameters.regional > 0 ? regionMap() : nil)
+            if develops { develop(recipe, into: developed, headroom: headroom, commands: commands) }
             // The viewport is in points; the drawable in pixels.
             let perPoint = view.bounds.width > 0 ? Double(target.width) / view.bounds.width : 1
             let zoomed = Viewport(zoom: viewport.zoom, panX: viewport.panX * perPoint, panY: viewport.panY * perPoint)
@@ -162,17 +167,34 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
                 of: CGSize(width: image.width, height: image.height),
                 in: CGSize(width: target.width, height: target.height)).rect
             let levels = HistogramKernel.thresholds(headroom: headroom)
+            let clip = Clipping(
+                high: showClipping.high, low: showClipping.low, highLevel: levels.high, lowLevel: levels.low)
+            var columns: Range<Float>?
+            if develops, let split, let other = comparedTexture(like: image) {
+                develop(split.recipe, into: other, headroom: headroom, commands: commands)
+                let line = Float((Double(target.width) * min(max(split.at, 0), 1)).rounded())
+                present.encode(
+                    into: commands, source: other, destination: target, placement: placement, background: background,
+                    clip: clip, nearest: pixelated, columns: 0..<line)
+                columns = line..<Float(target.width)
+            }
             present.encode(
                 into: commands, source: developed, destination: target, placement: placement, background: background,
-                clip: Clipping(
-                    high: showClipping.high, low: showClipping.low, highLevel: levels.high, lowLevel: levels.low),
-                nearest: pixelated)
-            countTones(developed, headroom: headroom, into: commands)
+                clip: clip, nearest: pixelated, columns: columns)
+            if develops { countTones(developed, headroom: headroom, into: commands) }
         } else {
             present.encode(into: commands, source: blank, destination: target, placement: .zero, background: background)
         }
         commands.present(drawable)
         commands.commit()
+    }
+
+    private func develop(_ recipe: EditRecipe, into target: MTLTexture, headroom: Double, commands: MTLCommandBuffer) {
+        guard let image else { return }
+        let parameters = DevelopParameters(recipe, asShot: asShot, headroom: headroom, isRAW: isRAW)
+        developKernel.encode(
+            into: commands, source: image, destination: target, parameters: parameters,
+            region: parameters.regional > 0 ? regionMap() : nil)
     }
 
     /// Counts the developed photo's tones for the histogram, unless a count is still being read back.
@@ -252,6 +274,18 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
         developed = gpu.device.makeTexture(descriptor: d)
         developed?.label = "developed"
         return developed
+    }
+
+    /// The split's other side, made when a split is first drawn and kept while the photo's size stays.
+    private func comparedTexture(like image: MTLTexture) -> MTLTexture? {
+        if let compared, compared.width == image.width, compared.height == image.height { return compared }
+        let d = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .rgba16Float, width: image.width, height: image.height, mipmapped: false)
+        d.usage = [.shaderRead, .shaderWrite]
+        d.storageMode = .private
+        compared = gpu.device.makeTexture(descriptor: d)
+        compared?.label = "compared"
+        return compared
     }
 
     /// A 1×1 texture to bind when there is no photo; the kernel draws only the background then.

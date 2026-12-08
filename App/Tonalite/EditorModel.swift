@@ -51,10 +51,7 @@ final class EditorModel {
     var recipe = EditRecipe() {
         didSet {
             guard recipe != oldValue else { return }
-            if comparing == nil {
-                renderer?.recipe = recipe
-                loupeRenderer?.recipe = recipe
-            }
+            showRecipes()
             // The tone map is part of the decode: turned over by its switch, Undo or a version, the photo is decoded again.
             if carriesToneMap, recipe.cameraToneMap != decodedToneMap { redecode() }
             changed()
@@ -112,7 +109,12 @@ final class EditorModel {
     // MARK: Zoom
 
     /// Zoom and pan of the photo (Tonalité's viewport): pinch, a finger while zoomed, double tap. Fit for each photo.
-    var viewport = Viewport.fit { didSet { renderer?.viewport = viewport } }
+    var viewport = Viewport.fit {
+        didSet {
+            renderer?.viewport = viewport
+            cameraRenderer?.viewport = viewport
+        }
+    }
     /// The decoded photo's size, in pixels: what zoom and the loupe's mark are measured against.
     var shownSize: CGSize? { renderer?.imageSize }
 
@@ -189,6 +191,13 @@ final class EditorModel {
     var cameraToneMap: Bool { recipe.cameraToneMap }
 
     /// The switch in Light: one change, one undo step.
+    /// Colour film on (a new film's numbers, as the web's `startColourFilm` gives) or off; a film already on is kept.
+    func setFilm(_ film: Film?) {
+        guard (recipe.film == nil) != (film == nil) else { return }
+        recipe.film = film
+        commit()
+    }
+
     func setCameraToneMap(_ on: Bool) {
         guard recipe.cameraToneMap != on else { return }
         recipe.cameraToneMap = on
@@ -380,12 +389,99 @@ final class EditorModel {
     /// While a finger holds a version: show it instead of the edit.
     func compare(_ id: String?) {
         comparing = id
-        let shown = id.flatMap { edit?.history.node($0)?.recipe } ?? recipe
-        renderer?.recipe = shown
-        loupeRenderer?.recipe = shown
+        showRecipes()
     }
 
     func stopComparing() { compare(nil) }
+
+    // MARK: Comparing (Tonalité's View: hold the photo, the split, the camera's rendering)
+
+    /// The version the edit is compared with: what holding the photo shows, and what is left of the split's line.
+    /// `nil` is the photo as shot (as saved, for a developed file), as in Tonalité until a version is chosen.
+    var comparedWith: String? { didSet { showRecipes() } }
+    /// A finger holds the photo: the compared version is shown instead of the edit.
+    var holding = false { didSet { if holding != oldValue { showRecipes() } } }
+    /// The compared version left of a line, the edit right of it.
+    var split = false {
+        didSet {
+            if split { showCamera = false }
+            showRecipes()
+        }
+    }
+    /// Where the split's line is, as a share of the photo's width.
+    var splitAt = 0.5 { didSet { showRecipes() } }
+
+    /// What the compared version is called on the photo.
+    var comparedName: String {
+        if let id = comparedWith, let history, let node = history.node(id) {
+            if let label = node.label { return label }
+            if id == History.original { return isDeveloped ? "As saved" : "As shot" }
+            return "Version, \(node.updated.formatted(date: .omitted, time: .shortened))"
+        }
+        return isDeveloped ? "As saved" : "As shot"
+    }
+
+    /// The compared version's recipe. As shot is a new photo's edit, with the tone map as decoded (it is part of the
+    /// decode, so the comparison is of the edit alone).
+    private var comparedRecipe: EditRecipe {
+        if let id = comparedWith, let r = history?.node(id)?.recipe { return r }
+        var r = EditRecipe()
+        r.cameraToneMap = recipe.cameraToneMap
+        return r
+    }
+
+    /// What the renderers show: a version held in History, the compared one while the photo is held, else the edit;
+    /// and the split.
+    private func showRecipes() {
+        let shown = comparing.flatMap { history?.node($0)?.recipe } ?? (holding ? comparedRecipe : recipe)
+        renderer?.recipe = shown
+        loupeRenderer?.recipe = shown
+        renderer?.split = split && comparing == nil && !holding ? (comparedRecipe, splitAt) : nil
+    }
+
+    /// The camera's own rendering beside the edit, at its zoom: a RAW's embedded JPEG, or Apple's rendering.
+    var showCamera = false {
+        didSet {
+            guard showCamera != oldValue else { return }
+            if showCamera {
+                split = false
+                loadCamera()
+            }
+        }
+    }
+    let cameraRenderer: PhotoRenderer?
+    private(set) var cameraLoading = false
+    /// Where the rendering beside the edit came from.
+    private(set) var cameraFrom: ImageDecoder.CameraRendering?
+    private var cameraTask: Task<Void, Never>?
+    private var cameraFor: (URL, Int, Int)?
+
+    /// The camera's rendering at the size the photo is shown, made once per photo.
+    private func loadCamera() {
+        guard let decoder, let url = sourceURL, let size = renderer?.imageSize, !isDeveloped else {
+            showCamera = false
+            return
+        }
+        let w = Int(size.width), h = Int(size.height)
+        if let cameraFor, cameraFor.0 == url, cameraFor.1 == w, cameraFor.2 == h, cameraRenderer?.image != nil { return }
+        cameraTask?.cancel()
+        cameraLoading = true
+        cameraTask = Task { [weak self] in
+            let made = try? await Task.detached(priority: .userInitiated) {
+                try decoder.cameraTexture(url, width: w, height: h)
+            }.value
+            guard let self, !Task.isCancelled else { return }
+            self.cameraLoading = false
+            guard let made else {
+                self.notice = "This photo has no rendering of the camera's own to show."
+                self.showCamera = false
+                return
+            }
+            self.cameraRenderer?.image = made.texture
+            self.cameraFrom = made.from
+            self.cameraFor = (url, w, h)
+        }
+    }
 
     func setLabel(_ id: String, _ label: String?) {
         edit?.history.setLabel(id, label)
@@ -464,7 +560,10 @@ final class EditorModel {
             let exporter = try Exporter(gpu: gpu)
             let loupe = try PhotoRenderer(gpu: gpu)
             loupe.pixelated = true
+            let camera = try PhotoRenderer(gpu: gpu)
+            camera.develops = false
             loupeRenderer = loupe
+            cameraRenderer = camera
             self.renderer = renderer
             self.exporter = exporter
             decoder = ImageDecoder(gpu: gpu)
@@ -472,6 +571,7 @@ final class EditorModel {
         } catch {
             renderer = nil
             loupeRenderer = nil
+            cameraRenderer = nil
             decoder = nil
             exporter = nil
             phase = .failed("The GPU couldn't start: \(error)")
@@ -828,6 +928,15 @@ final class EditorModel {
         edit = nil
         editKey = nil
         stopComparing()
+        holding = false
+        comparedWith = nil
+        split = false
+        showCamera = false
+        cameraTask?.cancel()
+        cameraLoading = false
+        cameraFrom = nil
+        cameraFor = nil
+        cameraRenderer?.image = nil
         loupeTask?.cancel()
         redecoding?.cancel()
         sourceURL = nil

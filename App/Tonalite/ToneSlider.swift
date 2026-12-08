@@ -6,7 +6,8 @@
 // - the default is a detent: crossing it catches there (with a tap of haptics), and pushing on releases it without
 //   a jump;
 // - press and hold for fine mode: the row spans a fifth of the range around the value, in tenths of a step; hold
-//   again to leave it;
+//   again to leave it, or touch anything else (the web's rule: fine mode ends when the person moves on);
+// - only a sideways drag moves it: a swipe up or down scrolls the sheet it is in (Touches.swift);
 // - double-tap resets; tap the value to type one.
 // One row is always `Metrics.slider` tall: a 20-point line (label left, value right) and the track under it.
 
@@ -27,7 +28,9 @@ struct ToneSlider: View {
     var onCommit: () -> Void = {}
 
     @State private var active = false
-    @State private var fine = false
+    /// This slider, for fine mode, which one slider has at a time (`FineMode`).
+    @State private var id = UUID()
+    @State private var frame = CGRect.null
     @State private var windowLow = 0.0
     @State private var editing = false
     @State private var typed = ""
@@ -40,6 +43,8 @@ struct ToneSlider: View {
 
     private static let fineShare = 0.2
 
+    private var fine: Bool { FineMode.shared.owner == id }
+
     private var span: Double { fine ? (range.upperBound - range.lowerBound) * Self.fineShare : range.upperBound - range.lowerBound }
     private var low: Double { fine ? windowLow : range.lowerBound }
     private var unit: Double { fine ? step / 10 : step }
@@ -50,7 +55,9 @@ struct ToneSlider: View {
             GeometryReader { geometry in
                 track(width: geometry.size.width)
                     .contentShape(Rectangle())
-                    .gesture(dragGesture(width: geometry.size.width))
+                    .gesture(HorizontalPan(
+                        changed: { location, start in dragged(to: location, from: start, width: geometry.size.width) },
+                        ended: dragEnded))
                     .simultaneousGesture(TapGesture(count: 2).onEnded { reset() })
                     .simultaneousGesture(LongPressGesture(minimumDuration: 0.45).onEnded { _ in
                         if !drag.moved { setFine(!fine) }
@@ -58,6 +65,12 @@ struct ToneSlider: View {
             }
         }
         .frame(height: Metrics.slider)
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { f in
+            frame = f
+            if fine { FineMode.shared.frame = f }
+        }
+        .onChange(of: fine) { _, on in if on { centreWindow(on: value) } }
+        .onDisappear { FineMode.shared.release(id) }
         .sensoryFeedback(.selection, trigger: detents)
         .sensoryFeedback(.impact(weight: .light), trigger: modeChanges)
         .onChange(of: value) { _, v in
@@ -65,7 +78,7 @@ struct ToneSlider: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(accessibilityName))
-        .accessibilityValue(format(value))
+        .accessibilityValue(fine ? "\(format(value)), fine" : format(value))
         .accessibilityIdentifier("slider.\(accessibilityName)")
         .accessibilityAdjustableAction { direction in
             switch direction {
@@ -170,8 +183,6 @@ struct ToneSlider: View {
         var lastX: CGFloat = 0
         var raw = 0.0
         var moved = false
-        var engaged = false
-        var slack: CGFloat = 0
         /// Caught in the default's detent, and how far the finger has pushed against it since.
         var caught = false
         var push = 0.0
@@ -180,62 +191,53 @@ struct ToneSlider: View {
         var lag = 0.0
     }
 
-    /// Sideways travel that turns a touch into a drag of the slider rather than a scroll of the sheet.
-    private static let engagePoints: CGFloat = 4
+    /// The finger at `location`, having come down at `start`: the value moves by the finger's sideways travel since the
+    /// last call, at a gain that falls as the finger rises above the row.
+    private func dragged(to location: CGPoint, from start: CGPoint, width: CGFloat) {
+        if !active {
+            active = true
+            drag = DragState(lastX: start.x, raw: value)
+        }
+        let dx = location.x - drag.lastX
+        drag.lastX = location.x
+        guard dx != 0, width > 0 else { return }
+        drag.moved = true
+        let above = max(0, -location.y)
+        let gain = above < 44 ? 1.0 : above < 88 ? 0.5 : 0.25
+        var delta = Double(dx / width) * span * gain
+        if drag.lag != 0, !drag.caught {
+            let repay = (drag.lag < 0 ? -1.0 : 1.0) * min(abs(drag.lag), abs(delta) * 0.5)
+            delta += repay
+            drag.lag -= repay
+        }
+        let zone = span * 0.02
+        if drag.caught {
+            drag.push += delta
+            guard abs(drag.push) > zone else { return }
+            drag.caught = false
+            let sign = drag.push < 0 ? -1.0 : 1.0
+            drag.raw = defaultValue + drag.push - sign * zone
+            drag.lag = sign * zone
+        } else {
+            let next = min(max(drag.raw + delta, range.lowerBound), range.upperBound)
+            let from = drag.raw - defaultValue, to = next - defaultValue
+            if from != 0, to == 0 || (to < 0) != (from < 0) {
+                drag.caught = true
+                drag.push = to
+                drag.raw = defaultValue
+                detents += 1
+            } else {
+                drag.raw = next
+            }
+        }
+        let snapped = snap(drag.raw, unit)
+        if snapped != value { value = snapped }
+    }
 
-    private func dragGesture(width: CGFloat) -> some Gesture {
-        DragGesture(minimumDistance: 0, coordinateSpace: .local)
-            .onChanged { g in
-                if !active {
-                    active = true
-                    drag = DragState(lastX: g.startLocation.x, raw: value)
-                }
-                var dx = g.location.x - drag.lastX
-                drag.lastX = g.location.x
-                if !drag.engaged {
-                    drag.slack += dx
-                    guard abs(drag.slack) >= Self.engagePoints else { return }
-                    drag.engaged = true
-                    dx = drag.slack
-                }
-                guard dx != 0, width > 0 else { return }
-                drag.moved = true
-                let above = max(0, -g.location.y)
-                let gain = above < 44 ? 1.0 : above < 88 ? 0.5 : 0.25
-                var delta = Double(dx / width) * span * gain
-                if drag.lag != 0, !drag.caught {
-                    let repay = (drag.lag < 0 ? -1.0 : 1.0) * min(abs(drag.lag), abs(delta) * 0.5)
-                    delta += repay
-                    drag.lag -= repay
-                }
-                let zone = span * 0.02
-                if drag.caught {
-                    drag.push += delta
-                    guard abs(drag.push) > zone else { return }
-                    drag.caught = false
-                    let sign = drag.push < 0 ? -1.0 : 1.0
-                    drag.raw = defaultValue + drag.push - sign * zone
-                    drag.lag = sign * zone
-                } else {
-                    let next = min(max(drag.raw + delta, range.lowerBound), range.upperBound)
-                    let from = drag.raw - defaultValue, to = next - defaultValue
-                    if from != 0, to == 0 || (to < 0) != (from < 0) {
-                        drag.caught = true
-                        drag.push = to
-                        drag.raw = defaultValue
-                        detents += 1
-                    } else {
-                        drag.raw = next
-                    }
-                }
-                let snapped = snap(drag.raw, unit)
-                if snapped != value { value = snapped }
-            }
-            .onEnded { _ in
-                active = false
-                if drag.moved { onCommit() }
-                drag = DragState()
-            }
+    private func dragEnded() {
+        active = false
+        if drag.moved { onCommit() }
+        drag = DragState()
     }
 
     private func reset() {
@@ -244,8 +246,7 @@ struct ToneSlider: View {
     }
 
     private func setFine(_ on: Bool) {
-        fine = on
-        if on { centreWindow(on: value) }
+        if on { FineMode.shared.take(id, frame: frame) } else { FineMode.shared.release(id) }
         modeChanges += 1
     }
 

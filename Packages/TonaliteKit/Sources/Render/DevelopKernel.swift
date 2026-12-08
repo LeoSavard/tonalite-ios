@@ -82,6 +82,7 @@ struct DevelopUniforms {
     var grade: (F4, F4, F4, F4)
     var region = F4(0, 0, 0, 0)
     var origin = F4(0, 0, 0, 0)
+    var film: F4
 
     init(_ p: DevelopParameters) {
         func columns(_ m: Matrix3) -> (F4, F4, F4) {
@@ -103,6 +104,7 @@ struct DevelopUniforms {
         mixer = (m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7])
         let g = p.grade.map(f4)
         grade = (g[0], g[1], g[2], g[3])
+        film = F4(Float(p.filmAmount), Float(p.filmSpread), 0, 0)
     }
 }
 

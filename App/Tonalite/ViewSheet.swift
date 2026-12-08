@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
 // View, as Tonalité's sheet on a phone (tonality-editor, web/src/lib/editor/ViewControls.svelte): how the photo is
-// looked at, not what is done to it — and Match the camera, offered where the camera's own rendering is (a RAW). The
-// web sheet's other aids (focus peaking, the split, the camera's rendering beside the edit, soft proofing, the AF
-// point) come with their features (docs/PORT.md). The sheet is as tall as what it holds.
+// looked at, not what is done to it — the split against the version compared, the camera's own rendering beside the
+// edit — and Match the camera, offered where the camera's own rendering is (a RAW). The version compared is chosen
+// here as well as in History (the owner, 2026-12-08: the comparison with another point of the edit belongs in View).
+// The web sheet's other aids (focus peaking, soft proofing, the AF point) come with their features (docs/PORT.md). The
+// sheet is as tall as what it holds.
 
 import Export
+import History
 import SwiftUI
 
 struct ViewSheet: View {
@@ -17,6 +20,42 @@ struct ViewSheet: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("View").font(.headline).foregroundStyle(Color.fg)
                 .frame(maxWidth: .infinity).padding(.bottom, 6)
+            @Bindable var model = model
+            Wrap {
+                Button("Split") { model.split.toggle() }
+                    .chip(pressed: model.split)
+                    .accessibilityHint("The compared version left of a line you can drag, the edit right of it")
+                    .accessibilityAddTraits(model.split ? .isSelected : [])
+                    .accessibilityIdentifier("view.split")
+                if !model.isDeveloped {
+                    Button("Camera's rendering") { model.showCamera.toggle() }
+                        .chip(pressed: model.showCamera)
+                        .accessibilityHint("The camera's own rendering beside the edit")
+                        .accessibilityAddTraits(model.showCamera ? .isSelected : [])
+                        .accessibilityIdentifier("view.camera")
+                }
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Viewing aids")
+            Wrap {
+                Text("Compared with").font(.subheadline).foregroundStyle(Color.fg2)
+                Menu {
+                    Picker("Compared with", selection: $model.comparedWith) {
+                        Text(model.isDeveloped ? "As saved" : "As shot").tag(String?.none)
+                        if let history = model.history {
+                            ForEach(history.nodes.reversed().filter { $0.id != History.original }) { node in
+                                Text(HistoryPanel.title(node, in: history)).tag(Optional(node.id))
+                            }
+                        }
+                    }
+                } label: {
+                    Text(model.comparedName).lineLimit(1)
+                }
+                .chip()
+                .accessibilityIdentifier("view.compared")
+            }
+            Text("Press and hold the photo to see the version compared; the split shows it beside the edit.")
+                .font(.caption).foregroundStyle(Color.fg2)
             if !model.isDeveloped {
                 VStack(alignment: .leading, spacing: 4) {
                     Wrap {

@@ -3,7 +3,8 @@
 // Shows a linear Rec. 2020 image on the screen: scaled to fit, multiplied by a gain, converted to the display's
 // linear space. Values above 1 stay above 1: on an HDR screen (extended dynamic range) they are brighter than SDR
 // white, up to the screen's headroom. With clipping shown (Tonalité's view.wgsl), a pixel at the screen's white is
-// red and one at black blue. Reference: Evidence "present.*".
+// red and one at black blue. Only the columns in `span` are written: the split draws the compared version left of its
+// line and the edit right of it, in two passes. Reference: Evidence "present.*".
 
 #include <metal_stdlib>
 using namespace metal;
@@ -15,6 +16,7 @@ struct PresentParams {
     float nearest;     // 1: each image pixel a sharp square when enlarged (the loupe); 0: bilinear
     float4 background; // linear display RGB outside the image
     float4 clip;       // show at white (0/1), show at black (0/1), the at-white and at-black levels
+    float4 span;       // the destination's columns this pass writes: x from, x to (exclusive)
 };
 
 kernel void present_linear(
@@ -24,7 +26,7 @@ kernel void present_linear(
     constant PresentParams &p [[buffer(1)]],
     uint2 gid [[thread_position_in_grid]])
 {
-    if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) {
+    if (gid.x >= dst.get_width() || gid.y >= dst.get_height() || float(gid.x) < p.span.x || float(gid.x) >= p.span.y) {
         return;
     }
     const float2 uv = (float2(gid) + 0.5f - p.origin) / p.size;

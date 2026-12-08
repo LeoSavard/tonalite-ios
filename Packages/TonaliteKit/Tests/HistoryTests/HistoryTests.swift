@@ -119,6 +119,13 @@ struct HistoryTests {
         var off = EditRecipe()
         off.cameraToneMap = false
         #expect(Setting.summary(from: EditRecipe(), to: off) == "ProRAW tone map off")
+        var film = EditRecipe()
+        film.film = Film()
+        #expect(Setting.summary(from: EditRecipe(), to: film) == "Colour film")
+        var less = film
+        less.film?.amount = 60
+        #expect(Setting.summary(from: film, to: less) == "Film 60 %")
+        #expect(Setting.summary(from: less, to: EditRecipe()) == "No film rendering")
     }
 
     @Test("Sections between them cover the whole recipe")
@@ -129,6 +136,7 @@ struct HistoryTests {
         source.mixer.bands[2].hue = 10
         source.grading.balance = 20
         source.cameraToneMap = false
+        source.film = Film(amount: 60, interlayer: 20)
         var target = EditRecipe()
         for s in VersionSection.allCases { s.copy(from: source, into: &target) }
         #expect(target == source)

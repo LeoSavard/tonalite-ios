@@ -24,11 +24,12 @@ public final class PresentKernel {
             width: size.width, height: size.height)
     }
 
-    /// Encodes the draw. `placement` is where the image goes, in destination pixels; `stops` is an exposure gain.
+    /// Encodes the draw. `placement` is where the image goes, in destination pixels; `stops` is an exposure gain;
+    /// `columns`, the destination's columns written (all by default).
     public func encode(
         into commands: MTLCommandBuffer, source: MTLTexture, destination: MTLTexture, placement: CGRect,
         stops: Float = 0, displaySpace: RGBColorSpace = .displayP3, background: SIMD3<Float> = SIMD3(0.02, 0.02, 0.02),
-        clip: Clipping = Clipping(), nearest: Bool = false
+        clip: Clipping = Clipping(), nearest: Bool = false, columns: Range<Float>? = nil
     ) {
         guard let encoder = commands.makeComputeCommandEncoder() else { return }
         var matrix = RGBColorSpace.rec2020.conversion(to: displaySpace).metalFloat3x3
@@ -36,7 +37,8 @@ public final class PresentKernel {
             origin: SIMD2(Float(placement.minX), Float(placement.minY)),
             size: SIMD2(Float(placement.width), Float(placement.height)),
             gain: Float(exp2(Double(stops))), nearest: nearest ? 1 : 0, background: SIMD4(background, 1),
-            clip: SIMD4(clip.high ? 1 : 0, clip.low ? 1 : 0, clip.highLevel, clip.lowLevel))
+            clip: SIMD4(clip.high ? 1 : 0, clip.low ? 1 : 0, clip.highLevel, clip.lowLevel),
+            span: SIMD4(columns?.lowerBound ?? 0, columns?.upperBound ?? Float(destination.width), 0, 0))
         encoder.label = "present"
         encoder.setComputePipelineState(pipeline)
         encoder.setTexture(source, index: 0)
@@ -67,7 +69,7 @@ public struct Clipping: Sendable, Equatable {
     }
 }
 
-/// Mirrors `PresentParams` in Present.metal: float2, float2, float, float, float4, float4 (16-byte aligned).
+/// Mirrors `PresentParams` in Present.metal: float2, float2, float, float, float4, float4, float4 (16-byte aligned).
 struct PresentParams {
     var origin: SIMD2<Float>
     var size: SIMD2<Float>
@@ -75,5 +77,6 @@ struct PresentParams {
     var nearest: Float
     var background: SIMD4<Float>
     var clip: SIMD4<Float>
+    var span: SIMD4<Float>
 }
 #endif

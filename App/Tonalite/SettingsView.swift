@@ -33,10 +33,11 @@ struct SettingsView: View {
                     }
                 }
                 section("Hand") {
-                    Text("A strip 40 points wide beside the tools always scrolls them, so a swipe there never moves the curve, a colour wheel or a slider. It goes on the side of the thumb that scrolls.")
+                    Text("A strip 40 points wide beside the tools always scrolls them, so a swipe there never moves the curve, a colour wheel or a slider. It goes on the side of the thumb that scrolls. With the phone on its side, the tools are on that side too.")
+                    // Each choice on its own side (the owner, 2026-12-08).
                     HStack(spacing: 8) {
-                        choice(settings.hand == .right, "Right-handed", "Strip on the right") { settings.hand = .right }
-                        choice(settings.hand == .left, "Left-handed", "Strip on the left") { settings.hand = .left }
+                        choice(settings.hand == .left, "Left-handed", "Strip and tools on the left") { settings.hand = .left }
+                        choice(settings.hand == .right, "Right-handed", "Strip and tools on the right") { settings.hand = .right }
                     }
                 }
                 YourServerSection()

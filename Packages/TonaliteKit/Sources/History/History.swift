@@ -203,14 +203,16 @@ public struct History: Codable, Sendable, Equatable {
 // MARK: Sections of a version
 
 /// A part of an edit that can be taken from one version into another, as Tonalité's "use a section" does: the light,
-/// the colour, or the tone rendering.
+/// the colour, film, or the tone rendering. Tonalité's film section ("Black & white, film, grain") is film alone here
+/// until black and white and grain are ported.
 public enum VersionSection: String, CaseIterable, Sendable {
-    case light, colour, rendering
+    case light, colour, film, rendering
 
     public var label: String {
         switch self {
         case .light: "Light"
         case .colour: "Colour"
+        case .film: "Film"
         case .rendering: "Tone rendering"
         }
     }
@@ -232,6 +234,8 @@ public enum VersionSection: String, CaseIterable, Sendable {
             target.vibrance = source.vibrance
             target.mixer = source.mixer
             target.grading = source.grading
+        case .film:
+            target.film = source.film
         case .rendering:
             target.perChannel = source.perChannel
             target.toWhite = source.toWhite
@@ -310,6 +314,12 @@ public enum Setting {
         }
         number("grading.blending", "Grade blending", a.grading.blending, b.grading.blending) { "\(Int($0.rounded()))" }
         number("grading.balance", "Grade balance", a.grading.balance, b.grading.balance, plain)
+        if (a.film == nil) != (b.film == nil) {
+            out.append(Difference(setting: "film", text: b.film == nil ? "No film rendering" : "Colour film"))
+        } else if let x = a.film, let y = b.film {
+            number("film.amount", "Film", x.amount, y.amount) { "\(Int($0.rounded())) %" }
+            number("film.interlayer", "Interlayer effects", x.interlayer, y.interlayer) { "\(Int($0.rounded()))" }
+        }
         return out
     }
 

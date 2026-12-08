@@ -1,31 +1,35 @@
 // SPDX-License-Identifier: Apache-2.0
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
 // Home, as Tonalité's (tonality-editor, web/src/routes/+page.svelte): the photos opened lately, as their edits render
-// them, and the way to the rest — here the Photos library, where the web editor has its folders. The Glossary and
-// Settings are in the header.
+// them, and the way to the rest — here the Photos library and Files, where the web editor has its folders. The Glossary
+// and Settings are in the header.
 
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct HomeView: View {
     let choose: () -> Void
     let open: (String) -> Void
+    /// A file chosen in Files: kept as a shared photo is (`EditorModel.receive`).
+    let openFile: (URL) -> Void
     @State private var recent = RecentStore.shared
     @State private var glossary = false
+    @State private var browsing = false
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    Text("Develop your photos: open one from your library and edit it. The edit is kept as you work, and saved into the photo in Photos when you choose; the original is never lost.")
+                    Text("Develop your photos: open one from your library or from Files and edit it. The edit is kept as you work, and saved into the photo in Photos when you choose; the original is never lost.")
                         .font(.subheadline).foregroundStyle(Color.fg2)
-                    Button(action: choose) {
-                        Label("Open a photo", systemImage: "photo.on.rectangle")
-                            .font(.subheadline.weight(.medium))
-                            .frame(maxWidth: .infinity, minHeight: 44)
-                            .foregroundStyle(Color.ground)
-                            .background(Color.fg, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    // Two ways in, side by side (the owner, 2026-12-08): the library, and the file system, where a
+                    // RAW from another camera usually is.
+                    HStack(spacing: 8) {
+                        openButton("From Photos", systemImage: "photo.on.rectangle", action: choose)
+                            .accessibilityIdentifier("open.photos")
+                        openButton("From Files", systemImage: "folder") { browsing = true }
+                            .accessibilityIdentifier("open.files")
                     }
-                    .buttonStyle(.plain)
                     .padding(.top, 16)
                     if !recent.entries.isEmpty {
                         Text("Recent").font(.subheadline.weight(.medium)).foregroundStyle(Color.fg2)
@@ -47,6 +51,9 @@ struct HomeView: View {
             .navigationTitle("Tonalité")
             .navigationBarTitleDisplayMode(.inline)
             .sheet(isPresented: $glossary) { GlossaryView() }
+            .fileImporter(isPresented: $browsing, allowedContentTypes: [.rawImage, .image]) { result in
+                if case .success(let url) = result { openFile(url) }
+            }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Glossary") { glossary = true }
@@ -56,6 +63,17 @@ struct HomeView: View {
                 }
             }
         }
+    }
+
+    private func openButton(_ title: String, systemImage: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: systemImage)
+                .font(.subheadline.weight(.medium))
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .foregroundStyle(Color.ground)
+                .background(Color.fg, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        }
+        .buttonStyle(.plain)
     }
 
     private func tile(_ entry: RecentStore.Entry) -> some View {

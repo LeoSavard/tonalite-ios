@@ -18,6 +18,7 @@ struct ToolPanel: View {
             case .curve: CurvePanel(model: model)
             case .mixer: MixerPanel(model: model)
             case .grading: GradingPanel(model: model)
+            case .film: FilmPanel(model: model)
             case .history: HistoryPanel(model: model)
             case .light, .whiteBalance:
                 if tool == .light, model.carriesToneMap { CameraToneMapRow(model: model) }
@@ -88,9 +89,12 @@ private struct SectionLabel: View {
 // MARK: Tone rendering
 
 /// The pad that chooses the math of the tone stage: X where the curves act (each pixel's brightness, colour ratios
-/// kept → red, green and blue apart, hue held), Y where bright colours go (keep their colour → toward white).
+/// kept → red, green and blue apart, hue held), Y where bright colours go (keep their colour → toward white). X and Y
+/// beside it take a typed value, as the web's fields do; Fine shows a fifth of the pad around the marker, one line per
+/// step, so a chosen point is easy to land on (the owner, 2026-12-08).
 struct RenderingPanel: View {
     let model: EditorModel
+    @State private var fine = false
 
     var body: some View {
         let developed = model.isDeveloped
@@ -103,14 +107,20 @@ struct RenderingPanel: View {
     }
 
     private var raw: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        @Bindable var model = model
+        return VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top, spacing: 12) {
-                TonePad(model: model)
+                TonePad(model: model, fine: fine)
                     .frame(maxWidth: 260)
                     .fittingSheet()
                 VStack(alignment: .leading, spacing: 8) {
-                    axis("X", model.recipe.perChannel)
-                    axis("Y", model.recipe.toWhite)
+                    PadField(name: "X", spoken: "X, where the curves act", value: $model.recipe.perChannel, commit: model.commit)
+                    PadField(name: "Y", spoken: "Y, toward white", value: $model.recipe.toWhite, commit: model.commit)
+                    Button("Fine") { fine.toggle() }
+                        .chip(pressed: fine)
+                        .accessibilityLabel("Fine: a fifth of the pad, one line per step")
+                        .accessibilityAddTraits(fine ? .isSelected : [])
+                        .accessibilityIdentifier("pad.fine")
                 }
                 .frame(width: 64, alignment: .leading)
             }
@@ -118,51 +128,118 @@ struct RenderingPanel: View {
         }
         .padding(.top, 4)
     }
+}
 
-    private func axis(_ name: String, _ v: Double) -> some View {
+/// One of the pad's axes as a number to type, 0 to 100 in whole steps (the web's `<input type="number">`).
+private struct PadField: View {
+    let name: String
+    let spoken: String
+    @Binding var value: Double
+    let commit: () -> Void
+    @State private var text = ""
+    @FocusState private var focused: Bool
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(name).font(.caption).foregroundStyle(Color.fg2)
-            Text("\(Int(v.rounded()))").font(.body.monospacedDigit()).foregroundStyle(Color.fg)
+            TextField("", text: $text)
+                .keyboardType(.numberPad)
+                .monospacedDigit()
+                .foregroundStyle(Color.fg)
+                .padding(.horizontal, 8)
+                .frame(width: 64, height: Metrics.control)
+                .background(Color.raised, in: RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous)
+                        .strokeBorder(focused ? Color.pick : Color.line, lineWidth: 1)
+                }
+                .focused($focused)
+                .onSubmit(finish)
+                .onChange(of: focused) { _, on in if !on { finish() } }
+                .onChange(of: value, initial: true) { _, v in if !focused { text = "\(Int(v.rounded()))" } }
+                .toolbar {
+                    if focused {
+                        ToolbarItemGroup(placement: .keyboard) {
+                            Spacer()
+                            Button("Done") { focused = false }
+                        }
+                    }
+                }
+                .accessibilityLabel(spoken)
+                .accessibilityIdentifier("pad.\(name)")
         }
+    }
+
+    private func finish() {
+        if let typed = Double(text.filter(\.isNumber)), typed.isFinite {
+            let v = min(max(typed.rounded(), 0), 100)
+            if v != value {
+                value = v
+                commit()
+            }
+        }
+        text = "\(Int(value.rounded()))"
     }
 }
 
 struct TonePad: View {
     let model: EditorModel
+    /// A fifth of the pad around the marker, with a line at every step.
+    var fine = false
     @State private var dragging = false
+    /// Fine's window: its lower-left corner, in the pad's units; it follows the marker when it is pushed past an edge.
+    @State private var corner = CGPoint.zero
+    private static let window = 20.0
 
     var body: some View {
         @Bindable var model = model
         GeometryReader { g in
             let side = g.size.width
-            let x = model.recipe.perChannel / 100, y = model.recipe.toWhite / 100
+            let span = fine ? Self.window : 100
+            let lo = fine ? corner : .zero
+            let px = (model.recipe.perChannel - lo.x) / span, py = (model.recipe.toWhite - lo.y) / span
             ZStack(alignment: .topLeading) {
                 RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.ground)
                 Canvas { context, size in
-                    for i in 1...9 {
-                        let v = Double(i) / 10
+                    // A line every ten (every step in fine, every five and ten stronger).
+                    let lines = fine ? Array(stride(from: lo.x.rounded(.up), through: lo.x + span, by: 1)) : (1...9).map { Double($0) * 10 }
+                    let rows = fine ? Array(stride(from: lo.y.rounded(.up), through: lo.y + span, by: 1)) : lines
+                    for v in lines {
+                        let x = (v - lo.x) / span * size.width
                         var path = Path()
-                        path.move(to: CGPoint(x: v * size.width, y: 0))
-                        path.addLine(to: CGPoint(x: v * size.width, y: size.height))
-                        path.move(to: CGPoint(x: 0, y: v * size.height))
-                        path.addLine(to: CGPoint(x: size.width, y: v * size.height))
-                        context.stroke(path, with: .color(Color.line), lineWidth: i == 5 ? 1 : 0.5)
+                        path.move(to: CGPoint(x: x, y: 0))
+                        path.addLine(to: CGPoint(x: x, y: size.height))
+                        context.stroke(path, with: .color(Color.line), lineWidth: Self.weight(v, fine: fine))
+                    }
+                    for v in rows {
+                        let y = (1 - (v - lo.y) / span) * size.height
+                        var path = Path()
+                        path.move(to: CGPoint(x: 0, y: y))
+                        path.addLine(to: CGPoint(x: size.width, y: y))
+                        context.stroke(path, with: .color(Color.line), lineWidth: Self.weight(v, fine: fine))
                     }
                     // Where a new photo starts: the cameras' average.
-                    let start = CGRect(x: 0.5 * size.width - 5, y: 0.25 * size.height - 5, width: 10, height: 10)
+                    let sx = (50 - lo.x) / span * size.width, sy = (1 - (25 - lo.y) / span) * size.height
+                    let start = CGRect(x: sx - 5, y: sy - 5, width: 10, height: 10)
                     context.stroke(Path(ellipseIn: start), with: .color(Color.fg2), lineWidth: 1.2)
                 }
-                Text("↑ To white").font(.caption2).foregroundStyle(Color.fg2).padding(6)
-                Text("Brightness").font(.caption2).foregroundStyle(Color.fg2).padding(6)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-                Text("Channels →").font(.caption2).foregroundStyle(Color.fg2).padding(6)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                if fine {
+                    Text("FINE · \(Int(lo.x))–\(Int(lo.x + span)) × \(Int(lo.y))–\(Int(lo.y + span))")
+                        .font(.caption2.weight(.medium).monospacedDigit()).foregroundStyle(Color.fg).padding(6)
+                } else {
+                    Text("↑ To white").font(.caption2).foregroundStyle(Color.fg2).padding(6)
+                    Text("Brightness").font(.caption2).foregroundStyle(Color.fg2).padding(6)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                    Text("Channels →").font(.caption2).foregroundStyle(Color.fg2).padding(6)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                }
                 Circle()
                     .fill(Color.pick)
                     .stroke(Color.white, lineWidth: 2)
                     .frame(width: 18, height: 18)
                     .shadow(color: .black.opacity(0.5), radius: 2)
-                    .position(x: x * side, y: (1 - y) * side)
+                    .position(x: px * side, y: (1 - py) * side)
             }
             .frame(width: side, height: side)
             .contentShape(Rectangle())
@@ -170,7 +247,8 @@ struct TonePad: View {
                 DragGesture(minimumDistance: 0)
                     .onChanged { v in
                         dragging = true
-                        let nx = (v.location.x / side * 100).rounded(), ny = ((1 - v.location.y / side) * 100).rounded()
+                        let nx = (lo.x + v.location.x / side * span).rounded()
+                        let ny = (lo.y + (1 - v.location.y / side) * span).rounded()
                         let cx = min(max(nx, 0), 100), cy = min(max(ny, 0), 100)
                         if cx != model.recipe.perChannel { model.recipe.perChannel = cx }
                         if cy != model.recipe.toWhite { model.recipe.toWhite = cy }
@@ -178,9 +256,15 @@ struct TonePad: View {
                     .onEnded { _ in
                         dragging = false
                         model.commit()
+                        if fine { follow() }
                     })
         }
         .aspectRatio(1, contentMode: .fit)
+        .onChange(of: fine, initial: true) { _, on in if on { centre() } }
+        .onChange(of: model.recipe.perChannel) { _, _ in if fine, !dragging { follow() } }
+        .onChange(of: model.recipe.toWhite) { _, _ in if fine, !dragging { follow() } }
+        .sensoryFeedback(.selection, trigger: model.recipe.perChannel) { _, _ in fine && dragging }
+        .sensoryFeedback(.selection, trigger: model.recipe.toWhite) { _, _ in fine && dragging }
         .sensoryFeedback(.selection, trigger: dragging)
         .accessibilityElement()
         .accessibilityLabel("Tone rendering: X where the curves act, Y where bright colours go")
@@ -190,6 +274,25 @@ struct TonePad: View {
             model.recipe.perChannel = min(max(model.recipe.perChannel + step, 0), 100)
             model.commit()
         }
+    }
+
+    private static func weight(_ v: Double, fine: Bool) -> CGFloat {
+        guard fine else { return v == 50 ? 1 : 0.5 }
+        return v.truncatingRemainder(dividingBy: 10) == 0 ? 1.2 : v.truncatingRemainder(dividingBy: 5) == 0 ? 0.7 : 0.3
+    }
+
+    /// Fine's window centred on the marker, inside the pad.
+    private func centre() {
+        let half = Self.window / 2
+        corner = CGPoint(
+            x: min(max(model.recipe.perChannel - half, 0), 100 - Self.window),
+            y: min(max(model.recipe.toWhite - half, 0), 100 - Self.window))
+    }
+
+    /// The window comes along when the marker has reached or left its edge (a value typed, undone, or dragged there).
+    private func follow() {
+        let x = model.recipe.perChannel, y = model.recipe.toWhite
+        if x <= corner.x || x >= corner.x + Self.window || y <= corner.y || y >= corner.y + Self.window { centre() }
     }
 }
 
@@ -314,6 +417,51 @@ struct CurveEditor: View {
         let next = (points + [CurvePoint(x, y)]).sorted { $0.x < $1.x }
         model.recipe.curve = next
         dragging = next.firstIndex { $0.x == x && $0.y == y }
+    }
+}
+
+// MARK: Film
+
+/// The look, and colour film's controls (tonality-editor web/src/lib/ui/sections/MonoSection.svelte's Look, and
+/// web/src/lib/modules/film/FilmRendering.svelte): each colour through its own tone curve, as a colour film's layers
+/// each have theirs, with interlayer effects. For a RAW: a developed file was already rendered. Black and white, the
+/// stocks a person imports, halation and grain are Tonalité's and not here yet (docs/PORT.md).
+struct FilmPanel: View {
+    let model: EditorModel
+
+    var body: some View {
+        let film = model.recipe.film != nil
+        let developed = model.isDeveloped
+        VStack(alignment: .leading, spacing: 0) {
+            Wrap {
+                look("Colour", on: !film, id: "look.colour") { model.setFilm(nil) }
+                if !developed || film {
+                    look("Colour film", on: film, id: "look.film") { model.setFilm(Film()) }
+                        .disabled(developed)
+                }
+                InfoButton(term: "characteristic-curve", label: "Colour film")
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Look")
+            .padding(.vertical, 6)
+            if developed {
+                Caption(text: film
+                    ? "Film rendering works on a RAW's light; this photo is a developed file, so it is shown without."
+                    : "Colour film works on a RAW's light. A JPEG, HEIC or other developed file was already rendered.")
+            } else if film {
+                SliderRow(model: model, adjustment: .filmAmount)
+                SliderRow(model: model, adjustment: .filmInterlayer)
+                Caption(text: "Each colour gets its own tone curve, so highlights fade to white and midtones gain colour. Interlayer effects spread colours apart as film's layers hold each other back; greys stay grey.")
+                    .padding(.top, 6)
+            }
+        }
+    }
+
+    private func look(_ name: String, on: Bool, id: String, choose: @escaping () -> Void) -> some View {
+        Button(name, action: choose)
+            .chip(pressed: on)
+            .accessibilityAddTraits(on ? .isSelected : [])
+            .accessibilityIdentifier(id)
     }
 }
 
