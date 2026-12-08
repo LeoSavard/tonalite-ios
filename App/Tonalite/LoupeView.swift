@@ -2,7 +2,7 @@
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
 // Tonalité's loupe (tonality-editor, web/src/lib/ui/Loupe.svelte), on the device: a square in a corner of the photo
 // showing the detail at full resolution around a point, developed with the edit, at 100, 150 or 200 % (each image
-// pixel a sharp square). Tap the photo to move it; double-tap the loupe, or its button, to change the scale.
+// pixel a sharp square). Tap or drag on the photo to move it; double-tap the loupe, or its button, to change the scale.
 
 import Render
 import SwiftUI
@@ -10,28 +10,40 @@ import SwiftUI
 struct LoupeOverlay: View {
     let model: EditorModel
     @Environment(\.displayScale) private var displayScale
+    /// Where a finger on the photo is taking the loupe: its mark follows at once, the detail when the finger lifts.
+    @State private var moving: CGPoint?
 
     var body: some View {
         if model.loupeOn, let info = model.info, let renderer = model.loupeRenderer {
             GeometryReader { g in
                 let placement = PresentKernel.fit(CGSize(width: info.aspect, height: 1), in: g.size)
+                // As on Tonalité's phone: a square at the top left, 45 % of the photo's width and at most 220 points;
+                // the column of buttons is on the other side.
                 let side = min(g.size.width * 0.45, g.size.height * 0.5, 220)
-                ZStack(alignment: .bottomTrailing) {
+                let at = { (p: CGPoint) in
+                    CGPoint(x: min(max((p.x - placement.minX) / placement.width, 0), 1),
+                            y: min(max((p.y - placement.minY) / placement.height, 0), 1))
+                }
+                let center = moving ?? model.loupeCenter
+                ZStack(alignment: .topLeading) {
+                    // A tap on the photo moves the loupe there, as in Tonalité; a drag takes it along.
                     Color.clear
                         .contentShape(Rectangle())
-                        .onTapGesture(coordinateSpace: .local) { p in
-                            model.loupeCenter = CGPoint(
-                                x: min(max((p.x - placement.minX) / placement.width, 0), 1),
-                                y: min(max((p.y - placement.minY) / placement.height, 0), 1))
-                        }
+                        .gesture(
+                            DragGesture(minimumDistance: 0, coordinateSpace: .local)
+                                .onChanged { v in moving = at(v.location) }
+                                .onEnded { v in
+                                    model.loupeCenter = at(v.location)
+                                    moving = nil
+                                })
                     // Where the loupe looks.
                     Circle()
                         .stroke(Color.white, lineWidth: 1.5)
                         .shadow(color: .black.opacity(0.7), radius: 1)
                         .frame(width: 22, height: 22)
                         .position(
-                            x: placement.minX + model.loupeCenter.x * placement.width,
-                            y: placement.minY + model.loupeCenter.y * placement.height)
+                            x: placement.minX + center.x * placement.width,
+                            y: placement.minY + center.y * placement.height)
                         .allowsHitTesting(false)
                     tile(renderer, side: side)
                         .padding(8)

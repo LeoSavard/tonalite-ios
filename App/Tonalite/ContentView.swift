@@ -1,16 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
-// The editor, laid out as Tonalité's editor is on a phone (tonality-editor, docs/STYLE.md, "The phone, upright"):
+// The app's two pages, as Tonalité's: Home (web/src/routes/+page.svelte) and the editor, laid out as the web editor's
+// phone surface (web/src/lib/surfaces/EditorSurface.svelte and phone/: TopBar, OnPhoto, ToolSheet, ToolStrip):
 //
 //   ┌──────────────────────────────┐
-//   │ ▤  name · Saved      ↶  ↷  ⤓ ⋯│  top bar, 48
+//   │ ‹  name · Saved      ↶  ↷  ⤒ │  top bar, 48: back, the photo's name and whether it is saved, undo, redo, export
 //   ├──────────────────────────────┤
-//   │                           ◌  │  the photo on mid-grey; "the photo alone" at the right edge
-//   │           PHOTO              │
+//   │ ┌loupe┐       ▁▃▅▂  ⛶        │  the loupe at the top left; at the right a column — the photo alone, the
+//   │ └─────┘              ▥        │  histogram (opening to the column's left), the loupe, View
+//   │           PHOTO      ⌕        │
+//   │                      ◉        │
 //   ├──────────────────────────────┤
 //   │ Colour                       │  the open group: its name, its tools as tabs,
 //   │ [White balance]  Mixer       │  slider rows of 56, and a 40-point gutter on the thumb's side
-//   │ Temperature          5200 K  │  that scrolls them
+//   │ Temperature          5200 K  │  that scrolls them (Settings → Hand)
 //   │ ━━━━━━━━━━━●━━━━━━━━━━━━━━  ┃ │
 //   ├──────────────────────────────┤
 //   │  ☀ Light   ◎ Colour          │  the tool strip, 60
@@ -18,6 +21,7 @@
 //
 // On its side: the photo, then a column with the bar and the sheet, then the strip as a column at the edge.
 
+import History
 import PhotosUI
 import Render
 import SwiftUI
@@ -29,61 +33,45 @@ struct ContentView: View {
     @State private var choosing = false
     @State private var tool = Tool.light
     @State private var toolsHidden = false
-    /// The photo alone: nothing on it, and no sheet.
+    /// The photo alone: nothing on it, and no sheet (Tonalité's `clean`). Leaving it puts the tools back as they were.
     @State private var clean = false
+    @State private var toolsBeforeClean = false
     /// The sheet's share of the screen's height, upright.
     @State private var sheetShare = 0.30
-    @State private var confirmingRevert = false
+    @State private var exporting = false
+    @State private var viewing = false
     @Environment(\.displayScale) private var displayScale
 
     private var editing: Bool { model.phase == .showing || model.phase == .saving }
 
     var body: some View {
         GeometryReader { geometry in
-            let landscape = geometry.size.width > geometry.size.height
+            let longEdge = Int((max(geometry.size.width, geometry.size.height) * displayScale).rounded(.up))
             Group {
-                if landscape {
-                    HStack(spacing: 0) {
-                        photo
-                        if editing && !(toolsHidden || clean) {
-                            VStack(spacing: 0) {
-                                topBar
-                                ToolSheet(model: model, tool: $tool, side: true, share: $sheetShare, screenHeight: geometry.size.height)
-                            }
-                            .frame(width: 272)
-                            .background(Color.panel.ignoresSafeArea())
-                        } else if !editing || toolsHidden || clean {
-                            VStack(spacing: 0) { topBar; Spacer() }
-                                .frame(width: 272)
-                                .background(Color.panel.ignoresSafeArea())
-                        }
-                        if editing { strip(vertical: true) }
-                    }
+                if model.phase == .empty {
+                    HomeView(choose: { choosing = true }, open: { model.open(localIdentifier: $0, longEdge: longEdge) })
                 } else {
-                    VStack(spacing: 0) {
-                        topBar
-                        photo
-                        if editing && !(toolsHidden || clean) {
-                            ToolSheet(model: model, tool: $tool, side: false, share: $sheetShare, screenHeight: geometry.size.height)
-                                .frame(height: geometry.size.height * sheetShare)
-                        }
-                        if editing { strip(vertical: false) }
-                    }
+                    editor(geometry)
                 }
             }
             .background(Color.ground.ignoresSafeArea())
             .onChange(of: selection) { _, item in
                 guard let item else { return }
-                let longEdge = max(geometry.size.width, geometry.size.height) * displayScale
-                model.open(item, longEdge: Int(longEdge.rounded(.up)))
+                selection = nil
+                model.open(item, longEdge: longEdge)
             }
             #if DEBUG
             .task {
-                let longEdge = max(geometry.size.width, geometry.size.height) * displayScale
-                model.openForTesting(longEdge: Int(longEdge.rounded(.up)))
+                model.openForTesting(longEdge: longEdge)
                 if let name = ProcessInfo.processInfo.arguments.firstIndex(of: "-TonaliteTool")
                     .map({ ProcessInfo.processInfo.arguments[$0 + 1] }), let t = Tool(rawValue: name) {
                     tool = t
+                }
+                if let sheet = ProcessInfo.processInfo.arguments.firstIndex(of: "-TonaliteSheet")
+                    .map({ ProcessInfo.processInfo.arguments[$0 + 1] }) {
+                    try? await Task.sleep(for: .seconds(2))
+                    if sheet == "export" { exporting = true }
+                    if sheet == "view" { viewing = true }
                 }
             }
             #endif
@@ -96,24 +84,77 @@ struct ContentView: View {
         } message: {
             Text(model.notice ?? "")
         }
-        .confirmationDialog("Revert to the original?", isPresented: $confirmingRevert, titleVisibility: .visible) {
-            Button("Revert to original", role: .destructive) { model.revert() }
-        } message: {
-            Text("Removes every edit from this photo in your library, other apps' edits included.")
+        .sheet(isPresented: $exporting) {
+            ExportSheet(model: model).presentationDetents([.medium, .large])
+        }
+        .sheet(isPresented: $viewing) {
+            ViewSheet(model: model)
         }
         .onChange(of: scenePhase) { _, phase in
-            // Leaving the screen saves what is in progress, as leaving the page does in Tonalité.
-            if phase != .active { model.saveNow() }
+            switch phase {
+            case .active:
+                model.returnedToScreen()
+            default:
+                // Leaving the screen saves what is in progress, as leaving the page does in Tonalité, and keeps the
+                // thumbnail while the GPU may still be used.
+                model.saveNow()
+                if phase == .inactive { model.keepThumbnail() }
+            }
         }
         .preferredColorScheme(.dark)
         .tint(Color.pick)
+    }
+
+    private func editor(_ geometry: GeometryProxy) -> some View {
+        let landscape = geometry.size.width > geometry.size.height
+        return Group {
+            if landscape {
+                HStack(spacing: 0) {
+                    photo
+                    VStack(spacing: 0) {
+                        topBar
+                        if editing && !toolsHidden {
+                            ToolSheet(model: model, tool: $tool, side: true, share: $sheetShare, screenHeight: geometry.size.height)
+                        } else {
+                            Spacer()
+                        }
+                    }
+                    .frame(width: 272)
+                    .background(Color.panel.ignoresSafeArea())
+                    if editing { strip(vertical: true) }
+                }
+            } else {
+                VStack(spacing: 0) {
+                    topBar
+                    photo
+                    if editing && !toolsHidden {
+                        ToolSheet(model: model, tool: $tool, side: false, share: $sheetShare, screenHeight: geometry.size.height)
+                            .frame(height: geometry.size.height * sheetShare)
+                    }
+                    if editing { strip(vertical: false) }
+                }
+            }
+        }
+    }
+
+    /// Tonalité's `setClean`: the photo alone hides every overlay and the tools; leaving it puts the tools back as
+    /// they were.
+    private func setClean(_ on: Bool) {
+        guard on != clean else { return }
+        if on {
+            toolsBeforeClean = !toolsHidden
+            toolsHidden = true
+        } else if toolsBeforeClean {
+            toolsHidden = false
+        }
+        clean = on
     }
 
     // MARK: Top bar
 
     private var topBar: some View {
         HStack(spacing: 4) {
-            Button("Photos", systemImage: "photo.on.rectangle") { choosing = true }
+            Button("Back to Tonalité", systemImage: "chevron.backward") { model.closePhoto() }
                 .controlButton(.quiet)
             VStack(alignment: .leading, spacing: 0) {
                 Text(model.filename ?? "Tonalité")
@@ -128,21 +169,8 @@ struct ContentView: View {
                     .controlButton(.quiet).disabled(!model.canUndo)
                 Button("Redo", systemImage: "arrow.uturn.forward") { model.redo() }
                     .controlButton(.quiet).disabled(!model.canRedo)
-                Button("Save to Photos", systemImage: "square.and.arrow.down") { model.save() }
-                    .controlButton(.quiet).disabled(model.phase != .showing || !model.hasUnsavedChanges)
-                Menu {
-                    Toggle("Histogram", systemImage: "chart.bar.xaxis", isOn: Bindable(model).showHistogram)
-                    Button("Reset adjustments", systemImage: "arrow.counterclockwise") { model.reset() }
-                        .disabled(model.recipe.isDefault)
-                    Button("Revert to original", systemImage: "arrow.uturn.backward.circle", role: .destructive) {
-                        confirmingRevert = true
-                    }
-                    .disabled(!model.canRevert)
-                } label: {
-                    Label("More", systemImage: "ellipsis")
-                }
-                .controlButton(.quiet)
-                .disabled(model.phase != .showing)
+                Button("Export", systemImage: "square.and.arrow.up") { exporting = true }
+                    .controlButton(.quiet).disabled(model.phase != .showing)
             }
         }
         .padding(.horizontal, 4)
@@ -187,61 +215,53 @@ struct ContentView: View {
         .clipped()
     }
 
-    /// On the photo: the histogram at its left edge; at its right, the photo alone and the way back from it.
+    /// Tonalité's OnPhoto: one column of buttons down the photo's right edge — the photo alone, the histogram, the
+    /// loupe and View — with the histogram opening to the column's left. With everything hidden, one faint button in
+    /// the same corner brings it all back.
     private var onPhoto: some View {
         @Bindable var model = model
-        return HStack(alignment: .top) {
-            if model.showHistogram && !clean {
-                HistogramView(data: model.histogram, clipHigh: $model.clipHigh, clipLow: $model.clipLow)
-            }
-            Spacer()
-            photoButtons
-        }
-        .padding(8)
-    }
-
-    private var photoButtons: some View {
-        VStack {
+        return ZStack(alignment: .topTrailing) {
+            Color.clear
             if clean {
-                Button("Show the tools", systemImage: "eye") { clean = false }
+                Button("Show the tools and what was on the photo", systemImage: "viewfinder") { setClean(false) }
                     .controlButton(.overPhoto)
                     .opacity(0.5)
+                    .padding(8)
             } else {
-                Button("The photo alone", systemImage: "eye.slash") { clean = true }
-                    .controlButton(.overPhoto)
-                Button("Loupe", systemImage: model.loupeOn ? "magnifyingglass.circle.fill" : "magnifyingglass") {
-                    model.loupeOn.toggle()
+                HStack(alignment: .top, spacing: 8) {
+                    if model.showHistogram {
+                        HistogramView(data: model.histogram, clipHigh: $model.clipHigh, clipLow: $model.clipLow)
+                    }
+                    VStack(spacing: 8) {
+                        Button("The photo alone: hide everything on it and the tools", systemImage: "viewfinder") { setClean(true) }
+                            .controlButton(.overPhoto)
+                        Button("Histogram", systemImage: "chart.bar") { model.showHistogram.toggle() }
+                            .controlButton(.overPhoto, pressed: model.showHistogram)
+                            .accessibilityAddTraits(model.showHistogram ? .isSelected : [])
+                        Button("Loupe", systemImage: "magnifyingglass") { model.loupeOn.toggle() }
+                            .controlButton(.overPhoto, pressed: model.loupeOn)
+                            .accessibilityAddTraits(model.loupeOn ? .isSelected : [])
+                            .accessibilityHint("The detail at full resolution; tap or drag on the photo to move it")
+                        Button("View", systemImage: "eye") { viewing = true }
+                            .controlButton(.overPhoto, pressed: viewing)
+                    }
                 }
-                .controlButton(.overPhoto)
-                .accessibilityAddTraits(model.loupeOn ? .isSelected : [])
-                .accessibilityHint("Shows the detail at full resolution; tap the photo to move it")
+                .padding(8)
             }
-            Spacer()
         }
     }
 
     @ViewBuilder private var placeholder: some View {
-        switch model.phase {
-        case .empty:
-            message(title: "No photo", text: "Choose a photo to edit. RAW and Apple ProRAW photos open with their full dynamic range.", tone: .fg2)
-        case .failed(let text):
-            message(title: "Can't open this photo", text: text, tone: .danger)
-        default:
-            EmptyView()
-        }
-    }
-
-    private func message(title: String, text: String, tone: Color) -> some View {
-        VStack(spacing: 12) {
-            Text(title).font(.headline).foregroundStyle(Color.fg)
-            Text(text).font(.subheadline).foregroundStyle(tone).multilineTextAlignment(.center)
-            Button { choosing = true } label: {
-                Label("Choose a photo", systemImage: "photo.on.rectangle").labelStyle(WordLabelStyle())
+        if case .failed(let text) = model.phase {
+            VStack(spacing: 12) {
+                Text("Can’t open this photo").font(.headline).foregroundStyle(Color.fg)
+                Text(text).font(.subheadline).foregroundStyle(Color.danger).multilineTextAlignment(.center)
+                Button("Back to Tonalité") { model.closePhoto() }
+                    .chip()
             }
-            .controlButton(.panel)
+            .padding(32)
+            .frame(maxWidth: 420)
         }
-        .padding(32)
-        .frame(maxWidth: 420)
     }
 
     /// What the photo is doing, as a chip at the middle of its bottom edge.
@@ -249,7 +269,7 @@ struct ContentView: View {
         let text: String? = switch model.phase {
         case .loading: "Opening the photo"
         case .saving: "Rendering at full size and saving"
-        default: nil
+        default: model.matching ? "Matching the camera" : nil
         }
         if let text {
             HStack(spacing: 8) {
@@ -296,11 +316,12 @@ struct ToolSheet: View {
             .padding(.horizontal, 16)
             .padding(.top, side ? 8 : 0)
             .padding(.bottom, 8)
-            ZStack(alignment: .trailing) {
+            let left = AppSettings.shared.hand == .left
+            ZStack(alignment: left ? .leading : .trailing) {
                 ScrollView(.vertical) {
                     ToolPanel(model: model, tool: tool)
-                    .padding(.leading, 16)
-                    .padding(.trailing, 40)
+                    .padding(left ? .trailing : .leading, 16)
+                    .padding(left ? .leading : .trailing, 40)
                     .padding(.bottom, 12)
                 }
                 .scrollIndicators(.hidden)
@@ -311,7 +332,7 @@ struct ToolSheet: View {
                 Capsule().fill(Color.line.opacity(0.7))
                     .frame(width: 2)
                     .padding(.vertical, 12)
-                    .padding(.trailing, 19)
+                    .padding(left ? .leading : .trailing, 19)
                     .allowsHitTesting(false)
             }
         }

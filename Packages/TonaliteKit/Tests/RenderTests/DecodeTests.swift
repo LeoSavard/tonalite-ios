@@ -119,6 +119,48 @@ extension RenderTests {
         #expect(abs(Int(topLeft) - expected(255)) <= 4, "white: \(topLeft), expected \(expected(255))")
         #expect(abs(Int(bottomRight) - expected(118)) <= 4, "grey: \(bottomRight), expected \(expected(118))")
     }
+
+    @Test("Export's JPEG and TIFF: the format, size and colour space chosen, the tones kept")
+    func exportChoices() throws {
+        let gpu = try GPU()
+        let (w, h) = (64, 48)
+        let source = try writePNG([UInt8](repeating: 118, count: w * h * 4), width: w, height: h)
+        defer { try? FileManager.default.removeItem(at: source) }
+        let exporter = try Exporter(gpu: gpu)
+        let recipe = EditRecipe()
+
+        // A JPEG with a long edge of 32 in Display P3.
+        let jpeg = FileManager.default.temporaryDirectory.appendingPathComponent("export-\(UUID()).jpg")
+        defer { try? FileManager.default.removeItem(at: jpeg) }
+        try exporter.render(
+            source: source, recipe: recipe,
+            settings: ExportSettings(format: .jpeg, quality: 90, longEdge: 32, colorSpace: .displayP3), to: jpeg)
+        let j = try #require(CGImageSourceCreateWithURL(jpeg as CFURL, nil))
+        #expect(CGImageSourceGetType(j) as String? == UTType.jpeg.identifier)
+        let jImage = try #require(CGImageSourceCreateImageAtIndex(j, 0, nil))
+        #expect(jImage.width == 32 && jImage.height == 24)
+        #expect(jImage.colorSpace?.name == CGColorSpace.displayP3)
+
+        // A 16-bit TIFF at full size in sRGB: mid-grey as the reference develops it.
+        let tiff = FileManager.default.temporaryDirectory.appendingPathComponent("export-\(UUID()).tif")
+        defer { try? FileManager.default.removeItem(at: tiff) }
+        try exporter.render(source: source, recipe: recipe, settings: ExportSettings(format: .tiff), to: tiff)
+        let t = try #require(CGImageSourceCreateWithURL(tiff as CFURL, nil))
+        #expect(CGImageSourceGetType(t) as String? == UTType.tiff.identifier)
+        let tImage = try #require(CGImageSourceCreateImageAtIndex(t, 0, nil))
+        #expect(tImage.width == w && tImage.height == h)
+        #expect(tImage.bitsPerComponent == 16)
+        #expect(tImage.colorSpace?.name == CGColorSpace.sRGB)
+        var rgba = [UInt8](repeating: 0, count: w * h * 4)
+        let ctx = try #require(CGContext(
+            data: &rgba, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        ctx.draw(tImage, in: CGRect(x: 0, y: 0, width: w, height: h))
+        let sdr = DevelopParameters(recipe, asShot: WhitePoint.d65, headroom: 1, isRAW: false)
+        let expected = Int((SRGB.encode(Develop.apply(SIMD3(repeating: SRGB.decode(118.0 / 255)), sdr).x) * 255).rounded())
+        #expect(abs(Int(rgba[4 * (h / 2 * w + w / 2)]) - expected) <= 1, "grey: \(rgba[4 * (h / 2 * w + w / 2)]), expected \(expected)")
+    }
 }
 
 /// Writes 8-bit sRGB RGBA pixels as a PNG in the temporary directory.

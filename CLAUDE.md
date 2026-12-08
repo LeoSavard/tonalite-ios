@@ -1,9 +1,12 @@
 # Tonalité for iPhone — working rules
 
-Read `docs/DESIGN.md` before changing behaviour: it records the architecture and why. This is a new app, not a port
-of Tonalité (LeoSavard/tonality-editor): use the platform's own idioms, not Tonalité's server and browser patterns.
-The exception is the look and the controls' behaviour, which follow Tonalité's style guide (its docs/STYLE.md) by the
-owner's choice, built natively in SwiftUI (`App/Tonalite/Style.swift`).
+Read `docs/DESIGN.md` before changing behaviour: it records the architecture and why. The app is a translation of
+Tonalité's web editor (LeoSavard/tonality-editor) to iOS, not a different project (the owner's choice, 2026-12-07):
+the same screens, words, defaults and rules as the web editor on a phone, file by file, in SwiftUI. Read
+`docs/PORT.md` before adding a screen or control: it maps each web file to its Swift file and says what is missing.
+Name the web file a Swift file translates in its header; a fix found here goes back to the web file too. The
+platform only where the web has a stand-in for it (Photos for folders, PhotoKit's edit for the sidecar, the share
+sheet for a download). The look follows Tonalité's style guide (its docs/STYLE.md), built in `App/Tonalite/Style.swift`.
 
 ## Platform
 

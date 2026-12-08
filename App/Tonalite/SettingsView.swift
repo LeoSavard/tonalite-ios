@@ -1,0 +1,104 @@
+// SPDX-License-Identifier: Apache-2.0
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+// Settings, as Tonalité's page (tonality-editor, web/src/routes/settings/+page.svelte): the output space, the clipping
+// warnings a photo starts with, and the hand. Saved as they change.
+
+import Export
+import SwiftUI
+
+struct SettingsView: View {
+    @Bindable private var settings = AppSettings.shared
+    @State private var server = false
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 28) {
+                section("Output space", info: "colour-space") {
+                    Text("New exports use this. Editing in the space you export to means the colours you see are the colours you get — pick a wider space and the screen can show reds the file can’t hold.")
+                    HStack(spacing: 8) {
+                        choice(settings.outputSpace == .srgb, "sRGB", "The safe choice. Every screen and app shows it the same way.") {
+                            settings.outputSpace = .srgb
+                        }
+                        choice(settings.outputSpace == .displayP3, "Display P3", "Wider reds and greens. Apple screens show it correctly; older apps may not.") {
+                            settings.outputSpace = .displayP3
+                        }
+                    }
+                }
+                section("Clipping warnings") {
+                    Text("Mark the pixels that have no detail left — red where they reach white, blue where they reach black. You can still toggle them per photo from the histogram.")
+                    VStack(spacing: 8) {
+                        toggle("Start with highlight warnings on", $settings.clipHighlights)
+                        toggle("Start with shadow warnings on", $settings.clipShadows)
+                    }
+                }
+                section("Hand") {
+                    Text("A strip 40 points wide beside the tools always scrolls them, so a swipe there never moves the curve, a colour wheel or a slider. It goes on the side of the thumb that scrolls.")
+                    HStack(spacing: 8) {
+                        choice(settings.hand == .right, "Right-handed", "Strip on the right") { settings.hand = .right }
+                        choice(settings.hand == .left, "Left-handed", "Strip on the left") { settings.hand = .left }
+                    }
+                }
+            }
+            .padding(16)
+        }
+        .background(Color.ground)
+        .navigationTitle("Settings")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func section(_ title: String, info: String? = nil, @ViewBuilder content: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 4) {
+                Text(title).font(.subheadline.weight(.medium)).foregroundStyle(Color.fg)
+                if let info { InfoButton(term: info, label: title) }
+            }
+            content().font(.subheadline).foregroundStyle(Color.fg2)
+        }
+    }
+
+    private func choice(_ on: Bool, _ label: String, _ blurb: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(label).font(.subheadline.weight(.medium))
+                Text(blurb).font(.caption).foregroundStyle(on ? Color.ground.opacity(0.7) : Color.fg2)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(12)
+            .foregroundStyle(on ? Color.ground : Color.fg)
+            .background(on ? Color.fg : Color.raised, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    private func toggle(_ label: String, _ value: Binding<Bool>) -> some View {
+        Toggle(label, isOn: value)
+            .font(.subheadline)
+            .foregroundStyle(Color.fg)
+            .padding(.horizontal, 12)
+            .frame(minHeight: 56)
+            .background(Color.raised, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+}
+
+/// Tonalité's ⓘ: the glossary's entry for a term, in a sheet.
+struct InfoButton: View {
+    let term: String
+    let label: String
+    @State private var open = false
+
+    var body: some View {
+        Button {
+            open = true
+        } label: {
+            Image(systemName: "info.circle").font(.footnote).foregroundStyle(Color.fg2)
+                .frame(minWidth: 28, minHeight: 28)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("About \(label)")
+        .sheet(isPresented: $open) {
+            GlossaryView(start: term)
+                .presentationDetents([.medium, .large])
+        }
+    }
+}

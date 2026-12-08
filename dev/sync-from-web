@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+# Copies the data the app shares with Tonalité's web editor out of a tonality-editor checkout, so the two say the same
+# thing (docs/PORT.md): the glossary's entries and their formulas as MathML. Runs Node in that checkout's dev container.
+# Node needs no GPU there, so the container is started without one.
+#
+#   dev/sync-from-web [path to tonality-editor]   (default: ../tonality-editor)
+set -euo pipefail
+cd "$(dirname "$0")/.."
+web="$(cd "${1:-../tonality-editor}" && pwd)"
+out="$PWD/App/Tonalite/Resources/glossary.json"
+[[ -f "$web/web/src/lib/glossary/entries.ts" ]] || { echo "no tonality-editor checkout at $web" >&2; exit 1; }
+commit="$(git -C "$web" rev-parse --short HEAD)"
+(cd "$web" && TONALITY_GPU=none ./dev/run node --experimental-strip-types --no-warnings -e '
+  const { ENTRIES: entries } = await import("./web/src/lib/glossary/entries.ts");
+  const mathml = (await import("./web/src/lib/glossary/mathml.json", { with: { type: "json" } })).default;
+  console.log(JSON.stringify({ source: process.argv[1], entries, mathml }));
+' "tonality-editor@$commit") > "$out.tmp"
+python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(len(d["entries"]), "entries,", len(d["mathml"]), "with formulas, from", d["source"])' "$out.tmp"
+mv "$out.tmp" "$out"

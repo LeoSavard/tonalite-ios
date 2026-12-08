@@ -72,7 +72,7 @@ struct RenderingPanel: View {
     var body: some View {
         let developed = model.isDeveloped
         if developed {
-            Caption(text: "A JPEG, HEIC or other developed file keeps the tones it was given. Tone rendering and Match the camera are for RAW files.")
+            Caption(text: "A JPEG, HEIC or other developed file keeps the tones it was given. Tone rendering is for RAW files.")
                 .padding(.top, 4)
         } else {
             raw
@@ -92,23 +92,6 @@ struct RenderingPanel: View {
                 .frame(width: 64, alignment: .leading)
             }
             SliderRow(model: model, adjustment: .gamutMap)
-            matchCamera
-        }
-        .padding(.top, 4)
-    }
-
-    /// Tonalité's Match the camera: the look fitted to the camera's own rendering, as ordinary settings.
-    private var matchCamera: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Button {
-                model.matchCamera()
-            } label: {
-                Label("Match the camera", systemImage: "camera.aperture")
-            }
-            .controlButton(.panel)
-            .disabled(model.matching)
-            Caption(text: model.matchStatus
-                ?? "Sets the tone pad, curve, colour and mixer so the photo looks as the camera rendered it. White balance stays as shot.")
         }
         .padding(.top, 4)
     }
@@ -207,7 +190,7 @@ struct CurvePanel: View {
                     model.recipe.curve = CurvePoint.identity
                     model.commit()
                 }
-                .controlButton()
+                .chip()
                 .disabled(model.recipe.curve == CurvePoint.identity)
             }
         }

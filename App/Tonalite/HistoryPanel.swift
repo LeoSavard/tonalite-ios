@@ -19,6 +19,11 @@ struct HistoryPanel: View {
             let lanes = Self.lanes(history)
             let width = CGFloat((lanes.values.max() ?? 0) + 1) * 14
             VStack(alignment: .leading, spacing: 0) {
+                // As Tonalité's: the way back to the photo as shot, as a version like any other (undoable).
+                Button("Back to original") { model.open(version: History.original) }
+                    .chip()
+                    .disabled(history.head == History.original)
+                    .padding(.bottom, 4)
                 ForEach(history.nodes.reversed()) { node in
                     row(node, history: history, lane: lanes[node.id] ?? 0, laneWidth: width)
                 }

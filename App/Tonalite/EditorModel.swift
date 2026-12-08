@@ -463,6 +463,9 @@ final class EditorModel {
                 renderer?.recipe = current
                 startHistory(at: current)
                 filename = original.filename
+                RecentStore.shared.opened(id, fileName: original.filename)
+                clipHigh = AppSettings.shared.clipHighlights
+                clipLow = AppSettings.shared.clipShadows
                 prepareLoupe(isRAW: decoded.isRAW, asShot: decoded.asShot, url: original.url)
                 info = PhotoInfo(
                     isRAW: decoded.isRAW, pixelWidth: Int(decoded.fullSize.width),
@@ -572,6 +575,84 @@ final class EditorModel {
             }
             phase = .showing
         }
+    }
+
+    // MARK: Leaving and coming back
+
+    /// Back to Home: the edit is kept (as leaving the page keeps it in Tonalité), with its thumbnail for Recent.
+    func closePhoto() {
+        keepThumbnail()
+        close()
+        renderer?.image = nil
+        loupeRenderer?.image = nil
+        loupeOn = false
+        info = nil
+        filename = nil
+        histogram = nil
+        phase = .empty
+    }
+
+    /// The open photo as its edit renders it, for Recent. Made while the app can still use the GPU.
+    func keepThumbnail() {
+        guard let photoID, let image = renderer?.thumbnail(longEdge: 512) else { return }
+        RecentStore.shared.keepThumbnail(image, for: photoID)
+    }
+
+    /// Back on the screen. Photos may have changed the photo meanwhile (Revert in the Photos app, or another app's
+    /// edit): what the library holds now is the photo's current version, and the history keeps the rest, as an
+    /// edit Photos holds that the history lacks does on opening.
+    func returnedToScreen() {
+        guard let photoID, phase == .showing else { return }
+        Task {
+            guard let fresh = try? await PhotoLibrary.beginEditing(localIdentifier: photoID, format: Self.format),
+                  self.photoID == photoID
+            else { return }
+            session = fresh
+            let photos = fresh.storedEdit.flatMap { try? EditRecipe.decoded($0) } ?? EditRecipe()
+            guard photos != savedRecipe else { return }
+            savedRecipe = photos
+            record(checkpoint: false)
+            guard var edit else { return }
+            let node: String
+            if let found = edit.history.nodes.last(where: { $0.recipe == photos }) {
+                node = found.id
+            } else {
+                edit.history.commit(photos, base: History.original, checkpoint: false, session: nil)
+                edit.history.markExported()
+                self.edit = edit
+                persist()
+                node = edit.history.head
+            }
+            open(version: node)
+            notice = photos.isDefault
+                ? "This photo was reverted to its original in Photos, so Tonalité shows the original now. Your other versions are in History."
+                : "This photo's edit changed in Photos, so Tonalité shows that version now. Your other versions are in History."
+        }
+    }
+
+    // MARK: Export
+
+    /// Renders the edit into a file, as the Export sheet asks (Tonalité's Export: JPEG or 16-bit TIFF, a size, a
+    /// colour space). The file is in the temporary directory, named after the photo.
+    func exportFile(_ settings: ExportSettings) async throws -> URL {
+        guard let exporter, let original else { throw ExportError.encodeFailed }
+        record(checkpoint: false)
+        let recipe = recipe
+        let source = original.url
+        let stem = ((original.filename as NSString).deletingPathExtension as String)
+        let size = settings.longEdge.map { "-\($0)px" } ?? ""
+        let space = settings.colorSpace == .srgb ? "" : settings.colorSpace == .displayP3 ? "-p3" : "-rec2020"
+        let destination = FileManager.default.temporaryDirectory
+            .appendingPathComponent("\(stem)-edit\(size)\(space).\(settings.fileExtension)")
+        try? FileManager.default.removeItem(at: destination)
+        try await Task.detached(priority: .userInitiated) {
+            try exporter.render(source: source, recipe: recipe, settings: settings, to: destination)
+        }.value
+        if edit?.history.headNode.recipe == recipe {
+            edit?.history.markExported()
+            persist()
+        }
+        return destination
     }
 
     /// Clears every control, without saving.

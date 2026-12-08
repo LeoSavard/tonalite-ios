@@ -27,6 +27,38 @@ public enum ExportError: Error, CustomStringConvertible {
     }
 }
 
+/// What an export makes: Tonalité's Export sheet's choices (tonality-editor, web/src/lib/ui/ExportSheet.svelte).
+public struct ExportSettings: Codable, Equatable, Sendable {
+    public enum Format: String, Codable, CaseIterable, Sendable { case jpeg, tiff }
+    public enum Space: String, Codable, CaseIterable, Sendable {
+        case srgb, displayP3 = "display-p3", rec2020
+
+        var cgName: CFString {
+            switch self {
+            case .srgb: CGColorSpace.sRGB
+            case .displayP3: CGColorSpace.displayP3
+            case .rec2020: CGColorSpace.itur_2020
+            }
+        }
+    }
+
+    public var format = Format.jpeg
+    /// JPEG quality, 60…100.
+    public var quality = 92
+    /// The long edge in pixels; nil for full size.
+    public var longEdge: Int?
+    public var colorSpace = Space.srgb
+
+    public init(format: Format = .jpeg, quality: Int = 92, longEdge: Int? = nil, colorSpace: Space = .srgb) {
+        self.format = format
+        self.quality = quality
+        self.longEdge = longEdge
+        self.colorSpace = colorSpace
+    }
+
+    public var fileExtension: String { format == .jpeg ? "jpg" : "tif" }
+}
+
 /// Full-size rendering. Thread-safe as `ImageDecoder` is; meant to run off the main actor.
 public final class Exporter: @unchecked Sendable {
     /// How much brighter than SDR white the HDR rendition may go: two stops. A placeholder until the owner chooses
@@ -63,6 +95,24 @@ public final class Exporter: @unchecked Sendable {
         try context.writeHEIFRepresentation(
             of: sdr.settingProperties(properties), to: destination, format: .RGBA8, colorSpace: p3,
             options: options)
+    }
+
+    /// Renders `recipe` applied to the photo at `source` into a file at `destination`, as Tonalité's Export sheet
+    /// makes one: JPEG or 16-bit TIFF, at full size or a long edge, in sRGB, Display P3 or Rec.2020, developed for
+    /// an SDR screen, with the original's capture metadata.
+    public func render(source: URL, recipe: EditRecipe, settings: ExportSettings, to destination: URL) throws {
+        let decoded = try decoder.decode(source, maxDimension: settings.longEdge ?? .max)
+        let image = try developed(decoded, recipe, headroom: 1).settingProperties(Self.carriedProperties(from: source))
+        guard let space = CGColorSpace(name: settings.colorSpace.cgName) else { throw ExportError.encodeFailed }
+        switch settings.format {
+        case .jpeg:
+            let quality = Double(min(max(settings.quality, 60), 100)) / 100
+            try context.writeJPEGRepresentation(
+                of: image, to: destination, colorSpace: space,
+                options: [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): quality])
+        case .tiff:
+            try context.writeTIFFRepresentation(of: image, to: destination, format: .RGBA16, colorSpace: space)
+        }
     }
 
     /// The photo developed for `headroom`, as a Core Image image (the right way up, linear Rec. 2020).

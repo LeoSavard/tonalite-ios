@@ -1,0 +1,61 @@
+# The port
+
+*Decided 2026-12-07 by the owner: "I want a translation to iOS rather than a different project to maintain." The
+iPhone app is Tonalité's web editor (LeoSavard/tonality-editor, `web/`), on a phone, translated file by file into
+SwiftUI.*
+
+## The rule
+
+- **The same screens, the same logic.** A screen, sheet or panel here does what the web editor's does on a phone, with
+  the same words, the same order, the same defaults and the same rules (when a status reads "Unsaved", which tools the
+  eye brings back, what Export remembers). The web's phone surface (`web/src/lib/surfaces/phone/`) is the reference,
+  and its docs (docs/DESIGN.md, docs/STYLE.md, docs/UX-PLAN.md there) are this app's too.
+- **Translated, not rewritten.** Each Swift file names the web file it translates in its header. When the web changes,
+  the Swift file changes the same way; when a fix is found here, it goes back to the web file too.
+- **The platform only where the web has a stand-in for it.** Photos instead of folders and Immich; PhotoKit's edit
+  instead of the sidecar; the share sheet instead of a download; the Keychain instead of a cookie. Native controls
+  only where the web imitates one (the system's sheets, menus, haptics).
+- **Shared data is copied, not retyped.** The glossary comes from the web's own `ENTRIES` and MathML through
+  `dev/sync-from-web`; anything else both read (the tool catalogue, notices, defaults) goes the same way when it
+  grows.
+- **The engine** (`Packages/TonaliteKit`) ports the server's math (Rust, `crates/`) to Metal and Swift, as before.
+
+## The map
+
+| Web (`web/src/`) | iOS (`App/Tonalite/`) | State |
+|---|---|---|
+| `routes/+page.svelte` (Home: Recent, folders) | `HomeView.swift`, `RecentStore.swift` | Recent as a grid with each edit's thumbnail. Missing: selecting several, batch copy and export. Folders are the Photos library. |
+| `routes/settings/+page.svelte`, `lib/settings.ts` | `SettingsView.swift`, `AppSettings.swift` | Output space, clipping warnings, hand. Missing: the server (pairing), models, Immich (not on a phone). |
+| `routes/help/glossary/` and `lib/glossary/` | `GlossaryView.swift`, `Resources/glossary.json` | All 40 entries with their formulas, from `dev/sync-from-web`. |
+| `lib/ui/kit/Info.svelte` | `InfoButton` (`SettingsView.swift`) | In Settings, View and Match the camera. Missing: on each tool's sliders. |
+| `lib/ui/kit/Chip.svelte` | `.chip()` (`Style.swift`) | Done. |
+| `lib/ui/kit/Button.svelte`, `IconButton.svelte` | `.controlButton()` (`Style.swift`) | Done. |
+| `lib/surfaces/phone/TopBar.svelte` | `ContentView.swift` (`topBar`) | Back, name and status line, undo, redo, export. |
+| `lib/editor/StatusLine.svelte`, `save-status.ts` | `ContentView.swift`, `EditorModel.status` | "Unsaved", "Saving…", "Saved". |
+| `lib/surfaces/phone/OnPhoto.svelte` | `ContentView.swift` (`onPhoto`) | The column (photo alone, histogram, loupe, View) and the histogram beside it. |
+| `lib/surfaces/phone/ToolSheet.svelte` | `ToolSheet` (`ContentView.swift`) | Tabs, the hand's scrolling strip, the resizable sheet. |
+| `lib/surfaces/phone/ToolStrip.svelte` | `ToolStrip` (`ContentView.swift`) | Rendering, Light, Colour, History. The other groups come with their tools. |
+| `EditorSurface.svelte` (`setClean`) | `ContentView.setClean` | The tools come back as they were. |
+| `lib/editor/ViewControls.svelte` | `ViewSheet.swift` | Match the camera, output space. Missing: focus peaking, split, the camera's rendering, soft proof, AF point. |
+| `lib/ui/ExportSheet.svelte` | `ExportSheet.swift`, `Export/Exporter.swift` | JPEG and 16-bit TIFF, sizes, colour spaces; then Add to Photos or Share. Plus the phone's own: save the edit into the photo in Photos, revert. |
+| `lib/ui/Histogram.svelte` | `HistogramView.swift` | Done, with the clipping marks. |
+| `lib/ui/Loupe.svelte` | `LoupeView.swift` | At the top left; a touch on the photo moves it. |
+| `lib/ui/HistoryPanel.svelte`, `tools/history/` | `HistoryPanel.swift` | The tree, Back to original, open, name, use a section of a version, delete later versions. Missing: compare. |
+| `lib/ui/Slider.svelte` | `ToneSlider.swift` | Done. |
+| `lib/ui/CurveEditor.svelte` | `CurveEditor` (`ToolPanels.swift`) | Done (master curve). Missing: the channel curves. |
+| `lib/ui/TonePad.svelte` | `TonePad` (`ToolPanels.swift`) | Done. |
+| `lib/ui/ColorWheel.svelte` | `ColorWheel` (`ToolPanels.swift`) | Done. |
+| `lib/ui/ColorMixer.svelte` | `MixerPanel` (`ToolPanels.swift`) | Saturation and vibrance. Missing: the per-hue mixer. |
+| `lib/editor/catalog.ts` | `Tool.swift` | The groups and tools the engine can do yet. |
+| `lib/editor/match-camera.ts` | `Match` (TonaliteKit) | Done. |
+| `lib/state/edit-session.svelte.ts` | `EditorModel.swift`, `History` (TonaliteKit) | Draft, checkpoint and save timing; the history tree. |
+| `lib/editor/Notices.svelte` | `EditorModel.notice` | One notice at a time. |
+| `tools/crop`, `presence`, `lut`, `mono`, `depth`, `detail`, `retouch`, `lens`, `masks` | — | Not started: each with its engine step (docs/DESIGN.md, "Milestones"). |
+| `lib/modules/masks` (model masks) | — | From the user's server first (docs/DESIGN.md, "Your own server"). |
+| `lib/modules/immich`, `intake`, `copies`, `film`, `luts`, `proof` | — | Later; Immich and intake are the server's. |
+
+## Not ported
+
+- The desktop surface (`lib/surfaces/desktop/`), the keyboard shortcuts sheet and page zoom: a phone has none.
+- Sign-in and setup (`routes/signin`, `routes/setup`): the server's. Pairing with a server replaces them.
+- The folder browser (`lib/ui/FolderBrowser.svelte`): the Photos library and the Files app are a phone's folders.

@@ -74,6 +74,14 @@ extension PhotoLibrary {
         try await perform(.edit(asset, output))
     }
 
+    /// Adds an exported file to the library as a photo of its own, beside the original: what Export makes for
+    /// sharing. The file is copied in; the caller may delete it afterwards.
+    public static func addPhoto(file: URL) async throws {
+        let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        guard status == .authorized || status == .limited else { throw PhotoLibraryError.notAuthorized }
+        try await perform(.create(file))
+    }
+
     /// Takes the photo back to its original, whoever edited it.
     @MainActor
     public static func revert(localIdentifier: String) async throws {
@@ -101,6 +109,10 @@ extension PhotoLibrary {
             switch change {
             case .edit(let asset, let output): PHAssetChangeRequest(for: asset).contentEditingOutput = output
             case .revert(let asset): PHAssetChangeRequest(for: asset).revertAssetContentToOriginal()
+            case .create(let file):
+                let options = PHAssetResourceCreationOptions()
+                options.originalFilename = file.lastPathComponent
+                PHAssetCreationRequest.forAsset().addResource(with: .photo, fileURL: file, options: options)
             }
         }
     }
@@ -110,6 +122,7 @@ extension PhotoLibrary {
     private enum Change: @unchecked Sendable {
         case edit(PHAsset, PHContentEditingOutput)
         case revert(PHAsset)
+        case create(URL)
     }
 
     /// Carries the editing input from PhotoKit's callback, which runs on the main thread, back to the caller there.

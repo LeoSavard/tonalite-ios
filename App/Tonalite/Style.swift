@@ -55,16 +55,21 @@ enum Metrics {
 }
 
 /// A button of the control height. `quiet` in a bar; `panel` on a sheet; `overPhoto` on the photo, letting it through.
+/// `chip` is Tonalité's Chip (web/src/lib/ui/kit/Chip.svelte): a word, 12 points either side, on one line.
 struct ControlButtonStyle: ButtonStyle {
     enum Tone { case quiet, panel, overPhoto }
     var tone: Tone = .panel
     var pressed = false
+    var chip = false
     @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.subheadline)
             .labelStyle(TonaliteIconLabelStyle())
+            .lineLimit(1)
+            .fixedSize(horizontal: chip, vertical: false)
+            .padding(.horizontal, chip ? 12 : 0)
             .foregroundStyle(Color.fg)
             .frame(minWidth: Metrics.control, minHeight: Metrics.control)
             .background {
@@ -107,5 +112,53 @@ struct WordLabelStyle: LabelStyle {
 extension View {
     func controlButton(_ tone: ControlButtonStyle.Tone = .panel, pressed: Bool = false) -> some View {
         buttonStyle(ControlButtonStyle(tone: tone, pressed: pressed))
+    }
+
+    /// Tonalité's Chip: a word button, pressed (a toggle) or checked (one of several).
+    func chip(_ tone: ControlButtonStyle.Tone = .panel, pressed: Bool = false) -> some View {
+        buttonStyle(ControlButtonStyle(tone: tone, pressed: pressed, chip: true))
+    }
+}
+
+/// Tonalité's `flex flex-wrap`: its views side by side, at their own widths, onto the next line when the row is full.
+struct Wrap: Layout {
+    var spacing: CGFloat = 8
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let rows = arrange(width: proposal.width ?? .infinity, subviews)
+        let width = rows.map { $0.width }.max() ?? 0
+        let height = rows.reduce(0) { $0 + $1.height } + spacing * CGFloat(max(rows.count - 1, 0))
+        return CGSize(width: proposal.width ?? width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var y = bounds.minY
+        for row in arrange(width: bounds.width, subviews) {
+            var x = bounds.minX
+            for i in row.items {
+                let size = subviews[i].sizeThatFits(.unspecified)
+                subviews[i].place(at: CGPoint(x: x, y: y + (row.height - size.height) / 2), proposal: ProposedViewSize(size))
+                x += size.width + spacing
+            }
+            y += row.height + spacing
+        }
+    }
+
+    private struct Row { var items: [Int] = []; var width: CGFloat = 0; var height: CGFloat = 0 }
+
+    private func arrange(width: CGFloat, _ subviews: Subviews) -> [Row] {
+        var rows: [Row] = [Row()]
+        for i in subviews.indices {
+            let size = subviews[i].sizeThatFits(.unspecified)
+            if !rows[rows.count - 1].items.isEmpty, rows[rows.count - 1].width + spacing + size.width > width {
+                rows.append(Row())
+            }
+            var row = rows[rows.count - 1]
+            row.width += (row.items.isEmpty ? 0 : spacing) + size.width
+            row.height = max(row.height, size.height)
+            row.items.append(i)
+            rows[rows.count - 1] = row
+        }
+        return rows.filter { !$0.items.isEmpty }
     }
 }

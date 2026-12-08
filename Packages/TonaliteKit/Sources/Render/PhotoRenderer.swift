@@ -5,6 +5,7 @@
 
 #if canImport(MetalKit)
 import ColorScience
+import CoreImage
 import Develop
 import Metal
 import MetalKit
@@ -49,6 +50,10 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
 
     private weak var view: MTKView?
     private var developed: MTLTexture?
+    /// A draw was asked for while the app was in the background, where iOS refuses work on the GPU: it is made
+    /// when the app is active again.
+    private var drawWhenActive = false
+    private var activeObserver: NSObjectProtocol?
 
     public init(gpu: GPU) throws {
         self.gpu = gpu
@@ -73,6 +78,32 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
         view.delegate = self
         self.view = view
         view.requestDraw()
+        #if canImport(UIKit)
+        if activeObserver == nil {
+            activeObserver = NotificationCenter.default.addObserver(
+                forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.becameActive() }
+            }
+        }
+        #endif
+    }
+
+    /// Back on the screen: a draw missed in the background is made now (the switcher's snapshot asks for one).
+    private func becameActive() {
+        guard drawWhenActive else { return }
+        drawWhenActive = false
+        view?.requestDraw()
+    }
+
+    /// iOS refuses GPU work from an app in the background: a command buffer sent then fails, and what it drew and
+    /// counted is empty (an empty histogram after coming back from the Photos app).
+    private var inBackground: Bool {
+        #if canImport(UIKit)
+        return UIApplication.shared.applicationState == .background
+        #else
+        return false
+        #endif
     }
 
     public nonisolated func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
@@ -93,6 +124,10 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
     }
 
     private func render(_ view: MTKView) {
+        if inBackground {
+            drawWhenActive = true
+            return
+        }
         guard let drawable = view.currentDrawable, let commands = gpu.queue.makeCommandBuffer() else { return }
         commands.label = "photo view"
         let target = drawable.texture
@@ -127,18 +162,46 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
         histogramBusy = true
         histogramKernel.encode(into: commands, developed: developed, buffer: buffer, headroom: headroom)
         nonisolated(unsafe) let counted = buffer
-        commands.addCompletedHandler { [weak self] _ in
-            let data = HistogramKernel.read(counted)
+        commands.addCompletedHandler { [weak self] buffer in
+            // A failed command buffer (the app went to the background mid-draw) counted nothing: draw again
+            // rather than show an empty histogram.
+            let completed = buffer.status == .completed
+            let data = completed ? HistogramKernel.read(counted) : nil
             Task { @MainActor in
                 guard let self else { return }
                 self.histogramBusy = false
-                self.onHistogram?(data)
+                if let data { self.onHistogram?(data) } else { self.histogramStale = true }
                 if self.histogramStale {
                     self.histogramStale = false
                     self.view?.requestDraw()
                 }
             }
         }
+    }
+
+    /// The photo as the edit renders it on an SDR screen, `longEdge` pixels across at most, in sRGB: the Recent
+    /// list's thumbnail. Nil without a photo.
+    public func thumbnail(longEdge: Int) -> CGImage? {
+        guard let image, let commands = gpu.queue.makeCommandBuffer() else { return nil }
+        let d = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .rgba16Float, width: image.width, height: image.height, mipmapped: false)
+        d.usage = [.shaderRead, .shaderWrite]
+        d.storageMode = .private
+        guard let target = gpu.device.makeTexture(descriptor: d) else { return nil }
+        developKernel.encode(
+            into: commands, source: image, destination: target,
+            parameters: DevelopParameters(recipe, asShot: asShot, headroom: 1, isRAW: isRAW))
+        commands.commit()
+        commands.waitUntilCompleted()
+        guard commands.status == .completed,
+              let linear = CGColorSpace(name: CGColorSpace.extendedLinearITUR_2020),
+              let sRGB = CGColorSpace(name: CGColorSpace.sRGB),
+              let developed = CIImage(mtlTexture: target, options: [.colorSpace: linear])
+        else { return nil }
+        let scale = min(1, Double(longEdge) / Double(max(image.width, image.height)))
+        let shown = developed.oriented(.downMirrored)
+            .transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        return CIContext(mtlCommandQueue: gpu.queue).createCGImage(shown, from: shown.extent.integral, format: .RGBA8, colorSpace: sRGB)
     }
 
     /// The developed image's texture, made once per photo.
