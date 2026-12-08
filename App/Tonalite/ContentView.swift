@@ -156,11 +156,12 @@ struct ContentView: View {
         let detail = model.info.map { "\($0.isRAW ? "RAW" : "Photo") · \($0.pixelWidth) × \($0.pixelHeight)" }
         return HStack(spacing: 0) {
             if kind == .unsaved {
-                Button(text) { model.save() }
+                // As in Tonalité: the edit saves itself a few seconds after the last change; a tap saves it now.
+                Button(text) { model.saveNow() }
                     .buttonStyle(.plain)
                     .underline(pattern: .dot)
                     .foregroundStyle(Color.fg)
-                    .accessibilityHint("Saves the edit to Photos")
+                    .accessibilityHint("Saved by itself a few seconds after the last change. Tap to save now.")
             } else {
                 Text(text).foregroundStyle(kind == .saved ? Color.fg2 : Color.fg)
             }
@@ -296,13 +297,16 @@ struct ToolSheet: View {
             .padding(.top, side ? 8 : 0)
             .padding(.bottom, 8)
             ZStack(alignment: .trailing) {
-                ScrollView {
+                ScrollView(.vertical) {
                     ToolPanel(model: model, tool: tool)
                     .padding(.leading, 16)
                     .padding(.trailing, 40)
                     .padding(.bottom, 12)
                 }
                 .scrollIndicators(.hidden)
+                .scrollBounceBehavior(.basedOnSize)
+                // Each tool opens at its top, not where the last one was scrolled to.
+                .id(tool)
                 // The gutter: a swipe here scrolls the tools and never moves a slider.
                 Capsule().fill(Color.line.opacity(0.7))
                     .frame(width: 2)
@@ -348,27 +352,36 @@ struct ToolSheet: View {
             .accessibilityHint("Tap to change it, or press and hold, then drag")
     }
 
+    /// The group's tools, in a row that only scrolls if it can't fit (a large text size), and then starts at the left
+    /// for each group.
     private var tabs: some View {
-        ScrollView(.horizontal) {
-            HStack(spacing: 4) {
-                ForEach(tool.group.tools) { t in
-                    let on = t == tool
-                    Button(t.label) { tool = t }
-                        .font(.subheadline)
-                        .foregroundStyle(on ? Color.fg : Color.fg2)
-                        .padding(.horizontal, 12)
-                        .frame(height: Metrics.control)
-                        .background {
-                            RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous)
-                                .fill(on ? Color.pickGround : Color.clear)
-                                .strokeBorder(on ? Color.pick : Color.clear, lineWidth: 1)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityAddTraits(on ? .isSelected : [])
-                }
+        ViewThatFits(in: .horizontal) {
+            tabRow
+            ScrollView(.horizontal) { tabRow }
+                .scrollIndicators(.hidden)
+                .scrollBounceBehavior(.basedOnSize)
+                .id(tool.group)
+        }
+    }
+
+    private var tabRow: some View {
+        HStack(spacing: 4) {
+            ForEach(tool.group.tools) { t in
+                let on = t == tool
+                Button(t.label) { tool = t }
+                    .font(.subheadline)
+                    .foregroundStyle(on ? Color.fg : Color.fg2)
+                    .padding(.horizontal, 12)
+                    .frame(height: Metrics.control)
+                    .background {
+                        RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous)
+                            .fill(on ? Color.pickGround : Color.clear)
+                            .strokeBorder(on ? Color.pick : Color.clear, lineWidth: 1)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(on ? .isSelected : [])
             }
         }
-        .scrollIndicators(.hidden)
     }
 }
 

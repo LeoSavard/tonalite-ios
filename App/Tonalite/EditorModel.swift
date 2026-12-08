@@ -69,13 +69,14 @@ final class EditorModel {
     var hasUnsavedChanges: Bool { recipe != savedRecipe }
     var canRevert: Bool { session?.isEdited ?? false }
 
-    /// Whether the edit is saved, in words, for the line under the photo's name (as in Tonalité's status line).
+    /// Whether the edit is saved, in words, for the line under the photo's name, as Tonalité's status line says it:
+    /// Unsaved while a change waits for its checkpoint (the draft is kept all along), then Saved.
     var status: (text: String, kind: StatusKind) {
         switch phase {
         case .saving: ("Saving to Photos…", .working)
         case .loading: ("Opening…", .working)
         default:
-            if let edit, recipe != edit.history.headNode.recipe { ("Saving…", .working) }
+            if let edit, recipe != edit.history.headNode.recipe { ("Unsaved", .unsaved) }
             else if edit?.history.head == History.original { ("Original", .saved) }
             else { ("Saved", .saved) }
         }

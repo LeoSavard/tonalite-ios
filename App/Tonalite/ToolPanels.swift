@@ -71,23 +71,28 @@ struct RenderingPanel: View {
 
     var body: some View {
         let developed = model.isDeveloped
+        if developed {
+            Caption(text: "A JPEG, HEIC or other developed file keeps the tones it was given. Tone rendering and Match the camera are for RAW files.")
+                .padding(.top, 4)
+        } else {
+            raw
+        }
+    }
+
+    private var raw: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if developed {
-                Caption(text: "A JPEG, HEIC or other developed file keeps the tones it was given; the pad acts on RAW files.")
-            }
             HStack(alignment: .top, spacing: 12) {
                 TonePad(model: model)
                     .frame(maxWidth: 260)
-                    .disabled(developed)
-                    .opacity(developed ? 0.5 : 1)
+                    .fittingSheet()
                 VStack(alignment: .leading, spacing: 8) {
                     axis("X", model.recipe.perChannel)
                     axis("Y", model.recipe.toWhite)
                 }
                 .frame(width: 64, alignment: .leading)
             }
-            SliderRow(model: model, adjustment: .gamutMap, disabled: developed)
-            if !developed { matchCamera }
+            SliderRow(model: model, adjustment: .gamutMap)
+            matchCamera
         }
         .padding(.top, 4)
     }
@@ -193,6 +198,7 @@ struct CurvePanel: View {
         VStack(alignment: .leading, spacing: 8) {
             CurveEditor(model: model)
                 .frame(maxWidth: 320)
+                .fittingSheet()
                 .frame(maxWidth: .infinity)
             HStack {
                 Caption(text: "Tap to add a point, drag to move it, double-tap to remove it.")
@@ -387,7 +393,8 @@ struct ColorWheel: View {
     let model: EditorModel
     let wheel: WritableKeyPath<EditRecipe, GradeWheel>
     let name: String
-    @State private var dragging = false
+    /// Where the point was when the finger came down, across and up from the centre (−1…1).
+    @State private var start: CGPoint?
 
     /// OKLCh(0.74, 0.13, h), as Tonalité's ring, every 30°: hue rises counter-clockwise from the right.
     private static let ring: AngularGradient = {
@@ -420,18 +427,21 @@ struct ColorWheel: View {
             }
             .contentShape(Circle())
             .gesture(
-                DragGesture(minimumDistance: 0)
+                DragGesture(minimumDistance: 2)
                     .onChanged { v in
-                        dragging = true
-                        let x = (v.location.x - r) / r, y = -(v.location.y - r) / r
+                        // As Tonalité's sliders: the point doesn't jump under the finger, it follows the finger
+                        // from where it was.
+                        let from = start ?? CGPoint(x: s * cos(h), y: s * sin(h))
+                        start = from
+                        let x = from.x + v.translation.width / r, y = from.y - v.translation.height / r
                         var hue = atan2(y, x) * 180 / .pi
                         if hue < 0 { hue += 360 }
                         model.recipe[keyPath: wheel].hue = hue.rounded()
                         model.recipe[keyPath: wheel].saturation = (min(1, hypot(x, y)) * 100).rounded()
                     }
                     .onEnded { _ in
-                        dragging = false
-                        model.commit()
+                        if start != nil { model.commit() }
+                        start = nil
                     })
             .simultaneousGesture(TapGesture(count: 2).onEnded {
                 model.recipe[keyPath: wheel].hue = 0
@@ -443,5 +453,13 @@ struct ColorWheel: View {
         .accessibilityElement()
         .accessibilityLabel("\(name) colour")
         .accessibilityValue("hue \(Int(w.hue)) degrees, saturation \(Int(w.saturation))")
+    }
+}
+
+extension View {
+    /// No taller than the sheet it scrolls in, less a row for what comes under it: a square control (the curve, the
+    /// tone pad) is seen whole at every sheet height.
+    func fittingSheet() -> some View {
+        containerRelativeFrame(.vertical, alignment: .top) { height, _ in max(height - 56, 120) }
     }
 }
