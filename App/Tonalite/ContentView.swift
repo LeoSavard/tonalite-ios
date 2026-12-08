@@ -28,6 +28,7 @@ import SwiftUI
 
 struct ContentView: View {
     @State private var model = EditorModel()
+    @Bindable private var inbox = SharedInbox.shared
     @Environment(\.scenePhase) private var scenePhase
     @State private var selection: PhotosPickerItem?
     @State private var choosing = false
@@ -51,7 +52,7 @@ struct ContentView: View {
             let longEdge = Int((max(geometry.size.width, geometry.size.height) * displayScale).rounded(.up))
             Group {
                 if model.phase == .empty {
-                    HomeView(choose: { choosing = true }, open: { model.open(localIdentifier: $0, longEdge: longEdge) })
+                    HomeView(choose: { choosing = true }, open: { model.openRecent($0, longEdge: longEdge) })
                 } else {
                     editor(geometry)
                 }
@@ -62,6 +63,9 @@ struct ContentView: View {
                 selection = nil
                 model.open(item, longEdge: longEdge)
             }
+            // A photo shared from another app: now, or as the app opens with it.
+            .onChange(of: inbox.pending) { _, _ in receive(longEdge) }
+            .onAppear { receive(longEdge) }
             #if DEBUG
             .task {
                 await model.openForTesting(longEdge: longEdge)
@@ -87,7 +91,7 @@ struct ContentView: View {
             Text(model.notice ?? "")
         }
         .sheet(isPresented: $exporting) {
-            ExportSheet(model: model).presentationDetents([.medium, .large])
+            ExportSheet(model: model).presentationDetents([.large])
         }
         .sheet(isPresented: $viewing) {
             ViewSheet(model: model)
@@ -105,6 +109,15 @@ struct ContentView: View {
         }
         .preferredColorScheme(.dark)
         .tint(Color.pick)
+    }
+
+    private func receive(_ longEdge: Int) {
+        guard let url = inbox.pending else { return }
+        inbox.pending = nil
+        exporting = false
+        viewing = false
+        setClean(false)
+        model.receive(url, longEdge: longEdge)
     }
 
     private func editor(_ geometry: GeometryProxy) -> some View {

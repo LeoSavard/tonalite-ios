@@ -10,8 +10,11 @@ struct TonaliteApp: App {
     var body: some Scene {
         WindowGroup {
             ContentView()
-                // The editor's pairing QR code, read by the camera: `tonalite://pair?server=…&code=…`.
-                .onOpenURL { _ = server.open($0) }
+                // A photo shared from another app (a file), or the editor's pairing QR code, read by the camera:
+                // `tonalite://pair?server=…&code=…`.
+                .onOpenURL { url in
+                    if !SharedInbox.shared.take(url) { _ = server.open(url) }
+                }
                 .sheet(isPresented: Binding(get: { server.offered != nil }, set: { if !$0 { server.offered = nil } })) {
                     if let link = server.offered { PairSheet(link: link) }
                 }

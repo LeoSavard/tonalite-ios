@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
 // Export, as Tonalité's sheet (tonality-editor, web/src/lib/ui/ExportSheet.svelte): a file of the edit — JPEG or a
-// 16-bit TIFF, at full size or a long edge, in sRGB, Display P3 or Rec.2020 — then added to Photos as a photo of its
-// own, or shared. Its choices are remembered, except the colour, which starts from Settings' output space.
+// 16-bit TIFF, at full size or a long edge, in sRGB, Display P3 or Rec.2020 — handed over the moment it is made, in
+// one step, to where Save to says (the web's `ExportDestination`: Immich or this device; here Photos, as a photo of
+// its own, or the share sheet). Its choices are remembered, except the colour, which starts from Settings' output
+// space.
 //
-// The phone's one addition: the edit can also be saved into the photo itself in Photos (Photos shows it and keeps the
-// original), which is what Tonalité's sidecar is to the web editor.
+// The phone's own: Export sits in the sheet's top bar, where a sheet's action is, away from the home indicator, and
+// the sheet opens at full height so every choice shows (the owner's report, 2026-12-08: at half height the button sat
+// against the home indicator and the rest hid below it). And the edit can also be saved into the original in Photos
+// (Photos shows it and keeps the original), which is what Tonalité's sidecar is to the web editor.
 
 import Export
 import Library
@@ -15,13 +19,30 @@ struct ExportSheet: View {
     let model: EditorModel
     @Environment(\.dismiss) private var dismiss
     @State private var settings = ExportSheet.remembered()
+    @State private var destination = ExportSheet.rememberedDestination()
     @State private var phase = Phase.idle
     @State private var confirmingRevert = false
+    /// The file the share sheet is showing.
+    @State private var sharing: ExportedFile?
+    /// Something that went wrong after the file was made (adding it to Photos).
+    @State private var afterward: String?
+    /// The file is going into Photos.
+    @State private var adding = false
 
     enum Phase: Equatable {
         case idle, running
         case done(URL, addedToPhotos: Bool)
         case failed(String)
+    }
+
+    /// Where the file goes once made: the web's Save to.
+    enum Destination: String, CaseIterable {
+        case photos, share
+    }
+
+    struct ExportedFile: Identifiable {
+        let url: URL
+        var id: URL { url }
     }
 
     private static let sizes: [(String, Int?)] = [("Full size", nil), ("4096 px", 4096), ("2048 px", 2048), ("1024 px", 1024)]
@@ -45,7 +66,21 @@ struct ExportSheet: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(phase == .running ? "Hide" : "Close") { dismiss() }
                 }
+                if phase == .idle || isFailed {
+                    ToolbarItem(placement: .confirmationAction) {
+                        // Filled, as the web's Export: the sheet's one action.
+                        Button { start() } label: {
+                            Text("Export").fontWeight(.semibold).foregroundStyle(Color.ground)
+                        }
+                        .buttonStyle(.glassProminent)
+                        .tint(Color.fg)
+                        .accessibilityIdentifier("export.start")
+                    }
+                }
             }
+        }
+        .sheet(item: $sharing) { file in
+            ShareSheet(url: file.url).presentationDetents([.medium, .large])
         }
         .confirmationDialog("Revert to the original?", isPresented: $confirmingRevert, titleVisibility: .visible) {
             Button("Revert to original", role: .destructive) {
@@ -88,26 +123,46 @@ struct ExportSheet: View {
                     .font(.caption).foregroundStyle(Color.fg2)
             }
         }
+        group("Save to") {
+            HStack(spacing: 6) {
+                pill("Photos", on: destination == .photos) { destination = .photos }
+                pill("Share", on: destination == .share) { destination = .share }
+            }
+            Text(destination == .photos
+                 ? "Added to your Photos library as a photo of its own, beside the original."
+                 : "The share sheet opens as soon as it’s ready: Save to Files, AirDrop, Mail or another app.")
+                .font(.caption).foregroundStyle(Color.fg2)
+        }
         if case .failed(let error) = phase {
             Text(error).font(.subheadline).foregroundStyle(Color.danger)
         }
-        Button(phase == .idle ? "Export" : "Try again") { start() }
-            .font(.subheadline.weight(.medium))
-            .frame(maxWidth: .infinity, minHeight: 44)
-            .foregroundStyle(Color.ground)
-            .background(Color.fg, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("export.start")
         inPhotos
     }
 
-    /// The edit saved into the photo itself: what Photos shows, the original kept.
-    private var inPhotos: some View {
-        group("The photo in Photos") {
-            Text("Save the edit into the photo: Photos shows it everywhere and keeps the original. Reverting in Photos takes it back out.")
+    private var isFailed: Bool {
+        if case .failed = phase { true } else { false }
+    }
+
+    /// The edit saved into the photo itself: what Photos shows, the original kept. A photo shared from another app
+    /// isn't in the library: its edit is kept in Tonalité, and the export above is the photo made from it.
+    @ViewBuilder private var inPhotos: some View {
+        if model.inLibrary {
+            libraryPhoto
+        } else {
+            group("A shared photo") {
+                Text("This photo came from another app, so it isn’t in your Photos library: its edit is kept in Tonalité, and shared again it continues. Export makes the photo of it.")
+                    .font(.caption).foregroundStyle(Color.fg2)
+            }
+            .padding(.top, 12)
+        }
+    }
+
+    private var libraryPhoto: some View {
+        group("The original in Photos") {
+            Text("Instead of a new photo, the edit can go into the original itself: Photos shows it everywhere and keeps the original. Reverting in Photos takes it back out.")
                 .font(.caption).foregroundStyle(Color.fg2)
             Wrap {
-                Button("Save the edit to the photo") {
+                Button("Save the edit into the original") {
                     model.save()
                     dismiss()
                 }
@@ -135,37 +190,64 @@ struct ExportSheet: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Exported \(url.lastPathComponent)\(added ? ", into Photos" : "").")
                 .font(.subheadline).foregroundStyle(Color.fg)
+            if let afterward {
+                Text(afterward).font(.subheadline).foregroundStyle(Color.danger)
+            }
             Wrap {
-                Button(added ? "Added to Photos" : "Add to Photos") {
-                    Task {
-                        do {
-                            try await PhotoLibrary.addPhoto(file: url)
-                            phase = .done(url, addedToPhotos: true)
-                        } catch {
-                            phase = .failed("Couldn’t add it to Photos: \(error.localizedDescription)")
-                        }
-                    }
+                if !added {
+                    Button("Add to Photos") { Task { await addToPhotos(url) } }
+                        .chip()
+                        .disabled(adding)
                 }
-                .chip()
-                .disabled(added)
-                ShareLink("Share…", item: url)
+                ShareLink(item: url) { Text(destination == .share && !added ? "Share again…" : "Share…") }
                     .chip()
             }
-            Button("Export another") { phase = .idle }
-                .font(.subheadline).foregroundStyle(Color.fg2).buttonStyle(.plain)
+            Button("Export another") {
+                afterward = nil
+                phase = .idle
+            }
+            .font(.subheadline).foregroundStyle(Color.fg2).buttonStyle(.plain)
         }
     }
 
+    /// One step, as the web's: the file is made, then handed to where Save to says.
     private func start() {
         Self.remember(settings)
+        UserDefaults.standard.set(destination.rawValue, forKey: "exportDestination")
+        let destination = destination
+        afterward = nil
         phase = .running
         Task {
+            let url: URL
             do {
-                let url = try await model.exportFile(settings)
-                phase = .done(url, addedToPhotos: false)
+                url = try await model.exportFile(settings)
             } catch {
                 phase = .failed("Couldn’t export: \(error.localizedDescription)")
+                return
             }
+            switch destination {
+            case .photos:
+                // Still running until it is in Photos: the sheet shows it done once, there.
+                await addToPhotos(url)
+            case .share:
+                phase = .done(url, addedToPhotos: false)
+                sharing = ExportedFile(url: url)
+            }
+        }
+    }
+
+    private func addToPhotos(_ url: URL) async {
+        guard !adding else { return }
+        adding = true
+        defer { adding = false }
+        do {
+            try await PhotoLibrary.addPhoto(file: url)
+            afterward = nil
+            phase = .done(url, addedToPhotos: true)
+        } catch {
+            let reason = error is PhotoLibraryError ? "\(error)" : error.localizedDescription
+            afterward = "Exported, but couldn’t add it to Photos: \(reason)"
+            phase = .done(url, addedToPhotos: false)
         }
     }
 
@@ -205,6 +287,10 @@ struct ExportSheet: View {
         // As Tonalité's: the colour always starts from the output space; the rest is as last time.
         s.colorSpace = AppSettings.shared.outputSpace
         return s
+    }
+
+    private static func rememberedDestination() -> Destination {
+        UserDefaults.standard.string(forKey: "exportDestination").flatMap(Destination.init(rawValue:)) ?? .photos
     }
 
     private static func remember(_ s: ExportSettings) {

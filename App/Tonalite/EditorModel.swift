@@ -437,6 +437,11 @@ final class EditorModel {
     private var photoID: String?
     private var original: PhotoLibrary.Original?
     private var session: PhotoEditSession?
+    /// What Recent lists the open photo under: its library identifier, or a shared photo's key.
+    private var recentKey: String?
+
+    /// The open photo is in the library, so its edit can be saved into it; a photo shared from another app isn't.
+    var inLibrary: Bool { photoID != nil }
 
     init() {
         do {
@@ -492,37 +497,107 @@ final class EditorModel {
                 }
                 close()
                 photoID = id
+                recentKey = id
                 self.original = original
                 self.session = session
-                let stored = storedRecipe(session)
-                renderer?.asShot = decoded.asShot
-                renderer?.isRAW = decoded.isRAW
-                viewport = .fit
-                renderer?.image = decoded.texture
-                shownLongEdge = longEdge
-                carriesToneMap = decoded.carriesToneMap
-                asShot = WhiteBalance(decoded.asShot)
-                savedRecipe = stored
-                let current = beginEdit(key: id, photos: stored)
-                recipe = current
-                renderer?.recipe = current
-                startHistory(at: current)
-                filename = original.filename
+                show(decoded, key: id, photos: storedRecipe(session), fileName: original.filename, source: original.url,
+                     longEdge: longEdge)
                 RecentStore.shared.opened(id, fileName: original.filename)
-                clipHigh = AppSettings.shared.clipHighlights
-                clipLow = AppSettings.shared.clipShadows
-                prepareLoupe(isRAW: decoded.isRAW, asShot: decoded.asShot, url: original.url)
-                info = PhotoInfo(
-                    isRAW: decoded.isRAW, pixelWidth: Int(decoded.fullSize.width),
-                    pixelHeight: Int(decoded.fullSize.height),
-                    aspect: Double(decoded.texture.width) / Double(max(decoded.texture.height, 1)))
-                phase = .showing
             } catch is CancellationError {
                 // A newer choice replaced this one.
             } catch {
                 phase = .failed("\(error)")
             }
         }
+    }
+
+    /// Opens what Home lists: a photo in the library, or one shared from another app (while it is kept).
+    func openRecent(_ key: String, longEdge: Int) {
+        guard key.hasPrefix(ReceivedFiles.keyPrefix) else {
+            open(localIdentifier: key, longEdge: longEdge)
+            return
+        }
+        let recent = RecentStore.shared
+        guard decoder != nil else { return }
+        guard let directory = recent.sharedDirectory, let url = ReceivedFiles.stored(key, in: directory) else {
+            recent.forget(key)
+            notice = "That photo, shared from another app, is no longer kept in Tonalité. Share it again to continue its edit."
+            return
+        }
+        let name = recent.entries.first { $0.key == key }?.fileName ?? url.lastPathComponent
+        loading?.cancel()
+        phase = .loading
+        loading = Task {
+            do {
+                try await openFile(url, key: key, fileName: name, longEdge: longEdge)
+            } catch is CancellationError {
+            } catch {
+                phase = .failed("\(error)")
+            }
+        }
+    }
+
+    /// A photo another app shared (Immich's share menu, Files): kept under its content's hash, read by what it holds
+    /// whatever its name says, and opened, continuing its edit if it was shared before. It isn't in the library, so
+    /// Export is how its result leaves Tonalité.
+    func receive(_ url: URL, longEdge: Int) {
+        guard decoder != nil, let directory = RecentStore.shared.sharedDirectory else { return }
+        loading?.cancel()
+        phase = .loading
+        loading = Task {
+            do {
+                let received = try await Task.detached(priority: .userInitiated) {
+                    defer { SharedInbox.discard(url) }
+                    return try ReceivedFiles.receive(url, into: directory)
+                }.value
+                try await openFile(received.url, key: received.key, fileName: received.fileName, longEdge: longEdge)
+            } catch is CancellationError {
+            } catch {
+                phase = .failed("\(error)")
+            }
+        }
+    }
+
+    /// Opens a file kept in the app, and continues the edit kept under `key`.
+    private func openFile(_ url: URL, key: String, fileName: String, longEdge: Int) async throws {
+        guard let decoder else { return }
+        let toneMap = cameraToneMap
+        let decoded = try await Task.detached(priority: .userInitiated) {
+            try decoder.decode(url, maxDimension: longEdge, toneMap: toneMap)
+        }.value
+        try Task.checkCancellation()
+        close()
+        recentKey = key
+        show(decoded, key: key, photos: EditRecipe(), fileName: fileName, source: url, longEdge: longEdge)
+        RecentStore.shared.opened(key, fileName: fileName)
+    }
+
+    /// Shows a decoded photo and continues the edit kept under `key`; `photos` is the edit Photos holds (none for a
+    /// file).
+    private func show(
+        _ decoded: DecodedImage, key: String, photos: EditRecipe, fileName: String, source: URL, longEdge: Int
+    ) {
+        renderer?.asShot = decoded.asShot
+        renderer?.isRAW = decoded.isRAW
+        viewport = .fit
+        renderer?.image = decoded.texture
+        shownLongEdge = longEdge
+        carriesToneMap = decoded.carriesToneMap
+        asShot = WhiteBalance(decoded.asShot)
+        savedRecipe = photos
+        let current = beginEdit(key: key, photos: photos)
+        recipe = current
+        renderer?.recipe = current
+        startHistory(at: current)
+        filename = fileName
+        clipHigh = AppSettings.shared.clipHighlights
+        clipLow = AppSettings.shared.clipShadows
+        prepareLoupe(isRAW: decoded.isRAW, asShot: decoded.asShot, url: source)
+        info = PhotoInfo(
+            isRAW: decoded.isRAW, pixelWidth: Int(decoded.fullSize.width),
+            pixelHeight: Int(decoded.fullSize.height),
+            aspect: Double(decoded.texture.width) / Double(max(decoded.texture.height, 1)))
+        phase = .showing
     }
 
     #if DEBUG
@@ -540,21 +615,14 @@ final class EditorModel {
         do {
             // Off the main thread, as a library photo is: a large RAW takes a while on a simulator.
             let toneMap = cameraToneMap
+            let url = URL(fileURLWithPath: path)
             let decoded = try await Task.detached(priority: .userInitiated) {
-                try decoder.decode(URL(fileURLWithPath: path), maxDimension: longEdge, toneMap: toneMap)
+                try decoder.decode(url, maxDimension: longEdge, toneMap: toneMap)
             }.value
-            renderer?.asShot = decoded.asShot
-            renderer?.isRAW = decoded.isRAW
-            viewport = .fit
-            renderer?.image = decoded.texture
-            shownLongEdge = longEdge
-            carriesToneMap = decoded.carriesToneMap
-            asShot = WhiteBalance(decoded.asShot)
-            // The file's history is kept like a library photo's, under its path.
-            let current = beginEdit(key: "file:" + path, photos: EditRecipe())
-            recipe = current
-            renderer?.recipe = current
-            startHistory(at: current)
+            close()
+            // The file's history is kept like a library photo's, under its path; it isn't listed in Recent.
+            show(decoded, key: "file:" + path, photos: EditRecipe(), fileName: url.lastPathComponent, source: url,
+                 longEdge: longEdge)
             if arguments.contains("-TonaliteClip") {
                 clipHigh = true
                 clipLow = true
@@ -563,15 +631,8 @@ final class EditorModel {
                 recipe = try EditRecipe.decoded(Data(json.utf8))
                 commit()
             }
-            filename = URL(fileURLWithPath: path).lastPathComponent
-            prepareLoupe(isRAW: decoded.isRAW, asShot: decoded.asShot, url: URL(fileURLWithPath: path))
             if arguments.contains("-TonaliteLoupe") { loupeOn = true }
             if arguments.contains("-TonaliteMatch") { matchCamera() }
-            info = PhotoInfo(
-                isRAW: decoded.isRAW, pixelWidth: Int(decoded.fullSize.width),
-                pixelHeight: Int(decoded.fullSize.height),
-                    aspect: Double(decoded.texture.width) / Double(max(decoded.texture.height, 1)))
-            phase = .showing
         } catch {
             phase = .failed("\(error)")
         }
@@ -649,8 +710,8 @@ final class EditorModel {
 
     /// The open photo as its edit renders it, for Recent. Made while the app can still use the GPU.
     func keepThumbnail() {
-        guard let photoID, let image = renderer?.thumbnail(longEdge: 512) else { return }
-        RecentStore.shared.keepThumbnail(image, for: photoID)
+        guard let recentKey, let image = renderer?.thumbnail(longEdge: 512) else { return }
+        RecentStore.shared.keepThumbnail(image, for: recentKey)
     }
 
     /// Back on the screen. Photos may have changed the photo meanwhile (Revert in the Photos app, or another app's
@@ -750,5 +811,6 @@ final class EditorModel {
         original = nil
         session = nil
         photoID = nil
+        recentKey = nil
     }
 }

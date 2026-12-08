@@ -2,9 +2,29 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyLists-1.0.dtd">
 <!-- SPDX-License-Identifier: Apache-2.0. Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
 The keys build settings can't carry; Xcode adds the rest (GENERATE_INFOPLIST_FILE). `tonalite://pair` opens the app
-from the server editor's pairing QR code (ServerSettings.swift). -->
+from the server editor's pairing QR code (ServerSettings.swift). The document types put Tonalité in other apps' share
+sheets for photos and RAW files (Immich's share menu, Files): iOS hands the app a copy (not in place), which
+EditorModel.receive keeps and opens (docs/DESIGN.md, "Photos from other apps"). -->
 <plist version="1.0">
 <dict>
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>Photo</string>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>public.camera-raw-image</string>
+				<string>public.image</string>
+			</array>
+		</dict>
+	</array>
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<false/>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>

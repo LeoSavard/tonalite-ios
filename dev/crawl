@@ -7,6 +7,8 @@
 #   dev/crawl [--server URL] [photo …]
 #
 # The photos default to the simulator's own sample photos. Pass copies, never originals: the crawl edits them.
+# The first photo is also put into the Files app under an extension that doesn't match what it holds (as an app may
+# share a RAW named .JPG), for the share sheet test (App/TonaliteCrawl/FromAnotherApp.swift); it is removed after.
 # --server also pairs with a Tonalité server that has the `devices` module, end to end (App/TonaliteCrawl/Pairing.swift):
 # HTTPS, or plain HTTP to this machine through a proxy that sends `X-Forwarded-Proto: https`.
 # TONALITE_SIMULATOR picks the simulator (a UDID; default: the booted one, else an iPhone 17 Pro).
@@ -38,9 +40,23 @@ mkdir -p "$out"
 touch "$out/.started"
 echo "crawl: simulator $sim, ${#photos[@]} photos, report in $out"
 
+# Files' On My iPhone, for the share sheet.
+shared=""
+files="$(xcrun simctl get_app_container "$sim" com.apple.DocumentsApp groups 2>/dev/null \
+  | awk -F'\t' '$1 == "group.com.apple.FileProvider.LocalStorage" { print $2 }')"
+if [[ ${#photos[@]} -gt 0 && -n "$files" ]]; then
+  first="${photos[0]}"
+  stem="$(basename "${first%.*}")"
+  ext="png"; [[ "$(printf %s "${first##*.}" | tr '[:upper:]' '[:lower:]')" == png ]] && ext="jpg"
+  shared="crawl-$stem.$ext"
+  mkdir -p "$files/File Provider Storage"
+  cp "$first" "$files/File Provider Storage/$shared"
+  trap 'rm -f "$files/File Provider Storage/$shared"' EXIT
+fi
 # xcodebuild passes TEST_RUNNER_<NAME> to the tests as <NAME>.
 status=0
 TEST_RUNNER_TONALITE_CRAWL_OUT="$out" TEST_RUNNER_TONALITE_CRAWL_PHOTOS="$joined" TEST_RUNNER_TONALITE_SERVER="$server" \
+  TEST_RUNNER_TONALITE_CRAWL_SHARED="$shared" \
   xcodebuild test -project App/Tonalite.xcodeproj -scheme TonaliteCrawl \
     -destination "platform=iOS Simulator,id=$sim" \
     -derivedDataPath "${TONALITE_DERIVED_DATA:-$HOME/.cache/tonalite-ios-crawl-dd}" \

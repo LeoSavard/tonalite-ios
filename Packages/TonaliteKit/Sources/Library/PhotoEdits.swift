@@ -76,9 +76,15 @@ extension PhotoLibrary {
 
     /// Adds an exported file to the library as a photo of its own, beside the original: what Export makes for
     /// sharing. The file is copied in; the caller may delete it afterwards.
+    /// Without access to the library (a photo shared from another app, never one from the library), it asks to add
+    /// only.
     public static func addPhoto(file: URL) async throws {
         let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
-        guard status == .authorized || status == .limited else { throw PhotoLibraryError.notAuthorized }
+        if status != .authorized && status != .limited {
+            var adding = PHPhotoLibrary.authorizationStatus(for: .addOnly)
+            if adding == .notDetermined { adding = await PHPhotoLibrary.requestAuthorization(for: .addOnly) }
+            guard adding == .authorized else { throw PhotoLibraryError.notAuthorized }
+        }
         try await perform(.create(file))
     }
 

@@ -2,9 +2,11 @@
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
 // The photos opened lately, newest first, as Tonalité's Recent (tonality-editor, `GET /api/recent`): each photo's
 // library identifier, its file name, when it was opened, and a thumbnail of it as its edit renders it. Kept in
-// Application Support beside the edits.
+// Application Support beside the edits. A photo shared from another app is listed under its `shared:` key, and its
+// file is kept while it is listed, for the most recent few (ReceivedFiles).
 
 import CoreGraphics
+import Decode
 import Foundation
 import ImageIO
 import Observation
@@ -15,6 +17,9 @@ final class RecentStore {
     static let shared = RecentStore()
     /// As many as Home shows.
     static let limit = 60
+    /// Shared photos kept, at most: a RAW can be 100 MB. The oldest leave Recent and their files go; their edits stay,
+    /// and the photo shared again continues its edit.
+    static let sharedLimit = 12
 
     struct Entry: Codable, Identifiable, Equatable {
         var key: String
@@ -28,11 +33,14 @@ final class RecentStore {
     private(set) var thumbnailVersion = 0
 
     private let directory: URL?
+    /// Where photos shared from another app are kept.
+    let sharedDirectory: URL?
 
     private init() {
-        directory = try? FileManager.default
+        let support = try? FileManager.default
             .url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
-            .appendingPathComponent("Recent", isDirectory: true)
+        directory = support?.appendingPathComponent("Recent", isDirectory: true)
+        sharedDirectory = support?.appendingPathComponent("Shared", isDirectory: true)
         if let directory {
             try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             if let data = try? Data(contentsOf: directory.appendingPathComponent("recent.json")) {
@@ -44,15 +52,35 @@ final class RecentStore {
     func opened(_ key: String, fileName: String) {
         entries.removeAll { $0.key == key }
         entries.insert(Entry(key: key, fileName: fileName, openedAt: Date()), at: 0)
-        if entries.count > Self.limit { entries.removeLast(entries.count - Self.limit) }
+        if entries.count > Self.limit {
+            for gone in entries[Self.limit...] { removeThumbnail(gone.key) }
+            entries.removeLast(entries.count - Self.limit)
+        }
+        keepShared()
         save()
     }
 
-    /// A photo no longer in the library leaves the list.
+    /// A photo no longer in the library leaves the list (and a shared photo's file goes).
     func forget(_ key: String) {
         entries.removeAll { $0.key == key }
-        if let url = thumbnailURL(key) { try? FileManager.default.removeItem(at: url) }
+        removeThumbnail(key)
+        keepShared()
         save()
+    }
+
+    /// The most recent shared photos keep their files; older ones leave the list.
+    private func keepShared() {
+        guard let sharedDirectory else { return }
+        let shared = entries.filter { $0.key.hasPrefix(ReceivedFiles.keyPrefix) }
+        for old in shared.dropFirst(Self.sharedLimit) {
+            entries.removeAll { $0.key == old.key }
+            removeThumbnail(old.key)
+        }
+        ReceivedFiles.prune(in: sharedDirectory, keeping: Set(shared.prefix(Self.sharedLimit).map(\.key)))
+    }
+
+    private func removeThumbnail(_ key: String) {
+        if let url = thumbnailURL(key) { try? FileManager.default.removeItem(at: url) }
     }
 
     func thumbnailURL(_ key: String) -> URL? {

@@ -26,7 +26,8 @@ audit.
 |---|---|
 | `Crawl.testCrawl` | The walk below, then `report.json` and `report.md`, even when a step fails. |
 | `PhotoAlone` | The photo alone, then back with a tap in the same place; the open group's button hides its sheet and brings it back (the owner's report, 2026-12-07). |
-| `OnThePhoto` | Pinch and double-tap zoom; the histogram hidden, shown again and counted; with a DNG among the photos, a ProRAW's tone map on and off (the owner's reports, 2026-12-07). The last is skipped where the simulator can't open the DNG in two minutes: an Intel Mac's never opened a 36-megapixel ProRAW. |
+| `OnThePhoto` | Pinch and double-tap zoom; the histogram hidden, shown again and counted; with a DNG among the photos, a ProRAW's tone map on and off (the owner's reports, 2026-12-07). The last is skipped where the simulator can't open the DNG in two minutes: an Intel Mac's never opened a 36-megapixel ProRAW. Export: its button in the sheet's top bar, every choice in sight, one step to the share sheet; and, with `TONALITE_CRAWL_LIBRARY_WRITES=1`, one step into Photos through iOS's question (the owner's report, 2026-12-08). That last one adds a photo to the simulator's library, where the crawl's photos come from, so it runs on a copy: `xcrun simctl clone`, then the test with `-destination id=<copy>`, then `xcrun simctl delete`. |
+| `FromAnotherApp` | The share sheet, for real: in the Files app, the first photo (put there by `dev/crawl` under an extension that doesn't match it) is shared to Tonalité, which opens it named for what it holds; Export says it is a shared photo; an edit, back to Home, and the photo opens from Recent with its edit (the owner's ask, 2026-12-08). Skipped like `OnThePhoto`'s DNG where the simulator can't open the photo in two minutes. |
 | `Pairing` | With `--server`: a code from the server, the `tonalite://pair` link opened, confirmed; Settings → Your server ready; unpaired, and gone from the server's list. |
 
 ## The walk
@@ -70,4 +71,4 @@ The crawler finds controls by what VoiceOver reads and by accessibility identifi
 - Its own bugs: the switch knob of a named toggle taken for a nameless switch; a drag that started on the strip bar
   and scrolled nothing, then one that flung past; sliders visited in the tree's order, so Grading's lower ones were
   scrolled out of the lazy grid before their turn; a slider half under the tabs, whose drag chose a tab; a tap on a button that had stopped being tappable, which ended
-  the walk.
+  the walk; five seconds for the Glossary's first page, which starts WebKit (6.6 s on this Mac's simulator).

@@ -6,7 +6,7 @@
 //
 // 1. Pages: Home, Settings and every Glossary entry, upright and on its side.
 // 2. The editor, per photo: time to the first picture; every group, tab and slider; the column on the photo
-//    (histogram, loupe, View, the photo alone and back); undo and redo in bursts; Export to a file; away to the Home
+//    (histogram, loupe, View, the photo alone and back); undo and redo in bursts; Export to the share sheet; away to the Home
 //    screen and back; on its side.
 // After each step: the app still running, no "Can't open this photo", the histogram not empty; on each screen, Xcode's
 // accessibility audit (contrast, hit regions, descriptions, clipped text, traits). Never tapped: anything that
@@ -119,6 +119,61 @@ final class OnThePhoto: XCTestCase {
                       "counted again once shown: \(histogram.value as? String ?? "")")
     }
 
+    /// Export: its button in the sheet's top bar, every choice in sight, and one step from the button to the file
+    /// handed over (the owner's report, 2026-12-08). Share, here: Photos would add to the simulator's library, which
+    /// the next crawl would walk.
+    @MainActor
+    func testExportIsOneStep() throws {
+        let app = try open()
+        app.buttons["Export"].firstMatch.tap()
+        let start = app.buttons["export.start"]
+        XCTAssertTrue(start.waitForExistence(timeout: 10))
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        let window = app.windows.firstMatch.frame
+        XCTAssertLessThan(start.frame.midY, window.minY + window.height * 0.2, "Export isn't in the sheet's top bar")
+        let last = app.staticTexts.matching(NSPredicate(format: "label == 'A shared photo' OR label == 'The original in Photos'")).firstMatch
+        XCTAssertTrue(last.exists, "\(app.debugDescription)")
+        XCTAssertLessThan(last.frame.maxY, window.maxY - 40, "the sheet's last section is out of sight")
+        app.buttons["Share"].firstMatch.tap()
+        start.tap()
+        XCTAssertTrue(app.buttons["Export another"].waitForExistence(timeout: 60), "no file within 60 s")
+        // The share sheet opened by itself.
+        let shareSheet = app.otherElements["ActivityListView"].firstMatch
+        let opened = shareSheet.waitForExistence(timeout: 10)
+        add(XCTAttachment(screenshot: app.screenshot()))
+        XCTAssertTrue(opened, "no share sheet\n\(app.debugDescription)")
+        // Closed once it has finished coming up: a tap while it slides in is lost.
+        let close = app.buttons["header.closeButton"].firstMatch
+        XCTAssertTrue(wait(10) { close.isHittable })
+        close.tap()
+        XCTAssertTrue(shareSheet.waitForNonExistence(timeout: 10))
+        XCTAssertTrue(wait(5) { app.buttons["Export another"].isHittable })
+        let done = XCTAttachment(screenshot: app.screenshot())
+        done.lifetime = .keepAlways
+        add(done)
+    }
+
+    /// Export into Photos, the default: one step, through iOS's question to add photos. It adds a photo to the
+    /// library, so it runs only with TONALITE_CRAWL_LIBRARY_WRITES=1, on a copy of the simulator (docs/CRAWL.md).
+    @MainActor
+    func testExportIntoPhotos() throws {
+        guard ProcessInfo.processInfo.environment["TONALITE_CRAWL_LIBRARY_WRITES"] == "1" else {
+            throw XCTSkip("adds to the simulator's library: TONALITE_CRAWL_LIBRARY_WRITES=1, on a copy")
+        }
+        let app = try open()
+        app.buttons["Export"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["export.start"].waitForExistence(timeout: 10))
+        app.buttons["Photos"].firstMatch.tap()
+        app.buttons["export.start"].tap()
+        let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons["Allow"]
+        if allow.waitForExistence(timeout: 30) { allow.tap() }
+        let added = app.staticTexts.matching(NSPredicate(format: "label ENDSWITH ', into Photos.'")).firstMatch
+        XCTAssertTrue(added.waitForExistence(timeout: 60), "\(app.debugDescription)")
+        let done = XCTAttachment(screenshot: app.screenshot())
+        done.lifetime = .keepAlways
+        add(done)
+    }
+
     /// With a ProRAW among the photos (dev/crawl ~/copies/IMG_1234.DNG): its tone map, on and off.
     @MainActor
     func testProRAWToneMap() throws {
@@ -226,7 +281,8 @@ final class Crawler {
                 let page = app.webViews.firstMatch
                 if !page.waitForExistence(timeout: 5) {
                     problem("Glossary: \(name)", "content", "the entry's page did not appear")
-                } else if !page.staticTexts.firstMatch.waitForExistence(timeout: 5) {
+                // The first page starts WebKit: 6.6 s on this Mac's simulator (2026-12-08).
+                } else if !page.staticTexts.firstMatch.waitForExistence(timeout: i == 0 ? 20 : 5) {
                     problem("Glossary: \(name)", "content", "the entry's page is empty")
                 }
                 if i < 3 { look("Glossary: \(name)", audit: i == 0) }
@@ -322,13 +378,19 @@ final class Crawler {
         step("\(name): Export") {
             tap("Export", at: name)
             look("\(name): Export")
-            choicesTapped(["TIFF, 16-bit", "1024 px", "Display P3", "JPEG", "sRGB", "Full size"])
+            // Share, not Photos: the simulator's library is where the crawl's photos come from.
+            choicesTapped(["TIFF, 16-bit", "1024 px", "Display P3", "JPEG", "sRGB", "Full size", "Share"])
             tap("export.start", at: name)
             if !app.buttons["Export another"].waitForExistence(timeout: 60) {
                 let error = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Couldn’t'")).firstMatch
                 problem("\(name): Export", "export", error.exists ? error.label : "no file within 60 s")
+            } else if !app.otherElements["ActivityListView"].waitForExistence(timeout: 10) {
+                problem("\(name): Export", "export", "the share sheet didn't open with the file")
             } else {
                 look("\(name): exported", audit: false)
+                let close = app.buttons["header.closeButton"]
+                _ = waitUntil(10) { close.isHittable }
+                tapIfThere(close)
             }
             tapIfThere(app.buttons["Close"])
         }
