@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+# The crawler (App/TonaliteCrawl, Tonalité's web/scripts/crawl.mjs on iOS): walks the app on a simulator, then prints
+# its report and any crash logs from the run.
+#
+#   dev/crawl [--server URL] [photo …]
+#
+# The photos default to the simulator's own sample photos. Pass copies, never originals: the crawl edits them.
+# --server also pairs with a Tonalité server that has the `devices` module, end to end (App/TonaliteCrawl/Pairing.swift):
+# HTTPS, or plain HTTP to this machine through a proxy that sends `X-Forwarded-Proto: https`.
+# TONALITE_SIMULATOR picks the simulator (a UDID; default: the booted one, else an iPhone 17 Pro).
+# TONALITE_CRAWL_OUT is where the report and screenshots go (default ~/.cache/tonalite-crawl/<time>).
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+sim="${TONALITE_SIMULATOR:-}"
+if [[ -z "$sim" ]]; then
+  sim="$(xcrun simctl list devices booted | grep -Eo '\([0-9A-F-]{36}\)' | head -1 | tr -d '()')"
+fi
+if [[ -z "$sim" ]]; then
+  sim="$(xcrun simctl list devices available | grep 'iPhone 17 Pro (' | grep -Eo '\([0-9A-F-]{36}\)' | head -1 | tr -d '()')"
+fi
+[[ -n "$sim" ]] || { echo "crawl: no simulator found; set TONALITE_SIMULATOR" >&2; exit 1; }
+xcrun simctl boot "$sim" 2>/dev/null || true
+
+server=""
+if [[ "${1:-}" == --server ]]; then server="${2:?--server needs a URL}"; shift 2; fi
+photos=("$@")
+if [[ ${#photos[@]} -eq 0 ]]; then
+  dcim="$HOME/Library/Developer/CoreSimulator/Devices/$sim/data/Media/DCIM"
+  while IFS= read -r f; do photos+=("$f"); done < <(find "$dcim" -type f \( -iname '*.jpg' -o -iname '*.heic' -o -iname '*.dng' -o -iname '*.png' \) 2>/dev/null | sort)
+fi
+joined="$(IFS=:; echo "${photos[*]-}")"
+
+out="${TONALITE_CRAWL_OUT:-$HOME/.cache/tonalite-crawl/$(date +%Y%m%d-%H%M%S)}"
+mkdir -p "$out"
+touch "$out/.started"
+echo "crawl: simulator $sim, ${#photos[@]} photos, report in $out"
+
+# xcodebuild passes TEST_RUNNER_<NAME> to the tests as <NAME>.
+status=0
+TEST_RUNNER_TONALITE_CRAWL_OUT="$out" TEST_RUNNER_TONALITE_CRAWL_PHOTOS="$joined" TEST_RUNNER_TONALITE_SERVER="$server" \
+  xcodebuild test -project App/Tonalite.xcodeproj -scheme TonaliteCrawl \
+    -destination "platform=iOS Simulator,id=$sim" \
+    -derivedDataPath "${TONALITE_DERIVED_DATA:-$HOME/.cache/tonalite-ios-crawl-dd}" \
+    -resultBundlePath "$out/crawl.xcresult" > "$out/xcodebuild.log" 2>&1 || status=$?
+
+if [[ -f "$out/report.md" ]]; then cat "$out/report.md"; else echo "crawl: no report (see $out/xcodebuild.log)"; tail -30 "$out/xcodebuild.log"; fi
+
+# Crashes of the app during the run.
+crashes=()
+while IFS= read -r f; do crashes+=("$f"); done < <(find "$HOME/Library/Logs/DiagnosticReports" -name 'Tonalite*' -newer "$out/.started" 2>/dev/null)
+if [[ ${#crashes[@]} -gt 0 ]]; then
+  echo; echo "## Crash logs"; printf -- '- %s\n' "${crashes[@]}"
+  cp "${crashes[@]}" "$out/" 2>/dev/null || true
+  status=1
+fi
+if [[ -f "$out/report.json" ]] && grep -q '"kind"' "$out/report.json"; then status=1; fi
+exit "$status"

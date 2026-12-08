@@ -14,14 +14,17 @@
 		7A1000000000000000000005 /* Export in Frameworks */ = {isa = PBXBuildFile; productRef = 7A1100000000000000000005 /* Export */; };
 		7A1000000000000000000006 /* ColorScience in Frameworks */ = {isa = PBXBuildFile; productRef = 7A1100000000000000000006 /* ColorScience */; };
 		7A1000000000000000000007 /* History in Frameworks */ = {isa = PBXBuildFile; productRef = 7A1100000000000000000007 /* History */; };
+		7A1000000000000000000008 /* Server in Frameworks */ = {isa = PBXBuildFile; productRef = 7A1100000000000000000008 /* Server */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
 		7A2000000000000000000001 /* Tonalite.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Tonalite.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		7A2000000000000000000002 /* TonaliteCrawl.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = TonaliteCrawl.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
 		7A3000000000000000000001 /* Tonalite */ = {isa = PBXFileSystemSynchronizedRootGroup; path = Tonalite; sourceTree = "<group>"; };
+		7A3000000000000000000002 /* TonaliteCrawl */ = {isa = PBXFileSystemSynchronizedRootGroup; path = TonaliteCrawl; sourceTree = "<group>"; };
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -36,6 +39,14 @@
 				7A1000000000000000000005 /* Export in Frameworks */,
 				7A1000000000000000000006 /* ColorScience in Frameworks */,
 				7A1000000000000000000007 /* History in Frameworks */,
+				7A1000000000000000000008 /* Server in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		7A4000000000000000000002 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -46,6 +57,7 @@
 			isa = PBXGroup;
 			children = (
 				7A3000000000000000000001 /* Tonalite */,
+				7A3000000000000000000002 /* TonaliteCrawl */,
 				7A5000000000000000000002 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -54,6 +66,7 @@
 			isa = PBXGroup;
 			children = (
 				7A2000000000000000000001 /* Tonalite.app */,
+				7A2000000000000000000002 /* TonaliteCrawl.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -85,10 +98,32 @@
 				7A1100000000000000000005 /* Export */,
 				7A1100000000000000000006 /* ColorScience */,
 				7A1100000000000000000007 /* History */,
+				7A1100000000000000000008 /* Server */,
 			);
 			productName = Tonalite;
 			productReference = 7A2000000000000000000001 /* Tonalite.app */;
 			productType = "com.apple.product-type.application";
+		};
+		7A6000000000000000000002 /* TonaliteCrawl */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 7A9000000000000000000003 /* Build configuration list for PBXNativeTarget "TonaliteCrawl" */;
+			buildPhases = (
+				7A7000000000000000000003 /* Sources */,
+				7A4000000000000000000002 /* Frameworks */,
+				7A7000000000000000000004 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				7AA000000000000000000001 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				7A3000000000000000000002 /* TonaliteCrawl */,
+			);
+			name = TonaliteCrawl;
+			productName = TonaliteCrawl;
+			productReference = 7A2000000000000000000002 /* TonaliteCrawl.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
 		};
 /* End PBXNativeTarget section */
 
@@ -102,6 +137,10 @@
 				TargetAttributes = {
 					7A6000000000000000000001 = {
 						CreatedOnToolsVersion = 26.5;
+					};
+					7A6000000000000000000002 = {
+						CreatedOnToolsVersion = 26.5;
+						TestTargetID = 7A6000000000000000000001;
 					};
 				};
 			};
@@ -123,12 +162,20 @@
 			projectRoot = "";
 			targets = (
 				7A6000000000000000000001 /* Tonalite */,
+				7A6000000000000000000002 /* TonaliteCrawl */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
 		7A7000000000000000000002 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		7A7000000000000000000004 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -145,7 +192,32 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		7A7000000000000000000003 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXContainerItemProxy section */
+		7AB000000000000000000001 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 7A6100000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 7A6000000000000000000001;
+			remoteInfo = Tonalite;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXTargetDependency section */
+		7AA000000000000000000001 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 7A6000000000000000000001 /* Tonalite */;
+			targetProxy = 7AB000000000000000000001 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		7A8000000000000000000001 /* Debug */ = {
@@ -199,6 +271,7 @@
 				DEVELOPMENT_TEAM = "";
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Tonalite-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = "Tonalité";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.photography";
 				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Tonalité opens the photos you choose and saves your edits back to them, non-destructively.";
@@ -228,6 +301,7 @@
 				DEVELOPMENT_TEAM = "";
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Tonalite-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = "Tonalité";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.photography";
 				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Tonalité opens the photos you choose and saves your edits back to them, non-destructively.";
@@ -249,6 +323,40 @@
 			};
 			name = Release;
 		};
+		7A8000000000000000000005 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.leosavard.tonalite.crawl;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_TARGET_NAME = Tonalite;
+			};
+			name = Debug;
+		};
+		7A8000000000000000000006 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.leosavard.tonalite.crawl;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_TARGET_NAME = Tonalite;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -266,6 +374,15 @@
 			buildConfigurations = (
 				7A8000000000000000000003 /* Debug */,
 				7A8000000000000000000004 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		7A9000000000000000000003 /* Build configuration list for PBXNativeTarget "TonaliteCrawl" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				7A8000000000000000000005 /* Debug */,
+				7A8000000000000000000006 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
@@ -307,6 +424,10 @@
 		7A1100000000000000000007 /* History */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = History;
+		};
+		7A1100000000000000000008 /* Server */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = Server;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

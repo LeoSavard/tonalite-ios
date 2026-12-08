@@ -39,7 +39,7 @@ struct SliderRow: View {
             get: { a.get(model.recipe, model.asShot) },
             set: { a.set($0, &model.recipe, model.asShot) })
         ToneSlider(
-            label: LocalizedStringKey(a.label), accessibilityName: a.label, value: value, range: a.range,
+            label: LocalizedStringKey(a.label), accessibilityName: a.spoken ?? a.label, value: value, range: a.range,
             step: a.step, defaultValue: a.defaultValue(model.asShot), bipolar: a.bipolar,
             gradient: a.gradient, format: a.format, onCommit: model.commit)
             .disabled(disabled)

@@ -18,6 +18,8 @@ sheet for a download). The look follows Tonalité's style guide (its docs/STYLE.
   server, and nothing leaves the phone until the user has paired a server and turned the feature on.
 - Engine code lives in `Packages/TonaliteKit` and must build and test with `swift test` without the app or a
   simulator where possible. Keep the app target thin.
+- After a change to the screens, run `dev/crawl` (docs/CRAWL.md): it walks the app on a simulator and reports what
+  fails. Give new controls a name VoiceOver reads and, when repeated, an identifier (`group.light`, `slider.Exposure`).
 
 ## Licensing — non-negotiable
 

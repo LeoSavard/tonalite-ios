@@ -64,8 +64,9 @@ struct ToneSlider: View {
             if fine, v < windowLow || v > windowLow + span { centreWindow(on: v) }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(label))
+        .accessibilityLabel(Text(accessibilityName))
         .accessibilityValue(format(value))
+        .accessibilityIdentifier("slider.\(accessibilityName)")
         .accessibilityAdjustableAction { direction in
             switch direction {
             case .increment: value = snap(value + step, step)

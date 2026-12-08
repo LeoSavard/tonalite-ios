@@ -1,0 +1,72 @@
+# The crawler
+
+*Added 2026-12-07, when the owner asked to "investigate the use of a crawler to find bugs out faster".*
+
+`dev/crawl` walks the app on a simulator the way a person would, and writes down what goes wrong. It is Tonalité's
+`web/scripts/crawl.mjs` translated to iOS (docs/PORT.md): the same walk, the same report, with Apple's own tools.
+
+```sh
+dev/crawl                                   # the simulator's sample photos
+dev/crawl ~/copies/a.dng ~/copies/b.heic    # these photos (copies: the crawl edits them)
+dev/crawl --server http://127.0.0.1:8092    # and pair with a server, end to end
+```
+
+The report, screenshots and the result bundle go to `~/.cache/tonalite-crawl/<time>/` (`TONALITE_CRAWL_OUT`).
+It prints `report.md` and any crash logs of the app from the run, and exits 1 if there was a problem or a crash.
+
+## What it is
+
+An XCUITest bundle, `App/TonaliteCrawl`, with its own scheme, `TonaliteCrawl`. XCUITest drives the real app on a
+simulator, through the accessibility tree, and `performAccessibilityAudit` checks each screen against Apple's own
+rules. Both come with Xcode, so there is nothing to install and no licence to check. Maestro and Appium were the
+alternatives: each needs a runtime of its own (a JVM, or Node and WebDriverAgent) and gives less than Xcode's own
+audit.
+
+| Test | What it does |
+|---|---|
+| `Crawl.testCrawl` | The walk below, then `report.json` and `report.md`, even when a step fails. |
+| `PhotoAlone` | The photo alone, then back: the tools come back as they were (the owner's report, 2026-12-07). |
+| `Pairing` | With `--server`: a code from the server, the `tonalite://pair` link opened, confirmed; Settings → Your server ready; unpaired, and gone from the server's list. |
+
+## The walk
+
+1. **Pages:** Home and Settings, upright and on their side; every choice in Settings, then back as it was; every
+   glossary entry.
+2. **Each photo:** the time to the first picture; every group of the strip and every tab; every slider dragged, back,
+   then double-tapped to its default (scrolling the sheet to reach it); every choice; undo and redo in bursts; the
+   histogram and the loupe; the photo alone and back; View; Export (a JPEG, then Add to Photos is not pressed);
+   away and back; on its side; back to Home.
+3. **After every step:** the app still running (relaunched if not, and counted), no alert left open, and a
+   screenshot.
+
+Nothing destructive is pressed: delete, revert, remove, reset, discard, forget, add to Photos, save the edit, share,
+and the panel height are skipped by name.
+
+## What it reports
+
+- **Problems:** a step that failed, a control that didn't answer, a control with no name, a slider it couldn't
+  reach, a crash. These are bugs until shown otherwise.
+- **Accessibility:** the audit's findings per screen: contrast, hit areas, clipped text, missing descriptions,
+  traits. Read them against the screenshot. Under iOS 26's materials, the audit misjudges some contrast (light text
+  on the frosted sheet) and some clipping (a status line made of several texts), so a finding there is a question,
+  not a bug.
+
+## Making the app crawlable
+
+The crawler finds controls by what VoiceOver reads and by accessibility identifiers. When adding a control:
+- give an icon button a title (`Label("Undo", systemImage: …)`): `TonaliteIconLabelStyle` keeps it as the name;
+- give repeated controls an identifier of the form `kind.name`: `group.light`, `tab.curve`, `slider.Exposure`,
+  `glossary.3`, `export.start`, `server.pair`;
+- keep a button's own modifiers on its label: `.opacity` on the button made it ignore taps (found by the crawler,
+  2026-12-07).
+
+## What it found first (2026-12-07)
+
+- The tools didn't come back after the photo alone: the faint button ignored taps.
+- Glossary entries opened blank.
+- Icon buttons had no names; the Luminance sliders of Grading's four wheels shared one.
+- Export failed for a photo opened from a file.
+- Its own bugs: the switch knob of a named toggle taken for a nameless switch; a drag that started on the strip bar
+  and scrolled nothing, then one that flung past; sliders visited in the tree's order, so Grading's lower ones were
+  scrolled out of the lazy grid before their turn; a slider half under the tabs, whose drag chose a tab; a tap on a button that had stopped being tappable, which ended
+  the walk.

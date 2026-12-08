@@ -635,11 +635,11 @@ final class EditorModel {
     /// Renders the edit into a file, as the Export sheet asks (Tonalité's Export: JPEG or 16-bit TIFF, a size, a
     /// colour space). The file is in the temporary directory, named after the photo.
     func exportFile(_ settings: ExportSettings) async throws -> URL {
-        guard let exporter, let original else { throw ExportError.encodeFailed }
+        // The file the photo was opened from: the library's original, or (testing) a file.
+        guard let exporter, let source = sourceURL else { throw ExportError.encodeFailed }
         record(checkpoint: false)
         let recipe = recipe
-        let source = original.url
-        let stem = ((original.filename as NSString).deletingPathExtension as String)
+        let stem = (((filename ?? source.lastPathComponent) as NSString).deletingPathExtension as String)
         let size = settings.longEdge.map { "-\($0)px" } ?? ""
         let space = settings.colorSpace == .srgb ? "" : settings.colorSpace == .displayP3 ? "-p3" : "-rec2020"
         let destination = FileManager.default.temporaryDirectory

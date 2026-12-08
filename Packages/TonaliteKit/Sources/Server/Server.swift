@@ -1,0 +1,169 @@
+// SPDX-License-Identifier: Apache-2.0
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+// The user's own Tonalité server, as a helper (docs/DESIGN.md, "Your own server"; the server's side is tonality-editor's
+// docs/DEVICES.md and crates/api/src/devices.rs). Pairing trades a code made in the editor's Settings → Devices for
+// a token of this device's own; every later request carries it, under the one prefix a login proxy lets through.
+// Plain Foundation, so it builds and tests on Linux.
+
+import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+
+/// A pairing code and the server it is for: what the editor's QR code holds (`tonalite://pair?server=…&code=…`), or
+/// what the person typed.
+public struct PairLink: Equatable, Sendable {
+    public let server: URL
+    public let code: String
+
+    /// From the link the QR code holds.
+    public init?(url: URL, allowLoopbackHTTP: Bool = false) {
+        guard url.scheme == "tonalite", url.host() == "pair",
+              let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
+              let server = items.first(where: { $0.name == "server" })?.value,
+              let code = items.first(where: { $0.name == "code" })?.value
+        else { return nil }
+        self.init(server: server, code: code, allowLoopbackHTTP: allowLoopbackHTTP)
+    }
+
+    /// From what was typed: the server's address (`photos.example.com` is taken as HTTPS) and the code.
+    public init?(server: String, code: String, allowLoopbackHTTP: Bool = false) {
+        guard let url = PairLink.serverURL(server, allowLoopbackHTTP: allowLoopbackHTTP) else { return nil }
+        let code = code.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard code.count == 32, code.allSatisfy(\.isHexDigit) else { return nil }
+        self.server = url
+        self.code = code
+    }
+
+    /// The server's address as requests are made to it: HTTPS only (the server refuses a phone over plain HTTP), no
+    /// path, query or credentials. Plain HTTP to this machine only when allowed, for development.
+    public static func serverURL(_ text: String, allowLoopbackHTTP: Bool = false) -> URL? {
+        var text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        while text.hasSuffix("/") { text.removeLast() }
+        if !text.contains("://") { text = "https://" + text }
+        guard let c = URLComponents(string: text), let host = c.host, !host.isEmpty,
+              c.user == nil, c.password == nil, c.query == nil, c.fragment == nil, c.path.isEmpty
+        else { return nil }
+        let loopback = ["127.0.0.1", "localhost", "::1"].contains(host)
+        guard c.scheme == "https" || (c.scheme == "http" && loopback && allowLoopbackHTTP) else { return nil }
+        var clean = URLComponents()
+        clean.scheme = c.scheme
+        clean.host = host
+        clean.port = c.port
+        return clean.url
+    }
+}
+
+/// What the server says it offers this device: `GET /api/device/capabilities`.
+public struct Capabilities: Codable, Equatable, Sendable {
+    public struct Device: Codable, Equatable, Sendable {
+        public let id: String
+        public let name: String
+        public let grants: [String]
+    }
+    public struct Limits: Codable, Equatable, Sendable {
+        /// Bytes.
+        public let upload: Int64
+        public let device: Int64
+        public let keepDays: Int
+    }
+    public let server: String
+    public let version: String
+    /// The server's modules (tonality-editor's docs/MODULES.md): `masks`, `depth`, …
+    public let modules: [String]
+    public let device: Device
+    public let limits: Limits
+
+    public func has(_ module: String) -> Bool { modules.contains(module) }
+}
+
+/// A paired device's token and who it is, as `POST /api/device/pair` answers.
+public struct Paired: Codable, Equatable, Sendable {
+    public let deviceId: String
+    /// Shown once. Kept in the Keychain, never in a file.
+    public let token: String
+
+    public init(deviceId: String, token: String) {
+        self.deviceId = deviceId
+        self.token = token
+    }
+}
+
+public enum ServerError: Error, Equatable, Sendable, CustomStringConvertible {
+    /// The server answered, and said no: its own sentence.
+    case refused(status: Int, message: String)
+    /// The server couldn't be reached.
+    case unreachable(String)
+    /// It answered with something that isn't Tonalité's answer.
+    case notTonalite
+
+    /// The token is no longer good: the device was removed in Settings → Devices.
+    public var unpaired: Bool { if case .refused(401, _) = self { true } else { false } }
+
+    public var description: String {
+        switch self {
+        case let .refused(_, message): message
+        case let .unreachable(why): "Couldn’t reach your server: \(why)"
+        case .notTonalite: "That address answered, but not as a Tonalité server with the Devices module."
+        }
+    }
+}
+
+/// Requests to a paired server. Stateless: the app keeps the address and the token.
+public struct ServerClient: Sendable {
+    public static let prefix = "/api/device/"
+    private let session: URLSession
+
+    public init(session: URLSession = .shared) {
+        self.session = session
+    }
+
+    /// Trades a pairing code for this device's token. The code works once, for ten minutes.
+    public func pair(_ link: PairLink, name: String) async throws -> Paired {
+        var request = URLRequest(url: link.server.appending(path: "api/device/pair"))
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(["code": link.code, "name": name])
+        return try await decode(send(request))
+    }
+
+    public func capabilities(server: URL, token: String) async throws -> Capabilities {
+        try await decode(send(authorized(server, "capabilities", token: token)))
+    }
+
+    /// Unpaired on the phone: removed on the server too.
+    public func forget(server: URL, token: String) async throws {
+        var request = authorized(server, "self", token: token)
+        request.httpMethod = "DELETE"
+        _ = try await send(request)
+    }
+
+    private func authorized(_ server: URL, _ path: String, token: String) -> URLRequest {
+        var request = URLRequest(url: server.appending(path: "api/device/" + path))
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        return request
+    }
+
+    private func send(_ request: URLRequest) async throws -> Data {
+        var request = request
+        request.timeoutInterval = 20
+        let data: Data, response: URLResponse
+        do {
+            (data, response) = try await session.data(for: request)
+        } catch {
+            throw ServerError.unreachable(error.localizedDescription)
+        }
+        guard let http = response as? HTTPURLResponse else { throw ServerError.notTonalite }
+        guard (200..<300).contains(http.statusCode) else {
+            let text = String(decoding: data.prefix(500), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            let isSentence = !text.isEmpty && !text.hasPrefix("<") && !text.hasPrefix("{")
+            if http.statusCode == 404 { throw ServerError.notTonalite }
+            throw ServerError.refused(status: http.statusCode, message: isSentence ? text : "Your server answered \(http.statusCode).")
+        }
+        return data
+    }
+
+    private func decode<T: Decodable>(_ data: Data) throws -> T {
+        do { return try JSONDecoder().decode(T.self, from: data) } catch { throw ServerError.notTonalite }
+    }
+}

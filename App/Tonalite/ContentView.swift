@@ -197,6 +197,7 @@ struct ContentView: View {
         }
         .font(.caption)
         .lineLimit(1)
+        .accessibilityIdentifier("status")
     }
 
     // MARK: Photo
@@ -223,10 +224,12 @@ struct ContentView: View {
         return ZStack(alignment: .topTrailing) {
             Color.clear
             if clean {
-                Button("Show the tools and what was on the photo", systemImage: "viewfinder") { setClean(false) }
-                    .controlButton(.overPhoto)
-                    .opacity(0.5)
-                    .padding(8)
+                // Faint inside the label: `.opacity` on the button itself left it deaf to taps (found by the crawler).
+                Button { setClean(false) } label: {
+                    Label("Show the tools and what was on the photo", systemImage: "viewfinder").opacity(0.5)
+                }
+                .controlButton(.overPhoto)
+                .padding(8)
             } else {
                 HStack(alignment: .top, spacing: 8) {
                     if model.showHistogram {
@@ -389,18 +392,25 @@ struct ToolSheet: View {
         HStack(spacing: 4) {
             ForEach(tool.group.tools) { t in
                 let on = t == tool
-                Button(t.label) { tool = t }
-                    .font(.subheadline)
-                    .foregroundStyle(on ? Color.fg : Color.fg2)
-                    .padding(.horizontal, 12)
-                    .frame(height: Metrics.control)
-                    .background {
-                        RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous)
-                            .fill(on ? Color.pickGround : Color.clear)
-                            .strokeBorder(on ? Color.pick : Color.clear, lineWidth: 1)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(on ? .isSelected : [])
+                Button { tool = t } label: {
+                    Text(t.label)
+                        .font(.subheadline)
+                        .foregroundStyle(on ? Color.fg : Color.fg2)
+                        .padding(.horizontal, 12)
+                        .frame(height: Metrics.control)
+                        .background {
+                            RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous)
+                                .fill(on ? Color.pickGround : Color.clear)
+                                .strokeBorder(on ? Color.pick : Color.clear, lineWidth: 1)
+                        }
+                        // Drawn at the control height, answering to 44 points (the style guide's "Size").
+                        .padding(.vertical, 4)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .padding(.vertical, -4)
+                .accessibilityAddTraits(on ? .isSelected : [])
+                .accessibilityIdentifier("tab.\(t.rawValue)")
             }
         }
     }
@@ -428,6 +438,7 @@ struct ToolStrip: View {
             } label: {
                 VStack(spacing: 4) {
                     Image(systemName: g.symbol)
+                        .accessibilityHidden(true)
                         .font(.system(size: 22))
                         .frame(width: 48, height: 32)
                         .background {
@@ -442,6 +453,7 @@ struct ToolStrip: View {
             }
             .buttonStyle(.plain)
             .accessibilityAddTraits(on ? .isSelected : [])
+            .accessibilityIdentifier("group.\(g.rawValue)")
         }
         return Group {
             if vertical {

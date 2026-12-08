@@ -25,11 +25,12 @@ SwiftUI.*
 | Web (`web/src/`) | iOS (`App/Tonalite/`) | State |
 |---|---|---|
 | `routes/+page.svelte` (Home: Recent, folders) | `HomeView.swift`, `RecentStore.swift` | Recent as a grid with each edit's thumbnail. Missing: selecting several, batch copy and export. Folders are the Photos library. |
-| `routes/settings/+page.svelte`, `lib/settings.ts` | `SettingsView.swift`, `AppSettings.swift` | Output space, clipping warnings, hand. Missing: the server (pairing), models, Immich (not on a phone). |
+| `routes/settings/+page.svelte`, `lib/settings.ts` | `SettingsView.swift`, `AppSettings.swift` | Output space, clipping warnings, hand, then Your server. Missing: models, Immich (not on a phone). |
+| `lib/modules/devices/Devices.svelte` (the server's Settings → Devices) | `ServerSettings.swift`, `YourServer.swift`, TonaliteKit `Server` | The phone's half: the QR code's `tonalite://pair` link, or the address and code typed; the token in the Keychain; the server's state; unpair. |
 | `routes/help/glossary/` and `lib/glossary/` | `GlossaryView.swift`, `Resources/glossary.json` | All 40 entries with their formulas, from `dev/sync-from-web`. |
 | `lib/ui/kit/Info.svelte` | `InfoButton` (`SettingsView.swift`) | In Settings, View and Match the camera. Missing: on each tool's sliders. |
 | `lib/ui/kit/Chip.svelte` | `.chip()` (`Style.swift`) | Done. |
-| `lib/ui/kit/Button.svelte`, `IconButton.svelte` | `.controlButton()` (`Style.swift`) | Done. |
+| `lib/ui/kit/Button.svelte`, `IconButton.svelte` | `.controlButton()` (`Style.swift`) | Done: quiet, panel (secondary), primary, over the photo. |
 | `lib/surfaces/phone/TopBar.svelte` | `ContentView.swift` (`topBar`) | Back, name and status line, undo, redo, export. |
 | `lib/editor/StatusLine.svelte`, `save-status.ts` | `ContentView.swift`, `EditorModel.status` | "Unsaved", "Saving…", "Saved". |
 | `lib/surfaces/phone/OnPhoto.svelte` | `ContentView.swift` (`onPhoto`) | The column (photo alone, histogram, loupe, View) and the histogram beside it. |
@@ -53,6 +54,10 @@ SwiftUI.*
 | `tools/crop`, `presence`, `lut`, `mono`, `depth`, `detail`, `retouch`, `lens`, `masks` | — | Not started: each with its engine step (docs/DESIGN.md, "Milestones"). |
 | `lib/modules/masks` (model masks) | — | From the user's server first (docs/DESIGN.md, "Your own server"). |
 | `lib/modules/immich`, `intake`, `copies`, `film`, `luts`, `proof` | — | Later; Immich and intake are the server's. |
+
+## Tools
+
+- `web/scripts/crawl.mjs`: `App/TonaliteCrawl` and `dev/crawl` (docs/CRAWL.md), an XCUITest bundle.
 
 ## Not ported
 

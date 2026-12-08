@@ -36,6 +36,10 @@ struct HistogramView: View {
                     context.fill(path, with: .color(colour))
                 }
             }
+            .accessibilityElement()
+            .accessibilityLabel("Histogram")
+            .accessibilityValue(summary)
+            .accessibilityIdentifier("histogram")
             HStack {
                 corner(low: true)
                 Spacer()
@@ -47,6 +51,13 @@ struct HistogramView: View {
         .background(Color.ground.opacity(0.4), in: .rect(cornerRadius: 8))
         .clipShape(.rect(cornerRadius: 8))
         .environment(\.colorScheme, .dark)
+    }
+
+    /// What the histogram says, in words: where the pixels are, or that none are counted yet.
+    private var summary: String {
+        guard let data, data.total > 0 else { return "Nothing counted yet" }
+        let share = { (n: UInt32) in Int((Double(n) / Double(data.total) * 100).rounded()) }
+        return "\(share(data.atBlack)) % at black, \(share(data.atWhite)) % at white"
     }
 
     /// A small triangle: lit when some pixels are clipped, coloured when their marking is on.

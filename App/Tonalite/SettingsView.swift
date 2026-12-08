@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
 // Settings, as Tonalité's page (tonality-editor, web/src/routes/settings/+page.svelte): the output space, the clipping
-// warnings a photo starts with, and the hand. Saved as they change.
+// warnings a photo starts with, and the hand. Saved as they change. Then the phone's own: the server it is paired with
+// (ServerSettings.swift), where the web page has Settings → Devices on the server's side.
 
 import Export
 import SwiftUI
@@ -38,6 +39,7 @@ struct SettingsView: View {
                         choice(settings.hand == .left, "Left-handed", "Strip on the left") { settings.hand = .left }
                     }
                 }
+                YourServerSection()
             }
             .padding(16)
         }
@@ -91,8 +93,11 @@ struct InfoButton: View {
         Button {
             open = true
         } label: {
+            // As Tonalité's: a small mark, answering to a 44-point touch around it.
             Image(systemName: "info.circle").font(.footnote).foregroundStyle(Color.fg2)
-                .frame(minWidth: 28, minHeight: 28)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+                .padding(-8)
         }
         .buttonStyle(.plain)
         .accessibilityLabel("About \(label)")

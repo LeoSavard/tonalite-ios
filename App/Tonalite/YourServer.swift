@@ -1,0 +1,150 @@
+// SPDX-License-Identifier: Apache-2.0
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+// The user's own Tonalité server, paired (docs/DESIGN.md, "Your own server"): the address and this device's id kept in
+// the app's settings, the token in the Keychain, on this device only. The server's side of the same pairing is
+// tonality-editor's web/src/lib/modules/devices/Devices.svelte (Settings → Devices) and crates/api/src/devices.rs.
+
+import Foundation
+import Observation
+import Security
+import Server
+
+@MainActor @Observable
+final class YourServer {
+    static let shared = YourServer()
+
+    struct Pairing: Codable, Equatable {
+        var server: URL
+        var deviceId: String
+        var name: String
+        var pairedAt: Date
+    }
+
+    enum State: Equatable {
+        case notPaired
+        case checking
+        case ready(Capabilities)
+        case unreachable(String)
+        /// Removed in the server's Settings → Devices: its token no longer works.
+        case removed
+    }
+
+    private(set) var pairing: Pairing?
+    private(set) var state: State = .notPaired
+    /// A link opened from the editor's QR code, waiting for the person to say yes: a link never pairs on its own.
+    var offered: PairLink?
+
+    /// Plain HTTP to this machine, for a development server in the simulator. Never in a release.
+    static var allowLoopbackHTTP: Bool {
+        #if DEBUG
+        true
+        #else
+        false
+        #endif
+    }
+
+    private let client = ServerClient()
+    private static let key = "yourServer"
+
+    private init() {
+        if let data = UserDefaults.standard.data(forKey: Self.key),
+           let saved = try? JSONDecoder().decode(Pairing.self, from: data),
+           Keychain.token(for: saved.deviceId) != nil {
+            pairing = saved
+        }
+    }
+
+    /// `tonalite://pair?server=…&code=…`, from the camera or a link: offered, not paired.
+    func open(_ url: URL) -> Bool {
+        guard let link = PairLink(url: url, allowLoopbackHTTP: Self.allowLoopbackHTTP) else { return false }
+        offered = link
+        return true
+    }
+
+    /// Trades the code for this device's token. A server paired before is unpaired first.
+    func pair(_ link: PairLink, name: String) async throws {
+        let paired = try await client.pair(link, name: name)
+        if let old = pairing { await forget(old) }
+        try Keychain.save(paired.token, for: paired.deviceId)
+        pairing = Pairing(server: link.server, deviceId: paired.deviceId, name: name, pairedAt: .now)
+        save()
+        await refresh()
+    }
+
+    /// Asks the server what it offers this device.
+    func refresh() async {
+        guard let pairing, let token = Keychain.token(for: pairing.deviceId) else {
+            state = .notPaired
+            return
+        }
+        state = .checking
+        do {
+            state = .ready(try await client.capabilities(server: pairing.server, token: token))
+        } catch let error as ServerError where error.unpaired {
+            state = .removed
+        } catch {
+            state = .unreachable("\(error)")
+        }
+    }
+
+    /// Forgotten here and, if it can be reached, on the server too.
+    func unpair() async {
+        guard let pairing else { return }
+        await forget(pairing)
+        self.pairing = nil
+        save()
+        state = .notPaired
+    }
+
+    private func forget(_ pairing: Pairing) async {
+        if let token = Keychain.token(for: pairing.deviceId) {
+            try? await client.forget(server: pairing.server, token: token)
+        }
+        Keychain.delete(pairing.deviceId)
+    }
+
+    private func save() {
+        if let pairing, let data = try? JSONEncoder().encode(pairing) {
+            UserDefaults.standard.set(data, forKey: Self.key)
+        } else {
+            UserDefaults.standard.removeObject(forKey: Self.key)
+        }
+    }
+}
+
+/// The device token, as a generic password: readable after the first unlock (uploads will run in the background),
+/// and never leaving this device, in a backup or iCloud Keychain. Each device pairs on its own.
+enum Keychain {
+    private static let service = "com.leosavard.tonalite.server"
+
+    private static func query(_ account: String) -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword,
+         kSecAttrService as String: service,
+         kSecAttrAccount as String: account]
+    }
+
+    static func save(_ token: String, for account: String) throws {
+        delete(account)
+        var add = query(account)
+        add[kSecValueData as String] = Data(token.utf8)
+        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        let status = SecItemAdd(add as CFDictionary, nil)
+        guard status == errSecSuccess else {
+            throw NSError(domain: NSOSStatusErrorDomain, code: Int(status),
+                          userInfo: [NSLocalizedDescriptionKey: "Couldn’t keep the server’s token in the Keychain (\(status))."])
+        }
+    }
+
+    static func token(for account: String) -> String? {
+        var read = query(account)
+        read[kSecReturnData as String] = true
+        read[kSecMatchLimit as String] = kSecMatchLimitOne
+        var item: CFTypeRef?
+        guard SecItemCopyMatching(read as CFDictionary, &item) == errSecSuccess, let data = item as? Data else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    static func delete(_ account: String) {
+        SecItemDelete(query(account) as CFDictionary)
+    }
+}

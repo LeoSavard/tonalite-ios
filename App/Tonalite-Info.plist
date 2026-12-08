@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyLists-1.0.dtd">
+<!-- SPDX-License-Identifier: Apache-2.0. Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+The keys build settings can't carry; Xcode adds the rest (GENERATE_INFOPLIST_FILE). `tonalite://pair` opens the app
+from the server editor's pairing QR code (ServerSettings.swift). -->
+<plist version="1.0">
+<dict>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.leosavard.tonalite.pair</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>tonalite</string>
+			</array>
+		</dict>
+	</array>
+</dict>
+</plist>

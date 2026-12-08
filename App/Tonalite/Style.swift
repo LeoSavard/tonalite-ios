@@ -54,10 +54,11 @@ enum Metrics {
     static let cardRadius: CGFloat = 10
 }
 
-/// A button of the control height. `quiet` in a bar; `panel` on a sheet; `overPhoto` on the photo, letting it through.
+/// A button of the control height. `quiet` in a bar; `panel` on a sheet; `overPhoto` on the photo, letting it through;
+/// `primary` the one strong action on a screen (web/src/lib/ui/kit/Button.svelte's variants).
 /// `chip` is Tonalité's Chip (web/src/lib/ui/kit/Chip.svelte): a word, 12 points either side, on one line.
 struct ControlButtonStyle: ButtonStyle {
-    enum Tone { case quiet, panel, overPhoto }
+    enum Tone { case quiet, panel, overPhoto, primary }
     var tone: Tone = .panel
     var pressed = false
     var chip = false
@@ -65,7 +66,7 @@ struct ControlButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.subheadline)
+            .font(tone == .primary ? .subheadline.weight(.medium) : .subheadline)
             .labelStyle(TonaliteIconLabelStyle())
             .lineLimit(1)
             .fixedSize(horizontal: chip, vertical: false)
@@ -81,6 +82,7 @@ struct ControlButtonStyle: ButtonStyle {
                     case .quiet: Color.clear
                     case .panel: shape.fill(Color.raised).strokeBorder(Color.line, lineWidth: 1)
                     case .overPhoto: shape.fill(Color.ground.opacity(0.55)).background(.ultraThinMaterial, in: shape)
+                    case .primary: shape.fill(Color.pickGround).strokeBorder(Color.pick, lineWidth: 1)
                     }
                 }
             }
@@ -91,10 +93,12 @@ struct ControlButtonStyle: ButtonStyle {
     }
 }
 
-/// An icon at the guide's size; with a title, the word beside it.
+/// An icon at the guide's size, its title kept as its name (what VoiceOver says, rather than the symbol's own name).
 struct TonaliteIconLabelStyle: LabelStyle {
     func makeBody(configuration: Configuration) -> some View {
-        configuration.icon.font(.system(size: Metrics.icon, weight: .regular))
+        Label(configuration)
+            .labelStyle(.iconOnly)
+            .font(.system(size: Metrics.icon, weight: .regular))
     }
 }
 

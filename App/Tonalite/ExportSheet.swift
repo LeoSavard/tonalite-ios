@@ -97,6 +97,7 @@ struct ExportSheet: View {
             .foregroundStyle(Color.ground)
             .background(Color.fg, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             .buttonStyle(.plain)
+            .accessibilityIdentifier("export.start")
         inPhotos
     }
 

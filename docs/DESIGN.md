@@ -64,6 +64,7 @@ flowchart LR
 | `Match` | Match the camera (Tonalité's): a RAW's look fitted to the camera's rendering with the editor's own controls; plain arithmetic, the renders handed in | Started |
 | `History` | Each photo's edit history (a tree of versions, Tonalité's folding rules, summaries) and the app's store of it (a JSON file per photo in Application Support) | Started |
 | `Neural` | Vision requests and Core ML models, producing masks as textures | Not started |
+| `Server` | The user's own Tonalité server: the pairing link, pairing, capabilities, unpairing (plain Foundation, tested on Linux with a stand-in `URLProtocol`) | Started: pairing |
 
 ## Milestones
 
@@ -78,7 +79,8 @@ flowchart LR
 
 ## Your own server
 
-*Decided 2026-12-07: optional, helper mode first, paired with device tokens. Not built yet. The server's side: tonality-editor's
+*Decided 2026-12-07: optional, helper mode first, paired with device tokens. Built so far: pairing, on both sides
+(2026-12-07). Next: masks from the server (claims, uploads, masks), then exports. The server's side: tonality-editor's
 docs/DEVICES.md.*
 
 The app is complete on its own. A user who runs Tonalité (LeoSavard/tonality-editor) can pair it, and the app then
@@ -128,7 +130,15 @@ reach a server behind the user's own domain. So the server gets a `devices` modu
 - **Without a domain**, the same token works over a tailnet.
 
 **On the phone.**
-- **Settings → Your server.** Scan the code, Wi-Fi only (on by default), what it may send, and the server's state.
+- **Settings → Your server.** The server's address, this iPhone's name there, and the server's state (`Server`'s
+  `capabilities`); check again, unpair (which removes it on the server too, `DELETE /api/device/self`). Wi-Fi only
+  (on by default) and what it may send come with the first upload.
+- **Pairing.** The editor's QR code holds a link, `tonalite://pair?server=…&code=…`: the iPhone's camera reads it and
+  opens the app, which asks before it pairs ("Pair with photos.example.com?"), so a link alone never pairs. Or the
+  address and code are typed in Settings → Your server. HTTPS only; plain HTTP to this machine in debug builds, for
+  a development server. The token goes in the Keychain (`AfterFirstUnlockThisDeviceOnly`: never in a backup or iCloud
+  Keychain); the address and the device's id in the app's settings. Code: `YourServer.swift`, `ServerSettings.swift`,
+  and TonaliteKit's `Server`.
 - **Offers follow the server.** The app offers a server feature only when the server's capabilities list its
   module ("Sky (from your server)").
 - **Background transfers.** Uploads and downloads use a background `URLSession`, so they go on while the app is

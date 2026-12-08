@@ -77,6 +77,8 @@ enum Tool: String, CaseIterable, Identifiable {
 struct Adjustment: Identifiable {
     let id: String
     let label: String
+    /// What VoiceOver says, where the label leans on what is drawn beside it ("Luminance" under a wheel's name).
+    var spoken: String?
     var range: ClosedRange<Double> = -100...100
     var step = 1.0
     var bipolar = true
@@ -161,7 +163,9 @@ struct Adjustment: Identifiable {
 
     static func gradeLuminance(_ wheel: WritableKeyPath<ColorGrading, GradeWheel>, name: String) -> Adjustment {
         let base: WritableKeyPath<EditRecipe, ColorGrading> = \.grading
-        return Adjustment("grade-\(name)-luminance", "Luminance", base.appending(path: wheel.appending(path: \.luminance)))
+        var a = Adjustment("grade-\(name)-luminance", "Luminance", base.appending(path: wheel.appending(path: \.luminance)))
+        a.spoken = "\(name) luminance"
+        return a
     }
 
     static var blending: Adjustment { Adjustment(

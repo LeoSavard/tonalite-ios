@@ -42,6 +42,7 @@ struct Glossary: Decodable {
 struct GlossaryView: View {
     @State private var path: [Glossary.Entry] = []
     var start: String?
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -51,13 +52,15 @@ struct GlossaryView: View {
                         .font(.subheadline).foregroundStyle(Color.fg2)
                         .listRowBackground(Color.clear)
                 }
-                ForEach(sorted) { e in
+                ForEach(Array(sorted.enumerated()), id: \.element.id) { i, e in
                     NavigationLink(value: e) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(e.term).foregroundStyle(Color.fg)
                             Text(e.short).font(.caption).foregroundStyle(Color.fg2)
                         }
+                        .accessibilityElement(children: .combine)
                     }
+                    .accessibilityIdentifier("glossary.\(i)")
                     .listRowBackground(Color.panel)
                 }
             }
@@ -65,6 +68,9 @@ struct GlossaryView: View {
             .background(Color.ground)
             .navigationTitle("Glossary")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
+            }
             .navigationDestination(for: Glossary.Entry.self) { e in
                 GlossaryEntryView(entry: e) { id in
                     if let next = Glossary.shared?.entry(id) { path.append(next) }
@@ -89,10 +95,11 @@ struct GlossaryEntryView: View {
     @State private var page: WebPage?
 
     var body: some View {
-        Group {
+        // Not an empty Group: one that holds nothing never appears, and the page would never load.
+        ZStack {
+            Color.ground.ignoresSafeArea()
             if let page { WebView(page).scrollContentBackground(.hidden) }
         }
-        .background(Color.ground)
         .navigationTitle(entry.term)
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {

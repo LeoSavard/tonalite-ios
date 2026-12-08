@@ -1,0 +1,501 @@
+// SPDX-License-Identifier: Apache-2.0
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+// The crawler, as Tonalité's (tonality-editor, web/scripts/crawl.mjs): it walks the app as a person would and audits
+// what they meet on the way. Run by `dev/crawl` on the simulator; it writes report.json, report.md and screenshots to
+// the folder in TONALITE_CRAWL_OUT, and opens the photos listed (colon-separated) in TONALITE_CRAWL_PHOTOS.
+//
+// 1. Pages: Home, Settings and every Glossary entry, upright and on its side.
+// 2. The editor, per photo: time to the first picture; every group, tab and slider; the column on the photo
+//    (histogram, loupe, View, the photo alone and back); undo and redo in bursts; Export to a file; away to the Home
+//    screen and back; on its side.
+// After each step: the app still running, no "Can't open this photo", the histogram not empty; on each screen, Xcode's
+// accessibility audit (contrast, hit regions, descriptions, clipped text, traits). Never tapped: anything that
+// deletes, reverts or writes to the library (`danger`).
+
+import XCTest
+
+final class Crawl: XCTestCase {
+    @MainActor
+    func testCrawl() throws {
+        continueAfterFailure = true
+        let crawler = Crawler()
+        // Written even when a step stops the test, so what was found up to there is kept.
+        addTeardownBlock { @MainActor in try crawler.writeReport() }
+        crawler.pages()
+        for photo in crawler.photos { crawler.editor(photo) }
+    }
+}
+
+/// The owner's report (2026-12-07): leaving the photo alone must bring the tools back as they were.
+final class PhotoAlone: XCTestCase {
+    @MainActor
+    func testToolsComeBackAsTheyWere() throws {
+        let photos = (ProcessInfo.processInfo.environment["TONALITE_CRAWL_PHOTOS"] ?? "").split(separator: ":")
+        let photo = try XCTUnwrap(photos.first.map(String.init), "no photo given (TONALITE_CRAWL_PHOTOS)")
+        let app = XCUIApplication()
+        app.launchArguments = ["-TonaliteOpenFile", photo]
+        app.launch()
+        let colour = app.buttons["group.colour"]
+        XCTAssertTrue(colour.waitForExistence(timeout: 30))
+        colour.tap()
+        XCTAssertTrue(colour.isSelected)
+        app.buttons["The photo alone: hide everything on it and the tools"].tap()
+        let back = app.buttons["Show the tools and what was on the photo"]
+        XCTAssertTrue(back.waitForExistence(timeout: 3))
+        add(XCTAttachment(screenshot: XCUIScreen.main.screenshot()))
+        back.tap()
+        add(XCTAttachment(screenshot: XCUIScreen.main.screenshot()))
+        XCTAssertTrue(app.buttons["View"].waitForExistence(timeout: 3), "one tap brings the tools back")
+        XCTAssertTrue(app.buttons["group.colour"].isSelected, "the group that was open is open again")
+    }
+}
+
+@MainActor
+final class Crawler {
+    struct Problem: Codable { var at: String; var kind: String; var detail: String }
+    struct Audit: Codable { var at: String; var issues: [String] }
+    struct PhotoTiming: Codable { var photo: String; var firstPicture: Double? }
+    struct Report: Codable {
+        var started: Date
+        var photos: [PhotoTiming] = []
+        var problems: [Problem] = []
+        var audits: [Audit] = []
+        var steps = 0
+        var shots: [String] = []
+    }
+
+    let app = XCUIApplication()
+    let out: URL?
+    let photos: [String]
+    private var report = Report(started: Date())
+    private var arguments: [String] = []
+    /// Never tapped: they lose work or write outside the app (as crawl.mjs's DANGER).
+    /// "Version" is History's menu of a version, whose items include deleting.
+    private let danger = /(?i)delete|revert|remove|reset|discard|forget|add to photos|save the edit|share|^version$|panel height/
+
+    init() {
+        let env = ProcessInfo.processInfo.environment
+        out = env["TONALITE_CRAWL_OUT"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+        photos = (env["TONALITE_CRAWL_PHOTOS"] ?? "").split(separator: ":").map(String.init)
+        if let out { try? FileManager.default.createDirectory(at: out.appendingPathComponent("shots"), withIntermediateDirectories: true) }
+    }
+
+    // MARK: 1. Pages
+
+    func pages() {
+        launch([])
+        for orientation in [UIDeviceOrientation.portrait, .landscapeLeft] {
+            XCUIDevice.shared.orientation = orientation
+            let tag = orientation == .portrait ? "upright" : "on its side"
+            look("Home, \(tag)")
+            step("Settings, \(tag)") {
+                tapIfThere(app.buttons["Settings"])
+                look("Settings, \(tag)")
+                // Every choice, then back as it was.
+                for label in ["Display P3", "sRGB", "Left-handed", "Right-handed"] {
+                    tapIfThere(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", label)).firstMatch)
+                }
+                // A toggle shows as its row, named, and its knob inside it, unnamed: only a knob outside every named
+                // row is a switch with no name.
+                let switches = app.switches.allElementsBoundByIndex.filter { $0.isHittable }
+                let named = switches.filter { !$0.label.isEmpty && $0.label != "0" }
+                for toggle in switches where !named.contains(where: { $0 == toggle }) {
+                    // The knob pokes out of its row by a point or two: its centre is what counts.
+                    if !named.contains(where: { $0.frame.contains(CGPoint(x: toggle.frame.midX, y: toggle.frame.midY)) }) {
+                        problem("Settings, \(tag)", "unnamed", "a switch with no name at \(toggle.frame)")
+                    }
+                }
+                for toggle in named { toggle.tap(); toggle.tap() }
+                goBack()
+            }
+        }
+        XCUIDevice.shared.orientation = .portrait
+        step("Glossary") {
+            tapIfThere(app.buttons["Glossary"])
+            look("Glossary")
+            // The list loads its rows as they scroll in: each is found by its place, scrolling on until it is there.
+            var i = 0
+            while true {
+                let row = app.buttons["glossary.\(i)"]
+                var swipes = 0
+                while !row.exists && swipes < 6 { app.swipeUp(velocity: .slow); swipes += 1 }
+                guard row.exists else { break }
+                let name = row.label
+                row.tap()
+                let page = app.webViews.firstMatch
+                if !page.waitForExistence(timeout: 5) {
+                    problem("Glossary: \(name)", "content", "the entry's page did not appear")
+                } else if !page.staticTexts.firstMatch.waitForExistence(timeout: 5) {
+                    problem("Glossary: \(name)", "content", "the entry's page is empty")
+                }
+                if i < 3 { look("Glossary: \(name)", audit: i == 0) }
+                goBack()
+                if !app.buttons["glossary.\(i)"].waitForExistence(timeout: 3) {
+                    problem("Glossary: \(name)", "navigation", "back did not return to the list")
+                    break
+                }
+                i += 1
+            }
+            if i < 40 { problem("Glossary", "content", "\(i) entries reached, expected 40") }
+            tapIfThere(app.buttons["Close"])
+        }
+    }
+
+    // MARK: 2. The editor
+
+    func editor(_ photo: String) {
+        let name = (photo as NSString).lastPathComponent
+        let started = Date()
+        launch(["-TonaliteOpenFile", photo])
+        let histogram = app.descendants(matching: .any)["histogram"]
+        var first: Double?
+        if histogram.waitForExistence(timeout: 30), waitUntil(30, { (histogram.value as? String) != "Nothing counted yet" }) {
+            first = Date().timeIntervalSince(started)
+        } else if app.staticTexts["Can’t open this photo"].exists {
+            problem(name, "open", "Can’t open this photo")
+            report.photos.append(PhotoTiming(photo: name, firstPicture: nil))
+            return
+        } else {
+            problem(name, "open", "no picture within 30 s")
+        }
+        report.photos.append(PhotoTiming(photo: name, firstPicture: first))
+        look("\(name): opened")
+
+        // Every group, every tab, every slider moved and put back.
+        let groups = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'group.'"))
+        for g in 0..<groups.count {
+            let group = groups.element(boundBy: g)
+            guard group.exists else { continue }
+            let groupName = group.identifier
+            step("\(name): \(groupName)") {
+                if !group.isSelected { group.tap() }
+                let tabIDs = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'tab.'"))
+                    .allElementsBoundByIndex.map(\.identifier)
+                for tab in tabIDs.isEmpty ? [groupName] : tabIDs {
+                    if tab != groupName, !tap(tab, at: name) { continue }
+                    look("\(name): \(tab)", audit: photo == photos.first)
+                    sliders(in: "\(name): \(tab)")
+                    choices(in: "\(name): \(tab)")
+                }
+            }
+        }
+
+        step("\(name): undo and redo in bursts") {
+            for _ in 0..<6 { tapIfEnabled(app.buttons["Undo"]) }
+            for _ in 0..<6 { tapIfEnabled(app.buttons["Redo"]) }
+            for _ in 0..<3 { tapIfEnabled(app.buttons["Undo"]); tapIfEnabled(app.buttons["Redo"]) }
+        }
+
+        step("\(name): histogram and loupe") {
+            tap("Histogram", at: name)
+            tap("Histogram", at: name)
+            tap("Loupe", at: name)
+            let photoArea = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+            photoArea.press(forDuration: 0.05, thenDragTo: photoArea.withOffset(CGVector(dx: 60, dy: 40)))
+            look("\(name): loupe")
+            tap("Loupe", at: name)
+        }
+
+        step("\(name): the photo alone, and back") {
+            let open = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'group.' AND selected == true")).firstMatch
+            let before = open.exists ? open.identifier : nil
+            tap("The photo alone: hide everything on it and the tools", at: name)
+            look("\(name): the photo alone", audit: false)
+            tap("Show the tools and what was on the photo", at: name)
+            if !app.buttons["View"].waitForExistence(timeout: 2) {
+                problem("\(name): the photo alone", "tap", "one tap on “Show the tools” did not bring them back")
+                tap("Show the tools and what was on the photo", at: name)
+            }
+            let after = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'group.' AND selected == true")).firstMatch
+            let now = after.exists ? after.identifier : nil
+            if now != before { problem("\(name): the photo alone", "state", "the tools came back as \(now ?? "none"), not \(before ?? "none")") }
+        }
+
+        step("\(name): View") {
+            tap("View", at: name)
+            look("\(name): View")
+            choicesTapped(["Display P3", "sRGB"])
+            dismissSheet()
+        }
+
+        step("\(name): Export") {
+            tap("Export", at: name)
+            look("\(name): Export")
+            choicesTapped(["TIFF, 16-bit", "1024 px", "Display P3", "JPEG", "sRGB", "Full size"])
+            tap("export.start", at: name)
+            if !app.buttons["Export another"].waitForExistence(timeout: 60) {
+                let error = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Couldn’t'")).firstMatch
+                problem("\(name): Export", "export", error.exists ? error.label : "no file within 60 s")
+            } else {
+                look("\(name): exported", audit: false)
+            }
+            tapIfThere(app.buttons["Close"])
+        }
+
+        step("\(name): away and back") {
+            XCUIDevice.shared.press(.home)
+            sleep(2)
+            app.activate()
+            if !histogram.waitForExistence(timeout: 5) {
+                problem("\(name): away and back", "histogram", "not shown after coming back")
+            } else if !waitUntil(10, { (histogram.value as? String) != "Nothing counted yet" }) {
+                problem("\(name): away and back", "histogram", "empty after coming back")
+            }
+            look("\(name): back", audit: false)
+        }
+
+        step("\(name): on its side") {
+            XCUIDevice.shared.orientation = .landscapeLeft
+            look("\(name): on its side")
+            XCUIDevice.shared.orientation = .portrait
+        }
+
+        step("\(name): back to Home") {
+            tap("Back to Tonalité", at: name)
+            if !app.buttons["Open a photo"].waitForExistence(timeout: 5) { problem(name, "navigation", "Home did not come back") }
+        }
+    }
+
+    /// Each slider dragged a quarter of the way, back, then double-tapped to its default.
+    private func sliders(in at: String) {
+        let ids = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'slider.'"))
+            .allElementsBoundByIndex.map(\.identifier)
+        for id in ids {
+            let slider = app.descendants(matching: .any)[id]
+            // The track, low in the row: its name and value are above it.
+            guard reach(slider, down: 0.75) else {
+                problem(at, "slider", "\(id) could not be reached")
+                continue
+            }
+            let before = slider.value as? String
+            let track = slider.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75))
+            track.press(forDuration: 0.02, thenDragTo: track.withOffset(CGVector(dx: slider.frame.width * 0.25, dy: 0)))
+            guard slider.exists else {
+                problem(at, "slider", "\(id) went away when dragged")
+                alive("\(at): \(id)")
+                continue
+            }
+            let moved = slider.value as? String
+            if moved == before { problem(at, "slider", "\(slider.label) did not move (\(before ?? "?"))") }
+            track.press(forDuration: 0.02, thenDragTo: track.withOffset(CGVector(dx: -slider.frame.width * 0.25, dy: 0)))
+            track.doubleTap()
+            alive("\(at): \(slider.label)")
+        }
+    }
+
+    /// Every word button and chip on the sheet that is safe to tap.
+    private func choices(in at: String) {
+        let sheetTop = app.windows.firstMatch.frame.height * 0.45
+        // By name, not by place: a tap can add or remove buttons, and their places with them.
+        var labels: [String] = []
+        for b in app.buttons.allElementsBoundByIndex where b.exists && b.isHittable && b.isEnabled {
+            guard b.frame.minY > sheetTop, !b.identifier.hasPrefix("tab."), !b.identifier.hasPrefix("group.") else { continue }
+            let label = b.label
+            if !label.isEmpty, label.firstMatch(of: danger) == nil, !labels.contains(label) { labels.append(label) }
+        }
+        for label in labels.prefix(12) {
+            let b = app.buttons[label].firstMatch
+            guard b.exists, b.isHittable else { continue }
+            press(b)
+            dismissAlerts()
+            alive("\(at): \(label)")
+        }
+    }
+
+    private func choicesTapped(_ labels: [String]) {
+        for label in labels { tapIfThere(app.buttons[label]) }
+    }
+
+    // MARK: Checks
+
+    /// A screen: its screenshot, and Xcode's accessibility audit of it.
+    private func look(_ at: String, audit: Bool = true) {
+        alive(at)
+        // Let sheets and transitions finish: an audit mid-animation reports clipped text and contrast that aren't.
+        RunLoop.current.run(until: Date().addingTimeInterval(0.8))
+        shot(at)
+        guard audit else { return }
+        var issues: [String] = []
+        do {
+            try app.performAccessibilityAudit(for: [.contrast, .hitRegion, .sufficientElementDescription, .textClipped, .trait, .elementDetection]) { issue in
+                let element = issue.element.map { "“\($0.label.prefix(40))” (\($0.elementType.rawValue))" } ?? "a screen element"
+                issues.append("\(issue.compactDescription): \(element)")
+                return true  // noted here, not a test failure
+            }
+        } catch {
+            problem(at, "audit failed", "\(error)")
+        }
+        if !issues.isEmpty { report.audits.append(Audit(at: at, issues: issues)) }
+    }
+
+    /// The app still running and showing a photo it could open; relaunched after a crash.
+    private func alive(_ at: String) {
+        report.steps += 1
+        if app.state != .runningForeground {
+            problem(at, "crash", "the app stopped (state \(app.state.rawValue))")
+            launch(arguments)
+        } else if app.staticTexts["Can’t open this photo"].exists {
+            problem(at, "open", app.staticTexts.element(boundBy: 1).label)
+        }
+    }
+
+    private func step(_ at: String, _ action: () -> Void) {
+        action()
+        alive(at)
+    }
+
+    private func problem(_ at: String, _ kind: String, _ detail: String) {
+        report.problems.append(Problem(at: at, kind: kind, detail: String(detail.prefix(400))))
+    }
+
+    private func shot(_ at: String) {
+        let png = XCUIScreen.main.screenshot().pngRepresentation
+        let file = String(format: "%03d-", report.shots.count) + at.map { $0.isLetter || $0.isNumber ? String($0) : "-" }.joined() + ".png"
+        report.shots.append(file)
+        if let out { try? png.write(to: out.appendingPathComponent("shots").appendingPathComponent(file)) }
+    }
+
+    // MARK: Driving
+
+    private func launch(_ args: [String]) {
+        arguments = args
+        app.terminate()
+        app.launchArguments = args
+        app.launch()
+    }
+
+    /// Taps the button named `id` (its label or identifier); one that is not there is a problem, not a stop.
+    @discardableResult
+    private func tap(_ id: String, at: String) -> Bool {
+        let button = app.buttons[id].firstMatch
+        guard button.waitForExistence(timeout: 3), button.isHittable else {
+            problem(at, "missing", "no “\(id)” to tap")
+            return false
+        }
+        press(button)
+        return true
+    }
+
+    private func tapIfThere(_ element: XCUIElement) {
+        if element.waitForExistence(timeout: 2), element.isHittable { press(element) }
+    }
+
+    private func tapIfEnabled(_ element: XCUIElement) {
+        if element.exists, element.isEnabled, element.isHittable { press(element) }
+    }
+
+    /// A tap where the element is, which can't end the crawl: an element that stopped being tappable after it was
+    /// checked (an alert came, a sheet moved) is a missed tap, not the end of the walk.
+    private func press(_ element: XCUIElement) {
+        element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    }
+
+    /// Back one page: the top page's back button, or, where iOS's glass button gives no point to tap, the swipe
+    /// from the left edge a person can make.
+    private func goBack() {
+        if let back = app.buttons.matching(identifier: "BackButton").allElementsBoundByIndex.last(where: { $0.isHittable }) {
+            back.tap()
+            return
+        }
+        let window = app.windows.firstMatch
+        window.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5))
+            .press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5)))
+    }
+
+    /// Whether the point of `element` a touch would land on (`down`, from its top, 0…1) is on the sheet: below the
+    /// tabs (the tools scroll under them, and a touch there lands on a tab) and clear of the tool strip under it.
+    private func onSheet(_ element: XCUIElement, down: CGFloat = 0.5) -> Bool {
+        guard element.exists, element.isHittable else { return false }
+        let y = element.frame.minY + element.frame.height * down
+        let tabs = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'tab.'")).firstMatch
+        if tabs.exists, y < tabs.frame.maxY + 4 { return false }
+        let strip = app.buttons["group.rendering"]
+        guard strip.exists, strip.frame.width < strip.frame.height * 2 else { return true }
+        return strip.frame.minY > app.windows.firstMatch.frame.height / 2 ? element.frame.maxY < strip.frame.minY - 2 : true
+    }
+
+    /// Scrolls the tool sheet up a little, in the strip beside the tools that always scrolls (Settings' hand).
+    /// The drag starts in the tools, between the tabs and the strip: the strip's bar reaches well above its buttons,
+    /// and a drag that starts on it scrolls nothing. (SwiftUI's scroll view isn't a scroll view to XCUITest.)
+    private func scrollSheet(back: Bool = false) {
+        let window = app.windows.firstMatch
+        let strip = app.buttons["group.rendering"]
+        let tabs = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'tab.'")).firstMatch
+        let bottom = strip.exists ? strip.frame.minY - 40 : window.frame.height * 0.8
+        let top = tabs.exists ? tabs.frame.maxY + 8 : bottom - 120
+        let span = max(bottom - top, 60)
+        let from = window.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: window.frame.width - 20, dy: top + span * (back ? 0.2 : 0.8)))
+        // Slowly, and held at the end: a quick drag flings the tools past the one wanted.
+        from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: span * (back ? 0.6 : -0.6))),
+                   withVelocity: XCUIGestureVelocity(150), thenHoldForDuration: 0.3)
+    }
+
+    /// Scrolls the tool sheet until `element` is in view: on, or back when it is above the tabs, or not there at all
+    /// (a lazy grid drops what has scrolled far out of view). Gives up when a scroll moves nothing.
+    private func reach(_ element: XCUIElement, down: CGFloat = 0.5) -> Bool {
+        let tabs = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'tab.'")).firstMatch
+        var back = 0
+        while !element.exists, back < 8 {
+            scrollSheet(back: true)
+            back += 1
+        }
+        for _ in 0..<16 {
+            guard element.exists else { return false }
+            if onSheet(element, down: down) { return true }
+            let before = element.frame.minY
+            // Scrolled past, under the tabs: back.
+            let y = element.frame.minY + element.frame.height * down
+            scrollSheet(back: tabs.exists && y < tabs.frame.maxY + 4)
+            if element.frame.minY == before { break }
+        }
+        return onSheet(element, down: down)
+    }
+
+    private func dismissSheet() {
+        app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)).tap()
+    }
+
+    private func dismissAlerts() {
+        for alert in app.alerts.allElementsBoundByIndex { alert.buttons.allElementsBoundByIndex.last?.tap() }
+        if app.sheets.count > 0 { app.sheets.firstMatch.buttons.allElementsBoundByIndex.last?.tap() }
+    }
+
+    private func waitUntil(_ seconds: Double, _ condition: () -> Bool) -> Bool {
+        let end = Date().addingTimeInterval(seconds)
+        while Date() < end {
+            if condition() { return true }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        }
+        return condition()
+    }
+
+    // MARK: The report
+
+    func writeReport() throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        let json = try encoder.encode(report)
+        var md = "# Crawl\n\n\(report.steps) steps, \(report.photos.count) photos, \(report.problems.count) problems, "
+        md += "\(report.audits.reduce(0) { $0 + $1.issues.count }) accessibility issues.\n\n"
+        if !report.photos.isEmpty {
+            md += "## Time to the first picture\n\n"
+            for p in report.photos { md += "- \(p.photo): \(p.firstPicture.map { String(format: "%.1f s", $0) } ?? "never")\n" }
+            md += "\n"
+        }
+        md += "## Problems\n\n" + (report.problems.isEmpty ? "None.\n" : report.problems.map { "- **\($0.kind)** at \($0.at): \($0.detail)\n" }.joined())
+        md += "\n## Accessibility\n\n"
+        for a in report.audits {
+            md += "### \(a.at)\n\n" + a.issues.map { "- \($0)\n" }.joined() + "\n"
+        }
+        if let out {
+            try json.write(to: out.appendingPathComponent("report.json"))
+            try Data(md.utf8).write(to: out.appendingPathComponent("report.md"))
+        }
+        let attachment = XCTAttachment(string: md)
+        attachment.name = "report.md"
+        attachment.lifetime = .keepAlways
+        XCTContext.runActivity(named: "Crawl report") { $0.add(attachment) }
+    }
+}
