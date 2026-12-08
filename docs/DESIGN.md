@@ -173,13 +173,23 @@ What is not Tonalité's: on an HDR screen (headroom H over SDR white) the should
 log2(H) stops, the user's curve continues past 1 at slope 1, and a developed file keeps what it holds above white.
 At H = 1 it is exactly Tonalité's rendering. This, and the export's HDR headroom (two stops), are **placeholders**
 until the owner chooses by eye from an A/B on real photos. Not yet ported: Highlights by region (it needs the
-local-contrast map), Texture, Clarity, Dehaze, masks, black and white, film, lens corrections; Tonalité's baseline
-exposure for RAWs (1.15 EV) is not applied yet, pending a look at CIRAWFilter's own baseline on the device. A changed
+local-contrast map), Texture, Clarity, Dehaze, masks, black and white, film, lens corrections. Baseline exposure: a DNG's
+own `BaselineExposure` is applied by `CIRAWFilter`, as Tonalité applies it (an iPhone 17 Pro ProRAW says 0.83 EV, and
+the iPhone's default rendering of it matches the web editor's: median 0.039 against 0.036, encoded). Tonalité's
+stand-in for files that say nothing (1.15 EV) is not applied yet, pending a camera RAW to measure. A changed
 curve is a new process number: saved edits keep rendering with the process they name.
 
 Saving renders the full image in one piece for now (three half-float copies of it: about 1.2 GB for 48 MP). Tiled
 rendering, as planned above, replaces this if the iPhone's memory limit is reached.
 
 ## Open questions for the owner
+
+- **ProRAW's own tone map.** Apple's ProRAW carries a local tone map (DNG's ProfileGainTableMap) that Photos applies and
+  Tonalité's web editor doesn't read: without it a backlit ProRAW is far darker than in Photos (the owner's report,
+  2026-12-07: median 0.04 against Photos' 0.25). Applied in the linear light before the develop (`CIRAWFilter`'s
+  `localToneMapAmount`), Tonalité's default rendering comes within ΔE 2.6 of the camera's, 1.6 after Match the camera,
+  against 19.0 and 9.2 without. View → ProRAW tone map is the A/B on the device, off by default (the web's rendering);
+  for every ProRAW, saving and exporting included. If the owner keeps it on, the web editor needs the same map read
+  from the DNG (the DNG 1.6 specification), so the two render alike.
 
 - The app's public name and bundle identifier (placeholder: `com.leosavard.tonalite`).

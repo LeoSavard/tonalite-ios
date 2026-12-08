@@ -37,10 +37,11 @@ SwiftUI.*
 | `lib/surfaces/phone/ToolSheet.svelte` | `ToolSheet` (`ContentView.swift`) | Tabs, the hand's scrolling strip, the resizable sheet. |
 | `lib/surfaces/phone/ToolStrip.svelte` | `ToolStrip` (`ContentView.swift`) | Rendering, Light, Colour, History. The other groups come with their tools. |
 | `EditorSurface.svelte` (`setClean`) | `ContentView.setClean` | The tools come back as they were. |
-| `lib/editor/ViewControls.svelte` | `ViewSheet.swift` | Match the camera, output space. Missing: focus peaking, split, the camera's rendering, soft proof, AF point. |
+| `lib/editor/ViewControls.svelte` | `ViewSheet.swift` | Match the camera, output space; for a ProRAW, its own tone map (the owner's A/B, docs/DESIGN.md: not on the web). Missing: focus peaking, split, the camera's rendering, soft proof, AF point. |
+| `lib/editor/viewport.ts`, the photo's gestures in `editor.svelte.ts`, the zoom readout in `PhotoView.svelte` | TonaliteKit `Render/Viewport.swift`, `PhotoGestures.swift` | Pinch (fit to 16×), a finger pans while zoomed, double tap 100 % and back, the "N %" readout. Like the web, zoom enlarges the editing preview; the loupe shows full resolution. Missing: press and hold for the original, the wheel (no wheel on a phone). |
 | `lib/ui/ExportSheet.svelte` | `ExportSheet.swift`, `Export/Exporter.swift` | JPEG and 16-bit TIFF, sizes, colour spaces; then Add to Photos or Share. Plus the phone's own: save the edit into the photo in Photos, revert. |
 | `lib/ui/Histogram.svelte` | `HistogramView.swift` | Done, with the clipping marks. |
-| `lib/ui/Loupe.svelte` | `LoupeView.swift` | At the top left; a touch on the photo moves it. |
+| `lib/ui/Loupe.svelte` | `LoupeView.swift` | At the top left; a tap on the photo moves it, and a drag at fit (the owner asked for a loupe that moves). |
 | `lib/ui/HistoryPanel.svelte`, `tools/history/` | `HistoryPanel.swift` | The tree, Back to original, open, name, use a section of a version, delete later versions. Missing: compare. |
 | `lib/ui/Slider.svelte` | `ToneSlider.swift` | Done. |
 | `lib/ui/CurveEditor.svelte` | `CurveEditor` (`ToolPanels.swift`) | Done (master curve). Missing: the channel curves. |

@@ -40,6 +40,8 @@ public struct DecodedImage: @unchecked Sendable {
     /// The white the decoder made neutral: the camera's as-shot white for a RAW, D65 for other files (already
     /// balanced, and in a D65 colour space).
     public let asShot: Chromaticity
+    /// The file carries its own local tone map, which `toneMap` applies: Apple's ProRAW (DNG's ProfileGainTableMap).
+    public var carriesToneMap = false
 }
 
 /// Decodes files with Core Image on the shared GPU. Core Image contexts are thread-safe (`@unchecked Sendable`).
@@ -58,18 +60,19 @@ public final class ImageDecoder: @unchecked Sendable {
         ])
     }
 
-    /// Decodes `url`, reduced so that its long edge is at most `maxDimension` pixels (never enlarged).
-    public func decode(_ url: URL, maxDimension: Int) throws -> DecodedImage {
-        let (image, isRAW, fullSize, asShot) = try load(url, maxDimension: CGFloat(maxDimension))
+    /// Decodes `url`, reduced so that its long edge is at most `maxDimension` pixels (never enlarged). With
+    /// `toneMap`, a file that carries its own local tone map has it applied (`DecodedImage.carriesToneMap`).
+    public func decode(_ url: URL, maxDimension: Int, toneMap: Bool = false) throws -> DecodedImage {
+        let (image, isRAW, fullSize, asShot, carries) = try load(url, maxDimension: CGFloat(maxDimension), toneMap: toneMap)
         let texture = try render(image, label: url.lastPathComponent)
-        return DecodedImage(texture: texture, isRAW: isRAW, fullSize: fullSize, asShot: asShot)
+        return DecodedImage(texture: texture, isRAW: isRAW, fullSize: fullSize, asShot: asShot, carriesToneMap: carries)
     }
 
     /// Decodes a `size` × `size` square of `url` at full resolution, centred on `center` (0…1 across and down the
     /// upright image), moved inside the image where it would cross an edge: the loupe's tile. Core Image decodes only
     /// what the square needs. Its texture is the tile; the rest describes the whole photo.
-    public func decodeRegion(_ url: URL, center: CGPoint, size: Int) throws -> DecodedImage {
-        let (image, isRAW, fullSize, asShot) = try load(url, maxDimension: .greatestFiniteMagnitude)
+    public func decodeRegion(_ url: URL, center: CGPoint, size: Int, toneMap: Bool = false) throws -> DecodedImage {
+        let (image, isRAW, fullSize, asShot, carries) = try load(url, maxDimension: .greatestFiniteMagnitude, toneMap: toneMap)
         let extent = image.extent.integral
         let side = CGFloat(size)
         let w = min(side, extent.width), h = min(side, extent.height)
@@ -79,7 +82,7 @@ public final class ImageDecoder: @unchecked Sendable {
         x = min(max(x, extent.minX), extent.maxX - w).rounded()
         y = min(max(y, extent.minY), extent.maxY - h).rounded()
         let tile = try render(image.cropped(to: CGRect(x: x, y: y, width: w, height: h)), label: "loupe")
-        return DecodedImage(texture: tile, isRAW: isRAW, fullSize: fullSize, asShot: asShot)
+        return DecodedImage(texture: tile, isRAW: isRAW, fullSize: fullSize, asShot: asShot, carriesToneMap: carries)
     }
 
     /// Where the camera's own rendering of a RAW came from.
@@ -152,32 +155,46 @@ public final class ImageDecoder: @unchecked Sendable {
         return type.conforms(to: .rawImage)
     }
 
-    private func load(_ url: URL, maxDimension: CGFloat) throws -> (CIImage, Bool, CGSize, Chromaticity) {
+    /// Whether a RAW carries its own local tone map: Apple's ProRAW, whose DNG stores one (ProfileGainTableMap, DNG
+    /// 1.6) that Photos applies. Core Image offers a local tone map for other RAWs too, but there it would be Apple's
+    /// own, not the camera's data, so only Apple's files count.
+    static func carriesToneMap(_ raw: CIRAWFilter, _ url: URL) -> Bool {
+        guard raw.isLocalToneMapSupported, let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let tiff = properties[kCGImagePropertyTIFFDictionary] as? [CFString: Any]
+        else { return false }
+        return (tiff[kCGImagePropertyTIFFMake] as? String)?.trimmingCharacters(in: .whitespaces) == "Apple"
+    }
+
+    private func load(_ url: URL, maxDimension: CGFloat, toneMap: Bool) throws -> (CIImage, Bool, CGSize, Chromaticity, Bool) {
         if Self.isRAW(url), let raw = CIRAWFilter(imageURL: url) {
             let native = raw.nativeSize
             let longEdge = max(native.width, native.height)
             // Decode at a reduced size directly: much faster than decoding in full and scaling down.
             raw.scaleFactor = Float(min(1, maxDimension / max(longEdge, 1)))
             raw.boostAmount = 0             // no tone curve: linear in the light
-            raw.localToneMapAmount = 0      // no local tone mapping (ProRAW)
+            // No local tone mapping, unless asked for and the file carries its own (ProRAW): then the file's, in the
+            // linear light, before the develop (the owner's A/B, 2026-12-07).
+            let carries = Self.carriesToneMap(raw, url)
+            raw.localToneMapAmount = toneMap && carries ? 1 : 0
             raw.extendedDynamicRangeAmount = 1  // keep highlights above 1
             raw.isGamutMappingEnabled = false   // keep colours outside the display gamut; Rec. 2020 holds them
             guard let image = raw.outputImage else { throw DecodeError.unreadable(url) }
             let neutral = raw.neutralChromaticity
             let asShot = neutral.x > 0 && neutral.y > 0
                 ? Chromaticity(x: Double(neutral.x), y: Double(neutral.y)) : WhitePoint.d65
-            return (image, true, native, asShot)
+            return (image, true, native, asShot, carries)
         }
         guard let image = CIImage(contentsOf: url, options: [.applyOrientationProperty: true, .expandToHDR: true])
         else { throw DecodeError.unreadable(url) }
         let size = image.extent.size
         let scale = min(1, maxDimension / max(size.width, size.height, 1))
-        guard scale < 1 else { return (image, false, size, WhitePoint.d65) }
+        guard scale < 1 else { return (image, false, size, WhitePoint.d65, false) }
         let lanczos = CIFilter.lanczosScaleTransform()
         lanczos.inputImage = image
         lanczos.scale = Float(scale)
         lanczos.aspectRatio = 1
-        return (lanczos.outputImage ?? image, false, size, WhitePoint.d65)
+        return (lanczos.outputImage ?? image, false, size, WhitePoint.d65, false)
     }
 }
 #endif

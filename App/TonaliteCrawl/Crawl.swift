@@ -39,14 +39,115 @@ final class PhotoAlone: XCTestCase {
         XCTAssertTrue(colour.waitForExistence(timeout: 30))
         colour.tap()
         XCTAssertTrue(colour.isSelected)
-        app.buttons["The photo alone: hide everything on it and the tools"].tap()
+        // Where a finger would press, not the button found by name: the faint button must be under the finger
+        // that pressed the photo alone (the owner pressed the same place twice, 2026-12-07).
+        let alone = app.buttons["The photo alone: hide everything on it and the tools"]
+        XCTAssertTrue(alone.waitForExistence(timeout: 3))
+        // From the window: a coordinate of the button itself would go with it.
+        let spot = app.windows.firstMatch.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: alone.frame.midX, dy: alone.frame.midY))
+        spot.tap()
         let back = app.buttons["Show the tools and what was on the photo"]
         XCTAssertTrue(back.waitForExistence(timeout: 3))
         add(XCTAttachment(screenshot: XCUIScreen.main.screenshot()))
-        back.tap()
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        spot.tap()
         add(XCTAttachment(screenshot: XCUIScreen.main.screenshot()))
-        XCTAssertTrue(app.buttons["View"].waitForExistence(timeout: 3), "one tap brings the tools back")
+        XCTAssertTrue(app.buttons["View"].waitForExistence(timeout: 3), "one tap in the same place brings the tools back")
         XCTAssertTrue(app.buttons["group.colour"].isSelected, "the group that was open is open again")
+
+        // The open group's button hides its sheet; the same button again brings it back.
+        let tabs = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'tab.'")).firstMatch
+        XCTAssertTrue(tabs.exists)
+        colour.tap()
+        XCTAssertTrue(tabs.waitForNonExistence(timeout: 3), "the open group's button hides the sheet")
+        colour.tap()
+        XCTAssertTrue(tabs.waitForExistence(timeout: 3), "and brings it back")
+    }
+}
+
+/// The owner's reports of 2026-12-07 on the iPhone: no zoom, a histogram empty once hidden and shown again, and a
+/// ProRAW darker than Photos shows it.
+final class OnThePhoto: XCTestCase {
+    @MainActor
+    private func open(_ index: Int = 0, skipIfSlow: Bool = false) throws -> XCUIApplication {
+        let photos = (ProcessInfo.processInfo.environment["TONALITE_CRAWL_PHOTOS"] ?? "").split(separator: ":")
+        guard photos.count > index else { throw XCTSkip("no photo \(index + 1) given (TONALITE_CRAWL_PHOTOS)") }
+        let app = XCUIApplication()
+        app.launchArguments = ["-TonaliteOpenFile", String(photos[index])]
+        app.launch()
+        // A large RAW takes a while to decode on a simulator: an Intel Mac's never finished a 36-megapixel ProRAW
+        // (10 minutes, 2026-12-08), which an iPhone opens in a second or two.
+        let opened = app.buttons["group.light"].waitForExistence(timeout: skipIfSlow ? 120 : 30)
+        if !opened, skipIfSlow { throw XCTSkip("the photo didn't open in 2 minutes: this simulator is too slow for it") }
+        XCTAssertTrue(opened)
+        return app
+    }
+
+    @MainActor
+    func testPinchAndDoubleTapZoom() throws {
+        let app = try open()
+        let photo = app.descendants(matching: .any)["photo"]
+        XCTAssertTrue(photo.waitForExistence(timeout: 5))
+        XCTAssertEqual(photo.value as? String, "Fitted")
+        photo.pinch(withScale: 3, velocity: 2)
+        let zoomed = photo.value as? String ?? ""
+        XCTAssertTrue(zoomed.hasPrefix("Zoomed to"), "a pinch zooms: \(zoomed)")
+        add(XCTAttachment(screenshot: XCUIScreen.main.screenshot()))
+        photo.doubleTap()
+        XCTAssertEqual(photo.value as? String, "Fitted", "a double tap when zoomed goes back to fit")
+        photo.doubleTap()
+        let tapped = photo.value as? String ?? ""
+        XCTAssertTrue(tapped.hasPrefix("Zoomed to"), "a double tap at fit zooms in: \(tapped)")
+        photo.pinch(withScale: 0.2, velocity: -2)
+        XCTAssertEqual(photo.value as? String, "Fitted", "pinching back out stops at fit")
+    }
+
+    @MainActor
+    func testHistogramShownAgainIsCounted() throws {
+        let app = try open()
+        let histogram = app.descendants(matching: .any)["histogram"]
+        let button = app.buttons["Histogram"]
+        if !histogram.exists { button.tap() }
+        XCTAssertTrue(histogram.waitForExistence(timeout: 5))
+        XCTAssertTrue(wait(10) { (histogram.value as? String) != "Nothing counted yet" }, "counted at first")
+        button.tap()
+        XCTAssertTrue(histogram.waitForNonExistence(timeout: 3))
+        button.tap()
+        XCTAssertTrue(histogram.waitForExistence(timeout: 3))
+        XCTAssertTrue(wait(5) { (histogram.value as? String) != "Nothing counted yet" },
+                      "counted again once shown: \(histogram.value as? String ?? "")")
+    }
+
+    /// With a ProRAW among the photos (dev/crawl ~/copies/IMG_1234.DNG): its tone map, on and off.
+    @MainActor
+    func testProRAWToneMap() throws {
+        let photos = (ProcessInfo.processInfo.environment["TONALITE_CRAWL_PHOTOS"] ?? "").split(separator: ":")
+        guard let i = photos.firstIndex(where: { $0.lowercased().hasSuffix(".dng") }) else { throw XCTSkip("no DNG given") }
+        let app = try open(i, skipIfSlow: true)
+        let histogram = app.descendants(matching: .any)["histogram"]
+        if !histogram.exists { app.buttons["Histogram"].tap() }
+        XCTAssertTrue(wait(10) { (histogram.value as? String) != "Nothing counted yet" })
+        app.buttons["View"].tap()
+        let on = app.buttons["On"], off = app.buttons["Off"]
+        guard on.waitForExistence(timeout: 5) else { throw XCTSkip("this DNG carries no tone map") }
+        off.tap()
+        let before = histogram.value as? String
+        on.tap()
+        XCTAssertTrue(wait(10) { histogram.value as? String != before }, "the tone map changes the photo: \(before ?? "")")
+        add(XCTAttachment(screenshot: XCUIScreen.main.screenshot()))
+        off.tap()
+        XCTAssertTrue(wait(10) { histogram.value as? String == before }, "and off, it is as it was")
+    }
+
+    @MainActor
+    private func wait(_ seconds: Double, _ condition: () -> Bool) -> Bool {
+        let end = Date().addingTimeInterval(seconds)
+        while Date() < end {
+            if condition() { return true }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        }
+        return condition()
     }
 }
 

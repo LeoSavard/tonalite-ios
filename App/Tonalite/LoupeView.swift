@@ -2,40 +2,30 @@
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
 // Tonalité's loupe (tonality-editor, web/src/lib/ui/Loupe.svelte), on the device: a square in a corner of the photo
 // showing the detail at full resolution around a point, developed with the edit, at 100, 150 or 200 % (each image
-// pixel a sharp square). Tap or drag on the photo to move it; double-tap the loupe, or its button, to change the scale.
+// pixel a sharp square). Tap on the photo to move it, or drag at fit (PhotoGestures.swift); its button changes the
+// scale.
 
 import Render
 import SwiftUI
 
 struct LoupeOverlay: View {
     let model: EditorModel
+    /// Where a finger on the photo is taking the loupe (PhotoGestures): its mark follows at once, the detail when
+    /// the finger lifts.
+    let moving: CGPoint?
     @Environment(\.displayScale) private var displayScale
-    /// Where a finger on the photo is taking the loupe: its mark follows at once, the detail when the finger lifts.
-    @State private var moving: CGPoint?
 
     var body: some View {
         if model.loupeOn, let info = model.info, let renderer = model.loupeRenderer {
             GeometryReader { g in
-                let placement = PresentKernel.fit(CGSize(width: info.aspect, height: 1), in: g.size)
+                // Where the photo is, zoomed and panned as it is shown.
+                let placement = model.viewport.placement(
+                    of: model.shownSize ?? CGSize(width: info.aspect, height: 1), in: g.size).rect
                 // As on Tonalité's phone: a square at the top left, 45 % of the photo's width and at most 220 points;
                 // the column of buttons is on the other side.
                 let side = min(g.size.width * 0.45, g.size.height * 0.5, 220)
-                let at = { (p: CGPoint) in
-                    CGPoint(x: min(max((p.x - placement.minX) / placement.width, 0), 1),
-                            y: min(max((p.y - placement.minY) / placement.height, 0), 1))
-                }
                 let center = moving ?? model.loupeCenter
                 ZStack(alignment: .topLeading) {
-                    // A tap on the photo moves the loupe there, as in Tonalité; a drag takes it along.
-                    Color.clear
-                        .contentShape(Rectangle())
-                        .gesture(
-                            DragGesture(minimumDistance: 0, coordinateSpace: .local)
-                                .onChanged { v in moving = at(v.location) }
-                                .onEnded { v in
-                                    model.loupeCenter = at(v.location)
-                                    moving = nil
-                                })
                     // Where the loupe looks.
                     Circle()
                         .stroke(Color.white, lineWidth: 1.5)

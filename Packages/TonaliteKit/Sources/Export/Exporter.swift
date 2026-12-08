@@ -84,8 +84,9 @@ public final class Exporter: @unchecked Sendable {
     }
 
     /// Renders `recipe` applied to the photo at `source` (its original file) into a HEIC at `destination`.
-    public func renderHEIC(source: URL, recipe: EditRecipe, to destination: URL) throws {
-        let decoded = try decoder.decode(source, maxDimension: .max)
+    /// `toneMap`: a ProRAW's own local tone map applied, as on the screen (`ImageDecoder.decode`).
+    public func renderHEIC(source: URL, recipe: EditRecipe, to destination: URL, toneMap: Bool = false) throws {
+        let decoded = try decoder.decode(source, maxDimension: .max, toneMap: toneMap)
         let sdr = try developed(decoded, recipe, headroom: 1)
         let hdr = try developed(decoded, recipe, headroom: Self.hdrHeadroom)
 
@@ -100,8 +101,10 @@ public final class Exporter: @unchecked Sendable {
     /// Renders `recipe` applied to the photo at `source` into a file at `destination`, as Tonalité's Export sheet
     /// makes one: JPEG or 16-bit TIFF, at full size or a long edge, in sRGB, Display P3 or Rec.2020, developed for
     /// an SDR screen, with the original's capture metadata.
-    public func render(source: URL, recipe: EditRecipe, settings: ExportSettings, to destination: URL) throws {
-        let decoded = try decoder.decode(source, maxDimension: settings.longEdge ?? .max)
+    public func render(
+        source: URL, recipe: EditRecipe, settings: ExportSettings, to destination: URL, toneMap: Bool = false
+    ) throws {
+        let decoded = try decoder.decode(source, maxDimension: settings.longEdge ?? .max, toneMap: toneMap)
         let image = try developed(decoded, recipe, headroom: 1).settingProperties(Self.carriedProperties(from: source))
         guard let space = CGColorSpace(name: settings.colorSpace.cgName) else { throw ExportError.encodeFailed }
         switch settings.format {

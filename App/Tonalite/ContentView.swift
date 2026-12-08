@@ -35,6 +35,8 @@ struct ContentView: View {
     @State private var toolsHidden = false
     /// The photo alone: nothing on it, and no sheet (Tonalité's `clean`). Leaving it puts the tools back as they were.
     @State private var clean = false
+    /// Where a finger is taking the loupe, before it lifts (PhotoGestures).
+    @State private var loupeMoving: CGPoint?
     @State private var toolsBeforeClean = false
     /// The sheet's share of the screen's height, upright.
     @State private var sheetShare = 0.30
@@ -62,7 +64,7 @@ struct ContentView: View {
             }
             #if DEBUG
             .task {
-                model.openForTesting(longEdge: longEdge)
+                await model.openForTesting(longEdge: longEdge)
                 if let name = ProcessInfo.processInfo.arguments.firstIndex(of: "-TonaliteTool")
                     .map({ ProcessInfo.processInfo.arguments[$0 + 1] }), let t = Tool(rawValue: name) {
                     tool = t
@@ -208,7 +210,9 @@ struct ContentView: View {
             if let renderer = model.renderer, editing || model.phase == .loading {
                 PhotoCanvas(renderer: renderer)
             }
-            if editing && !clean { LoupeOverlay(model: model) }
+            if editing { PhotoGestures(model: model, loupeMoving: $loupeMoving) }
+            if editing && !clean { LoupeOverlay(model: model, moving: loupeMoving) }
+            if editing && !clean { zoomReadout }
             if editing { onPhoto }
             placeholder
             activity
@@ -250,6 +254,28 @@ struct ContentView: View {
                     }
                 }
                 .padding(8)
+            }
+        }
+    }
+
+    /// How far in, only while zoomed: a phone pinches back out, so it only reads the number (Tonalité's PhotoView,
+    /// the owner's call there).
+    @ViewBuilder private var zoomReadout: some View {
+        GeometryReader { g in
+            if let image = model.shownSize {
+                let percent = model.viewport.percent(image: image, in: g.size, pixelsPerPoint: displayScale)
+                if percent > 0 {
+                    Text("\(percent) %")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(Color.fg)
+                        .padding(.horizontal, 10)
+                        .frame(height: 26)
+                        .background(Color.ground, in: Capsule())
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                        .padding(12)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
             }
         }
     }

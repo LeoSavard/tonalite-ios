@@ -25,7 +25,8 @@ audit.
 | Test | What it does |
 |---|---|
 | `Crawl.testCrawl` | The walk below, then `report.json` and `report.md`, even when a step fails. |
-| `PhotoAlone` | The photo alone, then back: the tools come back as they were (the owner's report, 2026-12-07). |
+| `PhotoAlone` | The photo alone, then back with a tap in the same place; the open group's button hides its sheet and brings it back (the owner's report, 2026-12-07). |
+| `OnThePhoto` | Pinch and double-tap zoom; the histogram hidden, shown again and counted; with a DNG among the photos, a ProRAW's tone map on and off (the owner's reports, 2026-12-07). The last is skipped where the simulator can't open the DNG in two minutes: an Intel Mac's never opened a 36-megapixel ProRAW. |
 | `Pairing` | With `--server`: a code from the server, the `tonalite://pair` link opened, confirmed; Settings → Your server ready; unpaired, and gone from the server's list. |
 
 ## The walk

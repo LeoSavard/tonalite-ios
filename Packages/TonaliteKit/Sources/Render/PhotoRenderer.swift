@@ -41,12 +41,19 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
     /// Around the photo: linear Display P3. A mid-grey by default (Tonalité's `ground`, #3a3a3a), because a dark or
     /// tinted surround changes how the eye reads white balance and contrast.
     public var background = SIMD3<Float>(repeating: 0.0423) { didSet { view?.requestDraw() } }
+    /// Zoom and pan, in the view's points (Tonalité's viewport): fit by default.
+    public var viewport = Viewport.fit { didSet { if viewport != oldValue { view?.requestDraw() } } }
+    /// The decoded photo's size in pixels: what the viewport places.
+    public var imageSize: CGSize? { image.map { CGSize(width: $0.width, height: $0.height) } }
     /// Show each image pixel as a sharp square when the image is enlarged (the loupe), rather than smoothed.
     public var pixelated = false { didSet { view?.requestDraw() } }
     /// Mark pixels at the screen's white (red) and at black (blue).
     public var showClipping = (high: false, low: false) { didSet { view?.requestDraw() } }
-    /// Called with the developed photo's histogram after draws, at most one being counted at a time.
-    public var onHistogram: (@MainActor (HistogramData) -> Void)?
+    /// Called with the developed photo's histogram after draws, at most one being counted at a time. Set, it asks
+    /// for a draw: a histogram shown again is counted now, not at the next change (an empty one, on the iPhone).
+    public var onHistogram: (@MainActor (HistogramData) -> Void)? {
+        didSet { if onHistogram != nil { view?.requestDraw() } }
+    }
 
     private weak var view: MTKView?
     private var developed: MTLTexture?
@@ -135,9 +142,12 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
             let headroom = headroom(view)
             let parameters = DevelopParameters(recipe, asShot: asShot, headroom: headroom, isRAW: isRAW)
             developKernel.encode(into: commands, source: image, destination: developed, parameters: parameters)
-            let placement = PresentKernel.fit(
-                CGSize(width: image.width, height: image.height),
-                in: CGSize(width: target.width, height: target.height))
+            // The viewport is in points; the drawable in pixels.
+            let perPoint = view.bounds.width > 0 ? Double(target.width) / view.bounds.width : 1
+            let zoomed = Viewport(zoom: viewport.zoom, panX: viewport.panX * perPoint, panY: viewport.panY * perPoint)
+            let placement = zoomed.placement(
+                of: CGSize(width: image.width, height: image.height),
+                in: CGSize(width: target.width, height: target.height)).rect
             let levels = HistogramKernel.thresholds(headroom: headroom)
             present.encode(
                 into: commands, source: developed, destination: target, placement: placement, background: background,

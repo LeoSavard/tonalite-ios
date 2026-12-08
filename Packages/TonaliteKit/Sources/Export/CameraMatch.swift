@@ -28,17 +28,18 @@ public enum CameraMatch {
         public let from: ImageDecoder.CameraRendering
     }
 
-    /// Fits a look to `url`'s camera rendering, starting from `start` with its white balance as shot.
+    /// Fits a look to `url`'s camera rendering, starting from `start` with its white balance as shot. `toneMap` as the
+    /// photo is shown (`ImageDecoder.decode`).
     public static func run(
-        url: URL, start: EditRecipe, gpu: GPU, decoder: ImageDecoder,
+        url: URL, start: EditRecipe, gpu: GPU, decoder: ImageDecoder, toneMap: Bool = false,
         progress: (@Sendable (String) -> Void)? = nil
     ) async throws -> Outcome {
         guard ImageDecoder.isRAW(url) else { throw Failure.notRAW }
         // The proxy: 240 pixels across, whichever way up the photo is.
-        let probe = try decoder.decode(url, maxDimension: 64)
+        let probe = try decoder.decode(url, maxDimension: 64, toneMap: toneMap)
         let aspect = Double(probe.texture.width) / Double(max(probe.texture.height, 1))
         let longEdge = aspect >= 1 ? MatchCamera.compareWidth : Int((Double(MatchCamera.compareWidth) / aspect).rounded())
-        let proxy = try decoder.decode(url, maxDimension: longEdge)
+        let proxy = try decoder.decode(url, maxDimension: longEdge, toneMap: toneMap)
         let width = proxy.texture.width, height = proxy.texture.height
         guard let camera = try decoder.cameraRendering(url, width: width, height: height) else { throw Failure.notRAW }
         let develop = try OffscreenDevelop(gpu: gpu)
