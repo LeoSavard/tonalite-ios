@@ -76,7 +76,11 @@ flowchart LR
 3. **First edit**: exposure, white balance, tone and saturation in Metal; save to Photos; revert; reopen.
 4. **Export**, through ImageIO.
 5. **Masks**: Vision's subject and person masks, the photo's own mattes (sky, skin, hair: iPhone photos), brush and
-   gradients, and local adjustments through them. Waits for the first run on the iPhone.
+   gradients, and local adjustments through them. Waits for the first run on the iPhone. The sky (decided
+   2026-12-08): an iPhone photo's own matte, brought from a third of the photo's size to all of it by a colour guided
+   filter with the photo as its guide (He, Sun and Tang; tried in scratch, the matte's steepening still the owner's
+   call by eye: tonality-editor's docs/HANDOFF.md); other cameras' sky from the server's sky mask; a matte of
+   professional quality (BiRefNet-HR) from a paired server.
 6. **Detail and lens**: sharpening, noise reduction, the lens corrections stored in the file.
 7. **TestFlight**: signed builds from CI.
 
