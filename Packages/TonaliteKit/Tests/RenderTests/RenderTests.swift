@@ -9,6 +9,7 @@ import Develop
 import Evidence
 import CoreGraphics
 import Foundation
+import Masks
 import Metal
 import Render
 import Testing
@@ -85,6 +86,58 @@ struct RenderTests {
                     into: commands, source: source, destination: destination, parameters: parameters, region: region)
             }
         }
+    }
+
+    @Test("The sky's edge: the kernel matches SkyMatte.refine", arguments: [
+        EvidenceCatalog.skyEdge, EvidenceCatalog.skyEdgeWide,
+    ])
+    func skyEdge(evidenceCase: EvidenceCase) throws {
+        let gpu = try GPU()
+        let kernel = try SkyMatteKernel(gpu: gpu)
+        let width = try #require(evidenceCase.width), height = evidenceCase.count / width
+        let m = EvidenceCatalog.skyMatte(width: width, height: height, seed: evidenceCase.seed)
+        let coarse = try Self.matteTexture(gpu, m.values, width: m.width, height: m.height)
+        try run(evidenceCase) { rgb in
+            let alpha = try Self.throughTextures(gpu, rgb, width: width) { commands, source, destination in
+                #expect(kernel.encode(into: commands, source: source, coarse: coarse, destination: destination))
+            }
+            // The kernel writes the matte to every channel; the image is darkened by it here, as the reference does.
+            return rgb.indices.map { rgb[$0] * Float(EvidenceCatalog.darkening(Double(alpha[$0 - $0 % 3]))) }
+        }
+    }
+
+    @Test("The sky's edge on a larger frame, its grid averaging two pixels each way, matches the reference")
+    func skyEdgeLarge() throws {
+        let gpu = try GPU()
+        let kernel = try SkyMatteKernel(gpu: gpu)
+        let (width, height) = (2100, 96)
+        var random = SplitMix64(seed: 0x5C1E_0003)
+        // Blocks of colour with noise on them, so the windows meet edges as well as texture.
+        let rgb = (0..<(width * height)).flatMap { i -> [Float] in
+            let block = ((i % width) / 70 + (i / width) / 50) % 3
+            let base: [Double] = [[0.25, 0.4, 0.6], [0.03, 0.05, 0.02], [0.4, 0.38, 0.3]][block]
+            return base.map { Float($0 * (0.9 + 0.2 * random.unit())) }
+        }
+        let m = EvidenceCatalog.skyMatte(width: width, height: height, seed: 0x5C1E_0003)
+        let coarse = try Self.matteTexture(gpu, m.values, width: m.width, height: m.height)
+        let alpha = try Self.throughTextures(gpu, rgb, width: width) { commands, source, destination in
+            #expect(kernel.encode(into: commands, source: source, coarse: coarse, destination: destination))
+        }
+        let expected = SkyMatte.refine(
+            rgb: rgb, width: width, height: height, matte: m.values, matteWidth: m.width, matteHeight: m.height)
+        let worst = (0..<(width * height)).map { abs(Double(alpha[3 * $0]) - expected[$0]) }.max() ?? .infinity
+        #expect(worst < 1e-3, "largest difference \(worst)")
+    }
+
+    /// A matte's values in a one-channel float texture the kernels read.
+    static func matteTexture(_ gpu: GPU, _ values: [Float], width: Int, height: Int) throws -> MTLTexture {
+        let d = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .r32Float, width: width, height: height, mipmapped: false)
+        d.usage = [.shaderRead]
+        d.storageMode = gpu.device.hasUnifiedMemory ? .shared : .managed
+        guard let t = gpu.device.makeTexture(descriptor: d) else { throw RenderError.commandFailed("texture") }
+        t.replace(region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0, withBytes: values, bytesPerRow: width * 4)
+        return t
     }
 
     /// Puts RGB triples in a texture `width` pixels across (one row by default), runs `encode` from it into another,

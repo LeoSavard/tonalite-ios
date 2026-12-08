@@ -9,6 +9,7 @@
 import ColorScience
 import Develop
 import Foundation
+import Masks
 
 /// A deterministic pseudo-random generator (SplitMix64, Steele, Lea and Flood 2014), so the inputs are the same on
 /// every platform and every run. The standard library's generator is not reproducible.
@@ -177,8 +178,47 @@ public enum EvidenceCatalog {
         outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
         width: 2048, imageReference: region(width: 2048, count: 4096))
 
+    /// The sky's edge (SkyMatte.metal, with LocalMap.metal's window means): a matte for the image refined against
+    /// it, then the image darkened by two stops where the matte says sky, as the owner judged it, so that what is
+    /// compared is colour. 64 × 64 takes the statistics at full resolution; 4096 × 1 averages two pixels into each
+    /// grid texel and reads the models between them.
+    public static let skyEdge = EvidenceCase(
+        name: "masks.sky-edge-64x64",
+        count: 4096, seed: 0xDE7E_1015, inputScale: 1,
+        reference: { $0 },
+        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
+        width: 64, imageReference: sky(width: 64, count: 4096, seed: 0xDE7E_1015))
+    public static let skyEdgeWide = EvidenceCase(
+        name: "masks.sky-edge-4096x1",
+        count: 4096, seed: 0xDE7E_1016, inputScale: 1,
+        reference: { $0 },
+        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
+        width: 4096, imageReference: sky(width: 4096, count: 4096, seed: 0xDE7E_1016))
+
+    /// The matte a sky case refines: a third of the image's size each way, its values drawn from the case's seed
+    /// plus one.
+    public static func skyMatte(width: Int, height: Int, seed: UInt64) -> (values: [Float], width: Int, height: Int) {
+        let mw = max(1, (width + 2) / 3), mh = max(1, (height + 2) / 3)
+        var rng = SplitMix64(seed: seed &+ 1)
+        return ((0..<(mw * mh)).map { _ in Float(rng.unit()) }, mw, mh)
+    }
+
+    /// How much a sky case's image is kept where its matte is `matte`: a quarter (two stops down) where it is 1.
+    public static func darkening(_ matte: Double) -> Double { 1 - 0.75 * matte }
+
+    static func sky(width: Int, count: Int, seed: UInt64) -> @Sendable ([Float]) -> [SIMD3<Double>] {
+        { input in
+            let height = count / width
+            let m = skyMatte(width: width, height: height, seed: seed)
+            let alpha = SkyMatte.refine(
+                rgb: input, width: width, height: height, matte: m.values, matteWidth: m.width, matteHeight: m.height)
+            return (0..<count).map { i in triple(input, i) * darkening(alpha[i]) }
+        }
+    }
+
     public static let all: [EvidenceCase] = [
         rec2020ToDisplayP3, present, decodeSRGB, develop, developHDR, developFile, developRegion, developRegionWide,
+        skyEdge, skyEdgeWide,
     ]
 
     public static func named(_ name: String) -> EvidenceCase? { all.first { $0.name == name } }

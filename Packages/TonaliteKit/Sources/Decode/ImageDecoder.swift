@@ -46,6 +46,9 @@ public struct DecodedImage: @unchecked Sendable {
     /// A loupe's tile (`decodeRegion`): where its first pixel sits in the upright photo at full resolution, and that
     /// photo's size, in pixels.
     public var placement: (origin: CGPoint, frame: CGSize)?
+    /// Apple's semantic sky matte, when asked for and the file has one (iPhone photos): one channel, 1 the sky, a
+    /// third of the photo's size each way, upright as `texture` is. `SkyMatteKernel` brings it to the texture's size.
+    public var skyMatte: MTLTexture?
 }
 
 /// Decodes files with Core Image on the shared GPU. Core Image contexts are thread-safe (`@unchecked Sendable`).
@@ -65,11 +68,27 @@ public final class ImageDecoder: @unchecked Sendable {
     }
 
     /// Decodes `url`, reduced so that its long edge is at most `maxDimension` pixels (never enlarged). With
-    /// `toneMap`, a file that carries its own local tone map has it applied (`DecodedImage.carriesToneMap`).
-    public func decode(_ url: URL, maxDimension: Int, toneMap: Bool = false) throws -> DecodedImage {
+    /// `toneMap`, a file that carries its own local tone map has it applied (`DecodedImage.carriesToneMap`). With
+    /// `skyMatte`, Apple's sky matte comes too where the file has one (`DecodedImage.skyMatte`).
+    public func decode(_ url: URL, maxDimension: Int, toneMap: Bool = false, skyMatte: Bool = false) throws -> DecodedImage {
         let (image, isRAW, fullSize, asShot, carries) = try load(url, maxDimension: CGFloat(maxDimension), toneMap: toneMap)
         let texture = try render(image, label: url.lastPathComponent)
-        return DecodedImage(texture: texture, isRAW: isRAW, fullSize: fullSize, asShot: asShot, carriesToneMap: carries)
+        var decoded = DecodedImage(texture: texture, isRAW: isRAW, fullSize: fullSize, asShot: asShot, carriesToneMap: carries)
+        if skyMatte, let matte = Self.appleSkyMatte(url) {
+            decoded.skyMatte = try render(matte, label: "Apple's sky matte", format: .r8Unorm, managed: false)
+        }
+        return decoded
+    }
+
+    /// Apple's semantic sky matte in `url`, upright as the photo decodes: in a ProRAW, Core Image's
+    /// `semanticSegmentationSkyMatte`, which stays as the file stores it whatever orientation the filter is given (so
+    /// it is turned here, as the photo is); in a HEIC or JPEG, its auxiliary image. Nil for a file without one.
+    public static func appleSkyMatte(_ url: URL) -> CIImage? {
+        if isRAW(url) {
+            guard let raw = CIRAWFilter(imageURL: url) else { return nil }
+            return raw.semanticSegmentationSkyMatte?.oriented(raw.orientation)
+        }
+        return CIImage(contentsOf: url, options: [.auxiliarySemanticSegmentationSkyMatte: true, .applyOrientationProperty: true])
     }
 
     /// Decodes a `size` × `size` square of `url` at full resolution, centred on `center` (0…1 across and down the
@@ -128,14 +147,17 @@ public final class ImageDecoder: @unchecked Sendable {
         return (rgba, from)
     }
 
-    /// Renders `image` (its own extent) into a new linear Rec. 2020 half-float texture.
-    private func render(_ image: CIImage, label: String) throws -> MTLTexture {
+    /// Renders `image` (its own extent) into a new texture: linear Rec. 2020 half floats by default; not `managed`,
+    /// as it is stored (a matte: no colour space, so no colour management).
+    private func render(
+        _ image: CIImage, label: String, format: MTLPixelFormat = .rgba16Float, managed: Bool = true
+    ) throws -> MTLTexture {
         let extent = image.extent.integral
         guard extent.width > 0, extent.height > 0, extent.width.isFinite, extent.height.isFinite else {
             throw DecodeError.emptyImage
         }
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(
-            pixelFormat: .rgba16Float, width: Int(extent.width), height: Int(extent.height), mipmapped: false)
+            pixelFormat: format, width: Int(extent.width), height: Int(extent.height), mipmapped: false)
         descriptor.usage = [.shaderRead, .shaderWrite]
         descriptor.storageMode = .private
         guard let texture = gpu.device.makeTexture(descriptor: descriptor) else { throw DecodeError.noTexture }
@@ -144,7 +166,7 @@ public final class ImageDecoder: @unchecked Sendable {
         // Metal's rows run top to bottom, Core Image's bottom to top: the destination flips.
         let destination = CIRenderDestination(mtlTexture: texture, commandBuffer: nil)
         destination.isFlipped = true
-        destination.colorSpace = linearRec2020
+        destination.colorSpace = managed ? linearRec2020 : nil
         let task = try context.startTask(
             toRender: image.transformed(by: CGAffineTransform(translationX: -extent.minX, y: -extent.minY)),
             to: destination)

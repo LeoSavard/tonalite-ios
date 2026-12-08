@@ -66,6 +66,7 @@ flowchart LR
 | `Library` | PhotoKit: access, a photo's original (its RAW first), saving an edit (adjustment data and render), reverting | Started |
 | `Match` | Match the camera (Tonalité's): a RAW's look fitted to the camera's rendering with the editor's own controls; plain arithmetic, the renders handed in | Started |
 | `History` | Each photo's edit history (a tree of versions, Tonalité's folding rules, summaries) and the app's store of it (a JSON file per photo in Application Support) | Started |
+| `Masks` | The Swift reference of each mask step: the sky's edge (`SkyMatte`, on the GPU `SkyMatteKernel`) | Started: the sky's edge |
 | `Neural` | Vision requests and Core ML models, producing masks as textures | Not started |
 | `Server` | The user's own Tonalité server: the pairing link, pairing, capabilities, unpairing (plain Foundation, tested on Linux with a stand-in `URLProtocol`) | Started: pairing |
 
@@ -78,9 +79,8 @@ flowchart LR
 5. **Masks**: Vision's subject and person masks, the photo's own mattes (sky, skin, hair: iPhone photos), brush and
    gradients, and local adjustments through them. Waits for the first run on the iPhone. The sky (decided
    2026-12-08): an iPhone photo's own matte, brought from a third of the photo's size to all of it by a colour guided
-   filter with the photo as its guide (He, Sun and Tang; tried in scratch, the matte's steepening still the owner's
-   call by eye: tonality-editor's docs/HANDOFF.md); other cameras' sky from the server's sky mask; a matte of
-   professional quality (BiRefNet-HR) from a paired server.
+   filter with the photo as its guide, no steepening (the owner's choice by eye; built: "The sky's edge", below);
+   other cameras' sky from the server's sky mask; a matte of professional quality (BiRefNet-HR) from a paired server.
 6. **Detail and lens**: sharpening, noise reduction, the lens corrections stored in the file.
 7. **TestFlight**: signed builds from CI.
 
@@ -207,6 +207,34 @@ Rec. 2020; detail is a ratio within a region, so the two barely differ. Measured
 (2026-12-08), in the regions Highlights acts on (L* > 70), mean ΔE2000 phone to server: the owner's ProRAW 0.87 at
 Highlights 0, 0.91 at −70 and 0.96 at −100 (1.10 and 1.65 with each pixel toned on its own); a Canon EOS 5D Mark IV
 RAW 1.24, 1.12 and 1.09 (1.49 and 2.27). What remains is the decode's difference, not this step's.
+
+## The sky's edge
+
+*The owner's choice (2026-12-08), from four renders of the sky's edge on their ProRAW: "the 2nd out of the 4", a colour
+guided filter with no steepening. Built; no tool uses the matte yet (milestone 5).*
+
+An iPhone photo carries Apple's sky matte at about a third of its size (`CIRAWFilter`'s `semanticSegmentationSkyMatte`
+for a ProRAW, the file's auxiliary image for a HEIC or JPEG; `ImageDecoder.appleSkyMatte`). Stretched to the photo, its
+edge is a soft ramp some 20 pixels wide (median 16 of its own pixels from 0.9 to 0.1 on the owner's photo), a halo along
+the skyline. The edge step (`SkyMatte`, `SkyMatte.metal`) brings it to the photo's size along the photo's own edges: a
+colour guided filter (He, Sun and Tang), the matte stretched bilinearly as its input and the photo as its guide, in the
+fast form (He and Sun), which takes the filter's statistics on a grid of at most 2,048 pixels on the long edge and reads
+the models back between its points at full size.
+
+- The guide: the decoded linear Rec. 2020 one stop up, clipped to 1 and sRGB-encoded, channel by channel.
+- The window's radius: 16 pixels at 3,456 on the long edge, in proportion at other sizes (9 grid points for a 48 MP
+  ProRAW, 8,064 across, on a grid a quarter its width). ε 10⁻⁴. The result is clipped to 0 and 1.
+- Apple's ProRAW matte comes in the sensor's orientation and is turned to the photo's (`oriented`); a HEIC's comes
+  turned.
+
+Measured on the owner's ProRAW at 3,456 pixels, the phone's GPU against the chosen render (the exact filter at full
+size) on four crops of the skyline: mean 0.23 to 0.57 in 255ths, 99th percentile 1.7 to 2.7. The difference is the fast
+form's grid; at that size the test Mac's Radeon takes 55 ms. What the filter leaves: near an edge each side keeps the
+mean of Apple's soft values within a window's reach, so where Apple's ramp is about as wide as the window (as along most
+of the owner's skyline) the matte is about 0.8 to 0.9 over the sky and 0.1 to 0.3 over the ground, out to about a radius
+from the edge. The halo goes; a mask there acts a little under full strength over the sky, and a little over the ground.
+The evidence: `masks.sky-edge-64x64` and `masks.sky-edge-4096x1` (the models read between grid points), and on the Mac a
+2,100-pixel frame within 10⁻³ of the reference.
 
 ## The decode, as the server's
 

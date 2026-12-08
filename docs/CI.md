@@ -51,7 +51,7 @@ Beelink can vouch for a commit without a Mac.
 3. writes `MANIFEST` (commit, tree, time, machine, macOS, Xcode, GPU) and `SHA256SUMS` over every file, signs the
    archive with an SSH key used for nothing else (`~/.ssh/tonalite_mac_evidence`, namespace
    `tonalite-mac-evidence`), and attaches it to the commit as a git note in `refs/notes/mac-evidence`, pushed to
-   GitHub. The note is about 60 KB; nothing is added to the branch's files.
+   GitHub. The note is under a megabyte (about 700 KB in December 2026); nothing is added to the branch's files.
 
 **Anywhere else:** `dev/check-mac-evidence <commit>`:
 
