@@ -69,15 +69,35 @@ struct RenderTests {
         }
     }
 
-    /// Puts RGB triples in a one-row texture, runs `encode` from it into another, and reads that back.
+    @Test("Highlights by region: the map and the develop kernel match LocalMap and Develop.apply", arguments: [
+        EvidenceCatalog.developRegion, EvidenceCatalog.developRegionWide,
+    ])
+    func developRegion(evidenceCase: EvidenceCase) throws {
+        let gpu = try GPU()
+        let kernel = try DevelopKernel(gpu: gpu)
+        let map = try LocalMapKernel(gpu: gpu)
+        let parameters = EvidenceCatalog.regionRAW
+        try run(evidenceCase) { rgb in
+            try Self.throughTextures(gpu, rgb, width: evidenceCase.width) { commands, source, destination in
+                let region = map.encode(into: commands, source: source)
+                #expect(region != nil)
+                kernel.encode(
+                    into: commands, source: source, destination: destination, parameters: parameters, region: region)
+            }
+        }
+    }
+
+    /// Puts RGB triples in a texture `width` pixels across (one row by default), runs `encode` from it into another,
+    /// and reads that back.
     static func throughTextures(
-        _ gpu: GPU, _ rgb: [Float], encode: (MTLCommandBuffer, MTLTexture, MTLTexture) -> Void
+        _ gpu: GPU, _ rgb: [Float], width rowWidth: Int? = nil, encode: (MTLCommandBuffer, MTLTexture, MTLTexture) -> Void
     ) throws -> [Float] {
-        let width = rgb.count / 3
-        // RGBA32Float textures, one row: the kernels read and write them as floats, as they do rgba16Float.
+        let count = rgb.count / 3
+        let width = rowWidth ?? count, height = count / width
+        // RGBA32Float textures: the kernels read and write them as floats, as they do rgba16Float.
         func texture() throws -> MTLTexture {
             let d = MTLTextureDescriptor.texture2DDescriptor(
-                pixelFormat: .rgba32Float, width: width, height: 1, mipmapped: false)
+                pixelFormat: .rgba32Float, width: width, height: height, mipmapped: false)
             d.usage = [.shaderRead, .shaderWrite]
             // A discrete GPU (an Intel Mac's Radeon) doesn't see CPU writes to shared textures, nor the CPU its
             // writes: managed storage, synchronised explicitly. Apple GPUs share memory and need neither.
@@ -87,12 +107,12 @@ struct RenderTests {
         }
         let source = try texture()
         let destination = try texture()
-        var rgba = [Float](repeating: 1, count: width * 4)
-        for i in 0..<width {
+        var rgba = [Float](repeating: 1, count: count * 4)
+        for i in 0..<count {
             for c in 0..<3 { rgba[4 * i + c] = rgb[3 * i + c] }
         }
         source.replace(
-            region: MTLRegionMake2D(0, 0, width, 1), mipmapLevel: 0, withBytes: rgba, bytesPerRow: width * 16)
+            region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0, withBytes: rgba, bytesPerRow: width * 16)
         guard let commands = gpu.queue.makeCommandBuffer() else { throw RenderError.commandFailed("commands") }
         encode(commands, source, destination)
         if destination.storageMode == .managed, let blit = commands.makeBlitCommandEncoder() {
@@ -101,10 +121,11 @@ struct RenderTests {
         }
         commands.commit()
         commands.waitUntilCompleted()
-        var out = [Float](repeating: 0, count: width * 4)
-        destination.getBytes(&out, bytesPerRow: width * 16, from: MTLRegionMake2D(0, 0, width, 1), mipmapLevel: 0)
-        var result = [Float](repeating: 0, count: width * 3)
-        for i in 0..<width {
+        var out = [Float](repeating: 0, count: count * 4)
+        destination.getBytes(
+            &out, bytesPerRow: width * 16, from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0)
+        var result = [Float](repeating: 0, count: count * 3)
+        for i in 0..<count {
             for c in 0..<3 { result[3 * i + c] = out[4 * i + c] }
         }
         return result

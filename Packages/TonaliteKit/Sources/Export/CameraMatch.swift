@@ -28,14 +28,15 @@ public enum CameraMatch {
         public let from: ImageDecoder.CameraRendering
     }
 
-    /// Fits a look to `url`'s camera rendering, starting from `start` with its white balance as shot. `toneMap` as the
-    /// photo is shown (`ImageDecoder.decode`).
+    /// Fits a look to `url`'s camera rendering, starting from `start` with its white balance as shot; a ProRAW with its
+    /// own tone map as `start` says (`EditRecipe.cameraToneMap`), as it is shown.
     public static func run(
-        url: URL, start: EditRecipe, gpu: GPU, decoder: ImageDecoder, toneMap: Bool = false,
+        url: URL, start: EditRecipe, gpu: GPU, decoder: ImageDecoder,
         progress: (@Sendable (String) -> Void)? = nil
     ) async throws -> Outcome {
         guard ImageDecoder.isRAW(url) else { throw Failure.notRAW }
         // The proxy: 240 pixels across, whichever way up the photo is.
+        let toneMap = start.cameraToneMap
         let probe = try decoder.decode(url, maxDimension: 64, toneMap: toneMap)
         let aspect = Double(probe.texture.width) / Double(max(probe.texture.height, 1))
         let longEdge = aspect >= 1 ? MatchCamera.compareWidth : Int((Double(MatchCamera.compareWidth) / aspect).rounded())

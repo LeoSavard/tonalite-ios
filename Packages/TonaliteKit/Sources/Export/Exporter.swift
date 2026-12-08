@@ -68,6 +68,7 @@ public final class Exporter: @unchecked Sendable {
     private let gpu: GPU
     private let decoder: ImageDecoder
     private let develop: DevelopKernel
+    private let localMap: LocalMapKernel
     private let context: CIContext
     private let linearRec2020 = CGColorSpace(name: CGColorSpace.extendedLinearITUR_2020)!
 
@@ -75,6 +76,7 @@ public final class Exporter: @unchecked Sendable {
         self.gpu = gpu
         decoder = ImageDecoder(gpu: gpu)
         develop = try DevelopKernel(gpu: gpu)
+        localMap = try LocalMapKernel(gpu: gpu)
         context = CIContext(mtlCommandQueue: gpu.queue, options: [
             .workingColorSpace: linearRec2020,
             .workingFormat: CIFormat.RGBAh,
@@ -83,10 +85,10 @@ public final class Exporter: @unchecked Sendable {
         ])
     }
 
-    /// Renders `recipe` applied to the photo at `source` (its original file) into a HEIC at `destination`.
-    /// `toneMap`: a ProRAW's own local tone map applied, as on the screen (`ImageDecoder.decode`).
-    public func renderHEIC(source: URL, recipe: EditRecipe, to destination: URL, toneMap: Bool = false) throws {
-        let decoded = try decoder.decode(source, maxDimension: .max, toneMap: toneMap)
+    /// Renders `recipe` applied to the photo at `source` (its original file) into a HEIC at `destination`, a ProRAW
+    /// with its own tone map as the recipe says (`EditRecipe.cameraToneMap`).
+    public func renderHEIC(source: URL, recipe: EditRecipe, to destination: URL) throws {
+        let decoded = try decoder.decode(source, maxDimension: .max, toneMap: recipe.cameraToneMap)
         let sdr = try developed(decoded, recipe, headroom: 1)
         let hdr = try developed(decoded, recipe, headroom: Self.hdrHeadroom)
 
@@ -102,9 +104,9 @@ public final class Exporter: @unchecked Sendable {
     /// makes one: JPEG or 16-bit TIFF, at full size or a long edge, in sRGB, Display P3 or Rec.2020, developed for
     /// an SDR screen, with the original's capture metadata.
     public func render(
-        source: URL, recipe: EditRecipe, settings: ExportSettings, to destination: URL, toneMap: Bool = false
+        source: URL, recipe: EditRecipe, settings: ExportSettings, to destination: URL
     ) throws {
-        let decoded = try decoder.decode(source, maxDimension: settings.longEdge ?? .max, toneMap: toneMap)
+        let decoded = try decoder.decode(source, maxDimension: settings.longEdge ?? .max, toneMap: recipe.cameraToneMap)
         let image = try developed(decoded, recipe, headroom: 1).settingProperties(Self.carriedProperties(from: source))
         guard let space = CGColorSpace(name: settings.colorSpace.cgName) else { throw ExportError.encodeFailed }
         switch settings.format {
@@ -129,9 +131,10 @@ public final class Exporter: @unchecked Sendable {
               let commands = gpu.queue.makeCommandBuffer()
         else { throw ExportError.noTexture }
         texture.label = "export, headroom \(headroom)"
-        develop.encode(
-            into: commands, source: source, destination: texture,
-            parameters: DevelopParameters(recipe, asShot: decoded.asShot, headroom: headroom, isRAW: decoded.isRAW))
+        let parameters = DevelopParameters(recipe, asShot: decoded.asShot, headroom: headroom, isRAW: decoded.isRAW)
+        // Highlights by region reads the frame it develops, at full size, as Tonalité's export does.
+        let region = parameters.regional > 0 ? localMap.encode(into: commands, source: source) : nil
+        develop.encode(into: commands, source: source, destination: texture, parameters: parameters, region: region)
         commands.commit()
         commands.waitUntilCompleted()
         guard let image = CIImage(mtlTexture: texture, options: [.colorSpace: linearRec2020]) else {

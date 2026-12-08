@@ -116,6 +116,9 @@ struct HistoryTests {
         many.saturation = 10
         #expect(Setting.summary(from: EditRecipe(), to: many) == "Exposure +1.00 EV · Contrast +5 · Whites +1 · 1 more")
         #expect(Setting.summary(from: many, to: many) == "No changes")
+        var off = EditRecipe()
+        off.cameraToneMap = false
+        #expect(Setting.summary(from: EditRecipe(), to: off) == "ProRAW tone map off")
     }
 
     @Test("Sections between them cover the whole recipe")
@@ -125,6 +128,7 @@ struct HistoryTests {
         source.perChannel = 80
         source.mixer.bands[2].hue = 10
         source.grading.balance = 20
+        source.cameraToneMap = false
         var target = EditRecipe()
         for s in VersionSection.allCases { s.copy(from: source, into: &target) }
         #expect(target == source)

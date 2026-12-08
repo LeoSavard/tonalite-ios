@@ -183,10 +183,14 @@ final class OnThePhoto: XCTestCase {
         let histogram = app.descendants(matching: .any)["histogram"]
         if !histogram.exists { app.buttons["Histogram"].tap() }
         XCTAssertTrue(wait(10) { (histogram.value as? String) != "Nothing counted yet" })
-        app.buttons["View"].tap()
-        let on = app.buttons["On"], off = app.buttons["Off"]
+        // The switch heads the Light tool, saved with the photo (on for a new one).
+        if !app.buttons["group.light"].isSelected { app.buttons["group.light"].tap() }
+        let tab = app.buttons["tab.light"]
+        if tab.exists, !tab.isSelected { tab.tap() }
+        let on = app.buttons["toneMap.on"], off = app.buttons["toneMap.off"]
         guard on.waitForExistence(timeout: 5) else { throw XCTSkip("this DNG carries no tone map") }
         off.tap()
+        XCTAssertTrue(wait(10) { off.isSelected }, "Off is chosen")
         let before = histogram.value as? String
         on.tap()
         XCTAssertTrue(wait(10) { histogram.value as? String != before }, "the tone map changes the photo: \(before ?? "")")

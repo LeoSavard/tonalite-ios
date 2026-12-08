@@ -28,6 +28,10 @@ public struct EditRecipe: Codable, Sendable, Hashable {
     public var blacks: Double = 0
     /// The tone curve over display-encoded values: points (x, y) in 0…1, a monotone cubic through them.
     public var curve: [CurvePoint] = CurvePoint.identity
+    /// The tone map the photo's file carries (Apple's ProRAW), applied in the decode: on for a new photo, saved with
+    /// each one (the owner's choice, 2026-12-08; Tonalité's `EditParams::camera_tone_map`). Nothing for a file
+    /// without one.
+    public var cameraToneMap = true
 
     // MARK: Rendering (a RAW only)
 
@@ -90,6 +94,7 @@ public struct EditRecipe: Codable, Sendable, Hashable {
         whites = try c.decodeIfPresent(Double.self, forKey: .whites) ?? d.whites
         blacks = try c.decodeIfPresent(Double.self, forKey: .blacks) ?? d.blacks
         curve = try c.decodeIfPresent([CurvePoint].self, forKey: .curve) ?? d.curve
+        cameraToneMap = try c.decodeIfPresent(Bool.self, forKey: .cameraToneMap) ?? d.cameraToneMap
         perChannel = try c.decodeIfPresent(Double.self, forKey: .perChannel) ?? d.perChannel
         toWhite = try c.decodeIfPresent(Double.self, forKey: .toWhite) ?? d.toWhite
         gamutMap = try c.decodeIfPresent(Double.self, forKey: .gamutMap) ?? d.gamutMap

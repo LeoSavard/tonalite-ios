@@ -20,9 +20,32 @@ struct ToolPanel: View {
             case .grading: GradingPanel(model: model)
             case .history: HistoryPanel(model: model)
             case .light, .whiteBalance:
+                if tool == .light, model.carriesToneMap { CameraToneMapRow(model: model) }
                 ForEach(tool.sliders(developed: model.isDeveloped)) { SliderRow(model: model, adjustment: $0) }
             }
         }
+    }
+}
+
+/// Apple's ProRAW carries the tone map the iPhone made for it: on for a new photo, saved with each one (the owner's
+/// choice, 2026-12-08), as the web's Light section offers it (web/src/lib/ui/sections/LightSection.svelte).
+private struct CameraToneMapRow: View {
+    let model: EditorModel
+
+    var body: some View {
+        Wrap {
+            Text("ProRAW tone map").font(.subheadline).foregroundStyle(Color.fg2)
+            ForEach([false, true], id: \.self) { on in
+                Button(on ? "On" : "Off") { model.setCameraToneMap(on) }
+                    .chip(pressed: model.cameraToneMap == on)
+                    .accessibilityAddTraits(model.cameraToneMap == on ? .isSelected : [])
+                    .accessibilityIdentifier(on ? "toneMap.on" : "toneMap.off")
+            }
+            InfoButton(term: "camera-tone-map", label: "ProRAW tone map")
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("ProRAW tone map")
+        .padding(.vertical, 6)
     }
 }
 

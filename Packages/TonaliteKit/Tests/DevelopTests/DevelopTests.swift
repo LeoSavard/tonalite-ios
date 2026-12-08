@@ -3,7 +3,7 @@
 // White balance, the recipe, and the develop step's reference: plain Swift, so these run on Linux too.
 
 import ColorScience
-import Develop
+@testable import Develop
 import Foundation
 import Testing
 
@@ -109,6 +109,16 @@ struct EditRecipeTests {
             #"{"mixer":{"bands":[{},{"hue":20}]},"grading":{"shadows":{"hue":220,"saturation":40}}}"#.utf8))
         #expect(partial.mixer.bands[1] == MixerBand(hue: 20) && partial.mixer.bands[0].isZero)
         #expect(partial.grading.shadows == GradeWheel(hue: 220, saturation: 40) && partial.grading.blending == 50)
+    }
+
+    @Test("The file's tone map: on for a new edit and one stored before the switch, off kept")
+    func cameraToneMap() throws {
+        #expect(EditRecipe().cameraToneMap)
+        #expect(try EditRecipe.decoded(Data(#"{"exposure":0.5}"#.utf8)).cameraToneMap)
+        var off = EditRecipe()
+        off.cameraToneMap = false
+        #expect(try EditRecipe.decoded(off.encoded()) == off)
+        #expect(!off.isDefault)
     }
 }
 
@@ -240,5 +250,67 @@ struct DevelopTests {
             #expect(OKLab.to(OKLab.from(c)).distance(to: c) < 1e-6, "OKLab \(c)")
             #expect(JMh.to(JMh.from(c)).distance(to: c) < 1e-6, "JMh \(c)")
         }
+    }
+}
+
+@Suite("Highlights by region")
+struct LocalMapTests {
+    /// A grey frame `width` × `height`, each pixel's light from `level(x, y)`.
+    static func frame(_ width: Int, _ height: Int, _ level: (Int, Int) -> Double) -> [Float] {
+        (0..<(width * height)).flatMap { i -> [Float] in
+            let v = Float(level(i % width, i / width))
+            return [v, v, v]
+        }
+    }
+
+    @Test("The map's size and window, as Tonalité's: a 36-megapixel frame averaged by 7, a 12-megapixel one by 4")
+    func geometry() {
+        #expect(LocalMap.scale(width: 6912, height: 5184) == 7)
+        #expect(LocalMap.radius(width: 6912, height: 5184) == 25)
+        #expect(LocalMap.scale(width: 4032, height: 3024) == 4 && LocalMap.radius(width: 4032, height: 3024) == 25)
+        #expect(LocalMap.scale(width: 1024, height: 700) == 1 && LocalMap.radius(width: 1024, height: 700) == 26)
+        #expect(LocalMap.scale(width: 64, height: 64) == 1 && LocalMap.radius(width: 64, height: 64) == 2)
+        let map = LocalMap(rgb: Self.frame(30, 9, { _, _ in 0.2 }), width: 30, height: 9)
+        #expect(map.width == 30 && map.height == 9)
+    }
+
+    @Test("A flat frame has no detail; a texture's detail is the texture, and an edge's is not")
+    func detail() {
+        let flat = Self.frame(40, 40) { _, _ in 0.3 }
+        #expect(LocalMap(rgb: flat, width: 40, height: 40).detail(rgb: flat, width: 40, height: 40).allSatisfy { abs($0) < 1e-9 })
+        // Left half bright, right half four stops darker; a fine checker of ±0.1 stop on both.
+        let (w, h) = (200, 60)
+        let image = Self.frame(w, h) { x, y in (x < w / 2 ? 2.0 : 0.125) * exp2((x + y) % 2 == 0 ? 0.1 : -0.1) }
+        let d = LocalMap(rgb: image, width: w, height: h).detail(rgb: image, width: w, height: h)
+        // Inside a half, the checker: ±0.1 stop about the region's level.
+        for x in [20, 60, 140, 180] {
+            let i = 30 * w + x
+            #expect(abs(abs(d[i]) - 0.1) < 0.01, "at \(x): \(d[i])")
+        }
+        // At the edge, the four-stop step is not detail: the base follows it.
+        for x in (w / 2 - 2)...(w / 2 + 1) {
+            #expect(abs(d[30 * w + x]) < 0.5, "at the edge, \(x): \(d[30 * w + x])")
+        }
+    }
+
+    @Test("Highlights −100 brings a bright region down and keeps its texture's contrast; per pixel would not")
+    func keepsTexture() {
+        var r = EditRecipe()
+        r.highlights = -100
+        let p = DevelopParameters(r, asShot: WhitePoint.d65, headroom: 1, isRAW: true)
+        #expect(p.regional == 1)
+        // A bright surface, three stops over grey, with ±0.5 stop of texture.
+        let base = 0.18 * exp2(3.0)
+        let (hi, lo) = (RGB(repeating: base * exp2(0.5)), RGB(repeating: base * exp2(-0.5)))
+        func contrast(_ a: RGB, _ b: RGB) -> Double { log2(dot(a, luma2020) / dot(b, luma2020)) }
+        let perPixel = contrast(Develop.light(hi, p, detail: 0), Develop.light(lo, p, detail: 0))
+        let regional = contrast(Develop.light(hi, p, detail: 0.5), Develop.light(lo, p, detail: -0.5))
+        #expect(perPixel < 0.4, "per pixel the texture flattens: \(perPixel)")
+        #expect(abs(regional - 1) < 1e-9, "by region the texture keeps its stop: \(regional)")
+        #expect(dot(Develop.light(hi, p, detail: 0.5), luma2020) < dot(hi, luma2020) * 0.5, "and the region comes down")
+        // Highlights at 0 or above: each pixel on its own, whatever the detail.
+        r.highlights = 40
+        let up = DevelopParameters(r, asShot: WhitePoint.d65, headroom: 1, isRAW: true)
+        #expect(up.regional == 0 && Develop.apply(hi, up, detail: 0.5) == Develop.apply(hi, up))
     }
 }

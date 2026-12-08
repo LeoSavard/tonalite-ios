@@ -13,10 +13,17 @@ public final class DevelopKernel {
     /// The user's curve as a buffer (16 KB: past what setBytes may carry), kept while the curve doesn't change.
     private var lutBuffer: MTLBuffer?
     private var lutCurve: [Double] = []
+    /// Bound in the map's place when the develop step reads none.
+    private let noMap: MTLTexture
 
     public init(gpu: GPU) throws {
         pipeline = try gpu.pipeline("develop_image")
         device = gpu.device
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba32Float, width: 1, height: 1, mipmapped: false)
+        d.usage = .shaderRead
+        d.storageMode = .private
+        guard let noMap = device.makeTexture(descriptor: d) else { throw RenderError.commandFailed("texture") }
+        self.noMap = noMap
     }
 
     private func lut(for curve: [Double]) -> MTLBuffer? {
@@ -29,16 +36,24 @@ public final class DevelopKernel {
         return lutBuffer
     }
 
-    /// Develops `source` into `destination` (the same size).
+    /// Develops `source` into `destination` (the same size). `region`: the frame's map, which Highlights below zero
+    /// reads (`parameters.regional`); without one each pixel is toned on its own.
     public func encode(
-        into commands: MTLCommandBuffer, source: MTLTexture, destination: MTLTexture, parameters: DevelopParameters
+        into commands: MTLCommandBuffer, source: MTLTexture, destination: MTLTexture, parameters: DevelopParameters,
+        region: RegionMap? = nil
     ) {
         guard let lut = lut(for: parameters.curve), let encoder = commands.makeComputeCommandEncoder() else { return }
         var uniforms = DevelopUniforms(parameters)
+        let map = parameters.regional > 0 ? region : nil
+        if let map {
+            uniforms.region = .init(Float(parameters.regional), map.scale.x, map.scale.y, 1)
+            uniforms.origin = .init(map.origin.x, map.origin.y, 0, 0)
+        }
         encoder.label = "develop"
         encoder.setComputePipelineState(pipeline)
         encoder.setTexture(source, index: 0)
         encoder.setTexture(destination, index: 1)
+        encoder.setTexture(map?.texture ?? noMap, index: 2)
         encoder.setBytes(&uniforms, length: MemoryLayout<DevelopUniforms>.stride, index: 0)
         encoder.setBuffer(lut, offset: 0, index: 1)
         let w = pipeline.threadExecutionWidth
@@ -65,6 +80,8 @@ struct DevelopUniforms {
     var gradeSplit: F4
     var mixer: (F4, F4, F4, F4, F4, F4, F4, F4)
     var grade: (F4, F4, F4, F4)
+    var region = F4(0, 0, 0, 0)
+    var origin = F4(0, 0, 0, 0)
 
     init(_ p: DevelopParameters) {
         func columns(_ m: Matrix3) -> (F4, F4, F4) {

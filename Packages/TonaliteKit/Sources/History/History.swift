@@ -218,6 +218,7 @@ public enum VersionSection: String, CaseIterable, Sendable {
     public func copy(from source: EditRecipe, into target: inout EditRecipe) {
         switch self {
         case .light:
+            target.cameraToneMap = source.cameraToneMap
             target.exposure = source.exposure
             target.contrast = source.contrast
             target.highlights = source.highlights
@@ -271,6 +272,9 @@ public enum Setting {
             if x != y { out.append(Difference(setting: setting, text: "\(label) \(format(y))")) }
         }
         let plain = { (v: Double) in signed(v, decimals: 0) }
+        if a.cameraToneMap != b.cameraToneMap {
+            out.append(Difference(setting: "cameraToneMap", text: "ProRAW tone map \(b.cameraToneMap ? "on" : "off")"))
+        }
         number("exposure", "Exposure", a.exposure, b.exposure) { "\(signed($0, decimals: 2)) EV" }
         number("contrast", "Contrast", a.contrast, b.contrast, plain)
         number("highlights", "Highlights", a.highlights, b.highlights, plain)

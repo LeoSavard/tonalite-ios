@@ -29,7 +29,10 @@ Published methods implemented from their papers (no code copied):
   Mathematical Statistics 26(4), 1955.
 - Hue-preserving tone curve (the tone pad's per-channel blend): Adobe, Digital Negative (DNG) Specification 1.7,
   the "RGBTone" curve.
+- Guided filter (Highlights by region's map): K. He, J. Sun, X. Tang, "Guided Image Filtering", IEEE Transactions on
+  Pattern Analysis and Machine Intelligence 35(6), 2013.
 
-Ported from Tonalité (tonality-editor, the owner's own Apache-2.0 work): its develop math (light, base curve, tone
-pad, mixer, vibrance, colour grading, output), its histogram, loupe and Match the camera. Within it:
+Ported from Tonalité (tonality-editor, the owner's own Apache-2.0 work): its develop math (light and Highlights by
+region, base curve, tone pad, mixer, vibrance, colour grading, output), its histogram, loupe and Match the camera.
+Within it:
 - ACES Reference Gamut Compression: Academy Software Foundation (Apache-2.0), as Tonalité credits it.

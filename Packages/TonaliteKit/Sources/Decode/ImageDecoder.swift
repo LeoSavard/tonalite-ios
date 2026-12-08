@@ -43,6 +43,9 @@ public struct DecodedImage: @unchecked Sendable {
     public let asShot: Chromaticity
     /// The file carries its own local tone map, which `toneMap` applies: Apple's ProRAW (DNG's ProfileGainTableMap).
     public var carriesToneMap = false
+    /// A loupe's tile (`decodeRegion`): where its first pixel sits in the upright photo at full resolution, and that
+    /// photo's size, in pixels.
+    public var placement: (origin: CGPoint, frame: CGSize)?
 }
 
 /// Decodes files with Core Image on the shared GPU. Core Image contexts are thread-safe (`@unchecked Sendable`).
@@ -83,7 +86,9 @@ public final class ImageDecoder: @unchecked Sendable {
         x = min(max(x, extent.minX), extent.maxX - w).rounded()
         y = min(max(y, extent.minY), extent.maxY - h).rounded()
         let tile = try render(image.cropped(to: CGRect(x: x, y: y, width: w, height: h)), label: "loupe")
-        return DecodedImage(texture: tile, isRAW: isRAW, fullSize: fullSize, asShot: asShot, carriesToneMap: carries)
+        return DecodedImage(
+            texture: tile, isRAW: isRAW, fullSize: fullSize, asShot: asShot, carriesToneMap: carries,
+            placement: (CGPoint(x: x - extent.minX, y: extent.maxY - (y + h)), extent.size))
     }
 
     /// Where the camera's own rendering of a RAW came from.

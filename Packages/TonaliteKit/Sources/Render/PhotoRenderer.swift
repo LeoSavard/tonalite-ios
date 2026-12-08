@@ -18,6 +18,7 @@ import UIKit
 public final class PhotoRenderer: NSObject, MTKViewDelegate {
     public let gpu: GPU
     private let developKernel: DevelopKernel
+    private let localMapKernel: LocalMapKernel
     private let present: PresentKernel
     private let histogramKernel: HistogramKernel
     private let histogramBuffer: MTLBuffer?
@@ -29,8 +30,15 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
     public var image: MTLTexture? {
         didSet {
             developed = nil
+            region = nil
             view?.requestDraw()
         }
+    }
+    /// The image is part of a larger frame (the loupe's tile, at full resolution): the renderer showing the whole
+    /// frame, whose map Highlights by region reads, where the part's first pixel sits in the frame, and the frame's
+    /// size, in the part's pixels.
+    public var partOf: (whole: PhotoRenderer, origin: SIMD2<Float>, frame: SIMD2<Float>)? {
+        didSet { view?.requestDraw() }
     }
     /// The white the decoder made neutral.
     public var asShot: Chromaticity = WhitePoint.d65 { didSet { view?.requestDraw() } }
@@ -57,6 +65,8 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
 
     private weak var view: MTKView?
     private var developed: MTLTexture?
+    /// The image's own map, made the first time an edit needs it.
+    private var region: RegionMap?
     /// A draw was asked for while the app was in the background, where iOS refuses work on the GPU: it is made
     /// when the app is active again.
     private var drawWhenActive = false
@@ -65,6 +75,7 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
     public init(gpu: GPU) throws {
         self.gpu = gpu
         developKernel = try DevelopKernel(gpu: gpu)
+        localMapKernel = try LocalMapKernel(gpu: gpu)
         present = try PresentKernel(gpu: gpu)
         histogramKernel = try HistogramKernel(gpu: gpu)
         histogramBuffer = histogramKernel.makeBuffer()
@@ -141,7 +152,9 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
         if let image, let developed = developedTexture(like: image) {
             let headroom = headroom(view)
             let parameters = DevelopParameters(recipe, asShot: asShot, headroom: headroom, isRAW: isRAW)
-            developKernel.encode(into: commands, source: image, destination: developed, parameters: parameters)
+            developKernel.encode(
+                into: commands, source: image, destination: developed, parameters: parameters,
+                region: parameters.regional > 0 ? regionMap() : nil)
             // The viewport is in points; the drawable in pixels.
             let perPoint = view.bounds.width > 0 ? Double(target.width) / view.bounds.width : 1
             let zoomed = Viewport(zoom: viewport.zoom, panX: viewport.panX * perPoint, panY: viewport.panY * perPoint)
@@ -198,9 +211,10 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
         d.usage = [.shaderRead, .shaderWrite]
         d.storageMode = .private
         guard let target = gpu.device.makeTexture(descriptor: d) else { return nil }
+        let parameters = DevelopParameters(recipe, asShot: asShot, headroom: 1, isRAW: isRAW)
         developKernel.encode(
-            into: commands, source: image, destination: target,
-            parameters: DevelopParameters(recipe, asShot: asShot, headroom: 1, isRAW: isRAW))
+            into: commands, source: image, destination: target, parameters: parameters,
+            region: parameters.regional > 0 ? regionMap() : nil)
         commands.commit()
         commands.waitUntilCompleted()
         guard commands.status == .completed,
@@ -212,6 +226,20 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
         let shown = developed.oriented(.downMirrored)
             .transformed(by: CGAffineTransform(scaleX: scale, y: scale))
         return CIContext(mtlCommandQueue: gpu.queue).createCGImage(shown, from: shown.extent.integral, format: .RGBA8, colorSpace: sRGB)
+    }
+
+    /// The map Highlights by region reads: the whole frame's, placed for a part of it; else the image's own, made
+    /// once (on the same queue, so it is ready before any develop sent after it).
+    public func regionMap() -> RegionMap? {
+        if let partOf {
+            return partOf.whole.regionMap()?.reading(part: partOf.origin, ofFrame: partOf.frame)
+        }
+        if let region { return region }
+        guard let image, let commands = gpu.queue.makeCommandBuffer() else { return nil }
+        commands.label = "region map"
+        region = localMapKernel.encode(into: commands, source: image)
+        commands.commit()
+        return region
     }
 
     /// The developed image's texture, made once per photo.

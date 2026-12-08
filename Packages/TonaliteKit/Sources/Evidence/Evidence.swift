@@ -44,6 +44,11 @@ public struct EvidenceCase: Sendable {
     /// The limits on CIEDE2000 between the Mac's output and the reference.
     public let maxMeanDeltaE: Double
     public let maxP99DeltaE: Double
+    /// The inputs as an image this many pixels across, row by row (`count` / `width` rows); one row by default.
+    public var width: Int? = nil
+    /// For a step that reads a pixel's surroundings: the whole image's outputs from its inputs (Float32 triples),
+    /// in place of `reference`.
+    public var imageReference: (@Sendable ([Float]) -> [SIMD3<Double>])? = nil
 
     /// The inputs, as Float32 RGB triples: what the GPU receives.
     public func inputs() -> [Float] {
@@ -54,6 +59,7 @@ public struct EvidenceCase: Sendable {
     /// The expected outputs, from the same Float32 inputs the GPU saw.
     public func expected() -> [SIMD3<Double>] {
         let input = inputs()
+        if let imageReference { return imageReference(input) }
         return (0..<count).map { i in reference(triple(input, i)) }
     }
 }
@@ -141,7 +147,39 @@ public enum EvidenceCatalog {
         reference: { Develop.apply($0, developDeveloped) },
         outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1)
 
-    public static let all: [EvidenceCase] = [rec2020ToDisplayP3, present, decodeSRGB, develop, developHDR, developFile]
+    /// Highlights by region (LocalMap.metal, then the develop kernel reading its map): the develop recipe with
+    /// Highlights at −80, on an image. 64 × 64 reads the map texel for texel; 2048 × 2 averages two pixels into each
+    /// texel, so it reads between them, and its window is cut at every edge.
+    public static let regionRecipe: EditRecipe = {
+        var r = developRecipe
+        r.highlights = -80
+        return r
+    }()
+    public static let regionRAW = DevelopParameters(regionRecipe, asShot: WhitePoint.d50, headroom: 1, isRAW: true)
+    static func region(width: Int, count: Int) -> @Sendable ([Float]) -> [SIMD3<Double>] {
+        { input in
+            let height = count / width
+            let detail = LocalMap(rgb: input, width: width, height: height)
+                .detail(rgb: input, width: width, height: height)
+            return (0..<count).map { Develop.apply(triple(input, $0), regionRAW, detail: detail[$0]) }
+        }
+    }
+    public static let developRegion = EvidenceCase(
+        name: "develop.highlights-by-region-64x64",
+        count: 4096, seed: 0xDE7E_1013, inputScale: 8,
+        reference: { $0 },
+        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
+        width: 64, imageReference: region(width: 64, count: 4096))
+    public static let developRegionWide = EvidenceCase(
+        name: "develop.highlights-by-region-2048x2",
+        count: 4096, seed: 0xDE7E_1014, inputScale: 8,
+        reference: { $0 },
+        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
+        width: 2048, imageReference: region(width: 2048, count: 4096))
+
+    public static let all: [EvidenceCase] = [
+        rec2020ToDisplayP3, present, decodeSRGB, develop, developHDR, developFile, developRegion, developRegionWide,
+    ]
 
     public static func named(_ name: String) -> EvidenceCase? { all.first { $0.name == name } }
 }

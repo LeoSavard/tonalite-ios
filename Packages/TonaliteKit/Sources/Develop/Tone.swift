@@ -43,9 +43,14 @@ public enum Tone {
     }
 
     /// The light stage at `u` stops from grey: Highlights (`h`), Shadows (`s`) and Contrast (`k`, slope − 1).
-    public static func lightStops(_ u: Double, h: Double, s: Double, k: Double) -> Double {
-        (1 + k) * (u + h * ramp(u - rampFrom) + s * ramp(-u - rampFrom))
+    /// Highlights' ramp is read at `base` (Highlights by region: the pixel's surroundings), `u` when not given.
+    public static func lightStops(_ u: Double, h: Double, s: Double, k: Double, base: Double? = nil) -> Double {
+        (1 + k) * (u + h * ramp((base ?? u) - rampFrom) + s * ramp(-u - rampFrom))
     }
+
+    /// How far Highlights reads a pixel's surroundings rather than the pixel, 0…1: none at 0 or above, wholly at
+    /// −100 (`light_uniform`'s w).
+    public static func regional(highlights: Double) -> Double { clamp(-highlights / 100, 0, 1) }
 
     // MARK: Base curve
 

@@ -55,6 +55,8 @@ final class EditorModel {
                 renderer?.recipe = recipe
                 loupeRenderer?.recipe = recipe
             }
+            // The tone map is part of the decode: turned over by its switch, Undo or a version, the photo is decoded again.
+            if carriesToneMap, recipe.cameraToneMap != decodedToneMap { redecode() }
             changed()
         }
     }
@@ -157,7 +159,15 @@ final class EditorModel {
             }.value
             guard let self, !Task.isCancelled else { return }
             self.loupeLoading = false
-            if let tile { self.loupeRenderer?.image = tile.texture }
+            if let tile {
+                // Highlights by region reads the whole photo's map, the one the screen's picture was made with.
+                if let renderer = self.renderer, let (origin, frame) = tile.placement {
+                    self.loupeRenderer?.partOf = (
+                        renderer, SIMD2(Float(origin.x), Float(origin.y)),
+                        SIMD2(Float(frame.width), Float(frame.height)))
+                }
+                self.loupeRenderer?.image = tile.texture
+            }
         }
     }
 
@@ -174,17 +184,21 @@ final class EditorModel {
     // MARK: The camera's tone map
 
     /// Apple's ProRAW carries a local tone map (DNG's ProfileGainTableMap) that Photos applies. On, it is applied in
-    /// the linear light before the develop; off, the photo is Tonalité's rendering alone. On by default: the owner's
-    /// choice after the A/B (2026-12-08). A new key, so the A/B's last setting doesn't carry over.
-    var cameraToneMap = UserDefaults.standard.object(forKey: "proRAWToneMap") as? Bool ?? true {
-        didSet {
-            guard cameraToneMap != oldValue else { return }
-            UserDefaults.standard.set(cameraToneMap, forKey: "proRAWToneMap")
-            if carriesToneMap { redecode() }
-        }
+    /// the linear light before the develop; off, the photo is Tonalité's rendering alone. Saved with each photo, on
+    /// for a new one (the owner's choice, 2026-12-08), as Tonalité's server does.
+    var cameraToneMap: Bool { recipe.cameraToneMap }
+
+    /// The switch in Light: one change, one undo step.
+    func setCameraToneMap(_ on: Bool) {
+        guard recipe.cameraToneMap != on else { return }
+        recipe.cameraToneMap = on
+        commit()
     }
-    /// The open photo carries its own tone map: the View sheet offers the choice.
+
+    /// The open photo carries its own tone map: Light offers the switch.
     private(set) var carriesToneMap = false
+    /// Whether the photo on screen was decoded with it.
+    private var decodedToneMap = true
     /// The long edge the open photo was decoded at.
     private var shownLongEdge = 0
     private var redecoding: Task<Void, Never>?
@@ -193,6 +207,7 @@ final class EditorModel {
     private func redecode() {
         guard let decoder, let url = sourceURL, shownLongEdge > 0 else { return }
         let longEdge = shownLongEdge, toneMap = cameraToneMap
+        decodedToneMap = toneMap
         redecoding?.cancel()
         redecoding = Task {
             guard let decoded = try? await Task.detached(priority: .userInitiated, operation: {
@@ -215,11 +230,10 @@ final class EditorModel {
         matching = true
         matchStatus = "Comparing with the camera…"
         let start = recipe
-        let toneMap = cameraToneMap
         Task {
             do {
                 let outcome = try await Task.detached(priority: .userInitiated) {
-                    try await CameraMatch.run(url: url, start: start, gpu: gpu, decoder: decoder, toneMap: toneMap) { step in
+                    try await CameraMatch.run(url: url, start: start, gpu: gpu, decoder: decoder) { step in
                         Task { @MainActor [weak self] in self?.matchStatus = step }
                     }
                 }.value
@@ -487,7 +501,8 @@ final class EditorModel {
             do {
                 let session = try await PhotoLibrary.beginEditing(localIdentifier: id, format: Self.format)
                 let original = try await PhotoLibrary.original(localIdentifier: id)
-                let toneMap = cameraToneMap
+                let photos = storedRecipe(session)
+                let toneMap = toneMapToOpen(key: id, photos: photos)
                 let decoded = try await Task.detached(priority: .userInitiated) {
                     try decoder.decode(original.url, maxDimension: longEdge, toneMap: toneMap)
                 }.value
@@ -500,8 +515,8 @@ final class EditorModel {
                 recentKey = id
                 self.original = original
                 self.session = session
-                show(decoded, key: id, photos: storedRecipe(session), fileName: original.filename, source: original.url,
-                     longEdge: longEdge)
+                show(decoded, key: id, photos: photos, fileName: original.filename, source: original.url,
+                     longEdge: longEdge, toneMap: toneMap)
                 RecentStore.shared.opened(id, fileName: original.filename)
             } catch is CancellationError {
                 // A newer choice replaced this one.
@@ -561,21 +576,31 @@ final class EditorModel {
     /// Opens a file kept in the app, and continues the edit kept under `key`.
     private func openFile(_ url: URL, key: String, fileName: String, longEdge: Int) async throws {
         guard let decoder else { return }
-        let toneMap = cameraToneMap
+        let toneMap = toneMapToOpen(key: key, photos: EditRecipe())
         let decoded = try await Task.detached(priority: .userInitiated) {
             try decoder.decode(url, maxDimension: longEdge, toneMap: toneMap)
         }.value
         try Task.checkCancellation()
         close()
         recentKey = key
-        show(decoded, key: key, photos: EditRecipe(), fileName: fileName, source: url, longEdge: longEdge)
+        show(decoded, key: key, photos: EditRecipe(), fileName: fileName, source: url, longEdge: longEdge, toneMap: toneMap)
         RecentStore.shared.opened(key, fileName: fileName)
     }
 
+    /// Whether to decode `key`'s photo with its own tone map: as the edit `beginEdit` will continue says, read
+    /// before the file is decoded so the photo is decoded once.
+    private func toneMapToOpen(key: String, photos: EditRecipe) -> Bool {
+        guard let stored = try? store?.load(key),
+              stored.history.nodes.contains(where: { $0.recipe == photos })
+        else { return photos.cameraToneMap }
+        return stored.current.cameraToneMap
+    }
+
     /// Shows a decoded photo and continues the edit kept under `key`; `photos` is the edit Photos holds (none for a
-    /// file).
+    /// file). `toneMap`: whether it was decoded with its own tone map.
     private func show(
-        _ decoded: DecodedImage, key: String, photos: EditRecipe, fileName: String, source: URL, longEdge: Int
+        _ decoded: DecodedImage, key: String, photos: EditRecipe, fileName: String, source: URL, longEdge: Int,
+        toneMap: Bool
     ) {
         renderer?.asShot = decoded.asShot
         renderer?.isRAW = decoded.isRAW
@@ -583,6 +608,9 @@ final class EditorModel {
         renderer?.image = decoded.texture
         shownLongEdge = longEdge
         carriesToneMap = decoded.carriesToneMap
+        decodedToneMap = toneMap
+        // Before the edit is set: should it differ from the decode after all, the photo is decoded again from here.
+        sourceURL = source
         asShot = WhiteBalance(decoded.asShot)
         savedRecipe = photos
         let current = beginEdit(key: key, photos: photos)
@@ -614,7 +642,7 @@ final class EditorModel {
         phase = .loading
         do {
             // Off the main thread, as a library photo is: a large RAW takes a while on a simulator.
-            let toneMap = cameraToneMap
+            let toneMap = toneMapToOpen(key: "file:" + path, photos: EditRecipe())
             let url = URL(fileURLWithPath: path)
             let decoded = try await Task.detached(priority: .userInitiated) {
                 try decoder.decode(url, maxDimension: longEdge, toneMap: toneMap)
@@ -622,7 +650,7 @@ final class EditorModel {
             close()
             // The file's history is kept like a library photo's, under its path; it isn't listed in Recent.
             show(decoded, key: "file:" + path, photos: EditRecipe(), fileName: url.lastPathComponent, source: url,
-                 longEdge: longEdge)
+                 longEdge: longEdge, toneMap: toneMap)
             if arguments.contains("-TonaliteClip") {
                 clipHigh = true
                 clipLow = true
@@ -654,10 +682,9 @@ final class EditorModel {
                 } else {
                     let edit = try recipe.encoded()
                     let source = original.url
-                    let toneMap = cameraToneMap
                     try await PhotoLibrary.save(session, edit: edit) { destination in
                         try await Task.detached(priority: .userInitiated) {
-                            try exporter.renderHEIC(source: source, recipe: recipe, to: destination, toneMap: toneMap)
+                            try exporter.renderHEIC(source: source, recipe: recipe, to: destination)
                         }.value
                     }
                 }
@@ -755,7 +782,6 @@ final class EditorModel {
         guard let exporter, let source = sourceURL else { throw ExportError.encodeFailed }
         record(checkpoint: false)
         let recipe = recipe
-        let toneMap = cameraToneMap
         let stem = (((filename ?? source.lastPathComponent) as NSString).deletingPathExtension as String)
         let size = settings.longEdge.map { "-\($0)px" } ?? ""
         let space = settings.colorSpace == .srgb ? "" : settings.colorSpace == .displayP3 ? "-p3" : "-rec2020"
@@ -763,7 +789,7 @@ final class EditorModel {
             .appendingPathComponent("\(stem)-edit\(size)\(space).\(settings.fileExtension)")
         try? FileManager.default.removeItem(at: destination)
         try await Task.detached(priority: .userInitiated) {
-            try exporter.render(source: source, recipe: recipe, settings: settings, to: destination, toneMap: toneMap)
+            try exporter.render(source: source, recipe: recipe, settings: settings, to: destination)
         }.value
         if edit?.history.headNode.recipe == recipe {
             edit?.history.markExported()

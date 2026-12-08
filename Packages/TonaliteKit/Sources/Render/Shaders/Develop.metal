@@ -20,6 +20,8 @@ struct DevelopUniforms {
     float4 gradeSplit;    // crossover, exponent
     float4 mixer[8];      // hue (radians), chroma − 1, lightness
     float4 grade[4];      // a, b, lightness: shadows, midtones, highlights, global
+    float4 region;        // Highlights by region: how far, 0…1; map texels per pixel (x, y); 1 with a map
+    float4 origin;        // where this image's first pixel sits in the map's frame, in pixels; unused ×2
 };
 
 constant float3 kLuma = float3(0.2627002120f, 0.6779980715f, 0.0593017165f);
@@ -291,13 +293,35 @@ static float ramp(float t) {
     return x * x * x * (1.0f - 0.5f * x) + max(t - 1.0f, 0.0f);
 }
 
-static float3 lightApply(float3 c, float4 light) {
+static float3 lightApply(float3 c, float4 light, float regional, float detail) {
     if (light.x == 0.0f && light.y == 0.0f && light.z == 0.0f) { return c; }
     const float y = dot(c, kLuma);
     if (y <= 1e-10f) { return c; }
     const float u = log2(y / 0.18f);
-    const float v = (1.0f + light.z) * (u + light.x * ramp(u - 0.5f) + light.y * ramp(-u - 0.5f));
+    const float b = u - regional * detail;
+    const float v = (1.0f + light.z) * (u + light.x * ramp(b - 0.5f) + light.y * ramp(-u - 0.5f));
     return c * exp2(v - u);
+}
+
+// MARK: Highlights by region (LocalMap.swift)
+
+// The map's linear model at `f` texels (0 the first texel's centre), bilinear, clamped at the edges.
+static float2 mapModel(texture2d<float, access::read> map, float2 f) {
+    const int2 last = int2(map.get_width(), map.get_height()) - 1;
+    const int2 base = int2(floor(f));
+    const float2 t = f - floor(f);
+    const float2 c00 = map.read(uint2(clamp(base, int2(0), last))).xy;
+    const float2 c10 = map.read(uint2(clamp(base + int2(1, 0), int2(0), last))).xy;
+    const float2 c01 = map.read(uint2(clamp(base + int2(0, 1), int2(0), last))).xy;
+    const float2 c11 = map.read(uint2(clamp(base + int2(1, 1), int2(0), last))).xy;
+    return mix(mix(c00, c10, t.x), mix(c01, c11, t.x), t.y);
+}
+
+// The pixel's log luminance less its base, bounded: the texture within a region, as the decode holds it.
+static float localDetail(float3 source, float2 model) {
+    const float l = log2(max(dot(source, float3(0.2627f, 0.6780f, 0.0593f)), 0.000244140625f));
+    const float delta = l - (model.x * l + model.y);
+    return 1.5f * tanh(delta / 1.5f);
 }
 
 static float logistic(float x, float k, float p) { return 1.0f / (1.0f + exp(-k * (x - p))); }
@@ -355,12 +379,12 @@ static float3 toneApply(float3 c, float e, bool developed) {
 
 // MARK: The step
 
-static float3 develop(float3 input, constant DevelopUniforms &u, constant float *lut) {
+static float3 develop(float3 input, constant DevelopUniforms &u, constant float *lut, float detail) {
     const bool raw = u.levels.w > 0.5f;
     const bool mixerOn = u.flags.y > 0.5f;
     const float vibrance = u.flags.x;
     float3 c = mat(u.wb) * input * u.light.w;
-    c = lightApply(c, u.light);
+    c = lightApply(c, u.light, u.region.x, detail);
     if (raw && (mixerOn || vibrance != 0.0f)) { c = sceneLook(c, u.mixer, mixerOn, vibrance); }
     float e;
     if (raw) {
@@ -398,6 +422,7 @@ static float3 develop(float3 input, constant DevelopUniforms &u, constant float 
 kernel void develop_image(
     texture2d<float, access::read> src [[texture(0)]],
     texture2d<float, access::write> dst [[texture(1)]],
+    texture2d<float, access::read> map [[texture(2)]],
     constant DevelopUniforms &u [[buffer(0)]],
     constant float *lut [[buffer(1)]],
     uint2 gid [[thread_position_in_grid]])
@@ -405,5 +430,10 @@ kernel void develop_image(
     if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) {
         return;
     }
-    dst.write(float4(develop(src.read(gid).rgb, u, lut), 1.0f), gid);
+    const float3 source = src.read(gid).rgb;
+    float detail = 0.0f;
+    if (u.region.w > 0.5f) {
+        detail = localDetail(source, mapModel(map, (float2(gid) + u.origin.xy + 0.5f) * u.region.yz - 0.5f));
+    }
+    dst.write(float4(develop(source, u, lut, detail), 1.0f), gid);
 }

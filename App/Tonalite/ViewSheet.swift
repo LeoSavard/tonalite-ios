@@ -30,26 +30,6 @@ struct ViewSheet: View {
                     }
                 }
             }
-            if model.carriesToneMap {
-                // Apple's ProRAW tone map, or Tonalité's rendering alone: on by default, the owner's choice after the
-                // A/B (2026-12-08).
-                VStack(alignment: .leading, spacing: 4) {
-                    Wrap {
-                        Text("ProRAW tone map").font(.subheadline).foregroundStyle(Color.fg2)
-                        Button("Off") { model.cameraToneMap = false }
-                            .chip(pressed: !model.cameraToneMap)
-                            .accessibilityAddTraits(!model.cameraToneMap ? .isSelected : [])
-                        Button("On") { model.cameraToneMap = true }
-                            .chip(pressed: model.cameraToneMap)
-                            .accessibilityAddTraits(model.cameraToneMap ? .isSelected : [])
-                    }
-                    .accessibilityElement(children: .contain)
-                    .accessibilityLabel("ProRAW tone map")
-                    Text("This photo carries the tone map the iPhone made for it, which lifts the shadows as Photos shows them. On: it applies before Tonalité’s rendering. Off: Tonalité’s rendering alone. For every ProRAW, saving and exporting included.")
-                        .font(.caption).foregroundStyle(Color.fg2)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
             // "Output", not "Display": the space decides the export as well as the screen.
             Wrap {
                 Text("Output").font(.subheadline).foregroundStyle(Color.fg2)

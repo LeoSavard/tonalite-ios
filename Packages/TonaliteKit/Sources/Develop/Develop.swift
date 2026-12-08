@@ -14,8 +14,10 @@
 //  6. the output: Display P3, colour beyond it met at constant lightness and hue (a RAW) or clipped, limited to the
 //     screen's headroom.
 //
-// Not yet here, from Tonalité's core: Highlights by region (it needs the local-contrast map), Texture, Clarity,
-// Dehaze, masks, film, black and white, grain, lens corrections.
+// Highlights below zero reads its ramp from the pixel's surroundings (LocalMap): `apply` takes the pixel's detail.
+//
+// Not yet here, from Tonalité's core: Texture, Clarity, Dehaze, masks, film, black and white, grain, lens
+// corrections.
 
 import ColorScience
 import Foundation
@@ -30,6 +32,8 @@ public struct DevelopParameters: Sendable {
     public var lightH: Double
     public var lightS: Double
     public var lightK: Double
+    /// How far Highlights reads the pixel's surroundings (`LocalMap`), 0…1; above 0 the develop step needs the map.
+    public var regional: Double
     /// A RAW's base curve: black and white points (stops from grey), the toe's steepness and pivot.
     public var black: Double
     public var white: Double
@@ -74,6 +78,7 @@ public struct DevelopParameters: Sendable {
         lightH = clamp(r.highlights, -100, 100) / 100 * Tone.lightSlopeRange
         lightS = clamp(r.shadows, -100, 100) / 100 * Tone.lightSlopeRange
         lightK = max(clamp(r.contrast, -70, 100) / 100 * Tone.lightContrastGain, -0.9)
+        regional = Tone.regional(highlights: r.highlights)
 
         self.headroom = max(1, headroom)
         black = Tone.cameraBlackEV - clamp(r.blacks, -100, 100) / 100 * 3
@@ -117,10 +122,11 @@ public struct DevelopParameters: Sendable {
 
 public enum Develop {
     /// One pixel: linear Rec. 2020 in (scene-referred for a RAW), linear Rec. 2020 out (display-referred, 0 to the
-    /// headroom, within Display P3).
-    public static func apply(_ input: RGB, _ p: DevelopParameters) -> RGB {
+    /// headroom, within Display P3). `detail`: the pixel's detail against its surroundings (`LocalMap.detail`), 0
+    /// where there is no map.
+    public static func apply(_ input: RGB, _ p: DevelopParameters, detail: Double = 0) -> RGB {
         var c = p.whiteBalance * input * p.gain
-        c = light(c, p)
+        c = light(c, p, detail: detail)
         if p.isRAW, p.mixerOn || p.vibrance != 0 {
             c = ColourSteps.sceneLook(c, p.mixer, bandsOn: p.mixerOn, vibrance: p.vibrance)
         }
@@ -154,13 +160,14 @@ public enum Develop {
         return output(c, p)
     }
 
-    /// The light stage: a new luminance, the colour's ratios kept.
-    static func light(_ c: RGB, _ p: DevelopParameters) -> RGB {
+    /// The light stage: a new luminance, the colour's ratios kept. Highlights' ramp is read at the pixel's level
+    /// less `regional` times its detail: its surroundings' level, so a region brought down keeps its texture.
+    static func light(_ c: RGB, _ p: DevelopParameters, detail: Double) -> RGB {
         if p.lightH == 0, p.lightS == 0, p.lightK == 0 { return c }
         let y = dot(c, luma2020)
         if y <= 1e-10 { return c }
         let u = log2(y / 0.18)
-        let v = Tone.lightStops(u, h: p.lightH, s: p.lightS, k: p.lightK)
+        let v = Tone.lightStops(u, h: p.lightH, s: p.lightS, k: p.lightK, base: u - p.regional * detail)
         return c * exp2(v - u)
     }
 

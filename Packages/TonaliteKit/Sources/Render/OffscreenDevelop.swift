@@ -9,11 +9,16 @@ import Metal
 public final class OffscreenDevelop {
     private let gpu: GPU
     private let kernel: DevelopKernel
+    private let localMap: LocalMapKernel
     private var destination: MTLTexture?
+    /// The last source's map: Match the camera develops one source many times. The source is held, so another can't
+    /// take its place in memory.
+    private var region: (source: MTLTexture, map: RegionMap)?
 
     public init(gpu: GPU) throws {
         self.gpu = gpu
         kernel = try DevelopKernel(gpu: gpu)
+        localMap = try LocalMapKernel(gpu: gpu)
     }
 
     /// `source` developed with `parameters`, as linear Rec. 2020 RGB triples, row by row.
@@ -35,7 +40,16 @@ public final class OffscreenDevelop {
         guard let destination, let commands = gpu.queue.makeCommandBuffer() else {
             throw RenderError.commandFailed("offscreen develop")
         }
-        kernel.encode(into: commands, source: source, destination: destination, parameters: parameters)
+        var map: RegionMap?
+        if parameters.regional > 0 {
+            if let region, region.source === source {
+                map = region.map
+            } else {
+                map = localMap.encode(into: commands, source: source)
+                region = map.map { (source, $0) }
+            }
+        }
+        kernel.encode(into: commands, source: source, destination: destination, parameters: parameters, region: map)
         #if os(macOS)
         if destination.storageMode == .managed, let blit = commands.makeBlitCommandEncoder() {
             blit.synchronize(resource: destination)
