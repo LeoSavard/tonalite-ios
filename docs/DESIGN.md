@@ -21,7 +21,8 @@
 | The port | A translation of Tonalité's web editor, file by file (docs/PORT.md) | The owner's choice (2026-12-07): "a translation to iOS rather than a different project to maintain". The same screens, words, defaults and rules as the web editor on a phone: Home with Recent, Settings, the Glossary, the top bar, the column on the photo, the tool sheet and strip, the View and Export sheets. The platform only where the web has a stand-in for it. |
 | Licence | Apache-2.0, public repository | Same as Tonalité; patent grant; compatible with the App Store. |
 | RAW decode | Core Image `CIRAWFilter` | Apple's decoder, shipped with the OS: Apple ProRAW and the camera list Apple maintains, no licence obligations. It returns linear, scene-referred data when its look is turned off (`boostAmount = 0`, no default tone curve). A decoder of our own (DNG first, from the public spec) only if we need control `CIRAWFilter` doesn't give. LibRaw is out: LGPL/CDDL. |
-| ProRAW's own tone map | On by default; View → ProRAW tone map turns it off | The owner's choice after the A/B (2026-12-08): "I would say on". Apple's ProRAW carries a local tone map (DNG's ProfileGainTableMap) that Photos applies: without it a backlit ProRAW is far darker than in Photos (the owner's report, 2026-12-07: median 0.04 against Photos' 0.25). It is applied in the linear light before the develop (`CIRAWFilter`'s `localToneMapAmount`), for every ProRAW, saving and exporting included; with it, Tonalité's default rendering comes within ΔE 2.6 of the camera's (1.6 after Match the camera), against 19.0 and 9.2 without. The setting moved to a new key, so the A/B's last choice doesn't carry over. The web editor reads the same map from the DNG, from the DNG 1.6 specification (tonality-editor, branch `profile-gain-table-map`, not merged). Apple's decoder applies less gain than the table holds in the deepest shadows, up to 0.27 stop on the owner's file, so the two differ there. |
+| ProRAW's own tone map | On by default; View → ProRAW tone map turns it off | The owner's choice after the A/B (2026-12-08): "I would say on". Apple's ProRAW carries a local tone map (DNG's ProfileGainTableMap) that Photos applies: without it a backlit ProRAW is far darker than in Photos (the owner's report, 2026-12-07: median 0.04 against Photos' 0.25). It is applied in the linear light before the develop (`CIRAWFilter`'s `localToneMapAmount`), for every ProRAW, saving and exporting included; with it, Tonalité's default rendering comes within ΔE 2.6 of the camera's (1.6 after Match the camera), against 19.0 and 9.2 without. The setting moved to a new key, so the A/B's last choice doesn't carry over. The web editor reads the same map from the DNG, from the DNG 1.6 specification (tonality-editor, branch `profile-gain-table-map`, not merged), and both apply it as the specification says ("The decode, as the server's", below). |
+| The decode | As Tonalité's server decodes ("The decode, as the server's", below) | The owner's request (2026-12-08): "I want the phone and server to develop the image in the same way." Core Image's own settings for a RAW (its per-camera baseline exposure, its shadow bias, its lens corrections, its extended dynamic range for Apple's files) are set to what the server does. |
 | Rendering | Metal compute, written in Metal Shading Language | No translation layer. Half-float (`rgba16Float`) textures in linear Rec. 2020; an `MTKView` with extended dynamic range, so highlights use the iPhone's HDR screen. |
 | Neural | Vision first, Core ML second | Vision's subject and person masks, faces and saliency run on the Neural Engine with no model to ship. Vision has no sky (or any scene) segmentation: an iPhone photo's own mattes (sky, skin, hair, teeth, glasses, Portrait), which Core Image reads from the file, come first; other cameras' sky comes from the user's server, or later a permissive model. Core ML for anything else, with permissively licensed weights only. Depth from the photo's own depth data (Portrait mode) before any model. |
 | Edits | PhotoKit adjustment data | Edits are saved in the Photos library as our recipe (`PHAdjustmentData`) plus a rendered image. Apple Photos shows the result and can revert it; reopening in our app restores the full recipe. The Files app is a second source of photos. |
@@ -57,7 +58,7 @@ flowchart LR
 | Module | Holds | State |
 |---|---|---|
 | `ColorScience` | Colour spaces from their primaries, chromatic adaptation, white balance (temperature and tint), CIELAB, CIEDE2000 | Started |
-| `Develop` | The recipe (`EditRecipe`, process 1), and the Swift reference of each develop step | Started: exposure, white balance, tone, saturation |
+| `Develop` | The recipe (`EditRecipe`, process 2), and the Swift reference of each develop step | Started: exposure, white balance, tone, saturation |
 | `Render` | Metal kernels, the render graph, the photo view (`PhotoRenderer`, extended dynamic range) | Started: colour matrix, develop, display |
 | `Decode` | Files to linear Rec. 2020 textures: `CIRAWFilter` with its look off, other formats with their HDR gain map; the as-shot white. Photos shared from other apps, read by content and kept by hash (`ReceivedFiles`) | Started |
 | `Export` | The full-size render: an SDR HEIC with an HDR gain map, the original's metadata kept | Started |
@@ -109,7 +110,7 @@ stay on the phone.
   editors already do, so the edit stays small. An export comes back as a file, saved to the library as the
   rendered version.
 - **The edit format.** The edit the server receives is Tonalité's own (`EditParams`), translated from the recipe.
-  Process 1 is Tonalité's develop math, so what the phone has maps field for field. Fields the phone doesn't know
+  Process 2 is Tonalité's develop math, so what the phone has maps field for field. Fields the phone doesn't know
   are never dropped.
 - **Library mode, later.** The app browses the server's folders and edits a photo there, developed on the phone from
   the server's proxy and saved into the photo's own history (`If-Match`; a conflict becomes a branch).
@@ -159,7 +160,7 @@ weights is unchanged.
 4. Library mode.
 5. Merges, once the server's editor has them.
 
-## Process 1, the first develop step
+## The develop step (process 2)
 
 Tonalité's own develop math (tonality-editor: crates/color, shaders/develop, DESIGN.md §7), ported to plain Swift
 (`Develop.swift`, `Tone.swift`, `Colour.swift`) and mirrored per pixel in `Develop.metal`; the Mac's evidence holds the
@@ -171,15 +172,48 @@ and the user's curve, luminance scaled so hue is kept; the tone pad (X: per-chan
 colours toward white); Saturation in OKLab; for a developed file the mixer in OKLab and Vibrance; colour grading; out
 to Display P3, colour beyond it met at constant lightness and hue (a RAW) or clipped.
 
+**Checked against the server's shaders (2026-12-08).** The same 763 linear Rec. 2020 colours (a grey ramp over 15
+stops; 18 hues at three strengths over 9 stops, some beyond Display P3) developed by the server's WGSL (its develop
+pass on the GPU, a camera whose RGB is Rec. 2020) and by `Develop.apply`, with 31 edits that move every control the
+phone has: mean ΔE2000 0.01 and at most 0.07 for each, except Highlights below zero (0.13: the server's reads its
+ramp from the pixel's surroundings, which the phone doesn't port yet). On the owner's ProRAW that costs 0.05 at
+Highlights −70. Two differences were found and fixed here: tint ran the other way, three times as strong (a tint of
++40 turned the photo green where the server turns it magenta, ΔE 12), and a changed white kept its luminance where the
+server keeps its green (ΔE 0.7 at 4000 K). Process 2 is the server's white balance (`WhiteBalance`: Krystek's locus,
+tint / 3000 toward green; `rebalance` held on green); a process 1 recipe is read with its own white kept and becomes
+process 2. The rest of process 1 is process 2's.
+
 What is not Tonalité's: on an HDR screen (headroom H over SDR white) the shoulder reaches H, its white point moves up
 log2(H) stops, the user's curve continues past 1 at slope 1, and a developed file keeps what it holds above white.
 At H = 1 it is exactly Tonalité's rendering. This, and the export's HDR headroom (two stops), are **placeholders**
 until the owner chooses by eye from an A/B on real photos. Not yet ported: Highlights by region (it needs the
-local-contrast map), Texture, Clarity, Dehaze, masks, black and white, film, lens corrections. Baseline exposure: a DNG's
-own `BaselineExposure` is applied by `CIRAWFilter`, as Tonalité applies it (an iPhone 17 Pro ProRAW says 0.83 EV, and
-the iPhone's default rendering of it matches the web editor's: median 0.039 against 0.036, encoded). Tonalité's
-stand-in for files that say nothing (1.15 EV) is not applied yet, pending a camera RAW to measure. A changed
-curve is a new process number: saved edits keep rendering with the process they name.
+local-contrast map), Texture, Clarity, Dehaze, masks, black and white, film, lens corrections. A changed curve is a new
+process number: saved edits keep rendering with the process they name.
+
+## The decode, as the server's
+
+The phone decodes with Core Image (`CIRAWFilter`), the server with its own decoder (LibRaw's demosaic and the cameras'
+matrices, or its own for linear DNGs), so the two can't be identical; but Core Image's own choices, each of which the
+server doesn't make, are turned off or set to the server's (`ImageDecoder.load`, 2026-12-08):
+
+- **Baseline exposure.** Tonalité's: a linear DNG's own `BaselineExposure` (an iPhone 17 Pro ProRAW says 0.83 EV),
+  read as the server reads it (`LinearDNG`, the server's `linear_dng::is_supported`), and for every other RAW its
+  stand-in, 1.15 EV. Core Image's own table gave the Canon EOS 5D Mark IV 0.6, the Sony α7 III 0.35, the Fujifilm
+  X-T3 0.12: the phone rendered those 0.8 to 0.9 stop darker than the server.
+- **Shadow bias** 0: Core Image's is 3 on those cameras, a lift that made their shadows another stop or more apart.
+- **Lens correction** off: Core Image corrects some cameras' lenses by default (the X-T3's); the server corrects a lens
+  only when the edit asks (not ported here yet).
+- **Extended dynamic range** 0. On Apple's own files, Core Image's at 1 raises the tones above about 0.7 by up to 1.3
+  stops and applies a ProRAW's tone map at four fifths of its gain; at 0 the map applies exactly as the DNG
+  specification says (gains of 4 and 8 written into a copy of the file come out 4.000 and 8.000), which is how the
+  server applies it. On other RAWs it changes nothing (a synthetic Bayer DNG decodes identically at 0 and 1, values
+  above 1 kept).
+
+Measured on the default edit, phone against server: the owner's ProRAW, tone map on, mean ΔE2000 2.62 before and 0.75
+after (0.48 and 0.43 with the map off; median lightness equal); three CC0 RAWs from raw.pixls.us, exposure within 0.04
+stop of the server's (0.8 to 0.9 before), ΔE over 10-pixel blocks 1.7 to 2.7 (7.2 to 14.0 before). What remains is the
+decoders themselves (demosaic, the cameras' colour) and resampling at edges. Edits saved on the phone before this
+render with the new decode: a camera RAW comes out about a stop brighter, a ProRAW's tone map at its full strength.
 
 Saving renders the full image in one piece for now (three half-float copies of it: about 1.2 GB for 48 MP). Tiled
 rendering, as planned above, replaces this if the iPhone's memory limit is reached.

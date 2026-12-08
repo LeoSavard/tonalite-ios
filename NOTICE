@@ -11,8 +11,12 @@ Published methods implemented from their papers (no code copied):
   2005.
 - SplitMix64 pseudo-random generator: G. L. Steele Jr., D. Lea, C. H. Flood, "Fast Splittable Pseudorandom Number
   Generators", OOPSLA 2014.
-- Planckian locus approximation: B. Kang, O. Moon, C. Hong, H. Lee, B. Cho, Y. Kim, "Design of Advanced Color
-  Temperature Control System for HDTV Applications", Journal of the Korean Physical Society 41(6), 2002.
+- Planckian locus approximation: M. Krystek, "An algorithm to calculate correlated colour temperature", Color
+  Research & Application 10(1), 1985; and, to read recipes saved before process 2, B. Kang, O. Moon, C. Hong, H. Lee,
+  B. Cho, Y. Kim, "Design of Advanced Color Temperature Control System for HDTV Applications", Journal of the Korean
+  Physical Society 41(6), 2002.
+- The Digital Negative (DNG) Specification 1.6 — Adobe: which DNGs hold linear data (PhotometricInterpretation,
+  Compression) and their BaselineExposure (Packages/TonaliteKit/Sources/Decode/LinearDNG.swift).
 - Bradford chromatic adaptation: K. M. Lam, "Metamerism and Colour Constancy", PhD thesis, University of Bradford,
   1985.
 - OKLab: B. Ottosson, "A perceptual color space for image processing", 2020 (bottosson.github.io/posts/oklab).

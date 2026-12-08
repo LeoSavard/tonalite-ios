@@ -15,11 +15,11 @@ struct WhiteBalanceTests {
         #expect(abs(a.x - 0.44757) < 5e-4 && abs(a.y - 0.40745) < 5e-4)
     }
 
-    @Test("D65 is about 6504 K, a little towards green")
+    @Test("D65 is about 6504 K, a little towards green: tint +9.8, as Tonalité's server reads it")
     func d65() {
         let wb = WhiteBalance(WhitePoint.d65)
-        #expect(abs(wb.temperature - 6504) < 15)
-        #expect(abs(wb.tint - -3.2) < 0.3)
+        #expect(abs(wb.temperature - 6507) < 5)
+        #expect(abs(wb.tint - 9.8) < 0.1)
     }
 
     @Test("Temperature and tint round-trip", arguments: [
@@ -31,11 +31,36 @@ struct WhiteBalanceTests {
         #expect(abs(back.tint - tint) < 0.01)
     }
 
-    @Test("Positive tint is magenta: below the locus, less green")
+    @Test("Positive tint makes the photo magenta: the white made neutral moves toward green")
     func tintSign() {
-        let neutral = WhiteBalance(temperature: 5000, tint: 0).chromaticity.uv
-        let magenta = WhiteBalance(temperature: 5000, tint: 30).chromaticity.uv
-        #expect(magenta.v < neutral.v)
+        let onLocus = WhiteBalance(temperature: 5000, tint: 0).chromaticity
+        let toward = WhiteBalance(temperature: 5000, tint: 30).chromaticity
+        #expect(toward.uv.v > onLocus.uv.v)
+        #expect(abs(hypot(toward.uv.u - onLocus.uv.u, toward.uv.v - onLocus.uv.v) - 0.01) < 1e-9, "30 / 3000 in (u, v)")
+        // A grey balanced to each: the tint's is more magenta (green lower against red and blue).
+        let grey = RGB(repeating: 0.18)
+        let a = ChromaticAdaptation.rebalance(in: .rec2020, asShot: WhitePoint.d65, target: onLocus) * grey
+        let b = ChromaticAdaptation.rebalance(in: .rec2020, asShot: WhitePoint.d65, target: toward) * grey
+        #expect(b.y / (b.x + b.z) < a.y / (a.x + a.z))
+    }
+
+    @Test("The white made neutral keeps its green, as the server balances")
+    func greenHeld() {
+        let target = WhiteBalance(temperature: 3200, tint: 5).chromaticity
+        let space = RGBColorSpace.rec2020
+        let shown = space.fromXYZ * target.xyz()  // decoded at D65, a camera whose RGB is Rec. 2020
+        let out = ChromaticAdaptation.rebalance(in: space, asShot: WhitePoint.d65, target: target) * shown
+        #expect(abs(out.x - shown.y) < 1e-9 && abs(out.y - shown.y) < 1e-9 && abs(out.z - shown.y) < 1e-9)
+    }
+
+    @Test("A process 1 recipe keeps its white, in Tonalité's units")
+    func process1White() throws {
+        let r = try EditRecipe.decoded(Data(#"{"process":1,"whiteBalance":{"temperature":5000,"tint":40}}"#.utf8))
+        let was = WhiteBalance.process1(temperature: 5000, tint: 40)
+        let now = try #require(r.whiteBalance).chromaticity
+        #expect(r.process == 2)
+        #expect(abs(now.x - was.x) < 1e-7 && abs(now.y - was.y) < 1e-7)
+        #expect(try #require(r.whiteBalance).tint < -100, "its tint, turned the photo green, reads as green now")
     }
 
     @Test("Rebalancing to the as-shot white changes nothing")
@@ -77,7 +102,7 @@ struct EditRecipeTests {
     @Test("Missing fields take their defaults; unknown processes are refused")
     func tolerant() throws {
         let r = try EditRecipe.decoded(Data(#"{"exposure":0.5}"#.utf8))
-        #expect(r.exposure == 0.5 && r.process == 1 && r.whiteBalance == nil && r.contrast == 0)
+        #expect(r.exposure == 0.5 && r.process == 2 && r.whiteBalance == nil && r.contrast == 0)
         #expect(throws: RecipeError.self) { try EditRecipe.decoded(Data(#"{"process":99}"#.utf8)) }
         #expect(EditRecipe().isDefault && !r.isDefault)
         let partial = try EditRecipe.decoded(Data(

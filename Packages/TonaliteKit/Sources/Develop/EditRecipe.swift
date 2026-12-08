@@ -49,8 +49,10 @@ public struct EditRecipe: Codable, Sendable, Hashable {
     public var mixer = Mixer()
     public var grading = ColorGrading()
 
-    public static let currentProcess = 1
-    public static let processes = 1...1
+    /// 2 (2026-12-08): white balance in Tonalité's units, as the server reads them (`WhiteBalance`), held on green as
+    /// the server balances. A process 1 recipe's white is read in its own units and kept: `init(from:)` converts it.
+    public static let currentProcess = 2
+    public static let processes = 1...2
 
     public init() {}
 
@@ -92,6 +94,14 @@ public struct EditRecipe: Codable, Sendable, Hashable {
         toWhite = try c.decodeIfPresent(Double.self, forKey: .toWhite) ?? d.toWhite
         gamutMap = try c.decodeIfPresent(Double.self, forKey: .gamutMap) ?? d.gamutMap
         whiteBalance = try c.decodeIfPresent(WhiteBalance.self, forKey: .whiteBalance)
+        if process == 1 {
+            // Process 1's temperature and tint named another white (`WhiteBalance.process1`): the same white, in
+            // Tonalité's units. The rest of process 1 is process 2's.
+            if let old = whiteBalance {
+                whiteBalance = WhiteBalance(WhiteBalance.process1(temperature: old.temperature, tint: old.tint))
+            }
+            process = 2
+        }
         saturation = try c.decodeIfPresent(Double.self, forKey: .saturation) ?? d.saturation
         vibrance = try c.decodeIfPresent(Double.self, forKey: .vibrance) ?? d.vibrance
         mixer = try c.decodeIfPresent(Mixer.self, forKey: .mixer) ?? d.mixer

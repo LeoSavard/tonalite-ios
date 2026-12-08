@@ -3,7 +3,8 @@
 // Decodes a photo file into a linear Rec. 2020 Metal texture, on the GPU.
 //
 // RAW files go through Core Image's CIRAWFilter, with its look turned off (no boost, no local tone mapping), so the
-// result is scene-referred: proportional to the light, values above 1 kept. Other files (HEIC, JPEG, …) are read with
+// result is scene-referred: proportional to the light, values above 1 kept; and with its own choices set to what
+// Tonalité's server does (docs/DESIGN.md, "The decode, as the server's"). Other files (HEIC, JPEG, …) are read with
 // their HDR gain map applied where they have one, then linearised by Core Image's colour management.
 
 #if canImport(CoreImage) && canImport(Metal)
@@ -146,6 +147,12 @@ public final class ImageDecoder: @unchecked Sendable {
         return texture
     }
 
+    /// Tonalité's baseline exposure for a RAW that states none it reads (tonality-editor, crates/color/src/params.rs,
+    /// `BASELINE_EV`): where a correctly exposed capture puts middle grey, measured against 196 cameras' own JPEGs.
+    /// One number for every camera, as the server applies it; Core Image's own table differs by camera (Canon EOS
+    /// 5D Mark IV 0.6, Sony α7 III 0.35, Fujifilm X-T3 0.12).
+    public static let standInBaselineEV = 1.15
+
     /// Whether the file is a RAW, by its content (ImageIO reads the header), not its name. CIRAWFilter alone won't
     /// tell: it opens ordinary images too.
     public static func isRAW(_ url: URL) -> Bool {
@@ -173,11 +180,20 @@ public final class ImageDecoder: @unchecked Sendable {
             // Decode at a reduced size directly: much faster than decoding in full and scaling down.
             raw.scaleFactor = Float(min(1, maxDimension / max(longEdge, 1)))
             raw.boostAmount = 0             // no tone curve: linear in the light
+            // As Tonalité's server decodes (docs/DESIGN.md, "The decode, as the server's"): its baseline exposure,
+            // no lift of the shadows (Core Image's shadow bias, 3 on the cameras measured), no lens correction
+            // until the edit asks for one (Core Image corrects some cameras' lenses by default).
+            raw.baselineExposure = Float(LinearDNG.baselineExposure(url) ?? Self.standInBaselineEV)
+            raw.shadowBias = 0
+            raw.isLensCorrectionEnabled = false
             // No local tone mapping, unless asked for and the file carries its own (ProRAW): then the file's, in the
             // linear light, before the develop (the owner's A/B, 2026-12-07).
             let carries = Self.carriesToneMap(raw, url)
             raw.localToneMapAmount = toneMap && carries ? 1 : 0
-            raw.extendedDynamicRangeAmount = 1  // keep highlights above 1
+            // No extended dynamic range: on Apple's own files it raises the tones above about 0.7 by up to 1.3
+            // stops and applies the tone map at four fifths; at 0 the map applies as the DNG specification says,
+            // as the server applies it. Other RAWs decode the same either way, values above 1 kept.
+            raw.extendedDynamicRangeAmount = 0
             raw.isGamutMappingEnabled = false   // keep colours outside the display gamut; Rec. 2020 holds them
             guard let image = raw.outputImage else { throw DecodeError.unreadable(url) }
             let neutral = raw.neutralChromaticity
