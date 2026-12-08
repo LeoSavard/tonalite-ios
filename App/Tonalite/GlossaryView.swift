@@ -93,20 +93,31 @@ struct GlossaryEntryView: View {
     let open: (String) -> Void
     @Environment(\.openURL) private var openURL
     @State private var page: WebPage?
+    /// The page has drawn: until then the web view stays hidden, or its white shows for a moment before the page's
+    /// own grey (the owner's report, 2026-12-08: a bright flash on the first entry, while WebKit starts).
+    @State private var drawn = false
 
     var body: some View {
         // Not an empty Group: one that holds nothing never appears, and the page would never load.
         ZStack {
             Color.ground.ignoresSafeArea()
-            if let page { WebView(page).scrollContentBackground(.hidden) }
+            if let page {
+                WebView(page).scrollContentBackground(.hidden)
+                    .opacity(drawn ? 1 : 0)
+                    .animation(.easeOut(duration: 0.15), value: drawn)
+            }
         }
         .navigationTitle(entry.term)
         .navigationBarTitleDisplayMode(.inline)
-        .onAppear {
-            guard page == nil else { return }
+        .task {
+            // Back from a related entry, or a load cut short: show what there is.
+            guard page == nil else { drawn = true; return }
             let p = WebPage(navigationDecider: Links(open: open, openURL: { openURL($0) }))
-            _ = p.load(html: html)
             page = p
+            do {
+                for try await event in p.load(html: html) { if case .finished = event { break } }
+            } catch {}
+            drawn = true
         }
     }
 

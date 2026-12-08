@@ -21,6 +21,7 @@
 | The port | A translation of Tonalité's web editor, file by file (docs/PORT.md) | The owner's choice (2026-12-07): "a translation to iOS rather than a different project to maintain". The same screens, words, defaults and rules as the web editor on a phone: Home with Recent, Settings, the Glossary, the top bar, the column on the photo, the tool sheet and strip, the View and Export sheets. The platform only where the web has a stand-in for it. |
 | Licence | Apache-2.0, public repository | Same as Tonalité; patent grant; compatible with the App Store. |
 | RAW decode | Core Image `CIRAWFilter` | Apple's decoder, shipped with the OS: Apple ProRAW and the camera list Apple maintains, no licence obligations. It returns linear, scene-referred data when its look is turned off (`boostAmount = 0`, no default tone curve). A decoder of our own (DNG first, from the public spec) only if we need control `CIRAWFilter` doesn't give. LibRaw is out: LGPL/CDDL. |
+| ProRAW's own tone map | On by default; View → ProRAW tone map turns it off | The owner's choice after the A/B (2026-12-08): "I would say on". Apple's ProRAW carries a local tone map (DNG's ProfileGainTableMap) that Photos applies: without it a backlit ProRAW is far darker than in Photos (the owner's report, 2026-12-07: median 0.04 against Photos' 0.25). It is applied in the linear light before the develop (`CIRAWFilter`'s `localToneMapAmount`), for every ProRAW, saving and exporting included; with it, Tonalité's default rendering comes within ΔE 2.6 of the camera's (1.6 after Match the camera), against 19.0 and 9.2 without. The setting moved to a new key, so the A/B's last choice doesn't carry over. The web editor reads the same map from the DNG, from the DNG 1.6 specification (tonality-editor, branch `profile-gain-table-map`, not merged). Apple's decoder applies less gain than the table holds in the deepest shadows, up to 0.27 stop on the owner's file, so the two differ there. |
 | Rendering | Metal compute, written in Metal Shading Language | No translation layer. Half-float (`rgba16Float`) textures in linear Rec. 2020; an `MTKView` with extended dynamic range, so highlights use the iPhone's HDR screen. |
 | Neural | Vision first, Core ML second | Vision's subject and person masks, faces and saliency run on the Neural Engine with no model to ship. Vision has no sky (or any scene) segmentation: an iPhone photo's own mattes (sky, skin, hair, teeth, glasses, Portrait), which Core Image reads from the file, come first; other cameras' sky comes from the user's server, or later a permissive model. Core ML for anything else, with permissively licensed weights only. Depth from the photo's own depth data (Portrait mode) before any model. |
 | Edits | PhotoKit adjustment data | Edits are saved in the Photos library as our recipe (`PHAdjustmentData`) plus a rendered image. Apple Photos shows the result and can revert it; reopening in our app restores the full recipe. The Files app is a second source of photos. |
@@ -184,13 +185,5 @@ Saving renders the full image in one piece for now (three half-float copies of i
 rendering, as planned above, replaces this if the iPhone's memory limit is reached.
 
 ## Open questions for the owner
-
-- **ProRAW's own tone map.** Apple's ProRAW carries a local tone map (DNG's ProfileGainTableMap) that Photos applies and
-  Tonalité's web editor doesn't read: without it a backlit ProRAW is far darker than in Photos (the owner's report,
-  2026-12-07: median 0.04 against Photos' 0.25). Applied in the linear light before the develop (`CIRAWFilter`'s
-  `localToneMapAmount`), Tonalité's default rendering comes within ΔE 2.6 of the camera's, 1.6 after Match the camera,
-  against 19.0 and 9.2 without. View → ProRAW tone map is the A/B on the device, off by default (the web's rendering);
-  for every ProRAW, saving and exporting included. If the owner keeps it on, the web editor needs the same map read
-  from the DNG (the DNG 1.6 specification), so the two render alike.
 
 - The app's public name and bundle identifier (placeholder: `com.leosavard.tonalite`).

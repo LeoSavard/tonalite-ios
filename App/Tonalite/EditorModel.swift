@@ -173,13 +173,13 @@ final class EditorModel {
 
     // MARK: The camera's tone map
 
-    /// Apple's ProRAW carries a local tone map (DNG's ProfileGainTableMap) that Photos applies and Tonalité's web
-    /// editor doesn't read yet. On, it is applied in the linear light before the develop; off, the photo is Tonalité's
-    /// rendering alone, as the web editor makes it. The owner's A/B (2026-12-07): off until they choose.
-    var cameraToneMap = UserDefaults.standard.bool(forKey: "cameraToneMap") {
+    /// Apple's ProRAW carries a local tone map (DNG's ProfileGainTableMap) that Photos applies. On, it is applied in
+    /// the linear light before the develop; off, the photo is Tonalité's rendering alone. On by default: the owner's
+    /// choice after the A/B (2026-12-08). A new key, so the A/B's last setting doesn't carry over.
+    var cameraToneMap = UserDefaults.standard.object(forKey: "proRAWToneMap") as? Bool ?? true {
         didSet {
             guard cameraToneMap != oldValue else { return }
-            UserDefaults.standard.set(cameraToneMap, forKey: "cameraToneMap")
+            UserDefaults.standard.set(cameraToneMap, forKey: "proRAWToneMap")
             if carriesToneMap { redecode() }
         }
     }
