@@ -363,8 +363,94 @@
           "writes": true
         }
       ],
-      "entry": "ios/hlg_p010.wgsl",
+      "entry": "ios/hlg_biplanar.wgsl",
       "function": "hlg_p010_",
+      "threadgroupMemory": [],
+      "workgroupSize": [
+        16,
+        16,
+        1
+      ]
+    },
+    "hlg_p210": {
+      "bindings": [
+        {
+          "binding": 0,
+          "kind": "uniform",
+          "name": "P",
+          "size": 80,
+          "slot": 0,
+          "type": "OutputParams"
+        },
+        {
+          "binding": 1,
+          "kind": "texture",
+          "name": "src",
+          "sample": "Float",
+          "slot": 0
+        },
+        {
+          "binding": 2,
+          "format": "R32Uint",
+          "kind": "storage_texture",
+          "name": "luma",
+          "slot": 1,
+          "writes": true
+        },
+        {
+          "binding": 3,
+          "format": "Rg32Uint",
+          "kind": "storage_texture",
+          "name": "chroma",
+          "slot": 2,
+          "writes": true
+        }
+      ],
+      "entry": "ios/hlg_biplanar.wgsl",
+      "function": "hlg_p210_",
+      "threadgroupMemory": [],
+      "workgroupSize": [
+        16,
+        16,
+        1
+      ]
+    },
+    "hlg_p410": {
+      "bindings": [
+        {
+          "binding": 0,
+          "kind": "uniform",
+          "name": "P",
+          "size": 80,
+          "slot": 0,
+          "type": "OutputParams"
+        },
+        {
+          "binding": 1,
+          "kind": "texture",
+          "name": "src",
+          "sample": "Float",
+          "slot": 0
+        },
+        {
+          "binding": 2,
+          "format": "R32Uint",
+          "kind": "storage_texture",
+          "name": "luma",
+          "slot": 1,
+          "writes": true
+        },
+        {
+          "binding": 3,
+          "format": "Rg32Uint",
+          "kind": "storage_texture",
+          "name": "chroma",
+          "slot": 2,
+          "writes": true
+        }
+      ],
+      "entry": "ios/hlg_biplanar.wgsl",
+      "function": "hlg_p410_",
       "threadgroupMemory": [],
       "workgroupSize": [
         16,
@@ -550,6 +636,143 @@
         1
       ]
     },
+    "rcd_conv_tile_direct": {
+      "bindings": [
+        {
+          "binding": 0,
+          "kind": "uniform",
+          "name": "P",
+          "size": 224,
+          "slot": 0,
+          "type": "IngestParams"
+        },
+        {
+          "binding": 1,
+          "kind": "texture",
+          "name": "cfa_tex",
+          "sample": "Float",
+          "slot": 0
+        },
+        {
+          "binding": 2,
+          "format": "R32Float",
+          "kind": "storage_texture",
+          "name": "vh_out",
+          "slot": 1,
+          "writes": true
+        },
+        {
+          "binding": 3,
+          "format": "Rg32Float",
+          "kind": "storage_texture",
+          "name": "pqlp_out",
+          "slot": 2,
+          "writes": true
+        }
+      ],
+      "entry": "ingest/rcd_conv_tile.wgsl",
+      "function": "rcd_conv_tile_direct",
+      "threadgroupMemory": [
+        3840
+      ],
+      "workgroupSize": [
+        16,
+        16,
+        1
+      ]
+    },
+    "rcd_conv_tile_wide": {
+      "bindings": [
+        {
+          "binding": 0,
+          "kind": "uniform",
+          "name": "P",
+          "size": 224,
+          "slot": 0,
+          "type": "IngestParams"
+        },
+        {
+          "binding": 1,
+          "kind": "texture",
+          "name": "cfa_tex",
+          "sample": "Float",
+          "slot": 0
+        },
+        {
+          "binding": 2,
+          "format": "R32Float",
+          "kind": "storage_texture",
+          "name": "vh_out",
+          "slot": 1,
+          "writes": true
+        },
+        {
+          "binding": 3,
+          "format": "Rg32Float",
+          "kind": "storage_texture",
+          "name": "pqlp_out",
+          "slot": 2,
+          "writes": true
+        }
+      ],
+      "entry": "ingest/rcd_conv_tile.wgsl",
+      "function": "rcd_conv_tile_wide",
+      "threadgroupMemory": [
+        3840,
+        4896,
+        2448
+      ],
+      "workgroupSize": [
+        16,
+        16,
+        1
+      ]
+    },
+    "rcd_conv_tile_wide_direct": {
+      "bindings": [
+        {
+          "binding": 0,
+          "kind": "uniform",
+          "name": "P",
+          "size": 224,
+          "slot": 0,
+          "type": "IngestParams"
+        },
+        {
+          "binding": 1,
+          "kind": "texture",
+          "name": "cfa_tex",
+          "sample": "Float",
+          "slot": 0
+        },
+        {
+          "binding": 2,
+          "format": "R32Float",
+          "kind": "storage_texture",
+          "name": "vh_out",
+          "slot": 1,
+          "writes": true
+        },
+        {
+          "binding": 3,
+          "format": "Rg32Float",
+          "kind": "storage_texture",
+          "name": "pqlp_out",
+          "slot": 2,
+          "writes": true
+        }
+      ],
+      "entry": "ingest/rcd_conv_tile.wgsl",
+      "function": "rcd_conv_tile_wide_direct",
+      "threadgroupMemory": [
+        3840
+      ],
+      "workgroupSize": [
+        16,
+        16,
+        1
+      ]
+    },
     "rcd_fill": {
       "bindings": [
         {
@@ -599,6 +822,66 @@
       ],
       "entry": "ingest/rcd_fill.wgsl",
       "function": "rcd_fill",
+      "threadgroupMemory": [
+        4240,
+        8464,
+        4240
+      ],
+      "workgroupSize": [
+        16,
+        16,
+        1
+      ]
+    },
+    "rcd_fill_wide": {
+      "bindings": [
+        {
+          "binding": 0,
+          "kind": "uniform",
+          "name": "P",
+          "size": 224,
+          "slot": 0,
+          "type": "IngestParams"
+        },
+        {
+          "binding": 1,
+          "kind": "texture",
+          "name": "cfa_tex",
+          "sample": "Float",
+          "slot": 0
+        },
+        {
+          "binding": 2,
+          "kind": "texture",
+          "name": "vh_tex",
+          "sample": "Float",
+          "slot": 1
+        },
+        {
+          "binding": 3,
+          "kind": "texture",
+          "name": "pqlp_tex",
+          "sample": "Float",
+          "slot": 2
+        },
+        {
+          "binding": 4,
+          "kind": "texture",
+          "name": "norm_tex",
+          "sample": "Float",
+          "slot": 3
+        },
+        {
+          "binding": 5,
+          "format": "Rgba16Float",
+          "kind": "storage_texture",
+          "name": "rgb_out",
+          "slot": 4,
+          "writes": true
+        }
+      ],
+      "entry": "ingest/rcd_fill.wgsl",
+      "function": "rcd_fill_wide",
       "threadgroupMemory": [
         4240,
         8464,
@@ -715,12 +998,357 @@
           "writes": true
         }
       ],
-      "entry": "ios/rcd_hlg_p010.wgsl",
+      "entry": "ios/rcd_hlg_biplanar.wgsl",
       "function": "rcd_hlg_p010_",
       "threadgroupMemory": [
         4240,
-        8464,
-        4240
+        4240,
+        8464
+      ],
+      "workgroupSize": [
+        16,
+        16,
+        1
+      ]
+    },
+    "rcd_hlg_p010_wide": {
+      "bindings": [
+        {
+          "binding": 0,
+          "kind": "uniform",
+          "name": "P",
+          "size": 224,
+          "slot": 0,
+          "type": "IngestParams"
+        },
+        {
+          "binding": 1,
+          "kind": "uniform",
+          "name": "O",
+          "size": 80,
+          "slot": 1,
+          "type": "OutputParams"
+        },
+        {
+          "binding": 2,
+          "kind": "texture",
+          "name": "cfa_tex",
+          "sample": "Float",
+          "slot": 0
+        },
+        {
+          "binding": 3,
+          "kind": "texture",
+          "name": "vh_tex",
+          "sample": "Float",
+          "slot": 1
+        },
+        {
+          "binding": 4,
+          "kind": "texture",
+          "name": "pqlp_tex",
+          "sample": "Float",
+          "slot": 2
+        },
+        {
+          "binding": 5,
+          "format": "R32Uint",
+          "kind": "storage_texture",
+          "name": "luma",
+          "slot": 3,
+          "writes": true
+        },
+        {
+          "binding": 6,
+          "format": "Rg32Uint",
+          "kind": "storage_texture",
+          "name": "chroma",
+          "slot": 4,
+          "writes": true
+        }
+      ],
+      "entry": "ios/rcd_hlg_biplanar.wgsl",
+      "function": "rcd_hlg_p010_wide",
+      "threadgroupMemory": [
+        4240,
+        4240,
+        8464
+      ],
+      "workgroupSize": [
+        16,
+        16,
+        1
+      ]
+    },
+    "rcd_hlg_p210": {
+      "bindings": [
+        {
+          "binding": 0,
+          "kind": "uniform",
+          "name": "P",
+          "size": 224,
+          "slot": 0,
+          "type": "IngestParams"
+        },
+        {
+          "binding": 1,
+          "kind": "uniform",
+          "name": "O",
+          "size": 80,
+          "slot": 1,
+          "type": "OutputParams"
+        },
+        {
+          "binding": 2,
+          "kind": "texture",
+          "name": "cfa_tex",
+          "sample": "Float",
+          "slot": 0
+        },
+        {
+          "binding": 3,
+          "kind": "texture",
+          "name": "vh_tex",
+          "sample": "Float",
+          "slot": 1
+        },
+        {
+          "binding": 4,
+          "kind": "texture",
+          "name": "pqlp_tex",
+          "sample": "Float",
+          "slot": 2
+        },
+        {
+          "binding": 5,
+          "format": "R32Uint",
+          "kind": "storage_texture",
+          "name": "luma",
+          "slot": 3,
+          "writes": true
+        },
+        {
+          "binding": 6,
+          "format": "Rg32Uint",
+          "kind": "storage_texture",
+          "name": "chroma",
+          "slot": 4,
+          "writes": true
+        }
+      ],
+      "entry": "ios/rcd_hlg_biplanar.wgsl",
+      "function": "rcd_hlg_p210_",
+      "threadgroupMemory": [
+        4240,
+        4240,
+        8464
+      ],
+      "workgroupSize": [
+        16,
+        16,
+        1
+      ]
+    },
+    "rcd_hlg_p210_wide": {
+      "bindings": [
+        {
+          "binding": 0,
+          "kind": "uniform",
+          "name": "P",
+          "size": 224,
+          "slot": 0,
+          "type": "IngestParams"
+        },
+        {
+          "binding": 1,
+          "kind": "uniform",
+          "name": "O",
+          "size": 80,
+          "slot": 1,
+          "type": "OutputParams"
+        },
+        {
+          "binding": 2,
+          "kind": "texture",
+          "name": "cfa_tex",
+          "sample": "Float",
+          "slot": 0
+        },
+        {
+          "binding": 3,
+          "kind": "texture",
+          "name": "vh_tex",
+          "sample": "Float",
+          "slot": 1
+        },
+        {
+          "binding": 4,
+          "kind": "texture",
+          "name": "pqlp_tex",
+          "sample": "Float",
+          "slot": 2
+        },
+        {
+          "binding": 5,
+          "format": "R32Uint",
+          "kind": "storage_texture",
+          "name": "luma",
+          "slot": 3,
+          "writes": true
+        },
+        {
+          "binding": 6,
+          "format": "Rg32Uint",
+          "kind": "storage_texture",
+          "name": "chroma",
+          "slot": 4,
+          "writes": true
+        }
+      ],
+      "entry": "ios/rcd_hlg_biplanar.wgsl",
+      "function": "rcd_hlg_p210_wide",
+      "threadgroupMemory": [
+        4240,
+        4240,
+        8464
+      ],
+      "workgroupSize": [
+        16,
+        16,
+        1
+      ]
+    },
+    "rcd_hlg_p410": {
+      "bindings": [
+        {
+          "binding": 0,
+          "kind": "uniform",
+          "name": "P",
+          "size": 224,
+          "slot": 0,
+          "type": "IngestParams"
+        },
+        {
+          "binding": 1,
+          "kind": "uniform",
+          "name": "O",
+          "size": 80,
+          "slot": 1,
+          "type": "OutputParams"
+        },
+        {
+          "binding": 2,
+          "kind": "texture",
+          "name": "cfa_tex",
+          "sample": "Float",
+          "slot": 0
+        },
+        {
+          "binding": 3,
+          "kind": "texture",
+          "name": "vh_tex",
+          "sample": "Float",
+          "slot": 1
+        },
+        {
+          "binding": 4,
+          "kind": "texture",
+          "name": "pqlp_tex",
+          "sample": "Float",
+          "slot": 2
+        },
+        {
+          "binding": 5,
+          "format": "R32Uint",
+          "kind": "storage_texture",
+          "name": "luma",
+          "slot": 3,
+          "writes": true
+        },
+        {
+          "binding": 6,
+          "format": "Rg32Uint",
+          "kind": "storage_texture",
+          "name": "chroma",
+          "slot": 4,
+          "writes": true
+        }
+      ],
+      "entry": "ios/rcd_hlg_biplanar.wgsl",
+      "function": "rcd_hlg_p410_",
+      "threadgroupMemory": [
+        4240,
+        4240,
+        8464
+      ],
+      "workgroupSize": [
+        16,
+        16,
+        1
+      ]
+    },
+    "rcd_hlg_p410_wide": {
+      "bindings": [
+        {
+          "binding": 0,
+          "kind": "uniform",
+          "name": "P",
+          "size": 224,
+          "slot": 0,
+          "type": "IngestParams"
+        },
+        {
+          "binding": 1,
+          "kind": "uniform",
+          "name": "O",
+          "size": 80,
+          "slot": 1,
+          "type": "OutputParams"
+        },
+        {
+          "binding": 2,
+          "kind": "texture",
+          "name": "cfa_tex",
+          "sample": "Float",
+          "slot": 0
+        },
+        {
+          "binding": 3,
+          "kind": "texture",
+          "name": "vh_tex",
+          "sample": "Float",
+          "slot": 1
+        },
+        {
+          "binding": 4,
+          "kind": "texture",
+          "name": "pqlp_tex",
+          "sample": "Float",
+          "slot": 2
+        },
+        {
+          "binding": 5,
+          "format": "R32Uint",
+          "kind": "storage_texture",
+          "name": "luma",
+          "slot": 3,
+          "writes": true
+        },
+        {
+          "binding": 6,
+          "format": "Rg32Uint",
+          "kind": "storage_texture",
+          "name": "chroma",
+          "slot": 4,
+          "writes": true
+        }
+      ],
+      "entry": "ios/rcd_hlg_biplanar.wgsl",
+      "function": "rcd_hlg_p410_wide",
+      "threadgroupMemory": [
+        4240,
+        4240,
+        8464
       ],
       "workgroupSize": [
         16,

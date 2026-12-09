@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Part of Tonalité NLE, by LeoSavard on GitHub.
 //
-// The kernels in `Kernels/`, as `nle-msl` wrote them from the WGSL, compiled for this device, and dispatched by
-// name with their uniform and textures in binding order (`kernels.json` says which Metal slot each one takes).
+// The kernels in `Kernels/`, as `nle-msl` wrote them from the WGSL, compiled for this device when first used, and
+// dispatched by name with their uniform and textures in binding order (`kernels.json` says which Metal slot each
+// one takes).
 
 import Foundation
 import Metal
@@ -38,8 +39,14 @@ public enum OpenGateError: Error, CustomStringConvertible {
 public final class Kernels {
     public let device: MTLDevice
     public let queue: MTLCommandQueue
+    public let table: KernelTable
+    private let dir: URL
+    private let options: MTLCompileOptions
+    private let lock = NSLock()
     private var pipelines: [String: (MTLComputePipelineState, KernelTable.Entry)] = [:]
+    private var compiled: [(name: String, seconds: Double)] = []
 
+    /// Reads the kernels' table; each kernel is compiled when first used, or by `prepare`.
     public init(device: MTLDevice) throws {
         self.device = device
         guard let q = device.makeCommandQueue() else { throw OpenGateError.setup("no command queue") }
@@ -47,19 +54,37 @@ public final class Kernels {
         guard let dir = Bundle.module.url(forResource: "Kernels", withExtension: nil) else {
             throw OpenGateError.setup("the Kernels folder is missing from the bundle")
         }
-        let table = try JSONDecoder().decode(KernelTable.self, from: Data(contentsOf: dir.appendingPathComponent("kernels.json")))
+        self.dir = dir
+        table = try JSONDecoder().decode(KernelTable.self, from: Data(contentsOf: dir.appendingPathComponent("kernels.json")))
         // As wgpu compiles MSL for Metal: the default (fast) math, invariance preserved.
-        let options = MTLCompileOptions()
+        options = MTLCompileOptions()
         options.languageVersion = .version3_0
         options.preserveInvariance = true
-        for (name, entry) in table.kernels {
-            let source = try String(contentsOf: dir.appendingPathComponent("\(name).metal"), encoding: .utf8)
-            let library = try device.makeLibrary(source: source, options: options)
-            guard let function = library.makeFunction(name: entry.function) else {
-                throw OpenGateError.setup("\(name).metal has no function \(entry.function)")
-            }
-            pipelines[name] = (try device.makeComputePipelineState(function: function), entry)
+    }
+
+    /// Compiles the kernels named, if they are not yet, so that a recording does not wait for them.
+    public func prepare(_ names: [String]) throws {
+        for name in names { _ = try pipeline(name) }
+    }
+
+    /// Each kernel compiled so far, in order, and the seconds it took.
+    public var compileTimes: [(name: String, seconds: Double)] { lock.withLock { compiled } }
+
+    private func pipeline(_ name: String) throws -> (MTLComputePipelineState, KernelTable.Entry) {
+        lock.lock()
+        defer { lock.unlock() }
+        if let p = pipelines[name] { return p }
+        guard let entry = table.kernels[name] else { throw OpenGateError.setup("no kernel \(name) in kernels.json") }
+        let t0 = Date()
+        let source = try String(contentsOf: dir.appendingPathComponent("\(name).metal"), encoding: .utf8)
+        let library = try device.makeLibrary(source: source, options: options)
+        guard let function = library.makeFunction(name: entry.function) else {
+            throw OpenGateError.setup("\(name).metal has no function \(entry.function)")
         }
+        let p = (try device.makeComputePipelineState(function: function), entry)
+        pipelines[name] = p
+        compiled.append((name, Date().timeIntervalSince(t0)))
+        return p
     }
 
     /// One pass: `uniform` is the kernel's uniform struct as bytes; `textures` are its other bindings in order;
@@ -67,7 +92,8 @@ public final class Kernels {
     /// Binds `uniforms` and `textures` to the kernel's bindings of their kinds, in binding order, and dispatches
     /// threads enough to cover `grid` (rounded up to whole workgroups).
     public func dispatch(_ name: String, _ enc: MTLComputeCommandEncoder, uniforms: [Data], textures: [MTLTexture], grid: (Int, Int)) {
-        guard let (pipeline, entry) = pipelines[name] else { fatalError("no kernel \(name)") }
+        let (pipeline, entry): (MTLComputePipelineState, KernelTable.Entry)
+        do { (pipeline, entry) = try self.pipeline(name) } catch { fatalError("\(name): \(error)") }
         enc.setComputePipelineState(pipeline)
         var next = 0, nextUniform = 0
         for b in entry.bindings {

@@ -10,15 +10,24 @@
 //   opengate-develop profile <frameNNNN.data.bin> <frameNNNN.json>
 //       GPU time of a frame in one command buffer, and of each pass in a command buffer of its own
 //   opengate-develop planes <frameNNNN.data.bin> <frameNNNN.json> <out.p010>
-//       the developed frame's P010 planes (luma, then chroma) as they go to the encoder, for comparisons
+//       the developed frame's planes (luma, then chroma) as they go to the encoder, for comparisons
 //   opengate-develop movie <frameNNNN.json> <out.mov> [--fps 60] [--mbps 150] [--frames n] [--clip c] [--exposure stops]
-//                          [--rotate degrees]
-//       'btp2' frames on standard input (bytesPerRow × height bytes each, described by the JSON) → HEVC Main 10 HLG
+//                          [--rotate degrees] [--codec hevc|hevc422|proRes422Proxy|proRes422LT|proRes422|proRes422HQ|
+//                          proRes4444|proRes4444XQ] [--speed] [--keyframes seconds]
+//       'btp2' frames on standard input (bytesPerRow × height bytes each, described by the JSON) → HLG in that codec
+//       (HEVC Main 10 by default; --speed puts the HEVC encoder's speed before its quality), then the movie's tracks
 //
 // --half pyramid,rcd,mosaic|all: those intermediates in 16-bit floats (RawDeveloper.HalfFloats), for comparison.
 //
 // --schedule passes|tiles: Tonalité's ingest as its own passes, or (the default) in fewer passes that work a tile at a
 // time in workgroup memory (RawDeveloper.Schedule), which give the same developed frame.
+//
+// --off highlights,fusedInput,packedRCD,sharedFilters|all: those optimisations switched off
+// (RawDeveloper.Optimisations; the same pixels, more memory traffic). Tonalité's own passes are
+// `--schedule passes --off all`.
+//
+// --chroma 4:2:0|4:2:2|4:4:4: the output's layout for still, profile and planes (4:2:0, P010, by default); a movie's
+// is its codec's.
 //
 // --sensels black:white: the frames (in the file, or on standard input) are a decoded ProRes RAW frame's whole mosaic
 // instead, width × height little-endian 16-bit sensels at those levels (256:65520 from the clean decoder for the main
@@ -67,6 +76,27 @@ let schedule: RawDeveloper.Schedule = option("--schedule").map { s in
     default: fail("--schedule takes passes or tiles")
     }
 } ?? .tiles
+var optimisations = RawDeveloper.Optimisations.all
+for name in (option("--off") ?? "").split(separator: ",") {
+    if name == "all" { optimisations = []; continue }
+    guard let o = RawDeveloper.Optimisations.names.first(where: { $0.0 == name })?.1 else {
+        fail("--off takes \(RawDeveloper.Optimisations.names.map(\.0).joined(separator: ", ")) or all, separated by commas")
+    }
+    optimisations.remove(o)
+}
+var movieFormat = MovieFormat()
+movieFormat.audio = .none
+if let c = option("--codec") {
+    guard let codec = Codec(rawValue: c) else { fail("--codec takes \(Codec.allCases.map(\.rawValue).joined(separator: ", "))") }
+    movieFormat.codec = codec
+}
+movieFormat.speedOverQuality = args.contains("--speed")
+args.removeAll { $0 == "--speed" }
+if let k = option("--keyframes").flatMap(Double.init) { movieFormat.keyFrameSeconds = k }
+let chroma: Chroma = option("--chroma").map { s in
+    guard let c = Chroma(rawValue: s) else { fail("--chroma takes 4:2:0, 4:2:2 or 4:4:4") }
+    return c
+} ?? .c420
 let sensels: (black: Float, white: Float)? = option("--sensels").map { s in
     let l = s.split(separator: ":").compactMap { Float($0) }
     guard l.count == 2, l[0] < l[1] else { fail("--sensels takes black:white, as 256:65520") }
@@ -84,6 +114,7 @@ func developer(_ json: String) -> RawDeveloper {
         if let sensels { (d.frame.black, d.frame.white) = sensels }
         if let clip { d.clip = clip }
         d.schedule = schedule
+        d.optimisations = optimisations
         d.exposure = exposure
         return d
     } catch { fail("\(json): \(error)") }
@@ -138,7 +169,7 @@ func develop(_ dev: RawDeveloper, _ texture: MTLTexture, _ bytes: Data, into pb:
 }
 
 func makeBuffer(_ w: Int, _ h: Int) -> CVPixelBuffer {
-    do { return try HLG.makeBuffer(width: w, height: h) } catch { fail("\(error)") }
+    do { return try HLG.makeBuffer(width: w, height: h, chroma: chroma) } catch { fail("\(error)") }
 }
 
 /// A frame from a file, in a texture of its own.
@@ -210,7 +241,7 @@ case "rgb":
     do { try floats.withUnsafeBytes { try Data($0).write(to: URL(fileURLWithPath: args[3])) } } catch { fail("\(error)") }
     print("\(dev.width)×\(dev.height) RGBA, clip \(dev.clip), GPU \(String(format: "%.1f", (cmd.gpuEndTime - cmd.gpuStartTime) * 1000)) ms")
 case "planes":
-    // The P010 planes as developed, luma then chroma, rows packed, little-endian 16-bit codes (the 10 bits on top).
+    // The planes as developed, luma then chroma, rows packed, little-endian 16-bit codes (the 10 bits on top).
     guard args.count == 4 else { fail("usage: opengate-develop planes <frame.data.bin> <frame.json> <out.p010>") }
     let dev = developer(args[2])
     let bytes: Data
@@ -227,16 +258,18 @@ case "planes":
     }
     CVPixelBufferUnlockBaseAddress(pb, .readOnly)
     do { try out.write(to: URL(fileURLWithPath: args[3])) } catch { fail("\(error)") }
-    print("\(dev.outputWidth)×\(dev.outputHeight) P010")
+    print("\(dev.outputWidth)×\(dev.outputHeight) \(chroma.rawValue) (\(chroma.kernelSuffix))")
 case "movie":
     guard args.count == 3 else { fail("usage: opengate-develop movie <frame.json> <out.mov>") }
     let dev = developer(args[1])
     let size = frameBytes(dev.frame)
     let writer: HLGMovieWriter
     do {
+        movieFormat.bitsPerSecond = Int(mbps * 1e6)
         writer = try HLGMovieWriter(url: URL(fileURLWithPath: args[2]), width: dev.outputWidth, height: dev.outputHeight, fps: fps,
-                                    bitsPerSecond: Int(mbps * 1e6), realTime: false, rotation: rotate)
+                                    format: movieFormat, realTime: false, rotation: rotate)
     } catch { fail("\(error)") }
+    for note in writer.notes { FileHandle.standardError.write("note: \(note)\n".data(using: .utf8)!) }
     let texture = inputTexture(dev)
     let stdin = FileHandle.standardInput
     var n = 0, gpu = 0.0
@@ -255,6 +288,10 @@ case "movie":
     }
     do { try writer.finish() } catch { fail("\(error)") }
     print(String(format: "%d frames, %.1f s; GPU %.1f ms a frame", n, Date().timeIntervalSince(t0), gpu / Double(max(n, 1))))
+    let info = MovieInfo.describe(URL(fileURLWithPath: args[2]))
+    if let data = try? JSONSerialization.data(withJSONObject: info, options: [.prettyPrinted, .sortedKeys]) {
+        print(String(decoding: data, as: UTF8.self))
+    }
 default:
     fail("usage: opengate-develop still|rgb|planes|profile|movie …")
 }

@@ -214,6 +214,14 @@ metal::int2 rcd_rb_texel(
     return metal::int2(q.x / 2, q.y);
 }
 
+metal::int2 rcd_pqlp_texel(
+    metal::int2 q_1,
+    bool packed
+) {
+    metal::int2 _e2 = rcd_rb_texel(q_1);
+    return packed ? _e2 : q_1;
+}
+
 float discriminator(
     float c_1,
     float n_1

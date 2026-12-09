@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Part of Tonalité NLE, by LeoSavard on GitHub.
 //
-// One 'btp2' frame, or a decoded ProRes RAW frame's mosaic, → HLG 4:2:0 planes, on the GPU: this project's
-// unpacking (for 'btp2'), then Tonalité's RAW ingest as `tonality_engine::ingest::Ingest::demosaic` runs it for a
-// Bayer sensor (normalisation, the highlight reconstruction pyramid, RCD), then this project's output. The order
-// of passes, their sizes and their uniforms follow `third_party/tonality/crates/engine/src/ingest.rs`; a change
-// there is a change here. The pixels are all the WGSL's.
+// One 'btp2' frame, or a decoded ProRes RAW frame's mosaic, → HLG planes (4:2:0, 4:2:2 or 4:4:4), on the GPU:
+// this project's unpacking (for 'btp2'), then Tonalité's RAW ingest as `tonality_engine::ingest::Ingest::demosaic`
+// runs it for a Bayer sensor (normalisation, the highlight reconstruction pyramid, RCD), then this project's output.
+// The order of passes, their sizes and their uniforms follow `third_party/tonality/crates/engine/src/ingest.rs`; a
+// change there is a change here. The pixels are all the WGSL's.
 
 import Foundation
 import Metal
@@ -21,8 +21,8 @@ public final class RawDeveloper {
     public let width: Int
     public let height: Int
     /// What the output writes: the developed frame less `border` pixels on each side (RCD's outermost two rows and
-    /// columns are off colour: it has no neighbours there), even in both directions for 4:2:0. 4216 × 3016 from the
-    /// main camera's 4224 × 3024.
+    /// columns are off colour: it has no neighbours there), even in both directions: the output kernels write 2 × 2
+    /// blocks. 4216 × 3016 from the main camera's 4224 × 3024.
     public let outputWidth: Int
     public let outputHeight: Int
     public let border = 3
@@ -40,14 +40,36 @@ public final class RawDeveloper {
         /// Tonalité's three full-size passes (`rcd_green`, `rcd_rb_diag`, `rcd_rb_green`), then the output.
         case passes
         /// One pass a 32 × 32 tile at a time, in workgroup memory (Tonalité's `ingest/rcd_tile.wgsl`): the same
-        /// pixels without writing green, red and blue full size; with the output, the tile writes the P010 planes
-        /// itself (`rcd_hlg_p010`), and the developed frame is not written either. The highlight pyramid's finest
-        /// level is assembled inside doub (`hilite_doub_assemble`), and its levels are reduced a tile at a time
-        /// (`hilite_reduce_tile`). The pixels are the passes', to the bit, but for
-        /// the output's: the passes round the developed frame to 16 bits before it.
+        /// pixels without writing green, red and blue full size; with the output, the tile writes the output's planes
+        /// itself (`rcd_hlg_p010` and its kin), and the developed frame is not written either. The pixels are the
+        /// passes', to the bit, but for the output's: the passes round the developed frame to 16 bits before it.
         case tiles
     }
     public var schedule: Schedule = .tiles
+
+    /// What else saves memory traffic, each of which can be switched off to measure what it saves on a given phone.
+    /// The pixels are the same either way, to the bit. Tonalité's own passes are `.passes` with none of them.
+    public struct Optimisations: OptionSet, Sendable {
+        public let rawValue: Int
+        public init(rawValue: Int) { self.rawValue = rawValue }
+        /// The highlight pyramid reduced a tile at a time (`hilite_reduce_tile`), and its finest level assembled
+        /// inside doub (`hilite_doub_assemble`) and not written. Either schedule.
+        public static let highlights = Optimisations(rawValue: 1)
+        /// The frame unpacked, normalised and halved into the pyramid's first level in one pass
+        /// (`btp2_normalize_half`, `normalize_half`), without writing the unpacked mosaic. Either schedule.
+        public static let fusedInput = Optimisations(rawValue: 2)
+        /// RCD's diagonal discriminator and low-pass green in one texture of the red and blue pixels only, half as
+        /// wide (`rcd_conv_tile`; `_wide` without). Tiles only.
+        public static let packedRCD = Optimisations(rawValue: 4)
+        /// RCD's discriminators from high-passes computed once for each centre and shared through workgroup memory
+        /// (`rcd_conv_tile`; `_direct` without). Tiles only.
+        public static let sharedFilters = Optimisations(rawValue: 8)
+        public static let all: Optimisations = [.highlights, .fusedInput, .packedRCD, .sharedFilters]
+        public static let names: [(String, Optimisations)] =
+            [("highlights", .highlights), ("fusedInput", .fusedInput), ("packedRCD", .packedRCD), ("sharedFilters", .sharedFilters)]
+        public var names: [String] { Self.names.filter { contains($0.1) }.map(\.0) }
+    }
+    public var optimisations: Optimisations = .all
 
     private let norm, cfa, vh: MTLTexture
     /// The passes' unpacked 'btp2' frame, made when first used. Sensels of 16 bits or fewer: 16 bits hold them
@@ -55,15 +77,18 @@ public final class RawDeveloper {
     /// either, and a `float` texture of any precision).
     private lazy var mosaic = try! texture(width, height, .r16Uint)
     /// RCD's diagonal discriminator and low-pass green: full size for the passes; for the tiles, together in a
-    /// texture of the red and blue pixels only, half as wide (`ingest/rcd_conv_tile.wgsl`). Made when first used.
+    /// texture of the red and blue pixels only, half as wide (`ingest/rcd_conv_tile.wgsl`), or as large as the frame
+    /// without `packedRCD`. Made when first used.
     private lazy var pq = try! texture(width, height, halfFloats.contains(.rcd) ? .r16Float : .r32Float)
     private lazy var lp = try! texture(width, height, halfFloats.contains(.rcd) ? .r16Float : .r32Float)
     private lazy var pqlp = try! texture((width + 1) / 2, height, halfFloats.contains(.rcd) ? .rg16Float : .rg32Float)
+    private lazy var pqlpWide = try! texture(width, height, halfFloats.contains(.rcd) ? .rg16Float : .rg32Float)
     /// The passes' green and red/blue, made when they first run.
     private lazy var green = try! texture(width, height, .r32Float)
     private lazy var rb = try! texture(width, height, .rgba32Float)
-    /// The developed frame: white-balanced camera RGB, 1 at the clip level (alpha: clip coverage).
-    public let rgb: MTLTexture
+    /// The developed frame: white-balanced camera RGB, 1 at the clip level (alpha: clip coverage). Made when first
+    /// used: the tiles writing the output's planes never write it.
+    public private(set) lazy var rgb = try! texture(width, height, .rgba16Float)
     private var levels: [MTLTexture] = []
     private var assembled: [MTLTexture] = []
 
@@ -82,6 +107,7 @@ public final class RawDeveloper {
         /// move by one; 1 ms more.
         public static let mosaic = HalfFloats(rawValue: 4)
         public static let all: HalfFloats = [.pyramid, .rcd, .mosaic]
+        public var names: [String] { [("pyramid", HalfFloats.pyramid), ("rcd", .rcd), ("mosaic", .mosaic)].filter { contains($0.1) }.map(\.0) }
     }
     public let halfFloats: HalfFloats
 
@@ -101,7 +127,6 @@ public final class RawDeveloper {
         norm = try texture(w, h, one(.mosaic))
         cfa = try texture(w, h, one(.mosaic))
         vh = try texture(w, h, one(.rcd))
-        rgb = try texture(w, h, .rgba16Float)
         // The pyramid: half size, then halved (rounding up) while both sides exceed 1, fifteen levels at most.
         var (pw, ph) = (w / 2, h / 2)
         levels.append(try texture(pw, ph, four))
@@ -110,6 +135,12 @@ public final class RawDeveloper {
             levels.append(try texture(pw, ph, four))
         }
         for level in levels.dropLast() { assembled.append(try texture(level.width, level.height, four)) }
+    }
+
+    /// The settings, for a run's log.
+    public var settings: [String: Any] {
+        ["schedule": schedule == .tiles ? "tiles" : "passes", "optimisations": optimisations.names, "halfFloats": halfFloats.names,
+         "clip": clip, "exposure": exposure, "developedSize": [width, height], "outputSize": [outputWidth, outputHeight]]
     }
 
     private static func texture(_ device: MTLDevice, _ w: Int, _ h: Int, _ format: MTLPixelFormat) throws -> MTLTexture {
@@ -172,32 +203,67 @@ public final class RawDeveloper {
         let grid: (Int, Int)
     }
 
-    /// A frame's passes, in order: `luma` and `chroma` are the P010 planes (`r16Uint` at the output size,
-    /// `rg16Uint` at half of it), or nil to stop at the developed frame (`rgb`).
+    /// A frame's passes, in order: `luma` and `chroma` are the output's planes (`r16Uint` at the output size,
+    /// `rg16Uint` at half of it for 4:2:0, half its width for 4:2:2, its size for 4:4:4), or nil to stop at the
+    /// developed frame (`rgb`).
     public func passes(_ input: Input, luma: MTLTexture?, chroma: MTLTexture?) -> [Pass] {
+        guard let luma, let chroma else { return plan(input, output: nil) }
+        precondition(luma.width == outputWidth && luma.height == outputHeight, "the luma plane is not the output's size")
+        return plan(input, output: (luma, chroma, outputChroma(of: chroma)))
+    }
+
+    /// The output's chroma layout, from the size of its chroma plane.
+    public func outputChroma(of plane: MTLTexture) -> Chroma {
+        switch (plane.width, plane.height) {
+        case (outputWidth / 2, outputHeight / 2): return .c420
+        case (outputWidth / 2, outputHeight): return .c422
+        case (outputWidth, outputHeight): return .c444
+        default: preconditionFailure("a \(plane.width) × \(plane.height) chroma plane for a \(outputWidth) × \(outputHeight) output")
+        }
+    }
+
+    /// The kernels a frame runs with the present settings, in order and each once: what to compile before a
+    /// recording (`Kernels.prepare`).
+    public func kernelNames(btp2: Bool, output: Chroma?) -> [String] {
+        // Any texture serves: only the passes' kernels are wanted, never run.
+        let any = norm
+        var names: [String] = []
+        for p in plan(btp2 ? .btp2(any) : .sensels(any), output: output.map { (any, any, $0) }, namesOnly: true)
+        where !names.contains(p.kernel) {
+            names.append(p.kernel)
+        }
+        return names
+    }
+
+    private func plan(_ input: Input, output: (luma: MTLTexture, chroma: MTLTexture, layout: Chroma)?, namesOnly: Bool = false) -> [Pass] {
         var out: [Pass] = []
+        // For the names alone, the textures made when first used are not made.
+        func made(_ t: @autoclosure () -> MTLTexture) -> MTLTexture { namesOnly ? norm : t() }
         func add(_ k: String, _ u: Data, _ t: [MTLTexture], _ g: (Int, Int)) { out.append(Pass(kernel: k, uniforms: [u], textures: t, grid: g)) }
         let (w, h) = (width, height)
         let base = ingestParams(in: (w, h), out: (w, h))
         let (hw, hh) = (w / 2, h / 2)
+        let tiled = schedule == .tiles
+        let (highlights, fused) = (optimisations.contains(.highlights), optimisations.contains(.fusedInput))
+        let packed = optimisations.contains(.packedRCD)
         // A tiled kernel runs 16 × 16 invocations for each tile: 32 × 32 pixels, or 32 × 16 for RCD's discriminators.
         func tiles(_ w: Int, _ h: Int, height: Int = 32) -> (Int, Int) { ((w + 31) / 32 * 16, (h + height - 1) / height * 16) }
         var unpack = UniformBytes(size: 16)
         unpack.put([UInt32(w), UInt32(h), UInt32(frame.origin.x), UInt32(frame.origin.y)], at: 0)
-        switch (input, schedule) {
-        // With tiles, the normalisation and the highlight pyramid's first level in one pass, from the frame as it
-        // comes (`btp2_normalize_half`, `normalize_half`).
-        case (.btp2(let words), .tiles):
+        switch (input, fused) {
+        // The normalisation and the highlight pyramid's first level in one pass, from the frame as it comes
+        // (`btp2_normalize_half`, `normalize_half`).
+        case (.btp2(let words), true):
             out.append(Pass(kernel: "btp2_normalize_half", uniforms: [ingestParams(in: (w, h), out: (hw, hh)), unpack.data],
                             textures: [words, norm, levels[0]], grid: tiles(w, h)))
-        case (.sensels(let texture), .tiles):
+        case (.sensels(let texture), true):
             precondition(texture.width >= w && texture.height >= h, "the sensels are smaller than the developed frame")
             add("normalize_half", ingestParams(in: (w, h), out: (hw, hh)), [texture, norm, levels[0]], tiles(w, h))
-        case (.btp2(let words), .passes):
-            add("btp2_mosaic", unpack.data, [words, mosaic], (w, h))
-            add("ingest_normalize", base, [mosaic, norm], (w, h))
+        case (.btp2(let words), false):
+            add("btp2_mosaic", unpack.data, [words, made(mosaic)], (w, h))
+            add("ingest_normalize", base, [made(mosaic), norm], (w, h))
             add("hilite_half", ingestParams(in: (w, h), out: (hw, hh)), [norm, levels[0]], (hw, hh))
-        case (.sensels(let texture), .passes):
+        case (.sensels(let texture), false):
             precondition(texture.width >= w && texture.height >= h, "the sensels are smaller than the developed frame")
             add("ingest_normalize", base, [texture, norm], (w, h))
             add("hilite_half", ingestParams(in: (w, h), out: (hw, hh)), [norm, levels[0]], (hw, hh))
@@ -206,42 +272,45 @@ public final class RawDeveloper {
         // Highlight reconstruction.
         for i in 1..<levels.count {
             let (p, c) = (levels[i - 1], levels[i])
-            add(schedule == .tiles ? "hilite_reduce_tile" : "hilite_reduce", ingestParams(in: (p.width, p.height), out: (c.width, c.height)), [p, c], (c.width, c.height))
+            add(highlights ? "hilite_reduce_tile" : "hilite_reduce", ingestParams(in: (p.width, p.height), out: (c.width, c.height)), [p, c], (c.width, c.height))
         }
-        // With tiles, the finest level is assembled where doub reads it, one pixel to one block
-        // (`hilite_doub_assemble`), and not written.
-        let fused = schedule == .tiles && levels.count > 1
+        // The finest level assembled where doub reads it, one pixel to one block (`hilite_doub_assemble`), and not
+        // written.
+        let merged = highlights && levels.count > 1
         var coarse = levels[levels.count - 1]
-        for i in stride(from: levels.count - 2, through: fused ? 1 : 0, by: -1) {
+        for i in stride(from: levels.count - 2, through: merged ? 1 : 0, by: -1) {
             let (fine, next) = (levels[i], assembled[i])
             add("hilite_assemble", ingestParams(in: (coarse.width, coarse.height), out: (fine.width, fine.height)),
                 [fine, coarse, next], (fine.width, fine.height))
             coarse = next
         }
-        if fused {
+        if merged {
             add("hilite_doub_assemble", ingestParams(in: (w, h), out: (hw, hh)), [norm, levels[0], coarse, cfa], (hw, hh))
         } else {
             add("hilite_doub", ingestParams(in: (w, h), out: (hw, hh)), [norm, coarse, cfa], (hw, hh))
         }
 
         // RCD demosaic.
-        if schedule == .tiles {
-            add("rcd_conv_tile", base, [cfa, vh, pqlp], tiles(w, h, height: 16))
+        let wide = packed ? "" : "_wide"
+        func discr() -> MTLTexture { packed ? made(pqlp) : made(pqlpWide) }
+        if tiled {
+            let direct = optimisations.contains(.sharedFilters) ? "" : "_direct"
+            add("rcd_conv_tile" + wide + direct, base, [cfa, vh, discr()], tiles(w, h, height: 16))
         } else {
-            add("rcd_conv", base, [cfa, vh, pq, lp], (w, h))
+            add("rcd_conv", base, [cfa, vh, made(pq), made(lp)], (w, h))
         }
-        switch (schedule, luma, chroma) {
-        case (.tiles, let luma?, let chroma?):
-            out.append(Pass(kernel: "rcd_hlg_p010", uniforms: [base, outputParams()], textures: [cfa, vh, pqlp, luma, chroma],
-                            grid: tiles(outputWidth, outputHeight)))
-        case (.tiles, _, _):
-            add("rcd_fill", base, [cfa, vh, pqlp, norm, rgb], tiles(w, h))
-        case (.passes, _, _):
-            add("rcd_green", base, [cfa, vh, lp, green], (w, h))
-            add("rcd_rb_diag", base, [cfa, pq, green, rb], (w, h))
-            add("rcd_rb_green", base, [vh, green, rb, norm, rgb], (w, h))
-            if let luma, let chroma {
-                add("hlg_p010", outputParams(), [rgb, luma, chroma], (outputWidth / 2, outputHeight / 2))
+        switch (tiled, output) {
+        case (true, let (luma, chroma, layout)?):
+            out.append(Pass(kernel: "rcd_hlg_" + layout.kernelSuffix + wide, uniforms: [base, outputParams()],
+                            textures: [cfa, vh, discr(), luma, chroma], grid: tiles(outputWidth, outputHeight)))
+        case (true, nil):
+            add("rcd_fill" + wide, base, [cfa, vh, discr(), norm, made(rgb)], tiles(w, h))
+        case (false, _):
+            add("rcd_green", base, [cfa, vh, made(lp), made(green)], (w, h))
+            add("rcd_rb_diag", base, [cfa, made(pq), made(green), made(rb)], (w, h))
+            add("rcd_rb_green", base, [vh, made(green), made(rb), norm, made(rgb)], (w, h))
+            if let (luma, chroma, layout) = output {
+                add("hlg_" + layout.kernelSuffix, outputParams(), [made(rgb), luma, chroma], (outputWidth / 2, outputHeight / 2))
             }
         }
         return out
