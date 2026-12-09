@@ -1,11 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 # Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
-# GitHub Actions runs for major releases only: a tag vN.0.0. Everyday CI runs on the owner's own machine (docs/CI.md).
-# The release build and signing steps join this workflow at milestone 7 (docs/DESIGN.md).
-name: major-release
+# GitHub Actions runs for releases only: a tag vX.Y.Z (the owner, 2026-12-09, tagging 0.1.0), and by hand. Everyday
+# CI runs on the owner's own machine (docs/CI.md). The release build and signing steps join this workflow at
+# milestone 7 (docs/DESIGN.md).
+name: release
 on:
   push:
-    tags: ['v[0-9]+.0.0']
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+  workflow_dispatch: {}
 permissions:
   contents: read
 jobs:
@@ -13,5 +15,8 @@ jobs:
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v5
-      - run: swift --version
+      - run: xcodebuild -version && swift --version
+      # Xcode 26 ships the Metal compiler as a separate download; the engine's kernels need it.
+      - run: xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
+      # Everything, the Metal kernels held to their Swift references (the evidence cases) included.
       - run: ./dev/test
