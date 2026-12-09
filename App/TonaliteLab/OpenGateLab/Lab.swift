@@ -72,6 +72,12 @@ final class Lab: ObservableObject {
         run("encoder") { dir in try EncoderTest.run(to: dir, say: self.say) }
     }
 
+    func record(fps: Int, seconds: Int, megabits: Int) {
+        run("record\(fps)") { dir in
+            try Record(dir: dir, fps: fps, seconds: seconds, megabits: megabits, say: self.say).run()
+        }
+    }
+
     func rawCapture(fps: Int, seconds: Int) {
         run("raw\(fps)") { dir in
             let c = RawCapture(dir: dir, fps: fps, seconds: seconds, say: self.say)

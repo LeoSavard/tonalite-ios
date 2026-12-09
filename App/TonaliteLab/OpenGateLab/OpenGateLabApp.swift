@@ -21,6 +21,8 @@ struct ContentView: View {
     @State private var picking = false
     @State private var fps = 60
     @State private var seconds = 5
+    @State private var recordSeconds = 10
+    @State private var megabits = 150
 
     var body: some View {
         NavigationStack {
@@ -40,6 +42,19 @@ struct ContentView: View {
                 }
                 Button("3. HEVC encoder test") { lab.encoderTest() }
                     .buttonStyle(.borderedProminent).disabled(lab.busy)
+                Button("4. Record open gate (developed, HLG HEVC)") { lab.record(fps: fps, seconds: recordSeconds, megabits: megabits) }
+                    .buttonStyle(.borderedProminent).disabled(lab.busy)
+                HStack {
+                    Picker("length", selection: $recordSeconds) {
+                        ForEach([10, 30, 60, 180], id: \.self) { Text("\($0) s").tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    Picker("Mbit/s", selection: $megabits) {
+                        ForEach([100, 150, 200], id: \.self) { Text("\($0)").tag($0) }
+                    }
+                    .pickerStyle(.segmented).frame(width: 150)
+                }
+                Text("Test 4 uses the fps chosen for test 2.").font(.footnote).foregroundStyle(.secondary)
                 Divider()
                 ScrollViewReader { proxy in
                     ScrollView {

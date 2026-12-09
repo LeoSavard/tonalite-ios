@@ -4,6 +4,10 @@
 // Test 3: can the phone's hardware encoder take 10-bit HEVC at open-gate sizes, and how fast. Synthetic frames
 // (a moving pattern, made once) are encoded as fast as the encoder takes them; the result says whether a session
 // could be made with the hardware encoder required, the frames per second, and the bitrate at 60 fps.
+//
+// The first run (2026-12-09) gave about 600 million pixels a second at every size (47 fps at 4224 × 3024, 71 at
+// 3840 × 2160), below what the phone's own 4K 120 fps recording needs. So each size is also tried in real-time mode,
+// with speed put before quality, and as two sessions at once (a second engine would double the total).
 
 import CoreMedia
 import QuartzCore
@@ -12,18 +16,45 @@ import Foundation
 import VideoToolbox
 
 enum EncoderTest {
+    struct Mode {
+        let name: String
+        var realTime = false
+        var speedOverQuality = false
+        var sessions = 1
+    }
+
+    static let modes = [
+        Mode(name: "as first run"),
+        Mode(name: "real time", realTime: true),
+        Mode(name: "speed over quality", speedOverQuality: true),
+        Mode(name: "two sessions at once", sessions: 2),
+    ]
+
     static func run(to dir: URL, say: (String) -> Void) throws {
         var results: [[String: Any]] = []
         for (w, h) in [(4224, 3024), (4032, 3024), (3840, 2160)] {
-            let r = encode(width: w, height: h, frames: 240)
-            results.append(r)
-            say("HEVC Main 10 \(w)×\(h): \(r["result"]!)")
+            for mode in modes {
+                var each = [[String: Any]](repeating: [:], count: mode.sessions)
+                let lock = NSLock()
+                let t0 = CACurrentMediaTime()
+                DispatchQueue.concurrentPerform(iterations: mode.sessions) { k in
+                    let r = encode(width: w, height: h, frames: 240, mode: mode)
+                    lock.lock(); each[k] = r; lock.unlock()
+                }
+                let dt = CACurrentMediaTime() - t0
+                let frames = each.reduce(0) { $0 + (($1["encodedFrames"] as? Int) ?? 0) }
+                let fps = Double(frames) / dt
+                let line = mode.sessions == 1 ? "\(each[0]["result"]!)" : String(format: "%d frames in %.2f s = %.1f fps together; %@", frames, dt, fps, each.map { "\($0["result"]!)" }.joined(separator: "; "))
+                results.append(["width": w, "height": h, "mode": mode.name, "sessions": each, "totalFps": fps,
+                                "megapixelsPerSecond": fps * Double(w * h) / 1e6])
+                say("HEVC Main 10 \(w)×\(h), \(mode.name): \(line)")
+            }
         }
         try Json.write(["hevcMain10": results], to: dir.appendingPathComponent("encoder.json"))
         say("wrote encoder.json")
     }
 
-    static func encode(width w: Int, height h: Int, frames: Int) -> [String: Any] {
+    static func encode(width w: Int, height h: Int, frames: Int, mode: Mode) -> [String: Any] {
         var out: [String: Any] = ["width": w, "height": h]
         let spec = [kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder: true] as CFDictionary
         let attrs = [
@@ -43,7 +74,10 @@ enum EncoderTest {
         defer { VTCompressionSessionInvalidate(s) }
         func set(_ k: CFString, _ v: CFTypeRef) -> OSStatus { VTSessionSetProperty(s, key: k, value: v) }
         out["profileStatus"] = set(kVTCompressionPropertyKey_ProfileLevel, kVTProfileLevel_HEVC_Main10_AutoLevel)
-        _ = set(kVTCompressionPropertyKey_RealTime, kCFBooleanFalse)
+        out["realTimeStatus"] = set(kVTCompressionPropertyKey_RealTime, mode.realTime ? kCFBooleanTrue : kCFBooleanFalse)
+        if mode.speedOverQuality {
+            out["speedOverQualityStatus"] = set(kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality, kCFBooleanTrue)
+        }
         _ = set(kVTCompressionPropertyKey_AllowFrameReordering, kCFBooleanFalse)
         _ = set(kVTCompressionPropertyKey_ExpectedFrameRate, 60 as CFNumber)
         _ = set(kVTCompressionPropertyKey_AverageBitRate, 150_000_000 as CFNumber)

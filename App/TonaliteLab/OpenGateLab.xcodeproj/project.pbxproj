@@ -6,6 +6,10 @@
 	objectVersion = 77;
 	objects = {
 
+/* Begin PBXBuildFile section */
+		0A0000000000000000000012 /* OpenGateKit in Frameworks */ = {isa = PBXBuildFile; productRef = 0A0000000000000000000011 /* OpenGateKit */; };
+/* End PBXBuildFile section */
+
 /* Begin PBXFileReference section */
 		0A0000000000000000000001 /* OpenGateLab.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = OpenGateLab.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
@@ -19,6 +23,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				0A0000000000000000000012 /* OpenGateKit in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -60,6 +65,9 @@
 				0A0000000000000000000002 /* OpenGateLab */,
 			);
 			name = OpenGateLab;
+			packageProductDependencies = (
+				0A0000000000000000000011 /* OpenGateKit */,
+			);
 			productName = OpenGateLab;
 			productReference = 0A0000000000000000000001 /* OpenGateLab.app */;
 			productType = "com.apple.product-type.application";
@@ -82,6 +90,9 @@
 				Base,
 			);
 			mainGroup = 0A0000000000000000000004;
+			packageReferences = (
+				0A0000000000000000000010 /* XCLocalSwiftPackageReference "../OpenGateKit" */,
+			);
 			minimizedProjectReferenceProxies = 1;
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 0A0000000000000000000005 /* Products */;
@@ -160,6 +171,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = OpenGateLab;
 				INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace = YES;
 				INFOPLIST_KEY_NSCameraUsageDescription = "OpenGateLab records test frames from the camera.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "OpenGateLab records sound with its test movies.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIFileSharingEnabled = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -184,6 +196,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = OpenGateLab;
 				INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace = YES;
 				INFOPLIST_KEY_NSCameraUsageDescription = "OpenGateLab records test frames from the camera.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "OpenGateLab records sound with its test movies.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIFileSharingEnabled = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -221,6 +234,20 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		0A0000000000000000000010 /* XCLocalSwiftPackageReference "../OpenGateKit" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = ../OpenGateKit;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		0A0000000000000000000011 /* OpenGateKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = OpenGateKit;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = 0A000000000000000000000A /* Project object */;
 }

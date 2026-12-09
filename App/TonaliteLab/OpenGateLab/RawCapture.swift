@@ -99,12 +99,15 @@ final class RawCapture: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         say("asset-writer codecs offered: \(codecs.map(\.rawValue))")
         var settings = output.recommendedVideoSettingsForAssetWriter(writingTo: .mov) ?? [:]
         say("recommended settings: \(settings)")
-        if codecs.contains(.proResRAW) { settings[AVVideoCodecKey] = AVVideoCodecType.proResRAW }
+        // The recommended codec (ProRes RAW HQ on the iPhone 17 Pro) keeps the movie closest to the buffers, for the
+        // comparison. The writer refuses to start without the movie-level metadata (ISO, white balance, colour
+        // matrices), which only the data output can give.
+        let recommended = (settings[AVVideoCodecKey] as? String).map(AVVideoCodecType.init(rawValue:))
+        guard let codec = recommended.flatMap({ codecs.contains($0) ? $0 : nil }) ?? codecs.first else { throw err("no ProRes RAW codec offered") }
+        settings[AVVideoCodecKey] = codec.rawValue
         let w = try AVAssetWriter(outputURL: dir.appendingPathComponent("raw.mov"), fileType: .mov)
-        if let codec = settings[AVVideoCodecKey] as? String, codecs.contains(AVVideoCodecType(rawValue: codec)) {
-            w.metadata = output.recommendedMovieMetadata(forVideoCodecType: AVVideoCodecType(rawValue: codec), assetWriterOutputFileType: .mov) ?? []
-            say("movie metadata items: \(w.metadata.count)")
-        }
+        w.metadata = output.recommendedMovieMetadata(forVideoCodecType: codec, assetWriterOutputFileType: .mov) ?? []
+        say("codec \(codec.rawValue); movie metadata: \(w.metadata.map { $0.identifier?.rawValue ?? "?" })")
         let i = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
         i.expectsMediaDataInRealTime = true
         i.mediaTimeScale = output.recommendedMediaTimeScaleForAssetWriter
