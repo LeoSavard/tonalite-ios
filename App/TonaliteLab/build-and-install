@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Part of Tonalité NLE, by LeoSavard on GitHub.
+# Build OpenGateLab and install it on the paired iPhone, run on the Mac:
+#   TEAM=<team id> BUNDLE=<unique bundle id> DEVICE=<devicectl identifier> ./build-and-install
+# The team, bundle id and device are this owner's; they stay out of the repository.
+set -euo pipefail
+cd "$(dirname "$0")"
+xcodebuild -project OpenGateLab.xcodeproj -target OpenGateLab -configuration Release -sdk iphoneos \
+  -allowProvisioningUpdates DEVELOPMENT_TEAM="$TEAM" PRODUCT_BUNDLE_IDENTIFIER="$BUNDLE" build | tail -n 25
+xcrun devicectl device install app --device "$DEVICE" build/Release-iphoneos/OpenGateLab.app

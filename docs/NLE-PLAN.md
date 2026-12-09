@@ -290,6 +290,9 @@ iOS:
   and the project switches to the server's copy when it lands (same key, nothing to relink).
 - Anything the phone can't open (AVCHD, or RAW from another camera) is edited through the server's proxies; the
   phone never needs the original.
+- **Record open gate small** (research/OPEN-GATE.md): the camera's open-gate RAW frames, received in memory,
+  developed on the GPU by the same shaders and encoded to 10-bit HEVC (or ProRes) before they are stored, instead
+  of 20 GB a minute of ProRes RAW on an external drive. Under test with `ios/OpenGateLab`.
 - Pin a project's proxies to the phone to edit **offline**; edits made offline sync back as operations.
 - Export on the server, with progress; or a quick share render on the phone itself for social media, from the
   phone's copies or proxies.
