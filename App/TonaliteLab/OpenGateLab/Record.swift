@@ -34,6 +34,8 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
     /// The latest frame, held until the developer has been profiled on it.
     private var sample: (Btp2Frame, CVPixelBuffer)?
     private var profile: RawDeveloper.Profile?
+    /// The same frame under the developer's other settings, for comparison.
+    private var profileSettings: [String: Any] = [:]
     private var recording = false
     private var finished = false
     private var start = CMTime.invalid
@@ -189,7 +191,7 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
         guard let out = try? w.makeBuffer(), let planes = try? HLG.planes(of: out, device: metal) else { return drop("noOutputBuffer") }
         guard let words = wordsTexture(pb, info), let cmd = kernels.queue.makeCommandBuffer() else { return drop("noInputTexture") }
         dev.frame = info
-        dev.encode(cmd, words: words, luma: planes.luma, chroma: planes.chroma)
+        dev.encode(cmd, .btp2(words), luma: planes.luma, chroma: planes.chroma)
         lock.withLock { inFlight += 1 }
         cmd.addCompletedHandler { [self] c in
             let ms = (c.gpuEndTime - c.gpuStartTime) * 1000
@@ -230,10 +232,25 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
         }
         dev.frame = info
         let planes = try HLG.planes(of: HLG.makeBuffer(width: dev.outputWidth, height: dev.outputHeight), device: metal)
-        let p = try dev.profile(words: words, luma: planes.luma, chroma: planes.chroma)
+        let p = try dev.profile(.btp2(words), luma: planes.luma, chroma: planes.chroma)
         lock.withLock { (profile, surfaceBound, copied) = (p, 0, 0) }
         say(String(format: "a frame takes %.1f ms on the GPU (slowest %.1f); pass by pass:", p.frameMs, p.frameMaxMs))
         say(p.kernels.map { String(format: "%@ %.2f", $0.name, $0.ms) }.joined(separator: ", "))
+        // Tonalité's passes, and the intermediates in 16-bit floats (RawDeveloper.HalfFloats), on the same frame:
+        // what the phone gains from the tiles, and what the precision would buy (docs/research/OPEN-GATE.md).
+        var others: [String: Any] = [:]
+        let settings: [(String, RawDeveloper.HalfFloats, RawDeveloper.Schedule)] =
+            [("passes", [], .passes), ("half pyramid", .pyramid, .tiles), ("half pyramid,rcd", [.pyramid, .rcd], .tiles),
+             ("half all", .all, .tiles)]
+        for (name, half, schedule) in settings {
+            let d = try RawDeveloper(kernels: kernels, frame: info, halfFloats: half)
+            d.schedule = schedule
+            let q = try d.profile(.btp2(words), luma: planes.luma, chroma: planes.chroma)
+            let mb = q.kernels.reduce(0) { $0 + $1.megabytes }
+            others[name] = ["frameMs": q.frameMs, "frameMaxMs": q.frameMaxMs, "megabytes": mb]
+            say(String(format: "%@: %.1f ms (slowest %.1f), %.0f MB", name, q.frameMs, q.frameMaxMs, mb))
+        }
+        lock.withLock { profileSettings = others }
     }
 
     /// The frame's rows as 32-bit words: its IOSurface bound as a texture, or else copied into one.
@@ -271,6 +288,7 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
                 "gainFactor": ["min": gains.min() ?? 0, "max": gains.max() ?? 0],
                 "clip": developer?.clip ?? 0,
                 "profileBeforeTake": profile?.json ?? [:],
+                "profileSettings": profileSettings,
                 "movieBytes": bytes, "movieMegabitsPerSecond": Double(bytes) * 8 / Double(max(seconds, 1)) / 1e6,
             ]
         }
