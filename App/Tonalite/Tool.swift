@@ -52,7 +52,8 @@ enum Tool: String, CaseIterable, Identifiable {
 
     var id: Self { self }
 
-    /// Tonalité's tool is "Black & white and film" (its `FILM_LABEL`); only colour film is here yet.
+    /// As Tonalité's phone tabs name them (its tools' `short`); the film tool is "B&W and film", as Tonalité names it
+    /// with its film module (`FILM_LABEL`).
     var label: String {
         switch self {
         case .rendering: "Tone rendering"
@@ -61,7 +62,7 @@ enum Tool: String, CaseIterable, Identifiable {
         case .whiteBalance: "White balance"
         case .mixer: "Mixer"
         case .grading: "Grading"
-        case .film: "Film"
+        case .film: "B&W and film"
         case .history: "History"
         }
     }
@@ -195,6 +196,46 @@ struct Adjustment: Identifiable {
             defaultValue: { _ in defaultValue },
             get: { r, _ in r.film?[keyPath: field] ?? defaultValue },
             set: { v, r, _ in r.film?[keyPath: field] = v })
+    }
+
+    // MARK: Black and white, and grain
+
+    /// Development, N−2 … N+2 in half steps (Tonalité's `mono-development`), shown while the edit is black and white.
+    static var development: Adjustment {
+        Adjustment(
+            id: "mono-development", label: "Development", range: -2...2, step: 0.5, bipolar: true, gradient: nil,
+            format: { v in
+                v == 0 ? "N (normal)" : "N\(v > 0 ? "+" : "−")\(abs(v).formatted(.number.precision(.fractionLength(1))))"
+            },
+            defaultValue: { _ in 0 },
+            get: { r, _ in r.monochrome?.development ?? 0 },
+            set: { v, r, _ in r.monochrome?.development = v })
+    }
+
+    static var grainAmount: Adjustment { grain("grain-amount", "Amount", spoken: "Grain amount", \.amount, default: 0) {
+        "\(Int($0.rounded()))"
+    } }
+    static var grainSize: Adjustment { grain("grain-size", "Size", spoken: "Grain size", \.size, default: 50) {
+        "\(Int(Grain.microns(size: $0).rounded())) µm"
+    } }
+
+    /// Grain's numbers (Tonalité's `setGrain`): kept while its size is set even at amount 0, so the size isn't lost on
+    /// the way back up; none at amount 0 and size 50.
+    private static func grain(
+        _ id: String, _ label: String, spoken: String, _ field: WritableKeyPath<Grain, Double>, default d: Double,
+        format: @escaping (Double) -> String
+    ) -> Adjustment {
+        var a = Adjustment(
+            id: id, label: label, range: 0...100, step: 1, bipolar: false, gradient: nil, format: format,
+            defaultValue: { _ in d },
+            get: { r, _ in r.grain?[keyPath: field] ?? d },
+            set: { v, r, _ in
+                var g = r.grain ?? Grain(amount: 0, size: 50)
+                g[keyPath: field] = v
+                r.grain = g.amount == 0 && g.size == 50 && !g.layered ? nil : g
+            })
+        a.spoken = spoken
+        return a
     }
 
     // MARK: White balance

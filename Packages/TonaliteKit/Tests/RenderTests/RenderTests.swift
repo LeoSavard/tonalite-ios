@@ -71,6 +71,23 @@ struct RenderTests {
         }
     }
 
+    @Test("Black and white, its developer, grain on the frame and a print: the kernel matches Develop.apply", arguments: [
+        (EvidenceCatalog.developMono, EvidenceCatalog.developMonoRAW),
+        (EvidenceCatalog.developMonoDeveloped, EvidenceCatalog.developMonoFile),
+    ])
+    func developMono(evidenceCase: EvidenceCase, parameters: DevelopParameters) throws {
+        let gpu = try GPU()
+        let kernel = try DevelopKernel(gpu: gpu)
+        let origin = SIMD2<Float>(Float(EvidenceCatalog.monoOrigin.x), Float(EvidenceCatalog.monoOrigin.y))
+        try run(evidenceCase) { rgb in
+            try Self.throughTextures(gpu, rgb, width: evidenceCase.width) { commands, source, destination in
+                kernel.encode(
+                    into: commands, source: source, destination: destination, parameters: parameters,
+                    frame: (origin, Float(EvidenceCatalog.monoFrame)))
+            }
+        }
+    }
+
     @Test("Highlights by region: the map and the develop kernel match LocalMap and Develop.apply", arguments: [
         EvidenceCatalog.developRegion, EvidenceCatalog.developRegionWide,
     ])

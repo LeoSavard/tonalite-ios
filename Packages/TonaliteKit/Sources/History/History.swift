@@ -203,8 +203,8 @@ public struct History: Codable, Sendable, Equatable {
 // MARK: Sections of a version
 
 /// A part of an edit that can be taken from one version into another, as Tonalité's "use a section" does: the light,
-/// the colour, film, or the tone rendering. Tonalité's film section ("Black & white, film, grain") is film alone here
-/// until black and white and grain are ported.
+/// the colour, black and white with film and grain, or the tone rendering (Tonalité's `SECTIONS`,
+/// web/src/lib/state/edit-view.ts).
 public enum VersionSection: String, CaseIterable, Sendable {
     case light, colour, film, rendering
 
@@ -212,7 +212,7 @@ public enum VersionSection: String, CaseIterable, Sendable {
         switch self {
         case .light: "Light"
         case .colour: "Colour"
-        case .film: "Film"
+        case .film: "Black & white, film, grain"
         case .rendering: "Tone rendering"
         }
     }
@@ -235,7 +235,9 @@ public enum VersionSection: String, CaseIterable, Sendable {
             target.mixer = source.mixer
             target.grading = source.grading
         case .film:
+            target.monochrome = source.monochrome
             target.film = source.film
+            target.grain = source.grain
         case .rendering:
             target.perChannel = source.perChannel
             target.toWhite = source.toWhite
@@ -314,6 +316,36 @@ public enum Setting {
         }
         number("grading.blending", "Grade blending", a.grading.blending, b.grading.blending) { "\(Int($0.rounded()))" }
         number("grading.balance", "Grade balance", a.grading.balance, b.grading.balance, plain)
+        number("grain", "Grain", a.grain?.amount ?? 0, b.grain?.amount ?? 0) { "\(Int($0.rounded()))" }
+        number("grain.size", "Grain size", a.grain?.size ?? 50, b.grain?.size ?? 50) {
+            "\(Int(Grain.microns(size: $0).rounded())) µm"
+        }
+        if (a.monochrome == nil) != (b.monochrome == nil) {
+            out.append(Difference(setting: "monochrome", text: b.monochrome == nil ? "Colour" : "Black and white"))
+        } else if let x = a.monochrome, let y = b.monochrome {
+            if x.film != y.film {
+                out.append(Difference(setting: "monochrome.film", text: filmNames[y.film] ?? "Stock \(y.film)"))
+            }
+            if x.developer != y.developer {
+                out.append(Difference(setting: "monochrome.developer", text: "Developer \(y.developer)"))
+            }
+            if x.development != y.development {
+                out.append(Difference(
+                    setting: "monochrome.development", text: "Development N\(signed(y.development, decimals: 1))"))
+            }
+            if x.process != y.process {
+                out.append(Difference(
+                    setting: "monochrome.process", text: "Print \(y.process.isEmpty ? "silver gelatin" : y.process)"))
+            }
+            if x.light != y.light {
+                out.append(Difference(setting: "monochrome.light", text: lightNames[y.light] ?? "Light \(y.light)"))
+            }
+            if x.filter != y.filter {
+                out.append(Difference(
+                    setting: "monochrome.filter",
+                    text: y.filter == "none" ? "No filter" : "\(y.filter.prefix(1).uppercased())\(y.filter.dropFirst()) filter"))
+            }
+        }
         if (a.film == nil) != (b.film == nil) {
             out.append(Difference(setting: "film", text: b.film == nil ? "No film rendering" : "Colour film"))
         } else if let x = a.film, let y = b.film {
@@ -324,6 +356,14 @@ public enum Setting {
     }
 
     static let bandNames = ["Red", "Orange", "Yellow", "Green", "Aqua", "Blue", "Purple", "Magenta"]
+    /// Black and white's film types and lights, as History names them.
+    static let filmNames = [
+        "panchromatic": "Panchromatic", "panchromatic-extended": "Extended red", "orthochromatic": "Orthochromatic",
+        "blue-sensitive": "Blue-sensitive",
+    ]
+    static let lightNames = [
+        "daylight": "Daylight", "tungsten": "Tungsten light", "white-balance": "Light from white balance",
+    ]
 }
 
 /// A minus sign, as typeset text has; a plus on positive values; zero bare.

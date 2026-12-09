@@ -18,7 +18,7 @@ struct ToolPanel: View {
             case .curve: CurvePanel(model: model)
             case .mixer: MixerPanel(model: model)
             case .grading: GradingPanel(model: model)
-            case .film: FilmPanel(model: model)
+            case .film: MonoPanel(model: model)
             case .history: HistoryPanel(model: model)
             case .light, .whiteBalance:
                 if tool == .light, model.carriesToneMap { CameraToneMapRow(model: model) }
@@ -426,42 +426,169 @@ struct CurveEditor: View {
 /// web/src/lib/modules/film/FilmRendering.svelte): each colour through its own tone curve, as a colour film's layers
 /// each have theirs, with interlayer effects. For a RAW: a developed file was already rendered. Black and white, the
 /// stocks a person imports, halation and grain are Tonalité's and not here yet (docs/PORT.md).
-struct FilmPanel: View {
+/// The look a photo is rendered in (Tonalité's `look`, MonoSection.svelte).
+enum Look: Equatable {
+    case colour, film, mono
+}
+
+/// Black and white, and grain, with colour film as a third look (Tonalité's MonoSection.svelte, with its film module's
+/// developer and print from StockControls.svelte): the light as a film type sees it, through a filter on the lens, under
+/// the scene's light; what the developer makes of the negative; what it is printed as; and grain, in colour or not.
+/// Tonalité's stocks (a film's datasheet as a file) are not here yet (docs/PORT.md).
+struct MonoPanel: View {
     let model: EditorModel
 
+    /// The film types `Spectral` knows, and what each does to colours.
+    static let films: [(id: String, label: String, note: String)] = [
+        ("panchromatic", "Panchromatic", "Classic black-and-white film, as a class: sees every colour, a little more of blue, reds somewhat darker than the eye sees them."),
+        ("panchromatic-extended", "Extended red", "Modern flat-grain film, as a class: flatter, sees further into the red, so skin and reds come out lighter."),
+        ("orthochromatic", "Orthochromatic", "Blind to red: reds and lips go dark, skies stay bright, skin shows every freckle."),
+        ("blue-sensitive", "Blue-sensitive", "Wet collodion and the earliest plates: sees only blue, so warm colours go near black and blue skies blow out. Real plates also saw ultraviolet, which no camera records."),
+    ]
+    static let filters: [(id: String, label: String)] = [
+        ("none", "None"), ("yellow", "Yellow"), ("orange", "Orange"), ("red", "Red"), ("green", "Green"),
+    ]
+    /// The scene's light, as `Spectral.light` knows it.
+    static let lights: [(id: String, label: String)] = [
+        ("daylight", "Daylight"), ("tungsten", "Tungsten"), ("white-balance", "From white balance"),
+    ]
+    /// The developers `Developer` knows, and what each does. Generic, as developers are.
+    static let developers: [(id: String, label: String, note: String)] = [
+        ("standard", "Standard", "A general-purpose developer: the film as its datasheet shows it."),
+        ("fine-grain", "Fine grain", "A solvent developer: smaller, smoother grain."),
+        ("acutance", "High acutance", "A dilute sharp developer: crisp edges, grain shown off."),
+        ("compensating", "Compensating", "Two-bath or stand development: highlights held back, broad halos of local contrast at edges."),
+        ("staining", "Staining", "A pyro developer: highlights held and their grain hidden by the stain, edges a little sharper."),
+    ]
+    /// Black and white printed or made as (`ProcessTones`).
+    static let processes: [(id: String, label: String, note: String)] = [
+        ("", "Silver gelatin", "A black-and-white print on paper, as the film renders it."),
+        ("cyanotype", "Cyanotype", "Prussian blue on cotton paper: the iron process, its blue and its short range of tones computed from the pigment and the paper."),
+        ("tintype", "Tintype", "Collodion silver on black-japanned iron, a direct positive: warm grey on black, three and a half stops. Collodion saw only blue — pair it with the Blue-sensitive film type."),
+    ]
+
     var body: some View {
-        let film = model.recipe.film != nil
+        let look = model.look
         let developed = model.isDeveloped
         VStack(alignment: .leading, spacing: 0) {
             Wrap {
-                look("Colour", on: !film, id: "look.colour") { model.setFilm(nil) }
-                if !developed || film {
-                    look("Colour film", on: film, id: "look.film") { model.setFilm(Film()) }
+                chip("Colour", on: look == .colour, id: "look.colour") { model.setLook(.colour) }
+                if !developed || look == .film {
+                    chip("Colour film", on: look == .film, id: "look.film") { model.setLook(.film) }
                         .disabled(developed)
                 }
-                InfoButton(term: "characteristic-curve", label: "Colour film")
+                chip("Black & white", on: look == .mono, id: "look.mono") { model.setLook(.mono) }
+                InfoButton(term: look == .film ? "characteristic-curve" : "black-and-white", label: "Look")
             }
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Look")
             .padding(.vertical, 6)
-            if developed {
-                Caption(text: film
-                    ? "Film rendering works on a RAW's light; this photo is a developed file, so it is shown without."
-                    : "Colour film works on a RAW's light. A JPEG, HEIC or other developed file was already rendered.")
-            } else if film {
-                SliderRow(model: model, adjustment: .filmAmount)
-                SliderRow(model: model, adjustment: .filmInterlayer)
-                Caption(text: "Each colour gets its own tone curve, so highlights fade to white and midtones gain colour. Interlayer effects spread colours apart as film's layers hold each other back; greys stay grey.")
-                    .padding(.top, 6)
+            if let mono = model.recipe.monochrome {
+                monoControls(mono)
+            } else if look == .film {
+                if developed {
+                    Caption(text: "Film rendering works on a RAW's light; this photo is a developed file, so it is shown without.")
+                } else {
+                    SliderRow(model: model, adjustment: .filmAmount)
+                    SliderRow(model: model, adjustment: .filmInterlayer)
+                    Caption(text: "Each colour gets its own tone curve, so highlights fade to white and midtones gain colour. Interlayer effects spread colours apart as film's layers hold each other back; greys stay grey.")
+                        .padding(.top, 6)
+                }
+            } else if developed {
+                Caption(text: "Colour film works on a RAW's light. A JPEG, HEIC or other developed file was already rendered.")
             }
+            SectionLabel(text: "Grain")
+            SliderRow(model: model, adjustment: .grainAmount)
+            SliderRow(model: model, adjustment: .grainSize)
+            Caption(text: "Size is a grain on a 35 mm negative, so it keeps its share of the picture at any size. The picture on screen, smaller than the photo, shows grain softer than the export does; zoom in to see it as exported.")
+                .padding(.top, 6)
         }
     }
 
-    private func look(_ name: String, on: Bool, id: String, choose: @escaping () -> Void) -> some View {
+    @ViewBuilder private func monoControls(_ mono: Monochrome) -> some View {
+        SectionLabel(text: "Film type")
+        options(Self.films, chosen: mono.film, name: "Film type", id: "film") { id in model.setMonochrome { $0.film = id } }
+        SectionLabel(text: "Filter")
+        chips(Self.filters, chosen: mono.filter, name: "Filter", id: "filter") { id in
+            model.setMonochrome { $0.filter = id }
+        }
+        Caption(text: "A filter on the lens lets its own colour through: yellow and orange darken skies a little and a lot, red darkens them to drama and lightens skin, green lightens foliage and darkens lips.")
+        SectionLabel(text: "Light")
+        chips(Self.lights, chosen: mono.light, name: "Light", id: "light") { id in
+            model.setMonochrome { $0.light = id }
+        }
+        Caption(text: "Film has no white balance: under a tungsten bulb it gets plenty of red and little blue, so reds and skin print lighter and blues darker than in daylight. From white balance takes the light the white balance names.")
+        Caption(text: "Each colour's spectrum is estimated from the photo, then seen as the film type would: the types are their classes' sensitivities, not any one stock.")
+            .padding(.top, 6)
+        SectionLabel(text: "Developer")
+        options(Self.developers, chosen: mono.developer, name: "Developer", id: "developer") { id in
+            model.setMonochrome { $0.developer = id }
+        }
+        SliderRow(model: model, adjustment: .development)
+        Caption(text: "Longer development (N+) gives the negative more contrast above the shadows and coarser grain; shorter (N−) less, for a scene too contrasty to hold.")
+        SectionLabel(text: "Print")
+        chips(Self.processes.map { ($0.id, $0.label) }, chosen: mono.process, name: "Print", id: "print") { id in
+            model.setMonochrome { $0.process = id }
+        }
+        Caption(text: Self.processes.first { $0.id == mono.process }?.note ?? "")
+    }
+
+    private func chip(_ name: String, on: Bool, id: String, choose: @escaping () -> Void) -> some View {
         Button(name, action: choose)
             .chip(pressed: on)
             .accessibilityAddTraits(on ? .isSelected : [])
             .accessibilityIdentifier(id)
+    }
+
+    /// One of several words (Tonalité's radiogroup of chips).
+    private func chips(
+        _ items: [(id: String, label: String)], chosen: String, name: String, id: String,
+        choose: @escaping (String) -> Void
+    ) -> some View {
+        Wrap {
+            ForEach(items, id: \.id) { item in
+                chip(item.label, on: item.id == chosen, id: "\(id).\(item.id.isEmpty ? "none" : item.id)") {
+                    choose(item.id)
+                }
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(name)
+        .padding(.vertical, 4)
+    }
+
+    /// One of several named choices, the chosen one's note under its name (Tonalité's film type and developer lists).
+    private func options(
+        _ items: [(id: String, label: String, note: String)], chosen: String, name: String, id: String,
+        choose: @escaping (String) -> Void
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(items, id: \.id) { item in
+                let on = item.id == chosen
+                Button { choose(item.id) } label: {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(item.label).font(.subheadline.weight(.medium))
+                        if on {
+                            Divider().overlay(Color.line)
+                            Text(item.note).font(.footnote).foregroundStyle(Color.muted)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .foregroundStyle(on ? Color.fg : Color.fg2)
+                    .frame(maxWidth: .infinity, minHeight: Metrics.control, alignment: .leading)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 6)
+                    .background(on ? Color.raised : Color.clear, in: RoundedRectangle(cornerRadius: Metrics.controlRadius))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(on ? .isSelected : [])
+                .accessibilityIdentifier("\(id).\(item.id)")
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(name)
+        .padding(.vertical, 4)
     }
 }
 

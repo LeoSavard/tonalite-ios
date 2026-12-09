@@ -13,6 +13,10 @@ public final class DevelopKernel {
     /// The user's curve as a buffer (16 KB: past what setBytes may carry), kept while the curve doesn't change.
     private var lutBuffer: MTLBuffer?
     private var lutCurve: [Double] = []
+    /// Black and white's table (`DevelopParameters.monoTable`, 20 KB), kept while it doesn't change; a single zero
+    /// in colour.
+    private var monoBuffer: MTLBuffer?
+    private var monoTable: [Float] = []
     /// Bound in the map's place when the develop step reads none.
     private let noMap: MTLTexture
 
@@ -36,14 +40,30 @@ public final class DevelopKernel {
         return lutBuffer
     }
 
+    private func mono(for table: [Float]) -> MTLBuffer? {
+        let floats = table.isEmpty ? [Float(0)] : table
+        if let monoBuffer, floats == monoTable { return monoBuffer }
+        monoBuffer = floats.withUnsafeBytes {
+            device.makeBuffer(bytes: $0.baseAddress!, length: $0.count, options: .storageModeShared)
+        }
+        monoTable = floats
+        return monoBuffer
+    }
+
     /// Develops `source` into `destination` (the same size). `region`: the frame's map, which Highlights below zero
-    /// reads (`parameters.regional`); without one each pixel is toned on its own.
+    /// reads (`parameters.regional`); without one each pixel is toned on its own. `frame`: where the image's first
+    /// pixel sits in the whole frame and the frame's long edge, in the image's pixels, for what is laid over the
+    /// frame (grain); by default the image is the whole frame.
     public func encode(
         into commands: MTLCommandBuffer, source: MTLTexture, destination: MTLTexture, parameters: DevelopParameters,
-        region: RegionMap? = nil
+        region: RegionMap? = nil, frame: (origin: SIMD2<Float>, longEdge: Float)? = nil
     ) {
-        guard let lut = lut(for: parameters.curve), let encoder = commands.makeComputeCommandEncoder() else { return }
+        guard let lut = lut(for: parameters.curve), let mono = mono(for: parameters.monoTable),
+              let encoder = commands.makeComputeCommandEncoder()
+        else { return }
         var uniforms = DevelopUniforms(parameters)
+        let place = frame ?? (.zero, Float(max(destination.width, destination.height)))
+        uniforms.frame = .init(place.origin.x, place.origin.y, place.longEdge, 0)
         let map = parameters.regional > 0 ? region : nil
         if let map {
             uniforms.region = .init(Float(parameters.regional), map.scale.x, map.scale.y, 1)
@@ -56,6 +76,7 @@ public final class DevelopKernel {
         encoder.setTexture(map?.texture ?? noMap, index: 2)
         encoder.setBytes(&uniforms, length: MemoryLayout<DevelopUniforms>.stride, index: 0)
         encoder.setBuffer(lut, offset: 0, index: 1)
+        encoder.setBuffer(mono, offset: 0, index: 2)
         let w = pipeline.threadExecutionWidth
         let h = max(1, pipeline.maxTotalThreadsPerThreadgroup / w)
         encoder.dispatchThreads(
@@ -83,6 +104,13 @@ struct DevelopUniforms {
     var region = F4(0, 0, 0, 0)
     var origin = F4(0, 0, 0, 0)
     var film: F4
+    var mono: F4
+    var developer: F4
+    var grain: F4
+    var frame = F4(0, 0, 0, 0)
+    var process: F4
+    var processDark: F4
+    var processLight: F4
 
     init(_ p: DevelopParameters) {
         func columns(_ m: Matrix3) -> (F4, F4, F4) {
@@ -105,6 +133,16 @@ struct DevelopUniforms {
         let g = p.grade.map(f4)
         grade = (g[0], g[1], g[2], g[3])
         film = F4(Float(p.filmAmount), Float(p.filmSpread), 0, 0)
+        mono = p.mono ? F4(1, Float(Spectral.grid), 0, 0) : F4(0, 0, 0, 0)
+        developer = F4(0, 0, Float(p.developerGamma), Float(p.developerCompensation))
+        grain = F4(Float(p.grainStops), Float(p.grainSize), Float(p.grainStain), 0)
+        if let t = p.process {
+            process = F4(Float(t.kind), 0, Float(t.luminanceAbsorbance), 0)
+            processDark = F4(Float(t.dark.x), Float(t.dark.y), Float(t.dark.z), Float(t.dark.w))
+            processLight = F4(Float(t.light.x), Float(t.light.y), Float(t.light.z), Float(t.light.w))
+        } else {
+            (process, processDark, processLight) = (.zero, .zero, .zero)
+        }
     }
 }
 

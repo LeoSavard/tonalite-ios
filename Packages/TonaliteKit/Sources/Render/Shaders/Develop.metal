@@ -23,6 +23,13 @@ struct DevelopUniforms {
     float4 region;        // Highlights by region: how far, 0…1; map texels per pixel (x, y); 1 with a map
     float4 origin;        // where this image's first pixel sits in the map's frame, in pixels; unused ×2
     float4 film;          // film rendering: amount 0…1 (0 neutral), interlayer spread in log exposure; unused ×2
+    float4 mono;          // black and white: 1 when on, the table's side; unused ×2
+    float4 developer;     // adjacency (0: no map yet), reach, contrast above the speed point, compensation
+    float4 grain;         // stops (0 none), size as a share of the frame's long edge, stain; unused
+    float4 frame;         // where this image's first pixel sits in the whole frame (x, y), the frame's long edge
+    float4 process;       // 1 cyanotype, 2 tintype (0 none); unused; a cyanotype's luminance absorbance; unused
+    float4 processDark;   // a cyanotype's absorbance per channel, or a tintype's japan; w its luminance
+    float4 processLight;  // the paper or the silver; w its luminance
 };
 
 constant float3 kLuma = float3(0.2627002120f, 0.6779980715f, 0.0593017165f);
@@ -384,6 +391,103 @@ static float3 film(float3 c, constant DevelopUniforms &u, constant float *lut) {
         decode1(curveSample(lut, rawCurve(s.z, u))));
 }
 
+// MARK: Black and white (Sources/Develop: Spectral, Developer, Grain, Process)
+
+// The exposure a film type gets from a colour, read from its table over the colour cube (`Spectral.exposure`): the
+// colour scaled into the cube by its largest channel, which scales the exposure back; the eight corners blended.
+static float monoAt(constant float *table, int n, int x, int y, int z) { return table[x + y * n + z * n * n]; }
+
+static float monoExposure(float3 c, constant float *table, float side) {
+    const float3 rgb = max(c, float3(0.0f));
+    const float m = max(max(rgb.r, rgb.g), rgb.b);
+    if (m <= 1e-10f) { return 0.0f; }
+    const int n = int(side);
+    const int last = n - 1;
+    const float3 p = clamp(rgb / m, float3(0.0f), float3(1.0f)) * float(last);
+    const int3 i0 = min(int3(floor(p)), int3(last));
+    const int3 i1 = min(i0 + 1, int3(last));
+    const float3 f = p - floor(p);
+    const float c00 = mix(monoAt(table, n, i0.x, i0.y, i0.z), monoAt(table, n, i1.x, i0.y, i0.z), f.x);
+    const float c10 = mix(monoAt(table, n, i0.x, i1.y, i0.z), monoAt(table, n, i1.x, i1.y, i0.z), f.x);
+    const float c01 = mix(monoAt(table, n, i0.x, i0.y, i1.z), monoAt(table, n, i1.x, i0.y, i1.z), f.x);
+    const float c11 = mix(monoAt(table, n, i0.x, i1.y, i1.z), monoAt(table, n, i1.x, i1.y, i1.z), f.x);
+    return m * mix(mix(c00, c10, f.y), mix(c01, c11, f.y), f.z);
+}
+
+static float devSoftplus(float u) { return u > 0.0f ? u + log(1.0f + exp(-u)) : log(1.0f + exp(u)); }
+
+// The film's exposure as the developer leaves it (`Developer.apply`).
+static float developerApply(float e, float local, float adjacency, float4 d) {
+    if (e <= 1e-10f || (adjacency == 0.0f && d.z == 1.0f && d.w == 0.0f)) { return e; }
+    float x = log2(e / 0.18f);
+    x = x + adjacency * (x - local);
+    x = x + (d.z - 1.0f) * devSoftplus(x + 2.5f);
+    x = x - d.w * devSoftplus(x - 1.5f);
+    return 0.18f * exp2(x);
+}
+
+// pcg2d (Jarzynski and Olano, 2020): `GrainNoise.hash`.
+static uint2 grainHash(uint2 v) {
+    uint2 h = v * 1664525u + uint2(1013904223u);
+    h.x += h.y * 1664525u;
+    h.y += h.x * 1664525u;
+    h = h ^ (h >> uint2(16u));
+    h.x += h.y * 1664525u;
+    h.y += h.x * 1664525u;
+    h = h ^ (h >> uint2(16u));
+    return h;
+}
+
+static float grainNode(int2 i, uint octave) {
+    const uint2 h = grainHash(as_type<uint2>(i) + uint2(octave * 0x9e3779b9u, 0u));
+    const float sum = float(h.x & 0xffffu) + float(h.x >> 16u) + float(h.y & 0xffffu) + float(h.y >> 16u);
+    return (sum * (1.0f / 65535.0f) - 2.0f) * 1.7320508076f;
+}
+
+static float grainOctave(int2 p, float spacing, uint octave) {
+    const float2 q = float2(p) * (1.0f / spacing);
+    const int2 i = int2(floor(q));
+    const float2 f = q - floor(q);
+    const float2 s = f * f * (3.0f - 2.0f * f);
+    const float v = mix(
+        mix(grainNode(i, octave), grainNode(i + int2(1, 0), octave), s.x),
+        mix(grainNode(i + int2(0, 1), octave), grainNode(i + int2(1, 1), octave), s.x),
+        s.y);
+    const float w = ((1.0f - s.x) * (1.0f - s.x) + s.x * s.x) * ((1.0f - s.y) * (1.0f - s.y) + s.y * s.y);
+    return v * rsqrt(w);
+}
+
+static float grainNoise(int2 p, float size) {
+    const float halfSize = 0.5f * size;
+    const float clumps = grainOctave(p, max(size, 1.0f), 0u) * min(size, 1.0f);
+    const float grains = grainOctave(p, max(halfSize, 1.0f), 1u) * min(halfSize, 1.0f);
+    return (clumps + 0.5f * grains) * 0.8944271910f;
+}
+
+static float3 grainApply(float3 c, float n, float stops, float stain, float black, float white, bool developed) {
+    const float y = max(dot(c, kLuma), 0.0f);
+    float sigma;
+    if (developed) {
+        const float e = encode1(y);
+        sigma = stops * 4.0f * e * (1.0f - e);
+    } else {
+        const float t = clamp((log2(max(y, 1e-10f) / 0.18f) - black) / (white - black), 0.0f, 1.0f);
+        sigma = stops * sqrt((0.2f + t) / 1.2f) * (1.0f - stain * t);
+    }
+    return c * exp2(sigma * n - 0.5f * sigma * sigma * 0.6931471806f);
+}
+
+// The picture's luminance as an alternative process's own tones (`ProcessTones.apply`).
+static float3 processTones(float3 c, constant DevelopUniforms &u) {
+    const float y = clamp(dot(c, kLuma), 0.0f, 1.0f);
+    if (u.process.x < 1.5f) {
+        const float wanted = mix(u.processDark.w, u.processLight.w, y);
+        const float d = -log2(max(wanted, 1e-6f) / u.processLight.w) / (u.process.z * 3.3219280949f);
+        return u.processLight.rgb * exp2(-d * u.processDark.rgb * 3.3219280949f);
+    }
+    return mix(u.processDark.rgb, u.processLight.rgb, y);
+}
+
 static float3 toneApply(float3 c, float e, bool developed) {
     const float yOut = decode1(e);
     const float y = dot(c, kLuma);
@@ -393,13 +497,23 @@ static float3 toneApply(float3 c, float e, bool developed) {
 
 // MARK: The step
 
-static float3 develop(float3 input, constant DevelopUniforms &u, constant float *lut, float detail) {
+static float3 develop(
+    float3 input, constant DevelopUniforms &u, constant float *lut, constant float *monoTable, float detail, int2 at)
+{
     const bool raw = u.levels.w > 0.5f;
     const bool mixerOn = u.flags.y > 0.5f;
     const float vibrance = u.flags.x;
+    const bool mono = u.mono.x > 0.5f;
     float3 c = mat(u.wb) * input * u.light.w;
     c = lightApply(c, u.light, u.region.x, detail);
-    if (raw && (mixerOn || vibrance != 0.0f)) { c = sceneLook(c, u.mixer, mixerOn, vibrance); }
+    if (mono) {
+        const float e = monoExposure(c, monoTable, u.mono.y);
+        c = float3(developerApply(e, 0.0f, 0.0f, u.developer));
+    }
+    if (raw && !mono && (mixerOn || vibrance != 0.0f)) { c = sceneLook(c, u.mixer, mixerOn, vibrance); }
+    if (u.grain.x > 0.0f && u.frame.z > 0.0f) {
+        c = grainApply(c, grainNoise(at, u.grain.y * u.frame.z), u.grain.x, u.grain.z, u.toe.x, u.toe.y, !raw);
+    }
     float e;
     if (raw) {
         c = gamutCompress(c);
@@ -426,6 +540,7 @@ static float3 develop(float3 input, constant DevelopUniforms &u, constant float 
     if (!raw && mixerOn) { c = mixerOKLab(c, u.mixer); }
     if (!raw && vibrance != 0.0f) { c = sceneLook(c, u.mixer, false, vibrance); }
     if (u.flags.z > 0.5f) { c = colorGrade(c, u); }
+    if (u.process.x > 0.5f) { c = processTones(c, u); }
 
     const float3x3 toDisplay = mat(u.toDisplay);
     const float headroom = u.shoulder.z;
@@ -440,6 +555,7 @@ kernel void develop_image(
     texture2d<float, access::read> map [[texture(2)]],
     constant DevelopUniforms &u [[buffer(0)]],
     constant float *lut [[buffer(1)]],
+    constant float *monoTable [[buffer(2)]],
     uint2 gid [[thread_position_in_grid]])
 {
     if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) {
@@ -450,5 +566,6 @@ kernel void develop_image(
     if (u.region.w > 0.5f) {
         detail = localDetail(source, mapModel(map, (float2(gid) + u.origin.xy + 0.5f) * u.region.yz - 0.5f));
     }
-    dst.write(float4(develop(source, u, lut, detail), 1.0f), gid);
+    const int2 at = int2(gid) + int2(u.frame.xy);
+    dst.write(float4(develop(source, u, lut, monoTable, detail, at), 1.0f), gid);
 }

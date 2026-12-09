@@ -185,6 +185,43 @@ final class OwnerNotes: XCTestCase {
         XCTAssertFalse(amount.waitForExistence(timeout: 1), "Colour takes film rendering away")
     }
 
+    /// "Start with Black and white": Effects → B&W and film, Black & white on a RAW, a film type, a filter, a developer,
+    /// a print, and grain; Colour takes it all back but the grain.
+    @MainActor
+    func testBlackAndWhite() throws {
+        let app = try open(raw: true)
+        show("effects", in: app)
+        let mono = app.buttons["look.mono"]
+        XCTAssertTrue(mono.waitForExistence(timeout: 5))
+        mono.tap()
+        let pan = app.buttons["film.panchromatic"]
+        XCTAssertTrue(pan.waitForExistence(timeout: 3), "the film types")
+        XCTAssertTrue(pan.isSelected, "panchromatic to start")
+        RunLoop.current.run(until: Date().addingTimeInterval(3))
+        shot("black and white, panchromatic")
+        app.buttons["film.orthochromatic"].tap()
+        XCTAssertTrue(app.buttons["film.orthochromatic"].isSelected)
+        app.buttons["filter.red"].tap()
+        XCTAssertTrue(app.buttons["filter.red"].isSelected)
+        RunLoop.current.run(until: Date().addingTimeInterval(3))
+        shot("orthochromatic, red filter")
+        app.buttons["developer.staining"].tap()
+        XCTAssertTrue(app.buttons["developer.staining"].isSelected)
+        let development = app.descendants(matching: .any)["slider.Development"]
+        XCTAssertTrue(development.exists)
+        XCTAssertEqual(development.value as? String, "N (normal)")
+        app.buttons["print.cyanotype"].tap()
+        XCTAssertTrue(app.buttons["print.cyanotype"].isSelected)
+        let grain = app.descendants(matching: .any)["slider.Grain amount"]
+        XCTAssertTrue(grain.exists)
+        XCTAssertEqual(grain.value as? String, "0")
+        RunLoop.current.run(until: Date().addingTimeInterval(3))
+        shot("cyanotype")
+        app.buttons["look.colour"].tap()
+        XCTAssertFalse(app.buttons["film.panchromatic"].waitForExistence(timeout: 1), "Colour takes black and white away")
+        XCTAssertTrue(grain.exists, "grain stays, in colour too")
+    }
+
     /// "History still stacked bottom to top rather than branching like a tree": a version edited again branches.
     @MainActor
     func testHistoryBranches() throws {

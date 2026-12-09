@@ -190,14 +190,36 @@ final class EditorModel {
     /// for a new one (the owner's choice, 2026-12-08), as Tonalité's server does.
     var cameraToneMap: Bool { recipe.cameraToneMap }
 
-    /// The switch in Light: one change, one undo step.
-    /// Colour film on (a new film's numbers, as the web's `startColourFilm` gives) or off; a film already on is kept.
-    func setFilm(_ film: Film?) {
-        guard (recipe.film == nil) != (film == nil) else { return }
-        recipe.film = film
+    /// The look: colour, colour film or black and white (Tonalité's `setLook`). Black and white keeps a colour film's
+    /// settings for the way back, as Tonalité does; Colour drops both; Colour film starts with a new film's numbers (the
+    /// web's `startColourFilm`), or the one kept. One change, one undo step.
+    func setLook(_ look: Look) {
+        guard look != self.look else { return }
+        switch look {
+        case .mono:
+            recipe.monochrome = Monochrome()
+        case .colour:
+            recipe.monochrome = nil
+            recipe.film = nil
+        case .film:
+            recipe.monochrome = nil
+            if recipe.film == nil { recipe.film = Film() }
+        }
         commit()
     }
 
+    var look: Look { recipe.monochrome != nil ? .mono : recipe.film != nil ? .film : .colour }
+
+    /// One of black and white's choices (film type, filter, light, developer, print): one change, one undo step.
+    func setMonochrome(_ change: (inout Monochrome) -> Void) {
+        guard var m = recipe.monochrome else { return }
+        change(&m)
+        guard m != recipe.monochrome else { return }
+        recipe.monochrome = m
+        commit()
+    }
+
+    /// The switch in Light: one change, one undo step.
     func setCameraToneMap(_ on: Bool) {
         guard recipe.cameraToneMap != on else { return }
         recipe.cameraToneMap = on

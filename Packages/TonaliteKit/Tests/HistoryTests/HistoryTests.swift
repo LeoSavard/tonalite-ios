@@ -126,6 +126,22 @@ struct HistoryTests {
         less.film?.amount = 60
         #expect(Setting.summary(from: film, to: less) == "Film 60 %")
         #expect(Setting.summary(from: less, to: EditRecipe()) == "No film rendering")
+        // Black and white and grain, in Tonalité's words.
+        var mono = EditRecipe()
+        mono.monochrome = Monochrome()
+        #expect(Setting.summary(from: EditRecipe(), to: mono) == "Black and white")
+        var red = mono
+        red.monochrome = Monochrome(film: "orthochromatic", filter: "red")
+        red.monochrome?.development = 1
+        red.monochrome?.process = "cyanotype"
+        #expect(Setting.summary(from: mono, to: red, limit: 4)
+            == "Orthochromatic · Development N+1.0 · Print cyanotype · Red filter")
+        var back = red
+        back.monochrome?.process = ""
+        #expect(Setting.summary(from: red, to: back) == "Print silver gelatin")
+        var grain = EditRecipe()
+        grain.grain = Grain(amount: 40, size: 0)
+        #expect(Setting.summary(from: EditRecipe(), to: grain) == "Grain 40 · Grain size 5 µm")
     }
 
     @Test("Sections between them cover the whole recipe")
@@ -137,6 +153,8 @@ struct HistoryTests {
         source.grading.balance = 20
         source.cameraToneMap = false
         source.film = Film(amount: 60, interlayer: 20)
+        source.monochrome = Monochrome(film: "orthochromatic", filter: "green")
+        source.grain = Grain(amount: 30, size: 70)
         var target = EditRecipe()
         for s in VersionSection.allCases { s.copy(from: source, into: &target) }
         #expect(target == source)

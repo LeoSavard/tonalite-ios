@@ -58,6 +58,10 @@ public struct EditRecipe: Codable, Sendable, Hashable {
 
     /// Colour film rendering, for a RAW (Tonalité's `Film`): `nil` is the neutral rendering.
     public var film: Film?
+    /// Black and white (Tonalité's `Monochrome`): `nil` is colour. Takes precedence over `film`.
+    public var monochrome: Monochrome?
+    /// Grain, in colour or black and white (Tonalité's `Grain`): `nil` is none.
+    public var grain: Grain?
 
     /// 2 (2026-12-08): white balance in Tonalité's units, as the server reads them (`WhiteBalance`), held on green as
     /// the server balances. A process 1 recipe's white is read in its own units and kept: `init(from:)` converts it.
@@ -119,6 +123,98 @@ public struct EditRecipe: Codable, Sendable, Hashable {
         mixer = try c.decodeIfPresent(Mixer.self, forKey: .mixer) ?? d.mixer
         grading = try c.decodeIfPresent(ColorGrading.self, forKey: .grading) ?? d.grading
         film = try c.decodeIfPresent(Film.self, forKey: .film)
+        monochrome = try c.decodeIfPresent(Monochrome.self, forKey: .monochrome)
+        grain = try c.decodeIfPresent(Grain.self, forKey: .grain)
+    }
+}
+
+/// Black and white (Tonalité's `Monochrome`, crates/color/src/params.rs; DESIGN.md §7, "Black and white"): the light as
+/// a film type sees it — each colour's spectrum, lit by the scene's light, through a filter on the lens and the film's
+/// spectral sensitivity (`Spectral`) — then what the developer makes of the negative (`Developer`), printed as silver
+/// gelatin or an alternative process (`ProcessTones`). Ids are Tonalité's, so an edit reads the same in both editors;
+/// defaults are left out of the stored edit, as Tonalité leaves them out.
+public struct Monochrome: Codable, Sendable, Hashable {
+    /// `panchromatic`, `panchromatic-extended`, `orthochromatic` or `blue-sensitive`; a name this version doesn't
+    /// know (a stock from Tonalité's file) is rendered as panchromatic, as Tonalité renders a stock it lacks.
+    public var film = "panchromatic"
+    /// `none`, `yellow`, `orange`, `red` or `green`.
+    public var filter = "none"
+    /// The light the scene was lit by: `daylight`, `tungsten` or `white-balance` (the white balance's temperature).
+    public var light = "daylight"
+    /// `standard`, `fine-grain`, `acutance`, `compensating` or `staining`.
+    public var developer = "standard"
+    /// −2 … 2: the zone system's N−2 … N+2.
+    public var development: Double = 0
+    /// An alternative process: `cyanotype` or `tintype`; empty is a silver gelatin print.
+    public var process = ""
+
+    enum CodingKeys: String, CodingKey { case film, filter, light, developer, development, process }
+
+    public init(film: String = "panchromatic", filter: String = "none") {
+        self.film = film
+        self.filter = filter
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        film = try c.decodeIfPresent(String.self, forKey: .film) ?? "panchromatic"
+        filter = try c.decodeIfPresent(String.self, forKey: .filter) ?? "none"
+        light = try c.decodeIfPresent(String.self, forKey: .light) ?? "daylight"
+        developer = try c.decodeIfPresent(String.self, forKey: .developer) ?? "standard"
+        development = try c.decodeIfPresent(Double.self, forKey: .development) ?? 0
+        process = try c.decodeIfPresent(String.self, forKey: .process) ?? ""
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(film, forKey: .film)
+        try c.encode(filter, forKey: .filter)
+        if light != "daylight" { try c.encode(light, forKey: .light) }
+        if developer != "standard" { try c.encode(developer, forKey: .developer) }
+        if development != 0 { try c.encode(development, forKey: .development) }
+        if !process.isEmpty { try c.encode(process, forKey: .process) }
+    }
+}
+
+/// Grain (Tonalité's `Grain`, crates/color/src/params.rs; DESIGN.md §7, "Grain"): the exposure each spot of the
+/// negative got, made to flicker by its grains (`GrainNoise`), sized on a 35 mm frame so it keeps its share of the
+/// picture at any size.
+public struct Grain: Codable, Sendable, Hashable {
+    /// 0–100: at 100, a grain's exposure varies by `stops` (one standard deviation) in the densest parts.
+    public var amount: Double = 40
+    /// 0–100: the grain's size on a 35 mm frame (`microns`), 5 µm to 40 µm.
+    public var size: Double = 50
+    /// In colour film rendering, a grain of its own in each dye layer (Tonalité's film module; not drawn here yet).
+    public var layered = false
+
+    /// Amount 100's standard deviation, in stops (`GRAIN_STOPS`).
+    public static let stops = 0.6
+    /// A 35 mm frame's long edge, in µm (`FRAME_MICRONS`).
+    public static let frameMicrons = 36_000.0
+
+    enum CodingKeys: String, CodingKey { case amount, size, layered }
+
+    public init(amount: Double = 40, size: Double = 50) {
+        self.amount = amount
+        self.size = size
+    }
+
+    /// The grain's size on a 35 mm frame, in µm: 5 at size 0, doubling every third of the slider to 40.
+    public static func microns(size: Double) -> Double { 5 * pow(8, clamp(size, 0, 100) / 100) }
+    public var microns: Double { Self.microns(size: size) }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        amount = try c.decodeIfPresent(Double.self, forKey: .amount) ?? 40
+        size = try c.decodeIfPresent(Double.self, forKey: .size) ?? 50
+        layered = try c.decodeIfPresent(Bool.self, forKey: .layered) ?? false
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(amount, forKey: .amount)
+        try c.encode(size, forKey: .size)
+        if layered { try c.encode(layered, forKey: .layered) }
     }
 }
 

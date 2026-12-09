@@ -5,6 +5,29 @@ This product is licensed under the Apache License, Version 2.0 (see LICENSE).
 
 Third-party code: none.
 
+Third-party data:
+- colour-science — Copyright 2013 Colour Developers (BSD-3-Clause, https://github.com/colour-science/colour): the CIE
+  1931 2° colour-matching functions, the D65 illuminant and the CIE daylight basis functions S0, S1, S2 at 380–730 nm
+  in 10 nm steps, as colour-science 0.4.7 distributes the CIE's standard data, and a few of its Jakob 2019 spectra as
+  test references (Packages/TonaliteKit/Sources/Develop/SpectralData.swift,
+  Packages/TonaliteKit/Tests/DevelopTests/MonochromeTests.swift), by way of Tonalité's copy. Its licence:
+
+    Redistribution and use in source and binary forms, with or without modification, are permitted provided that the
+    following conditions are met:
+    1. Redistributions of source code must retain the above copyright notice, this list of conditions and the
+       following disclaimer.
+    2. Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the
+       following disclaimer in the documentation and/or other materials provided with the distribution.
+    3. Neither the name of the copyright holder nor the names of its contributors may be used to endorse or promote
+       products derived from this software without specific prior written permission.
+    THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES,
+    INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+    DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+    SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+    SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY,
+    WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE
+    USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
 Published methods implemented from their papers (no code copied):
 - CIEDE2000 colour difference: G. Sharma, W. Wu, E. N. Dalal, "The CIEDE2000 Color-Difference Formula:
   Implementation Notes, Supplementary Test Data, and Mathematical Observations", Color Research & Application 30(1),
@@ -32,8 +55,15 @@ Published methods implemented from their papers (no code copied):
 - Guided filter (Highlights by region's map, the sky's edge): K. He, J. Sun, X. Tang, "Guided Image Filtering", IEEE
   Transactions on Pattern Analysis and Machine Intelligence 35(6), 2013.
 - Fast guided filter (the sky's edge): K. He, J. Sun, "Fast Guided Filter", arXiv:1505.00996, 2015.
+- Spectral upsampling (black and white): W. Jakob, J. Hanika, "A Low-Dimensional Function Space for Efficient Spectral
+  Upsampling", Computer Graphics Forum 38(2), 2019.
+- CIE daylight and illuminant A: CIE 15, Colorimetry; Planck's law.
+- PCG hash (grain): M. Jarzynski, M. Olano, "Hash Functions for GPU Rendering", Journal of Computer Graphics Techniques
+  9(3), 2020.
 
 Ported from Tonalité (tonality-editor, the owner's own Apache-2.0 work): its develop math (light and Highlights by
-region, base curve, tone pad, mixer, vibrance, colour grading, output), its histogram, loupe and Match the camera.
+region, base curve, tone pad, mixer, vibrance, colour grading, output; colour film's curves; black and white's spectral
+model, film types, filters and lights, developers, alternative processes and grain), its histogram, loupe and Match the
+camera.
 Within it:
 - ACES Reference Gamut Compression: Academy Software Foundation (Apache-2.0), as Tonalité credits it.

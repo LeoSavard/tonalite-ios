@@ -192,9 +192,11 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
     private func develop(_ recipe: EditRecipe, into target: MTLTexture, headroom: Double, commands: MTLCommandBuffer) {
         guard let image else { return }
         let parameters = DevelopParameters(recipe, asShot: asShot, headroom: headroom, isRAW: isRAW)
+        // The loupe's tile is part of a larger frame: its grain is the frame's, where the tile sits in it.
+        let frame = partOf.map { (origin: $0.origin, longEdge: max($0.frame.x, $0.frame.y)) }
         developKernel.encode(
             into: commands, source: image, destination: target, parameters: parameters,
-            region: parameters.regional > 0 ? regionMap() : nil)
+            region: parameters.regional > 0 ? regionMap() : nil, frame: frame)
     }
 
     /// Counts the developed photo's tones for the histogram, unless a count is still being read back.

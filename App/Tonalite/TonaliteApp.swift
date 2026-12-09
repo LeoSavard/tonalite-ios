@@ -1,11 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
 
+import Develop
 import SwiftUI
 
 @main
 struct TonaliteApp: App {
     @Bindable private var server = YourServer.shared
+
+    init() {
+        // Black and white's spectra, fitted once in the background, so the first photo turned black and white
+        // doesn't wait for them.
+        Task.detached(priority: .utility) { Spectral.prepare() }
+    }
 
     var body: some Scene {
         WindowGroup {

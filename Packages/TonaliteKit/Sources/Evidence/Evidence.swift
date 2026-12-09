@@ -230,9 +230,60 @@ public enum EvidenceCatalog {
         reference: { Develop.apply($0, developFilmRAW) },
         outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1)
 
+    /// Black and white on the develop recipe, at SDR, as a 64 × 64 tile of a frame 6,000 pixels across whose first
+    /// pixel is at (`monoOrigin`): the film's exposure from its table, the developer, grain placed on the frame, and an
+    /// alternative process. A RAW: extended-red film behind a yellow filter, a staining developer at N+1, a cyanotype.
+    /// A developed file: blue-sensitive film under tungsten, a tintype.
+    public static let monoRecipe: EditRecipe = {
+        var r = developRecipe
+        var m = Monochrome(film: "panchromatic-extended", filter: "yellow")
+        m.developer = "staining"
+        m.development = 1
+        m.process = "cyanotype"
+        r.monochrome = m
+        r.grain = Grain(amount: 60, size: 30)
+        return r
+    }()
+    public static let monoFileRecipe: EditRecipe = {
+        var r = developRecipe
+        var m = Monochrome(film: "blue-sensitive", filter: "none")
+        m.light = "tungsten"
+        m.process = "tintype"
+        r.monochrome = m
+        r.grain = Grain(amount: 50, size: 60)
+        return r
+    }()
+    public static let developMonoRAW = DevelopParameters(monoRecipe, asShot: WhitePoint.d50, headroom: 1, isRAW: true)
+    public static let developMonoFile = DevelopParameters(
+        monoFileRecipe, asShot: WhitePoint.d65, headroom: 1, isRAW: false)
+    /// Where the mono cases' tile sits in its frame, and the frame's long edge, in pixels.
+    public static let monoOrigin = SIMD2<Int32>(1234, 567)
+    public static let monoFrame = 6000.0
+    static func mono(_ p: DevelopParameters, width: Int, count: Int) -> @Sendable ([Float]) -> [SIMD3<Double>] {
+        { input in
+            (0..<count).map { i in
+                let place = FramePlace(
+                    x: monoOrigin.x + Int32(i % width), y: monoOrigin.y + Int32(i / width), longEdge: monoFrame)
+                return Develop.apply(triple(input, i), p, at: place)
+            }
+        }
+    }
+    public static let developMono = EvidenceCase(
+        name: "develop.raw-sdr-mono-64x64",
+        count: 4096, seed: 0xDE7E_1018, inputScale: 8,
+        reference: { $0 },
+        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
+        width: 64, imageReference: mono(developMonoRAW, width: 64, count: 4096))
+    public static let developMonoDeveloped = EvidenceCase(
+        name: "develop.file-sdr-mono-64x64",
+        count: 4096, seed: 0xDE7E_1019, inputScale: 1,
+        reference: { $0 },
+        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
+        width: 64, imageReference: mono(developMonoFile, width: 64, count: 4096))
+
     public static let all: [EvidenceCase] = [
         rec2020ToDisplayP3, present, decodeSRGB, develop, developHDR, developFile, developRegion, developRegionWide,
-        skyEdge, skyEdgeWide, developFilm,
+        skyEdge, skyEdgeWide, developFilm, developMono, developMonoDeveloped,
     ]
 
     public static func named(_ name: String) -> EvidenceCase? { all.first { $0.name == name } }
