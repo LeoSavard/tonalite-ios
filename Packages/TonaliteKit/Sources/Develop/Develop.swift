@@ -7,7 +7,8 @@
 //  1. white balance (a 3×3 matrix from the decoder's as-shot white to the chosen one) and exposure;
 //  2. the light: Highlights, Shadows and Contrast on each pixel's luminance, in stops from grey;
 //     black and white: the film's exposure in place of the colour (Spectral), then what the developer makes of it
-//     (Developer); grain (Grain.swift), in colour or not, on the exposure the tone map is about to take;
+//     (Developer), its adjacency read from the frame's density map (DensityMap); grain (Grain.swift), in colour or
+//     not, on the exposure the tone map is about to take;
 //  3. a RAW in colour: the look stage on the scene's light (the mixer's bands and Vibrance, in J, M, h), gamut compression;
 //  4. the tone map: a RAW's base curve (black and white points, logistic toe, straight segment and shoulder) or a
 //     developed file's levels, then the user's curve; luminance scaled, so hue is kept; a RAW's per-channel blend
@@ -20,7 +21,7 @@
 // Highlights below zero reads its ramp from the pixel's surroundings (LocalMap): `apply` takes the pixel's detail.
 //
 // Not yet here, from Tonalité's core: Texture, Clarity, Dehaze, masks, lens corrections; from its film module:
-// adjacency (a developer's edges), colour stocks, halation, grain per dye layer, negatives (docs/PORT.md).
+// stocks, halation, grain per dye layer, negatives (docs/PORT.md).
 
 import ColorScience
 import Foundation
@@ -61,7 +62,10 @@ public struct DevelopParameters: Sendable {
     /// Black and white (`Monochrome`): the film's exposure over the colour cube (`Spectral.monoTable`:
     /// `Spectral.grid`³ values, red fastest); empty in colour.
     public var monoTable: [Float]
-    /// The developer's contrast factor above the speed point (`Developer.gamma`) and its compensation.
+    /// The developer's adjacency and its reach (a share of the frame's long edge: the density map's blur), its
+    /// contrast factor above the speed point (`Developer.gamma`) and its compensation.
+    public var developerAdjacency: Double = 0
+    public var developerReach: Double = 0
     public var developerGamma: Double = 1
     public var developerCompensation: Double = 0
     /// Grain (`Grain`): its standard deviation in stops (0 is none), its size as a share of the frame's long edge, and
@@ -133,6 +137,8 @@ public struct DevelopParameters: Sendable {
         // Black and white's developer and development, and what they do to the grain.
         if mono, let m = r.monochrome {
             let d = Developer.named(m.developer)
+            developerAdjacency = d.adjacency
+            developerReach = d.reachMM * 1000 / Grain.frameMicrons
             developerGamma = Developer.gamma(m.development)
             developerCompensation = d.compensation
             grainStops *= d.grain * Developer.developmentGrain(m.development)
@@ -163,6 +169,10 @@ public struct DevelopParameters: Sendable {
     /// Whether the photo is rendered in black and white.
     public var mono: Bool { !monoTable.isEmpty }
 
+    /// Whether the develop step reads the frame's density map (`DensityMap`): black and white with a developer that
+    /// has adjacency.
+    public var needsDensityMap: Bool { mono && developerAdjacency != 0 }
+
     /// The display's white, encoded: where a developed file's shoulder lands.
     public var encodedTop: Double { headroom <= 1 ? 1 : Tone.encode(headroom) }
 }
@@ -170,16 +180,20 @@ public struct DevelopParameters: Sendable {
 public enum Develop {
     /// One pixel: linear Rec. 2020 in (scene-referred for a RAW), linear Rec. 2020 out (display-referred, 0 to the
     /// headroom, within Display P3). `detail`: the pixel's detail against its surroundings (`LocalMap.detail`), 0
-    /// where there is no map. `place`: where the pixel is in the whole frame, for grain.
-    public static func apply(_ input: RGB, _ p: DevelopParameters, detail: Double = 0, at place: FramePlace = .none) -> RGB {
+    /// where there is no map. `place`: where the pixel is in the whole frame, for grain. `around`: the density map at
+    /// the pixel (`DensityMap.around`), for a developer's adjacency; without it, there is none.
+    public static func apply(
+        _ input: RGB, _ p: DevelopParameters, detail: Double = 0, at place: FramePlace = .none, around: Double? = nil
+    ) -> RGB {
         var c = p.whiteBalance * input * p.gain
         c = light(c, p, detail: detail)
         // Black and white: the film's exposure in place of the colour, before the tone map, as film is exposed; then
-        // what the developer makes of it. Adjacency needs a map of the frame this app doesn't make yet.
+        // what the developer makes of it, its adjacency from the exposure around the pixel.
         if p.mono {
             let e = Spectral.exposure(c, table: p.monoTable)
             c = RGB(repeating: Developer.apply(
-                e, local: 0, adjacency: 0, gamma: p.developerGamma, compensation: p.developerCompensation))
+                e, local: around ?? 0, adjacency: around == nil ? 0 : p.developerAdjacency, gamma: p.developerGamma,
+                compensation: p.developerCompensation))
         }
         if p.isRAW, !p.mono, p.mixerOn || p.vibrance != 0 {
             c = ColourSteps.sceneLook(c, p.mixer, bandsOn: p.mixerOn, vibrance: p.vibrance)

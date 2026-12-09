@@ -53,10 +53,12 @@ public final class DevelopKernel {
     /// Develops `source` into `destination` (the same size). `region`: the frame's map, which Highlights below zero
     /// reads (`parameters.regional`); without one each pixel is toned on its own. `frame`: where the image's first
     /// pixel sits in the whole frame and the frame's long edge, in the image's pixels, for what is laid over the
-    /// frame (grain); by default the image is the whole frame.
+    /// frame (grain, the density map); by default the image is the whole frame. `density`: the frame's density map
+    /// (`DensityMapKernel`), which a developer's adjacency reads (`parameters.needsDensityMap`); without one there is
+    /// no adjacency.
     public func encode(
         into commands: MTLCommandBuffer, source: MTLTexture, destination: MTLTexture, parameters: DevelopParameters,
-        region: RegionMap? = nil, frame: (origin: SIMD2<Float>, longEdge: Float)? = nil
+        region: RegionMap? = nil, frame: (origin: SIMD2<Float>, longEdge: Float)? = nil, density: DensityTexture? = nil
     ) {
         guard let lut = lut(for: parameters.curve), let mono = mono(for: parameters.monoTable),
               let encoder = commands.makeComputeCommandEncoder()
@@ -64,6 +66,8 @@ public final class DevelopKernel {
         var uniforms = DevelopUniforms(parameters)
         let place = frame ?? (.zero, Float(max(destination.width, destination.height)))
         uniforms.frame = .init(place.origin.x, place.origin.y, place.longEdge, 0)
+        let density = parameters.needsDensityMap ? density : nil
+        if let density { uniforms.density = .init(density.scale.x, density.scale.y, 1, 0) }
         let map = parameters.regional > 0 ? region : nil
         if let map {
             uniforms.region = .init(Float(parameters.regional), map.scale.x, map.scale.y, 1)
@@ -74,6 +78,7 @@ public final class DevelopKernel {
         encoder.setTexture(source, index: 0)
         encoder.setTexture(destination, index: 1)
         encoder.setTexture(map?.texture ?? noMap, index: 2)
+        encoder.setTexture(density?.texture ?? noMap, index: 3)
         encoder.setBytes(&uniforms, length: MemoryLayout<DevelopUniforms>.stride, index: 0)
         encoder.setBuffer(lut, offset: 0, index: 1)
         encoder.setBuffer(mono, offset: 0, index: 2)
@@ -111,6 +116,7 @@ struct DevelopUniforms {
     var process: F4
     var processDark: F4
     var processLight: F4
+    var density = F4(0, 0, 0, 0)
 
     init(_ p: DevelopParameters) {
         func columns(_ m: Matrix3) -> (F4, F4, F4) {
@@ -134,7 +140,9 @@ struct DevelopUniforms {
         grade = (g[0], g[1], g[2], g[3])
         film = F4(Float(p.filmAmount), Float(p.filmSpread), 0, 0)
         mono = p.mono ? F4(1, Float(Spectral.grid), 0, 0) : F4(0, 0, 0, 0)
-        developer = F4(0, 0, Float(p.developerGamma), Float(p.developerCompensation))
+        developer = F4(
+            Float(p.developerAdjacency), Float(p.developerReach), Float(p.developerGamma),
+            Float(p.developerCompensation))
         grain = F4(Float(p.grainStops), Float(p.grainSize), Float(p.grainStain), 0)
         if let t = p.process {
             process = F4(Float(t.kind), 0, Float(t.luminanceAbsorbance), 0)

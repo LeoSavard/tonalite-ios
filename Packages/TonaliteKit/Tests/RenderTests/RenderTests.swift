@@ -88,6 +88,24 @@ struct RenderTests {
         }
     }
 
+    @Test("A developer's adjacency: the density map and the develop kernel match DensityMap and Develop.apply", arguments: [
+        EvidenceCatalog.developAdjacency, EvidenceCatalog.developAdjacencyWide,
+    ])
+    func developAdjacency(evidenceCase: EvidenceCase) throws {
+        let gpu = try GPU()
+        let kernel = try DevelopKernel(gpu: gpu)
+        let map = try DensityMapKernel(gpu: gpu)
+        let parameters = EvidenceCatalog.developAdjacencyRAW
+        try run(evidenceCase) { rgb in
+            try Self.throughTextures(gpu, rgb, width: evidenceCase.width) { commands, source, destination in
+                let density = map.encode(into: commands, source: source, parameters: parameters)
+                #expect(density != nil)
+                kernel.encode(
+                    into: commands, source: source, destination: destination, parameters: parameters, density: density)
+            }
+        }
+    }
+
     @Test("Highlights by region: the map and the develop kernel match LocalMap and Develop.apply", arguments: [
         EvidenceCatalog.developRegion, EvidenceCatalog.developRegionWide,
     ])

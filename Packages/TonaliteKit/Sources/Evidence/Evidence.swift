@@ -281,9 +281,43 @@ public enum EvidenceCatalog {
         outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
         width: 64, imageReference: mono(developMonoFile, width: 64, count: 4096))
 
+    /// A developer's adjacency (the density map's kernels, then the develop kernel reading the map): black and white
+    /// with the compensating developer, on an image, at SDR. 64 × 64 is its own map, blurred over half a texel;
+    /// 4096 × 1 averages four pixels into each texel, blurred over eight and a half.
+    public static let adjacencyRecipe: EditRecipe = {
+        var r = developRecipe
+        var m = Monochrome()
+        m.developer = "compensating"
+        r.monochrome = m
+        return r
+    }()
+    public static let developAdjacencyRAW = DevelopParameters(
+        adjacencyRecipe, asShot: WhitePoint.d50, headroom: 1, isRAW: true)
+    static func adjacency(width: Int, count: Int) -> @Sendable ([Float]) -> [SIMD3<Double>] {
+        { input in
+            let p = developAdjacencyRAW
+            let map = DensityMap(rgb: input, width: width, height: count / width, parameters: p)
+            return (0..<count).map { i in
+                Develop.apply(triple(input, i), p, around: map.around(x: i % width, y: i / width))
+            }
+        }
+    }
+    public static let developAdjacency = EvidenceCase(
+        name: "develop.raw-sdr-adjacency-64x64",
+        count: 4096, seed: 0xDE7E_101A, inputScale: 8,
+        reference: { $0 },
+        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
+        width: 64, imageReference: adjacency(width: 64, count: 4096))
+    public static let developAdjacencyWide = EvidenceCase(
+        name: "develop.raw-sdr-adjacency-4096x1",
+        count: 4096, seed: 0xDE7E_101B, inputScale: 8,
+        reference: { $0 },
+        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
+        width: 4096, imageReference: adjacency(width: 4096, count: 4096))
+
     public static let all: [EvidenceCase] = [
         rec2020ToDisplayP3, present, decodeSRGB, develop, developHDR, developFile, developRegion, developRegionWide,
-        skyEdge, skyEdgeWide, developFilm, developMono, developMonoDeveloped,
+        skyEdge, skyEdgeWide, developFilm, developMono, developMonoDeveloped, developAdjacency, developAdjacencyWide,
     ]
 
     public static func named(_ name: String) -> EvidenceCase? { all.first { $0.name == name } }

@@ -356,6 +356,36 @@ struct MonochromeDevelopTests {
         #expect(abs(Self.parameters(fine).grainStops - 0.45) < 1e-12)
     }
 
+    @Test("The density map: Tonalité's size; a flat frame is its own exposure; a step blurred over the developer's reach")
+    func densityMap() {
+        #expect(DensityMap.scale(width: 6000, height: 4000) == 6 && DensityMap.scale(width: 1024, height: 700) == 1)
+        var r = Self.mono
+        r.monochrome?.developer = "compensating"
+        let p = Self.parameters(r)
+        #expect(p.needsDensityMap && abs(p.developerAdjacency - 0.25) < 1e-12)
+        #expect(!Self.parameters(Self.mono).needsDensityMap, "the standard developer has no adjacency")
+        // A flat grey, 2,100 × 30: averaged by three, every texel is grey's exposure.
+        let (w, h) = (2100, 30)
+        let flat = [Float](repeating: 0.18, count: w * h * 3)
+        let map = DensityMap(rgb: flat, width: w, height: h, parameters: p)
+        #expect(map.width == 700 && map.height == 10 && map.scale == 3)
+        let grey = DensityMap.logExposure(RGB(repeating: Double(Float(0.18))), p)
+        #expect(map.values.allSatisfy { abs($0 - grey) < 1e-9 })
+        // A step from dark to light across the frame: the map ramps over a few reaches around it, and adjacency pushes
+        // the two sides apart there (darker on the dark side, lighter on the light side), not far from it.
+        var step = [Float](repeating: 0.05, count: w * h * 3)
+        for y in 0..<h { for x in (w / 2)..<w { for k in 0..<3 { step[3 * (y * w + x) + k] = 0.6 } } }
+        let edge = DensityMap(rgb: step, width: w, height: h, parameters: p)
+        let sigma = DensityMap.sigma(parameters: p, width: w, height: h)
+        #expect(abs(sigma - 0.3 / 36 * 2100 / 3) < 1e-9)
+        let dark = RGB(repeating: 0.05), light = RGB(repeating: 0.6)
+        let near = 3, far = w / 2 - 40 * 3
+        func out(_ c: RGB, _ x: Int) -> Double { Develop.apply(c, p, around: edge.around(x: x, y: h / 2)).x }
+        #expect(out(dark, w / 2 - near) < out(dark, far))
+        #expect(out(light, w / 2 + near) > out(light, w - far))
+        #expect(abs(out(dark, 0) - Develop.apply(dark, p, around: DensityMap.logExposure(dark, p)).x) < 1e-9)
+    }
+
     @Test("Stored as Tonalité stores it: defaults left out, and Tonalité's own edits read")
     func storedForm() throws {
         var r = Self.mono

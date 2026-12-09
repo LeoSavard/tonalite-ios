@@ -21,6 +21,7 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
     public let gpu: GPU
     private let developKernel: DevelopKernel
     private let localMapKernel: LocalMapKernel
+    private let densityKernel: DensityMapKernel
     private let present: PresentKernel
     private let histogramKernel: HistogramKernel
     private let histogramBuffer: MTLBuffer?
@@ -84,6 +85,7 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
         self.gpu = gpu
         developKernel = try DevelopKernel(gpu: gpu)
         localMapKernel = try LocalMapKernel(gpu: gpu)
+        densityKernel = try DensityMapKernel(gpu: gpu)
         present = try PresentKernel(gpu: gpu)
         histogramKernel = try HistogramKernel(gpu: gpu)
         histogramBuffer = histogramKernel.makeBuffer()
@@ -192,11 +194,27 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
     private func develop(_ recipe: EditRecipe, into target: MTLTexture, headroom: Double, commands: MTLCommandBuffer) {
         guard let image else { return }
         let parameters = DevelopParameters(recipe, asShot: asShot, headroom: headroom, isRAW: isRAW)
-        // The loupe's tile is part of a larger frame: its grain is the frame's, where the tile sits in it.
+        // The loupe's tile is part of a larger frame: its grain is the frame's, where the tile sits in it, and its
+        // density map the whole photo's.
         let frame = partOf.map { (origin: $0.origin, longEdge: max($0.frame.x, $0.frame.y)) }
+        var density: DensityTexture?
+        if parameters.needsDensityMap {
+            if let partOf {
+                density = partOf.whole.densityMap(parameters, commands: commands)?.reading(ofFrame: partOf.frame)
+            } else {
+                density = densityKernel.encode(into: commands, source: image, parameters: parameters)
+            }
+        }
         developKernel.encode(
             into: commands, source: image, destination: target, parameters: parameters,
-            region: parameters.regional > 0 ? regionMap() : nil, frame: frame)
+            region: parameters.regional > 0 ? regionMap() : nil, frame: frame, density: density)
+    }
+
+    /// The photo's density map for an edit (`DensityMapKernel`), made from the decoded image: what the loupe's tile
+    /// reads, as the screen's picture does.
+    func densityMap(_ parameters: DevelopParameters, commands: MTLCommandBuffer) -> DensityTexture? {
+        guard let image else { return nil }
+        return densityKernel.encode(into: commands, source: image, parameters: parameters)
     }
 
     /// Counts the developed photo's tones for the histogram, unless a count is still being read back.

@@ -24,12 +24,13 @@ struct DevelopUniforms {
     float4 origin;        // where this image's first pixel sits in the map's frame, in pixels; unused ×2
     float4 film;          // film rendering: amount 0…1 (0 neutral), interlayer spread in log exposure; unused ×2
     float4 mono;          // black and white: 1 when on, the table's side; unused ×2
-    float4 developer;     // adjacency (0: no map yet), reach, contrast above the speed point, compensation
+    float4 developer;     // adjacency (read with a density map), reach, contrast above the speed point, compensation
     float4 grain;         // stops (0 none), size as a share of the frame's long edge, stain; unused
     float4 frame;         // where this image's first pixel sits in the whole frame (x, y), the frame's long edge
     float4 process;       // 1 cyanotype, 2 tintype (0 none); unused; a cyanotype's luminance absorbance; unused
     float4 processDark;   // a cyanotype's absorbance per channel, or a tintype's japan; w its luminance
     float4 processLight;  // the paper or the silver; w its luminance
+    float4 density;       // the density map: its texels per pixel (x, y), 1 with a map; unused
 };
 
 constant float3 kLuma = float3(0.2627002120f, 0.6779980715f, 0.0593017165f);
@@ -498,7 +499,8 @@ static float3 toneApply(float3 c, float e, bool developed) {
 // MARK: The step
 
 static float3 develop(
-    float3 input, constant DevelopUniforms &u, constant float *lut, constant float *monoTable, float detail, int2 at)
+    float3 input, constant DevelopUniforms &u, constant float *lut, constant float *monoTable, float detail, int2 at,
+    float around)
 {
     const bool raw = u.levels.w > 0.5f;
     const bool mixerOn = u.flags.y > 0.5f;
@@ -508,7 +510,7 @@ static float3 develop(
     c = lightApply(c, u.light, u.region.x, detail);
     if (mono) {
         const float e = monoExposure(c, monoTable, u.mono.y);
-        c = float3(developerApply(e, 0.0f, 0.0f, u.developer));
+        c = float3(developerApply(e, around, u.density.z > 0.5f ? u.developer.x : 0.0f, u.developer));
     }
     if (raw && !mono && (mixerOn || vibrance != 0.0f)) { c = sceneLook(c, u.mixer, mixerOn, vibrance); }
     if (u.grain.x > 0.0f && u.frame.z > 0.0f) {
@@ -549,10 +551,76 @@ static float3 develop(
     return mat(u.fromDisplay) * d;
 }
 
+// The density map at a point in its own texels (texel centres at whole numbers), blended from the four around it,
+// clamped to the edge (`DensityMap.sample`).
+static float densitySample(texture2d<float, access::read> m, float2 p) {
+    const float2 last = float2(float(m.get_width() - 1), float(m.get_height() - 1));
+    const float2 q = clamp(p, float2(0.0f), last);
+    const uint2 i0 = uint2(floor(q));
+    const uint2 i1 = min(i0 + 1, uint2(last));
+    const float2 f = q - floor(q);
+    const float top = mix(m.read(i0).r, m.read(uint2(i1.x, i0.y)).r, f.x);
+    const float bottom = mix(m.read(uint2(i0.x, i1.y)).r, m.read(i1).r, f.x);
+    return mix(top, bottom, f.y);
+}
+
+// Black and white's density map (`DensityMap`): the frame averaged down by `k` each way, developed to the film's log
+// exposure over middle grey, without a pixel's surroundings.
+kernel void density_exposure(
+    texture2d<float, access::read> src [[texture(0)]],
+    texture2d<float, access::write> dst [[texture(1)]],
+    constant DevelopUniforms &u [[buffer(0)]],
+    constant float *monoTable [[buffer(1)]],
+    constant uint &k [[buffer(2)]],
+    uint2 gid [[thread_position_in_grid]])
+{
+    if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) { return; }
+    const uint2 full = uint2(src.get_width(), src.get_height());
+    float3 sum = float3(0.0f);
+    float n = 0.0f;
+    for (uint j = 0; j < k; j++) {
+        for (uint i = 0; i < k; i++) {
+            const uint2 p = gid * k + uint2(i, j);
+            if (p.x < full.x && p.y < full.y) {
+                sum += src.read(p).rgb;
+                n += 1.0f;
+            }
+        }
+    }
+    float3 c = mat(u.wb) * (sum / max(n, 1.0f)) * u.light.w;
+    c = lightApply(c, u.light, u.region.x, 0.0f);
+    const float e = monoExposure(c, monoTable, u.mono.y);
+    dst.write(float4(log2(max(e, 1e-6f) / 0.18f)), gid);
+}
+
+// A Gaussian of `sigmaAxis.x` texels (at least 0.3) along one axis (`sigmaAxis.y`: 0 across, 1 down), three deviations
+// each way, the edge texel repeated beyond the edge (`DensityMap.blur`).
+kernel void density_blur(
+    texture2d<float, access::read> src [[texture(0)]],
+    texture2d<float, access::write> dst [[texture(1)]],
+    constant float2 &sigmaAxis [[buffer(0)]],
+    uint2 gid [[thread_position_in_grid]])
+{
+    const int2 size = int2(dst.get_width(), dst.get_height());
+    if (int(gid.x) >= size.x || int(gid.y) >= size.y) { return; }
+    const float sigma = max(sigmaAxis.x, 0.3f);
+    const int reach = int(ceil(3.0f * sigma));
+    const int2 dir = sigmaAxis.y > 0.5f ? int2(0, 1) : int2(1, 0);
+    float acc = 0.0f;
+    float total = 0.0f;
+    for (int i = -reach; i <= reach; i++) {
+        const float w = exp(-0.5f * float(i * i) / (sigma * sigma));
+        acc += w * src.read(uint2(clamp(int2(gid) + dir * i, int2(0), size - 1))).r;
+        total += w;
+    }
+    dst.write(float4(acc / total), gid);
+}
+
 kernel void develop_image(
     texture2d<float, access::read> src [[texture(0)]],
     texture2d<float, access::write> dst [[texture(1)]],
     texture2d<float, access::read> map [[texture(2)]],
+    texture2d<float, access::read> density [[texture(3)]],
     constant DevelopUniforms &u [[buffer(0)]],
     constant float *lut [[buffer(1)]],
     constant float *monoTable [[buffer(2)]],
@@ -567,5 +635,7 @@ kernel void develop_image(
         detail = localDetail(source, mapModel(map, (float2(gid) + u.origin.xy + 0.5f) * u.region.yz - 0.5f));
     }
     const int2 at = int2(gid) + int2(u.frame.xy);
-    dst.write(float4(develop(source, u, lut, monoTable, detail, at), 1.0f), gid);
+    float around = 0.0f;
+    if (u.density.z > 0.5f) { around = densitySample(density, (float2(at) + 0.5f) * u.density.xy - 0.5f); }
+    dst.write(float4(develop(source, u, lut, monoTable, detail, at, around), 1.0f), gid);
 }

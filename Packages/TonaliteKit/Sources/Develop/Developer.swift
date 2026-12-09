@@ -7,8 +7,7 @@
 // - Adjacency. Developer exhausts where the negative is dense and stays fresh where it is thin, and both diffuse a
 //   fraction of a millimetre: next to an edge the dense side develops further and the thin side less (the Eberhard
 //   effect, Mackie lines). In log exposure that is x + a·(x − blur(x)), with the blur's reach in millimetres on the
-//   negative. Tonalité reads the blurred exposure from a low-resolution map of the whole frame; this app has no such
-//   map yet, so adjacency is not drawn here (docs/PORT.md).
+//   negative. The blurred exposure is read from a low-resolution map of the whole frame (`DensityMap`).
 // - Compensation. A dilute or exhausted developer slows down in the highlights: above a knee the density grows more
 //   slowly, holding highlights a print would otherwise lose.
 // - Development. Longer or shorter development (the zone system's N+ and N−) raises or lowers the negative's contrast

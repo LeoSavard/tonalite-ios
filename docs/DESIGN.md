@@ -187,15 +187,18 @@ bring the entire Film module into the app"). Tonalité's own, translated (`Spect
 colour's spectrum, the Jakob–Hanika reflectance whose colour under D65 it is, lit by the scene's light (D65, CIE A, or
 the white balance's temperature), through the filter and the film type's sensitivity, read from a 17³ table over the
 colour cube that `Spectral.monoTable` makes on the CPU and the kernel reads from a buffer, blending its eight corners;
-then the developer (development above the speed point, compensation above the knee) on that exposure; the colour look
+then the developer on that exposure: adjacency, away from the exposure around the pixel (Tonalité's density map: the
+frame averaged down to at most 1,024 pixels, developed to the film's log exposure, blurred over the developer's reach;
+made at each draw of an edit whose developer has it, and for the loupe from the whole photo, as the region map is),
+development above the speed point and compensation above the knee; the colour look
 and colour film give way; grain, in colour or not, on the exposure the tone map takes, from an integer hash placed on
 the whole frame (the loupe's tile draws the frame's grain where it sits; the screen's picture, smaller, draws it
 softer, as the web's preview does); and after the colour grading, a cyanotype's or tintype's own tones. The cube's
 spectra (4,913 fits, about 3 s in a debug build) are fitted once, in the background at launch; the last table is kept,
-since the develop step asks for it at every draw. Colour grading acts on black and white too (split toning), as on the web. Not yet:
-adjacency, which needs the web's blurred map of the film's exposure; a developer's other effects are drawn. The
-evidence holds the kernel to the reference for a RAW (cyanotype, staining developer at N+1, grain) and a developed
-file (blue-sensitive film under tungsten, tintype, grain), each a tile placed inside a 6,000-pixel frame.
+since the develop step asks for it at every draw. Colour grading acts on black and white too (split toning), as on the
+web. The evidence holds the kernel to the reference for a RAW (cyanotype, staining developer at N+1, grain) and a
+developed file (blue-sensitive film under tungsten, tintype, grain), each a tile placed inside a 6,000-pixel frame,
+and the density map with the compensating developer's adjacency on two images (its own map, and one averaged by four).
 
 **Checked against the server's shaders (2026-12-08).** The same 763 linear Rec. 2020 colours (a grey ramp over 15
 stops; 18 hues at three strengths over 9 stops, some beyond Display P3) developed by the server's WGSL (its develop
@@ -210,8 +213,7 @@ process 2. The rest of process 1 is process 2's.
 What is not Tonalité's: on an HDR screen (headroom H over SDR white) the shoulder reaches H, its white point moves up
 log2(H) stops, the user's curve continues past 1 at slope 1, and a developed file keeps what it holds above white.
 At H = 1 it is exactly Tonalité's rendering. This, and the export's HDR headroom (two stops), are **placeholders**
-until the owner chooses by eye from an A/B on real photos. Not yet ported: Texture, Clarity, Dehaze, masks, adjacency,
-film stocks and halation, grain per dye layer, negatives, lens corrections. A changed curve is a new process number: saved edits keep rendering with the process they
+until the owner chooses by eye from an A/B on real photos. Not yet ported: Texture, Clarity, Dehaze, masks, film stocks and halation, grain per dye layer, negatives, lens corrections. A changed curve is a new process number: saved edits keep rendering with the process they
 name.
 
 **Highlights by region** (the owner's decision, 2026-12-08: "apply the same process on the phone as the server";

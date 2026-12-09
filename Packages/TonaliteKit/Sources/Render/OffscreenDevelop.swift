@@ -10,6 +10,7 @@ public final class OffscreenDevelop {
     private let gpu: GPU
     private let kernel: DevelopKernel
     private let localMap: LocalMapKernel
+    private let densityMap: DensityMapKernel
     private var destination: MTLTexture?
     /// The last source's map: Match the camera develops one source many times. The source is held, so another can't
     /// take its place in memory.
@@ -19,6 +20,7 @@ public final class OffscreenDevelop {
         self.gpu = gpu
         kernel = try DevelopKernel(gpu: gpu)
         localMap = try LocalMapKernel(gpu: gpu)
+        densityMap = try DensityMapKernel(gpu: gpu)
     }
 
     /// `source` developed with `parameters`, as linear Rec. 2020 RGB triples, row by row.
@@ -49,7 +51,10 @@ public final class OffscreenDevelop {
                 region = map.map { (source, $0) }
             }
         }
-        kernel.encode(into: commands, source: source, destination: destination, parameters: parameters, region: map)
+        let density = densityMap.encode(into: commands, source: source, parameters: parameters)
+        kernel.encode(
+            into: commands, source: source, destination: destination, parameters: parameters, region: map,
+            density: density)
         #if os(macOS)
         if destination.storageMode == .managed, let blit = commands.makeBlitCommandEncoder() {
             blit.synchronize(resource: destination)

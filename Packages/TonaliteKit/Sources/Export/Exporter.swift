@@ -69,6 +69,7 @@ public final class Exporter: @unchecked Sendable {
     private let decoder: ImageDecoder
     private let develop: DevelopKernel
     private let localMap: LocalMapKernel
+    private let densityMap: DensityMapKernel
     private let context: CIContext
     private let linearRec2020 = CGColorSpace(name: CGColorSpace.extendedLinearITUR_2020)!
 
@@ -77,6 +78,7 @@ public final class Exporter: @unchecked Sendable {
         decoder = ImageDecoder(gpu: gpu)
         develop = try DevelopKernel(gpu: gpu)
         localMap = try LocalMapKernel(gpu: gpu)
+        densityMap = try DensityMapKernel(gpu: gpu)
         context = CIContext(mtlCommandQueue: gpu.queue, options: [
             .workingColorSpace: linearRec2020,
             .workingFormat: CIFormat.RGBAh,
@@ -134,7 +136,11 @@ public final class Exporter: @unchecked Sendable {
         let parameters = DevelopParameters(recipe, asShot: decoded.asShot, headroom: headroom, isRAW: decoded.isRAW)
         // Highlights by region reads the frame it develops, at full size, as Tonalité's export does.
         let region = parameters.regional > 0 ? localMap.encode(into: commands, source: source) : nil
-        develop.encode(into: commands, source: source, destination: texture, parameters: parameters, region: region)
+        // A developer's adjacency reads the frame it develops, at full size, as Tonalité's export does.
+        let density = densityMap.encode(into: commands, source: source, parameters: parameters)
+        develop.encode(
+            into: commands, source: source, destination: texture, parameters: parameters, region: region,
+            density: density)
         commands.commit()
         commands.waitUntilCompleted()
         guard let image = CIImage(mtlTexture: texture, options: [.colorSpace: linearRec2020]) else {
