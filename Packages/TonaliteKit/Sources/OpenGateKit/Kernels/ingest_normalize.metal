@@ -11,6 +11,11 @@
 // Copyright Tonalité contributors
 // Part of Tonalité, by LeoSavard on GitHub: https://github.com/LeoSavard/tonality-editor
 //
+// ---- ingest/normalize_at.wgsl
+// SPDX-License-Identifier: Apache-2.0
+// Copyright Tonalité contributors
+// Part of Tonalité, by LeoSavard on GitHub: https://github.com/LeoSavard/tonality-editor
+//
 // ---- ingest/normalize.wgsl
 // SPDX-License-Identifier: Apache-2.0
 // Copyright Tonalité contributors
@@ -40,20 +45,11 @@ struct IngestParams {
     type_5 pattern;
 };
 
-uint naga_mod(uint lhs, uint rhs) {
-    return lhs % metal::select(rhs, 1u, rhs == 0u);
-}
-
-uint naga_div(uint lhs, uint rhs) {
-    return lhs / metal::select(rhs, 1u, rhs == 0u);
-}
-
-uint colour_at(
-    metal::uint2 p,
-    type_5 pattern
+metal::uint2 pattern_slot(
+    metal::uint2 p
 ) {
-    uint i = (naga_mod(p.y, 6u) * 6u) + naga_mod(p.x, 6u);
-    return pattern.inner[metal::min(unsigned(naga_div(i, 4u)), 8u)][metal::min(unsigned(naga_mod(i, 4u)), 3u)];
+    uint i = ((p.y % 6u) * 6u) + (p.x % 6u);
+    return metal::uint2(i / 4u, i % 4u);
 }
 
 metal::int2 clamp_px(
@@ -104,7 +100,7 @@ metal::float3 hilite_fill(
     metal::float3 est = {};
     metal::float3 short_ = {};
     uint c = 0u;
-    bool local_3 = {};
+    bool local_1 = {};
     metal::float3 uw = u_1 * wb;
     float umax = metal::max(uw.x, metal::max(uw.y, uw.z));
     if (!((umax > 0.000001))) {
@@ -139,11 +135,11 @@ metal::float3 hilite_fill(
     if (metal::any(got)) {
         uint _e69 = c;
         float _e71 = short_[metal::min(unsigned(_e69), 2u)];
-        local_3 = _e71 > 0.0;
+        local_1 = _e71 > 0.0;
     } else {
-        local_3 = false;
+        local_1 = false;
     }
-    bool _e75 = local_3;
+    bool _e75 = local_1;
     if (_e75) {
         uint _e76 = c;
         k_1[metal::min(unsigned(_e76), 2u)] = 1.0;
@@ -186,14 +182,55 @@ float norm(
 ) {
     metal::uint2 _e3 = P.in_size;
     metal::int2 _e4 = clamp_px(p_2, _e3);
-    type_5 _e8 = P.pattern;
-    uint _e9 = colour_at(static_cast<metal::uint2>(_e4), _e8);
-    uint clamped_lod_e12 = metal::min(uint(0), raw.get_num_mip_levels() - 1);
-    metal::uint4 _e12 = raw.read(metal::min(metal::uint2(_e4), metal::uint2(raw.get_width(clamped_lod_e12), raw.get_height(clamped_lod_e12)) - 1), clamped_lod_e12);
-    float _e18 = P.black[metal::min(unsigned(_e9), 3u)];
-    float _e22 = P.white;
-    float _e26 = P.black[metal::min(unsigned(_e9), 3u)];
-    return metal::max((static_cast<float>(_e12.x) - _e18) / (_e22 - _e26), 0.0);
+    metal::uint2 _e6 = pattern_slot(static_cast<metal::uint2>(_e4));
+    uint c_1 = P.pattern.inner[metal::min(unsigned(_e6.x), 8u)][metal::min(unsigned(_e6.y), 3u)];
+    uint clamped_lod_e16 = metal::min(uint(0), raw.get_num_mip_levels() - 1);
+    metal::uint4 _e16 = raw.read(metal::min(metal::uint2(_e4), metal::uint2(raw.get_width(clamped_lod_e16), raw.get_height(clamped_lod_e16)) - 1), clamped_lod_e16);
+    float _e22 = P.black[metal::min(unsigned(c_1), 3u)];
+    float _e26 = P.white;
+    float _e30 = P.black[metal::min(unsigned(c_1), 3u)];
+    return metal::max((static_cast<float>(_e16.x) - _e22) / (_e26 - _e30), 0.0);
+}
+
+float normalized(
+    metal::int2 p_3,
+    uint sensor,
+    float clip_1,
+    constant IngestParams& P,
+    metal::texture2d<uint, metal::access::sample> raw
+) {
+    float v = {};
+    bool local_2 = {};
+    bool local_3 = {};
+    float _e3 = norm(p_3, P, raw);
+    v = _e3;
+    if (sensor == 0u) {
+        float _e11 = norm(as_type<metal::int2>(as_type<metal::uint2>(p_3) + as_type<metal::uint2>(metal::int2(2, 0))), P, raw);
+        float _e16 = norm(as_type<metal::int2>(as_type<metal::uint2>(p_3) - as_type<metal::uint2>(metal::int2(2, 0))), P, raw);
+        float _e21 = norm(as_type<metal::int2>(as_type<metal::uint2>(p_3) + as_type<metal::uint2>(metal::int2(0, 2))), P, raw);
+        float _e26 = norm(as_type<metal::int2>(as_type<metal::uint2>(p_3) - as_type<metal::uint2>(metal::int2(0, 2))), P, raw);
+        float m_1 = metal::max(metal::max(_e11, _e16), metal::max(_e21, _e26));
+        float _e30 = v;
+        if (_e30 > (4.0 * m_1)) {
+            float _e36 = v;
+            local_2 = _e36 > 0.05;
+        } else {
+            local_2 = false;
+        }
+        bool _e40 = local_2;
+        if (_e40) {
+            float _e43 = v;
+            local_3 = _e43 < clip_1;
+        } else {
+            local_3 = false;
+        }
+        bool _e46 = local_3;
+        if (_e46) {
+            v = 0.25 * (((_e11 + _e16) + _e21) + _e26);
+        }
+    }
+    float _e52 = v;
+    return _e52;
 }
 
 struct ingest_normalizeInput {
@@ -205,9 +242,6 @@ struct ingest_normalizeInput {
 , metal::texture2d<float, metal::access::write> dst [[texture(1)]]
 ) {
     bool local = {};
-    float v = {};
-    bool local_1 = {};
-    bool local_2 = {};
     uint _e5 = P.out_size.x;
     if (!((id.x >= _e5))) {
         uint _e14 = P.out_size.y;
@@ -219,37 +253,10 @@ struct ingest_normalizeInput {
     if (_e17) {
         return;
     }
-    metal::int2 p_3 = static_cast<metal::int2>(id.xy);
-    float _e20 = norm(p_3, P, raw);
-    v = _e20;
-    uint _e24 = P.sensor;
-    if (_e24 == 0u) {
-        float _e31 = norm(as_type<metal::int2>(as_type<metal::uint2>(p_3) + as_type<metal::uint2>(metal::int2(2, 0))), P, raw);
-        float _e36 = norm(as_type<metal::int2>(as_type<metal::uint2>(p_3) - as_type<metal::uint2>(metal::int2(2, 0))), P, raw);
-        float _e41 = norm(as_type<metal::int2>(as_type<metal::uint2>(p_3) + as_type<metal::uint2>(metal::int2(0, 2))), P, raw);
-        float _e46 = norm(as_type<metal::int2>(as_type<metal::uint2>(p_3) - as_type<metal::uint2>(metal::int2(0, 2))), P, raw);
-        float m_1 = metal::max(metal::max(_e31, _e36), metal::max(_e41, _e46));
-        float _e50 = v;
-        if (_e50 > (4.0 * m_1)) {
-            float _e56 = v;
-            local_1 = _e56 > 0.05;
-        } else {
-            local_1 = false;
-        }
-        bool _e60 = local_1;
-        if (_e60) {
-            float _e63 = v;
-            float _e66 = P.clip;
-            local_2 = _e63 < _e66;
-        } else {
-            local_2 = false;
-        }
-        bool _e69 = local_2;
-        if (_e69) {
-            v = 0.25 * (((_e31 + _e36) + _e41) + _e46);
-        }
-    }
-    float _e76 = v;
-    dst.write(metal::float4(_e76, 0.0, 0.0, 0.0), metal::uint2(p_3));
+    metal::int2 p_4 = static_cast<metal::int2>(id.xy);
+    uint _e23 = P.sensor;
+    float _e26 = P.clip;
+    float _e27 = normalized(p_4, _e23, _e26, P, raw);
+    dst.write(metal::float4(_e27, 0.0, 0.0, 0.0), metal::uint2(p_4));
     return;
 }

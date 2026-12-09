@@ -20,7 +20,18 @@
 // the conditions of the BSD 2-Clause licence are met; see NOTICE and THIRD_PARTY_NOTICES.md for the full text.
 // Ratio Corrected Demosaicing as implemented in vkdt src/pipe/modules/demosaic/rcd_conv.comp and rcd_fill.comp
 // @ 13756b3e18143f0f468b4a0cf34d6e787fcf2819. vkdt fills one shared-memory tile per workgroup; this port splits the same steps into full-resolution
-// passes (conv → green → red/blue at blue/red → red/blue at green) so no workgroup memory is needed.
+// passes (conv → green → red/blue at blue/red → red/blue at green) so no workgroup memory is needed; the three
+// steps after conv are also written as functions (rcd_g_at_rb.wgsl, rcd_rb_at_br.wgsl, rcd_rb_at_g.wgsl) that
+// rcd_tile.wgsl runs in one tile.
+//
+// ---- ingest/rcd_discr.wgsl
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright 2019 Johannes Hanika (vkdt). WGSL port copyright Tonalité contributors.
+// Ported to WGSL for Tonalité by LeoSavard, from vkdt by hanatos on GitHub: https://github.com/hanatos/vkdt
+// The RCD method is by Luis Sanz Rodríguez (LuisSR on GitHub).
+// Redistribution and use in source and binary forms, with or without modification, are permitted provided that
+// the conditions of the BSD 2-Clause licence are met; see NOTICE and THIRD_PARTY_NOTICES.md for the full text.
+// Ported from vkdt src/pipe/modules/demosaic/rcd_conv.comp @ 13756b3e18143f0f468b4a0cf34d6e787fcf2819
 //
 // ---- ingest/rcd_conv.wgsl
 // SPDX-License-Identifier: BSD-2-Clause
@@ -54,24 +65,15 @@ struct IngestParams {
     uint _p2_;
     type_5 pattern;
 };
-struct type_14 {
+struct type_12 {
     float inner[3];
 };
 
-uint naga_mod(uint lhs, uint rhs) {
-    return lhs % metal::select(rhs, 1u, rhs == 0u);
-}
-
-uint naga_div(uint lhs, uint rhs) {
-    return lhs / metal::select(rhs, 1u, rhs == 0u);
-}
-
-uint colour_at(
-    metal::uint2 p,
-    type_5 pattern
+metal::uint2 pattern_slot(
+    metal::uint2 p
 ) {
-    uint i_3 = (naga_mod(p.y, 6u) * 6u) + naga_mod(p.x, 6u);
-    return pattern.inner[metal::min(unsigned(naga_div(i_3, 4u)), 8u)][metal::min(unsigned(naga_mod(i_3, 4u)), 3u)];
+    uint i_3 = ((p.y % 6u) * 6u) + (p.x % 6u);
+    return metal::uint2(i_3 / 4u, i_3 % 4u);
 }
 
 metal::int2 clamp_px(
@@ -101,12 +103,12 @@ metal::float2 hilite_solve(
     metal::float3 dt = t - metal::float3(mt);
     float e = 0.05 * mu;
     float a0_ = metal::min(mt / metal::max(mu, 0.000000001), 1.0);
-    float a = metal::clamp((metal::dot(kn * du, dt) + ((e * e) * a0_)) / (metal::dot(kn * du, du) + (e * e)), 0.0, 1.0);
-    float b = mt - (a * mu);
-    if (b < 0.0) {
+    float a_3 = metal::clamp((metal::dot(kn * du, dt) + ((e * e) * a0_)) / (metal::dot(kn * du, du) + (e * e)), 0.0, 1.0);
+    float b_3 = mt - (a_3 * mu);
+    if (b_3 < 0.0) {
         return metal::float2(metal::min(metal::dot(kn * u, t) / metal::max(metal::dot(kn * u, u), 0.000000001), 1.0), 0.0);
     }
-    return metal::float2(a, b);
+    return metal::float2(a_3, b_3);
 }
 
 metal::float3 hilite_fill(
@@ -209,6 +211,12 @@ int rgGB(
     return 2;
 }
 
+metal::int2 rcd_rb_texel(
+    metal::int2 q
+) {
+    return metal::int2(q.x / 2, q.y);
+}
+
 float discriminator(
     float c_1,
     float n_1
@@ -216,12 +224,43 @@ float discriminator(
     return (metal::abs(0.5 - c_1) < metal::abs(0.5 - n_1)) ? n_1 : c_1;
 }
 
+float rcd_clipped(
+    float a,
+    float b,
+    float c_2,
+    float d,
+    float clip_1
+) {
+    bool local_2 = {};
+    bool local_3 = {};
+    bool local_4 = {};
+    if (!((a >= clip_1))) {
+        local_2 = b >= clip_1;
+    } else {
+        local_2 = true;
+    }
+    bool _e11 = local_2;
+    if (!(_e11)) {
+        local_3 = c_2 >= clip_1;
+    } else {
+        local_3 = true;
+    }
+    bool _e17 = local_3;
+    if (!(_e17)) {
+        local_4 = d >= clip_1;
+    } else {
+        local_4 = true;
+    }
+    bool _e23 = local_4;
+    return _e23 ? 1.0 : 0.0;
+}
+
 float cfa(
     int x,
     int y,
-    constant IngestParams& P,
     metal::texture2d<float, metal::access::sample> cfa_tex,
-    thread metal::int2& ipos
+    thread metal::int2& ipos,
+    constant IngestParams& P
 ) {
     metal::int2 _e4 = ipos;
     metal::uint2 _e9 = P.in_size;
@@ -230,30 +269,186 @@ float cfa(
     metal::float4 _e12 = cfa_tex.read(metal::min(metal::uint2(_e10), metal::uint2(cfa_tex.get_width(clamped_lod_e12), cfa_tex.get_height(clamped_lod_e12)) - 1), clamped_lod_e12);
     return _e12.x;
 }
+
+metal::float2 rcd_vh_taps(
+    int i,
+    metal::texture2d<float, metal::access::sample> cfa_tex,
+    thread metal::int2& ipos,
+    constant IngestParams& P
+) {
+    float _e2 = cfa(i, -3, cfa_tex, ipos, P);
+    float _e4 = cfa(i, -2, cfa_tex, ipos, P);
+    float _e9 = cfa(i, -1, cfa_tex, ipos, P);
+    float _e12 = cfa(i, 0, cfa_tex, ipos, P);
+    float _e17 = cfa(i, 1, cfa_tex, ipos, P);
+    float _e20 = cfa(i, 2, cfa_tex, ipos, P);
+    float _e25 = cfa(i, 3, cfa_tex, ipos, P);
+    float _e28 = cfa(-3, i, cfa_tex, ipos, P);
+    float _e30 = cfa(-2, i, cfa_tex, ipos, P);
+    float _e35 = cfa(-1, i, cfa_tex, ipos, P);
+    float _e38 = cfa(0, i, cfa_tex, ipos, P);
+    float _e43 = cfa(1, i, cfa_tex, ipos, P);
+    float _e46 = cfa(2, i, cfa_tex, ipos, P);
+    float _e51 = cfa(3, i, cfa_tex, ipos, P);
+    return metal::float2((((((_e2 - (3.0 * _e4)) - _e9) + (6.0 * _e12)) - _e17) - (3.0 * _e20)) + _e25, (((((_e28 - (3.0 * _e30)) - _e35) + (6.0 * _e38)) - _e43) - (3.0 * _e46)) + _e51);
+}
+
+float rcd_vh_from(
+    metal::float2 a_1,
+    metal::float2 b_1,
+    metal::float2 c_3
+) {
+    metal::float2 vhs = metal::float2(0.0);
+    metal::float2 _e6 = vhs;
+    vhs = _e6 + a_1;
+    metal::float2 _e8 = vhs;
+    vhs = _e8 + b_1;
+    metal::float2 _e10 = vhs;
+    vhs = _e10 + c_3;
+    metal::float2 _e12 = vhs;
+    metal::float2 _e13 = vhs;
+    vhs = _e12 * _e13;
+    float _e16 = vhs.x;
+    float _e18 = vhs.x;
+    float _e22 = vhs.y;
+    return _e16 / ((0.00001 + _e18) + _e22);
+}
+
+float rcd_vh(
+    metal::texture2d<float, metal::access::sample> cfa_tex,
+    thread metal::int2& ipos,
+    constant IngestParams& P
+) {
+    metal::float2 _e1 = rcd_vh_taps(-1, cfa_tex, ipos, P);
+    metal::float2 _e3 = rcd_vh_taps(0, cfa_tex, ipos, P);
+    metal::float2 _e5 = rcd_vh_taps(1, cfa_tex, ipos, P);
+    float _e6 = rcd_vh_from(_e1, _e3, _e5);
+    return _e6;
+}
+
 int naga_neg(int val) {
     return as_type<int>(-as_type<uint>(val));
 }
 
+metal::float2 rcd_pq_taps(
+    int i_1,
+    metal::texture2d<float, metal::access::sample> cfa_tex,
+    thread metal::int2& ipos,
+    constant IngestParams& P
+) {
+    float _e5 = cfa(as_type<int>(as_type<uint>(-3) + as_type<uint>(i_1)), as_type<int>(as_type<uint>(-3) + as_type<uint>(i_1)), cfa_tex, ipos, P);
+    float _e10 = cfa(as_type<int>(as_type<uint>(1) + as_type<uint>(i_1)), as_type<int>(as_type<uint>(-1) + as_type<uint>(i_1)), cfa_tex, ipos, P);
+    float _e16 = cfa(as_type<int>(as_type<uint>(1) + as_type<uint>(i_1)), as_type<int>(as_type<uint>(1) + as_type<uint>(i_1)), cfa_tex, ipos, P);
+    float _e22 = cfa(as_type<int>(as_type<uint>(3) + as_type<uint>(i_1)), as_type<int>(as_type<uint>(3) + as_type<uint>(i_1)), cfa_tex, ipos, P);
+    float _e28 = cfa(as_type<int>(as_type<uint>(-2) + as_type<uint>(i_1)), as_type<int>(as_type<uint>(-2) + as_type<uint>(i_1)), cfa_tex, ipos, P);
+    float _e33 = cfa(as_type<int>(as_type<uint>(2) + as_type<uint>(i_1)), as_type<int>(as_type<uint>(2) + as_type<uint>(i_1)), cfa_tex, ipos, P);
+    float _e38 = cfa(i_1, i_1, cfa_tex, ipos, P);
+    float _e46 = cfa(as_type<int>(as_type<uint>(3) + as_type<uint>(i_1)), as_type<int>(as_type<uint>(-3) - as_type<uint>(i_1)), cfa_tex, ipos, P);
+    float _e51 = cfa(as_type<int>(as_type<uint>(1) + as_type<uint>(i_1)), as_type<int>(as_type<uint>(-1) - as_type<uint>(i_1)), cfa_tex, ipos, P);
+    float _e57 = cfa(as_type<int>(as_type<uint>(-1) + as_type<uint>(i_1)), as_type<int>(as_type<uint>(1) - as_type<uint>(i_1)), cfa_tex, ipos, P);
+    float _e63 = cfa(as_type<int>(as_type<uint>(-3) + as_type<uint>(i_1)), as_type<int>(as_type<uint>(3) - as_type<uint>(i_1)), cfa_tex, ipos, P);
+    float _e69 = cfa(as_type<int>(as_type<uint>(2) + as_type<uint>(i_1)), as_type<int>(as_type<uint>(-2) - as_type<uint>(i_1)), cfa_tex, ipos, P);
+    float _e74 = cfa(as_type<int>(as_type<uint>(-2) + as_type<uint>(i_1)), as_type<int>(as_type<uint>(2) - as_type<uint>(i_1)), cfa_tex, ipos, P);
+    float _e80 = cfa(i_1, naga_neg(i_1), cfa_tex, ipos, P);
+    return metal::float2(((((_e5 - _e10) - _e16) + _e22) - (3.0 * (_e28 + _e33))) + (6.0 * _e38), ((((_e46 - _e51) - _e57) + _e63) - (3.0 * (_e69 + _e74))) + (6.0 * _e80));
+}
+
+float rcd_pq_from(
+    metal::float2 a_2,
+    metal::float2 b_2,
+    metal::float2 c_4
+) {
+    metal::float2 pqs = metal::float2(0.00001);
+    metal::float2 _e6 = pqs;
+    pqs = _e6 + a_2;
+    metal::float2 _e8 = pqs;
+    pqs = _e8 + b_2;
+    metal::float2 _e10 = pqs;
+    pqs = _e10 + c_4;
+    metal::float2 _e12 = pqs;
+    metal::float2 _e13 = pqs;
+    pqs = _e12 * _e13;
+    float _e16 = pqs.x;
+    float _e18 = pqs.x;
+    float _e20 = pqs.y;
+    return _e16 / (_e18 + _e20);
+}
+
+float rcd_pq(
+    metal::texture2d<float, metal::access::sample> cfa_tex,
+    thread metal::int2& ipos,
+    constant IngestParams& P
+) {
+    metal::float2 _e1 = rcd_pq_taps(-1, cfa_tex, ipos, P);
+    metal::float2 _e3 = rcd_pq_taps(0, cfa_tex, ipos, P);
+    metal::float2 _e5 = rcd_pq_taps(1, cfa_tex, ipos, P);
+    float _e6 = rcd_pq_from(_e1, _e3, _e5);
+    return _e6;
+}
+
+float rcd_lp(
+    metal::texture2d<float, metal::access::sample> cfa_tex,
+    thread metal::int2& ipos,
+    constant IngestParams& P
+) {
+    float lp = 0.0;
+    int j = -1;
+    int i_2 = {};
+    type_12 w = type_12 {{0.5, 1.0, 0.5}};
+    bool loop_init = true;
+    while(true) {
+        if (!loop_init) {
+            int _e35 = j;
+            j = as_type<int>(as_type<uint>(_e35) + as_type<uint>(1));
+        }
+        loop_init = false;
+        int _e8 = j;
+        if (_e8 <= 1) {
+        } else {
+            break;
+        }
+        {
+            i_2 = -1;
+            bool loop_init_1 = true;
+            while(true) {
+                if (!loop_init_1) {
+                    int _e32 = i_2;
+                    i_2 = as_type<int>(as_type<uint>(_e32) + as_type<uint>(1));
+                }
+                loop_init_1 = false;
+                int _e13 = i_2;
+                if (_e13 <= 1) {
+                } else {
+                    break;
+                }
+                {
+                    float _e16 = lp;
+                    int _e17 = j;
+                    int _e21 = i_2;
+                    int _e26 = i_2;
+                    int _e27 = j;
+                    float _e28 = cfa(_e26, _e27, cfa_tex, ipos, P);
+                    lp = _e16 + ((w.inner[metal::min(unsigned(as_type<int>(as_type<uint>(_e17) + as_type<uint>(1))), 2u)] * w.inner[metal::min(unsigned(as_type<int>(as_type<uint>(_e21) + as_type<uint>(1))), 2u)]) * _e28);
+                }
+            }
+        }
+    }
+    float _e37 = lp;
+    return metal::max(0.000001, _e37);
+}
 
 struct rcd_convInput {
 };
 [[max_total_threads_per_threadgroup(256)]] kernel void rcd_conv(
   metal::uint3 id [[thread_position_in_grid]]
-, constant IngestParams& P [[buffer(0)]]
 , metal::texture2d<float, metal::access::sample> cfa_tex [[texture(0)]]
+, constant IngestParams& P [[buffer(0)]]
 , metal::texture2d<float, metal::access::write> vh_out [[texture(1)]]
 , metal::texture2d<float, metal::access::write> pq_out [[texture(2)]]
 , metal::texture2d<float, metal::access::write> lp_out [[texture(3)]]
 ) {
     metal::int2 ipos = {};
     bool local = {};
-    metal::float2 vhs = metal::float2(0.0);
-    int i = -1;
-    metal::float2 pqs = metal::float2(0.00001);
-    int i_1 = -1;
-    float lp = 0.0;
-    int j = -1;
-    int i_2 = {};
     uint _e5 = P.out_size.x;
     if (!((id.x >= _e5))) {
         uint _e14 = P.out_size.y;
@@ -266,189 +461,24 @@ struct rcd_convInput {
         return;
     }
     ipos = static_cast<metal::int2>(id.xy);
-    uint2 loop_bound = uint2(4294967295u);
-    bool loop_init = true;
-    while(true) {
-        if (metal::all(loop_bound == uint2(0u))) { break; }
-        loop_bound -= uint2(loop_bound.y == 0u, 1u);
-        if (!loop_init) {
-            int _e99 = i;
-            i = as_type<int>(as_type<uint>(_e99) + as_type<uint>(1));
-        }
-        loop_init = false;
-        int _e26 = i;
-        if (_e26 <= 1) {
-        } else {
-            break;
-        }
-        {
-            metal::float2 _e29 = vhs;
-            int _e30 = i;
-            float _e32 = cfa(_e30, -3, P, cfa_tex, ipos);
-            int _e33 = i;
-            float _e35 = cfa(_e33, -2, P, cfa_tex, ipos);
-            int _e39 = i;
-            float _e41 = cfa(_e39, -1, P, cfa_tex, ipos);
-            int _e43 = i;
-            float _e45 = cfa(_e43, 0, P, cfa_tex, ipos);
-            int _e49 = i;
-            float _e51 = cfa(_e49, 1, P, cfa_tex, ipos);
-            int _e53 = i;
-            float _e55 = cfa(_e53, 2, P, cfa_tex, ipos);
-            int _e59 = i;
-            float _e61 = cfa(_e59, 3, P, cfa_tex, ipos);
-            int _e64 = i;
-            float _e65 = cfa(-3, _e64, P, cfa_tex, ipos);
-            int _e67 = i;
-            float _e68 = cfa(-2, _e67, P, cfa_tex, ipos);
-            int _e73 = i;
-            float _e74 = cfa(-1, _e73, P, cfa_tex, ipos);
-            int _e77 = i;
-            float _e78 = cfa(0, _e77, P, cfa_tex, ipos);
-            int _e83 = i;
-            float _e84 = cfa(1, _e83, P, cfa_tex, ipos);
-            int _e87 = i;
-            float _e88 = cfa(2, _e87, P, cfa_tex, ipos);
-            int _e93 = i;
-            float _e94 = cfa(3, _e93, P, cfa_tex, ipos);
-            vhs = _e29 + metal::float2((((((_e32 - (3.0 * _e35)) - _e41) + (6.0 * _e45)) - _e51) - (3.0 * _e55)) + _e61, (((((_e65 - (3.0 * _e68)) - _e74) + (6.0 * _e78)) - _e84) - (3.0 * _e88)) + _e94);
-        }
-    }
-    metal::float2 _e101 = vhs;
-    metal::float2 _e102 = vhs;
-    vhs = _e101 * _e102;
-    metal::int2 _e106 = ipos;
-    float _e108 = vhs.x;
-    float _e110 = vhs.x;
-    float _e114 = vhs.y;
-    vh_out.write(metal::float4(_e108 / ((0.00001 + _e110) + _e114), 0.0, 0.0, 0.0), metal::uint2(_e106));
-    int _e123 = ipos.x;
-    int _e126 = ipos.y;
-    if ((as_type<int>(as_type<uint>(_e123) + as_type<uint>(_e126)) & 1) == 0) {
-        uint2 loop_bound_1 = uint2(4294967295u);
-        bool loop_init_1 = true;
-        while(true) {
-            if (metal::all(loop_bound_1 == uint2(0u))) { break; }
-            loop_bound_1 -= uint2(loop_bound_1.y == 0u, 1u);
-            if (!loop_init_1) {
-                int _e255 = i_1;
-                i_1 = as_type<int>(as_type<uint>(_e255) + as_type<uint>(1));
-            }
-            loop_init_1 = false;
-            int _e137 = i_1;
-            if (_e137 <= 1) {
-            } else {
-                break;
-            }
-            {
-                metal::float2 _e140 = pqs;
-                int _e141 = i_1;
-                int _e144 = i_1;
-                float _e147 = cfa(as_type<int>(as_type<uint>(-3) + as_type<uint>(_e141)), as_type<int>(as_type<uint>(-3) + as_type<uint>(_e144)), P, cfa_tex, ipos);
-                int _e148 = i_1;
-                int _e151 = i_1;
-                float _e154 = cfa(as_type<int>(as_type<uint>(1) + as_type<uint>(_e148)), as_type<int>(as_type<uint>(-1) + as_type<uint>(_e151)), P, cfa_tex, ipos);
-                int _e156 = i_1;
-                int _e159 = i_1;
-                float _e162 = cfa(as_type<int>(as_type<uint>(1) + as_type<uint>(_e156)), as_type<int>(as_type<uint>(1) + as_type<uint>(_e159)), P, cfa_tex, ipos);
-                int _e164 = i_1;
-                int _e167 = i_1;
-                float _e170 = cfa(as_type<int>(as_type<uint>(3) + as_type<uint>(_e164)), as_type<int>(as_type<uint>(3) + as_type<uint>(_e167)), P, cfa_tex, ipos);
-                int _e172 = i_1;
-                int _e175 = i_1;
-                float _e178 = cfa(as_type<int>(as_type<uint>(-2) + as_type<uint>(_e172)), as_type<int>(as_type<uint>(-2) + as_type<uint>(_e175)), P, cfa_tex, ipos);
-                int _e179 = i_1;
-                int _e182 = i_1;
-                float _e185 = cfa(as_type<int>(as_type<uint>(2) + as_type<uint>(_e179)), as_type<int>(as_type<uint>(2) + as_type<uint>(_e182)), P, cfa_tex, ipos);
-                int _e190 = i_1;
-                int _e191 = i_1;
-                float _e192 = cfa(_e190, _e191, P, cfa_tex, ipos);
-                int _e196 = i_1;
-                int _e199 = i_1;
-                float _e202 = cfa(as_type<int>(as_type<uint>(3) + as_type<uint>(_e196)), as_type<int>(as_type<uint>(-3) - as_type<uint>(_e199)), P, cfa_tex, ipos);
-                int _e203 = i_1;
-                int _e206 = i_1;
-                float _e209 = cfa(as_type<int>(as_type<uint>(1) + as_type<uint>(_e203)), as_type<int>(as_type<uint>(-1) - as_type<uint>(_e206)), P, cfa_tex, ipos);
-                int _e211 = i_1;
-                int _e214 = i_1;
-                float _e217 = cfa(as_type<int>(as_type<uint>(-1) + as_type<uint>(_e211)), as_type<int>(as_type<uint>(1) - as_type<uint>(_e214)), P, cfa_tex, ipos);
-                int _e219 = i_1;
-                int _e222 = i_1;
-                float _e225 = cfa(as_type<int>(as_type<uint>(-3) + as_type<uint>(_e219)), as_type<int>(as_type<uint>(3) - as_type<uint>(_e222)), P, cfa_tex, ipos);
-                int _e227 = i_1;
-                int _e230 = i_1;
-                float _e233 = cfa(as_type<int>(as_type<uint>(2) + as_type<uint>(_e227)), as_type<int>(as_type<uint>(-2) - as_type<uint>(_e230)), P, cfa_tex, ipos);
-                int _e234 = i_1;
-                int _e237 = i_1;
-                float _e240 = cfa(as_type<int>(as_type<uint>(-2) + as_type<uint>(_e234)), as_type<int>(as_type<uint>(2) - as_type<uint>(_e237)), P, cfa_tex, ipos);
-                int _e245 = i_1;
-                int _e246 = i_1;
-                float _e248 = cfa(_e245, naga_neg(_e246), P, cfa_tex, ipos);
-                pqs = _e140 + metal::float2(((((_e147 - _e154) - _e162) + _e170) - (3.0 * (_e178 + _e185))) + (6.0 * _e192), ((((_e202 - _e209) - _e217) + _e225) - (3.0 * (_e233 + _e240))) + (6.0 * _e248));
-            }
-        }
-        metal::float2 _e257 = pqs;
-        metal::float2 _e258 = pqs;
-        pqs = _e257 * _e258;
-        metal::int2 _e262 = ipos;
-        float _e264 = pqs.x;
-        float _e266 = pqs.x;
-        float _e268 = pqs.y;
-        pq_out.write(metal::float4(_e264 / (_e266 + _e268), 0.0, 0.0, 0.0), metal::uint2(_e262));
-        type_14 w = type_14 {{0.5, 1.0, 0.5}};
-        uint2 loop_bound_2 = uint2(4294967295u);
-        bool loop_init_2 = true;
-        while(true) {
-            if (metal::all(loop_bound_2 == uint2(0u))) { break; }
-            loop_bound_2 -= uint2(loop_bound_2.y == 0u, 1u);
-            if (!loop_init_2) {
-                int _e310 = j;
-                j = as_type<int>(as_type<uint>(_e310) + as_type<uint>(1));
-            }
-            loop_init_2 = false;
-            int _e283 = j;
-            if (_e283 <= 1) {
-            } else {
-                break;
-            }
-            {
-                i_2 = -1;
-                uint2 loop_bound_3 = uint2(4294967295u);
-                bool loop_init_3 = true;
-                while(true) {
-                    if (metal::all(loop_bound_3 == uint2(0u))) { break; }
-                    loop_bound_3 -= uint2(loop_bound_3.y == 0u, 1u);
-                    if (!loop_init_3) {
-                        int _e307 = i_2;
-                        i_2 = as_type<int>(as_type<uint>(_e307) + as_type<uint>(1));
-                    }
-                    loop_init_3 = false;
-                    int _e288 = i_2;
-                    if (_e288 <= 1) {
-                    } else {
-                        break;
-                    }
-                    {
-                        float _e291 = lp;
-                        int _e292 = j;
-                        int _e296 = i_2;
-                        int _e301 = i_2;
-                        int _e302 = j;
-                        float _e303 = cfa(_e301, _e302, P, cfa_tex, ipos);
-                        lp = _e291 + ((w.inner[metal::min(unsigned(as_type<int>(as_type<uint>(_e292) + as_type<uint>(1))), 2u)] * w.inner[metal::min(unsigned(as_type<int>(as_type<uint>(_e296) + as_type<uint>(1))), 2u)]) * _e303);
-                    }
-                }
-            }
-        }
-        metal::int2 _e314 = ipos;
-        float _e315 = lp;
-        lp_out.write(metal::float4(metal::max(0.000001, _e315), 0.0, 0.0, 0.0), metal::uint2(_e314));
+    metal::int2 _e23 = ipos;
+    float _e24 = rcd_vh(cfa_tex, ipos, P);
+    vh_out.write(metal::float4(_e24, 0.0, 0.0, 0.0), metal::uint2(_e23));
+    int _e31 = ipos.x;
+    int _e34 = ipos.y;
+    if ((as_type<int>(as_type<uint>(_e31) + as_type<uint>(_e34)) & 1) == 0) {
+        metal::int2 _e42 = ipos;
+        float _e43 = rcd_pq(cfa_tex, ipos, P);
+        pq_out.write(metal::float4(_e43, 0.0, 0.0, 0.0), metal::uint2(_e42));
+        metal::int2 _e50 = ipos;
+        float _e51 = rcd_lp(cfa_tex, ipos, P);
+        lp_out.write(metal::float4(_e51, 0.0, 0.0, 0.0), metal::uint2(_e50));
         return;
     } else {
-        metal::int2 _e324 = ipos;
-        pq_out.write(metal::float4(0.0), metal::uint2(_e324));
-        metal::int2 _e329 = ipos;
-        lp_out.write(metal::float4(0.0), metal::uint2(_e329));
+        metal::int2 _e58 = ipos;
+        pq_out.write(metal::float4(0.0), metal::uint2(_e58));
+        metal::int2 _e63 = ipos;
+        lp_out.write(metal::float4(0.0), metal::uint2(_e63));
         return;
     }
 }

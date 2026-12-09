@@ -21,6 +21,8 @@ public struct KernelTable: Decodable {
         public let function: String
         public let workgroupSize: [Int]
         public let bindings: [Binding]
+        /// The bytes of each of its workgroup arrays, in the order of its threadgroup arguments.
+        public let threadgroupMemory: [Int]
     }
 
     public let kernels: [String: Entry]
@@ -62,13 +64,17 @@ public final class Kernels {
 
     /// One pass: `uniform` is the kernel's uniform struct as bytes; `textures` are its other bindings in order;
     /// one invocation for each element of `grid`, in the kernel's own workgroups.
-    public func dispatch(_ name: String, _ enc: MTLComputeCommandEncoder, uniform: Data, textures: [MTLTexture], grid: (Int, Int)) {
+    /// Binds `uniforms` and `textures` to the kernel's bindings of their kinds, in binding order, and dispatches
+    /// threads enough to cover `grid` (rounded up to whole workgroups).
+    public func dispatch(_ name: String, _ enc: MTLComputeCommandEncoder, uniforms: [Data], textures: [MTLTexture], grid: (Int, Int)) {
         guard let (pipeline, entry) = pipelines[name] else { fatalError("no kernel \(name)") }
         enc.setComputePipelineState(pipeline)
-        var next = 0
+        var next = 0, nextUniform = 0
         for b in entry.bindings {
             switch b.kind {
             case "uniform":
+                let uniform = uniforms[nextUniform]
+                nextUniform += 1
                 precondition(uniform.count == b.size, "\(name): uniform is \(uniform.count) bytes, \(b.size ?? 0) expected")
                 uniform.withUnsafeBytes { enc.setBytes($0.baseAddress!, length: $0.count, index: b.slot) }
             case "texture", "storage_texture":
@@ -79,6 +85,8 @@ public final class Kernels {
             }
         }
         precondition(next == textures.count, "\(name): \(textures.count) textures for \(next) bindings")
+        precondition(nextUniform == uniforms.count, "\(name): \(uniforms.count) uniforms for \(nextUniform) bindings")
+        for (index, length) in entry.threadgroupMemory.enumerated() { enc.setThreadgroupMemoryLength(length, index: index) }
         let size = MTLSize(width: entry.workgroupSize[0], height: entry.workgroupSize[1], depth: 1)
         let groups = MTLSize(width: (grid.0 + size.width - 1) / size.width, height: (grid.1 + size.height - 1) / size.height, depth: 1)
         enc.dispatchThreadgroups(groups, threadsPerThreadgroup: size)

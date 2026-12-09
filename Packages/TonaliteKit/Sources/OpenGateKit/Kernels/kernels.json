@@ -29,6 +29,60 @@
       ],
       "entry": "ios/btp2_mosaic.wgsl",
       "function": "btp2_mosaic",
+      "threadgroupMemory": [],
+      "workgroupSize": [
+        16,
+        16,
+        1
+      ]
+    },
+    "btp2_normalize_half": {
+      "bindings": [
+        {
+          "binding": 0,
+          "kind": "uniform",
+          "name": "P",
+          "size": 224,
+          "slot": 0,
+          "type": "IngestParams"
+        },
+        {
+          "binding": 1,
+          "kind": "uniform",
+          "name": "B",
+          "size": 16,
+          "slot": 1,
+          "type": "Btp2Params"
+        },
+        {
+          "binding": 2,
+          "kind": "texture",
+          "name": "words",
+          "sample": "Uint",
+          "slot": 0
+        },
+        {
+          "binding": 3,
+          "format": "R32Float",
+          "kind": "storage_texture",
+          "name": "norm_out",
+          "slot": 1,
+          "writes": true
+        },
+        {
+          "binding": 4,
+          "format": "Rgba32Float",
+          "kind": "storage_texture",
+          "name": "half_out",
+          "slot": 2,
+          "writes": true
+        }
+      ],
+      "entry": "ios/btp2_normalize_half.wgsl",
+      "function": "btp2_normalize_half",
+      "threadgroupMemory": [
+        5184
+      ],
       "workgroupSize": [
         16,
         16,
@@ -70,6 +124,7 @@
       ],
       "entry": "ingest/hilite_assemble.wgsl",
       "function": "hilite_assemble",
+      "threadgroupMemory": [],
       "workgroupSize": [
         16,
         16,
@@ -111,6 +166,56 @@
       ],
       "entry": "ingest/hilite_doub.wgsl",
       "function": "hilite_doub",
+      "threadgroupMemory": [],
+      "workgroupSize": [
+        16,
+        16,
+        1
+      ]
+    },
+    "hilite_doub_assemble": {
+      "bindings": [
+        {
+          "binding": 0,
+          "kind": "uniform",
+          "name": "P",
+          "size": 224,
+          "slot": 0,
+          "type": "IngestParams"
+        },
+        {
+          "binding": 1,
+          "kind": "texture",
+          "name": "cfa",
+          "sample": "Float",
+          "slot": 0
+        },
+        {
+          "binding": 2,
+          "kind": "texture",
+          "name": "fine_tex",
+          "sample": "Float",
+          "slot": 1
+        },
+        {
+          "binding": 3,
+          "kind": "texture",
+          "name": "coarse",
+          "sample": "Float",
+          "slot": 2
+        },
+        {
+          "binding": 4,
+          "format": "R32Float",
+          "kind": "storage_texture",
+          "name": "dst",
+          "slot": 3,
+          "writes": true
+        }
+      ],
+      "entry": "ingest/hilite_doub_assemble.wgsl",
+      "function": "hilite_doub_assemble",
+      "threadgroupMemory": [],
       "workgroupSize": [
         16,
         16,
@@ -145,6 +250,7 @@
       ],
       "entry": "ingest/hilite_half.wgsl",
       "function": "hilite_half",
+      "threadgroupMemory": [],
       "workgroupSize": [
         16,
         16,
@@ -179,9 +285,47 @@
       ],
       "entry": "ingest/hilite_reduce.wgsl",
       "function": "hilite_reduce",
+      "threadgroupMemory": [],
       "workgroupSize": [
         16,
         16,
+        1
+      ]
+    },
+    "hilite_reduce_tile": {
+      "bindings": [
+        {
+          "binding": 0,
+          "kind": "uniform",
+          "name": "P",
+          "size": 224,
+          "slot": 0,
+          "type": "IngestParams"
+        },
+        {
+          "binding": 1,
+          "kind": "texture",
+          "name": "src",
+          "sample": "Float",
+          "slot": 0
+        },
+        {
+          "binding": 2,
+          "format": "Rgba32Float",
+          "kind": "storage_texture",
+          "name": "dst",
+          "slot": 1,
+          "writes": true
+        }
+      ],
+      "entry": "ingest/hilite_reduce_tile.wgsl",
+      "function": "hilite_reduce_tile",
+      "threadgroupMemory": [
+        10640
+      ],
+      "workgroupSize": [
+        16,
+        8,
         1
       ]
     },
@@ -221,6 +365,7 @@
       ],
       "entry": "ios/hlg_p010.wgsl",
       "function": "hlg_p010_",
+      "threadgroupMemory": [],
       "workgroupSize": [
         16,
         16,
@@ -255,6 +400,52 @@
       ],
       "entry": "ingest/normalize.wgsl",
       "function": "ingest_normalize",
+      "threadgroupMemory": [],
+      "workgroupSize": [
+        16,
+        16,
+        1
+      ]
+    },
+    "normalize_half": {
+      "bindings": [
+        {
+          "binding": 0,
+          "kind": "uniform",
+          "name": "P",
+          "size": 224,
+          "slot": 0,
+          "type": "IngestParams"
+        },
+        {
+          "binding": 1,
+          "kind": "texture",
+          "name": "raw",
+          "sample": "Uint",
+          "slot": 0
+        },
+        {
+          "binding": 2,
+          "format": "R32Float",
+          "kind": "storage_texture",
+          "name": "norm_out",
+          "slot": 1,
+          "writes": true
+        },
+        {
+          "binding": 3,
+          "format": "Rgba32Float",
+          "kind": "storage_texture",
+          "name": "half_out",
+          "slot": 2,
+          "writes": true
+        }
+      ],
+      "entry": "ingest/normalize_half.wgsl",
+      "function": "normalize_half",
+      "threadgroupMemory": [
+        5184
+      ],
       "workgroupSize": [
         16,
         16,
@@ -305,6 +496,114 @@
       ],
       "entry": "ingest/rcd_conv.wgsl",
       "function": "rcd_conv",
+      "threadgroupMemory": [],
+      "workgroupSize": [
+        16,
+        16,
+        1
+      ]
+    },
+    "rcd_conv_tile": {
+      "bindings": [
+        {
+          "binding": 0,
+          "kind": "uniform",
+          "name": "P",
+          "size": 224,
+          "slot": 0,
+          "type": "IngestParams"
+        },
+        {
+          "binding": 1,
+          "kind": "texture",
+          "name": "cfa_tex",
+          "sample": "Float",
+          "slot": 0
+        },
+        {
+          "binding": 2,
+          "format": "R32Float",
+          "kind": "storage_texture",
+          "name": "vh_out",
+          "slot": 1,
+          "writes": true
+        },
+        {
+          "binding": 3,
+          "format": "Rg32Float",
+          "kind": "storage_texture",
+          "name": "pqlp_out",
+          "slot": 2,
+          "writes": true
+        }
+      ],
+      "entry": "ingest/rcd_conv_tile.wgsl",
+      "function": "rcd_conv_tile",
+      "threadgroupMemory": [
+        3840,
+        4896,
+        2448
+      ],
+      "workgroupSize": [
+        16,
+        16,
+        1
+      ]
+    },
+    "rcd_fill": {
+      "bindings": [
+        {
+          "binding": 0,
+          "kind": "uniform",
+          "name": "P",
+          "size": 224,
+          "slot": 0,
+          "type": "IngestParams"
+        },
+        {
+          "binding": 1,
+          "kind": "texture",
+          "name": "cfa_tex",
+          "sample": "Float",
+          "slot": 0
+        },
+        {
+          "binding": 2,
+          "kind": "texture",
+          "name": "vh_tex",
+          "sample": "Float",
+          "slot": 1
+        },
+        {
+          "binding": 3,
+          "kind": "texture",
+          "name": "pqlp_tex",
+          "sample": "Float",
+          "slot": 2
+        },
+        {
+          "binding": 4,
+          "kind": "texture",
+          "name": "norm_tex",
+          "sample": "Float",
+          "slot": 3
+        },
+        {
+          "binding": 5,
+          "format": "Rgba16Float",
+          "kind": "storage_texture",
+          "name": "rgb_out",
+          "slot": 4,
+          "writes": true
+        }
+      ],
+      "entry": "ingest/rcd_fill.wgsl",
+      "function": "rcd_fill",
+      "threadgroupMemory": [
+        4240,
+        8464,
+        4240
+      ],
       "workgroupSize": [
         16,
         16,
@@ -353,6 +652,76 @@
       ],
       "entry": "ingest/rcd_green.wgsl",
       "function": "rcd_green",
+      "threadgroupMemory": [],
+      "workgroupSize": [
+        16,
+        16,
+        1
+      ]
+    },
+    "rcd_hlg_p010": {
+      "bindings": [
+        {
+          "binding": 0,
+          "kind": "uniform",
+          "name": "P",
+          "size": 224,
+          "slot": 0,
+          "type": "IngestParams"
+        },
+        {
+          "binding": 1,
+          "kind": "uniform",
+          "name": "O",
+          "size": 80,
+          "slot": 1,
+          "type": "OutputParams"
+        },
+        {
+          "binding": 2,
+          "kind": "texture",
+          "name": "cfa_tex",
+          "sample": "Float",
+          "slot": 0
+        },
+        {
+          "binding": 3,
+          "kind": "texture",
+          "name": "vh_tex",
+          "sample": "Float",
+          "slot": 1
+        },
+        {
+          "binding": 4,
+          "kind": "texture",
+          "name": "pqlp_tex",
+          "sample": "Float",
+          "slot": 2
+        },
+        {
+          "binding": 5,
+          "format": "R32Uint",
+          "kind": "storage_texture",
+          "name": "luma",
+          "slot": 3,
+          "writes": true
+        },
+        {
+          "binding": 6,
+          "format": "Rg32Uint",
+          "kind": "storage_texture",
+          "name": "chroma",
+          "slot": 4,
+          "writes": true
+        }
+      ],
+      "entry": "ios/rcd_hlg_p010.wgsl",
+      "function": "rcd_hlg_p010_",
+      "threadgroupMemory": [
+        4240,
+        8464,
+        4240
+      ],
       "workgroupSize": [
         16,
         16,
@@ -401,6 +770,7 @@
       ],
       "entry": "ingest/rcd_rb_diag.wgsl",
       "function": "rcd_rb_diag",
+      "threadgroupMemory": [],
       "workgroupSize": [
         16,
         16,
@@ -456,6 +826,7 @@
       ],
       "entry": "ingest/rcd_rb_green.wgsl",
       "function": "rcd_rb_green",
+      "threadgroupMemory": [],
       "workgroupSize": [
         16,
         16,

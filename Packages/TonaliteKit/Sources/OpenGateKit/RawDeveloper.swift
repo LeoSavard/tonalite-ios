@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Part of Tonalité NLE, by LeoSavard on GitHub.
 //
-// One 'btp2' frame → HLG 4:2:0 planes, on the GPU: this project's unpacking, then Tonalité's RAW ingest as
-// `tonality_engine::ingest::Ingest::demosaic` runs it for a Bayer sensor (normalisation, the highlight
-// reconstruction pyramid, RCD), then this project's output. The order of passes, their sizes and their uniforms
-// follow `third_party/tonality/crates/engine/src/ingest.rs`; a change there is a change here. The pixels are
-// all the WGSL's.
+// One 'btp2' frame, or a decoded ProRes RAW frame's mosaic, → HLG 4:2:0 planes, on the GPU: this project's
+// unpacking (for 'btp2'), then Tonalité's RAW ingest as `tonality_engine::ingest::Ingest::demosaic` runs it for a
+// Bayer sensor (normalisation, the highlight reconstruction pyramid, RCD), then this project's output. The order
+// of passes, their sizes and their uniforms follow `third_party/tonality/crates/engine/src/ingest.rs`; a change
+// there is a change here. The pixels are all the WGSL's.
 
 import Foundation
 import Metal
@@ -35,43 +35,93 @@ public final class RawDeveloper {
     /// Stops of exposure on top of the camera's gain.
     public var exposure: Float = 0
 
-    private let mosaic, norm, cfa, vh, pq, lp, green, rb: MTLTexture
+    /// How RCD's fill runs after its first pass (`rcd_conv`).
+    public enum Schedule {
+        /// Tonalité's three full-size passes (`rcd_green`, `rcd_rb_diag`, `rcd_rb_green`), then the output.
+        case passes
+        /// One pass a 32 × 32 tile at a time, in workgroup memory (Tonalité's `ingest/rcd_tile.wgsl`): the same
+        /// pixels without writing green, red and blue full size; with the output, the tile writes the P010 planes
+        /// itself (`rcd_hlg_p010`), and the developed frame is not written either. The highlight pyramid's finest
+        /// level is assembled inside doub (`hilite_doub_assemble`), and its levels are reduced a tile at a time
+        /// (`hilite_reduce_tile`). The pixels are the passes', to the bit, but for
+        /// the output's: the passes round the developed frame to 16 bits before it.
+        case tiles
+    }
+    public var schedule: Schedule = .tiles
+
+    private let norm, cfa, vh: MTLTexture
+    /// The passes' unpacked 'btp2' frame, made when first used. Sensels of 16 bits or fewer: 16 bits hold them
+    /// exactly, at half the traffic of the kernels' declared r32uint (Metal reads and writes a `uint` texture of
+    /// either, and a `float` texture of any precision).
+    private lazy var mosaic = try! texture(width, height, .r16Uint)
+    /// RCD's diagonal discriminator and low-pass green: full size for the passes; for the tiles, together in a
+    /// texture of the red and blue pixels only, half as wide (`ingest/rcd_conv_tile.wgsl`). Made when first used.
+    private lazy var pq = try! texture(width, height, halfFloats.contains(.rcd) ? .r16Float : .r32Float)
+    private lazy var lp = try! texture(width, height, halfFloats.contains(.rcd) ? .r16Float : .r32Float)
+    private lazy var pqlp = try! texture((width + 1) / 2, height, halfFloats.contains(.rcd) ? .rg16Float : .rg32Float)
+    /// The passes' green and red/blue, made when they first run.
+    private lazy var green = try! texture(width, height, .r32Float)
+    private lazy var rb = try! texture(width, height, .rgba32Float)
     /// The developed frame: white-balanced camera RGB, 1 at the clip level (alpha: clip coverage).
     public let rgb: MTLTexture
     private var levels: [MTLTexture] = []
     private var assembled: [MTLTexture] = []
 
-    public init(kernels: Kernels, frame: Btp2Frame) throws {
+    /// Intermediates kept in 16-bit floats instead of 32: half their memory traffic, and a slightly different
+    /// picture. The kernels compute in 32 bits either way; Metal rounds what they store. Tonalité keeps all of them in
+    /// 32 bits, and so does the default.
+    public struct HalfFloats: OptionSet, Sendable {
+        public let rawValue: Int
+        public init(rawValue: Int) { self.rawValue = rawValue }
+        /// The highlight reconstruction's pyramid, reduced and assembled. On the takes of 2026-12-09, 0.01 % of the
+        /// P010 codes move, nearly all by one; 2.3 ms of the Mac's 20.6.
+        public static let pyramid = HalfFloats(rawValue: 1)
+        /// RCD's discriminators and low-pass green (`vh`, `pq`, `lp`): 0.5 % more codes move by one; 0.6 ms more.
+        public static let rcd = HalfFloats(rawValue: 2)
+        /// The normalised and the reconstructed mosaic: 11 significant bits for 12-bit sensels, and 4 % of the codes
+        /// move by one; 1 ms more.
+        public static let mosaic = HalfFloats(rawValue: 4)
+        public static let all: HalfFloats = [.pyramid, .rcd, .mosaic]
+    }
+    public let halfFloats: HalfFloats
+
+    public init(kernels: Kernels, frame: Btp2Frame, halfFloats: HalfFloats = []) throws {
+        self.halfFloats = halfFloats
         self.kernels = kernels
         self.frame = frame
         (width, height) = frame.developedSize
         (outputWidth, outputHeight) = ((width - 2 * border) / 2 * 2, (height - 2 * border) / 2 * 2)
         let device = kernels.device
         func texture(_ w: Int, _ h: Int, _ format: MTLPixelFormat) throws -> MTLTexture {
-            let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: w, height: h, mipmapped: false)
-            d.usage = [.shaderRead, .shaderWrite]
-            d.storageMode = .private
-            guard let t = device.makeTexture(descriptor: d) else { throw OpenGateError.setup("no \(w)×\(h) texture") }
-            return t
+            try Self.texture(device, w, h, format)
         }
         let (w, h) = (width, height)
-        mosaic = try texture(w, h, .r32Uint)
-        norm = try texture(w, h, .r32Float)
-        cfa = try texture(w, h, .r32Float)
-        vh = try texture(w, h, .r32Float)
-        pq = try texture(w, h, .r32Float)
-        lp = try texture(w, h, .r32Float)
-        green = try texture(w, h, .r32Float)
-        rb = try texture(w, h, .rgba32Float)
+        func one(_ group: HalfFloats) -> MTLPixelFormat { halfFloats.contains(group) ? .r16Float : .r32Float }
+        let four: MTLPixelFormat = halfFloats.contains(.pyramid) ? .rgba16Float : .rgba32Float
+        norm = try texture(w, h, one(.mosaic))
+        cfa = try texture(w, h, one(.mosaic))
+        vh = try texture(w, h, one(.rcd))
         rgb = try texture(w, h, .rgba16Float)
         // The pyramid: half size, then halved (rounding up) while both sides exceed 1, fifteen levels at most.
         var (pw, ph) = (w / 2, h / 2)
-        levels.append(try texture(pw, ph, .rgba32Float))
+        levels.append(try texture(pw, ph, four))
         while pw > 1, ph > 1, levels.count < 15 {
             (pw, ph) = ((pw - 1) / 2 + 1, (ph - 1) / 2 + 1)
-            levels.append(try texture(pw, ph, .rgba32Float))
+            levels.append(try texture(pw, ph, four))
         }
-        for level in levels.dropLast() { assembled.append(try texture(level.width, level.height, .rgba32Float)) }
+        for level in levels.dropLast() { assembled.append(try texture(level.width, level.height, four)) }
+    }
+
+    private static func texture(_ device: MTLDevice, _ w: Int, _ h: Int, _ format: MTLPixelFormat) throws -> MTLTexture {
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: w, height: h, mipmapped: false)
+        d.usage = [.shaderRead, .shaderWrite]
+        d.storageMode = .private
+        guard let t = device.makeTexture(descriptor: d) else { throw OpenGateError.setup("no \(w)×\(h) texture") }
+        return t
+    }
+
+    private func texture(_ w: Int, _ h: Int, _ format: MTLPixelFormat) throws -> MTLTexture {
+        try Self.texture(kernels.device, w, h, format)
     }
 
     /// `IngestParams` (224 bytes; `shaders/uniforms/ingest_params.wgsl`).
@@ -105,64 +155,106 @@ public final class RawDeveloper {
         return u.data
     }
 
+    /// Where a frame's sensels come from.
+    public enum Input {
+        /// A 'btp2' frame's rows as 32-bit words (`r32Uint`, `frame.wordsPerRow` wide), unpacked on the GPU.
+        case btp2(MTLTexture)
+        /// The sensels from `frame.origin` on, one in each texel (`r16Uint` or `r32Uint`, at least the developed
+        /// size), at `frame`'s levels: a decoded ProRes RAW frame (black 256, white 65520 for the main camera).
+        case sensels(MTLTexture)
+    }
+
     /// One dispatch of a frame's work.
     public struct Pass {
         public let kernel: String
-        let uniform: Data
+        let uniforms: [Data]
         let textures: [MTLTexture]
         let grid: (Int, Int)
     }
 
-    /// A frame's passes, in order: `words` holds the frame's rows as 32-bit words (`r32Uint`, `wordsPerRow` wide);
-    /// `luma` and `chroma` are the P010 planes (`r16Uint` at the output size, `rg16Uint` at half of it), or
-    /// nil to stop at the developed frame (`rgb`).
-    public func passes(words: MTLTexture, luma: MTLTexture?, chroma: MTLTexture?) -> [Pass] {
+    /// A frame's passes, in order: `luma` and `chroma` are the P010 planes (`r16Uint` at the output size,
+    /// `rg16Uint` at half of it), or nil to stop at the developed frame (`rgb`).
+    public func passes(_ input: Input, luma: MTLTexture?, chroma: MTLTexture?) -> [Pass] {
         var out: [Pass] = []
-        func add(_ k: String, _ u: Data, _ t: [MTLTexture], _ g: (Int, Int)) { out.append(Pass(kernel: k, uniform: u, textures: t, grid: g)) }
+        func add(_ k: String, _ u: Data, _ t: [MTLTexture], _ g: (Int, Int)) { out.append(Pass(kernel: k, uniforms: [u], textures: t, grid: g)) }
         let (w, h) = (width, height)
+        let base = ingestParams(in: (w, h), out: (w, h))
+        let (hw, hh) = (w / 2, h / 2)
+        // A tiled kernel runs 16 × 16 invocations for each tile: 32 × 32 pixels, or 32 × 16 for RCD's discriminators.
+        func tiles(_ w: Int, _ h: Int, height: Int = 32) -> (Int, Int) { ((w + 31) / 32 * 16, (h + height - 1) / height * 16) }
         var unpack = UniformBytes(size: 16)
         unpack.put([UInt32(w), UInt32(h), UInt32(frame.origin.x), UInt32(frame.origin.y)], at: 0)
-        add("btp2_mosaic", unpack.data, [words, mosaic], (w, h))
-
-        let base = ingestParams(in: (w, h), out: (w, h))
-        add("ingest_normalize", base, [mosaic, norm], (w, h))
+        switch (input, schedule) {
+        // With tiles, the normalisation and the highlight pyramid's first level in one pass, from the frame as it
+        // comes (`btp2_normalize_half`, `normalize_half`).
+        case (.btp2(let words), .tiles):
+            out.append(Pass(kernel: "btp2_normalize_half", uniforms: [ingestParams(in: (w, h), out: (hw, hh)), unpack.data],
+                            textures: [words, norm, levels[0]], grid: tiles(w, h)))
+        case (.sensels(let texture), .tiles):
+            precondition(texture.width >= w && texture.height >= h, "the sensels are smaller than the developed frame")
+            add("normalize_half", ingestParams(in: (w, h), out: (hw, hh)), [texture, norm, levels[0]], tiles(w, h))
+        case (.btp2(let words), .passes):
+            add("btp2_mosaic", unpack.data, [words, mosaic], (w, h))
+            add("ingest_normalize", base, [mosaic, norm], (w, h))
+            add("hilite_half", ingestParams(in: (w, h), out: (hw, hh)), [norm, levels[0]], (hw, hh))
+        case (.sensels(let texture), .passes):
+            precondition(texture.width >= w && texture.height >= h, "the sensels are smaller than the developed frame")
+            add("ingest_normalize", base, [texture, norm], (w, h))
+            add("hilite_half", ingestParams(in: (w, h), out: (hw, hh)), [norm, levels[0]], (hw, hh))
+        }
 
         // Highlight reconstruction.
-        let (hw, hh) = (w / 2, h / 2)
-        add("hilite_half", ingestParams(in: (w, h), out: (hw, hh)), [norm, levels[0]], (hw, hh))
         for i in 1..<levels.count {
             let (p, c) = (levels[i - 1], levels[i])
-            add("hilite_reduce", ingestParams(in: (p.width, p.height), out: (c.width, c.height)), [p, c], (c.width, c.height))
+            add(schedule == .tiles ? "hilite_reduce_tile" : "hilite_reduce", ingestParams(in: (p.width, p.height), out: (c.width, c.height)), [p, c], (c.width, c.height))
         }
+        // With tiles, the finest level is assembled where doub reads it, one pixel to one block
+        // (`hilite_doub_assemble`), and not written.
+        let fused = schedule == .tiles && levels.count > 1
         var coarse = levels[levels.count - 1]
-        for i in stride(from: levels.count - 2, through: 0, by: -1) {
+        for i in stride(from: levels.count - 2, through: fused ? 1 : 0, by: -1) {
             let (fine, next) = (levels[i], assembled[i])
             add("hilite_assemble", ingestParams(in: (coarse.width, coarse.height), out: (fine.width, fine.height)),
                 [fine, coarse, next], (fine.width, fine.height))
             coarse = next
         }
-        add("hilite_doub", ingestParams(in: (w, h), out: (hw, hh)), [norm, coarse, cfa], (hw, hh))
+        if fused {
+            add("hilite_doub_assemble", ingestParams(in: (w, h), out: (hw, hh)), [norm, levels[0], coarse, cfa], (hw, hh))
+        } else {
+            add("hilite_doub", ingestParams(in: (w, h), out: (hw, hh)), [norm, coarse, cfa], (hw, hh))
+        }
 
         // RCD demosaic.
-        add("rcd_conv", base, [cfa, vh, pq, lp], (w, h))
-        add("rcd_green", base, [cfa, vh, lp, green], (w, h))
-        add("rcd_rb_diag", base, [cfa, pq, green, rb], (w, h))
-        add("rcd_rb_green", base, [vh, green, rb, norm, rgb], (w, h))
-
-        if let luma, let chroma {
-            add("hlg_p010", outputParams(), [rgb, luma, chroma], (outputWidth / 2, outputHeight / 2))
+        if schedule == .tiles {
+            add("rcd_conv_tile", base, [cfa, vh, pqlp], tiles(w, h, height: 16))
+        } else {
+            add("rcd_conv", base, [cfa, vh, pq, lp], (w, h))
+        }
+        switch (schedule, luma, chroma) {
+        case (.tiles, let luma?, let chroma?):
+            out.append(Pass(kernel: "rcd_hlg_p010", uniforms: [base, outputParams()], textures: [cfa, vh, pqlp, luma, chroma],
+                            grid: tiles(outputWidth, outputHeight)))
+        case (.tiles, _, _):
+            add("rcd_fill", base, [cfa, vh, pqlp, norm, rgb], tiles(w, h))
+        case (.passes, _, _):
+            add("rcd_green", base, [cfa, vh, lp, green], (w, h))
+            add("rcd_rb_diag", base, [cfa, pq, green, rb], (w, h))
+            add("rcd_rb_green", base, [vh, green, rb, norm, rgb], (w, h))
+            if let luma, let chroma {
+                add("hlg_p010", outputParams(), [rgb, luma, chroma], (outputWidth / 2, outputHeight / 2))
+            }
         }
         return out
     }
 
     public func encode(_ pass: Pass, _ enc: MTLComputeCommandEncoder) {
-        kernels.dispatch(pass.kernel, enc, uniform: pass.uniform, textures: pass.textures, grid: pass.grid)
+        kernels.dispatch(pass.kernel, enc, uniforms: pass.uniforms, textures: pass.textures, grid: pass.grid)
     }
 
     /// Encodes one frame's passes into `cmd` (see `passes`).
-    public func encode(_ cmd: MTLCommandBuffer, words: MTLTexture, luma: MTLTexture?, chroma: MTLTexture?) {
+    public func encode(_ cmd: MTLCommandBuffer, _ input: Input, luma: MTLTexture?, chroma: MTLTexture?) {
         guard let enc = cmd.makeComputeCommandEncoder() else { return }
-        for pass in passes(words: words, luma: luma, chroma: chroma) { encode(pass, enc) }
+        for pass in passes(input, luma: luma, chroma: chroma) { encode(pass, enc) }
         enc.endEncoding()
     }
 
@@ -179,6 +271,8 @@ public final class RawDeveloper {
         /// In the order the frame runs them. Each pass ran in a command buffer of its own, so their sum is above
         /// `frameMs`.
         public let kernels: [Kernel]
+        /// Each dispatch on its own, in order: its kernel, the size of its grid and its GPU milliseconds.
+        public let dispatches: [(kernel: String, grid: (Int, Int), ms: Double)]
         /// A whole frame in one command buffer, as the recorder runs it: the mean and the slowest of the rounds.
         public let frameMs: Double
         public let frameMaxMs: Double
@@ -188,13 +282,14 @@ public final class RawDeveloper {
             [
                 "rounds": rounds, "frameMs": frameMs, "frameMaxMs": frameMaxMs,
                 "kernels": kernels.map { ["name": $0.name, "ms": $0.ms, "dispatches": $0.dispatches, "megabytes": $0.megabytes] as [String: Any] },
+                "each": dispatches.map { ["kernel": $0.kernel, "grid": [$0.grid.0, $0.grid.1], "ms": $0.ms] as [String: Any] },
             ]
         }
     }
 
-    /// Runs the frame in `words` `rounds` times as one command buffer, then `rounds` times pass by pass, and
+    /// Runs the frame in `input` `rounds` times as one command buffer, then `rounds` times pass by pass, and
     /// times them; it waits for the GPU, so it belongs on a thread that may block.
-    public func profile(words: MTLTexture, luma: MTLTexture?, chroma: MTLTexture?, rounds: Int = 5) throws -> Profile {
+    public func profile(_ input: Input, luma: MTLTexture?, chroma: MTLTexture?, rounds: Int = 5) throws -> Profile {
         func run(_ body: (MTLComputeCommandEncoder) -> Void) throws -> Double {
             guard let cmd = kernels.queue.makeCommandBuffer(), let enc = cmd.makeComputeCommandEncoder() else {
                 throw OpenGateError.setup("no command encoder")
@@ -206,15 +301,17 @@ public final class RawDeveloper {
             if let e = cmd.error { throw OpenGateError.setup("GPU: \(e)") }
             return (cmd.gpuEndTime - cmd.gpuStartTime) * 1000
         }
-        let all = passes(words: words, luma: luma, chroma: chroma)
+        let all = passes(input, luma: luma, chroma: chroma)
         _ = try run { enc in all.forEach { encode($0, enc) } } // the first frame pays for setting up
         var frames: [Double] = []
         for _ in 0..<rounds { frames.append(try run { enc in all.forEach { encode($0, enc) } }) }
         var order: [String] = []
         var totals: [String: (ms: Double, n: Int, bytes: Int)] = [:]
+        var each = [Double](repeating: 0, count: all.count)
         for round in 0..<rounds {
-            for pass in all {
+            for (i, pass) in all.enumerated() {
                 let ms = try run { encode(pass, $0) }
+                each[i] += ms / Double(rounds)
                 if totals[pass.kernel] == nil { order.append(pass.kernel) }
                 let t = totals[pass.kernel, default: (0, 0, 0)]
                 let bytes = round == 0 ? pass.textures.reduce(0) { $0 + Self.bytes($1) } : 0
@@ -226,15 +323,16 @@ public final class RawDeveloper {
                            let t = totals[k]!
                            return Profile.Kernel(name: k, ms: t.ms / r, dispatches: t.n / rounds, megabytes: Double(t.bytes) / 1e6)
                        },
+                       dispatches: zip(all, each).map { ($0.kernel, $0.grid, $1) },
                        frameMs: frames.reduce(0, +) / r, frameMaxMs: frames.max() ?? 0, rounds: rounds)
     }
 
     private static func bytes(_ t: MTLTexture) -> Int {
         let texel: Int
         switch t.pixelFormat {
-        case .r16Uint: texel = 2
-        case .r32Uint, .r32Float, .rg16Uint: texel = 4
-        case .rgba16Float: texel = 8
+        case .r16Uint, .r16Float: texel = 2
+        case .r32Uint, .r32Float, .rg16Uint, .rg16Float: texel = 4
+        case .rgba16Float, .rg32Float: texel = 8
         case .rgba32Float: texel = 16
         default: texel = 4
         }

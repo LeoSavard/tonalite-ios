@@ -11,6 +11,14 @@
 // Copyright Tonalité contributors
 // Part of Tonalité, by LeoSavard on GitHub: https://github.com/LeoSavard/tonality-editor
 //
+// ---- ingest/hilite_half_px.wgsl
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright 2019 Johannes Hanika (vkdt). WGSL port copyright Tonalité contributors.
+// Ported to WGSL for Tonalité by LeoSavard, from vkdt by hanatos on GitHub: https://github.com/hanatos/vkdt
+// Redistribution and use in source and binary forms, with or without modification, are permitted provided that
+// the conditions of the BSD 2-Clause licence are met; see NOTICE and THIRD_PARTY_NOTICES.md for the full text.
+// Ported from vkdt src/pipe/modules/hilite/half.comp @ 13756b3e18143f0f468b4a0cf34d6e787fcf2819
+//
 // ---- ingest/hilite_half.wgsl
 // SPDX-License-Identifier: BSD-2-Clause
 // Copyright 2019 Johannes Hanika (vkdt). WGSL port copyright Tonalité contributors.
@@ -43,20 +51,11 @@ struct IngestParams {
     type_5 pattern;
 };
 
-uint naga_mod(uint lhs, uint rhs) {
-    return lhs % metal::select(rhs, 1u, rhs == 0u);
-}
-
-uint naga_div(uint lhs, uint rhs) {
-    return lhs / metal::select(rhs, 1u, rhs == 0u);
-}
-
-uint colour_at(
-    metal::uint2 p,
-    type_5 pattern
+metal::uint2 pattern_slot(
+    metal::uint2 p
 ) {
-    uint i = (naga_mod(p.y, 6u) * 6u) + naga_mod(p.x, 6u);
-    return pattern.inner[metal::min(unsigned(naga_div(i, 4u)), 8u)][metal::min(unsigned(naga_mod(i, 4u)), 3u)];
+    uint i = ((p.y % 6u) * 6u) + (p.x % 6u);
+    return metal::uint2(i / 4u, i % 4u);
 }
 
 metal::int2 clamp_px(
@@ -182,6 +181,49 @@ metal::float3 hilite_wb(
     return wb_1;
 }
 
+metal::float4 hilite_half_weighted(
+    metal::float4 rgba_in,
+    float white
+) {
+    metal::float4 rgba_1 = {};
+    rgba_1 = rgba_in;
+    float _e4 = rgba_1.x;
+    float _e6 = rgba_1.y;
+    float _e8 = rgba_1.z;
+    float top_1 = metal::max(_e4, metal::max(_e6, _e8));
+    float _e13 = hilite_weight(top_1 / white);
+    rgba_1.w = (top_1 < white) ? _e13 : 0.0;
+    metal::float4 _e17 = rgba_1;
+    return _e17;
+}
+
+metal::float4 hilite_half_bayer(
+    float w,
+    float z_in,
+    float x_in,
+    float y,
+    float white_1
+) {
+    float z = {};
+    float x = {};
+    z = z_in;
+    x = x_in;
+    float _e7 = x;
+    if (_e7 >= white_1) {
+        float _e9 = z;
+        x = _e9;
+    }
+    float _e10 = z;
+    if (_e10 >= white_1) {
+        float _e12 = x;
+        z = _e12;
+    }
+    float _e13 = x;
+    float _e14 = z;
+    metal::float4 _e20 = hilite_half_weighted(metal::float4(w, (_e13 + _e14) / 2.0, y, 1.0), white_1);
+    return _e20;
+}
+
 float at(
     metal::int2 p_2,
     constant IngestParams& P,
@@ -213,8 +255,6 @@ struct hilite_halfInput {
     float c6_ = {};
     float c7_ = {};
     float c8_ = {};
-    float z = {};
-    float x = {};
     uint _e5 = P.out_size.x;
     if (!((id.x >= _e5))) {
         uint _e14 = P.out_size.y;
@@ -227,7 +267,7 @@ struct hilite_halfInput {
         return;
     }
     metal::int2 ipos = static_cast<metal::int2>(id.xy);
-    float white = P.clip;
+    float white_2 = P.clip;
     uint _e31 = P.sensor;
     if (_e31 == 1u) {
         metal::int2 o = as_type<metal::int2>(as_type<uint>(3) * as_type<metal::uint2>(ipos));
@@ -250,22 +290,22 @@ struct hilite_halfInput {
         float _e84 = at(as_type<metal::int2>(as_type<metal::uint2>(o) + as_type<metal::uint2>(metal::int2(2, 2))), P, cfa);
         c8_ = _e84;
         float _e86 = c1_;
-        if (_e86 >= white) {
+        if (_e86 >= white_2) {
             float _e88 = c7_;
             c1_ = _e88;
         }
         float _e89 = c7_;
-        if (_e89 >= white) {
+        if (_e89 >= white_2) {
             float _e91 = c1_;
             c7_ = _e91;
         }
         float _e92 = c3_;
-        if (_e92 >= white) {
+        if (_e92 >= white_2) {
             float _e94 = c5_;
             c3_ = _e94;
         }
         float _e95 = c5_;
-        if (_e95 >= white) {
+        if (_e95 >= white_2) {
             float _e97 = c3_;
             c5_ = _e97;
         }
@@ -275,7 +315,7 @@ struct hilite_halfInput {
         float _e103 = c6_;
         float _e104 = c8_;
         float maxg = metal::max(metal::max(metal::max(_e98, _e99), _e101), metal::max(_e103, _e104));
-        if (maxg >= white) {
+        if (maxg >= white_2) {
             c0_ = 1.0;
             c2_ = 1.0;
             c4_ = 1.0;
@@ -300,35 +340,19 @@ struct hilite_halfInput {
         float _e145 = c6_;
         float _e147 = c8_;
         rgba.y = ((((_e140 + _e141) + _e143) + _e145) + _e147) / 5.0;
+        metal::float4 _e151 = rgba;
+        metal::float4 _e152 = hilite_half_weighted(_e151, white_2);
+        rgba = _e152;
     } else {
         metal::int2 o_1 = as_type<metal::int2>(as_type<uint>(2) * as_type<metal::uint2>(ipos));
-        float _e153 = at(o_1, P, cfa);
-        float _e158 = at(as_type<metal::int2>(as_type<metal::uint2>(o_1) + as_type<metal::uint2>(metal::int2(1, 0))), P, cfa);
-        z = _e158;
-        float _e164 = at(as_type<metal::int2>(as_type<metal::uint2>(o_1) + as_type<metal::uint2>(metal::int2(0, 1))), P, cfa);
-        x = _e164;
+        float _e155 = at(o_1, P, cfa);
+        float _e160 = at(as_type<metal::int2>(as_type<metal::uint2>(o_1) + as_type<metal::uint2>(metal::int2(1, 0))), P, cfa);
+        float _e165 = at(as_type<metal::int2>(as_type<metal::uint2>(o_1) + as_type<metal::uint2>(metal::int2(0, 1))), P, cfa);
         float _e170 = at(as_type<metal::int2>(as_type<metal::uint2>(o_1) + as_type<metal::uint2>(metal::int2(1, 1))), P, cfa);
-        float _e171 = x;
-        if (_e171 >= white) {
-            float _e173 = z;
-            x = _e173;
-        }
-        float _e174 = z;
-        if (_e174 >= white) {
-            float _e176 = x;
-            z = _e176;
-        }
-        float _e177 = x;
-        float _e178 = z;
-        rgba = metal::float4(_e153, (_e177 + _e178) / 2.0, _e170, 1.0);
+        metal::float4 _e171 = hilite_half_bayer(_e155, _e160, _e165, _e170, white_2);
+        rgba = _e171;
     }
-    float _e185 = rgba.x;
-    float _e187 = rgba.y;
-    float _e189 = rgba.z;
-    float top_1 = metal::max(_e185, metal::max(_e187, _e189));
-    float _e194 = hilite_weight(top_1 / white);
-    rgba.w = (top_1 < white) ? _e194 : 0.0;
-    metal::float4 _e199 = rgba;
-    dst.write(_e199, metal::uint2(ipos));
+    metal::float4 _e173 = rgba;
+    dst.write(_e173, metal::uint2(ipos));
     return;
 }

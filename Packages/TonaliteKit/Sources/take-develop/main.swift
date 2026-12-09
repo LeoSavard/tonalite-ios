@@ -9,9 +9,20 @@
 //       the developed frame before the output (camera RGB and clip coverage), as 32-bit floats, for parity
 //   opengate-develop profile <frameNNNN.data.bin> <frameNNNN.json>
 //       GPU time of a frame in one command buffer, and of each pass in a command buffer of its own
+//   opengate-develop planes <frameNNNN.data.bin> <frameNNNN.json> <out.p010>
+//       the developed frame's P010 planes (luma, then chroma) as they go to the encoder, for comparisons
 //   opengate-develop movie <frameNNNN.json> <out.mov> [--fps 60] [--mbps 150] [--frames n] [--clip c] [--exposure stops]
 //                          [--rotate degrees]
 //       'btp2' frames on standard input (bytesPerRow × height bytes each, described by the JSON) → HEVC Main 10 HLG
+//
+// --half pyramid,rcd,mosaic|all: those intermediates in 16-bit floats (RawDeveloper.HalfFloats), for comparison.
+//
+// --schedule passes|tiles: Tonalité's ingest as its own passes, or (the default) in fewer passes that work a tile at a
+// time in workgroup memory (RawDeveloper.Schedule), which give the same developed frame.
+//
+// --sensels black:white: the frames (in the file, or on standard input) are a decoded ProRes RAW frame's whole mosaic
+// instead, width × height little-endian 16-bit sensels at those levels (256:65520 from the clean decoder for the main
+// camera); the JSON still gives the size, the colour matrix and the gain.
 
 import Accelerate
 import CoreVideo
@@ -35,7 +46,32 @@ let exposure = option("--exposure").flatMap(Float.init) ?? 0
 let fps = option("--fps").flatMap(Int.init) ?? 60
 let mbps = option("--mbps").flatMap(Double.init) ?? 150
 let maxFrames = option("--frames").flatMap(Int.init) ?? Int.max
+let each = args.contains("--each")
+args.removeAll { $0 == "--each" }
+let halfFloats: RawDeveloper.HalfFloats = option("--half").map { s in
+    s.split(separator: ",").reduce(into: []) { set, name in
+        switch name {
+        case "pyramid": set.insert(.pyramid)
+        case "rcd": set.insert(.rcd)
+        case "mosaic": set.insert(.mosaic)
+        case "all": set.formUnion(.all)
+        default: fail("--half takes pyramid, rcd, mosaic or all, separated by commas")
+        }
+    }
+} ?? []
 let rotate = option("--rotate").flatMap(Int.init) ?? 0
+let schedule: RawDeveloper.Schedule = option("--schedule").map { s in
+    switch s {
+    case "passes": return .passes
+    case "tiles": return .tiles
+    default: fail("--schedule takes passes or tiles")
+    }
+} ?? .tiles
+let sensels: (black: Float, white: Float)? = option("--sensels").map { s in
+    let l = s.split(separator: ":").compactMap { Float($0) }
+    guard l.count == 2, l[0] < l[1] else { fail("--sensels takes black:white, as 256:65520") }
+    return (l[0], l[1])
+}
 
 guard let device = MTLCreateSystemDefaultDevice() else { fail("no Metal device") }
 let kernels: Kernels
@@ -44,31 +80,51 @@ do { kernels = try Kernels(device: device) } catch { fail("kernels: \(error)") }
 func developer(_ json: String) -> RawDeveloper {
     do {
         let frame = try Btp2Frame(dumpDescription: Data(contentsOf: URL(fileURLWithPath: json)))
-        let d = try RawDeveloper(kernels: kernels, frame: frame)
+        let d = try RawDeveloper(kernels: kernels, frame: frame, halfFloats: halfFloats)
+        if let sensels { (d.frame.black, d.frame.white) = sensels }
         if let clip { d.clip = clip }
+        d.schedule = schedule
         d.exposure = exposure
         return d
     } catch { fail("\(json): \(error)") }
 }
 
-/// The frame's rows as 32-bit words, for the unpacking kernel.
-func wordsTexture(_ f: Btp2Frame) -> MTLTexture {
-    let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r32Uint, width: f.wordsPerRow, height: f.height, mipmapped: false)
+/// The bytes of a frame in a file or on standard input.
+func frameBytes(_ f: Btp2Frame) -> Int { sensels == nil ? f.bytesPerRow * f.height : f.width * f.height * 2 }
+
+/// Where a frame's bytes go on the GPU: its rows as 32-bit words, for the unpacking kernel, or (--sensels) the
+/// sensels from the frame's origin on.
+func inputTexture(_ dev: RawDeveloper) -> MTLTexture {
+    let f = dev.frame
+    let (format, w, h): (MTLPixelFormat, Int, Int) = sensels == nil ? (.r32Uint, f.wordsPerRow, f.height) : (.r16Uint, dev.width, dev.height)
+    let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: w, height: h, mipmapped: false)
     d.usage = [.shaderRead]
     d.storageMode = .managed
     guard let t = device.makeTexture(descriptor: d) else { fail("no texture") }
     return t
 }
 
-func develop(_ dev: RawDeveloper, _ words: MTLTexture, _ bytes: Data, into pb: CVPixelBuffer) -> Double {
-    let f = dev.frame
-    bytes.withUnsafeBytes {
-        words.replace(region: MTLRegionMake2D(0, 0, f.wordsPerRow, f.height), mipmapLevel: 0, withBytes: $0.baseAddress!, bytesPerRow: f.bytesPerRow)
+/// Copies a frame's bytes into `t` (from `inputTexture`) and says how the developer reads them.
+func fill(_ t: MTLTexture, _ bytes: Data, _ f: Btp2Frame) -> RawDeveloper.Input {
+    precondition(bytes.count >= frameBytes(f))
+    bytes.withUnsafeBytes { b in
+        if sensels == nil {
+            t.replace(region: MTLRegionMake2D(0, 0, f.wordsPerRow, f.height), mipmapLevel: 0, withBytes: b.baseAddress!, bytesPerRow: f.bytesPerRow)
+        } else {
+            let rowBytes = f.width * 2
+            t.replace(region: MTLRegionMake2D(0, 0, t.width, t.height), mipmapLevel: 0,
+                      withBytes: b.baseAddress! + f.origin.y * rowBytes + f.origin.x * 2, bytesPerRow: rowBytes)
+        }
     }
+    return sensels == nil ? .btp2(t) : .sensels(t)
+}
+
+func develop(_ dev: RawDeveloper, _ texture: MTLTexture, _ bytes: Data, into pb: CVPixelBuffer) -> Double {
+    let input = fill(texture, bytes, dev.frame)
     let planes: (luma: MTLTexture, chroma: MTLTexture)
     do { planes = try HLG.planes(of: pb, device: device) } catch { fail("\(error)") }
     guard let cmd = kernels.queue.makeCommandBuffer() else { fail("no command buffer") }
-    dev.encode(cmd, words: words, luma: planes.luma, chroma: planes.chroma)
+    dev.encode(cmd, input, luma: planes.luma, chroma: planes.chroma)
     // The planes are the IOSurface's: bring the GPU's writes back to it.
     if let blit = cmd.makeBlitCommandEncoder() {
         blit.synchronize(resource: planes.luma)
@@ -85,17 +141,12 @@ func makeBuffer(_ w: Int, _ h: Int) -> CVPixelBuffer {
     do { return try HLG.makeBuffer(width: w, height: h) } catch { fail("\(error)") }
 }
 
-/// A dump's frame, in a words texture of its own.
-func load(_ bin: String, _ dev: RawDeveloper) -> MTLTexture {
+/// A frame from a file, in a texture of its own.
+func load(_ bin: String, _ dev: RawDeveloper) -> RawDeveloper.Input {
     let bytes: Data
     do { bytes = try Data(contentsOf: URL(fileURLWithPath: bin)) } catch { fail("\(error)") }
-    let f = dev.frame
-    guard bytes.count >= f.bytesPerRow * f.height else { fail("\(bin) is too short") }
-    let words = wordsTexture(f)
-    bytes.withUnsafeBytes {
-        words.replace(region: MTLRegionMake2D(0, 0, f.wordsPerRow, f.height), mipmapLevel: 0, withBytes: $0.baseAddress!, bytesPerRow: f.bytesPerRow)
-    }
-    return words
+    guard bytes.count >= frameBytes(dev.frame) else { fail("\(bin) is too short") }
+    return fill(inputTexture(dev), bytes, dev.frame)
 }
 
 switch args.first {
@@ -104,11 +155,11 @@ case "still":
     let dev = developer(args[2])
     let bytes: Data
     do { bytes = try Data(contentsOf: URL(fileURLWithPath: args[1])) } catch { fail("\(error)") }
-    guard bytes.count >= dev.frame.bytesPerRow * dev.frame.height else { fail("\(args[1]) is too short") }
-    let words = wordsTexture(dev.frame)
+    guard bytes.count >= frameBytes(dev.frame) else { fail("\(args[1]) is too short") }
+    let texture = inputTexture(dev)
     let pb = makeBuffer(dev.outputWidth, dev.outputHeight)
     var times: [Double] = []
-    for _ in 0..<5 { times.append(develop(dev, words, bytes, into: pb)) }
+    for _ in 0..<5 { times.append(develop(dev, texture, bytes, into: pb)) }
     do {
         try HLG.writeStill(pb, heic: URL(fileURLWithPath: args[3] + ".heic"), png: URL(fileURLWithPath: args[3] + ".png"), rotation: rotate)
     } catch { fail("\(error)") }
@@ -116,15 +167,18 @@ case "still":
 case "profile":
     guard args.count == 3 else { fail("usage: opengate-develop profile <frame.data.bin> <frame.json>") }
     let dev = developer(args[2])
-    let words = load(args[1], dev)
+    let input = load(args[1], dev)
     let planes: (luma: MTLTexture, chroma: MTLTexture)
     do { planes = try HLG.planes(of: makeBuffer(dev.outputWidth, dev.outputHeight), device: device) } catch { fail("\(error)") }
     let p: RawDeveloper.Profile
-    do { p = try dev.profile(words: words, luma: planes.luma, chroma: planes.chroma) } catch { fail("\(error)") }
+    do { p = try dev.profile(input, luma: planes.luma, chroma: planes.chroma) } catch { fail("\(error)") }
     func row(_ name: String, _ text: String) { print(name.padding(toLength: 18, withPad: " ", startingAt: 0) + text) }
     for k in p.kernels {
         row(k.name, String(format: "%6.2f ms %6.0f MB %5.0f GB/s  (%d dispatch%@)", k.ms, k.megabytes, k.megabytes / k.ms,
                            k.dispatches, k.dispatches == 1 ? "" : "es"))
+    }
+    if each {
+        for d in p.dispatches { row("  " + d.kernel, String(format: "%6.2f ms  %d × %d", d.ms, d.grid.0, d.grid.1)) }
     }
     let mb = p.kernels.reduce(0) { $0 + $1.megabytes }
     row("sum", String(format: "%6.2f ms %6.0f MB  pass by pass", p.kernels.reduce(0) { $0 + $1.ms }, mb))
@@ -132,11 +186,11 @@ case "profile":
 case "rgb":
     guard args.count == 4 else { fail("usage: opengate-develop rgb <frame.data.bin> <frame.json> <out.f32>") }
     let dev = developer(args[2])
-    let words = load(args[1], dev)
+    let input = load(args[1], dev)
     let rowBytes = dev.width * 8
     guard let cmd = kernels.queue.makeCommandBuffer(),
           let out = device.makeBuffer(length: rowBytes * dev.height, options: .storageModeShared) else { fail("no buffer") }
-    dev.encode(cmd, words: words, luma: nil, chroma: nil)
+    dev.encode(cmd, input, luma: nil, chroma: nil)
     if let blit = cmd.makeBlitCommandEncoder() {
         blit.copy(from: dev.rgb, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),
                   sourceSize: MTLSize(width: dev.width, height: dev.height, depth: 1),
@@ -155,17 +209,35 @@ case "rgb":
     }
     do { try floats.withUnsafeBytes { try Data($0).write(to: URL(fileURLWithPath: args[3])) } } catch { fail("\(error)") }
     print("\(dev.width)×\(dev.height) RGBA, clip \(dev.clip), GPU \(String(format: "%.1f", (cmd.gpuEndTime - cmd.gpuStartTime) * 1000)) ms")
+case "planes":
+    // The P010 planes as developed, luma then chroma, rows packed, little-endian 16-bit codes (the 10 bits on top).
+    guard args.count == 4 else { fail("usage: opengate-develop planes <frame.data.bin> <frame.json> <out.p010>") }
+    let dev = developer(args[2])
+    let bytes: Data
+    do { bytes = try Data(contentsOf: URL(fileURLWithPath: args[1])) } catch { fail("\(error)") }
+    guard bytes.count >= frameBytes(dev.frame) else { fail("\(args[1]) is too short") }
+    let pb = makeBuffer(dev.outputWidth, dev.outputHeight)
+    _ = develop(dev, inputTexture(dev), bytes, into: pb)
+    CVPixelBufferLockBaseAddress(pb, .readOnly)
+    var out = Data()
+    for p in 0..<2 {
+        let base = CVPixelBufferGetBaseAddressOfPlane(pb, p)!, stride = CVPixelBufferGetBytesPerRowOfPlane(pb, p)
+        let row = CVPixelBufferGetWidthOfPlane(pb, p) * (p == 0 ? 2 : 4)
+        for y in 0..<CVPixelBufferGetHeightOfPlane(pb, p) { out.append(Data(bytes: base + y * stride, count: row)) }
+    }
+    CVPixelBufferUnlockBaseAddress(pb, .readOnly)
+    do { try out.write(to: URL(fileURLWithPath: args[3])) } catch { fail("\(error)") }
+    print("\(dev.outputWidth)×\(dev.outputHeight) P010")
 case "movie":
     guard args.count == 3 else { fail("usage: opengate-develop movie <frame.json> <out.mov>") }
     let dev = developer(args[1])
-    let f = dev.frame
-    let size = f.bytesPerRow * f.height
+    let size = frameBytes(dev.frame)
     let writer: HLGMovieWriter
     do {
         writer = try HLGMovieWriter(url: URL(fileURLWithPath: args[2]), width: dev.outputWidth, height: dev.outputHeight, fps: fps,
                                     bitsPerSecond: Int(mbps * 1e6), realTime: false, rotation: rotate)
     } catch { fail("\(error)") }
-    let words = wordsTexture(f)
+    let texture = inputTexture(dev)
     let stdin = FileHandle.standardInput
     var n = 0, gpu = 0.0
     let t0 = Date()
@@ -175,7 +247,7 @@ case "movie":
         if bytes.count < size { break }
         do {
             let pb = try writer.makeBuffer()
-            gpu += develop(dev, words, bytes, into: pb)
+            gpu += develop(dev, texture, bytes, into: pb)
             try writer.append(pb, index: n)
         } catch { fail("frame \(n): \(error)") }
         n += 1
@@ -184,5 +256,5 @@ case "movie":
     do { try writer.finish() } catch { fail("\(error)") }
     print(String(format: "%d frames, %.1f s; GPU %.1f ms a frame", n, Date().timeIntervalSince(t0), gpu / Double(max(n, 1))))
 default:
-    fail("usage: opengate-develop still|rgb|profile|movie …")
+    fail("usage: opengate-develop still|rgb|planes|profile|movie …")
 }
