@@ -9,7 +9,8 @@ they show up in Apple's Photos app and can be reverted at any time.
 ## Requirements
 
 - iPhone with iOS 26 or later (iPhone 11 and newer).
-- To build: Xcode 26 on a Mac.
+- To build: Xcode 26 on a Mac. To run it on your own iPhone, put your Apple developer team in
+  `App/Signing.local.xcconfig` (`DEVELOPMENT_TEAM = …`; git ignores it, see `App/Signing.xcconfig`).
 
 ## Layout
 

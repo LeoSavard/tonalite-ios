@@ -14,3 +14,5 @@ Package.resolved
 .DS_Store
 # Machine-specific notes for Claude (not shared)
 CLAUDE.local.md
+# Signing: each developer's own team (App/Signing.xcconfig)
+App/Signing.local.xcconfig

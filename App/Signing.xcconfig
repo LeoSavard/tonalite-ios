@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: Apache-2.0
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+// Signing for a build on your own device. The Apple developer team stays out of the repository (the owner's choice,
+// 2026-12-09): put it in Signing.local.xcconfig, next to this file, which git ignores:
+//
+//     DEVELOPMENT_TEAM = <your team ID>
+//
+// Without that file, builds for the simulator still work; a device build asks for a team.
+
+#include? "Signing.local.xcconfig"
