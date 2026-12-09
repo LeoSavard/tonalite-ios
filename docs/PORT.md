@@ -36,7 +36,7 @@ SwiftUI.*
 | `lib/editor/StatusLine.svelte`, `save-status.ts` | `ContentView.swift`, `EditorModel.status` | "Unsaved", "Saving…", "Saved". |
 | `lib/surfaces/phone/OnPhoto.svelte` | `ContentView.swift` (`onPhoto`) | The column (photo alone, histogram, loupe, View) and the histogram beside it. |
 | `lib/surfaces/phone/ToolSheet.svelte` | `ToolSheet` (`ContentView.swift`) | Tabs, the hand's scrolling strip, the resizable sheet. |
-| `lib/surfaces/phone/ToolStrip.svelte` | `ToolStrip` (`ContentView.swift`) | Rendering, Light, Colour, Effects, History. The other groups come with their tools. |
+| `lib/surfaces/phone/ToolStrip.svelte` | `ToolStrip` (`ContentView.swift`) | Rendering, Light, Colour, Effects, History. The other groups come with their tools. Upright, a row that fits sits against the hand's edge (the owner's note, 2026-12-09; the app's own: the web's nine groups never fit a phone, so its row always scrolls). |
 | `EditorSurface.svelte` (`setClean`) | `ContentView.setClean` | The tools come back as they were. |
 | `lib/editor/ViewControls.svelte` | `ViewSheet.swift` | Split against the version compared (as shot or any version, chosen in View or History), the camera's rendering beside the edit for a RAW, Match the camera, output space. Missing: focus peaking, soft proof, AF point. |
 | `lib/editor/viewport.ts`, the photo's gestures in `editor.svelte.ts`, the zoom readout in `PhotoView.svelte` | TonaliteKit `Render/Viewport.swift`, `PhotoGestures.swift` | Pinch (fit to 16×), a finger pans while zoomed, double tap 100 % and back, the "N %" readout. Like the web, zoom enlarges the editing preview; the loupe shows full resolution. Press and hold shows the version compared (as shot unless another is chosen). Missing: the wheel (no wheel on a phone). |

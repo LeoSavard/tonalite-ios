@@ -3,7 +3,8 @@
 // The owner's notes from the iPhone, 2026-12-08, each as the owner met it: a swipe over the controls scrolls them;
 // fine mode ends when something else is touched; the tone pad's numbers take typing and the pad has a fine mode; View
 // splits the edit against another version and shows the camera's rendering beside it; History is a tree; Home opens
-// from Photos and from Files; the left hand puts the tools on the left on its side; colour film is in Effects.
+// from Photos and from Files; the left hand puts the tools on the left on its side; colour film is in Effects; and
+// (2026-12-09) upright, the tool strip's row sits against the hand's edge.
 // TONALITE_CRAWL_PHOTOS: the first photo any, and a RAW among them for what only a RAW has.
 
 import XCTest
@@ -262,8 +263,28 @@ final class OwnerNotes: XCTestCase {
         app.buttons["Cancel"].tap()
     }
 
+    /// Settings → Hand, right-handed: upright, the tool strip's row sits against the right edge, where the thumb is
+    /// (the owner's note, 2026-12-09).
+    @MainActor
+    func testStripOnTheRightHandsEdge() throws {
+        let launched = XCUIApplication()
+        launched.launch()
+        XCTAssertTrue(launched.buttons["Settings"].waitForExistence(timeout: 30))
+        launched.buttons["Settings"].tap()
+        let right = launched.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Right-handed'")).firstMatch
+        XCTAssertTrue(right.waitForExistence(timeout: 5))
+        right.tap()
+        launched.terminate()
+        let app = try open()
+        XCTAssertTrue(app.buttons["group.history"].waitForExistence(timeout: 10))
+        let edge = app.windows.firstMatch.frame.maxX
+        XCTAssertGreaterThan(app.buttons["group.history"].frame.maxX, edge - 1, "the row ends at the right edge")
+        XCTAssertGreaterThan(app.buttons["group.rendering"].frame.minX, 40, "and leaves the left")
+        shot("right-handed, upright")
+    }
+
     /// Settings → Hand: Left-handed on the left, Right-handed on the right; left-handed, the tools are on the left on
-    /// its side.
+    /// its side, and upright the tool strip's row against the left edge.
     @MainActor
     func testLeftHandOnItsSide() throws {
         let app = XCUIApplication()
@@ -287,6 +308,12 @@ final class OwnerNotes: XCTestCase {
             }
         }
         let app2 = try open()
+        // Upright, the tool strip's row sits against the left edge.
+        XCTAssertTrue(app2.buttons["group.rendering"].waitForExistence(timeout: 10))
+        XCTAssertLessThan(app2.buttons["group.rendering"].frame.minX, 1, "left-handed, the row starts at the left edge")
+        XCTAssertLessThan(
+            app2.buttons["group.history"].frame.maxX, app2.windows.firstMatch.frame.maxX - 40, "and leaves the right")
+        shot("left-handed, upright")
         XCUIDevice.shared.orientation = .landscapeLeft
         RunLoop.current.run(until: Date().addingTimeInterval(2))
         shot("left-handed, on its side")

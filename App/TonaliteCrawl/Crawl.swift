@@ -423,7 +423,8 @@ final class Crawler {
         }
     }
 
-    /// Each slider dragged a quarter of the way, back, then double-tapped to its default.
+    /// Each slider dragged a quarter of the way (the other way at the end of its range), back, then double-tapped to
+    /// its default.
     private func sliders(in at: String) {
         let ids = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'slider.'"))
             .allElementsBoundByIndex.map(\.identifier)
@@ -442,9 +443,17 @@ final class Crawler {
                 alive("\(at): \(id)")
                 continue
             }
-            let moved = slider.value as? String
+            var moved = slider.value as? String
+            var back = -slider.frame.width * 0.25
+            if moved == before {
+                // At the top of its range already (a default can be the end, as Out-of-gamut colour's 100 is for an
+                // edit stored before Clip was the start): the other way.
+                track.press(forDuration: 0.02, thenDragTo: track.withOffset(CGVector(dx: back, dy: 0)))
+                moved = slider.value as? String
+                back = -back
+            }
             if moved == before { problem(at, "slider", "\(slider.label) did not move (\(before ?? "?"))") }
-            track.press(forDuration: 0.02, thenDragTo: track.withOffset(CGVector(dx: -slider.frame.width * 0.25, dy: 0)))
+            track.press(forDuration: 0.02, thenDragTo: track.withOffset(CGVector(dx: back, dy: 0)))
             track.doubleTap()
             alive("\(at): \(slider.label)")
         }
@@ -463,7 +472,19 @@ final class Crawler {
         for label in labels.prefix(12) {
             let b = app.buttons[label].firstMatch
             guard b.exists, b.isHittable else { continue }
+            // Scrolled partly under the strip: brought up first, or the tap lands on the group there (History, at
+            // the right hand's edge).
+            let strip = app.buttons["group.rendering"]
+            let upright = strip.exists && strip.frame.minY > app.windows.firstMatch.frame.height / 2
+            if upright, b.frame.midY > strip.frame.minY - 2, !reach(b) {
+                problem(at, "choice", "“\(label)” could not be reached")
+                continue
+            }
             press(b)
+            // A value opened for typing: submit it as it stands, as a person does before the next control. With the
+            // keyboard up the sheet is squeezed and the strip rides above it, so the next control can sit under the
+            // strip, which would take the tap.
+            if app.keyboards.count > 0 { app.typeText("\n") }
             dismissAlerts()
             alive("\(at): \(label)")
         }

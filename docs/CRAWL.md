@@ -36,8 +36,9 @@ audit.
 
 1. **Pages:** Home and Settings, upright and on their side; every choice in Settings, then back as it was; every
    glossary entry.
-2. **Each photo:** the time to the first picture; every group of the strip and every tab; every slider dragged, back,
-   then double-tapped to its default (scrolling the sheet to reach it); every choice; undo and redo in bursts; the
+2. **Each photo:** the time to the first picture; every group of the strip and every tab; every slider dragged (the
+   other way at the end of its range), back, then double-tapped to its default (scrolling the sheet to reach it); every
+   choice, brought up from under the strip first, a value opened for typing submitted as it stands; undo and redo in bursts; the
    histogram and the loupe; the photo alone and back; View; Export (a JPEG, then Add to Photos is not pressed);
    away and back; on its side; back to Home.
 3. **After every step:** the app still running (relaunched if not, and counted), no alert left open, and a
@@ -73,4 +74,5 @@ The crawler finds controls by what VoiceOver reads and by accessibility identifi
 - Its own bugs: the switch knob of a named toggle taken for a nameless switch; a drag that started on the strip bar
   and scrolled nothing, then one that flung past; sliders visited in the tree's order, so Grading's lower ones were
   scrolled out of the lazy grid before their turn; a slider half under the tabs, whose drag chose a tab; a tap on a button that had stopped being tappable, which ended
-  the walk; five seconds for the Glossary's first page, which starts WebKit (6.6 s on this Mac's simulator).
+  the walk; choices tapped while partly under the strip, or with the keyboard still up, which opened History once
+  the strip sat at the right hand's edge; a slider at the top of its range taken for one that didn't move; five seconds for the Glossary's first page, which starts WebKit (6.6 s on this Mac's simulator).

@@ -16,7 +16,7 @@
 //   │ Temperature          5200 K  │  that scrolls them (Settings → Hand)
 //   │ ━━━━━━━━━━━●━━━━━━━━━━━━━━  ┃ │
 //   ├──────────────────────────────┤
-//   │  ☀ Light   ◎ Colour          │  the tool strip, 60
+//   │          ☀ Light   ◎ Colour  │  the tool strip, 60, against the hand's edge (Settings → Hand)
 //   └──────────────────────────────┘
 //
 // On its side: the photo, then a column with the bar and the sheet, then the strip as a column at the edge; the other
@@ -570,7 +570,8 @@ struct ToolSheet: View {
     }
 }
 
-/// The tool strip: one entry per group; tapping the open group's hides its sheet.
+/// The tool strip: one entry per group; tapping the open group's hides its sheet. Upright, the row sits against the
+/// hand's edge; on its side, the column is at the hand's edge (`ContentView.editor`).
 struct ToolStrip: View {
     @Binding var tool: Tool
     @Binding var toolsHidden: Bool
@@ -615,7 +616,10 @@ struct ToolStrip: View {
                     .frame(width: Metrics.stripItem)
                     .background(Color.strip.ignoresSafeArea())
             } else {
+                // Against the hand's edge (Settings → Hand), where the thumb is: the owner's note, 2026-12-09. Only
+                // a row that fits moves; a longer one scrolls from its first group, as the web's nine do.
                 ScrollView(.horizontal) { HStack(spacing: 0) { items } }
+                    .defaultScrollAnchor(AppSettings.shared.hand == .left ? .leading : .trailing, for: .alignment)
                     .frame(height: Metrics.strip)
                     .background(Color.strip.ignoresSafeArea(edges: .bottom))
             }
