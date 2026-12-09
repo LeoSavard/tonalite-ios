@@ -8,8 +8,12 @@
 // The first run (2026-12-09) gave about 600 million pixels a second at every size (47 fps at 4224 × 3024, 71 at
 // 3840 × 2160), below what the phone's own 4K 120 fps recording needs. So each size is also tried in real-time mode,
 // with speed put before quality, and as two sessions at once (a second engine would double the total).
+//
+// Then every codec test 4 offers (OpenGateKit's `Codec`), at the developed output's size, as fast as it goes and in
+// real-time mode: what each costs the encoder, and the data rate it makes from the same frames.
 
 import CoreMedia
+import OpenGateKit
 import QuartzCore
 import CoreVideo
 import Foundation
@@ -51,37 +55,63 @@ enum EncoderTest {
             }
         }
         try Json.write(["hevcMain10": results], to: dir.appendingPathComponent("encoder.json"))
+        var codecs: [[String: Any]] = []
+        let (w, h) = (4216, 3016)
+        for codec in Codec.allCases {
+            for mode in modes.prefix(2) {
+                let r = encode(width: w, height: h, frames: 120, mode: mode, codec: codec)
+                codecs.append(["codec": codec.rawValue, "mode": mode.name, "result": r])
+                say("\(codec.label) \(w)×\(h), \(mode.name): \(r["result"]!)")
+                try Json.write(["hevcMain10": results, "codecs": codecs], to: dir.appendingPathComponent("encoder.json"))
+            }
+        }
         say("wrote encoder.json")
     }
 
-    static func encode(width w: Int, height h: Int, frames: Int, mode: Mode) -> [String: Any] {
-        var out: [String: Any] = ["width": w, "height": h]
-        let spec = [kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder: true] as CFDictionary
+    static func encode(width w: Int, height h: Int, frames: Int, mode: Mode, codec: Codec = .hevc) -> [String: Any] {
+        var out: [String: Any] = ["width": w, "height": h, "codec": codec.rawValue]
+        var spec = [kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder: true] as CFDictionary
         let attrs = [
-            kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange,
+            kCVPixelBufferPixelFormatTypeKey: codec.chroma.pixelFormat,
             kCVPixelBufferWidthKey: w, kCVPixelBufferHeightKey: h,
             kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary,
         ] as CFDictionary
         var session: VTCompressionSession?
-        let st = VTCompressionSessionCreate(allocator: nil, width: Int32(w), height: Int32(h), codecType: kCMVideoCodecType_HEVC,
-                                            encoderSpecification: spec, imageBufferAttributes: attrs, compressedDataAllocator: nil,
-                                            outputCallback: nil, refcon: nil, compressionSessionOut: &session)
+        func create() -> OSStatus {
+            VTCompressionSessionCreate(allocator: nil, width: Int32(w), height: Int32(h), codecType: codec.codecType,
+                                       encoderSpecification: spec, imageBufferAttributes: attrs, compressedDataAllocator: nil,
+                                       outputCallback: nil, refcon: nil, compressionSessionOut: &session)
+        }
+        var st = create()
         out["createStatus"] = st
+        var hardware = true
+        if st != noErr, !codec.isHEVC {
+            // ProRes without the hardware requirement: the phone may encode it some other way; the result says so.
+            spec = [:] as CFDictionary
+            st = create()
+            out["createStatusWithoutHardware"] = st
+            hardware = false
+        }
         guard st == noErr, let s = session else {
-            out["result"] = "no hardware session (status \(st))"
+            out["result"] = "no session (status \(st))"
             return out
         }
+        var usingHardware: Unmanaged<CFTypeRef>?
+        VTSessionCopyProperty(s, key: kVTCompressionPropertyKey_UsingHardwareAcceleratedVideoEncoder, allocator: nil, valueOut: &usingHardware)
+        out["usingHardware"] = (usingHardware?.takeRetainedValue() as? Bool) ?? hardware
         defer { VTCompressionSessionInvalidate(s) }
         func set(_ k: CFString, _ v: CFTypeRef) -> OSStatus { VTSessionSetProperty(s, key: k, value: v) }
-        out["profileStatus"] = set(kVTCompressionPropertyKey_ProfileLevel, kVTProfileLevel_HEVC_Main10_AutoLevel)
+        if let profile = codec.profileLevel { out["profileStatus"] = set(kVTCompressionPropertyKey_ProfileLevel, profile) }
         out["realTimeStatus"] = set(kVTCompressionPropertyKey_RealTime, mode.realTime ? kCFBooleanTrue : kCFBooleanFalse)
         if mode.speedOverQuality {
             out["speedOverQualityStatus"] = set(kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality, kCFBooleanTrue)
         }
-        _ = set(kVTCompressionPropertyKey_AllowFrameReordering, kCFBooleanFalse)
         _ = set(kVTCompressionPropertyKey_ExpectedFrameRate, 60 as CFNumber)
-        _ = set(kVTCompressionPropertyKey_AverageBitRate, 150_000_000 as CFNumber)
-        _ = set(kVTCompressionPropertyKey_MaxKeyFrameInterval, 60 as CFNumber)
+        if codec.isHEVC {
+            _ = set(kVTCompressionPropertyKey_AllowFrameReordering, kCFBooleanFalse)
+            _ = set(kVTCompressionPropertyKey_AverageBitRate, 150_000_000 as CFNumber)
+            _ = set(kVTCompressionPropertyKey_MaxKeyFrameInterval, 60 as CFNumber)
+        }
         out["prepareStatus"] = VTCompressionSessionPrepareToEncodeFrames(s)
         guard let pool = VTCompressionSessionGetPixelBufferPool(s) else {
             out["result"] = "no pixel buffer pool"
@@ -120,7 +150,9 @@ enum EncoderTest {
         out["seconds"] = dt
         out["fps"] = fps
         out["mbitPerSecondAt60"] = encoded > 0 ? Double(bytes) * 8 / Double(encoded) * 60 / 1e6 : 0
-        out["result"] = String(format: "%d frames in %.2f s = %.1f fps (hardware), %d failures", encoded, dt, fps, failures)
+        out["result"] = String(format: "%d frames in %.2f s = %.1f fps (%@), %.0f Mbit/s at 60 fps, %d failures", encoded, dt, fps,
+                               (out["usingHardware"] as? Bool) == false ? "software" : "hardware",
+                               (out["mbitPerSecondAt60"] as? Double) ?? 0, failures)
         return out
     }
 

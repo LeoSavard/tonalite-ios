@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Part of Tonalité NLE, by LeoSavard on GitHub.
 //
-// The lab's state: the output folder (kept as a security-scoped bookmark), the log, and the three tests.
+// The lab's state: the output folder (kept as a security-scoped bookmark), the log, the tests, and the sweeps that
+// record test 4 under one setting after another.
 
 import AVFoundation
 import Foundation
@@ -34,12 +35,13 @@ final class Lab: ObservableObject {
         say("output folder: \(url.path)")
     }
 
-    /// A new folder for one run, in the output folder: run-<date>-<what>.
-    func runFolder(_ what: String) throws -> URL {
-        let base = output ?? FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+    /// A new folder for one run, in the output folder (or in `parent`): run-<date>-<what>.
+    func runFolder(_ what: String, in parent: URL? = nil) throws -> URL {
+        let base = parent ?? output ?? FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         let f = DateFormatter()
         f.dateFormat = "yyyyMMdd-HHmmss"
-        let dir = base.appendingPathComponent("run-\(f.string(from: Date()))-\(what)")
+        let name = what.map { $0.isLetter || $0.isNumber || $0 == "-" ? $0 : "-" }
+        let dir = base.appendingPathComponent("run-\(f.string(from: Date()))-\(String(name))")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }
@@ -56,7 +58,8 @@ final class Lab: ObservableObject {
                 let dir = try self.runFolder(what)
                 self.say("== \(what) → \(dir.lastPathComponent)")
                 try body(dir)
-                try? self.log.write(to: dir.appendingPathComponent("log.txt"), atomically: true, encoding: .utf8)
+                let text = DispatchQueue.main.sync { self.log }
+                try? text.write(to: dir.appendingPathComponent("log.txt"), atomically: true, encoding: .utf8)
             } catch {
                 self.say("FAILED: \(error)")
             }
@@ -72,10 +75,47 @@ final class Lab: ObservableObject {
         run("encoder") { dir in try EncoderTest.run(to: dir, say: self.say) }
     }
 
-    func record(fps: Int, seconds: Int, megabits: Int) {
-        run("record\(fps)") { dir in
-            try Record(dir: dir, fps: fps, seconds: seconds, megabits: megabits, say: self.say).run()
+    func record(_ settings: RecordSettings) {
+        run("record-\(settings.tag)") { dir in
+            try Record(dir: dir, settings: settings, say: self.say).run()
         }
+    }
+
+    /// Test 4 under each of a sweep's settings, one take after another in a folder of their own, cooling down between
+    /// them. A take that fails is logged and the sweep goes on.
+    func sweep(_ sweep: Sweep, from base: RecordSettings) {
+        let takes = sweep.takes(from: base)
+        run("sweep-\(sweep)") { dir in
+            self.say("\(takes.count) takes: \(takes.map(\.0).joined(separator: "; "))")
+            var results: [[String: Any]] = []
+            for (i, (name, settings)) in takes.enumerated() {
+                if i > 0 { self.coolDown(atLeast: base.cooldownSeconds) }
+                let mark = DispatchQueue.main.sync { self.log.utf8.count }
+                let take = try self.runFolder(String(format: "%02d-%@", i + 1, name), in: dir)
+                self.say("== take \(i + 1)/\(takes.count): \(name) → \(take.lastPathComponent)")
+                do {
+                    try Record(dir: take, settings: settings, say: self.say).run()
+                    results.append(["take": take.lastPathComponent, "name": name, "result": "done"])
+                } catch {
+                    self.say("take \(name) FAILED: \(error)")
+                    results.append(["take": take.lastPathComponent, "name": name, "result": "\(error)"])
+                }
+                let text = DispatchQueue.main.sync { String(decoding: self.log.utf8.dropFirst(mark), as: UTF8.self) }
+                try? text.write(to: take.appendingPathComponent("log.txt"), atomically: true, encoding: .utf8)
+                try? Json.write(["sweep": sweep.rawValue, "takes": results], to: dir.appendingPathComponent("sweep.json"))
+            }
+        }
+    }
+
+    /// Waits `atLeast` seconds, then until the phone is no warmer than "fair", five minutes at most.
+    private func coolDown(atLeast seconds: Int) {
+        say("cooling down: \(seconds) s at least; thermal \(Telemetry.thermal())")
+        Thread.sleep(forTimeInterval: Double(seconds))
+        let limit = Date().addingTimeInterval(300)
+        while ProcessInfo.processInfo.thermalState.rawValue > ProcessInfo.ThermalState.fair.rawValue, Date() < limit {
+            Thread.sleep(forTimeInterval: 5)
+        }
+        say("cooled: thermal \(Telemetry.thermal())")
     }
 
     func rawCapture(fps: Int, seconds: Int) {
@@ -104,6 +144,11 @@ enum Json {
             return out
         default: return "\(v)"
         }
+    }
+
+    /// A `Codable` value as JSON values.
+    static func encodable<T: Encodable>(_ v: T) -> Any {
+        (try? JSONEncoder().encode(v)).flatMap { try? JSONSerialization.jsonObject(with: $0) } ?? "\(v)"
     }
 
     static func write(_ obj: Any, to url: URL) throws {

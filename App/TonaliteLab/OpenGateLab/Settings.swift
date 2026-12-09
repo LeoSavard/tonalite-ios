@@ -1,0 +1,236 @@
+// SPDX-License-Identifier: Apache-2.0
+// Part of Tonalité NLE, by LeoSavard on GitHub.
+//
+// Test 4's settings: how the take is encoded, how the frames are developed, and what is logged. They are kept between
+// launches, written into each run's folder (`settings.json`), and varied one at a time by the sweeps.
+
+import Foundation
+import OpenGateKit
+import SwiftUI
+
+/// The working images' precision (RawDeveloper.HalfFloats): which intermediates are kept in 16-bit floats.
+enum Precision: String, CaseIterable, Codable, Identifiable {
+    case float32 = "32-bit"
+    case halfPyramid = "16-bit pyramid"
+    case halfPyramidRCD = "16-bit pyramid and RCD"
+    case halfAll = "16-bit all"
+
+    var id: String { rawValue }
+
+    var halfFloats: RawDeveloper.HalfFloats {
+        switch self {
+        case .float32: return []
+        case .halfPyramid: return .pyramid
+        case .halfPyramidRCD: return [.pyramid, .rcd]
+        case .halfAll: return .all
+        }
+    }
+
+    /// What the Mac measured on the takes of 2026-12-09 (docs/research/OPEN-GATE.md).
+    var note: String {
+        switch self {
+        case .float32: return "As Tonalité develops: the reference."
+        case .halfPyramid: return "About 0.01 % of the output codes move, nearly all by one."
+        case .halfPyramidRCD: return "About 0.5 % of the codes move by one."
+        case .halfAll: return "About 4 % of the codes move, nearly all by one (the most, 72)."
+        }
+    }
+}
+
+struct RecordSettings: Codable, Equatable {
+    var fps = 60
+    var seconds = 10
+    var movie = MovieFormat()
+    var precision = Precision.float32
+    /// RawDeveloper.Schedule: false for Tonalité's own passes.
+    var tiles = true
+    var highlights = true
+    var fusedInput = true
+    var packedRCD = true
+    var sharedFilters = true
+    /// Frames on the GPU at once before a new one is dropped (`gpuBusy`).
+    var maxInFlight = 2
+    /// Profile this setting on a frame before the take (a few seconds).
+    var profileBeforeTake = true
+    /// Also profile every other setting on that frame, for comparison (about a minute).
+    var profileOthers = false
+    /// One line for each frame's arrival, GPU work and append in `events.jsonl`.
+    var frameEvents = true
+    /// Between a sweep's takes: at least this many seconds, then until the phone is no warmer than "fair".
+    var cooldownSeconds = 30
+
+    var optimisations: RawDeveloper.Optimisations {
+        var o: RawDeveloper.Optimisations = []
+        if highlights { o.insert(.highlights) }
+        if fusedInput { o.insert(.fusedInput) }
+        if packedRCD { o.insert(.packedRCD) }
+        if sharedFilters { o.insert(.sharedFilters) }
+        return o
+    }
+
+    /// The developer these settings make, for a frame.
+    func developer(kernels: Kernels, frame: Btp2Frame) throws -> RawDeveloper {
+        let d = try RawDeveloper(kernels: kernels, frame: frame, halfFloats: precision.halfFloats)
+        d.schedule = tiles ? .tiles : .passes
+        d.optimisations = optimisations
+        return d
+    }
+
+    /// One line, for the main screen and the log.
+    var summary: String {
+        var parts = ["\(fps) fps, \(seconds) s", movie.codec.label]
+        if movie.codec.isHEVC {
+            parts.append("\(movie.bitsPerSecond / 1_000_000) Mbit/s" + (movie.speedOverQuality ? ", speed first" : ""))
+        }
+        parts.append("sound \(movie.audio.rawValue)")
+        parts.append(precision.rawValue)
+        parts.append(tiles ? "tiles" : "passes")
+        let off = RawDeveloper.Optimisations.all.subtracting(optimisations).names
+        if !off.isEmpty { parts.append("off: " + off.joined(separator: ", ")) }
+        return parts.joined(separator: "; ")
+    }
+
+    /// A short name for a run folder.
+    var tag: String {
+        var t = "\(fps)-\(movie.codec.rawValue)"
+        if movie.codec.isHEVC { t += "-\(movie.bitsPerSecond / 1_000_000)" }
+        return t
+    }
+}
+
+/// The settings, kept in the app's defaults as JSON.
+final class SettingsStore: ObservableObject {
+    @Published var record: RecordSettings {
+        didSet { save() }
+    }
+
+    init() {
+        if let data = UserDefaults.standard.data(forKey: "recordSettings"),
+           let s = try? JSONDecoder().decode(RecordSettings.self, from: data) {
+            record = s
+        } else {
+            record = RecordSettings()
+        }
+    }
+
+    private func save() {
+        if let data = try? JSONEncoder().encode(record) { UserDefaults.standard.set(data, forKey: "recordSettings") }
+    }
+}
+
+/// The variations a sweep records, each from the settings as they are.
+enum Sweep: String, CaseIterable, Identifiable {
+    case codecs = "every codec"
+    case develop = "develop settings"
+    case hevcRates = "HEVC rates"
+
+    var id: String { rawValue }
+
+    func takes(from base: RecordSettings) -> [(String, RecordSettings)] {
+        var out: [(String, RecordSettings)] = []
+        func add(_ name: String, _ change: (inout RecordSettings) -> Void) {
+            var s = base
+            change(&s)
+            out.append((name, s))
+        }
+        switch self {
+        case .codecs:
+            for codec in Codec.allCases { add(codec.rawValue) { $0.movie.codec = codec } }
+        case .develop:
+            for p in Precision.allCases {
+                add("tiles " + p.rawValue) { s in s.precision = p; s.tiles = true; s.setAll(true) }
+            }
+            add("without highlights") { $0.setAll(true); $0.highlights = false }
+            add("without fusedInput") { $0.setAll(true); $0.fusedInput = false }
+            add("without packedRCD") { $0.setAll(true); $0.packedRCD = false }
+            add("without sharedFilters") { $0.setAll(true); $0.sharedFilters = false }
+            add("passes, optimised") { s in s.tiles = false; s.setAll(true) }
+            add("passes, as Tonalite") { s in s.tiles = false; s.setAll(false) }
+        case .hevcRates:
+            for mbps in [100, 150, 200, 300] {
+                for speed in [false, true] {
+                    add("hevc \(mbps)\(speed ? " speed" : "")") { s in
+                        s.movie.codec = .hevc
+                        s.movie.bitsPerSecond = mbps * 1_000_000
+                        s.movie.speedOverQuality = speed
+                    }
+                }
+            }
+        }
+        return out
+    }
+}
+
+extension RecordSettings {
+    mutating func setAll(_ on: Bool) {
+        (highlights, fusedInput, packedRCD, sharedFilters) = (on, on, on, on)
+    }
+}
+
+struct SettingsView: View {
+    @EnvironmentObject var store: SettingsStore
+
+    var body: some View {
+        Form {
+            Section("Take") {
+                Picker("Frames a second", selection: $store.record.fps) {
+                    Text("24").tag(24); Text("25").tag(25); Text("30").tag(30); Text("60").tag(60)
+                }
+                Picker("Length", selection: $store.record.seconds) {
+                    ForEach([5, 10, 30, 60, 180, 600], id: \.self) { Text("\($0) s").tag($0) }
+                }
+            }
+            Section {
+                Picker("Codec", selection: $store.record.movie.codec) {
+                    ForEach(Codec.allCases, id: \.self) { Text($0.label).tag($0) }
+                }
+                if store.record.movie.codec.isHEVC {
+                    Picker("Mean rate", selection: $store.record.movie.bitsPerSecond) {
+                        ForEach([50, 100, 150, 200, 300, 400], id: \.self) { Text("\($0) Mbit/s").tag($0 * 1_000_000) }
+                    }
+                    Toggle("Speed before quality", isOn: $store.record.movie.speedOverQuality)
+                    Picker("Key frames", selection: $store.record.movie.keyFrameSeconds) {
+                        Text("every 0.5 s").tag(0.5); Text("every second").tag(1.0); Text("every 2 s").tag(2.0)
+                    }
+                }
+                Picker("Sound", selection: $store.record.movie.audio) {
+                    Text("none").tag(AudioFormat.none); Text("AAC").tag(AudioFormat.aac); Text("PCM 24-bit").tag(AudioFormat.lpcm)
+                }
+            } header: {
+                Text("Encoding")
+            } footer: {
+                Text("HEVC is the size the project is after. ProRes uses the phone's ProRes engine: less work, several times the data. "
+                     + "HEVC 4:2:2 and ProRes 4444 XQ are tried; the log says if the phone refuses them.")
+            }
+            Section {
+                Picker("Working images", selection: $store.record.precision) {
+                    ForEach(Precision.allCases) { Text($0.rawValue).tag($0) }
+                }
+                Text(store.record.precision.note).font(.footnote).foregroundStyle(.secondary)
+                Toggle("Tiles (off: Tonalité's passes)", isOn: $store.record.tiles)
+                Toggle("Highlights merged and tiled", isOn: $store.record.highlights)
+                Toggle("Input fused (unpack, normalise, halve)", isOn: $store.record.fusedInput)
+                Toggle("RCD packed", isOn: $store.record.packedRCD).disabled(!store.record.tiles)
+                Toggle("RCD filters shared", isOn: $store.record.sharedFilters).disabled(!store.record.tiles)
+                Stepper("Frames on the GPU at once: \(store.record.maxInFlight)", value: $store.record.maxInFlight, in: 1...4)
+            } header: {
+                Text("Develop")
+            } footer: {
+                Text("The four optimisations give the same pixels, to the bit; each can be switched off to measure what it saves "
+                     + "on the phone. The last two apply to tiles only.")
+            }
+            Section("Logging") {
+                Toggle("Every frame's events", isOn: $store.record.frameEvents)
+                Toggle("Profile before the take", isOn: $store.record.profileBeforeTake)
+                Toggle("Also profile the other settings", isOn: $store.record.profileOthers)
+            }
+            Section("Sweeps") {
+                Stepper("Cool down at least \(store.record.cooldownSeconds) s", value: $store.record.cooldownSeconds, in: 0...300, step: 15)
+            }
+            Section {
+                Button("Reset to defaults", role: .destructive) { store.record = RecordSettings() }
+            }
+        }
+        .navigationTitle("Test 4 settings")
+    }
+}

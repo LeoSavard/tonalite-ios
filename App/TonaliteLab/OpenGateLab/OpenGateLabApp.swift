@@ -11,18 +11,18 @@ import UniformTypeIdentifiers
 @main
 struct OpenGateLabApp: App {
     @StateObject private var lab = Lab()
+    @StateObject private var settings = SettingsStore()
     var body: some Scene {
-        WindowGroup { ContentView().environmentObject(lab) }
+        WindowGroup { ContentView().environmentObject(lab).environmentObject(settings) }
     }
 }
 
 struct ContentView: View {
     @EnvironmentObject var lab: Lab
+    @EnvironmentObject var settings: SettingsStore
     @State private var picking = false
     @State private var fps = 60
     @State private var seconds = 5
-    @State private var recordSeconds = 10
-    @State private var megabits = 150
 
     var body: some View {
         NavigationStack {
@@ -40,21 +40,21 @@ struct ContentView: View {
                         .pickerStyle(.segmented).frame(width: 110)
                     Stepper("\(seconds) s", value: $seconds, in: 2...30).frame(width: 140)
                 }
-                Button("3. HEVC encoder test") { lab.encoderTest() }
-                    .buttonStyle(.borderedProminent).disabled(lab.busy)
-                Button("4. Record open gate (developed, HLG HEVC)") { lab.record(fps: fps, seconds: recordSeconds, megabits: megabits) }
+                Button("3. Encoder test (HEVC, then each codec)") { lab.encoderTest() }
                     .buttonStyle(.borderedProminent).disabled(lab.busy)
                 HStack {
-                    Picker("length", selection: $recordSeconds) {
-                        ForEach([10, 30, 60, 180], id: \.self) { Text("\($0) s").tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-                    Picker("Mbit/s", selection: $megabits) {
-                        ForEach([100, 150, 200], id: \.self) { Text("\($0)").tag($0) }
-                    }
-                    .pickerStyle(.segmented).frame(width: 150)
+                    Button("4. Record open gate (developed, HLG)") { lab.record(settings.record) }
+                        .buttonStyle(.borderedProminent).disabled(lab.busy)
+                    NavigationLink("Settings") { SettingsView() }.disabled(lab.busy)
                 }
-                Text("Test 4 uses the fps chosen for test 2.").font(.footnote).foregroundStyle(.secondary)
+                Text(settings.record.summary).font(.footnote).foregroundStyle(.secondary)
+                HStack {
+                    Text("Sweep:").font(.footnote)
+                    ForEach(Sweep.allCases) { s in
+                        Button(s.rawValue) { lab.sweep(s, from: settings.record) }
+                            .buttonStyle(.bordered).font(.footnote).disabled(lab.busy)
+                    }
+                }
                 Divider()
                 ScrollViewReader { proxy in
                     ScrollView {
