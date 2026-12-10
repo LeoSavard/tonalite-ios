@@ -1,0 +1,12 @@
+{
+  "name": "smoke",
+  "comment": "About three minutes: each kind of step once, briefly, to see that the autopilot and the logs work.",
+  "settings": {"fps": 30, "capture": "developed", "movie": {"codec": "hevc422", "bitsPerSecond": 150000000}},
+  "steps": [
+    {"do": "camera", "label": "camera, developed preview", "standby": 5, "takes": 2, "seconds": 10, "gap": 5, "waveform": "parade"},
+    {"do": "camera", "label": "camera, the camera's preview", "settings": {"preview": "camera"}, "standby": 5, "seconds": 10},
+    {"do": "camera", "label": "camera, no preview", "settings": {"preview": "none"}, "standby": 5, "seconds": 10},
+    {"do": "wait", "seconds": 10},
+    {"do": "record", "label": "test 4, 10 s", "settings": {"seconds": 10}}
+  ]
+}

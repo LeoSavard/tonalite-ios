@@ -37,6 +37,29 @@ enum Precision: String, CaseIterable, Codable, Identifiable {
     }
 }
 
+/// What the camera screen shows.
+enum PreviewMode: String, CaseIterable, Codable, Identifiable {
+    /// The output as recorded, developed small, with its waveforms: what the GPU writes, at a cost.
+    case developed
+    /// The camera's own preview (AVCaptureVideoPreviewLayer): Apple's processing of the frame, not ours, nearly free.
+    case camera
+    /// Nothing: the develop's cost alone, with the screen on.
+    case none
+
+    var id: String { rawValue }
+}
+
+/// What a take records (docs/research/OPEN-GATE.md, "The mosaic, recorded").
+enum CaptureStage: String, CaseIterable, Codable, Identifiable {
+    /// The sensor's mosaic, packed and encoded as it comes (`mosaic.mov`), to be developed later on the phone: little
+    /// GPU work, so the phone keeps up at its hottest. The default since 2026-12-10, the owner's worst case.
+    case mosaic
+    /// Developed live into HLG (`opengate.mov`): what the phone cannot sustain hot at 30 fps.
+    case developed
+
+    var id: String { rawValue }
+}
+
 struct RecordSettings: Codable, Equatable {
     var fps = 60
     var seconds = 10
@@ -61,6 +84,20 @@ struct RecordSettings: Codable, Equatable {
     /// Every this many frames, the develop is timed pass by pass (each pass in a command buffer of its own), to see
     /// which passes slow down as the phone warms; 0 never.
     var passTimingEvery = 30
+    /// The phone's motion and each frame's exposure, lens and Apple metadata, beside each take (`motion.csv`,
+    /// `frames.csv`), for stabilisation later.
+    var motion = true
+    /// The camera screen's preview, and whether the developed one counts and draws its waveforms.
+    var preview = PreviewMode.developed
+    var waveforms = true
+    /// What a take records: the mosaic, to develop later, or the developed picture.
+    var capture = CaptureStage.mosaic
+    /// The mosaic's HEVC 4:2:2 mean rate: the Mac's test of 2026-12-10 wants about 2.5 times the developed picture's.
+    var mosaicBitsPerSecond = 400_000_000
+
+    /// The preview the camera screen shows: the mosaic is not developed while it records, so it has the camera's own
+    /// instead of ours.
+    var shownPreview: PreviewMode { capture == .mosaic && preview == .developed ? .camera : preview }
 
     var optimisations: RawDeveloper.Optimisations {
         var o: RawDeveloper.Optimisations = []
@@ -79,8 +116,20 @@ struct RecordSettings: Codable, Equatable {
         return d
     }
 
+    /// The developer of the develop stage, for a frame of a take's mosaic: always at full precision (32 bits, as
+    /// Tonalité), the time it takes no longer counting against the frame rate.
+    static func laterDeveloper(kernels: Kernels, frame: Btp2Frame) throws -> RawDeveloper {
+        let d = try RawDeveloper(kernels: kernels, frame: frame, halfFloats: [])
+        (d.schedule, d.optimisations) = (.tiles, .all)
+        return d
+    }
+
     /// One line, for the main screen and the log.
     var summary: String {
+        if capture == .mosaic {
+            return "\(fps) fps, \(seconds) s; mosaic, HEVC 4:2:2 \(mosaicBitsPerSecond / 1_000_000) Mbit/s; sound \(movie.audio.rawValue); "
+                + "developed later as \(movie.codec.label)" + (movie.codec.isHEVC ? " \(movie.bitsPerSecond / 1_000_000) Mbit/s" : "")
+        }
         var parts = ["\(fps) fps, \(seconds) s", movie.codec.label]
         if movie.codec.isHEVC {
             parts.append("\(movie.bitsPerSecond / 1_000_000) Mbit/s" + (movie.speedOverQuality ? ", speed first" : ""))
@@ -95,6 +144,7 @@ struct RecordSettings: Codable, Equatable {
 
     /// A short name for a run folder.
     var tag: String {
+        if capture == .mosaic { return "\(fps)-mosaic-\(mosaicBitsPerSecond / 1_000_000)" }
         var t = "\(fps)-\(movie.codec.rawValue)"
         if movie.codec.isHEVC { t += "-\(movie.bitsPerSecond / 1_000_000)" }
         return t
@@ -133,6 +183,8 @@ enum Sweep: String, CaseIterable, Identifiable {
         var out: [(String, RecordSettings)] = []
         func add(_ name: String, _ change: (inout RecordSettings) -> Void) {
             var s = base
+            // The sweeps compare the live develop's settings.
+            s.capture = .developed
             change(&s)
             out.append((name, s))
         }
@@ -187,6 +239,11 @@ extension RecordSettings {
         try get(.frameEvents, &s.frameEvents)
         try get(.cooldownSeconds, &s.cooldownSeconds)
         try get(.passTimingEvery, &s.passTimingEvery)
+        try get(.motion, &s.motion)
+        try get(.preview, &s.preview)
+        try get(.waveforms, &s.waveforms)
+        try get(.capture, &s.capture)
+        try get(.mosaicBitsPerSecond, &s.mosaicBitsPerSecond)
         self = s
     }
 
@@ -207,6 +264,22 @@ struct SettingsView: View {
                 Picker("Length", selection: $store.record.seconds) {
                     ForEach([5, 10, 30, 60, 180, 600], id: \.self) { Text("\($0) s").tag($0) }
                 }
+            }
+            Section {
+                Picker("Record", selection: $store.record.capture) {
+                    Text("the mosaic, develop later").tag(CaptureStage.mosaic); Text("developed").tag(CaptureStage.developed)
+                }
+                if store.record.capture == .mosaic {
+                    Picker("Mosaic rate", selection: $store.record.mosaicBitsPerSecond) {
+                        ForEach([200, 300, 400, 600], id: \.self) { Text("\($0) Mbit/s").tag($0 * 1_000_000) }
+                    }
+                }
+            } header: {
+                Text("Capture")
+            } footer: {
+                Text("The mosaic: the sensor's frames packed and encoded as they come (HEVC 4:2:2), little GPU work, so the phone keeps "
+                     + "up when hot; developed on the phone afterwards (Develop), into the encoding below. Developed: the picture "
+                     + "developed while recording, which the phone cannot sustain hot at 30 fps.")
             }
             Section {
                 Picker("Codec", selection: $store.record.movie.codec) {
@@ -254,6 +327,20 @@ struct SettingsView: View {
                 Picker("Time each pass", selection: $store.record.passTimingEvery) {
                     Text("never").tag(0); Text("every 30 frames").tag(30); Text("every 10 frames").tag(10)
                 }
+                Toggle("Motion and frame metadata", isOn: $store.record.motion)
+            }
+            Section {
+                Picker("Preview", selection: $store.record.preview) {
+                    Text("developed").tag(PreviewMode.developed); Text("the camera's").tag(PreviewMode.camera)
+                    Text("none").tag(PreviewMode.none)
+                }
+                Toggle("Waveforms", isOn: $store.record.waveforms).disabled(store.record.preview != .developed)
+            } header: {
+                Text("Camera screen")
+            } footer: {
+                Text("Developed: what is recorded, with waveforms, at a cost to the GPU. The camera's: Apple's own preview, "
+                     + "nearly free, but not our develop. None: the develop alone, to measure what the preview costs. "
+                     + "Recording the mosaic, the developed preview is the camera's.")
             }
             Section("Sweeps") {
                 Stepper("Cool down at least \(store.record.cooldownSeconds) s", value: $store.record.cooldownSeconds, in: 0...300, step: 15)

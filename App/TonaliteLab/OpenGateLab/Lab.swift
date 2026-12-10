@@ -15,6 +15,8 @@ final class Lab: ObservableObject {
     private var output: URL?
     private let work = DispatchQueue(label: "lab.work")
     private var capture: RawCapture?
+    /// Also print what is said, for the autopilot's console.
+    var echo = false
 
     init() {
         if let data = UserDefaults.standard.data(forKey: "output") {
@@ -26,6 +28,9 @@ final class Lab: ObservableObject {
         }
         say("OpenGateLab on \(UIDevice.current.model), iOS \(UIDevice.current.systemVersion)")
     }
+
+    /// Where the runs go: the chosen folder (the SSD), or the app's Documents.
+    var outputFolder: URL { output ?? FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0] }
 
     func setOutput(_ url: URL) {
         guard url.startAccessingSecurityScopedResource() else { say("cannot access \(url.path)"); return }
@@ -48,7 +53,27 @@ final class Lab: ObservableObject {
 
     func say(_ s: String) {
         let line = "\(String(format: "%.3f", CACurrentMediaTime().truncatingRemainder(dividingBy: 1000))) \(s)\n"
+        if echo { print(line, terminator: "") }
         DispatchQueue.main.async { self.log += line }
+    }
+
+    /// Where the log stands now (not on the main thread), for `writeLog`.
+    func logMark() -> Int { DispatchQueue.main.sync { log.utf8.count } }
+
+    /// The log since `mark` into `folder`'s `log.txt` (not on the main thread).
+    func writeLog(to folder: URL, from mark: Int) {
+        let text = DispatchQueue.main.sync { String(decoding: self.log.utf8.dropFirst(mark), as: UTF8.self) }
+        try? text.write(to: folder.appendingPathComponent("log.txt"), atomically: true, encoding: .utf8)
+    }
+
+    /// A run now, on the caller's thread (the autopilot's): its folder, with its log.
+    func runNow(_ what: String, _ body: (URL) throws -> Void) throws -> URL {
+        let mark = logMark()
+        let dir = try runFolder(what)
+        say("== \(what) → \(dir.lastPathComponent)")
+        defer { writeLog(to: dir, from: mark) }
+        try body(dir)
+        return dir
     }
 
     private func run(_ what: String, _ body: @escaping (URL) throws -> Void) {
@@ -75,8 +100,7 @@ final class Lab: ObservableObject {
 
     /// The camera screen has closed: its part of the log goes into its folder.
     func endSession(log folder: URL?, from mark: Int) {
-        let text = DispatchQueue.main.sync { String(decoding: self.log.utf8.dropFirst(mark), as: UTF8.self) }
-        if let folder { try? text.write(to: folder.appendingPathComponent("log.txt"), atomically: true, encoding: .utf8) }
+        if let folder { writeLog(to: folder, from: mark) }
         DispatchQueue.main.async { self.busy = false }
     }
 
@@ -125,13 +149,13 @@ final class Lab: ObservableObject {
         }
     }
 
-    /// Waits `atLeast` seconds, then until the phone is no warmer than `state` (the sweep's start), ten minutes at
-    /// most.
-    private func coolDown(atLeast seconds: Int, to state: ProcessInfo.ThermalState) {
+    /// Waits `atLeast` seconds, then until the phone is no warmer than `state` (the sweep's start), `max` seconds at
+    /// most (ten minutes).
+    func coolDown(atLeast seconds: Int, to state: ProcessInfo.ThermalState, max: Double = 600) {
         say("cooling down: \(seconds) s at least; thermal \(Telemetry.thermal())")
         let t0 = Date()
         Thread.sleep(forTimeInterval: Double(seconds))
-        let limit = Date().addingTimeInterval(600)
+        let limit = Date().addingTimeInterval(max)
         while ProcessInfo.processInfo.thermalState.rawValue > state.rawValue, Date() < limit {
             Thread.sleep(forTimeInterval: 5)
         }
@@ -154,7 +178,9 @@ enum Json {
         switch v {
         case let d as Data:
             return d.count <= 4096 ? ["hex": d.map { String(format: "%02x", $0) }.joined()] : ["bytes": d.count]
-        case let n as NSNumber: return n
+        // JSONSerialization raises an Objective-C exception on NaN or infinity, which no `try?` catches: the
+        // first codec sweep of 2026-12-09 died of one in its event log. Write them as null.
+        case let n as NSNumber: return n.doubleValue.isFinite ? n : NSNull()
         case let s as String: return s
         case let a as [Any]: return a.map(value)
         case let d as [String: Any]: return d.mapValues(value)

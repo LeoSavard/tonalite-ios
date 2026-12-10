@@ -1,0 +1,10 @@
+{
+  "name": "mosaic",
+  "comment": "The capture stage, then the develop stage on the phone (docs/research/OPEN-GATE.md, 'The mosaic, recorded'): a one-minute take of the mosaic with the camera screen on, developed by the autopilot; then twenty minutes of the mosaic, for the phone at its hottest, left for the owner to develop when they choose (the Develop screen, in the background if they like). The phone on its charger. About 30 minutes and some 65 GB on the SSD at 400 Mbit/s.",
+  "settings": {"fps": 30, "capture": "mosaic", "mosaicBitsPerSecond": 400000000, "movie": {"codec": "hevc422", "bitsPerSecond": 150000000}},
+  "steps": [
+    {"do": "camera", "label": "mosaic, 1 min", "standby": 10, "seconds": 60},
+    {"do": "develop", "label": "develop the 1-minute take"},
+    {"do": "camera", "label": "mosaic, 20 min", "standby": 10, "seconds": 1200}
+  ]
+}

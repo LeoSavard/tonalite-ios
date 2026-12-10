@@ -5,7 +5,9 @@
 // developed and small, in HDR on a Metal layer that shows HLG, with its waveforms (Y′, or R′G′B′ over one another or
 // side by side); tap to focus and expose there, hold to keep both where they settle, double-tap to go back to the
 // centre; exposure compensation; record and stop. It measures what all this costs on top of the recorder: the
-// preview's GPU time, how busy the GPU is, the frames shown and how evenly (logged each second with the rest).
+// preview's GPU time, how busy the GPU is, the frames shown and how evenly (logged each second with the rest). The
+// settings may ask for the camera's own preview instead, or none, to measure what ours costs; and the autopilot
+// (Autopilot.swift) may run the screen from a script, takes and all.
 
 import AVFoundation
 import Metal
@@ -45,13 +47,16 @@ final class ScreenDriver: NSObject {
         }
     }
 
-    func attach(_ preview: LivePreview) {
+    /// Starts showing `preview`'s images as they come; without one, only measures the display's pace.
+    func attach(_ preview: LivePreview?) {
         self.preview = preview
-        queue = preview.kernels.device.makeCommandQueue()
-        image.device = preview.kernels.device
-        wave.device = preview.kernels.device
-        image.drawableSize = CGSize(width: preview.width, height: preview.height)
-        wave.drawableSize = CGSize(width: LivePreview.waveColumns, height: LivePreview.waveLevels)
+        if let preview {
+            queue = preview.kernels.device.makeCommandQueue()
+            image.device = preview.kernels.device
+            wave.device = preview.kernels.device
+            image.drawableSize = CGSize(width: preview.width, height: preview.height)
+            wave.drawableSize = CGSize(width: LivePreview.waveColumns, height: LivePreview.waveLevels)
+        }
         let l = CADisplayLink(target: self, selector: #selector(tick(_:)))
         l.preferredFrameRateRange = CAFrameRateRange(minimum: 24, maximum: 60, preferred: 30)
         l.add(to: .main, forMode: .common)
@@ -128,16 +133,23 @@ final class CameraModel: ObservableObject {
     @Published var battery: Float = 0
 
     let screen = ScreenDriver()
+    /// The camera's own preview, when the settings ask for it.
+    @Published var cameraLayer: AVCaptureVideoPreviewLayer?
+    @Published var previewMode = PreviewMode.developed
+    /// What the preview's view shows.
+    var shownLayer: CALayer { cameraLayer ?? screen.image }
     private var record: Record?
     private let work = DispatchQueue(label: "camera.work")
     private var lab: Lab?
     private var dir: URL?
     private var logMark = 0
     private var timer: Timer?
+    private var closing = false
 
     func start(lab: Lab, settings: RecordSettings) {
-        guard record == nil else { return }
+        guard record == nil, !closing else { return }
         self.lab = lab
+        previewMode = settings.shownPreview
         UIApplication.shared.isIdleTimerDisabled = true
         UIDevice.current.isBatteryMonitoringEnabled = true
         logMark = lab.beginSession()
@@ -145,17 +157,30 @@ final class CameraModel: ObservableObject {
             do {
                 let d = try lab.runFolder("camera-\(settings.tag)")
                 lab.say("== camera → \(d.lastPathComponent)")
-                let r = Record(dir: d, settings: settings, showsPreview: true, say: lab.say)
+                let r = Record(dir: d, settings: settings, cameraScreen: true, say: lab.say)
                 r.onPreview = { [weak self] slot in self?.screen.frameReady(slot) }
                 r.screenStats = { [weak self] in self?.screen.stats() ?? [:] }
                 try r.open()
                 let range = r.biasRange
                 DispatchQueue.main.async { [self] in
-                    (record, dir, biasRange) = (r, d, range)
-                    if let p = r.preview {
-                        aspect = CGFloat(p.outputWidth) / CGFloat(p.outputHeight)
-                        screen.attach(p)
+                    // Closed while the camera was starting: let it go at once.
+                    if closing {
+                        work.async {
+                            r.close()
+                            lab.endSession(log: d, from: self.logMark)
+                        }
+                        return
                     }
+                    (record, dir, biasRange) = (r, d, range)
+                    aspect = r.outputSize.width / r.outputSize.height
+                    if settings.shownPreview == .camera {
+                        // As the sensor reads it, like ours: the view turns it for how the phone is held.
+                        let l = AVCaptureVideoPreviewLayer(session: r.captureSession)
+                        l.videoGravity = .resizeAspect
+                        if let c = l.connection, c.isVideoRotationAngleSupported(0) { c.videoRotationAngle = 0 }
+                        cameraLayer = l
+                    }
+                    screen.attach(r.preview)
                     state = .standby
                     timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.refresh() }
                 }
@@ -186,6 +211,8 @@ final class CameraModel: ObservableObject {
                     try record.beginTake(in: take, seconds: 3600)
                 } else {
                     try record.endTake()
+                    // The session's log so far, in case the app is stopped before the screen closes.
+                    lab?.writeLog(to: dir, from: logMark)
                 }
                 DispatchQueue.main.async { self.state = starting ? .recording : .standby }
             } catch {
@@ -195,8 +222,10 @@ final class CameraModel: ObservableObject {
         }
     }
 
-    /// Ends any take, closes the recorder and writes the session's log; then `done`, on the main thread.
+    /// Ends any take, closes the recorder and writes the session's log; then `done`, on the main thread. Once only.
     func close(_ done: @escaping () -> Void) {
+        guard !closing else { return done() }
+        closing = true
         timer?.invalidate()
         screen.detach()
         let (record, dir, lab, mark) = (record, dir, lab, logMark)
@@ -211,6 +240,48 @@ final class CameraModel: ObservableObject {
             DispatchQueue.main.async {
                 UIApplication.shared.isIdleTimerDisabled = false
                 done()
+            }
+        }
+    }
+
+    /// The app is going to the background: end the take, and write the logs, before the system stops the app.
+    func backgrounded() {
+        if state == .recording {
+            let app = UIApplication.shared
+            var task = UIBackgroundTaskIdentifier.invalid
+            task = app.beginBackgroundTask { app.endBackgroundTask(task) }
+            toggleRecording()
+            work.async { DispatchQueue.main.async { app.endBackgroundTask(task) } }
+        }
+        record?.flushLog()
+    }
+
+    /// Runs `script` (the autopilot's): settles, records its takes, closes, then `finish`.
+    func run(_ script: CameraScript, then finish: @escaping () -> Void) {
+        Task { @MainActor in
+            func until(_ ok: () -> Bool, _ seconds: Double = 60) async {
+                let limit = Date().addingTimeInterval(seconds)
+                while !ok(), Date() < limit { try? await Task.sleep(for: .milliseconds(100)) }
+            }
+            if let w = script.waveform { setWaveform(w) }
+            if let b = script.bias { setBias(b) }
+            lab?.say("autopilot: standby \(Int(script.standbySeconds)) s, then \(script.takes) take(s) of \(Int(script.takeSeconds)) s")
+            try? await Task.sleep(for: .seconds(script.standbySeconds))
+            for k in 0..<script.takes {
+                guard state == .standby else { break }
+                toggleRecording()
+                await until { self.state != .busy }
+                guard state == .recording else { break }
+                try? await Task.sleep(for: .seconds(script.takeSeconds))
+                if state == .recording { toggleRecording() }
+                await until { self.state != .busy }
+                if k < script.takes - 1 { try? await Task.sleep(for: .seconds(script.gapSeconds)) }
+            }
+            try? await Task.sleep(for: .seconds(script.afterSeconds))
+            let folder = dir
+            close {
+                finish()
+                script.done(folder)
             }
         }
     }
@@ -318,14 +389,17 @@ struct PreviewView: UIViewRepresentable {
 
     func makeUIView(context: Context) -> PreviewSurface {
         let v = PreviewSurface()
-        v.layerToShow = model.screen.image
+        v.layerToShow = model.shownLayer
         v.onTurn = { [weak model] t in model?.turn = t }
         v.onFocus = { [weak model] f, p, hold in model?.focus(at: f, shownAt: p, hold: hold) }
         v.onReset = { [weak model] in model?.resetFocus() }
         return v
     }
 
-    func updateUIView(_ v: PreviewSurface, context: Context) { v.setNeedsLayout() }
+    func updateUIView(_ v: PreviewSurface, context: Context) {
+        if v.layerToShow !== model.shownLayer { v.layerToShow = model.shownLayer }
+        v.setNeedsLayout()
+    }
 }
 
 /// The waveforms' layer, filling its view.
@@ -360,12 +434,31 @@ struct WaveView: UIViewRepresentable {
     func updateUIView(_ v: WaveSurface, context: Context) {}
 }
 
+/// A camera session the autopilot runs (Autopilot.swift): standby, its takes, standby again, then the screen closes.
+struct CameraScript: Identifiable {
+    let id = UUID()
+    var settings: RecordSettings
+    var standbySeconds = 10.0
+    var takes = 1
+    var takeSeconds = 60.0
+    var gapSeconds = 10.0
+    var afterSeconds = 2.0
+    var waveform: LivePreview.WaveformMode?
+    var bias: Float?
+    /// Told the session's folder once the screen has closed.
+    var done: (URL?) -> Void = { _ in }
+}
+
 struct CameraView: View {
     @EnvironmentObject var lab: Lab
     @EnvironmentObject var settings: SettingsStore
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var model = CameraModel()
+    /// Set by the autopilot: the screen runs itself.
+    var script: CameraScript?
+    /// The script already started here: SwiftUI may keep a screen's state for the next one it shows.
+    @State private var scripted: UUID?
 
     var body: some View {
         GeometryReader { g in
@@ -388,9 +481,17 @@ struct CameraView: View {
         }
         .preferredColorScheme(.dark)
         .statusBarHidden()
-        .onAppear { model.start(lab: lab, settings: settings.record) }
+        .onAppear { model.start(lab: lab, settings: script?.settings ?? settings.record) }
+        .onChange(of: model.state) {
+            if let script, scripted != script.id, model.state == .standby {
+                scripted = script.id
+                model.run(script) { dismiss() }
+            }
+        }
+        // However the screen goes (a timed-out script, the system), the camera and the session's log are closed.
+        .onDisappear { model.close {} }
         .onChange(of: scenePhase) {
-            if scenePhase == .background, model.state == .recording { model.toggleRecording() }
+            if scenePhase == .background { model.backgrounded() }
         }
     }
 
@@ -438,6 +539,11 @@ struct CameraView: View {
     @ViewBuilder private var controls: some View {
         WaveView(model: model)
             .frame(minHeight: 90, maxHeight: 150)
+            .overlay {
+                if model.previewMode != .developed || !(script?.settings ?? settings.record).waveforms {
+                    Text("waveforms off").font(.caption).foregroundStyle(.gray)
+                }
+            }
             .overlay(alignment: .leading) {
                 // HLG signal levels: 75 % is reference white (ITU-R BT.2408).
                 GeometryReader { g in
@@ -485,7 +591,8 @@ struct CameraView: View {
     private var hud: String {
         let s = model.status
         var lines: [String] = []
-        lines.append(String(format: "GPU %.1f ms + preview %.1f ms · busy %.0f %%", s.gpuMs, s.previewMs, s.busyPercent))
+        lines.append(String(format: "GPU %.1f ms + preview %.1f ms · busy %.0f %% · preview %@", s.gpuMs, s.previewMs, s.busyPercent,
+                            model.previewMode.rawValue))
         if model.state == .recording {
             lines.append("received \(s.received) · developed \(s.developed) · written \(s.written) · dropped \(s.dropped)")
         }

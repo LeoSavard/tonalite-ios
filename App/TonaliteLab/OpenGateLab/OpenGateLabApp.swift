@@ -12,14 +12,23 @@ import UniformTypeIdentifiers
 struct OpenGateLabApp: App {
     @StateObject private var lab = Lab()
     @StateObject private var settings = SettingsStore()
+    @StateObject private var autopilot = Autopilot()
+    @StateObject private var develop = DevelopQueue.shared
+    @Environment(\.scenePhase) private var phase
     var body: some Scene {
-        WindowGroup { ContentView().environmentObject(lab).environmentObject(settings) }
+        WindowGroup {
+            ContentView().environmentObject(lab).environmentObject(settings).environmentObject(autopilot).environmentObject(develop)
+        }
+        // A develop the GPU refused in the background starts again when the app comes back (Develop.swift).
+        .onChange(of: phase) { _, p in develop.scene(active: p == .active) }
     }
 }
 
 struct ContentView: View {
     @EnvironmentObject var lab: Lab
     @EnvironmentObject var settings: SettingsStore
+    @EnvironmentObject var autopilot: Autopilot
+    @EnvironmentObject var develop: DevelopQueue
     @State private var picking = false
     @State private var camera = false
     @State private var fps = 60
@@ -29,6 +38,9 @@ struct ContentView: View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 12) {
                 Text(lab.outputDescription).font(.footnote).foregroundStyle(.secondary)
+                if !autopilot.progress.isEmpty {
+                    Text("Autopilot: \(autopilot.progress)").font(.footnote.bold()).foregroundStyle(.orange)
+                }
                 Button("Choose output folder (the SSD)") { picking = true }
                     .buttonStyle(.bordered)
                 Divider()
@@ -50,6 +62,8 @@ struct ContentView: View {
                 }
                 Button("5. Camera: preview, waveforms, record") { camera = true }
                     .buttonStyle(.borderedProminent).disabled(lab.busy)
+                NavigationLink(develop.running ? "6. Develop: \(develop.line)" : "6. Develop the recorded mosaics") { DevelopView() }
+                    .buttonStyle(.bordered).lineLimit(1).disabled(lab.busy && !develop.running)
                 Text(settings.record.summary).font(.footnote).foregroundStyle(.secondary)
                 HStack {
                     Text("Sweep:").font(.footnote)
@@ -59,6 +73,9 @@ struct ContentView: View {
                     }
                 }
                 Divider()
+                    .fullScreenCover(item: $autopilot.camera) { script in
+                        CameraView(script: script).id(script.id).environmentObject(lab).environmentObject(settings)
+                    }
                 ScrollViewReader { proxy in
                     ScrollView {
                         Text(lab.log).font(.system(.caption, design: .monospaced))
@@ -75,6 +92,9 @@ struct ContentView: View {
             }
             .fileImporter(isPresented: $picking, allowedContentTypes: [.folder]) { result in
                 if case .success(let url) = result { lab.setOutput(url) }
+            }
+            .onAppear {
+                if let p = Autopilot.launchPlan() { autopilot.start(plan: p.plan, id: p.id, lab: lab) }
             }
         }
     }

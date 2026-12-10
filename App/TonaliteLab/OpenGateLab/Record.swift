@@ -10,8 +10,16 @@
 //
 // Test 4 records one take of a set length (`run`). The camera screen (CameraView.swift) keeps the recorder open
 // (`open`): between takes it still develops every frame, for the preview and its waveforms (OpenGateKit's `LivePreview`,
-// encoded after each frame's develop from the planes the movie gets), and the user starts and stops takes
-// (`beginTake`, `endTake`), each in a folder of its own, while one `events.jsonl` logs the whole session.
+// encoded after each frame's develop from the planes the movie gets), unless the settings ask for the camera's own
+// preview or none; the user starts and stops takes (`beginTake`, `endTake`), each in a folder of its own, while one
+// `events.jsonl` logs the whole session. Beside each take's movie go the phone's motion and each frame's metadata, for
+// stabilisation later (Motion.swift).
+//
+// With the settings' capture stage `mosaic` (the default), a take keeps the sensor's mosaic instead (OpenGateKit's
+// MosaicCodec.swift): each frame packed on the GPU into a 4:2:2 buffer (`mosaic_pack`, about 1 ms) and encoded by the
+// hardware HEVC encoder into `mosaic.mov`, with `mosaic.json` and each frame's gain and matrix beside it, to be
+// developed on the phone later (Develop.swift). Nothing is developed while it records, and the camera screen shows the
+// camera's own preview.
 
 import AVFoundation
 import Metal
@@ -37,6 +45,9 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
     private var camera: AVCaptureDevice?
     private var telemetry: Telemetry?
     private var developer: RawDeveloper?
+    /// The capture stage's packer, instead of the developer, when the settings record the mosaic.
+    private var packer: MosaicPacker?
+    private var mosaicLog: MosaicFrameLog?
     private var writer: HLGMovieWriter?
     private var movie = MovieFormat()
     private var captureSize = CMVideoDimensions(width: 0, height: 0)
@@ -54,8 +65,15 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
     private var rotation = 0
 
     // The camera screen's: the preview, the output buffers developed into between takes, and who is told.
-    private let showsPreview: Bool
+    private let cameraScreen: Bool
+    /// The camera screen shows the developed output (else the camera's preview, or none).
+    private var developsPreview: Bool { cameraScreen && settings.shownPreview == .developed }
+    private var mosaic: Bool { settings.capture == .mosaic }
+    /// The take's movie: the mosaic's, or the developed picture's.
+    private var movieName: String { mosaic ? MosaicLayout.movieName : "opengate.mov" }
     private(set) var preview: LivePreview?
+    /// The developed output's size, once open.
+    private(set) var outputSize = CGSize(width: 4216, height: 3016)
     /// Told, on a Metal thread, each preview slot whose image and waveforms are ready.
     var onPreview: ((Int) -> Void)?
     /// The screen's own measurements, for the once-a-second tick: frames shown, the display's pace.
@@ -63,6 +81,12 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
     private var standby: [CVPixelBuffer] = []
     private var standbyNext = 0
     private var previewSlot = 0
+
+    // For stabilisation later: the phone's motion, each frame of the take, and where the movie's time starts.
+    private var motion: MotionLog?
+    private var frameLog: FrameLog?
+    private var intrinsicsDelivered = false
+    private var movieStart: Double?
 
     // The take: its folder, its limit, its number in the session.
     private var takeDir: URL
@@ -97,7 +121,9 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
     private var previewsSkipped = 0
     private var recentGpuMs: [Double] = []
     private var recentPreviewMs: [Double] = []
-    private var busyMs = 0.0
+    /// The GPU's spans of work for this app since the last tick (start, end, host seconds): command buffers overlap on
+    /// the GPU, so their sum overstates how busy it is, and the union is what counts.
+    private var busySpans: [(Double, Double)] = []
     private var lastTick = CACurrentMediaTime()
     private var busyPercent = 0.0
     private var whiteBalanceLocked = false
@@ -106,8 +132,8 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
     private static let alive = NSLock()
     private static var count = 0
 
-    init(dir: URL, settings: RecordSettings, showsPreview: Bool = false, say: @escaping (String) -> Void) {
-        (self.dir, self.settings, self.showsPreview, takeDir) = (dir, settings, showsPreview, dir)
+    init(dir: URL, settings: RecordSettings, cameraScreen: Bool = false, say: @escaping (String) -> Void) {
+        (self.dir, self.settings, self.cameraScreen, takeDir) = (dir, settings, cameraScreen, dir)
         events = EventLog(url: dir.appendingPathComponent("events.jsonl"))
         Record.alive.withLock { Record.count += 1 }
         super.init()
@@ -194,20 +220,32 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
         video.alwaysDiscardsLateVideoFrames = true
         video.setSampleBufferDelegate(self, queue: frames)
         if let c = video.connection(with: .video), c.isVideoRotationAngleSupported(0) { c.videoRotationAngle = 0 }
+        // The lens's focal length and centre in pixels, frame by frame, if the camera gives them for RAW.
+        if settings.motion, let c = video.connection(with: .video), c.isCameraIntrinsicMatrixDeliverySupported {
+            c.isCameraIntrinsicMatrixDeliveryEnabled = true
+            intrinsicsDelivered = true
+        }
         session.commitConfiguration()
         telemetry = Telemetry(log: events, folder: dir, session: session) { [weak self] in self?.tickState() ?? [:] }
         session.startRunning()
+        if settings.motion {
+            let m = MotionLog()
+            m.start()
+            motion = m
+            events.write("motion", ["deviceMotion": m.available, "askedRate": MotionLog.askedRate, "intrinsics": intrinsicsDelivered])
+        }
         say("running; letting exposure settle")
         Thread.sleep(forTimeInterval: 1.5)
 
         // The developer is made from a frame's own description, and the writer at the developed size.
         let first: Btp2Frame? = frames.sync { latest }
         guard let first else { throw err("no frame arrived") }
+        if mosaic { return try openMosaic(first) }
         let dev = try settings.developer(kernels: kernels, frame: first)
         // Compiled now, so that the take does not wait for them.
         let t0 = CACurrentMediaTime()
         var names = dev.kernelNames(btp2: true, output: movie.codec.chroma)
-        if showsPreview { names += LivePreview.kernelNames(chroma: movie.codec.chroma) }
+        if developsPreview { names += LivePreview.kernelNames(chroma: movie.codec.chroma) }
         try kernels.prepare(names)
         compileSeconds = CACurrentMediaTime() - t0
         for k in kernels.compileTimes { events.write("compile", ["kernel": k.name, "seconds": k.seconds.rounded3]) }
@@ -217,22 +255,48 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
             do { try profileDeveloper(dev, chroma: movie.codec.chroma) } catch { say("profile: \(error)") }
         }
         frames.sync { (sample, keepSample) = (nil, false) }
+        outputSize = CGSize(width: dev.outputWidth, height: dev.outputHeight)
         var p: LivePreview?
-        if showsPreview {
+        if developsPreview {
             p = try LivePreview(kernels: kernels, outputWidth: dev.outputWidth, outputHeight: dev.outputHeight)
+            p?.waveforms = settings.waveforms
             // Enough that a buffer is never written while the frame before it is still on the GPU or being shown.
             standby = try (0..<(settings.maxInFlight + 2)).map { _ in
                 try HLG.makeBuffer(width: dev.outputWidth, height: dev.outputHeight, chroma: movie.codec.chroma)
             }
-            say("preview \(p!.width)×\(p!.height) from the output, waveforms \(LivePreview.waveColumns)×\(LivePreview.waveLevels)")
+            say("preview \(p!.width)×\(p!.height) from the output" + (settings.waveforms
+                ? ", waveforms \(LivePreview.waveColumns)×\(LivePreview.waveLevels)" : ", no waveforms"))
+        } else if cameraScreen {
+            say(settings.preview == .camera ? "preview: the camera's own" : "preview: none")
         }
         frames.sync { (developer, preview) = (dev, p) }
-        lock.withLock { phase = showsPreview ? "standby" : "ready" }
-        events.write("phase", ["phase": showsPreview ? "standby" : "ready"])
+        lock.withLock { phase = cameraScreen ? "standby" : "ready" }
+        events.write("phase", ["phase": cameraScreen ? "standby" : "ready"])
+    }
+
+    /// The rest of `open` for the capture stage: the packer, compiled and timed, and no develop between takes.
+    private func openMosaic(_ first: Btp2Frame) throws {
+        let layout = MosaicLayout(frame: first, fps: settings.fps, rotation: 0, codec: .hevc422, bitsPerSecond: settings.mosaicBitsPerSecond)
+        let p = MosaicPacker(kernels: kernels, layout: layout)
+        let t0 = CACurrentMediaTime()
+        try kernels.prepare(MosaicPacker.kernelNames)
+        compileSeconds = CACurrentMediaTime() - t0
+        for k in kernels.compileTimes { events.write("compile", ["kernel": k.name, "seconds": k.seconds.rounded3]) }
+        events.write("packer", ["layout": Json.encodable(layout)])
+        if settings.profileBeforeTake {
+            do { try profilePacker(p) } catch { say("profile: \(error)") }
+        }
+        frames.sync { (sample, keepSample) = (nil, false) }
+        outputSize = CGSize(width: first.developedSize.width - 6, height: first.developedSize.height - 6)
+        if cameraScreen { say(settings.shownPreview == .none ? "preview: none" : "preview: the camera's own") }
+        frames.sync { packer = p }
+        lock.withLock { phase = cameraScreen ? "standby" : "ready" }
+        events.write("phase", ["phase": cameraScreen ? "standby" : "ready"])
     }
 
     /// Starts writing a take into `dir`, for `seconds` at most.
     func beginTake(in dir: URL, seconds: Int) throws {
+        if let p = frames.sync(execute: { packer }) { return try beginMosaicTake(p, in: dir, seconds: seconds) }
         guard let dev = frames.sync(execute: { developer }), let cam = camera else { throw err("the recorder is not open") }
         lockWhiteBalance(cam)
         // The frames come as the sensor reads them (RAW is never rotated); how the phone is held goes in the track,
@@ -250,12 +314,50 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
             takes += 1
             phase = "recording"
         }
+        motion?.begin(in: dir)
+        let fl = settings.motion ? FrameLog(folder: dir) : nil
+        writes.sync { movieStart = nil }
         frames.sync {
-            (takeDir, takeSeconds, writer, start) = (dir, seconds, w, .invalid)
+            (takeDir, takeSeconds, writer, start, frameLog) = (dir, seconds, w, .invalid, fl)
             lock.withLock { (recording, finished) = (true, false) }
         }
         events.write("take", ["phase": "start", "take": takes, "folder": dir.lastPathComponent, "seconds": seconds])
         say("recording \(seconds < 3600 ? "\(seconds) s" : "until stopped"): \(dev.outputWidth)×\(dev.outputHeight) HLG \(movie.codec.label), turned \(rotation)°")
+    }
+
+    /// A take of the mosaic: its movie, its layout, and each frame's gain and matrix (MosaicCodec.swift).
+    private func beginMosaicTake(_ p: MosaicPacker, in dir: URL, seconds: Int) throws {
+        guard let cam = camera else { throw err("the recorder is not open") }
+        lockWhiteBalance(cam)
+        let upright = AVCaptureDevice.RotationCoordinator(device: cam, previewLayer: nil).videoRotationAngleForHorizonLevelCapture
+        rotation = (Int(upright.rounded()) % 360 + 360) % 360
+        if dir != self.dir { try Json.write(Json.encodable(settings), to: dir.appendingPathComponent("settings.json")) }
+        var layout = p.layout
+        layout.rotation = rotation
+        try layout.write(dir)
+        // Not a picture: no colour is claimed for it, and it is never turned (the layout says how the developed one is).
+        let format = MosaicLayout.movieFormat(bitsPerSecond: settings.mosaicBitsPerSecond, audio: movie.audio)
+        let w = try HLGMovieWriter(url: dir.appendingPathComponent(MosaicLayout.movieName), width: layout.movieWidth, height: layout.movieHeight,
+                                   fps: settings.fps, format: format, realTime: true, hlg: false)
+        for note in w.notes { say("writer: \(note)") }
+        events.write("writer", ["videoSettings": w.videoSettings, "audio": movie.audio.rawValue, "capture": "mosaic"])
+        lock.withLock {
+            (received, developed, written, drops, gpuMs, previewMs, passMs, appendMs) = (0, 0, 0, [:], [], [], [:], [])
+            (thermal, gains, audioAppended, audioRefused, lastReport, lastElapsed) = ([:], [], 0, 0, 0, 0)
+            takes += 1
+            phase = "recording"
+        }
+        motion?.begin(in: dir)
+        let fl = settings.motion ? FrameLog(folder: dir) : nil
+        let ml = MosaicFrameLog(take: dir)
+        writes.sync { (movieStart, mosaicLog) = (nil, ml) }
+        frames.sync {
+            (takeDir, takeSeconds, writer, start, frameLog) = (dir, seconds, w, .invalid, fl)
+            lock.withLock { (recording, finished) = (true, false) }
+        }
+        events.write("take", ["phase": "start", "take": takes, "folder": dir.lastPathComponent, "seconds": seconds, "capture": "mosaic"])
+        say("recording \(seconds < 3600 ? "\(seconds) s" : "until stopped"): the mosaic, \(layout.movieWidth)×\(layout.movieHeight) "
+            + "HEVC 4:2:2 at \(settings.mosaicBitsPerSecond / 1_000_000) Mbit/s, turned \(rotation)° when developed")
     }
 
     /// Whether the take has reached its length (the camera screen then ends it).
@@ -272,18 +374,40 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
         do { try w.finish() } catch { say("writer: \(error)") }
         let finishSeconds = CACurrentMediaTime() - t1
         say(String(format: "movie closed in %.2f s (%@)", finishSeconds, w.status))
-        let folder = frames.sync { takeDir }
-        let info = MovieInfo.describe(folder.appendingPathComponent("opengate.mov"))
+        let (folder, fl) = frames.sync { () -> (URL, FrameLog?) in
+            defer { frameLog = nil }
+            return (takeDir, frameLog)
+        }
+        var sidecars: [String: Any] = [:]
+        if let fl {
+            sidecars = ["frames": fl.close(), "motion": motion?.end() ?? [:], "intrinsics": intrinsicsDelivered,
+                        "movieStart": writes.sync { movieStart } ?? NSNull()]
+        }
+        if let n = writes.sync(execute: { () -> Int? in
+            defer { mosaicLog = nil }
+            mosaicLog?.close()
+            return mosaicLog?.count
+        }) {
+            sidecars["mosaicFrames"] = n
+        }
+        let info = MovieInfo.describe(folder.appendingPathComponent(movieName))
         events.write("movie", info)
-        try writeStats(to: folder, movie: info, finishSeconds: finishSeconds)
+        try writeStats(to: folder, movie: info, finishSeconds: finishSeconds, sidecars: sidecars)
         frames.sync {
             writer = nil
-            lock.withLock { (recording, phase) = (false, showsPreview ? "standby" : "ready") }
+            lock.withLock { (recording, phase) = (false, cameraScreen ? "standby" : "ready") }
         }
         events.write("take", ["phase": "end", "take": lock.withLock { takes }])
+        events.flush()
         // Between takes the camera screen shows the scene as the camera sees it, white balance included.
-        if showsPreview, let cam = camera { unlockWhiteBalance(cam) }
+        if cameraScreen, let cam = camera { unlockWhiteBalance(cam) }
     }
+
+    /// The capture session, for the camera's own preview.
+    var captureSession: AVCaptureSession { session }
+
+    /// Writes what the event log holds so far (the app may be stopped before it closes).
+    func flushLog() { events.flush() }
 
     /// Ends the session: the camera, the log, and everything held on the GPU.
     func close() {
@@ -393,6 +517,8 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
     /// Lets go of the camera and of everything a take holds on the GPU, whoever still holds the recorder: the sweeps
     /// of 2026-12-09 lost about 280 MB a take (the kernels and the developer's textures) until the phone ran out.
     private func release() {
+        motion?.stop()
+        motion = nil
         session.stopRunning()
         video.setSampleBufferDelegate(nil, queue: nil)
         audio.setSampleBufferDelegate(nil, queue: nil)
@@ -400,7 +526,7 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
         session.inputs.forEach(session.removeInput)
         session.outputs.forEach(session.removeOutput)
         session.commitConfiguration()
-        frames.sync { (developer, writer, sample, latest, preview, standby) = (nil, nil, nil, nil, nil, []) }
+        frames.sync { (developer, packer, writer, sample, latest, preview, standby) = (nil, nil, nil, nil, nil, nil, []) }
         writes.sync {}
         for _ in 0..<100 where lock.withLock({ previewsInFlight }) > 0 { Thread.sleep(forTimeInterval: 0.01) }
         onPreview = nil
@@ -414,10 +540,24 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
     private func tickState() -> [String: Any] {
         let now = CACurrentMediaTime()
         var f: [String: Any] = lock.withLock {
-            // How much of the last second the GPU spent on this app's frames: the develop's and the preview's.
-            busyPercent = busyMs / max((now - lastTick) * 1000, 1) * 100
-            (busyMs, lastTick) = (0, now)
-            return ["phase": phase, "received": received, "developed": developed, "written": written, "inFlight": inFlight, "drops": drops,
+            // How much of the last second the GPU spent on this app's frames, the develop's and the preview's: the
+            // union of their spans, and their sum (over 100 % when they overlap).
+            let window = max(now - lastTick, 1e-3)
+            var union = 0.0, sum = 0.0, end = lastTick
+            for (a, b) in busySpans.sorted(by: { $0.0 < $1.0 }) {
+                let (a, b) = (max(a, lastTick), min(b, now))
+                guard b > a else { continue }
+                sum += b - a
+                if b > end {
+                    union += b - max(a, end)
+                    end = b
+                }
+            }
+            busyPercent = union / window * 100
+            let spanPercent = sum / window * 100
+            busySpans.removeAll(keepingCapacity: true)
+            lastTick = now
+            return ["phase": phase, "gpuSpanSumPercent": spanPercent.rounded(), "received": received, "developed": developed, "written": written, "inFlight": inFlight, "drops": drops,
                     "audioAppended": audioAppended, "audioRefused": audioRefused, "gpuMsLast": gpuMs.last ?? recentGpuMs.last ?? 0,
                     "appendMsLast": appendMs.last ?? 0, "gpuBusyPercent": busyPercent.rounded(),
                     "standbyDeveloped": standbyDeveloped, "standbyDrops": standbyDrops,
@@ -433,6 +573,15 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
             f["camera"] = ["iso": cam.iso, "exposureMs": CMTimeGetSeconds(cam.exposureDuration) * 1000, "lens": cam.lensPosition,
                            "targetOffset": cam.exposureTargetOffset, "bias": cam.exposureTargetBias, "wb": [g.redGain, g.greenGain, g.blueGain],
                            "focusMode": cam.focusMode.rawValue, "exposureMode": cam.exposureMode.rawValue]
+            // The camera's own heat ladder, beside the phone's thermal state: at "shutdown" the system stops the
+            // capture, so a recorder built for the worst case has to see it coming.
+            let pressure = cam.systemPressureState
+            var factors: [String] = []
+            if pressure.factors.contains(.systemTemperature) { factors.append("systemTemperature") }
+            if pressure.factors.contains(.peakPower) { factors.append("peakPower") }
+            if pressure.factors.contains(.depthModuleTemperature) { factors.append("depthModuleTemperature") }
+            if pressure.factors.contains(.cameraTemperature) { factors.append("cameraTemperature") }
+            f["pressure"] = ["level": pressure.level.rawValue, "factors": factors]
         }
         if let screen = screenStats?() { f["screen"] = screen }
         return f
@@ -460,7 +609,7 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
             if keepSample { sample = (info, pb) }
         }
         let take = lock.withLock { recording && !finished }
-        guard let dev = developer, take || preview != nil else { return }
+        guard developer != nil || packer != nil, take || preview != nil else { return }
         let w = take ? writer : nil
         let pts = CMSampleBufferGetPresentationTimeStamp(sb)
         var n = -1, elapsed = 0.0
@@ -480,6 +629,12 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
                 return received - 1
             }
         }
+        // For stabilisation later: the frame as it arrived (Motion.swift).
+        let fl = take ? frameLog : nil
+        let fi = fl.map { _ in
+            FrameLog.Info(n: n, t: CMTimeGetSeconds(pts), attachments: attachments, lens: camera?.lensPosition,
+                          intrinsics: intrinsicsDelivered ? FrameLog.intrinsics(of: sb) : nil)
+        }
         let log = settings.frameEvents && take
         var event: [String: Any] = [:]
         if log {
@@ -490,6 +645,7 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
         func drop(_ why: String) {
             lock.withLock { if take { drops[why, default: 0] += 1 } else { standbyDrops[why, default: 0] += 1 } }
             if log { event["drop"] = why; events.write("frame", event) }
+            if let fl, let fi { fl.write(fi, status: why) }
         }
         if lock.withLock({ inFlight }) >= settings.maxInFlight { return drop("gpuBusy") }
         if let w, !w.isReady { return drop("encoderBusy") }
@@ -504,14 +660,20 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
         }
         guard let planes = try? HLG.planes(of: out, device: metal) else { return drop("noOutputBuffer") }
         guard let words = wordsTexture(pb, info) else { return drop("noInputTexture") }
-        dev.frame = info
 
         // Now and then each pass in a command buffer of its own, to see which slow down as the phone warms.
         frameCount += 1
-        let split = settings.passTimingEvery > 0 && frameCount % settings.passTimingEvery == 0
         var cmds: [MTLCommandBuffer] = []
         var kernelOf: [String] = []
-        if split {
+        let split: Bool
+        if let packer {
+            split = false
+            guard let c = kernels.queue.makeCommandBuffer() else { return drop("noCommandBuffer") }
+            packer.encode(c, words: words, luma: planes.luma, chroma: planes.chroma)
+            cmds.append(c)
+        } else if let dev = developer, settings.passTimingEvery > 0, frameCount % settings.passTimingEvery == 0 {
+            split = true
+            dev.frame = info
             for p in dev.passes(.btp2(words), luma: planes.luma, chroma: planes.chroma) {
                 guard let c = kernels.queue.makeCommandBuffer(), let e = c.makeComputeCommandEncoder() else { return drop("noCommandBuffer") }
                 dev.encode(p, e)
@@ -519,10 +681,14 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
                 cmds.append(c)
                 kernelOf.append(p.kernel)
             }
-        } else {
+        } else if let dev = developer {
+            split = false
+            dev.frame = info
             guard let c = kernels.queue.makeCommandBuffer() else { return drop("noCommandBuffer") }
             dev.encode(c, .btp2(words), luma: planes.luma, chroma: planes.chroma)
             cmds.append(c)
+        } else {
+            return drop("noDeveloper")
         }
         guard let last = cmds.last else { return drop("noCommandBuffer") }
         lock.withLock { inFlight += 1 }
@@ -536,8 +702,8 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
             if split { for (k, b) in zip(kernelOf, cmds) { byKernel[k, default: 0] += (b.gpuEndTime - b.gpuStartTime) * 1000 } }
             lock.withLock {
                 inFlight -= 1
+                for b in cmds { busySpans.append((b.gpuStartTime, b.gpuEndTime)) }
                 if ok {
-                    busyMs += ms
                     recentGpuMs.append(ms)
                     if recentGpuMs.count > 30 { recentGpuMs.removeFirst() }
                     if take {
@@ -563,6 +729,7 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
             } else if split {
                 events.write("passes", ["phase": phaseName, "ms": ms.rounded3, "passes": byKernel.mapValues { $0.rounded3 }])
             }
+            if !ok, let fl, let fi { fl.write(fi, status: "gpuError") }
             guard ok, let w else { return }
             let landed = CACurrentMediaTime()
             writes.async { [self] in
@@ -575,6 +742,11 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
                     appendMs.append(ms)
                     if appended { written += 1 } else { drops["appendRefused", default: 0] += 1 }
                 }
+                // The movie's time starts at its first frame's.
+                let at = CMTimeGetSeconds(pts)
+                if appended, movieStart == nil { movieStart = at }
+                if appended, let ml = mosaicLog { ml.write(MosaicFrame(t: at - (movieStart ?? at), frame: info)) }
+                if let fl, let fi { fl.write(fi, status: appended ? "written" : "refused", movie: appended ? at - (movieStart ?? at) : nil) }
                 if log {
                     var a: [String: Any] = ["n": n, "ok": appended, "ms": ms.rounded3, "waitedMs": ((t - landed) * 1000).rounded3]
                     if !appended { a["writer"] = w.status; a["error"] = "\(w.error.map { "\($0)" } ?? "none")" }
@@ -616,7 +788,7 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
                 previewsInFlight -= 1
                 guard ok else { return }
                 previewsDone += 1
-                busyMs += ms
+                busySpans.append((c.gpuStartTime, c.gpuEndTime))
                 recentPreviewMs.append(ms)
                 if recentPreviewMs.count > 30 { recentPreviewMs.removeFirst() }
                 if take { previewMs.append(ms) }
@@ -635,7 +807,33 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
             if take { drops[why, default: 0] += 1 } else if phase == "standby" { standbyDrops[why, default: 0] += 1 }
             return take
         }
+        if take, let fl = frameLog {
+            fl.write(FrameLog.Info(n: nil, t: CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sb)), attachments: [:], lens: nil,
+                                   intrinsics: nil), status: why)
+        }
         events.write("drop", ["reason": why, "pts": CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sb)), "phase": take ? "recording" : "standby"])
+    }
+
+    /// Times the capture stage's packing on a frame from the camera, before the take.
+    private func profilePacker(_ p: MosaicPacker) throws {
+        guard let (info, pb) = frames.sync(execute: { () -> (Btp2Frame, CVPixelBuffer)? in sample }), let words = wordsTexture(pb, info) else {
+            return say("no frame to profile on")
+        }
+        let planes = try HLG.planes(of: HLG.makeBuffer(width: p.layout.movieWidth, height: p.layout.movieHeight, chroma: .c422), device: metal)
+        var ms: [Double] = []
+        for _ in 0..<6 {
+            guard let cmd = kernels.queue.makeCommandBuffer() else { throw err("no command buffer") }
+            p.encode(cmd, words: words, luma: planes.luma, chroma: planes.chroma)
+            cmd.commit()
+            cmd.waitUntilCompleted()
+            if let e = cmd.error { throw err("GPU: \(e)") }
+            ms.append((cmd.gpuEndTime - cmd.gpuStartTime) * 1000)
+        }
+        ms.removeFirst() // the first pays for setting up
+        let mean = ms.reduce(0, +) / Double(ms.count)
+        lock.withLock { (surfaceBound, copied) = (0, 0) }
+        events.write("profile", ["capture": "mosaic", "packMs": ms, "meanMs": mean])
+        say(String(format: "packing a frame takes %.2f ms on the GPU (slowest %.2f)", mean, ms.max() ?? 0))
     }
 
     /// Times the developer on a frame from the camera, while the camera runs, before the take.
@@ -691,7 +889,7 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
         return t
     }
 
-    private func writeStats(to folder: URL, movie info: [String: Any], finishSeconds: Double) throws {
+    private func writeStats(to folder: URL, movie info: [String: Any], finishSeconds: Double, sidecars: [String: Any] = [:]) throws {
         let s = lock.withLock { () -> [String: Any] in
             func stats(_ v: [Double]) -> [String: Double] {
                 let sorted = v.sorted()
@@ -704,6 +902,7 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
             var out: [String: Any] = [
                 "settings": Json.encodable(settings), "summary": settings.summary,
                 "captureSize": [captureSize.width, captureSize.height], "developer": developer?.settings ?? [:], "rotation": rotation,
+                "capture": settings.capture.rawValue, "movieName": movieName,
                 "received": received, "developed": developed, "written": written, "dropped": drops,
                 "gpuMs": stats(gpuMs), "appendMs": stats(appendMs), "finishSeconds": finishSeconds,
                 "passMs": passMs.mapValues(stats),
@@ -719,10 +918,12 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
                 "movie": info,
                 "movieBytes": bytes, "movieMegabitsPerSecond": Double(bytes) * 8 / seconds / 1e6,
             ]
-            if showsPreview {
-                out["camera"] = ["take": takes, "session": dir.lastPathComponent, "events": "../events.jsonl"]
+            if cameraScreen {
+                out["camera"] = ["take": takes, "session": dir.lastPathComponent, "events": "../events.jsonl",
+                                 "preview": settings.shownPreview.rawValue, "waveforms": settings.waveforms]
                 out["previewMs"] = stats(previewMs)
             }
+            if !sidecars.isEmpty { out["sidecars"] = sidecars }
             return out
         }
         try Json.write(s, to: folder.appendingPathComponent("stats.json"))

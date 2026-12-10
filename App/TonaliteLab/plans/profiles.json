@@ -1,0 +1,8 @@
+{
+  "name": "profiles",
+  "comment": "Every develop setting timed on the same camera frame at full speed (test 4's 'also profile the other settings'): the develop sweep's comparison without its heat, in about a minute.",
+  "steps": [
+    {"do": "cooldown", "label": "start cool", "seconds": 30, "thermal": "nominal"},
+    {"do": "record", "label": "every setting, profiled", "settings": {"fps": 30, "seconds": 5, "profileOthers": true, "capture": "developed"}}
+  ]
+}
