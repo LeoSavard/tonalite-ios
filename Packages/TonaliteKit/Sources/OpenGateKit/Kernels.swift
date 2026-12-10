@@ -2,8 +2,8 @@
 // Part of Tonalité NLE, by LeoSavard on GitHub.
 //
 // The kernels in `Kernels/`, as `nle-msl` wrote them from the WGSL, compiled for this device when first used, and
-// dispatched by name with their uniform and textures in binding order (`kernels.json` says which Metal slot each
-// one takes).
+// dispatched by name with their uniforms, textures and storage buffers in binding order (`kernels.json` says which
+// Metal slot each one takes).
 
 import Foundation
 import Metal
@@ -87,15 +87,15 @@ public final class Kernels {
         return p
     }
 
-    /// One pass: `uniform` is the kernel's uniform struct as bytes; `textures` are its other bindings in order;
-    /// one invocation for each element of `grid`, in the kernel's own workgroups.
-    /// Binds `uniforms` and `textures` to the kernel's bindings of their kinds, in binding order, and dispatches
-    /// threads enough to cover `grid` (rounded up to whole workgroups).
-    public func dispatch(_ name: String, _ enc: MTLComputeCommandEncoder, uniforms: [Data], textures: [MTLTexture], grid: (Int, Int)) {
+    /// One pass: binds `uniforms` (each a uniform struct as bytes), `textures` and `buffers` (storage) to the kernel's
+    /// bindings of their kinds, in binding order, and dispatches threads enough to cover `grid` (rounded up to whole
+    /// workgroups of the kernel's own size).
+    public func dispatch(_ name: String, _ enc: MTLComputeCommandEncoder, uniforms: [Data], textures: [MTLTexture],
+                         buffers: [MTLBuffer] = [], grid: (Int, Int)) {
         let (pipeline, entry): (MTLComputePipelineState, KernelTable.Entry)
         do { (pipeline, entry) = try self.pipeline(name) } catch { fatalError("\(name): \(error)") }
         enc.setComputePipelineState(pipeline)
-        var next = 0, nextUniform = 0
+        var next = 0, nextUniform = 0, nextBuffer = 0
         for b in entry.bindings {
             switch b.kind {
             case "uniform":
@@ -106,12 +106,16 @@ public final class Kernels {
             case "texture", "storage_texture":
                 enc.setTexture(textures[next], index: b.slot)
                 next += 1
+            case "storage":
+                enc.setBuffer(buffers[nextBuffer], offset: 0, index: b.slot)
+                nextBuffer += 1
             default:
                 fatalError("\(name): binding kind \(b.kind) is not supported")
             }
         }
         precondition(next == textures.count, "\(name): \(textures.count) textures for \(next) bindings")
         precondition(nextUniform == uniforms.count, "\(name): \(uniforms.count) uniforms for \(nextUniform) bindings")
+        precondition(nextBuffer == buffers.count, "\(name): \(buffers.count) buffers for \(nextBuffer) bindings")
         for (index, length) in entry.threadgroupMemory.enumerated() { enc.setThreadgroupMemoryLength(length, index: index) }
         let size = MTLSize(width: entry.workgroupSize[0], height: entry.workgroupSize[1], depth: 1)
         let groups = MTLSize(width: (grid.0 + size.width - 1) / size.width, height: (grid.1 + size.height - 1) / size.height, depth: 1)

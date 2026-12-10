@@ -11,6 +11,8 @@
 //       GPU time of a frame in one command buffer, and of each pass in a command buffer of its own
 //   opengate-develop planes <frameNNNN.data.bin> <frameNNNN.json> <out.p010>
 //       the developed frame's planes (luma, then chroma) as they go to the encoder, for comparisons
+//   opengate-develop preview <frameNNNN.data.bin> <frameNNNN.json> <out> [--waveform luma|rgb|parade]
+//       what the camera screen shows of the frame: <out>-preview.png (the output small, HLG) and <out>-waveform.png
 //   opengate-develop movie <frameNNNN.json> <out.mov> [--fps 60] [--mbps 150] [--frames n] [--clip c] [--exposure stops]
 //                          [--rotate degrees] [--codec hevc|hevc422|proRes422Proxy|proRes422LT|proRes422|proRes422HQ|
 //                          proRes4444|proRes4444XQ] [--speed] [--keyframes seconds]
@@ -36,8 +38,10 @@
 import Accelerate
 import CoreVideo
 import Foundation
+import ImageIO
 import Metal
 import OpenGateKit
+import UniformTypeIdentifiers
 
 func fail(_ s: String) -> Never {
     FileHandle.standardError.write((s + "\n").data(using: .utf8)!)
@@ -97,6 +101,14 @@ let chroma: Chroma = option("--chroma").map { s in
     guard let c = Chroma(rawValue: s) else { fail("--chroma takes 4:2:0, 4:2:2 or 4:4:4") }
     return c
 } ?? .c420
+let waveformMode: LivePreview.WaveformMode = option("--waveform").map { s in
+    switch s {
+    case "luma": return .luma
+    case "rgb": return .rgb
+    case "parade": return .parade
+    default: fail("--waveform takes luma, rgb or parade")
+    }
+} ?? .rgb
 let sensels: (black: Float, white: Float)? = option("--sensels").map { s in
     let l = s.split(separator: ":").compactMap { Float($0) }
     guard l.count == 2, l[0] < l[1] else { fail("--sensels takes black:white, as 256:65520") }
@@ -259,6 +271,60 @@ case "planes":
     CVPixelBufferUnlockBaseAddress(pb, .readOnly)
     do { try out.write(to: URL(fileURLWithPath: args[3])) } catch { fail("\(error)") }
     print("\(dev.outputWidth)×\(dev.outputHeight) \(chroma.rawValue) (\(chroma.kernelSuffix))")
+case "preview":
+    guard args.count == 4 else { fail("usage: opengate-develop preview <frame.data.bin> <frame.json> <out>") }
+    let dev = developer(args[2])
+    let bytes: Data
+    do { bytes = try Data(contentsOf: URL(fileURLWithPath: args[1])) } catch { fail("\(error)") }
+    guard bytes.count >= frameBytes(dev.frame) else { fail("\(args[1]) is too short") }
+    let pb = makeBuffer(dev.outputWidth, dev.outputHeight)
+    _ = develop(dev, inputTexture(dev), bytes, into: pb)
+    let preview: LivePreview
+    let planes: (luma: MTLTexture, chroma: MTLTexture)
+    do {
+        preview = try LivePreview(kernels: kernels, outputWidth: dev.outputWidth, outputHeight: dev.outputHeight)
+        planes = try HLG.planes(of: pb, device: device)
+    } catch { fail("\(error)") }
+    preview.mode = waveformMode
+    // Each image read back as it is, half floats, and written as a PNG in the colour space its layer would have.
+    func save(_ t: MTLTexture, _ space: CFString, _ path: String, _ cmd: MTLCommandBuffer) -> () -> Void {
+        let rowBytes = t.width * 8
+        guard let out = device.makeBuffer(length: rowBytes * t.height, options: .storageModeShared),
+              let blit = cmd.makeBlitCommandEncoder() else { fail("no buffer") }
+        blit.copy(from: t, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),
+                  sourceSize: MTLSize(width: t.width, height: t.height, depth: 1), to: out, destinationOffset: 0,
+                  destinationBytesPerRow: rowBytes, destinationBytesPerImage: rowBytes * t.height)
+        blit.endEncoding()
+        return {
+            let info = CGBitmapInfo(rawValue: CGBitmapInfo.floatComponents.rawValue | CGBitmapInfo.byteOrder16Little.rawValue
+                                    | CGImageAlphaInfo.noneSkipLast.rawValue)
+            guard let provider = CGDataProvider(data: Data(bytes: out.contents(), count: out.length) as CFData),
+                  let image = CGImage(width: t.width, height: t.height, bitsPerComponent: 16, bitsPerPixel: 64, bytesPerRow: rowBytes,
+                                      space: CGColorSpace(name: space)!, bitmapInfo: info, provider: provider, decode: nil,
+                                      shouldInterpolate: false, intent: .defaultIntent),
+                  let dest = CGImageDestinationCreateWithURL(URL(fileURLWithPath: path) as CFURL, UTType.png.identifier as CFString, 1, nil)
+            else { fail("cannot write \(path)") }
+            CGImageDestinationAddImage(dest, image, nil)
+            guard CGImageDestinationFinalize(dest) else { fail("cannot write \(path)") }
+        }
+    }
+    var times: [Double] = []
+    for _ in 0..<5 {
+        guard let cmd = kernels.queue.makeCommandBuffer() else { fail("no command buffer") }
+        preview.encode(cmd, luma: planes.luma, chroma: planes.chroma, layout: chroma, slot: 0)
+        cmd.commit()
+        cmd.waitUntilCompleted()
+        if let e = cmd.error { fail("GPU: \(e)") }
+        times.append((cmd.gpuEndTime - cmd.gpuStartTime) * 1000)
+    }
+    guard let cmd = kernels.queue.makeCommandBuffer() else { fail("no command buffer") }
+    let writes = [save(preview.images[0], CGColorSpace.itur_2100_HLG, args[3] + "-preview.png", cmd),
+                  save(preview.waves[0], CGColorSpace.extendedLinearSRGB, args[3] + "-waveform.png", cmd)]
+    cmd.commit()
+    cmd.waitUntilCompleted()
+    writes.forEach { $0() }
+    print("preview \(preview.width)×\(preview.height), waveform \(LivePreview.waveColumns)×\(LivePreview.waveLevels) (\(waveformMode)); GPU ms: "
+          + times.map { String(format: "%.2f", $0) }.joined(separator: " "))
 case "movie":
     guard args.count == 3 else { fail("usage: opengate-develop movie <frame.json> <out.mov>") }
     let dev = developer(args[1])
@@ -293,5 +359,5 @@ case "movie":
         print(String(decoding: data, as: UTF8.self))
     }
 default:
-    fail("usage: opengate-develop still|rgb|planes|profile|movie …")
+    fail("usage: opengate-develop still|rgb|planes|profile|preview|movie …")
 }

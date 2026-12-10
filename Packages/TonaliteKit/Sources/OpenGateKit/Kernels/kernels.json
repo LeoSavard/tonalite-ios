@@ -538,6 +538,153 @@
         1
       ]
     },
+    "preview_p010": {
+      "bindings": [
+        {
+          "binding": 0,
+          "kind": "uniform",
+          "name": "P",
+          "size": 32,
+          "slot": 0,
+          "type": "PreviewParams"
+        },
+        {
+          "binding": 1,
+          "kind": "texture",
+          "name": "luma",
+          "sample": "Uint",
+          "slot": 0
+        },
+        {
+          "binding": 2,
+          "kind": "texture",
+          "name": "chroma",
+          "sample": "Uint",
+          "slot": 1
+        },
+        {
+          "binding": 3,
+          "format": "Rgba16Float",
+          "kind": "storage_texture",
+          "name": "preview",
+          "slot": 2,
+          "writes": true
+        },
+        {
+          "binding": 4,
+          "kind": "storage",
+          "name": "bins",
+          "slot": 1,
+          "writes": true
+        }
+      ],
+      "entry": "ios/preview.wgsl",
+      "function": "preview_p010_",
+      "threadgroupMemory": [],
+      "workgroupSize": [
+        16,
+        16,
+        1
+      ]
+    },
+    "preview_p210": {
+      "bindings": [
+        {
+          "binding": 0,
+          "kind": "uniform",
+          "name": "P",
+          "size": 32,
+          "slot": 0,
+          "type": "PreviewParams"
+        },
+        {
+          "binding": 1,
+          "kind": "texture",
+          "name": "luma",
+          "sample": "Uint",
+          "slot": 0
+        },
+        {
+          "binding": 2,
+          "kind": "texture",
+          "name": "chroma",
+          "sample": "Uint",
+          "slot": 1
+        },
+        {
+          "binding": 3,
+          "format": "Rgba16Float",
+          "kind": "storage_texture",
+          "name": "preview",
+          "slot": 2,
+          "writes": true
+        },
+        {
+          "binding": 4,
+          "kind": "storage",
+          "name": "bins",
+          "slot": 1,
+          "writes": true
+        }
+      ],
+      "entry": "ios/preview.wgsl",
+      "function": "preview_p210_",
+      "threadgroupMemory": [],
+      "workgroupSize": [
+        16,
+        16,
+        1
+      ]
+    },
+    "preview_p410": {
+      "bindings": [
+        {
+          "binding": 0,
+          "kind": "uniform",
+          "name": "P",
+          "size": 32,
+          "slot": 0,
+          "type": "PreviewParams"
+        },
+        {
+          "binding": 1,
+          "kind": "texture",
+          "name": "luma",
+          "sample": "Uint",
+          "slot": 0
+        },
+        {
+          "binding": 2,
+          "kind": "texture",
+          "name": "chroma",
+          "sample": "Uint",
+          "slot": 1
+        },
+        {
+          "binding": 3,
+          "format": "Rgba16Float",
+          "kind": "storage_texture",
+          "name": "preview",
+          "slot": 2,
+          "writes": true
+        },
+        {
+          "binding": 4,
+          "kind": "storage",
+          "name": "bins",
+          "slot": 1,
+          "writes": true
+        }
+      ],
+      "entry": "ios/preview.wgsl",
+      "function": "preview_p410_",
+      "threadgroupMemory": [],
+      "workgroupSize": [
+        16,
+        16,
+        1
+      ]
+    },
     "rcd_conv": {
       "bindings": [
         {
@@ -1454,6 +1601,41 @@
       ],
       "entry": "ingest/rcd_rb_green.wgsl",
       "function": "rcd_rb_green",
+      "threadgroupMemory": [],
+      "workgroupSize": [
+        16,
+        16,
+        1
+      ]
+    },
+    "waveform": {
+      "bindings": [
+        {
+          "binding": 0,
+          "kind": "uniform",
+          "name": "P",
+          "size": 16,
+          "slot": 0,
+          "type": "WaveformParams"
+        },
+        {
+          "binding": 1,
+          "kind": "storage",
+          "name": "bins",
+          "slot": 1,
+          "writes": false
+        },
+        {
+          "binding": 2,
+          "format": "Rgba16Float",
+          "kind": "storage_texture",
+          "name": "image",
+          "slot": 0,
+          "writes": true
+        }
+      ],
+      "entry": "ios/waveform.wgsl",
+      "function": "waveform",
       "threadgroupMemory": [],
       "workgroupSize": [
         16,
