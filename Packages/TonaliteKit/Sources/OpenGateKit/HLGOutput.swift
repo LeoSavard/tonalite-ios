@@ -218,6 +218,7 @@ public final class HLGMovieWriter {
     private let audioInput: AVAssetWriterInput?
     private let adaptor: AVAssetWriterInputPixelBufferAdaptor
     private var started = false
+    private let hlg: Bool
     public let fps: Int
     public let format: MovieFormat
     /// The video settings the writer took, and what it left out of the asked-for ones (`notes`), for the log.
@@ -226,22 +227,27 @@ public final class HLGMovieWriter {
 
     /// `realTime` as the phone records (frames arrive at their rate); off for an offline render. `rotation`, in
     /// degrees clockwise (0, 90, 180, 270), is how a player turns the picture upright: the sensor's frames are never
-    /// rotated, so a take held upright says so in its track.
-    public init(url: URL, width: Int, height: Int, fps: Int, format: MovieFormat, realTime: Bool, rotation: Int = 0) throws {
+    /// rotated, so a take held upright says so in its track. `hlg` false for buffers that are not a picture (a take's
+    /// mosaic, MosaicCodec.swift): no colour is claimed for them.
+    public init(url: URL, width: Int, height: Int, fps: Int, format: MovieFormat, realTime: Bool, rotation: Int = 0,
+                hlg: Bool = true) throws {
         self.fps = fps
         self.format = format
+        self.hlg = hlg
         try? FileManager.default.removeItem(at: url)
         writer = try AVAssetWriter(outputURL: url, fileType: .mov)
         var settings: [String: Any] = [
             AVVideoCodecKey: format.codec.videoCodec,
             AVVideoWidthKey: width,
             AVVideoHeightKey: height,
-            AVVideoColorPropertiesKey: [
+        ]
+        if hlg {
+            settings[AVVideoColorPropertiesKey] = [
                 AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_2020,
                 AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_2100_HLG,
                 AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_2020,
-            ],
-        ]
+            ]
+        }
         var notes: [String] = []
         if format.codec.isHEVC {
             var compression: [String: Any] = [
@@ -283,7 +289,7 @@ public final class HLGMovieWriter {
                 throw OpenGateError.setup("the writer refuses \(format.audio.rawValue) sound")
             }
             let a = AVAssetWriterInput(mediaType: .audio, outputSettings: audioSettings)
-            a.expectsMediaDataInRealTime = true
+            a.expectsMediaDataInRealTime = realTime
             guard writer.canAdd(a) else { throw OpenGateError.setup("the writer refuses \(format.audio.rawValue) sound") }
             writer.add(a)
             audioInput = a
@@ -307,13 +313,13 @@ public final class HLGMovieWriter {
 
     public var error: Error? { writer.error }
 
-    /// A buffer from the writer's pool, tagged HLG.
+    /// A buffer from the writer's pool, tagged HLG (unless the writer is not `hlg`).
     public func makeBuffer() throws -> CVPixelBuffer {
         guard let pool = adaptor.pixelBufferPool else { throw OpenGateError.setup("writer: no pool (\(String(describing: writer.error)))") }
         var pb: CVPixelBuffer?
         CVPixelBufferPoolCreatePixelBuffer(nil, pool, &pb)
         guard let pb else { throw OpenGateError.setup("writer: the pool gave no buffer") }
-        HLG.tag(pb)
+        if hlg { HLG.tag(pb) }
         return pb
     }
 
@@ -350,9 +356,46 @@ public final class HLGMovieWriter {
         }
     }
 
-    public func finish() throws {
+    /// Whether the sound takes a buffer now (false when there is no sound).
+    public var isAudioReady: Bool { audioInput?.isReadyForMoreMediaData ?? false }
+
+    /// No more frames: an offline render then appends the rest of its sound, which the writer would otherwise hold
+    /// back to keep the two interleaved.
+    public func finishVideo() {
+        guard !videoFinished else { return }
+        videoFinished = true
         input.markAsFinished()
+    }
+    private var videoFinished = false
+
+    /// No more sound: the writer stops waiting for it to interleave the frames with.
+    public func finishAudio() {
+        guard !audioFinished else { return }
+        audioFinished = true
         audioInput?.markAsFinished()
+    }
+    private var audioFinished = false
+
+    /// Gives up the movie: what was written is deleted.
+    public func cancel() {
+        writer.cancelWriting()
+    }
+
+    /// Appends sound in an offline render, waiting for the writer, up to `timeout` seconds; false if it would not take it.
+    public func appendAudioWaiting(_ sb: CMSampleBuffer, timeout: Double = 10) throws -> Bool {
+        guard let a = audioInput else { return false }
+        let limit = Date().addingTimeInterval(timeout)
+        while !a.isReadyForMoreMediaData {
+            if writer.status == .failed { throw OpenGateError.setup("writer: \(String(describing: writer.error))") }
+            if Date() > limit { return false }
+            Thread.sleep(forTimeInterval: 0.002)
+        }
+        return a.append(sb)
+    }
+
+    public func finish() throws {
+        finishVideo()
+        finishAudio()
         let done = DispatchSemaphore(value: 0)
         writer.finishWriting { done.signal() }
         done.wait()

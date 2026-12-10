@@ -30,6 +30,8 @@ public final class LivePreview {
     private let bins: MTLBuffer
     /// Read when a frame is encoded.
     public var mode: WaveformMode = .rgb
+    /// Off: the picture alone, without counting or drawing the waveforms (to measure what they cost).
+    public var waveforms = true
 
     public init(kernels: Kernels, outputWidth: Int, outputHeight: Int, scale: Int = 4, slots: Int = 3) throws {
         (self.kernels, self.scale, self.outputWidth, self.outputHeight) = (kernels, scale, outputWidth, outputHeight)
@@ -56,14 +58,18 @@ public final class LivePreview {
     /// Encodes slot `slot`'s preview and waveforms of the output in `luma` and `chroma` (the planes the developer
     /// wrote, in `layout`).
     public func encode(_ cmd: MTLCommandBuffer, luma: MTLTexture, chroma: MTLTexture, layout: Chroma, slot: Int) {
-        guard let blit = cmd.makeBlitCommandEncoder() else { return }
-        blit.fill(buffer: bins, range: 0..<bins.length, value: 0)
-        blit.endEncoding()
+        let counting = waveforms
+        if counting {
+            guard let blit = cmd.makeBlitCommandEncoder() else { return }
+            blit.fill(buffer: bins, range: 0..<bins.length, value: 0)
+            blit.endEncoding()
+        }
         guard let enc = cmd.makeComputeCommandEncoder() else { return }
         var p = UniformBytes(size: 32)
-        p.put([UInt32(outputWidth), UInt32(outputHeight), UInt32(width), UInt32(height), UInt32(scale)], at: 0)
+        p.put([UInt32(outputWidth), UInt32(outputHeight), UInt32(width), UInt32(height), UInt32(scale), counting ? 1 : 0], at: 0)
         kernels.dispatch("preview_" + layout.kernelSuffix, enc, uniforms: [p.data], textures: [luma, chroma, images[slot]],
                          buffers: [bins], grid: (width, height))
+        guard counting else { return enc.endEncoding() }
         var w = UniformBytes(size: 16)
         w.put([UInt32(mode.rawValue)], at: 0)
         // Bright enough that a column whose pixels spread evenly over every level comes out about half bright.

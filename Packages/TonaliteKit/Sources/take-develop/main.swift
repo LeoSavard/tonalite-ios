@@ -18,6 +18,10 @@
 //                          proRes4444|proRes4444XQ] [--speed] [--keyframes seconds]
 //       'btp2' frames on standard input (bytesPerRow × height bytes each, described by the JSON) → HLG in that codec
 //       (HEVC Main 10 by default; --speed puts the HEVC encoder's speed before its quality), then the movie's tracks
+//   opengate-develop mosaic <frameNNNN.data.bin> <frameNNNN.json> <out>
+//       the capture and develop stages' GPU work without the codec (MosaicCodec.swift): the frame packed as the
+//       recorder packs it, unpacked, developed, and compared with the frame developed as it comes; <out>-direct.png and
+//       <out>-mosaic.png
 //
 // --half pyramid,rcd,mosaic|all: those intermediates in 16-bit floats (RawDeveloper.HalfFloats), for comparison.
 //
@@ -271,6 +275,90 @@ case "planes":
     CVPixelBufferUnlockBaseAddress(pb, .readOnly)
     do { try out.write(to: URL(fileURLWithPath: args[3])) } catch { fail("\(error)") }
     print("\(dev.outputWidth)×\(dev.outputHeight) \(chroma.rawValue) (\(chroma.kernelSuffix))")
+case "mosaic":
+    guard args.count == 4 else { fail("usage: opengate-develop mosaic <frame.data.bin> <frame.json> <out>") }
+    let dev = developer(args[2])
+    let bytes: Data
+    do { bytes = try Data(contentsOf: URL(fileURLWithPath: args[1])) } catch { fail("\(error)") }
+    guard bytes.count >= frameBytes(dev.frame) else { fail("\(args[1]) is too short") }
+    let words = inputTexture(dev)
+    let direct = makeBuffer(dev.outputWidth, dev.outputHeight)
+    let gpuDirect = develop(dev, words, bytes, into: direct)
+    // The capture stage: packed into a 4:2:2 buffer half as tall as the sensor.
+    let layout = MosaicLayout(frame: dev.frame, fps: fps, rotation: 0, codec: .hevc422, bitsPerSecond: 0)
+    let packer = MosaicPacker(kernels: kernels, layout: layout)
+    let packed: CVPixelBuffer, sensels: MTLTexture
+    do { packed = try HLG.makeBuffer(width: layout.movieWidth, height: layout.movieHeight, chroma: .c422) } catch { fail("\(error)") }
+    let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r16Uint, width: dev.width, height: dev.height, mipmapped: false)
+    d.usage = [.shaderRead, .shaderWrite]
+    d.storageMode = .private
+    guard let t = device.makeTexture(descriptor: d) else { fail("no texture") }
+    sensels = t
+    // The develop stage: unpacked into the sensels the ingest reads, at 16 times the camera's levels, and developed.
+    let viaMosaic = makeBuffer(dev.outputWidth, dev.outputHeight)
+    let dev2: RawDeveloper
+    do {
+        var f = dev.frame
+        (f.black, f.white) = (layout.black * layout.developScale, layout.white * layout.developScale)
+        dev2 = try RawDeveloper(kernels: kernels, frame: f, halfFloats: halfFloats)
+        if let clip { dev2.clip = clip }
+        dev2.schedule = schedule
+        dev2.optimisations = optimisations
+        dev2.exposure = exposure
+    } catch { fail("\(error)") }
+    let src: (luma: MTLTexture, chroma: MTLTexture), dst: (luma: MTLTexture, chroma: MTLTexture)
+    do { src = try HLG.planes(of: packed, device: device); dst = try HLG.planes(of: viaMosaic, device: device) } catch { fail("\(error)") }
+    guard let cmd = kernels.queue.makeCommandBuffer() else { fail("no command buffer") }
+    packer.encode(cmd, words: words, luma: src.luma, chroma: src.chroma)
+    guard let enc = cmd.makeComputeCommandEncoder() else { fail("no encoder") }
+    kernels.dispatch("mosaic_unpack", enc, uniforms: [layout.params(origin: dev.frame.origin, outSize: (dev.width, dev.height))],
+                     textures: [src.luma, src.chroma, sensels], grid: layout.planeSize)
+    enc.endEncoding()
+    dev2.encode(cmd, .sensels(sensels), luma: dst.luma, chroma: dst.chroma)
+    if let blit = cmd.makeBlitCommandEncoder() {
+        for p in [src.luma, src.chroma, dst.luma, dst.chroma] { blit.synchronize(resource: p) }
+        blit.endEncoding()
+    }
+    cmd.commit()
+    cmd.waitUntilCompleted()
+    if let e = cmd.error { fail("GPU: \(e)") }
+    // The codes each way, plane by plane.
+    func codes(_ pb: CVPixelBuffer, _ p: Int) -> [UInt16] {
+        CVPixelBufferLockBaseAddress(pb, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(pb, .readOnly) }
+        let base = CVPixelBufferGetBaseAddressOfPlane(pb, p)!, stride = CVPixelBufferGetBytesPerRowOfPlane(pb, p)
+        let n = CVPixelBufferGetWidthOfPlane(pb, p) * (p == 0 ? 1 : 2), h = CVPixelBufferGetHeightOfPlane(pb, p)
+        var out = [UInt16](repeating: 0, count: n * h)
+        for y in 0..<h { for x in 0..<n { out[y * n + x] = (base + y * stride).load(fromByteOffset: 2 * x, as: UInt16.self) >> 6 } }
+        return out
+    }
+    let packedLuma = codes(packed, 0), packedChroma = codes(packed, 1)
+    print("packed: luma codes \(packedLuma.min()!)…\(packedLuma.max()!), chroma \(packedChroma.min()!)…\(packedChroma.max()!)")
+    for (p, name) in [(0, "luma"), (1, "chroma")] {
+        let a = codes(direct, p), b = codes(viaMosaic, p)
+        var hist: [Int: Int] = [:], sum = 0
+        for (x, y) in zip(a, b) { let e = abs(Int(x) - Int(y)); hist[min(e, 8), default: 0] += 1; sum += e }
+        let n = Double(a.count)
+        let line = (0...8).map { k in String(format: "%@%d %.3f%%", k == 8 ? "≥" : "", k, Double(hist[k] ?? 0) / n * 100) }.joined(separator: ", ")
+        print(String(format: "%@: mean |Δ| %.4f codes, max %d; %@", name, Double(sum) / n, zip(a, b).map { abs(Int($0) - Int($1)) }.max() ?? 0, line))
+        if p == 0 {
+            // Where the largest differences are: the direct codes there, and how far up the frame.
+            let w = dev.outputWidth
+            let big = zip(a, b).enumerated().filter { abs(Int($0.element.0) - Int($0.element.1)) >= 16 }
+            let levels = big.map { Int($0.element.0) }.sorted()
+            if !levels.isEmpty {
+                print("  \(big.count) luma codes move by 16 or more; direct codes there: min \(levels.first!), median \(levels[levels.count / 2]), max \(levels.last!); "
+                      + "rows \(big.map { $0.offset / w }.min()!)…\(big.map { $0.offset / w }.max()!)")
+                let top = big.max { abs(Int($0.element.0) - Int($0.element.1)) < abs(Int($1.element.0) - Int($1.element.1)) }!
+                print("  the largest at (\(top.offset % w), \(top.offset / w)): \(top.element.0) direct, \(top.element.1) via the mosaic")
+            }
+        }
+    }
+    do {
+        try HLG.writeStill(direct, heic: nil, png: URL(fileURLWithPath: args[3] + "-direct.png"), rotation: rotate)
+        try HLG.writeStill(viaMosaic, heic: nil, png: URL(fileURLWithPath: args[3] + "-mosaic.png"), rotation: rotate)
+    } catch { fail("\(error)") }
+    print(String(format: "GPU ms: direct %.1f; pack, unpack and develop %.1f", gpuDirect, (cmd.gpuEndTime - cmd.gpuStartTime) * 1000))
 case "preview":
     guard args.count == 4 else { fail("usage: opengate-develop preview <frame.data.bin> <frame.json> <out>") }
     let dev = developer(args[2])

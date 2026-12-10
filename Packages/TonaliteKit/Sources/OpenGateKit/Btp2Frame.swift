@@ -59,6 +59,15 @@ public struct Btp2Frame {
         }
     }
 
+    /// A frame described by its values alone: a take's mosaic, unpacked (MosaicCodec.swift), whose sensels are
+    /// `black`…`white` (16 times the camera's levels).
+    public init(width: Int, height: Int, pattern: Int, black: Float, white: Float, cameraToXYZ: [Float], gain: Float) throws {
+        guard pattern == 3 else { throw OpenGateError.setup("Bayer pattern \(pattern) has not been checked; only 3 (BGGR) has") }
+        guard cameraToXYZ.count == 9 else { throw OpenGateError.setup("the colour matrix has \(cameraToXYZ.count) values, not 9") }
+        (self.width, self.height, bytesPerRow) = (width, height, width * 3 / 2)
+        (self.pattern, self.black, self.white, self.cameraToXYZ, self.gain) = (pattern, black, white, cameraToXYZ, gain)
+    }
+
     /// From an OpenGateLab dump's description (`frameNNNN.json`).
     public init(dumpDescription json: Data) throws {
         guard let d = try JSONSerialization.jsonObject(with: json) as? [String: Any],

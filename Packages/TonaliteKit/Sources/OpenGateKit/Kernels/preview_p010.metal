@@ -32,9 +32,9 @@ struct PreviewParams {
     metal::uint2 out_size;
     metal::uint2 preview_size;
     uint scale;
+    uint waves;
     uint _pad0_;
     uint _pad1_;
-    uint _pad2_;
 };
 struct type_7 {
     metal::atomic_uint inner[524288];
@@ -204,19 +204,23 @@ struct preview_p010_Input {
     metal::float3 ycc_1 = metal::float3(_e118, _e122, _e126);
     metal::float3 _e128 = rgb_2020_(ycc_1);
     preview.write(metal::float4(metal::clamp(_e128, metal::float3(0.0), metal::float3(1.0)), 1.0), metal::uint2(id.xy));
-    uint _e144 = P.preview_size.x;
-    uint column_1 = (id.x * WAVE_COLUMNS) / _e144;
-    uint _e149 = wave_level(_e128.x);
-    uint _e150 = wave_bin(0u, _e149, column_1);
-    uint _e153 = metal::atomic_fetch_add_explicit(&bins.inner[metal::min(unsigned(_e150), 524287u)], 1u, metal::memory_order_relaxed);
-    uint _e157 = wave_level(_e128.y);
-    uint _e158 = wave_bin(1u, _e157, column_1);
-    uint _e161 = metal::atomic_fetch_add_explicit(&bins.inner[metal::min(unsigned(_e158), 524287u)], 1u, metal::memory_order_relaxed);
-    uint _e165 = wave_level(_e128.z);
-    uint _e166 = wave_bin(2u, _e165, column_1);
-    uint _e169 = metal::atomic_fetch_add_explicit(&bins.inner[metal::min(unsigned(_e166), 524287u)], 1u, metal::memory_order_relaxed);
-    uint _e173 = wave_level(ycc_1.x);
-    uint _e174 = wave_bin(3u, _e173, column_1);
-    uint _e177 = metal::atomic_fetch_add_explicit(&bins.inner[metal::min(unsigned(_e174), 524287u)], 1u, metal::memory_order_relaxed);
+    uint _e140 = P.waves;
+    if (_e140 == 0u) {
+        return;
+    }
+    uint _e149 = P.preview_size.x;
+    uint column_1 = (id.x * WAVE_COLUMNS) / _e149;
+    uint _e154 = wave_level(_e128.x);
+    uint _e155 = wave_bin(0u, _e154, column_1);
+    uint _e158 = metal::atomic_fetch_add_explicit(&bins.inner[metal::min(unsigned(_e155), 524287u)], 1u, metal::memory_order_relaxed);
+    uint _e162 = wave_level(_e128.y);
+    uint _e163 = wave_bin(1u, _e162, column_1);
+    uint _e166 = metal::atomic_fetch_add_explicit(&bins.inner[metal::min(unsigned(_e163), 524287u)], 1u, metal::memory_order_relaxed);
+    uint _e170 = wave_level(_e128.z);
+    uint _e171 = wave_bin(2u, _e170, column_1);
+    uint _e174 = metal::atomic_fetch_add_explicit(&bins.inner[metal::min(unsigned(_e171), 524287u)], 1u, metal::memory_order_relaxed);
+    uint _e178 = wave_level(ycc_1.x);
+    uint _e179 = wave_bin(3u, _e178, column_1);
+    uint _e182 = metal::atomic_fetch_add_explicit(&bins.inner[metal::min(unsigned(_e179), 524287u)], 1u, metal::memory_order_relaxed);
     return;
 }

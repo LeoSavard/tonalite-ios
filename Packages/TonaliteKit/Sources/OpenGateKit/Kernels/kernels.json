@@ -493,6 +493,91 @@
         1
       ]
     },
+    "mosaic_pack": {
+      "bindings": [
+        {
+          "binding": 0,
+          "kind": "uniform",
+          "name": "P",
+          "size": 48,
+          "slot": 0,
+          "type": "MosaicParams"
+        },
+        {
+          "binding": 1,
+          "kind": "texture",
+          "name": "words",
+          "sample": "Uint",
+          "slot": 0
+        },
+        {
+          "binding": 2,
+          "format": "R32Uint",
+          "kind": "storage_texture",
+          "name": "luma",
+          "slot": 1,
+          "writes": true
+        },
+        {
+          "binding": 3,
+          "format": "Rg32Uint",
+          "kind": "storage_texture",
+          "name": "chroma",
+          "slot": 2,
+          "writes": true
+        }
+      ],
+      "entry": "ios/mosaic_pack.wgsl",
+      "function": "mosaic_pack",
+      "threadgroupMemory": [],
+      "workgroupSize": [
+        16,
+        16,
+        1
+      ]
+    },
+    "mosaic_unpack": {
+      "bindings": [
+        {
+          "binding": 0,
+          "kind": "uniform",
+          "name": "P",
+          "size": 48,
+          "slot": 0,
+          "type": "MosaicParams"
+        },
+        {
+          "binding": 1,
+          "kind": "texture",
+          "name": "luma",
+          "sample": "Uint",
+          "slot": 0
+        },
+        {
+          "binding": 2,
+          "kind": "texture",
+          "name": "chroma",
+          "sample": "Uint",
+          "slot": 1
+        },
+        {
+          "binding": 3,
+          "format": "R32Uint",
+          "kind": "storage_texture",
+          "name": "dst",
+          "slot": 2,
+          "writes": true
+        }
+      ],
+      "entry": "ios/mosaic_unpack.wgsl",
+      "function": "mosaic_unpack",
+      "threadgroupMemory": [],
+      "workgroupSize": [
+        16,
+        16,
+        1
+      ]
+    },
     "normalize_half": {
       "bindings": [
         {
