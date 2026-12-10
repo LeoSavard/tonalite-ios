@@ -67,6 +67,19 @@ final class Lab: ObservableObject {
         }
     }
 
+    /// The camera screen opens: the tests wait until it closes. Returns where the log stands, for `endSession`.
+    func beginSession() -> Int {
+        busy = true
+        return log.utf8.count
+    }
+
+    /// The camera screen has closed: its part of the log goes into its folder.
+    func endSession(log folder: URL?, from mark: Int) {
+        let text = DispatchQueue.main.sync { String(decoding: self.log.utf8.dropFirst(mark), as: UTF8.self) }
+        if let folder { try? text.write(to: folder.appendingPathComponent("log.txt"), atomically: true, encoding: .utf8) }
+        DispatchQueue.main.async { self.busy = false }
+    }
+
     func survey() {
         run("survey") { dir in try Survey.write(to: dir, say: self.say) }
     }
@@ -87,9 +100,14 @@ final class Lab: ObservableObject {
         let takes = sweep.takes(from: base)
         run("sweep-\(sweep)") { dir in
             self.say("\(takes.count) takes: \(takes.map(\.0).joined(separator: "; "))")
+            // Each take starts as cool as the first did, so that the takes compare settings rather than heat.
+            let start = ProcessInfo.processInfo.thermalState
+            if onMain({ UIDevice.current.batteryState == .charging }) {
+                self.say("the phone is charging: that adds heat, and the takes may wait longer to cool down")
+            }
             var results: [[String: Any]] = []
             for (i, (name, settings)) in takes.enumerated() {
-                if i > 0 { self.coolDown(atLeast: base.cooldownSeconds) }
+                if i > 0 { self.coolDown(atLeast: base.cooldownSeconds, to: start) }
                 let mark = DispatchQueue.main.sync { self.log.utf8.count }
                 let take = try self.runFolder(String(format: "%02d-%@", i + 1, name), in: dir)
                 self.say("== take \(i + 1)/\(takes.count): \(name) → \(take.lastPathComponent)")
@@ -107,15 +125,17 @@ final class Lab: ObservableObject {
         }
     }
 
-    /// Waits `atLeast` seconds, then until the phone is no warmer than "fair", five minutes at most.
-    private func coolDown(atLeast seconds: Int) {
+    /// Waits `atLeast` seconds, then until the phone is no warmer than `state` (the sweep's start), ten minutes at
+    /// most.
+    private func coolDown(atLeast seconds: Int, to state: ProcessInfo.ThermalState) {
         say("cooling down: \(seconds) s at least; thermal \(Telemetry.thermal())")
+        let t0 = Date()
         Thread.sleep(forTimeInterval: Double(seconds))
-        let limit = Date().addingTimeInterval(300)
-        while ProcessInfo.processInfo.thermalState.rawValue > ProcessInfo.ThermalState.fair.rawValue, Date() < limit {
+        let limit = Date().addingTimeInterval(600)
+        while ProcessInfo.processInfo.thermalState.rawValue > state.rawValue, Date() < limit {
             Thread.sleep(forTimeInterval: 5)
         }
-        say("cooled: thermal \(Telemetry.thermal())")
+        say(String(format: "cooled for %.0f s: thermal %@", Date().timeIntervalSince(t0), Telemetry.thermal()))
     }
 
     func rawCapture(fps: Int, seconds: Int) {

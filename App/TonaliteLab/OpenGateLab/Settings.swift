@@ -56,8 +56,11 @@ struct RecordSettings: Codable, Equatable {
     var profileOthers = false
     /// One line for each frame's arrival, GPU work and append in `events.jsonl`.
     var frameEvents = true
-    /// Between a sweep's takes: at least this many seconds, then until the phone is no warmer than "fair".
+    /// Between a sweep's takes: at least this many seconds, then until the phone is as cool as at the sweep's start.
     var cooldownSeconds = 30
+    /// Every this many frames, the develop is timed pass by pass (each pass in a command buffer of its own), to see
+    /// which passes slow down as the phone warms; 0 never.
+    var passTimingEvery = 30
 
     var optimisations: RawDeveloper.Optimisations {
         var o: RawDeveloper.Optimisations = []
@@ -162,6 +165,31 @@ enum Sweep: String, CaseIterable, Identifiable {
 }
 
 extension RecordSettings {
+    /// Settings kept by an earlier version lack the newer fields: those take their defaults.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        var s = RecordSettings()
+        func get<T: Decodable>(_ key: CodingKeys, _ value: inout T) throws {
+            if let v = try c.decodeIfPresent(T.self, forKey: key) { value = v }
+        }
+        try get(.fps, &s.fps)
+        try get(.seconds, &s.seconds)
+        try get(.movie, &s.movie)
+        try get(.precision, &s.precision)
+        try get(.tiles, &s.tiles)
+        try get(.highlights, &s.highlights)
+        try get(.fusedInput, &s.fusedInput)
+        try get(.packedRCD, &s.packedRCD)
+        try get(.sharedFilters, &s.sharedFilters)
+        try get(.maxInFlight, &s.maxInFlight)
+        try get(.profileBeforeTake, &s.profileBeforeTake)
+        try get(.profileOthers, &s.profileOthers)
+        try get(.frameEvents, &s.frameEvents)
+        try get(.cooldownSeconds, &s.cooldownSeconds)
+        try get(.passTimingEvery, &s.passTimingEvery)
+        self = s
+    }
+
     mutating func setAll(_ on: Bool) {
         (highlights, fusedInput, packedRCD, sharedFilters) = (on, on, on, on)
     }
@@ -223,6 +251,9 @@ struct SettingsView: View {
                 Toggle("Every frame's events", isOn: $store.record.frameEvents)
                 Toggle("Profile before the take", isOn: $store.record.profileBeforeTake)
                 Toggle("Also profile the other settings", isOn: $store.record.profileOthers)
+                Picker("Time each pass", selection: $store.record.passTimingEvery) {
+                    Text("never").tag(0); Text("every 30 frames").tag(30); Text("every 10 frames").tag(10)
+                }
             }
             Section("Sweeps") {
                 Stepper("Cool down at least \(store.record.cooldownSeconds) s", value: $store.record.cooldownSeconds, in: 0...300, step: 15)
@@ -231,6 +262,6 @@ struct SettingsView: View {
                 Button("Reset to defaults", role: .destructive) { store.record = RecordSettings() }
             }
         }
-        .navigationTitle("Test 4 settings")
+        .navigationTitle("Recording settings")
     }
 }

@@ -21,6 +21,7 @@ struct ContentView: View {
     @EnvironmentObject var lab: Lab
     @EnvironmentObject var settings: SettingsStore
     @State private var picking = false
+    @State private var camera = false
     @State private var fps = 60
     @State private var seconds = 5
 
@@ -47,6 +48,8 @@ struct ContentView: View {
                         .buttonStyle(.borderedProminent).disabled(lab.busy)
                     NavigationLink("Settings") { SettingsView() }.disabled(lab.busy)
                 }
+                Button("5. Camera: preview, waveforms, record") { camera = true }
+                    .buttonStyle(.borderedProminent).disabled(lab.busy)
                 Text(settings.record.summary).font(.footnote).foregroundStyle(.secondary)
                 HStack {
                     Text("Sweep:").font(.footnote)
@@ -67,6 +70,9 @@ struct ContentView: View {
             }
             .padding()
             .navigationTitle("OpenGateLab")
+            .fullScreenCover(isPresented: $camera) {
+                CameraView().environmentObject(lab).environmentObject(settings)
+            }
             .fileImporter(isPresented: $picking, allowedContentTypes: [.folder]) { result in
                 if case .success(let url) = result { lab.setOutput(url) }
             }

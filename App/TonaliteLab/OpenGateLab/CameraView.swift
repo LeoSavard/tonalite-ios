@@ -1,0 +1,497 @@
+// SPDX-License-Identifier: Apache-2.0
+// Part of Tonalité NLE, by LeoSavard on GitHub.
+//
+// The camera screen: the recorder (Record.swift) as a camera is used. It shows what is being recorded, the output
+// developed and small, in HDR on a Metal layer that shows HLG, with its waveforms (Y′, or R′G′B′ over one another or
+// side by side); tap to focus and expose there, hold to keep both where they settle, double-tap to go back to the
+// centre; exposure compensation; record and stop. It measures what all this costs on top of the recorder: the
+// preview's GPU time, how busy the GPU is, the frames shown and how evenly (logged each second with the rest).
+
+import AVFoundation
+import Metal
+import OpenGateKit
+import QuartzCore
+import SwiftUI
+import UIKit
+
+/// Shows the recorder's preview images and waveforms on two Metal layers, as the frames come, and measures the screen.
+final class ScreenDriver: NSObject {
+    let image = CAMetalLayer()
+    let wave = CAMetalLayer()
+    private var preview: LivePreview?
+    private var queue: MTLCommandQueue?
+    private var link: CADisplayLink?
+    private let lock = NSLock()
+    private var ready: Int?
+    // Since the last `stats()`, under `lock`.
+    private var shown = 0, ticks = 0, missed = 0
+    private var maxGap = 0.0, lastTimestamp = 0.0
+    private var brightness = 0.0
+
+    override init() {
+        super.init()
+        image.pixelFormat = .rgba16Float
+        image.colorspace = CGColorSpace(name: CGColorSpace.itur_2100_HLG)
+        image.wantsExtendedDynamicRangeContent = true
+        image.edrMetadata = CAEDRMetadata.hlg
+        wave.pixelFormat = .rgba16Float
+        wave.colorspace = CGColorSpace(name: CGColorSpace.extendedLinearSRGB)
+        for l in [image, wave] {
+            l.framebufferOnly = false
+            l.contentsGravity = .resize
+            l.maximumDrawableCount = 3
+            l.isOpaque = true
+            l.backgroundColor = UIColor.black.cgColor
+        }
+    }
+
+    func attach(_ preview: LivePreview) {
+        self.preview = preview
+        queue = preview.kernels.device.makeCommandQueue()
+        image.device = preview.kernels.device
+        wave.device = preview.kernels.device
+        image.drawableSize = CGSize(width: preview.width, height: preview.height)
+        wave.drawableSize = CGSize(width: LivePreview.waveColumns, height: LivePreview.waveLevels)
+        let l = CADisplayLink(target: self, selector: #selector(tick(_:)))
+        l.preferredFrameRateRange = CAFrameRateRange(minimum: 24, maximum: 60, preferred: 30)
+        l.add(to: .main, forMode: .common)
+        link = l
+    }
+
+    func detach() {
+        link?.invalidate()
+        link = nil
+        lock.withLock { ready = nil }
+        preview = nil
+    }
+
+    /// A slot the recorder has finished (any thread).
+    func frameReady(_ slot: Int) {
+        lock.withLock {
+            if ready != nil { missed += 1 }
+            ready = slot
+        }
+    }
+
+    @objc private func tick(_ l: CADisplayLink) {
+        let slot = lock.withLock { () -> Int? in
+            ticks += 1
+            if lastTimestamp > 0 { maxGap = max(maxGap, l.timestamp - lastTimestamp) }
+            lastTimestamp = l.timestamp
+            defer { ready = nil }
+            return ready
+        }
+        brightness = Double(UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.screen.brightness }.first ?? 0)
+        guard let slot, let preview, let queue else { return }
+        // The drawables are the layers' fixed sizes; a layout may have reset them.
+        if image.drawableSize.width != CGFloat(preview.width) {
+            image.drawableSize = CGSize(width: preview.width, height: preview.height)
+            wave.drawableSize = CGSize(width: LivePreview.waveColumns, height: LivePreview.waveLevels)
+        }
+        guard let a = image.nextDrawable(), let b = wave.nextDrawable(), let cmd = queue.makeCommandBuffer(),
+              let blit = cmd.makeBlitCommandEncoder() else { return }
+        blit.copy(from: preview.images[slot], to: a.texture)
+        blit.copy(from: preview.waves[slot], to: b.texture)
+        blit.endEncoding()
+        cmd.present(a)
+        cmd.present(b)
+        cmd.commit()
+        lock.withLock { shown += 1 }
+    }
+
+    /// The screen since the last call: frames shown, display ticks, frames replaced before they were shown, the longest
+    /// gap between ticks (the main thread's worst stall, at least), the screen's brightness.
+    func stats() -> [String: Any] {
+        lock.withLock {
+            defer { (shown, ticks, missed, maxGap) = (0, 0, 0, 0) }
+            return ["shown": shown, "ticks": ticks, "replaced": missed, "maxGapMs": (maxGap * 1000).rounded(),
+                    "brightness": (brightness * 100).rounded() / 100]
+        }
+    }
+}
+
+/// The camera screen's state, and the recorder behind it.
+final class CameraModel: ObservableObject {
+    enum State: Equatable { case starting, standby, recording, busy, failed(String) }
+
+    @Published var state = State.starting
+    @Published var status = Record.Status()
+    @Published var bias: Float = 0
+    @Published var biasRange: ClosedRange<Float> = -2...2
+    @Published var waveform = LivePreview.WaveformMode.rgb
+    /// The output's width over its height, as the sensor reads it.
+    @Published var aspect: CGFloat = 4216.0 / 3016.0
+    /// The preview's turn on screen, in degrees, for how the interface is held.
+    @Published var turn = 90
+    @Published var mark: (point: CGPoint, held: Bool)?
+    @Published var thermal = Telemetry.thermal()
+    @Published var battery: Float = 0
+
+    let screen = ScreenDriver()
+    private var record: Record?
+    private let work = DispatchQueue(label: "camera.work")
+    private var lab: Lab?
+    private var dir: URL?
+    private var logMark = 0
+    private var timer: Timer?
+
+    func start(lab: Lab, settings: RecordSettings) {
+        guard record == nil else { return }
+        self.lab = lab
+        UIApplication.shared.isIdleTimerDisabled = true
+        UIDevice.current.isBatteryMonitoringEnabled = true
+        logMark = lab.beginSession()
+        work.async { [self] in
+            do {
+                let d = try lab.runFolder("camera-\(settings.tag)")
+                lab.say("== camera → \(d.lastPathComponent)")
+                let r = Record(dir: d, settings: settings, showsPreview: true, say: lab.say)
+                r.onPreview = { [weak self] slot in self?.screen.frameReady(slot) }
+                r.screenStats = { [weak self] in self?.screen.stats() ?? [:] }
+                try r.open()
+                let range = r.biasRange
+                DispatchQueue.main.async { [self] in
+                    (record, dir, biasRange) = (r, d, range)
+                    if let p = r.preview {
+                        aspect = CGFloat(p.outputWidth) / CGFloat(p.outputHeight)
+                        screen.attach(p)
+                    }
+                    state = .standby
+                    timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.refresh() }
+                }
+            } catch {
+                lab.say("camera FAILED: \(error)")
+                DispatchQueue.main.async { self.state = .failed("\(error)") }
+            }
+        }
+    }
+
+    private func refresh() {
+        guard let record else { return }
+        status = record.status()
+        thermal = Telemetry.thermal()
+        battery = UIDevice.current.batteryLevel
+        if state == .recording, record.takeTimeIsUp { toggleRecording() }
+    }
+
+    func toggleRecording() {
+        guard let record, let dir, state == .standby || state == .recording else { return }
+        let starting = state == .standby
+        state = .busy
+        work.async { [self] in
+            do {
+                if starting {
+                    let take = dir.appendingPathComponent(String(format: "take-%02d", record.status().take + 1))
+                    try FileManager.default.createDirectory(at: take, withIntermediateDirectories: true)
+                    try record.beginTake(in: take, seconds: 3600)
+                } else {
+                    try record.endTake()
+                }
+                DispatchQueue.main.async { self.state = starting ? .recording : .standby }
+            } catch {
+                lab?.say("take FAILED: \(error)")
+                DispatchQueue.main.async { self.state = .standby }
+            }
+        }
+    }
+
+    /// Ends any take, closes the recorder and writes the session's log; then `done`, on the main thread.
+    func close(_ done: @escaping () -> Void) {
+        timer?.invalidate()
+        screen.detach()
+        let (record, dir, lab, mark) = (record, dir, lab, logMark)
+        self.record = nil
+        state = .busy
+        work.async {
+            if let record {
+                do { try record.endTake() } catch { lab?.say("take FAILED: \(error)") }
+                record.close()
+            }
+            lab?.endSession(log: dir, from: mark)
+            DispatchQueue.main.async {
+                UIApplication.shared.isIdleTimerDisabled = false
+                done()
+            }
+        }
+    }
+
+    func focus(at point: CGPoint, shownAt where_: CGPoint, hold: Bool) {
+        record?.focus(at: point, hold: hold)
+        mark = (where_, hold)
+        let current = where_
+        DispatchQueue.main.asyncAfter(deadline: .now() + (hold ? 3 : 1.5)) { [self] in
+            if mark?.point == current { mark = nil }
+        }
+    }
+
+    func resetFocus() {
+        record?.focus(at: CGPoint(x: 0.5, y: 0.5))
+        mark = nil
+    }
+
+    func setBias(_ v: Float) {
+        bias = v
+        record?.setBias(v)
+    }
+
+    func setWaveform(_ m: LivePreview.WaveformMode) {
+        waveform = m
+        record?.setWaveform(m)
+    }
+}
+
+/// The preview's layer, turned for how the interface is held, with the taps that focus and expose.
+final class PreviewSurface: UIView {
+    var layerToShow: CALayer? {
+        didSet {
+            oldValue?.removeFromSuperlayer()
+            if let l = layerToShow { layer.addSublayer(l) }
+            setNeedsLayout()
+        }
+    }
+    var onTurn: ((Int) -> Void)?
+    /// A point of the frame (0 to 1, as the sensor reads it), where it was tapped in this view, and whether to hold.
+    var onFocus: ((CGPoint, CGPoint, Bool) -> Void)?
+    var onReset: (() -> Void)?
+    private var turn = -1
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .black
+        let double = UITapGestureRecognizer(target: self, action: #selector(doubleTapped))
+        double.numberOfTapsRequired = 2
+        let single = UITapGestureRecognizer(target: self, action: #selector(tapped(_:)))
+        single.require(toFail: double)
+        let hold = UILongPressGestureRecognizer(target: self, action: #selector(held(_:)))
+        [double, single, hold].forEach(addGestureRecognizer)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        // The sensor's frames are landscape, top of the phone to the left; the interface may be held any way.
+        let t: Int
+        switch window?.windowScene?.effectiveGeometry.interfaceOrientation ?? .portrait {
+        case .landscapeRight: t = 0
+        case .landscapeLeft: t = 180
+        case .portraitUpsideDown: t = 270
+        default: t = 90
+        }
+        if t != turn {
+            turn = t
+            let report = onTurn
+            DispatchQueue.main.async { report?(t) }
+        }
+        guard let l = layerToShow else { return }
+        let b = bounds, side = t % 180 != 0
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        l.bounds = CGRect(x: 0, y: 0, width: side ? b.height : b.width, height: side ? b.width : b.height)
+        l.position = CGPoint(x: b.midX, y: b.midY)
+        l.setAffineTransform(CGAffineTransform(rotationAngle: CGFloat(t) * .pi / 180))
+        CATransaction.commit()
+    }
+
+    private func framePoint(_ p: CGPoint) -> CGPoint? {
+        guard let l = layerToShow, l.bounds.width > 0, l.bounds.height > 0 else { return nil }
+        let q = l.convert(p, from: layer)
+        return CGPoint(x: min(max(q.x / l.bounds.width, 0), 1), y: min(max(q.y / l.bounds.height, 0), 1))
+    }
+
+    @objc private func tapped(_ g: UITapGestureRecognizer) {
+        let p = g.location(in: self)
+        if let f = framePoint(p) { onFocus?(f, p, false) }
+    }
+
+    @objc private func held(_ g: UILongPressGestureRecognizer) {
+        guard g.state == .began else { return }
+        let p = g.location(in: self)
+        if let f = framePoint(p) { onFocus?(f, p, true) }
+    }
+
+    @objc private func doubleTapped() { onReset?() }
+}
+
+struct PreviewView: UIViewRepresentable {
+    let model: CameraModel
+
+    func makeUIView(context: Context) -> PreviewSurface {
+        let v = PreviewSurface()
+        v.layerToShow = model.screen.image
+        v.onTurn = { [weak model] t in model?.turn = t }
+        v.onFocus = { [weak model] f, p, hold in model?.focus(at: f, shownAt: p, hold: hold) }
+        v.onReset = { [weak model] in model?.resetFocus() }
+        return v
+    }
+
+    func updateUIView(_ v: PreviewSurface, context: Context) { v.setNeedsLayout() }
+}
+
+/// The waveforms' layer, filling its view.
+final class WaveSurface: UIView {
+    var layerToShow: CALayer? {
+        didSet {
+            oldValue?.removeFromSuperlayer()
+            if let l = layerToShow { layer.addSublayer(l) }
+            setNeedsLayout()
+        }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layerToShow?.frame = bounds
+        CATransaction.commit()
+    }
+}
+
+struct WaveView: UIViewRepresentable {
+    let model: CameraModel
+
+    func makeUIView(context: Context) -> WaveSurface {
+        let v = WaveSurface()
+        v.backgroundColor = .black
+        v.layerToShow = model.screen.wave
+        return v
+    }
+
+    func updateUIView(_ v: WaveSurface, context: Context) {}
+}
+
+struct CameraView: View {
+    @EnvironmentObject var lab: Lab
+    @EnvironmentObject var settings: SettingsStore
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
+    @StateObject private var model = CameraModel()
+
+    var body: some View {
+        GeometryReader { g in
+            let wide = g.size.width > g.size.height
+            ZStack {
+                Color.black.ignoresSafeArea()
+                if wide {
+                    HStack(spacing: 10) {
+                        preview
+                        VStack(spacing: 8) { controls }.frame(width: min(340, g.size.width * 0.36))
+                    }
+                } else {
+                    VStack(spacing: 8) {
+                        preview
+                        controls
+                    }
+                }
+            }
+            .padding(8)
+        }
+        .preferredColorScheme(.dark)
+        .statusBarHidden()
+        .onAppear { model.start(lab: lab, settings: settings.record) }
+        .onChange(of: scenePhase) {
+            if scenePhase == .background, model.state == .recording { model.toggleRecording() }
+        }
+    }
+
+    private var preview: some View {
+        let side = model.turn % 180 != 0
+        return PreviewView(model: model)
+            .aspectRatio(side ? 1 / model.aspect : model.aspect, contentMode: .fit)
+            .overlay(alignment: .topLeading) {
+                if let m = model.mark {
+                    Rectangle().stroke(m.held ? Color.orange : Color.yellow, lineWidth: 1.5)
+                        .frame(width: 72, height: 72)
+                        .position(m.point)
+                        .allowsHitTesting(false)
+                }
+            }
+            .overlay(alignment: .top) {
+                HStack {
+                    Text(recordLabel).font(.system(.footnote, design: .monospaced).bold())
+                        .padding(.horizontal, 8).padding(.vertical, 3)
+                        .background(model.state == .recording ? Color.red : Color.black.opacity(0.5), in: Capsule())
+                    if model.status.held { Text("AE/AF HELD").font(.caption2.bold()).foregroundStyle(.orange) }
+                    Spacer()
+                }
+                .padding(6)
+                .allowsHitTesting(false)
+            }
+            .overlay {
+                switch model.state {
+                case .starting: ProgressView("Starting the camera…").tint(.white)
+                case .failed(let why): Text(why).foregroundStyle(.red).padding()
+                default: EmptyView()
+                }
+            }
+    }
+
+    private var recordLabel: String {
+        let s = model.status
+        switch model.state {
+        case .recording: return String(format: "● REC %02d:%02d", Int(s.elapsed) / 60, Int(s.elapsed) % 60)
+        case .busy: return "…"
+        default: return "STANDBY"
+        }
+    }
+
+    @ViewBuilder private var controls: some View {
+        WaveView(model: model)
+            .frame(minHeight: 90, maxHeight: 150)
+            .overlay(alignment: .leading) {
+                // HLG signal levels: 75 % is reference white (ITU-R BT.2408).
+                GeometryReader { g in
+                    ForEach([100, 75, 50, 25, 0], id: \.self) { level in
+                        Text("\(level)").font(.system(size: 8, design: .monospaced)).foregroundStyle(.gray)
+                            .position(x: 10, y: g.size.height * (1 - CGFloat(level) / 100))
+                    }
+                }
+                .allowsHitTesting(false)
+            }
+        Picker("Waveform", selection: Binding(get: { model.waveform }, set: { model.setWaveform($0) })) {
+            Text("Luma").tag(LivePreview.WaveformMode.luma)
+            Text("RGB").tag(LivePreview.WaveformMode.rgb)
+            Text("Parade").tag(LivePreview.WaveformMode.parade)
+        }
+        .pickerStyle(.segmented)
+        HStack {
+            Text("EV").font(.footnote)
+            Slider(value: Binding(get: { model.bias }, set: { model.setBias(($0 * 3).rounded() / 3) }), in: model.biasRange)
+            Text(String(format: "%+.1f", model.bias)).font(.system(.footnote, design: .monospaced)).frame(width: 40)
+        }
+        Text(hud).font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        HStack {
+            Button("Close") { model.close { dismiss() } }
+                .buttonStyle(.bordered)
+                .disabled(model.state == .busy)
+            Spacer()
+            Button { model.toggleRecording() } label: {
+                ZStack {
+                    Circle().stroke(Color.white, lineWidth: 3).frame(width: 64, height: 64)
+                    if model.state == .recording {
+                        RoundedRectangle(cornerRadius: 5).fill(Color.red).frame(width: 26, height: 26)
+                    } else {
+                        Circle().fill(Color.red).frame(width: 52, height: 52)
+                    }
+                }
+            }
+            .disabled(model.state != .standby && model.state != .recording)
+            Spacer()
+            Text(model.state == .recording ? "take \(model.status.take)" : " ").font(.footnote).frame(width: 60)
+        }
+    }
+
+    private var hud: String {
+        let s = model.status
+        var lines: [String] = []
+        lines.append(String(format: "GPU %.1f ms + preview %.1f ms · busy %.0f %%", s.gpuMs, s.previewMs, s.busyPercent))
+        if model.state == .recording {
+            lines.append("received \(s.received) · developed \(s.developed) · written \(s.written) · dropped \(s.dropped)")
+        }
+        let shutter = s.exposureMs > 0 ? String(format: "1/%.0f s", 1000 / s.exposureMs) : "–"
+        lines.append(String(format: "ISO %.0f · %@ · WB %@", s.iso, shutter, s.whiteBalanceLocked ? "held" : "auto"))
+        lines.append("thermal \(model.thermal) · battery \(model.battery < 0 ? "?" : "\(Int(model.battery * 100)) %")")
+        return lines.joined(separator: "\n")
+    }
+}
