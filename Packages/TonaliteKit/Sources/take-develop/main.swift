@@ -22,6 +22,20 @@
 //       the capture and develop stages' GPU work without the codec (MosaicCodec.swift): the frame packed as the
 //       recorder packs it, unpacked, developed, and compared with the frame developed as it comes; <out>-direct.png and
 //       <out>-mosaic.png
+//   opengate-develop quality <take folder> [--stills n]
+//       a take of the mosaic recorded with reference frames (MosaicQuality.swift): each reference developed as it is
+//       and from the decoded movie, compared; quality.json and HEIC stills into the take (--stills n: the first n pairs)
+//   opengate-develop mosaic-take <frameNNNN.json> <take folder> [--codec proRes422HQ] [--mbps 400] [--fps 30] [--every n]
+//       'btp2' frames on standard input → a take of the mosaic as the phone's capture stage writes it (mosaic.mov,
+//       mosaic.json, mosaic-frames.jsonl), every nth frame also kept as a reference (1 by default); on a Mac, whose
+//       encoders lack HEVC 4:2:2, ProRes 422 HQ by default
+//   opengate-develop develop-take <take folder> [--codec …] [--mbps 150]
+//       a take of the mosaic developed as the phone's Develop screen does it, into its developed.mov
+//
+// Standard input holds frames back to back, each exactly bytesPerRow × height bytes. A dump is longer than its frame
+// (its JSON's dataSize: 64 bytes more for the 17 Pro's 4224 × 3024), so trim each one, or every frame after the first
+// starts in the wrong place and comes out in false colours:
+//   for f in frame0000 frame0030; do head -c $((6336 * 3024)) $f.data.bin; done | opengate-develop movie …
 //
 // --half pyramid,rcd,mosaic|all: those intermediates in 16-bit floats (RawDeveloper.HalfFloats), for comparison.
 //
@@ -94,9 +108,11 @@ for name in (option("--off") ?? "").split(separator: ",") {
 }
 var movieFormat = MovieFormat()
 movieFormat.audio = .none
+var codecGiven = false
 if let c = option("--codec") {
     guard let codec = Codec(rawValue: c) else { fail("--codec takes \(Codec.allCases.map(\.rawValue).joined(separator: ", "))") }
     movieFormat.codec = codec
+    codecGiven = true
 }
 movieFormat.speedOverQuality = args.contains("--speed")
 args.removeAll { $0 == "--speed" }
@@ -359,6 +375,28 @@ case "mosaic":
         try HLG.writeStill(viaMosaic, heic: nil, png: URL(fileURLWithPath: args[3] + "-mosaic.png"), rotation: rotate)
     } catch { fail("\(error)") }
     print(String(format: "GPU ms: direct %.1f; pack, unpack and develop %.1f", gpuDirect, (cmd.gpuEndTime - cmd.gpuStartTime) * 1000))
+case "quality":
+    let stills = option("--stills").flatMap(Int.init) ?? 1
+    guard args.count == 2 else { fail("usage: opengate-develop quality <take folder> [--stills n]") }
+    do {
+        let r = try MosaicQuality.run(kernels: kernels, take: URL(fileURLWithPath: args[1]), stills: stills)
+        let data = try JSONSerialization.data(withJSONObject: ["summary": r["summary"] ?? [:], "compared": r["compared"] ?? 0,
+                                                               "movieMegabitsPerSecond": r["movieMegabitsPerSecond"] ?? 0],
+                                              options: [.prettyPrinted, .sortedKeys])
+        print(String(decoding: data, as: UTF8.self))
+    } catch { fail("\(error)") }
+case "develop-take":
+    guard args.count == 2 else { fail("usage: opengate-develop develop-take <take folder>") }
+    var format = movieFormat
+    format.bitsPerSecond = Int(mbps * 1e6)
+    do {
+        let d = try MosaicDevelop(kernels: kernels, take: URL(fileURLWithPath: args[1]))
+        let stats = try d.run(format: format, makeDeveloper: { try RawDeveloper(kernels: kernels, frame: $0) }) { p in
+            if p.frame % 30 == 1 { print(String(format: "frame %d of %d, %.1f fps, GPU %.1f ms", p.frame, p.frames, p.fps, p.gpuMs)) }
+            return true
+        }
+        print("\(stats["frames"] ?? 0) frames in \(stats["seconds"] ?? 0) s")
+    } catch { fail("\(error)") }
 case "preview":
     guard args.count == 4 else { fail("usage: opengate-develop preview <frame.data.bin> <frame.json> <out>") }
     let dev = developer(args[2])
@@ -446,6 +484,55 @@ case "movie":
     if let data = try? JSONSerialization.data(withJSONObject: info, options: [.prettyPrinted, .sortedKeys]) {
         print(String(decoding: data, as: UTF8.self))
     }
+case "mosaic-take":
+    let every = option("--every").flatMap(Int.init) ?? 1
+    guard args.count == 3 else { fail("usage: opengate-develop mosaic-take <frame.json> <take folder>") }
+    let dev = developer(args[1])
+    let take = URL(fileURLWithPath: args[2])
+    let size = frameBytes(dev.frame)
+    var format = movieFormat
+    if !codecGiven { format.codec = .proRes422HQ }
+    format.bitsPerSecond = Int(mbps * 1e6)
+    let layout = MosaicLayout(frame: dev.frame, fps: fps, rotation: rotate, codec: format.codec, bitsPerSecond: format.bitsPerSecond)
+    let packer = MosaicPacker(kernels: kernels, layout: layout)
+    let writer: HLGMovieWriter
+    do {
+        try FileManager.default.createDirectory(at: take, withIntermediateDirectories: true)
+        try layout.write(take)
+        writer = try HLGMovieWriter(url: take.appendingPathComponent(MosaicLayout.movieName), width: layout.movieWidth,
+                                    height: layout.movieHeight, fps: fps, format: format, realTime: false, hlg: false)
+    } catch { fail("\(error)") }
+    let log = MosaicFrameLog(take: take)
+    let words = inputTexture(dev)
+    let stdin = FileHandle.standardInput
+    var n = 0
+    while n < maxFrames {
+        var bytes = Data()
+        while bytes.count < size, let more = try? stdin.read(upToCount: size - bytes.count), !more.isEmpty { bytes.append(more) }
+        if bytes.count < size { break }
+        do {
+            guard case .btp2(let w) = fill(words, bytes, dev.frame) else { fail("mosaic-take reads 'btp2' frames, not --sensels") }
+            let pb = try writer.makeBuffer()
+            let planes = try HLG.planes(of: pb, device: device)
+            guard let cmd = kernels.queue.makeCommandBuffer() else { fail("no command buffer") }
+            packer.encode(cmd, words: w, luma: planes.luma, chroma: planes.chroma)
+            if let blit = cmd.makeBlitCommandEncoder() {
+                blit.synchronize(resource: planes.luma)
+                blit.synchronize(resource: planes.chroma)
+                blit.endEncoding()
+            }
+            cmd.commit()
+            cmd.waitUntilCompleted()
+            try writer.append(pb, index: n)
+            let t = Double(n) / Double(fps)
+            log.write(MosaicFrame(t: t, frame: dev.frame))
+            if n % every == 0 { try MosaicQuality.write(take: take, n: n, t: t, frame: dev.frame, rows: bytes.prefix(size)) }
+        } catch { fail("frame \(n): \(error)") }
+        n += 1
+    }
+    log.close()
+    do { try writer.finish() } catch { fail("\(error)") }
+    print("\(n) frames of the mosaic, \(format.codec.label), into \(take.path)")
 default:
-    fail("usage: opengate-develop still|rgb|planes|profile|preview|movie …")
+    fail("usage: opengate-develop still|rgb|planes|profile|preview|movie|mosaic|mosaic-take|quality|develop-take …")
 }
