@@ -4,7 +4,8 @@
 // fine mode ends when something else is touched; the tone pad's numbers take typing and the pad has a fine mode; View
 // splits the edit against another version and shows the camera's rendering beside it; History is a tree; Home opens
 // from Photos and from Files; the left hand puts the tools on the left on its side; colour film is in Effects; and
-// (2026-12-09) upright, the tool strip's row sits against the hand's edge.
+// (2026-12-09) upright, the tool strip's row sits against the hand's edge; (2026-12-10) a curve point double-tapped
+// is removed without a crash.
 // TONALITE_CRAWL_PHOTOS: the first photo any, and a RAW among them for what only a RAW has.
 
 import XCTest
@@ -321,5 +322,32 @@ final class OwnerNotes: XCTestCase {
         let photo = app2.descendants(matching: .any)["photo"]
         XCTAssertLessThan(strip.frame.minX, photo.frame.minX, "the strip is left of the photo")
         XCUIDevice.shared.orientation = .portrait
+    }
+
+    /// The curve: a point added, then double-tapped, is removed, and the app keeps running (the owner's report,
+    /// 2026-12-10: it crashed).
+    @MainActor
+    func testCurvePointDoubleTapped() throws {
+        let app = try open()
+        // Tapping the open group would put its tools away.
+        if !app.buttons["group.light"].isSelected { app.buttons["group.light"].tap() }
+        let tab = app.buttons["tab.curve"]
+        XCTAssertTrue(tab.waitForExistence(timeout: 5))
+        tab.tap()
+        let curve = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Tone curve with'"))
+            .firstMatch
+        XCTAssertTrue(curve.waitForExistence(timeout: 5))
+        let reset = app.buttons["Reset"]
+        if reset.exists, reset.isEnabled { reset.tap() }
+        XCTAssertEqual(curve.label, "Tone curve with 2 points")
+        // Up and to the middle: far from the two end points.
+        let spot = curve.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2))
+        spot.tap()
+        XCTAssertEqual(curve.label, "Tone curve with 3 points", "a tap on empty space adds a point")
+        spot.doubleTap()
+        XCTAssertEqual(app.state, .runningForeground, "double-tapping a point doesn't crash the app")
+        XCTAssertEqual(curve.label, "Tone curve with 2 points", "and removes it")
+        shot("curve, a point removed")
+        if reset.exists, reset.isEnabled { reset.tap() }
     }
 }

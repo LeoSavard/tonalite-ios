@@ -373,7 +373,8 @@ struct CurveEditor: View {
                         let x = min(max((v.location.x - margin) / w, 0), 1)
                         let y = min(max(1 - (v.location.y - margin) / h, 0), 1)
                         if dragging == nil { begin(at: v.startLocation, x: x, y: y, w: w, h: h, toView: toView) }
-                        guard let i = dragging else { return }
+                        // -1: this touch removed a point and moves nothing (the web's `dragging < 0`).
+                        guard let i = dragging, i >= 0, i < model.recipe.curve.count else { return }
                         var next = model.recipe.curve
                         let endpoint = i == 0 || i == next.count - 1
                         let lo = i == 0 ? 0 : next[i - 1].x + 0.01
@@ -382,7 +383,8 @@ struct CurveEditor: View {
                         model.recipe.curve = next
                     }
                     .onEnded { _ in
-                        if dragging != nil { model.commit() }
+                        // A removal was committed when it happened.
+                        if let i = dragging, i >= 0 { model.commit() }
                         dragging = nil
                     })
         }
