@@ -5,7 +5,7 @@
 // splits the edit against another version and shows the camera's rendering beside it; History is a tree; Home opens
 // from Photos and from Files; the left hand puts the tools on the left on its side; colour film is in Effects; and
 // (2026-12-09) upright, the tool strip's row sits against the hand's edge; (2026-12-10) a curve point double-tapped
-// is removed without a crash.
+// is removed without a crash, and the keyboard moves neither the photo nor the strip but lifts the field typed in.
 // TONALITE_CRAWL_PHOTOS: the first photo any, and a RAW among them for what only a RAW has.
 
 import XCTest
@@ -109,8 +109,7 @@ final class OwnerNotes: XCTestCase {
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 3), "a tap on X brings the keyboard")
         x.press(forDuration: 1.2)
         if app.menuItems["Select All"].waitForExistence(timeout: 2) { app.menuItems["Select All"].tap() }
-        x.typeText("40")
-        app.buttons["Done"].tap()
+        x.typeText("40\n")
         XCTAssertEqual(pad.value as? String, "X 40, Y 25")
         shot("X typed")
 
@@ -349,5 +348,72 @@ final class OwnerNotes: XCTestCase {
         XCTAssertEqual(curve.label, "Tone curve with 2 points", "and removes it")
         shot("curve, a point removed")
         if reset.exists, reset.isEnabled { reset.tap() }
+    }
+
+    /// "Some strange movement happens when the numeric input fields are clicked. The bottom is pushed above the
+    /// keyboard … It would be cleaner for the panel to overlap the picture a slight bit, with the top of the panel cut
+    /// off and the bottom bar under the keyboard" (the owner's note, 2026-12-10).
+    @MainActor
+    func testKeyboardLiftsOnlyTheFieldTypedIn() throws {
+        let app = try open(raw: true)
+        show("rendering", in: app)
+        let photo = app.descendants(matching: .any)["photo"]
+        let strip = app.buttons["group.rendering"]
+        let pad = app.descendants(matching: .any)["Tone rendering: X where the curves act, Y where bright colours go"]
+        XCTAssertTrue(photo.waitForExistence(timeout: 5))
+        let photoWas = photo.frame, stripWas = strip.frame
+        let xWas = app.textFields["pad.X"].frame
+        let keyboard = app.keyboards.firstMatch
+        for name in ["Y", "X"] {
+            let field = app.textFields["pad.\(name)"]
+            XCTAssertTrue(field.waitForExistence(timeout: 3))
+            field.tap()
+            XCTAssertTrue(keyboard.waitForExistence(timeout: 3))
+            RunLoop.current.run(until: Date().addingTimeInterval(1))
+            shot("typing \(name)")
+            XCTAssertEqual(photo.frame, photoWas, "the photo stays as it was")
+            XCTAssertEqual(strip.frame, stripWas, "the strip stays where it was, under the keyboard")
+            XCTAssertLessThanOrEqual(field.frame.maxY, keyboard.frame.minY, "\(name) is in sight")
+            XCTAssertGreaterThan(field.frame.minY, photoWas.minY + photoWas.height / 2, "over the photo's foot only")
+            // What is cut off takes no touch: over it, the pad's hidden top doesn't move.
+            let value = pad.value as? String
+            app.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: pad.frame.midX, dy: field.frame.minY - 40)).tap()
+            XCTAssertEqual(pad.value as? String, value, "a tap over the cut-off top reaches nothing in the sheet")
+            app.typeText("\n")
+            RunLoop.current.run(until: Date().addingTimeInterval(1))
+        }
+        XCTAssertFalse(keyboard.exists)
+        XCTAssertEqual(app.textFields["pad.X"].frame, xWas, "the sheet goes back when the keyboard does")
+
+        // A slider's number, typed: the slider above the keyboard.
+        show("light", in: app)
+        let exposure = app.descendants(matching: .any)["slider.Exposure"]
+        XCTAssertTrue(exposure.waitForExistence(timeout: 5))
+        let sliderWas = exposure.frame
+        exposure.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.3)).tap()
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 3), "a tap on the number brings the keyboard")
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        shot("typing Exposure")
+        XCTAssertEqual(photo.frame, photoWas)
+        XCTAssertLessThanOrEqual(exposure.frame.maxY, keyboard.frame.minY, "Exposure is in sight")
+        app.typeText("\n")
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        XCTAssertEqual(exposure.frame, sliderWas, "and goes back when the keyboard does")
+
+        // On its side, the same in the column beside the photo.
+        XCUIDevice.shared.orientation = .landscapeLeft
+        RunLoop.current.run(until: Date().addingTimeInterval(2))
+        let sideways = photo.frame
+        exposure.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.3)).tap()
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 3), "on its side, a tap on the number brings the keyboard")
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        shot("typing Exposure, on its side")
+        XCTAssertEqual(photo.frame, sideways)
+        XCTAssertLessThanOrEqual(exposure.frame.maxY, keyboard.frame.minY, "on its side, Exposure is in sight")
+        XCTAssertGreaterThanOrEqual(exposure.frame.minY, 0)
+        app.typeText("\n")
+        XCUIDevice.shared.orientation = .portrait
+        RunLoop.current.run(until: Date().addingTimeInterval(2))
     }
 }

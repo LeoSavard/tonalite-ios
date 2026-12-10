@@ -35,7 +35,7 @@ SwiftUI.*
 | `lib/surfaces/phone/TopBar.svelte` | `ContentView.swift` (`topBar`) | Back, name and status line, undo, redo, export. |
 | `lib/editor/StatusLine.svelte`, `save-status.ts` | `ContentView.swift`, `EditorModel.status` | "Unsaved", "Saving…", "Saved". |
 | `lib/surfaces/phone/OnPhoto.svelte` | `ContentView.swift` (`onPhoto`) | The column (photo alone, histogram, loupe, View) and the histogram beside it. |
-| `lib/surfaces/phone/ToolSheet.svelte` | `ToolSheet` (`ContentView.swift`) | Tabs, the hand's scrolling strip, the resizable sheet. |
+| `lib/surfaces/phone/ToolSheet.svelte` | `ToolSheet` (`ContentView.swift`) | Tabs, the hand's scrolling strip, the resizable sheet. The keyboard comes up over the strip and moves nothing but the row being typed in, lifted just above it with the sheet's top cut off (the owner, 2026-12-10): the browser's own keyboard handling has no stand-in on iOS. |
 | `lib/surfaces/phone/ToolStrip.svelte` | `ToolStrip` (`ContentView.swift`) | Rendering, Light, Colour, Effects, History. The other groups come with their tools. Upright, a row that fits sits against the hand's edge (the owner's note, 2026-12-09; the app's own: the web's nine groups never fit a phone, so its row always scrolls). |
 | `EditorSurface.svelte` (`setClean`) | `ContentView.setClean` | The tools come back as they were. |
 | `lib/editor/ViewControls.svelte` | `ViewSheet.swift` | Split against the version compared (as shot or any version, chosen in View or History), the camera's rendering beside the edit for a RAW, Match the camera, output space. Missing: focus peaking, soft proof, AF point. |
@@ -46,7 +46,7 @@ SwiftUI.*
 | `lib/ui/HistoryPanel.svelte`, `tools/history/` | `HistoryPanel.swift` | The tree, drawn as the web draws it (newest at the top, a branch in its own lane), Back to original, open, name, compare, use a section of a version, delete later versions; press and hold a version to see it on the photo (made on the web too, 2026-12-08). |
 | `lib/ui/Slider.svelte` | `ToneSlider.swift`, `Touches.swift` | Done. A sideways drag moves it and a vertical one scrolls the sheet (the web's `touch-action: pan-y`); fine mode ends at a touch anywhere else, as the web's does. |
 | `lib/ui/CurveEditor.svelte` | `CurveEditor` (`ToolPanels.swift`) | Done (master curve). Missing: the channel curves. |
-| `lib/ui/TonePad.svelte` | `TonePad` (`ToolPanels.swift`) | Done, with X and Y to type. Fine (a fifth of the pad, a line per step) is the phone's for now (the owner, 2026-12-08): not on the web yet. |
+| `lib/ui/TonePad.svelte` | `TonePad` (`ToolPanels.swift`) | Done, with X and Y to type on the keyboard `type="number"` gives on an iPhone (numbers and punctuation). Fine (a fifth of the pad, a line per step) is the phone's for now (the owner, 2026-12-08): not on the web yet. |
 | `lib/ui/ColorWheel.svelte` | `ColorWheel` (`ToolPanels.swift`) | Done. |
 | `lib/ui/ColorMixer.svelte` | `MixerPanel` (`ToolPanels.swift`) | Saturation and vibrance. Missing: the per-hue mixer. |
 | `lib/ui/sections/LightSection.svelte` | `.light` and `CameraToneMapRow` (`ToolPanels.swift`) | Done: the ProRAW tone map switch where the photo carries one, then the six sliders. |

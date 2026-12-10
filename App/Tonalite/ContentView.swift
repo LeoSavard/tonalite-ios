@@ -21,6 +21,9 @@
 //
 // On its side: the photo, then a column with the bar and the sheet, then the strip as a column at the edge; the other
 // way round for the left hand (Settings → Hand).
+//
+// The keyboard moves nothing: it comes up over the strip and the sheet, and the sheet lifts only the row being typed in
+// to just above it, over the foot of the photo, its top cut off (the owner's note, 2026-12-10; `ToolSheet`).
 
 import History
 import PhotosUI
@@ -45,11 +48,52 @@ struct ContentView: View {
     @State private var sheetShare = 0.30
     @State private var exporting = false
     @State private var viewing = false
+    /// The keyboard's top edge, in the window's points; the foot of the screen while it is down.
+    @State private var keyboardTop = CGFloat.infinity
     @Environment(\.displayScale) private var displayScale
 
     private var editing: Bool { model.phase == .showing || model.phase == .saving }
 
     var body: some View {
+        ZStack {
+            // Where the keyboard leaves room: this gives way to it, and the editor stays where it is.
+            Color.clear
+                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { keyboardTop = $0 }
+            page
+        }
+        .photosPicker(isPresented: $choosing, selection: $selection, matching: .images, photoLibrary: .shared())
+        .alert("Tonalité", isPresented: Binding(
+            get: { model.notice != nil }, set: { if !$0 { model.notice = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(model.notice ?? "")
+        }
+        .sheet(isPresented: $exporting) {
+            ExportSheet(model: model).presentationDetents([.large])
+        }
+        .sheet(isPresented: $viewing) {
+            ViewSheet(model: model)
+        }
+        .onChange(of: scenePhase) { _, phase in
+            switch phase {
+            case .active:
+                model.returnedToScreen()
+            default:
+                // Leaving the screen saves what is in progress, as leaving the page does in Tonalité, and keeps the
+                // thumbnail while the GPU may still be used.
+                model.saveNow()
+                if phase == .inactive { model.keepThumbnail() }
+            }
+        }
+        // Every touch, seen and let through: fine mode ends when the person moves on (Touches.swift).
+        .background(TouchWatcher())
+        .preferredColorScheme(.dark)
+        .tint(Color.pick)
+    }
+
+    /// Home, or the editor; the keyboard comes up over them and moves neither (`keyboardTop`, `ToolSheet`).
+    private var page: some View {
         GeometryReader { geometry in
             let longEdge = Int((max(geometry.size.width, geometry.size.height) * displayScale).rounded(.up))
             Group {
@@ -86,35 +130,7 @@ struct ContentView: View {
             }
             #endif
         }
-        .photosPicker(isPresented: $choosing, selection: $selection, matching: .images, photoLibrary: .shared())
-        .alert("Tonalité", isPresented: Binding(
-            get: { model.notice != nil }, set: { if !$0 { model.notice = nil } }
-        )) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(model.notice ?? "")
-        }
-        .sheet(isPresented: $exporting) {
-            ExportSheet(model: model).presentationDetents([.large])
-        }
-        .sheet(isPresented: $viewing) {
-            ViewSheet(model: model)
-        }
-        .onChange(of: scenePhase) { _, phase in
-            switch phase {
-            case .active:
-                model.returnedToScreen()
-            default:
-                // Leaving the screen saves what is in progress, as leaving the page does in Tonalité, and keeps the
-                // thumbnail while the GPU may still be used.
-                model.saveNow()
-                if phase == .inactive { model.keepThumbnail() }
-            }
-        }
-        // Every touch, seen and let through: fine mode ends when the person moves on (Touches.swift).
-        .background(TouchWatcher())
-        .preferredColorScheme(.dark)
-        .tint(Color.pick)
+        .ignoresSafeArea(.keyboard)
     }
 
     private func receive(_ longEdge: Int) {
@@ -144,7 +160,9 @@ struct ContentView: View {
                     topBar
                     photo
                     if editing && !toolsHidden {
-                        ToolSheet(model: model, tool: $tool, side: false, share: $sheetShare, screenHeight: geometry.size.height)
+                        ToolSheet(
+                            model: model, tool: $tool, side: false, share: $sheetShare, screenHeight: geometry.size.height,
+                            covered: covered(geometry, above: Metrics.strip))
                             .frame(height: geometry.size.height * sheetShare)
                     }
                     if editing { strip(vertical: false) }
@@ -153,12 +171,19 @@ struct ContentView: View {
         }
     }
 
+    /// How much of the sheet the keyboard covers, the sheet ending `above` the editor's foot.
+    private func covered(_ geometry: GeometryProxy, above: CGFloat) -> CGFloat {
+        max(0, geometry.frame(in: .global).maxY - above - keyboardTop)
+    }
+
     /// On its side: the top bar and the open group's sheet, beside the photo.
     private func column(_ geometry: GeometryProxy) -> some View {
         VStack(spacing: 0) {
             topBar
             if editing && !toolsHidden {
-                ToolSheet(model: model, tool: $tool, side: true, share: $sheetShare, screenHeight: geometry.size.height)
+                ToolSheet(
+                    model: model, tool: $tool, side: true, share: $sheetShare, screenHeight: geometry.size.height,
+                    covered: covered(geometry, above: 0))
             } else {
                 Spacer()
             }
@@ -451,6 +476,10 @@ struct SplitLine: View {
 }
 
 /// The open group: its name, its tools as tabs, and the open tool's sliders.
+///
+/// The keyboard comes up over the sheet's foot (`covered`). If it hides the row being typed in, the sheet rises until
+/// the row sits just above the keyboard, its top cut off where it would cover the photo for nothing: the photo and the
+/// number being typed both stay in sight (the owner's note, 2026-12-10).
 struct ToolSheet: View {
     let model: EditorModel
     @Binding var tool: Tool
@@ -458,12 +487,48 @@ struct ToolSheet: View {
     let side: Bool
     @Binding var share: Double
     let screenHeight: CGFloat
+    /// How much of the sheet's foot the keyboard covers, in points.
+    var covered: CGFloat = 0
 
     @State private var armed = false
     @State private var dragStart: Double?
+    @State private var typing = TypingRow()
     private static let heights = [0.22, 0.30, 0.42]
+    /// The sheet's own space, which its rise doesn't move: where a row being typed in is (`TypingRow`).
+    static let space = "sheet"
+
+    /// How far the sheet rises, and how much of its top is cut off.
+    struct Place: Equatable {
+        var rise: CGFloat = 0
+        var cut: CGFloat = 0
+    }
+
+    /// The row 8 points above the keyboard. The top is cut off down to 8 points over the row, so that the sheet covers
+    /// no more of the photo than the row needs; never by more than the rise, so nothing under the photo is hidden.
+    static func place(row: CGRect?, height: CGFloat, covered: CGFloat) -> Place {
+        guard covered > 0, let row, !row.isNull else { return Place() }
+        let rise = max(0, row.maxY + 8 - (height - covered))
+        guard rise > 0 else { return Place() }
+        return Place(rise: rise, cut: min(rise, max(0, row.minY - 8)))
+    }
 
     var body: some View {
+        GeometryReader { g in
+            let place = Self.place(row: typing.frame, height: g.size.height, covered: covered)
+            sheet
+                .coordinateSpace(.named(Self.space))
+                .environment(typing)
+                .frame(width: g.size.width, height: g.size.height)
+                // What is cut off is neither seen nor touched.
+                .frame(height: max(0, g.size.height - place.cut), alignment: .bottom)
+                .clipped()
+                .contentShape(Rectangle())
+                .offset(y: place.cut - place.rise)
+                .animation(.smooth(duration: 0.25), value: place)
+        }
+    }
+
+    private var sheet: some View {
         VStack(alignment: .leading, spacing: 0) {
             if !side { handle }
             VStack(alignment: .leading, spacing: 4) {
@@ -567,6 +632,47 @@ struct ToolSheet: View {
                 .accessibilityIdentifier("tab.\(t.rawValue)")
             }
         }
+    }
+}
+
+/// The row of the field being typed in, if it is in the sheet, in the sheet's own space (`ToolSheet.space`).
+@MainActor @Observable final class TypingRow {
+    private(set) var frame: CGRect?
+    @ObservationIgnored private var owner: UUID?
+
+    func show(_ id: UUID, _ frame: CGRect) {
+        owner = id
+        self.frame = frame
+    }
+
+    func hide(_ id: UUID) {
+        guard owner == id else { return }
+        owner = nil
+        frame = nil
+    }
+}
+
+extension View {
+    /// This is the row of a field, typed in while `typing`: in the sheet, it is kept above the keyboard.
+    func typingRow(_ typing: Bool) -> some View { modifier(TypingRowMark(typing: typing)) }
+}
+
+private struct TypingRowMark: ViewModifier {
+    let typing: Bool
+    @Environment(TypingRow.self) private var row: TypingRow?
+    @State private var id = UUID()
+    @State private var frame = CGRect.null
+
+    func body(content: Content) -> some View {
+        content
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(ToolSheet.space)) } action: { f in
+                frame = f
+                if typing { row?.show(id, f) }
+            }
+            .onChange(of: typing, initial: true) { _, on in
+                if on { row?.show(id, frame) } else { row?.hide(id) }
+            }
+            .onDisappear { row?.hide(id) }
     }
 }
 

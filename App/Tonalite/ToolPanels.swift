@@ -142,8 +142,12 @@ private struct PadField: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(name).font(.caption).foregroundStyle(Color.fg2)
+            // The web's `<input type="number">`: on an iPhone, the keyboard's numbers, with its own key to finish
+            // (a number pad's Done floats over the field above the keyboard, on iOS 26).
             TextField("", text: $text)
-                .keyboardType(.numberPad)
+                .keyboardType(.numbersAndPunctuation)
+                .submitLabel(.done)
+                .autocorrectionDisabled()
                 .monospacedDigit()
                 .foregroundStyle(Color.fg)
                 .padding(.horizontal, 8)
@@ -157,17 +161,10 @@ private struct PadField: View {
                 .onSubmit(finish)
                 .onChange(of: focused) { _, on in if !on { finish() } }
                 .onChange(of: value, initial: true) { _, v in if !focused { text = "\(Int(v.rounded()))" } }
-                .toolbar {
-                    if focused {
-                        ToolbarItemGroup(placement: .keyboard) {
-                            Spacer()
-                            Button("Done") { focused = false }
-                        }
-                    }
-                }
                 .accessibilityLabel(spoken)
                 .accessibilityIdentifier("pad.\(name)")
         }
+        .typingRow(focused)
     }
 
     private func finish() {

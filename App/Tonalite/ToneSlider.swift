@@ -69,6 +69,7 @@ struct ToneSlider: View {
             frame = f
             if fine { FineMode.shared.frame = f }
         }
+        .typingRow(fieldFocused)
         .onChange(of: fine) { _, on in if on { centreWindow(on: value) } }
         .onDisappear { FineMode.shared.release(id) }
         .sensoryFeedback(.selection, trigger: detents)
@@ -106,6 +107,7 @@ struct ToneSlider: View {
             if editing {
                 TextField("", text: $typed)
                     .keyboardType(.numbersAndPunctuation)
+                    .autocorrectionDisabled()
                     .multilineTextAlignment(.trailing)
                     .monospacedDigit()
                     .foregroundStyle(Color.fg)
