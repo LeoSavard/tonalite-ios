@@ -1,5 +1,6 @@
 {
   "name": "worst-case",
+  "where": "desk",
   "comment": "The recorder is designed for the phone at its hottest (the owner, 2026-12-10): on its charger, the camera screen with the developed preview and waveforms, long takes. Where does the speed settle? Ten minutes to heat the phone, then twenty minutes with the default develop and twenty with 16 bits throughout, with no cool-down. About 55 minutes and 60 GB on the SSD.",
   "settings": {"fps": 30, "capture": "developed", "movie": {"codec": "hevc422", "bitsPerSecond": 150000000}},
   "steps": [

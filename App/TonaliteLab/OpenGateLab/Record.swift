@@ -19,11 +19,16 @@
 // MosaicCodec.swift): each frame packed on the GPU into a 4:2:2 buffer (`mosaic_pack`, about 1 ms) and encoded by the
 // hardware HEVC encoder into `mosaic.mov`, with `mosaic.json` and each frame's gain and matrix beside it, to be
 // developed on the phone later (Develop.swift). Nothing is developed while it records, and the camera screen shows the
-// camera's own preview.
+// camera's own preview. If the settings ask, a frame now and then is also kept as the camera gave it (`ref/`), for
+// the quality check (OpenGateKit's MosaicQuality.swift).
+//
+// Anywhere, on the phone's own storage or its battery, a take stops itself while its movie can still close whole:
+// when less than 2 GB is left where it records, or the battery is under 5 % and not charging.
 
 import AVFoundation
 import Metal
 import OpenGateKit
+import UIKit
 
 final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptureAudioDataOutputSampleBufferDelegate {
     private let dir: URL
@@ -37,6 +42,8 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
     private let sound = DispatchQueue(label: "record.sound")
     private let writes = DispatchQueue(label: "record.writes")
     private let control = DispatchQueue(label: "record.control")
+    /// Reference frames go to storage here, off the writer's queue.
+    private let refs = DispatchQueue(label: "record.refs", qos: .utility)
     private let lock = NSLock()
     private let done = DispatchSemaphore(value: 0)
 
@@ -110,6 +117,9 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
     private var audioAppended = 0
     private var audioRefused = 0
     private var lastReport = 0.0
+    private var referencesKept = 0
+    /// Why the take stopped itself (storage, battery), if it did.
+    private var guardStop: String?
     // The session's, whatever the phase.
     private var surfaceBound = 0
     private var copied = 0
@@ -127,6 +137,9 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
     private var lastTick = CACurrentMediaTime()
     private var busyPercent = 0.0
     private var whiteBalanceLocked = false
+    /// Bytes free where the session records, at the last tick.
+    private var freeBytes = -1
+    static let reserveBytes = 2_000_000_000
 
     /// Recorders not yet freed, this one included: 1 at each take's start, or a take's memory is still held.
     private static let alive = NSLock()
@@ -311,6 +324,7 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
         lock.withLock {
             (received, developed, written, drops, gpuMs, previewMs, passMs, appendMs) = (0, 0, 0, [:], [], [], [:], [])
             (thermal, gains, audioAppended, audioRefused, lastReport, lastElapsed) = ([:], [], 0, 0, 0, 0)
+            (referencesKept, guardStop) = (0, nil)
             takes += 1
             phase = "recording"
         }
@@ -344,6 +358,7 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
         lock.withLock {
             (received, developed, written, drops, gpuMs, previewMs, passMs, appendMs) = (0, 0, 0, [:], [], [], [:], [])
             (thermal, gains, audioAppended, audioRefused, lastReport, lastElapsed) = ([:], [], 0, 0, 0, 0)
+            (referencesKept, guardStop) = (0, nil)
             takes += 1
             phase = "recording"
         }
@@ -370,6 +385,7 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
         // Let the frames on the GPU land, then close the movie.
         for _ in 0..<200 where lock.withLock({ inFlight }) > 0 { Thread.sleep(forTimeInterval: 0.01) }
         writes.sync {}
+        refs.sync {}
         let t1 = CACurrentMediaTime()
         do { try w.finish() } catch { say("writer: \(error)") }
         let finishSeconds = CACurrentMediaTime() - t1
@@ -490,6 +506,9 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
         var received = 0, developed = 0, written = 0, dropped = 0
         var gpuMs = 0.0, previewMs = 0.0, busyPercent = 0.0
         var iso: Float = 0, exposureMs = 0.0, bias: Float = 0
+        /// Bytes free where the takes go (-1 unknown), and why the last take stopped itself, if it did.
+        var freeBytes = -1
+        var stopped: String?
         var whiteBalanceLocked = false
         var held = false
     }
@@ -503,6 +522,7 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
             s.dropped = drops.values.reduce(0, +)
             (s.gpuMs, s.previewMs, s.busyPercent) = (mean(recentGpuMs), mean(recentPreviewMs), busyPercent)
             s.whiteBalanceLocked = whiteBalanceLocked
+            (s.freeBytes, s.stopped) = (freeBytes, guardStop)
             return s
         }
         if let cam = camera {
@@ -536,8 +556,28 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
         camera = nil
     }
 
+    /// Stops the take, as its length does, when storage or the battery is about to run out.
+    private func guardTake() {
+        let free = Telemetry.freeDisk(dir)
+        let (battery, state) = onMain { (UIDevice.current.batteryLevel, UIDevice.current.batteryState) }
+        var why: String?
+        if free >= 0, free < Record.reserveBytes { why = "storage" }
+        if battery >= 0, battery < 0.05, state == .unplugged { why = "battery" }
+        let stop = lock.withLock { () -> Bool in
+            freeBytes = free
+            guard let why, recording, !finished else { return false }
+            (finished, guardStop) = (true, why)
+            return true
+        }
+        guard stop, let why else { return }
+        done.signal()
+        events.write("guard", ["stop": why, "freeDiskGB": Double(free) / 1e9, "battery": battery])
+        say(why == "storage" ? "less than 2 GB left: the take stops here" : "the battery is nearly empty: the take stops here")
+    }
+
     /// The recorder's state for the once-a-second tick.
     private func tickState() -> [String: Any] {
+        guardTake()
         let now = CACurrentMediaTime()
         var f: [String: Any] = lock.withLock {
             // How much of the last second the GPU spent on this app's frames, the develop's and the preview's: the
@@ -691,6 +731,8 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
             return drop("noDeveloper")
         }
         guard let last = cmds.last else { return drop("noCommandBuffer") }
+        // A reference frame for the quality check: the camera's own, kept once the movie has the frame.
+        let reference = take && packer != nil && settings.referenceEvery > 0 && n % settings.referenceEvery == 0 ? takeDir : nil
         lock.withLock { inFlight += 1 }
         let commit = CACurrentMediaTime()
         let phaseName = take ? "recording" : "standby"
@@ -746,6 +788,22 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
                 let at = CMTimeGetSeconds(pts)
                 if appended, movieStart == nil { movieStart = at }
                 if appended, let ml = mosaicLog { ml.write(MosaicFrame(t: at - (movieStart ?? at), frame: info)) }
+                if appended, let reference {
+                    CVPixelBufferLockBaseAddress(pb, .readOnly)
+                    let rows = CVPixelBufferGetBaseAddress(pb).map { Data(bytes: $0, count: info.bytesPerRow * info.height) }
+                    CVPixelBufferUnlockBaseAddress(pb, .readOnly)
+                    let t = at - (movieStart ?? at)
+                    if let rows {
+                        refs.async { [self] in
+                            do {
+                                try MosaicQuality.write(take: reference, n: n, t: t, frame: info, rows: rows)
+                                lock.withLock { referencesKept += 1 }
+                            } catch {
+                                events.write("reference", ["n": n, "error": "\(error)"])
+                            }
+                        }
+                    }
+                }
                 if let fl, let fi { fl.write(fi, status: appended ? "written" : "refused", movie: appended ? at - (movieStart ?? at) : nil) }
                 if log {
                     var a: [String: Any] = ["n": n, "ok": appended, "ms": ms.rounded3, "waitedMs": ((t - landed) * 1000).rounded3]
@@ -902,7 +960,8 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
             var out: [String: Any] = [
                 "settings": Json.encodable(settings), "summary": settings.summary,
                 "captureSize": [captureSize.width, captureSize.height], "developer": developer?.settings ?? [:], "rotation": rotation,
-                "capture": settings.capture.rawValue, "movieName": movieName,
+                "capture": settings.capture.rawValue, "movieName": movieName, "references": referencesKept,
+                "stoppedBy": guardStop ?? "user or length",
                 "received": received, "developed": developed, "written": written, "dropped": drops,
                 "gpuMs": stats(gpuMs), "appendMs": stats(appendMs), "finishSeconds": finishSeconds,
                 "passMs": passMs.mapValues(stats),

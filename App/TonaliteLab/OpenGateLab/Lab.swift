@@ -19,25 +19,52 @@ final class Lab: ObservableObject {
     var echo = false
 
     init() {
-        if let data = UserDefaults.standard.data(forKey: "output") {
-            var stale = false
-            if let url = try? URL(resolvingBookmarkData: data, bookmarkDataIsStale: &stale), url.startAccessingSecurityScopedResource() {
-                output = url
-                outputDescription = "Output: \(url.path)"
-            }
-        }
+        refreshOutput()
         say("OpenGateLab on \(UIDevice.current.model), iOS \(UIDevice.current.systemVersion)")
     }
 
     /// Where the runs go: the chosen folder (the SSD), or the app's Documents.
     var outputFolder: URL { output ?? FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0] }
 
+    /// Where the runs go, in a word or two.
+    var outputName: String { output.map { "the folder \($0.lastPathComponent)" } ?? "this iPhone" }
+
+    /// The chosen folder, if it is there now (an SSD may have been unplugged or plugged in since); else the phone.
+    /// Not while a run writes (`busy`).
+    func refreshOutput() {
+        guard !busy else { return }
+        var url: URL?
+        if let data = UserDefaults.standard.data(forKey: "output") {
+            var stale = false
+            if let u = try? URL(resolvingBookmarkData: data, bookmarkDataIsStale: &stale) {
+                if u != output { _ = u.startAccessingSecurityScopedResource() }
+                if (try? u.checkResourceIsReachable()) == true { url = u }
+            }
+        }
+        output = url
+        if let url {
+            outputDescription = "Takes go to \(url.path)"
+        } else if UserDefaults.standard.data(forKey: "output") != nil {
+            outputDescription = "The chosen folder is not there (the SSD unplugged?): takes go to this iPhone."
+        } else {
+            outputDescription = "Takes go to this iPhone (the app's folder in Files)."
+        }
+    }
+
     func setOutput(_ url: URL) {
         guard url.startAccessingSecurityScopedResource() else { say("cannot access \(url.path)"); return }
         output = url
         if let data = try? url.bookmarkData() { UserDefaults.standard.set(data, forKey: "output") }
-        outputDescription = "Output: \(url.path)"
+        outputDescription = "Takes go to \(url.path)"
         say("output folder: \(url.path)")
+    }
+
+    /// Forgets the chosen folder: the takes go to the phone.
+    func useThisPhone() {
+        UserDefaults.standard.removeObject(forKey: "output")
+        output = nil
+        refreshOutput()
+        say("output: this iPhone")
     }
 
     /// A new folder for one run, in the output folder (or in `parent`): run-<date>-<what>.

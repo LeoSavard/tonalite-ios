@@ -447,6 +447,8 @@ struct CameraScript: Identifiable {
     var bias: Float?
     /// Told the session's folder once the screen has closed.
     var done: (URL?) -> Void = { _ in }
+    /// Stops the whole plan (the screen's Stop button).
+    var stop: () -> Void = {}
 }
 
 struct CameraView: View {
@@ -536,30 +538,11 @@ struct CameraView: View {
         }
     }
 
+    /// The settings this screen records with.
+    private var recordSettings: RecordSettings { script?.settings ?? settings.record }
+
     @ViewBuilder private var controls: some View {
-        WaveView(model: model)
-            .frame(minHeight: 90, maxHeight: 150)
-            .overlay {
-                if model.previewMode != .developed || !(script?.settings ?? settings.record).waveforms {
-                    Text("waveforms off").font(.caption).foregroundStyle(.gray)
-                }
-            }
-            .overlay(alignment: .leading) {
-                // HLG signal levels: 75 % is reference white (ITU-R BT.2408).
-                GeometryReader { g in
-                    ForEach([100, 75, 50, 25, 0], id: \.self) { level in
-                        Text("\(level)").font(.system(size: 8, design: .monospaced)).foregroundStyle(.gray)
-                            .position(x: 10, y: g.size.height * (1 - CGFloat(level) / 100))
-                    }
-                }
-                .allowsHitTesting(false)
-            }
-        Picker("Waveform", selection: Binding(get: { model.waveform }, set: { model.setWaveform($0) })) {
-            Text("Luma").tag(LivePreview.WaveformMode.luma)
-            Text("RGB").tag(LivePreview.WaveformMode.rgb)
-            Text("Parade").tag(LivePreview.WaveformMode.parade)
-        }
-        .pickerStyle(.segmented)
+        if model.previewMode == .developed && recordSettings.waveforms { waveforms }
         HStack {
             Text("EV").font(.footnote)
             Slider(value: Binding(get: { model.bias }, set: { model.setBias(($0 * 3).rounded() / 3) }), in: model.biasRange)
@@ -568,9 +551,14 @@ struct CameraView: View {
         Text(hud).font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
             .frame(maxWidth: .infinity, alignment: .leading)
         HStack {
-            Button("Close") { model.close { dismiss() } }
-                .buttonStyle(.bordered)
-                .disabled(model.state == .busy)
+            if let script {
+                Button("Stop plan", role: .destructive) { script.stop() }
+                    .buttonStyle(.bordered)
+            } else {
+                Button("Close") { model.close { dismiss() } }
+                    .buttonStyle(.bordered)
+                    .disabled(model.state == .busy)
+            }
             Spacer()
             Button { model.toggleRecording() } label: {
                 ZStack {
@@ -588,14 +576,48 @@ struct CameraView: View {
         }
     }
 
+    @ViewBuilder private var waveforms: some View {
+        WaveView(model: model)
+            .frame(minHeight: 90, maxHeight: 150)
+            .overlay(alignment: .leading) {
+                // HLG signal levels: 75 % is reference white (ITU-R BT.2408).
+                GeometryReader { g in
+                    ForEach([100, 75, 50, 25, 0], id: \.self) { level in
+                        Text("\(level)").font(.system(size: 8, design: .monospaced)).foregroundStyle(.gray)
+                            .position(x: 10, y: g.size.height * (1 - CGFloat(level) / 100))
+                    }
+                }
+                .allowsHitTesting(false)
+            }
+        Picker("Waveform", selection: Binding(get: { model.waveform }, set: { model.setWaveform($0) })) {
+            Text("Luma").tag(LivePreview.WaveformMode.luma)
+            Text("RGB").tag(LivePreview.WaveformMode.rgb)
+            Text("Parade").tag(LivePreview.WaveformMode.parade)
+        }
+        .pickerStyle(.segmented)
+    }
+
     private var hud: String {
         let s = model.status
+        let mosaic = recordSettings.capture == .mosaic
         var lines: [String] = []
-        lines.append(String(format: "GPU %.1f ms + preview %.1f ms · busy %.0f %% · preview %@", s.gpuMs, s.previewMs, s.busyPercent,
-                            model.previewMode.rawValue))
-        if model.state == .recording {
-            lines.append("received \(s.received) · developed \(s.developed) · written \(s.written) · dropped \(s.dropped)")
+        if mosaic {
+            lines.append(String(format: "the mosaic, %d Mbit/s · packing %.1f ms · GPU busy %.0f %%", recordSettings.mosaicBitsPerSecond / 1_000_000,
+                                s.gpuMs, s.busyPercent))
+        } else {
+            lines.append(String(format: "GPU %.1f ms + preview %.1f ms · busy %.0f %% · preview %@", s.gpuMs, s.previewMs, s.busyPercent,
+                                model.previewMode.rawValue))
         }
+        if model.state == .recording {
+            lines.append("received \(s.received) · \(mosaic ? "packed" : "developed") \(s.developed) · written \(s.written) · dropped \(s.dropped)")
+        }
+        if s.freeBytes >= 0 {
+            let rate = Double(mosaic ? recordSettings.mosaicBitsPerSecond : recordSettings.movie.bitsPerSecond) / 8
+            let minutes = max(0, Double(s.freeBytes - Record.reserveBytes)) / rate / 60
+            lines.append(String(format: "%.0f GB free · about %@ of recording left", Double(s.freeBytes) / 1e9,
+                                minutes < 120 ? String(format: "%.0f min", minutes) : String(format: "%.1f h", minutes / 60)))
+        }
+        if let why = s.stopped { lines.append(why == "storage" ? "the last take stopped: storage nearly full" : "the last take stopped: battery nearly empty") }
         let shutter = s.exposureMs > 0 ? String(format: "1/%.0f s", 1000 / s.exposureMs) : "–"
         lines.append(String(format: "ISO %.0f · %@ · WB %@", s.iso, shutter, s.whiteBalanceLocked ? "held" : "auto"))
         lines.append("thermal \(model.thermal) · battery \(model.battery < 0 ? "?" : "\(Int(model.battery * 100)) %")")

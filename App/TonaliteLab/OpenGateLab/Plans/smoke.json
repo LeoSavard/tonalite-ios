@@ -1,5 +1,6 @@
 {
   "name": "smoke",
+  "where": "desk",
   "comment": "About three minutes: each kind of step once, briefly, to see that the autopilot and the logs work.",
   "settings": {"fps": 30, "capture": "developed", "movie": {"codec": "hevc422", "bitsPerSecond": 150000000}},
   "steps": [

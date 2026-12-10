@@ -94,6 +94,11 @@ struct RecordSettings: Codable, Equatable {
     var capture = CaptureStage.mosaic
     /// The mosaic's HEVC 4:2:2 mean rate: the Mac's test of 2026-12-10 wants about 2.5 times the developed picture's.
     var mosaicBitsPerSecond = 400_000_000
+    /// Recording the mosaic: every this many frames, the frame is also kept as the camera gave it (`ref/`), for the
+    /// quality check (OpenGateKit's MosaicQuality); 0 never. About 19 MB each.
+    var referenceEvery = 0
+    /// Once a take is developed, its mosaic movie is deleted (its description stays): for recording on the phone.
+    var deleteMosaicAfterDevelop = false
 
     /// The preview the camera screen shows: the mosaic is not developed while it records, so it has the camera's own
     /// instead of ours.
@@ -244,6 +249,8 @@ extension RecordSettings {
         try get(.waveforms, &s.waveforms)
         try get(.capture, &s.capture)
         try get(.mosaicBitsPerSecond, &s.mosaicBitsPerSecond)
+        try get(.referenceEvery, &s.referenceEvery)
+        try get(.deleteMosaicAfterDevelop, &s.deleteMosaicAfterDevelop)
         self = s
     }
 
@@ -252,34 +259,33 @@ extension RecordSettings {
     }
 }
 
+/// The settings that matter in use; the rest under "Lab settings".
 struct SettingsView: View {
     @EnvironmentObject var store: SettingsStore
 
     var body: some View {
         Form {
-            Section("Take") {
-                Picker("Frames a second", selection: $store.record.fps) {
-                    Text("24").tag(24); Text("25").tag(25); Text("30").tag(30); Text("60").tag(60)
-                }
-                Picker("Length", selection: $store.record.seconds) {
-                    ForEach([5, 10, 30, 60, 180, 600], id: \.self) { Text("\($0) s").tag($0) }
-                }
-            }
             Section {
                 Picker("Record", selection: $store.record.capture) {
                     Text("the mosaic, develop later").tag(CaptureStage.mosaic); Text("developed").tag(CaptureStage.developed)
                 }
+                Picker("Frames a second", selection: $store.record.fps) {
+                    Text("24").tag(24); Text("25").tag(25); Text("30").tag(30); Text("60").tag(60)
+                }
                 if store.record.capture == .mosaic {
                     Picker("Mosaic rate", selection: $store.record.mosaicBitsPerSecond) {
-                        ForEach([200, 300, 400, 600], id: \.self) { Text("\($0) Mbit/s").tag($0 * 1_000_000) }
+                        ForEach([150, 200, 250, 300, 400, 600], id: \.self) { Text("\($0) Mbit/s").tag($0 * 1_000_000) }
                     }
                 }
+                Picker("Sound", selection: $store.record.movie.audio) {
+                    Text("none").tag(AudioFormat.none); Text("AAC").tag(AudioFormat.aac); Text("PCM 24-bit").tag(AudioFormat.lpcm)
+                }
             } header: {
-                Text("Capture")
+                Text("Recording")
             } footer: {
-                Text("The mosaic: the sensor's frames packed and encoded as they come (HEVC 4:2:2), little GPU work, so the phone keeps "
-                     + "up when hot; developed on the phone afterwards (Develop), into the encoding below. Developed: the picture "
-                     + "developed while recording, which the phone cannot sustain hot at 30 fps.")
+                Text("The mosaic: the sensor's frames packed and encoded as they come, little work for the phone, so it keeps up "
+                     + "when hot; developed afterwards (Develop). Developed: the picture made while recording, which a hot phone "
+                     + "cannot sustain at 30 fps. 400 Mbit/s is 3 GB a minute.")
             }
             Section {
                 Picker("Codec", selection: $store.record.movie.codec) {
@@ -289,19 +295,50 @@ struct SettingsView: View {
                     Picker("Mean rate", selection: $store.record.movie.bitsPerSecond) {
                         ForEach([50, 100, 150, 200, 300, 400], id: \.self) { Text("\($0) Mbit/s").tag($0 * 1_000_000) }
                     }
+                }
+                Toggle("Delete the mosaic once developed", isOn: $store.record.deleteMosaicAfterDevelop)
+            } header: {
+                Text("The developed movie")
+            } footer: {
+                Text("What Develop writes (and what is recorded with Record: developed). Deleting the mosaic saves space on the "
+                     + "phone; the take can then not be developed again.")
+            }
+            Section {
+                NavigationLink("Lab settings") { LabSettingsView() }
+                Button("Reset to defaults", role: .destructive) { store.record = RecordSettings() }
+            }
+        }
+        .navigationTitle("Settings")
+    }
+}
+
+/// Everything the tests vary.
+struct LabSettingsView: View {
+    @EnvironmentObject var store: SettingsStore
+
+    var body: some View {
+        Form {
+            Section {
+                Picker("Length", selection: $store.record.seconds) {
+                    ForEach([5, 10, 30, 60, 180, 600], id: \.self) { Text("\($0) s").tag($0) }
+                }
+                Picker("Reference frames", selection: $store.record.referenceEvery) {
+                    Text("none").tag(0); Text("every second").tag(store.record.fps); Text("every 2 s").tag(2 * store.record.fps)
+                    Text("every 10 s").tag(10 * store.record.fps)
+                }
+            } header: {
+                Text("Takes")
+            } footer: {
+                Text("Length: test 4's take. Reference frames: recording the mosaic, frames kept as the camera gave them (19 MB "
+                     + "each), for Tests' quality check of what the mosaic loses.")
+            }
+            Section("Encoding") {
+                if store.record.movie.codec.isHEVC {
                     Toggle("Speed before quality", isOn: $store.record.movie.speedOverQuality)
                     Picker("Key frames", selection: $store.record.movie.keyFrameSeconds) {
                         Text("every 0.5 s").tag(0.5); Text("every second").tag(1.0); Text("every 2 s").tag(2.0)
                     }
                 }
-                Picker("Sound", selection: $store.record.movie.audio) {
-                    Text("none").tag(AudioFormat.none); Text("AAC").tag(AudioFormat.aac); Text("PCM 24-bit").tag(AudioFormat.lpcm)
-                }
-            } header: {
-                Text("Encoding")
-            } footer: {
-                Text("HEVC is the size the project is after. ProRes uses the phone's ProRes engine: less work, several times the data. "
-                     + "HEVC 4:2:2 and ProRes 4444 XQ are tried; the log says if the phone refuses them.")
             }
             Section {
                 Picker("Working images", selection: $store.record.precision) {
@@ -315,19 +352,10 @@ struct SettingsView: View {
                 Toggle("RCD filters shared", isOn: $store.record.sharedFilters).disabled(!store.record.tiles)
                 Stepper("Frames on the GPU at once: \(store.record.maxInFlight)", value: $store.record.maxInFlight, in: 1...4)
             } header: {
-                Text("Develop")
+                Text("The live develop")
             } footer: {
-                Text("The four optimisations give the same pixels, to the bit; each can be switched off to measure what it saves "
-                     + "on the phone. The last two apply to tiles only.")
-            }
-            Section("Logging") {
-                Toggle("Every frame's events", isOn: $store.record.frameEvents)
-                Toggle("Profile before the take", isOn: $store.record.profileBeforeTake)
-                Toggle("Also profile the other settings", isOn: $store.record.profileOthers)
-                Picker("Time each pass", selection: $store.record.passTimingEvery) {
-                    Text("never").tag(0); Text("every 30 frames").tag(30); Text("every 10 frames").tag(10)
-                }
-                Toggle("Motion and frame metadata", isOn: $store.record.motion)
+                Text("Recording developed only; Develop always works at full precision. The four optimisations give the same "
+                     + "pixels, to the bit; the last two apply to tiles only.")
             }
             Section {
                 Picker("Preview", selection: $store.record.preview) {
@@ -338,17 +366,22 @@ struct SettingsView: View {
             } header: {
                 Text("Camera screen")
             } footer: {
-                Text("Developed: what is recorded, with waveforms, at a cost to the GPU. The camera's: Apple's own preview, "
-                     + "nearly free, but not our develop. None: the develop alone, to measure what the preview costs. "
-                     + "Recording the mosaic, the developed preview is the camera's.")
+                Text("Developed (recording developed only): what is recorded, with waveforms, at a cost to the GPU. The "
+                     + "camera's: Apple's own preview, nearly free. None: to measure what the preview costs.")
+            }
+            Section("Logging") {
+                Toggle("Every frame's events", isOn: $store.record.frameEvents)
+                Toggle("Profile before the take", isOn: $store.record.profileBeforeTake)
+                Toggle("Also profile the other settings", isOn: $store.record.profileOthers)
+                Picker("Time each pass", selection: $store.record.passTimingEvery) {
+                    Text("never").tag(0); Text("every 30 frames").tag(30); Text("every 10 frames").tag(10)
+                }
+                Toggle("Motion and frame metadata", isOn: $store.record.motion)
             }
             Section("Sweeps") {
                 Stepper("Cool down at least \(store.record.cooldownSeconds) s", value: $store.record.cooldownSeconds, in: 0...300, step: 15)
             }
-            Section {
-                Button("Reset to defaults", role: .destructive) { store.record = RecordSettings() }
-            }
         }
-        .navigationTitle("Recording settings")
+        .navigationTitle("Lab settings")
     }
 }

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Part of Tonalité NLE, by LeoSavard on GitHub.
 # Run a plan of OpenGateLab tests on the paired iPhone, from the Mac (OpenGateLab/Autopilot.swift says what a plan
-# holds):
-#   BUNDLE=<bundle id> DEVICE=<devicectl identifier> ./run-plan plans/<name>.json [results folder]
+# holds; the app's Tests screen runs the same plans, built in from OpenGateLab/Plans/, with no Mac):
+#   BUNDLE=<bundle id> DEVICE=<devicectl identifier> ./run-plan OpenGateLab/Plans/<name>.json [results folder]
 # The phone must be unlocked, with OpenGateLab installed. It can be on the cable or, once paired, on the same network:
 # then it runs on its battery (charging heats it) and can keep the SSD plugged in. The plan is copied into the app's
 # Documents and the app launched with it; this shows each step as it starts and, once the plan is done, copies its

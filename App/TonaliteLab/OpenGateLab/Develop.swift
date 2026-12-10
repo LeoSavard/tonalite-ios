@@ -33,6 +33,7 @@ final class DevelopQueue: ObservableObject {
     private var background = false
     private weak var lab: Lab?
     private var format = MovieFormat()
+    private var deleteMosaic = false
     private var done: (() -> Void)?
 
     private func say(_ s: String) { lab?.say("develop: " + s) }
@@ -54,7 +55,7 @@ final class DevelopQueue: ObservableObject {
         let again = paused
         paused = []
         say("the app is back: developing again \(again.count) take(s) the GPU refused")
-        start(again, format: format, lab: lab, done: done)
+        start(again, format: format, deleteMosaic: deleteMosaic, lab: lab, done: done)
     }
 
     func cancel() {
@@ -62,10 +63,11 @@ final class DevelopQueue: ObservableObject {
         paused = []
     }
 
-    /// Develops `takes`, one after another, into `format`; then `done`, on the main thread. On the main thread.
-    func start(_ takes: [URL], format: MovieFormat, lab: Lab, done: (() -> Void)? = nil) {
+    /// Develops `takes`, one after another, into `format` (deleting each one's mosaic once developed, if asked); then
+    /// `done`, on the main thread. On the main thread.
+    func start(_ takes: [URL], format: MovieFormat, deleteMosaic: Bool = false, lab: Lab, done: (() -> Void)? = nil) {
         guard !running, !takes.isEmpty else { done?(); return }
-        (self.lab, self.format, self.done) = (lab, format, done)
+        (self.lab, self.format, self.deleteMosaic, self.done) = (lab, format, deleteMosaic, done)
         running = true
         lab.busy = true
         line = "starting"
@@ -158,6 +160,10 @@ final class DevelopQueue: ObservableObject {
                 stats["thermalFrames"] = thermal
                 stats["phone"] = ["before": phoneBefore, "after": Self.phone()]
                 stats["timeline"] = timeline
+                if deleteMosaic {
+                    try? FileManager.default.removeItem(at: take.appendingPathComponent(MosaicLayout.movieName))
+                    stats["mosaicDeleted"] = true
+                }
                 try? Json.write(stats, to: take.appendingPathComponent(MosaicDevelop.statsName))
                 say(String(format: "%@ developed: %d frames in %.0f s (%.1f fps), %d in the background",
                            name, stats["frames"] as? Int ?? 0, Date().timeIntervalSince(t0), stats["framesPerSecond"] as? Double ?? 0, framesInBackground))
@@ -218,6 +224,16 @@ struct DevelopView: View {
     @EnvironmentObject var settings: SettingsStore
     @EnvironmentObject var queue: DevelopQueue
 
+    private var footer: String {
+        let movie = settings.record.movie
+        var s = "Each take's mosaic is developed at full precision into " + movie.codec.label
+        if movie.codec.isHEVC { s += " at \(movie.bitsPerSecond / 1_000_000) Mbit/s" }
+        s += " (Settings), beside it as developed.mov"
+        if settings.record.deleteMosaicAfterDevelop { s += "; the mosaic is then deleted" }
+        return s + ". It goes on when you leave the app while iOS allows it; with this build, the GPU's part waits for you "
+            + "to come back, and the take starts again."
+    }
+
     var body: some View {
         List {
             Section {
@@ -227,14 +243,12 @@ struct DevelopView: View {
                     Button("Stop", role: .destructive) { queue.cancel() }
                 } else {
                     Button("Develop all (\(queue.takes.count))") {
-                        queue.start(queue.takes, format: settings.record.movie, lab: lab)
+                        queue.start(queue.takes, format: settings.record.movie, deleteMosaic: settings.record.deleteMosaicAfterDevelop, lab: lab)
                     }
                     .disabled(queue.takes.isEmpty || lab.busy)
                 }
             } footer: {
-                Text("Each take's mosaic is developed at full precision into \(settings.record.movie.codec.label)"
-                     + (settings.record.movie.codec.isHEVC ? " at \(settings.record.movie.bitsPerSecond / 1_000_000) Mbit/s" : "")
-                     + " (Settings, Encoding), beside it as developed.mov. It goes on when you leave the app, while iOS allows it.")
+                Text(footer)
             }
             Section("Not developed yet") {
                 if queue.takes.isEmpty { Text("None").foregroundStyle(.secondary) }
@@ -242,7 +256,9 @@ struct DevelopView: View {
                     HStack {
                         Text(take.deletingLastPathComponent().lastPathComponent + "/" + take.lastPathComponent).font(.footnote)
                         Spacer()
-                        Button("Develop") { queue.start([take], format: settings.record.movie, lab: lab) }
+                        Button("Develop") {
+                            queue.start([take], format: settings.record.movie, deleteMosaic: settings.record.deleteMosaicAfterDevelop, lab: lab)
+                        }
                             .disabled(queue.running || lab.busy)
                     }
                 }
