@@ -176,6 +176,10 @@ struct RecordSettings: Codable, Equatable {
     /// The longest the mosaic's encoder may go between frames that stand alone, in seconds. At a low frame rate a
     /// second is few frames; longer makes a smaller movie of a scene that holds still, and a frame lost costs more.
     var mosaicKeyFrameSeconds = 1.0
+    /// With the mosaic: the half size developed live beside it, in the same pass, into `developed-half.mov`: the two
+    /// tracks at once (docs/research/OPEN-GATE.md, "Two tracks"), the mosaic for a workstation and the picture for the
+    /// phone. In `develop`'s alignment, without the highlight reconstruction, in `movie`'s codec and rate.
+    var halfBesideMosaic = false
 
     /// Whether exposure is held by hand.
     var manualExposure: Bool { manualISO > 0 && manualShutter > 0 }
@@ -234,10 +238,13 @@ struct RecordSettings: Codable, Equatable {
     /// A short name for a run folder.
     var tag: String {
         let also = (camera == .main ? "" : "-\(camera.rawValue)") + (depth == .lidar ? "-lidar" : "")
-        if capture == .mosaic { return "\(fps)-mosaic-\(mosaicBitsPerSecond / 1_000_000)" + (mosaicChroma == .differences ? "-diff" : "") + also }
+        if capture == .mosaic {
+            return "\(fps)-mosaic-\(mosaicBitsPerSecond / 1_000_000)" + (mosaicChroma == .differences ? "-diff" : "")
+                + (halfBesideMosaic ? "-and-half" : "") + also
+        }
         var t = "\(fps)-\(movie.codec.rawValue)"
         if movie.codec.isHEVC { t += "-\(movie.bitsPerSecond / 1_000_000)" }
-        if develop.size == .half { t += "-half" }
+        if develop.size != .full { t += "-\(develop.size.rawValue)" + (!develop.local && develop.size != .half ? "-global" : "") }
         return t + also
     }
 }
@@ -348,6 +355,7 @@ extension RecordSettings {
         try get(.manualShutter, &s.manualShutter)
         try get(.noiseReduction, &s.noiseReduction)
         try get(.mosaicKeyFrameSeconds, &s.mosaicKeyFrameSeconds)
+        try get(.halfBesideMosaic, &s.halfBesideMosaic)
         self = s
     }
 
@@ -382,6 +390,7 @@ struct SettingsView: View {
                     Text(String(format: "%.1f MB a frame, %.0f MB a minute", Double(store.record.mosaicBitsPerSecond) / 8e6 / Double(store.record.fps),
                                 Double(store.record.mosaicBitsPerSecond) * 60 / 8e6))
                         .font(.footnote).foregroundStyle(.secondary)
+                    Toggle("Half size beside the mosaic", isOn: $store.record.halfBesideMosaic)
                 }
                 Picker("Sound", selection: $store.record.movie.audio) {
                     Text("none").tag(AudioFormat.none); Text("AAC").tag(AudioFormat.aac); Text("PCM 24-bit").tag(AudioFormat.lpcm)
@@ -392,7 +401,10 @@ struct SettingsView: View {
                 Text("The mosaic: the sensor's frames packed and encoded as they come, little work for the phone, so it keeps up "
                      + "when hot; developed afterwards (Develop, or nle-develop on a workstation). Developed: the picture made "
                      + "while recording, which a hot phone cannot sustain at full size at 30 fps; at half size it is one light "
-                     + "pass. 400 Mbit/s is 3 GB a minute; a frame as the camera gives it is 19 MB. Depth: the LiDAR scanner's maps "
+                     + "pass. Half size beside the mosaic: both at once, the picture at half size developed in the same pass as "
+                     + "the mosaic's packing, into developed-half.mov with the sound, in the developed movie's codec and rate "
+                     + "(below); the mosaic stays to be developed again. 400 Mbit/s is 3 GB a minute; a frame as the camera "
+                     + "gives it is 19 MB. Depth: the LiDAR scanner's maps "
                      + "beside the take, if the phone lets its camera run beside the one that records (Apple says the telephoto "
                      + "and the ultra wide may; the LiDAR sees through the main camera's lens); if not, two seconds of them "
                      + "before the camera opens. The log says which.")
@@ -400,9 +412,15 @@ struct SettingsView: View {
             Section {
                 Picker("Size", selection: $store.record.develop.size) {
                     Text("full, 4216 × 3016").tag(DevelopSize.full); Text("half, 2112 × 1512").tag(DevelopSize.half)
+                    Text("grey, 4224 × 3024").tag(DevelopSize.grey); Text("combined, 4224 × 3024").tag(DevelopSize.combined)
                 }
                 if store.record.develop.size == .half {
                     Toggle("Reconstruct highlights", isOn: $store.record.develop.highlights)
+                }
+                if store.record.develop.size == .grey || store.record.develop.size == .combined {
+                    Toggle("Corrected locally", isOn: $store.record.develop.local)
+                }
+                if store.record.develop.size == .half || store.record.develop.size == .combined {
                     Toggle("Red and blue centred", isOn: $store.record.develop.aligned)
                 }
                 Picker("Codec", selection: $store.record.movie.codec) {
@@ -421,7 +439,11 @@ struct SettingsView: View {
                      + "of the sensor, exactly half the open gate, nothing demosaiced, several times less work. Reconstruct "
                      + "highlights: Tonalité's, as at full size, for four more passes; off, a clipped highlight is white. "
                      + "Centred: red and blue brought to the middle of their block; off, as the sensor sites them, half a "
-                     + "sensel either way. Deleting the mosaic saves space on the phone; the take can then not be developed "
+                     + "sensel either way. Grey: every sensel a pixel of grey, times its colour's correction (estimated from "
+                     + "the subject's grey parts and kept beside the take as grey.json), nothing demosaiced; where the "
+                     + "subject has colour, the sensor's 2 × 2 pattern shows. Combined: the grey given the half size's "
+                     + "colour. Corrected locally: each sensel also by the colour where it lies, so that a patch of colour "
+                     + "reads as grey too. Deleting the mosaic saves space on the phone; the take can then not be developed "
                      + "again.")
             }
             Section {

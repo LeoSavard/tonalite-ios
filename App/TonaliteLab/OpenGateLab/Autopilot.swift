@@ -179,9 +179,11 @@ final class Autopilot: ObservableObject {
                     }
                 }
             case "develop":
-                // About 12 frames a second at full size on a cool phone; the half size in one pass, several times that.
+                // About 12 frames a second at full size on a cool phone; the half size in one pass, several times that;
+                // the grey in one pass too, with four times the pixels to encode.
                 let s = try settings(step, base)
-                e.seconds += pendingFrames / (s.develop.size == .half ? 40 : 12)
+                let rate: Double = switch s.develop.size { case .full: 12; case .half: 40; case .grey, .combined: 25 }
+                e.seconds += pendingFrames / rate
                 e.bytes += pendingSeconds * developRate / 8
                 (pendingFrames, pendingSeconds) = (0, 0)
             case "quality":

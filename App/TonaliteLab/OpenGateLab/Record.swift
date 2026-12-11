@@ -19,15 +19,18 @@
 // MosaicCodec.swift): each frame packed on the GPU into a 4:2:2 buffer (`mosaic_pack`, about 1 ms) and encoded by the
 // hardware HEVC encoder into `mosaic.mov`, with `mosaic.json` and each frame's gain and matrix beside it, to be
 // developed on the phone later (NLECapture's Develop.swift). Nothing is developed while it records, and the camera
-// screen shows the camera's own preview. If the settings ask, a frame now and then is also kept as the camera gave it
-// (`ref/`), for the quality check (NLECapture's MosaicQuality.swift).
+// screen shows the camera's own preview; unless the settings ask for the half size beside it (`halfBesideMosaic`): then
+// each frame is also developed at half size, in the same command buffer as its packing (`btp2_half_hlg`, one pass),
+// into `developed-half.mov` with the sound: the two tracks at once (docs/research/OPEN-GATE.md, "Two tracks"). A frame
+// the half size's encoder cannot take is dropped from it alone; the mosaic keeps it. If the settings ask, a frame now
+// and then is also kept as the camera gave it (`ref/`), for the quality check (NLECapture's MosaicQuality.swift).
 //
 // Anywhere, on the phone's own storage or its battery, a take stops itself while its movie can still close whole:
 // when less than 2 GB is left where it records, or the battery is under 5 % and not charging.
 //
 // The settings choose the camera that records (main, telephoto or ultra-wide: each offers the open gate), cap or hold
 // its exposure, and choose the develop's size: at half size the live develop is one pass with no demosaic
-// (TonalityRaw's RawDeveloper, `fusedHalf`). With Depth: LiDAR, the scanner's own camera runs beside the one that
+// (TonalityRaw's RawDeveloper, `onePass`). With Depth: LiDAR, the scanner's own camera runs beside the one that
 // records, in a session of several cameras, and its depth maps go beside each take (NLECapture's Depth.swift). Whether
 // the phone lets a RAW format and the LiDAR camera run together is found out when the recorder opens (`lidarPlan`):
 // if it does not, the recorder says why, records two seconds of the LiDAR's depth on its own before the session opens
@@ -69,6 +72,13 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
     private var developer: RawDeveloper?
     /// The capture stage's packer, instead of the developer, when the settings record the mosaic.
     private var packer: MosaicPacker?
+    /// The half size beside the mosaic (`halfBesideMosaic`): its developer, and its movie while a take records.
+    private var halfDeveloper: RawDeveloper?
+    private var halfWriter: HLGMovieWriter?
+    /// The half size's frames written and dropped in the take, under `lock`.
+    private var halfWritten = 0
+    private var halfDrops: [String: Int] = [:]
+    private var halfAudio = 0
     private var mosaicLog: MosaicFrameLog?
     private var writer: HLGMovieWriter?
     private var movie = MovieFormat()
@@ -93,6 +103,8 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
     private var mosaic: Bool { settings.capture == .mosaic }
     /// The take's movie: the mosaic's, or the developed picture's.
     private var movieName: String { mosaic ? MosaicLayout.movieName : "opengate.mov" }
+    /// The half size developed beside the mosaic (`halfBesideMosaic`), as `nle-develop` names a take's half size.
+    static let halfMovieName = "developed-half.mov"
     private(set) var preview: LivePreview?
     /// The developed output's size, once open.
     private(set) var outputSize = CGSize(width: 4216, height: 3016)
@@ -408,18 +420,26 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
         let layout = MosaicLayout(frame: first, fps: settings.fps, rotation: 0, codec: .hevc422, bitsPerSecond: settings.mosaicBitsPerSecond,
                                   chroma: settings.mosaicChroma)
         let p = MosaicPacker(kernels: kernels, layout: layout)
+        // The half size beside it: one pass from the same frame, without the highlight reconstruction.
+        var half: RawDeveloper?
+        if settings.halfBesideMosaic {
+            var choice = settings.develop
+            (choice.size, choice.highlights) = (.half, false)
+            half = try choice.developer(kernels: kernels, frame: first)
+        }
         let t0 = CACurrentMediaTime()
-        try kernels.prepare(MosaicPacker.kernelNames)
+        try kernels.prepare(MosaicPacker.kernelNames + (half?.kernelNames(btp2: true, output: movie.codec.chroma) ?? []))
         compileSeconds = CACurrentMediaTime() - t0
         for k in kernels.compileTimes { events.write("compile", ["kernel": k.name, "seconds": k.seconds.rounded3]) }
-        events.write("packer", ["layout": Json.encodable(layout)])
+        events.write("packer", ["layout": Json.encodable(layout), "halfBeside": half?.settings ?? NSNull()])
         if settings.profileBeforeTake {
             do { try profilePacker(p) } catch { say("profile: \(error)") }
         }
         frames.sync { (sample, keepSample) = (nil, false) }
         outputSize = CGSize(width: first.developedSize.width - 6, height: first.developedSize.height - 6)
         if cameraScreen { say(settings.shownPreview == .none ? "preview: none" : "preview: the camera's own") }
-        frames.sync { packer = p }
+        frames.sync { (packer, halfDeveloper) = (p, half) }
+        if let half { say("the half size beside the mosaic: \(half.outputWidth)×\(half.outputHeight) HLG \(movie.codec.label)") }
         lock.withLock { phase = cameraScreen ? "standby" : "ready" }
         events.write("phase", ["phase": cameraScreen ? "standby" : "ready"])
     }
@@ -475,7 +495,15 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
                                    fps: settings.fps, format: format, realTime: true, hlg: false)
         for note in w.notes { say("writer: \(note)") }
         events.write("writer", ["videoSettings": w.videoSettings, "audio": movie.audio.rawValue, "capture": "mosaic"])
+        var hw: HLGMovieWriter?
+        if let h = frames.sync(execute: { halfDeveloper }) {
+            hw = try HLGMovieWriter(url: dir.appendingPathComponent(Self.halfMovieName), width: h.outputWidth, height: h.outputHeight,
+                                    fps: settings.fps, format: movie, realTime: true, rotation: rotation)
+            for note in hw!.notes { say("half size's writer: \(note)") }
+            events.write("writer", ["videoSettings": hw!.videoSettings, "audio": movie.audio.rawValue, "capture": "half beside the mosaic"])
+        }
         lock.withLock {
+            (halfWritten, halfDrops, halfAudio) = (0, [:], 0)
             (received, developed, written, drops, gpuMs, previewMs, passMs, appendMs) = (0, 0, 0, [:], [], [], [:], [])
             (thermal, gains, audioAppended, audioRefused, lastReport, lastElapsed) = ([:], [], 0, 0, 0, 0)
             (referencesKept, guardStop) = (0, nil)
@@ -489,12 +517,13 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
         let ml = MosaicFrameLog(take: dir)
         writes.sync { (movieStart, mosaicLog) = (nil, ml) }
         frames.sync {
-            (takeDir, takeSeconds, writer, start, frameLog) = (dir, seconds, w, .invalid, fl)
+            (takeDir, takeSeconds, writer, start, frameLog, halfWriter) = (dir, seconds, w, .invalid, fl, hw)
             lock.withLock { (recording, finished) = (true, false) }
         }
         events.write("take", ["phase": "start", "take": takes, "folder": dir.lastPathComponent, "seconds": seconds, "capture": "mosaic"])
         say("recording \(seconds < 3600 ? "\(seconds) s" : "until stopped"): the mosaic, \(layout.movieWidth)×\(layout.movieHeight) "
-            + "HEVC 4:2:2 at \(settings.mosaicBitsPerSecond / 1_000_000) Mbit/s, turned \(rotation)° when developed")
+            + "HEVC 4:2:2 at \(settings.mosaicBitsPerSecond / 1_000_000) Mbit/s, turned \(rotation)° when developed"
+            + (hw == nil ? "" : "; and the half size beside it"))
     }
 
     /// Whether the take has reached its length (the camera screen then ends it).
@@ -512,6 +541,15 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
         do { try w.finish() } catch { say("writer: \(error)") }
         let finishSeconds = CACurrentMediaTime() - t1
         say(String(format: "movie closed in %.2f s (%@)", finishSeconds, w.status))
+        var halfInfo: [String: Any]?
+        if let hw = frames.sync(execute: { () -> HLGMovieWriter? in defer { halfWriter = nil }; return halfWriter }) {
+            do { try hw.finish() } catch { say("half size's writer: \(error)") }
+            let folder = frames.sync { takeDir }
+            halfInfo = lock.withLock { ["written": halfWritten, "dropped": halfDrops, "audioAppended": halfAudio] }
+            halfInfo?["movie"] = MovieInfo.describe(folder.appendingPathComponent(Self.halfMovieName))
+            halfInfo?["developer"] = frames.sync { halfDeveloper?.settings } ?? [:]
+            say("the half size beside it: \(halfInfo?["written"] ?? 0) frames written, dropped \(halfInfo?["dropped"] ?? [:]) (\(hw.status))")
+        }
         let (folder, fl) = frames.sync { () -> (URL, FrameLog?) in
             defer { frameLog = nil }
             return (takeDir, frameLog)
@@ -521,6 +559,7 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
             sidecars = ["frames": fl.close(), "motion": motion?.end() ?? [:], "intrinsics": intrinsicsDelivered,
                         "movieStart": writes.sync { movieStart } ?? NSNull()]
         }
+        if let halfInfo { sidecars["halfBeside"] = halfInfo }
         if let n = writes.sync(execute: { () -> Int? in
             defer { mosaicLog = nil }
             mosaicLog?.close()
@@ -836,7 +875,10 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
         session.inputs.forEach(session.removeInput)
         session.outputs.forEach(session.removeOutput)
         session.commitConfiguration()
-        frames.sync { (developer, packer, writer, sample, latest, preview, standby) = (nil, nil, nil, nil, nil, nil, []) }
+        frames.sync {
+            (developer, packer, writer, sample, latest, preview, standby) = (nil, nil, nil, nil, nil, nil, [])
+            (halfDeveloper, halfWriter) = (nil, nil)
+        }
         writes.sync {}
         for _ in 0..<100 where lock.withLock({ previewsInFlight }) > 0 { Thread.sleep(forTimeInterval: 0.01) }
         onPreview = nil
@@ -923,6 +965,7 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
         if output === audio {
             guard lock.withLock({ recording && !finished }) else { return }
             writes.async { [self] in
+                if halfWriter?.appendAudio(sb) == true { lock.withLock { halfAudio += 1 } }
                 guard let ok = writer?.appendAudio(sb) else { return }
                 lock.withLock { if ok { audioAppended += 1 } else { audioRefused += 1 } }
             }
@@ -996,10 +1039,24 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
         var cmds: [MTLCommandBuffer] = []
         var kernelOf: [String] = []
         let split: Bool
+        // The half size beside the mosaic: its own buffer, developed in the same command buffer as the packing.
+        var halfOut: (writer: HLGMovieWriter, buffer: CVPixelBuffer)?
         if let packer {
             split = false
             guard let c = kernels.queue.makeCommandBuffer() else { return drop("noCommandBuffer") }
             packer.encode(c, words: words, luma: planes.luma, chroma: planes.chroma)
+            if take, let h = halfDeveloper, let hw = halfWriter {
+                func halfDrop(_ why: String) { lock.withLock { halfDrops[why, default: 0] += 1 } }
+                if !hw.isReady {
+                    halfDrop("encoderBusy")
+                } else if let b = try? hw.makeBuffer(), let hp = try? Biplanar.planes(of: b, device: metal) {
+                    h.frame = info
+                    h.encode(c, .btp2(words), luma: hp.luma, chroma: hp.chroma)
+                    halfOut = (hw, b)
+                } else {
+                    halfDrop("noOutputBuffer")
+                }
+            }
             cmds.append(c)
         } else if let dev = developer, settings.passTimingEvery > 0, frameCount % settings.passTimingEvery == 0 {
             split = true
@@ -1062,6 +1119,7 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
                 events.write("passes", ["phase": phaseName, "ms": ms.rounded3, "passes": byKernel.mapValues { $0.rounded3 }])
             }
             if !ok, let fl, let fi { fl.write(fi, status: "gpuError") }
+            if !ok, halfOut != nil { lock.withLock { halfDrops["gpuError", default: 0] += 1 } }
             guard ok, let w else { return }
             let landed = CACurrentMediaTime()
             writes.async { [self] in
@@ -1070,6 +1128,10 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
                 let t = CACurrentMediaTime()
                 let appended = w.append(out, at: pts)
                 let ms = (CACurrentMediaTime() - t) * 1000
+                if let (hw, b) = halfOut {
+                    let ok = hw.append(b, at: pts)
+                    lock.withLock { if ok { halfWritten += 1 } else { halfDrops["appendRefused", default: 0] += 1 } }
+                }
                 lock.withLock {
                     appendMs.append(ms)
                     if appended { written += 1 } else { drops["appendRefused", default: 0] += 1 }

@@ -23,10 +23,14 @@ struct OpenGateLabApp: App {
             ContentView().environmentObject(lab).environmentObject(settings).environmentObject(autopilot).environmentObject(develop)
         }
         .onChange(of: phase) { _, p in
-            // A develop the GPU refused in the background starts again when the app comes back (NLECapture's
-            // Develop.swift); an SSD may have been plugged in or out meanwhile.
+            // A develop stopped in the background, or by the app being closed, goes on from its checkpoint when the
+            // app comes back or is opened again (NLECapture's Develop.swift); an SSD may have been plugged in or out
+            // meanwhile.
             develop.scene(active: p == .active)
-            if p == .active { lab.refreshOutput() }
+            if p == .active {
+                lab.refreshOutput()
+                if !lab.busy { develop.resume(in: lab.outputFolder) }
+            }
         }
     }
 }
