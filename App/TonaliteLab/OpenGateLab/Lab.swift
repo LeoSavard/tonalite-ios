@@ -22,7 +22,7 @@ final class Lab: ObservableObject {
     /// system ending the app in the background, used to leave an empty log with no trace of what happened.
     private let logFile: FileHandle?
     private let logWrites = DispatchQueue(label: "lab.log")
-    private static let logURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("log.txt")
+    static let logURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("log.txt")
 
     init() {
         let previous = Self.keptLog(lines: 40)

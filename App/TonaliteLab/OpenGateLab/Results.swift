@@ -4,6 +4,7 @@
 // Results, on the phone: each plan's run (Documents/autopilot/<id>/) and each run folder where the takes go, with a
 // short summary read from their logs (`stats.json`, `develop.json`, `quality.json`, `status.json`), and their logs
 // shared as a zip (no movies, no frame dumps), by AirDrop, Mail, Messages or to Files, from wherever the phone is.
+// The app's own log (Lab.swift's `log.txt`, kept across launches and crashes) is shared alone, or in each zip.
 
 import Foundation
 import SwiftUI
@@ -121,6 +122,8 @@ enum Export {
             }
         }
         try Summary.text(of: folder).write(to: staging.appendingPathComponent("summary.txt"), atomically: true, encoding: .utf8)
+        // The app's log too: a plan's own log is written after each step, so it misses a step the app died in.
+        try? fm.copyItem(at: Lab.logURL, to: staging.appendingPathComponent("app-log.txt"))
         // The file coordinator zips a folder for sharing.
         var zipped: URL?, failure: Error?
         var coordinatorError: NSError?
@@ -135,6 +138,23 @@ enum Export {
         guard let zipped else { throw Autopilot.Failure("no zip") }
         return zipped
     }
+
+    /// The app's log (every line, with the time of day, across launches and crashes), copied under a name that says
+    /// when, for sharing.
+    static func appLog() throws -> URL {
+        let f = DateFormatter()
+        f.dateFormat = "yyyyMMdd-HHmm"
+        let dest = FileManager.default.temporaryDirectory.appendingPathComponent("OpenGateLab-log-\(f.string(from: Date())).txt")
+        try? FileManager.default.removeItem(at: dest)
+        try FileManager.default.copyItem(at: Lab.logURL, to: dest)
+        return dest
+    }
+}
+
+/// A file for the share sheet, as a sheet's item.
+private struct SharedFile: Identifiable {
+    let url: URL
+    var id: URL { url }
 }
 
 /// The share sheet, for a file.
@@ -150,9 +170,19 @@ struct ResultsView: View {
     @EnvironmentObject var lab: Lab
     @State private var plans: [URL] = []
     @State private var runs: [URL] = []
+    @State private var share: URL?
+    @State private var error: String?
 
     var body: some View {
         List {
+            Section {
+                Button("Share the app's log") {
+                    do { share = try Export.appLog() } catch { self.error = "\(error)" }
+                }
+            } footer: {
+                Text(error ?? "Every line the app has logged, with the time of day, across launches and crashes. Each "
+                     + "Share logs below adds it to its zip.")
+            }
             Section("Plans") {
                 if plans.isEmpty { Text("None yet").foregroundStyle(.secondary) }
                 ForEach(plans, id: \.self) { u in NavigationLink(u.lastPathComponent) { ResultDetail(folder: u) } }
@@ -167,6 +197,7 @@ struct ResultsView: View {
             }
         }
         .navigationTitle("Results")
+        .sheet(item: Binding(get: { share.map(SharedFile.init) }, set: { share = $0?.url })) { ShareSheet(url: $0.url) }
         .onAppear(perform: load)
         .refreshable { load() }
     }
@@ -223,10 +254,5 @@ struct ResultDetail: View {
                 DispatchQueue.main.async { text = t }
             }
         }
-    }
-
-    private struct SharedFile: Identifiable {
-        let url: URL
-        var id: URL { url }
     }
 }
