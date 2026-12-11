@@ -3,7 +3,7 @@
 # Build OpenGateLab and install it on the paired iPhone, run on the Mac:
 #   TEAM=<team id> BUNDLE=<unique bundle id> DEVICE=<devicectl identifier> ./build-and-install
 # The team, bundle id and device are this owner's; they stay out of the repository. Built through the target's
-# scheme, so that the OpenGateKit package (../OpenGateKit) is built with it.
+# scheme, so that the NLEKit package (../NLEKit) is built with it.
 # BACKGROUND_GPU=1 signs in the GPU's use in the background (OpenGateLab.entitlements), for the develop stage's
 # continued processing tasks: a paid team only; a free Personal Team refuses it.
 set -euo pipefail

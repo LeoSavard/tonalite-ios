@@ -2,7 +2,7 @@
 // Part of Tonalité NLE, by LeoSavard on GitHub.
 //
 // The develop stage, on the phone (docs/research/OPEN-GATE.md, "The mosaic, recorded"): the takes whose mosaic is not
-// developed yet, developed one after another when the user chooses (OpenGateKit's MosaicDevelop), each into its
+// developed yet, developed one after another when the user chooses (NLECapture's MosaicDevelop), each into its
 // `developed.mov` and `develop.json`. It asks iOS 26 for a continued processing task, with the GPU where the phone
 // and the app's entitlements allow it, so that the develop goes on when the user leaves the app: the system shows its
 // progress and may stop it. Without the task, or without the GPU in the background, the develop runs while the app is
@@ -11,8 +11,10 @@
 import BackgroundTasks
 import Foundation
 import Metal
-import OpenGateKit
+import NLECapture
+import NLEVideo
 import SwiftUI
+import TonalityMetal
 import UIKit
 
 final class DevelopQueue: ObservableObject {
@@ -128,7 +130,7 @@ final class DevelopQueue: ObservableObject {
             let phoneBefore = Self.phone()
             do {
                 if kernels == nil {
-                    guard let device = MTLCreateSystemDefaultDevice() else { throw OpenGateError.setup("no Metal device") }
+                    guard let device = MTLCreateSystemDefaultDevice() else { throw SetupError("no Metal device") }
                     kernels = try Kernels(device: device)
                 }
                 let k = kernels!

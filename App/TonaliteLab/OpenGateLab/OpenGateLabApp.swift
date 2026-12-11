@@ -252,7 +252,7 @@ struct TestsView: View {
             }
             switch plan.estimate {
             case .success(let e): Text(e.text).font(.footnote.bold())
-            case .failure(let error): Text("\(error)").font(.footnote).foregroundStyle(.red)
+            case .failure(let error): Text(String(describing: error)).font(.footnote).foregroundStyle(.red)
             }
             Text(plan.comment).font(.footnote).foregroundStyle(.secondary)
         }

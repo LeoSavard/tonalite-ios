@@ -17,7 +17,7 @@
 //   develop   the takes this plan has recorded so far whose mosaic is not developed yet ("scope": "all": every one in
 //             the output folder), into the settings' movie format, as the Develop screen does it; "max" seconds at
 //             most (6 hours); "prompt", a message shown while it runs (to ask the user to leave the app, say).
-//   quality   the quality check of the plan's takes recorded with reference frames (OpenGateKit's MosaicQuality).
+//   quality   the quality check of the plan's takes recorded with reference frames (NLECapture's MosaicQuality).
 //   check     stops the plan unless "freeGB" is free where it records and the battery holds "battery" % (or charges).
 //   prompt    shows "text" until the user taps Continue, or "seconds" have passed.
 //   cooldown  "seconds" at least, then until the phone is no warmer than "thermal" (nominal, fair, serious; else as
@@ -35,7 +35,8 @@
 
 import Foundation
 import Metal
-import OpenGateKit
+import NLECapture
+import TonalityMetal
 import UIKit
 
 /// A plan as Tests lists it.
@@ -324,7 +325,7 @@ final class Autopilot: ObservableObject {
 
     /// Continue, on a prompt.
     func continuePrompt() {
-        lock.withLock { waiting?.signal() }
+        _ = lock.withLock { waiting?.signal() }
     }
 
     private var stopping: Bool { lock.withLock { stopRequested } }

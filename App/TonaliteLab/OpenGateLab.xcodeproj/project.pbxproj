@@ -7,7 +7,10 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		0A0000000000000000000012 /* OpenGateKit in Frameworks */ = {isa = PBXBuildFile; productRef = 0A0000000000000000000011 /* OpenGateKit */; };
+		0A0000000000000000000012 /* NLECapture in Frameworks */ = {isa = PBXBuildFile; productRef = 0A0000000000000000000011 /* NLECapture */; };
+		0A0000000000000000000014 /* NLEVideo in Frameworks */ = {isa = PBXBuildFile; productRef = 0A0000000000000000000013 /* NLEVideo */; };
+		0A0000000000000000000016 /* TonalityRaw in Frameworks */ = {isa = PBXBuildFile; productRef = 0A0000000000000000000015 /* TonalityRaw */; };
+		0A0000000000000000000018 /* TonalityMetal in Frameworks */ = {isa = PBXBuildFile; productRef = 0A0000000000000000000017 /* TonalityMetal */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -23,7 +26,10 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				0A0000000000000000000012 /* OpenGateKit in Frameworks */,
+				0A0000000000000000000012 /* NLECapture in Frameworks */,
+				0A0000000000000000000014 /* NLEVideo in Frameworks */,
+				0A0000000000000000000016 /* TonalityRaw in Frameworks */,
+				0A0000000000000000000018 /* TonalityMetal in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -66,7 +72,10 @@
 			);
 			name = OpenGateLab;
 			packageProductDependencies = (
-				0A0000000000000000000011 /* OpenGateKit */,
+				0A0000000000000000000011 /* NLECapture */,
+				0A0000000000000000000013 /* NLEVideo */,
+				0A0000000000000000000015 /* TonalityRaw */,
+				0A0000000000000000000017 /* TonalityMetal */,
 			);
 			productName = OpenGateLab;
 			productReference = 0A0000000000000000000001 /* OpenGateLab.app */;
@@ -91,7 +100,7 @@
 			);
 			mainGroup = 0A0000000000000000000004;
 			packageReferences = (
-				0A0000000000000000000010 /* XCLocalSwiftPackageReference "../OpenGateKit" */,
+				0A0000000000000000000010 /* XCLocalSwiftPackageReference "../NLEKit" */,
 			);
 			minimizedProjectReferenceProxies = 1;
 			preferredProjectObjectVersion = 77;
@@ -238,16 +247,28 @@
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */
-		0A0000000000000000000010 /* XCLocalSwiftPackageReference "../OpenGateKit" */ = {
+		0A0000000000000000000010 /* XCLocalSwiftPackageReference "../NLEKit" */ = {
 			isa = XCLocalSwiftPackageReference;
-			relativePath = ../OpenGateKit;
+			relativePath = ../NLEKit;
 		};
 /* End XCLocalSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
-		0A0000000000000000000011 /* OpenGateKit */ = {
+		0A0000000000000000000011 /* NLECapture */ = {
 			isa = XCSwiftPackageProductDependency;
-			productName = OpenGateKit;
+			productName = NLECapture;
+		};
+		0A0000000000000000000013 /* NLEVideo */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = NLEVideo;
+		};
+		0A0000000000000000000015 /* TonalityRaw */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = TonalityRaw;
+		};
+		0A0000000000000000000017 /* TonalityMetal */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = TonalityMetal;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

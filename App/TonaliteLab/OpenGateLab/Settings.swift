@@ -5,8 +5,11 @@
 // launches, written into each run's folder (`settings.json`), and varied one at a time by the sweeps.
 
 import Foundation
-import OpenGateKit
+import NLECapture
+import NLEVideo
 import SwiftUI
+import TonalityMetal
+import TonalityRaw
 
 /// The working images' precision (RawDeveloper.HalfFloats): which intermediates are kept in 16-bit floats.
 enum Precision: String, CaseIterable, Codable, Identifiable {
@@ -99,7 +102,7 @@ struct RecordSettings: Codable, Equatable {
     /// and blue"). Each take records its own (`mosaic.json`), and Develop reads either.
     var mosaicChroma = MosaicChroma.values
     /// Recording the mosaic: every this many frames, the frame is also kept as the camera gave it (`ref/`), for the
-    /// quality check (OpenGateKit's MosaicQuality); 0 never. About 19 MB each.
+    /// quality check (NLECapture's MosaicQuality); 0 never. About 19 MB each.
     var referenceEvery = 0
     /// Once a take is developed, its mosaic movie is deleted (its description stays): for recording on the phone.
     var deleteMosaicAfterDevelop = false

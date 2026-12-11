@@ -9,14 +9,14 @@
 // 3840 × 2160), below what the phone's own 4K 120 fps recording needs. So each size is also tried in real-time mode,
 // with speed put before quality, and as two sessions at once (a second engine would double the total).
 //
-// Then every codec test 4 offers (OpenGateKit's `Codec`), at the developed output's size, as fast as it goes and in
+// Then every codec test 4 offers (NLEVideo's `Codec`), at the developed output's size, as fast as it goes and in
 // real-time mode: what each costs the encoder, and the data rate it makes from the same frames.
 
 import CoreMedia
-import OpenGateKit
-import QuartzCore
 import CoreVideo
 import Foundation
+import NLEVideo
+import QuartzCore
 import VideoToolbox
 
 enum EncoderTest {

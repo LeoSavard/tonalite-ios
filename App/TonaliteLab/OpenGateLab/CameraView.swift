@@ -11,7 +11,7 @@
 
 import AVFoundation
 import Metal
-import OpenGateKit
+import NLEVideo
 import QuartzCore
 import SwiftUI
 import UIKit

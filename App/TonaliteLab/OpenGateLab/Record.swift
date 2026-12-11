@@ -2,32 +2,35 @@
 // Part of Tonalité NLE, by LeoSavard on GitHub.
 //
 // The recorder the research points to (docs/research/OPEN-GATE.md). The main camera's open-gate 'btp2' frames,
-// developed on the GPU by Tonalité's RAW ingest (OpenGateKit: the WGSL, translated by naga), written as 10-bit HLG
+// developed on the GPU by Tonalité's RAW ingest (TonalityRaw: the WGSL, translated by naga), written as 10-bit HLG
 // by the hardware encoder in real time (HEVC or ProRes, as the settings say), with the sound, to `opengate.mov`. It
 // measures what the phone keeps up with: frames developed and written, frames dropped and why, the GPU's time for
 // each frame, the encoder's, heat, memory and power (DebugLog.swift); and, before it records, where a frame's GPU time
 // goes, pass by pass, under these settings and, if asked, the others.
 //
 // Test 4 records one take of a set length (`run`). The camera screen (CameraView.swift) keeps the recorder open
-// (`open`): between takes it still develops every frame, for the preview and its waveforms (OpenGateKit's `LivePreview`,
+// (`open`): between takes it still develops every frame, for the preview and its waveforms (NLEVideo's `LivePreview`,
 // encoded after each frame's develop from the planes the movie gets), unless the settings ask for the camera's own
 // preview or none; the user starts and stops takes (`beginTake`, `endTake`), each in a folder of its own, while one
 // `events.jsonl` logs the whole session. Beside each take's movie go the phone's motion and each frame's metadata, for
 // stabilisation later (Motion.swift).
 //
-// With the settings' capture stage `mosaic` (the default), a take keeps the sensor's mosaic instead (OpenGateKit's
+// With the settings' capture stage `mosaic` (the default), a take keeps the sensor's mosaic instead (NLECapture's
 // MosaicCodec.swift): each frame packed on the GPU into a 4:2:2 buffer (`mosaic_pack`, about 1 ms) and encoded by the
 // hardware HEVC encoder into `mosaic.mov`, with `mosaic.json` and each frame's gain and matrix beside it, to be
 // developed on the phone later (Develop.swift). Nothing is developed while it records, and the camera screen shows the
 // camera's own preview. If the settings ask, a frame now and then is also kept as the camera gave it (`ref/`), for
-// the quality check (OpenGateKit's MosaicQuality.swift).
+// the quality check (NLECapture's MosaicQuality.swift).
 //
 // Anywhere, on the phone's own storage or its battery, a take stops itself while its movie can still close whole:
 // when less than 2 GB is left where it records, or the battery is under 5 % and not charging.
 
 import AVFoundation
 import Metal
-import OpenGateKit
+import NLECapture
+import NLEVideo
+import TonalityMetal
+import TonalityRaw
 import UIKit
 
 final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptureAudioDataOutputSampleBufferDelegate {
@@ -699,7 +702,7 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
             out = standby[standbyNext]
             standbyNext = (standbyNext + 1) % standby.count
         }
-        guard let planes = try? HLG.planes(of: out, device: metal) else { return drop("noOutputBuffer") }
+        guard let planes = try? Biplanar.planes(of: out, device: metal) else { return drop("noOutputBuffer") }
         guard let words = wordsTexture(pb, info) else { return drop("noInputTexture") }
 
         // Now and then each pass in a command buffer of its own, to see which slow down as the phone warms.
@@ -878,7 +881,7 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
         guard let (info, pb) = frames.sync(execute: { () -> (Btp2Frame, CVPixelBuffer)? in sample }), let words = wordsTexture(pb, info) else {
             return say("no frame to profile on")
         }
-        let planes = try HLG.planes(of: HLG.makeBuffer(width: p.layout.movieWidth, height: p.layout.movieHeight, chroma: .c422), device: metal)
+        let planes = try Biplanar.planes(of: HLG.makeBuffer(width: p.layout.movieWidth, height: p.layout.movieHeight, chroma: .c422), device: metal)
         var ms: [Double] = []
         for _ in 0..<6 {
             guard let cmd = kernels.queue.makeCommandBuffer() else { throw err("no command buffer") }
@@ -902,7 +905,7 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
             return say("no frame to profile on")
         }
         dev.frame = info
-        let planes = try HLG.planes(of: HLG.makeBuffer(width: dev.outputWidth, height: dev.outputHeight, chroma: chroma), device: metal)
+        let planes = try Biplanar.planes(of: HLG.makeBuffer(width: dev.outputWidth, height: dev.outputHeight, chroma: chroma), device: metal)
         let p = try dev.profile(.btp2(words), luma: planes.luma, chroma: planes.chroma)
         lock.withLock { (profile, surfaceBound, copied) = (p, 0, 0) }
         events.write("profile", ["settings": dev.settings, "profile": p.json])
