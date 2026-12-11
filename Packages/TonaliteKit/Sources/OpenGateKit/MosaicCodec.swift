@@ -21,7 +21,8 @@ import Metal
 
 /// How a take's mosaic is packed into its movie: `mosaic.json`, beside it.
 public struct MosaicLayout: Codable, Sendable, Equatable {
-    public var version = 1
+    /// 2 since the curve has its zero (`curveZero`); a version 1 take's is 0.
+    public var version = 2
     /// The sensor's frame: 4224 × 3024 for the main camera.
     public var sensorWidth: Int
     public var sensorHeight: Int
@@ -30,9 +31,11 @@ public struct MosaicLayout: Codable, Sendable, Equatable {
     /// The camera's levels, as its frames give them.
     public var black: Float
     public var white: Float
-    /// What the square root is taken of: sensels over this (4095 for 12 bits), clamped to 1.
+    /// What the square root is taken of: (sensel − `zero`) / (`fullScale` − `zero`), clamped to 0…1.
     public var fullScale: Float = 4095
-    /// The 10-bit codes for 0 and for `fullScale`: video range, which the encoder keeps clear of its limits.
+    /// Where the square root starts, in sensels: `black` less `noiseOffset`. Absent (0) in a version 1 take.
+    public var curveZero: Float?
+    /// The 10-bit codes for `zero` and for `fullScale`: video range, which the encoder keeps clear of its limits.
     public var lumaRange: [Float] = [64, 940]
     public var chromaRange: [Float] = [64, 960]
     /// What the develop multiplies the sensels by: 16 puts the camera's 16 and 4095 at 256 and 65520, the clean
@@ -47,13 +50,23 @@ public struct MosaicLayout: Codable, Sendable, Equatable {
     public var codec: String
     public var bitsPerSecond: Int
     public var packing = "4:2:2 10-bit video range; luma: green of the even rows | green of the odd rows; chroma: (red, blue); "
-        + "code = range.0 + sqrt(min(sensel / fullScale, 1)) × (range.1 − range.0)"
+        + "code = range.0 + sqrt(clamp((sensel − curveZero) / (fullScale − curveZero), 0, 1)) × (range.1 − range.0)"
+
+    /// How far below black the square root starts, in sensels: the sensor's read noise over its shot-noise gain
+    /// (variance r + a × level: r / a), so that the curve is the noise's generalised Anscombe transform and every
+    /// code is the same fraction of the noise from black to white. Measured on the main camera's frames, 0.95 / 0.15
+    /// ≈ 6 at ISO 5204, 6 to 13 in daylight (docs/research/OPEN-GATE.md, "12 bits in 10: the curve").
+    public static let noiseOffset: Float = 6
 
     public init(frame: Btp2Frame, fps: Int, rotation: Int, codec: Codec, bitsPerSecond: Int) {
         (sensorWidth, sensorHeight, pattern, black, white) = (frame.width, frame.height, frame.pattern, frame.black, frame.white)
         (self.fps, self.rotation, self.codec, self.bitsPerSecond) = (fps, rotation, codec.rawValue, bitsPerSecond)
         (movieWidth, movieHeight) = (frame.width, frame.height / 2)
+        curveZero = max(frame.black - Self.noiseOffset, 0)
     }
+
+    /// Where the square root starts: 0 for a take written before it was recorded (version 1).
+    public var zero: Float { curveZero ?? 0 }
 
     public var planeSize: (width: Int, height: Int) { (sensorWidth / 2, sensorHeight / 2) }
 
@@ -71,15 +84,16 @@ public struct MosaicLayout: Codable, Sendable, Equatable {
         try e.encode(self).write(to: take.appendingPathComponent(Self.fileName))
     }
 
-    /// `MosaicParams` (48 bytes; `shaders/uniforms/mosaic_params.wgsl`): for packing as they are; for unpacking, the
+    /// `MosaicParams` (64 bytes; `shaders/uniforms/mosaic_params.wgsl`): for packing as they are; for unpacking, the
     /// sensel written first (`Btp2Frame.origin`) and the size written (the developed frame's).
     public func params(origin: (Int, Int) = (0, 0), outSize: (Int, Int) = (0, 0)) -> Data {
-        var u = UniformBytes(size: 48)
+        var u = UniformBytes(size: 64)
         let p = planeSize
         u.put([UInt32(p.width), UInt32(p.height), UInt32(origin.0), UInt32(origin.1), UInt32(outSize.0), UInt32(outSize.1)], at: 0)
         u.put([fullScale, developScale], at: 24)
         u.put(lumaRange, at: 32)
         u.put(chromaRange, at: 40)
+        u.put([zero], at: 48)
         return u.data
     }
 

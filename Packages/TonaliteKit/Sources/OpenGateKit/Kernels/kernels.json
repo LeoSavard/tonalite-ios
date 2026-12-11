@@ -499,7 +499,7 @@
           "binding": 0,
           "kind": "uniform",
           "name": "P",
-          "size": 48,
+          "size": 64,
           "slot": 0,
           "type": "MosaicParams"
         },
@@ -542,7 +542,7 @@
           "binding": 0,
           "kind": "uniform",
           "name": "P",
-          "size": 48,
+          "size": 64,
           "slot": 0,
           "type": "MosaicParams"
         },

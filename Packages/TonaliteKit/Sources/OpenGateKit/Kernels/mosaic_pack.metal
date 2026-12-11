@@ -17,9 +17,12 @@
 // ---- ios/mosaic_curve.wgsl
 // SPDX-License-Identifier: Apache-2.0
 // Part of Tonalité NLE, by LeoSavard on GitHub.
-// Capture now, develop later (docs/research/OPEN-GATE.md, "Capture now, develop later"): a linear sensel ↔ a 10-bit
-// code, through a square root, so that the code's step grows with the shot noise and stays under it from black to
-// white (12 bits in 10). `range` is the codes for 0 and for `full_scale`: video range for the HEVC encoder.
+// Capture now, develop later (docs/research/OPEN-GATE.md, "The mosaic, recorded"): a linear sensel ↔ a 10-bit code,
+// 12 bits in 10, through the square root of (sensel − zero). With black − zero = r / a for the sensor's noise
+// (variance r + a × (sensel − black)), it is the noise's generalised Anscombe transform: every code is the same
+// fraction of the noise from black to white, so neither the 10-bit rounding nor the codec's loss falls more on the
+// shadows than on the highlights ("12 bits in 10: the curve"). `range` is the codes for `zero` and for `full_scale`:
+// video range for the HEVC encoder. A take written before the zero existed has it at 0.
 //
 // ---- ios/mosaic_pack.wgsl
 // SPDX-License-Identifier: Apache-2.0
@@ -38,6 +41,10 @@ struct MosaicParams {
     float out_scale;
     metal::float2 luma_range;
     metal::float2 chroma_range;
+    float curve_zero;
+    float _pad0_;
+    uint _pad10_;
+    uint _pad11_;
 };
 
 uint btp2_byte(
@@ -67,20 +74,22 @@ uint naga_f2u32(float value) {
 
 uint mosaic_code(
     uint v,
+    float zero,
     float full_scale,
     metal::float2 range
 ) {
-    float x_1 = metal::sqrt(metal::min(static_cast<float>(v) / full_scale, 1.0));
+    float x_1 = metal::sqrt(metal::clamp((static_cast<float>(v) - zero) / (full_scale - zero), 0.0, 1.0));
     return naga_f2u32(metal::rint(range.x + (x_1 * (range.y - range.x))));
 }
 
 float mosaic_value(
     uint code,
+    float zero_1,
     float full_scale_1,
     metal::float2 range_1
 ) {
     float x_2 = metal::clamp((static_cast<float>(code) - range_1.x) / (range_1.y - range_1.x), 0.0, 1.0);
-    return (full_scale_1 * x_2) * x_2;
+    return zero_1 + (((full_scale_1 - zero_1) * x_2) * x_2);
 }
 
 uint sensel(
@@ -104,20 +113,22 @@ uint luma_code(
     uint v_1,
     constant MosaicParams& P
 ) {
-    float _e3 = P.full_scale;
-    metal::float2 _e6 = P.luma_range;
-    uint _e7 = mosaic_code(v_1, _e3, _e6);
-    return _e7 << 6u;
+    float _e3 = P.curve_zero;
+    float _e6 = P.full_scale;
+    metal::float2 _e9 = P.luma_range;
+    uint _e10 = mosaic_code(v_1, _e3, _e6, _e9);
+    return _e10 << 6u;
 }
 
 uint chroma_code(
     uint v_2,
     constant MosaicParams& P
 ) {
-    float _e3 = P.full_scale;
-    metal::float2 _e6 = P.chroma_range;
-    uint _e7 = mosaic_code(v_2, _e3, _e6);
-    return _e7 << 6u;
+    float _e3 = P.curve_zero;
+    float _e6 = P.full_scale;
+    metal::float2 _e9 = P.chroma_range;
+    uint _e10 = mosaic_code(v_2, _e3, _e6, _e9);
+    return _e10 << 6u;
 }
 
 struct mosaic_packInput {
