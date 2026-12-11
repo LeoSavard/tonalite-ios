@@ -30,7 +30,7 @@
 //       'btp2' frames on standard input → a take of the mosaic as the phone's capture stage writes it (mosaic.mov,
 //       mosaic.json, mosaic-frames.jsonl), every nth frame also kept as a reference (1 by default); on a Mac, whose
 //       encoders lack HEVC 4:2:2, ProRes 422 HQ by default
-//   opengate-develop develop-take <take folder> [--codec …] [--mbps 150]
+//   opengate-develop develop-take <take folder> [--codec …] [--mbps 150] [--size …]
 //       a take of the mosaic developed as the phone's Develop screen does it, into its developed.mov
 //
 // Standard input holds frames back to back, each exactly bytesPerRow × height bytes. A dump is longer than its frame
@@ -40,6 +40,11 @@
 //
 // --red-blue: what the mosaic's chroma plane holds (MosaicChroma): red and blue (the default), or their differences
 // from their greens.
+// --size full|half|half-highlights [--unaligned]: the develop's size (TonalityRaw's DevelopChoice) for still, profile,
+// planes, preview, movie and develop-take: every sensel a pixel (the default); or one pixel for each 2 × 2 block of
+// the mosaic with no demosaic, exactly half the frame, in one pass (half) or after the highlight reconstruction
+// (half-highlights). --unaligned leaves the half size's red and blue where the sensor has them.
+//
 // --half pyramid,rcd,mosaic|all: those intermediates in 16-bit floats (RawDeveloper.HalfFloats), for comparison.
 //
 // --schedule passes|tiles: Tonalité's ingest as its own passes, or (the default) in fewer passes that work a tile at a
@@ -96,6 +101,17 @@ let halfFloats: RawDeveloper.HalfFloats = option("--half").map { s in
         }
     }
 } ?? []
+var developChoice = DevelopChoice()
+if let s = option("--size") {
+    switch s {
+    case "full": break
+    case "half": developChoice.size = .half
+    case "half-highlights": (developChoice.size, developChoice.highlights) = (.half, true)
+    default: fail("--size takes full, half or half-highlights")
+    }
+}
+developChoice.aligned = !args.contains("--unaligned")
+args.removeAll { $0 == "--unaligned" }
 let rotate = option("--rotate").flatMap(Int.init) ?? 0
 let schedule: RawDeveloper.Schedule = option("--schedule").map { s in
     switch s {
@@ -152,7 +168,8 @@ do { kernels = try Kernels(device: device) } catch { fail("kernels: \(error)") }
 func developer(_ json: String) -> RawDeveloper {
     do {
         let frame = try Btp2Frame(dumpDescription: Data(contentsOf: URL(fileURLWithPath: json)))
-        let d = try RawDeveloper(kernels: kernels, frame: frame, halfFloats: halfFloats)
+        let d = try developChoice.developer(kernels: kernels, frame: frame, halfFloats: halfFloats)
+        if sensels != nil, d.fusedHalf { fail("--size half reads a 'btp2' frame or a take's mosaic; with --sensels, use --size half-highlights") }
         if let sensels { (d.frame.black, d.frame.white) = sensels }
         if let clip { d.clip = clip }
         d.schedule = schedule
@@ -258,6 +275,7 @@ case "profile":
     row("frame", String(format: "%6.2f ms (slowest %.2f), one command buffer", p.frameMs, p.frameMaxMs))
 case "rgb":
     guard args.count == 4 else { fail("usage: opengate-develop rgb <frame.data.bin> <frame.json> <out.f32>") }
+    guard developChoice.size == .full else { fail("rgb is the full size's developed frame: the half size keeps none") }
     let dev = developer(args[2])
     let input = load(args[1], dev)
     let rowBytes = dev.width * 8
@@ -303,6 +321,7 @@ case "planes":
     print("\(dev.outputWidth)×\(dev.outputHeight) \(chroma.rawValue) (\(chroma.kernelSuffix))")
 case "mosaic":
     guard args.count == 4 else { fail("usage: opengate-develop mosaic <frame.data.bin> <frame.json> <out>") }
+    guard developChoice.size == .full else { fail("mosaic compares at full size; for the half size: mosaic-take, then develop-take --size half") }
     let dev = developer(args[2])
     let bytes: Data
     do { bytes = try Data(contentsOf: URL(fileURLWithPath: args[1])) } catch { fail("\(error)") }
@@ -401,7 +420,7 @@ case "develop-take":
     format.bitsPerSecond = Int(mbps * 1e6)
     do {
         let d = try MosaicDevelop(kernels: kernels, take: URL(fileURLWithPath: args[1]))
-        let stats = try d.run(format: format, makeDeveloper: { try RawDeveloper(kernels: kernels, frame: $0) }) { p in
+        let stats = try d.run(format: format, makeDeveloper: { try developChoice.developer(kernels: kernels, frame: $0) }) { p in
             if p.frame % 30 == 1 { print(String(format: "frame %d of %d, %.1f fps, GPU %.1f ms", p.frame, p.frames, p.fps, p.gpuMs)) }
             return true
         }

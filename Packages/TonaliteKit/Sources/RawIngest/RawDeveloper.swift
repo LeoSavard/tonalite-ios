@@ -6,10 +6,57 @@
 // runs it for a Bayer sensor (normalisation, the highlight reconstruction pyramid, RCD), then this project's output.
 // The order of passes, their sizes and their uniforms follow `third_party/tonality/crates/engine/src/ingest.rs`; a
 // change there is a change here. The pixels are all the WGSL's.
+//
+// Or, at half size, one pixel for each 2 × 2 block of the mosaic with no demosaic (`shaders/raw/half.wgsl`): in one
+// pass from the frame as it comes, or after Tonalité's normalisation and highlight reconstruction. `nle-develop`
+// (crates/nle-develop) runs the same passes on a Linux machine, and its tests check these kernels' arithmetic.
 
 import Foundation
 import Metal
 import TonalityMetal
+
+/// What a develop makes of the mosaic.
+public enum DevelopSize: String, Codable, Sendable, CaseIterable {
+    /// Every sensel a pixel, demosaiced by RCD: 4216 × 3016 from the open gate.
+    case full
+    /// One pixel for each 2 × 2 block, nothing demosaiced: exactly half the open gate, 2112 × 1512.
+    case half
+}
+
+/// How a frame is developed: its size and, at half size, its two choices. Kept in the recorder's settings.
+public struct DevelopChoice: Codable, Sendable, Equatable {
+    public var size = DevelopSize.full
+    /// The half size after Tonalité's hot-pixel test and highlight reconstruction (four more passes); else straight
+    /// from the frame in one pass, a clipped highlight left white.
+    public var highlights = false
+    /// The half size's red and blue brought to the middle of their block, where its green is; else left where the
+    /// sensor has them, half a sensel off either way.
+    public var aligned = true
+
+    public init() {}
+
+    /// Choices kept by an earlier version lack the newer fields: those take their defaults.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        if let v = try c.decodeIfPresent(DevelopSize.self, forKey: .size) { size = v }
+        if let v = try c.decodeIfPresent(Bool.self, forKey: .highlights) { highlights = v }
+        if let v = try c.decodeIfPresent(Bool.self, forKey: .aligned) { aligned = v }
+    }
+
+    public var label: String {
+        switch size {
+        case .full: return "full size"
+        case .half: return "half size" + (highlights ? ", highlights reconstructed" : "") + (aligned ? "" : ", red and blue as sited")
+        }
+    }
+
+    /// The developer this choice makes for a frame.
+    public func developer(kernels: Kernels, frame: Btp2Frame, halfFloats: RawDeveloper.HalfFloats = []) throws -> RawDeveloper {
+        let d = try RawDeveloper(kernels: kernels, frame: frame, halfFloats: halfFloats, size: size, halfHighlights: highlights)
+        d.aligned = aligned
+        return d
+    }
+}
 
 public final class RawDeveloper {
     public let kernels: Kernels
@@ -23,10 +70,20 @@ public final class RawDeveloper {
     public let height: Int
     /// What the output writes: the developed frame less `border` pixels on each side (RCD's outermost two rows and
     /// columns are off colour: it has no neighbours there), even in both directions: the output kernels write 2 × 2
-    /// blocks. 4216 × 3016 from the main camera's 4224 × 3024.
+    /// blocks. 4216 × 3016 from the main camera's 4224 × 3024. At half size, a pixel for each 2 × 2 block of the
+    /// whole sensor: 2112 × 1512.
     public let outputWidth: Int
     public let outputHeight: Int
     public let border = 3
+    /// Full size, or half with no demosaic; fixed when the developer is made, as its textures are.
+    public let size: DevelopSize
+    /// At half size: after Tonalité's normalisation, hot-pixel test and highlight reconstruction (`half_hlg`), else in
+    /// one pass from the frame (`btp2_half_hlg`, `mosaic_half_hlg`), which needs none of the working textures.
+    public let halfHighlights: Bool
+    /// At half size: red and blue brought to the middle of their block (`HalfParams.aligned`).
+    public var aligned = true
+    /// The half size in one pass.
+    public var fusedHalf: Bool { size == .half && !halfHighlights }
     /// `IngestParams::clip`, the normalised level a sample counts as clipped from. Tonalité measures it for each
     /// photo (`tonality_color::levels::ingest_clip`); for video it must not move from frame to frame. 0.98 is what
     /// that rule gives a frame whose channels all reach the declared white.
@@ -112,12 +169,17 @@ public final class RawDeveloper {
     }
     public let halfFloats: HalfFloats
 
-    public init(kernels: Kernels, frame: Btp2Frame, halfFloats: HalfFloats = []) throws {
+    public init(kernels: Kernels, frame: Btp2Frame, halfFloats: HalfFloats = [], size: DevelopSize = .full,
+                halfHighlights: Bool = false) throws {
         self.halfFloats = halfFloats
         self.kernels = kernels
         self.frame = frame
+        (self.size, self.halfHighlights) = (size, size == .half && halfHighlights)
         (width, height) = frame.developedSize
-        (outputWidth, outputHeight) = ((width - 2 * border) / 2 * 2, (height - 2 * border) / 2 * 2)
+        switch size {
+        case .full: (outputWidth, outputHeight) = ((width - 2 * border) / 2 * 2, (height - 2 * border) / 2 * 2)
+        case .half: (outputWidth, outputHeight) = (frame.width / 2, frame.height / 2)
+        }
         let device = kernels.device
         func texture(_ w: Int, _ h: Int, _ format: MTLPixelFormat) throws -> MTLTexture {
             try Self.texture(device, w, h, format)
@@ -125,9 +187,21 @@ public final class RawDeveloper {
         let (w, h) = (width, height)
         func one(_ group: HalfFloats) -> MTLPixelFormat { halfFloats.contains(group) ? .r16Float : .r32Float }
         let four: MTLPixelFormat = halfFloats.contains(.pyramid) ? .rgba16Float : .rgba32Float
-        norm = try texture(w, h, one(.mosaic))
+        // The half size in one pass reads the frame and writes the output: it has no working textures (these three
+        // stand in, never read), and no pyramid. With the highlights, RCD's alone is not needed.
+        if size == .half && !halfHighlights {
+            let none = try texture(2, 2, .r32Float)
+            (norm, cfa, vh) = (none, none, none)
+            return
+        }
+        let normalised = try texture(w, h, one(.mosaic))
+        norm = normalised
         cfa = try texture(w, h, one(.mosaic))
-        vh = try texture(w, h, one(.rcd))
+        if size == .half {
+            vh = normalised
+        } else {
+            vh = try texture(w, h, one(.rcd))
+        }
         // The pyramid: half size, then halved (rounding up) while both sides exceed 1, fifteen levels at most.
         var (pw, ph) = (w / 2, h / 2)
         levels.append(try texture(pw, ph, four))
@@ -141,7 +215,8 @@ public final class RawDeveloper {
     /// The settings, for a run's log.
     public var settings: [String: Any] {
         ["schedule": schedule == .tiles ? "tiles" : "passes", "optimisations": optimisations.names, "halfFloats": halfFloats.names,
-         "clip": clip, "exposure": exposure, "developedSize": [width, height], "outputSize": [outputWidth, outputHeight]]
+         "clip": clip, "exposure": exposure, "developedSize": [width, height], "outputSize": [outputWidth, outputHeight],
+         "size": size.rawValue, "halfHighlights": halfHighlights, "aligned": aligned]
     }
 
     private static func texture(_ device: MTLDevice, _ w: Int, _ h: Int, _ format: MTLPixelFormat) throws -> MTLTexture {
@@ -173,8 +248,9 @@ public final class RawDeveloper {
         return u
     }
 
-    /// `OutputParams` (`shaders/uniforms/output_params.wgsl`).
-    private func outputParams() -> Uniform {
+    /// White-balanced camera RGB → scene-linear BT.2020 at HLG's scale, as a `mat3x3f`: column by column, each
+    /// column padded to four.
+    private func toOutput() -> [Float] {
         // XYZ (D65) → linear BT.2020 (ITU-R BT.2020's primaries and white).
         let toBT2020: [Float] = [1.7166512, -0.3556708, -0.2533663,
                                  -0.6666844, 1.6164812, 0.0157685,
@@ -183,12 +259,30 @@ public final class RawDeveloper {
         let scale = 0.2647 * frame.gain * powf(2, exposure)
         var m = [Float](repeating: 0, count: 9)
         for r in 0..<3 { for c in 0..<3 { for k in 0..<3 { m[3 * r + c] += toBT2020[3 * r + k] * frame.cameraToXYZ[3 * k + c] } } }
+        return (0..<3).flatMap { c in [m[c] * scale, m[3 + c] * scale, m[6 + c] * scale, 0] }
+    }
+
+    /// `OutputParams` (`shaders/uniforms/output_params.wgsl`).
+    private func outputParams() -> Uniform {
         var u = Uniform("OutputParams")
         u.set("in_size", [UInt32(width), UInt32(height)])
         u.set("out_size", [UInt32(outputWidth), UInt32(outputHeight)])
         u.set("origin", [UInt32(border), UInt32(border)])
-        // A mat3x3f, column by column, each column padded to four.
-        u.set("to_output", (0..<3).flatMap { c in [m[c] * scale, m[3 + c] * scale, m[6 + c] * scale, 0] })
+        u.set("to_output", toOutput())
+        return u
+    }
+
+    /// `HalfParams` (`shaders/uniforms/half_params.wgsl`). `normalised`: the kernel reads Tonalité's normalised
+    /// mosaic, cropped to its RGGB phase (`half_hlg`); else the frame's own sensels, at its levels.
+    private func halfParams(normalised: Bool) -> Uniform {
+        var u = Uniform("HalfParams")
+        u.set("plane_size", [UInt32(frame.width / 2), UInt32(frame.height / 2)])
+        u.set("in_size", normalised ? [UInt32(width), UInt32(height)] : [0, 0])
+        u.set("origin", normalised ? [UInt32(frame.origin.x), UInt32(frame.origin.y)] : [0, 0])
+        u.set("aligned", UInt32(aligned ? 1 : 0))
+        u.set("black", normalised ? 0 : frame.black)
+        u.set("white", normalised ? 1 : frame.white)
+        u.set("to_output", toOutput())
         return u
     }
 
@@ -199,6 +293,10 @@ public final class RawDeveloper {
         /// The sensels from `frame.origin` on, one in each texel (`r16Uint` or `r32Uint`, at least the developed
         /// size), at `frame`'s levels: a decoded ProRes RAW frame (black 256, white 65520 for the main camera).
         case sensels(MTLTexture)
+        /// A take's mosaic as its movie holds it: the decoded frame's two planes and the take's `MosaicParams`
+        /// (`MosaicLayout.params()`), with `frame`'s levels at the layout's `developScale`. For the half size in one
+        /// pass only (`fusedHalf`); any other develop is given the sensels `mosaic_unpack` writes.
+        case mosaic(luma: MTLTexture, chroma: MTLTexture, params: Uniform)
     }
 
     /// One dispatch of a frame's work.
@@ -230,12 +328,13 @@ public final class RawDeveloper {
 
     /// The kernels a frame runs with the present settings, in order and each once: what to compile before a
     /// recording (`Kernels.prepare`).
+    /// `btp2`: for frames as the camera gives them; else for a take's mosaic or a decoded frame's sensels.
     public func kernelNames(btp2: Bool, output: Chroma?) -> [String] {
         // Any texture serves: only the passes' kernels are wanted, never run.
         let any = norm
+        let input: Input = btp2 ? .btp2(any) : (fusedHalf ? .mosaic(luma: any, chroma: any, params: Uniform("MosaicParams")) : .sensels(any))
         var names: [String] = []
-        for p in plan(btp2 ? .btp2(any) : .sensels(any), output: output.map { (any, any, $0) }, namesOnly: true)
-        where !names.contains(p.kernel) {
+        for p in plan(input, output: output.map { (any, any, $0) }, namesOnly: true) where !names.contains(p.kernel) {
             names.append(p.kernel)
         }
         return names
@@ -246,6 +345,23 @@ public final class RawDeveloper {
         // For the names alone, the textures made when first used are not made.
         func made(_ t: @autoclosure () -> MTLTexture) -> MTLTexture { namesOnly ? norm : t() }
         func add(_ k: String, _ u: Uniform, _ t: [MTLTexture], _ g: (Int, Int)) { out.append(Pass(kernel: k, uniforms: [u], textures: t, grid: g)) }
+        // One invocation of a half-size kernel writes a 2 × 2 block of the output.
+        let halfGrid = (outputWidth / 2, outputHeight / 2)
+        if fusedHalf {
+            // The half size in one pass: the frame as it comes → the output's planes.
+            guard let (luma, chroma, layout) = output else { preconditionFailure("the half size writes the output's planes: it keeps no developed frame") }
+            switch input {
+            case .btp2(let words):
+                add("btp2_half_hlg_" + layout.kernelSuffix, halfParams(normalised: false), [words, luma, chroma], halfGrid)
+            case .mosaic(let srcLuma, let srcChroma, let params):
+                out.append(Pass(kernel: "mosaic_half_hlg_" + layout.kernelSuffix, uniforms: [params, halfParams(normalised: false)],
+                                textures: [srcLuma, srcChroma, luma, chroma], grid: halfGrid))
+            case .sensels:
+                preconditionFailure("the half size in one pass reads a 'btp2' frame or a take's mosaic; unpacked sensels go through the highlights (halfHighlights)")
+            }
+            return out
+        }
+        if case .mosaic = input { preconditionFailure("a take's mosaic is unpacked first (mosaic_unpack) for any develop but the half size in one pass") }
         let (w, h) = (width, height)
         let base = ingestParams(in: (w, h), out: (w, h))
         let (hw, hh) = (w / 2, h / 2)
@@ -274,6 +390,8 @@ public final class RawDeveloper {
             precondition(texture.width >= w && texture.height >= h, "the sensels are smaller than the developed frame")
             add("ingest_normalize", base, [texture, norm], (w, h))
             add("hilite_half", ingestParams(in: (w, h), out: (hw, hh)), [norm, levels[0]], (hw, hh))
+        case (.mosaic, _):
+            preconditionFailure("unreachable: refused above")
         }
 
         // Highlight reconstruction.
@@ -295,6 +413,13 @@ public final class RawDeveloper {
             add("hilite_doub_assemble", ingestParams(in: (w, h), out: (hw, hh)), [norm, levels[0], coarse, cfa], (hw, hh))
         } else {
             add("hilite_doub", ingestParams(in: (w, h), out: (hw, hh)), [norm, coarse, cfa], (hw, hh))
+        }
+
+        // The half size: each block of the reconstructed mosaic → one pixel, and no demosaic.
+        if size == .half {
+            guard let (luma, chroma, layout) = output else { preconditionFailure("the half size writes the output's planes: it keeps no developed frame") }
+            add("half_hlg_" + layout.kernelSuffix, halfParams(normalised: true), [cfa, luma, chroma], halfGrid)
+            return out
         }
 
         // RCD demosaic.

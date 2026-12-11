@@ -141,12 +141,14 @@ public struct MosaicLayout: Codable, Sendable, Equatable {
         return u
     }
 
-    /// The format the capture stage's movie is written in.
-    public static func movieFormat(bitsPerSecond: Int, audio: AudioFormat) -> MovieFormat {
+    /// The format the capture stage's movie is written in. `keyFrameSeconds`: the longest the encoder may go between
+    /// frames that stand alone; at a low frame rate a second is few frames, and longer makes a smaller movie of a
+    /// scene that holds still.
+    public static func movieFormat(bitsPerSecond: Int, audio: AudioFormat, keyFrameSeconds: Double = 1) -> MovieFormat {
         var f = MovieFormat()
         f.codec = .hevc422
         f.bitsPerSecond = bitsPerSecond
-        f.keyFrameSeconds = 1
+        f.keyFrameSeconds = keyFrameSeconds
         f.audio = audio
         return f
     }
@@ -304,7 +306,9 @@ public final class MosaicDevelop {
 
     /// Develops the take into `developed.mov` (written as `developed.partial.mov`, renamed when complete) in `format`
     /// (its sound is the mosaic's, as 24-bit PCM), and writes `develop.json`. `makeDeveloper` makes the developer for a
-    /// frame's description; `progress` is told now and then and stops the develop by returning false.
+    /// frame's description, at full size or half (`DevelopChoice.developer`): the half size in one pass reads the
+    /// mosaic's planes itself (`mosaic_half_hlg`), any other develop the sensels unpacked from them. `progress` is
+    /// told now and then and stops the develop by returning false.
     @discardableResult
     public func run(format asked: MovieFormat, makeDeveloper: (Btp2Frame) throws -> RawDeveloper,
                     progress: (Progress) -> Bool) throws -> [String: Any] {
@@ -342,12 +346,14 @@ public final class MosaicDevelop {
         format.audio = sound == nil ? .none : .lpcm
         let first = try description(at: 0)
         let dev = try makeDeveloper(first)
-        try kernels.prepare(["mosaic_unpack"] + dev.kernelNames(btp2: false, output: format.codec.chroma))
+        let fused = dev.fusedHalf
+        try kernels.prepare((fused ? [] : ["mosaic_unpack"]) + dev.kernelNames(btp2: false, output: format.codec.chroma))
         let partial = take.appendingPathComponent("developed.partial.mov")
         let writer = try HLGMovieWriter(url: partial, width: dev.outputWidth, height: dev.outputHeight, fps: layout.fps,
                                         format: format, realTime: false, rotation: layout.rotation)
-        let sensels = try Self.texture(kernels.device, dev.width, dev.height)
+        let sensels: MTLTexture? = try fused ? nil : Self.texture(kernels.device, dev.width, dev.height)
         let unpack = layout.params(origin: first.origin, outSize: (dev.width, dev.height))
+        let whole = layout.params()
 
         var p = Progress()
         p.frames = frames.isEmpty ? Int((CMTimeGetSeconds(duration) * Double(layout.fps)).rounded()) : frames.count
@@ -394,13 +400,16 @@ public final class MosaicDevelop {
                 let dst = try Biplanar.planes(of: out, device: kernels.device)
                 // A frame the GPU fails is tried once more; a refusal (the app in the background) stops the develop.
                 for attempt in 0..<2 {
-                    guard let cmd = kernels.queue.makeCommandBuffer(), let enc = cmd.makeComputeCommandEncoder() else {
-                        throw SetupError("no command buffer")
+                    guard let cmd = kernels.queue.makeCommandBuffer() else { throw SetupError("no command buffer") }
+                    if let sensels {
+                        guard let enc = cmd.makeComputeCommandEncoder() else { throw SetupError("no command buffer") }
+                        kernels.dispatch("mosaic_unpack", enc, uniforms: [unpack], textures: [src.luma, src.chroma, sensels],
+                                         grid: layout.planeSize)
+                        enc.endEncoding()
+                        dev.encode(cmd, .sensels(sensels), luma: dst.luma, chroma: dst.chroma)
+                    } else {
+                        dev.encode(cmd, .mosaic(luma: src.luma, chroma: src.chroma, params: whole), luma: dst.luma, chroma: dst.chroma)
                     }
-                    kernels.dispatch("mosaic_unpack", enc, uniforms: [unpack], textures: [src.luma, src.chroma, sensels],
-                                     grid: layout.planeSize)
-                    enc.endEncoding()
-                    dev.encode(cmd, .sensels(sensels), luma: dst.luma, chroma: dst.chroma)
                     cmd.commit()
                     cmd.waitUntilCompleted()
                     if cmd.status == .completed {

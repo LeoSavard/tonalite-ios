@@ -45,6 +45,7 @@ public final class DevelopQueue: ObservableObject {
     /// Where the takes are, as last searched or developed.
     private var folder: URL?
     private var format = MovieFormat()
+    private var choice = DevelopChoice()
     private var deleteMosaic = false
     private var done: (() -> Void)?
 
@@ -66,7 +67,7 @@ public final class DevelopQueue: ObservableObject {
         let again = paused
         paused = []
         say("the app is back: developing again \(again.count) take(s) the GPU refused")
-        start(again, format: format, deleteMosaic: deleteMosaic, done: done)
+        start(again, format: format, develop: choice, deleteMosaic: deleteMosaic, done: done)
     }
 
     public func cancel() {
@@ -76,10 +77,11 @@ public final class DevelopQueue: ObservableObject {
 
     /// Develops `takes` (found under `folder`, or the folder last searched), one after another, into `format`
     /// (deleting each one's mosaic once developed, if asked); then `done`, on the main thread. On the main thread.
-    public func start(_ takes: [URL], in folder: URL? = nil, format: MovieFormat, deleteMosaic: Bool = false,
-                      done: (() -> Void)? = nil) {
+    /// `develop`: the size the takes are developed at (the settings' choice).
+    public func start(_ takes: [URL], in folder: URL? = nil, format: MovieFormat, develop: DevelopChoice = DevelopChoice(),
+                      deleteMosaic: Bool = false, done: (() -> Void)? = nil) {
         guard !running, !takes.isEmpty else { done?(); return }
-        (self.format, self.deleteMosaic, self.done) = (format, deleteMosaic, done)
+        (self.format, self.choice, self.deleteMosaic, self.done) = (format, develop, deleteMosaic, done)
         if let folder { self.folder = folder }
         let searched = self.folder
         running = true
@@ -148,7 +150,8 @@ public final class DevelopQueue: ObservableObject {
                 let k = kernels!
                 let develop = try MosaicDevelop(kernels: k, take: take)
                 // At full precision, as Tonalité develops: the time it takes no longer counts against the frame rate.
-                var stats = try develop.run(format: format, makeDeveloper: { try RawDeveloper(kernels: k, frame: $0, halfFloats: []) }) { p in
+                let choice = self.choice
+                var stats = try develop.run(format: format, makeDeveloper: { try choice.developer(kernels: k, frame: $0) }) { p in
                     let state = Phone.thermal
                     thermal[state, default: 0] += 5
                     let inBackground = lock.withLock { background }
@@ -231,17 +234,19 @@ public struct DevelopView: View {
     @ObservedObject private var queue: DevelopQueue
     private let folder: URL
     private let format: MovieFormat
+    private let develop: DevelopChoice
     private let deleteMosaic: Bool
     private let blocked: Bool
 
-    /// The takes under `folder`, developed into `format` (deleting each one's mosaic, if asked); while `blocked`, the
-    /// app does something a develop must wait for.
-    public init(queue: DevelopQueue = .shared, folder: URL, format: MovieFormat, deleteMosaic: Bool, blocked: Bool = false) {
-        (self.queue, self.folder, self.format, self.deleteMosaic, self.blocked) = (queue, folder, format, deleteMosaic, blocked)
+    /// The takes under `folder`, developed into `format` at the size `develop` says (deleting each one's mosaic, if
+    /// asked); while `blocked`, the app does something a develop must wait for.
+    public init(queue: DevelopQueue = .shared, folder: URL, format: MovieFormat, develop: DevelopChoice = DevelopChoice(),
+                deleteMosaic: Bool, blocked: Bool = false) {
+        (self.queue, self.folder, self.format, self.develop, self.deleteMosaic, self.blocked) = (queue, folder, format, develop, deleteMosaic, blocked)
     }
 
     private var footer: String {
-        var s = "Each take's mosaic is developed at full precision into " + format.codec.label
+        var s = "Each take's mosaic is developed at " + develop.label + ", at full precision, into " + format.codec.label
         if format.codec.isHEVC { s += " at \(format.bitsPerSecond / 1_000_000) Mbit/s" }
         s += " (Settings), beside it as developed.mov"
         if deleteMosaic { s += "; the mosaic is then deleted" }
@@ -258,7 +263,7 @@ public struct DevelopView: View {
                     Button("Stop", role: .destructive) { queue.cancel() }
                 } else {
                     Button("Develop all (\(queue.takes.count))") {
-                        queue.start(queue.takes, in: folder, format: format, deleteMosaic: deleteMosaic)
+                        queue.start(queue.takes, in: folder, format: format, develop: develop, deleteMosaic: deleteMosaic)
                     }
                     .disabled(queue.takes.isEmpty || blocked)
                 }
@@ -271,7 +276,7 @@ public struct DevelopView: View {
                     HStack {
                         Text(take.deletingLastPathComponent().lastPathComponent + "/" + take.lastPathComponent).font(.footnote)
                         Spacer()
-                        Button("Develop") { queue.start([take], in: folder, format: format, deleteMosaic: deleteMosaic) }
+                        Button("Develop") { queue.start([take], in: folder, format: format, develop: develop, deleteMosaic: deleteMosaic) }
                             .disabled(queue.running || blocked)
                     }
                 }
