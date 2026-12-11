@@ -353,9 +353,12 @@ public final class HLGMovieWriter {
         return a.append(sb)
     }
 
-    public func finish() throws {
+    /// Closes the movie. `end`: where it ends, in the frames' own times (the time of the frame that would come next),
+    /// so that its last frame lasts as long as the others; else where the writer judges.
+    public func finish(endingAt end: CMTime? = nil) throws {
         finishVideo()
         finishAudio()
+        if let end, started { writer.endSession(atSourceTime: end) }
         let done = DispatchSemaphore(value: 0)
         writer.finishWriting { done.signal() }
         done.wait()

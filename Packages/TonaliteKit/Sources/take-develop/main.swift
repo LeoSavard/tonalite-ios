@@ -30,8 +30,17 @@
 //       'btp2' frames on standard input → a take of the mosaic as the phone's capture stage writes it (mosaic.mov,
 //       mosaic.json, mosaic-frames.jsonl), every nth frame also kept as a reference (1 by default); on a Mac, whose
 //       encoders lack HEVC 4:2:2, ProRes 422 HQ by default
-//   opengate-develop develop-take <take folder> [--codec …] [--mbps 150] [--size …]
-//       a take of the mosaic developed as the phone's Develop screen does it, into its developed.mov
+//   opengate-develop develop-take <take folder> [--codec …] [--mbps 150] [--size …] [--segment-seconds 10] [--stop-after n]
+//       a take of the mosaic developed as the phone's Develop screen does it, into its developed.mov and develop.json,
+//       in segments of that many seconds (MosaicDevelop.Checkpoint); --stop-after stops it after n frames, as leaving
+//       the app does, and the next develop-take goes on from the last segment finished
+//   opengate-develop maps <frameNNNN.data.bin> <frameNNNN.json> <out> [--unaligned]
+//       one dump's grey map at full size and its colour map at half (GreyMaps.swift): <out>-grey.png (16-bit linear
+//       grey, every sensel times its colour's correction) and <out>-colour.png (16-bit linear camera RGB), with the
+//       corrections estimated from the frame itself in <out>-grey.json
+//   opengate-develop grey-maps <take folder> [--every n] [--frames n] [--out folder] [--unaligned]
+//       a take's maps, for a program to measure: grey/ and colour/ as for maps, a PNG each a frame, and maps.json;
+//       the corrections are the take's grey.json, estimated from its first seconds when it has none
 //
 // Standard input holds frames back to back, each exactly bytesPerRow × height bytes. A dump is longer than its frame
 // (its JSON's dataSize: 64 bytes more for the 17 Pro's 4224 × 3024), so trim each one, or every frame after the first
@@ -40,10 +49,14 @@
 //
 // --red-blue: what the mosaic's chroma plane holds (MosaicChroma): red and blue (the default), or their differences
 // from their greens.
-// --size full|half|half-highlights [--unaligned]: the develop's size (TonalityRaw's DevelopChoice) for still, profile,
-// planes, preview, movie and develop-take: every sensel a pixel (the default); or one pixel for each 2 × 2 block of
-// the mosaic with no demosaic, exactly half the frame, in one pass (half) or after the highlight reconstruction
-// (half-highlights). --unaligned leaves the half size's red and blue where the sensor has them.
+// --size full|half|half-highlights|grey|combined [--unaligned]: the develop's size (TonalityRaw's DevelopChoice) for
+// still, profile, planes, preview, movie and develop-take: every sensel a pixel (the default); or one pixel for each
+// 2 × 2 block of the mosaic with no demosaic, exactly half the frame, in one pass (half) or after the highlight
+// reconstruction (half-highlights); or every sensel read as grey at the sensor's full size, alone (grey) or given the
+// half size's colour (combined). --unaligned leaves the half size's red and blue where the sensor has them. For a
+// dump, grey and combined take no corrections (--gains b,g,g,r: these); a take's are its grey.json. The grey's sensels
+// are corrected by the half size's colour where they lie too, so that a patch of colour reads as grey; --global
+// leaves them to the corrections alone (for still, the movies, maps and grey-maps).
 //
 // --half pyramid,rcd,mosaic|all: those intermediates in 16-bit floats (RawDeveloper.HalfFloats), for comparison.
 //
@@ -107,11 +120,20 @@ if let s = option("--size") {
     case "full": break
     case "half": developChoice.size = .half
     case "half-highlights": (developChoice.size, developChoice.highlights) = (.half, true)
-    default: fail("--size takes full, half or half-highlights")
+    case "grey": developChoice.size = .grey
+    case "combined": developChoice.size = .combined
+    default: fail("--size takes full, half, half-highlights, grey or combined")
     }
+}
+let greyGains: [Float]? = option("--gains").map { s in
+    let g = s.split(separator: ",").compactMap { Float($0) }
+    guard g.count == 4 else { fail("--gains takes four corrections, blue, even-row green, odd-row green, red: as 1.02,1,1,0.97") }
+    return g
 }
 developChoice.aligned = !args.contains("--unaligned")
 args.removeAll { $0 == "--unaligned" }
+developChoice.local = !args.contains("--global")
+args.removeAll { $0 == "--global" }
 let rotate = option("--rotate").flatMap(Int.init) ?? 0
 let schedule: RawDeveloper.Schedule = option("--schedule").map { s in
     switch s {
@@ -169,12 +191,13 @@ func developer(_ json: String) -> RawDeveloper {
     do {
         let frame = try Btp2Frame(dumpDescription: Data(contentsOf: URL(fileURLWithPath: json)))
         let d = try developChoice.developer(kernels: kernels, frame: frame, halfFloats: halfFloats)
-        if sensels != nil, d.fusedHalf { fail("--size half reads a 'btp2' frame or a take's mosaic; with --sensels, use --size half-highlights") }
+        if sensels != nil, d.onePass { fail("--size half, grey and combined read a 'btp2' frame or a take's mosaic; with --sensels, use --size full or half-highlights") }
         if let sensels { (d.frame.black, d.frame.white) = sensels }
         if let clip { d.clip = clip }
         d.schedule = schedule
         d.optimisations = optimisations
         d.exposure = exposure
+        if let greyGains { d.greyGains = greyGains }
         return d
     } catch { fail("\(json): \(error)") }
 }
@@ -415,16 +438,24 @@ case "quality":
         print(String(decoding: data, as: UTF8.self))
     } catch { fail("\(error)") }
 case "develop-take":
+    let stopAfter = option("--stop-after").flatMap(Int.init)
+    let segmentSeconds = option("--segment-seconds").flatMap(Double.init)
     guard args.count == 2 else { fail("usage: opengate-develop develop-take <take folder>") }
     var format = movieFormat
     format.bitsPerSecond = Int(mbps * 1e6)
     do {
         let d = try MosaicDevelop(kernels: kernels, take: URL(fileURLWithPath: args[1]))
+        if let segmentSeconds { d.segmentSeconds = segmentSeconds }
+        if let c = MosaicDevelop.checkpoint(d.take) { print("going on from frame \(c.frames), \(c.segments.count) segment(s) kept") }
         let stats = try d.run(format: format, makeDeveloper: { try developChoice.developer(kernels: kernels, frame: $0) }) { p in
             if p.frame % 30 == 1 { print(String(format: "frame %d of %d, %.1f fps, GPU %.1f ms", p.frame, p.frames, p.fps, p.gpuMs)) }
-            return true
+            return stopAfter.map { p.frame < $0 } ?? true
         }
-        print("\(stats["frames"] ?? 0) frames in \(stats["seconds"] ?? 0) s")
+        try Json.write(stats, to: d.take.appendingPathComponent(MosaicDevelop.statsName))
+        print("\(stats["frames"] ?? 0) frames in \(stats["seconds"] ?? 0) s; segments \(stats["segments"] ?? [:])")
+    } catch MosaicDevelop.Stop.cancelled {
+        let c = MosaicDevelop.checkpoint(URL(fileURLWithPath: args[1]))
+        print("stopped (--stop-after); the checkpoint keeps \(c?.frames ?? 0) frames in \(c?.segments.count ?? 0) segment(s)")
     } catch { fail("\(error)") }
 case "preview":
     guard args.count == 4 else { fail("usage: opengate-develop preview <frame.data.bin> <frame.json> <out>") }
@@ -563,6 +594,52 @@ case "mosaic-take":
     log.close()
     do { try writer.finish() } catch { fail("\(error)") }
     print("\(n) frames of the mosaic, \(format.codec.label), into \(take.path)")
+case "maps":
+    guard args.count == 4 else { fail("usage: opengate-develop maps <frame.data.bin> <frame.json> <out>") }
+    let dev = developer(args[2])
+    guard sensels == nil else { fail("maps reads a 'btp2' frame") }
+    let input = load(args[1], dev)
+    do {
+        let maps = try GreyMaps(kernels: kernels, frame: dev.frame)
+        (maps.aligned, maps.local) = (developChoice.aligned, developChoice.local)
+        let (s, c) = try maps.stats(input)
+        let corrections = greyGains.map { GreyCorrections(gains: $0) }
+            ?? GreyCorrections.estimate(sums: s, counts: c, frames: [], tiles: s.count)
+        maps.gains = corrections.gains
+        let (w, h) = (dev.frame.width, dev.frame.height)
+        let grey = try GreyMaps.texture(device, .r16Uint, w, h), colour = try GreyMaps.texture(device, .rgba16Uint, w / 2, h / 2)
+        guard let cmd = kernels.queue.makeCommandBuffer() else { fail("no command buffer") }
+        maps.encodeGrey(cmd, input, into: grey)
+        maps.encodeColour(cmd, input, into: colour)
+        GreyMaps.synchronize(cmd, [grey, colour])
+        cmd.commit()
+        cmd.waitUntilCompleted()
+        if let e = cmd.error { fail("GPU: \(e)") }
+        try GreyMaps.writePNG(GreyMaps.values(grey, channels: 1), width: w, height: h, channels: 1, to: URL(fileURLWithPath: args[3] + "-grey.png"))
+        try GreyMaps.writePNG(GreyMaps.values(colour, channels: 4), width: w / 2, height: h / 2, channels: 4,
+                              to: URL(fileURLWithPath: args[3] + "-colour.png"))
+        let e = JSONEncoder()
+        e.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try e.encode(corrections).write(to: URL(fileURLWithPath: args[3] + "-grey.json"))
+        print(String(format: "%d×%d grey, %d×%d colour; corrections (blue, even green, odd green, red) %@; %d of %d tiles counted; GPU %.1f ms",
+                     w, h, w / 2, h / 2, corrections.gains.map { String(format: "%.4f", $0) }.joined(separator: ", "),
+                     corrections.tilesUsed, corrections.tiles, (cmd.gpuEndTime - cmd.gpuStartTime) * 1000))
+    } catch { fail("\(error)") }
+case "grey-maps":
+    let every = option("--every").flatMap(Int.init) ?? 1
+    let out = option("--out").map { URL(fileURLWithPath: $0) }
+    guard args.count == 2 else { fail("usage: opengate-develop grey-maps <take folder>") }
+    do {
+        let t0 = Date()
+        let r = try GreyMaps.writeTake(URL(fileURLWithPath: args[1]), kernels: kernels, out: out, every: every, limit: maxFrames,
+                                       aligned: developChoice.aligned, local: developChoice.local) { n in
+            if n % 10 == 1 { print("\(n) frames") }
+            return true
+        }
+        let frames = (r["frames"] as? [Any])?.count ?? 0
+        print(String(format: "%d frames' maps in %.1f s; corrections %@", frames, Date().timeIntervalSince(t0),
+                     ((r["corrections"] as? [Float]) ?? []).map { String(format: "%.4f", $0) }.joined(separator: ", ")))
+    } catch { fail("\(error)") }
 default:
-    fail("usage: opengate-develop still|rgb|planes|profile|preview|movie|mosaic|mosaic-take|quality|develop-take …")
+    fail("usage: opengate-develop still|rgb|planes|profile|preview|movie|mosaic|mosaic-take|quality|develop-take|maps|grey-maps …")
 }

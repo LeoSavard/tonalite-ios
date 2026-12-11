@@ -8,8 +8,10 @@
 // change there is a change here. The pixels are all the WGSL's.
 //
 // Or, at half size, one pixel for each 2 × 2 block of the mosaic with no demosaic (`shaders/raw/half.wgsl`): in one
-// pass from the frame as it comes, or after Tonalité's normalisation and highlight reconstruction. `nle-develop`
-// (crates/nle-develop) runs the same passes on a Linux machine, and its tests check these kernels' arithmetic.
+// pass from the frame as it comes, or after Tonalité's normalisation and highlight reconstruction. Or the grey at
+// full size, every sensel read as grey, alone or given the half size's colour (`shaders/raw/grey.wgsl`), in one pass.
+// `nle-develop` (crates/nle-develop) runs the same passes on a Linux machine, and its tests check these kernels'
+// arithmetic.
 
 import Foundation
 import Metal
@@ -21,6 +23,11 @@ public enum DevelopSize: String, Codable, Sendable, CaseIterable {
     case full
     /// One pixel for each 2 × 2 block, nothing demosaiced: exactly half the open gate, 2112 × 1512.
     case half
+    /// Every sensel read as grey, times its colour's correction (`shaders/raw/grey.wgsl`): the sensor's whole size,
+    /// 4224 × 3024, nothing demosaiced or interpolated. For a subject that is mostly grey.
+    case grey
+    /// The grey at full size given the half size's colour: detail from every sensel, colour from each 2 × 2 block.
+    case combined
 }
 
 /// How a frame is developed: its size and, at half size, its two choices. Kept in the recorder's settings.
@@ -32,6 +39,10 @@ public struct DevelopChoice: Codable, Sendable, Equatable {
     /// The half size's red and blue brought to the middle of their block, where its green is; else left where the
     /// sensor has them, half a sensel off either way.
     public var aligned = true
+    /// The grey: each sensel also corrected by the half size's colour where it lies, so that a patch of colour reads
+    /// as grey without the mosaic's pattern (the default); else by the take's corrections alone
+    /// (`shaders/raw/grey.wgsl`).
+    public var local = true
 
     public init() {}
 
@@ -41,19 +52,26 @@ public struct DevelopChoice: Codable, Sendable, Equatable {
         if let v = try c.decodeIfPresent(DevelopSize.self, forKey: .size) { size = v }
         if let v = try c.decodeIfPresent(Bool.self, forKey: .highlights) { highlights = v }
         if let v = try c.decodeIfPresent(Bool.self, forKey: .aligned) { aligned = v }
+        if let v = try c.decodeIfPresent(Bool.self, forKey: .local) { local = v }
     }
 
     public var label: String {
         switch size {
         case .full: return "full size"
         case .half: return "half size" + (highlights ? ", highlights reconstructed" : "") + (aligned ? "" : ", red and blue as sited")
+        case .grey: return "grey, full size" + (local ? ", corrected locally" : "")
+        case .combined: return "grey with the half size's colour" + (local ? ", corrected locally" : "") + (aligned ? "" : ", red and blue as sited")
         }
     }
+
+    /// The develop reads a take's mosaic as it is, in one pass: the half size without the highlights, and the grey.
+    public var onePass: Bool { (size == .half && !highlights) || size == .grey || size == .combined }
 
     /// The developer this choice makes for a frame.
     public func developer(kernels: Kernels, frame: Btp2Frame, halfFloats: RawDeveloper.HalfFloats = []) throws -> RawDeveloper {
         let d = try RawDeveloper(kernels: kernels, frame: frame, halfFloats: halfFloats, size: size, halfHighlights: highlights)
         d.aligned = aligned
+        d.greyLocal = local
         return d
     }
 }
@@ -71,7 +89,7 @@ public final class RawDeveloper {
     /// What the output writes: the developed frame less `border` pixels on each side (RCD's outermost two rows and
     /// columns are off colour: it has no neighbours there), even in both directions: the output kernels write 2 × 2
     /// blocks. 4216 × 3016 from the main camera's 4224 × 3024. At half size, a pixel for each 2 × 2 block of the
-    /// whole sensor: 2112 × 1512.
+    /// whole sensor: 2112 × 1512. The grey, the whole sensor: 4224 × 3024.
     public let outputWidth: Int
     public let outputHeight: Int
     public let border = 3
@@ -80,10 +98,20 @@ public final class RawDeveloper {
     /// At half size: after Tonalité's normalisation, hot-pixel test and highlight reconstruction (`half_hlg`), else in
     /// one pass from the frame (`btp2_half_hlg`, `mosaic_half_hlg`), which needs none of the working textures.
     public let halfHighlights: Bool
-    /// At half size: red and blue brought to the middle of their block (`HalfParams.aligned`).
+    /// At half size, and for the grey's colour: red and blue brought to the middle of their block
+    /// (`HalfParams.aligned`, `GreyParams.aligned`).
     public var aligned = true
-    /// The half size in one pass.
-    public var fusedHalf: Bool { size == .half && !halfHighlights }
+    /// The grey: each colour's correction, in the order a BGGR block's sensels lie (blue, the green of the even rows,
+    /// the green of the odd rows, red): a take's are in its `grey.json` (NLECapture's `GreyCorrections`).
+    public var greyGains: [Float] = [1, 1, 1, 1]
+    /// The grey given colour: added to both sides of the colour's ratio, so that in the noise near black it holds
+    /// still (`GreyParams.floor`; 1 is the sensor's white).
+    public var greyFloor: Float = 1.0 / 512
+    /// The grey: each sensel also corrected by the half size's colour where it lies (`GreyParams.local`).
+    public var greyLocal = true
+    /// The develop in one pass from the frame or the take's mosaic to the output's planes, with no working texture:
+    /// the half size without the highlights, and the grey.
+    public var onePass: Bool { (size == .half && !halfHighlights) || size == .grey || size == .combined }
     /// `IngestParams::clip`, the normalised level a sample counts as clipped from. Tonalité measures it for each
     /// photo (`tonality_color::levels::ingest_clip`); for video it must not move from frame to frame. 0.98 is what
     /// that rule gives a frame whose channels all reach the declared white.
@@ -179,6 +207,7 @@ public final class RawDeveloper {
         switch size {
         case .full: (outputWidth, outputHeight) = ((width - 2 * border) / 2 * 2, (height - 2 * border) / 2 * 2)
         case .half: (outputWidth, outputHeight) = (frame.width / 2, frame.height / 2)
+        case .grey, .combined: (outputWidth, outputHeight) = (frame.width / 2 * 2, frame.height / 2 * 2)
         }
         let device = kernels.device
         func texture(_ w: Int, _ h: Int, _ format: MTLPixelFormat) throws -> MTLTexture {
@@ -187,9 +216,9 @@ public final class RawDeveloper {
         let (w, h) = (width, height)
         func one(_ group: HalfFloats) -> MTLPixelFormat { halfFloats.contains(group) ? .r16Float : .r32Float }
         let four: MTLPixelFormat = halfFloats.contains(.pyramid) ? .rgba16Float : .rgba32Float
-        // The half size in one pass reads the frame and writes the output: it has no working textures (these three
-        // stand in, never read), and no pyramid. With the highlights, RCD's alone is not needed.
-        if size == .half && !halfHighlights {
+        // The half size and the grey in one pass read the frame and write the output: they have no working textures
+        // (these three stand in, never read), and no pyramid. With the highlights, RCD's alone is not needed.
+        if (size == .half && !halfHighlights) || size == .grey || size == .combined {
             let none = try texture(2, 2, .r32Float)
             (norm, cfa, vh) = (none, none, none)
             return
@@ -217,6 +246,7 @@ public final class RawDeveloper {
         ["schedule": schedule == .tiles ? "tiles" : "passes", "optimisations": optimisations.names, "halfFloats": halfFloats.names,
          "clip": clip, "exposure": exposure, "developedSize": [width, height], "outputSize": [outputWidth, outputHeight],
          "size": size.rawValue, "halfHighlights": halfHighlights, "aligned": aligned]
+            .merging(size == .grey || size == .combined ? ["greyGains": greyGains, "greyFloor": greyFloor, "greyLocal": greyLocal] : [:]) { a, _ in a }
     }
 
     private static func texture(_ device: MTLDevice, _ w: Int, _ h: Int, _ format: MTLPixelFormat) throws -> MTLTexture {
@@ -286,6 +316,35 @@ public final class RawDeveloper {
         return u
     }
 
+    /// `GreyParams` (`shaders/uniforms/grey_params.wgsl`), for the frame's own sensels at its levels: the grey, its
+    /// statistics and its colour map (NLECapture's `GreyMaps`), and the grey as a picture.
+    public func greyParams() -> Uniform {
+        Self.greyParams(frame: frame, gains: greyGains, aligned: aligned, colour: size == .combined, local: greyLocal,
+                        floor: greyFloor, toOutput: toOutput())
+    }
+
+    /// `GreyParams` for a frame of that description; `toOutput` only for a picture.
+    public static func greyParams(frame: Btp2Frame, gains: [Float], aligned: Bool, colour: Bool = false, local: Bool = false,
+                                  floor: Float = 1.0 / 512, toOutput: [Float] = [Float](repeating: 0, count: 12)) -> Uniform {
+        precondition(gains.count == 4, "a correction for each of a block's four sensels")
+        var u = Uniform("GreyParams")
+        u.set("plane_size", [UInt32(frame.width / 2), UInt32(frame.height / 2)])
+        u.set("aligned", UInt32(aligned ? 1 : 0))
+        u.set("colour", UInt32(colour ? 1 : 0))
+        u.set("black", frame.black)
+        u.set("white", frame.white)
+        u.set("floor", floor)
+        u.set("gains", gains)
+        // The blocks the corrections are estimated from (`grey_counts`): no sensel near black or clipped, and red and
+        // blue within half as much again of their greens, either way.
+        u.set("low", Float(0.02))
+        u.set("high", Float(0.85))
+        u.set("ratio", Float(1.5))
+        u.set("local", UInt32(local ? 1 : 0))
+        u.set("to_output", toOutput)
+        return u
+    }
+
     /// Where a frame's sensels come from.
     public enum Input {
         /// A 'btp2' frame's rows as 32-bit words (`r32Uint`, `frame.wordsPerRow` wide), unpacked on the GPU.
@@ -294,8 +353,8 @@ public final class RawDeveloper {
         /// size), at `frame`'s levels: a decoded ProRes RAW frame (black 256, white 65520 for the main camera).
         case sensels(MTLTexture)
         /// A take's mosaic as its movie holds it: the decoded frame's two planes and the take's `MosaicParams`
-        /// (`MosaicLayout.params()`), with `frame`'s levels at the layout's `developScale`. For the half size in one
-        /// pass only (`fusedHalf`); any other develop is given the sensels `mosaic_unpack` writes.
+        /// (`MosaicLayout.params()`), with `frame`'s levels at the layout's `developScale`. For the develops in one
+        /// pass only (`onePass`); any other develop is given the sensels `mosaic_unpack` writes.
         case mosaic(luma: MTLTexture, chroma: MTLTexture, params: Uniform)
     }
 
@@ -332,7 +391,7 @@ public final class RawDeveloper {
     public func kernelNames(btp2: Bool, output: Chroma?) -> [String] {
         // Any texture serves: only the passes' kernels are wanted, never run.
         let any = norm
-        let input: Input = btp2 ? .btp2(any) : (fusedHalf ? .mosaic(luma: any, chroma: any, params: Uniform("MosaicParams")) : .sensels(any))
+        let input: Input = btp2 ? .btp2(any) : (onePass ? .mosaic(luma: any, chroma: any, params: Uniform("MosaicParams")) : .sensels(any))
         var names: [String] = []
         for p in plan(input, output: output.map { (any, any, $0) }, namesOnly: true) where !names.contains(p.kernel) {
             names.append(p.kernel)
@@ -347,7 +406,21 @@ public final class RawDeveloper {
         func add(_ k: String, _ u: Uniform, _ t: [MTLTexture], _ g: (Int, Int)) { out.append(Pass(kernel: k, uniforms: [u], textures: t, grid: g)) }
         // One invocation of a half-size kernel writes a 2 × 2 block of the output.
         let halfGrid = (outputWidth / 2, outputHeight / 2)
-        if fusedHalf {
+        if size == .grey || size == .combined {
+            // The grey in one pass: a 2 × 2 block of sensels → the same block of the output.
+            guard let (luma, chroma, layout) = output else { preconditionFailure("the grey writes the output's planes: it keeps no developed frame") }
+            switch input {
+            case .btp2(let words):
+                add("btp2_combined_hlg_" + layout.kernelSuffix, greyParams(), [words, luma, chroma], halfGrid)
+            case .mosaic(let srcLuma, let srcChroma, let params):
+                out.append(Pass(kernel: "mosaic_combined_hlg_" + layout.kernelSuffix, uniforms: [params, greyParams()],
+                                textures: [srcLuma, srcChroma, luma, chroma], grid: halfGrid))
+            case .sensels:
+                preconditionFailure("the grey reads a 'btp2' frame or a take's mosaic")
+            }
+            return out
+        }
+        if onePass {
             // The half size in one pass: the frame as it comes → the output's planes.
             guard let (luma, chroma, layout) = output else { preconditionFailure("the half size writes the output's planes: it keeps no developed frame") }
             switch input {

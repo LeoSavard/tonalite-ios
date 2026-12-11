@@ -14,6 +14,10 @@
 // format"): 12-bit sensels, two in three bytes — the first's bits 11–4, the second's bits 11–4, then their bits
 // 3–0, the first's in the low half — so a group of eight sensels in three little-endian 32-bit words.
 //
+// ---- ios/btp2_blocks.wgsl
+// SPDX-License-Identifier: Apache-2.0
+// Part of Tonalité NLE, by LeoSavard on GitHub.
+//
 // ---- raw/half.wgsl
 // SPDX-License-Identifier: Apache-2.0
 // Part of Tonalité NLE, by LeoSavard on GitHub.
@@ -88,19 +92,19 @@ uint btp2_sensel(
     return (_e21 << 4u) | (_e8 >> 4u);
 }
 
-metal::uint2 first(
-    metal::int2 b,
+metal::float2 levels(
     constant HalfParams& P
 ) {
-    metal::uint2 _e6 = P.plane_size;
-    return 2u * static_cast<metal::uint2>(metal::clamp(b, metal::int2(0), as_type<metal::int2>(as_type<metal::uint2>(static_cast<metal::int2>(_e6)) - as_type<metal::uint2>(metal::int2(1)))));
+    float _e2 = P.black;
+    float _e5 = P.white;
+    return metal::float2(_e2, _e5);
 }
 
 float sample(
     uint x,
     uint y,
-    constant HalfParams& P,
-    metal::texture2d<uint, metal::access::sample> words
+    metal::texture2d<uint, metal::access::sample> words,
+    constant HalfParams& P
 ) {
     uint g = 3u * (x / 8u);
     uint clamped_lod_e9 = metal::min(uint(0), words.get_num_mip_levels() - 1);
@@ -110,70 +114,83 @@ float sample(
     uint clamped_lod_e23 = metal::min(uint(0), words.get_num_mip_levels() - 1);
     metal::uint4 _e23 = words.read(metal::min(metal::uint2(metal::uint2(g + 2u, y)), metal::uint2(words.get_width(clamped_lod_e23), words.get_height(clamped_lod_e23)) - 1), clamped_lod_e23);
     metal::uint3 w_2 = metal::uint3(_e9.x, _e16.x, _e23.x);
-    uint _e28 = btp2_sensel(w_2, x % 8u);
-    float _e32 = P.black;
-    float _e36 = P.white;
-    float _e39 = P.black;
-    return metal::max((static_cast<float>(_e28) - _e32) / (_e36 - _e39), 0.0);
+    metal::float2 _e26 = levels(P);
+    uint _e29 = btp2_sensel(w_2, x % 8u);
+    return metal::max((static_cast<float>(_e29) - _e26.x) / (_e26.y - _e26.x), 0.0);
 }
 
-float half_red(
-    metal::int2 b_1,
-    constant HalfParams& P,
-    metal::texture2d<uint, metal::access::sample> words
+metal::uint2 blocks(
+    constant HalfParams& P
 ) {
-    metal::uint2 _e1 = first(b_1, P);
-    float _e8 = sample(_e1.x + 1u, _e1.y + 1u, P, words);
-    return _e8;
+    metal::uint2 _e2 = P.plane_size;
+    return _e2;
+}
+
+metal::uint2 first(
+    metal::int2 b,
+    constant HalfParams& P
+) {
+    metal::uint2 _e4 = blocks(P);
+    return 2u * static_cast<metal::uint2>(metal::clamp(b, metal::int2(0), as_type<metal::int2>(as_type<metal::uint2>(static_cast<metal::int2>(_e4)) - as_type<metal::uint2>(metal::int2(1)))));
 }
 
 float half_blue(
+    metal::int2 b_1,
+    metal::texture2d<uint, metal::access::sample> words,
+    constant HalfParams& P
+) {
+    metal::uint2 _e1 = first(b_1, P);
+    float _e4 = sample(_e1.x, _e1.y, words, P);
+    return _e4;
+}
+
+float half_red(
     metal::int2 b_2,
-    constant HalfParams& P,
-    metal::texture2d<uint, metal::access::sample> words
+    metal::texture2d<uint, metal::access::sample> words,
+    constant HalfParams& P
 ) {
     metal::uint2 _e1 = first(b_2, P);
-    float _e4 = sample(_e1.x, _e1.y, P, words);
-    return _e4;
+    float _e8 = sample(_e1.x + 1u, _e1.y + 1u, words, P);
+    return _e8;
 }
 
 float half_green(
     metal::int2 b_3,
-    constant HalfParams& P,
-    metal::texture2d<uint, metal::access::sample> words
+    metal::texture2d<uint, metal::access::sample> words,
+    constant HalfParams& P
 ) {
     metal::uint2 _e1 = first(b_3, P);
-    float _e6 = sample(_e1.x + 1u, _e1.y, P, words);
-    float _e11 = sample(_e1.x, _e1.y + 1u, P, words);
+    float _e6 = sample(_e1.x + 1u, _e1.y, words, P);
+    float _e11 = sample(_e1.x, _e1.y + 1u, words, P);
     return 0.5 * (_e6 + _e11);
 }
 
 metal::float3 half_rgb(
     metal::int2 b_4,
     bool aligned,
-    constant HalfParams& P,
-    metal::texture2d<uint, metal::access::sample> words
+    metal::texture2d<uint, metal::access::sample> words,
+    constant HalfParams& P
 ) {
     float red = {};
     float blue = {};
-    float _e2 = half_red(b_4, P, words);
+    float _e2 = half_red(b_4, words, P);
     red = _e2;
-    float _e4 = half_blue(b_4, P, words);
+    float _e4 = half_blue(b_4, words, P);
     blue = _e4;
     if (aligned) {
         float _e6 = red;
-        float _e13 = half_red(as_type<metal::int2>(as_type<metal::uint2>(b_4) - as_type<metal::uint2>(metal::int2(1, 0))), P, words);
-        float _e18 = half_red(as_type<metal::int2>(as_type<metal::uint2>(b_4) - as_type<metal::uint2>(metal::int2(0, 1))), P, words);
-        float _e27 = half_red(as_type<metal::int2>(as_type<metal::uint2>(b_4) - as_type<metal::uint2>(metal::int2(1, 1))), P, words);
+        float _e13 = half_red(as_type<metal::int2>(as_type<metal::uint2>(b_4) - as_type<metal::uint2>(metal::int2(1, 0))), words, P);
+        float _e18 = half_red(as_type<metal::int2>(as_type<metal::uint2>(b_4) - as_type<metal::uint2>(metal::int2(0, 1))), words, P);
+        float _e27 = half_red(as_type<metal::int2>(as_type<metal::uint2>(b_4) - as_type<metal::uint2>(metal::int2(1, 1))), words, P);
         red = (((9.0 * _e6) + (3.0 * (_e13 + _e18))) + _e27) / 16.0;
         float _e31 = blue;
-        float _e38 = half_blue(as_type<metal::int2>(as_type<metal::uint2>(b_4) + as_type<metal::uint2>(metal::int2(1, 0))), P, words);
-        float _e43 = half_blue(as_type<metal::int2>(as_type<metal::uint2>(b_4) + as_type<metal::uint2>(metal::int2(0, 1))), P, words);
-        float _e52 = half_blue(as_type<metal::int2>(as_type<metal::uint2>(b_4) + as_type<metal::uint2>(metal::int2(1, 1))), P, words);
+        float _e38 = half_blue(as_type<metal::int2>(as_type<metal::uint2>(b_4) + as_type<metal::uint2>(metal::int2(1, 0))), words, P);
+        float _e43 = half_blue(as_type<metal::int2>(as_type<metal::uint2>(b_4) + as_type<metal::uint2>(metal::int2(0, 1))), words, P);
+        float _e52 = half_blue(as_type<metal::int2>(as_type<metal::uint2>(b_4) + as_type<metal::uint2>(metal::int2(1, 1))), words, P);
         blue = (((9.0 * _e31) + (3.0 * (_e38 + _e43))) + _e52) / 16.0;
     }
     float _e56 = red;
-    float _e57 = half_green(b_4, P, words);
+    float _e57 = half_green(b_4, words, P);
     float _e58 = blue;
     return metal::float3(_e56, _e57, _e58);
 }
@@ -239,11 +256,11 @@ metal::uint2 hlg_chroma_codes(
 
 metal::float3 block_rgb(
     metal::uint2 p,
-    constant HalfParams& P,
-    metal::texture2d<uint, metal::access::sample> words
+    metal::texture2d<uint, metal::access::sample> words,
+    constant HalfParams& P
 ) {
     uint _e4 = P.aligned;
-    metal::float3 _e7 = half_rgb(static_cast<metal::int2>(p), _e4 != 0u, P, words);
+    metal::float3 _e7 = half_rgb(static_cast<metal::int2>(p), _e4 != 0u, words, P);
     return _e7;
 }
 
@@ -269,8 +286,8 @@ void hlg_block(
     metal::uint2 b_5,
     metal::float3x3 to_output_1,
     uint chroma,
-    constant HalfParams& P,
     metal::texture2d<uint, metal::access::sample> words,
+    constant HalfParams& P,
     metal::texture2d<uint, metal::access::write> luma,
     metal::texture2d<uint, metal::access::write> chroma_1
 ) {
@@ -292,7 +309,7 @@ void hlg_block(
             uint _e13 = k_1;
             uint _e16 = k_1;
             metal::uint2 p_2 = (2u * b_5) + metal::uint2(_e13 % 2u, _e16 / 2u);
-            metal::float3 _e21 = block_rgb(p_2, P, words);
+            metal::float3 _e21 = block_rgb(p_2, words, P);
             metal::float3 _e22 = hlg_ycc(_e21, to_output_1);
             uint _e24 = narrow_10_luma(_e22.x);
             put_luma(p_2, _e24 << 6u, luma);
@@ -331,8 +348,8 @@ struct btp2_half_hlg_p010_Input {
 };
 [[max_total_threads_per_threadgroup(256)]] kernel void btp2_half_hlg_p010_(
   metal::uint3 id [[thread_position_in_grid]]
-, constant HalfParams& P [[buffer(0)]]
 , metal::texture2d<uint, metal::access::sample> words [[texture(0)]]
+, constant HalfParams& P [[buffer(0)]]
 , metal::texture2d<uint, metal::access::write> luma [[texture(1)]]
 , metal::texture2d<uint, metal::access::write> chroma_1 [[texture(2)]]
 ) {
@@ -349,6 +366,6 @@ struct btp2_half_hlg_p010_Input {
         return;
     }
     metal::float3x3 _e25 = P.to_output;
-    hlg_block(id.xy, _e25, CHROMA, P, words, luma, chroma_1);
+    hlg_block(id.xy, _e25, CHROMA, words, P, luma, chroma_1);
     return;
 }

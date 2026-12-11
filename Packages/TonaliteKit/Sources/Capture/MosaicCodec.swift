@@ -235,12 +235,13 @@ public final class MosaicDevelop {
     public static let outputName = "developed.mov"
     public static let statsName = "develop.json"
 
-    /// Why a develop stopped before its end.
+    /// Why a develop stopped before its end. Either way the segments finished so far are kept (`Checkpoint`): the
+    /// next develop of the take with the same settings goes on from the last of them.
     public enum Stop: Error, CustomStringConvertible {
         /// The caller asked it to (`progress` returned false).
         case cancelled
         /// The GPU refused the work: the app is in the background without the GPU's permission. Run it again in the
-        /// foreground; the take starts again from its first frame.
+        /// foreground.
         case gpuRefused(String)
         public var description: String {
             switch self {
@@ -257,6 +258,52 @@ public final class MosaicDevelop {
         public var fps = 0.0
         public var gpuMs = 0.0
     }
+
+    /// A develop's checkpoint, `developed.partial/progress.json`: the movie so far, in segments of about ten seconds,
+    /// each a movie of its own, written as each is finished. A develop stopped (by the user, by the system, by the app
+    /// leaving the front or being closed) goes on from the end of the last segment; when the take is done, the
+    /// segments are joined without being encoded again (`join`), with the mosaic's sound.
+    public struct Checkpoint: Codable, Equatable, Sendable {
+        /// What the segments were developed with (the movie's format, the developer's settings, the take's layout): a
+        /// develop with anything else starts again from the take's first frame.
+        public var key: String
+        /// The mosaic's first frame's time: value and timescale.
+        public var first: [Int64]
+        public var segments: [Segment] = []
+        /// How many times the take's develop was started.
+        public var runs = 0
+
+        public struct Segment: Codable, Equatable, Sendable {
+            public var file: String
+            public var frames: Int
+            /// Its first frame's time, and the time of the frame after its last, in the mosaic's: value and timescale.
+            public var start: [Int64]
+            public var end: [Int64]
+        }
+
+        public var frames: Int { segments.reduce(0) { $0 + $1.frames } }
+    }
+
+    public static let partialName = "developed.partial"
+    public static let checkpointName = "progress.json"
+    /// How long a segment is, in seconds of the take: what a stopped develop does again at most.
+    public var segmentSeconds = 10.0
+
+    /// The take's checkpoint, if a develop of it stopped before its end.
+    public static func checkpoint(_ take: URL) -> Checkpoint? {
+        let url = take.appendingPathComponent(partialName).appendingPathComponent(checkpointName)
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        return try? JSONDecoder().decode(Checkpoint.self, from: data)
+    }
+
+    private static func save(_ c: Checkpoint, in dir: URL) throws {
+        let e = JSONEncoder()
+        e.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try e.encode(c).write(to: dir.appendingPathComponent(checkpointName), options: .atomic)
+    }
+
+    private static func time(_ v: [Int64]) -> CMTime { CMTime(value: v[0], timescale: CMTimeScale(v[1])) }
+    private static func value(_ t: CMTime) -> [Int64] { [t.value, Int64(t.timescale)] }
 
     public init(kernels: Kernels, take: URL) throws {
         (self.kernels, self.take) = (kernels, take)
@@ -304,21 +351,64 @@ public final class MosaicDevelop {
         return frames[cursor]
     }
 
-    /// Develops the take into `developed.mov` (written as `developed.partial.mov`, renamed when complete) in `format`
-    /// (its sound is the mosaic's, as 24-bit PCM), and writes `develop.json`. `makeDeveloper` makes the developer for a
-    /// frame's description, at full size or half (`DevelopChoice.developer`): the half size in one pass reads the
-    /// mosaic's planes itself (`mosaic_half_hlg`), any other develop the sensels unpacked from them. `progress` is
-    /// told now and then and stops the develop by returning false.
+    /// Develops the take into `developed.mov` in `format`, with the mosaic's sound as it was recorded, and returns what
+    /// `develop.json` keeps. `makeDeveloper` makes the developer for a frame's description, at whatever size
+    /// (`DevelopChoice.developer`): the one-pass sizes read the mosaic's planes themselves (`mosaic_half_hlg`,
+    /// `mosaic_combined_hlg`), any other develop the sensels unpacked from them. `progress` is told now and then and
+    /// stops the develop by returning false.
+    ///
+    /// The movie is written in segments (`Checkpoint`, in `developed.partial/`): a develop stopped for any reason keeps
+    /// the segments it finished, and the next one with the same settings starts where they end.
     @discardableResult
     public func run(format asked: MovieFormat, makeDeveloper: (Btp2Frame) throws -> RawDeveloper,
                     progress: (Progress) -> Bool) throws -> [String: Any] {
         let t0 = Date()
+        let fm = FileManager.default
         let asset = AVURLAsset(url: take.appendingPathComponent(MosaicLayout.movieName))
         guard let videoTrack = try awaitValue({ try await asset.loadTracks(withMediaType: .video) }).first else {
             throw SetupError("\(MosaicLayout.movieName) has no video")
         }
         let audioTrack = try awaitValue({ try await asset.loadTracks(withMediaType: .audio) }).first
         let duration = try awaitValue({ try await asset.load(.duration) })
+
+        // The segments carry no sound: the mosaic's is added to the whole movie when they are joined.
+        var format = asked
+        format.audio = .none
+        let first = try description(at: 0)
+        let dev = try makeDeveloper(first)
+        // The grey: each colour's correction, the take's own (estimated from its first seconds when it has none).
+        var corrections: GreyCorrections?
+        if dev.size == .grey || dev.size == .combined {
+            let c = try GreyCorrections.of(take: take, kernels: kernels)
+            dev.greyGains = c.gains
+            corrections = c
+        }
+        let fused = dev.onePass
+        try kernels.prepare((fused ? [] : ["mosaic_unpack"]) + dev.kernelNames(btp2: false, output: format.codec.chroma))
+
+        // The checkpoint, if it was made with these settings; else the develop starts again.
+        let dir = take.appendingPathComponent(Self.partialName)
+        let key = try Self.key(format: format, developer: dev.settings, layout: layout)
+        var checkpoint = Self.checkpoint(take)
+        if checkpoint?.key != key {
+            if checkpoint != nil { try? fm.removeItem(at: dir) }
+            checkpoint = nil
+        }
+        // An older build's partial movie.
+        try? fm.removeItem(at: take.appendingPathComponent("developed.partial.mov"))
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        // A segment cut short is not in the checkpoint: it goes.
+        let kept = Set((checkpoint?.segments ?? []).map(\.file) + [Self.checkpointName])
+        for f in (try? fm.contentsOfDirectory(atPath: dir.path)) ?? [] where !kept.contains(f) {
+            try? fm.removeItem(at: dir.appendingPathComponent(f))
+        }
+        let resumeAt = checkpoint?.segments.last.map { Self.time($0.end) }
+        let resumedAtFrame = checkpoint?.frames ?? 0
+        if var c = checkpoint {
+            c.runs += 1
+            try Self.save(c, in: dir)
+            checkpoint = c
+        }
 
         let video = try AVAssetReader(asset: asset)
         let videoOut = AVAssetReaderTrackOutput(track: videoTrack, outputSettings: [
@@ -329,71 +419,69 @@ public final class MosaicDevelop {
         videoOut.alwaysCopiesSampleData = false
         guard video.canAdd(videoOut) else { throw SetupError("the reader refuses the mosaic's video") }
         video.add(videoOut)
-        // The sound has a reader of its own, so that each is read at its own pace.
-        var sound: (AVAssetReader, AVAssetReaderTrackOutput)?
-        if let audioTrack {
-            let r = try AVAssetReader(asset: asset)
-            let o = AVAssetReaderTrackOutput(track: audioTrack, outputSettings: [AVFormatIDKey: kAudioFormatLinearPCM])
-            if r.canAdd(o) {
-                r.add(o)
-                sound = (r, o)
-            }
-        }
+        // From the checkpoint on: the reader decodes from the key frame before it and gives the frames from it.
+        if let resumeAt { video.timeRange = CMTimeRange(start: resumeAt, duration: .positiveInfinity) }
         guard video.startReading() else { throw SetupError("reader: \(String(describing: video.error))") }
-        if let (r, _) = sound, !r.startReading() { sound = nil }
 
-        var format = asked
-        format.audio = sound == nil ? .none : .lpcm
-        let first = try description(at: 0)
-        let dev = try makeDeveloper(first)
-        let fused = dev.fusedHalf
-        try kernels.prepare((fused ? [] : ["mosaic_unpack"]) + dev.kernelNames(btp2: false, output: format.codec.chroma))
-        let partial = take.appendingPathComponent("developed.partial.mov")
-        let writer = try HLGMovieWriter(url: partial, width: dev.outputWidth, height: dev.outputHeight, fps: layout.fps,
-                                        format: format, realTime: false, rotation: layout.rotation)
         let sensels: MTLTexture? = try fused ? nil : Self.texture(kernels.device, dev.width, dev.height)
         let unpack = layout.params(origin: first.origin, outSize: (dev.width, dev.height))
         let whole = layout.params()
+        let perSegment = max(1, Int((segmentSeconds * Double(layout.fps)).rounded()))
 
         var p = Progress()
         p.frames = frames.isEmpty ? Int((CMTimeGetSeconds(duration) * Double(layout.fps)).rounded()) : frames.count
+        p.frame = resumedAtFrame
         var gpuMs: [Double] = []
         var recent: [(Date, Int)] = []
-        var firstPts: CMTime?
-        var audioDone = sound == nil
-        var audioAppended = 0
-        var notes: [String] = writer.notes
-        func fail(_ e: Error) -> Error {
-            writer.cancel()
-            video.cancelReading()
-            sound?.0.cancelReading()
-            try? FileManager.default.removeItem(at: partial)
-            return e
-        }
+        var firstPts = checkpoint.map { Self.time($0.first) }
+        var lastPts: CMTime?
+        var lastDuration = CMTime(value: 1, timescale: CMTimeScale(max(layout.fps, 1)))
+        var notes: [String] = []
+        // The segment being written.
+        var segment: (writer: HLGMovieWriter, file: String, frames: Int, start: CMTime)?
 
-        /// The sound, as much as the writer takes now. The writer keeps the sound and the frames interleaved itself: it
-        /// refuses sound once the sound is some seconds ahead (six on the Mac), and holds frames back while the sound
-        /// is behind. Sound held to a lead of our own (a quarter of a second) left it waiting, a second into the take,
-        /// for sound it was never given.
-        func feedAudio() throws {
-            guard let (_, out) = sound, !audioDone else { return }
-            while writer.isAudioReady {
-                guard let sb = out.copyNextSampleBuffer() else {
-                    audioDone = true
-                    writer.finishAudio()
-                    return
-                }
-                if try writer.appendAudioWaiting(sb, timeout: 0) { audioAppended += 1 } else { notes.append("a sound buffer was refused") }
+        func closeSegment(endingAt end: CMTime) throws {
+            guard let s = segment, var c = checkpoint else { return }
+            try s.writer.finish(endingAt: end)
+            c.segments.append(.init(file: s.file, frames: s.frames, start: Self.value(s.start), end: Self.value(end)))
+            try Self.save(c, in: dir)
+            (checkpoint, segment) = (c, nil)
+        }
+        /// Stops reading and gives up the segment being written; the checkpoint stays.
+        func fail(_ e: Error) -> Error {
+            if let s = segment {
+                s.writer.cancel()
+                try? fm.removeItem(at: dir.appendingPathComponent(s.file))
             }
+            segment = nil
+            video.cancelReading()
+            return e
         }
 
         while let sb = videoOut.copyNextSampleBuffer() {
             guard let pb = CMSampleBufferGetImageBuffer(sb) else { continue }
             let pts = CMSampleBufferGetPresentationTimeStamp(sb)
-            if firstPts == nil { firstPts = pts }
-            let t = CMTimeGetSeconds(CMTimeSubtract(pts, firstPts!))
+            // The reader may give a frame or two from before the checkpoint.
+            if let resumeAt, CMTimeCompare(pts, resumeAt) < 0 { continue }
+            let d = CMSampleBufferGetDuration(sb)
+            if d.isValid, d.seconds > 0 { lastDuration = d }
             var ms = 0.0
             do {
+                if firstPts == nil {
+                    firstPts = pts
+                    checkpoint = Checkpoint(key: key, first: Self.value(pts), runs: 1)
+                    try Self.save(checkpoint!, in: dir)
+                }
+                let t = CMTimeGetSeconds(CMTimeSubtract(pts, firstPts!))
+                if let s = segment, s.frames >= perSegment { try closeSegment(endingAt: pts) }
+                if segment == nil {
+                    let file = String(format: "part-%03d.mov", checkpoint!.segments.count)
+                    let w = try HLGMovieWriter(url: dir.appendingPathComponent(file), width: dev.outputWidth, height: dev.outputHeight,
+                                               fps: layout.fps, format: format, realTime: false, rotation: layout.rotation)
+                    if notes.isEmpty { notes = w.notes }
+                    segment = (w, file, 0, pts)
+                }
+                let writer = segment!.writer
                 dev.frame = try description(at: t)
                 let src = try Biplanar.planes(of: pb, device: kernels.device)
                 let out = try writer.makeBuffer()
@@ -424,18 +512,16 @@ public final class MosaicDevelop {
                     notes.append("frame \(p.frame): the GPU failed once (\(e))")
                 }
                 gpuMs.append(ms)
-                // The sound is given before each frame and while the writer waits for it (feedAudio).
-                // The movie begins at the first frame, before any sound is given (the writer throws otherwise).
                 writer.begin(at: pts)
-                try feedAudio()
                 let waitLimit = Date().addingTimeInterval(60)
                 while !writer.isReady {
                     if writer.status == "failed" { throw SetupError("writer: \(String(describing: writer.error))") }
                     if Date() > waitLimit { throw SetupError("the writer took no frame for 60 s") }
-                    try feedAudio()
                     Thread.sleep(forTimeInterval: 0.002)
                 }
                 guard writer.append(out, at: pts) else { throw SetupError("writer: \(String(describing: writer.error))") }
+                segment!.frames += 1
+                lastPts = pts
             } catch {
                 throw fail(error)
             }
@@ -448,36 +534,87 @@ public final class MosaicDevelop {
             if p.frame % 5 == 1 || p.frame == p.frames, !progress(p) { throw fail(Stop.cancelled) }
         }
         if video.status == .failed { throw fail(SetupError("reader: \(String(describing: video.error))")) }
-        if p.frame == 0 { throw fail(SetupError("no frame decoded")) }
-        writer.finishVideo()
-        // The rest of the sound, now that no frame waits for it.
         do {
-            if let (_, out) = sound, !audioDone {
-                while let sb = out.copyNextSampleBuffer() {
-                    if try writer.appendAudioWaiting(sb) { audioAppended += 1 } else { notes.append("a sound buffer was refused") }
-                }
-            }
-            try writer.finish()
+            // The last segment ends a frame after its last frame.
+            if let lastPts { try closeSegment(endingAt: CMTimeAdd(lastPts, lastDuration)) }
         } catch {
             throw fail(error)
         }
+        guard let done = checkpoint, !done.segments.isEmpty else { throw SetupError("no frame decoded") }
+
         let final = take.appendingPathComponent(Self.outputName)
-        try? FileManager.default.removeItem(at: final)
-        try FileManager.default.moveItem(at: partial, to: final)
+        let joinStart = Date()
+        try Self.join(done, in: dir, sound: audioTrack, to: final)
+        let joinSeconds = Date().timeIntervalSince(joinStart)
+        try? fm.removeItem(at: dir)
 
         let seconds = Date().timeIntervalSince(t0)
         let sorted = gpuMs.sorted()
         func q(_ x: Double) -> Double { sorted.isEmpty ? 0 : sorted[min(sorted.count - 1, Int(x * Double(sorted.count)))] }
+        let developed = done.frames - resumedAtFrame
         var stats: [String: Any] = [
-            "frames": p.frame, "framesLogged": frames.count, "seconds": seconds, "framesPerSecond": Double(p.frame) / max(seconds, 1e-3),
+            "frames": done.frames, "framesLogged": frames.count, "seconds": seconds,
+            "framesPerSecond": Double(developed) / max(seconds, 1e-3),
             "movieSeconds": CMTimeGetSeconds(duration), "gpuMs": ["mean": gpuMs.reduce(0, +) / Double(max(gpuMs.count, 1)),
                                                                    "p50": q(0.5), "p95": q(0.95), "max": sorted.last ?? 0],
             "developer": dev.settings, "codec": format.codec.rawValue, "bitsPerSecond": format.bitsPerSecond,
-            "audio": ["format": format.audio.rawValue, "buffers": audioAppended], "notes": notes,
+            "audio": ["format": audioTrack == nil ? "none" : "the mosaic's, as it was recorded"], "notes": notes,
             "layout": (try? JSONSerialization.jsonObject(with: JSONEncoder().encode(layout))) ?? [:],
+            "segments": ["count": done.segments.count, "seconds": segmentSeconds, "runs": done.runs,
+                         "resumedAtFrame": resumedAtFrame, "joinSeconds": joinSeconds],
         ]
         stats["output"] = MovieInfo.describe(final)
+        if let corrections, let c = try? JSONSerialization.jsonObject(with: JSONEncoder().encode(corrections)) { stats["grey"] = c }
         return stats
+    }
+
+    /// What a checkpoint's segments were developed with, as text: the movie's format, the developer's settings and the
+    /// take's layout.
+    private static func key(format: MovieFormat, developer: [String: Any], layout: MosaicLayout) throws -> String {
+        let e = JSONEncoder()
+        e.outputFormatting = .sortedKeys
+        let all: [String: Any] = [
+            "format": try JSONSerialization.jsonObject(with: e.encode(format)),
+            "developer": developer,
+            "layout": try JSONSerialization.jsonObject(with: e.encode(layout)),
+        ]
+        return String(decoding: try JSONSerialization.data(withJSONObject: all, options: .sortedKeys), as: UTF8.self)
+    }
+
+    /// The segments joined into `final`, each where its frames were in the take, with the mosaic's sound over them, as
+    /// they are (nothing encoded again).
+    static func join(_ c: Checkpoint, in dir: URL, sound: AVAssetTrack?, to final: URL) throws {
+        let composition = AVMutableComposition()
+        guard let track = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) else {
+            throw SetupError("join: no video track")
+        }
+        let first = time(c.first)
+        for (i, s) in c.segments.enumerated() {
+            let asset = AVURLAsset(url: dir.appendingPathComponent(s.file))
+            guard let t = try awaitValue({ try await asset.loadTracks(withMediaType: .video) }).first else {
+                throw SetupError("join: \(s.file) has no video")
+            }
+            let range = try awaitValue({ try await t.load(.timeRange) })
+            if i == 0 { track.preferredTransform = try awaitValue({ try await t.load(.preferredTransform) }) }
+            try track.insertTimeRange(range, of: t, at: CMTimeSubtract(time(s.start), first))
+        }
+        if let sound, let last = c.segments.last {
+            let range = try awaitValue({ try await sound.load(.timeRange) })
+            let start = CMTimeMaximum(range.start, first), end = CMTimeMinimum(range.end, time(last.end))
+            if CMTimeCompare(end, start) > 0,
+               let a = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) {
+                try a.insertTimeRange(CMTimeRange(start: start, end: end), of: sound, at: CMTimeSubtract(start, first))
+            }
+        }
+        let joined = dir.appendingPathComponent("joined.mov")
+        try? FileManager.default.removeItem(at: joined)
+        guard let export = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetPassthrough) else {
+            throw SetupError("join: no passthrough export")
+        }
+        nonisolated(unsafe) let session = export
+        try awaitValue({ try await session.export(to: joined, as: .mov) })
+        try? FileManager.default.removeItem(at: final)
+        try FileManager.default.moveItem(at: joined, to: final)
     }
 
     private static func texture(_ device: MTLDevice, _ w: Int, _ h: Int) throws -> MTLTexture {

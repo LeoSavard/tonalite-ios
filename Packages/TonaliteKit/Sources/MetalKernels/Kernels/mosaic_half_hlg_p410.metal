@@ -2,11 +2,11 @@
 // Part of Tonalité NLE, by LeoSavard on GitHub: translated by naga from `ios/mosaic_half_hlg.wgsl` and the files it requires
 // (crates/nle-shaders, `nle-msl`), with CHROMA = 2; do not edit. Their notices follow, and hold for this translation.
 //
-// ---- uniforms/mosaic_params.wgsl
+// ---- uniforms/half_params.wgsl
 // SPDX-License-Identifier: Apache-2.0
 // Part of Tonalité NLE, by LeoSavard on GitHub.
 //
-// ---- uniforms/half_params.wgsl
+// ---- uniforms/mosaic_params.wgsl
 // SPDX-License-Identifier: Apache-2.0
 // Part of Tonalité NLE, by LeoSavard on GitHub.
 //
@@ -19,6 +19,10 @@
 // fraction of the noise from black to white, so neither the 10-bit rounding nor the codec's loss falls more on the
 // shadows than on the highlights ("12 bits in 10: the curve"). `range` is the codes for `zero` and for `full_scale`:
 // video range for the HEVC encoder. A take written before the zero existed has it at 0.
+//
+// ---- ios/mosaic_blocks.wgsl
+// SPDX-License-Identifier: Apache-2.0
+// Part of Tonalité NLE, by LeoSavard on GitHub.
 //
 // ---- raw/half.wgsl
 // SPDX-License-Identifier: Apache-2.0
@@ -59,6 +63,18 @@
 
 using metal::uint;
 
+struct HalfParams {
+    metal::uint2 plane_size;
+    metal::uint2 in_size;
+    metal::uint2 origin;
+    uint aligned;
+    uint _pad0_;
+    float black;
+    float white;
+    uint _pad1_;
+    uint _pad2_;
+    metal::float3x3 to_output;
+};
 struct MosaicParams {
     metal::uint2 plane_size;
     metal::uint2 origin;
@@ -71,18 +87,6 @@ struct MosaicParams {
     uint differences;
     float difference_knee;
     uint _pad0_;
-};
-struct HalfParams {
-    metal::uint2 plane_size;
-    metal::uint2 in_size;
-    metal::uint2 origin;
-    uint aligned;
-    uint _pad0_;
-    float black;
-    float white;
-    uint _pad1_;
-    uint _pad2_;
-    metal::float3x3 to_output;
 };
 constant uint CHROMA = 2u;
 
@@ -109,12 +113,32 @@ float mosaic_unsqueeze(
     return metal::sign(s) * (knee + (((a - knee) * (span - knee)) / (half_ - knee)));
 }
 
-metal::uint2 inside(
-    metal::int2 b,
+uint even_green(
+    metal::uint2 b,
+    metal::texture2d<uint, metal::access::sample> src_luma
+) {
+    uint clamped_lod_e3 = metal::min(uint(0), src_luma.get_num_mip_levels() - 1);
+    metal::uint4 _e3 = src_luma.read(metal::min(metal::uint2(b), metal::uint2(src_luma.get_width(clamped_lod_e3), src_luma.get_height(clamped_lod_e3)) - 1), clamped_lod_e3);
+    return _e3.x >> 6u;
+}
+
+uint odd_green(
+    metal::uint2 b_1,
+    metal::texture2d<uint, metal::access::sample> src_luma,
     constant MosaicParams& M
 ) {
-    metal::uint2 _e5 = M.plane_size;
-    return static_cast<metal::uint2>(metal::clamp(b, metal::int2(0), as_type<metal::int2>(as_type<metal::uint2>(static_cast<metal::int2>(_e5)) - as_type<metal::uint2>(metal::int2(1)))));
+    uint _e6 = M.plane_size.x;
+    uint clamped_lod_e11 = metal::min(uint(0), src_luma.get_num_mip_levels() - 1);
+    metal::uint4 _e11 = src_luma.read(metal::min(metal::uint2(metal::uint2(b_1.x + _e6, b_1.y)), metal::uint2(src_luma.get_width(clamped_lod_e11), src_luma.get_height(clamped_lod_e11)) - 1), clamped_lod_e11);
+    return _e11.x >> 6u;
+}
+
+metal::float2 levels(
+    constant HalfParams& P
+) {
+    float _e2 = P.black;
+    float _e5 = P.white;
+    return metal::float2(_e2, _e5);
 }
 
 float normal(
@@ -128,30 +152,8 @@ float normal(
     float _e8 = mosaic_value_f(code_1, _e4, _e7, range_1);
     float _e11 = M.out_scale;
     float v = _e8 * _e11;
-    float _e15 = P.black;
-    float _e19 = P.white;
-    float _e22 = P.black;
-    return metal::max((v - _e15) / (_e19 - _e22), 0.0);
-}
-
-uint even_green(
-    metal::uint2 b_1,
-    metal::texture2d<uint, metal::access::sample> src_luma
-) {
-    uint clamped_lod_e3 = metal::min(uint(0), src_luma.get_num_mip_levels() - 1);
-    metal::uint4 _e3 = src_luma.read(metal::min(metal::uint2(b_1), metal::uint2(src_luma.get_width(clamped_lod_e3), src_luma.get_height(clamped_lod_e3)) - 1), clamped_lod_e3);
-    return _e3.x >> 6u;
-}
-
-uint odd_green(
-    metal::uint2 b_2,
-    constant MosaicParams& M,
-    metal::texture2d<uint, metal::access::sample> src_luma
-) {
-    uint _e6 = M.plane_size.x;
-    uint clamped_lod_e11 = metal::min(uint(0), src_luma.get_num_mip_levels() - 1);
-    metal::uint4 _e11 = src_luma.read(metal::min(metal::uint2(metal::uint2(b_2.x + _e6, b_2.y)), metal::uint2(src_luma.get_width(clamped_lod_e11), src_luma.get_height(clamped_lod_e11)) - 1), clamped_lod_e11);
-    return _e11.x >> 6u;
+    metal::float2 _e13 = levels(P);
+    return metal::max((v - _e13.x) / (_e13.y - _e13.x), 0.0);
 }
 
 float rebuilt(
@@ -171,14 +173,38 @@ float rebuilt(
     return _e31 + (0.25 * static_cast<float>(greens));
 }
 
-float half_red(
+metal::uint2 inside(
+    metal::int2 b_2,
+    constant MosaicParams& M
+) {
+    metal::uint2 _e5 = M.plane_size;
+    return static_cast<metal::uint2>(metal::clamp(b_2, metal::int2(0), as_type<metal::int2>(as_type<metal::uint2>(static_cast<metal::int2>(_e5)) - as_type<metal::uint2>(metal::int2(1)))));
+}
+
+float half_green(
     metal::int2 b_3,
+    metal::texture2d<uint, metal::access::sample> src_luma,
     constant MosaicParams& M,
-    metal::texture2d<uint, metal::access::sample> src_chroma,
-    constant HalfParams& P,
-    metal::texture2d<uint, metal::access::sample> src_luma
+    constant HalfParams& P
 ) {
     metal::uint2 _e1 = inside(b_3, M);
+    uint _e2 = even_green(_e1, src_luma);
+    metal::float2 _e6 = M.luma_range;
+    float _e7 = normal(static_cast<float>(_e2), _e6, M, P);
+    uint _e8 = odd_green(_e1, src_luma, M);
+    metal::float2 _e12 = M.luma_range;
+    float _e13 = normal(static_cast<float>(_e8), _e12, M, P);
+    return 0.5 * (_e7 + _e13);
+}
+
+float half_red(
+    metal::int2 b_4,
+    metal::texture2d<uint, metal::access::sample> src_luma,
+    constant MosaicParams& M,
+    constant HalfParams& P,
+    metal::texture2d<uint, metal::access::sample> src_chroma
+) {
+    metal::uint2 _e1 = inside(b_4, M);
     uint clamped_lod_e4 = metal::min(uint(0), src_chroma.get_num_mip_levels() - 1);
     metal::uint4 _e4 = src_chroma.read(metal::min(metal::uint2(_e1), metal::uint2(src_chroma.get_width(clamped_lod_e4), src_chroma.get_height(clamped_lod_e4)) - 1), clamped_lod_e4);
     float code_4 = static_cast<float>(_e4.x >> 6u);
@@ -193,8 +219,8 @@ float half_red(
     uint _e41 = M.plane_size.y;
     uint below = ((_e1.y + 1u) < _e41) ? (_e1.y + 1u) : _e1.y;
     uint _e44 = even_green(_e1, src_luma);
-    uint _e45 = odd_green(_e1, M, src_luma);
-    uint _e49 = odd_green(metal::uint2(right, _e1.y), M, src_luma);
+    uint _e45 = odd_green(_e1, src_luma, M);
+    uint _e49 = odd_green(metal::uint2(right, _e1.y), src_luma, M);
     uint _e53 = even_green(metal::uint2(_e1.x, below), src_luma);
     uint greens_1 = ((_e44 + _e45) + _e49) + _e53;
     float _e55 = rebuilt(code_4, greens_1, M);
@@ -204,13 +230,13 @@ float half_red(
 }
 
 float half_blue(
-    metal::int2 b_4,
+    metal::int2 b_5,
+    metal::texture2d<uint, metal::access::sample> src_luma,
     constant MosaicParams& M,
-    metal::texture2d<uint, metal::access::sample> src_chroma,
     constant HalfParams& P,
-    metal::texture2d<uint, metal::access::sample> src_luma
+    metal::texture2d<uint, metal::access::sample> src_chroma
 ) {
-    metal::uint2 _e1 = inside(b_4, M);
+    metal::uint2 _e1 = inside(b_5, M);
     uint clamped_lod_e4 = metal::min(uint(0), src_chroma.get_num_mip_levels() - 1);
     metal::uint4 _e4 = src_chroma.read(metal::min(metal::uint2(_e1), metal::uint2(src_chroma.get_width(clamped_lod_e4), src_chroma.get_height(clamped_lod_e4)) - 1), clamped_lod_e4);
     float code_5 = static_cast<float>(_e4.y >> 6u);
@@ -223,9 +249,9 @@ float half_blue(
     uint left = (_e1.x > 0u) ? (_e1.x - 1u) : _e1.x;
     uint above = (_e1.y > 0u) ? (_e1.y - 1u) : _e1.y;
     uint _e34 = even_green(_e1, src_luma);
-    uint _e35 = odd_green(_e1, M, src_luma);
+    uint _e35 = odd_green(_e1, src_luma, M);
     uint _e39 = even_green(metal::uint2(left, _e1.y), src_luma);
-    uint _e43 = odd_green(metal::uint2(_e1.x, above), M, src_luma);
+    uint _e43 = odd_green(metal::uint2(_e1.x, above), src_luma, M);
     uint greens_2 = ((_e34 + _e35) + _e39) + _e43;
     float _e45 = rebuilt(code_5, greens_2, M);
     metal::float2 _e48 = M.luma_range;
@@ -233,50 +259,34 @@ float half_blue(
     return _e49;
 }
 
-float half_green(
-    metal::int2 b_5,
-    constant MosaicParams& M,
-    constant HalfParams& P,
-    metal::texture2d<uint, metal::access::sample> src_luma
-) {
-    metal::uint2 _e1 = inside(b_5, M);
-    uint _e2 = even_green(_e1, src_luma);
-    metal::float2 _e6 = M.luma_range;
-    float _e7 = normal(static_cast<float>(_e2), _e6, M, P);
-    uint _e8 = odd_green(_e1, M, src_luma);
-    metal::float2 _e12 = M.luma_range;
-    float _e13 = normal(static_cast<float>(_e8), _e12, M, P);
-    return 0.5 * (_e7 + _e13);
-}
-
 metal::float3 half_rgb(
     metal::int2 b_6,
     bool aligned,
+    metal::texture2d<uint, metal::access::sample> src_luma,
     constant MosaicParams& M,
-    metal::texture2d<uint, metal::access::sample> src_chroma,
     constant HalfParams& P,
-    metal::texture2d<uint, metal::access::sample> src_luma
+    metal::texture2d<uint, metal::access::sample> src_chroma
 ) {
     float red = {};
     float blue = {};
-    float _e2 = half_red(b_6, M, src_chroma, P, src_luma);
+    float _e2 = half_red(b_6, src_luma, M, P, src_chroma);
     red = _e2;
-    float _e4 = half_blue(b_6, M, src_chroma, P, src_luma);
+    float _e4 = half_blue(b_6, src_luma, M, P, src_chroma);
     blue = _e4;
     if (aligned) {
         float _e6 = red;
-        float _e13 = half_red(as_type<metal::int2>(as_type<metal::uint2>(b_6) - as_type<metal::uint2>(metal::int2(1, 0))), M, src_chroma, P, src_luma);
-        float _e18 = half_red(as_type<metal::int2>(as_type<metal::uint2>(b_6) - as_type<metal::uint2>(metal::int2(0, 1))), M, src_chroma, P, src_luma);
-        float _e27 = half_red(as_type<metal::int2>(as_type<metal::uint2>(b_6) - as_type<metal::uint2>(metal::int2(1, 1))), M, src_chroma, P, src_luma);
+        float _e13 = half_red(as_type<metal::int2>(as_type<metal::uint2>(b_6) - as_type<metal::uint2>(metal::int2(1, 0))), src_luma, M, P, src_chroma);
+        float _e18 = half_red(as_type<metal::int2>(as_type<metal::uint2>(b_6) - as_type<metal::uint2>(metal::int2(0, 1))), src_luma, M, P, src_chroma);
+        float _e27 = half_red(as_type<metal::int2>(as_type<metal::uint2>(b_6) - as_type<metal::uint2>(metal::int2(1, 1))), src_luma, M, P, src_chroma);
         red = (((9.0 * _e6) + (3.0 * (_e13 + _e18))) + _e27) / 16.0;
         float _e31 = blue;
-        float _e38 = half_blue(as_type<metal::int2>(as_type<metal::uint2>(b_6) + as_type<metal::uint2>(metal::int2(1, 0))), M, src_chroma, P, src_luma);
-        float _e43 = half_blue(as_type<metal::int2>(as_type<metal::uint2>(b_6) + as_type<metal::uint2>(metal::int2(0, 1))), M, src_chroma, P, src_luma);
-        float _e52 = half_blue(as_type<metal::int2>(as_type<metal::uint2>(b_6) + as_type<metal::uint2>(metal::int2(1, 1))), M, src_chroma, P, src_luma);
+        float _e38 = half_blue(as_type<metal::int2>(as_type<metal::uint2>(b_6) + as_type<metal::uint2>(metal::int2(1, 0))), src_luma, M, P, src_chroma);
+        float _e43 = half_blue(as_type<metal::int2>(as_type<metal::uint2>(b_6) + as_type<metal::uint2>(metal::int2(0, 1))), src_luma, M, P, src_chroma);
+        float _e52 = half_blue(as_type<metal::int2>(as_type<metal::uint2>(b_6) + as_type<metal::uint2>(metal::int2(1, 1))), src_luma, M, P, src_chroma);
         blue = (((9.0 * _e31) + (3.0 * (_e38 + _e43))) + _e52) / 16.0;
     }
     float _e56 = red;
-    float _e57 = half_green(b_6, M, P, src_luma);
+    float _e57 = half_green(b_6, src_luma, M, P);
     float _e58 = blue;
     return metal::float3(_e56, _e57, _e58);
 }
@@ -342,13 +352,13 @@ metal::uint2 hlg_chroma_codes(
 
 metal::float3 block_rgb(
     metal::uint2 p,
+    metal::texture2d<uint, metal::access::sample> src_luma,
     constant MosaicParams& M,
-    metal::texture2d<uint, metal::access::sample> src_chroma,
     constant HalfParams& P,
-    metal::texture2d<uint, metal::access::sample> src_luma
+    metal::texture2d<uint, metal::access::sample> src_chroma
 ) {
     uint _e4 = P.aligned;
-    metal::float3 _e7 = half_rgb(static_cast<metal::int2>(p), _e4 != 0u, M, src_chroma, P, src_luma);
+    metal::float3 _e7 = half_rgb(static_cast<metal::int2>(p), _e4 != 0u, src_luma, M, P, src_chroma);
     return _e7;
 }
 
@@ -374,10 +384,10 @@ void hlg_block(
     metal::uint2 b_7,
     metal::float3x3 to_output_1,
     uint chroma,
-    constant MosaicParams& M,
-    metal::texture2d<uint, metal::access::sample> src_chroma,
-    constant HalfParams& P,
     metal::texture2d<uint, metal::access::sample> src_luma,
+    constant MosaicParams& M,
+    constant HalfParams& P,
+    metal::texture2d<uint, metal::access::sample> src_chroma,
     metal::texture2d<uint, metal::access::write> luma,
     metal::texture2d<uint, metal::access::write> chroma_1
 ) {
@@ -399,7 +409,7 @@ void hlg_block(
             uint _e13 = k;
             uint _e16 = k;
             metal::uint2 p_2 = (2u * b_7) + metal::uint2(_e13 % 2u, _e16 / 2u);
-            metal::float3 _e21 = block_rgb(p_2, M, src_chroma, P, src_luma);
+            metal::float3 _e21 = block_rgb(p_2, src_luma, M, P, src_chroma);
             metal::float3 _e22 = hlg_ycc(_e21, to_output_1);
             uint _e24 = narrow_10_luma(_e22.x);
             put_luma(p_2, _e24 << 6u, luma);
@@ -438,10 +448,10 @@ struct mosaic_half_hlg_p410_Input {
 };
 [[max_total_threads_per_threadgroup(256)]] kernel void mosaic_half_hlg_p410_(
   metal::uint3 id [[thread_position_in_grid]]
-, constant MosaicParams& M [[buffer(0)]]
-, metal::texture2d<uint, metal::access::sample> src_chroma [[texture(1)]]
-, constant HalfParams& P [[buffer(1)]]
 , metal::texture2d<uint, metal::access::sample> src_luma [[texture(0)]]
+, constant MosaicParams& M [[buffer(0)]]
+, constant HalfParams& P [[buffer(1)]]
+, metal::texture2d<uint, metal::access::sample> src_chroma [[texture(1)]]
 , metal::texture2d<uint, metal::access::write> luma [[texture(2)]]
 , metal::texture2d<uint, metal::access::write> chroma_1 [[texture(3)]]
 ) {
@@ -458,6 +468,6 @@ struct mosaic_half_hlg_p410_Input {
         return;
     }
     metal::float3x3 _e25 = P.to_output;
-    hlg_block(id.xy, _e25, CHROMA, M, src_chroma, P, src_luma, luma, chroma_1);
+    hlg_block(id.xy, _e25, CHROMA, src_luma, M, P, src_chroma, luma, chroma_1);
     return;
 }
