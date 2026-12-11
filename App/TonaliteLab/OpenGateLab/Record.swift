@@ -289,7 +289,8 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
 
     /// The rest of `open` for the capture stage: the packer, compiled and timed, and no develop between takes.
     private func openMosaic(_ first: Btp2Frame) throws {
-        let layout = MosaicLayout(frame: first, fps: settings.fps, rotation: 0, codec: .hevc422, bitsPerSecond: settings.mosaicBitsPerSecond)
+        let layout = MosaicLayout(frame: first, fps: settings.fps, rotation: 0, codec: .hevc422, bitsPerSecond: settings.mosaicBitsPerSecond,
+                                  chroma: settings.mosaicChroma)
         let p = MosaicPacker(kernels: kernels, layout: layout)
         let t0 = CACurrentMediaTime()
         try kernels.prepare(MosaicPacker.kernelNames)

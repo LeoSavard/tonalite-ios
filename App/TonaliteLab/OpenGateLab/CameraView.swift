@@ -602,7 +602,8 @@ struct CameraView: View {
         let mosaic = recordSettings.capture == .mosaic
         var lines: [String] = []
         if mosaic {
-            lines.append(String(format: "the mosaic, %d Mbit/s · packing %.1f ms · GPU busy %.0f %%", recordSettings.mosaicBitsPerSecond / 1_000_000,
+            lines.append(String(format: "the mosaic%@, %d Mbit/s · packing %.1f ms · GPU busy %.0f %%",
+                                recordSettings.mosaicChroma == .differences ? " (differences)" : "", recordSettings.mosaicBitsPerSecond / 1_000_000,
                                 s.gpuMs, s.busyPercent))
         } else {
             lines.append(String(format: "GPU %.1f ms + preview %.1f ms · busy %.0f %% · preview %@", s.gpuMs, s.previewMs, s.busyPercent,

@@ -1,0 +1,15 @@
+{
+  "name": "red and blue",
+  "where": "anywhere",
+  "comment": "About 5 minutes and 5 GB, anywhere: the mosaic's red and blue kept as they are, against kept as differences from their greens (Lab settings, The mosaic), through the phone's HEVC 4:2:2 at 400 and 150 Mbit/s, each take checked against its reference frames. Set the phone down, still, facing something with detail and colour that will not move, so that each pair of takes sees the same picture. On the Mac the differences lost 11 to 19 % less in daylight and 1 to 6 % more at night: run it once in daylight and once at night (docs/research/OPEN-GATE.md, \"Red and blue as differences\").",
+  "settings": {"fps": 30, "capture": "mosaic", "referenceEvery": 30, "movie": {"codec": "hevc422", "bitsPerSecond": 150000000}},
+  "steps": [
+    {"do": "check", "label": "space and battery", "freeGB": 8, "battery": 20},
+    {"do": "prompt", "label": "set the phone down", "text": "Set the phone down, still, facing something with detail and colour that will not move. The takes start in 20 seconds, or tap Continue; leave the phone alone until the quality check.", "seconds": 20},
+    {"do": "camera", "label": "as they are, 400 Mbit/s", "standby": 5, "seconds": 20, "settings": {"mosaicBitsPerSecond": 400000000, "mosaicChroma": "values"}},
+    {"do": "camera", "label": "differences, 400 Mbit/s", "standby": 5, "seconds": 20, "settings": {"mosaicBitsPerSecond": 400000000, "mosaicChroma": "differences"}},
+    {"do": "camera", "label": "differences, 150 Mbit/s", "standby": 5, "seconds": 20, "settings": {"mosaicBitsPerSecond": 150000000, "mosaicChroma": "differences"}},
+    {"do": "camera", "label": "as they are, 150 Mbit/s", "standby": 5, "seconds": 20, "settings": {"mosaicBitsPerSecond": 150000000, "mosaicChroma": "values"}},
+    {"do": "quality", "label": "what each packing loses"}
+  ]
+}

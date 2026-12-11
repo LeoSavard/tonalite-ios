@@ -94,6 +94,10 @@ struct RecordSettings: Codable, Equatable {
     var capture = CaptureStage.mosaic
     /// The mosaic's HEVC 4:2:2 mean rate: the Mac's test of 2026-12-10 wants about 2.5 times the developed picture's.
     var mosaicBitsPerSecond = 400_000_000
+    /// What the mosaic's chroma plane holds: red and blue, or their differences from their greens, which the Mac
+    /// found cheaper for its codecs in daylight; a lab setting until the phone's HEVC has measured it (the plan "red
+    /// and blue"). Each take records its own (`mosaic.json`), and Develop reads either.
+    var mosaicChroma = MosaicChroma.values
     /// Recording the mosaic: every this many frames, the frame is also kept as the camera gave it (`ref/`), for the
     /// quality check (OpenGateKit's MosaicQuality); 0 never. About 19 MB each.
     var referenceEvery = 0
@@ -132,7 +136,8 @@ struct RecordSettings: Codable, Equatable {
     /// One line, for the main screen and the log.
     var summary: String {
         if capture == .mosaic {
-            return "\(fps) fps, \(seconds) s; mosaic, HEVC 4:2:2 \(mosaicBitsPerSecond / 1_000_000) Mbit/s; sound \(movie.audio.rawValue); "
+            return "\(fps) fps, \(seconds) s; mosaic, HEVC 4:2:2 \(mosaicBitsPerSecond / 1_000_000) Mbit/s"
+                + (mosaicChroma == .differences ? ", red and blue as differences" : "") + "; sound \(movie.audio.rawValue); "
                 + "developed later as \(movie.codec.label)" + (movie.codec.isHEVC ? " \(movie.bitsPerSecond / 1_000_000) Mbit/s" : "")
         }
         var parts = ["\(fps) fps, \(seconds) s", movie.codec.label]
@@ -149,7 +154,7 @@ struct RecordSettings: Codable, Equatable {
 
     /// A short name for a run folder.
     var tag: String {
-        if capture == .mosaic { return "\(fps)-mosaic-\(mosaicBitsPerSecond / 1_000_000)" }
+        if capture == .mosaic { return "\(fps)-mosaic-\(mosaicBitsPerSecond / 1_000_000)" + (mosaicChroma == .differences ? "-diff" : "") }
         var t = "\(fps)-\(movie.codec.rawValue)"
         if movie.codec.isHEVC { t += "-\(movie.bitsPerSecond / 1_000_000)" }
         return t
@@ -249,6 +254,7 @@ extension RecordSettings {
         try get(.waveforms, &s.waveforms)
         try get(.capture, &s.capture)
         try get(.mosaicBitsPerSecond, &s.mosaicBitsPerSecond)
+        try get(.mosaicChroma, &s.mosaicChroma)
         try get(.referenceEvery, &s.referenceEvery)
         try get(.deleteMosaicAfterDevelop, &s.deleteMosaicAfterDevelop)
         self = s
@@ -331,6 +337,17 @@ struct LabSettingsView: View {
             } footer: {
                 Text("Length: test 4's take. Reference frames: recording the mosaic, frames kept as the camera gave them (19 MB "
                      + "each), for Tests' quality check of what the mosaic loses.")
+            }
+            Section {
+                Picker("Red and blue", selection: $store.record.mosaicChroma) {
+                    Text("as they are").tag(MosaicChroma.values); Text("differences from green").tag(MosaicChroma.differences)
+                }
+            } header: {
+                Text("The mosaic")
+            } footer: {
+                Text("How the mosaic keeps red and blue. Differences from their greens: on the Mac, 11–19 % less loss by day "
+                     + "and 1–6 % more at night; to be measured with the phone's HEVC (the plan \"red and blue\"). Each take "
+                     + "keeps its own; Develop reads either.")
             }
             Section("Encoding") {
                 if store.record.movie.codec.isHEVC {

@@ -70,7 +70,9 @@ enum Summary {
         let s = d["summary"] as? [String: Any] ?? [:]
         let l = s["luma"] as? [String: Double] ?? [:], c = s["chroma"] as? [String: Double] ?? [:]
         let byLevel = s["lumaMeanAbsByLevel"] as? [String: Double] ?? [:]
-        return [String(format: "%d frames compared, mosaic %.0f Mbit/s", d["compared"] as? Int ?? 0, d["movieMegabitsPerSecond"] as? Double ?? 0),
+        let differences = d["chroma"] as? String == "differences"
+        return [String(format: "%d frames compared, mosaic %.0f Mbit/s%@", d["compared"] as? Int ?? 0, d["movieMegabitsPerSecond"] as? Double ?? 0,
+                       differences ? ", red and blue as differences" : ""),
                 String(format: "luma |Δ| %.2f codes, RMS %.2f, %.2f %% over 8", l["meanAbs"] ?? 0, l["rms"] ?? 0, l["over8Percent"] ?? 0),
                 String(format: "by level %.2f / %.2f / %.2f", byLevel["shadows"] ?? 0, byLevel["midtones"] ?? 0, byLevel["highlights"] ?? 0),
                 String(format: "chroma |Δ| %.2f, RMS %.2f", c["meanAbs"] ?? 0, c["rms"] ?? 0)]
