@@ -354,7 +354,6 @@ public final class MosaicDevelop {
         var gpuMs: [Double] = []
         var recent: [(Date, Int)] = []
         var firstPts: CMTime?
-        var pendingAudio: CMSampleBuffer?
         var audioDone = sound == nil
         var audioAppended = 0
         var notes: [String] = writer.notes
@@ -366,22 +365,19 @@ public final class MosaicDevelop {
             return e
         }
 
-        /// The sound up to `limit` seconds of the source's time, as much as the writer takes now.
-        func feedAudio(upTo limit: Double) throws {
+        /// The sound, as much as the writer takes now. The writer keeps the sound and the frames interleaved itself: it
+        /// refuses sound once the sound is some seconds ahead (six on the Mac), and holds frames back while the sound
+        /// is behind. Sound held to a lead of our own (a quarter of a second) left it waiting, a second into the take,
+        /// for sound it was never given.
+        func feedAudio() throws {
             guard let (_, out) = sound, !audioDone else { return }
-            while true {
-                if pendingAudio == nil {
-                    guard let sb = out.copyNextSampleBuffer() else {
-                        audioDone = true
-                        writer.finishAudio()
-                        return
-                    }
-                    pendingAudio = sb
+            while writer.isAudioReady {
+                guard let sb = out.copyNextSampleBuffer() else {
+                    audioDone = true
+                    writer.finishAudio()
+                    return
                 }
-                guard let sb = pendingAudio, CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sb)) <= limit,
-                      writer.isAudioReady else { return }
                 if try writer.appendAudioWaiting(sb, timeout: 0) { audioAppended += 1 } else { notes.append("a sound buffer was refused") }
-                pendingAudio = nil
             }
         }
 
@@ -419,17 +415,15 @@ public final class MosaicDevelop {
                     notes.append("frame \(p.frame): the GPU failed once (\(e))")
                 }
                 gpuMs.append(ms)
-                // The writer interleaves the sound with the frames: it is given the sound up to a little past each frame
-                // before the frame, and while it waits for either.
+                // The sound is given before each frame and while the writer waits for it (feedAudio).
                 // The movie begins at the first frame, before any sound is given (the writer throws otherwise).
                 writer.begin(at: pts)
-                let lead = CMTimeGetSeconds(pts) + 0.25
-                try feedAudio(upTo: lead)
+                try feedAudio()
                 let waitLimit = Date().addingTimeInterval(60)
                 while !writer.isReady {
                     if writer.status == "failed" { throw SetupError("writer: \(String(describing: writer.error))") }
                     if Date() > waitLimit { throw SetupError("the writer took no frame for 60 s") }
-                    try feedAudio(upTo: lead)
+                    try feedAudio()
                     Thread.sleep(forTimeInterval: 0.002)
                 }
                 guard writer.append(out, at: pts) else { throw SetupError("writer: \(String(describing: writer.error))") }
@@ -450,7 +444,6 @@ public final class MosaicDevelop {
         // The rest of the sound, now that no frame waits for it.
         do {
             if let (_, out) = sound, !audioDone {
-                if let sb = pendingAudio, try writer.appendAudioWaiting(sb) { audioAppended += 1 }
                 while let sb = out.copyNextSampleBuffer() {
                     if try writer.appendAudioWaiting(sb) { audioAppended += 1 } else { notes.append("a sound buffer was refused") }
                 }
