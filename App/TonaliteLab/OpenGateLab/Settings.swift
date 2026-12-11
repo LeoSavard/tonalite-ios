@@ -128,14 +128,6 @@ struct RecordSettings: Codable, Equatable {
         return d
     }
 
-    /// The developer of the develop stage, for a frame of a take's mosaic: always at full precision (32 bits, as
-    /// Tonalité), the time it takes no longer counting against the frame rate.
-    static func laterDeveloper(kernels: Kernels, frame: Btp2Frame) throws -> RawDeveloper {
-        let d = try RawDeveloper(kernels: kernels, frame: frame, halfFloats: [])
-        (d.schedule, d.optimisations) = (.tiles, .all)
-        return d
-    }
-
     /// One line, for the main screen and the log.
     var summary: String {
         if capture == .mosaic {

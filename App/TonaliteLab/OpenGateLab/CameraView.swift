@@ -11,6 +11,7 @@
 
 import AVFoundation
 import Metal
+import NLECapture
 import NLEVideo
 import QuartzCore
 import SwiftUI
@@ -129,7 +130,7 @@ final class CameraModel: ObservableObject {
     /// The preview's turn on screen, in degrees, for how the interface is held.
     @Published var turn = 90
     @Published var mark: (point: CGPoint, held: Bool)?
-    @Published var thermal = Telemetry.thermal()
+    @Published var thermal = Phone.thermal
     @Published var battery: Float = 0
 
     let screen = ScreenDriver()
@@ -194,7 +195,7 @@ final class CameraModel: ObservableObject {
     private func refresh() {
         guard let record else { return }
         status = record.status()
-        thermal = Telemetry.thermal()
+        thermal = Phone.thermal
         battery = UIDevice.current.batteryLevel
         if state == .recording, record.takeTimeIsUp { toggleRecording() }
     }

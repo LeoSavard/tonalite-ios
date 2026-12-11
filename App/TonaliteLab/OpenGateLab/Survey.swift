@@ -5,6 +5,7 @@
 
 import AVFoundation
 import CoreMedia
+import NLECapture
 
 enum Survey {
     static func write(to dir: URL, say: (String) -> Void) throws {

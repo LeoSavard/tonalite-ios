@@ -7,6 +7,7 @@
 // themselves, anywhere), Results and Settings, with where the takes go, the space and the phone's state. Takes go to a
 // folder the user picks (an external SSD) or, without one, to the phone.
 
+import NLECapture
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -22,8 +23,8 @@ struct OpenGateLabApp: App {
             ContentView().environmentObject(lab).environmentObject(settings).environmentObject(autopilot).environmentObject(develop)
         }
         .onChange(of: phase) { _, p in
-            // A develop the GPU refused in the background starts again when the app comes back (Develop.swift); an SSD
-            // may have been plugged in or out meanwhile.
+            // A develop the GPU refused in the background starts again when the app comes back (NLECapture's
+            // Develop.swift); an SSD may have been plugged in or out meanwhile.
             develop.scene(active: p == .active)
             if p == .active { lab.refreshOutput() }
         }
@@ -67,7 +68,10 @@ struct ContentView: View {
                 Section {
                     Button { camera = true } label: { Label("Camera", systemImage: "camera") }
                         .disabled(lab.busy)
-                    NavigationLink { DevelopView() } label: {
+                    NavigationLink {
+                        DevelopView(folder: lab.outputFolder, format: settings.record.movie,
+                                    deleteMosaic: settings.record.deleteMosaicAfterDevelop, blocked: lab.busy)
+                    } label: {
                         Label(develop.takes.isEmpty ? "Develop" : "Develop (\(develop.takes.count) waiting)", systemImage: "wand.and.stars")
                     }
                     NavigationLink { TestsView() } label: { Label("Tests", systemImage: "checklist") }
@@ -84,14 +88,14 @@ struct ContentView: View {
             }
             .navigationTitle("OpenGateLab")
             .cannotStartAlert($problem)
-            .fullScreenCover(isPresented: $camera, onDismiss: { develop.refresh(lab: lab) }) {
+            .fullScreenCover(isPresented: $camera, onDismiss: { develop.refresh(in: lab.outputFolder) }) {
                 CameraView().environmentObject(lab).environmentObject(settings)
             }
             .fileImporter(isPresented: $picking, allowedContentTypes: [.folder]) { result in
                 if case .success(let url) = result { lab.setOutput(url) }
             }
             .onAppear {
-                develop.refresh(lab: lab)
+                develop.refresh(in: lab.outputFolder)
                 if let p = Autopilot.launchPlan() { autopilot.start(plan: p.plan, id: p.id, lab: lab) }
             }
         }
@@ -115,7 +119,7 @@ struct ContentView: View {
                             minutes < 120 ? String(format: "%.0f min", minutes) : String(format: "%.1f h", minutes / 60)))
                     .font(.footnote.bold())
             }
-            Text("Phone \(Telemetry.thermal()) · battery \(battery < 0 ? "?" : "\(Int(battery * 100)) %")"
+            Text("Phone \(Phone.thermal) · battery \(battery < 0 ? "?" : "\(Int(battery * 100)) %")"
                  + (state == .charging || state == .full ? ", charging" : ""))
                 .font(.footnote).foregroundStyle(.secondary)
         }

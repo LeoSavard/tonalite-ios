@@ -9,6 +9,7 @@
 import AVFoundation
 import CoreMedia
 import CoreVideo
+import NLECapture
 
 final class RawCapture: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     private let dir: URL

@@ -15,6 +15,7 @@
 import CoreMedia
 import CoreVideo
 import Foundation
+import NLECapture
 import NLEVideo
 import QuartzCore
 import VideoToolbox

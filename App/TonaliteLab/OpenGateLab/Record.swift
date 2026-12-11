@@ -13,14 +13,14 @@
 // encoded after each frame's develop from the planes the movie gets), unless the settings ask for the camera's own
 // preview or none; the user starts and stops takes (`beginTake`, `endTake`), each in a folder of its own, while one
 // `events.jsonl` logs the whole session. Beside each take's movie go the phone's motion and each frame's metadata, for
-// stabilisation later (Motion.swift).
+// stabilisation later (NLECapture's Motion.swift).
 //
 // With the settings' capture stage `mosaic` (the default), a take keeps the sensor's mosaic instead (NLECapture's
 // MosaicCodec.swift): each frame packed on the GPU into a 4:2:2 buffer (`mosaic_pack`, about 1 ms) and encoded by the
 // hardware HEVC encoder into `mosaic.mov`, with `mosaic.json` and each frame's gain and matrix beside it, to be
-// developed on the phone later (Develop.swift). Nothing is developed while it records, and the camera screen shows the
-// camera's own preview. If the settings ask, a frame now and then is also kept as the camera gave it (`ref/`), for
-// the quality check (NLECapture's MosaicQuality.swift).
+// developed on the phone later (NLECapture's Develop.swift). Nothing is developed while it records, and the camera
+// screen shows the camera's own preview. If the settings ask, a frame now and then is also kept as the camera gave it
+// (`ref/`), for the quality check (NLECapture's MosaicQuality.swift).
 //
 // Anywhere, on the phone's own storage or its battery, a take stops itself while its movie can still close whole:
 // when less than 2 GB is left where it records, or the battery is under 5 % and not charging.
@@ -668,12 +668,12 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
             n = lock.withLock { () -> Int in
                 received += 1
                 lastElapsed = elapsed
-                thermal[Telemetry.thermal(), default: 0] += 1
+                thermal[Phone.thermal, default: 0] += 1
                 if let info { gains.append(info.gain) }
                 return received - 1
             }
         }
-        // For stabilisation later: the frame as it arrived (Motion.swift).
+        // For stabilisation later: the frame as it arrived (NLECapture's Motion.swift).
         let fl = take ? frameLog : nil
         let fi = fl.map { _ in
             FrameLog.Info(n: n, t: CMTimeGetSeconds(pts), attachments: attachments, lens: camera?.lensPosition,

@@ -13,6 +13,7 @@ import AVFoundation
 import Darwin
 import Foundation
 import Metal
+import NLECapture
 import UIKit
 
 final class EventLog {
@@ -58,11 +59,6 @@ final class EventLog {
     }
 }
 
-extension Double {
-    /// Rounded to the microsecond: enough for a log, and short.
-    var rounded3: Double { (self * 1e6).rounded() / 1e6 }
-}
-
 /// The phone's state, once a second, into the log; and what the system announces, as it comes.
 final class Telemetry {
     private let log: EventLog
@@ -103,7 +99,7 @@ final class Telemetry {
             }
             watch(AVCaptureSession.interruptionEndedNotification, object: session)
         }
-        watch(ProcessInfo.thermalStateDidChangeNotification) { _ in ["thermal": Telemetry.thermal()] }
+        watch(ProcessInfo.thermalStateDidChangeNotification) { _ in ["thermal": Phone.thermal] }
         watch(Notification.Name.NSProcessInfoPowerStateDidChange) { _ in ["lowPower": ProcessInfo.processInfo.isLowPowerModeEnabled] }
         watch(UIApplication.didReceiveMemoryWarningNotification) { _ in ["footprintMB": Telemetry.footprint() / 1_000_000] }
         watch(UIApplication.willResignActiveNotification)
@@ -139,7 +135,7 @@ final class Telemetry {
         let (battery, batteryState) = onMain { (UIDevice.current.batteryLevel, UIDevice.current.batteryState.rawValue) }
         let footprint = Telemetry.footprint(), available = os_proc_available_memory()
         let disk = Telemetry.freeDisk(folder)
-        let thermal = Telemetry.thermal()
+        let thermal = Phone.thermal
         lock.withLock {
             peakFootprint = max(peakFootprint, footprint)
             leastAvailable = min(leastAvailable, available)
@@ -156,16 +152,6 @@ final class Telemetry {
         for (k, v) in extra() { f[k] = v }
         log.write("tick", f)
         log.flush()
-    }
-
-    static func thermal() -> String {
-        switch ProcessInfo.processInfo.thermalState {
-        case .nominal: return "nominal"
-        case .fair: return "fair"
-        case .serious: return "serious"
-        case .critical: return "critical"
-        @unknown default: return "\(ProcessInfo.processInfo.thermalState.rawValue)"
-        }
     }
 
     /// The memory the system counts against the app (what Xcode shows), in bytes.
@@ -204,7 +190,7 @@ enum DeviceInfo {
         var out: [String: Any] = [
             "model": machine, "system": "\(UIDevice.current.systemName) \(UIDevice.current.systemVersion)",
             "processors": p.processorCount, "activeProcessors": p.activeProcessorCount, "memoryGB": Double(p.physicalMemory) / 1e9,
-            "thermal": Telemetry.thermal(), "lowPower": p.isLowPowerModeEnabled,
+            "thermal": Phone.thermal, "lowPower": p.isLowPowerModeEnabled,
             "app": Bundle.main.infoDictionary?["CFBundleShortVersionString"] ?? "?",
             "build": Bundle.main.infoDictionary?["CFBundleVersion"] ?? "?",
         ]

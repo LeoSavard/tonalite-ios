@@ -6,6 +6,7 @@
 
 import AVFoundation
 import Foundation
+import NLECapture
 import UIKit
 
 final class Lab: ObservableObject {
@@ -28,6 +29,8 @@ final class Lab: ObservableObject {
         logFile = Self.openLog()
         if !previous.isEmpty { log = "— before this launch —\n" + previous + "— the app started —\n" }
         refreshOutput()
+        DevelopQueue.shared.log = { [weak self] in self?.say($0) }
+        DevelopQueue.shared.onRunning = { [weak self] in self?.busy = $0 }
         say("OpenGateLab on \(UIDevice.current.model), iOS \(UIDevice.current.systemVersion)")
     }
 
@@ -215,14 +218,14 @@ final class Lab: ObservableObject {
     /// Waits `atLeast` seconds, then until the phone is no warmer than `state` (the sweep's start), `max` seconds at
     /// most (ten minutes).
     func coolDown(atLeast seconds: Int, to state: ProcessInfo.ThermalState, max: Double = 600) {
-        say("cooling down: \(seconds) s at least; thermal \(Telemetry.thermal())")
+        say("cooling down: \(seconds) s at least; thermal \(Phone.thermal)")
         let t0 = Date()
         Thread.sleep(forTimeInterval: Double(seconds))
         let limit = Date().addingTimeInterval(max)
         while ProcessInfo.processInfo.thermalState.rawValue > state.rawValue, Date() < limit {
             Thread.sleep(forTimeInterval: 5)
         }
-        say(String(format: "cooled for %.0f s: thermal %@", Date().timeIntervalSince(t0), Telemetry.thermal()))
+        say(String(format: "cooled for %.0f s: thermal %@", Date().timeIntervalSince(t0), Phone.thermal))
     }
 
     func rawCapture(fps: Int, seconds: Int) {
@@ -236,36 +239,6 @@ final class Lab: ObservableObject {
 }
 
 /// JSON helpers: anything Core Foundation hands back, made writable.
-enum Json {
-    static func value(_ v: Any) -> Any {
-        switch v {
-        case let d as Data:
-            return d.count <= 4096 ? ["hex": d.map { String(format: "%02x", $0) }.joined()] : ["bytes": d.count]
-        // JSONSerialization raises an Objective-C exception on NaN or infinity, which no `try?` catches: the
-        // first codec sweep of 2026-12-09 died of one in its event log. Write them as null.
-        case let n as NSNumber: return n.doubleValue.isFinite ? n : NSNull()
-        case let s as String: return s
-        case let a as [Any]: return a.map(value)
-        case let d as [String: Any]: return d.mapValues(value)
-        case let d as NSDictionary:
-            var out: [String: Any] = [:]
-            for (k, x) in d { out["\(k)"] = value(x) }
-            return out
-        default: return "\(v)"
-        }
-    }
-
-    /// A `Codable` value as JSON values.
-    static func encodable<T: Encodable>(_ v: T) -> Any {
-        (try? JSONEncoder().encode(v)).flatMap { try? JSONSerialization.jsonObject(with: $0) } ?? "\(v)"
-    }
-
-    static func write(_ obj: Any, to url: URL) throws {
-        let data = try JSONSerialization.data(withJSONObject: value(obj), options: [.prettyPrinted, .sortedKeys])
-        try data.write(to: url)
-    }
-}
-
 func fourcc(_ v: OSType) -> String {
     let b = [24, 16, 8, 0].map { UInt8((v >> UInt32($0)) & 0xff) }
     return b.allSatisfy({ $0 >= 32 && $0 < 127 }) ? String(bytes: b, encoding: .ascii)! : String(v)

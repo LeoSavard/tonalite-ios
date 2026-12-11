@@ -383,7 +383,7 @@ final class Autopilot: ObservableObject {
             writeStatus()
             DispatchQueue.main.async { self.progress = "\(name): step \(i + 1) of \(steps.count), \(label)" }
             lab.say("autopilot \(i + 1)/\(steps.count): \(label)")
-            var run: [String: Any] = ["step": i + 1, "do": what, "label": label, "start": Self.phone()]
+            var run: [String: Any] = ["step": i + 1, "do": what, "label": label, "start": Phone.state()]
             var folder: URL?
             var fatal = false
             do {
@@ -416,7 +416,7 @@ final class Autopilot: ObservableObject {
                 mirror(folder)
                 folders.append(folder)
             }
-            run["end"] = Self.phone()
+            run["end"] = Phone.state()
             runs.append(run)
             status["runs"] = runs
             writeStatus()
@@ -504,7 +504,7 @@ final class Autopilot: ObservableObject {
         let text = step["prompt"] as? String
         DispatchQueue.main.async {
             if let text { self.prompt = PlanPrompt(text: text, waits: false) }
-            DevelopQueue.shared.start(takes, format: s.movie, deleteMosaic: s.deleteMosaicAfterDevelop, lab: lab) { done.signal() }
+            DevelopQueue.shared.start(takes, in: lab.outputFolder, format: s.movie, deleteMosaic: s.deleteMosaicAfterDevelop) { done.signal() }
         }
         let limit = Self.number(step["max"]) ?? 6 * 3600
         let finished = wait(done, limit)
@@ -540,7 +540,7 @@ final class Autopilot: ObservableObject {
         let (battery, state) = onMain { (UIDevice.current.batteryLevel, UIDevice.current.batteryState) }
         let charging = state == .charging || state == .full
         lab.say(String(format: "check: recording to %@, %.0f GB free; battery %.0f %%%@; thermal %@", lab.outputName, free, battery * 100,
-                       charging ? ", charging" : "", Telemetry.thermal()))
+                       charging ? ", charging" : "", Phone.thermal))
         if let p = Self.checkProblem(step, lab.outputFolder) { throw Failure(p) }
     }
 
@@ -556,11 +556,11 @@ final class Autopilot: ObservableObject {
         let names: [String: ProcessInfo.ThermalState] = ["nominal": .nominal, "fair": .fair, "serious": .serious]
         let target = (step["thermal"] as? String).flatMap { names[$0] } ?? start
         let least = Self.number(step["seconds"]) ?? 60, most = Self.number(step["max"]) ?? 900
-        lab?.say("cooling down: \(Int(least)) s at least; thermal \(Telemetry.thermal())")
+        lab?.say("cooling down: \(Int(least)) s at least; thermal \(Phone.thermal)")
         let t0 = Date()
         pause(least)
         while !stopping, ProcessInfo.processInfo.thermalState.rawValue > target.rawValue, Date().timeIntervalSince(t0) < most { pause(5) }
-        lab?.say(String(format: "cooled for %.0f s: thermal %@", Date().timeIntervalSince(t0), Telemetry.thermal()))
+        lab?.say(String(format: "cooled for %.0f s: thermal %@", Date().timeIntervalSince(t0), Phone.thermal))
     }
 
     /// A run folder's takes: itself, or the folders in it (a camera session's take-NN).
@@ -592,13 +592,6 @@ final class Autopilot: ObservableObject {
 
     private func writeStatus() {
         try? Json.write(status, to: results.appendingPathComponent("status.json"))
-    }
-
-    /// The phone's state, for each step's record.
-    static func phone() -> [String: Any] {
-        let (battery, state) = onMain { (UIDevice.current.batteryLevel, UIDevice.current.batteryState) }
-        return ["time": Date().description, "thermal": Telemetry.thermal(), "battery": battery,
-                "charging": state == .charging || state == .full, "uptime": ProcessInfo.processInfo.systemUptime]
     }
 
     static func number(_ v: Any?) -> Double? { (v as? NSNumber)?.doubleValue }
