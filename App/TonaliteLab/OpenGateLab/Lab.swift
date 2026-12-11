@@ -17,10 +17,38 @@ final class Lab: ObservableObject {
     private var capture: RawCapture?
     /// Also print what is said, for the autopilot's console.
     var echo = false
+    /// The log is also kept in Documents/log.txt, with the time of day, so that it outlives the app: a crash, or the
+    /// system ending the app in the background, used to leave an empty log with no trace of what happened.
+    private let logFile: FileHandle?
+    private let logWrites = DispatchQueue(label: "lab.log")
+    private static let logURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("log.txt")
 
     init() {
+        let previous = Self.keptLog(lines: 40)
+        logFile = Self.openLog()
+        if !previous.isEmpty { log = "— before this launch —\n" + previous + "— the app started —\n" }
         refreshOutput()
         say("OpenGateLab on \(UIDevice.current.model), iOS \(UIDevice.current.systemVersion)")
+    }
+
+    /// The last `lines` lines of the kept log.
+    private static func keptLog(lines: Int) -> String {
+        guard let text = try? String(contentsOf: logURL, encoding: .utf8) else { return "" }
+        let tail = text.split(separator: "\n", omittingEmptySubsequences: true).suffix(lines)
+        return tail.isEmpty ? "" : tail.joined(separator: "\n") + "\n"
+    }
+
+    /// The kept log, opened to append; cut to its last megabyte when it passes four.
+    private static func openLog() -> FileHandle? {
+        let fm = FileManager.default
+        if let size = (try? fm.attributesOfItem(atPath: logURL.path))?[.size] as? Int, size > 4_000_000,
+           let data = try? Data(contentsOf: logURL) {
+            try? data.suffix(1_000_000).write(to: logURL, options: .atomic)
+        }
+        if !fm.fileExists(atPath: logURL.path) { fm.createFile(atPath: logURL.path, contents: nil) }
+        let h = try? FileHandle(forWritingTo: logURL)
+        _ = try? h?.seekToEnd()
+        return h
     }
 
     /// Where the runs go: the chosen folder (the SSD), or the app's Documents.
@@ -82,7 +110,15 @@ final class Lab: ObservableObject {
         let line = "\(String(format: "%.3f", CACurrentMediaTime().truncatingRemainder(dividingBy: 1000))) \(s)\n"
         if echo { print(line, terminator: "") }
         DispatchQueue.main.async { self.log += line }
+        let kept = Self.clock.string(from: Date()) + " " + s + "\n"
+        logWrites.async { [logFile] in try? logFile?.write(contentsOf: Data(kept.utf8)) }
     }
+
+    private static let clock: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        return f
+    }()
 
     /// Where the log stands now (not on the main thread), for `writeLog`.
     func logMark() -> Int { DispatchQueue.main.sync { log.utf8.count } }

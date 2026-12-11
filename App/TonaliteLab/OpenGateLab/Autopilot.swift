@@ -27,6 +27,11 @@
 // "settings" (in the plan, then in a step) change RecordSettings from its defaults, not from the settings kept on the
 // phone, field by field as in a run's settings.json; a field the settings do not have stops the plan before it starts.
 // Before it starts, a plan is also refused if its estimated storage is not free.
+//
+// Plans can be queued (Tests: Add, then Start the queue; or Add while one runs): each starts when the one before
+// ends. A plan that cannot start (its checks, or the space it needs) pauses the queue, which keeps its plans for
+// Start the queue once the phone is ready; Stop, by the user, clears it. Run and Start the queue check the plan first
+// and say why they cannot start it, rather than leaving the user at the main screen with a line in the log.
 
 import Foundation
 import Metal
@@ -60,6 +65,12 @@ final class Autopilot: ObservableObject {
     @Published var prompt: PlanPrompt?
     /// The last plan's results folder.
     @Published private(set) var lastResults: URL?
+    /// The plans to run after this one, in order.
+    @Published private(set) var queue: [PlanInfo] = []
+    /// How the last plan ended, and why if it stopped itself, for the main screen.
+    @Published var outcome: String?
+    /// Why the plan running could not go on (a check, the space), which pauses the queue.
+    private var blocked: String?
 
     private weak var lab: Lab?
     private let work = DispatchQueue(label: "autopilot")
@@ -102,11 +113,14 @@ final class Autopilot: ObservableObject {
         return (plan, id)
     }
 
-    /// The plans built in, then those imported, each read and estimated.
+    /// The plans built in, then those imported, each read and estimated. A copy in Documents/plans with a built-in
+    /// plan's file name is passed over: the Mac's run-plan leaves its plans there, and an old copy listed beside the
+    /// plan built in, under the same name, was run in its place (2026-12-10).
     static func plans() -> [PlanInfo] {
         let builtIn = (Bundle.main.urls(forResourcesWithExtension: "json", subdirectory: nil) ?? []).map { ($0, true) }
+        let builtInNames = Set(builtIn.map { $0.0.lastPathComponent })
         let imported = ((try? FileManager.default.contentsOfDirectory(at: importedPlans, includingPropertiesForKeys: nil)) ?? [])
-            .filter { $0.pathExtension == "json" }.map { ($0, false) }
+            .filter { $0.pathExtension == "json" && !builtInNames.contains($0.lastPathComponent) }.map { ($0, false) }
         return (builtIn + imported).compactMap { url, isBuiltIn in
             guard let obj = (try? JSONSerialization.jsonObject(with: Data(contentsOf: url))) as? [String: Any], obj["steps"] != nil else { return nil }
             return PlanInfo(url: url, name: obj["name"] as? String ?? url.deletingPathExtension().lastPathComponent,
@@ -116,7 +130,8 @@ final class Autopilot: ObservableObject {
         .sorted { ($0.anywhere ? 0 : 1, $0.name) < ($1.anywhere ? 0 : 1, $1.name) }
     }
 
-    /// Copies a plan from Files into Documents/plans, after checking that it reads as one.
+    /// Copies a plan from Files into Documents/plans, after checking that it reads as one; under a name of its own if
+    /// a built-in plan has its file name, so that it is listed.
     static func importPlan(_ url: URL) throws -> String {
         let access = url.startAccessingSecurityScopedResource()
         defer { if access { url.stopAccessingSecurityScopedResource() } }
@@ -126,7 +141,9 @@ final class Autopilot: ObservableObject {
         }
         _ = try estimate(obj)
         try FileManager.default.createDirectory(at: importedPlans, withIntermediateDirectories: true)
-        try data.write(to: importedPlans.appendingPathComponent(url.lastPathComponent))
+        var file = url.lastPathComponent
+        if Bundle.main.url(forResource: url.deletingPathExtension().lastPathComponent, withExtension: "json") != nil { file = "imported-" + file }
+        try data.write(to: importedPlans.appendingPathComponent(file))
         return obj["name"] as? String ?? url.lastPathComponent
     }
 
@@ -206,8 +223,9 @@ final class Autopilot: ObservableObject {
 
     func start(plan: URL, id: String, lab: Lab) {
         guard !running else { return }
-        (running, self.lab, prompt) = (true, lab, nil)
+        (running, self.lab, prompt, outcome) = (true, lab, nil, nil)
         lock.withLock { stopRequested = false }
+        blocked = nil
         // What the app says goes to its standard output too, for `devicectl device process launch --console`.
         setvbuf(stdout, nil, _IOLBF, 0)
         lab.echo = true
@@ -217,8 +235,85 @@ final class Autopilot: ObservableObject {
         work.async { self.run(plan: plan, id: id) }
     }
 
-    /// Stops the plan: the step running ends (a take is closed whole), and no other starts.
+    /// Adds `plan` to the queue: it runs after the plans before it.
+    func enqueue(_ plan: PlanInfo) { queue.append(plan) }
+
+    func removeFromQueue(at offsets: IndexSet) { queue.remove(atOffsets: offsets) }
+
+    /// Runs `plan` now if it can start: else why not, and nothing starts.
+    func startChecked(_ plan: URL, lab: Lab) -> String? {
+        guard !running else { return "a plan is running" }
+        if let problem = Self.problem(plan, lab: lab) { return problem }
+        start(plan: plan, lab: lab)
+        return nil
+    }
+
+    /// Starts the first plan queued if it can start (the others follow): else why not, and the queue stays.
+    func startQueue(lab: Lab) -> String? {
+        guard !running, let first = queue.first else { return nil }
+        if let problem = Self.problem(first.url, lab: lab) { return "\(first.name): \(problem)" }
+        queue.removeFirst()
+        start(plan: first.url, lab: lab)
+        return nil
+    }
+
+    func clearQueue() { queue.removeAll() }
+
+    /// Why a plan cannot start now, if it cannot: it does not read, the space it needs is not free, or one of the
+    /// checks it begins with fails.
+    static func problem(_ url: URL, lab: Lab) -> String? {
+        do {
+            guard let obj = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any] else { return "not a plan" }
+            let e = try estimate(obj)
+            if let p = spaceProblem(e, lab.outputFolder) { return p }
+            for step in obj["steps"] as? [[String: Any]] ?? [] {
+                guard step["do"] as? String == "check" else { break }
+                if let p = checkProblem(step, lab.outputFolder) { return p }
+            }
+            return nil
+        } catch {
+            return "\(error)"
+        }
+    }
+
+    /// Whether the space a plan needs is free where it records: its estimate, a tenth more, and the takes' reserve.
+    static func spaceProblem(_ e: Estimate, _ folder: URL) -> String? {
+        let free = Telemetry.freeDisk(folder)
+        guard free >= 0, Double(free) < e.bytes * 1.1 + Double(Record.reserveBytes) else { return nil }
+        return String(format: "it needs about %.0f GB and %.0f GB is free where it records", e.bytes / 1e9, Double(free) / 1e9)
+    }
+
+    /// What a check step finds wrong now, if anything: the space, or the battery without the charger.
+    static func checkProblem(_ step: [String: Any], _ folder: URL) -> String? {
+        let free = Double(Telemetry.freeDisk(folder)) / 1e9
+        let (battery, state) = onMain {
+            UIDevice.current.isBatteryMonitoringEnabled = true
+            return (UIDevice.current.batteryLevel, UIDevice.current.batteryState)
+        }
+        let charging = state == .charging || state == .full
+        if let need = number(step["freeGB"]), free < need { return String(format: "%.0f GB free, %.0f needed", free, need) }
+        if let need = number(step["battery"]), !charging, battery >= 0, Double(battery) * 100 < need {
+            return String(format: "the battery is at %.0f %% and not charging: plug it in, or %.0f %% is needed", battery * 100, need)
+        }
+        return nil
+    }
+
+    /// Deletes an imported plan.
+    static func delete(_ plan: PlanInfo) {
+        guard !plan.builtIn else { return }
+        try? FileManager.default.removeItem(at: plan.url)
+    }
+
+    /// The queue's plans, about how long and how much space in all.
+    var queueEstimate: String {
+        var e = Estimate()
+        for p in queue { if case .success(let x) = p.estimate { e.seconds += x.seconds; e.bytes += x.bytes } }
+        return e.text
+    }
+
+    /// Stops the plan: the step running ends (a take is closed whole), and no other starts; the queue is cleared.
     func stop() {
+        if Thread.isMainThread { queue.removeAll() } else { DispatchQueue.main.async { self.queue.removeAll() } }
         lock.withLock {
             stopRequested = true
             waiting?.signal()
@@ -265,14 +360,12 @@ final class Autopilot: ObservableObject {
             try? fm.copyItem(at: url, to: results.appendingPathComponent("plan.json"))
             // Every step's settings are checked, and the storage it needs, before the first step runs.
             let e = try Self.estimate(obj)
-            let free = Telemetry.freeDisk(lab.outputFolder)
-            if free >= 0, Double(free) < e.bytes * 1.1 + Double(Record.reserveBytes) {
-                throw Failure(String(format: "it needs about %.0f GB and %.0f GB is free where it records", e.bytes / 1e9, Double(free) / 1e9))
-            }
+            if let p = Self.spaceProblem(e, lab.outputFolder) { throw Failure(p) }
             status = ["estimate": ["seconds": e.seconds, "bytes": e.bytes]]
         } catch {
             lab.say("autopilot: the plan \(url.lastPathComponent) cannot be used: \(error)")
             status = ["run": id, "plan": name, "state": "failed", "error": "\(error)"]
+            blocked = "\(error)"
             return finish(mark)
         }
         status = ["run": id, "plan": name, "steps": steps.count, "step": 0, "state": "running", "started": Date().description,
@@ -312,7 +405,10 @@ final class Autopilot: ObservableObject {
             } catch {
                 lab.say("autopilot: \(label) FAILED: \(error)")
                 run["result"] = "\(error)"
-                if fatal { lock.withLock { stopRequested = true } }
+                if fatal {
+                    lock.withLock { stopRequested = true }
+                    blocked = "\(error)"
+                }
             }
             if let folder {
                 run["folder"] = folder.lastPathComponent
@@ -343,8 +439,20 @@ final class Autopilot: ObservableObject {
         try? text.write(to: results.appendingPathComponent("summary.txt"), atomically: true, encoding: .utf8)
         DispatchQueue.main.async { [self] in
             UIApplication.shared.isIdleTimerDisabled = false
-            (running, progress, prompt, camera) = (false, "\(status["plan"] ?? "plan") \(status["state"] ?? "?")", nil, nil)
+            let plan = "\(status["plan"] ?? "the plan")"
+            (running, progress, prompt, camera) = (false, "\(plan) \(status["state"] ?? "?")", nil, nil)
             lab?.busy = false
+            if let blocked {
+                outcome = "\(plan) stopped: \(blocked)." + (queue.isEmpty ? "" : " The queue waits: Start the queue when the phone is ready.")
+                return
+            }
+            outcome = "\(plan): \(status["state"] ?? "?"). Results has its summary."
+            // The next plan queued, if the user has not stopped them (stop clears the queue first).
+            if let lab, !queue.isEmpty {
+                let next = queue.removeFirst()
+                lab.say("autopilot: next in the queue, \(next.name)")
+                start(plan: next.url, lab: lab)
+            }
         }
     }
 
@@ -432,10 +540,7 @@ final class Autopilot: ObservableObject {
         let charging = state == .charging || state == .full
         lab.say(String(format: "check: recording to %@, %.0f GB free; battery %.0f %%%@; thermal %@", lab.outputName, free, battery * 100,
                        charging ? ", charging" : "", Telemetry.thermal()))
-        if let need = Self.number(step["freeGB"]), free < need { throw Failure(String(format: "%.0f GB free, %.0f needed", free, need)) }
-        if let need = Self.number(step["battery"]), !charging, battery >= 0, Double(battery) * 100 < need {
-            throw Failure(String(format: "the battery is at %.0f %%; %.0f %% needed, or the charger", battery * 100, need))
-        }
+        if let p = Self.checkProblem(step, lab.outputFolder) { throw Failure(p) }
     }
 
     private func showPrompt(_ step: [String: Any]) {

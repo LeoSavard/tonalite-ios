@@ -386,10 +386,13 @@ final class PreviewSurface: UIView {
 
 struct PreviewView: UIViewRepresentable {
     let model: CameraModel
+    /// The layer to show, passed in rather than read from the model: SwiftUI updates a view whose inputs change, and
+    /// the camera's own preview layer arrives after the view is made (with only the model, it stayed black).
+    let shown: CALayer
 
     func makeUIView(context: Context) -> PreviewSurface {
         let v = PreviewSurface()
-        v.layerToShow = model.shownLayer
+        v.layerToShow = shown
         v.onTurn = { [weak model] t in model?.turn = t }
         v.onFocus = { [weak model] f, p, hold in model?.focus(at: f, shownAt: p, hold: hold) }
         v.onReset = { [weak model] in model?.resetFocus() }
@@ -397,7 +400,7 @@ struct PreviewView: UIViewRepresentable {
     }
 
     func updateUIView(_ v: PreviewSurface, context: Context) {
-        if v.layerToShow !== model.shownLayer { v.layerToShow = model.shownLayer }
+        if v.layerToShow !== shown { v.layerToShow = shown }
         v.setNeedsLayout()
     }
 }
@@ -499,7 +502,7 @@ struct CameraView: View {
 
     private var preview: some View {
         let side = model.turn % 180 != 0
-        return PreviewView(model: model)
+        return PreviewView(model: model, shown: model.shownLayer)
             .aspectRatio(side ? 1 / model.aspect : model.aspect, contentMode: .fit)
             .overlay(alignment: .topLeading) {
                 if let m = model.mark {

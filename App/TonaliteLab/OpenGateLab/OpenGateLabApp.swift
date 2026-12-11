@@ -37,6 +37,7 @@ struct ContentView: View {
     @EnvironmentObject var develop: DevelopQueue
     @State private var picking = false
     @State private var camera = false
+    @State private var problem: String?
 
     var body: some View {
         NavigationStack {
@@ -50,6 +51,13 @@ struct ContentView: View {
                     .disabled(lab.busy)
                 }
                 if autopilot.running || autopilot.prompt != nil { planSection }
+                if !autopilot.running, let o = autopilot.outcome {
+                    Section("Last plan") {
+                        Text(o).font(.footnote)
+                        Button("Dismiss") { autopilot.outcome = nil }
+                    }
+                }
+                if !autopilot.queue.isEmpty { QueueSection(problem: $problem) }
                 if develop.running || !develop.paused.isEmpty {
                     Section("Developing") {
                         Text(develop.line).font(.footnote.monospacedDigit())
@@ -75,6 +83,7 @@ struct ContentView: View {
                 }
             }
             .navigationTitle("OpenGateLab")
+            .cannotStartAlert($problem)
             .fullScreenCover(isPresented: $camera, onDismiss: { develop.refresh(lab: lab) }) {
                 CameraView().environmentObject(lab).environmentObject(settings)
             }
@@ -120,7 +129,9 @@ struct ContentView: View {
                 Text(p.text).font(.callout)
                 if p.waits { Button("Continue") { autopilot.continuePrompt() }.buttonStyle(.borderedProminent) }
             }
-            if autopilot.running { Button("Stop the plan", role: .destructive) { autopilot.stop() } }
+            if autopilot.running {
+                Button(autopilot.queue.isEmpty ? "Stop the plan" : "Stop the plan and the queue", role: .destructive) { autopilot.stop() }
+            }
         }
     }
 
@@ -156,15 +167,19 @@ struct TestsView: View {
     @State private var plans: [PlanInfo] = []
     @State private var importing = false
     @State private var message: String?
+    @State private var problem: String?
 
     var body: some View {
         List {
             if autopilot.running {
                 Section("Running") {
                     Text(autopilot.progress).font(.footnote)
-                    Button("Stop the plan", role: .destructive) { autopilot.stop() }
+                    Button(autopilot.queue.isEmpty ? "Stop the plan" : "Stop the plan and the queue", role: .destructive) { autopilot.stop() }
                 }
+            } else if let o = autopilot.outcome {
+                Section("Last plan") { Text(o).font(.footnote) }
             }
+            if !autopilot.queue.isEmpty { QueueSection(problem: $problem) { dismiss() } }
             Section {
                 ForEach(plans.filter(\.anywhere)) { plan in row(plan) }
             } header: {
@@ -181,7 +196,7 @@ struct TestsView: View {
                 if let message { Text(message).font(.footnote) }
             } footer: {
                 Text("A plan is a JSON file (OpenGateLab/Plans in the repository, and Autopilot.swift, say what it holds), "
-                     + "imported from Files.")
+                     + "imported from Files. Swipe an imported plan to delete it.")
             }
             Section {
                 Button("Survey the camera's formats") { lab.survey() }
@@ -197,6 +212,9 @@ struct TestsView: View {
             .disabled(lab.busy)
         }
         .navigationTitle("Tests")
+        .cannotStartAlert($problem)
+        // A tap felt for each plan added, wherever the list is scrolled.
+        .sensoryFeedback(.increase, trigger: autopilot.queue.count)
         .onAppear { plans = Autopilot.plans() }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
             switch result {
@@ -216,12 +234,21 @@ struct TestsView: View {
                 Text(plan.name).font(.headline)
                 if !plan.builtIn { Text("imported").font(.caption).foregroundStyle(.secondary) }
                 Spacer()
-                Button("Run") {
-                    autopilot.start(plan: plan.url, lab: lab)
-                    dismiss()
+                Button("Add") { autopilot.enqueue(plan) }
+                    .buttonStyle(.bordered)
+                    .disabled((try? plan.estimate.get()) == nil)
+                if !autopilot.running {
+                    Button("Run") {
+                        // Checked first: if it cannot start, the user is told why here.
+                        if let p = autopilot.startChecked(plan.url, lab: lab) { problem = "\(plan.name): \(p)" } else { dismiss() }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(lab.busy || (try? plan.estimate.get()) == nil)
                 }
-                .buttonStyle(.borderedProminent)
-                .disabled(lab.busy || autopilot.running || (try? plan.estimate.get()) == nil)
+            }
+            let places = autopilot.queue.indices.filter { autopilot.queue[$0].url == plan.url }.map { "\($0 + 1)" }
+            if !places.isEmpty {
+                Text("In the queue: " + places.map { "#" + $0 }.joined(separator: ", ")).font(.footnote.bold()).foregroundStyle(.orange)
             }
             switch plan.estimate {
             case .success(let e): Text(e.text).font(.footnote.bold())
@@ -230,5 +257,59 @@ struct TestsView: View {
             Text(plan.comment).font(.footnote).foregroundStyle(.secondary)
         }
         .padding(.vertical, 2)
+        .swipeActions {
+            if !plan.builtIn {
+                Button("Delete", role: .destructive) {
+                    Autopilot.delete(plan)
+                    plans = Autopilot.plans()
+                }
+            }
+        }
+    }
+}
+
+/// The plans queued, in order, each removable by a swipe; Start the queue (checked first) when none runs, and Clear.
+struct QueueSection: View {
+    @EnvironmentObject var lab: Lab
+    @EnvironmentObject var autopilot: Autopilot
+    /// Why the queue could not start, for the screen's alert.
+    @Binding var problem: String?
+    var onStart: () -> Void = {}
+
+    var body: some View {
+        Section {
+            ForEach(Array(autopilot.queue.enumerated()), id: \.offset) { i, plan in
+                HStack {
+                    Text("\(i + 1). \(plan.name)")
+                    Spacer()
+                    if case .success(let e) = plan.estimate { Text(e.text).font(.caption).foregroundStyle(.secondary) }
+                }
+            }
+            .onDelete { autopilot.removeFromQueue(at: $0) }
+            if !autopilot.running {
+                Button("Start the queue") {
+                    if let p = autopilot.startQueue(lab: lab) { problem = p } else { onStart() }
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(lab.busy)
+            }
+            Button("Clear the queue", role: .destructive) { autopilot.clearQueue() }
+        } header: {
+            Text(autopilot.running ? "Then, in this order" : "Queue")
+        } footer: {
+            Text("About \(autopilot.queueEstimate.replacingOccurrences(of: "about ", with: "")) in all. Swipe a plan to take it out. "
+                 + "Each checks the phone before it starts (a plan that cannot start pauses the queue); Stop ends them all.")
+        }
+    }
+}
+
+extension View {
+    /// An alert saying why a plan or the queue cannot start, while `problem` is set.
+    func cannotStartAlert(_ problem: Binding<String?>) -> some View {
+        alert("It cannot start yet", isPresented: Binding(get: { problem.wrappedValue != nil }, set: { if !$0 { problem.wrappedValue = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(problem.wrappedValue ?? "")
+        }
     }
 }
