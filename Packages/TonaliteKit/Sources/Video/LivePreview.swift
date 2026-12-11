@@ -7,6 +7,7 @@
 // a screen can show one while the next is written.
 
 import Metal
+import TonalityMetal
 
 public final class LivePreview {
     public enum WaveformMode: Int, CaseIterable, Sendable {
@@ -42,13 +43,13 @@ public final class LivePreview {
             let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: w, height: h, mipmapped: false)
             d.usage = [.shaderWrite, .shaderRead]
             d.storageMode = .private
-            guard let t = device.makeTexture(descriptor: d) else { throw OpenGateError.setup("no \(w)×\(h) preview texture") }
+            guard let t = device.makeTexture(descriptor: d) else { throw SetupError("no \(w)×\(h) preview texture") }
             return t
         }
         images = try (0..<slots).map { _ in try texture(w, h) }
         waves = try (0..<slots).map { _ in try texture(LivePreview.waveColumns, LivePreview.waveLevels) }
         guard let b = device.makeBuffer(length: LivePreview.waveBins * 4, options: .storageModePrivate) else {
-            throw OpenGateError.setup("no waveform buffer")
+            throw SetupError("no waveform buffer")
         }
         bins = b
     }
@@ -65,17 +66,20 @@ public final class LivePreview {
             blit.endEncoding()
         }
         guard let enc = cmd.makeComputeCommandEncoder() else { return }
-        var p = UniformBytes(size: 32)
-        p.put([UInt32(outputWidth), UInt32(outputHeight), UInt32(width), UInt32(height), UInt32(scale), counting ? 1 : 0], at: 0)
-        kernels.dispatch("preview_" + layout.kernelSuffix, enc, uniforms: [p.data], textures: [luma, chroma, images[slot]],
+        var p = Uniform("PreviewParams")
+        p.set("out_size", [UInt32(outputWidth), UInt32(outputHeight)])
+        p.set("preview_size", [UInt32(width), UInt32(height)])
+        p.set("scale", UInt32(scale))
+        p.set("waves", UInt32(counting ? 1 : 0))
+        kernels.dispatch("preview_" + layout.kernelSuffix, enc, uniforms: [p], textures: [luma, chroma, images[slot]],
                          buffers: [bins], grid: (width, height))
         guard counting else { return enc.endEncoding() }
-        var w = UniformBytes(size: 16)
-        w.put([UInt32(mode.rawValue)], at: 0)
+        var w = Uniform("WaveformParams")
+        w.set("mode", UInt32(mode.rawValue))
         // Bright enough that a column whose pixels spread evenly over every level comes out about half bright.
         let perColumn = Float(width * height) / Float(LivePreview.waveColumns)
-        w.put([Float(LivePreview.waveLevels) / perColumn], at: 4)
-        kernels.dispatch("waveform", enc, uniforms: [w.data], textures: [waves[slot]], buffers: [bins],
+        w.set("gain", Float(LivePreview.waveLevels) / perColumn)
+        kernels.dispatch("waveform", enc, uniforms: [w], textures: [waves[slot]], buffers: [bins],
                          grid: (LivePreview.waveColumns, LivePreview.waveLevels))
         enc.endEncoding()
     }

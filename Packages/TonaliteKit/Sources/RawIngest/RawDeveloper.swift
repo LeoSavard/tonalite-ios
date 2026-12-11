@@ -9,6 +9,7 @@
 
 import Foundation
 import Metal
+import TonalityMetal
 
 public final class RawDeveloper {
     public let kernels: Kernels
@@ -147,7 +148,7 @@ public final class RawDeveloper {
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: w, height: h, mipmapped: false)
         d.usage = [.shaderRead, .shaderWrite]
         d.storageMode = .private
-        guard let t = device.makeTexture(descriptor: d) else { throw OpenGateError.setup("no \(w)×\(h) texture") }
+        guard let t = device.makeTexture(descriptor: d) else { throw SetupError("no \(w)×\(h) texture") }
         return t
     }
 
@@ -155,22 +156,25 @@ public final class RawDeveloper {
         try Self.texture(kernels.device, w, h, format)
     }
 
-    /// `IngestParams` (224 bytes; `shaders/uniforms/ingest_params.wgsl`).
-    private func ingestParams(in i: (Int, Int), out o: (Int, Int)) -> Data {
-        var u = UniformBytes(size: 224)
-        u.put([UInt32(i.0), UInt32(i.1), UInt32(o.0), UInt32(o.1)], at: 0)
-        u.put([Float](repeating: frame.black, count: 4), at: 16)
-        u.put([Float](repeating: 1, count: 4), at: 32) // the frames arrive white-balanced
-        u.put([frame.white, clip, desat, 0], at: 48)
-        u.put([UInt32(0)], at: 64) // Bayer, on the RGGB phase
+    /// `IngestParams` (`shaders/uniforms/ingest_params.wgsl`, from Tonalité's `tonality_engine::ingest`).
+    private func ingestParams(in i: (Int, Int), out o: (Int, Int)) -> Uniform {
+        var u = Uniform("IngestParams")
+        u.set("in_size", [UInt32(i.0), UInt32(i.1)])
+        u.set("out_size", [UInt32(o.0), UInt32(o.1)])
+        u.set("black", [Float](repeating: frame.black, count: 4))
+        u.set("wb", [Float](repeating: 1, count: 4)) // the frames arrive white-balanced
+        u.set("white", frame.white)
+        u.set("clip", clip)
+        u.set("desat", desat)
+        u.set("sensor", UInt32(0)) // Bayer, on the RGGB phase
         // 6 × 6 colour indices after the crop, row-major: R 0, G 1, B 2, G2 3.
         let pattern: [UInt32] = (0..<36).map { i in [[0, 1], [3, 2]][(i / 6) % 2][(i % 6) % 2] }
-        u.put(pattern, at: 80)
-        return u.data
+        u.set("pattern", pattern)
+        return u
     }
 
-    /// `OutputParams` (80 bytes; `shaders/uniforms/output_params.wgsl`).
-    private func outputParams() -> Data {
+    /// `OutputParams` (`shaders/uniforms/output_params.wgsl`).
+    private func outputParams() -> Uniform {
         // XYZ (D65) → linear BT.2020 (ITU-R BT.2020's primaries and white).
         let toBT2020: [Float] = [1.7166512, -0.3556708, -0.2533663,
                                  -0.6666844, 1.6164812, 0.0157685,
@@ -179,11 +183,13 @@ public final class RawDeveloper {
         let scale = 0.2647 * frame.gain * powf(2, exposure)
         var m = [Float](repeating: 0, count: 9)
         for r in 0..<3 { for c in 0..<3 { for k in 0..<3 { m[3 * r + c] += toBT2020[3 * r + k] * frame.cameraToXYZ[3 * k + c] } } }
-        var u = UniformBytes(size: 80)
-        u.put([UInt32(width), UInt32(height), UInt32(outputWidth), UInt32(outputHeight)], at: 0)
-        u.put([UInt32(border), UInt32(border)], at: 16)
-        for c in 0..<3 { u.put([m[c] * scale, m[3 + c] * scale, m[6 + c] * scale, 0], at: 32 + 16 * c) }
-        return u.data
+        var u = Uniform("OutputParams")
+        u.set("in_size", [UInt32(width), UInt32(height)])
+        u.set("out_size", [UInt32(outputWidth), UInt32(outputHeight)])
+        u.set("origin", [UInt32(border), UInt32(border)])
+        // A mat3x3f, column by column, each column padded to four.
+        u.set("to_output", (0..<3).flatMap { c in [m[c] * scale, m[3 + c] * scale, m[6 + c] * scale, 0] })
+        return u
     }
 
     /// Where a frame's sensels come from.
@@ -198,7 +204,7 @@ public final class RawDeveloper {
     /// One dispatch of a frame's work.
     public struct Pass {
         public let kernel: String
-        let uniforms: [Data]
+        let uniforms: [Uniform]
         let textures: [MTLTexture]
         let grid: (Int, Int)
     }
@@ -239,7 +245,7 @@ public final class RawDeveloper {
         var out: [Pass] = []
         // For the names alone, the textures made when first used are not made.
         func made(_ t: @autoclosure () -> MTLTexture) -> MTLTexture { namesOnly ? norm : t() }
-        func add(_ k: String, _ u: Data, _ t: [MTLTexture], _ g: (Int, Int)) { out.append(Pass(kernel: k, uniforms: [u], textures: t, grid: g)) }
+        func add(_ k: String, _ u: Uniform, _ t: [MTLTexture], _ g: (Int, Int)) { out.append(Pass(kernel: k, uniforms: [u], textures: t, grid: g)) }
         let (w, h) = (width, height)
         let base = ingestParams(in: (w, h), out: (w, h))
         let (hw, hh) = (w / 2, h / 2)
@@ -248,19 +254,20 @@ public final class RawDeveloper {
         let packed = optimisations.contains(.packedRCD)
         // A tiled kernel runs 16 × 16 invocations for each tile: 32 × 32 pixels, or 32 × 16 for RCD's discriminators.
         func tiles(_ w: Int, _ h: Int, height: Int = 32) -> (Int, Int) { ((w + 31) / 32 * 16, (h + height - 1) / height * 16) }
-        var unpack = UniformBytes(size: 16)
-        unpack.put([UInt32(w), UInt32(h), UInt32(frame.origin.x), UInt32(frame.origin.y)], at: 0)
+        var unpack = Uniform("Btp2Params")
+        unpack.set("out_size", [UInt32(w), UInt32(h)])
+        unpack.set("origin", [UInt32(frame.origin.x), UInt32(frame.origin.y)])
         switch (input, fused) {
         // The normalisation and the highlight pyramid's first level in one pass, from the frame as it comes
         // (`btp2_normalize_half`, `normalize_half`).
         case (.btp2(let words), true):
-            out.append(Pass(kernel: "btp2_normalize_half", uniforms: [ingestParams(in: (w, h), out: (hw, hh)), unpack.data],
+            out.append(Pass(kernel: "btp2_normalize_half", uniforms: [ingestParams(in: (w, h), out: (hw, hh)), unpack],
                             textures: [words, norm, levels[0]], grid: tiles(w, h)))
         case (.sensels(let texture), true):
             precondition(texture.width >= w && texture.height >= h, "the sensels are smaller than the developed frame")
             add("normalize_half", ingestParams(in: (w, h), out: (hw, hh)), [texture, norm, levels[0]], tiles(w, h))
         case (.btp2(let words), false):
-            add("btp2_mosaic", unpack.data, [words, made(mosaic)], (w, h))
+            add("btp2_mosaic", unpack, [words, made(mosaic)], (w, h))
             add("ingest_normalize", base, [made(mosaic), norm], (w, h))
             add("hilite_half", ingestParams(in: (w, h), out: (hw, hh)), [norm, levels[0]], (hw, hh))
         case (.sensels(let texture), false):
@@ -361,13 +368,13 @@ public final class RawDeveloper {
     public func profile(_ input: Input, luma: MTLTexture?, chroma: MTLTexture?, rounds: Int = 5) throws -> Profile {
         func run(_ body: (MTLComputeCommandEncoder) -> Void) throws -> Double {
             guard let cmd = kernels.queue.makeCommandBuffer(), let enc = cmd.makeComputeCommandEncoder() else {
-                throw OpenGateError.setup("no command encoder")
+                throw SetupError("no command encoder")
             }
             body(enc)
             enc.endEncoding()
             cmd.commit()
             cmd.waitUntilCompleted()
-            if let e = cmd.error { throw OpenGateError.setup("GPU: \(e)") }
+            if let e = cmd.error { throw SetupError("GPU: \(e)") }
             return (cmd.gpuEndTime - cmd.gpuStartTime) * 1000
         }
         let all = passes(input, luma: luma, chroma: chroma)

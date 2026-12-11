@@ -1729,5 +1729,289 @@
       ]
     }
   },
-  "metalVersion": "3.0"
+  "metalVersion": "3.0",
+  "uniforms": {
+    "Btp2Params": {
+      "fields": [
+        {
+          "name": "out_size",
+          "offset": 0,
+          "scalar": "u32",
+          "size": 8
+        },
+        {
+          "name": "origin",
+          "offset": 8,
+          "scalar": "u32",
+          "size": 8
+        }
+      ],
+      "size": 16
+    },
+    "IngestParams": {
+      "fields": [
+        {
+          "name": "in_size",
+          "offset": 0,
+          "scalar": "u32",
+          "size": 8
+        },
+        {
+          "name": "out_size",
+          "offset": 8,
+          "scalar": "u32",
+          "size": 8
+        },
+        {
+          "name": "black",
+          "offset": 16,
+          "scalar": "f32",
+          "size": 16
+        },
+        {
+          "name": "wb",
+          "offset": 32,
+          "scalar": "f32",
+          "size": 16
+        },
+        {
+          "name": "white",
+          "offset": 48,
+          "scalar": "f32",
+          "size": 4
+        },
+        {
+          "name": "clip",
+          "offset": 52,
+          "scalar": "f32",
+          "size": 4
+        },
+        {
+          "name": "desat",
+          "offset": 56,
+          "scalar": "f32",
+          "size": 4
+        },
+        {
+          "name": "_unused",
+          "offset": 60,
+          "scalar": "f32",
+          "size": 4
+        },
+        {
+          "name": "sensor",
+          "offset": 64,
+          "scalar": "u32",
+          "size": 4
+        },
+        {
+          "name": "_p0",
+          "offset": 68,
+          "scalar": "u32",
+          "size": 4
+        },
+        {
+          "name": "_p1",
+          "offset": 72,
+          "scalar": "u32",
+          "size": 4
+        },
+        {
+          "name": "_p2",
+          "offset": 76,
+          "scalar": "u32",
+          "size": 4
+        },
+        {
+          "name": "pattern",
+          "offset": 80,
+          "scalar": "u32",
+          "size": 144
+        }
+      ],
+      "size": 224
+    },
+    "MosaicParams": {
+      "fields": [
+        {
+          "name": "plane_size",
+          "offset": 0,
+          "scalar": "u32",
+          "size": 8
+        },
+        {
+          "name": "origin",
+          "offset": 8,
+          "scalar": "u32",
+          "size": 8
+        },
+        {
+          "name": "out_size",
+          "offset": 16,
+          "scalar": "u32",
+          "size": 8
+        },
+        {
+          "name": "full_scale",
+          "offset": 24,
+          "scalar": "f32",
+          "size": 4
+        },
+        {
+          "name": "out_scale",
+          "offset": 28,
+          "scalar": "f32",
+          "size": 4
+        },
+        {
+          "name": "luma_range",
+          "offset": 32,
+          "scalar": "f32",
+          "size": 8
+        },
+        {
+          "name": "chroma_range",
+          "offset": 40,
+          "scalar": "f32",
+          "size": 8
+        },
+        {
+          "name": "curve_zero",
+          "offset": 48,
+          "scalar": "f32",
+          "size": 4
+        },
+        {
+          "name": "differences",
+          "offset": 52,
+          "scalar": "u32",
+          "size": 4
+        },
+        {
+          "name": "difference_knee",
+          "offset": 56,
+          "scalar": "f32",
+          "size": 4
+        },
+        {
+          "name": "_pad0",
+          "offset": 60,
+          "scalar": "u32",
+          "size": 4
+        }
+      ],
+      "size": 64
+    },
+    "OutputParams": {
+      "fields": [
+        {
+          "name": "in_size",
+          "offset": 0,
+          "scalar": "u32",
+          "size": 8
+        },
+        {
+          "name": "out_size",
+          "offset": 8,
+          "scalar": "u32",
+          "size": 8
+        },
+        {
+          "name": "origin",
+          "offset": 16,
+          "scalar": "u32",
+          "size": 8
+        },
+        {
+          "name": "_pad0",
+          "offset": 24,
+          "scalar": "u32",
+          "size": 4
+        },
+        {
+          "name": "_pad1",
+          "offset": 28,
+          "scalar": "u32",
+          "size": 4
+        },
+        {
+          "name": "to_output",
+          "offset": 32,
+          "scalar": "f32",
+          "size": 48
+        }
+      ],
+      "size": 80
+    },
+    "PreviewParams": {
+      "fields": [
+        {
+          "name": "out_size",
+          "offset": 0,
+          "scalar": "u32",
+          "size": 8
+        },
+        {
+          "name": "preview_size",
+          "offset": 8,
+          "scalar": "u32",
+          "size": 8
+        },
+        {
+          "name": "scale",
+          "offset": 16,
+          "scalar": "u32",
+          "size": 4
+        },
+        {
+          "name": "waves",
+          "offset": 20,
+          "scalar": "u32",
+          "size": 4
+        },
+        {
+          "name": "_pad0",
+          "offset": 24,
+          "scalar": "u32",
+          "size": 4
+        },
+        {
+          "name": "_pad1",
+          "offset": 28,
+          "scalar": "u32",
+          "size": 4
+        }
+      ],
+      "size": 32
+    },
+    "WaveformParams": {
+      "fields": [
+        {
+          "name": "mode",
+          "offset": 0,
+          "scalar": "u32",
+          "size": 4
+        },
+        {
+          "name": "gain",
+          "offset": 4,
+          "scalar": "f32",
+          "size": 4
+        },
+        {
+          "name": "_pad0",
+          "offset": 8,
+          "scalar": "u32",
+          "size": 4
+        },
+        {
+          "name": "_pad1",
+          "offset": 12,
+          "scalar": "u32",
+          "size": 4
+        }
+      ],
+      "size": 16
+    }
+  }
 }

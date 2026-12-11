@@ -6,6 +6,7 @@
 // `CVBufferCopyAttachments` on the phone and from OpenGateLab's `frameNNNN.json` dumps on a Mac.
 
 import Foundation
+import TonalityMetal
 
 public struct Btp2Frame {
     public var width: Int
@@ -33,15 +34,15 @@ public struct Btp2Frame {
 
     public init(width: Int, height: Int, bytesPerRow: Int, attachments: [String: Any]) throws {
         func number(_ key: String) throws -> Float {
-            guard let n = attachments[key] as? NSNumber else { throw OpenGateError.setup("the frame has no \(key)") }
+            guard let n = attachments[key] as? NSNumber else { throw SetupError("the frame has no \(key)") }
             return n.floatValue
         }
         (self.width, self.height, self.bytesPerRow) = (width, height, bytesPerRow)
         guard bytesPerRow * 2 == width * 3, width % 8 == 0 else {
-            throw OpenGateError.setup("\(width) sensels in \(bytesPerRow) bytes a row is not packed 'btp2'")
+            throw SetupError("\(width) sensels in \(bytesPerRow) bytes a row is not packed 'btp2'")
         }
         pattern = Int(try number("ProResRAW_BayerPattern"))
-        guard pattern == 3 else { throw OpenGateError.setup("Bayer pattern \(pattern) has not been checked; only 3 (BGGR) has") }
+        guard pattern == 3 else { throw SetupError("Bayer pattern \(pattern) has not been checked; only 3 (BGGR) has") }
         black = try number("ProResRAW_BlackLevel")
         white = try number("ProResRAW_WhiteLevel")
         gain = try number("ProResRAW_GainFactor")
@@ -49,11 +50,11 @@ public struct Btp2Frame {
         switch attachments["ProResRAW_ColorMatrix"] {
         case let d as Data: matrix = d
         case let d as [String: Any]:
-            guard let hex = d["hex"] as? String, let bytes = Data(hex: hex) else { throw OpenGateError.setup("bad colour matrix") }
+            guard let hex = d["hex"] as? String, let bytes = Data(hex: hex) else { throw SetupError("bad colour matrix") }
             matrix = bytes
-        default: throw OpenGateError.setup("the frame has no ProResRAW_ColorMatrix")
+        default: throw SetupError("the frame has no ProResRAW_ColorMatrix")
         }
-        guard matrix.count == 36 else { throw OpenGateError.setup("the colour matrix is \(matrix.count) bytes, not 36") }
+        guard matrix.count == 36 else { throw SetupError("the colour matrix is \(matrix.count) bytes, not 36") }
         cameraToXYZ = (0..<9).map { k in
             Float(bitPattern: matrix.subdata(in: (4 * k)..<(4 * k + 4)).withUnsafeBytes { $0.loadUnaligned(as: UInt32.self) }.littleEndian)
         }
@@ -62,8 +63,8 @@ public struct Btp2Frame {
     /// A frame described by its values alone: a take's mosaic, unpacked (MosaicCodec.swift), whose sensels are
     /// `black`…`white` (16 times the camera's levels).
     public init(width: Int, height: Int, pattern: Int, black: Float, white: Float, cameraToXYZ: [Float], gain: Float) throws {
-        guard pattern == 3 else { throw OpenGateError.setup("Bayer pattern \(pattern) has not been checked; only 3 (BGGR) has") }
-        guard cameraToXYZ.count == 9 else { throw OpenGateError.setup("the colour matrix has \(cameraToXYZ.count) values, not 9") }
+        guard pattern == 3 else { throw SetupError("Bayer pattern \(pattern) has not been checked; only 3 (BGGR) has") }
+        guard cameraToXYZ.count == 9 else { throw SetupError("the colour matrix has \(cameraToXYZ.count) values, not 9") }
         (self.width, self.height, bytesPerRow) = (width, height, width * 3 / 2)
         (self.pattern, self.black, self.white, self.cameraToXYZ, self.gain) = (pattern, black, white, cameraToXYZ, gain)
     }
@@ -72,7 +73,7 @@ public struct Btp2Frame {
     public init(dumpDescription json: Data) throws {
         guard let d = try JSONSerialization.jsonObject(with: json) as? [String: Any],
               let w = d["width"] as? Int, let h = d["height"] as? Int, let bpr = d["bytesPerRow"] as? Int,
-              let att = d["attachments"] as? [String: Any] else { throw OpenGateError.setup("not an OpenGateLab frame description") }
+              let att = d["attachments"] as? [String: Any] else { throw SetupError("not an OpenGateLab frame description") }
         var merged = (att["propagate"] as? [String: Any]) ?? [:]
         for (k, v) in (att["doNotPropagate"] as? [String: Any]) ?? [:] { merged[k] = v }
         try self.init(width: w, height: h, bytesPerRow: bpr, attachments: merged)

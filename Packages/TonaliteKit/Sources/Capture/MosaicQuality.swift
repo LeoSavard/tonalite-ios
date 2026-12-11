@@ -11,6 +11,9 @@ import AVFoundation
 import CoreVideo
 import Foundation
 import Metal
+import NLEVideo
+import TonalityMetal
+import TonalityRaw
 
 public enum MosaicQuality {
     public static let folder = "ref"
@@ -66,7 +69,7 @@ public enum MosaicQuality {
     public static func run(kernels: Kernels, take: URL, stills: Int = 1, progress: (Int, Int) -> Bool = { _, _ in true }) throws -> [String: Any] {
         let layout = try MosaicLayout.read(take)
         let refs = references(take)
-        guard let first = refs.first else { throw OpenGateError.setup("no reference frames in \(take.lastPathComponent)") }
+        guard let first = refs.first else { throw SetupError("no reference frames in \(take.lastPathComponent)") }
         let device = kernels.device
         let direct = try RawDeveloper(kernels: kernels, frame: first.frame)
         var scaled = first.frame
@@ -76,15 +79,15 @@ public enum MosaicQuality {
         let (ow, oh) = (direct.outputWidth, direct.outputHeight)
         let outDirect = try HLG.makeBuffer(width: ow, height: oh, chroma: .c422)
         let outMosaic = try HLG.makeBuffer(width: ow, height: oh, chroma: .c422)
-        let planesDirect = try HLG.planes(of: outDirect, device: device)
-        let planesMosaic = try HLG.planes(of: outMosaic, device: device)
+        let planesDirect = try Biplanar.planes(of: outDirect, device: device)
+        let planesMosaic = try Biplanar.planes(of: outMosaic, device: device)
         let words = try texture(device, .r32Uint, first.frame.wordsPerRow, first.frame.height, private: false)
         let sensels = try texture(device, .r16Uint, viaMosaic.width, viaMosaic.height, private: true)
         let unpack = layout.params(origin: first.frame.origin, outSize: (viaMosaic.width, viaMosaic.height))
 
         let asset = AVURLAsset(url: take.appendingPathComponent(MosaicLayout.movieName))
         guard let track = try awaitValue({ try await asset.loadTracks(withMediaType: .video) }).first else {
-            throw OpenGateError.setup("\(MosaicLayout.movieName) has no video")
+            throw SetupError("\(MosaicLayout.movieName) has no video")
         }
         let reader = try AVAssetReader(asset: asset)
         let out = AVAssetReaderTrackOutput(track: track, outputSettings: [
@@ -94,7 +97,7 @@ public enum MosaicQuality {
         ])
         out.alwaysCopiesSampleData = false
         reader.add(out)
-        guard reader.startReading() else { throw OpenGateError.setup("reader: \(String(describing: reader.error))") }
+        guard reader.startReading() else { throw SetupError("reader: \(String(describing: reader.error))") }
 
         let half = 0.5 / Double(layout.fps)
         var next = 0, firstPts: CMTime?
@@ -123,8 +126,8 @@ public enum MosaicQuality {
             var f = ref.frame
             (f.black, f.white) = (scaled.black, scaled.white)
             viaMosaic.frame = f
-            let src = try HLG.planes(of: pb, device: device)
-            guard let cmd = kernels.queue.makeCommandBuffer() else { throw OpenGateError.setup("no command buffer") }
+            let src = try Biplanar.planes(of: pb, device: device)
+            guard let cmd = kernels.queue.makeCommandBuffer() else { throw SetupError("no command buffer") }
             direct.encode(cmd, .btp2(words), luma: planesDirect.luma, chroma: planesDirect.chroma)
             if let enc = cmd.makeComputeCommandEncoder() {
                 kernels.dispatch("mosaic_unpack", enc, uniforms: [unpack], textures: [src.luma, src.chroma, sensels], grid: layout.planeSize)
@@ -139,7 +142,7 @@ public enum MosaicQuality {
             #endif
             cmd.commit()
             cmd.waitUntilCompleted()
-            if let e = cmd.error { throw OpenGateError.setup("GPU: \(e)") }
+            if let e = cmd.error { throw SetupError("GPU: \(e)") }
             var r = compare(outDirect, outMosaic)
             r["n"] = ref.n
             r["t"] = ref.t
@@ -234,7 +237,7 @@ public enum MosaicQuality {
         #else
         d.storageMode = p ? .private : .shared
         #endif
-        guard let t = device.makeTexture(descriptor: d) else { throw OpenGateError.setup("no \(w)×\(h) texture") }
+        guard let t = device.makeTexture(descriptor: d) else { throw SetupError("no \(w)×\(h) texture") }
         return t
     }
 }

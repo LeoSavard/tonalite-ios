@@ -61,7 +61,10 @@ import CoreVideo
 import Foundation
 import ImageIO
 import Metal
-import OpenGateKit
+import NLECapture
+import NLEVideo
+import TonalityMetal
+import TonalityRaw
 import UniformTypeIdentifiers
 
 func fail(_ s: String) -> Never {
@@ -192,7 +195,7 @@ func fill(_ t: MTLTexture, _ bytes: Data, _ f: Btp2Frame) -> RawDeveloper.Input 
 func develop(_ dev: RawDeveloper, _ texture: MTLTexture, _ bytes: Data, into pb: CVPixelBuffer) -> Double {
     let input = fill(texture, bytes, dev.frame)
     let planes: (luma: MTLTexture, chroma: MTLTexture)
-    do { planes = try HLG.planes(of: pb, device: device) } catch { fail("\(error)") }
+    do { planes = try Biplanar.planes(of: pb, device: device) } catch { fail("\(error)") }
     guard let cmd = kernels.queue.makeCommandBuffer() else { fail("no command buffer") }
     dev.encode(cmd, input, luma: planes.luma, chroma: planes.chroma)
     // The planes are the IOSurface's: bring the GPU's writes back to it.
@@ -239,7 +242,7 @@ case "profile":
     let dev = developer(args[2])
     let input = load(args[1], dev)
     let planes: (luma: MTLTexture, chroma: MTLTexture)
-    do { planes = try HLG.planes(of: makeBuffer(dev.outputWidth, dev.outputHeight), device: device) } catch { fail("\(error)") }
+    do { planes = try Biplanar.planes(of: makeBuffer(dev.outputWidth, dev.outputHeight), device: device) } catch { fail("\(error)") }
     let p: RawDeveloper.Profile
     do { p = try dev.profile(input, luma: planes.luma, chroma: planes.chroma) } catch { fail("\(error)") }
     func row(_ name: String, _ text: String) { print(name.padding(toLength: 18, withPad: " ", startingAt: 0) + text) }
@@ -330,7 +333,7 @@ case "mosaic":
         dev2.exposure = exposure
     } catch { fail("\(error)") }
     let src: (luma: MTLTexture, chroma: MTLTexture), dst: (luma: MTLTexture, chroma: MTLTexture)
-    do { src = try HLG.planes(of: packed, device: device); dst = try HLG.planes(of: viaMosaic, device: device) } catch { fail("\(error)") }
+    do { src = try Biplanar.planes(of: packed, device: device); dst = try Biplanar.planes(of: viaMosaic, device: device) } catch { fail("\(error)") }
     guard let cmd = kernels.queue.makeCommandBuffer() else { fail("no command buffer") }
     packer.encode(cmd, words: words, luma: src.luma, chroma: src.chroma)
     guard let enc = cmd.makeComputeCommandEncoder() else { fail("no encoder") }
@@ -416,7 +419,7 @@ case "preview":
     let planes: (luma: MTLTexture, chroma: MTLTexture)
     do {
         preview = try LivePreview(kernels: kernels, outputWidth: dev.outputWidth, outputHeight: dev.outputHeight)
-        planes = try HLG.planes(of: pb, device: device)
+        planes = try Biplanar.planes(of: pb, device: device)
     } catch { fail("\(error)") }
     preview.mode = waveformMode
     // Each image read back as it is, half floats, and written as a PNG in the colour space its layer would have.
@@ -521,7 +524,7 @@ case "mosaic-take":
         do {
             guard case .btp2(let w) = fill(words, bytes, dev.frame) else { fail("mosaic-take reads 'btp2' frames, not --sensels") }
             let pb = try writer.makeBuffer()
-            let planes = try HLG.planes(of: pb, device: device)
+            let planes = try Biplanar.planes(of: pb, device: device)
             guard let cmd = kernels.queue.makeCommandBuffer() else { fail("no command buffer") }
             packer.encode(cmd, words: w, luma: planes.luma, chroma: planes.chroma)
             if let blit = cmd.makeBlitCommandEncoder() {

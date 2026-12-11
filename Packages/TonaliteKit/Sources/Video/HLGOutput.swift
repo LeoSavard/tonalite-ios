@@ -10,31 +10,8 @@ import CoreImage
 import CoreVideo
 import Foundation
 import ImageIO
-import Metal
+import TonalityMetal
 import VideoToolbox
-
-/// The output's chroma layout: which biplanar buffer it fills, and which output kernel writes it.
-public enum Chroma: String, CaseIterable, Codable, Sendable {
-    case c420 = "4:2:0", c422 = "4:2:2", c444 = "4:4:4"
-
-    /// P010, P210 and P410, in Core Video's names `x420`, `x422`, `x444`: each value in the top ten bits of 16.
-    public var pixelFormat: OSType {
-        switch self {
-        case .c420: return kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange
-        case .c422: return kCVPixelFormatType_422YpCbCr10BiPlanarVideoRange
-        case .c444: return kCVPixelFormatType_444YpCbCr10BiPlanarVideoRange
-        }
-    }
-
-    /// The output kernels' names end in it: `hlg_p010`, `rcd_hlg_p210`.
-    public var kernelSuffix: String {
-        switch self {
-        case .c420: return "p010"
-        case .c422: return "p210"
-        case .c444: return "p410"
-        }
-    }
-}
 
 /// What the hardware encodes the developed frames into.
 public enum Codec: String, CaseIterable, Codable, Sendable {
@@ -144,7 +121,7 @@ public enum HLG {
     public static func makeBuffer(width: Int, height: Int, chroma: Chroma = .c420) throws -> CVPixelBuffer {
         var pb: CVPixelBuffer?
         CVPixelBufferCreate(nil, width, height, chroma.pixelFormat, bufferAttributes(width: width, height: height, chroma: chroma) as CFDictionary, &pb)
-        guard let pb else { throw OpenGateError.setup("no \(width)×\(height) \(chroma.rawValue) buffer") }
+        guard let pb else { throw SetupError("no \(width)×\(height) \(chroma.rawValue) buffer") }
         tag(pb)
         return pb
     }
@@ -167,30 +144,6 @@ public enum HLG {
         CVBufferSetAttachment(pb, kCVImageBufferTransferFunctionKey, kCVImageBufferTransferFunction_ITU_R_2100_HLG, .shouldPropagate)
         CVBufferSetAttachment(pb, kCVImageBufferYCbCrMatrixKey, kCVImageBufferYCbCrMatrix_ITU_R_2020, .shouldPropagate)
     }
-
-    /// The buffer's luma and chroma planes as textures the output kernel writes (`r16Uint`, `rg16Uint`).
-    public static func planes(of pb: CVPixelBuffer, device: MTLDevice) throws -> (luma: MTLTexture, chroma: MTLTexture) {
-        guard let surface = CVPixelBufferGetIOSurface(pb)?.takeUnretainedValue() else {
-            throw OpenGateError.setup("the pixel buffer has no IOSurface")
-        }
-        func plane(_ p: Int, _ format: MTLPixelFormat) throws -> MTLTexture {
-            let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: CVPixelBufferGetWidthOfPlane(pb, p),
-                                                             height: CVPixelBufferGetHeightOfPlane(pb, p), mipmapped: false)
-            d.usage = [.shaderWrite, .shaderRead]
-            d.storageMode = surfaceStorage
-            guard let t = device.makeTexture(descriptor: d, iosurface: surface, plane: p) else {
-                throw OpenGateError.setup("cannot bind plane \(p) of the pixel buffer")
-            }
-            return t
-        }
-        return (try plane(0, .r16Uint), try plane(1, .rg16Uint))
-    }
-
-    #if os(macOS)
-    static let surfaceStorage = MTLStorageMode.managed
-    #else
-    static let surfaceStorage = MTLStorageMode.shared
-    #endif
 
     /// A still for looking at: HEIC with the HLG picture as it is (HDR where the viewer shows it), and an 8-bit
     /// sRGB PNG tone-mapped by Core Image to standard range; turned `rotation` degrees clockwise.
@@ -269,7 +222,7 @@ public final class HLGMovieWriter {
             settings[AVVideoCompressionPropertiesKey] = compression
         }
         guard writer.canApply(outputSettings: settings, forMediaType: .video) else {
-            throw OpenGateError.setup("the writer refuses \(format.codec.label) at \(width)×\(height)")
+            throw SetupError("the writer refuses \(format.codec.label) at \(width)×\(height)")
         }
         videoSettings = settings
         self.notes = notes
@@ -278,7 +231,7 @@ public final class HLGMovieWriter {
         input.transform = HLG.rotation(degrees: rotation, width: width, height: height)
         adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input,
                                                        sourcePixelBufferAttributes: HLG.bufferAttributes(width: width, height: height, chroma: format.codec.chroma))
-        guard writer.canAdd(input) else { throw OpenGateError.setup("the writer refuses \(format.codec.label) at \(width)×\(height)") }
+        guard writer.canAdd(input) else { throw SetupError("the writer refuses \(format.codec.label) at \(width)×\(height)") }
         writer.add(input)
         if format.audio != .none {
             let audioSettings: [String: Any] = format.audio == .aac
@@ -286,17 +239,17 @@ public final class HLGMovieWriter {
                 : [AVFormatIDKey: kAudioFormatLinearPCM, AVNumberOfChannelsKey: 2, AVSampleRateKey: 48_000, AVLinearPCMBitDepthKey: 24,
                    AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: false, AVLinearPCMIsNonInterleaved: false]
             guard writer.canApply(outputSettings: audioSettings, forMediaType: .audio) else {
-                throw OpenGateError.setup("the writer refuses \(format.audio.rawValue) sound")
+                throw SetupError("the writer refuses \(format.audio.rawValue) sound")
             }
             let a = AVAssetWriterInput(mediaType: .audio, outputSettings: audioSettings)
             a.expectsMediaDataInRealTime = realTime
-            guard writer.canAdd(a) else { throw OpenGateError.setup("the writer refuses \(format.audio.rawValue) sound") }
+            guard writer.canAdd(a) else { throw SetupError("the writer refuses \(format.audio.rawValue) sound") }
             writer.add(a)
             audioInput = a
         } else {
             audioInput = nil
         }
-        guard writer.startWriting() else { throw OpenGateError.setup("writer: \(String(describing: writer.error))") }
+        guard writer.startWriting() else { throw SetupError("writer: \(String(describing: writer.error))") }
     }
 
     /// The writer's state, for the log: unknown, writing, completed, failed or cancelled.
@@ -315,10 +268,10 @@ public final class HLGMovieWriter {
 
     /// A buffer from the writer's pool, tagged HLG (unless the writer is not `hlg`).
     public func makeBuffer() throws -> CVPixelBuffer {
-        guard let pool = adaptor.pixelBufferPool else { throw OpenGateError.setup("writer: no pool (\(String(describing: writer.error)))") }
+        guard let pool = adaptor.pixelBufferPool else { throw SetupError("writer: no pool (\(String(describing: writer.error)))") }
         var pb: CVPixelBuffer?
         CVPixelBufferPoolCreatePixelBuffer(nil, pool, &pb)
-        guard let pb else { throw OpenGateError.setup("writer: the pool gave no buffer") }
+        guard let pb else { throw SetupError("writer: the pool gave no buffer") }
         if hlg { HLG.tag(pb) }
         return pb
     }
@@ -353,11 +306,11 @@ public final class HLGMovieWriter {
     /// Appends frame `index` of an offline render, waiting for the encoder.
     public func append(_ pb: CVPixelBuffer, index: Int) throws {
         while !input.isReadyForMoreMediaData {
-            if writer.status == .failed { throw OpenGateError.setup("writer: \(String(describing: writer.error))") }
+            if writer.status == .failed { throw SetupError("writer: \(String(describing: writer.error))") }
             Thread.sleep(forTimeInterval: 0.002)
         }
         guard append(pb, at: CMTime(value: CMTimeValue(index), timescale: CMTimeScale(fps))) else {
-            throw OpenGateError.setup("writer: \(String(describing: writer.error))")
+            throw SetupError("writer: \(String(describing: writer.error))")
         }
     }
 
@@ -389,11 +342,11 @@ public final class HLGMovieWriter {
     /// Appends sound in an offline render, waiting for the writer, up to `timeout` seconds; false if it would not take it.
     public func appendAudioWaiting(_ sb: CMSampleBuffer, timeout: Double = 10) throws -> Bool {
         guard let a = audioInput else { return false }
-        guard started else { throw OpenGateError.setup("sound given before the movie began (begin(at:) first)") }
-        guard !audioFinished else { throw OpenGateError.setup("sound given after it was finished") }
+        guard started else { throw SetupError("sound given before the movie began (begin(at:) first)") }
+        guard !audioFinished else { throw SetupError("sound given after it was finished") }
         let limit = Date().addingTimeInterval(timeout)
         while !a.isReadyForMoreMediaData {
-            if writer.status == .failed { throw OpenGateError.setup("writer: \(String(describing: writer.error))") }
+            if writer.status == .failed { throw SetupError("writer: \(String(describing: writer.error))") }
             if Date() > limit { return false }
             Thread.sleep(forTimeInterval: 0.002)
         }
@@ -406,6 +359,6 @@ public final class HLGMovieWriter {
         let done = DispatchSemaphore(value: 0)
         writer.finishWriting { done.signal() }
         done.wait()
-        if writer.status != .completed { throw OpenGateError.setup("writer: \(String(describing: writer.error))") }
+        if writer.status != .completed { throw SetupError("writer: \(String(describing: writer.error))") }
     }
 }

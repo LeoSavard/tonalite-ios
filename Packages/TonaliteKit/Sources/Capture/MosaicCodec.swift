@@ -18,6 +18,9 @@ import AVFoundation
 import CoreVideo
 import Foundation
 import Metal
+import NLEVideo
+import TonalityMetal
+import TonalityRaw
 
 /// What a take's chroma plane holds (mosaic_pack.wgsl).
 public enum MosaicChroma: String, Codable, Sendable, CaseIterable {
@@ -121,19 +124,21 @@ public struct MosaicLayout: Codable, Sendable, Equatable {
         try e.encode(self).write(to: take.appendingPathComponent(Self.fileName))
     }
 
-    /// `MosaicParams` (64 bytes; `shaders/uniforms/mosaic_params.wgsl`): for packing as they are; for unpacking, the
-    /// sensel written first (`Btp2Frame.origin`) and the size written (the developed frame's).
-    public func params(origin: (Int, Int) = (0, 0), outSize: (Int, Int) = (0, 0)) -> Data {
-        var u = UniformBytes(size: 64)
-        let p = planeSize
-        u.put([UInt32(p.width), UInt32(p.height), UInt32(origin.0), UInt32(origin.1), UInt32(outSize.0), UInt32(outSize.1)], at: 0)
-        u.put([fullScale, developScale], at: 24)
-        u.put(lumaRange, at: 32)
-        u.put(chromaRange, at: 40)
-        u.put([zero], at: 48)
-        u.put([UInt32(chromaPacking == .differences ? 1 : 0)], at: 52)
-        u.put([differenceKnee ?? 0], at: 56)
-        return u.data
+    /// `MosaicParams` (`shaders/uniforms/mosaic_params.wgsl`): for packing as they are; for unpacking, the sensel
+    /// written first (`Btp2Frame.origin`) and the size written (the developed frame's).
+    public func params(origin: (Int, Int) = (0, 0), outSize: (Int, Int) = (0, 0)) -> Uniform {
+        var u = Uniform("MosaicParams")
+        u.set("plane_size", [UInt32(planeSize.width), UInt32(planeSize.height)])
+        u.set("origin", [UInt32(origin.0), UInt32(origin.1)])
+        u.set("out_size", [UInt32(outSize.0), UInt32(outSize.1)])
+        u.set("full_scale", fullScale)
+        u.set("out_scale", developScale)
+        u.set("luma_range", lumaRange)
+        u.set("chroma_range", chromaRange)
+        u.set("curve_zero", zero)
+        u.set("differences", UInt32(chromaPacking == .differences ? 1 : 0))
+        u.set("difference_knee", differenceKnee ?? 0)
+        return u
     }
 
     /// The format the capture stage's movie is written in.
@@ -200,7 +205,7 @@ public final class MosaicFrameLog {
 public final class MosaicPacker {
     public let kernels: Kernels
     public let layout: MosaicLayout
-    private let params: Data
+    private let params: Uniform
     public static let kernelNames = ["mosaic_pack"]
 
     public init(kernels: Kernels, layout: MosaicLayout) {
@@ -208,7 +213,7 @@ public final class MosaicPacker {
         params = layout.params()
     }
 
-    /// `words`: the frame's rows as 32-bit words (`r32Uint`); `luma`, `chroma`: the buffer's planes (HLG.planes).
+    /// `words`: the frame's rows as 32-bit words (`r32Uint`); `luma`, `chroma`: the buffer's planes (Biplanar.planes).
     public func encode(_ cmd: MTLCommandBuffer, words: MTLTexture, luma: MTLTexture, chroma: MTLTexture) {
         precondition(luma.width == layout.movieWidth && luma.height == layout.movieHeight, "the luma plane is not the mosaic's size")
         guard let enc = cmd.makeComputeCommandEncoder() else { return }
@@ -306,7 +311,7 @@ public final class MosaicDevelop {
         let t0 = Date()
         let asset = AVURLAsset(url: take.appendingPathComponent(MosaicLayout.movieName))
         guard let videoTrack = try awaitValue({ try await asset.loadTracks(withMediaType: .video) }).first else {
-            throw OpenGateError.setup("\(MosaicLayout.movieName) has no video")
+            throw SetupError("\(MosaicLayout.movieName) has no video")
         }
         let audioTrack = try awaitValue({ try await asset.loadTracks(withMediaType: .audio) }).first
         let duration = try awaitValue({ try await asset.load(.duration) })
@@ -318,7 +323,7 @@ public final class MosaicDevelop {
             kCVPixelBufferIOSurfacePropertiesKey as String: [String: Any](),
         ])
         videoOut.alwaysCopiesSampleData = false
-        guard video.canAdd(videoOut) else { throw OpenGateError.setup("the reader refuses the mosaic's video") }
+        guard video.canAdd(videoOut) else { throw SetupError("the reader refuses the mosaic's video") }
         video.add(videoOut)
         // The sound has a reader of its own, so that each is read at its own pace.
         var sound: (AVAssetReader, AVAssetReaderTrackOutput)?
@@ -330,7 +335,7 @@ public final class MosaicDevelop {
                 sound = (r, o)
             }
         }
-        guard video.startReading() else { throw OpenGateError.setup("reader: \(String(describing: video.error))") }
+        guard video.startReading() else { throw SetupError("reader: \(String(describing: video.error))") }
         if let (r, _) = sound, !r.startReading() { sound = nil }
 
         var format = asked
@@ -388,13 +393,13 @@ public final class MosaicDevelop {
             var ms = 0.0
             do {
                 dev.frame = try description(at: t)
-                let src = try HLG.planes(of: pb, device: kernels.device)
+                let src = try Biplanar.planes(of: pb, device: kernels.device)
                 let out = try writer.makeBuffer()
-                let dst = try HLG.planes(of: out, device: kernels.device)
+                let dst = try Biplanar.planes(of: out, device: kernels.device)
                 // A frame the GPU fails is tried once more; a refusal (the app in the background) stops the develop.
                 for attempt in 0..<2 {
                     guard let cmd = kernels.queue.makeCommandBuffer(), let enc = cmd.makeComputeCommandEncoder() else {
-                        throw OpenGateError.setup("no command buffer")
+                        throw SetupError("no command buffer")
                     }
                     kernels.dispatch("mosaic_unpack", enc, uniforms: [unpack], textures: [src.luma, src.chroma, sensels],
                                      grid: layout.planeSize)
@@ -410,7 +415,7 @@ public final class MosaicDevelop {
                     if let code = (cmd.error as NSError?)?.code, code == MTLCommandBufferError.notPermitted.rawValue {
                         throw Stop.gpuRefused(e)
                     }
-                    if attempt == 1 { throw OpenGateError.setup("GPU: \(e)") }
+                    if attempt == 1 { throw SetupError("GPU: \(e)") }
                     notes.append("frame \(p.frame): the GPU failed once (\(e))")
                 }
                 gpuMs.append(ms)
@@ -422,12 +427,12 @@ public final class MosaicDevelop {
                 try feedAudio(upTo: lead)
                 let waitLimit = Date().addingTimeInterval(60)
                 while !writer.isReady {
-                    if writer.status == "failed" { throw OpenGateError.setup("writer: \(String(describing: writer.error))") }
-                    if Date() > waitLimit { throw OpenGateError.setup("the writer took no frame for 60 s") }
+                    if writer.status == "failed" { throw SetupError("writer: \(String(describing: writer.error))") }
+                    if Date() > waitLimit { throw SetupError("the writer took no frame for 60 s") }
                     try feedAudio(upTo: lead)
                     Thread.sleep(forTimeInterval: 0.002)
                 }
-                guard writer.append(out, at: pts) else { throw OpenGateError.setup("writer: \(String(describing: writer.error))") }
+                guard writer.append(out, at: pts) else { throw SetupError("writer: \(String(describing: writer.error))") }
             } catch {
                 throw fail(error)
             }
@@ -439,8 +444,8 @@ public final class MosaicDevelop {
             if let f = recent.first, now > f.0 { p.fps = Double(p.frame - f.1) / now.timeIntervalSince(f.0) }
             if p.frame % 5 == 1 || p.frame == p.frames, !progress(p) { throw fail(Stop.cancelled) }
         }
-        if video.status == .failed { throw fail(OpenGateError.setup("reader: \(String(describing: video.error))")) }
-        if p.frame == 0 { throw fail(OpenGateError.setup("no frame decoded")) }
+        if video.status == .failed { throw fail(SetupError("reader: \(String(describing: video.error))")) }
+        if p.frame == 0 { throw fail(SetupError("no frame decoded")) }
         writer.finishVideo()
         // The rest of the sound, now that no frame waits for it.
         do {
@@ -477,7 +482,7 @@ public final class MosaicDevelop {
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r16Uint, width: w, height: h, mipmapped: false)
         d.usage = [.shaderRead, .shaderWrite]
         d.storageMode = .private
-        guard let t = device.makeTexture(descriptor: d) else { throw OpenGateError.setup("no \(w)×\(h) texture") }
+        guard let t = device.makeTexture(descriptor: d) else { throw SetupError("no \(w)×\(h) texture") }
         return t
     }
 }
