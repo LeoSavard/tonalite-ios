@@ -18,7 +18,7 @@
 //                          proRes4444|proRes4444XQ] [--speed] [--keyframes seconds]
 //       'btp2' frames on standard input (bytesPerRow × height bytes each, described by the JSON) → HLG in that codec
 //       (HEVC Main 10 by default; --speed puts the HEVC encoder's speed before its quality), then the movie's tracks
-//   opengate-develop mosaic <frameNNNN.data.bin> <frameNNNN.json> <out>
+//   opengate-develop mosaic <frameNNNN.data.bin> <frameNNNN.json> <out> [--red-blue values|differences]
 //       the capture and develop stages' GPU work without the codec (MosaicCodec.swift): the frame packed as the
 //       recorder packs it, unpacked, developed, and compared with the frame developed as it comes; <out>-direct.png and
 //       <out>-mosaic.png
@@ -26,6 +26,7 @@
 //       a take of the mosaic recorded with reference frames (MosaicQuality.swift): each reference developed as it is
 //       and from the decoded movie, compared; quality.json and HEIC stills into the take (--stills n: the first n pairs)
 //   opengate-develop mosaic-take <frameNNNN.json> <take folder> [--codec proRes422HQ] [--mbps 400] [--fps 30] [--every n]
+//                                [--red-blue values|differences]
 //       'btp2' frames on standard input → a take of the mosaic as the phone's capture stage writes it (mosaic.mov,
 //       mosaic.json, mosaic-frames.jsonl), every nth frame also kept as a reference (1 by default); on a Mac, whose
 //       encoders lack HEVC 4:2:2, ProRes 422 HQ by default
@@ -37,6 +38,8 @@
 // starts in the wrong place and comes out in false colours:
 //   for f in frame0000 frame0030; do head -c $((6336 * 3024)) $f.data.bin; done | opengate-develop movie …
 //
+// --red-blue: what the mosaic's chroma plane holds (MosaicChroma): red and blue (the default), or their differences
+// from their greens.
 // --half pyramid,rcd,mosaic|all: those intermediates in 16-bit floats (RawDeveloper.HalfFloats), for comparison.
 //
 // --schedule passes|tiles: Tonalité's ingest as its own passes, or (the default) in fewer passes that work a tile at a
@@ -121,6 +124,10 @@ let chroma: Chroma = option("--chroma").map { s in
     guard let c = Chroma(rawValue: s) else { fail("--chroma takes 4:2:0, 4:2:2 or 4:4:4") }
     return c
 } ?? .c420
+let redBlue: MosaicChroma = option("--red-blue").map { s in
+    guard let c = MosaicChroma(rawValue: s) else { fail("--red-blue takes values or differences") }
+    return c
+} ?? .values
 let waveformMode: LivePreview.WaveformMode = option("--waveform").map { s in
     switch s {
     case "luma": return .luma
@@ -301,7 +308,7 @@ case "mosaic":
     let direct = makeBuffer(dev.outputWidth, dev.outputHeight)
     let gpuDirect = develop(dev, words, bytes, into: direct)
     // The capture stage: packed into a 4:2:2 buffer half as tall as the sensor.
-    let layout = MosaicLayout(frame: dev.frame, fps: fps, rotation: 0, codec: .hevc422, bitsPerSecond: 0)
+    let layout = MosaicLayout(frame: dev.frame, fps: fps, rotation: 0, codec: .hevc422, bitsPerSecond: 0, chroma: redBlue)
     let packer = MosaicPacker(kernels: kernels, layout: layout)
     let packed: CVPixelBuffer, sensels: MTLTexture
     do { packed = try HLG.makeBuffer(width: layout.movieWidth, height: layout.movieHeight, chroma: .c422) } catch { fail("\(error)") }
@@ -493,7 +500,8 @@ case "mosaic-take":
     var format = movieFormat
     if !codecGiven { format.codec = .proRes422HQ }
     format.bitsPerSecond = Int(mbps * 1e6)
-    let layout = MosaicLayout(frame: dev.frame, fps: fps, rotation: rotate, codec: format.codec, bitsPerSecond: format.bitsPerSecond)
+    let layout = MosaicLayout(frame: dev.frame, fps: fps, rotation: rotate, codec: format.codec, bitsPerSecond: format.bitsPerSecond,
+                              chroma: redBlue)
     let packer = MosaicPacker(kernels: kernels, layout: layout)
     let writer: HLGMovieWriter
     do {

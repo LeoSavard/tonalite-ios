@@ -5,8 +5,8 @@
 // develop 30 frames a second, so the recorder can keep the sensor's mosaic instead, in two stages:
 //
 //   capture   each 'btp2' frame's four Bayer planes packed into a 4:2:2 10-bit buffer half as tall as the sensor
-//             (mosaic_pack.wgsl: luma the two greens side by side, chroma red and blue, each sensel through a square
-//             root), encoded by the hardware HEVC encoder, with the sound, into the take's `mosaic.mov`; beside it
+//             (mosaic_pack.wgsl: luma the two greens side by side, chroma red and blue, or their differences from
+//             their greens, each sensel through a square root), encoded by the hardware HEVC encoder, with the sound, into the take's `mosaic.mov`; beside it
 //             `mosaic.json` (`MosaicLayout`) and each frame's gain and colour matrix (`mosaic-frames.jsonl`).
 //   develop   when the user chooses, on the phone: the movie decoded, each frame unpacked (mosaic_unpack.wgsl) into
 //             the sensels the RAW ingest reads, developed by `RawDeveloper` at its full precision, and written as HLG
@@ -19,10 +19,20 @@ import CoreVideo
 import Foundation
 import Metal
 
+/// What a take's chroma plane holds (mosaic_pack.wgsl).
+public enum MosaicChroma: String, Codable, Sendable, CaseIterable {
+    /// Red and blue, each through the curve: every take before version 3.
+    case values
+    /// Each as its difference from its four greens' codes, as JPEG XS and CineForm RAW decorrelate a mosaic: a lab
+    /// setting until the phone's HEVC has measured it (docs/research/OPEN-GATE.md, "12 bits in 10: the curve").
+    case differences
+}
+
 /// How a take's mosaic is packed into its movie: `mosaic.json`, beside it.
 public struct MosaicLayout: Codable, Sendable, Equatable {
-    /// 2 since the curve has its zero (`curveZero`); a version 1 take's is 0.
-    public var version = 2
+    /// 3 since the chroma plane may hold differences (`chroma`); 2 since the curve has its zero (`curveZero`), a
+    /// version 1 take's being 0.
+    public var version = 3
     /// The sensor's frame: 4224 × 3024 for the main camera.
     public var sensorWidth: Int
     public var sensorHeight: Int
@@ -37,7 +47,13 @@ public struct MosaicLayout: Codable, Sendable, Equatable {
     public var curveZero: Float?
     /// The 10-bit codes for `zero` and for `fullScale`: video range, which the encoder keeps clear of its limits.
     public var lumaRange: [Float] = [64, 940]
+    /// The same for red and blue; holding differences, the codes they fill, their middle for none.
     public var chromaRange: [Float] = [64, 960]
+    /// What the chroma plane holds: absent (`values`) before version 3.
+    public var chroma: MosaicChroma?
+    /// Holding differences: how many of the luma plane's codes either way they are kept as they are; beyond, they
+    /// are squeezed so that the largest there can be reaches `chromaRange`'s ends, and none is clipped.
+    public var differenceKnee: Float?
     /// What the develop multiplies the sensels by: 16 puts the camera's 16 and 4095 at 256 and 65520, the clean
     /// decoder's scale, keeping the fractions the curve gives back.
     public var developScale: Float = 16
@@ -49,8 +65,22 @@ public struct MosaicLayout: Codable, Sendable, Equatable {
     public var movieHeight: Int
     public var codec: String
     public var bitsPerSecond: Int
-    public var packing = "4:2:2 10-bit video range; luma: green of the even rows | green of the odd rows; chroma: (red, blue); "
+    public var packing = Self.valuesPacking
+
+    static let valuesPacking = "4:2:2 10-bit video range; luma: green of the even rows | green of the odd rows; chroma: (red, blue); "
         + "code = range.0 + sqrt(clamp((sensel − curveZero) / (fullScale − curveZero), 0, 1)) × (range.1 − range.0)"
+    static let differencesPacking = "4:2:2 10-bit; luma: green of the even rows | green of the odd rows, "
+        + "code = lumaRange.0 + sqrt(clamp((sensel − curveZero) / (fullScale − curveZero), 0, 1)) × (lumaRange.1 − lumaRange.0); "
+        + "chroma: (red, blue), each mid(chromaRange) + squeeze(code(sensel) − mean of the rounded codes of its four greens), "
+        + "code(sensel) unrounded, squeeze(d) = d up to ±differenceKnee, beyond it scaled so that ±(lumaRange.1 − lumaRange.0) "
+        + "reaches chromaRange's ends; at the frame's edges a missing green is the one opposite it"
+
+    /// Holding differences, the codes the chroma plane's fill: those a 10-bit codec keeps, 512 for none…
+    public static let differencesRange: [Float] = [4, 1020]
+    /// …and the knee beyond which they are squeezed: past what the main camera's frames reach in 999 sensels of
+    /// 1000, even in saturated light at night (−169…370 codes at worst; docs/research/OPEN-GATE.md). Beyond it a
+    /// step is four codes, where a strongly saturated light would otherwise be clipped.
+    public static let differencesKnee: Float = 384
 
     /// How far below black the square root starts, in sensels: the sensor's read noise over its shot-noise gain
     /// (variance r + a × level: r / a), so that the curve is the noise's generalised Anscombe transform and every
@@ -58,15 +88,22 @@ public struct MosaicLayout: Codable, Sendable, Equatable {
     /// ≈ 6 at ISO 5204, 6 to 13 in daylight (docs/research/OPEN-GATE.md, "12 bits in 10: the curve").
     public static let noiseOffset: Float = 6
 
-    public init(frame: Btp2Frame, fps: Int, rotation: Int, codec: Codec, bitsPerSecond: Int) {
+    public init(frame: Btp2Frame, fps: Int, rotation: Int, codec: Codec, bitsPerSecond: Int, chroma: MosaicChroma = .values) {
         (sensorWidth, sensorHeight, pattern, black, white) = (frame.width, frame.height, frame.pattern, frame.black, frame.white)
         (self.fps, self.rotation, self.codec, self.bitsPerSecond) = (fps, rotation, codec.rawValue, bitsPerSecond)
         (movieWidth, movieHeight) = (frame.width, frame.height / 2)
         curveZero = max(frame.black - Self.noiseOffset, 0)
+        self.chroma = chroma
+        if chroma == .differences {
+            (chromaRange, differenceKnee, packing) = (Self.differencesRange, Self.differencesKnee, Self.differencesPacking)
+        }
     }
 
     /// Where the square root starts: 0 for a take written before it was recorded (version 1).
     public var zero: Float { curveZero ?? 0 }
+
+    /// What the chroma plane holds: `values` for a take written before it was recorded.
+    public var chromaPacking: MosaicChroma { chroma ?? .values }
 
     public var planeSize: (width: Int, height: Int) { (sensorWidth / 2, sensorHeight / 2) }
 
@@ -94,6 +131,8 @@ public struct MosaicLayout: Codable, Sendable, Equatable {
         u.put(lumaRange, at: 32)
         u.put(chromaRange, at: 40)
         u.put([zero], at: 48)
+        u.put([UInt32(chromaPacking == .differences ? 1 : 0)], at: 52)
+        u.put([differenceKnee ?? 0], at: 56)
         return u.data
     }
 

@@ -174,7 +174,8 @@ public enum MosaicQuality {
                                          "highlights": mean("highlights", "lumaByLevel")]
         let result: [String: Any] = [
             "take": take.lastPathComponent, "compared": results.count, "references": refs.count, "missed": missed,
-            "askedBitsPerSecond": layout.bitsPerSecond, "movieMegabitsPerSecond": seconds > 0 ? Double(bytes) * 8 / seconds / 1e6 : 0,
+            "chroma": layout.chromaPacking.rawValue, "askedBitsPerSecond": layout.bitsPerSecond,
+            "movieMegabitsPerSecond": seconds > 0 ? Double(bytes) * 8 / seconds / 1e6 : 0,
             "summary": summary, "frames": results,
             "note": "10-bit HLG codes of the output (4:2:2), the frame developed from the mosaic movie against the same frame "
                 + "developed as the camera gave it; luma by level: direct codes below 300, 300 to 600, above 600",
