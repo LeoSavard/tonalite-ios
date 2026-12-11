@@ -329,11 +329,16 @@ public final class HLGMovieWriter {
     /// Appends a frame at `time` (the movie starts at the first frame's), returning false if the encoder refused it.
     @discardableResult
     public func append(_ pb: CVPixelBuffer, at time: CMTime) -> Bool {
-        if !started {
-            writer.startSession(atSourceTime: time)
-            started = true
-        }
+        begin(at: time)
         return adaptor.append(pb, withPresentationTime: time)
+    }
+
+    /// Starts the movie at `time` (the first frame's), if it has not begun: before any sound is given, since the
+    /// writer throws (an Objective-C exception, which ends the app) at sound before its session has started.
+    public func begin(at time: CMTime) {
+        guard !started else { return }
+        writer.startSession(atSourceTime: time)
+        started = true
     }
 
     /// Appends sound, once the movie has begun: nil when there is no sound or the movie has not begun, else
@@ -384,6 +389,8 @@ public final class HLGMovieWriter {
     /// Appends sound in an offline render, waiting for the writer, up to `timeout` seconds; false if it would not take it.
     public func appendAudioWaiting(_ sb: CMSampleBuffer, timeout: Double = 10) throws -> Bool {
         guard let a = audioInput else { return false }
+        guard started else { throw OpenGateError.setup("sound given before the movie began (begin(at:) first)") }
+        guard !audioFinished else { throw OpenGateError.setup("sound given after it was finished") }
         let limit = Date().addingTimeInterval(timeout)
         while !a.isReadyForMoreMediaData {
             if writer.status == .failed { throw OpenGateError.setup("writer: \(String(describing: writer.error))") }

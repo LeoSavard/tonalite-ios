@@ -375,8 +375,7 @@ public final class MosaicDevelop {
                 }
                 guard let sb = pendingAudio, CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sb)) <= limit,
                       writer.isAudioReady else { return }
-                if !(try writer.appendAudioWaiting(sb, timeout: 0)) { notes.append("a sound buffer was refused") }
-                audioAppended += 1
+                if try writer.appendAudioWaiting(sb, timeout: 0) { audioAppended += 1 } else { notes.append("a sound buffer was refused") }
                 pendingAudio = nil
             }
         }
@@ -417,6 +416,8 @@ public final class MosaicDevelop {
                 gpuMs.append(ms)
                 // The writer interleaves the sound with the frames: it is given the sound up to a little past each frame
                 // before the frame, and while it waits for either.
+                // The movie begins at the first frame, before any sound is given (the writer throws otherwise).
+                writer.begin(at: pts)
                 let lead = CMTimeGetSeconds(pts) + 0.25
                 try feedAudio(upTo: lead)
                 let waitLimit = Date().addingTimeInterval(60)
