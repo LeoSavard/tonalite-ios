@@ -81,6 +81,7 @@ public final class DevelopQueue: ObservableObject {
         guard !running, !takes.isEmpty else { done?(); return }
         (self.format, self.deleteMosaic, self.done) = (format, deleteMosaic, done)
         if let folder { self.folder = folder }
+        let searched = self.folder
         running = true
         onRunning(true)
         line = "starting"
@@ -96,7 +97,7 @@ public final class DevelopQueue: ObservableObject {
                     task.setTaskCompleted(success: false)
                     return
                 }
-                self.run(takes, task: task, gpu: gpu)
+                self.run(takes, in: searched, task: task, gpu: gpu)
             }
             guard registered else {
                 say("the Info.plist does not permit \(id): developing in front only")
@@ -114,11 +115,11 @@ public final class DevelopQueue: ObservableObject {
                 say("no continued processing task \(gpu ? "with the GPU" : "") (\(error))")
             }
         }
-        work.async { self.run(takes, task: nil, gpu: false) }
+        work.async { self.run(takes, in: searched, task: nil, gpu: false) }
     }
 
-    /// The develop itself, on `work`.
-    private func run(_ takes: [URL], task: BGContinuedProcessingTask?, gpu: Bool) {
+    /// The develop itself, on `work`; then the takes still to develop under `folder`.
+    private func run(_ takes: [URL], in folder: URL?, task: BGContinuedProcessingTask?, gpu: Bool) {
         task?.expirationHandler = { [weak self] in
             self?.lock.withLock { self?.cancelled = true }
             self?.say("the system stopped the background task")
