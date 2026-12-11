@@ -1,0 +1,284 @@
+// SPDX-License-Identifier: Apache-2.0
+// Part of Tonalité NLE, by LeoSavard on GitHub.
+//
+// The develop stage, on the phone (docs/research/OPEN-GATE.md, "The mosaic, recorded"): the takes whose mosaic is not
+// developed yet, developed one after another when the user chooses (NLECapture's MosaicDevelop), each into its
+// `developed.mov` and `develop.json`. It asks iOS 26 for a continued processing task, with the GPU where the phone
+// and the app's entitlements allow it, so that the develop goes on when the user leaves the app: the system shows its
+// progress and may stop it. Without the task, or without the GPU in the background, the develop runs while the app is
+// in front; a take the GPU refused starts again from its first frame when the app comes back.
+//
+// The app's Info.plist must permit the tasks' identifiers, `<its bundle identifier>.develop.*`
+// (BGTaskSchedulerPermittedIdentifiers), and pass on its scene's phases (`scene(active:)`).
+
+#if os(iOS)
+import BackgroundTasks
+import Foundation
+import Metal
+import NLEVideo
+import SwiftUI
+import TonalityMetal
+import TonalityRaw
+import UIKit
+
+public final class DevelopQueue: ObservableObject {
+    public static let shared = DevelopQueue()
+
+    /// The takes under the folder last searched whose mosaic is not developed yet.
+    @Published public private(set) var takes: [URL] = []
+    @Published public private(set) var running = false
+    /// What it is doing, for the screen.
+    @Published public private(set) var line = ""
+    @Published public private(set) var fraction = 0.0
+    /// Takes the GPU refused while the app was in the background, developed again when it comes back.
+    @Published public private(set) var paused: [URL] = []
+
+    /// Told each line of what it does, for the app's log.
+    public var log: (String) -> Void = { _ in }
+    /// Told, on the main thread, when a develop starts and when it ends.
+    public var onRunning: (Bool) -> Void = { _ in }
+
+    private let work = DispatchQueue(label: "develop.work")
+    private let lock = NSLock()
+    private var cancelled = false
+    private var background = false
+    /// Where the takes are, as last searched or developed.
+    private var folder: URL?
+    private var format = MovieFormat()
+    private var deleteMosaic = false
+    private var done: (() -> Void)?
+
+    private func say(_ s: String) { log("develop: " + s) }
+
+    /// Looks for takes to develop under `folder`, off the main thread.
+    public func refresh(in folder: URL) {
+        self.folder = folder
+        work.async {
+            let found = MosaicDevelop.undeveloped(in: folder)
+            DispatchQueue.main.async { self.takes = found }
+        }
+    }
+
+    /// The app has gone to the background or come back: a develop the GPU refused starts again.
+    public func scene(active: Bool) {
+        lock.withLock { background = !active }
+        guard active, !running, !paused.isEmpty else { return }
+        let again = paused
+        paused = []
+        say("the app is back: developing again \(again.count) take(s) the GPU refused")
+        start(again, format: format, deleteMosaic: deleteMosaic, done: done)
+    }
+
+    public func cancel() {
+        lock.withLock { cancelled = true }
+        paused = []
+    }
+
+    /// Develops `takes` (found under `folder`, or the folder last searched), one after another, into `format`
+    /// (deleting each one's mosaic once developed, if asked); then `done`, on the main thread. On the main thread.
+    public func start(_ takes: [URL], in folder: URL? = nil, format: MovieFormat, deleteMosaic: Bool = false,
+                      done: (() -> Void)? = nil) {
+        guard !running, !takes.isEmpty else { done?(); return }
+        (self.format, self.deleteMosaic, self.done) = (format, deleteMosaic, done)
+        if let folder { self.folder = folder }
+        running = true
+        onRunning(true)
+        line = "starting"
+        fraction = 0
+        lock.withLock { cancelled = false }
+        // A continued processing task: a fresh identifier each time, under the wildcard the Info.plist permits (its
+        // handler may be registered after launch).
+        let supported = BGTaskScheduler.supportedResources
+        for gpu in supported.contains(.gpu) ? [true, false] : [false] {
+            let id = "\(Bundle.main.bundleIdentifier ?? "nle").develop.\(UUID().uuidString.prefix(8))"
+            let registered = BGTaskScheduler.shared.register(forTaskWithIdentifier: id, using: work) { [weak self] task in
+                guard let self, let task = task as? BGContinuedProcessingTask else {
+                    task.setTaskCompleted(success: false)
+                    return
+                }
+                self.run(takes, task: task, gpu: gpu)
+            }
+            guard registered else {
+                say("the Info.plist does not permit \(id): developing in front only")
+                break
+            }
+            let r = BGContinuedProcessingTaskRequest(identifier: id, title: "Developing \(takes.count) take\(takes.count == 1 ? "" : "s")",
+                                                    subtitle: "Starting")
+            r.strategy = .fail
+            if gpu { r.requiredResources = .gpu }
+            do {
+                try BGTaskScheduler.shared.submit(r)
+                say("in a continued processing task, \(gpu ? "with" : "without") the GPU in the background")
+                return
+            } catch {
+                say("no continued processing task \(gpu ? "with the GPU" : "") (\(error))")
+            }
+        }
+        work.async { self.run(takes, task: nil, gpu: false) }
+    }
+
+    /// The develop itself, on `work`.
+    private func run(_ takes: [URL], task: BGContinuedProcessingTask?, gpu: Bool) {
+        task?.expirationHandler = { [weak self] in
+            self?.lock.withLock { self?.cancelled = true }
+            self?.say("the system stopped the background task")
+        }
+        let total = takes.reduce(0) { $0 + ((try? MosaicFrameLog.read($1).count) ?? 0) }
+        task?.progress.totalUnitCount = Int64(max(total, 1))
+        var before = 0
+        var ok = true
+        var refused: [URL] = []
+        var kernels: Kernels?
+        for (i, take) in takes.enumerated() {
+            if lock.withLock({ cancelled }) { ok = false; break }
+            let name = take.deletingLastPathComponent().lastPathComponent + "/" + take.lastPathComponent
+            say("\(i + 1)/\(takes.count): \(name)")
+            var timeline: [[String: Any]] = []
+            var thermal: [String: Int] = [:]
+            var framesInBackground = 0
+            let t0 = Date()
+            var lastTitle = Date.distantPast, lastSample = Date.distantPast
+            let phoneBefore = Phone.state()
+            do {
+                if kernels == nil {
+                    guard let device = MTLCreateSystemDefaultDevice() else { throw SetupError("no Metal device") }
+                    kernels = try Kernels(device: device)
+                }
+                let k = kernels!
+                let develop = try MosaicDevelop(kernels: k, take: take)
+                // At full precision, as Tonalité develops: the time it takes no longer counts against the frame rate.
+                var stats = try develop.run(format: format, makeDeveloper: { try RawDeveloper(kernels: k, frame: $0, halfFloats: []) }) { p in
+                    let state = Phone.thermal
+                    thermal[state, default: 0] += 5
+                    let inBackground = lock.withLock { background }
+                    if inBackground { framesInBackground += 5 }
+                    let now = Date()
+                    if now.timeIntervalSince(lastSample) >= 5 {
+                        lastSample = now
+                        timeline.append(["t": now.timeIntervalSince(t0).rounded3, "frame": p.frame, "fps": p.fps.rounded3,
+                                         "gpuMs": p.gpuMs.rounded3, "thermal": state, "background": inBackground])
+                    }
+                    if now.timeIntervalSince(lastTitle) >= 1 || p.frame == p.frames {
+                        lastTitle = now
+                        let text = String(format: "%@: frame %d of %d, %.1f fps, GPU %.0f ms, %@", name, p.frame, p.frames, p.fps, p.gpuMs, state)
+                        task?.progress.completedUnitCount = Int64(before + p.frame)
+                        task?.updateTitle("Developing \(i + 1) of \(takes.count)", subtitle: String(format: "%d of %d frames, %.1f fps", p.frame, p.frames, p.fps))
+                        let f = Double(before + p.frame) / Double(max(total, 1))
+                        DispatchQueue.main.async { (self.line, self.fraction) = (text, f) }
+                    }
+                    return !lock.withLock { cancelled }
+                }
+                stats["seconds"] = Date().timeIntervalSince(t0)
+                stats["backgroundTask"] = task == nil ? "none" : (gpu ? "with the GPU" : "without the GPU")
+                stats["framesInBackground"] = framesInBackground
+                stats["thermalFrames"] = thermal
+                stats["phone"] = ["before": phoneBefore, "after": Phone.state()]
+                stats["timeline"] = timeline
+                if deleteMosaic {
+                    try? FileManager.default.removeItem(at: take.appendingPathComponent(MosaicLayout.movieName))
+                    stats["mosaicDeleted"] = true
+                }
+                try? Json.write(stats, to: take.appendingPathComponent(MosaicDevelop.statsName))
+                say(String(format: "%@ developed: %d frames in %.0f s (%.1f fps), %d in the background",
+                           name, stats["frames"] as? Int ?? 0, Date().timeIntervalSince(t0), stats["framesPerSecond"] as? Double ?? 0, framesInBackground))
+                before += develop.frames.count
+            } catch MosaicDevelop.Stop.cancelled {
+                say("\(name): stopped")
+                ok = false
+                break
+            } catch MosaicDevelop.Stop.gpuRefused(let why) {
+                // In the background without the GPU: this take and the rest wait for the app to come back.
+                say("\(name): \(why); waiting for the app to come back")
+                refused = Array(takes[i...])
+                ok = false
+                break
+            } catch where lock.withLock({ background }) {
+                // Anything else refused in the background (the decoder, the encoder) waits for the app likewise.
+                say("\(name): \(error), in the background; waiting for the app to come back")
+                refused = Array(takes[i...])
+                ok = false
+                break
+            } catch {
+                say("\(name) FAILED: \(error)")
+                try? Json.write(["error": "\(error)", "seconds": Date().timeIntervalSince(t0), "phone": Phone.state()],
+                                to: take.appendingPathComponent("develop-failed.json"))
+                ok = false
+            }
+        }
+        task?.setTaskCompleted(success: ok)
+        let found = folder.map { MosaicDevelop.undeveloped(in: $0) } ?? []
+        DispatchQueue.main.async { [self] in
+            running = false
+            paused = refused
+            line = refused.isEmpty ? (ok ? "done" : "stopped") : "\(refused.count) take(s) wait for the app to come back"
+            fraction = refused.isEmpty && ok ? 1 : fraction
+            self.takes = found
+            onRunning(false)
+            if refused.isEmpty {
+                let d = done
+                done = nil
+                d?()
+            }
+            // Came back while the GPU was refusing: start again now.
+            if !refused.isEmpty, !lock.withLock({ background }) { scene(active: true) }
+        }
+    }
+}
+
+/// The takes to develop, and the develop's progress.
+public struct DevelopView: View {
+    @ObservedObject private var queue: DevelopQueue
+    private let folder: URL
+    private let format: MovieFormat
+    private let deleteMosaic: Bool
+    private let blocked: Bool
+
+    /// The takes under `folder`, developed into `format` (deleting each one's mosaic, if asked); while `blocked`, the
+    /// app does something a develop must wait for.
+    public init(queue: DevelopQueue = .shared, folder: URL, format: MovieFormat, deleteMosaic: Bool, blocked: Bool = false) {
+        (self.queue, self.folder, self.format, self.deleteMosaic, self.blocked) = (queue, folder, format, deleteMosaic, blocked)
+    }
+
+    private var footer: String {
+        var s = "Each take's mosaic is developed at full precision into " + format.codec.label
+        if format.codec.isHEVC { s += " at \(format.bitsPerSecond / 1_000_000) Mbit/s" }
+        s += " (Settings), beside it as developed.mov"
+        if deleteMosaic { s += "; the mosaic is then deleted" }
+        return s + ". It goes on when you leave the app while iOS allows it; with this build, the GPU's part waits for you "
+            + "to come back, and the take starts again."
+    }
+
+    public var body: some View {
+        List {
+            Section {
+                if !queue.line.isEmpty { Text(queue.line).font(.footnote.monospacedDigit()) }
+                if queue.running {
+                    ProgressView(value: queue.fraction)
+                    Button("Stop", role: .destructive) { queue.cancel() }
+                } else {
+                    Button("Develop all (\(queue.takes.count))") {
+                        queue.start(queue.takes, in: folder, format: format, deleteMosaic: deleteMosaic)
+                    }
+                    .disabled(queue.takes.isEmpty || blocked)
+                }
+            } footer: {
+                Text(footer)
+            }
+            Section("Not developed yet") {
+                if queue.takes.isEmpty { Text("None").foregroundStyle(.secondary) }
+                ForEach(queue.takes, id: \.self) { take in
+                    HStack {
+                        Text(take.deletingLastPathComponent().lastPathComponent + "/" + take.lastPathComponent).font(.footnote)
+                        Spacer()
+                        Button("Develop") { queue.start([take], in: folder, format: format, deleteMosaic: deleteMosaic) }
+                            .disabled(queue.running || blocked)
+                    }
+                }
+            }
+        }
+        .navigationTitle("Develop")
+        .onAppear { queue.refresh(in: folder) }
+        .refreshable { queue.refresh(in: folder) }
+    }
+}
+#endif
