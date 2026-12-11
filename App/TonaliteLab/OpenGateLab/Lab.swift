@@ -174,6 +174,11 @@ final class Lab: ObservableObject {
         run("survey") { dir in try Survey.write(to: dir, say: self.say) }
     }
 
+    /// Five seconds of the LiDAR's depth on its own, as the scanner measures it.
+    func depthPass() {
+        run("depth") { dir in _ = try DepthPass.run(to: dir, seconds: 5, filtered: false, say: self.say) }
+    }
+
     func encoderTest() {
         run("encoder") { dir in try EncoderTest.run(to: dir, say: self.say) }
     }

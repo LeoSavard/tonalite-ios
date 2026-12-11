@@ -24,6 +24,14 @@
 //
 // Anywhere, on the phone's own storage or its battery, a take stops itself while its movie can still close whole:
 // when less than 2 GB is left where it records, or the battery is under 5 % and not charging.
+//
+// The settings choose the camera that records (main, telephoto or ultra-wide: each offers the open gate), cap or hold
+// its exposure, and choose the develop's size: at half size the live develop is one pass with no demosaic
+// (TonalityRaw's RawDeveloper, `fusedHalf`). With Depth: LiDAR, the scanner's own camera runs beside the one that
+// records, in a session of several cameras, and its depth maps go beside each take (NLECapture's Depth.swift). Whether
+// the phone lets a RAW format and the LiDAR camera run together is found out when the recorder opens (`lidarPlan`):
+// if it does not, the recorder says why, records two seconds of the LiDAR's depth on its own before the session opens
+// (`depth-before/`, DepthPass.swift), and then records without depth.
 
 import AVFoundation
 import Metal
@@ -33,14 +41,18 @@ import TonalityMetal
 import TonalityRaw
 import UIKit
 
-final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptureAudioDataOutputSampleBufferDelegate {
+final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptureAudioDataOutputSampleBufferDelegate,
+    AVCaptureDepthDataOutputDelegate {
     private let dir: URL
     private let settings: RecordSettings
     private let events: EventLog
     private var say: (String) -> Void = { _ in }
-    private let session = AVCaptureSession()
+    /// One camera's session; with depth, replaced when the recorder opens by a session of several cameras.
+    private var session = AVCaptureSession()
     private let video = AVCaptureVideoDataOutput()
     private let audio = AVCaptureAudioDataOutput()
+    private let depthOut = AVCaptureDepthDataOutput()
+    private let depthQueue = DispatchQueue(label: "record.depth", qos: .utility)
     private let frames = DispatchQueue(label: "record.frames")
     private let sound = DispatchQueue(label: "record.sound")
     private let writes = DispatchQueue(label: "record.writes")
@@ -142,6 +154,23 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
     private var whiteBalanceLocked = false
     /// Bytes free where the session records, at the last tick.
     private var freeBytes = -1
+    // Depth: whether the LiDAR camera runs beside the one that records, why not if it was asked for and does not, the
+    // take's log (under `lock`), and the session's counts.
+    private var depthActive = false
+    private var depthNote: String?
+    private var depthLog: DepthLog?
+    private var depthReceived = 0
+    private var depthDropped = 0
+    /// Maps recorded before the session opened, where depth could not be recorded beside the frames.
+    private var depthBeforeMaps = 0
+
+    /// The LiDAR camera as it will run beside the one that records.
+    private struct LidarPlan {
+        let device: AVCaptureDevice
+        let format: AVCaptureDevice.Format
+        let depth: AVCaptureDevice.Format
+        let fps: Int
+    }
     static let reserveBytes = 2_000_000_000
 
     /// Recorders not yet freed, this one included: 1 at each take's start, or a take's memory is still held.
@@ -196,7 +225,9 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
         }
         kernels = try Kernels(device: metal)
 
-        guard let cam = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back) else { throw err("no main camera") }
+        guard let cam = AVCaptureDevice.default(settings.camera.deviceType, for: .video, position: .back) else {
+            throw err("no \(settings.camera.label) camera on this phone")
+        }
         camera = cam
         let fps = settings.fps
         let btp2 = fourccCode("btp2")
@@ -206,15 +237,34 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
         }
         let raw = cam.formats.filter { CMFormatDescriptionGetMediaSubType($0.formatDescription) == btp2 }
             .filter { f in f.videoSupportedFrameRateRanges.contains { $0.maxFrameRate >= Double(fps) && $0.minFrameRate <= Double(fps) } }
-        guard let format = raw.max(by: { area($0) < area($1) }) else { throw err("no 'btp2' format at \(fps) fps") }
+        guard !raw.isEmpty else { throw err("no 'btp2' format of the \(settings.camera.label) camera at \(fps) fps") }
+        // Depth beside the frames: the LiDAR scanner's camera in the same session, if the phone lets the two run
+        // together; if not, the take is recorded without it and the log says why.
+        var lidar: LidarPlan?
+        if settings.depth == .lidar {
+            do {
+                lidar = try lidarPlan(beside: cam, raw: raw)
+            } catch {
+                depthNote = (error as NSError).localizedDescription
+                say("depth: \(depthNote ?? ""); not beside the frames, so before them")
+                events.write("depth", ["asked": "lidar", "recording": false, "why": depthNote ?? ""])
+                depthBefore()
+            }
+        }
+        let multi = lidar != nil
+        guard let format = (multi ? raw.filter(\.isMultiCamSupported) : raw).max(by: { area($0) < area($1) }) else {
+            throw err("no 'btp2' format at \(fps) fps")
+        }
         captureSize = CMVideoFormatDescriptionGetDimensions(format.formatDescription)
-        say("format \(captureSize.width)×\(captureSize.height) 'btp2' at \(fps) fps")
+        say("\(settings.camera.label) camera: \(captureSize.width)×\(captureSize.height) 'btp2' at \(fps) fps")
 
+        if multi { session = AVCaptureMultiCamSession() }
         session.beginConfiguration()
-        session.sessionPreset = .inputPriority
+        // A session of several cameras has no preset but this one, and is not told it.
+        if !multi { session.sessionPreset = .inputPriority }
         let camIn = try AVCaptureDeviceInput(device: cam)
         guard session.canAddInput(camIn) else { throw err("cannot add the camera") }
-        session.addInput(camIn)
+        if multi { session.addInputWithNoConnections(camIn) } else { session.addInput(camIn) }
         if movie.audio != .none, let mic = AVCaptureDevice.default(for: .audio), let micIn = try? AVCaptureDeviceInput(device: mic),
            session.canAddInput(micIn) {
             session.addInput(micIn)
@@ -224,24 +274,87 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
             }
         }
         guard session.canAddOutput(video) else { throw err("cannot add the data output") }
-        session.addOutput(video)
+        if multi {
+            // With several cameras the session is told which feeds which.
+            session.addOutputWithNoConnections(video)
+            guard let port = camIn.ports(for: .video, sourceDeviceType: cam.deviceType, sourceDevicePosition: cam.position).first else {
+                throw err("the camera has no video port")
+            }
+            let c = AVCaptureConnection(inputPorts: [port], output: video)
+            guard session.canAddConnection(c) else { throw err("cannot connect the camera to the data output") }
+            session.addConnection(c)
+        } else {
+            session.addOutput(video)
+        }
         try cam.lockForConfiguration()
         cam.activeFormat = format
         let frame = CMTime(value: 1, timescale: CMTimeScale(fps))
         cam.activeVideoMinFrameDuration = frame
         cam.activeVideoMaxFrameDuration = frame
+        // Exposure: a cap on the automatic one, or held by hand, each kept within what the format allows.
+        func exposure(_ denominator: Int) -> CMTime {
+            CMTimeMaximum(format.minExposureDuration, CMTimeMinimum(format.maxExposureDuration, CMTime(value: 1, timescale: CMTimeScale(denominator))))
+        }
+        var exposureNote: [String: Any] = [:]
+        if settings.longestExposure > 0 {
+            cam.activeMaxExposureDuration = exposure(settings.longestExposure)
+            exposureNote["longestMs"] = CMTimeGetSeconds(cam.activeMaxExposureDuration) * 1000
+        }
+        if settings.manualExposure, cam.isExposureModeSupported(.custom) {
+            let iso = min(max(Float(settings.manualISO), format.minISO), format.maxISO)
+            let duration = exposure(settings.manualShutter)
+            cam.setExposureModeCustom(duration: duration, iso: iso, completionHandler: nil)
+            exposureNote["byHand"] = ["iso": Double(iso), "ms": CMTimeGetSeconds(duration) * 1000]
+        }
+        if settings.noiseReduction == .off { exposureNote["processing"] = refuseProcessing(cam, format) }
         cam.unlockForConfiguration()
+        if !exposureNote.isEmpty {
+            events.write("exposure", exposureNote)
+            say("exposure: \(exposureNote)")
+        }
         guard video.availableVideoPixelFormatTypes.contains(btp2) else { throw err("'btp2' not offered by the data output") }
         video.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: btp2]
         video.alwaysDiscardsLateVideoFrames = true
         video.setSampleBufferDelegate(self, queue: frames)
         if let c = video.connection(with: .video), c.isVideoRotationAngleSupported(0) { c.videoRotationAngle = 0 }
+        // The frames are wanted as the sensor reads them: no stabilisation is asked for, and what the camera applies
+        // regardless is written down.
+        if let c = video.connection(with: .video) {
+            if c.isVideoStabilizationSupported { c.preferredVideoStabilizationMode = .off }
+            events.write("stabilisation", ["supported": c.isVideoStabilizationSupported, "active": c.activeVideoStabilizationMode.rawValue])
+            // The system's low-light noise reduction on these frames: what it is, and refused if the settings say so.
+            let found = noiseReduction(c, refuse: settings.noiseReduction == .off)
+            events.write("noiseReduction", ["lowLightNoiseReduction": found])
+            say("low-light noise reduction: \(found)")
+        }
         // The lens's focal length and centre in pixels, frame by frame, if the camera gives them for RAW.
         if settings.motion, let c = video.connection(with: .video), c.isCameraIntrinsicMatrixDeliverySupported {
             c.isCameraIntrinsicMatrixDeliveryEnabled = true
             intrinsicsDelivered = true
         }
+        if let lidar {
+            do {
+                try addLidar(lidar)
+                depthActive = true
+                let d = CMVideoFormatDescriptionGetDimensions(lidar.depth.formatDescription)
+                let v = CMVideoFormatDescriptionGetDimensions(lidar.format.formatDescription)
+                events.write("depth", ["asked": "lidar", "recording": true, "width": d.width, "height": d.height, "perSecond": lidar.fps,
+                                       "type": fourcc(CMFormatDescriptionGetMediaSubType(lidar.depth.formatDescription)),
+                                       "cameraFormat": [v.width, v.height], "filtered": settings.depthFiltered])
+                say("depth: LiDAR, \(d.width)×\(d.height) maps, \(lidar.fps) a second" + (settings.depthFiltered ? ", filtered" : ""))
+            } catch {
+                depthNote = (error as NSError).localizedDescription
+                say("depth: \(depthNote ?? ""); recording without it")
+                events.write("depth", ["asked": "lidar", "recording": false, "why": depthNote ?? ""])
+            }
+        }
         session.commitConfiguration()
+        if let several = session as? AVCaptureMultiCamSession {
+            // Each must stay under 1 for the session to run, and to go on running as the phone warms.
+            events.write("multicam", ["hardwareCost": several.hardwareCost, "systemPressureCost": several.systemPressureCost])
+            say(String(format: "two cameras: hardware cost %.2f, system pressure cost %.2f (each must stay under 1)",
+                       several.hardwareCost, several.systemPressureCost))
+        }
         telemetry = Telemetry(log: events, folder: dir, session: session) { [weak self] in self?.tickState() ?? [:] }
         session.startRunning()
         if settings.motion {
@@ -333,6 +446,8 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
             phase = "recording"
         }
         motion?.begin(in: dir)
+        let depth = depthActive ? DepthLog(folder: dir) : nil
+        lock.withLock { depthLog = depth }
         let fl = settings.motion ? FrameLog(folder: dir) : nil
         writes.sync { movieStart = nil }
         frames.sync {
@@ -354,7 +469,8 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
         layout.rotation = rotation
         try layout.write(dir)
         // Not a picture: no colour is claimed for it, and it is never turned (the layout says how the developed one is).
-        let format = MosaicLayout.movieFormat(bitsPerSecond: settings.mosaicBitsPerSecond, audio: movie.audio)
+        let format = MosaicLayout.movieFormat(bitsPerSecond: settings.mosaicBitsPerSecond, audio: movie.audio,
+                                              keyFrameSeconds: settings.mosaicKeyFrameSeconds)
         let w = try HLGMovieWriter(url: dir.appendingPathComponent(MosaicLayout.movieName), width: layout.movieWidth, height: layout.movieHeight,
                                    fps: settings.fps, format: format, realTime: true, hlg: false)
         for note in w.notes { say("writer: \(note)") }
@@ -367,6 +483,8 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
             phase = "recording"
         }
         motion?.begin(in: dir)
+        let depth = depthActive ? DepthLog(folder: dir) : nil
+        lock.withLock { depthLog = depth }
         let fl = settings.motion ? FrameLog(folder: dir) : nil
         let ml = MosaicFrameLog(take: dir)
         writes.sync { (movieStart, mosaicLog) = (nil, ml) }
@@ -410,6 +528,13 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
         }) {
             sidecars["mosaicFrames"] = n
         }
+        if let depth = lock.withLock({ () -> DepthLog? in
+            defer { depthLog = nil }
+            return depthLog
+        }) {
+            // Closed on the queue that writes it, after the map it may be writing.
+            sidecars["depth"] = depthQueue.sync { depth.close() }
+        }
         let info = MovieInfo.describe(folder.appendingPathComponent(movieName))
         events.write("movie", info)
         try writeStats(to: folder, movie: info, finishSeconds: finishSeconds, sidecars: sidecars)
@@ -425,6 +550,163 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
 
     /// The capture session, for the camera's own preview.
     var captureSession: AVCaptureSession { session }
+
+    /// The camera's own preview of the camera that records. With several cameras in the session, the layer is told
+    /// which one to show.
+    func previewLayer() -> AVCaptureVideoPreviewLayer {
+        guard session is AVCaptureMultiCamSession else { return AVCaptureVideoPreviewLayer(session: session) }
+        let layer = AVCaptureVideoPreviewLayer(sessionWithNoConnection: session)
+        if let cam = camera, let input = session.inputs.compactMap({ $0 as? AVCaptureDeviceInput }).first(where: { $0.device == cam }),
+           let port = input.ports(for: .video, sourceDeviceType: cam.deviceType, sourceDevicePosition: cam.position).first {
+            let c = AVCaptureConnection(inputPort: port, videoPreviewLayer: layer)
+            session.beginConfiguration()
+            if session.canAddConnection(c) { session.addConnection(c) }
+            session.commitConfiguration()
+        }
+        return layer
+    }
+
+    // MARK: Depth
+
+    /// What recording the LiDAR scanner's depth beside `cam`'s frames takes, or why this phone cannot.
+    private func lidarPlan(beside cam: AVCaptureDevice, raw: [AVCaptureDevice.Format]) throws -> LidarPlan {
+        guard AVCaptureMultiCamSession.isMultiCamSupported else { throw err("this phone runs one camera at a time") }
+        guard let lidar = AVCaptureDevice.default(.builtInLiDARDepthCamera, for: .video, position: .back) else {
+            throw err("no LiDAR camera on this phone")
+        }
+        guard raw.contains(where: \.isMultiCamSupported) else {
+            throw err("no 'btp2' format of the \(settings.camera.label) camera may run beside another camera")
+        }
+        let sets = AVCaptureDevice.DiscoverySession(deviceTypes: [cam.deviceType, .builtInLiDARDepthCamera], mediaType: .video, position: .back)
+            .supportedMultiCamDeviceSets
+        guard sets.contains(where: { $0.contains(cam) && $0.contains(lidar) }) else {
+            throw err("the \(settings.camera.label) camera and the LiDAR camera do not run together on this phone "
+                      + "(the LiDAR camera sees through the main camera's lens: try another camera)")
+        }
+        let rate = settings.depthFps > 0 ? settings.depthFps : settings.fps
+        func area(_ f: AVCaptureDevice.Format) -> Int32 {
+            let d = CMVideoFormatDescriptionGetDimensions(f.formatDescription)
+            return d.width * d.height
+        }
+        func holds(_ f: AVCaptureDevice.Format, _ rate: Int) -> Bool {
+            f.videoSupportedFrameRateRanges.contains { $0.maxFrameRate >= Double(rate) && $0.minFrameRate <= Double(rate) }
+        }
+        // The camera's smallest picture that comes with depth: only the depth is kept.
+        let formats = lidar.formats.filter { $0.isMultiCamSupported && !$0.supportedDepthDataFormats.isEmpty && holds($0, rate) }
+        guard let format = formats.min(by: { area($0) < area($1) }) else {
+            throw err("no format of the LiDAR camera gives depth \(rate) times a second beside another camera")
+        }
+        // Its largest map, in 16-bit floats if it has them (any other type is converted as it is written).
+        let depths = format.supportedDepthDataFormats
+        let float16 = depths.filter { CMFormatDescriptionGetMediaSubType($0.formatDescription) == kCVPixelFormatType_DepthFloat16 }
+        guard let depth = (float16.isEmpty ? depths : float16).max(by: { area($0) < area($1) }) else { throw err("the LiDAR camera's format has no depth") }
+        return LidarPlan(device: lidar, format: format, depth: depth, fps: rate)
+    }
+
+    /// Adds the LiDAR camera and its depth output to the session being configured; on any refusal, takes them out
+    /// again and says why.
+    private func addLidar(_ plan: LidarPlan) throws {
+        let input = try AVCaptureDeviceInput(device: plan.device)
+        guard session.canAddInput(input) else { throw err("the session refuses the LiDAR camera") }
+        session.addInputWithNoConnections(input)
+        do {
+            guard session.canAddOutput(depthOut) else { throw err("the session refuses the depth output") }
+            session.addOutputWithNoConnections(depthOut)
+            guard let port = input.ports(for: .depthData, sourceDeviceType: plan.device.deviceType, sourceDevicePosition: plan.device.position).first else {
+                throw err("the LiDAR camera has no depth port")
+            }
+            let c = AVCaptureConnection(inputPorts: [port], output: depthOut)
+            guard session.canAddConnection(c) else { throw err("the session refuses the depth connection") }
+            session.addConnection(c)
+            try plan.device.lockForConfiguration()
+            plan.device.activeFormat = plan.format
+            plan.device.activeDepthDataFormat = plan.depth
+            let each = CMTime(value: 1, timescale: CMTimeScale(plan.fps))
+            plan.device.activeVideoMinFrameDuration = each
+            plan.device.activeVideoMaxFrameDuration = each
+            if plan.depth.videoSupportedFrameRateRanges.contains(where: { $0.minFrameRate <= Double(plan.fps) && Double(plan.fps) <= $0.maxFrameRate }) {
+                plan.device.activeDepthDataMinFrameDuration = each
+            }
+            plan.device.unlockForConfiguration()
+            depthOut.isFilteringEnabled = settings.depthFiltered
+            depthOut.alwaysDiscardsLateDepthData = true
+            depthOut.setDelegate(self, callbackQueue: depthQueue)
+        } catch {
+            if session.outputs.contains(depthOut) { session.removeOutput(depthOut) }
+            session.removeInput(input)
+            throw error
+        }
+    }
+
+    func depthDataOutput(_ output: AVCaptureDepthDataOutput, didOutput depthData: AVDepthData, timestamp: CMTime, connection: AVCaptureConnection) {
+        let log = lock.withLock { () -> DepthLog? in
+            depthReceived += 1
+            return recording && !finished ? depthLog : nil
+        }
+        log?.write(depthData, t: CMTimeGetSeconds(timestamp))
+    }
+
+    func depthDataOutput(_ output: AVCaptureDepthDataOutput, didDrop depthData: AVDepthData, timestamp: CMTime, connection: AVCaptureConnection,
+                         reason: AVCaptureOutput.DataDroppedReason) {
+        lock.withLock { depthDropped += 1 }
+    }
+
+    /// With the system's noise reduction refused (the settings): switches off what this iOS lets an app switch off
+    /// between the sensor and the frames, and says what it found, for the log. Called with the camera locked for
+    /// configuration, its format set.
+    private func refuseProcessing(_ cam: AVCaptureDevice, _ format: AVCaptureDevice.Format) -> [String: String] {
+        var note: [String: String] = [:]
+        // The low-light boost: more gain, and frames merged, in the dark.
+        if cam.isLowLightBoostSupported {
+            cam.automaticallyEnablesLowLightBoostWhenAvailable = false
+            note["lowLightBoost"] = "offered; no longer switched on by the system"
+        } else {
+            note["lowLightBoost"] = "not offered"
+        }
+        // Video HDR: two exposures merged in each frame.
+        if format.isVideoHDRSupported {
+            cam.automaticallyAdjustsVideoHDREnabled = false
+            cam.isVideoHDREnabled = false
+            note["videoHDR"] = "offered; off"
+        } else {
+            note["videoHDR"] = "not offered for this format"
+        }
+        return note
+    }
+
+    /// The system's noise reduction for video in low light on the frames' connection: what it is and, with
+    /// `refuse`, switched off. It came with iOS 27 (AVCaptureConnection's `isLowLightVideoNoiseReductionSupported`,
+    /// `automaticallyEnablesLowLightVideoNoiseReduction` and `isLowLightVideoNoiseReductionEnabled`); the names are
+    /// asked of the object itself, so that the app builds and runs against an iOS without them.
+    private func noiseReduction(_ c: AVCaptureConnection, refuse: Bool) -> String {
+        guard c.responds(to: NSSelectorFromString("isLowLightVideoNoiseReductionSupported")) else { return "no switch in this iOS (it came with iOS 27)" }
+        guard (c.value(forKey: "lowLightVideoNoiseReductionSupported") as? Bool) == true else { return "not offered for these frames" }
+        let on = (c.value(forKey: "lowLightVideoNoiseReductionEnabled") as? Bool) == true
+        let automatic = (c.value(forKey: "automaticallyEnablesLowLightVideoNoiseReduction") as? Bool) == true
+        let was = "offered; \(on ? "on" : "off")\(automatic ? ", switched by the system" : "")"
+        guard refuse else { return was }
+        guard c.responds(to: NSSelectorFromString("setAutomaticallyEnablesLowLightVideoNoiseReduction:")),
+              c.responds(to: NSSelectorFromString("setLowLightVideoNoiseReductionEnabled:")) else { return was + "; no switch this app knows" }
+        // In this order: switching it off while the system may still switch it on raises an exception.
+        c.setValue(false, forKey: "automaticallyEnablesLowLightVideoNoiseReduction")
+        c.setValue(false, forKey: "lowLightVideoNoiseReductionEnabled")
+        return was + "; now off, and no longer switched by the system"
+    }
+
+    /// The LiDAR's depth before the frames, where it cannot be recorded beside them: two seconds of the LiDAR camera
+    /// alone (DepthPass.swift), in the run's `depth-before/`, before the session opens.
+    private func depthBefore() {
+        let folder = dir.appendingPathComponent("depth-before")
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let stats = try DepthPass.run(to: folder, seconds: 2, filtered: settings.depthFiltered, say: say)
+            depthBeforeMaps = (stats["maps"] as? Int) ?? 0
+            events.write("depthBefore", stats)
+        } catch {
+            say("depth before the frames: \((error as NSError).localizedDescription)")
+            events.write("depthBefore", ["failed": (error as NSError).localizedDescription])
+        }
+    }
 
     /// Writes what the event log holds so far (the app may be stopped before it closes).
     func flushLog() { events.flush() }
@@ -472,7 +754,9 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
             if cam.isFocusPointOfInterestSupported { cam.focusPointOfInterest = point }
             if cam.isExposurePointOfInterestSupported { cam.exposurePointOfInterest = point }
             if cam.isFocusModeSupported(.continuousAutoFocus) { cam.focusMode = .continuousAutoFocus }
-            if cam.isExposureModeSupported(.continuousAutoExposure) { cam.exposureMode = .continuousAutoExposure }
+            // An exposure held by hand (the settings) stays as it is.
+            let byHand = settings.manualExposure
+            if !byHand, cam.isExposureModeSupported(.continuousAutoExposure) { cam.exposureMode = .continuousAutoExposure }
             cam.unlockForConfiguration()
             events.write("control", ["focus": [point.x, point.y], "hold": hold])
             guard hold else { return }
@@ -480,7 +764,7 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
             control.asyncAfter(deadline: .now() + 1) { [self] in
                 guard (try? cam.lockForConfiguration()) != nil else { return }
                 if cam.isFocusModeSupported(.locked) { cam.focusMode = .locked }
-                if cam.isExposureModeSupported(.locked) { cam.exposureMode = .locked }
+                if !byHand, cam.isExposureModeSupported(.locked) { cam.exposureMode = .locked }
                 cam.unlockForConfiguration()
                 events.write("control", ["held": true, "lens": cam.lensPosition, "iso": cam.iso,
                                          "exposureMs": CMTimeGetSeconds(cam.exposureDuration) * 1000])
@@ -546,6 +830,8 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
         session.stopRunning()
         video.setSampleBufferDelegate(nil, queue: nil)
         audio.setSampleBufferDelegate(nil, queue: nil)
+        depthOut.setDelegate(nil, callbackQueue: nil)
+        lock.withLock { depthLog = nil }
         session.beginConfiguration()
         session.inputs.forEach(session.removeInput)
         session.outputs.forEach(session.removeOutput)
@@ -606,7 +892,7 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
                     "appendMsLast": appendMs.last ?? 0, "gpuBusyPercent": busyPercent.rounded(),
                     "standbyDeveloped": standbyDeveloped, "standbyDrops": standbyDrops,
                     "previews": ["done": previewsDone, "skipped": previewsSkipped, "msLast": recentPreviewMs.last ?? 0],
-                    "whiteBalanceLocked": whiteBalanceLocked]
+                    "whiteBalanceLocked": whiteBalanceLocked, "depthMaps": ["received": depthReceived, "dropped": depthDropped]]
         }
         f["sessionRunning"] = session.isRunning
         f["sessionInterrupted"] = session.isInterrupted
@@ -912,6 +1198,8 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
         say(String(format: "a frame takes %.1f ms on the GPU (slowest %.1f); pass by pass:", p.frameMs, p.frameMaxMs))
         say(p.kernels.map { String(format: "%@ %.2f", $0.name, $0.ms) }.joined(separator: ", "))
         guard settings.profileOthers else { return }
+        // The other settings are the full size's; the half size has none to compare.
+        guard dev.size == .full else { return say("the other settings are not profiled at half size") }
         // The other settings on the same frame: what each precision and each optimisation costs or saves on this phone
         // (docs/research/OPEN-GATE.md).
         var others: [String: Any] = [:]
@@ -964,6 +1252,9 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
             var out: [String: Any] = [
                 "settings": Json.encodable(settings), "summary": settings.summary,
                 "captureSize": [captureSize.width, captureSize.height], "developer": developer?.settings ?? [:], "rotation": rotation,
+                "captureCamera": settings.camera.rawValue,
+                "depth": ["asked": settings.depth.rawValue, "recording": depthActive, "why": depthNote ?? "",
+                          "mapsInSession": depthReceived, "droppedInSession": depthDropped, "mapsBefore": depthBeforeMaps] as [String: Any],
                 "capture": settings.capture.rawValue, "movieName": movieName, "references": referencesKept,
                 "stoppedBy": guardStop ?? "user or length",
                 "received": received, "developed": developed, "written": written, "dropped": drops,

@@ -24,6 +24,8 @@
 //             warm as when the plan began), "max" seconds at most (900).
 //   wait      "seconds".
 //   survey, encoder   tests 1 and 3.
+//   depth     the LiDAR's depth on its own (DepthPass.swift), for "seconds" (5); "filtered": true has the system
+//             smooth and fill the maps.
 // "settings" (in the plan, then in a step) change RecordSettings from its defaults, not from the settings kept on the
 // phone, field by field as in a run's settings.json; a field the settings do not have stops the plan before it starts.
 // Before it starts, a plan is also refused if its estimated storage is not free.
@@ -177,7 +179,9 @@ final class Autopilot: ObservableObject {
                     }
                 }
             case "develop":
-                e.seconds += pendingFrames / 12
+                // About 12 frames a second at full size on a cool phone; the half size in one pass, several times that.
+                let s = try settings(step, base)
+                e.seconds += pendingFrames / (s.develop.size == .half ? 40 : 12)
                 e.bytes += pendingSeconds * developRate / 8
                 (pendingFrames, pendingSeconds) = (0, 0)
             case "quality":
@@ -186,6 +190,10 @@ final class Autopilot: ObservableObject {
             case "cooldown": e.seconds += n("seconds", 60)
             case "wait", "prompt": e.seconds += n("seconds", 10)
             case "survey": e.seconds += 15
+            case "depth":
+                // 30 maps a second of 154 kB before packing, at most.
+                e.seconds += n("seconds", 5) + 5
+                e.bytes += n("seconds", 5) * 30 * 154e3
             case "encoder": e.seconds += 60
             case "check": break
             default: throw Failure("no such step: \(what)")
@@ -399,6 +407,10 @@ final class Autopilot: ObservableObject {
                 case "cooldown": coolDown(step, start: startThermal)
                 case "wait": pause(Self.number(step["seconds"]) ?? 10)
                 case "survey": folder = try lab.runNow("survey") { try Survey.write(to: $0, say: lab.say) }
+                case "depth":
+                    let seconds = Self.number(step["seconds"]) ?? 5
+                    let filtered = step["filtered"] as? Bool ?? false
+                    folder = try lab.runNow("depth") { _ = try DepthPass.run(to: $0, seconds: seconds, filtered: filtered, say: lab.say) }
                 case "encoder": folder = try lab.runNow("encoder") { try EncoderTest.run(to: $0, say: lab.say) }
                 default: throw Failure("no such step: \(what)")
                 }
@@ -504,7 +516,8 @@ final class Autopilot: ObservableObject {
         let text = step["prompt"] as? String
         DispatchQueue.main.async {
             if let text { self.prompt = PlanPrompt(text: text, waits: false) }
-            DevelopQueue.shared.start(takes, in: lab.outputFolder, format: s.movie, deleteMosaic: s.deleteMosaicAfterDevelop) { done.signal() }
+            DevelopQueue.shared.start(takes, in: lab.outputFolder, format: s.movie, develop: s.develop,
+                                      deleteMosaic: s.deleteMosaicAfterDevelop) { done.signal() }
         }
         let limit = Self.number(step["max"]) ?? 6 * 3600
         let finished = wait(done, limit)

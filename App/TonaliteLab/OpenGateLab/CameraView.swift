@@ -176,7 +176,7 @@ final class CameraModel: ObservableObject {
                     aspect = r.outputSize.width / r.outputSize.height
                     if settings.shownPreview == .camera {
                         // As the sensor reads it, like ours: the view turns it for how the phone is held.
-                        let l = AVCaptureVideoPreviewLayer(session: r.captureSession)
+                        let l = r.previewLayer()
                         l.videoGravity = .resizeAspect
                         if let c = l.connection, c.isVideoRotationAngleSupported(0) { c.videoRotationAngle = 0 }
                         cameraLayer = l

@@ -1,0 +1,21 @@
+{
+  "name": "two tracks: on the phone alone",
+  "where": "anywhere",
+  "comment": "About 30 minutes and 12 GB, anywhere, best on the charger: the picture made on the phone at half size, exactly half the open gate (2112 × 1512), one pixel for each 2 × 2 block of the sensor with no demosaic. Developed while recording, at 30 and at 60 frames a second, with and without the highlight reconstruction: does the phone keep up, and at what cost to the GPU? Then the mosaic recorded at 60 and developed afterwards at half size: how many frames a second does the develop reach? Last, ten minutes developed live at 30 and five at 60, for the phone as it warms. Each take's stats.json says what was dropped and why. Aim at detail, light and shade, and some movement.",
+  "settings": {"capture": "developed", "fps": 30, "preview": "camera", "develop": {"size": "half"}, "movie": {"codec": "hevc", "bitsPerSecond": 35000000}},
+  "steps": [
+    {"do": "check", "label": "space and battery", "freeGB": 20, "battery": 50},
+    {"do": "prompt", "label": "aim", "text": "Aim at something with detail, light and shade, and some movement if you can. The takes start in 15 seconds, or tap Continue.", "seconds": 15},
+    {"do": "camera", "label": "live, half, 30 fps", "standby": 5, "seconds": 60},
+    {"do": "camera", "label": "live, half, 60 fps", "standby": 5, "seconds": 60, "settings": {"fps": 60, "movie": {"bitsPerSecond": 50000000}}},
+    {"do": "camera", "label": "live, half with highlights, 30 fps", "standby": 5, "seconds": 60, "settings": {"develop": {"highlights": true}}},
+    {"do": "camera", "label": "live, half with highlights, 60 fps", "standby": 5, "seconds": 60, "settings": {"fps": 60, "develop": {"highlights": true}, "movie": {"bitsPerSecond": 50000000}}},
+    {"do": "camera", "label": "live, half, red and blue as sited, 30 fps", "standby": 5, "seconds": 20, "settings": {"develop": {"aligned": false}}},
+    {"do": "camera", "label": "the mosaic at 60 fps, to develop after", "standby": 5, "seconds": 60, "settings": {"capture": "mosaic", "fps": 60, "mosaicBitsPerSecond": 400000000, "movie": {"bitsPerSecond": 50000000}}},
+    {"do": "develop", "label": "develop it at half size", "settings": {"movie": {"bitsPerSecond": 50000000}}},
+    {"do": "camera", "label": "the mosaic at 30 fps, to develop after", "standby": 5, "seconds": 60, "settings": {"capture": "mosaic", "mosaicBitsPerSecond": 250000000}},
+    {"do": "develop", "label": "develop it at half size, highlights reconstructed", "settings": {"develop": {"highlights": true}}},
+    {"do": "camera", "label": "live, half, 30 fps, 10 minutes", "standby": 5, "seconds": 600},
+    {"do": "camera", "label": "live, half, 60 fps, 5 minutes", "standby": 5, "seconds": 300, "settings": {"fps": 60, "movie": {"bitsPerSecond": 50000000}}}
+  ]
+}

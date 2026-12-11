@@ -69,7 +69,7 @@ struct ContentView: View {
                     Button { camera = true } label: { Label("Camera", systemImage: "camera") }
                         .disabled(lab.busy)
                     NavigationLink {
-                        DevelopView(folder: lab.outputFolder, format: settings.record.movie,
+                        DevelopView(folder: lab.outputFolder, format: settings.record.movie, develop: settings.record.develop,
                                     deleteMosaic: settings.record.deleteMosaicAfterDevelop, blocked: lab.busy)
                     } label: {
                         Label(develop.takes.isEmpty ? "Develop" : "Develop (\(develop.takes.count) waiting)", systemImage: "wand.and.stars")
@@ -204,6 +204,7 @@ struct TestsView: View {
             }
             Section {
                 Button("Survey the camera's formats") { lab.survey() }
+                Button("LiDAR depth alone, 5 seconds") { lab.depthPass() }
                 Button("RAW frames, 5 s (dumps)") { lab.rawCapture(fps: 30, seconds: 5) }
                 Button("Encoder test") { lab.encoderTest() }
                 Button("Test 4: one take with the settings") { lab.record(settings.record) }
