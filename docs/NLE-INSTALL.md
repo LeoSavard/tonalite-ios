@@ -21,13 +21,13 @@ is.
 
 ```sh
 BUNDLE=~/Downloads/tonality-nle-opengate-two-tracks.bundle
-git bundle verify "$BUNDLE"           # "… is okay", and it records a complete history
 ```
 
 **The machine already has a clone** (the Mac):
 
 ```sh
 cd <the clone>
+git bundle verify "$BUNDLE"                   # "… is okay"; git checks a bundle from inside a repository only
 git fetch "$BUNDLE" opengate-two-tracks:opengate-two-tracks
 git checkout opengate-two-tracks
 git push -u origin opengate-two-tracks        # the push the machine that wrote the branch could not make
@@ -39,7 +39,7 @@ A later bundle of the same branch, once the branch is there: `git checkout openg
 **The machine has no clone** (a Linux machine, or a new Mac):
 
 ```sh
-git clone "$BUNDLE" tonality-nle && cd tonality-nle      # on the branch opengate-two-tracks
+git clone "$BUNDLE" tonality-nle && cd tonality-nle      # on the branch opengate-two-tracks; a damaged file stops here
 git remote set-url origin <the repository's address>     # else `origin` stays the bundle file
 ```
 
