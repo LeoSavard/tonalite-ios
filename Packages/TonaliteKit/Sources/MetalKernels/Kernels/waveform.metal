@@ -25,8 +25,8 @@ using metal::uint;
 struct WaveformParams {
     uint mode;
     float gain;
-    uint _pad0_;
-    uint _pad1_;
+    uint lines;
+    float marker;
 };
 struct type_2 {
     uint inner[524288];
@@ -34,6 +34,7 @@ struct type_2 {
 constant uint WAVE_COLUMNS = 512u;
 constant uint WAVE_LEVELS = 256u;
 constant uint WAVE_BINS = 524288u;
+constant float WAVE_STOPS = 12.0;
 
 uint naga_f2u32(float value) {
     return static_cast<uint>(metal::clamp(value, 0.0, 4294967000.0));
@@ -73,10 +74,13 @@ struct waveformInput {
     uint n = 0u;
     uint k = 0u;
     bool local_1 = {};
-    float line = 0.0;
+    metal::float3 line = metal::float3(0.0);
+    float k_1 = 1.0;
     bool local_2 = {};
     bool local_3 = {};
     bool local_4 = {};
+    bool local_5 = {};
+    bool local_6 = {};
     if (!((id.x >= WAVE_COLUMNS))) {
         local = id.y >= WAVE_LEVELS;
     } else {
@@ -150,37 +154,86 @@ struct waveformInput {
             }
         }
     }
-    uint _e133 = wave_level(0.0);
-    if (!((level_1 == _e133))) {
-        uint _e139 = wave_level(0.25);
-        local_2 = level_1 == _e139;
+    uint _e135 = P.lines;
+    if (_e135 == 1u) {
+        bool loop_init_1 = true;
+        while(true) {
+            if (!loop_init_1) {
+                float _e152 = k_1;
+                k_1 = _e152 + 1.0;
+            }
+            loop_init_1 = false;
+            float _e140 = k_1;
+            if (_e140 <= WAVE_STOPS) {
+            } else {
+                break;
+            }
+            {
+                float _e144 = k_1;
+                uint _e148 = wave_level((WAVE_STOPS - _e144) / WAVE_STOPS);
+                if (level_1 == _e148) {
+                    line = metal::float3(0.05);
+                }
+            }
+        }
+        if (level_1 == 255u) {
+            line = metal::float3(0.2);
+        }
+        float _e161 = P.marker;
+        if (_e161 >= 0.0) {
+            float _e168 = P.marker;
+            uint _e169 = wave_level(_e168);
+            if (!((level_1 == _e169))) {
+                float _e178 = P.marker;
+                uint _e179 = wave_level(_e178);
+                local_3 = (level_1 + 1u) == _e179;
+            } else {
+                local_3 = true;
+            }
+            bool _e182 = local_3;
+            local_2 = _e182;
+        } else {
+            local_2 = false;
+        }
+        bool _e184 = local_2;
+        if (_e184) {
+            metal::float3 _e185 = rgb;
+            rgb = 0.4 * _e185;
+            line = metal::float3(0.05, 0.6, 0.12);
+        }
     } else {
-        local_2 = true;
+        uint _e193 = wave_level(0.0);
+        if (!((level_1 == _e193))) {
+            uint _e199 = wave_level(0.25);
+            local_4 = level_1 == _e199;
+        } else {
+            local_4 = true;
+        }
+        bool _e202 = local_4;
+        if (!(_e202)) {
+            uint _e207 = wave_level(0.5);
+            local_5 = level_1 == _e207;
+        } else {
+            local_5 = true;
+        }
+        bool _e210 = local_5;
+        if (!(_e210)) {
+            uint _e215 = wave_level(1.0);
+            local_6 = level_1 == _e215;
+        } else {
+            local_6 = true;
+        }
+        bool _e218 = local_6;
+        if (_e218) {
+            line = metal::float3(0.05);
+        }
+        uint _e222 = wave_level(0.75);
+        if (level_1 == _e222) {
+            line = metal::float3(0.12);
+        }
     }
-    bool _e142 = local_2;
-    if (!(_e142)) {
-        uint _e147 = wave_level(0.5);
-        local_3 = level_1 == _e147;
-    } else {
-        local_3 = true;
-    }
-    bool _e150 = local_3;
-    if (!(_e150)) {
-        uint _e155 = wave_level(1.0);
-        local_4 = level_1 == _e155;
-    } else {
-        local_4 = true;
-    }
-    bool _e158 = local_4;
-    if (_e158) {
-        line = 0.05;
-    }
-    uint _e161 = wave_level(0.75);
-    if (level_1 == _e161) {
-        line = 0.12;
-    }
-    metal::float3 _e166 = rgb;
-    float _e167 = line;
-    image.write(metal::float4(metal::max(_e166, metal::float3(_e167)), 1.0), metal::uint2(id.xy));
+    metal::float3 _e228 = rgb;
+    metal::float3 _e229 = line;
+    image.write(metal::float4(metal::max(_e228, _e229), 1.0), metal::uint2(id.xy));
     return;
 }

@@ -42,6 +42,7 @@ struct type_7 {
 constant uint WAVE_COLUMNS = 512u;
 constant uint WAVE_LEVELS = 256u;
 constant uint WAVE_BINS = 524288u;
+constant float WAVE_STOPS = 12.0;
 constant uint CHROMA = 1u;
 
 float luma_of_10_(

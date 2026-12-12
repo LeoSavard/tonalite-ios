@@ -284,7 +284,11 @@ public final class RawDeveloper {
 
     /// White-balanced camera RGB → scene-linear BT.2020 at HLG's scale, as a `mat3x3f`: column by column, each
     /// column padded to four.
-    private func toOutput() -> [Float] {
+    private func toOutput() -> [Float] { Self.toOutput(frame: frame, exposure: exposure) }
+
+    /// `toOutput` for a frame of that description, `exposure` stops on top of the camera's gain: the develop's, and
+    /// the camera screen's monitor's (NLECapture's `SensorMonitor`).
+    public static func toOutput(frame: Btp2Frame, exposure: Float) -> [Float] {
         // XYZ (D65) → linear BT.2020 (ITU-R BT.2020's primaries and white).
         let toBT2020: [Float] = [1.7166512, -0.3556708, -0.2533663,
                                  -0.6666844, 1.6164812, 0.0157685,

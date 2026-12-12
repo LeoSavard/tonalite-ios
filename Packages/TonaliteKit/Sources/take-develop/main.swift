@@ -13,6 +13,10 @@
 //       the developed frame's planes (luma, then chroma) as they go to the encoder, for comparisons
 //   opengate-develop preview <frameNNNN.data.bin> <frameNNNN.json> <out> [--waveform luma|rgb|parade]
 //       what the camera screen shows of the frame: <out>-preview.png (the output small, HLG) and <out>-waveform.png
+//   opengate-develop monitor <frameNNNN.data.bin> <frameNNNN.json> <out> [--waveform luma|rgb|parade] [--exposure stops]
+//       a dump, or a take's reference frame (ref/frameNNNNN.bin and .json): the camera screen's monitor while the mosaic records (NLECapture's SensorMonitor): <out>-<look>-<overlay>.png
+//       for each look and overlay (HLG), <out>-waveform.png (stops under the sensor's clip), and the shares of the frame
+//       clipped, near the clip and in the noise
 //   opengate-develop movie <frameNNNN.json> <out.mov> [--fps 60] [--mbps 150] [--frames n] [--clip c] [--exposure stops]
 //                          [--rotate degrees] [--codec hevc|hevc422|proRes422Proxy|proRes422LT|proRes422|proRes422HQ|
 //                          proRes4444|proRes4444XQ] [--speed] [--keyframes seconds]
@@ -271,6 +275,30 @@ func load(_ bin: String, _ dev: RawDeveloper) -> RawDeveloper.Input {
     return fill(inputTexture(dev), bytes, dev.frame)
 }
 
+/// An image of the screen's, read back as it is, half floats, and written as a PNG in the colour space its layer would
+/// have: encoded into `cmd`, written by the closure returned once `cmd` has completed.
+func save(_ t: MTLTexture, _ space: CFString, _ path: String, _ cmd: MTLCommandBuffer) -> () -> Void {
+    let rowBytes = t.width * 8
+    guard let out = device.makeBuffer(length: rowBytes * t.height, options: .storageModeShared),
+          let blit = cmd.makeBlitCommandEncoder() else { fail("no buffer") }
+    blit.copy(from: t, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),
+              sourceSize: MTLSize(width: t.width, height: t.height, depth: 1), to: out, destinationOffset: 0,
+              destinationBytesPerRow: rowBytes, destinationBytesPerImage: rowBytes * t.height)
+    blit.endEncoding()
+    return {
+        let info = CGBitmapInfo(rawValue: CGBitmapInfo.floatComponents.rawValue | CGBitmapInfo.byteOrder16Little.rawValue
+                                | CGImageAlphaInfo.noneSkipLast.rawValue)
+        guard let provider = CGDataProvider(data: Data(bytes: out.contents(), count: out.length) as CFData),
+              let image = CGImage(width: t.width, height: t.height, bitsPerComponent: 16, bitsPerPixel: 64, bytesPerRow: rowBytes,
+                                  space: CGColorSpace(name: space)!, bitmapInfo: info, provider: provider, decode: nil,
+                                  shouldInterpolate: false, intent: .defaultIntent),
+              let dest = CGImageDestinationCreateWithURL(URL(fileURLWithPath: path) as CFURL, UTType.png.identifier as CFString, 1, nil)
+        else { fail("cannot write \(path)") }
+        CGImageDestinationAddImage(dest, image, nil)
+        guard CGImageDestinationFinalize(dest) else { fail("cannot write \(path)") }
+    }
+}
+
 switch args.first {
 case "still":
     guard args.count == 4 else { fail("usage: opengate-develop still <frame.data.bin> <frame.json> <out>") }
@@ -493,28 +521,6 @@ case "preview":
         planes = try Biplanar.planes(of: pb, device: device)
     } catch { fail("\(error)") }
     preview.mode = waveformMode
-    // Each image read back as it is, half floats, and written as a PNG in the colour space its layer would have.
-    func save(_ t: MTLTexture, _ space: CFString, _ path: String, _ cmd: MTLCommandBuffer) -> () -> Void {
-        let rowBytes = t.width * 8
-        guard let out = device.makeBuffer(length: rowBytes * t.height, options: .storageModeShared),
-              let blit = cmd.makeBlitCommandEncoder() else { fail("no buffer") }
-        blit.copy(from: t, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),
-                  sourceSize: MTLSize(width: t.width, height: t.height, depth: 1), to: out, destinationOffset: 0,
-                  destinationBytesPerRow: rowBytes, destinationBytesPerImage: rowBytes * t.height)
-        blit.endEncoding()
-        return {
-            let info = CGBitmapInfo(rawValue: CGBitmapInfo.floatComponents.rawValue | CGBitmapInfo.byteOrder16Little.rawValue
-                                    | CGImageAlphaInfo.noneSkipLast.rawValue)
-            guard let provider = CGDataProvider(data: Data(bytes: out.contents(), count: out.length) as CFData),
-                  let image = CGImage(width: t.width, height: t.height, bitsPerComponent: 16, bitsPerPixel: 64, bytesPerRow: rowBytes,
-                                      space: CGColorSpace(name: space)!, bitmapInfo: info, provider: provider, decode: nil,
-                                      shouldInterpolate: false, intent: .defaultIntent),
-                  let dest = CGImageDestinationCreateWithURL(URL(fileURLWithPath: path) as CFURL, UTType.png.identifier as CFString, 1, nil)
-            else { fail("cannot write \(path)") }
-            CGImageDestinationAddImage(dest, image, nil)
-            guard CGImageDestinationFinalize(dest) else { fail("cannot write \(path)") }
-        }
-    }
     var times: [Double] = []
     for _ in 0..<5 {
         guard let cmd = kernels.queue.makeCommandBuffer() else { fail("no command buffer") }
@@ -532,6 +538,65 @@ case "preview":
     writes.forEach { $0() }
     print("preview \(preview.width)×\(preview.height), waveform \(LivePreview.waveColumns)×\(LivePreview.waveLevels) (\(waveformMode)); GPU ms: "
           + times.map { String(format: "%.2f", $0) }.joined(separator: " "))
+case "monitor":
+    guard args.count == 4 else { fail("usage: opengate-develop monitor <frame.data.bin> <frame.json> <out>") }
+    let frame: Btp2Frame
+    let bytes: Data
+    let monitor: SensorMonitor
+    do {
+        // An OpenGateLab dump's description, or a take's reference frame's (`ref/frameNNNNN.json`, MosaicQuality).
+        let json = try Data(contentsOf: URL(fileURLWithPath: args[2]))
+        if let f = try? Btp2Frame(dumpDescription: json) {
+            frame = f
+        } else {
+            guard let r = try JSONSerialization.jsonObject(with: json) as? [String: Any], let w = r["width"] as? Int,
+                  let h = r["height"] as? Int, let pattern = r["pattern"] as? Int, let black = (r["black"] as? NSNumber)?.floatValue,
+                  let white = (r["white"] as? NSNumber)?.floatValue, let gain = (r["gain"] as? NSNumber)?.floatValue,
+                  let matrix = (r["matrix"] as? [NSNumber])?.map(\.floatValue) else { fail("\(args[2]): not a frame's description") }
+            frame = try Btp2Frame(width: w, height: h, pattern: pattern, black: black, white: white, cameraToXYZ: matrix, gain: gain)
+        }
+        bytes = try Data(contentsOf: URL(fileURLWithPath: args[1]))
+        monitor = try SensorMonitor(kernels: kernels, frame: frame)
+    } catch { fail("\(error)") }
+    guard bytes.count >= frame.bytesPerRow * frame.height else { fail("\(args[1]) is too short") }
+    let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r32Uint, width: frame.wordsPerRow, height: frame.height, mipmapped: false)
+    d.usage = [.shaderRead]
+    d.storageMode = .managed
+    guard let words = device.makeTexture(descriptor: d) else { fail("no texture") }
+    bytes.withUnsafeBytes { b in
+        words.replace(region: MTLRegionMake2D(0, 0, frame.wordsPerRow, frame.height), mipmapLevel: 0, withBytes: b.baseAddress!,
+                      bytesPerRow: frame.bytesPerRow)
+    }
+    (monitor.mode, monitor.exposure) = (waveformMode, exposure)
+    func run(_ also: ((MTLCommandBuffer) -> [() -> Void])? = nil) -> Double {
+        guard let cmd = kernels.queue.makeCommandBuffer() else { fail("no command buffer") }
+        monitor.encode(cmd, words: words, frame: frame, slot: 0)
+        let writes = also?(cmd) ?? []
+        cmd.commit()
+        cmd.waitUntilCompleted()
+        if let e = cmd.error { fail("GPU: \(e)") }
+        writes.forEach { $0() }
+        return (cmd.gpuEndTime - cmd.gpuStartTime) * 1000
+    }
+    let looks: [(SensorMonitor.Look, String)] = [(.hlg, "hlg"), (.standard, "standard")]
+    let overlays: [(SensorMonitor.Overlay, String)] = [(.none, "picture"), (.zebras, "zebras"), (.falseColour, "false-colour")]
+    for (look, l) in looks {
+        for (overlay, o) in overlays {
+            (monitor.look, monitor.overlay) = (look, overlay)
+            _ = run { [save(monitor.images[0], CGColorSpace.itur_2100_HLG, args[3] + "-\(l)-\(o).png", $0)] }
+        }
+    }
+    (monitor.look, monitor.overlay) = (.hlg, .none)
+    _ = run { [save(monitor.waves[0], CGColorSpace.extendedLinearSRGB, args[3] + "-waveform.png", $0)] }
+    let times = (0..<5).map { _ in run() }
+    let f = monitor.figures(slot: 0)
+    monitor.waveforms = false
+    let alone = (0..<5).map { _ in run() }
+    print(String(format: "monitor %d×%d; clipped %.3f %%, within half a stop of the clip %.3f %%, in the noise %.2f %%; middle grey %.2f stops "
+                 + "under the clip (gain %.2f)", monitor.width, monitor.height, f.clipped * 100, f.near * 100, f.dark * 100,
+                 monitor.greyStops(frame), frame.gain))
+    print("GPU ms with the waveforms: " + times.map { String(format: "%.2f", $0) }.joined(separator: " ")
+          + "; without: " + alone.map { String(format: "%.2f", $0) }.joined(separator: " "))
 case "movie":
     guard args.count == 3 else { fail("usage: opengate-develop movie <frame.json> <out.mov>") }
     let dev = developer(args[1])

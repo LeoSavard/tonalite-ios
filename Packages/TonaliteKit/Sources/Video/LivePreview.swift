@@ -79,6 +79,8 @@ public final class LivePreview {
         // Bright enough that a column whose pixels spread evenly over every level comes out about half bright.
         let perColumn = Float(width * height) / Float(LivePreview.waveColumns)
         w.set("gain", Float(LivePreview.waveLevels) / perColumn)
+        w.set("lines", UInt32(0)) // HLG signal
+        w.set("marker", Float(-1))
         kernels.dispatch("waveform", enc, uniforms: [w], textures: [waves[slot]], buffers: [bins],
                          grid: (LivePreview.waveColumns, LivePreview.waveLevels))
         enc.endEncoding()
