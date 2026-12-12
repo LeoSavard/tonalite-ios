@@ -59,7 +59,6 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
     private let frames = DispatchQueue(label: "record.frames")
     private let sound = DispatchQueue(label: "record.sound")
     private let writes = DispatchQueue(label: "record.writes")
-    private let control = DispatchQueue(label: "record.control")
     /// Reference frames go to storage here, off the writer's queue.
     private let refs = DispatchQueue(label: "record.refs", qos: .utility)
     private let lock = NSLock()
@@ -163,7 +162,8 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
     private var busySpans: [(Double, Double)] = []
     private var lastTick = CACurrentMediaTime()
     private var busyPercent = 0.0
-    private var whiteBalanceLocked = false
+    /// The shutter, ISO, white balance and focus, held to the settings' controls or the camera screen's.
+    private(set) var cameraControl: CameraControl?
     /// Bytes free where the session records, at the last tick.
     private var freeBytes = -1
     // Depth: whether the LiDAR camera runs beside the one that records, why not if it was asked for and does not, the
@@ -303,27 +303,21 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
         let frame = CMTime(value: 1, timescale: CMTimeScale(fps))
         cam.activeVideoMinFrameDuration = frame
         cam.activeVideoMaxFrameDuration = frame
-        // Exposure: a cap on the automatic one, or held by hand, each kept within what the format allows.
-        func exposure(_ denominator: Int) -> CMTime {
-            CMTimeMaximum(format.minExposureDuration, CMTimeMinimum(format.maxExposureDuration, CMTime(value: 1, timescale: CMTimeScale(denominator))))
-        }
         var exposureNote: [String: Any] = [:]
-        if settings.longestExposure > 0 {
-            cam.activeMaxExposureDuration = exposure(settings.longestExposure)
-            exposureNote["longestMs"] = CMTimeGetSeconds(cam.activeMaxExposureDuration) * 1000
-        }
-        if settings.manualExposure, cam.isExposureModeSupported(.custom) {
-            let iso = min(max(Float(settings.manualISO), format.minISO), format.maxISO)
-            let duration = exposure(settings.manualShutter)
-            cam.setExposureModeCustom(duration: duration, iso: iso, completionHandler: nil)
-            exposureNote["byHand"] = ["iso": Double(iso), "ms": CMTimeGetSeconds(duration) * 1000]
-        }
         if settings.noiseReduction == .off { exposureNote["processing"] = refuseProcessing(cam, format) }
         cam.unlockForConfiguration()
         if !exposureNote.isEmpty {
             events.write("exposure", exposureNote)
             say("exposure: \(exposureNote)")
         }
+        // The shutter, ISO, white balance and focus, as the settings have them (CameraControl.swift).
+        let control = CameraControl(camera: cam, fps: fps, controls: settings.controls, longestExposure: settings.longestExposure) { [weak self] kind, note in
+            self?.events.write(kind, note)
+        }
+        control.apply(settings.controls, wait: true)
+        cameraControl = control
+        let summary = settings.controls.summary(fps: fps)
+        say("controls: " + (summary.isEmpty ? "the camera's own" : summary.joined(separator: ", ")))
         guard video.availableVideoPixelFormatTypes.contains(btp2) else { throw err("'btp2' not offered by the data output") }
         video.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: btp2]
         video.alwaysDiscardsLateVideoFrames = true
@@ -417,8 +411,10 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
 
     /// The rest of `open` for the capture stage: the packer, compiled and timed, and no develop between takes.
     private func openMosaic(_ first: Btp2Frame) throws {
-        let layout = MosaicLayout(frame: first, fps: settings.fps, rotation: 0, codec: .hevc422, bitsPerSecond: settings.mosaicBitsPerSecond,
-                                  chroma: settings.mosaicChroma)
+        let picture = settings.mosaicArrangement == .picture
+        let layout = MosaicLayout(frame: first, fps: settings.fps, rotation: 0, codec: picture ? .hevc : .hevc422,
+                                  bitsPerSecond: settings.mosaicBitsPerSecond, chroma: settings.mosaicChroma,
+                                  arrangement: settings.mosaicArrangement)
         let p = MosaicPacker(kernels: kernels, layout: layout)
         // The half size beside it: one pass from the same frame, without the highlight reconstruction.
         var half: RawDeveloper?
@@ -448,14 +444,11 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
     func beginTake(in dir: URL, seconds: Int) throws {
         if let p = frames.sync(execute: { packer }) { return try beginMosaicTake(p, in: dir, seconds: seconds) }
         guard let dev = frames.sync(execute: { developer }), let cam = camera else { throw err("the recorder is not open") }
-        lockWhiteBalance(cam)
-        // The frames come as the sensor reads them (RAW is never rotated); how the phone is held goes in the track,
-        // as the Camera app does it, fixed for the take.
-        let upright = AVCaptureDevice.RotationCoordinator(device: cam, previewLayer: nil).videoRotationAngleForHorizonLevelCapture
-        rotation = (Int(upright.rounded()) % 360 + 360) % 360
-        if dir != self.dir { try Json.write(Json.encodable(settings), to: dir.appendingPathComponent("settings.json")) }
+        let controls = startControls(cam)
+        if dir != self.dir { try Json.write(Json.encodable(takeSettings(controls)), to: dir.appendingPathComponent("settings.json")) }
         let w = try HLGMovieWriter(url: dir.appendingPathComponent("opengate.mov"), width: dev.outputWidth, height: dev.outputHeight,
-                                   fps: settings.fps, format: movie, realTime: true, rotation: rotation)
+                                   fps: settings.fps, format: movie, realTime: true, rotation: rotation,
+                                   playbackFps: controls.playsAt(settings.fps))
         for note in w.notes { say("writer: \(note)") }
         events.write("writer", ["videoSettings": w.videoSettings, "audio": movie.audio.rawValue])
         lock.withLock {
@@ -481,16 +474,17 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
     /// A take of the mosaic: its movie, its layout, and each frame's gain and matrix (MosaicCodec.swift).
     private func beginMosaicTake(_ p: MosaicPacker, in dir: URL, seconds: Int) throws {
         guard let cam = camera else { throw err("the recorder is not open") }
-        lockWhiteBalance(cam)
-        let upright = AVCaptureDevice.RotationCoordinator(device: cam, previewLayer: nil).videoRotationAngleForHorizonLevelCapture
-        rotation = (Int(upright.rounded()) % 360 + 360) % 360
-        if dir != self.dir { try Json.write(Json.encodable(settings), to: dir.appendingPathComponent("settings.json")) }
+        let controls = startControls(cam)
+        if dir != self.dir { try Json.write(Json.encodable(takeSettings(controls)), to: dir.appendingPathComponent("settings.json")) }
         var layout = p.layout
         layout.rotation = rotation
+        // The mosaic keeps the frames' own times and the sound; the developed movie plays at this rate.
+        let plays = controls.playsAt(settings.fps)
+        layout.playbackFps = plays == settings.fps ? nil : plays
         try layout.write(dir)
         // Not a picture: no colour is claimed for it, and it is never turned (the layout says how the developed one is).
         let format = MosaicLayout.movieFormat(bitsPerSecond: settings.mosaicBitsPerSecond, audio: movie.audio,
-                                              keyFrameSeconds: settings.mosaicKeyFrameSeconds)
+                                              keyFrameSeconds: settings.mosaicKeyFrameSeconds, arrangement: layout.arrangement ?? .planes)
         let w = try HLGMovieWriter(url: dir.appendingPathComponent(MosaicLayout.movieName), width: layout.movieWidth, height: layout.movieHeight,
                                    fps: settings.fps, format: format, realTime: true, hlg: false)
         for note in w.notes { say("writer: \(note)") }
@@ -498,7 +492,7 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
         var hw: HLGMovieWriter?
         if let h = frames.sync(execute: { halfDeveloper }) {
             hw = try HLGMovieWriter(url: dir.appendingPathComponent(Self.halfMovieName), width: h.outputWidth, height: h.outputHeight,
-                                    fps: settings.fps, format: movie, realTime: true, rotation: rotation)
+                                    fps: settings.fps, format: movie, realTime: true, rotation: rotation, playbackFps: plays)
             for note in hw!.notes { say("half size's writer: \(note)") }
             events.write("writer", ["videoSettings": hw!.videoSettings, "audio": movie.audio.rawValue, "capture": "half beside the mosaic"])
         }
@@ -522,7 +516,8 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
         }
         events.write("take", ["phase": "start", "take": takes, "folder": dir.lastPathComponent, "seconds": seconds, "capture": "mosaic"])
         say("recording \(seconds < 3600 ? "\(seconds) s" : "until stopped"): the mosaic, \(layout.movieWidth)×\(layout.movieHeight) "
-            + "HEVC 4:2:2 at \(settings.mosaicBitsPerSecond / 1_000_000) Mbit/s, turned \(rotation)° when developed"
+            + "\(format.codec.label) at \(settings.mosaicBitsPerSecond / 1_000_000) Mbit/s"
+            + (layout.isPicture ? ", as a picture" : "") + ", turned \(rotation)° when developed"
             + (hw == nil ? "" : "; and the half size beside it"))
     }
 
@@ -584,7 +579,7 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
         events.write("take", ["phase": "end", "take": lock.withLock { takes }])
         events.flush()
         // Between takes the camera screen shows the scene as the camera sees it, white balance included.
-        if cameraScreen, let cam = camera { unlockWhiteBalance(cam) }
+        if cameraScreen { cameraControl?.endTake() }
     }
 
     /// The capture session, for the camera's own preview.
@@ -757,68 +752,44 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
         release()
     }
 
-    /// White balance held for the take, as a camera holds it while recording.
-    private func lockWhiteBalance(_ cam: AVCaptureDevice) {
-        let wb = DispatchSemaphore(value: 0)
-        guard (try? cam.lockForConfiguration()) != nil else { return }
-        let g = cam.deviceWhiteBalanceGains, top = cam.maxWhiteBalanceGain
-        let gains = AVCaptureDevice.WhiteBalanceGains(redGain: min(max(g.redGain, 1), top), greenGain: min(max(g.greenGain, 1), top),
-                                                      blueGain: min(max(g.blueGain, 1), top))
-        cam.setWhiteBalanceModeLocked(with: gains) { _ in wb.signal() }
-        cam.unlockForConfiguration()
-        _ = wb.wait(timeout: .now() + 1)
-        lock.withLock { whiteBalanceLocked = true }
+    /// A take begins: the controls as they are now, the camera's own white balance held for it, and how it is turned:
+    /// the frames come as the sensor reads them (RAW is never rotated), so how the phone is held goes in the track,
+    /// as the Camera app does it, fixed for the take, unless the controls fix it.
+    private func startControls(_ cam: AVCaptureDevice) -> CameraControls {
+        let controls = cameraControl?.current ?? settings.controls
+        cameraControl?.beginTake()
+        if controls.orientation >= 0 {
+            rotation = controls.orientation % 360
+        } else {
+            let upright = AVCaptureDevice.RotationCoordinator(device: cam, previewLayer: nil).videoRotationAngleForHorizonLevelCapture
+            rotation = (Int(upright.rounded()) % 360 + 360) % 360
+        }
+        return controls
     }
 
-    private func unlockWhiteBalance(_ cam: AVCaptureDevice) {
-        guard (try? cam.lockForConfiguration()) != nil else { return }
-        if cam.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance) { cam.whiteBalanceMode = .continuousAutoWhiteBalance }
-        cam.unlockForConfiguration()
-        lock.withLock { whiteBalanceLocked = false }
+    /// The settings a take was recorded with: the controls as they were when it began.
+    private func takeSettings(_ controls: CameraControls) -> RecordSettings {
+        var s = settings
+        s.controls = controls
+        return s
     }
 
     // MARK: The camera screen's controls
 
     /// The exposure compensation the camera allows, in stops.
-    var biasRange: ClosedRange<Float> {
-        guard let cam = camera else { return -2...2 }
-        return cam.minExposureTargetBias...cam.maxExposureTargetBias
-    }
+    var biasRange: ClosedRange<Float> { cameraControl?.biasRange ?? -2...2 }
 
     /// Focus and expose at `point` (0 to 1 across and down the frame as the sensor reads it), and keep doing so there;
     /// with `hold`, then hold both where they settle.
-    func focus(at point: CGPoint, hold: Bool = false) {
-        control.async { [self] in
-            guard let cam = camera, (try? cam.lockForConfiguration()) != nil else { return }
-            if cam.isFocusPointOfInterestSupported { cam.focusPointOfInterest = point }
-            if cam.isExposurePointOfInterestSupported { cam.exposurePointOfInterest = point }
-            if cam.isFocusModeSupported(.continuousAutoFocus) { cam.focusMode = .continuousAutoFocus }
-            // An exposure held by hand (the settings) stays as it is.
-            let byHand = settings.manualExposure
-            if !byHand, cam.isExposureModeSupported(.continuousAutoExposure) { cam.exposureMode = .continuousAutoExposure }
-            cam.unlockForConfiguration()
-            events.write("control", ["focus": [point.x, point.y], "hold": hold])
-            guard hold else { return }
-            // Held once the camera has had a moment to focus and expose there.
-            control.asyncAfter(deadline: .now() + 1) { [self] in
-                guard (try? cam.lockForConfiguration()) != nil else { return }
-                if cam.isFocusModeSupported(.locked) { cam.focusMode = .locked }
-                if !byHand, cam.isExposureModeSupported(.locked) { cam.exposureMode = .locked }
-                cam.unlockForConfiguration()
-                events.write("control", ["held": true, "lens": cam.lensPosition, "iso": cam.iso,
-                                         "exposureMs": CMTimeGetSeconds(cam.exposureDuration) * 1000])
-            }
-        }
-    }
+    func focus(at point: CGPoint, hold: Bool = false) { cameraControl?.focus(at: point, hold: hold) }
 
-    func setBias(_ stops: Float) {
-        control.async { [self] in
-            guard let cam = camera, (try? cam.lockForConfiguration()) != nil else { return }
-            cam.setExposureTargetBias(min(max(stops, cam.minExposureTargetBias), cam.maxExposureTargetBias))
-            cam.unlockForConfiguration()
-            events.write("control", ["bias": stops])
-        }
-    }
+    func setBias(_ stops: Float) { cameraControl?.setBias(stops) }
+
+    /// The shutter, ISO, white balance, focus, and how the next take is turned and plays.
+    func setControls(_ c: CameraControls) { cameraControl?.apply(c) }
+
+    /// The camera's white balance now, as a colour temperature and tint.
+    func whiteBalanceNow() -> (kelvin: Int, tint: Int)? { cameraControl?.whiteBalanceNow() }
 
     func setWaveform(_ mode: LivePreview.WaveformMode) {
         frames.async { [self] in preview?.mode = mode }
@@ -833,6 +804,9 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
         var received = 0, developed = 0, written = 0, dropped = 0
         var gpuMs = 0.0, previewMs = 0.0, busyPercent = 0.0
         var iso: Float = 0, exposureMs = 0.0, bias: Float = 0
+        /// The meter's offset from its target, in stops; the white balance now, and the lens.
+        var offset: Float = 0, kelvin: Float = 0, tint: Float = 0, lensPosition: Float = 0
+        var exposureHeld = false
         /// Bytes free where the takes go (-1 unknown), and why the last take stopped itself, if it did.
         var freeBytes = -1
         var stopped: String?
@@ -848,13 +822,13 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
             (s.received, s.developed, s.written) = (received, developed, written)
             s.dropped = drops.values.reduce(0, +)
             (s.gpuMs, s.previewMs, s.busyPercent) = (mean(recentGpuMs), mean(recentPreviewMs), busyPercent)
-            s.whiteBalanceLocked = whiteBalanceLocked
             (s.freeBytes, s.stopped) = (freeBytes, guardStop)
             return s
         }
-        if let cam = camera {
-            (s.iso, s.exposureMs, s.bias) = (cam.iso, CMTimeGetSeconds(cam.exposureDuration) * 1000, cam.exposureTargetBias)
-            s.held = cam.focusMode == .locked
+        if let r = cameraControl?.reading() {
+            (s.iso, s.exposureMs, s.bias, s.offset) = (r.iso, r.exposureSeconds * 1000, r.bias, r.offset)
+            (s.kelvin, s.tint, s.lensPosition) = (r.kelvin, r.tint, r.lensPosition)
+            (s.whiteBalanceLocked, s.held, s.exposureHeld) = (r.whiteBalanceHeld, r.focusHeld, r.exposureHeld)
         }
         return s
     }
@@ -864,6 +838,7 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
     /// Lets go of the camera and of everything a take holds on the GPU, whoever still holds the recorder: the sweeps
     /// of 2026-12-09 lost about 280 MB a take (the kernels and the developer's textures) until the phone ran out.
     private func release() {
+        cameraControl?.stop()
         motion?.stop()
         motion = nil
         session.stopRunning()
@@ -934,7 +909,7 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
                     "appendMsLast": appendMs.last ?? 0, "gpuBusyPercent": busyPercent.rounded(),
                     "standbyDeveloped": standbyDeveloped, "standbyDrops": standbyDrops,
                     "previews": ["done": previewsDone, "skipped": previewsSkipped, "msLast": recentPreviewMs.last ?? 0],
-                    "whiteBalanceLocked": whiteBalanceLocked, "depthMaps": ["received": depthReceived, "dropped": depthDropped]]
+                    "whiteBalanceLocked": cameraControl?.reading().whiteBalanceHeld ?? false, "depthMaps": ["received": depthReceived, "dropped": depthDropped]]
         }
         f["sessionRunning"] = session.isRunning
         f["sessionInterrupted"] = session.isInterrupted
@@ -1229,7 +1204,8 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
         guard let (info, pb) = frames.sync(execute: { () -> (Btp2Frame, CVPixelBuffer)? in sample }), let words = wordsTexture(pb, info) else {
             return say("no frame to profile on")
         }
-        let planes = try Biplanar.planes(of: HLG.makeBuffer(width: p.layout.movieWidth, height: p.layout.movieHeight, chroma: .c422), device: metal)
+        let planes = try Biplanar.planes(of: HLG.makeBuffer(width: p.layout.movieWidth, height: p.layout.movieHeight, chroma: p.layout.movieChroma),
+                                         device: metal)
         var ms: [Double] = []
         for _ in 0..<6 {
             guard let cmd = kernels.queue.makeCommandBuffer() else { throw err("no command buffer") }

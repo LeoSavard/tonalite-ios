@@ -1,0 +1,93 @@
+{
+  "name": "develop: frames at once",
+  "where": "anywhere",
+  "comment": "About 6 minutes and 5 GB, anywhere. The develop with one frame on the GPU at a time against three (Settings, Frames at once): while three are on the GPU the next frame is decoded and the last encoded. Four mosaics of 30 seconds, each developed as soon as it is recorded: at full size one at a time, then three at once, then the combined picture the same two ways. Each develop.json says its frames a second and how many were on the GPU at once (inFlight); the two movies of a pair are the same picture whatever the setting. On the phone a full-size develop took 21 ms of GPU in each 27.5 ms frame, one at a time: three at once could bring it near 47 frames a second (docs/research/OPEN-GATE.md, \"Frames at once\").",
+  "settings": {
+    "fps": 30,
+    "capture": "mosaic",
+    "mosaicBitsPerSecond": 150000000,
+    "develop": {
+      "size": "full"
+    },
+    "movie": {
+      "codec": "hevc422",
+      "bitsPerSecond": 150000000
+    }
+  },
+  "steps": [
+    {
+      "do": "check",
+      "label": "space and battery",
+      "freeGB": 6,
+      "battery": 20
+    },
+    {
+      "do": "prompt",
+      "label": "aim",
+      "text": "Aim at something with detail, light and shade. The takes start in 15 seconds, or tap Continue; stay in the app until the plan ends.",
+      "seconds": 15
+    },
+    {
+      "do": "camera",
+      "label": "the mosaic, for full size one at a time",
+      "standby": 5,
+      "seconds": 30
+    },
+    {
+      "do": "develop",
+      "label": "full size, one frame at a time",
+      "settings": {
+        "develop": {
+          "framesInFlight": 1
+        }
+      }
+    },
+    {
+      "do": "camera",
+      "label": "the mosaic, for full size three at once",
+      "standby": 5,
+      "seconds": 30
+    },
+    {
+      "do": "develop",
+      "label": "full size, three frames at once",
+      "settings": {
+        "develop": {
+          "framesInFlight": 3
+        }
+      }
+    },
+    {
+      "do": "camera",
+      "label": "the mosaic, for combined one at a time",
+      "standby": 5,
+      "seconds": 30
+    },
+    {
+      "do": "develop",
+      "label": "combined, one frame at a time",
+      "settings": {
+        "develop": {
+          "size": "combined",
+          "framesInFlight": 1
+        }
+      }
+    },
+    {
+      "do": "camera",
+      "label": "the mosaic, for combined three at once",
+      "standby": 5,
+      "seconds": 30
+    },
+    {
+      "do": "develop",
+      "label": "combined, three frames at once",
+      "settings": {
+        "develop": {
+          "size": "combined",
+          "framesInFlight": 3
+        }
+      }
+    }
+  ]
+}

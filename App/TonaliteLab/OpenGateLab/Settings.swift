@@ -151,6 +151,10 @@ struct RecordSettings: Codable, Equatable {
     /// found cheaper for its codecs in daylight; a lab setting until the phone's HEVC has measured it (the plan "red
     /// and blue"). Each take records its own (`mosaic.json`), and Develop reads either.
     var mosaicChroma = MosaicChroma.values
+    /// How the mosaic lies in its movie: its four Bayer planes in HEVC 4:2:2, or as a picture, every sensel where the
+    /// sensor has it, a grey picture at the sensor's size in HEVC 4:2:0 that any player shows (MosaicCodec.swift).
+    /// Either is developed the same, on the phone or a workstation.
+    var mosaicArrangement = MosaicArrangement.planes
     /// Recording the mosaic: every this many frames, the frame is also kept as the camera gave it (`ref/`), for the
     /// quality check (NLECapture's MosaicQuality); 0 never. About 19 MB each.
     var referenceEvery = 0
@@ -169,9 +173,9 @@ struct RecordSettings: Codable, Equatable {
     /// The longest exposure the camera's automatic exposure may choose, as 1/x of a second; 0 leaves it to the camera.
     /// At a low frame rate the camera would otherwise expose for most of a frame's time, and blur what moves.
     var longestExposure = 0
-    /// Exposure held by hand when both are set: ISO, and the shutter as 1/x of a second.
-    var manualISO = 0
-    var manualShutter = 0
+    /// The shutter, ISO, white balance, focus, orientation and the rate takes play at (CameraControl.swift): the camera
+    /// screen starts with these and keeps what is changed there.
+    var controls = CameraControls()
     var noiseReduction = NoiseReduction.system
     /// The longest the mosaic's encoder may go between frames that stand alone, in seconds. At a low frame rate a
     /// second is few frames; longer makes a smaller movie of a scene that holds still, and a frame lost costs more.
@@ -180,9 +184,6 @@ struct RecordSettings: Codable, Equatable {
     /// tracks at once (docs/research/OPEN-GATE.md, "Two tracks"), the mosaic for a workstation and the picture for the
     /// phone. In `develop`'s alignment, without the highlight reconstruction, in `movie`'s codec and rate.
     var halfBesideMosaic = false
-
-    /// Whether exposure is held by hand.
-    var manualExposure: Bool { manualISO > 0 && manualShutter > 0 }
 
     /// The preview the camera screen shows: the mosaic is not developed while it records, so it has the camera's own
     /// instead of ours.
@@ -210,7 +211,8 @@ struct RecordSettings: Codable, Equatable {
         var parts: [String] = []
         if camera != .main { parts.append("\(camera.label) camera") }
         if depth == .lidar { parts.append("LiDAR depth" + (depthFps > 0 ? " \(depthFps) a second" : "")) }
-        if manualExposure { parts.append("ISO \(manualISO) at 1/\(manualShutter) s") } else if longestExposure > 0 { parts.append("exposure 1/\(longestExposure) s at most") }
+        if controls.shutter == .auto, longestExposure > 0 { parts.append("exposure 1/\(longestExposure) s at most") }
+        parts += controls.summary(fps: fps)
         if noiseReduction == .off { parts.append("noise reduction refused") }
         return parts.isEmpty ? "" : "; " + parts.joined(separator: ", ")
     }
@@ -218,8 +220,9 @@ struct RecordSettings: Codable, Equatable {
     /// One line, for the main screen and the log.
     var summary: String {
         if capture == .mosaic {
-            return "\(fps) fps, \(seconds) s; mosaic, HEVC 4:2:2 \(mosaicBitsPerSecond / 1_000_000) Mbit/s"
-                + (mosaicChroma == .differences ? ", red and blue as differences" : "") + "; sound \(movie.audio.rawValue); "
+            return "\(fps) fps, \(seconds) s; mosaic, "
+                + (mosaicArrangement == .picture ? "as a picture, HEVC 4:2:0" : "HEVC 4:2:2") + " \(mosaicBitsPerSecond / 1_000_000) Mbit/s"
+                + (mosaicChroma == .differences && mosaicArrangement == .planes ? ", red and blue as differences" : "") + "; sound \(movie.audio.rawValue); "
                 + "developed later at \(develop.label) as \(movie.codec.label)" + (movie.codec.isHEVC ? " \(movie.bitsPerSecond / 1_000_000) Mbit/s" : "")
                 + cameraSummary
         }
@@ -235,14 +238,18 @@ struct RecordSettings: Codable, Equatable {
         return parts.joined(separator: "; ") + cameraSummary
     }
 
+    /// The frame rate, and the one it plays at if not the same: "6-at-24".
+    private var rate: String { controls.playsAt(fps) == fps ? "\(fps)" : "\(fps)-at-\(controls.playsAt(fps))" }
+
     /// A short name for a run folder.
     var tag: String {
         let also = (camera == .main ? "" : "-\(camera.rawValue)") + (depth == .lidar ? "-lidar" : "")
         if capture == .mosaic {
-            return "\(fps)-mosaic-\(mosaicBitsPerSecond / 1_000_000)" + (mosaicChroma == .differences ? "-diff" : "")
+            return "\(rate)-mosaic-\(mosaicBitsPerSecond / 1_000_000)"
+                + (mosaicArrangement == .picture ? "-picture" : mosaicChroma == .differences ? "-diff" : "")
                 + (halfBesideMosaic ? "-and-half" : "") + also
         }
-        var t = "\(fps)-\(movie.codec.rawValue)"
+        var t = "\(rate)-\(movie.codec.rawValue)"
         if movie.codec.isHEVC { t += "-\(movie.bitsPerSecond / 1_000_000)" }
         if develop.size != .full { t += "-\(develop.size.rawValue)" + (!develop.local && develop.size != .half ? "-global" : "") }
         return t + also
@@ -315,6 +322,8 @@ enum Sweep: String, CaseIterable, Identifiable {
 }
 
 extension RecordSettings {
+    private enum Earlier: String, CodingKey { case manualISO, manualShutter }
+
     /// Settings kept by an earlier version lack the newer fields: those take their defaults.
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -343,6 +352,7 @@ extension RecordSettings {
         try get(.capture, &s.capture)
         try get(.mosaicBitsPerSecond, &s.mosaicBitsPerSecond)
         try get(.mosaicChroma, &s.mosaicChroma)
+        try get(.mosaicArrangement, &s.mosaicArrangement)
         try get(.referenceEvery, &s.referenceEvery)
         try get(.deleteMosaicAfterDevelop, &s.deleteMosaicAfterDevelop)
         try get(.camera, &s.camera)
@@ -351,8 +361,13 @@ extension RecordSettings {
         try get(.depthFiltered, &s.depthFiltered)
         try get(.develop, &s.develop)
         try get(.longestExposure, &s.longestExposure)
-        try get(.manualISO, &s.manualISO)
-        try get(.manualShutter, &s.manualShutter)
+        try get(.controls, &s.controls)
+        // Exposure by hand, as an earlier version kept it: an ISO and a shutter speed.
+        let old = try decoder.container(keyedBy: Earlier.self)
+        if let iso = try old.decodeIfPresent(Int.self, forKey: .manualISO), let speed = try old.decodeIfPresent(Int.self, forKey: .manualShutter),
+           iso > 0, speed > 0, !c.contains(.controls) {
+            (s.controls.iso, s.controls.shutter, s.controls.shutterSpeed) = (iso, .speed, speed)
+        }
         try get(.noiseReduction, &s.noiseReduction)
         try get(.mosaicKeyFrameSeconds, &s.mosaicKeyFrameSeconds)
         try get(.halfBesideMosaic, &s.halfBesideMosaic)
@@ -381,7 +396,11 @@ struct SettingsView: View {
                     Text("none").tag(DepthSource.none); Text("LiDAR").tag(DepthSource.lidar)
                 }
                 Picker("Frames a second", selection: $store.record.fps) {
-                    ForEach([1, 2, 5, 10, 15, 24, 25, 30, 60], id: \.self) { Text("\($0)").tag($0) }
+                    ForEach(CameraControls.rates, id: \.self) { Text("\($0)").tag($0) }
+                }
+                Picker("Plays at", selection: $store.record.controls.playbackFps) {
+                    Text("as recorded").tag(0)
+                    ForEach(CameraControls.playbackRates, id: \.self) { Text("\($0) fps").tag($0) }
                 }
                 if store.record.capture == .mosaic {
                     Picker("Mosaic rate", selection: $store.record.mosaicBitsPerSecond) {
@@ -390,6 +409,9 @@ struct SettingsView: View {
                     Text(String(format: "%.1f MB a frame, %.0f MB a minute", Double(store.record.mosaicBitsPerSecond) / 8e6 / Double(store.record.fps),
                                 Double(store.record.mosaicBitsPerSecond) * 60 / 8e6))
                         .font(.footnote).foregroundStyle(.secondary)
+                    Picker("The mosaic", selection: $store.record.mosaicArrangement) {
+                        Text("four planes, 4:2:2").tag(MosaicArrangement.planes); Text("a grey picture, 4:2:0").tag(MosaicArrangement.picture)
+                    }
                     Toggle("Half size beside the mosaic", isOn: $store.record.halfBesideMosaic)
                 }
                 Picker("Sound", selection: $store.record.movie.audio) {
@@ -403,11 +425,63 @@ struct SettingsView: View {
                      + "while recording, which a hot phone cannot sustain at full size at 30 fps; at half size it is one light "
                      + "pass. Half size beside the mosaic: both at once, the picture at half size developed in the same pass as "
                      + "the mosaic's packing, into developed-half.mov with the sound, in the developed movie's codec and rate "
-                     + "(below); the mosaic stays to be developed again. 400 Mbit/s is 3 GB a minute; a frame as the camera "
+                     + "(below); the mosaic stays to be developed again. The mosaic as a grey picture: every sensel where the "
+                     + "sensor has it, 4224 × 3024, a black-and-white movie any player shows (the sensor's pattern in it where "
+                     + "the scene has colour), developed in colour as the four planes are, on the phone or a workstation. "
+                     + "400 Mbit/s is 3 GB a minute; a frame as the camera "
                      + "gives it is 19 MB. Depth: the LiDAR scanner's maps "
                      + "beside the take, if the phone lets its camera run beside the one that records (Apple says the telephoto "
                      + "and the ultra wide may; the LiDAR sees through the main camera's lens); if not, two seconds of them "
                      + "before the camera opens. The log says which.")
+            }
+            Section {
+                Picker("Shutter", selection: $store.record.controls.shutter) {
+                    Text("automatic").tag(ShutterMode.auto); Text("angle").tag(ShutterMode.angle); Text("speed").tag(ShutterMode.speed)
+                }
+                if store.record.controls.shutter == .angle {
+                    Picker("Angle", selection: $store.record.controls.shutterAngle) {
+                        ForEach(CameraControls.angles, id: \.self) { Text(CameraControls.angleLabel($0)).tag($0) }
+                    }
+                } else if store.record.controls.shutter == .speed {
+                    Picker("Speed", selection: $store.record.controls.shutterSpeed) {
+                        ForEach(CameraControls.speeds, id: \.self) { Text("1/\($0) s").tag($0) }
+                    }
+                }
+                Picker("ISO", selection: $store.record.controls.iso) {
+                    Text("automatic").tag(0)
+                    ForEach(CameraControls.isos, id: \.self) { Text("\($0)").tag($0) }
+                }
+                Picker("White balance", selection: $store.record.controls.whiteBalance) {
+                    Text("automatic, held for each take").tag(WhiteBalanceMode.auto); Text("kelvins").tag(WhiteBalanceMode.kelvin)
+                }
+                if store.record.controls.whiteBalance == .kelvin {
+                    Stepper("\(store.record.controls.kelvin) K", value: $store.record.controls.kelvin, in: 2000...10000, step: 100)
+                    Stepper("Tint \(store.record.controls.tint)", value: $store.record.controls.tint, in: -150...150, step: 5)
+                }
+                Picker("Focus", selection: $store.record.controls.focus) {
+                    Text("automatic").tag(FocusMode.auto); Text("by hand").tag(FocusMode.manual)
+                }
+                if store.record.controls.focus == .manual {
+                    HStack {
+                        Text("Lens")
+                        Slider(value: $store.record.controls.lensPosition, in: 0...1)
+                        Text(String(format: "%.2f", store.record.controls.lensPosition)).monospacedDigit()
+                    }
+                }
+                Picker("Orientation", selection: $store.record.controls.orientation) {
+                    ForEach(CameraControls.orientations, id: \.self) { Text(CameraControls.orientationLabel($0)).tag($0) }
+                }
+            } header: {
+                Text("Camera")
+            } footer: {
+                Text("What the camera screen starts with; what is changed there is kept here. Shutter: an angle of the "
+                     + "frame's time (180° is 1/48 s at 24 frames a second) or a speed, never longer than a frame. With the "
+                     + "shutter held and the ISO automatic, the ISO follows the camera's meter, exposure compensation and all; "
+                     + "with the ISO held and the shutter automatic, the shutter does. White balance: the frames come "
+                     + "balanced, so it is in the mosaic too. Focus by hand: 0 is the nearest the lens focuses, 1 the "
+                     + "farthest. Orientation: how a player turns the take; as held, it is read when the take begins. Plays "
+                     + "at: a take recorded at fewer frames a second than it plays at is undercranked, what moves goes faster; "
+                     + "at more, slower. The developed movie is then without sound; the mosaic keeps it, as recorded.")
             }
             Section {
                 Picker("Size", selection: $store.record.develop.size) {
@@ -431,6 +505,9 @@ struct SettingsView: View {
                         ForEach([10, 15, 25, 35, 50, 75, 100, 150, 200, 300, 400], id: \.self) { Text("\($0) Mbit/s").tag($0 * 1_000_000) }
                     }
                 }
+                Picker("Frames at once", selection: $store.record.develop.framesInFlight) {
+                    ForEach([1, 2, 3, 4], id: \.self) { Text("\($0)").tag($0) }
+                }
                 Toggle("Delete the mosaic once developed", isOn: $store.record.deleteMosaicAfterDevelop)
             } header: {
                 Text("The developed movie")
@@ -443,8 +520,10 @@ struct SettingsView: View {
                      + "the subject's grey parts and kept beside the take as grey.json), nothing demosaiced; where the "
                      + "subject has colour, the sensor's 2 × 2 pattern shows. Combined: the grey given the half size's "
                      + "colour. Corrected locally: each sensel also by the colour where it lies, so that a patch of colour "
-                     + "reads as grey too. Deleting the mosaic saves space on the phone; the take can then not be developed "
-                     + "again.")
+                     + "reads as grey too. Frames at once: how many frames Develop has on the GPU together, so that the "
+                     + "next is decoded and the last encoded while the GPU works; fewer when the phone is hot, one at its "
+                     + "hottest; the movie is the same. Deleting the mosaic saves space on the phone; the take can then "
+                     + "not be developed again.")
             }
             Section {
                 NavigationLink("Lab settings") { LabSettingsView() }
@@ -480,24 +559,16 @@ struct LabSettingsView: View {
                     Text("the camera's choice").tag(0)
                     ForEach([60, 125, 250, 500, 1000, 2000], id: \.self) { Text("1/\($0) s").tag($0) }
                 }
-                Picker("ISO by hand", selection: $store.record.manualISO) {
-                    Text("automatic").tag(0)
-                    ForEach([50, 100, 200, 400, 800, 1600, 3200], id: \.self) { Text("\($0)").tag($0) }
-                }
-                Picker("Shutter by hand", selection: $store.record.manualShutter) {
-                    Text("automatic").tag(0)
-                    ForEach([30, 60, 125, 250, 500, 1000, 2000], id: \.self) { Text("1/\($0) s").tag($0) }
-                }
                 Picker("System noise reduction", selection: $store.record.noiseReduction) {
                     Text("as the system chooses").tag(NoiseReduction.system); Text("refused, if it can be").tag(NoiseReduction.off)
                 }
             } header: {
                 Text("Exposure")
             } footer: {
-                Text("Longest exposure: a cap on the automatic exposure, which at a low frame rate would otherwise expose for "
-                     + "most of a frame's time and blur what moves. By hand: with both an ISO and a shutter, exposure is held "
-                     + "there (kept within what the format allows). Noise reduction: refused where this iOS lets an app refuse "
-                     + "it, with the low-light boost and video HDR; the run's log says what it found for each.")
+                Text("Longest exposure: a cap on the camera's own exposure, which at a low frame rate would otherwise expose "
+                     + "for most of a frame's time and blur what moves (the shutter, ISO and the rest: Settings, Camera). Noise "
+                     + "reduction: refused where this iOS lets an app refuse it, with the low-light boost and video HDR; the "
+                     + "run's log says what it found for each.")
             }
             Section {
                 Picker("Depth maps a second", selection: $store.record.depthFps) {

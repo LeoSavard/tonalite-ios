@@ -130,6 +130,12 @@ final class CameraModel: ObservableObject {
     /// The preview's turn on screen, in degrees, for how the interface is held.
     @Published var turn = 90
     @Published var mark: (point: CGPoint, held: Bool)?
+    /// The shutter, ISO, white balance, focus, orientation and playback rate, as the screen has set them.
+    @Published var controls = CameraControls()
+    /// The frame rate the camera records at.
+    @Published var fps = 30
+    /// Told when the screen changes the controls (to keep them in the settings), unless a plan runs the screen.
+    var onControls: ((CameraControls) -> Void)?
     @Published var thermal = Phone.thermal
     @Published var battery: Float = 0
 
@@ -151,6 +157,7 @@ final class CameraModel: ObservableObject {
         guard record == nil, !closing else { return }
         self.lab = lab
         previewMode = settings.shownPreview
+        (controls, fps) = (settings.controls, settings.fps)
         UIApplication.shared.isIdleTimerDisabled = true
         UIDevice.current.isBatteryMonitoringEnabled = true
         logMark = lab.beginSession()
@@ -293,6 +300,34 @@ final class CameraModel: ObservableObject {
         let current = where_
         DispatchQueue.main.asyncAfter(deadline: .now() + (hold ? 3 : 1.5)) { [self] in
             if mark?.point == current { mark = nil }
+        }
+    }
+
+    /// The controls changed on the screen: the camera follows at once, and the next take is turned and plays as they
+    /// say.
+    func setControls(_ c: CameraControls) {
+        guard c != controls else { return }
+        controls = c
+        record?.setControls(c)
+        onControls?(c)
+    }
+
+    /// The white balance held by hand where the camera's own is now.
+    func holdWhiteBalance() {
+        guard let now = record?.whiteBalanceNow() else { return }
+        var c = controls
+        (c.whiteBalance, c.kelvin, c.tint) = (.kelvin, now.kelvin, now.tint)
+        setControls(c)
+    }
+
+    /// Opens the camera again with `settings` (a new frame rate, say), between takes.
+    func restart(lab: Lab, settings: RecordSettings) {
+        guard state == .standby else { return }
+        close { [self] in
+            closing = false
+            cameraLayer = nil
+            state = .starting
+            start(lab: lab, settings: settings)
         }
     }
 
@@ -487,7 +522,11 @@ struct CameraView: View {
         }
         .preferredColorScheme(.dark)
         .statusBarHidden()
-        .onAppear { model.start(lab: lab, settings: script?.settings ?? settings.record) }
+        .onAppear {
+            // What is changed on the screen is kept in the settings, unless a plan runs it.
+            if script == nil { model.onControls = { [weak settings] c in settings?.record.controls = c } }
+            model.start(lab: lab, settings: script?.settings ?? settings.record)
+        }
         .onChange(of: model.state) {
             if let script, scripted != script.id, model.state == .standby {
                 scripted = script.id
@@ -552,6 +591,10 @@ struct CameraView: View {
             Slider(value: Binding(get: { model.bias }, set: { model.setBias(($0 * 3).rounded() / 3) }), in: model.biasRange)
             Text(String(format: "%+.1f", model.bias)).font(.system(.footnote, design: .monospaced)).frame(width: 40)
         }
+        CameraControlsBar(model: model, canChangeRate: script == nil) { fps in
+            settings.record.fps = fps
+            model.restart(lab: lab, settings: settings.record)
+        }
         Text(hud).font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
             .frame(maxWidth: .infinity, alignment: .leading)
         HStack {
@@ -607,7 +650,7 @@ struct CameraView: View {
         var lines: [String] = []
         if mosaic {
             lines.append(String(format: "the mosaic%@, %d Mbit/s · packing %.1f ms · GPU busy %.0f %%",
-                                recordSettings.mosaicChroma == .differences ? " (differences)" : "", recordSettings.mosaicBitsPerSecond / 1_000_000,
+                                recordSettings.mosaicArrangement == .picture ? " (a picture)" : recordSettings.mosaicChroma == .differences ? " (differences)" : "", recordSettings.mosaicBitsPerSecond / 1_000_000,
                                 s.gpuMs, s.busyPercent))
         } else {
             lines.append(String(format: "GPU %.1f ms + preview %.1f ms · busy %.0f %% · preview %@", s.gpuMs, s.previewMs, s.busyPercent,
@@ -623,8 +666,9 @@ struct CameraView: View {
                                 minutes < 120 ? String(format: "%.0f min", minutes) : String(format: "%.1f h", minutes / 60)))
         }
         if let why = s.stopped { lines.append(why == "storage" ? "the last take stopped: storage nearly full" : "the last take stopped: battery nearly empty") }
-        let shutter = s.exposureMs > 0 ? String(format: "1/%.0f s", 1000 / s.exposureMs) : "–"
-        lines.append(String(format: "ISO %.0f · %@ · WB %@", s.iso, shutter, s.whiteBalanceLocked ? "held" : "auto"))
+        let shutter = s.exposureMs > 0 ? String(format: "1/%.0f s, %.0f°", 1000 / s.exposureMs, s.exposureMs / 1000 * Double(model.fps) * 360) : "–"
+        lines.append(String(format: "ISO %.0f · %@%@ · meter %+.1f · %.0f K %@ · lens %.2f%@", s.iso, shutter, s.exposureHeld ? " held" : "",
+                            s.offset, s.kelvin, s.whiteBalanceLocked ? "held" : "auto", s.lensPosition, s.held ? " held" : ""))
         lines.append("thermal \(model.thermal) · battery \(model.battery < 0 ? "?" : "\(Int(model.battery * 100)) %")")
         return lines.joined(separator: "\n")
     }
