@@ -578,7 +578,7 @@ case "monitor":
         writes.forEach { $0() }
         return (cmd.gpuEndTime - cmd.gpuStartTime) * 1000
     }
-    let looks: [(SensorMonitor.Look, String)] = [(.hlg, "hlg"), (.standard, "standard")]
+    let looks: [(SensorMonitor.Look, String)] = [(.hlg, "hlg"), (.standard, "standard"), (.rendered, "final")]
     let overlays: [(SensorMonitor.Overlay, String)] = [(.none, "picture"), (.zebras, "zebras"), (.falseColour, "false-colour")]
     for (look, l) in looks {
         for (overlay, o) in overlays {

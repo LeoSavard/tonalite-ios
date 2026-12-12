@@ -386,7 +386,7 @@ public struct DevelopView: View {
             }
             Section {
                 if queue.films.isEmpty { Text("None").foregroundStyle(.secondary) }
-                ForEach(queue.films, id: \.self) { film in
+                folded(queue.films, run: { $0.deletingLastPathComponent().deletingLastPathComponent() }, kind: "developed") { film in
                     HStack {
                         VStack(alignment: .leading) {
                             Text(film.deletingLastPathComponent().deletingLastPathComponent().lastPathComponent + "/"
@@ -405,7 +405,7 @@ public struct DevelopView: View {
             }
             Section("Not developed yet") {
                 if queue.takes.isEmpty { Text("None").foregroundStyle(.secondary) }
-                ForEach(queue.takes, id: \.self) { take in
+                folded(queue.takes, run: { $0.deletingLastPathComponent() }, kind: "waiting") { take in
                     HStack {
                         VStack(alignment: .leading) {
                             Text(take.deletingLastPathComponent().lastPathComponent + "/" + take.lastPathComponent).font(.footnote)
@@ -424,6 +424,57 @@ public struct DevelopView: View {
         .navigationTitle("Develop")
         .onAppear { queue.refresh(in: folder) }
         .refreshable { queue.refresh(in: folder) }
+    }
+
+    /// The days folded the other way from their default (the latest open, the others shut), by kind and day.
+    @State private var toggled: Set<String> = []
+
+    /// `items` folded by the day they were recorded, the latest first and open: a long list stays short. The day is
+    /// read from the session's folder (`run-YYYYMMDD-…`), `run(item)`, or else its date.
+    @ViewBuilder private func folded<Row: View>(_ items: [URL], run: @escaping (URL) -> URL, kind: String,
+                                               @ViewBuilder row: @escaping (URL) -> Row) -> some View {
+        let days = Dictionary(grouping: items) { Self.day(run($0)) }
+        let order = days.keys.sorted(by: >)
+        ForEach(order, id: \.self) { day in
+            let key = kind + day
+            let open = Binding(get: { (day == order.first) != toggled.contains(key) },
+                               set: { _ in if toggled.contains(key) { toggled.remove(key) } else { toggled.insert(key) } })
+            let list = days[day]!.sorted { $0.path > $1.path }
+            DisclosureGroup(isExpanded: open) {
+                ForEach(list, id: \.self) { row($0) }
+            } label: {
+                HStack {
+                    Text(Self.dayLabel(day)).font(.subheadline)
+                    Spacer()
+                    Text("\(list.count) take\(list.count == 1 ? "" : "s")").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    /// A session's day, `yyyy-MM-dd`, from its folder's name or else its date.
+    private static func day(_ run: URL) -> String {
+        let name = run.lastPathComponent
+        let parts = name.split(separator: "-")
+        if parts.count > 1, parts[0] == "run", parts[1].count == 8, let _ = Int(parts[1]) {
+            let d = parts[1]
+            return "\(d.prefix(4))-\(d.dropFirst(4).prefix(2))-\(d.suffix(2))"
+        }
+        let date = (try? run.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd"
+        return f.string(from: date)
+    }
+
+    /// A day, as the list shows it: "Today", "Yesterday", or its date.
+    private static func dayLabel(_ day: String) -> String {
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd"
+        guard let date = f.date(from: day) else { return day }
+        let calendar = Calendar.current
+        if calendar.isDateInToday(date) { return "Today" }
+        if calendar.isDateInYesterday(date) { return "Yesterday" }
+        return date.formatted(date: .complete, time: .omitted)
     }
 
     /// A movie's name, size and date, for the list.

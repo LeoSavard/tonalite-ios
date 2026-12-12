@@ -24,6 +24,9 @@ public final class SensorMonitor {
         case hlg = 0
         /// A standard-range picture (BT.709), its highlights rolled off so that the sensor's clip reaches white.
         case standard = 1
+        /// The screen's approximation of a finished rendering, with fixed values: brighter, more contrast, more colour.
+        /// The recording keeps the sensor's.
+        case rendered = 2
     }
 
     /// What covers the picture.
