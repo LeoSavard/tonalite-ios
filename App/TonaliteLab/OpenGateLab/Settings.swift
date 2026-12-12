@@ -47,7 +47,9 @@ enum Precision: String, CaseIterable, Codable, Identifiable {
 
 /// What the camera screen shows.
 enum PreviewMode: String, CaseIterable, Codable, Identifiable {
-    /// The output as recorded, developed small, with its waveforms: what the GPU writes, at a cost.
+    /// Ours: recording developed, the output as recorded, developed small, with its waveforms (NLEVideo's
+    /// LivePreview), at a cost; recording the mosaic, the sensor's frame through the monitor (NLECapture's
+    /// SensorMonitor), with its exposure tools.
     case developed
     /// The camera's own preview (AVCaptureVideoPreviewLayer): Apple's processing of the frame, not ours, nearly free.
     case camera
@@ -185,9 +187,9 @@ struct RecordSettings: Codable, Equatable {
     /// phone. In `develop`'s alignment, without the highlight reconstruction, in `movie`'s codec and rate.
     var halfBesideMosaic = false
 
-    /// The preview the camera screen shows: the mosaic is not developed while it records, so it has the camera's own
-    /// instead of ours.
-    var shownPreview: PreviewMode { capture == .mosaic && preview == .developed ? .camera : preview }
+    /// The preview the camera screen shows: ours (the developed output, or the monitor of the sensor's frame while the
+    /// mosaic records), the camera's own, or none.
+    var shownPreview: PreviewMode { preview }
 
     var optimisations: RawDeveloper.Optimisations {
         var o: RawDeveloper.Optimisations = []
@@ -632,15 +634,17 @@ struct LabSettingsView: View {
             }
             Section {
                 Picker("Preview", selection: $store.record.preview) {
-                    Text("developed").tag(PreviewMode.developed); Text("the camera's").tag(PreviewMode.camera)
+                    Text("ours").tag(PreviewMode.developed); Text("the camera's").tag(PreviewMode.camera)
                     Text("none").tag(PreviewMode.none)
                 }
                 Toggle("Waveforms", isOn: $store.record.waveforms).disabled(store.record.preview != .developed)
             } header: {
                 Text("Camera screen")
             } footer: {
-                Text("Developed (recording developed only): what is recorded, with waveforms, at a cost to the GPU. The "
-                     + "camera's: Apple's own preview, nearly free. None: to measure what the preview costs.")
+                Text("Ours: recording the mosaic, the sensor's frame with the exposure tools (looks, zebras, false colour, "
+                     + "waveforms in stops under the clip), about a millisecond of the GPU a frame; recording developed, what is "
+                     + "recorded, with waveforms, at a larger cost. The camera's: Apple's own preview, nearly free. None: to "
+                     + "measure what the preview costs.")
             }
             Section("Logging") {
                 Toggle("Every frame's events", isOn: $store.record.frameEvents)

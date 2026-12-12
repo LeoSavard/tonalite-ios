@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Part of Tonalité NLE, by LeoSavard on GitHub.
 //
-// The camera screen: the recorder (Record.swift) as a camera is used. It shows what is being recorded, the output
-// developed and small, in HDR on a Metal layer that shows HLG, with its waveforms (Y′, or R′G′B′ over one another or
-// side by side); tap to focus and expose there, hold to keep both where they settle, double-tap to go back to the
+// The camera screen: the recorder (Record.swift) as a camera is used. It shows what is being recorded, in HDR on a
+// Metal layer that shows HLG, with its waveforms (Y′, or R′G′B′ over one another or side by side): recording the
+// mosaic, the sensor's frame through the monitor (NLECapture's SensorMonitor), in a look (HLG, or a standard-range
+// picture), with zebras or false colour judged by the sensels, its waveforms in stops under the sensor's clip with
+// middle grey marked, and the share of the frame clipped; recording developed, the output developed small. Tap to
+// focus and expose there, hold to keep both where they settle, double-tap to go back to the
 // centre; exposure compensation; record and stop. It measures what all this costs on top of the recorder: the
 // preview's GPU time, how busy the GPU is, the frames shown and how evenly (logged each second with the rest). The
 // settings may ask for the camera's own preview instead, or none, to measure what ours costs; and the autopilot
@@ -15,13 +18,27 @@ import NLECapture
 import NLEVideo
 import QuartzCore
 import SwiftUI
+import TonalityMetal
 import UIKit
+
+/// What the screen shows: a preview's pictures and waveforms, one of each per slot (NLEVideo's LivePreview, of the
+/// developed output; NLECapture's SensorMonitor, of the sensor's frame while the mosaic records).
+protocol ScreenImages: AnyObject {
+    var kernels: Kernels { get }
+    var width: Int { get }
+    var height: Int { get }
+    var images: [MTLTexture] { get }
+    var waves: [MTLTexture] { get }
+}
+
+extension LivePreview: ScreenImages {}
+extension SensorMonitor: ScreenImages {}
 
 /// Shows the recorder's preview images and waveforms on two Metal layers, as the frames come, and measures the screen.
 final class ScreenDriver: NSObject {
     let image = CAMetalLayer()
     let wave = CAMetalLayer()
-    private var preview: LivePreview?
+    private var preview: ScreenImages?
     private var queue: MTLCommandQueue?
     private var link: CADisplayLink?
     private let lock = NSLock()
@@ -49,7 +66,7 @@ final class ScreenDriver: NSObject {
     }
 
     /// Starts showing `preview`'s images as they come; without one, only measures the display's pace.
-    func attach(_ preview: LivePreview?) {
+    func attach(_ preview: ScreenImages?) {
         self.preview = preview
         if let preview {
             queue = preview.kernels.device.makeCommandQueue()
@@ -125,6 +142,10 @@ final class CameraModel: ObservableObject {
     @Published var bias: Float = 0
     @Published var biasRange: ClosedRange<Float> = -2...2
     @Published var waveform = LivePreview.WaveformMode.rgb
+    /// The monitor's look and overlay, kept between sessions; whether the monitor shows (recording the mosaic).
+    @Published var look = SensorMonitor.Look(rawValue: UserDefaults.standard.integer(forKey: "monitor.look")) ?? .hlg
+    @Published var overlay = SensorMonitor.Overlay(rawValue: UserDefaults.standard.integer(forKey: "monitor.overlay")) ?? .none
+    @Published var monitoring = false
     /// The output's width over its height, as the sensor reads it.
     @Published var aspect: CGFloat = 4216.0 / 3016.0
     /// The preview's turn on screen, in degrees, for how the interface is held.
@@ -188,7 +209,14 @@ final class CameraModel: ObservableObject {
                         if let c = l.connection, c.isVideoRotationAngleSupported(0) { c.videoRotationAngle = 0 }
                         cameraLayer = l
                     }
-                    screen.attach(r.preview)
+                    if let m = r.monitor {
+                        r.setMonitor(look: look, overlay: overlay)
+                        r.setWaveform(waveform)
+                        screen.attach(m)
+                    } else {
+                        screen.attach(r.preview)
+                    }
+                    monitoring = r.monitor != nil
                     state = .standby
                     timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.refresh() }
                 }
@@ -344,6 +372,15 @@ final class CameraModel: ObservableObject {
     func setWaveform(_ m: LivePreview.WaveformMode) {
         waveform = m
         record?.setWaveform(m)
+    }
+
+    /// The monitor's look and overlay, now and for the next session.
+    func setMonitor(look l: SensorMonitor.Look? = nil, overlay o: SensorMonitor.Overlay? = nil) {
+        if let l { look = l }
+        if let o { overlay = o }
+        UserDefaults.standard.set(look.rawValue, forKey: "monitor.look")
+        UserDefaults.standard.set(overlay.rawValue, forKey: "monitor.overlay")
+        record?.setMonitor(look: look, overlay: overlay)
     }
 }
 
@@ -567,11 +604,19 @@ struct CameraView: View {
                         if model.state == .recording { Circle().fill(Color.danger).frame(width: 10, height: 10) }
                         Text(recordLabel).font(.footnote.monospacedDigit().weight(.medium)).foregroundStyle(Color.fg)
                         if model.status.held && !bare { Text("AE/AF held").font(.footnote).foregroundStyle(Color.pick) }
+                        if model.monitoring, let e = model.status.exposure {
+                            // The sensor's own: the share of the frame clipped, in amber once it is more than a trace.
+                            Text(clipText(e.clipped)).font(.footnote.monospacedDigit())
+                                .foregroundStyle(e.clipped >= 0.0001 ? Color.warning : Color.fg2)
+                        }
                     }
                     .overPicture()
                     .padding(8)
                     .allowsHitTesting(false)
                 }
+            }
+            .overlay(alignment: .bottomLeading) {
+                if model.monitoring && model.overlay == .falseColour && !bare { falseColourKey.padding(8).allowsHitTesting(false) }
             }
             .overlay(alignment: .topTrailing) {
                 // The picture alone, and back: one button, faint while everything is away.
@@ -592,6 +637,29 @@ struct CameraView: View {
             }
     }
 
+    private func clipText(_ share: Double) -> String {
+        let p = share * 100
+        return p < 0.005 ? "clip 0 %" : p < 10 ? String(format: "clip %.2f %%", p) : String(format: "clip %.0f %%", p)
+    }
+
+    /// False colour's key, as monitor.wgsl colours (in HLG there, near enough here): from the clip down to the noise.
+    private var falseColourKey: some View {
+        let keys: [(String, Color)] = [("clip", Color(red: 0.95, green: 0.2, blue: 0.2)), ("½ stop", Color(red: 0.95, green: 0.85, blue: 0.2)),
+                                       ("+1", Color(red: 0.95, green: 0.55, blue: 0.75)), ("grey", Color(red: 0.3, green: 0.85, blue: 0.35)),
+                                       ("−3 to −5", Color(red: 0.25, green: 0.45, blue: 0.95)), ("noise", Color(red: 0.55, green: 0.25, blue: 0.75))]
+        return HStack(spacing: 8) {
+            ForEach(keys, id: \.0) { k in
+                HStack(spacing: 3) {
+                    RoundedRectangle(cornerRadius: 2).fill(k.1).frame(width: 10, height: 10)
+                    Text(k.0).font(.caption2.monospacedDigit()).foregroundStyle(Color.fg)
+                }
+            }
+        }
+        .overPicture()
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("False colour: red clipped, yellow within half a stop of the clip, pink a stop over middle grey, green middle grey, blue three to five stops under it, purple in the noise")
+    }
+
     private var recordLabel: String {
         let s = model.status
         switch model.state {
@@ -607,6 +675,7 @@ struct CameraView: View {
     @ViewBuilder private var controls: some View {
         if !bare {
             if model.previewMode == .developed && recordSettings.waveforms { waveforms }
+            if model.monitoring { monitorTools }
             // The exposure compensation, as a slider row of the guide: its name and value on one line, the track under.
             VStack(spacing: 2) {
                 HStack {
@@ -683,11 +752,24 @@ struct CameraView: View {
         WaveView(model: model)
             .frame(minHeight: 90, maxHeight: 150)
             .overlay(alignment: .leading) {
-                // HLG signal levels: 75 % is reference white (ITU-R BT.2408).
                 GeometryReader { g in
-                    ForEach([100, 75, 50, 25, 0], id: \.self) { level in
-                        Text("\(level)").font(.caption.monospacedDigit()).foregroundStyle(Color.muted)
-                            .position(x: 12, y: g.size.height * (1 - CGFloat(level) / 100))
+                    if model.monitoring {
+                        // Stops under the sensor's clip, and middle grey as the develop will show it.
+                        let stops = CGFloat(SensorMonitor.stops)
+                        ForEach([0, 2, 4, 6, 8, 10], id: \.self) { k in
+                            Text(k == 0 ? "clip" : "−\(k)").font(.caption.monospacedDigit()).foregroundStyle(Color.muted)
+                                .position(x: 16, y: max(8, g.size.height * CGFloat(k) / stops))
+                        }
+                        if let grey = model.status.greyStops, grey > 0, grey < Float(SensorMonitor.stops) {
+                            Text("grey").font(.caption).foregroundStyle(Color(red: 0.3, green: 0.85, blue: 0.35))
+                                .position(x: g.size.width - 18, y: g.size.height * CGFloat(grey) / stops)
+                        }
+                    } else {
+                        // HLG signal levels: 75 % is reference white (ITU-R BT.2408).
+                        ForEach([100, 75, 50, 25, 0], id: \.self) { level in
+                            Text("\(level)").font(.caption.monospacedDigit()).foregroundStyle(Color.muted)
+                                .position(x: 12, y: g.size.height * (1 - CGFloat(level) / 100))
+                        }
                     }
                 }
                 .allowsHitTesting(false)
@@ -700,14 +782,40 @@ struct CameraView: View {
         .pickerStyle(.segmented)
     }
 
+    /// The monitor's tools: zebras or false colour over the picture, and its look.
+    private var monitorTools: some View {
+        HStack(spacing: 8) {
+            Button("Zebras") { model.setMonitor(overlay: model.overlay == .zebras ? .none : .zebras) }
+                .chip(pressed: model.overlay == .zebras)
+                .accessibilityHint("Stripes where the sensor clips, thin ones within half a stop of it")
+            Button("False colour") { model.setMonitor(overlay: model.overlay == .falseColour ? .none : .falseColour) }
+                .chip(pressed: model.overlay == .falseColour)
+                .accessibilityHint("Colours for the clip, middle grey and the noise; the key is on the picture")
+            Spacer(minLength: 0)
+            Button { model.setMonitor(look: model.look == .hlg ? .standard : .hlg) } label: {
+                HStack(spacing: 6) {
+                    Text("Look").foregroundStyle(Color.muted)
+                    Text(model.look == .hlg ? "HLG" : "SDR").foregroundStyle(Color.fg)
+                }
+                .font(.subheadline)
+            }
+            .chip()
+            .accessibilityLabel("Look, \(model.look == .hlg ? "HLG, as the develop records it" : "SDR, a standard-range picture")")
+        }
+    }
+
     private var hud: String {
         let s = model.status
         let mosaic = recordSettings.capture == .mosaic
         var lines: [String] = []
         if mosaic {
-            lines.append(String(format: "the mosaic%@, %d Mbit/s · packing %.1f ms · GPU busy %.0f %%",
+            lines.append(String(format: "the mosaic%@, %d Mbit/s · packing %.1f ms%@ · GPU busy %.0f %%",
                                 recordSettings.mosaicArrangement == .picture ? " (a picture)" : recordSettings.mosaicChroma == .differences ? " (differences)" : "", recordSettings.mosaicBitsPerSecond / 1_000_000,
-                                s.gpuMs, s.busyPercent))
+                                s.gpuMs, model.monitoring ? String(format: " · monitor %.1f ms", s.previewMs) : "", s.busyPercent))
+            if model.monitoring, let e = s.exposure {
+                lines.append(String(format: "the sensor: clipped %.3f %% · within half a stop %.2f %% · in the noise %.1f %% · grey %.1f stops under the clip",
+                                    e.clipped * 100, e.near * 100, e.dark * 100, s.greyStops ?? 0))
+            }
         } else {
             lines.append(String(format: "GPU %.1f ms + preview %.1f ms · busy %.0f %% · preview %@", s.gpuMs, s.previewMs, s.busyPercent,
                                 model.previewMode.rawValue))

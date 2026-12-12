@@ -18,8 +18,11 @@
 // With the settings' capture stage `mosaic` (the default), a take keeps the sensor's mosaic instead (NLECapture's
 // MosaicCodec.swift): each frame packed on the GPU into a 4:2:2 buffer (`mosaic_pack`, about 1 ms) and encoded by the
 // hardware HEVC encoder into `mosaic.mov`, with `mosaic.json` and each frame's gain and matrix beside it, to be
-// developed on the phone later (NLECapture's Develop.swift). Nothing is developed while it records, and the camera
-// screen shows the camera's own preview; unless the settings ask for the half size beside it (`halfBesideMosaic`): then
+// developed on the phone later (NLECapture's Develop.swift). Nothing is developed while it records; the camera screen
+// shows the sensor's frame through the monitor (NLECapture's SensorMonitor: the picture small in a look, zebras or false
+// colour, waveforms in stops under the sensor's clip, and the share of the frame clipped), between takes and during
+// them, or the camera's own preview if the settings ask. Unless the settings ask for the half size beside it
+// (`halfBesideMosaic`): then
 // each frame is also developed at half size, in the same command buffer as its packing (`btp2_half_hlg`, one pass),
 // into `developed-half.mov` with the sound: the two tracks at once (docs/research/OPEN-GATE.md, "Two tracks"). A frame
 // the half size's encoder cannot take is dropped from it alone; the mosaic keeps it. If the settings ask, a frame now
@@ -105,6 +108,11 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
     /// The half size developed beside the mosaic (`halfBesideMosaic`), as `nle-develop` names a take's half size.
     static let halfMovieName = "developed-half.mov"
     private(set) var preview: LivePreview?
+    /// The camera screen's monitor of the sensor's frame while the mosaic records (on `frames`), and its figures for
+    /// the last frame it showed (under `lock`).
+    private(set) var monitor: SensorMonitor?
+    private var monitorFigures: SensorMonitor.Figures?
+    private var monitorGrey: Float?
     /// The developed output's size, once open.
     private(set) var outputSize = CGSize(width: 4216, height: 3016)
     /// Told, on a Metal thread, each preview slot whose image and waveforms are ready.
@@ -423,8 +431,15 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
             (choice.size, choice.highlights) = (.half, false)
             half = try choice.developer(kernels: kernels, frame: first)
         }
+        // The camera screen's monitor, unless the settings ask for the camera's own preview or none.
+        var m: SensorMonitor?
+        if cameraScreen && settings.shownPreview == .developed {
+            m = try SensorMonitor(kernels: kernels, frame: first)
+            m?.waveforms = settings.waveforms
+        }
         let t0 = CACurrentMediaTime()
-        try kernels.prepare(MosaicPacker.kernelNames + (half?.kernelNames(btp2: true, output: movie.codec.chroma) ?? []))
+        try kernels.prepare(MosaicPacker.kernelNames + (half?.kernelNames(btp2: true, output: movie.codec.chroma) ?? [])
+                            + (m == nil ? [] : SensorMonitor.kernelNames))
         compileSeconds = CACurrentMediaTime() - t0
         for k in kernels.compileTimes { events.write("compile", ["kernel": k.name, "seconds": k.seconds.rounded3]) }
         events.write("packer", ["layout": Json.encodable(layout), "halfBeside": half?.settings ?? NSNull()])
@@ -433,8 +448,13 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
         }
         frames.sync { (sample, keepSample) = (nil, false) }
         outputSize = CGSize(width: first.developedSize.width - 6, height: first.developedSize.height - 6)
-        if cameraScreen { say(settings.shownPreview == .none ? "preview: none" : "preview: the camera's own") }
-        frames.sync { (packer, halfDeveloper) = (p, half) }
+        if let m {
+            say("preview: the sensor's, \(m.width)×\(m.height)" + (settings.waveforms
+                ? ", waveforms in stops under the clip" : ", no waveforms"))
+        } else if cameraScreen {
+            say(settings.shownPreview == .none ? "preview: none" : "preview: the camera's own")
+        }
+        frames.sync { (packer, halfDeveloper, monitor) = (p, half, m) }
         if let half { say("the half size beside the mosaic: \(half.outputWidth)×\(half.outputHeight) HLG \(movie.codec.label)") }
         lock.withLock { phase = cameraScreen ? "standby" : "ready" }
         events.write("phase", ["phase": cameraScreen ? "standby" : "ready"])
@@ -792,8 +812,20 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
     func whiteBalanceNow() -> (kelvin: Int, tint: Int)? { cameraControl?.whiteBalanceNow() }
 
     func setWaveform(_ mode: LivePreview.WaveformMode) {
-        frames.async { [self] in preview?.mode = mode }
+        frames.async { [self] in
+            preview?.mode = mode
+            monitor?.mode = mode
+        }
         events.write("control", ["waveform": mode.rawValue])
+    }
+
+    /// How the monitor shows the frame, and what covers it.
+    func setMonitor(look: SensorMonitor.Look, overlay: SensorMonitor.Overlay) {
+        frames.async { [self] in
+            monitor?.look = look
+            monitor?.overlay = overlay
+        }
+        events.write("control", ["monitor": ["look": look.rawValue, "overlay": overlay.rawValue]])
     }
 
     /// What the camera screen shows of the recorder's state.
@@ -812,6 +844,10 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
         var stopped: String?
         var whiteBalanceLocked = false
         var held = false
+        /// The monitor's figures for the last frame it showed, while it shows, and where middle grey falls as the
+        /// develop will show it, in stops under the sensor's clip.
+        var exposure: SensorMonitor.Figures?
+        var greyStops: Float?
     }
 
     func status() -> Status {
@@ -823,6 +859,7 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
             s.dropped = drops.values.reduce(0, +)
             (s.gpuMs, s.previewMs, s.busyPercent) = (mean(recentGpuMs), mean(recentPreviewMs), busyPercent)
             (s.freeBytes, s.stopped) = (freeBytes, guardStop)
+            (s.exposure, s.greyStops) = (monitorFigures, monitorGrey)
             return s
         }
         if let r = cameraControl?.reading() {
@@ -852,7 +889,7 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
         session.commitConfiguration()
         frames.sync {
             (developer, packer, writer, sample, latest, preview, standby) = (nil, nil, nil, nil, nil, nil, [])
-            (halfDeveloper, halfWriter) = (nil, nil)
+            (halfDeveloper, halfWriter, monitor) = (nil, nil, nil)
         }
         writes.sync {}
         for _ in 0..<100 where lock.withLock({ previewsInFlight }) > 0 { Thread.sleep(forTimeInterval: 0.01) }
@@ -931,6 +968,10 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
             f["pressure"] = ["level": pressure.level.rawValue, "factors": factors]
         }
         if let screen = screenStats?() { f["screen"] = screen }
+        if let m = lock.withLock({ monitorFigures }) {
+            f["monitor"] = ["clippedPercent": (m.clipped * 1e5).rounded() / 1e3, "nearPercent": (m.near * 1e5).rounded() / 1e3,
+                            "darkPercent": (m.dark * 1e3).rounded() / 10]
+        }
         return f
     }
 
@@ -957,7 +998,12 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
             if keepSample { sample = (info, pb) }
         }
         let take = lock.withLock { recording && !finished }
-        guard developer != nil || packer != nil, take || preview != nil else { return }
+        // The monitor: between takes on its own, during one after the take's own work.
+        let monitorWords = monitor != nil ? info.flatMap { wordsTexture(pb, $0) } : nil
+        guard developer != nil || packer != nil, take || preview != nil else {
+            if let monitor, let info, let monitorWords { encodeMonitor(monitor, words: monitorWords, frame: info, camera: pb, take: false) }
+            return
+        }
         let w = take ? writer : nil
         let pts = CMSampleBufferGetPresentationTimeStamp(sb)
         var n = -1, elapsed = 0.0
@@ -1007,7 +1053,7 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
             standbyNext = (standbyNext + 1) % standby.count
         }
         guard let planes = try? Biplanar.planes(of: out, device: metal) else { return drop("noOutputBuffer") }
-        guard let words = wordsTexture(pb, info) else { return drop("noInputTexture") }
+        guard let words = monitorWords ?? wordsTexture(pb, info) else { return drop("noInputTexture") }
 
         // Now and then each pass in a command buffer of its own, to see which slow down as the phone warms.
         frameCount += 1
@@ -1141,6 +1187,7 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
         }
         cmds.forEach { $0.commit() }
         if let preview { encodePreview(preview, planes, holding: out, camera: pb, take: take) }
+        if let monitor { encodeMonitor(monitor, words: words, frame: info, camera: pb, take: take) }
         if log { events.write("frame", event) }
         if take, elapsed - lastReport >= 1 {
             lastReport = elapsed
@@ -1177,6 +1224,39 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
                 recentPreviewMs.append(ms)
                 if recentPreviewMs.count > 30 { recentPreviewMs.removeFirst() }
                 if take { previewMs.append(ms) }
+            }
+            if ok { onPreview?(slot) }
+        }
+        cmd.commit()
+    }
+
+    /// The monitor's picture, waveforms and figures of the frame as the camera gave it, in a command buffer of its own,
+    /// counted as the preview's. Skipped while two are still on the GPU.
+    private func encodeMonitor(_ monitor: SensorMonitor, words: MTLTexture, frame: Btp2Frame, camera pb: CVPixelBuffer, take: Bool) {
+        guard lock.withLock({ previewsInFlight < 2 }), let cmd = kernels.queue.makeCommandBuffer() else {
+            lock.withLock { previewsSkipped += 1 }
+            return
+        }
+        let slot = previewSlot
+        previewSlot = (previewSlot + 1) % monitor.images.count
+        monitor.encode(cmd, words: words, frame: frame, slot: slot)
+        let grey = monitor.greyStops(frame)
+        lock.withLock { previewsInFlight += 1 }
+        cmd.addCompletedHandler { [self] c in
+            // The camera's buffer held until the monitor has read it.
+            _ = (pb, words)
+            let ms = (c.gpuEndTime - c.gpuStartTime) * 1000
+            let ok = c.status == .completed
+            let figures = ok ? monitor.figures(slot: slot) : nil
+            lock.withLock {
+                previewsInFlight -= 1
+                guard ok else { return }
+                previewsDone += 1
+                busySpans.append((c.gpuStartTime, c.gpuEndTime))
+                recentPreviewMs.append(ms)
+                if recentPreviewMs.count > 30 { recentPreviewMs.removeFirst() }
+                if take { previewMs.append(ms) }
+                (monitorFigures, monitorGrey) = (figures, grey)
             }
             if ok { onPreview?(slot) }
         }
