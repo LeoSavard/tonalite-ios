@@ -7,9 +7,13 @@
 // picture), with zebras or false colour judged by the sensels, its waveforms in stops under the sensor's clip with
 // middle grey marked, and the share of the frame clipped; recording developed, the output developed small. Tap to
 // focus and expose there, hold to keep both where they settle, double-tap to go back to the
-// centre; exposure compensation; record and stop. It measures what all this costs on top of the recorder: the
+// centre; exposure compensation; record and stop. Two layouts: the full one, the picture as large as it fits over a
+// grid of the controls, each two taps deep as in Final Cut Camera (CameraControlsView.swift), the tools among them
+// (the waveform, zebras or false colour, the look; the chosen one tapped again is off), the settings as a sheet; and the monitoring
+// view, the picture in the middle with the shutter, what clips and a short waveform beside it. It measures what all this costs on top of the recorder: the
 // preview's GPU time, how busy the GPU is, the frames shown and how evenly (logged each second with the rest). The
-// settings may ask for the camera's own preview instead, or none, to measure what ours costs; and the autopilot
+// settings may ask for the camera's own preview instead (the screen offers ours back), or none, to measure what ours
+// costs; and the autopilot
 // (Autopilot.swift) may run the screen from a script, takes and all.
 
 import AVFoundation
@@ -146,6 +150,8 @@ final class CameraModel: ObservableObject {
     @Published var look = SensorMonitor.Look(rawValue: UserDefaults.standard.integer(forKey: "monitor.look")) ?? .hlg
     @Published var overlay = SensorMonitor.Overlay(rawValue: UserDefaults.standard.integer(forKey: "monitor.overlay")) ?? .none
     @Published var monitoring = false
+    /// Whether the waveforms show (and are counted): the settings' at first, then the screen's.
+    @Published var waveformsOn = true
     /// The output's width over its height, as the sensor reads it.
     @Published var aspect: CGFloat = 4216.0 / 3016.0
     /// The preview's turn on screen, in degrees, for how the interface is held.
@@ -157,6 +163,7 @@ final class CameraModel: ObservableObject {
     @Published var fps = 30
     /// Told when the screen changes the controls (to keep them in the settings), unless a plan runs the screen.
     var onControls: ((CameraControls) -> Void)?
+    var onWaveforms: ((Bool) -> Void)?
     @Published var thermal = Phone.thermal
     @Published var battery: Float = 0
 
@@ -178,6 +185,7 @@ final class CameraModel: ObservableObject {
         guard record == nil, !closing else { return }
         self.lab = lab
         previewMode = settings.shownPreview
+        waveformsOn = settings.waveforms
         (controls, fps) = (settings.controls, settings.fps)
         UIApplication.shared.isIdleTimerDisabled = true
         UIDevice.current.isBatteryMonitoringEnabled = true
@@ -374,6 +382,13 @@ final class CameraModel: ObservableObject {
         record?.setWaveform(m)
     }
 
+    /// The waveforms on or off; kept in the settings unless a plan runs the screen.
+    func setWaveforms(_ on: Bool) {
+        waveformsOn = on
+        record?.setWaveforms(on)
+        onWaveforms?(on)
+    }
+
     /// The monitor's look and overlay, now and for the next session.
     func setMonitor(look l: SensorMonitor.Look? = nil, overlay o: SensorMonitor.Overlay? = nil) {
         if let l { look = l }
@@ -427,7 +442,9 @@ final class PreviewSurface: UIView {
             let report = onTurn
             DispatchQueue.main.async { report?(t) }
         }
-        guard let l = layerToShow else { return }
+        // The layer may have gone on to the view of the screen's other layout (the monitoring view's, or this one's
+        // again): only the view it is in places it.
+        guard let l = layerToShow, l.superlayer === layer else { return }
         let b = bounds, side = t % 180 != 0
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -490,9 +507,10 @@ final class WaveSurface: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        guard let l = layerToShow, l.superlayer === layer else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        layerToShow?.frame = bounds
+        l.frame = bounds
         CATransaction.commit()
     }
 }
@@ -537,9 +555,15 @@ struct CameraView: View {
     var script: CameraScript?
     /// The script already started here: SwiftUI may keep a screen's state for the next one it shows.
     @State private var scripted: UUID?
-    /// The picture alone: everything but the picture and the record button put away, in one tap (the style guide's
-    /// "hide everything").
-    @State private var bare = false
+    /// The monitoring view: the picture in the middle, what the camera reads beside it, small, and nothing that changes
+    /// the picture (the owner's, 2026-12-12); the controls are one tap away. Its buttons are beside the picture, never
+    /// over it: the picture's taps focus.
+    @State private var monitorView = false
+    /// The settings, as a sheet, and what they were when it opened: the camera opens again if they changed.
+    @State private var settingsOpen = false
+    @State private var settingsBefore: RecordSettings?
+    /// The control whose choices are open over the picture, if one is.
+    @State private var open: ControlPanel?
     /// The recorder's own figures (the GPU, frames, the meter) under the controls, for tests; off for shooting.
     @AppStorage("camera.details") private var details = false
 
@@ -550,13 +574,20 @@ struct CameraView: View {
                 // A mid-grey around the picture, as around the photo in the editors: black makes it look brighter
                 // and more contrasty than it is.
                 Color.ground.ignoresSafeArea()
-                if wide {
+                if monitorView {
+                    monitoring(g.size, wide: wide)
+                } else if wide {
                     HStack(spacing: 12) {
-                        preview
-                        VStack(spacing: 8) { controls }.frame(width: min(360, g.size.width * 0.38))
+                        preview.frame(maxWidth: .infinity, maxHeight: .infinity)
+                        VStack(spacing: 8) {
+                            Spacer(minLength: 0)
+                            controls
+                        }
+                        .frame(width: min(340, g.size.width * 0.36))
                     }
                 } else {
                     VStack(spacing: 8) {
+                        Spacer(minLength: 0)
                         preview
                         Spacer(minLength: 0)
                         controls
@@ -569,7 +600,10 @@ struct CameraView: View {
         .statusBarHidden()
         .onAppear {
             // What is changed on the screen is kept in the settings, unless a plan runs it.
-            if script == nil { model.onControls = { [weak settings] c in settings?.record.controls = c } }
+            if script == nil {
+                model.onControls = { [weak settings] c in settings?.record.controls = c }
+                model.onWaveforms = { [weak settings] on in settings?.record.waveforms = on }
+            }
             model.start(lab: lab, settings: script?.settings ?? settings.record)
         }
         .onChange(of: model.state) {
@@ -583,14 +617,26 @@ struct CameraView: View {
         .onChange(of: scenePhase) {
             if scenePhase == .background { model.backgrounded() }
         }
+        .sheet(isPresented: $settingsOpen, onDismiss: settingsClosed) {
+            NavigationStack {
+                SettingsView()
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) { Button("Done") { settingsOpen = false } }
+                    }
+            }
+            .environmentObject(settings)
+            .preferredColorScheme(.dark)
+        }
     }
 
+    /// The picture, with what is drawn over it: the focus mark; in the full view, whether it records, what is held
+    /// and what clips, and false colour's key.
     private var preview: some View {
         let side = model.turn % 180 != 0
         return PreviewView(model: model, shown: model.shownLayer)
             .aspectRatio(side ? 1 / model.aspect : model.aspect, contentMode: .fit)
             .overlay(alignment: .topLeading) {
-                if let m = model.mark, !bare {
+                if let m = model.mark {
                     RoundedRectangle(cornerRadius: 4).stroke(Color.pick, lineWidth: m.held ? 3 : 1.5)
                         .frame(width: 72, height: 72)
                         .position(m.point)
@@ -598,12 +644,12 @@ struct CameraView: View {
                 }
             }
             .overlay(alignment: .topLeading) {
-                // One chip on the picture: whether it records, and for how long; what is held.
-                if !bare || model.state == .recording {
+                // One chip on the picture: whether it records, and for how long; what is held; what clips.
+                if !monitorView {
                     HStack(spacing: 6) {
                         if model.state == .recording { Circle().fill(Color.danger).frame(width: 10, height: 10) }
                         Text(recordLabel).font(.footnote.monospacedDigit().weight(.medium)).foregroundStyle(Color.fg)
-                        if model.status.held && !bare { Text("AE/AF held").font(.footnote).foregroundStyle(Color.pick) }
+                        if model.status.held { Text("AE/AF held").font(.footnote).foregroundStyle(Color.pick) }
                         if model.monitoring, let e = model.status.exposure {
                             // The sensor's own: the share of the frame clipped, in amber once it is more than a trace.
                             Text(clipText(e.clipped)).font(.footnote.monospacedDigit())
@@ -615,18 +661,16 @@ struct CameraView: View {
                     .allowsHitTesting(false)
                 }
             }
-            .overlay(alignment: .bottomLeading) {
-                if model.monitoring && model.overlay == .falseColour && !bare { falseColourKey.padding(8).allowsHitTesting(false) }
-            }
             .overlay(alignment: .topTrailing) {
-                // The picture alone, and back: one button, faint while everything is away.
-                Button { withAnimation(.easeOut(duration: 0.15)) { bare.toggle() } } label: {
-                    Label(bare ? "Show the controls" : "The picture alone", systemImage: bare ? "eye" : "eye.slash")
-                        .labelStyle(.iconOnly).font(.system(size: Metrics.icon))
-                }
-                .controlButton(.overPicture)
-                .opacity(bare ? 0.5 : 1)
-                .padding(8)
+                // The waveform, small, over the picture's corner, in the full view; beside it in the monitoring view.
+                if showsWaveform && !monitorView { waveOverlay.padding(8) }
+            }
+            .overlay(alignment: .bottomLeading) {
+                if showsKey && open == nil && !monitorView { falseColourKey(stacked: false).padding(8).allowsHitTesting(false) }
+            }
+            .overlay(alignment: .bottom) {
+                // A control's choices, over the bottom of the picture: the picture keeps its size.
+                if let open { panel(open).padding(8).transition(.opacity) }
             }
             .overlay {
                 switch model.state {
@@ -637,25 +681,159 @@ struct CameraView: View {
             }
     }
 
+    /// The monitoring view. Held sideways: the picture in the middle; on its left the way back and the record button,
+    /// on its right what the camera reads and a short waveform, the two sides as wide as each other. Upright: the
+    /// readings above the picture, the rest under it.
+    @ViewBuilder private func monitoring(_ size: CGSize, wide: Bool) -> some View {
+        if wide {
+            let shape = model.turn % 180 != 0 ? 1 / model.aspect : model.aspect
+            let side = max(110, (size.width - 16 - (size.height - 16) * shape) / 2 - 8)
+            HStack(spacing: 8) {
+                VStack(spacing: 10) {
+                    backToControls
+                    toolsButton
+                    Spacer(minLength: 0)
+                    recordButton
+                    Text(takeTime).font(.footnote.monospacedDigit()).foregroundStyle(Color.fg2)
+                    Spacer(minLength: 0)
+                    Color.clear.frame(height: Metrics.control)
+                }
+                .frame(width: side)
+                preview.frame(maxWidth: .infinity, maxHeight: .infinity)
+                VStack(alignment: .leading, spacing: 8) {
+                    readings(stacked: true)
+                    Spacer(minLength: 0)
+                    if showsKey { falseColourKey(stacked: true) }
+                    if showsWaveform { shortWaveform.frame(height: 64) }
+                }
+                .frame(width: side, alignment: .leading)
+            }
+        } else {
+            VStack(spacing: 8) {
+                readings(stacked: false)
+                Spacer(minLength: 0)
+                preview
+                Spacer(minLength: 0)
+                HStack {
+                    VStack(alignment: .leading, spacing: 8) { backToControls; toolsButton }
+                        .frame(width: 120, alignment: .leading)
+                    Spacer(minLength: 0)
+                    recordButton
+                    Spacer(minLength: 0)
+                    Group {
+                        if showsWaveform { shortWaveform } else { Color.clear }
+                    }
+                    .frame(width: 120, height: 64)
+                }
+            }
+        }
+    }
+
+    private var toolsButton: some View {
+        Button("Tools") { withAnimation(.easeOut(duration: 0.15)) { open = open == .tools ? nil : .tools } }
+            .chip(pressed: open == .tools)
+            .accessibilityHint("The waveform, zebras, false colour and the look")
+    }
+
+    private var backToControls: some View {
+        Button("Controls") { withAnimation(.easeOut(duration: 0.15)) { open = nil; monitorView = false } }
+            .chip()
+            .accessibilityHint("Back to the camera's controls and tools")
+    }
+
+    /// One reading of the monitoring view: its text, in a colour, and "A" after it in grey when the camera sets it.
+    private struct Reading { var text: String; var colour = Color.fg2; var auto = false; var mark: Color? }
+
+    /// What the camera reads now, small: the shutter as a speed and an angle, the ISO, the white balance (an A after
+    /// what the camera sets itself), what clips, and what needs looking at. Upright, on one line.
+    @ViewBuilder private func readings(stacked: Bool) -> some View {
+        let s = model.status, c = model.controls
+        let lines: [Reading] = {
+            var t: [Reading] = []
+            if !stacked && model.state == .recording { t.append(Reading(text: takeTime, colour: Color.fg, mark: Color.danger)) }
+            if s.exposureMs > 0 {
+                t.append(Reading(text: String(format: "1/%.0f s", 1000 / s.exposureMs), auto: c.shutter == .auto))
+                t.append(Reading(text: String(format: "%.0f°", s.exposureMs / 1000 * Double(model.fps) * 360)))
+            }
+            if s.iso > 0 { t.append(Reading(text: String(format: "ISO %.0f", s.iso), auto: c.iso == 0)) }
+            if s.kelvin > 0 {
+                t.append(Reading(text: String(format: "%.0f K", (s.kelvin / 50).rounded() * 50), auto: c.whiteBalance == .auto))
+            }
+            if model.monitoring, let e = s.exposure {
+                t.append(Reading(text: clipText(e.clipped), colour: e.clipped >= 0.0001 ? Color.warning : Color.fg2))
+            }
+            if model.thermal == "serious" || model.thermal == "critical" {
+                t.append(Reading(text: "phone \(model.thermal)", colour: Color.warning))
+            }
+            if s.stopped != nil { t.append(Reading(text: "take stopped", colour: Color.warning)) }
+            return t
+        }()
+        let row = { (r: Reading) in
+            HStack(spacing: 0) {
+                if let m = r.mark { Circle().fill(m).frame(width: 8, height: 8).padding(.trailing, 4) }
+                Text(r.text).foregroundStyle(r.colour)
+                if r.auto { Text(" A").foregroundStyle(Color.muted) }
+            }
+        }
+        if stacked {
+            VStack(alignment: .leading, spacing: 3) {
+                ForEach(lines.indices, id: \.self) { row(lines[$0]) }
+            }
+            .font(.footnote.monospacedDigit())
+        } else {
+            HStack(spacing: 12) {
+                ForEach(lines.indices, id: \.self) { row(lines[$0]) }
+            }
+            .font(.caption.monospacedDigit())
+            .lineLimit(1)
+            .minimumScaleFactor(0.75)
+            .frame(maxWidth: .infinity)
+        }
+    }
+
+    /// The waveform, short, for the monitoring view: its lines alone, no labels.
+    private var shortWaveform: some View {
+        WaveView(model: model)
+            .clipShape(RoundedRectangle(cornerRadius: 4))
+            .accessibilityLabel(model.monitoring ? "Waveform, in stops under the sensor's clip" : "Waveform")
+    }
+
+    /// Whether the waveforms show: our picture, with them on.
+    private var showsWaveform: Bool { model.previewMode == .developed && model.waveformsOn }
+    private var showsKey: Bool { model.monitoring && model.overlay == .falseColour }
+
     private func clipText(_ share: Double) -> String {
         let p = share * 100
         return p < 0.005 ? "clip 0 %" : p < 10 ? String(format: "clip %.2f %%", p) : String(format: "clip %.0f %%", p)
     }
 
     /// False colour's key, as monitor.wgsl colours (in HLG there, near enough here): from the clip down to the noise.
-    private var falseColourKey: some View {
+    /// On one line over the picture; stacked beside it in the monitoring view.
+    private func falseColourKey(stacked: Bool) -> some View {
         let keys: [(String, Color)] = [("clip", Color(red: 0.95, green: 0.2, blue: 0.2)), ("½ stop", Color(red: 0.95, green: 0.85, blue: 0.2)),
                                        ("+1", Color(red: 0.95, green: 0.55, blue: 0.75)), ("grey", Color(red: 0.3, green: 0.85, blue: 0.35)),
                                        ("−3 to −5", Color(red: 0.25, green: 0.45, blue: 0.95)), ("noise", Color(red: 0.55, green: 0.25, blue: 0.75))]
-        return HStack(spacing: 8) {
-            ForEach(keys, id: \.0) { k in
-                HStack(spacing: 3) {
-                    RoundedRectangle(cornerRadius: 2).fill(k.1).frame(width: 10, height: 10)
-                    Text(k.0).font(.caption2.monospacedDigit()).foregroundStyle(Color.fg)
-                }
+        let entry = { (k: (String, Color)) in
+            HStack(spacing: 3) {
+                RoundedRectangle(cornerRadius: 2).fill(k.1).frame(width: 10, height: 10)
+                Text(k.0).font(.caption2.monospacedDigit()).foregroundStyle(stacked ? Color.fg2 : Color.fg).fixedSize()
             }
         }
-        .overPicture()
+        return Group {
+            if stacked {
+                VStack(alignment: .leading, spacing: 2) { ForEach(keys, id: \.0) { entry($0) } }
+            } else {
+                // On one line if the picture is wide enough, else on two.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) { ForEach(keys, id: \.0) { entry($0) } }
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 8) { ForEach(keys.prefix(3), id: \.0) { entry($0) } }
+                        HStack(spacing: 8) { ForEach(keys.suffix(3), id: \.0) { entry($0) } }
+                    }
+                }
+                .overPicture()
+            }
+        }
         .accessibilityElement(children: .combine)
         .accessibilityLabel("False colour: red clipped, yellow within half a stop of the clip, pink a stop over middle grey, green middle grey, blue three to five stops under it, purple in the noise")
     }
@@ -663,72 +841,171 @@ struct CameraView: View {
     private var recordLabel: String {
         let s = model.status
         switch model.state {
-        case .recording: return String(format: "%02d:%02d", Int(s.elapsed) / 60, Int(s.elapsed) % 60)
+        case .recording: return "\(takeTime) · take \(s.take)"
         case .busy: return "…"
         default: return "Standby"
         }
     }
 
+    /// The take's time while it records.
+    private var takeTime: String {
+        let s = model.status
+        return model.state == .recording ? String(format: "%02d:%02d", Int(s.elapsed) / 60, Int(s.elapsed) % 60) : " "
+    }
+
     /// The settings this screen records with.
     private var recordSettings: RecordSettings { script?.settings ?? settings.record }
 
+    /// The full view's controls, under the picture or beside it: the grid of the camera's controls, a line of what
+    /// matters between takes, then close, record and the monitoring view.
     @ViewBuilder private var controls: some View {
-        if !bare {
-            if model.previewMode == .developed && recordSettings.waveforms { waveforms }
-            if model.monitoring { monitorTools }
-            // The exposure compensation, as a slider row of the guide: its name and value on one line, the track under.
-            VStack(spacing: 2) {
-                HStack {
-                    Text("Exposure").font(.subheadline).foregroundStyle(Color.fg)
-                    Spacer()
-                    Text(String(format: "%+.1f EV", model.bias)).font(.subheadline.monospacedDigit()).foregroundStyle(Color.fg2)
+        CameraControlsGrid(model: model, open: $open, onSettings: script == nil ? { openSettings() } : nil)
+        Text(details ? hud : summary).font(.caption.monospacedDigit()).foregroundStyle(Color.muted)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        HStack {
+            Group {
+                if let script {
+                    Button("Stop plan") { script.stop() }.chip()
+                } else {
+                    Button("Close") { model.close { dismiss() } }.chip()
+                        .disabled(model.state == .busy)
                 }
-                Slider(value: Binding(get: { model.bias }, set: { model.setBias(($0 * 3).rounded() / 3) }), in: model.biasRange)
-                    .tint(Color.pick)
             }
-            .frame(minHeight: Metrics.slider)
-            CameraControlsBar(model: model, canChangeRate: script == nil) { fps in
+            .frame(width: 110, alignment: .leading)
+            Spacer(minLength: 0)
+            recordButton
+            Spacer(minLength: 0)
+            Button("Monitor") { withAnimation(.easeOut(duration: 0.15)) { open = nil; monitorView = true } }
+                .chip()
+                .accessibilityHint("The picture in the middle, with the shutter, what clips and a short waveform beside it")
+                .frame(width: 110, alignment: .trailing)
+        }
+    }
+
+    /// The open control's choices: the camera's (CameraControlsView.swift), or the screen's tools.
+    @ViewBuilder private func panel(_ p: ControlPanel) -> some View {
+        if p == .tools {
+            toolsPanel
+        } else {
+            CameraControlPanel(model: model, panel: p, canChangeRate: script == nil, onRate: { fps in
                 settings.record.fps = fps
                 model.restart(lab: lab, settings: settings.record)
-            }
-            HStack(alignment: .top) {
-                Text(details ? hud : summary).font(.caption.monospacedDigit()).foregroundStyle(Color.muted)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                Button { details.toggle() } label: {
-                    Label(details ? "Fewer details" : "The recorder's details", systemImage: "info.circle")
-                        .labelStyle(.iconOnly).font(.system(size: Metrics.icon))
-                }
-                .controlButton(.quiet, pressed: details)
-            }
+            }, close: closePanel)
         }
-        HStack {
-            if let script {
-                Button("Stop plan") { script.stop() }.chip()
-            } else {
-                Button("Close") { model.close { dismiss() } }.chip()
-                    .disabled(model.state == .busy)
-            }
-            Spacer()
-            // The one strong action: a rounded square, as every control; the mark inside is round, then square while
-            // it records.
-            Button { model.toggleRecording() } label: {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.raised)
-                        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.fg, lineWidth: 2))
-                        .frame(width: 68, height: 68)
-                    if model.state == .recording {
-                        RoundedRectangle(cornerRadius: 5).fill(Color.danger).frame(width: 26, height: 26)
-                    } else {
-                        Circle().fill(Color.danger).frame(width: 44, height: 44)
+    }
+
+    private func closePanel() { withAnimation(.easeOut(duration: 0.15)) { open = nil } }
+
+    /// What the screen shows to judge the exposure: the waveform and its kind, zebras or false colour over the picture,
+    /// the look; which picture; the recorder's details. A choice tapped is set and closes the panel; the chosen one
+    /// tapped again is turned off (the owner's, 2026-12-12).
+    private var toolsPanel: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if model.previewMode == .developed {
+                toolRow("Waveform") {
+                    ForEach([LivePreview.WaveformMode.luma, .rgb, .parade], id: \.self) { m in
+                        let chosen = model.waveformsOn && model.waveform == m
+                        choice(m == .luma ? "Luma" : m == .rgb ? "RGB" : "Parade", chosen) {
+                            if chosen {
+                                model.setWaveforms(false)
+                            } else {
+                                model.setWaveforms(true)
+                                model.setWaveform(m)
+                            }
+                        }
                     }
                 }
             }
-            .accessibilityLabel(model.state == .recording ? "Stop the take" : "Record")
-            .disabled(model.state != .standby && model.state != .recording)
-            .opacity(model.state != .standby && model.state != .recording ? 0.4 : 1)
-            Spacer()
-            Text(model.state == .recording ? "take \(model.status.take)" : " ").font(.footnote.monospacedDigit())
-                .foregroundStyle(Color.fg2).frame(width: 72)
+            if model.monitoring {
+                toolRow("Over it") {
+                    choice("Zebras", model.overlay == .zebras) {
+                        model.setMonitor(overlay: model.overlay == .zebras ? SensorMonitor.Overlay.none : .zebras)
+                    }
+                    choice("False colour", model.overlay == .falseColour) {
+                        model.setMonitor(overlay: model.overlay == .falseColour ? SensorMonitor.Overlay.none : .falseColour)
+                    }
+                }
+                toolRow("Look") {
+                    choice("HLG", model.look == .hlg) { model.setMonitor(look: .hlg) }
+                    choice("SDR", model.look == .standard) { model.setMonitor(look: .standard) }
+                }
+            }
+            if script == nil {
+                toolRow("Picture") {
+                    choice("Ours", model.previewMode == .developed) { usePicture(.developed) }
+                    choice("The camera's", model.previewMode == .camera) { usePicture(.camera) }
+                }
+                .disabled(model.state != .standby)
+            }
+            toolRow("Details") {
+                choice("The recorder's", details) { details.toggle() }
+            }
+            Text(model.monitoring
+                 ? "Zebras: stripes where the sensor clips, thin ones within half a stop of it. False colour: red clipped, yellow within half a stop, pink a stop over grey, green middle grey, blue 3 to 5 stops under it, purple the noise. The waveform: stops under the clip, middle grey in green."
+                 : model.previewMode == .developed ? "Recording developed: the waveform of what is recorded."
+                 : "The camera's own picture: our picture has the waveform, zebras and false colour, judged by the sensor.")
+                .font(.caption).foregroundStyle(Color.muted)
+        }
+        .padding(12)
+        .background(Color.panel.opacity(0.94), in: RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous))
+        .contentShape(Rectangle())
+    }
+
+    private func toolRow<C: View>(_ title: String, @ViewBuilder _ choices: () -> C) -> some View {
+        HStack(spacing: 6) {
+            Text(title).font(.subheadline).foregroundStyle(Color.fg2).frame(width: 72, alignment: .leading)
+            ScrollView(.horizontal, showsIndicators: false) { HStack(spacing: 6) { choices() } }
+        }
+    }
+
+    private func choice(_ title: String, _ chosen: Bool, _ pick: @escaping () -> Void) -> some View {
+        Button(title) { pick(); closePanel() }.chip(pressed: chosen)
+    }
+
+    /// Our picture or the camera's: the camera opens again with it, between takes.
+    private func usePicture(_ p: PreviewMode) {
+        guard p != model.previewMode else { return }
+        settings.record.preview = p
+        model.restart(lab: lab, settings: settings.record)
+    }
+
+    /// The one strong action: a rounded square, as every control; the mark inside is round, then square while it
+    /// records.
+    private var recordButton: some View {
+        Button { model.toggleRecording() } label: {
+            ZStack {
+                RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.raised)
+                    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.fg, lineWidth: 2))
+                    .frame(width: 68, height: 68)
+                if model.state == .recording {
+                    RoundedRectangle(cornerRadius: 5).fill(Color.danger).frame(width: 26, height: 26)
+                } else {
+                    Circle().fill(Color.danger).frame(width: 44, height: 44)
+                }
+            }
+        }
+        .accessibilityLabel(model.state == .recording ? "Stop the take" : "Record")
+        .disabled(model.state != .standby && model.state != .recording)
+        .opacity(model.state != .standby && model.state != .recording ? 0.4 : 1)
+    }
+
+    private func openSettings() {
+        settingsBefore = settings.record
+        settingsOpen = true
+    }
+
+    /// The settings sheet closed: what the screen changes as it runs (the controls) follows at once; anything else
+    /// opens the camera again with them, between takes.
+    private func settingsClosed() {
+        guard let before = settingsBefore else { return }
+        settingsBefore = nil
+        let after = settings.record
+        var same = before
+        same.controls = after.controls
+        if same != after {
+            model.restart(lab: lab, settings: after)
+        } else if before.controls != after.controls {
+            model.setControls(after.controls)
         }
     }
 
@@ -748,60 +1025,31 @@ struct CameraView: View {
         return parts.joined(separator: " · ")
     }
 
-    @ViewBuilder private var waveforms: some View {
+    /// The waveform over the picture's corner: a third of its height at most, its scale at the left.
+    private var waveOverlay: some View {
         WaveView(model: model)
-            .frame(minHeight: 90, maxHeight: 150)
+            .frame(width: 180, height: 84)
             .overlay(alignment: .leading) {
                 GeometryReader { g in
+                    let stops = CGFloat(SensorMonitor.stops)
                     if model.monitoring {
-                        // Stops under the sensor's clip, and middle grey as the develop will show it.
-                        let stops = CGFloat(SensorMonitor.stops)
-                        ForEach([0, 2, 4, 6, 8, 10], id: \.self) { k in
-                            Text(k == 0 ? "clip" : "−\(k)").font(.caption.monospacedDigit()).foregroundStyle(Color.muted)
-                                .position(x: 16, y: max(8, g.size.height * CGFloat(k) / stops))
-                        }
-                        if let grey = model.status.greyStops, grey > 0, grey < Float(SensorMonitor.stops) {
-                            Text("grey").font(.caption).foregroundStyle(Color(red: 0.3, green: 0.85, blue: 0.35))
-                                .position(x: g.size.width - 18, y: g.size.height * CGFloat(grey) / stops)
+                        ForEach([0, 4, 8], id: \.self) { k in
+                            Text(k == 0 ? "clip" : "−\(k)").font(.caption2.monospacedDigit()).foregroundStyle(Color.muted)
+                                .position(x: 14, y: max(7, g.size.height * CGFloat(k) / stops))
                         }
                     } else {
                         // HLG signal levels: 75 % is reference white (ITU-R BT.2408).
-                        ForEach([100, 75, 50, 25, 0], id: \.self) { level in
-                            Text("\(level)").font(.caption.monospacedDigit()).foregroundStyle(Color.muted)
-                                .position(x: 12, y: g.size.height * (1 - CGFloat(level) / 100))
+                        ForEach([100, 75, 50, 25], id: \.self) { level in
+                            Text("\(level)").font(.caption2.monospacedDigit()).foregroundStyle(Color.muted)
+                                .position(x: 12, y: max(7, g.size.height * (1 - CGFloat(level) / 100)))
                         }
                     }
                 }
-                .allowsHitTesting(false)
             }
-        Picker("Waveform", selection: Binding(get: { model.waveform }, set: { model.setWaveform($0) })) {
-            Text("Luma").tag(LivePreview.WaveformMode.luma)
-            Text("RGB").tag(LivePreview.WaveformMode.rgb)
-            Text("Parade").tag(LivePreview.WaveformMode.parade)
-        }
-        .pickerStyle(.segmented)
-    }
-
-    /// The monitor's tools: zebras or false colour over the picture, and its look.
-    private var monitorTools: some View {
-        HStack(spacing: 8) {
-            Button("Zebras") { model.setMonitor(overlay: model.overlay == .zebras ? .none : .zebras) }
-                .chip(pressed: model.overlay == .zebras)
-                .accessibilityHint("Stripes where the sensor clips, thin ones within half a stop of it")
-            Button("False colour") { model.setMonitor(overlay: model.overlay == .falseColour ? .none : .falseColour) }
-                .chip(pressed: model.overlay == .falseColour)
-                .accessibilityHint("Colours for the clip, middle grey and the noise; the key is on the picture")
-            Spacer(minLength: 0)
-            Button { model.setMonitor(look: model.look == .hlg ? .standard : .hlg) } label: {
-                HStack(spacing: 6) {
-                    Text("Look").foregroundStyle(Color.muted)
-                    Text(model.look == .hlg ? "HLG" : "SDR").foregroundStyle(Color.fg)
-                }
-                .font(.subheadline)
-            }
-            .chip()
-            .accessibilityLabel("Look, \(model.look == .hlg ? "HLG, as the develop records it" : "SDR, a standard-range picture")")
-        }
+            .clipShape(RoundedRectangle(cornerRadius: 6))
+            .opacity(0.9)
+            .allowsHitTesting(false)
+            .accessibilityLabel(model.monitoring ? "Waveform, in stops under the sensor's clip" : "Waveform")
     }
 
     private var hud: String {

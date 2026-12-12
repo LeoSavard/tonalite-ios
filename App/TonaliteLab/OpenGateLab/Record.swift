@@ -819,6 +819,15 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
         events.write("control", ["waveform": mode.rawValue])
     }
 
+    /// Whether the preview counts and draws its waveforms, from the next frame.
+    func setWaveforms(_ on: Bool) {
+        frames.async { [self] in
+            preview?.waveforms = on
+            monitor?.waveforms = on
+        }
+        events.write("control", ["waveforms": on])
+    }
+
     /// How the monitor shows the frame, and what covers it.
     func setMonitor(look: SensorMonitor.Look, overlay: SensorMonitor.Overlay) {
         frames.async { [self] in

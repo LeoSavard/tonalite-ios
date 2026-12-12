@@ -389,6 +389,20 @@ struct SettingsView: View {
         Form {
             Group {
             Section {
+                Picker("Picture", selection: $store.record.preview) {
+                    Text("ours").tag(PreviewMode.developed); Text("the camera's").tag(PreviewMode.camera)
+                    Text("none").tag(PreviewMode.none)
+                }
+                Toggle("Waveforms", isOn: $store.record.waveforms).disabled(store.record.preview != .developed)
+            } header: {
+                Text("Camera screen")
+            } footer: {
+                Text("Ours: recording the mosaic, the sensor's frame with the exposure tools (looks, zebras, false colour, "
+                     + "waveforms in stops under the clip), about a millisecond of the GPU a frame; recording developed, what is "
+                     + "recorded, with waveforms, at a larger cost. The camera's: Apple's own preview of the frame, nearly free, "
+                     + "without the tools. None: to measure what the preview costs.")
+            }
+            Section {
                 Picker("Record", selection: $store.record.capture) {
                     Text("the mosaic, develop later").tag(CaptureStage.mosaic); Text("developed").tag(CaptureStage.developed)
                 }
@@ -631,20 +645,6 @@ struct LabSettingsView: View {
                 Text("Recording developed only; Develop always works at full precision. The four optimisations give the same "
                      + "pixels, to the bit; the last two apply to tiles only. At half size without highlights none of them "
                      + "applies: it is one pass.")
-            }
-            Section {
-                Picker("Preview", selection: $store.record.preview) {
-                    Text("ours").tag(PreviewMode.developed); Text("the camera's").tag(PreviewMode.camera)
-                    Text("none").tag(PreviewMode.none)
-                }
-                Toggle("Waveforms", isOn: $store.record.waveforms).disabled(store.record.preview != .developed)
-            } header: {
-                Text("Camera screen")
-            } footer: {
-                Text("Ours: recording the mosaic, the sensor's frame with the exposure tools (looks, zebras, false colour, "
-                     + "waveforms in stops under the clip), about a millisecond of the GPU a frame; recording developed, what is "
-                     + "recorded, with waveforms, at a larger cost. The camera's: Apple's own preview, nearly free. None: to "
-                     + "measure what the preview costs.")
             }
             Section("Logging") {
                 Toggle("Every frame's events", isOn: $store.record.frameEvents)
