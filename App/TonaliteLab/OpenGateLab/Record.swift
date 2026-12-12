@@ -287,6 +287,10 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
         if multi { session.addInputWithNoConnections(camIn) } else { session.addInput(camIn) }
         if movie.audio != .none, let mic = AVCaptureDevice.default(for: .audio), let micIn = try? AVCaptureDeviceInput(device: mic),
            session.canAddInput(micIn) {
+            // Stereo where the phone's microphones give it (the sound's level shows on the camera screen, a meter
+            // a channel).
+            if micIn.isMultichannelAudioModeSupported(.stereo) { micIn.multichannelAudioMode = .stereo }
+            say("sound: " + (micIn.multichannelAudioMode == .stereo ? "stereo" : "mono"))
             session.addInput(micIn)
             if session.canAddOutput(audio) {
                 session.addOutput(audio)
@@ -817,6 +821,11 @@ final class Record: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
             monitor?.mode = mode
         }
         events.write("control", ["waveform": mode.rawValue])
+    }
+
+    /// The microphone's level now, a pair a channel: its mean and its peak held, in dB under full scale.
+    func audioLevels() -> [(average: Float, peak: Float)] {
+        audio.connection(with: .audio)?.audioChannels.map { ($0.averagePowerLevel, $0.peakHoldLevel) } ?? []
     }
 
     /// Whether the preview counts and draws its waveforms, from the next frame.

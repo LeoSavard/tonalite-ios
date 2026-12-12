@@ -69,8 +69,9 @@ final class ScreenDriver: NSObject {
         }
     }
 
-    /// Starts showing `preview`'s images as they come; without one, only measures the display's pace.
-    func attach(_ preview: ScreenImages?) {
+    /// Starts showing `preview`'s images as they come, the screen refreshed at the rate the camera records (`fps`);
+    /// without one, only measures the display's pace.
+    func attach(_ preview: ScreenImages?, fps: Int) {
         self.preview = preview
         if let preview {
             queue = preview.kernels.device.makeCommandQueue()
@@ -80,7 +81,8 @@ final class ScreenDriver: NSObject {
             wave.drawableSize = CGSize(width: LivePreview.waveColumns, height: LivePreview.waveLevels)
         }
         let l = CADisplayLink(target: self, selector: #selector(tick(_:)))
-        l.preferredFrameRateRange = CAFrameRateRange(minimum: 24, maximum: 60, preferred: 30)
+        let f = Float(fps)
+        l.preferredFrameRateRange = CAFrameRateRange(minimum: min(f, 24), maximum: max(f, 24), preferred: f)
         l.add(to: .main, forMode: .common)
         link = l
     }
@@ -152,6 +154,8 @@ final class CameraModel: ObservableObject {
     @Published var monitoring = false
     /// Whether the waveforms show (and are counted): the settings' at first, then the screen's.
     @Published var waveformsOn = true
+    /// The sound's level, a pair a channel (mean and peak held, dB under full scale), fifteen times a second.
+    @Published var levels: [(average: Float, peak: Float)] = []
     /// The output's width over its height, as the sensor reads it.
     @Published var aspect: CGFloat = 4216.0 / 3016.0
     /// The preview's turn on screen, in degrees, for how the interface is held.
@@ -179,6 +183,7 @@ final class CameraModel: ObservableObject {
     private var dir: URL?
     private var logMark = 0
     private var timer: Timer?
+    private var meterTimer: Timer?
     private var closing = false
 
     func start(lab: Lab, settings: RecordSettings) {
@@ -220,13 +225,17 @@ final class CameraModel: ObservableObject {
                     if let m = r.monitor {
                         r.setMonitor(look: look, overlay: overlay)
                         r.setWaveform(waveform)
-                        screen.attach(m)
+                        screen.attach(m, fps: settings.fps)
                     } else {
-                        screen.attach(r.preview)
+                        screen.attach(r.preview, fps: settings.fps)
                     }
                     monitoring = r.monitor != nil
                     state = .standby
                     timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.refresh() }
+                    meterTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 15, repeats: true) { [weak self] _ in
+                        guard let self, let record = self.record else { return }
+                        self.levels = record.audioLevels()
+                    }
                 }
             } catch {
                 lab.say("camera FAILED: \(error)")
@@ -271,6 +280,7 @@ final class CameraModel: ObservableObject {
         guard !closing else { return done() }
         closing = true
         timer?.invalidate()
+        meterTimer?.invalidate()
         screen.detach()
         let (record, dir, lab, mark) = (record, dir, lab, logMark)
         self.record = nil
@@ -574,8 +584,10 @@ struct CameraView: View {
                 // A mid-grey around the picture, as around the photo in the editors: black makes it look brighter
                 // and more contrasty than it is.
                 Color.ground.ignoresSafeArea()
+                VStack(spacing: 4) {
+                levelMeter
                 if monitorView {
-                    monitoring(g.size, wide: wide)
+                    monitoring(CGSize(width: g.size.width, height: g.size.height - 14), wide: wide)
                 } else if wide {
                     HStack(spacing: 12) {
                         preview.frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -592,6 +604,7 @@ struct CameraView: View {
                         Spacer(minLength: 0)
                         controls
                     }
+                }
                 }
             }
             .padding(8)
@@ -619,7 +632,7 @@ struct CameraView: View {
         }
         .sheet(isPresented: $settingsOpen, onDismiss: settingsClosed) {
             NavigationStack {
-                SettingsView()
+                SettingsView(inCamera: true)
                     .toolbar {
                         ToolbarItem(placement: .confirmationAction) { Button("Done") { settingsOpen = false } }
                     }
@@ -714,19 +727,48 @@ struct CameraView: View {
                 Spacer(minLength: 0)
                 preview
                 Spacer(minLength: 0)
+                if showsWaveform {
+                    HStack { Spacer(); shortWaveform.frame(width: 140, height: 64) }
+                }
                 HStack {
-                    VStack(alignment: .leading, spacing: 8) { backToControls; toolsButton }
-                        .frame(width: 120, alignment: .leading)
+                    backToControls.frame(width: 110, alignment: .leading)
                     Spacer(minLength: 0)
                     recordButton
                     Spacer(minLength: 0)
-                    Group {
-                        if showsWaveform { shortWaveform } else { Color.clear }
-                    }
-                    .frame(width: 120, height: 64)
+                    toolsButton.frame(width: 110, alignment: .trailing)
                 }
             }
         }
+    }
+
+    /// The sound's level, discreet, at the top of the screen: a thin bar a channel, its mean filled, its peak held as a
+    /// tick; green, amber from 12 dB under full scale, red from 3 dB under it. Nothing without a microphone.
+    @ViewBuilder private var levelMeter: some View {
+        let channels = model.levels.count == 1 ? [model.levels[0], model.levels[0]] : Array(model.levels.prefix(2))
+        HStack(spacing: 6) {
+            Text(model.levels.count == 1 ? "mono" : "L R").font(.caption2).foregroundStyle(Color.muted)
+            VStack(spacing: 2) {
+                ForEach(channels.indices, id: \.self) { i in
+                    GeometryReader { g in
+                        let at = { (db: Float) in g.size.width * CGFloat(min(max((db + 60) / 60, 0), 1)) }
+                        let mean = channels[i].average, peak = channels[i].peak
+                        ZStack(alignment: .leading) {
+                            Rectangle().fill(Color.raised)
+                            Rectangle().fill(mean > -3 ? Color.danger : mean > -12 ? Color.warning : Color(red: 0.3, green: 0.8, blue: 0.4))
+                                .frame(width: at(mean))
+                            Rectangle().fill(peak > -3 ? Color.danger : Color.fg).frame(width: 2).offset(x: max(0, at(peak) - 2))
+                        }
+                    }
+                    .frame(height: 3)
+                }
+            }
+            .frame(width: 160)
+        }
+        .frame(height: 10)
+        .opacity(model.levels.isEmpty ? 0 : 1)
+        .accessibilityElement()
+        .accessibilityLabel("Sound level")
+        .accessibilityValue(channels.map { String(format: "%.0f dB", $0.peak) }.joined(separator: ", "))
     }
 
     private var toolsButton: some View {
@@ -751,6 +793,7 @@ struct CameraView: View {
         let lines: [Reading] = {
             var t: [Reading] = []
             if !stacked && model.state == .recording { t.append(Reading(text: takeTime, colour: Color.fg, mark: Color.danger)) }
+            t.append(Reading(text: "\(model.fps) fps"))
             if s.exposureMs > 0 {
                 t.append(Reading(text: String(format: "1/%.0f s", 1000 / s.exposureMs), auto: c.shutter == .auto))
                 t.append(Reading(text: String(format: "%.0f°", s.exposureMs / 1000 * Double(model.fps) * 360)))
@@ -867,8 +910,12 @@ struct CameraView: View {
                 if let script {
                     Button("Stop plan") { script.stop() }.chip()
                 } else {
-                    Button("Close") { model.close { dismiss() } }.chip()
-                        .disabled(model.state == .busy)
+                    Button { model.close { dismiss() } } label: {
+                        Label("Close the camera", systemImage: "chevron.backward").labelStyle(.iconOnly)
+                            .font(.system(size: 20, weight: .semibold))
+                    }
+                    .controlButton()
+                    .disabled(model.state == .busy)
                 }
             }
             .frame(width: 110, alignment: .leading)
@@ -897,8 +944,8 @@ struct CameraView: View {
     private func closePanel() { withAnimation(.easeOut(duration: 0.15)) { open = nil } }
 
     /// What the screen shows to judge the exposure: the waveform and its kind, zebras or false colour over the picture,
-    /// the look; which picture; the recorder's details. A choice tapped is set and closes the panel; the chosen one
-    /// tapped again is turned off (the owner's, 2026-12-12).
+    /// the look; which picture; the recorder's details. A choice tapped is set, the panel
+    /// staying open; the chosen one tapped again is turned off (the owner's, 2026-12-12).
     private var toolsPanel: some View {
         VStack(alignment: .leading, spacing: 8) {
             if model.previewMode == .developed {
@@ -928,6 +975,7 @@ struct CameraView: View {
                 toolRow("Look") {
                     choice("HLG", model.look == .hlg) { model.setMonitor(look: .hlg) }
                     choice("SDR", model.look == .standard) { model.setMonitor(look: .standard) }
+                    choice("Final", model.look == .rendered) { model.setMonitor(look: .rendered) }
                 }
             }
             if script == nil {
@@ -941,7 +989,7 @@ struct CameraView: View {
                 choice("The recorder's", details) { details.toggle() }
             }
             Text(model.monitoring
-                 ? "Zebras: stripes where the sensor clips, thin ones within half a stop of it. False colour: red clipped, yellow within half a stop, pink a stop over grey, green middle grey, blue 3 to 5 stops under it, purple the noise. The waveform: stops under the clip, middle grey in green."
+                 ? "Zebras: stripes where the sensor clips, thin ones within half a stop of it. False colour: red clipped, yellow within half a stop, pink a stop over grey, green middle grey, blue 3 to 5 stops under it, purple the noise. The waveform: stops under the clip, middle grey in green. Final: the screen's approximation of a finished picture; the recording keeps the sensor's."
                  : model.previewMode == .developed ? "Recording developed: the waveform of what is recorded."
                  : "The camera's own picture: our picture has the waveform, zebras and false colour, judged by the sensor.")
                 .font(.caption).foregroundStyle(Color.muted)
@@ -959,7 +1007,7 @@ struct CameraView: View {
     }
 
     private func choice(_ title: String, _ chosen: Bool, _ pick: @escaping () -> Void) -> some View {
-        Button(title) { pick(); closePanel() }.chip(pressed: chosen)
+        Button(title) { pick() }.chip(pressed: chosen)
     }
 
     /// Our picture or the camera's: the camera opens again with it, between takes.

@@ -381,13 +381,17 @@ extension RecordSettings {
     }
 }
 
-/// The settings that matter in use; the rest under "Lab settings".
+/// The settings that matter in use; the rest under "Lab settings". From the camera screen (`inCamera`), without
+/// what the screen itself sets (the camera's controls, the frame rates, the picture and its waveform): those stay
+/// here, outside it, for the plans and the tests.
 struct SettingsView: View {
     @EnvironmentObject var store: SettingsStore
+    var inCamera = false
 
     var body: some View {
         Form {
             Group {
+            if !inCamera {
             Section {
                 Picker("Picture", selection: $store.record.preview) {
                     Text("ours").tag(PreviewMode.developed); Text("the camera's").tag(PreviewMode.camera)
@@ -398,9 +402,10 @@ struct SettingsView: View {
                 Text("Camera screen")
             } footer: {
                 Text("Ours: recording the mosaic, the sensor's frame with the exposure tools (looks, zebras, false colour, "
-                     + "waveforms in stops under the clip), about a millisecond of the GPU a frame; recording developed, what is "
+                     + "waveforms in stops under the clip, an approximation of a finished picture), 3 to 5 ms of the GPU a frame on the iPhone 17 Pro; recording developed, what is "
                      + "recorded, with waveforms, at a larger cost. The camera's: Apple's own preview of the frame, nearly free, "
                      + "without the tools. None: to measure what the preview costs.")
+            }
             }
             Section {
                 Picker("Record", selection: $store.record.capture) {
@@ -412,12 +417,14 @@ struct SettingsView: View {
                 Picker("Depth", selection: $store.record.depth) {
                     Text("none").tag(DepthSource.none); Text("LiDAR").tag(DepthSource.lidar)
                 }
-                Picker("Frames a second", selection: $store.record.fps) {
-                    ForEach(CameraControls.rates, id: \.self) { Text("\($0)").tag($0) }
-                }
-                Picker("Plays at", selection: $store.record.controls.playbackFps) {
-                    Text("as recorded").tag(0)
-                    ForEach(CameraControls.playbackRates, id: \.self) { Text("\($0) fps").tag($0) }
+                if !inCamera {
+                    Picker("Frames a second", selection: $store.record.fps) {
+                        ForEach(CameraControls.rates, id: \.self) { Text("\($0)").tag($0) }
+                    }
+                    Picker("Plays at", selection: $store.record.controls.playbackFps) {
+                        Text("as recorded").tag(0)
+                        ForEach(CameraControls.playbackRates, id: \.self) { Text("\($0) fps").tag($0) }
+                    }
                 }
                 if store.record.capture == .mosaic {
                     Picker("Mosaic rate", selection: $store.record.mosaicBitsPerSecond) {
@@ -451,6 +458,7 @@ struct SettingsView: View {
                      + "and the ultra wide may; the LiDAR sees through the main camera's lens); if not, two seconds of them "
                      + "before the camera opens. The log says which.")
             }
+            if !inCamera {
             Section {
                 Picker("Shutter", selection: $store.record.controls.shutter) {
                     Text("automatic").tag(ShutterMode.auto); Text("angle").tag(ShutterMode.angle); Text("speed").tag(ShutterMode.speed)
@@ -499,6 +507,7 @@ struct SettingsView: View {
                      + "farthest. Orientation: how a player turns the take; as held, it is read when the take begins. Plays "
                      + "at: a take recorded at fewer frames a second than it plays at is undercranked, what moves goes faster; "
                      + "at more, slower. The developed movie is then without sound; the mosaic keeps it, as recorded.")
+            }
             }
             Section {
                 Picker("Size", selection: $store.record.develop.size) {

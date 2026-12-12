@@ -3,7 +3,7 @@
 //
 // The camera screen's controls (CameraControl.swift), two taps deep as in Final Cut Camera: a grid of what each is now
 // (the shutter, ISO, white balance, focus, exposure compensation, the take's rates and turn, the tools, the settings);
-// tapped, its choices open over the bottom of the picture, and a value tapped there is set and closes them.
+// tapped, its choices open over the bottom of the picture and stay open while values are tapped there.
 // The shutter, ISO, white balance and focus change the camera at once, during a take too; the orientation and the
 // rate a take plays at count from the next take; the rate it records at opens the camera again, between takes.
 // Drawn to Tonalité's style guide (Style.swift): controls of the control height, the open one and the chosen values in
@@ -12,7 +12,7 @@
 import SwiftUI
 
 /// The camera's controls, two-tap as Final Cut Camera's: a grid of what each is now; tapped, one opens its choices over
-/// the picture (`CameraControlPanel`), and a value tapped there is set and closes it.
+/// the picture (`CameraControlPanel`), open until the button is tapped again.
 enum ControlPanel: String, Identifiable {
     case shutter, iso, whiteBalance, focus, exposure, take, tools
     var id: String { rawValue }
@@ -107,8 +107,8 @@ struct CameraControlsGrid: View {
     }
 }
 
-/// The choices of one of the camera's controls, shown over the picture. A value tapped is set and closes the panel; a
-/// mode or a slider keeps it open.
+/// The choices of one of the camera's controls, shown over the picture; they stay open as values are tapped (the
+/// control's button closes them). The take's rates are folded to what they are, unfolded by a tap until one is chosen.
 struct CameraControlPanel: View {
     @ObservedObject var model: CameraModel
     let panel: ControlPanel
@@ -128,6 +128,29 @@ struct CameraControlPanel: View {
 
     private var c: CameraControls { model.controls }
     private var s: Record.Status { model.status }
+    /// The folded row open, if one is: its values show under it until one is tapped.
+    @State private var fold: String?
+
+    /// A setting folded to its name and value; tapped, its values unfold under it, and fold again once one is chosen.
+    private func folded<V: View>(_ id: String, _ title: String, _ value: String, @ViewBuilder _ choices: () -> V) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Button {
+                withAnimation(.easeOut(duration: 0.15)) { fold = fold == id ? nil : id }
+            } label: {
+                HStack {
+                    Text(title).foregroundStyle(Color.fg2)
+                    Spacer()
+                    Text(value).monospacedDigit().foregroundStyle(Color.fg)
+                    Image(systemName: fold == id ? "chevron.up" : "chevron.down").font(.caption).foregroundStyle(Color.muted)
+                }
+                .font(.subheadline)
+                .frame(minHeight: Metrics.control)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if fold == id { choices() }
+        }
+    }
 
     // MARK: The choices
 
@@ -151,7 +174,7 @@ struct CameraControlPanel: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     ForEach(list, id: \.self) { v in
-                        Button { pick(v); close() } label: { Text(label(v)).monospacedDigit() }
+                        Button { pick(v) } label: { Text(label(v)).monospacedDigit() }
                             .chip(pressed: v == chosen)
                             .id(v)
                     }
@@ -192,7 +215,7 @@ struct CameraControlPanel: View {
                      : String(format: "The meter is %+.1f stops from its target.", s.offset))
             case .whiteBalance:
                 Picker("White balance", selection: binding(\.whiteBalance)) {
-                    Text("Auto").tag(WhiteBalanceMode.auto); Text("Kelvin").tag(WhiteBalanceMode.kelvin)
+                    Text("Auto").tag(WhiteBalanceMode.auto); Text("Manual").tag(WhiteBalanceMode.kelvin)
                 }
                 .pickerStyle(.segmented)
                 if c.whiteBalance == .kelvin {
@@ -233,18 +256,18 @@ struct CameraControlPanel: View {
                     }
                 }
             case .take:
-                HStack {
-                    Text("Records").font(.subheadline).foregroundStyle(Color.fg2).frame(width: 64, alignment: .leading)
+                folded("records", "Records", "\(model.fps) fps") {
                     values(CameraControls.rates, chosen: model.fps, label: { "\($0)" }) { v in
                         if v != model.fps { onRate(v) }
+                        fold = nil
                     }
                     .disabled(!canChangeRate || model.state != .standby)
                     .opacity(canChangeRate && model.state == .standby ? 1 : 0.4)
                 }
-                HStack {
-                    Text("Plays at").font(.subheadline).foregroundStyle(Color.fg2).frame(width: 64, alignment: .leading)
+                folded("plays", "Plays at", c.playbackFps == 0 ? "as recorded" : "\(c.playbackFps) fps") {
                     values([0] + CameraControls.playbackRates, chosen: c.playbackFps, label: { $0 == 0 ? "same" : "\($0)" }) { v in
                         set { $0.playbackFps = v }
+                        fold = nil
                     }
                 }
                 HStack {
@@ -257,7 +280,7 @@ struct CameraControlPanel: View {
                     Text("Exposure").font(.subheadline).foregroundStyle(Color.fg)
                     Spacer()
                     Text(String(format: "%+.1f EV", model.bias)).font(.subheadline.monospacedDigit()).foregroundStyle(Color.fg2)
-                    Button("0") { model.setBias(0); close() }.chip()
+                    Button("0") { model.setBias(0) }.chip()
                 }
                 Slider(value: Binding(get: { model.bias }, set: { model.setBias(($0 * 3).rounded() / 3) }), in: model.biasRange)
                 note("The camera's meter, moved by a third of a stop at a time: what the automatic shutter or ISO aims at.")
