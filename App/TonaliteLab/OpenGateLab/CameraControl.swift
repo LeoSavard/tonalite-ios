@@ -10,7 +10,8 @@
 //
 // The camera offers its own automatic exposure, or one held by hand: a shutter and an ISO, both. With only one of the
 // two held, the other is set here from the camera's own meter (`exposureTargetOffset`, which counts the exposure
-// compensation), a step five times a second, as a camera's shutter priority or ISO priority does.
+// compensation), a step five times a second, as a camera's shutter priority or ISO priority does. The same step sets
+// again what is held by hand if the camera has moved from it (events.jsonl's `control` events, `heldAgain`).
 //
 // The frames come white-balanced ('btp2', docs/research/OPEN-GATE.md): the white balance is in the mosaic, and a
 // colour temperature held by hand is held in the recording.
@@ -182,6 +183,8 @@ final class CameraControl {
     private var takeWhiteBalance = false
     // On `queue`.
     private var meter: DispatchSourceTimer?
+    private var drifts = 0
+    private var lastDriftNote = Date.distantPast
 
     init(camera: AVCaptureDevice, fps: Int, controls: CameraControls, longestExposure: Int, log: @escaping (String, [String: Any]) -> Void) {
         (cam, self.fps, self.controls, self.log) = (camera, fps, controls, log)
@@ -247,15 +250,17 @@ final class CameraControl {
             cam.setExposureModeCustom(duration: duration(CMTimeGetSeconds(cam.exposureDuration), capped: true), iso: i, completionHandler: nil)
             note["exposure"] = ["shutter": "from the meter", "iso": Double(i)]
         }
-        // One of the two from the meter: a step five times a second.
-        let metered = (shutter == nil) != (fixedISO == nil)
-        if metered, meter == nil {
+        // Either held by hand: a step five times a second, which meters the other if it is the camera's, and holds
+        // what is held by hand there. On the phone (2026-12-12) a shutter and an ISO set as the session opened were
+        // the camera's own a second later, the mode still custom: set once, they do not stay.
+        let byHand = shutter != nil || fixedISO != nil
+        if byHand, meter == nil {
             let t = DispatchSource.makeTimerSource(queue: queue)
             t.schedule(deadline: .now() + 0.2, repeating: 0.2)
             t.setEventHandler { [weak self] in self?.step() }
             t.resume()
             meter = t
-        } else if !metered {
+        } else if !byHand {
             meter?.cancel()
             meter = nil
         }
@@ -288,28 +293,40 @@ final class CameraControl {
         log("controls", note)
     }
 
-    /// One step of the meter: the ISO under a held shutter, or the shutter under a held ISO, moved towards the
-    /// meter's target, by at most a stop, a little short of it so that it settles rather than hunts.
+    /// One step five times a second, while the shutter or the ISO is held by hand: the one held by hand set again if
+    /// the camera has moved from it; the other, if it is the camera's, moved towards the meter's target by at most a
+    /// stop, a little short of it so that it settles rather than hunts.
     private func step() {
         let (c, held) = lock.withLock { (controls, exposureHeld) }
-        guard !held, cam.exposureMode == .custom else { return }
+        guard !held else { return }
+        let shutter = c.shutterSeconds(fps: fps).map { duration($0) }
+        let fixedISO = c.iso > 0 ? iso(Float(c.iso)) : nil
+        guard shutter != nil || fixedISO != nil else { return }
+        let nowDuration = cam.exposureDuration, nowISO = cam.iso
+        var wantDuration = shutter ?? nowDuration
+        var wantISO = fixedISO ?? nowISO
         let offset = Double(cam.exposureTargetOffset)
-        guard offset.isFinite, abs(offset) > 0.12 else { return }
-        let factor = pow(2, max(-1, min(1, -offset * 0.6)))
+        if offset.isFinite, abs(offset) > 0.12 {
+            let factor = pow(2, max(-1, min(1, -offset * 0.6)))
+            if shutter != nil, fixedISO == nil { wantISO = iso(nowISO * Float(factor)) }
+            if shutter == nil, fixedISO != nil { wantDuration = duration(CMTimeGetSeconds(nowDuration) * factor, capped: true) }
+        }
+        let moved = { (now: Double, want: Double) in abs(now - want) > want * 0.02 }
+        let durationOff = moved(CMTimeGetSeconds(nowDuration), CMTimeGetSeconds(wantDuration))
+        let isoOff = moved(Double(nowISO), Double(wantISO))
+        let modeOff = cam.exposureMode != .custom
+        guard durationOff || isoOff || modeOff else { return }
         guard (try? cam.lockForConfiguration()) != nil else { return }
         defer { cam.unlockForConfiguration() }
-        if c.shutter != .auto, c.iso == 0 {
-            let next = iso(cam.iso * Float(factor))
-            if abs(next - cam.iso) > cam.iso * 0.02 {
-                cam.setExposureModeCustom(duration: AVCaptureDevice.currentExposureDuration, iso: next, completionHandler: nil)
-            }
-        } else if c.shutter == .auto, c.iso > 0 {
-            let now = CMTimeGetSeconds(cam.exposureDuration)
-            let next = duration(now * factor, capped: true)
-            if abs(CMTimeGetSeconds(next) - now) > now * 0.02 {
-                cam.setExposureModeCustom(duration: next, iso: AVCaptureDevice.currentISO, completionHandler: nil)
-            }
-        }
+        cam.setExposureModeCustom(duration: wantDuration, iso: wantISO, completionHandler: nil)
+        // What was held by hand and found moved, written down once a second at most, with what was found.
+        guard (shutter != nil && durationOff) || (fixedISO != nil && isoOff) || modeOff else { return }
+        drifts += 1
+        guard Date().timeIntervalSince(lastDriftNote) >= 1 else { return }
+        lastDriftNote = Date()
+        log("control", ["heldAgain": drifts, "mode": cam.exposureMode.rawValue,
+                        "found": ["shutterMs": CMTimeGetSeconds(nowDuration) * 1000, "iso": Double(nowISO)],
+                        "held": ["shutterMs": CMTimeGetSeconds(wantDuration) * 1000, "iso": Double(wantISO)]])
     }
 
     /// The exposure compensation: the camera's own exposure follows it, and so does the meter here.
