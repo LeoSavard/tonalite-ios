@@ -333,13 +333,14 @@ public final class MosaicDevelop {
     /// is given to the encoder. Fewer while the phone is hot (`depth`).
     public var framesInFlight = 3
 
-    /// Frames on the GPU at once now: `framesInFlight`, two at most when the phone is hot, one at its hottest, when
-    /// the system asks apps to do less, or when memory runs short.
+    /// Frames on the GPU at once now: `framesInFlight`, or one when the phone is hot (serious or critical) or when
+    /// memory runs short.
     func depth() -> Int {
         var most: Int
         switch ProcessInfo.processInfo.thermalState {
-        case .critical: most = 1
-        case .serious: most = min(2, framesInFlight)
+        // Serious: one. On the phone, hot (2026-12-12), two at once were no faster than one (full size 24.5 frames a
+        // second against 26.1; combined 35.6 against 35.8), and each frame in flight holds memory and makes heat.
+        case .critical, .serious: most = 1
         default: most = max(1, framesInFlight)
         }
         // Each frame in flight holds its decoded mosaic and its developed frame (about 80 MB at full size): with
