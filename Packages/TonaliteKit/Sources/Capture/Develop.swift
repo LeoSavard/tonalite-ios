@@ -229,6 +229,7 @@ public final class DevelopQueue: ObservableObject {
             var timeline: [[String: Any]] = []
             var thermal: [String: Int] = [:]
             var framesInBackground = 0
+            var peakFootprint = Phone.footprintMB, leastLeft = Phone.memoryLeftMB
             let t0 = Date()
             var lastTitle = Date.distantPast, lastSample = Date.distantPast
             let phoneBefore = Phone.state()
@@ -248,10 +249,15 @@ public final class DevelopQueue: ObservableObject {
                     let inBackground = lock.withLock { background }
                     if inBackground { framesInBackground += 5 }
                     let now = Date()
+                    // The memory, every fifth frame: what iOS counts against the app, and what it leaves before it ends it.
+                    let footprint = Phone.footprintMB, left = Phone.memoryLeftMB
+                    peakFootprint = max(peakFootprint, footprint)
+                    leastLeft = min(leastLeft, left)
                     if now.timeIntervalSince(lastSample) >= 5 {
                         lastSample = now
                         timeline.append(["t": now.timeIntervalSince(t0).rounded3, "frame": p.frame, "fps": p.fps.rounded3,
-                                         "gpuMs": p.gpuMs.rounded3, "inFlight": p.depth, "thermal": state, "background": inBackground])
+                                         "gpuMs": p.gpuMs.rounded3, "inFlight": p.depth, "thermal": state, "background": inBackground,
+                                         "footprintMB": footprint, "memoryLeftMB": left])
                     }
                     if now.timeIntervalSince(lastTitle) >= 1 || p.frame == p.frames {
                         lastTitle = now
@@ -269,14 +275,16 @@ public final class DevelopQueue: ObservableObject {
                 stats["thermalFrames"] = thermal
                 stats["phone"] = ["before": phoneBefore, "after": Phone.state()]
                 stats["timeline"] = timeline
+                stats["memory"] = ["peakFootprintMB": peakFootprint, "leastLeftMB": leastLeft, "afterMB": Phone.footprintMB]
                 if deleteMosaic {
                     try? FileManager.default.removeItem(at: take.appendingPathComponent(MosaicLayout.movieName))
                     stats["mosaicDeleted"] = true
                 }
                 try? Json.write(stats, to: take.appendingPathComponent(MosaicDevelop.statsName))
                 if let path { editJob { $0.takes.removeAll { $0 == path }; $0.starts[path] = nil } }
-                say(String(format: "%@ developed: %d frames in %.0f s (%.1f fps), %d in the background",
-                           name, stats["frames"] as? Int ?? 0, Date().timeIntervalSince(t0), stats["framesPerSecond"] as? Double ?? 0, framesInBackground))
+                say(String(format: "%@ developed: %d frames in %.0f s (%.1f fps), %d in the background; memory at most %d MB, %d MB left at least, %d MB after",
+                           name, stats["frames"] as? Int ?? 0, Date().timeIntervalSince(t0), stats["framesPerSecond"] as? Double ?? 0, framesInBackground,
+                           peakFootprint, leastLeft, Phone.footprintMB))
                 let film = take.appendingPathComponent(MosaicDevelop.outputName)
                 let bytes = (try? film.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
                 say(String(format: "the movie: %@, %.0f MB", folder.map { Self.relative(film, to: $0) } ?? film.path, Double(bytes) / 1e6))
