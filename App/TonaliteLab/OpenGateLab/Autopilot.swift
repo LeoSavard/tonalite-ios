@@ -34,6 +34,10 @@
 // ends. A plan that cannot start (its checks, or the space it needs) pauses the queue, which keeps its plans for
 // Start the queue once the phone is ready; Stop, by the user, clears it. Run and Start the queue check the plan first
 // and say why they cannot start it, rather than leaving the user at the main screen with a line in the log.
+//
+// The queue and the step running are kept in Documents/autopilot/state.json: when the app is closed in the middle of
+// a plan (by iOS, which ends an app that takes too much memory, or by the user), the main screen offers to go on from
+// the step it stopped at, with the plans that were queued behind it (2026-12-12).
 
 import Foundation
 import Metal
@@ -69,7 +73,11 @@ final class Autopilot: ObservableObject {
     /// The last plan's results folder.
     @Published private(set) var lastResults: URL?
     /// The plans to run after this one, in order.
-    @Published private(set) var queue: [PlanInfo] = []
+    @Published private(set) var queue: [PlanInfo] = [] {
+        didSet { keep(queue: queue.map { $0.url.lastPathComponent }) }
+    }
+    /// A plan the app was closed in the middle of, found when it was opened again.
+    @Published private(set) var interrupted: Kept.Running?
     /// How the last plan ended, and why if it stopped itself, for the main screen.
     @Published var outcome: String?
     /// Why the plan running could not go on (a check, the space), which pauses the queue.
@@ -232,8 +240,9 @@ final class Autopilot: ObservableObject {
         start(plan: plan, id: "\(plan.deletingPathExtension().lastPathComponent)-\(f.string(from: Date()))", lab: lab)
     }
 
-    func start(plan: URL, id: String, lab: Lab) {
+    func start(plan: URL, id: String, lab: Lab, from: Int = 0) {
         guard !running else { return }
+        interrupted = nil
         (running, self.lab, prompt, outcome) = (true, lab, nil, nil)
         lock.withLock { stopRequested = false }
         blocked = nil
@@ -243,7 +252,7 @@ final class Autopilot: ObservableObject {
         lab.busy = true
         UIApplication.shared.isIdleTimerDisabled = true
         UIDevice.current.isBatteryMonitoringEnabled = true
-        work.async { self.run(plan: plan, id: id) }
+        work.async { self.run(plan: plan, id: id, from: from) }
     }
 
     /// Adds `plan` to the queue: it runs after the plans before it.
@@ -353,7 +362,7 @@ final class Autopilot: ObservableObject {
         _ = wait(DispatchSemaphore(value: 0), seconds)
     }
 
-    private func run(plan url: URL, id: String) {
+    private func run(plan url: URL, id: String, from: Int = 0) {
         guard let lab else { return }
         let fm = FileManager.default
         results = Autopilot.documents.appendingPathComponent("autopilot").appendingPathComponent(id)
@@ -362,6 +371,15 @@ final class Autopilot: ObservableObject {
         let mark = lab.logMark()
         var steps: [[String: Any]] = [], base: [String: Any] = [:], name = id
         (runs, folders) = ([], [])
+        // Going on after the app was closed: the steps done so far, and the folders they made, from the last status.
+        var before: [String: Any] = [:]
+        if from > 0, let data = try? Data(contentsOf: results.appendingPathComponent("status.json")),
+           let old = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+            before = old
+            runs = (old["runs"] as? [[String: Any]] ?? []).filter { ($0["step"] as? Int ?? 0) <= from }
+            folders = runs.compactMap { $0["folder"] as? String }.map { lab.outputFolder.appendingPathComponent($0) }
+                .filter { fm.fileExists(atPath: $0.path) }
+        }
         do {
             guard let obj = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any] else { throw Failure("not a JSON object") }
             steps = obj["steps"] as? [[String: Any]] ?? []
@@ -373,30 +391,39 @@ final class Autopilot: ObservableObject {
             let e = try Self.estimate(obj)
             if let p = Self.spaceProblem(e, lab.outputFolder) { throw Failure(p) }
             status = ["estimate": ["seconds": e.seconds, "bytes": e.bytes]]
+            if from > 0 { status["estimate"] = before["estimate"] ?? status["estimate"] }
         } catch {
             lab.say("autopilot: the plan \(url.lastPathComponent) cannot be used: \(error)")
             status = ["run": id, "plan": name, "state": "failed", "error": "\(error)"]
             blocked = "\(error)"
             return finish(mark)
         }
-        status = ["run": id, "plan": name, "steps": steps.count, "step": 0, "state": "running", "started": Date().description,
+        status = ["run": id, "plan": name, "steps": steps.count, "step": 0, "state": "running", "started": before["started"] ?? Date().description,
                   "output": lab.outputDescription, "estimate": status["estimate"] ?? [:]]
+        if from > 0 {
+            status["runs"] = runs
+            status["resumed"] = (before["resumed"] as? [String] ?? []) + ["step \(from + 1) at \(Date().description)"]
+        }
         writeStatus()
-        lab.say("autopilot: \(name), \(steps.count) steps → Documents/autopilot/\(id)")
+        lab.say("autopilot: \(name), \(steps.count) steps → Documents/autopilot/\(id)" + (from > 0 ? ", going on from step \(from + 1)" : ""))
         let startThermal = ProcessInfo.processInfo.thermalState
-        for (i, step) in steps.enumerated() {
+        for (i, step) in steps.enumerated() where i >= from {
             if stopping { break }
             let what = step["do"] as? String ?? "?"
             let label = step["label"] as? String ?? what
             status["step"] = i + 1
             status["current"] = label
             writeStatus()
+            keep(running: Kept.Running(plan: url.lastPathComponent, id: id, name: name, step: i + 1, steps: steps.count, label: label))
             DispatchQueue.main.async { self.progress = "\(name): step \(i + 1) of \(steps.count), \(label)" }
             lab.say("autopilot \(i + 1)/\(steps.count): \(label)")
             var run: [String: Any] = ["step": i + 1, "do": what, "label": label, "start": Phone.state()]
             var folder: URL?
             var fatal = false
             do {
+                // Each step in an autorelease pool of its own: a plan runs in one long task, whose pool is never
+                // drained, and what each step left in it added up until iOS ended the app (2026-12-11).
+                try autoreleasepool {
                 switch what {
                 case "camera": folder = try camera(step, base)
                 case "record": folder = try record(step, base)
@@ -415,6 +442,7 @@ final class Autopilot: ObservableObject {
                     folder = try lab.runNow("depth") { _ = try DepthPass.run(to: $0, seconds: seconds, filtered: filtered, say: lab.say) }
                 case "encoder": folder = try lab.runNow("encoder") { try EncoderTest.run(to: $0, say: lab.say) }
                 default: throw Failure("no such step: \(what)")
+                }
                 }
                 run["result"] = stopping ? "stopped" : "done"
             } catch {
@@ -447,6 +475,7 @@ final class Autopilot: ObservableObject {
     }
 
     private func finish(_ mark: Int) {
+        keep(running: nil)
         status["ended"] = Date().description
         writeStatus()
         lab?.writeLog(to: results, from: mark)
@@ -469,6 +498,78 @@ final class Autopilot: ObservableObject {
                 start(plan: next.url, lab: lab)
             }
         }
+    }
+
+    // MARK: Kept across launches
+
+    /// What the autopilot was doing, for the next launch if the app is closed in the middle of it.
+    struct Kept: Codable {
+        struct Running: Codable, Equatable {
+            /// The plan's file name, built in or imported.
+            var plan: String
+            /// Its results folder (Documents/autopilot/<id>).
+            var id: String
+            var name: String
+            /// The step running, from 1.
+            var step: Int
+            var steps: Int
+            var label: String
+        }
+        var running: Running?
+        /// The plans queued behind it, by file name.
+        var queue: [String] = []
+    }
+
+    static var keptURL: URL { documents.appendingPathComponent("autopilot").appendingPathComponent("state.json") }
+    private var kept = Kept()
+
+    private func keep(running: Kept.Running?) {
+        lock.withLock {
+            kept.running = running
+            write(kept)
+        }
+    }
+
+    private func keep(queue: [String]) {
+        lock.withLock {
+            kept.queue = queue
+            write(kept)
+        }
+    }
+
+    private func write(_ k: Kept) {
+        try? FileManager.default.createDirectory(at: Self.keptURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if let data = try? JSONEncoder().encode(k) { try? data.write(to: Self.keptURL, options: .atomic) }
+    }
+
+    /// At launch: the queue as it was, and the plan the app was closed in the middle of, if any. On the main thread.
+    func restore(lab: Lab) {
+        guard !running, let data = try? Data(contentsOf: Self.keptURL), let k = try? JSONDecoder().decode(Kept.self, from: data) else { return }
+        self.lab = lab
+        let all = Self.plans()
+        func info(_ file: String) -> PlanInfo? { all.first { $0.url.lastPathComponent == file } }
+        let restored = k.queue.compactMap(info)
+        lock.withLock { kept.running = k.running }
+        queue = restored
+        if let r = k.running, info(r.plan) != nil {
+            interrupted = r
+            lab.say("autopilot: \(r.name) was stopped at step \(r.step) of \(r.steps) (\(r.label)) when the app closed"
+                    + (restored.isEmpty ? "" : "; \(restored.count) plan(s) queued behind it"))
+        } else {
+            keep(running: nil)
+        }
+    }
+
+    /// Goes on with the plan the app was closed in the middle of, from the step it stopped at; then the queue.
+    func goOn(lab: Lab) {
+        guard !running, let r = interrupted, let plan = Self.plans().first(where: { $0.url.lastPathComponent == r.plan }) else { return }
+        start(plan: plan.url, id: r.id, lab: lab, from: r.step - 1)
+    }
+
+    /// Forgets the plan the app was closed in the middle of; the queue stays.
+    func discardInterrupted() {
+        interrupted = nil
+        keep(running: nil)
     }
 
     // MARK: Steps
@@ -510,8 +611,15 @@ final class Autopilot: ObservableObject {
     private func develop(_ step: [String: Any], _ base: [String: Any]) throws {
         guard let lab else { return }
         let s = try Self.settings(step, base)
-        let takes = step["scope"] as? String == "all" ? MosaicDevelop.undeveloped(in: lab.outputFolder)
+        let found = step["scope"] as? String == "all" ? MosaicDevelop.undeveloped(in: lab.outputFolder)
             : folders.flatMap { MosaicDevelop.undeveloped(in: $0) }
+        // A develop already running (the queue goes on with its own job when the app is opened again) is waited for:
+        // its takes are then developed, and the rest started.
+        if onMain({ DevelopQueue.shared.running }) {
+            lab.say("autopilot: waiting for the develop under way")
+            while !stopping, onMain({ DevelopQueue.shared.running }) { pause(2) }
+        }
+        let takes = found.filter { MosaicDevelop.needsDeveloping($0) }
         lab.say("autopilot: developing \(takes.count) take(s)")
         guard !takes.isEmpty else { return }
         let done = DispatchSemaphore(value: 0)

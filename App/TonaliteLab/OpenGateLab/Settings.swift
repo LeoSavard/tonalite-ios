@@ -385,6 +385,7 @@ struct SettingsView: View {
 
     var body: some View {
         Form {
+            Group {
             Section {
                 Picker("Record", selection: $store.record.capture) {
                     Text("the mosaic, develop later").tag(CaptureStage.mosaic); Text("developed").tag(CaptureStage.developed)
@@ -529,7 +530,10 @@ struct SettingsView: View {
                 NavigationLink("Lab settings") { LabSettingsView() }
                 Button("Reset to defaults", role: .destructive) { store.record = RecordSettings() }
             }
+            }
+            .listRowBackground(Color.panel)
         }
+        .neutralList()
         .navigationTitle("Settings")
     }
 }
@@ -540,6 +544,7 @@ struct LabSettingsView: View {
 
     var body: some View {
         Form {
+            Group {
             Section {
                 Picker("Length", selection: $store.record.seconds) {
                     ForEach([5, 10, 30, 60, 180, 600], id: \.self) { Text("\($0) s").tag($0) }
@@ -649,7 +654,10 @@ struct LabSettingsView: View {
             Section("Sweeps") {
                 Stepper("Cool down at least \(store.record.cooldownSeconds) s", value: $store.record.cooldownSeconds, in: 0...300, step: 15)
             }
+            }
+            .listRowBackground(Color.panel)
         }
+        .neutralList()
         .navigationTitle("Lab settings")
     }
 }

@@ -20,7 +20,10 @@ struct OpenGateLabApp: App {
     @Environment(\.scenePhase) private var phase
     var body: some Scene {
         WindowGroup {
+            // Always dark, on the style guide's neutral greys, with its one blue for what is chosen (Style.swift).
             ContentView().environmentObject(lab).environmentObject(settings).environmentObject(autopilot).environmentObject(develop)
+                .preferredColorScheme(.dark)
+                .tint(Color.pick)
         }
         .onChange(of: phase) { _, p in
             // A develop stopped in the background, or by the app being closed, goes on from its checkpoint when the
@@ -47,6 +50,7 @@ struct ContentView: View {
     var body: some View {
         NavigationStack {
             List {
+                Group {
                 Section {
                     TimelineView(.periodic(from: .now, by: 5)) { _ in status }
                     Menu("Where the takes go…") {
@@ -56,6 +60,18 @@ struct ContentView: View {
                     .disabled(lab.busy)
                 }
                 if autopilot.running || autopilot.prompt != nil { planSection }
+                if !autopilot.running, let r = autopilot.interrupted {
+                    Section {
+                        Text("\(r.name) stopped at step \(r.step) of \(r.steps) (\(r.label)) when the app closed.")
+                            .font(.footnote)
+                        Button("Go on from step \(r.step)") { autopilot.goOn(lab: lab) }
+                        Button("Discard", role: .destructive) { autopilot.discardInterrupted() }
+                    } header: {
+                        Text("Interrupted plan")
+                    } footer: {
+                        Text(autopilot.queue.isEmpty ? "" : "The \(autopilot.queue.count) plan(s) queued behind it follow.")
+                    }
+                }
                 if !autopilot.running, let o = autopilot.outcome {
                     Section("Last plan") {
                         Text(o).font(.footnote)
@@ -70,11 +86,17 @@ struct ContentView: View {
                     }
                 }
                 Section {
-                    Button { camera = true } label: { Label("Camera", systemImage: "camera") }
-                        .disabled(lab.busy)
+                    // The one strong action on the screen.
+                    Button { camera = true } label: {
+                        Label("Camera", systemImage: "camera").font(.headline).frame(maxWidth: .infinity, minHeight: 44)
+                    }
+                    .controlButton(.primary)
+                    .disabled(lab.busy)
+                    .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
                     NavigationLink {
                         DevelopView(folder: lab.outputFolder, format: settings.record.movie, develop: settings.record.develop,
                                     deleteMosaic: settings.record.deleteMosaicAfterDevelop, blocked: lab.busy)
+                            .neutralList()
                     } label: {
                         Label(develop.takes.isEmpty ? "Develop" : "Develop (\(develop.takes.count) waiting)", systemImage: "wand.and.stars")
                     }
@@ -86,10 +108,13 @@ struct ContentView: View {
                     Text(settings.record.summary)
                 }
                 Section {
-                    Text(lastLines).font(.system(.caption2, design: .monospaced)).foregroundStyle(.secondary)
+                    Text(lastLines).font(.system(.caption, design: .monospaced)).foregroundStyle(Color.muted)
                     NavigationLink("The whole log") { LogView() }
                 }
+                }
+                .listRowBackground(Color.panel)
             }
+            .neutralList()
             .navigationTitle("OpenGateLab")
             .cannotStartAlert($problem)
             .fullScreenCover(isPresented: $camera, onDismiss: { develop.refresh(in: lab.outputFolder) }) {
@@ -100,6 +125,7 @@ struct ContentView: View {
             }
             .onAppear {
                 develop.refresh(in: lab.outputFolder)
+                autopilot.restore(lab: lab)
                 if let p = Autopilot.launchPlan() { autopilot.start(plan: p.plan, id: p.id, lab: lab) }
             }
         }
@@ -132,10 +158,10 @@ struct ContentView: View {
 
     private var planSection: some View {
         Section("Plan") {
-            Text(autopilot.progress).font(.footnote.bold()).foregroundStyle(.orange)
+            Text(autopilot.progress).font(.footnote.bold()).foregroundStyle(Color.pick)
             if let p = autopilot.prompt {
                 Text(p.text).font(.callout)
-                if p.waits { Button("Continue") { autopilot.continuePrompt() }.buttonStyle(.borderedProminent) }
+                if p.waits { Button("Continue") { autopilot.continuePrompt() }.chip(.primary) }
             }
             if autopilot.running {
                 Button(autopilot.queue.isEmpty ? "Stop the plan" : "Stop the plan and the queue", role: .destructive) { autopilot.stop() }
@@ -161,6 +187,7 @@ struct LogView: View {
             .onAppear { proxy.scrollTo("end") }
             .onChange(of: lab.log) { proxy.scrollTo("end") }
         }
+        .background(Color.ground)
         .navigationTitle("Log")
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -179,6 +206,7 @@ struct TestsView: View {
 
     var body: some View {
         List {
+            Group {
             if autopilot.running {
                 Section("Running") {
                     Text(autopilot.progress).font(.footnote)
@@ -219,7 +247,10 @@ struct TestsView: View {
                 Text("The first tests of the research, each in a run folder of its own; the log says how they go.")
             }
             .disabled(lab.busy)
+            }
+            .listRowBackground(Color.panel)
         }
+        .neutralList()
         .navigationTitle("Tests")
         .cannotStartAlert($problem)
         // A tap felt for each plan added, wherever the list is scrolled.
@@ -244,24 +275,24 @@ struct TestsView: View {
                 if !plan.builtIn { Text("imported").font(.caption).foregroundStyle(.secondary) }
                 Spacer()
                 Button("Add") { autopilot.enqueue(plan) }
-                    .buttonStyle(.bordered)
+                    .chip()
                     .disabled((try? plan.estimate.get()) == nil)
                 if !autopilot.running {
                     Button("Run") {
                         // Checked first: if it cannot start, the user is told why here.
                         if let p = autopilot.startChecked(plan.url, lab: lab) { problem = "\(plan.name): \(p)" } else { dismiss() }
                     }
-                    .buttonStyle(.borderedProminent)
+                    .chip(.primary)
                     .disabled(lab.busy || (try? plan.estimate.get()) == nil)
                 }
             }
             let places = autopilot.queue.indices.filter { autopilot.queue[$0].url == plan.url }.map { "\($0 + 1)" }
             if !places.isEmpty {
-                Text("In the queue: " + places.map { "#" + $0 }.joined(separator: ", ")).font(.footnote.bold()).foregroundStyle(.orange)
+                Text("In the queue: " + places.map { "#" + $0 }.joined(separator: ", ")).font(.footnote.bold()).foregroundStyle(Color.pick)
             }
             switch plan.estimate {
             case .success(let e): Text(e.text).font(.footnote.bold())
-            case .failure(let error): Text(String(describing: error)).font(.footnote).foregroundStyle(.red)
+            case .failure(let error): Text(String(describing: error)).font(.footnote).foregroundStyle(Color.danger)
             }
             Text(plan.comment).font(.footnote).foregroundStyle(.secondary)
         }
@@ -299,7 +330,7 @@ struct QueueSection: View {
                 Button("Start the queue") {
                     if let p = autopilot.startQueue(lab: lab) { problem = p } else { onStart() }
                 }
-                .buttonStyle(.borderedProminent)
+                .chip(.primary)
                 .disabled(lab.busy)
             }
             Button("Clear the queue", role: .destructive) { autopilot.clearQueue() }

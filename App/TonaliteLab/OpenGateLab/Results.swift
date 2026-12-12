@@ -175,6 +175,7 @@ struct ResultsView: View {
 
     var body: some View {
         List {
+            Group {
             Section {
                 Button("Share the app's log") {
                     do { share = try Export.appLog() } catch { self.error = "\(error)" }
@@ -195,7 +196,10 @@ struct ResultsView: View {
             } footer: {
                 Text("Where the takes go (\(lab.outputName)). Their movies are there too, in the Files app.")
             }
+            }
+            .listRowBackground(Color.panel)
         }
+        .neutralList()
         .navigationTitle("Results")
         .sheet(item: Binding(get: { share.map(SharedFile.init) }, set: { share = $0?.url })) { ShareSheet(url: $0.url) }
         .onAppear(perform: load)
@@ -229,8 +233,9 @@ struct ResultDetail: View {
         ScrollView {
             Text(text).font(.system(.footnote, design: .monospaced)).textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading).padding()
-            if let error { Text(error).foregroundStyle(.red).padding() }
+            if let error { Text(error).foregroundStyle(Color.danger).padding() }
         }
+        .background(Color.ground)
         .navigationTitle(folder.lastPathComponent)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

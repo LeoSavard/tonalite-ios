@@ -500,20 +500,28 @@ struct CameraView: View {
     var script: CameraScript?
     /// The script already started here: SwiftUI may keep a screen's state for the next one it shows.
     @State private var scripted: UUID?
+    /// The picture alone: everything but the picture and the record button put away, in one tap (the style guide's
+    /// "hide everything").
+    @State private var bare = false
+    /// The recorder's own figures (the GPU, frames, the meter) under the controls, for tests; off for shooting.
+    @AppStorage("camera.details") private var details = false
 
     var body: some View {
         GeometryReader { g in
             let wide = g.size.width > g.size.height
             ZStack {
-                Color.black.ignoresSafeArea()
+                // A mid-grey around the picture, as around the photo in the editors: black makes it look brighter
+                // and more contrasty than it is.
+                Color.ground.ignoresSafeArea()
                 if wide {
-                    HStack(spacing: 10) {
+                    HStack(spacing: 12) {
                         preview
-                        VStack(spacing: 8) { controls }.frame(width: min(340, g.size.width * 0.36))
+                        VStack(spacing: 8) { controls }.frame(width: min(360, g.size.width * 0.38))
                     }
                 } else {
                     VStack(spacing: 8) {
                         preview
+                        Spacer(minLength: 0)
                         controls
                     }
                 }
@@ -545,28 +553,40 @@ struct CameraView: View {
         return PreviewView(model: model, shown: model.shownLayer)
             .aspectRatio(side ? 1 / model.aspect : model.aspect, contentMode: .fit)
             .overlay(alignment: .topLeading) {
-                if let m = model.mark {
-                    Rectangle().stroke(m.held ? Color.orange : Color.yellow, lineWidth: 1.5)
+                if let m = model.mark, !bare {
+                    RoundedRectangle(cornerRadius: 4).stroke(Color.pick, lineWidth: m.held ? 3 : 1.5)
                         .frame(width: 72, height: 72)
                         .position(m.point)
                         .allowsHitTesting(false)
                 }
             }
-            .overlay(alignment: .top) {
-                HStack {
-                    Text(recordLabel).font(.system(.footnote, design: .monospaced).bold())
-                        .padding(.horizontal, 8).padding(.vertical, 3)
-                        .background(model.state == .recording ? Color.red : Color.black.opacity(0.5), in: Capsule())
-                    if model.status.held { Text("AE/AF HELD").font(.caption2.bold()).foregroundStyle(.orange) }
-                    Spacer()
+            .overlay(alignment: .topLeading) {
+                // One chip on the picture: whether it records, and for how long; what is held.
+                if !bare || model.state == .recording {
+                    HStack(spacing: 6) {
+                        if model.state == .recording { Circle().fill(Color.danger).frame(width: 10, height: 10) }
+                        Text(recordLabel).font(.footnote.monospacedDigit().weight(.medium)).foregroundStyle(Color.fg)
+                        if model.status.held && !bare { Text("AE/AF held").font(.footnote).foregroundStyle(Color.pick) }
+                    }
+                    .overPicture()
+                    .padding(8)
+                    .allowsHitTesting(false)
                 }
-                .padding(6)
-                .allowsHitTesting(false)
+            }
+            .overlay(alignment: .topTrailing) {
+                // The picture alone, and back: one button, faint while everything is away.
+                Button { withAnimation(.easeOut(duration: 0.15)) { bare.toggle() } } label: {
+                    Label(bare ? "Show the controls" : "The picture alone", systemImage: bare ? "eye" : "eye.slash")
+                        .labelStyle(.iconOnly).font(.system(size: Metrics.icon))
+                }
+                .controlButton(.overPicture)
+                .opacity(bare ? 0.5 : 1)
+                .padding(8)
             }
             .overlay {
                 switch model.state {
-                case .starting: ProgressView("Starting the camera…").tint(.white)
-                case .failed(let why): Text(why).foregroundStyle(.red).padding()
+                case .starting: ProgressView("Starting the camera…").tint(Color.fg).foregroundStyle(Color.fg)
+                case .failed(let why): Text(why).font(.subheadline).foregroundStyle(Color.danger).padding().overPicture()
                 default: EmptyView()
                 }
             }
@@ -575,9 +595,9 @@ struct CameraView: View {
     private var recordLabel: String {
         let s = model.status
         switch model.state {
-        case .recording: return String(format: "● REC %02d:%02d", Int(s.elapsed) / 60, Int(s.elapsed) % 60)
+        case .recording: return String(format: "%02d:%02d", Int(s.elapsed) / 60, Int(s.elapsed) % 60)
         case .busy: return "…"
-        default: return "STANDBY"
+        default: return "Standby"
         }
     }
 
@@ -585,42 +605,78 @@ struct CameraView: View {
     private var recordSettings: RecordSettings { script?.settings ?? settings.record }
 
     @ViewBuilder private var controls: some View {
-        if model.previewMode == .developed && recordSettings.waveforms { waveforms }
-        HStack {
-            Text("EV").font(.footnote)
-            Slider(value: Binding(get: { model.bias }, set: { model.setBias(($0 * 3).rounded() / 3) }), in: model.biasRange)
-            Text(String(format: "%+.1f", model.bias)).font(.system(.footnote, design: .monospaced)).frame(width: 40)
+        if !bare {
+            if model.previewMode == .developed && recordSettings.waveforms { waveforms }
+            // The exposure compensation, as a slider row of the guide: its name and value on one line, the track under.
+            VStack(spacing: 2) {
+                HStack {
+                    Text("Exposure").font(.subheadline).foregroundStyle(Color.fg)
+                    Spacer()
+                    Text(String(format: "%+.1f EV", model.bias)).font(.subheadline.monospacedDigit()).foregroundStyle(Color.fg2)
+                }
+                Slider(value: Binding(get: { model.bias }, set: { model.setBias(($0 * 3).rounded() / 3) }), in: model.biasRange)
+                    .tint(Color.pick)
+            }
+            .frame(minHeight: Metrics.slider)
+            CameraControlsBar(model: model, canChangeRate: script == nil) { fps in
+                settings.record.fps = fps
+                model.restart(lab: lab, settings: settings.record)
+            }
+            HStack(alignment: .top) {
+                Text(details ? hud : summary).font(.caption.monospacedDigit()).foregroundStyle(Color.muted)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Button { details.toggle() } label: {
+                    Label(details ? "Fewer details" : "The recorder's details", systemImage: "info.circle")
+                        .labelStyle(.iconOnly).font(.system(size: Metrics.icon))
+                }
+                .controlButton(.quiet, pressed: details)
+            }
         }
-        CameraControlsBar(model: model, canChangeRate: script == nil) { fps in
-            settings.record.fps = fps
-            model.restart(lab: lab, settings: settings.record)
-        }
-        Text(hud).font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity, alignment: .leading)
         HStack {
             if let script {
-                Button("Stop plan", role: .destructive) { script.stop() }
-                    .buttonStyle(.bordered)
+                Button("Stop plan") { script.stop() }.chip()
             } else {
-                Button("Close") { model.close { dismiss() } }
-                    .buttonStyle(.bordered)
+                Button("Close") { model.close { dismiss() } }.chip()
                     .disabled(model.state == .busy)
             }
             Spacer()
+            // The one strong action: a rounded square, as every control; the mark inside is round, then square while
+            // it records.
             Button { model.toggleRecording() } label: {
                 ZStack {
-                    Circle().stroke(Color.white, lineWidth: 3).frame(width: 64, height: 64)
+                    RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.raised)
+                        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.fg, lineWidth: 2))
+                        .frame(width: 68, height: 68)
                     if model.state == .recording {
-                        RoundedRectangle(cornerRadius: 5).fill(Color.red).frame(width: 26, height: 26)
+                        RoundedRectangle(cornerRadius: 5).fill(Color.danger).frame(width: 26, height: 26)
                     } else {
-                        Circle().fill(Color.red).frame(width: 52, height: 52)
+                        Circle().fill(Color.danger).frame(width: 44, height: 44)
                     }
                 }
             }
+            .accessibilityLabel(model.state == .recording ? "Stop the take" : "Record")
             .disabled(model.state != .standby && model.state != .recording)
+            .opacity(model.state != .standby && model.state != .recording ? 0.4 : 1)
             Spacer()
-            Text(model.state == .recording ? "take \(model.status.take)" : " ").font(.footnote).frame(width: 60)
+            Text(model.state == .recording ? "take \(model.status.take)" : " ").font(.footnote.monospacedDigit())
+                .foregroundStyle(Color.fg2).frame(width: 72)
         }
+    }
+
+    /// What a camera operator needs between takes, on one line: the room left, the battery, the heat.
+    private var summary: String {
+        let s = model.status
+        var parts: [String] = []
+        if s.freeBytes >= 0 {
+            let mosaic = recordSettings.capture == .mosaic
+            let rate = Double(mosaic ? recordSettings.mosaicBitsPerSecond : recordSettings.movie.bitsPerSecond) / 8
+            let minutes = max(0, Double(s.freeBytes - Record.reserveBytes)) / rate / 60
+            parts.append(minutes < 120 ? String(format: "%.0f min left", minutes) : String(format: "%.1f h left", minutes / 60))
+        }
+        parts.append("battery \(model.battery < 0 ? "?" : "\(Int(model.battery * 100)) %")")
+        parts.append("phone \(model.thermal)")
+        if let why = s.stopped { parts.append(why == "storage" ? "the last take stopped: storage nearly full" : "the last take stopped: battery nearly empty") }
+        return parts.joined(separator: " · ")
     }
 
     @ViewBuilder private var waveforms: some View {
@@ -630,8 +686,8 @@ struct CameraView: View {
                 // HLG signal levels: 75 % is reference white (ITU-R BT.2408).
                 GeometryReader { g in
                     ForEach([100, 75, 50, 25, 0], id: \.self) { level in
-                        Text("\(level)").font(.system(size: 8, design: .monospaced)).foregroundStyle(.gray)
-                            .position(x: 10, y: g.size.height * (1 - CGFloat(level) / 100))
+                        Text("\(level)").font(.caption.monospacedDigit()).foregroundStyle(Color.muted)
+                            .position(x: 12, y: g.size.height * (1 - CGFloat(level) / 100))
                     }
                 }
                 .allowsHitTesting(false)

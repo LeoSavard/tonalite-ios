@@ -4,6 +4,8 @@
 // The camera screen's controls (CameraControl.swift): a row of what each is now, and, tapped, its choices beneath.
 // The shutter, ISO, white balance and focus change the camera at once, during a take too; the orientation and the
 // rate a take plays at count from the next take; the rate it records at opens the camera again, between takes.
+// Drawn to Tonalité's style guide (Style.swift): chips of the control height, the open one and the chosen values in
+// the one blue, one panel open at a time, one line of help under it.
 
 import SwiftUI
 
@@ -18,16 +20,17 @@ struct CameraControlsBar: View {
     @State private var open: Panel?
 
     var body: some View {
-        VStack(spacing: 6) {
+        VStack(spacing: 8) {
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    chip(.shutter, "SHUTTER", shutterText)
+                HStack(spacing: 8) {
+                    chip(.shutter, "Shutter", shutterText)
                     chip(.iso, "ISO", isoText)
                     chip(.whiteBalance, "WB", whiteBalanceText)
-                    chip(.focus, "FOCUS", focusText)
-                    chip(.rate, "FPS", rateText)
-                    chip(.orientation, "TURN", orientationText)
+                    chip(.focus, "Focus", focusText)
+                    chip(.rate, "fps", rateText)
+                    chip(.orientation, "Turn", orientationText)
                 }
+                .padding(.vertical, 4)
             }
             if let open { panel(open).transition(.opacity) }
         }
@@ -65,19 +68,19 @@ struct CameraControlsBar: View {
 
     private var orientationText: String { c.orientation < 0 ? "auto" : "\(c.orientation)°" }
 
+    /// A control's name and what it is now, on one line, as a chip; tapped, its panel opens (one at a time).
     private func chip(_ p: Panel, _ title: String, _ value: String) -> some View {
         Button {
             withAnimation(.easeOut(duration: 0.15)) { open = open == p ? nil : p }
         } label: {
-            VStack(spacing: 1) {
-                Text(title).font(.system(size: 9, weight: .semibold))
-                Text(value).font(.system(size: 12, design: .monospaced)).lineLimit(1)
+            HStack(spacing: 6) {
+                Text(title).foregroundStyle(Color.muted)
+                Text(value).monospacedDigit().foregroundStyle(Color.fg)
             }
-            .padding(.horizontal, 8).padding(.vertical, 4)
-            .frame(minWidth: 58)
-            .background(open == p ? Color.white.opacity(0.25) : Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
+            .font(.subheadline)
         }
-        .buttonStyle(.plain)
+        .chip(pressed: open == p)
+        .accessibilityLabel("\(title), \(value)")
     }
 
     // MARK: The choices
@@ -100,26 +103,21 @@ struct CameraControlsBar: View {
     private func values<T: Hashable>(_ list: [T], chosen: T?, label: @escaping (T) -> String, pick: @escaping (T) -> Void) -> some View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 4) {
+                HStack(spacing: 8) {
                     ForEach(list, id: \.self) { v in
-                        Button { pick(v) } label: {
-                            Text(label(v)).font(.system(size: 13, design: .monospaced))
-                                .padding(.horizontal, 9).padding(.vertical, 6)
-                                .background(v == chosen ? Color.yellow.opacity(0.85) : Color.white.opacity(0.08),
-                                            in: RoundedRectangle(cornerRadius: 5))
-                                .foregroundStyle(v == chosen ? Color.black : Color.white)
-                        }
-                        .buttonStyle(.plain)
-                        .id(v)
+                        Button { pick(v) } label: { Text(label(v)).monospacedDigit() }
+                            .chip(pressed: v == chosen)
+                            .id(v)
                     }
                 }
+                .padding(.vertical, 4)
             }
             .onAppear { if let chosen { proxy.scrollTo(chosen, anchor: .center) } }
         }
     }
 
     private func note(_ text: String) -> some View {
-        Text(text).font(.system(size: 10)).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+        Text(text).font(.caption).foregroundStyle(Color.muted).frame(maxWidth: .infinity, alignment: .leading)
     }
 
     @ViewBuilder private func panel(_ p: Panel) -> some View {
@@ -155,20 +153,20 @@ struct CameraControlsBar: View {
                 if c.whiteBalance == .kelvin {
                     values(CameraControls.kelvins, chosen: c.kelvin, label: { "\($0)" }) { k in set { $0.kelvin = k } }
                     HStack {
-                        Text("K").font(.footnote).frame(width: 34, alignment: .leading)
+                        Text("K").font(.subheadline).foregroundStyle(Color.fg2).frame(width: 40, alignment: .leading)
                         Slider(value: Binding(get: { Double(c.kelvin) }, set: { v in set { $0.kelvin = Int((v / 50).rounded()) * 50 } }),
                                in: 2000...10000)
-                        Text("\(c.kelvin)").font(.system(.footnote, design: .monospaced)).frame(width: 44)
+                        Text("\(c.kelvin)").font(.subheadline.monospacedDigit()).frame(width: 52)
                     }
                     HStack {
-                        Text("Tint").font(.footnote).frame(width: 34, alignment: .leading)
+                        Text("Tint").font(.subheadline).foregroundStyle(Color.fg2).frame(width: 40, alignment: .leading)
                         Slider(value: Binding(get: { Double(c.tint) }, set: { v in set { $0.tint = Int(v.rounded()) } }), in: -150...150)
-                        Text(String(format: "%+d", c.tint)).font(.system(.footnote, design: .monospaced)).frame(width: 44)
+                        Text(String(format: "%+d", c.tint)).font(.subheadline.monospacedDigit()).frame(width: 52)
                     }
                 } else {
                     HStack {
                         note(String(format: "The camera's, now %.0f K, tint %+.0f; held for each take as it begins.", s.kelvin, s.tint))
-                        Button("Hold") { model.holdWhiteBalance() }.buttonStyle(.bordered).font(.footnote)
+                        Button("Hold") { model.holdWhiteBalance() }.chip()
                     }
                 }
             case .focus:
@@ -178,21 +176,20 @@ struct CameraControlsBar: View {
                 .pickerStyle(.segmented)
                 if c.focus == .manual {
                     HStack {
-                        Text("near").font(.footnote)
+                        Text("near").font(.subheadline).foregroundStyle(Color.fg2)
                         Slider(value: binding(\.lensPosition), in: 0...1)
-                        Text("far").font(.footnote)
+                        Text("far").font(.subheadline).foregroundStyle(Color.fg2)
                     }
                     note(String(format: "Lens at %.2f (0 the nearest it focuses, 1 the farthest). A tap still sets where it exposes.", c.lensPosition))
                 } else {
                     HStack {
                         note("Tap to focus and expose there; hold to keep both; double-tap for the centre.")
-                        Button("Hold here") { set { $0.focus = .manual; $0.lensPosition = s.lensPosition } }
-                            .buttonStyle(.bordered).font(.footnote)
+                        Button("Hold here") { set { $0.focus = .manual; $0.lensPosition = s.lensPosition } }.chip()
                     }
                 }
             case .rate:
                 HStack {
-                    Text("Records").font(.footnote).frame(width: 58, alignment: .leading)
+                    Text("Records").font(.subheadline).foregroundStyle(Color.fg2).frame(width: 64, alignment: .leading)
                     values(CameraControls.rates, chosen: model.fps, label: { "\($0)" }) { v in
                         if v != model.fps { onRate(v) }
                     }
@@ -200,7 +197,7 @@ struct CameraControlsBar: View {
                     .opacity(canChangeRate && model.state == .standby ? 1 : 0.4)
                 }
                 HStack {
-                    Text("Plays at").font(.footnote).frame(width: 58, alignment: .leading)
+                    Text("Plays at").font(.subheadline).foregroundStyle(Color.fg2).frame(width: 64, alignment: .leading)
                     values([0] + CameraControls.playbackRates, chosen: c.playbackFps, label: { $0 == 0 ? "same" : "\($0)" }) { v in
                         set { $0.playbackFps = v }
                     }
@@ -211,8 +208,9 @@ struct CameraControlsBar: View {
                 note("Turned " + CameraControls.orientationLabel(c.orientation) + ": how a player turns the take, from the next one.")
             }
         }
-        .padding(8)
-        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+        .padding(12)
+        .background(Color.panel, in: RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous))
+        .tint(Color.pick)
     }
 
     private var rateNote: String {
