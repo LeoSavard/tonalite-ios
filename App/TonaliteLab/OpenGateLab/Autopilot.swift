@@ -115,8 +115,15 @@ final class Autopilot: ObservableObject {
     static var documents: URL { FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0] }
     static var importedPlans: URL { documents.appendingPathComponent("plans") }
 
+    private static var launchPlanTaken = false
+
     /// The plan given at launch, if any: `--plan <path in Documents>`, and `--run <id>` to name its results.
     static func launchPlan() -> (plan: URL, id: String)? {
+        // Once a launch: the main screen asks each time it appears, and the arguments stay for the life of the app.
+        // Asked again after the plan had ended, it ran the plan again from its first step, under the same name
+        // (2026-12-12, at 04:01, the main screen shown again three hours after the plan).
+        guard !launchPlanTaken else { return nil }
+        launchPlanTaken = true
         let args = ProcessInfo.processInfo.arguments
         guard let i = args.firstIndex(of: "--plan"), i + 1 < args.count else { return nil }
         let plan = documents.appendingPathComponent(args[i + 1])
