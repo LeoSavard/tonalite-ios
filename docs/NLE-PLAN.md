@@ -299,6 +299,8 @@ iOS:
   phone's copies or proxies.
 - Later: the same app on iPad and on the Mac (a SwiftUI multiplatform target).
 
+**The camera and the editor in one app, paired with the owner's server:** [APP.md](APP.md) (2026-12-12).
+
 ### 5.4 Shared with a future Tonalité for iOS
 
 The Metal runner, the naga build step, the `CVPixelBuffer` → texture path, the EDR display and the Rust core bridge
