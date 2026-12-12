@@ -164,7 +164,8 @@ public enum HLG {
 }
 
 /// HLG BT.2020 video, HEVC or ProRes (`MovieFormat`), in a QuickTime movie, from buffers made by its own pool; with
-/// the sound as it comes when `format.audio` says so.
+/// the sound as it comes when `format.audio` says so. Frames recorded at one rate may play at another
+/// (`playbackFps`): their times are spaced for it, and the sound, which would not match, is left out.
 public final class HLGMovieWriter {
     private let writer: AVAssetWriter
     private let input: AVAssetWriterInput
@@ -173,6 +174,10 @@ public final class HLGMovieWriter {
     private var started = false
     private let hlg: Bool
     public let fps: Int
+    /// The rate the movie plays at: `fps` unless the take was recorded faster or slower than it plays.
+    public let playbackFps: Int
+    /// The first frame's time, from which the frames' times are spaced for `playbackFps`.
+    private var origin = CMTime.zero
     public let format: MovieFormat
     /// The video settings the writer took, and what it left out of the asked-for ones (`notes`), for the log.
     public let videoSettings: [String: Any]
@@ -181,10 +186,15 @@ public final class HLGMovieWriter {
     /// `realTime` as the phone records (frames arrive at their rate); off for an offline render. `rotation`, in
     /// degrees clockwise (0, 90, 180, 270), is how a player turns the picture upright: the sensor's frames are never
     /// rotated, so a take held upright says so in its track. `hlg` false for buffers that are not a picture (a take's
-    /// mosaic, MosaicCodec.swift): no colour is claimed for them.
-    public init(url: URL, width: Int, height: Int, fps: Int, format: MovieFormat, realTime: Bool, rotation: Int = 0,
-                hlg: Bool = true) throws {
+    /// mosaic, MosaicCodec.swift): no colour is claimed for them. `playbackFps`: frames recorded at `fps` played at
+    /// this rate instead (undercranked when fewer, overcranked when more), without sound.
+    public init(url: URL, width: Int, height: Int, fps: Int, format asked: MovieFormat, realTime: Bool, rotation: Int = 0,
+                hlg: Bool = true, playbackFps: Int? = nil) throws {
         self.fps = fps
+        self.playbackFps = playbackFps.map { max($0, 1) } ?? fps
+        var format = asked
+        let conformed = self.playbackFps != fps
+        if conformed { format.audio = .none }
         self.format = format
         self.hlg = hlg
         try? FileManager.default.removeItem(at: url)
@@ -206,8 +216,8 @@ public final class HLGMovieWriter {
             var compression: [String: Any] = [
                 AVVideoProfileLevelKey: format.codec.profileLevel! as String,
                 AVVideoAverageBitRateKey: format.bitsPerSecond,
-                AVVideoExpectedSourceFrameRateKey: fps,
-                AVVideoMaxKeyFrameIntervalKey: max(1, Int((format.keyFrameSeconds * Double(fps)).rounded())),
+                AVVideoExpectedSourceFrameRateKey: self.playbackFps,
+                AVVideoMaxKeyFrameIntervalKey: max(1, Int((format.keyFrameSeconds * Double(self.playbackFps)).rounded())),
             ]
             // Keys the writer may not know: each kept only if it takes it (an unknown key raises an exception).
             var extra: [(String, Any)] = [(kVTCompressionPropertyKey_RealTime as String, realTime)]
@@ -225,6 +235,9 @@ public final class HLGMovieWriter {
             throw SetupError("the writer refuses \(format.codec.label) at \(width)×\(height)")
         }
         videoSettings = settings
+        if conformed {
+            notes.append("recorded at \(fps) fps, played at \(self.playbackFps): the frames' times spaced for it, without sound")
+        }
         self.notes = notes
         input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
         input.expectsMediaDataInRealTime = realTime
@@ -283,13 +296,21 @@ public final class HLGMovieWriter {
     @discardableResult
     public func append(_ pb: CVPixelBuffer, at time: CMTime) -> Bool {
         begin(at: time)
-        return adaptor.append(pb, withPresentationTime: time)
+        return adaptor.append(pb, withPresentationTime: playing(time))
+    }
+
+    /// A frame's time in the movie: as it was recorded, or, played at another rate, spaced for it from the first.
+    public func playing(_ time: CMTime) -> CMTime {
+        guard playbackFps != fps, time.isNumeric else { return time }
+        let since = CMTimeConvertScale(CMTimeSubtract(time, origin), timescale: 1_000_000_000, method: .roundHalfAwayFromZero)
+        return CMTimeAdd(origin, CMTimeMultiplyByRatio(since, multiplier: Int32(fps), divisor: Int32(playbackFps)))
     }
 
     /// Starts the movie at `time` (the first frame's), if it has not begun: before any sound is given, since the
     /// writer throws (an Objective-C exception, which ends the app) at sound before its session has started.
     public func begin(at time: CMTime) {
         guard !started else { return }
+        origin = time
         writer.startSession(atSourceTime: time)
         started = true
     }
@@ -354,11 +375,12 @@ public final class HLGMovieWriter {
     }
 
     /// Closes the movie. `end`: where it ends, in the frames' own times (the time of the frame that would come next),
-    /// so that its last frame lasts as long as the others; else where the writer judges.
+    /// so that its last frame lasts as long as the others; else where the writer judges. Played at another rate, it
+    /// is spaced as the frames are.
     public func finish(endingAt end: CMTime? = nil) throws {
         finishVideo()
         finishAudio()
-        if let end, started { writer.endSession(atSourceTime: end) }
+        if let end, started { writer.endSession(atSourceTime: playing(end)) }
         let done = DispatchSemaphore(value: 0)
         writer.finishWriting { done.signal() }
         done.wait()

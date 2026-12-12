@@ -43,6 +43,9 @@ public struct DevelopChoice: Codable, Sendable, Equatable {
     /// as grey without the mosaic's pattern (the default); else by the take's corrections alone
     /// (`shaders/raw/grey.wgsl`).
     public var local = true
+    /// A take's develop: frames on the GPU at once, at most (`MosaicDevelop.framesInFlight`). Nothing in the picture
+    /// changes with it.
+    public var framesInFlight = 3
 
     public init() {}
 
@@ -53,6 +56,7 @@ public struct DevelopChoice: Codable, Sendable, Equatable {
         if let v = try c.decodeIfPresent(Bool.self, forKey: .highlights) { highlights = v }
         if let v = try c.decodeIfPresent(Bool.self, forKey: .aligned) { aligned = v }
         if let v = try c.decodeIfPresent(Bool.self, forKey: .local) { local = v }
+        if let v = try c.decodeIfPresent(Int.self, forKey: .framesInFlight) { framesInFlight = v }
     }
 
     public var label: String {

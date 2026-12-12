@@ -31,10 +31,21 @@ public enum MosaicChroma: String, Codable, Sendable, CaseIterable {
     case differences
 }
 
+/// How a take's mosaic lies in its movie's frames.
+public enum MosaicArrangement: String, Codable, Sendable, CaseIterable {
+    /// Its four Bayer planes, in a 4:2:2 frame half as tall as the sensor (mosaic_pack.wgsl): every take written
+    /// before the picture existed.
+    case planes
+    /// The mosaic as a picture: every sensel where the sensor has it, on a luma plane the sensor's size, with a
+    /// neutral 4:2:0 chroma plane. A grey picture of the scene that any player shows, the sensor's 2 × 2 pattern in
+    /// it where the scene has colour; the develop reads the mosaic from it as from the planes.
+    case picture
+}
+
 /// How a take's mosaic is packed into its movie: `mosaic.json`, beside it.
 public struct MosaicLayout: Codable, Sendable, Equatable {
-    /// 3 since the chroma plane may hold differences (`chroma`); 2 since the curve has its zero (`curveZero`), a
-    /// version 1 take's being 0.
+    /// 4 for the mosaic as a picture (`arrangement`); 3 since the chroma plane may hold differences (`chroma`); 2
+    /// since the curve has its zero (`curveZero`), a version 1 take's being 0.
     public var version = 3
     /// The sensor's frame: 4224 × 3024 for the main camera.
     public var sensorWidth: Int
@@ -54,6 +65,8 @@ public struct MosaicLayout: Codable, Sendable, Equatable {
     public var chromaRange: [Float] = [64, 960]
     /// What the chroma plane holds: absent (`values`) before version 3.
     public var chroma: MosaicChroma?
+    /// How the mosaic lies in the movie: the four planes when absent.
+    public var arrangement: MosaicArrangement?
     /// Holding differences: how many of the luma plane's codes either way they are kept as they are; beyond, they
     /// are squeezed so that the largest there can be reaches `chromaRange`'s ends, and none is clipped.
     public var differenceKnee: Float?
@@ -61,6 +74,12 @@ public struct MosaicLayout: Codable, Sendable, Equatable {
     /// decoder's scale, keeping the fractions the curve gives back.
     public var developScale: Float = 16
     public var fps: Int
+    /// The rate the developed movie plays at, when it is not `fps`: a take recorded slower than it plays
+    /// (undercranked: what moves goes faster) or faster (overcranked: slower). The mosaic keeps the frames' own times
+    /// and the sound; the developed movie has no sound then.
+    public var playbackFps: Int?
+    /// The rate the developed movie plays at.
+    public var playsAt: Int { playbackFps ?? fps }
     /// Degrees clockwise a player turns the picture upright (the developed movie's track says so).
     public var rotation: Int
     /// The movie: twice a Bayer plane wide, one plane tall.
@@ -91,16 +110,31 @@ public struct MosaicLayout: Codable, Sendable, Equatable {
     /// ≈ 6 at ISO 5204, 6 to 13 in daylight (docs/research/OPEN-GATE.md, "12 bits in 10: the curve").
     public static let noiseOffset: Float = 6
 
-    public init(frame: Btp2Frame, fps: Int, rotation: Int, codec: Codec, bitsPerSecond: Int, chroma: MosaicChroma = .values) {
+    public init(frame: Btp2Frame, fps: Int, rotation: Int, codec: Codec, bitsPerSecond: Int, chroma: MosaicChroma = .values,
+                arrangement: MosaicArrangement = .planes) {
         (sensorWidth, sensorHeight, pattern, black, white) = (frame.width, frame.height, frame.pattern, frame.black, frame.white)
         (self.fps, self.rotation, self.codec, self.bitsPerSecond) = (fps, rotation, codec.rawValue, bitsPerSecond)
         (movieWidth, movieHeight) = (frame.width, frame.height / 2)
         curveZero = max(frame.black - Self.noiseOffset, 0)
+        if arrangement == .picture {
+            (version, self.arrangement, movieHeight, packing) = (4, .picture, frame.height, Self.picturePacking)
+            return
+        }
         self.chroma = chroma
         if chroma == .differences {
             (chromaRange, differenceKnee, packing) = (Self.differencesRange, Self.differencesKnee, Self.differencesPacking)
         }
     }
+
+    static let picturePacking = "4:2:0 10-bit video range, the sensor's size; luma: every sensel where the sensor has it (BGGR); "
+        + "chroma: neutral, the middle of its range; each sensel through the square root of (sensel − curveZero) over "
+        + "(fullScale − curveZero), onto lumaRange"
+
+    /// The mosaic as a picture.
+    public var isPicture: Bool { arrangement == .picture }
+
+    /// The movie's chroma: 4:2:2 for the four planes, 4:2:0 for the picture.
+    public var movieChroma: Chroma { isPicture ? .c420 : .c422 }
 
     /// Where the square root starts: 0 for a take written before it was recorded (version 1).
     public var zero: Float { curveZero ?? 0 }
@@ -136,17 +170,19 @@ public struct MosaicLayout: Codable, Sendable, Equatable {
         u.set("luma_range", lumaRange)
         u.set("chroma_range", chromaRange)
         u.set("curve_zero", zero)
-        u.set("differences", UInt32(chromaPacking == .differences ? 1 : 0))
+        u.set("differences", UInt32(chromaPacking == .differences && !isPicture ? 1 : 0))
         u.set("difference_knee", differenceKnee ?? 0)
+        u.set("picture", UInt32(isPicture ? 1 : 0))
         return u
     }
 
     /// The format the capture stage's movie is written in. `keyFrameSeconds`: the longest the encoder may go between
     /// frames that stand alone; at a low frame rate a second is few frames, and longer makes a smaller movie of a
     /// scene that holds still.
-    public static func movieFormat(bitsPerSecond: Int, audio: AudioFormat, keyFrameSeconds: Double = 1) -> MovieFormat {
+    public static func movieFormat(bitsPerSecond: Int, audio: AudioFormat, keyFrameSeconds: Double = 1,
+                                   arrangement: MosaicArrangement = .planes) -> MovieFormat {
         var f = MovieFormat()
-        f.codec = .hevc422
+        f.codec = arrangement == .picture ? .hevc : .hevc422
         f.bitsPerSecond = bitsPerSecond
         f.keyFrameSeconds = keyFrameSeconds
         f.audio = audio
@@ -257,6 +293,8 @@ public final class MosaicDevelop {
         /// Frames a second, over the last few seconds.
         public var fps = 0.0
         public var gpuMs = 0.0
+        /// Frames on the GPU at once at most, now (`depth`).
+        public var depth = 0
     }
 
     /// A develop's checkpoint, `developed.partial/progress.json`: the movie so far, in segments of about ten seconds,
@@ -288,6 +326,19 @@ public final class MosaicDevelop {
     public static let checkpointName = "progress.json"
     /// How long a segment is, in seconds of the take: what a stopped develop does again at most.
     public var segmentSeconds = 10.0
+    /// Frames on the GPU at once, at most: while they are developed the next is decoded, and the oldest, once done,
+    /// is given to the encoder. Fewer while the phone is hot (`depth`).
+    public var framesInFlight = 3
+
+    /// Frames on the GPU at once now: `framesInFlight`, two at most when the phone is hot, one at its hottest, when
+    /// the system asks apps to do less.
+    func depth() -> Int {
+        switch ProcessInfo.processInfo.thermalState {
+        case .critical: return 1
+        case .serious: return min(2, framesInFlight)
+        default: return max(1, framesInFlight)
+        }
+    }
 
     /// The take's checkpoint, if a develop of it stopped before its end.
     public static func checkpoint(_ take: URL) -> Checkpoint? {
@@ -412,7 +463,7 @@ public final class MosaicDevelop {
 
         let video = try AVAssetReader(asset: asset)
         let videoOut = AVAssetReaderTrackOutput(track: videoTrack, outputSettings: [
-            kCVPixelBufferPixelFormatTypeKey as String: Chroma.c422.pixelFormat,
+            kCVPixelBufferPixelFormatTypeKey as String: layout.movieChroma.pixelFormat,
             kCVPixelBufferMetalCompatibilityKey as String: true,
             kCVPixelBufferIOSurfacePropertiesKey as String: [String: Any](),
         ])
@@ -437,18 +488,94 @@ public final class MosaicDevelop {
         var lastPts: CMTime?
         var lastDuration = CMTime(value: 1, timescale: CMTimeScale(max(layout.fps, 1)))
         var notes: [String] = []
-        // The segment being written.
+        // The segment being written; `frames` counts the frames given to the GPU for it.
         var segment: (writer: HLGMovieWriter, file: String, frames: Int, start: CMTime)?
 
+        /// A frame on the GPU, with what it reads and writes, kept until its writer has it: the decoder's sample (its
+        /// buffer must not go back to the decoder while the GPU reads it) and the writer's buffer.
+        struct InFlight {
+            let cmd: MTLCommandBuffer
+            let sample: CMSampleBuffer
+            let src: (luma: MTLTexture, chroma: MTLTexture)
+            let out: CVPixelBuffer
+            let dst: (luma: MTLTexture, chroma: MTLTexture)
+            let frame: Btp2Frame
+            let pts: CMTime
+            let writer: HLGMovieWriter
+        }
+        // In the order they were decoded, which is the order the writer takes them.
+        var inFlight: [InFlight] = []
+        var deepest = 0, lowered = 0
+
+        /// One frame's develop, committed. The developer's uniforms are copied as it is encoded (`Kernels.dispatch`),
+        /// and its working textures, shared by every frame, are tracked by Metal: a command buffer on the queue waits
+        /// for the one before wherever they share one.
+        func encode(_ src: (luma: MTLTexture, chroma: MTLTexture), _ dst: (luma: MTLTexture, chroma: MTLTexture)) throws -> MTLCommandBuffer {
+            guard let cmd = kernels.queue.makeCommandBuffer() else { throw SetupError("no command buffer") }
+            if let sensels {
+                guard let enc = cmd.makeComputeCommandEncoder() else { throw SetupError("no command buffer") }
+                kernels.dispatch("mosaic_unpack", enc, uniforms: [unpack], textures: [src.luma, src.chroma, sensels],
+                                 grid: layout.planeSize)
+                enc.endEncoding()
+                dev.encode(cmd, .sensels(sensels), luma: dst.luma, chroma: dst.chroma)
+            } else {
+                dev.encode(cmd, .mosaic(luma: src.luma, chroma: src.chroma, params: whole), luma: dst.luma, chroma: dst.chroma)
+            }
+            cmd.commit()
+            return cmd
+        }
+        func failure(_ cmd: MTLCommandBuffer) throws -> String {
+            let e = cmd.error.map { "\($0)" } ?? "status \(cmd.status.rawValue)"
+            if let code = (cmd.error as NSError?)?.code, code == MTLCommandBufferError.notPermitted.rawValue {
+                throw Stop.gpuRefused(e)
+            }
+            return e
+        }
+        /// The oldest frame on the GPU, waited for and given to its writer. A frame the GPU failed is tried once more,
+        /// alone; a refusal (the app in the background) stops the develop.
+        func finishOldest() throws {
+            let f = inFlight.removeFirst()
+            var cmd = f.cmd
+            cmd.waitUntilCompleted()
+            if cmd.status != .completed {
+                notes.append("frame \(p.frame): the GPU failed once (\(try failure(cmd)))")
+                dev.frame = f.frame
+                cmd = try encode(f.src, f.dst)
+                cmd.waitUntilCompleted()
+                if cmd.status != .completed { throw SetupError("GPU: \(try failure(cmd))") }
+            }
+            let ms = (cmd.gpuEndTime - cmd.gpuStartTime) * 1000
+            gpuMs.append(ms)
+            f.writer.begin(at: f.pts)
+            let waitLimit = Date().addingTimeInterval(60)
+            while !f.writer.isReady {
+                if f.writer.status == "failed" { throw SetupError("writer: \(String(describing: f.writer.error))") }
+                if Date() > waitLimit { throw SetupError("the writer took no frame for 60 s") }
+                Thread.sleep(forTimeInterval: 0.002)
+            }
+            guard f.writer.append(f.out, at: f.pts) else { throw SetupError("writer: \(String(describing: f.writer.error))") }
+            lastPts = f.pts
+            p.frame += 1
+            p.gpuMs = ms
+            let now = Date()
+            recent.append((now, p.frame))
+            while let r = recent.first, now.timeIntervalSince(r.0) > 5 { recent.removeFirst() }
+            if let r = recent.first, now > r.0 { p.fps = Double(p.frame - r.1) / now.timeIntervalSince(r.0) }
+            if p.frame % 5 == 1 || p.frame == p.frames, !progress(p) { throw Stop.cancelled }
+        }
         func closeSegment(endingAt end: CMTime) throws {
+            while !inFlight.isEmpty { try finishOldest() }
             guard let s = segment, var c = checkpoint else { return }
             try s.writer.finish(endingAt: end)
             c.segments.append(.init(file: s.file, frames: s.frames, start: Self.value(s.start), end: Self.value(end)))
             try Self.save(c, in: dir)
             (checkpoint, segment) = (c, nil)
         }
-        /// Stops reading and gives up the segment being written; the checkpoint stays.
+        /// Stops reading and gives up the segment being written once the GPU is done with its frames; the checkpoint
+        /// stays.
         func fail(_ e: Error) -> Error {
+            for f in inFlight { f.cmd.waitUntilCompleted() }
+            inFlight.removeAll()
             if let s = segment {
                 s.writer.cancel()
                 try? fm.removeItem(at: dir.appendingPathComponent(s.file))
@@ -465,7 +592,6 @@ public final class MosaicDevelop {
             if let resumeAt, CMTimeCompare(pts, resumeAt) < 0 { continue }
             let d = CMSampleBufferGetDuration(sb)
             if d.isValid, d.seconds > 0 { lastDuration = d }
-            var ms = 0.0
             do {
                 if firstPts == nil {
                     firstPts = pts
@@ -477,65 +603,34 @@ public final class MosaicDevelop {
                 if segment == nil {
                     let file = String(format: "part-%03d.mov", checkpoint!.segments.count)
                     let w = try HLGMovieWriter(url: dir.appendingPathComponent(file), width: dev.outputWidth, height: dev.outputHeight,
-                                               fps: layout.fps, format: format, realTime: false, rotation: layout.rotation)
+                                               fps: layout.fps, format: format, realTime: false, rotation: layout.rotation,
+                                               playbackFps: layout.playsAt)
                     if notes.isEmpty { notes = w.notes }
                     segment = (w, file, 0, pts)
                 }
                 let writer = segment!.writer
-                dev.frame = try description(at: t)
+                let frame = try description(at: t)
+                dev.frame = frame
                 let src = try Biplanar.planes(of: pb, device: kernels.device)
                 let out = try writer.makeBuffer()
                 let dst = try Biplanar.planes(of: out, device: kernels.device)
-                // A frame the GPU fails is tried once more; a refusal (the app in the background) stops the develop.
-                for attempt in 0..<2 {
-                    guard let cmd = kernels.queue.makeCommandBuffer() else { throw SetupError("no command buffer") }
-                    if let sensels {
-                        guard let enc = cmd.makeComputeCommandEncoder() else { throw SetupError("no command buffer") }
-                        kernels.dispatch("mosaic_unpack", enc, uniforms: [unpack], textures: [src.luma, src.chroma, sensels],
-                                         grid: layout.planeSize)
-                        enc.endEncoding()
-                        dev.encode(cmd, .sensels(sensels), luma: dst.luma, chroma: dst.chroma)
-                    } else {
-                        dev.encode(cmd, .mosaic(luma: src.luma, chroma: src.chroma, params: whole), luma: dst.luma, chroma: dst.chroma)
-                    }
-                    cmd.commit()
-                    cmd.waitUntilCompleted()
-                    if cmd.status == .completed {
-                        ms = (cmd.gpuEndTime - cmd.gpuStartTime) * 1000
-                        break
-                    }
-                    let e = cmd.error.map { "\($0)" } ?? "status \(cmd.status.rawValue)"
-                    if let code = (cmd.error as NSError?)?.code, code == MTLCommandBufferError.notPermitted.rawValue {
-                        throw Stop.gpuRefused(e)
-                    }
-                    if attempt == 1 { throw SetupError("GPU: \(e)") }
-                    notes.append("frame \(p.frame): the GPU failed once (\(e))")
-                }
-                gpuMs.append(ms)
-                writer.begin(at: pts)
-                let waitLimit = Date().addingTimeInterval(60)
-                while !writer.isReady {
-                    if writer.status == "failed" { throw SetupError("writer: \(String(describing: writer.error))") }
-                    if Date() > waitLimit { throw SetupError("the writer took no frame for 60 s") }
-                    Thread.sleep(forTimeInterval: 0.002)
-                }
-                guard writer.append(out, at: pts) else { throw SetupError("writer: \(String(describing: writer.error))") }
+                inFlight.append(InFlight(cmd: try encode(src, dst), sample: sb, src: src, out: out, dst: dst, frame: frame,
+                                         pts: pts, writer: writer))
                 segment!.frames += 1
-                lastPts = pts
+                deepest = max(deepest, inFlight.count)
+                // While these are on the GPU the next frame is decoded.
+                let most = depth()
+                p.depth = most
+                if most < framesInFlight { lowered += 1 }
+                while inFlight.count >= most { try finishOldest() }
             } catch {
                 throw fail(error)
             }
-            p.frame += 1
-            p.gpuMs = ms
-            let now = Date()
-            recent.append((now, p.frame))
-            while let f = recent.first, now.timeIntervalSince(f.0) > 5 { recent.removeFirst() }
-            if let f = recent.first, now > f.0 { p.fps = Double(p.frame - f.1) / now.timeIntervalSince(f.0) }
-            if p.frame % 5 == 1 || p.frame == p.frames, !progress(p) { throw fail(Stop.cancelled) }
         }
         if video.status == .failed { throw fail(SetupError("reader: \(String(describing: video.error))")) }
         do {
             // The last segment ends a frame after its last frame.
+            while !inFlight.isEmpty { try finishOldest() }
             if let lastPts { try closeSegment(endingAt: CMTimeAdd(lastPts, lastDuration)) }
         } catch {
             throw fail(error)
@@ -544,7 +639,7 @@ public final class MosaicDevelop {
 
         let final = take.appendingPathComponent(Self.outputName)
         let joinStart = Date()
-        try Self.join(done, in: dir, sound: audioTrack, to: final)
+        try Self.join(done, in: dir, sound: layout.playsAt == layout.fps ? audioTrack : nil, rate: (layout.fps, layout.playsAt), to: final)
         let joinSeconds = Date().timeIntervalSince(joinStart)
         try? fm.removeItem(at: dir)
 
@@ -558,10 +653,14 @@ public final class MosaicDevelop {
             "movieSeconds": CMTimeGetSeconds(duration), "gpuMs": ["mean": gpuMs.reduce(0, +) / Double(max(gpuMs.count, 1)),
                                                                    "p50": q(0.5), "p95": q(0.95), "max": sorted.last ?? 0],
             "developer": dev.settings, "codec": format.codec.rawValue, "bitsPerSecond": format.bitsPerSecond,
-            "audio": ["format": audioTrack == nil ? "none" : "the mosaic's, as it was recorded"], "notes": notes,
+            "audio": ["format": audioTrack == nil ? "none" : layout.playsAt != layout.fps
+                        ? "none: recorded at \(layout.fps) fps, played at \(layout.playsAt), it stays in the mosaic"
+                        : "the mosaic's, as it was recorded"], "notes": notes,
+            "playbackFps": layout.playsAt,
             "layout": (try? JSONSerialization.jsonObject(with: JSONEncoder().encode(layout))) ?? [:],
             "segments": ["count": done.segments.count, "seconds": segmentSeconds, "runs": done.runs,
                          "resumedAtFrame": resumedAtFrame, "joinSeconds": joinSeconds],
+            "inFlight": ["most": framesInFlight, "deepest": deepest, "framesLowered": lowered],
         ]
         stats["output"] = MovieInfo.describe(final)
         if let corrections, let c = try? JSONSerialization.jsonObject(with: JSONEncoder().encode(corrections)) { stats["grey"] = c }
@@ -582,8 +681,10 @@ public final class MosaicDevelop {
     }
 
     /// The segments joined into `final`, each where its frames were in the take, with the mosaic's sound over them, as
-    /// they are (nothing encoded again).
-    static func join(_ c: Checkpoint, in dir: URL, sound: AVAssetTrack?, to final: URL) throws {
+    /// they are (nothing encoded again). `rate`: recorded and played, frames a second; when they differ, each segment
+    /// was spaced for the second (`HLGMovieWriter.playbackFps`), and goes where its first frame plays.
+    static func join(_ c: Checkpoint, in dir: URL, sound: AVAssetTrack?, rate: (recorded: Int, played: Int) = (1, 1),
+                     to final: URL) throws {
         let composition = AVMutableComposition()
         guard let track = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) else {
             throw SetupError("join: no video track")
@@ -596,7 +697,12 @@ public final class MosaicDevelop {
             }
             let range = try awaitValue({ try await t.load(.timeRange) })
             if i == 0 { track.preferredTransform = try awaitValue({ try await t.load(.preferredTransform) }) }
-            try track.insertTimeRange(range, of: t, at: CMTimeSubtract(time(s.start), first))
+            var at = CMTimeSubtract(time(s.start), first)
+            if rate.recorded != rate.played {
+                at = CMTimeMultiplyByRatio(CMTimeConvertScale(at, timescale: 1_000_000_000, method: .roundHalfAwayFromZero),
+                                           multiplier: Int32(rate.recorded), divisor: Int32(rate.played))
+            }
+            try track.insertTimeRange(range, of: t, at: at)
         }
         if let sound, let last = c.segments.last {
             let range = try awaitValue({ try await sound.load(.timeRange) })

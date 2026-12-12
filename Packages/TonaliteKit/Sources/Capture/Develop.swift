@@ -237,6 +237,7 @@ public final class DevelopQueue: ObservableObject {
                 }
                 let k = kernels!
                 let develop = try MosaicDevelop(kernels: k, take: take)
+                develop.framesInFlight = self.choice.framesInFlight
                 // At full precision, as Tonalité develops: the time it takes no longer counts against the frame rate.
                 let choice = self.choice
                 var stats = try develop.run(format: format, makeDeveloper: { try choice.developer(kernels: k, frame: $0) }) { p in
@@ -248,11 +249,11 @@ public final class DevelopQueue: ObservableObject {
                     if now.timeIntervalSince(lastSample) >= 5 {
                         lastSample = now
                         timeline.append(["t": now.timeIntervalSince(t0).rounded3, "frame": p.frame, "fps": p.fps.rounded3,
-                                         "gpuMs": p.gpuMs.rounded3, "thermal": state, "background": inBackground])
+                                         "gpuMs": p.gpuMs.rounded3, "inFlight": p.depth, "thermal": state, "background": inBackground])
                     }
                     if now.timeIntervalSince(lastTitle) >= 1 || p.frame == p.frames {
                         lastTitle = now
-                        let text = String(format: "%@: frame %d of %d, %.1f fps, GPU %.0f ms, %@", name, p.frame, p.frames, p.fps, p.gpuMs, state)
+                        let text = String(format: "%@: frame %d of %d, %.1f fps, GPU %.0f ms, %d at once, %@", name, p.frame, p.frames, p.fps, p.gpuMs, p.depth, state)
                         task?.progress.completedUnitCount = Int64(before + p.frame)
                         task?.updateTitle("Developing \(i + 1) of \(takes.count)", subtitle: String(format: "%d of %d frames, %.1f fps", p.frame, p.frames, p.fps))
                         let f = Double(before + p.frame) / Double(max(total, 1))

@@ -100,7 +100,7 @@ public enum MosaicQuality {
         }
         let reader = try AVAssetReader(asset: asset)
         let out = AVAssetReaderTrackOutput(track: track, outputSettings: [
-            kCVPixelBufferPixelFormatTypeKey as String: Chroma.c422.pixelFormat,
+            kCVPixelBufferPixelFormatTypeKey as String: layout.movieChroma.pixelFormat,
             kCVPixelBufferMetalCompatibilityKey as String: true,
             kCVPixelBufferIOSurfacePropertiesKey as String: [String: Any](),
         ])

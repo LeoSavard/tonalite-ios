@@ -268,13 +268,14 @@ public final class GreyMaps {
     /// A take's mosaic decoded frame by frame, in order, as the develop reads it: `body` is given each frame's number,
     /// its time from the first and its planes, until it returns false or `until` frames have been read.
     public static func frames(of take: URL, until: Int = .max, _ body: (Int, Double, CVPixelBuffer) throws -> Bool) throws {
+        let layout = try MosaicLayout.read(take)
         let asset = AVURLAsset(url: take.appendingPathComponent(MosaicLayout.movieName))
         guard let track = try awaitValue({ try await asset.loadTracks(withMediaType: .video) }).first else {
             throw SetupError("\(MosaicLayout.movieName) has no video")
         }
         let reader = try AVAssetReader(asset: asset)
         let out = AVAssetReaderTrackOutput(track: track, outputSettings: [
-            kCVPixelBufferPixelFormatTypeKey as String: Chroma.c422.pixelFormat,
+            kCVPixelBufferPixelFormatTypeKey as String: layout.movieChroma.pixelFormat,
             kCVPixelBufferMetalCompatibilityKey as String: true,
             kCVPixelBufferIOSurfacePropertiesKey as String: [String: Any](),
         ])

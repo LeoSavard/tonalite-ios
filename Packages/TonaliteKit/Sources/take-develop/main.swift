@@ -19,6 +19,7 @@
 //       'btp2' frames on standard input (bytesPerRow × height bytes each, described by the JSON) → HLG in that codec
 //       (HEVC Main 10 by default; --speed puts the HEVC encoder's speed before its quality), then the movie's tracks
 //   opengate-develop mosaic <frameNNNN.data.bin> <frameNNNN.json> <out> [--red-blue values|differences]
+//                           [--arrangement planes|picture]
 //       the capture and develop stages' GPU work without the codec (MosaicCodec.swift): the frame packed as the
 //       recorder packs it, unpacked, developed, and compared with the frame developed as it comes; <out>-direct.png and
 //       <out>-mosaic.png
@@ -26,14 +27,16 @@
 //       a take of the mosaic recorded with reference frames (MosaicQuality.swift): each reference developed as it is
 //       and from the decoded movie, compared; quality.json and HEIC stills into the take (--stills n: the first n pairs)
 //   opengate-develop mosaic-take <frameNNNN.json> <take folder> [--codec proRes422HQ] [--mbps 400] [--fps 30] [--every n]
-//                                [--red-blue values|differences]
+//                                [--red-blue values|differences] [--arrangement planes|picture]
 //       'btp2' frames on standard input → a take of the mosaic as the phone's capture stage writes it (mosaic.mov,
 //       mosaic.json, mosaic-frames.jsonl), every nth frame also kept as a reference (1 by default); on a Mac, whose
-//       encoders lack HEVC 4:2:2, ProRes 422 HQ by default
+//       encoders lack HEVC 4:2:2, ProRes 422 HQ by default; the mosaic as a picture (4:2:0) in HEVC Main 10
 //   opengate-develop develop-take <take folder> [--codec …] [--mbps 150] [--size …] [--segment-seconds 10] [--stop-after n]
+//                                 [--in-flight 3]
 //       a take of the mosaic developed as the phone's Develop screen does it, into its developed.mov and develop.json,
 //       in segments of that many seconds (MosaicDevelop.Checkpoint); --stop-after stops it after n frames, as leaving
-//       the app does, and the next develop-take goes on from the last segment finished
+//       the app does, and the next develop-take goes on from the last segment finished; --in-flight: frames on the GPU
+//       at once at most (MosaicDevelop.framesInFlight; 1 develops them one after another)
 //   opengate-develop maps <frameNNNN.data.bin> <frameNNNN.json> <out> [--unaligned]
 //       one dump's grey map at full size and its colour map at half (GreyMaps.swift): <out>-grey.png (16-bit linear
 //       grey, every sensel times its colour's correction) and <out>-colour.png (16-bit linear camera RGB), with the
@@ -169,6 +172,10 @@ let redBlue: MosaicChroma = option("--red-blue").map { s in
     guard let c = MosaicChroma(rawValue: s) else { fail("--red-blue takes values or differences") }
     return c
 } ?? .values
+let arrangement: MosaicArrangement = option("--arrangement").map { s in
+    guard let a = MosaicArrangement(rawValue: s) else { fail("--arrangement takes planes or picture") }
+    return a
+} ?? .planes
 let waveformMode: LivePreview.WaveformMode = option("--waveform").map { s in
     switch s {
     case "luma": return .luma
@@ -352,11 +359,12 @@ case "mosaic":
     let words = inputTexture(dev)
     let direct = makeBuffer(dev.outputWidth, dev.outputHeight)
     let gpuDirect = develop(dev, words, bytes, into: direct)
-    // The capture stage: packed into a 4:2:2 buffer half as tall as the sensor.
-    let layout = MosaicLayout(frame: dev.frame, fps: fps, rotation: 0, codec: .hevc422, bitsPerSecond: 0, chroma: redBlue)
+    // The capture stage: packed into a 4:2:2 buffer half as tall as the sensor, or as a picture into a 4:2:0 one.
+    let layout = MosaicLayout(frame: dev.frame, fps: fps, rotation: 0, codec: arrangement == .picture ? .hevc : .hevc422, bitsPerSecond: 0,
+                              chroma: redBlue, arrangement: arrangement)
     let packer = MosaicPacker(kernels: kernels, layout: layout)
     let packed: CVPixelBuffer, sensels: MTLTexture
-    do { packed = try HLG.makeBuffer(width: layout.movieWidth, height: layout.movieHeight, chroma: .c422) } catch { fail("\(error)") }
+    do { packed = try HLG.makeBuffer(width: layout.movieWidth, height: layout.movieHeight, chroma: layout.movieChroma) } catch { fail("\(error)") }
     let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r16Uint, width: dev.width, height: dev.height, mipmapped: false)
     d.usage = [.shaderRead, .shaderWrite]
     d.storageMode = .private
@@ -440,12 +448,14 @@ case "quality":
 case "develop-take":
     let stopAfter = option("--stop-after").flatMap(Int.init)
     let segmentSeconds = option("--segment-seconds").flatMap(Double.init)
+    let inFlight = option("--in-flight").flatMap(Int.init)
     guard args.count == 2 else { fail("usage: opengate-develop develop-take <take folder>") }
     var format = movieFormat
     format.bitsPerSecond = Int(mbps * 1e6)
     do {
         let d = try MosaicDevelop(kernels: kernels, take: URL(fileURLWithPath: args[1]))
         if let segmentSeconds { d.segmentSeconds = segmentSeconds }
+        if let inFlight { d.framesInFlight = inFlight }
         if let c = MosaicDevelop.checkpoint(d.take) { print("going on from frame \(c.frames), \(c.segments.count) segment(s) kept") }
         let stats = try d.run(format: format, makeDeveloper: { try developChoice.developer(kernels: kernels, frame: $0) }) { p in
             if p.frame % 30 == 1 { print(String(format: "frame %d of %d, %.1f fps, GPU %.1f ms", p.frame, p.frames, p.fps, p.gpuMs)) }
@@ -551,10 +561,12 @@ case "mosaic-take":
     let take = URL(fileURLWithPath: args[2])
     let size = frameBytes(dev.frame)
     var format = movieFormat
-    if !codecGiven { format.codec = .proRes422HQ }
+    // The picture is 4:2:0: HEVC Main 10, which a Mac's encoder has.
+    if !codecGiven { format.codec = arrangement == .picture ? .hevc : .proRes422HQ }
+    if arrangement == .picture, format.codec.chroma != .c420 { fail("the mosaic as a picture is 4:2:0: --codec hevc") }
     format.bitsPerSecond = Int(mbps * 1e6)
     let layout = MosaicLayout(frame: dev.frame, fps: fps, rotation: rotate, codec: format.codec, bitsPerSecond: format.bitsPerSecond,
-                              chroma: redBlue)
+                              chroma: redBlue, arrangement: arrangement)
     let packer = MosaicPacker(kernels: kernels, layout: layout)
     let writer: HLGMovieWriter
     do {

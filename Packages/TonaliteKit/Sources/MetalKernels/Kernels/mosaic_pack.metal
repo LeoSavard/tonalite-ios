@@ -44,7 +44,7 @@ struct MosaicParams {
     float curve_zero;
     uint differences;
     float difference_knee;
-    uint _pad0_;
+    uint picture;
 };
 
 uint btp2_byte(
@@ -210,6 +210,8 @@ struct mosaic_packInput {
 , metal::texture2d<uint, metal::access::write> chroma [[texture(2)]]
 ) {
     bool local = {};
+    uint dy = 0u;
+    uint dx = {};
     uint _e5 = P.plane_size.x;
     if (!((id.x >= _e5))) {
         uint _e14 = P.plane_size.y;
@@ -223,42 +225,88 @@ struct mosaic_packInput {
     }
     uint x_3 = 2u * id.x;
     uint y_1 = 2u * id.y;
-    uint _e26 = sensel(x_3 + 1u, y_1, words);
-    uint _e27 = green_code(_e26, P);
-    uint _e30 = sensel(x_3, y_1 + 1u, words);
-    uint _e31 = green_code(_e30, P);
-    luma.write(metal::uint4(_e27 << 6u, 0u, 0u, 0u), metal::uint2(id.xy));
-    uint _e45 = P.plane_size.x;
-    luma.write(metal::uint4(_e31 << 6u, 0u, 0u, 0u), metal::uint2(metal::uint2(id.x + _e45, id.y)));
-    uint _e57 = P.differences;
-    if (_e57 == 0u) {
-        uint _e66 = sensel(x_3 + 1u, y_1 + 1u, words);
-        uint _e67 = chroma_code(_e66, P);
-        uint _e68 = sensel(x_3, y_1, words);
-        uint _e69 = chroma_code(_e68, P);
-        chroma.write(metal::uint4(_e67, _e69, 0u, 0u), metal::uint2(id.xy));
+    uint _e26 = P.picture;
+    if (_e26 != 0u) {
+        bool loop_init = true;
+        while(true) {
+            if (!loop_init) {
+                uint _e61 = dy;
+                dy = _e61 + 1u;
+            }
+            loop_init = false;
+            uint _e31 = dy;
+            if (_e31 < 2u) {
+            } else {
+                break;
+            }
+            {
+                dx = 0u;
+                bool loop_init_1 = true;
+                while(true) {
+                    if (!loop_init_1) {
+                        uint _e58 = dx;
+                        dx = _e58 + 1u;
+                    }
+                    loop_init_1 = false;
+                    uint _e36 = dx;
+                    if (_e36 < 2u) {
+                    } else {
+                        break;
+                    }
+                    {
+                        uint _e40 = dx;
+                        uint _e42 = dy;
+                        uint _e45 = dx;
+                        uint _e47 = dy;
+                        uint _e49 = sensel(x_3 + _e45, y_1 + _e47, words);
+                        uint _e50 = green_code(_e49, P);
+                        luma.write(metal::uint4(_e50 << 6u, 0u, 0u, 0u), metal::uint2(metal::uint2(x_3 + _e40, y_1 + _e42)));
+                    }
+                }
+            }
+        }
+        float _e66 = P.chroma_range.x;
+        float _e70 = P.chroma_range.y;
+        uint middle = naga_f2u32(metal::rint(0.5 * (_e66 + _e70))) << 6u;
+        chroma.write(metal::uint4(middle, middle, 0u, 0u), metal::uint2(id.xy));
         return;
     }
-    uint _e81 = P.plane_size.x;
-    uint right = ((id.x + 1u) < _e81) ? (x_3 + 2u) : x_3;
-    uint _e92 = P.plane_size.y;
-    uint below = ((id.y + 1u) < _e92) ? (y_1 + 2u) : y_1;
+    uint _e85 = sensel(x_3 + 1u, y_1, words);
+    uint _e86 = green_code(_e85, P);
+    uint _e89 = sensel(x_3, y_1 + 1u, words);
+    uint _e90 = green_code(_e89, P);
+    luma.write(metal::uint4(_e86 << 6u, 0u, 0u, 0u), metal::uint2(id.xy));
+    uint _e104 = P.plane_size.x;
+    luma.write(metal::uint4(_e90 << 6u, 0u, 0u, 0u), metal::uint2(metal::uint2(id.x + _e104, id.y)));
+    uint _e116 = P.differences;
+    if (_e116 == 0u) {
+        uint _e125 = sensel(x_3 + 1u, y_1 + 1u, words);
+        uint _e126 = chroma_code(_e125, P);
+        uint _e127 = sensel(x_3, y_1, words);
+        uint _e128 = chroma_code(_e127, P);
+        chroma.write(metal::uint4(_e126, _e128, 0u, 0u), metal::uint2(id.xy));
+        return;
+    }
+    uint _e140 = P.plane_size.x;
+    uint right = ((id.x + 1u) < _e140) ? (x_3 + 2u) : x_3;
+    uint _e151 = P.plane_size.y;
+    uint below = ((id.y + 1u) < _e151) ? (y_1 + 2u) : y_1;
     uint left = (id.x > 0u) ? (x_3 - 1u) : (x_3 + 1u);
     uint above = (id.y > 0u) ? (y_1 - 1u) : (y_1 + 1u);
-    uint _e114 = sensel(right, y_1 + 1u, words);
-    uint _e115 = green_code(_e114, P);
-    uint _e119 = sensel(x_3 + 1u, below, words);
-    uint _e120 = green_code(_e119, P);
-    uint red_greens = ((_e27 + _e31) + _e115) + _e120;
-    uint _e123 = sensel(left, y_1, words);
-    uint _e124 = green_code(_e123, P);
-    uint _e126 = sensel(x_3, above, words);
-    uint _e127 = green_code(_e126, P);
-    uint blue_greens = ((_e27 + _e31) + _e124) + _e127;
-    uint _e135 = sensel(x_3 + 1u, y_1 + 1u, words);
-    uint _e136 = difference_code(_e135, red_greens, P);
-    uint _e137 = sensel(x_3, y_1, words);
-    uint _e138 = difference_code(_e137, blue_greens, P);
-    chroma.write(metal::uint4(_e136, _e138, 0u, 0u), metal::uint2(id.xy));
+    uint _e173 = sensel(right, y_1 + 1u, words);
+    uint _e174 = green_code(_e173, P);
+    uint _e178 = sensel(x_3 + 1u, below, words);
+    uint _e179 = green_code(_e178, P);
+    uint red_greens = ((_e86 + _e90) + _e174) + _e179;
+    uint _e182 = sensel(left, y_1, words);
+    uint _e183 = green_code(_e182, P);
+    uint _e185 = sensel(x_3, above, words);
+    uint _e186 = green_code(_e185, P);
+    uint blue_greens = ((_e86 + _e90) + _e183) + _e186;
+    uint _e194 = sensel(x_3 + 1u, y_1 + 1u, words);
+    uint _e195 = difference_code(_e194, red_greens, P);
+    uint _e196 = sensel(x_3, y_1, words);
+    uint _e197 = difference_code(_e196, blue_greens, P);
+    chroma.write(metal::uint4(_e195, _e197, 0u, 0u), metal::uint2(id.xy));
     return;
 }
