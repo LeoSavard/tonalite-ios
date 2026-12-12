@@ -1,13 +1,24 @@
 # One app: the camera, the photo editor and the video editor
 
-*Tonalité for iPhone. Planned 2026-12-12 at the owner's word. Not built. The questions at the end wait on the owner;
-until they are answered, nothing here changes code, and DESIGN.md's decisions stand.*
+*Tonalité for iPhone. Planned 2026-12-12 at the owner's word, and answered by the owner the same day ("Decided by the
+owner", at the end). Not built. One question is still open. DESIGN.md's decisions change as each step lands, not
+before.*
 
 The owner asked for Tonalité for iPhone and Tonalité NLE's iPhone app to become **one app**, talking to **one
 server**, with Tonalité and Tonalité NLE's server becoming **one program**. This repository and
-[LeoSavard/tonality-editor](https://github.com/LeoSavard/tonality-editor) carry the project from here; Tonalité NLE
-([LeoSavard/tonality-nle](https://github.com/LeoSavard/tonality-nle), private) is folded into them and then frozen.
-This page is the app's half. The server's half is tonality-editor's docs/ONE-SERVER.md.
+[LeoSavard/tonality-editor](https://github.com/LeoSavard/tonality-editor) carry the project from here. Tonalité NLE
+([LeoSavard/tonality-nle](https://github.com/LeoSavard/tonality-nle), private) comes into them with its history,
+and is then archived. This page is the app's half. The server's half is tonality-editor's docs/ONE-SERVER.md.
+
+## What the owner decided
+
+- **The app is Tonalité.** It opens on the recent images, with a **camera button at the bottom right**. The camera
+  has a **photo mode and a video mode**. Video is the more developed of the two today: it is OpenGateLab's recorder.
+- **The test app is separate**, but its parts are explained and maintained in this repository. Anyone can take the
+  packages and build their own signed copy for testing. What they develop goes upstream, into the app.
+- **The video editor is built natively for iPhone, as the photo editor is,** with the same math and operations as
+  the web's. **The two must agree on colour and on the renders that come out.**
+- **History comes too:** a series of pull requests that each add one piece, as on the server.
 
 ## What comes from Tonalité NLE
 
@@ -19,23 +30,24 @@ Its iPhone code, at the head of its last branch (`opengate-two-tracks`, de6cb50 
 | `NLEKit/TonalityRaw` | Tonalité's RAW ingest for one sensor frame, to HLG planes | 720 lines |
 | `NLEKit/NLEVideo` | HLG frames, movies, the live preview | 550 lines |
 | `NLEKit/NLECapture` | the capture module: the recorder (the sensor's mosaic during a take), the camera's controls and screen, the take folder, the develop after the take, depth, the session log | 6,700 lines |
-| `NLEKit/NLEServer` | pairing and the server's capabilities: a copy of this repository's `Server`, plus the server's `footage` entry, and a Your server screen | 350 lines, 170 of tests |
+| `NLEKit/NLEServer` | pairing and the server's capabilities: a copy of this repository's `Server`, plus the server's `footage` entry, and a Your server screen | 350 lines, 170 of them tests |
 | `NLEKit/opengate-develop` | the develop as a Mac command | 730 lines |
 | `OpenGateLab/` | the test app: tabs, the takes list and Share, record settings, the lab (plans, the autopilot, the encoder test, the format survey), 15 bundled plans, `run-plan` and `build-and-install` | 2,800 lines and the plans |
 
 And its documents for the phone: PLAN.md §5 (the iPhone app), APP.md (the camera and the editor as one app, with the
-owner's five answers), the phone's half of CAPTURE.md, and INSTALL.md's iPhone sections.
+owner's five answers), the phone's half of CAPTURE.md, and INSTALL.md's iPhone sections. The open-gate research,
+the clean-room record and the ProRes RAW decoder go to tonality-editor (ONE-SERVER.md).
 
 ## What this changes in earlier decisions
 
-| Earlier decision | Where | Proposed |
+| Earlier decision | Where | Now |
 |---|---|---|
-| "A RAW editor for iPhone" (Goal 1) | DESIGN.md | A RAW photo editor **and a camera** for iPhone, with a video editor to come. The other goals stand: on the device by default, permissive code only, edits in Photos. |
-| OpenGateLab becomes the app, with the lab behind Settings → Lab (the owner's answer 1) | tonality-nle APP.md | **This app** becomes the one app; it keeps its name, bundle identifier and App Store plans. OpenGateLab is retired once its plans run from here. Where the lab lives is question 1. |
-| Rendering: "Metal compute, written in Metal Shading Language. No translation layer." | DESIGN.md, Decisions | Two ways side by side at first (below, "Two ways to the GPU"); whether they become one is question 3. |
-| The app is a translation of the web editor (the port) | CLAUDE.md, PORT.md | Still the rule for every screen the web editor has. The camera and the takes have no web counterpart: they are native screens, built by the rules the owner gave OpenGateLab (designed for the worst case: the phone hot, on its charger, the screen on, a long take; a second tap on a chosen option turns it off, no Off chips; two-tap menus as in Final Cut Camera). The video editor's rule is question 5. |
-| `NLEServer` started as a copy of `Server`, "once both apps are stable, they share one package" | tonality-nle APP.md, PLAN.md §5.4 | One `Server` again, now: the copy's additions come back into TonaliteKit's. |
-| OpenGateLab doesn't register `tonalite://`, so iOS never chooses between two apps | tonality-nle APP.md | Moot: one app, one scheme, one pairing. |
+| "A RAW editor for iPhone" (Goal 1) | DESIGN.md | A RAW photo editor, **a camera** and **a video editor** for iPhone. The other goals stand: on the device by default, permissive code only, edits in Photos. |
+| OpenGateLab becomes the app, with the lab behind Settings → Lab (the owner's answer 1) | tonality-nle APP.md | **Tonalité** is the one app, and keeps its name and bundle identifier (`com.leosavard.tonalite`). The lab is a separate test app whose parts live in this repository ("The test app", below). |
+| Rendering: "Metal compute, written in Metal Shading Language. No translation layer." | DESIGN.md, Decisions | Two ways side by side at first (below, "Agreeing with the web"). Whether they become one way is the open question. |
+| The app is a translation of the web editor (the port) | CLAUDE.md, PORT.md | Still the rule for every screen the web editor has. The camera has no web counterpart. Its screens are native, built by the rules the owner gave OpenGateLab: designed for the worst case (the phone hot, on its charger, the screen on, a long take); a second tap on a chosen option turns it off, with no Off chips; two-tap menus as in Final Cut Camera. **The video editor is native too**, but its math and operations are the web's, and its renders agree with the web's and the server's. |
+| `NLEServer` started as a copy of `Server`, to share one package "once both apps are stable" | tonality-nle APP.md, PLAN.md §5.4 | One `Server` again, now. The copy's additions come back into TonaliteKit's. |
+| OpenGateLab doesn't register `tonalite://`, so iOS never has to choose between two apps | tonality-nle APP.md | No longer needed: one app, one scheme, one pairing. The test app doesn't register it either. |
 
 What does not change: Apache-2.0 and this repository's licence list (stricter than tonality-nle's: no MPL, no CDDL),
 iOS 26, Swift 6 strict concurrency for new code, the Keychain rules, releases built only by GitHub Actions on a
@@ -44,122 +56,179 @@ iOS 26, Swift 6 strict concurrency for new code, the Keychain rules, releases bu
 ## The shape
 
 ```
-Tonalité for iPhone                                         the owner's server: tonality serve (ONE-SERVER.md)
-  Home ── Recent photos, From Photos, From Files, Takes       one token, everything under /api/device/
-  Photo editor ── as today (the web editor, translated) ─────▶  helper mode: masks, exports (DEVICES.md)
-  Camera ── the capture module: the mosaic recorded           
-  Takes ── the develop on the phone, the upload queue, ─────▶  footage: the videos folder (done, #38)
-           where each file is, Free up space               ─▶  video: the take's status, Develop on my server
-  Edit ── the video editor (NLE's phase 3, later)          ─▶  video: library, proxies, projects, exports
-  Settings ── as today, Your server (one), Camera, Lab?
+Tonalité for iPhone                                          the owner's server: Tonalité (ONE-SERVER.md)
+  Recent images (the first screen)                             one token, everything under /api/device/
+    ├─ a photo ── the photo editor (the web's, translated) ───▶  helper mode: masks, exports (DEVICES.md)
+    └─ ◉ the camera, bottom right                              
+         ├─ Photo mode (to build: CAPTURE.md, "Pictures")      
+         └─ Video mode: the mosaic recorded (OpenGateLab's)    
+  Takes ── the develop on the phone, the upload queue, ───────▶  footage: the videos folder (built, #38)
+           where each file is, Free up space ─────────────────▶  video, the camera part: the take's status,
+  The video editor (native; the web's math and operations) ───▶    Develop on my server; the editor part
+  Settings ── as today; Your server (one); Camera                  and the advanced formats
+
+Tonalité Lab (a separate test app, built by whoever tests; its parts live here)
+  the plans, the autopilot, the sweeps, the encoder test, the format survey, the event log
 ```
 
 ## The package
 
-NLEKit's libraries become targets of TonaliteKit, one package, so the app links one thing and the CI tests one
-thing.
+NLEKit's libraries become targets of TonaliteKit. The app and the test app link one package, and the CI tests one
+package.
 
 | NLEKit | TonaliteKit | Notes |
 |---|---|---|
-| `TonalityMetal` | `Kernels` | The generated kernels and their runner, as they are. The kernels are made by tonality-editor's `tonality-msl` (ONE-SERVER.md step 2) and copied here by a new `dev/sync-kernels`, as `dev/sync-from-web` copies the glossary; the Beelink checks that the copy matches the generator at the commit it names. |
+| `TonalityMetal` | `Kernels` | The generated kernels and their runner, as they are. The kernels are made by tonality-editor's `tonality-msl` (ONE-SERVER.md step 3) and copied here by a new `dev/sync-kernels`, as `dev/sync-from-web` copies the glossary. The Beelink checks that the copy matches the generator at the commit it names. |
 | `TonalityRaw` | `Mosaic` | Tonalité's ingest for a sensor frame. |
 | `NLEVideo` | `Video` | |
-| `NLECapture` | `Capture` | Its `Style.swift` merges with `App/Tonalite/Style.swift`: both are Tonalité's style guide, and the app keeps one. |
-| `NLEServer` | into `Server` | `Capabilities.footage` and the `FoundationNetworking` import (so it builds on Linux) come back; the Your server screens stay the app's (`YourServer.swift`, `ServerSettings.swift`), with the copy's footage settings added. `NLEServerTests` merge into `ServerTests`. The upload queue is new here (step 5), plain Foundation so Linux tests it. |
+| `NLECapture` | `Capture` | Its `Style.swift` merges with `App/Tonalite/Style.swift`. Both come from Tonalité's style guide, and the app keeps one. |
+| `NLEServer` | into `Server` | `Capabilities.footage` and the `FoundationNetworking` import (so it builds on Linux) come back. The Your server screens stay the app's (`YourServer.swift`, `ServerSettings.swift`), with the copy's footage settings added. `NLEServerTests` merge into `ServerTests`. The upload queue is new (step 7), plain Foundation so Linux tests it. |
 | `opengate-develop` | `take-develop` (Mac only) | |
+| OpenGateLab's lab code | `Lab` (a library) | Plans, the autopilot, sweeps, the encoder test, the survey, the event log. Only the test app links it ("The test app"). |
 
 - **Swift 6.** NLEKit builds in the Swift 5 language mode. Its targets arrive with `.swiftLanguageMode(.v5)` set per
-  target, and move to Swift 6 one by one (step 7); everything new is Swift 6.
+  target, and move to Swift 6 one by one (step 9). Everything new is Swift 6.
 - **Linux.** As `Render` does today, the targets that need Metal, AVFoundation or the camera compile to nothing on
   Linux. What is plain (the take folder's files, the record settings, the plans, the upload queue) sits in targets
-  of its own so the Beelink tests it. The stand-ins for Apple's frameworks that tonality-nle used to check Swift on
+  of its own, so the Beelink tests it. The stand-ins for Apple's frameworks that tonality-nle used to check Swift on
   Linux stay in tests, never in a library.
-- **Headers.** Each file keeps its `// SPDX-License-Identifier: Apache-2.0` line; the "Part of Tonalité NLE" line goes,
-  and the import commit names where each file came from.
+- **Headers.** Each file keeps its `// SPDX-License-Identifier: Apache-2.0` line. The "Part of Tonalité NLE" line goes
+  in each piece's last commit.
 - **Licences.** NLEKit has no third-party dependency. Its kernels are translated from Tonalité's WGSL, whose RCD
   demosaic and highlight reconstruction are vkdt's (BSD-2-Clause), already allowed here. Each generated kernel is
-  checked against this repository's list before it is copied: a kernel from a CDDL source (Tonalité allows LibRaw
-  ports; this app does not) is refused by `dev/sync-kernels`. naga (MIT OR Apache-2.0) runs only on the server's side,
-  so it ships in nothing here, but goes into NOTICE as the kernels' translator, as tonality-nle's NOTICE has it.
+  checked against this repository's list before it is copied: `dev/sync-kernels` refuses a kernel from a CDDL source
+  (Tonalité allows LibRaw ports; this app does not). naga (MIT OR Apache-2.0) runs only on the server's side and ships
+  in nothing here, but goes into NOTICE as the kernels' translator, as tonality-nle's NOTICE has it.
 
-## Two ways to the GPU
+## The history, piece by piece
 
-Today the photo develop is written here in Metal by hand, each kernel held to a Swift reference by the Mac's evidence
-(mean ΔE2000 ≤ 0.5). The capture module never writes a pixel operation in Swift or Metal: its kernels are Tonalité's
-WGSL, translated by naga, and identical to the bit to the server's own ingest on wgpu.
+Each step below brings its piece **with its own commits**, as tonality-editor does (ONE-SERVER.md, "The history,
+piece by piece"):
 
-At first both stay as they are: the photo editor with its kernels and references, the camera with its generated
-ones. No photo pixel moves in steps 1 to 7. Question 3 asks whether new photo kernels, and in time the existing ones,
-should come from Tonalité's WGSL too: the phone and the server would then develop the same way by construction (the
-owner's request of 2026-12-08, "I want the phone and server to develop the image in the same way"), and a fix would be
-made once. What it costs is DESIGN.md's "no translation layer", and a measured A/B before any photo kernel is
-replaced.
+1. Clone tonality-nle fresh.
+2. Keep only the piece's paths, moved to their new places (`git filter-repo --path … --path-rename …`).
+3. Merge the result into a branch from `main` (`--allow-unrelated-histories`).
+4. Add one last commit that fits the piece to this repository.
+5. Merge the pull request with a merge commit, so the commits stay.
+
+tonality-nle's whole history was scanned on 2026-12-12, every line of every diff, and holds no addresses, paths,
+device or team identifiers. Its authors are the account's GitHub noreply address and `leofelixsavard@gmail.com`,
+which tonality-editor's public history already holds. Each branch is scanned again before it is pushed.
+
+## Agreeing with the web
+
+The owner's rule for both editors: native on the phone, the web's math and operations, and the same colour and renders.
+
+- **The video editor** uses the generated kernels: Tonalité's WGSL, translated by naga, identical to the bit to the
+  server's wgpu where measured. Its operations (the timeline's model and edits, the grade's parameters, the project
+  format) are defined once, in tonality-editor (ONE-SERVER.md step 9). The phone reads the same definitions, translated
+  as `EditRecipe` translates `EditParams` today.
+- **The photo editor** keeps its hand-written Metal, held to its Swift references by the Mac's evidence (mean ΔE2000
+  ≤ 0.5), and to the server by the evidence case DESIGN.md names. No photo pixel moves in this plan's steps.
+- **Both are checked against the server**, by tonality-editor's bounds (mean ΔE2000 ≤ 0.5, p99 ≤ 2): a still for each
+  look and format, and the phone's preview of a cut against the server's export of it.
+
+Whether the photo develop should also move to generated kernels, so that it agrees by construction rather than by
+evidence, is the open question at the end.
 
 ## The app
 
-| OpenGateLab | Here | Notes |
+| From | Here | Notes |
 |---|---|---|
-| `OpenGateLabApp.swift` (the tabs) | the app's shell: Home gains Takes and a way to the camera | The first screen is question 2. |
-| `NLECapture`'s camera screen | **Camera** | As built (the two-tap panels, the monitoring view, the level meter, the final look). Shown only on a phone that can record the mosaic; other phones see no Camera. |
-| `Results.swift` | **Takes** | Each take with where its files are (Phone; Sending, 40 %; Phone and server; Server), Share, Save to Photos, Free up space (only takes on both, never by itself): APP.md's rules. |
-| `Settings.swift` | Settings → **Camera** | What a person sets: what to record, the rates, where takes go, when to upload (Wi-Fi only by default, the owner's answer 3; only on the charger, or always). |
+| `HomeView.swift` (Recent, From Photos, From Files) | **the first screen**, as today, with a **camera button at the bottom right** | The owner's choice. The button opens the camera in the mode last used. |
+| `NLECapture`'s camera screen | **the camera, video mode** | As built: the two-tap panels, the monitoring view, the level meter, the final look. On a phone that can't record the mosaic, video mode records what the phone can, or shows why it can't. |
+| CAPTURE.md, "Pictures (not built)" | **the camera, photo mode** | To build. A RAW photo from the camera opens in the photo editor. |
+| `Results.swift` | **Takes** | Each take shows where its files are (Phone; Sending, 40 %; Phone and server; Server). Share, Save to Photos, and Free up space (only takes on both, never by itself), following APP.md's rules. |
+| `Settings.swift` | Settings → **Camera** | What a person sets: what to record, the rates, where takes go, when to upload (Wi-Fi only by default, the owner's answer in APP.md; only on the charger, or always). |
 | `ServerView.swift` | Settings → **Your server**, the one already here | Gains the footage line and the upload settings. |
-| `Lab.swift`, `Autopilot.swift`, `EncoderTest.swift`, `Survey.swift`, `RawCapture.swift`, `Plans/`, `run-plan` | **the lab** | Question 1. Its launch arguments and plans go on working, so the owner's test plans run unchanged. |
+| `Lab.swift`, `Autopilot.swift`, `EncoderTest.swift`, `Survey.swift`, `RawCapture.swift`, `Plans/`, `run-plan` | **the test app** | Below. |
 | `build-and-install` | `dev/install-on-phone` | Signs with `App/Signing.local.xcconfig`; never a team ID in git. |
 
-**Info.plist and entitlements.** The app gains the camera (it already reads the server's QR code), the microphone,
-the local network (a server on the owner's network), Files access to its takes (`UIFileSharingEnabled`,
-`LSSupportsOpeningDocumentsInPlace`), and OpenGateLab's continued processing on the GPU
-(`com.apple.developer.background-tasks.continued-processing.gpu`, for the develop after a take). Each purpose string
-says what the app does with it, in the app's own words. The share extension already under way on the owner's Mac
-(`TonaliteShare`, with its App Group) is separate and goes ahead on its own.
+**Info.plist and entitlements.** The app gains:
+- the camera (it already reads the server's QR code);
+- the microphone;
+- the local network (a server on the owner's network);
+- Files access to its takes (`UIFileSharingEnabled`, `LSSupportsOpeningDocumentsInPlace`);
+- OpenGateLab's continued processing on the GPU (`com.apple.developer.background-tasks.continued-processing.gpu`, for
+  the develop after a take).
+
+Each purpose string says what the app does with it, in the app's own words. The share extension already under way on
+the owner's Mac (`TonaliteShare`, with its App Group) is separate and goes ahead on its own.
 
 **Where takes live.** In the app's Documents, visible in the Files app, as OpenGateLab keeps them: a take is too large
 for the Photos library until it is developed. A developed movie goes to Photos only when asked.
 
-**The crawl.** `dev/crawl` walks Camera, Takes and the new settings on a simulator, with a stand-in camera that plays a
-recorded take; the real camera is tested on the phone through the lab's plans.
+**The crawl.** `dev/crawl` walks the camera button, both modes, Takes and the new settings on a simulator, with a
+stand-in camera that plays a recorded take. The real camera is tested on the phone, through the test app.
+
+## The test app
+
+OpenGateLab becomes **Tonalité Lab**: a second app in this repository's Xcode project (`App/TonaliteLab`, bundle
+`com.leosavard.tonalite.lab`), as `TonaliteCrawl` is a second target today. It links the same package as Tonalité,
+plus `Lab`. It never ships on the App Store, and Tonalité never links `Lab`.
+
+- **Explained here.** `docs/LAB.md` says what each part is for (plans, the autopilot, sweeps, the encoder test, the
+  format survey, the event log, the bundled plans), how to write a plan, how to read its results, and which of
+  Tonalité's packages each test exercises. It takes INSTALL.md's iPhone sections and the lab's parts of
+  OPEN-GATE.md's method from tonality-nle.
+- **Built by anyone.** Clone the repository, put your own Apple developer team in `App/Signing.local.xcconfig` (a
+  free team works, with Apple's seven-day profile), and build `TonaliteLab` onto your own phone. `docs/LAB.md` lists
+  any capability a free team can't sign, and the lab runs without it. The plans run from the phone, anywhere: no
+  Mac, charger or SSD needed (the owner's rule for the lab since 2026-12-10). Desk-only plans are marked as such.
+- **Upstream.** A fix or feature found while testing goes into the packages or the app, by pull request to this
+  repository, never into a fork of the lab. The lab only measures and drives. CAPTURE.md's rule stays: the camera's
+  code knows nothing of the lab, and only reports what happened to whoever listens.
+- **The owner's plans keep working.** The launch arguments and plan files OpenGateLab reads are the same, so
+  `run-plan` and the autopilot drive the lab as before (`dev/run-plan`).
 
 ## Steps
 
-Each step is a pull request here; the server's steps (ONE-SERVER.md) are named where they meet these. After each
-pushed step the app is installed on the owner's phone, as for every change.
+Each step is a pull request here, bringing its piece's history where it has one. The server's steps (ONE-SERVER.md)
+are named where they meet these. After each pushed step, the app is installed on the owner's phone, as for every
+change.
 
 | # | Step | Done when |
 |---|---|---|
-| 0 | This plan, and ONE-SERVER.md | the owner has answered the questions below |
-| 1 | **The package.** NLEKit's targets into TonaliteKit as they are (Swift 5 mode per target); `dev/sync-kernels` | the app builds for the iPhone with them linked and unused; `dev/test` passes on the Mac and on the Beelink; the kernels match tonality-editor's generator (after its step 2) |
-| 2 | **One server.** `Server` gains the footage capabilities; Your server shows them | `ServerTests` (with NLEServer's cases) pass on Linux; pairing with the owner's server shows the footage line |
-| 3 | **The camera in the app.** Camera and Takes, Settings → Camera, the purpose strings, the crawl's stand-in camera | a take recorded in Tonalité develops on the phone as it did in OpenGateLab, and the crawl passes |
-| 4 | **The lab.** As question 1 decides, with the plans and `run-plan` | the owner's plans (`quick check`, `anywhere`, the two worst-case plans) run from Tonalité with the same results; OpenGateLab can be removed from the phone |
-| 5 | **Uploads.** The background queue (pieces cut into temporary files for a background `URLSession`), `mosaic.json` first, a 409 resumed, a 422 sent again once, the marks, Free up space; against `/api/device/footage/…` (built) and `/api/device/video/take` (ONE-SERVER.md step 5) | a take of several gigabytes reaches the videos folder with the app closed, survives a lost network, and reads "Phone and server" |
-| 6 | **Develop on my server.** Settings → Develop: on this phone, on my server, or ask; progress; Save to Photos from the server's `developed-full.mov` (ONE-SERVER.md step 6) | the full-size take comes back to the phone, sorted next to its mosaic on the server |
-| 7 | **Tidy.** The imported targets in Swift 6; one style file; tonality-nle's phone documents merged into DESIGN.md, PORT.md and CI.md | no target in Swift 5 mode, and nothing refers to OpenGateLab or NLEKit but history |
-| 8 | **The video editor** (NLE's phase 3): browse, import, the storyline, playback in extended dynamic range, grading with Tonalité's controls | a cut made on the phone from takes recorded in the app |
-| 9 | **Release.** The camera, microphone and network purposes reviewed for the App Store, the privacy label (nothing leaves the phone until a server is paired), the app's size with the kernels; TestFlight from a release tag | the owner records, edits and uploads with the TestFlight build |
+| 0 | This plan, and ONE-SERVER.md | the owner has answered (done 2026-12-12, but for the open question) |
+| 1 | **The phone's documents.** APP.md, PLAN.md §5, CAPTURE.md's phone half and INSTALL.md's iPhone sections, with their history, under `docs/` | they read here, with their links fixed, and DESIGN.md's Goals and the port's rule amended as decided above |
+| 2 | **The GPU libraries.** `Kernels`, `Mosaic`, `Video` from NLEKit, with history (Swift 5 mode per target); `dev/sync-kernels` | the app builds for the iPhone with them linked and unused; `dev/test` passes on the Mac and on the Beelink; the kernels match tonality-editor's generator (after its step 3) |
+| 3 | **One server.** `Server` gains the footage capabilities; Your server shows them | `ServerTests` (with NLEServer's cases) pass on Linux; pairing with the owner's server shows the footage line |
+| 4 | **The capture module.** `Capture` from NLEKit, with history | `take-develop` gives the same frames as `opengate-develop` at the source commit |
+| 5 | **The test app.** `Lab` and `App/TonaliteLab` from OpenGateLab, with history; `docs/LAB.md`; `dev/run-plan`, `dev/install-on-phone` | the owner's plans (`quick check`, `anywhere`, the two worst-case plans) run from Tonalité Lab with the same results; OpenGateLab can be removed from the phone; a clean clone builds the lab with a free team |
+| 6 | **The camera in the app.** The camera button on Recent, video mode, Takes, Settings → Camera, the purpose strings, the crawl's stand-in camera | a take recorded in Tonalité develops on the phone as it did in OpenGateLab, and the crawl passes |
+| 7 | **Uploads.** The background queue (pieces cut into temporary files for a background `URLSession`), `mosaic.json` first, a 409 resumed, a 422 sent again once, the marks, Free up space; against `/api/device/footage/…` (built) and `/api/device/video/take` (ONE-SERVER.md step 7) | a take of several gigabytes reaches the videos folder with the app closed, survives a lost network, and reads "Phone and server" |
+| 8 | **Develop on my server.** Settings → Develop: on this phone, on my server, or ask; progress; Save to Photos from the server's `developed-full.mov` (ONE-SERVER.md step 8) | the full-size take comes back to the phone, sorted next to its mosaic on the server |
+| 9 | **Tidy.** The imported targets in Swift 6; one style file | no target in Swift 5 mode, and nothing refers to OpenGateLab or NLEKit but history |
+| 10 | **The video editor.** Native, on the web's operations and math (ONE-SERVER.md step 9): browse, import, the storyline, trims, playback in extended dynamic range, grading with Tonalité's controls | a cut made on the phone from takes recorded in the app, whose render matches the server's export within the bounds |
+| 11 | **Photo mode.** CAPTURE.md's "Pictures": a RAW from the camera into the photo editor | a photo taken in Tonalité opens in its editor, and its develop agrees with the server's |
+| 12 | **Release.** The camera, microphone and network purposes reviewed for the App Store; the privacy label (nothing leaves the phone until a server is paired); the app's size with the kernels; TestFlight from a release tag | the owner records, edits and uploads with the TestFlight build |
 
-Steps 1 to 3 can be built beside ONE-SERVER.md's steps 2 to 4. Step 5 needs a deployed server with the devices module
-(tonality-editor #37 and #38 are merged; deploying them is the owner's).
+Steps 1 to 5 can be built beside ONE-SERVER.md's steps 1 to 5. Step 7 needs a deployed server with the devices
+module (tonality-editor #37 and #38 are merged; deploying them is the owner's).
 
 ## Risks
 
-- **The App Store app grows.** A camera for open gate, a lab and 27,000 lines of generated Metal. The camera shows
-  only on phones that can record the mosaic; the lab's place is question 1; the kernels are compiled when first used.
+- **The App Store app grows.** A camera and 27,000 lines of generated Metal. The lab stays out of it, and the kernels
+  are compiled when first used.
 - **Two rendering rules in one app.** Clear while they stay in separate targets (`Render` hand-written with
-  references; `Kernels` generated); question 3 settles the long term.
-- **Swift 5 code in a Swift 6 package.** Strict concurrency is off in the imported targets until step 7; nothing new
+  references; `Kernels` generated), and held together by the parity checks. The open question settles the long term.
+- **Swift 5 code in a Swift 6 package.** Strict concurrency is off in the imported targets until step 9. Nothing new
   depends on their types being `Sendable`.
-- **Publishing what was private.** tonality-nle is private and this repository is public. Its `ios/` was scanned on
-  2026-12-12 for addresses, paths, device and team identifiers and found clean (`build-and-install` reads the team from
-  a variable); the owner's word comes before the import.
+- **A lab others build.** Strangers will sign and run it. It must say plainly what it records, and where it puts
+  results. A plan never sends anything off the phone unless the person shares it.
 
-## Questions for the owner
+## Decided by the owner (2026-12-12)
+
+| # | Question | The owner's answer |
+|---|---|---|
+| 1 | Where the lab lives | **A separate test app**, whose parts are explained and maintained here, so anyone can build their own signed copy for testing; what they develop goes upstream into the app |
+| 2 | The first screen | **The recent images, with a camera button at the bottom right**; the camera has a photo mode and a video mode, video the more developed today |
+| 4 | The app's name | **Tonalité** |
+| 5 | The video editor | **Built natively for iPhone, as the photo editor is, with the same math and operations as the web's.** The two must agree on colour and on the renders |
+| 6 | tonality-nle's history | **Brought in**, a piece per pull request, as on the server |
+
+## Still open
 
 | # | Question | Recommended |
 |---|---|---|
-| 1 | The lab: inside the App Store app behind Settings → Lab (your choice for OpenGateLab), or a developer app of its own in this repository, as `TonaliteCrawl` is? | **A developer app of its own** (`TonaliteLab`, sharing the package): the public app stays simple and passes review without test plans, and the lab keeps its launch arguments and plans |
-| 2 | The first screen: Home (Recent photos, with Takes and the camera one tap away), or the camera? | **Home**, as the web editor's, with a camera button; the Lock Screen camera control can come later |
-| 3 | The GPU: keep two ways (photos written in Metal with Swift references, the camera's kernels generated from Tonalité's WGSL), or move the photo develop to generated kernels over time? | **Two ways for now**, and an A/B of one photo kernel generated against today's before deciding |
-| 4 | The name: the one app stays Tonalité (`com.leosavard.tonalite`)? | **Yes** |
-| 5 | The video editor: translated from the web's video module once tonality-editor has one (ONE-SERVER.md step 7), or built here first with the web following? | **Built here first**, since the phone is where you edit; each screen's words and rules then go to the web, as your notes of 2026-12-08 did |
-| 6 | tonality-nle's history: one import commit naming the source commit, or its history filtered to `ios/`? | **One commit**; the full history stays in the archived private repository |
+| 3 | The photo develop: keep it hand-written in Metal, held to the web's by evidence, or move it over time to kernels generated from Tonalité's WGSL, as the video editor's are, so the two agree by construction? | **Keep it for now**, and run an A/B of one photo kernel generated against today's, by eye and by ΔE, before deciding |
