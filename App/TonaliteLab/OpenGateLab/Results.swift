@@ -64,6 +64,9 @@ enum Summary {
         if let t = d["thermalFrames"] as? [String: Int], !t.isEmpty {
             out.append("thermal " + t.sorted { $0.value > $1.value }.map { "\($0.key) \($0.value)" }.joined(separator: ", "))
         }
+        if let m = d["memory"] as? [String: Int], let peak = m["peakFootprintMB"] {
+            out.append("memory at most \(peak) MB, \(m["leastLeftMB"] ?? -1) MB left at least")
+        }
         return out
     }
 
