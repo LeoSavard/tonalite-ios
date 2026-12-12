@@ -19,6 +19,7 @@
 //             most (6 hours); "prompt", a message shown while it runs (to ask the user to leave the app, say).
 //   quality   the quality check of the plan's takes recorded with reference frames (NLECapture's MosaicQuality).
 //   check     stops the plan unless "freeGB" is free where it records and the battery holds "battery" % (or charges).
+//             Whatever the plan, it stops before any step with the battery under 10 %, even on the charger.
 //   prompt    shows "text" until the user taps Continue, or "seconds" have passed.
 //   cooldown  "seconds" at least, then until the phone is no warmer than "thermal" (nominal, fair, serious; else as
 //             warm as when the plan began), "max" seconds at most (900).
@@ -318,6 +319,17 @@ final class Autopilot: ObservableObject {
         return nil
     }
 
+    /// The battery under 10 %, charging or not, in words; nil otherwise.
+    static func batteryLow() -> String? {
+        let (battery, state) = onMain {
+            UIDevice.current.isBatteryMonitoringEnabled = true
+            return (UIDevice.current.batteryLevel, UIDevice.current.batteryState)
+        }
+        guard battery >= 0, battery < 0.10 else { return nil }
+        let charging = state == .charging || state == .full
+        return String(format: "the battery is at %.0f %%%@", battery * 100, charging ? ", although charging: the charger does not keep up" : "")
+    }
+
     /// Deletes an imported plan.
     static func delete(_ plan: PlanInfo) {
         guard !plan.builtIn else { return }
@@ -409,6 +421,15 @@ final class Autopilot: ObservableObject {
         let startThermal = ProcessInfo.processInfo.thermalState
         for (i, step) in steps.enumerated() where i >= from {
             if stopping { break }
+            // A charger that does not keep up: hot and developing, the phone on its charger drew more than it gave
+            // (35 % to 30 % in six minutes, 2026-12-12). Below 10 % the plan stops before its next step, on the
+            // charger or not, and the queue waits.
+            if i > from, let low = Self.batteryLow() {
+                lab.say("autopilot: stopped before step \(i + 1): \(low)")
+                lock.withLock { stopRequested = true }
+                blocked = low
+                break
+            }
             let what = step["do"] as? String ?? "?"
             let label = step["label"] as? String ?? what
             status["step"] = i + 1
