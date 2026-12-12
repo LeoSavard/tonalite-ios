@@ -21,6 +21,9 @@ import Metal
 import NLEVideo
 import TonalityMetal
 import TonalityRaw
+#if os(iOS)
+import os
+#endif
 
 /// What a take's chroma plane holds (mosaic_pack.wgsl).
 public enum MosaicChroma: String, Codable, Sendable, CaseIterable {
@@ -331,13 +334,28 @@ public final class MosaicDevelop {
     public var framesInFlight = 3
 
     /// Frames on the GPU at once now: `framesInFlight`, two at most when the phone is hot, one at its hottest, when
-    /// the system asks apps to do less.
+    /// the system asks apps to do less, or when memory runs short.
     func depth() -> Int {
+        var most: Int
         switch ProcessInfo.processInfo.thermalState {
-        case .critical: return 1
-        case .serious: return min(2, framesInFlight)
-        default: return max(1, framesInFlight)
+        case .critical: most = 1
+        case .serious: most = min(2, framesInFlight)
+        default: most = max(1, framesInFlight)
         }
+        // Each frame in flight holds its decoded mosaic and its developed frame (about 80 MB at full size): with
+        // less than a gigabyte left before iOS ends the app, one at a time.
+        if let left = Self.memoryLeft(), left < 1_000_000_000 { most = 1 }
+        return most
+    }
+
+    /// The memory the app may still take before iOS ends it, on the phone; nil elsewhere.
+    static func memoryLeft() -> Int? {
+        #if os(iOS)
+        let left = os_proc_available_memory()
+        return left > 0 ? Int(left) : nil
+        #else
+        return nil
+        #endif
     }
 
     /// The take's checkpoint, if a develop of it stopped before its end.
@@ -434,6 +452,14 @@ public final class MosaicDevelop {
     @discardableResult
     public func run(format asked: MovieFormat, makeDeveloper: (Btp2Frame) throws -> RawDeveloper,
                     progress: (Progress) -> Bool) throws -> [String: Any] {
+        // Its own autorelease pool, drained when the take is done (and one for each frame below): the queue develops
+        // take after take in one long task, whose pool is never drained, and each take left a frame's worth of the
+        // GPU's memory in it (100 MB at full size), until iOS ended the app (2026-12-11).
+        try autoreleasepool { try develop(format: asked, makeDeveloper: makeDeveloper, progress: progress) }
+    }
+
+    private func develop(format asked: MovieFormat, makeDeveloper: (Btp2Frame) throws -> RawDeveloper,
+                         progress: (Progress) -> Bool) throws -> [String: Any] {
         let t0 = Date()
         let fm = FileManager.default
         let asset = AVURLAsset(url: take.appendingPathComponent(MosaicLayout.movieName))
@@ -606,11 +632,13 @@ public final class MosaicDevelop {
             return e
         }
 
-        while let sb = videoOut.copyNextSampleBuffer() {
-            guard let pb = CMSampleBufferGetImageBuffer(sb) else { continue }
+        // Each frame in an autorelease pool of its own, so that a long take holds nothing of the frames gone by.
+        while try autoreleasepool(invoking: { () throws -> Bool in
+            guard let sb = videoOut.copyNextSampleBuffer() else { return false }
+            guard let pb = CMSampleBufferGetImageBuffer(sb) else { return true }
             let pts = CMSampleBufferGetPresentationTimeStamp(sb)
             // The reader may give a frame or two from before the checkpoint.
-            if let resumeAt, CMTimeCompare(pts, resumeAt) < 0 { continue }
+            if let resumeAt, CMTimeCompare(pts, resumeAt) < 0 { return true }
             let d = CMSampleBufferGetDuration(sb)
             if d.isValid, d.seconds > 0 { lastDuration = d }
             do {
@@ -647,7 +675,8 @@ public final class MosaicDevelop {
             } catch {
                 throw fail(error)
             }
-        }
+            return true
+        }) {}
         if video.status == .failed { throw fail(SetupError("reader: \(String(describing: video.error))")) }
         do {
             // The last segment ends a frame after its last frame.

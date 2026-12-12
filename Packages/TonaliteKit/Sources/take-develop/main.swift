@@ -32,11 +32,13 @@
 //       mosaic.json, mosaic-frames.jsonl), every nth frame also kept as a reference (1 by default); on a Mac, whose
 //       encoders lack HEVC 4:2:2, ProRes 422 HQ by default; the mosaic as a picture (4:2:0) in HEVC Main 10
 //   opengate-develop develop-take <take folder> [--codec …] [--mbps 150] [--size …] [--segment-seconds 10] [--stop-after n]
-//                                 [--in-flight 3]
+//                                 [--in-flight 3] [--repeat n]
 //       a take of the mosaic developed as the phone's Develop screen does it, into its developed.mov and develop.json,
 //       in segments of that many seconds (MosaicDevelop.Checkpoint); --stop-after stops it after n frames, as leaving
 //       the app does, and the next develop-take goes on from the last segment finished; --in-flight: frames on the GPU
-//       at once at most (MosaicDevelop.framesInFlight; 1 develops them one after another)
+//       at once at most (MosaicDevelop.framesInFlight; 1 develops them one after another); --repeat n: the take developed
+//       n times in one process, as the phone's queue develops one take after another, with the GPU memory still
+//       allocated after each (MTLDevice.currentAllocatedSize), to find what one take leaves behind
 //   opengate-develop maps <frameNNNN.data.bin> <frameNNNN.json> <out> [--unaligned]
 //       one dump's grey map at full size and its colour map at half (GreyMaps.swift): <out>-grey.png (16-bit linear
 //       grey, every sensel times its colour's correction) and <out>-colour.png (16-bit linear camera RGB), with the
@@ -449,9 +451,17 @@ case "develop-take":
     let stopAfter = option("--stop-after").flatMap(Int.init)
     let segmentSeconds = option("--segment-seconds").flatMap(Double.init)
     let inFlight = option("--in-flight").flatMap(Int.init)
+    let repeats = max(1, option("--repeat").flatMap(Int.init) ?? 1)
     guard args.count == 2 else { fail("usage: opengate-develop develop-take <take folder>") }
     var format = movieFormat
     format.bitsPerSecond = Int(mbps * 1e6)
+    for run in 1...repeats {
+    if run > 1 { try? FileManager.default.removeItem(at: URL(fileURLWithPath: args[1]).appendingPathComponent(MosaicDevelop.outputName)) }
+    defer {
+        if repeats > 1 {
+            print(String(format: "after develop %d of %d: GPU memory still allocated %.0f MB", run, repeats, Double(device.currentAllocatedSize) / 1e6))
+        }
+    }
     do {
         let d = try MosaicDevelop(kernels: kernels, take: URL(fileURLWithPath: args[1]))
         if let segmentSeconds { d.segmentSeconds = segmentSeconds }
@@ -467,6 +477,7 @@ case "develop-take":
         let c = MosaicDevelop.checkpoint(URL(fileURLWithPath: args[1]))
         print("stopped (--stop-after); the checkpoint keeps \(c?.frames ?? 0) frames in \(c?.segments.count ?? 0) segment(s)")
     } catch { fail("\(error)") }
+    }
 case "preview":
     guard args.count == 4 else { fail("usage: opengate-develop preview <frame.data.bin> <frame.json> <out>") }
     let dev = developer(args[2])

@@ -69,6 +69,11 @@ public enum MosaicQuality {
     /// compared and stops the work by returning false. Not for the main thread.
     @discardableResult
     public static func run(kernels: Kernels, take: URL, stills: Int = 1, progress: (Int, Int) -> Bool = { _, _ in true }) throws -> [String: Any] {
+        // In an autorelease pool of its own, drained when the take is done, as the develop's (MosaicDevelop.run).
+        try autoreleasepool { try check(kernels: kernels, take: take, stills: stills, progress: progress) }
+    }
+
+    private static func check(kernels: Kernels, take: URL, stills: Int, progress: (Int, Int) -> Bool) throws -> [String: Any] {
         let layout = try MosaicLayout.read(take)
         let refs = references(take)
         guard let first = refs.first else { throw SetupError("no reference frames in \(take.lastPathComponent)") }
