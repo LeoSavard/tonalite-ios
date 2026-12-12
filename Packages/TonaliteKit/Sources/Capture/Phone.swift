@@ -45,3 +45,11 @@ public enum Phone {
     public static var memoryLeftMB: Int { Int(os_proc_available_memory() / 1_000_000) }
     #endif
 }
+
+/// A four-character code as text, and text as one.
+public func fourcc(_ v: OSType) -> String {
+    let b = [24, 16, 8, 0].map { UInt8((v >> UInt32($0)) & 0xff) }
+    return b.allSatisfy({ $0 >= 32 && $0 < 127 }) ? String(bytes: b, encoding: .ascii)! : String(v)
+}
+
+public func fourccCode(_ s: String) -> OSType { s.utf8.reduce(0) { ($0 << 8) | OSType($1) } }
