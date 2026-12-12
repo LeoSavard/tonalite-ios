@@ -2,6 +2,9 @@
 
 *Tonalité for iPhone. Decisions are dated; change them here first, then in code.*
 
+*Planned 2026-12-12, not yet decided: this app and Tonalité NLE's iPhone app become one app, with one server
+([ONE-APP.md](ONE-APP.md)). Until the owner answers its questions, the decisions below stand.*
+
 ## Goals
 
 1. A RAW editor for iPhone, released to the public on the App Store.
@@ -290,3 +293,4 @@ rendering, as planned above, replaces this if the iPhone's memory limit is reach
 ## Open questions for the owner
 
 - The app's public name and bundle identifier (placeholder: `com.leosavard.tonalite`).
+- The six questions of the one app with Tonalité NLE's camera (ONE-APP.md, at its end).
