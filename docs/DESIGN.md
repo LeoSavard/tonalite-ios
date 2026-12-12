@@ -293,4 +293,5 @@ rendering, as planned above, replaces this if the iPhone's memory limit is reach
 ## Open questions for the owner
 
 - The app's public name and bundle identifier (placeholder: `com.leosavard.tonalite`).
-- The photo develop's kernels: hand-written, or generated from Tonalité's WGSL (ONE-APP.md, "Still open").
+- The photo develop's kernels: hand-written, or generated from Tonalité's WGSL, once the test of their reliability
+  and speed on the iPhone is done (ONE-APP.md, "Generated against hand-written").

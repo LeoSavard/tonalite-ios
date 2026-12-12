@@ -1,7 +1,7 @@
 # One app: the camera, the photo editor and the video editor
 
 *Tonalité for iPhone. Planned 2026-12-12 at the owner's word, and answered by the owner the same day ("Decided by the
-owner", at the end). Not built. One question is still open. DESIGN.md's decisions change as each step lands, not
+owner", at the end). Not built. DESIGN.md's decisions change as each step lands, not
 before.*
 
 The owner asked for Tonalité for iPhone and Tonalité NLE's iPhone app to become **one app**, talking to **one
@@ -44,7 +44,7 @@ the clean-room record and the ProRes RAW decoder go to tonality-editor (ONE-SERV
 |---|---|---|
 | "A RAW editor for iPhone" (Goal 1) | DESIGN.md | A RAW photo editor, **a camera** and **a video editor** for iPhone. The other goals stand: on the device by default, permissive code only, edits in Photos. |
 | OpenGateLab becomes the app, with the lab behind Settings → Lab (the owner's answer 1) | tonality-nle APP.md | **Tonalité** is the one app, and keeps its name and bundle identifier (`com.leosavard.tonalite`). The lab is a separate test app whose parts live in this repository ("The test app", below). |
-| Rendering: "Metal compute, written in Metal Shading Language. No translation layer." | DESIGN.md, Decisions | Two ways side by side at first (below, "Agreeing with the web"). Whether they become one way is the open question. |
+| Rendering: "Metal compute, written in Metal Shading Language. No translation layer." | DESIGN.md, Decisions | Two ways side by side at first (below, "Agreeing with the web"). Whether the photo develop moves to generated kernels waits on a test of their reliability and speed on the iPhone ("Generated against hand-written", below). |
 | The app is a translation of the web editor (the port) | CLAUDE.md, PORT.md | Still the rule for every screen the web editor has. The camera has no web counterpart. Its screens are native, built by the rules the owner gave OpenGateLab: designed for the worst case (the phone hot, on its charger, the screen on, a long take); a second tap on a chosen option turns it off, with no Off chips; two-tap menus as in Final Cut Camera. **The video editor is native too**, but its math and operations are the web's, and its renders agree with the web's and the server's. |
 | `NLEServer` started as a copy of `Server`, to share one package "once both apps are stable" | tonality-nle APP.md, PLAN.md §5.4 | One `Server` again, now. The copy's additions come back into TonaliteKit's. |
 | OpenGateLab doesn't register `tonalite://`, so iOS never has to choose between two apps | tonality-nle APP.md | No longer needed: one app, one scheme, one pairing. The test app doesn't register it either. |
@@ -129,7 +129,27 @@ The owner's rule for both editors: native on the phone, the web's math and opera
   look and format, and the phone's preview of a cut against the server's export of it.
 
 Whether the photo develop should also move to generated kernels, so that it agrees by construction rather than by
-evidence, is the open question at the end.
+evidence, waits on the test below (the owner, 2026-12-12: "we will have to test if WGSL shaders are as reliable and
+fast on iPhone as hand-written Metal").
+
+## Generated against hand-written
+
+A test, run in Tonalité Lab on the owner's iPhone, that puts the photo develop's hand-written kernels (`Render`,
+`Develop.metal` and the kernels beside it) against the same steps generated from Tonalité's WGSL
+(`shaders/develop/`, translated by `tonality-msl`). Same photo, same recipe, same textures in and out.
+
+| Measured | How | Why |
+|---|---|---|
+| **Speed** | GPU time per draw from Metal's own counters: the median and the 95th percentile over a few hundred draws, at the screen-sized proxy (each slider change) and at full resolution in tiles (export, zoom) | a slider must render within a frame; exports must not get slower |
+| **Speed when hot** | the same runs repeated with the phone at "serious", on its charger, screen on | the owner's worst case (tonality-editor's docs/research/OPEN-GATE.md, "What the screen costs, and the worst case"); a kernel that only wins when cool doesn't win |
+| **The first use** | the time to compile each generated kernel when first used, and with the compiled library cached | generated kernels are compiled on first use today |
+| **Memory** | each kernel's threadgroup and private memory, and the app's peak footprint | naga has made slow code before: an array passed by value was copied into every invocation, and Tonalité's normalisation ran seven times slower on Metal until the WGSL changed (tonality-editor's CLAUDE.md, "Conventions") |
+| **Reliability** | thousands of draws with random recipes: no failed compile, no GPU error or timeout, no crash; the same output to the bit for the same input, run after run | the photo editor must never fail where the hand-written one doesn't |
+| **Agreement** | the generated output against the hand-written one and against the server's wgpu output, by mean and 99th-percentile ΔE2000; then an A/B by eye on photos the owner chooses | colour and tone are the owner's call by eye |
+
+The lab writes the results as a plan's results always are, shareable from the phone. **The owner decides** from them,
+and from the A/B, whether the photo develop moves step by step to generated kernels, stays hand-written, or mixes
+the two. Until then no photo pixel moves.
 
 ## The app
 
@@ -195,6 +215,7 @@ change.
 | 3 | **One server.** `Server` gains the footage capabilities; Your server shows them | `ServerTests` (with NLEServer's cases) pass on Linux; pairing with the owner's server shows the footage line |
 | 4 | **The capture module.** `Capture` from NLEKit, with history | `take-develop` gives the same frames as `opengate-develop` at the source commit |
 | 5 | **The test app.** `Lab` and `App/TonaliteLab` from OpenGateLab, with history; `docs/LAB.md`; `dev/run-plan`, `dev/install-on-phone` | the owner's plans (`quick check`, `anywhere`, the two worst-case plans) run from Tonalité Lab with the same results; OpenGateLab can be removed from the phone; a clean clone builds the lab with a free team |
+| 5b | **Generated against hand-written.** `tonality-msl` also translates `shaders/develop/`; the test above, as a lab plan | the results and the A/B are in front of the owner |
 | 6 | **The camera in the app.** The camera button on Recent, video mode, Takes, Settings → Camera, the purpose strings, the crawl's stand-in camera | a take recorded in Tonalité develops on the phone as it did in OpenGateLab, and the crawl passes |
 | 7 | **Uploads.** The background queue (pieces cut into temporary files for a background `URLSession`), `mosaic.json` first, a 409 resumed, a 422 sent again once, the marks, Free up space; against `/api/device/footage/…` (built) and `/api/device/video/take` (ONE-SERVER.md step 7) | a take of several gigabytes reaches the videos folder with the app closed, survives a lost network, and reads "Phone and server" |
 | 8 | **Develop on my server.** Settings → Develop: on this phone, on my server, or ask; progress; Save to Photos from the server's `developed-full.mov` (ONE-SERVER.md step 8) | the full-size take comes back to the phone, sorted next to its mosaic on the server |
@@ -211,7 +232,7 @@ module (tonality-editor #37 and #38 are merged; deploying them is the owner's).
 - **The App Store app grows.** A camera and 27,000 lines of generated Metal. The lab stays out of it, and the kernels
   are compiled when first used.
 - **Two rendering rules in one app.** Clear while they stay in separate targets (`Render` hand-written with
-  references; `Kernels` generated), and held together by the parity checks. The open question settles the long term.
+  references; `Kernels` generated), and held together by the parity checks. Step 5b's test settles the long term.
 - **Swift 5 code in a Swift 6 package.** Strict concurrency is off in the imported targets until step 9. Nothing new
   depends on their types being `Sendable`.
 - **A lab others build.** Strangers will sign and run it. It must say plainly what it records, and where it puts
@@ -226,9 +247,5 @@ module (tonality-editor #37 and #38 are merged; deploying them is the owner's).
 | 4 | The app's name | **Tonalité** |
 | 5 | The video editor | **Built natively for iPhone, as the photo editor is, with the same math and operations as the web's.** The two must agree on colour and on the renders |
 | 6 | tonality-nle's history | **Brought in**, a piece per pull request, as on the server |
+| 3 | The photo develop: hand-written Metal, or kernels generated from Tonalité's WGSL? | **Tested first**: whether generated kernels are as reliable and fast on the iPhone as hand-written Metal ("Generated against hand-written", step 5b) |
 
-## Still open
-
-| # | Question | Recommended |
-|---|---|---|
-| 3 | The photo develop: keep it hand-written in Metal, held to the web's by evidence, or move it over time to kernels generated from Tonalité's WGSL, as the video editor's are, so the two agree by construction? | **Keep it for now**, and run an A/B of one photo kernel generated against today's, by eye and by ΔE, before deciding |
