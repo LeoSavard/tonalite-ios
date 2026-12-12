@@ -25,7 +25,7 @@
 //             warm as when the plan began), "max" seconds at most (900).
 //   wait      "seconds".
 //   survey, encoder   tests 1 and 3.
-//   depth     the LiDAR's depth on its own (DepthPass.swift), for "seconds" (5); "filtered": true has the system
+//   depth     the LiDAR's depth on its own (NLECapture's DepthPass.swift), for "seconds" (5); "filtered": true has the system
 //             smooth and fill the maps.
 // "settings" (in the plan, then in a step) change RecordSettings from its defaults, not from the settings kept on the
 // phone, field by field as in a run's settings.json; a field the settings do not have stops the plan before it starts.
@@ -307,7 +307,7 @@ final class Autopilot: ObservableObject {
     /// Whether the space a plan needs is free where it records: its estimate, a tenth more, and the takes' reserve.
     static func spaceProblem(_ e: Estimate, _ folder: URL) -> String? {
         let free = Telemetry.freeDisk(folder)
-        guard free >= 0, Double(free) < e.bytes * 1.1 + Double(Record.reserveBytes) else { return nil }
+        guard free >= 0, Double(free) < e.bytes * 1.1 + Double(Recorder.reserveBytes) else { return nil }
         return String(format: "it needs about %.0f GB and %.0f GB is free where it records", e.bytes / 1e9, Double(free) / 1e9)
     }
 
@@ -633,7 +633,7 @@ final class Autopilot: ObservableObject {
     private func record(_ step: [String: Any], _ base: [String: Any]) throws -> URL? {
         guard let lab else { return nil }
         let s = try Self.settings(step, base)
-        return try lab.runNow("record-\(s.tag)") { dir in try Record(dir: dir, settings: s, say: lab.say).run() }
+        return try lab.runNow("record-\(s.tag)") { dir in try Recorder(dir: dir, settings: s, say: lab.say).run() }
     }
 
     private func develop(_ step: [String: Any], _ base: [String: Any]) throws {

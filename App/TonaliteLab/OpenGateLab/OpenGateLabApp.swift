@@ -1,15 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 // Part of Tonalité NLE, by LeoSavard on GitHub.
 //
-// OpenGateLab: a test app for the iPhone 17 Pro. It records the camera's open-gate RAW frames in a form smaller than
-// ProRes RAW (the sensor's mosaic, packed and encoded as HEVC) and develops them on the phone afterwards
-// (docs/research/OPEN-GATE.md). The main screen keeps to what is used: the camera, Develop, Tests (plans that run by
-// themselves, anywhere), Results and Settings, with where the takes go, the space and the phone's state. Takes go to a
-// folder the user picks (an external SSD) or, without one, to the phone.
+// OpenGateLab, becoming Tonalité NLE's iPhone app (docs/APP.md: the owner chose, on 2026-12-12, that this app becomes
+// it). It records the camera's open-gate RAW frames in a form smaller than ProRes RAW (the sensor's mosaic, packed and
+// encoded as HEVC; NLECapture), develops them on the phone afterwards (docs/research/OPEN-GATE.md), and pairs with the
+// owner's server (NLEServer). The main screen keeps to what is used: the camera, the takes, the server and Settings,
+// with where the takes go, the space and the phone's state. The lab (plans that run by themselves, the single tests,
+// their results and the log) is shown when Settings → Lab says so; a plan started from a Mac runs either way. Takes go
+// to a folder the user picks (an external SSD) or, without one, to the phone.
 
 import NLECapture
 import SwiftUI
 import UniformTypeIdentifiers
+
+/// Whether the main screen shows the lab (Settings → Lab).
+enum LabSwitch {
+    static let key = "lab.shown"
+}
 
 @main
 struct OpenGateLabApp: App {
@@ -20,7 +27,7 @@ struct OpenGateLabApp: App {
     @Environment(\.scenePhase) private var phase
     var body: some Scene {
         WindowGroup {
-            // Always dark, on the style guide's neutral greys, with its one blue for what is chosen (Style.swift).
+            // Always dark, on the style guide's neutral greys, with its one blue for what is chosen (NLECapture's Style.swift).
             ContentView().environmentObject(lab).environmentObject(settings).environmentObject(autopilot).environmentObject(develop)
                 .preferredColorScheme(.dark)
                 .tint(Color.pick)
@@ -46,6 +53,7 @@ struct ContentView: View {
     @State private var picking = false
     @State private var camera = false
     @State private var problem: String?
+    @AppStorage(LabSwitch.key) private var labShown = false
 
     var body: some View {
         NavigationStack {
@@ -72,13 +80,13 @@ struct ContentView: View {
                         Text(autopilot.queue.isEmpty ? "" : "The \(autopilot.queue.count) plan(s) queued behind it follow.")
                     }
                 }
-                if !autopilot.running, let o = autopilot.outcome {
+                if labShown, !autopilot.running, let o = autopilot.outcome {
                     Section("Last plan") {
                         Text(o).font(.footnote)
                         Button("Dismiss") { autopilot.outcome = nil }
                     }
                 }
-                if !autopilot.queue.isEmpty { QueueSection(problem: $problem) }
+                if labShown || autopilot.running, !autopilot.queue.isEmpty { QueueSection(problem: $problem) }
                 if develop.running || !develop.paused.isEmpty {
                     Section("Developing") {
                         Text(develop.line).font(.footnote.monospacedDigit())
@@ -98,18 +106,23 @@ struct ContentView: View {
                                     deleteMosaic: settings.record.deleteMosaicAfterDevelop, blocked: lab.busy)
                             .neutralList()
                     } label: {
-                        Label(develop.takes.isEmpty ? "Develop" : "Develop (\(develop.takes.count) waiting)", systemImage: "wand.and.stars")
+                        Label(develop.takes.isEmpty ? "Takes" : "Takes (\(develop.takes.count) to develop)", systemImage: "film.stack")
                     }
-                    NavigationLink { TestsView() } label: { Label("Tests", systemImage: "checklist") }
-                    NavigationLink { ResultsView() } label: { Label("Results", systemImage: "doc.text.magnifyingglass") }
+                    NavigationLink { ServerView().neutralList() } label: { Label("Your server", systemImage: "server.rack") }
                     NavigationLink { SettingsView() } label: { Label("Settings", systemImage: "gearshape") }
                         .disabled(lab.busy)
                 } footer: {
                     Text(settings.record.summary)
                 }
-                Section {
-                    Text(lastLines).font(.system(.caption, design: .monospaced)).foregroundStyle(Color.muted)
-                    NavigationLink("The whole log") { LogView() }
+                if labShown {
+                    Section {
+                        NavigationLink { TestsView() } label: { Label("Tests", systemImage: "checklist") }
+                        NavigationLink { ResultsView() } label: { Label("Results", systemImage: "doc.text.magnifyingglass") }
+                        Text(lastLines).font(.system(.caption, design: .monospaced)).foregroundStyle(Color.muted)
+                        NavigationLink("The whole log") { LogView() }
+                    } header: {
+                        Text("Lab")
+                    }
                 }
                 }
                 .listRowBackground(Color.panel)
@@ -118,7 +131,7 @@ struct ContentView: View {
             .navigationTitle("OpenGateLab")
             .cannotStartAlert($problem)
             .fullScreenCover(isPresented: $camera, onDismiss: { develop.refresh(in: lab.outputFolder) }) {
-                CameraView().environmentObject(lab).environmentObject(settings)
+                CameraView(lab: lab, settingsSheet: { AnyView(SettingsView(inCamera: true)) }).environmentObject(settings)
             }
             .fileImporter(isPresented: $picking, allowedContentTypes: [.folder]) { result in
                 if case .success(let url) = result { lab.setOutput(url) }
@@ -131,7 +144,8 @@ struct ContentView: View {
         }
         // The autopilot's camera screens, from wherever the user is in the app.
         .fullScreenCover(item: $autopilot.camera) { script in
-            CameraView(script: script).id(script.id).environmentObject(lab).environmentObject(settings)
+            CameraView(lab: lab, script: script, settingsSheet: { AnyView(SettingsView(inCamera: true)) })
+                .id(script.id).environmentObject(settings)
         }
     }
 
@@ -140,7 +154,7 @@ struct ContentView: View {
         let free = Telemetry.freeDisk(lab.outputFolder)
         let s = settings.record
         let rate = Double(s.capture == .mosaic ? s.mosaicBitsPerSecond : s.movie.bitsPerSecond) / 8
-        let minutes = max(0, Double(free - Record.reserveBytes)) / rate / 60
+        let minutes = max(0, Double(free - Recorder.reserveBytes)) / rate / 60
         let battery = UIDevice.current.batteryLevel, state = UIDevice.current.batteryState
         return VStack(alignment: .leading, spacing: 4) {
             Text(lab.outputDescription).font(.footnote)

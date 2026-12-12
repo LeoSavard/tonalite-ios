@@ -185,7 +185,7 @@ final class Lab: ObservableObject {
 
     func record(_ settings: RecordSettings) {
         run("record-\(settings.tag)") { dir in
-            try Record(dir: dir, settings: settings, say: self.say).run()
+            try Recorder(dir: dir, settings: settings, say: self.say).run()
         }
     }
 
@@ -207,7 +207,7 @@ final class Lab: ObservableObject {
                 let take = try self.runFolder(String(format: "%02d-%@", i + 1, name), in: dir)
                 self.say("== take \(i + 1)/\(takes.count): \(name) → \(take.lastPathComponent)")
                 do {
-                    try Record(dir: take, settings: settings, say: self.say).run()
+                    try Recorder(dir: take, settings: settings, say: self.say).run()
                     results.append(["take": take.lastPathComponent, "name": name, "result": "done"])
                 } catch {
                     self.say("take \(name) FAILED: \(error)")
@@ -243,10 +243,5 @@ final class Lab: ObservableObject {
     }
 }
 
-/// JSON helpers: anything Core Foundation hands back, made writable.
-func fourcc(_ v: OSType) -> String {
-    let b = [24, 16, 8, 0].map { UInt8((v >> UInt32($0)) & 0xff) }
-    return b.allSatisfy({ $0 >= 32 && $0 < 127 }) ? String(bytes: b, encoding: .ascii)! : String(v)
-}
-
-func fourccCode(_ s: String) -> OSType { s.utf8.reduce(0) { ($0 << 8) | OSType($1) } }
+/// The camera screen's sessions go in the lab's run folders, and what it says into the lab's log.
+extension Lab: CameraHost {}

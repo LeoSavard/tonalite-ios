@@ -164,8 +164,8 @@ stays on the phone, as today.
 |---|---|---|
 | 1 | This plan | the owner has read it and answered the questions below |
 | 2 | Tonalité's devices module and the footage intake: #37 and #38, opened 2026-12-12 | merged into Tonalité's main |
-| 3 | The recorder and the camera screen into `NLECapture` (CAPTURE.md, step 4); the lab's screens behind Settings → Lab | the app opens on the camera and Takes; the plans run on the phone as before |
-| 4 | `NLEServer`: pairing, the Keychain, capabilities; Server → Pair | the phone pairs with the server and shows its capabilities |
+| 3 | The recorder and the camera screen into `NLECapture` (CAPTURE.md, step 4); the lab's screens behind Settings → Lab. **Written 2026-12-12**: moved, not yet split (CAPTURE.md, "The recorder") | the app opens on the camera and Takes; the plans run on the phone as before |
+| 4 | `NLEServer`: pairing, the Keychain, capabilities; Your server → Scan the server's code. **Written 2026-12-12**; its requests tested against a stand-in server | the phone pairs with the server and shows its capabilities |
 | 5 | The upload queue, in the background, with the marks of where each file is, and "Free up space" | a take of several gigabytes reaches the videos folder with the app closed, survives a lost network, and is marked "Phone and server" |
 | 6 | `nle serve`: the videos folder as a root, the token checked with Tonalité, the take's status for the phone | a take uploaded from the phone plays in `nle serve`'s page |
 | 7 | The develop on the server (CAPTURE.md, step 6: feature `capture`), `developed-full.mov` beside the mosaic, with progress for the phone | Develop → On my server gives the full-size take back, sorted next to its mosaic |

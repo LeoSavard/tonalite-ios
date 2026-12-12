@@ -11,6 +11,7 @@
 		0A0000000000000000000014 /* NLEVideo in Frameworks */ = {isa = PBXBuildFile; productRef = 0A0000000000000000000013 /* NLEVideo */; };
 		0A0000000000000000000016 /* TonalityRaw in Frameworks */ = {isa = PBXBuildFile; productRef = 0A0000000000000000000015 /* TonalityRaw */; };
 		0A0000000000000000000018 /* TonalityMetal in Frameworks */ = {isa = PBXBuildFile; productRef = 0A0000000000000000000017 /* TonalityMetal */; };
+		0A000000000000000000001A /* NLEServer in Frameworks */ = {isa = PBXBuildFile; productRef = 0A0000000000000000000019 /* NLEServer */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -30,6 +31,7 @@
 				0A0000000000000000000014 /* NLEVideo in Frameworks */,
 				0A0000000000000000000016 /* TonalityRaw in Frameworks */,
 				0A0000000000000000000018 /* TonalityMetal in Frameworks */,
+				0A000000000000000000001A /* NLEServer in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -76,6 +78,7 @@
 				0A0000000000000000000013 /* NLEVideo */,
 				0A0000000000000000000015 /* TonalityRaw */,
 				0A0000000000000000000017 /* TonalityMetal */,
+				0A0000000000000000000019 /* NLEServer */,
 			);
 			productName = OpenGateLab;
 			productReference = 0A0000000000000000000001 /* OpenGateLab.app */;
@@ -180,8 +183,9 @@
 				INFOPLIST_FILE = Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = OpenGateLab;
 				INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace = YES;
-				INFOPLIST_KEY_NSCameraUsageDescription = "OpenGateLab records test frames from the camera.";
-				INFOPLIST_KEY_NSMicrophoneUsageDescription = "OpenGateLab records sound with its test movies.";
+				INFOPLIST_KEY_NSCameraUsageDescription = "OpenGateLab records your takes from the camera, and reads your server's pairing code.";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "OpenGateLab reaches your own server on your network, once you pair it.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "OpenGateLab records sound with your takes.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
@@ -205,8 +209,9 @@
 				INFOPLIST_FILE = Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = OpenGateLab;
 				INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace = YES;
-				INFOPLIST_KEY_NSCameraUsageDescription = "OpenGateLab records test frames from the camera.";
-				INFOPLIST_KEY_NSMicrophoneUsageDescription = "OpenGateLab records sound with its test movies.";
+				INFOPLIST_KEY_NSCameraUsageDescription = "OpenGateLab records your takes from the camera, and reads your server's pairing code.";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "OpenGateLab reaches your own server on your network, once you pair it.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "OpenGateLab records sound with your takes.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
@@ -267,6 +272,10 @@
 		0A0000000000000000000017 /* TonalityMetal */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = TonalityMetal;
+		};
+		0A0000000000000000000019 /* NLEServer */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = NLEServer;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};
