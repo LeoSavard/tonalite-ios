@@ -370,6 +370,27 @@ public final class MosaicDevelop {
             && !fm.fileExists(atPath: take.appendingPathComponent(outputName).path)
     }
 
+    /// The movies a take may hold, developed on the phone: afterwards, beside the mosaic, or while recording.
+    public static let filmNames = [outputName, "developed-half.mov", "opengate.mov"]
+
+    /// Every developed movie under `folder`, three folders deep at most, the newest first.
+    public static func films(in folder: URL) -> [URL] {
+        var out: [(URL, Date)] = []
+        func scan(_ dir: URL, depth: Int) {
+            guard depth <= 3, let items = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.isDirectoryKey, .contentModificationDateKey]) else { return }
+            for u in items {
+                let v = try? u.resourceValues(forKeys: [.isDirectoryKey, .contentModificationDateKey])
+                if v?.isDirectory == true {
+                    if u.lastPathComponent != partialName { scan(u, depth: depth + 1) }
+                } else if filmNames.contains(u.lastPathComponent) {
+                    out.append((u, v?.contentModificationDate ?? .distantPast))
+                }
+            }
+        }
+        scan(folder, depth: 0)
+        return out.sorted { $0.1 > $1.1 }.map(\.0)
+    }
+
     /// Every take under `folder`, three folders deep at most, whose mosaic is not developed yet, oldest first.
     public static func undeveloped(in folder: URL) -> [URL] {
         var out: [URL] = []
@@ -641,6 +662,9 @@ public final class MosaicDevelop {
         let joinStart = Date()
         try Self.join(done, in: dir, sound: layout.playsAt == layout.fps ? audioTrack : nil, rate: (layout.fps, layout.playsAt), to: final)
         let joinSeconds = Date().timeIntervalSince(joinStart)
+        // The movie must be there before the segments go: else the take keeps them, to be joined again.
+        let finalBytes = (try? final.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+        guard finalBytes > 0 else { throw SetupError("\(Self.outputName) is missing after the segments were joined; the segments are kept") }
         try? fm.removeItem(at: dir)
 
         let seconds = Date().timeIntervalSince(t0)

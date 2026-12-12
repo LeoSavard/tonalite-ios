@@ -29,6 +29,8 @@ public final class DevelopQueue: ObservableObject {
 
     /// The takes under the folder last searched whose mosaic is not developed yet.
     @Published public private(set) var takes: [URL] = []
+    /// The developed movies under the folder last searched, the newest first.
+    @Published public private(set) var films: [URL] = []
     @Published public private(set) var running = false
     /// What it is doing, for the screen.
     @Published public private(set) var line = ""
@@ -96,8 +98,8 @@ public final class DevelopQueue: ObservableObject {
     public func refresh(in folder: URL) {
         self.folder = folder
         work.async {
-            let found = MosaicDevelop.undeveloped(in: folder)
-            DispatchQueue.main.async { self.takes = found }
+            let found = MosaicDevelop.undeveloped(in: folder), films = MosaicDevelop.films(in: folder)
+            DispatchQueue.main.async { (self.takes, self.films) = (found, films) }
         }
     }
 
@@ -275,6 +277,9 @@ public final class DevelopQueue: ObservableObject {
                 if let path { editJob { $0.takes.removeAll { $0 == path }; $0.starts[path] = nil } }
                 say(String(format: "%@ developed: %d frames in %.0f s (%.1f fps), %d in the background",
                            name, stats["frames"] as? Int ?? 0, Date().timeIntervalSince(t0), stats["framesPerSecond"] as? Double ?? 0, framesInBackground))
+                let film = take.appendingPathComponent(MosaicDevelop.outputName)
+                let bytes = (try? film.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+                say(String(format: "the movie: %@, %.0f MB", folder.map { Self.relative(film, to: $0) } ?? film.path, Double(bytes) / 1e6))
                 before += develop.frames.count
             } catch MosaicDevelop.Stop.cancelled where lock.withLock({ expired }) {
                 // The system ended the background task: this take and the rest go on when the app is back.
@@ -308,8 +313,10 @@ public final class DevelopQueue: ObservableObject {
         }
         task?.setTaskCompleted(success: ok)
         let found = folder.map { MosaicDevelop.undeveloped(in: $0) } ?? []
+        let films = folder.map { MosaicDevelop.films(in: $0) } ?? []
         DispatchQueue.main.async { [self] in
             running = false
+            self.films = films
             paused = refused
             line = refused.isEmpty ? (ok ? "done" : "stopped") : "\(refused.count) take(s) wait for the app to come back"
             fraction = refused.isEmpty && ok ? 1 : fraction
@@ -369,6 +376,25 @@ public struct DevelopView: View {
             } footer: {
                 Text(footer)
             }
+            Section {
+                if queue.films.isEmpty { Text("None").foregroundStyle(.secondary) }
+                ForEach(queue.films, id: \.self) { film in
+                    HStack {
+                        VStack(alignment: .leading) {
+                            Text(film.deletingLastPathComponent().deletingLastPathComponent().lastPathComponent + "/"
+                                 + film.deletingLastPathComponent().lastPathComponent).font(.footnote)
+                            Text(Self.describe(film)).font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        ShareLink(item: film) { Image(systemName: "square.and.arrow.up") }
+                    }
+                }
+            } header: {
+                Text("Developed")
+            } footer: {
+                Text("Each movie is in its take's folder, in the Files app (\(Self.place(folder))). Share: save it to "
+                     + "Photos, AirDrop it, or copy it elsewhere.")
+            }
             Section("Not developed yet") {
                 if queue.takes.isEmpty { Text("None").foregroundStyle(.secondary) }
                 ForEach(queue.takes, id: \.self) { take in
@@ -390,6 +416,21 @@ public struct DevelopView: View {
         .navigationTitle("Develop")
         .onAppear { queue.refresh(in: folder) }
         .refreshable { queue.refresh(in: folder) }
+    }
+
+    /// A movie's name, size and date, for the list.
+    private static func describe(_ film: URL) -> String {
+        let v = try? film.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+        let mb = Double(v?.fileSize ?? 0) / 1e6
+        let when = v?.contentModificationDate.map { $0.formatted(date: .abbreviated, time: .shortened) } ?? ""
+        return film.lastPathComponent + " · " + (mb >= 1000 ? String(format: "%.1f GB", mb / 1000) : String(format: "%.0f MB", mb)) + " · " + when
+    }
+
+    /// Where the takes are, as the Files app names it.
+    private static func place(_ folder: URL) -> String {
+        let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        return folder.standardizedFileURL == documents.standardizedFileURL
+            ? "On My iPhone, OpenGateLab" : "the folder \(folder.lastPathComponent)"
     }
 }
 #endif
