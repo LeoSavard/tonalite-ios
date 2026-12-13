@@ -75,4 +75,5 @@ exposes there.
   then refined on the pictures themselves; a later step, in Tonalité's engine.
 - **Sending shots** to the paired server: the footage intake files into the videos folder; photos belong in the
   server's photos folder. Where they go is the owner's call, with tonality-editor (docs/ONE-SERVER.md).
-- **The shader comparison** (docs/ONE-APP.md, step 5b) on these DNGs: full-sensor frames, high resolution.
+- **The shader comparison** (docs/ONE-APP.md, step 5b) on these DNGs: full-sensor frames, high resolution. The
+  plan: docs/SHADER-COMPARISON.md.
