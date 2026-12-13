@@ -227,3 +227,10 @@ private func grey(_ w: Int, _ h: Int, level: Float = 0.18, black: Float = 256, w
     #expect(image.extent.width >= 250)
     #endif
 }
+
+@Test func theOtherLensesPatternIsTheMainCamerasInTheBuffer() {
+    // 0 is what the ultra-wide and telephoto say; their buffers read as BGGR (docs/PHOTO-MODE.md).
+    #expect(ShotWriter.pattern(bayer: 3) == [2, 1, 1, 0])
+    #expect(ShotWriter.pattern(bayer: 0) == [2, 1, 1, 0])
+    #expect(ShotWriter.pattern(bayer: 1) == nil && ShotWriter.pattern(bayer: 2) == nil, "unseen: refused")
+}

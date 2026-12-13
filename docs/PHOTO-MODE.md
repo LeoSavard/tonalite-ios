@@ -12,8 +12,9 @@ Tonalité):
 
 - `<yyyyMMdd-HHmmss>-main.dng`: the main camera's frame, the sensor's whole mosaic as the camera gave it, and the
   LiDAR's depth map inside it.
-- `<yyyyMMdd-HHmmss>-ultraWide.dng`, `…-telephoto.dng`: with Three cameras, the other cameras' frames of the same
-  moment. The telephoto's is the detailed centre, the ultra wide's the context around it.
+- `<yyyyMMdd-HHmmss>-ultraWide.dng`, `…-telephoto.dng`: with Three cameras, the other cameras' frames, of the same
+  moment where the phone runs them together, else each just after (below, "On the iPhone 17 Pro"). The telephoto's
+  is the detailed centre, the ultra wide's the context around it.
 - `shot.json` (`Still/Shot.swift`): when, how the frames were matched in time (`single`, `synchronised` when every
   frame is within a millisecond of the main camera's, else `nearest`), and for each camera its frame's size and time,
   exposure, ISO, lens position, focal length, its intrinsic matrix for the frame, and where it sits against the main
@@ -31,9 +32,12 @@ Tonalité's own linear DNG writer (tonality-editor's `crates/raw/src/dng_write.r
   `CalibrationIlluminant1` D65; `AsShotNeutral` 1, 1, 1, as the frames come white-balanced; `BaselineExposure` =
   log₂ of the frame's gain, what the camera would multiply by for a normal exposure) and the orientation the phone
   was held in.
-- Sub-IFD 1: the mosaic, 16-bit, uncompressed, CFA BGGR, `BlackLevel` and `WhiteLevel` as the frame says.
+- Sub-IFD 1: the mosaic, 16-bit, uncompressed, CFA BGGR (`ShotWriter.pattern`), `BlackLevel` and `WhiteLevel` as the
+  frame says. No lens shading correction: 'btp2' is the sensor before it, and the ultra wide's corners are far darker
+  than its centre (a vignette opcode, measured per lens, is for later).
 - Sub-IFD 2 (the main camera's only): the depth map, 16-bit, `NewSubfileType` 8, `PhotometricInterpretation` Depth,
-  linear, metres, `DepthNear` and `DepthFar` its nearest and furthest, measured along the optical axis.
+  linear, metres, measured along the optical axis. 0 is nothing measured; `DepthNear` is one step below the nearest
+  depth measured, so that a measurement is never 0, and `DepthFar` the furthest.
 
 Core Image's `CIRAWFilter` reads it (the tests decode a neutral grey and check it stays neutral), so it opens in the
 editor as any RAW does.
@@ -42,8 +46,13 @@ editor as any RAW does.
 
 `Capture/StillCamera.swift`. Each camera runs its largest 'btp2' format, the same frames a take records, at the
 highest rate up to 30 they all hold; where the phone says three cameras cost too much (`hardwareCost`,
-`systemPressureCost`), a lower rate, then smaller formats for the ultra wide and telephoto, then the main camera alone,
-with a note. The shutter keeps the first frame each camera gives after it is pressed.
+`systemPressureCost`), a lower rate, then smaller formats for the ultra wide and telephoto, then for the main camera
+too, each try's formats and cost in the note. Where no 'btp2' format may run beside another camera at all, the main
+camera runs alone and the shutter takes the ultra wide and the telephoto **each alone just after**, at the main
+camera's exposure time and ISO (within what each holds): the full mosaic of every lens, not of one moment. The
+shutter keeps the first frame each camera gives after it is pressed. With one camera, the exposure may stretch to
+1/15 s in the dark (the preview slows to 15 frames a second) rather than the ISO climbing; several cameras keep one
+fixed rate.
 
 The depth, the first way the phone allows:
 
@@ -53,9 +62,27 @@ The depth, the first way the phone allows:
 3. **Just after**: the LiDAR camera alone, the cameras' session stopped for it, a second or so after the frames
    (the scanner's fourth map is kept: the first are thin). For a still scene, the same depth.
 
-Which way each phone allows is what the first shots on the owner's iPhone will tell: the notes in `shot.json` say
-what was asked, what ran and why. The recorder found that the LiDAR camera sees through the main camera's lens
-(Recorder.swift, `lidarPlan`), so the third is expected with the main camera.
+The notes in `shot.json` say what was asked, what ran and why.
+
+### On the iPhone 17 Pro (2026-12-13, `App/TonaliteCrawl/PhotoOnPhone.swift`)
+
+The UI test shoots three times on the phone (main and depth; three cameras and depth; three cameras alone) and prints
+what each shot's notes say. What it found:
+
+- **Main camera**: 4224 × 3024 'btp2' at 30 a second (the binned open gate: no 48 MP 'btp2' format), the frame 10–33 ms
+  after the shutter. In a dim room, 1/15 s at ISO 1600–2500 with the 1/15 s floor; 1/30 s at ISO 3200 without.
+- **Depth**: just after (way 3), 320 × 240, about 0.6 s after the main camera's frame. The LiDAR camera gives no
+  'btp2' frames and runs beside none of the cameras in 'btp2'.
+- **Three cameras**: no 'btp2' format of any lens may run beside another camera (`isMultiCamSupported`: main 0 of 3,
+  ultra wide 0 of 2, telephoto 0 of 2), at any rate. The triple camera's photo output does give each lens's photo of
+  one moment (`isVirtualDeviceConstituentPhotoDeliverySupported`), but processed only: no Bayer RAW, no ProRAW for
+  them. So each lens alone just after: the ultra wide 0.85 s and the telephoto 1.55 s after the main camera's frame
+  (1.8 s and 2.9 s with the depth first), each 4224 × 3024. Each lens starting alone is most of that time.
+- **The ultra wide's and telephoto's pattern**: their frames say `ProResRAW_BayerPattern` 0, the main camera's 3. Read
+  as RGGB, a white wall comes out blue (sRGB 114, 124, 131) where the main camera's is warm (104, 102, 97); read as
+  BGGR it agrees (125, 119, 102), and the raw values' order on the wall (the first sensel lowest, the fourth highest)
+  is the main camera's. So 0 is BGGR in the buffer, likely an RGGB sensor turned half a turn. A colour chart under
+  daylight should confirm it.
 
 The simulator has no camera: its shutter writes a made-up chart (`Still/TestChart.swift`: colour patches and a grey
 ramp, mosaicked as the phone's sensor is, the ultra wide's twice as wide and the telephoto's three times closer, a depth
@@ -69,8 +96,12 @@ exposes there.
 
 ## Next
 
-- **The first shots on the iPhone**, with the owner's go-ahead: which depth way, the formats and their cost, the
-  frames' spread in time, and the DNG in the editor against the same scene from the Camera app.
+- **Three cameras of one moment**: not in 'btp2' on this phone (above). The choice is the owner's: each lens's full
+  mosaic a second apart (now), or the three of one moment processed (the triple camera's photos, or processed video
+  formats that run together), the main camera's mosaic kept in both.
+- **Faster lenses after**: each lens's session prepared before the shutter, to bring 0.85 s and 1.55 s down.
+- **A colour chart** in daylight through each lens, to confirm the ultra wide's and telephoto's pattern, and the DNG
+  in the editor against the same scene from the Camera app.
 - **The centre and its context**: the telephoto's frame placed in the ultra wide's with the intrinsics and `fromMain`,
   then refined on the pictures themselves; a later step, in Tonalité's engine.
 - **Sending shots** to the paired server: the footage intake files into the videos folder; photos belong in the

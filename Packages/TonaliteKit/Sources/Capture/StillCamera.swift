@@ -63,6 +63,9 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     private var pending: Pending?
     private var running = false
 
+    /// The cameras shot each alone after the main one, where the phone runs no two 'btp2' cameras together.
+    private var lensesAfter: [CaptureCamera] = []
+
     private struct Pending {
         var after: Double
         var wantsDepth: Bool
@@ -184,6 +187,17 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
             }
         }
         if let lastError { throw lastError }
+        // Three cameras the phone will not run together: the others each alone, right after the main camera's frame.
+        lensesAfter = []
+        if options.threeCameras, cameras == [.main] {
+            lensesAfter = [CaptureCamera.ultraWide, .telephoto].filter { c in
+                devices[c].map { !Self.rawFormats($0, multi: false).isEmpty } ?? false
+            }
+            if !lensesAfter.isEmpty {
+                notes.append("three cameras: " + lensesAfter.map(\.label).joined(separator: " and ")
+                             + " each alone just after the main camera, at its exposure")
+            }
+        }
         say("photo: " + cameras.map(\.label).joined(separator: ", ") + "; depth " + way.rawValue)
         let main = devices[.main]!
         rotation = AVCaptureDevice.RotationCoordinator(device: main, previewLayer: nil)
@@ -471,8 +485,19 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
                 shotNotes.append("depth: \((error as NSError).localizedDescription)")
             }
         }
-        // Where each camera sits against the main one.
         var frames = cameras.compactMap { p.frames[$0] }
+        if !lensesAfter.isEmpty, let main = frames.first {
+            session.stopRunning()
+            for c in lensesAfter {
+                do {
+                    frames.append(try lensAlone(c, exposure: main.camera))
+                } catch {
+                    shotNotes.append("\(c.label): \((error as NSError).localizedDescription)")
+                }
+            }
+            session.startRunning()
+        }
+        // Where each camera sits against the main one.
         if let main = devices[.main] {
             for i in frames.indices where frames[i].camera.name != CaptureCamera.main.rawValue {
                 guard let c = CaptureCamera(rawValue: frames[i].camera.name), let dev = devices[c],
@@ -532,7 +557,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         var attachments = (CVBufferCopyAttachments(pb, .shouldPropagate) as? [String: Any]) ?? [:]
         for (k, v) in (CVBufferCopyAttachments(pb, .shouldNotPropagate) as? [String: Any]) ?? [:] { attachments[k] = v }
         let w = CVPixelBufferGetWidth(pb), h = CVPixelBufferGetHeight(pb), bpr = CVPixelBufferGetBytesPerRow(pb)
-        let info = try Btp2Frame(width: w, height: h, bytesPerRow: bpr, attachments: attachments)
+        let info = try Btp2Frame(width: w, height: h, bytesPerRow: bpr, attachments: attachments, stills: true)
         guard let pattern = ShotWriter.pattern(bayer: info.pattern) else { throw err("Bayer pattern \(info.pattern)") }
         CVPixelBufferLockBaseAddress(pb, .readOnly)
         defer { CVPixelBufferUnlockBaseAddress(pb, .readOnly) }
@@ -594,6 +619,83 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     // MARK: Depth alone
 
     /// One map from the LiDAR camera alone: the cameras' session stops for it and starts again after.
+    /// One 'btp2' frame from `camera` alone, at the main camera's exposure where it can hold it. The caller has
+    /// stopped the cameras' session.
+    private func lensAlone(_ camera: CaptureCamera, exposure: Shot.Camera) throws -> ShotWriter.Frame {
+        guard let dev = devices[camera], let format = Self.rawFormats(dev, multi: false).first(where: { Self.holds($0, 30) })
+                ?? Self.rawFormats(dev, multi: false).first else { throw err("no 'btp2' format") }
+        let alone = AVCaptureSession()
+        let out = AVCaptureVideoDataOutput()
+        let catcher = FrameCatcher()
+        alone.beginConfiguration()
+        alone.sessionPreset = .inputPriority
+        let input = try AVCaptureDeviceInput(device: dev)
+        guard alone.canAddInput(input), alone.canAddOutput(out) else {
+            alone.commitConfiguration()
+            throw err("the camera cannot run alone")
+        }
+        alone.addInput(input)
+        alone.addOutput(out)
+        out.alwaysDiscardsLateVideoFrames = true
+        if let conn = out.connection(with: .video) {
+            if conn.isVideoStabilizationSupported { conn.preferredVideoStabilizationMode = .off }
+            if conn.isCameraIntrinsicMatrixDeliverySupported { conn.isCameraIntrinsicMatrixDeliveryEnabled = true }
+        }
+        try dev.lockForConfiguration()
+        dev.activeFormat = format
+        if Self.holds(format, 30) {
+            dev.activeVideoMinFrameDuration = CMTime(value: 1, timescale: 30)
+            dev.activeVideoMaxFrameDuration = CMTime(value: 1, timescale: CMTimeScale(Self.holds(format, Self.slowest) ? Self.slowest : 30))
+        }
+        dev.unlockForConfiguration()
+        alone.commitConfiguration()
+        guard out.availableVideoPixelFormatTypes.contains(Self.btp2) else { throw err("'btp2' not offered") }
+        out.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: Self.btp2]
+        catcher.copy = { [unowned self] pb, sb, t in try self.copyFrame(pb, sb: sb, camera: camera, time: t) }
+        out.setSampleBufferDelegate(catcher, queue: catcher.queue)
+        alone.startRunning()
+        defer {
+            alone.stopRunning()
+            out.setSampleBufferDelegate(nil, queue: nil)
+        }
+        // The main camera's exposure, within what this one holds; the first frame made with it is kept.
+        if let seconds = exposure.exposureSeconds, let iso = exposure.iso, dev.isExposureModeSupported(.custom) {
+            let f = dev.activeFormat
+            let duration = CMTime(seconds: min(max(seconds, f.minExposureDuration.seconds), f.maxExposureDuration.seconds),
+                                  preferredTimescale: 1_000_000)
+            let speed = min(max(Float(iso), f.minISO), f.maxISO)
+            try dev.lockForConfiguration()
+            dev.setExposureModeCustom(duration: duration, iso: speed) { sync in
+                catcher.queue.async { catcher.after = CMTimeGetSeconds(sync) }
+            }
+            dev.unlockForConfiguration()
+        } else {
+            catcher.queue.async { catcher.after = 0 }
+        }
+        guard catcher.done.wait(timeout: .now() + 3) == .success else { throw err("no frame came alone") }
+        return try catcher.queue.sync { try catcher.result!.get() }
+    }
+
+    private final class FrameCatcher: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, @unchecked Sendable {
+        let queue = DispatchQueue(label: "still.lens")
+        let done = DispatchSemaphore(value: 0)
+        /// The time from which a frame is kept; none until the exposure is set.
+        var after: Double? { didSet { since = 0 } }
+        /// Frames since the exposure was set: the fourth is kept even if its time says otherwise (another clock).
+        var since = 0
+        var copy: ((CVPixelBuffer, CMSampleBuffer, Double) throws -> ShotWriter.Frame)?
+        var result: Result<ShotWriter.Frame, Error>?
+
+        func captureOutput(_ output: AVCaptureOutput, didOutput sb: CMSampleBuffer, from connection: AVCaptureConnection) {
+            let t = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sb))
+            guard result == nil, let after else { return }
+            since += 1
+            guard t >= after || since >= 4, let pb = CMSampleBufferGetImageBuffer(sb), let copy else { return }
+            result = Result { try copy(pb, sb, t) }
+            done.signal()
+        }
+    }
+
     private func depthAlone() throws -> ShotWriter.Depth {
         guard let lidar else { throw err("no LiDAR camera") }
         session.stopRunning()

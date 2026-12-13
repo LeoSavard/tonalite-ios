@@ -89,9 +89,11 @@ public struct Uniform {
 }
 
 /// What was missing to set something up: a device, a buffer, a kernel, a file.
-public struct SetupError: Error, CustomStringConvertible {
+public struct SetupError: LocalizedError, CustomStringConvertible {
     public let description: String
     public init(_ description: String) { self.description = description }
+    /// What `localizedDescription` says, rather than "error 1".
+    public var errorDescription: String? { description }
 }
 
 public final class Kernels {

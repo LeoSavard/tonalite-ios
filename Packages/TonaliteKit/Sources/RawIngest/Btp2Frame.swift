@@ -33,7 +33,9 @@ public struct Btp2Frame {
         ((width - origin.x) / 2 * 2, (height - origin.y) / 2 * 2)
     }
 
-    public init(width: Int, height: Int, bytesPerRow: Int, attachments: [String: Any]) throws {
+    /// `stills`: a still's frame, written as a DNG with its pattern (ShotWriter.pattern), which also takes 0 (the
+    /// ultra-wide's and telephoto's); the video's ingest takes 3 alone.
+    public init(width: Int, height: Int, bytesPerRow: Int, attachments: [String: Any], stills: Bool = false) throws {
         func number(_ key: String) throws -> Float {
             guard let n = attachments[key] as? NSNumber else { throw SetupError("the frame has no \(key)") }
             return n.floatValue
@@ -43,7 +45,7 @@ public struct Btp2Frame {
             throw SetupError("\(width) sensels in \(bytesPerRow) bytes a row is not packed 'btp2'")
         }
         pattern = Int(try number("ProResRAW_BayerPattern"))
-        guard pattern == 3 else { throw SetupError("Bayer pattern \(pattern) has not been checked; only 3 (BGGR) has") }
+        guard pattern == 3 || stills && pattern == 0 else { throw SetupError("Bayer pattern \(pattern) has not been checked; only 3 (BGGR) has") }
         black = try number("ProResRAW_BlackLevel")
         white = try number("ProResRAW_WhiteLevel")
         gain = try number("ProResRAW_GainFactor")

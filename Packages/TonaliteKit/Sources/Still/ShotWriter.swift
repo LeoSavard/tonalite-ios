@@ -40,10 +40,14 @@ public enum ShotWriter {
         public init(map: DepthMap, time: Double) { (self.map, self.time) = (map, time) }
     }
 
-    /// The colour pattern of a 'btp2' frame from its `ProResRAW_BayerPattern`: 3 is BGGR (blue at the first sensel),
-    /// the only one seen and checked (RawIngest's Btp2Frame refuses the others too).
+    /// The colour pattern of a 'btp2' frame's buffer from its `ProResRAW_BayerPattern`, as DNG's CFAPattern (0 red,
+    /// 1 green, 2 blue, from the first sensel along the row). 3, the main camera's, is BGGR. 0, the ultra-wide's and
+    /// the telephoto's on an iPhone 17 Pro, is BGGR in the buffer too: read as RGGB a white wall comes out blue where
+    /// the main camera's is warm, read as BGGR the three lenses agree (2026-12-13, docs/PHOTO-MODE.md). Likely
+    /// RGGB sensors mounted turned half a turn, their frames turned upright. A colour chart should confirm it. The
+    /// others are refused until seen.
     public static func pattern(bayer: Int) -> [UInt8]? {
-        bayer == 3 ? [2, 1, 1, 0] : nil
+        bayer == 3 || bayer == 0 ? [2, 1, 1, 0] : nil
     }
 
     /// Writes the shot into `folder` (made if missing): a DNG for each frame, named by `date` and the camera, the
