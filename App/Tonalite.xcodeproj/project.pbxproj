@@ -16,6 +16,7 @@
 		7A1000000000000000000007 /* History in Frameworks */ = {isa = PBXBuildFile; productRef = 7A1100000000000000000007 /* History */; };
 		7A1000000000000000000008 /* Server in Frameworks */ = {isa = PBXBuildFile; productRef = 7A1100000000000000000008 /* Server */; };
 		7A1000000000000000000009 /* Capture in Frameworks */ = {isa = PBXBuildFile; productRef = 7A1100000000000000000009 /* Capture */; };
+		7A100000000000000000000A /* Still in Frameworks */ = {isa = PBXBuildFile; productRef = 7A110000000000000000000A /* Still */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -61,6 +62,7 @@
 				7A1000000000000000000007 /* History in Frameworks */,
 				7A1000000000000000000008 /* Server in Frameworks */,
 				7A1000000000000000000009 /* Capture in Frameworks */,
+				7A100000000000000000000A /* Still in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -122,6 +124,7 @@
 				7A1100000000000000000007 /* History */,
 				7A1100000000000000000008 /* Server */,
 				7A1100000000000000000009 /* Capture */,
+				7A110000000000000000000A /* Still */,
 			);
 			productName = Tonalite;
 			productReference = 7A2000000000000000000001 /* Tonalite.app */;
@@ -453,6 +456,10 @@
 		7A1100000000000000000009 /* Capture */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = Capture;
+		};
+		7A110000000000000000000A /* Still */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = Still;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

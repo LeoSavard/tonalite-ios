@@ -60,7 +60,10 @@ struct HomeView: View {
                 DevelopQueue.shared.refresh(in: Takes.shared.root)
                 Task { await TakesModel.shared.sendIfAllowed() }
             }) {
-                CameraCover(mode: $cameraMode)
+                CameraCover(mode: $cameraMode) { url in
+                    camera = false
+                    openFile(url)
+                }
             }
             .background(Color.ground)
             .navigationTitle("Tonalité")

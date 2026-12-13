@@ -1,7 +1,7 @@
 // swift-tools-version: 6.2
 // SPDX-License-Identifier: Apache-2.0
 // The engine of Tonalité for iPhone, as packages that build and test without the app.
-// Plain-Swift modules (ColorScience, Develop, Masks, History, Match, Server, Evidence, evidence-check) build on Linux too. Render (Metal), Decode (Core
+// Plain-Swift modules (ColorScience, Develop, Masks, History, Match, Server, Still, Evidence, evidence-check) build on Linux too. Render (Metal), Decode (Core
 // Image) and Library (PhotoKit) need Apple platforms; on Linux their sources compile to nothing (docs/CI.md).
 // The camera's libraries (MetalKernels, RawIngest, Video, Capture, take-develop) came from Tonalité NLE's NLEKit with
 // their history (docs/ONE-APP.md). Their kernels are Tonalité's WGSL translated by naga (tonality-nle's `nle-msl`, to
@@ -26,6 +26,7 @@ let package = Package(
         .library(name: "History", targets: ["History"]),
         .library(name: "Match", targets: ["Match"]),
         .library(name: "Server", targets: ["Server"]),
+        .library(name: "Still", targets: ["Still"]),
         .executable(name: "evidence-check", targets: ["evidence-check"]),
         .library(name: "MetalKernels", targets: ["MetalKernels"]),
         .library(name: "RawIngest", targets: ["RawIngest"]),
@@ -45,6 +46,8 @@ let package = Package(
         .target(name: "History", dependencies: ["Develop", "ColorScience"]),
         .target(name: "Match", dependencies: ["Develop", "ColorScience"]),
         .target(name: "Server"),
+        // Photo mode's files: the sensor's mosaic as a DNG with the LiDAR's depth inside, and the shot's description.
+        .target(name: "Still"),
         .executableTarget(name: "evidence-check", dependencies: ["Evidence"]),
         // Tonalité's WGSL on Metal: the kernels, compiled once each when first used and dispatched by name. Copied as
         // they are: SwiftPM would otherwise build them into one library, where every translation's helpers collide.
@@ -54,7 +57,7 @@ let package = Package(
         // HLG frames, movies, and what a screen shows of them.
         .target(name: "Video", dependencies: ["MetalKernels"], swiftSettings: swift5),
         // The capture module: the sensor's mosaic recorded during a take, and developed later.
-        .target(name: "Capture", dependencies: ["MetalKernels", "RawIngest", "Video"], swiftSettings: swift5),
+        .target(name: "Capture", dependencies: ["MetalKernels", "RawIngest", "Video", "Still"], swiftSettings: swift5),
         // The develop as a Mac command (a take, or 'btp2' frames, to a movie).
         .executableTarget(name: "take-develop", dependencies: ["MetalKernels", "RawIngest", "Video", "Capture"],
                           swiftSettings: swift5),
@@ -65,6 +68,7 @@ let package = Package(
         .testTarget(name: "HistoryTests", dependencies: ["History", "Develop", "ColorScience"]),
         .testTarget(name: "MatchTests", dependencies: ["Match", "Develop", "ColorScience"]),
         .testTarget(name: "ServerTests", dependencies: ["Server"]),
+        .testTarget(name: "StillTests", dependencies: ["Still"]),
         .testTarget(name: "RenderTests", dependencies: ["Render", "Decode", "Export", "Develop", "Masks", "Evidence", "ColorScience"]),
     ],
     swiftLanguageModes: [.v6]

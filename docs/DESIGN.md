@@ -70,14 +70,17 @@ flowchart LR
 | `Masks` | The Swift reference of each mask step: the sky's edge (`SkyMatte`, on the GPU `SkyMatteKernel`) | Started: the sky's edge |
 | `Neural` | Vision requests and Core ML models, producing masks as textures | Not started |
 | `Server` | The user's own Tonalité server: the pairing link, pairing, capabilities, unpairing, and footage (a take's files into the server's videos folder, piece by piece, checked by SHA-256; `FootageQueue`) (plain Foundation, tested on Linux with a stand-in `URLProtocol`) | Started: pairing, footage |
-| `Capture`, `Video`, `MetalKernels`, `RawIngest` | The camera, from Tonalité NLE's NLEKit: the recorder (the sensor's mosaic during a take, in a `.mosaic` file named by when the take began), its screen and controls, the develop after a take; movies; the kernels translated from Tonalité's WGSL; the RAW frame's develop | Imported (docs/ONE-APP.md); in the app since step 6 ("The camera", below) |
+| `Still` | Photo mode's files: the sensor's mosaic as a DNG with the LiDAR's depth inside (`MosaicDNG`, `TIFF`), a shot's description (`Shot`), the frames into a shot's folder (`ShotWriter`), and a made-up chart for where there is no camera (`TestChart`) (plain Swift, tested on Linux; Core Image reads the DNG in the tests on the Mac) | Started: docs/PHOTO-MODE.md |
+| `Capture`, `Video`, `MetalKernels`, `RawIngest` | The camera, from Tonalité NLE's NLEKit: the recorder (the sensor's mosaic during a take, in a `.mosaic` file named by when the take began), photo mode's camera (`StillCamera`), its screen and controls, the develop after a take; movies; the kernels translated from Tonalité's WGSL; the RAW frame's develop | Imported (docs/ONE-APP.md); in the app since step 6 ("The camera", below) |
 
 ## The camera
 
 The phone's own: the web editor has no camera (docs/ONE-APP.md). The button at the bottom right of Recent opens it in
 the mode last used; holding it chooses Photo or Video (`Camera.swift`). Video mode is Capture's camera screen, as
 OpenGateLab had it: each time it opens, a run folder under the app's Documents (`Takes/run-<time>-camera-…`), a take
-folder in it for each take, which the Files app shows (On My iPhone, Tonalité). Photo mode is still to build. Takes
+folder in it for each take, which the Files app shows (On My iPhone, Tonalité). Photo mode (`PhotoCamera.swift`;
+docs/PHOTO-MODE.md) keeps one moment of the sensor's mosaic as a DNG with the LiDAR's depth inside, and with Three
+cameras the ultra wide's and telephoto's frames beside it, in `Shots/shot-<time>/`; the last shot opens in the editor. Takes
 (`TakesView.swift`) develops the takes on the phone (Capture's `DevelopView`, a continued processing task; the GPU in
 the background only for a paid developer team, whose entitlement a personal team can't sign: `App/Signing.xcconfig`) and
 sends them to the paired server, only when asked, into its videos folder by the path the server defines

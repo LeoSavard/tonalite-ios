@@ -305,7 +305,8 @@ final class Crawler {
     }
 
     /// The camera (docs/ONE-APP.md, step 6): Settings → Camera, the camera button in both modes, and Takes. The
-    /// simulator has no camera: video mode is the stand-in camera (Camera.swift), which plays the take dev/crawl made
+    /// simulator has no camera: photo mode's shutter takes a made-up chart (Still's TestChart), opened in the editor;
+    /// video mode is the stand-in camera (Camera.swift), which plays the take dev/crawl made
     /// (TONALITE_STAND_IN_TAKE) and records a copy of it. The take is then opened in Takes and developed on the
     /// simulator's GPU. Never tapped: Delete, Free up space, Share, Save to Photos.
     func camera() {
@@ -324,10 +325,32 @@ final class Crawler {
             let button = app.buttons["camera.open"]
             guard button.waitForExistence(timeout: 3) else { return problem("Camera, photo", "missing", "no camera button on Home") }
             button.press(forDuration: 1.0)
-            if tap("camera.mode.photo", at: "Camera, photo") {
-                look("Camera, photo")
+            guard tap("camera.mode.photo", at: "Camera, photo") else { return }
+            look("Camera, photo")
+            // Three cameras on, a shot (the simulator's is a made-up chart), then it opens in the editor.
+            let three = app.buttons["photo.threeCameras"]
+            let wasOn = three.exists && three.isSelected
+            if !wasOn { tap("photo.threeCameras", at: "Camera, photo") }
+            guard tap("camera.shutter", at: "Camera, photo") else { return }
+            let last = app.buttons["photo.last"]
+            guard last.waitForExistence(timeout: 20) else {
                 tap("camera.close", at: "Camera, photo")
+                return problem("Camera, photo", "shutter", "no shot came")
             }
+            look("Camera, photo, taken")
+            if !wasOn { tap("photo.threeCameras", at: "Camera, photo") }
+            last.tap()
+            guard app.buttons["Back to Tonalité"].waitForExistence(timeout: 20) else {
+                return problem("Camera, photo", "edit", "the shot did not open in the editor")
+            }
+            let histogram = app.descendants(matching: .any)["histogram"]
+            if !(histogram.waitForExistence(timeout: 30) && waitUntil(30, { (histogram.value as? String) != "Nothing counted yet" })) {
+                problem("A shot in the editor", "open", app.staticTexts["Can’t open this photo"].exists
+                        ? "Can’t open this photo" : "no picture within 30 s")
+            }
+            look("A shot in the editor", audit: false)
+            tap("Back to Tonalité", at: "A shot in the editor")
+            if !button.waitForExistence(timeout: 5) { problem("Camera, photo", "navigation", "Home did not come back") }
         }
         let standIn = !(ProcessInfo.processInfo.environment["TONALITE_STAND_IN_TAKE"] ?? "").isEmpty
         step("Camera, video") {

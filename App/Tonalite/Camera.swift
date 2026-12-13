@@ -4,8 +4,8 @@
 // gave OpenGateLab (designed for the worst case: the phone hot, on its charger, a long take). The button at the bottom
 // right of Recent opens it in the mode last used; holding the button chooses Photo or Video. Video mode is Capture's
 // camera screen (from Tonalité NLE's OpenGateLab): it records the sensor's mosaic into a take under Documents/Takes,
-// which the Files app shows (On My iPhone, Tonalité), and Takes develops and sends. Photo mode is still to build
-// (tonality-nle's CAPTURE.md, "Pictures").
+// which the Files app shows (On My iPhone, Tonalité), and Takes develops and sends. Photo mode keeps the sensor's
+// mosaic of one moment as a DNG, the LiDAR's depth inside it (PhotoCamera.swift, docs/PHOTO-MODE.md).
 
 import AVKit
 import Capture
@@ -103,6 +103,8 @@ enum CameraSettings {
 /// The camera, full screen, in the mode chosen.
 struct CameraCover: View {
     @Binding var mode: CameraMode
+    /// Opens a photo just taken in the editor.
+    let edit: (URL) -> Void
 
     var body: some View {
         switch mode {
@@ -114,37 +116,8 @@ struct CameraCover: View {
                 .environmentObject(CameraSettings.store)
             #endif
         case .photo:
-            PhotoModeView(mode: $mode)
+            PhotoModeView(mode: $mode, edit: edit)
         }
-    }
-}
-
-/// Photo mode, until it is built: says so, and offers video.
-private struct PhotoModeView: View {
-    @Binding var mode: CameraMode
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        VStack(spacing: 16) {
-            HStack {
-                Spacer()
-                Button { dismiss() } label: { Image(systemName: "xmark").frame(width: 44, height: 44) }
-                    .accessibilityLabel("Close")
-                    .accessibilityIdentifier("camera.close")
-            }
-            Spacer()
-            Image(systemName: "camera").font(.largeTitle).foregroundStyle(Color.fg2)
-            Text("Photo mode is still to come: a RAW photo from the camera, opened in the editor. Video mode records today.")
-                .font(.subheadline).foregroundStyle(Color.fg2).multilineTextAlignment(.center)
-            Button { mode = .video } label: { Text("Video").padding(.horizontal, 12) }
-                .buttonStyle(ControlButtonStyle(tone: .primary)) // the app's (Capture has its own of the same name)
-                .accessibilityIdentifier("camera.mode.video")
-            Spacer()
-        }
-        .padding(16)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color.ground)
-        .foregroundStyle(Color.fg)
     }
 }
 

@@ -1,0 +1,227 @@
+// SPDX-License-Identifier: Apache-2.0
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+// Photo mode's DNG, read back: by a small TIFF reader here (on Linux too), and on Apple platforms by Core Image's
+// own RAW decoder, an independent reader, which must see a neutral grey where the mosaic is one.
+
+import Foundation
+import Testing
+@testable import Still
+#if canImport(CoreImage)
+import CoreImage
+#endif
+
+/// A TIFF's directories, as a reader finds them: enough to check what the writer wrote.
+private struct Reader {
+    let d: [UInt8]
+    init(_ data: Data) { d = Array(data) }
+
+    func u16(_ at: Int) -> Int { Int(d[at]) | Int(d[at + 1]) << 8 }
+    func u32(_ at: Int) -> Int { u16(at) | u16(at + 2) << 16 }
+
+    struct Field { let kind: Int; let count: Int; let at: Int }
+
+    func ifd(_ at: Int) -> [Int: Field] {
+        var out: [Int: Field] = [:]
+        for k in 0..<u16(at) {
+            let e = at + 2 + 12 * k
+            let (kind, count) = (u16(e + 2), u32(e + 4))
+            let size = [1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 10: 8][kind]! * count
+            out[u16(e)] = Field(kind: kind, count: count, at: size <= 4 ? e + 8 : u32(e + 8))
+        }
+        return out
+    }
+
+    func ints(_ f: Field?) -> [Int] {
+        guard let f else { return [] }
+        return (0..<f.count).map { i in
+            switch f.kind {
+            case 1: Int(d[f.at + i])
+            case 3: u16(f.at + 2 * i)
+            default: u32(f.at + 4 * i)
+            }
+        }
+    }
+
+    func rationals(_ f: Field?) -> [Double] {
+        guard let f else { return [] }
+        return (0..<f.count).map { i in
+            let (n, den) = (u32(f.at + 8 * i), u32(f.at + 8 * i + 4))
+            return f.kind == 10 ? Double(Int32(truncatingIfNeeded: n)) / Double(Int32(truncatingIfNeeded: den)) : Double(n) / Double(den)
+        }
+    }
+}
+
+/// A mosaic of one grey, as a white-balanced sensor sees it: every sensel the same.
+private func grey(_ w: Int, _ h: Int, level: Float = 0.18, black: Float = 256, white: Float = 4095) -> MosaicDNG {
+    let v = UInt16((black + level * (white - black)).rounded())
+    var m = MosaicDNG(width: w, height: h, sensels: [UInt16](repeating: v, count: w * h), pattern: [2, 1, 1, 0],
+                      black: black, white: white,
+                      cameraToXYZ: [0.4124, 0.3576, 0.1805, 0.2126, 0.7152, 0.0722, 0.0193, 0.1192, 0.9505])
+    m.dateTime = "2026:12:13 10:15:30"
+    return m
+}
+
+@Test func btp2UnpacksAsTheSensorPacks() {
+    let w = 16, h = 3
+    let sensels = (0..<(w * h)).map { UInt16(($0 * 2731) % 4096) }
+    let packed = Btp2.pack(sensels, width: w, height: h)
+    #expect(packed.count == w * 3 / 2 * h)
+    // The first two sensels: their high bits, then their low bits, the first's in the low half.
+    #expect(packed[0] == UInt8(sensels[0] >> 4) && packed[1] == UInt8(sensels[1] >> 4))
+    #expect(packed[2] == UInt8(sensels[0] & 0xF) | UInt8(sensels[1] & 0xF) << 4)
+    let back = packed.withUnsafeBytes { Btp2.unpack($0, width: w, height: h, bytesPerRow: w * 3 / 2) }
+    #expect(back == sensels)
+}
+
+@Test func theMosaicIsASubIFDWithItsPatternLevelsAndSensels() throws {
+    var m = grey(64, 48)
+    m.sensels[0] = 4095
+    m.sensels[64 * 48 - 1] = 300
+    m.baselineExposure = 1.5
+    m.orientation = 6
+    let r = Reader(try m.data())
+    #expect(r.d[0] == 0x49 && r.u16(2) == 42)
+    let ifd0 = r.ifd(r.u32(4))
+    #expect(r.ints(ifd0[254]) == [1], "IFD0 is the preview")
+    #expect(r.ints(ifd0[50706]) == [1, 5, 0, 0])
+    #expect(r.ints(ifd0[274]) == [6])
+    #expect(abs(r.rationals(ifd0[50730])[0] - 1.5) < 1e-6)
+    #expect(r.rationals(ifd0[50728]) == [1, 1, 1])
+    // ColorMatrix1 is the inverse of the frame's camera → XYZ: XYZ's D65 white goes to the camera's (1, 1, 1).
+    let cm = r.rationals(ifd0[50721])
+    let d65 = [0.9505, 1.0, 1.089]
+    for row in 0..<3 {
+        let v = (0..<3).reduce(0.0) { $0 + cm[row * 3 + $1] * d65[$1] }
+        #expect(abs(v - 1) < 0.01)
+    }
+    let subs = r.ints(ifd0[330])
+    #expect(subs.count == 1, "no depth: one SubIFD")
+    let raw = r.ifd(subs[0])
+    #expect(r.ints(raw[254]) == [0])
+    #expect(r.ints(raw[262]) == [32803])
+    #expect(r.ints(raw[256]) == [64] && r.ints(raw[257]) == [48])
+    #expect(r.ints(raw[33422]) == [2, 1, 1, 0])
+    #expect(r.rationals(raw[50714]) == [256])
+    #expect(r.ints(raw[50717]) == [4095])
+    let at = r.ints(raw[273])[0]
+    #expect(r.ints(raw[279]) == [64 * 48 * 2])
+    #expect(r.u16(at) == 4095 && r.u16(at + 2) == m.sensels[1] && r.u16(at + (64 * 48 - 1) * 2) == 300)
+    // The preview: 8-bit RGB, a neutral grey where the mosaic is one.
+    let pw = r.ints(ifd0[256])[0], ph = r.ints(ifd0[257])[0]
+    #expect(pw == 32 && ph == 24)
+    let p = r.ints(ifd0[273])[0] + (ph / 2 * pw + pw / 2) * 3
+    #expect(abs(Int(r.d[p]) - Int(r.d[p + 1])) <= 2 && abs(Int(r.d[p + 1]) - Int(r.d[p + 2])) <= 2)
+}
+
+@Test func theDepthMapIsDNGsOwnInMetres() throws {
+    var m = grey(64, 48)
+    var metres = [Float](repeating: 2, count: 8 * 6)
+    metres[0] = 0.5
+    metres[47] = 4.5
+    metres[10] = .nan
+    metres[11] = 0
+    m.depth = DepthMap(width: 8, height: 6, metres: metres)
+    let r = Reader(try m.data())
+    let ifd0 = r.ifd(r.u32(4))
+    #expect(r.ints(ifd0[51177]) == [1], "linear")
+    #expect(r.rationals(ifd0[51178]) == [0.5] && r.rationals(ifd0[51179]) == [4.5])
+    #expect(r.ints(ifd0[51180]) == [1] && r.ints(ifd0[51181]) == [1])
+    let subs = r.ints(ifd0[330])
+    #expect(subs.count == 2)
+    let depth = r.ifd(subs[1])
+    #expect(r.ints(depth[254]) == [8])
+    #expect(r.ints(depth[262]) == [51177])
+    #expect(r.ints(depth[256]) == [8] && r.ints(depth[257]) == [6])
+    let at = r.ints(depth[273])[0]
+    func metresAt(_ i: Int) -> Double { 0.5 + Double(r.u16(at + 2 * i)) / 65535 * 4 }
+    #expect(r.u16(at) == 0 && r.u16(at + 47 * 2) == 65535)
+    #expect(abs(metresAt(1) - 2) < 0.0001)
+    #expect(r.u16(at + 20) == 0 && r.u16(at + 22) == 0, "nothing measured is 0")
+}
+
+@Test func aMosaicOfTheWrongShapeIsRefused() {
+    var m = grey(64, 48)
+    m.sensels.removeLast()
+    #expect(throws: MosaicDNG.Failure.self) { try m.data() }
+}
+
+@Test func aShotIsNamedByWhenItWasTaken() throws {
+    let utc = try #require(TimeZone(identifier: "UTC"))
+    let date = Date(timeIntervalSince1970: 1_797_157_730)  // 2026-12-13 10:28:50 UTC
+    #expect(Shot.fileName("main", takenAt: date, timeZone: utc) == "20261213-102850-main.dng")
+    #expect(Shot.exifDate(date, timeZone: utc) == "2026:12:13 10:28:50")
+    var shot = Shot(taken: "2026-12-13T10:28:50Z", together: .synchronised,
+                    cameras: [Shot.Camera(name: "main", file: "20261213-102850-main.dng", width: 4224, height: 3024, time: 1.0)])
+    shot.cameras.append(Shot.Camera(name: "ultraWide", file: "20261213-102850-ultraWide.dng", width: 4224, height: 3024, time: 1.001))
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("shot-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    try shot.write(dir)
+    #expect(try Shot.read(dir) == shot)
+    #expect(shot.main?.name == "main")
+}
+
+#if canImport(CoreImage)
+@Test func coreImagesDecoderOpensItAsANeutralGrey() throws {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent("grey-\(UUID().uuidString).dng")
+    var m = grey(256, 192)
+    var metres = [Float](repeating: 1.5, count: 32 * 24)
+    metres[5] = 3
+    m.depth = DepthMap(width: 32, height: 24, metres: metres)
+    try m.write(to: url)
+    let filter = try #require(CIRAWFilter(imageURL: url), "Core Image reads it as a RAW")
+    filter.boostAmount = 0
+    let image = try #require(filter.outputImage)
+    #expect(image.extent.width == 256 && image.extent.height == 192)
+    // The middle pixel, linear: neutral.
+    let ctx = CIContext(options: [.workingColorSpace: CGColorSpace(name: CGColorSpace.extendedLinearSRGB)!])
+    var px = [Float](repeating: 0, count: 4)
+    ctx.render(image, toBitmap: &px, rowBytes: 16, bounds: CGRect(x: 128, y: 96, width: 1, height: 1),
+               format: .RGBAf, colorSpace: CGColorSpace(name: CGColorSpace.extendedLinearSRGB))
+    #expect(px[1] > 0.02, "not black: \(px)")
+    #expect(abs(px[0] - px[1]) / px[1] < 0.05 && abs(px[2] - px[1]) / px[1] < 0.05, "neutral: \(px)")
+}
+#endif
+
+@Test func aShotOfThreeCamerasIsThreeDNGsTheDepthInTheMains() throws {
+    let utc = try #require(TimeZone(identifier: "UTC"))
+    let date = Date(timeIntervalSince1970: 1_797_157_730)
+    func frame(_ name: String, _ w: Int, _ h: Int, level: UInt16) -> ShotWriter.Frame {
+        let packed = Btp2.pack([UInt16](repeating: level, count: w * h), width: w, height: h)
+        return ShotWriter.Frame(camera: Shot.Camera(name: name, file: "", width: w, height: h, time: 10),
+                                packed: Data(packed), bytesPerRow: w * 3 / 2, pattern: ShotWriter.pattern(bayer: 3)!,
+                                black: 256, white: 4095,
+                                cameraToXYZ: [0.4124, 0.3576, 0.1805, 0.2126, 0.7152, 0.0722, 0.0193, 0.1192, 0.9505], gain: 2)
+    }
+    var depth = ShotWriter.Depth(map: DepthMap(width: 4, height: 3, metres: [Float](repeating: 1.2, count: 12)), time: 10.01)
+    depth.intrinsics = [100, 0, 2, 0, 100, 1.5, 0, 0, 1]
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("shot-\(UUID().uuidString)")
+    let shot = try ShotWriter.write([frame("main", 64, 48, level: 900), frame("ultraWide", 32, 24, level: 700),
+                                     frame("telephoto", 32, 24, level: 1100)],
+                                    depth: depth, into: dir, date: date, orientation: 6, together: .synchronised, timeZone: utc)
+    #expect(shot.together == .synchronised)
+    #expect(shot.cameras.map(\.file) == ["20261213-102850-main.dng", "20261213-102850-ultraWide.dng", "20261213-102850-telephoto.dng"])
+    #expect(shot.depth?.file == "20261213-102850-main.dng" && shot.depth?.intrinsics?.first == 100)
+    #expect(try Shot.read(dir) == shot)
+    let main = Reader(try Data(contentsOf: dir.appendingPathComponent(shot.cameras[0].file)))
+    let ifd0 = main.ifd(main.u32(4))
+    #expect(main.ints(ifd0[330]).count == 2, "the main camera's carries the depth")
+    #expect(abs(main.rationals(ifd0[50730])[0] - 1) < 1e-6, "a gain of 2 is a stop")
+    #expect(main.ints(ifd0[274]) == [6])
+    let raw = main.ifd(main.ints(ifd0[330])[0])
+    #expect(main.u16(main.ints(raw[273])[0]) == 900)
+    let wide = Reader(try Data(contentsOf: dir.appendingPathComponent(shot.cameras[1].file)))
+    #expect(wide.ints(wide.ifd(wide.u32(4))[330]).count == 1)
+}
+
+@Test func theTestChartIsAShotTheEditorsDecoderReads() throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("chart-\(UUID().uuidString)")
+    let shot = try TestChart.shot(into: dir, date: Date(), threeCameras: true, depth: true, width: 256, height: 192)
+    #expect(shot.cameras.count == 3 && shot.depth != nil)
+    #expect(try Shot.read(dir) == shot)
+    #if canImport(CoreImage)
+    let url = dir.appendingPathComponent(shot.cameras[0].file)
+    let raw = try #require(CIRAWFilter(imageURL: url))
+    let image = try #require(raw.outputImage)
+    #expect(image.extent.width >= 250)
+    #endif
+}
