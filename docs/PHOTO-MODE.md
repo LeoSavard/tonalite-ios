@@ -36,8 +36,12 @@ Tonalité's own linear DNG writer (tonality-editor's `crates/raw/src/dng_write.r
   frame says. No lens shading correction: 'btp2' is the sensor before it, and the ultra wide's corners are far darker
   than its centre (a vignette opcode, measured per lens, is for later).
 - Sub-IFD 2 (the main camera's only): the depth map, 16-bit, `NewSubfileType` 8, `PhotometricInterpretation` Depth,
-  linear, metres, measured along the optical axis. 0 is nothing measured; `DepthNear` is one step below the nearest
-  depth measured, so that a measurement is never 0, and `DepthFar` the furthest.
+  linear from `DepthNear` (0) to `DepthFar` (65535), metres, measured along the optical axis. As DNG asks, it sees
+  what the mosaic sees, pixel for pixel once scaled, and has no holes (`Still/DepthRegister.swift`): the LiDAR's
+  320 × 240 map, 4:3, is resampled through both cameras' intrinsics onto the mosaic's 4224 × 3024 view (335 × 240:
+  the mosaic sees a little more on each side than the depth camera), and what was not measured, there and at those
+  edges, is estimated from the measurements around it. `shot.json` keeps the depth as measured: its size and
+  intrinsics.
 
 Core Image's `CIRAWFilter` reads it (the tests decode a neutral grey and check it stays neutral), so it opens in the
 editor as any RAW does.
@@ -47,17 +51,18 @@ editor as any RAW does.
 Both writers (this one and the merge's `Still/LinearDNG.swift`) follow the published specifications, and
 `Tests/StillTests/ConformanceTests.swift` reads every directory back against them:
 
-- **DNG 1.7.1** (Adobe): `DNGVersion` 1.7.1.0, `DNGBackwardVersion` 1.4.0.0 (nothing in the files changes how an
-  older reader reads the image; the depth map's tags, from 1.5, are skipped by a reader that doesn't know them),
-  `UniqueCameraModel` and `ColorMatrix1` in IFD 0, the CFA image's `BlackLevel` and `WhiteLevel`, and
-  `PreviewColorSpace` sRGB on each RGB preview.
+- **DNG 1.7.1** (Adobe; the PDF the owner gave, 2026-12-13): `DNGVersion` 1.7.1.0; `DNGBackwardVersion` 1.2.0.0,
+  the least Appendix A allows: `PreviewColorSpace` (sRGB on each RGB preview) needs 1.2, and depth maps "should not
+  increase" it; `UniqueCameraModel`, `ColorMatrix1` and `Orientation` in IFD 0; the CFA image's `CFARepeatPatternDim`,
+  `CFAPattern`, `BlackLevel` and `WhiteLevel`; the depth map's tags in IFD 0, the map as above.
 - **TIFF 6.0**: directories with their tags in ascending order, every directory and every value of more than four
-  bytes on a word boundary, ASCII 7-bit and ended by a NUL, and an RGB image's `XResolution`, `YResolution` and
+  bytes on a word boundary, ASCII 7-bit and ended by a NUL, and every image's `XResolution`, `YResolution` and
   `ResolutionUnit` (72 per inch: the file has no print size). Text outside ASCII is spelled in ASCII, not dropped:
   "Tonalité" is written "Tonalite", "°" " deg", "→" "->".
 - **TIFF/EP** (ISO 12234-2): the CFA image's `CFARepeatPatternDim` and `CFAPattern`, `Make` and `Model` in IFD 0.
-- **EXIF 2.32** (CIPA DC-008): an Exif IFD, pointed at from IFD 0 (`ExifIFDPointer`), with `ExifVersion` "0232",
-  the exposure time, ISO, the focal length and its 35 mm equivalent, and when the shot was taken.
+- **EXIF 2.32** (CIPA DC-008): an Exif IFD, pointed at from IFD 0 (`ExifIFDPointer`; DNG prefers it to TIFF/EP's
+  tags in IFD 0), with `ExifVersion` "0232", the exposure time, ISO, the focal length and its 35 mm equivalent, and
+  when the shot was taken; a merge's, when its first frame or photo was taken.
 
 A merge of photos taken before names the camera they all came from (`Make`, `Model`), or none when they differ.
 

@@ -123,6 +123,32 @@ telephoto (900 MB, hence its 45 s), where a flat view fits (the telephoto's now 
 Mac); and the alignment turned black frames by up to 2.9° on correlations of 0.01 to 0.36, where it now keeps the
 motion's. Pictures with something in them, by hand: next.
 
+## From photos taken before
+
+The owner's request (2026-12-13): "Can you make a panorama tool for images that have been shot beforehand?"
+
+Home's **Merge photos into a panorama** (`App/Tonalite/MergePhotos.swift`): photos chosen in Photos (their originals,
+a RAW where there is one) or in Files (any camera's RAW, ProRAW, HEIC, JPEG), copied into a folder of the merge's
+own, ordered by when they were taken where every one says (EXIF `DateTimeOriginal` and its sub-seconds), and merged
+into `Shots/merge-<time>/merged.dng`, which then opens in the editor. The engine is `PhotoMerge`
+(`Packages/TonaliteKit/Sources/PhotoMerge`), plain of the app:
+
+1. **Read**: each photo decoded as the editor decodes it (Decode's `ImageDecoder`: scene-referred, linear
+   Rec. 2020, upright), in bands of 256 rows into the merge's own 16-bit picture, so a photo is never whole in
+   floats. All together at most 120 million pixels, every photo reduced alike.
+2. **The lens**: the focal length from EXIF's `FocalLenIn35mmFilm` (35 mm film's half diagonal, 21.63 mm, to the
+   photo's); 28 mm where a photo doesn't say (the notes say so).
+3. **Placing, with no motion**: each photo after the first is searched for among those placed (`Align.chain`): at
+   the coarsest level, every turn that leaves a tenth of it overlapping, two pixels a step, rolled −4°, 0° or +4°;
+   the three best then refined as a panorama's frames are, at every level. A photo whose best is under a correlation
+   of 0.4 is put beside the one before, and the notes say so.
+4. Then as a panorama's frames: exposures matched, flat, cylinder or sphere, seams faded, one linear DNG with the
+   camera named where all came from one (DNG's `Make`, `Model`), its notes saying where each photo went.
+
+On the Mac: four photos of the made-up world, 30° apart, no order known: placed within 0.1° and merged in 2.9 s,
+1.6 s of it placing. White balance is not matched between photos: each photo's own is kept, and the gains are
+luminance only; photos taken with one white balance (or a RAW's as shot) merge best.
+
 ## Limits
 
 - **Parallax**: frames are merged as if taken from one point. Near things double where frames meet: turn the phone

@@ -86,7 +86,8 @@ private struct Walk {
             }
             need([254, 256, 257, 258, 259, 262, 273, 277, 278, 279], "TIFF 6.0 image")
             let photometric = fields.first { $0.tag == 262 }.map { value($0, 0) } ?? 0
-            if photometric == 2 { need([282, 283, 296], "TIFF 6.0 RGB image"); need([50970], "DNG RGB preview") }
+            need([282, 283, 296], "TIFF 6.0 image's resolution")
+            if photometric == 2 { need([50970], "DNG RGB preview") }
             if photometric == 32803 { need([33421, 33422, 50710, 50714, 50717], "DNG CFA image") }
             // A linear raw's BlackLevel defaults to 0 and its WhiteLevel to the bits' largest: neither is required.
             // A strip within the file.
@@ -114,6 +115,7 @@ private struct Walk {
     let w = Walk(try dng.data())
     #expect(w.check() == [])
     #expect(w.dirs.map(\.name).contains("IFD0.Exif"))
+    #expect(w.field("IFD0", 50707).map { Array(w.d[$0.at..<($0.at + 4)]) } == [1, 2, 0, 0], "DNGBackwardVersion 1.2")
     #expect(w.string("IFD0.Exif", 36864) == "0232" || w.field("IFD0.Exif", 36864).map { w.d[$0.at..<($0.at + 4)] } == Array("0232".utf8)[...])
     let a = TIFF.Entry.ascii(270, "1/60 s at 24 mm, 3° turned → Tonalité")
     #expect(String(decoding: a.bytes.dropLast(), as: UTF8.self) == "1/60 s at 24 mm, 3 deg turned -> Tonalite", "ASCII, transliterated")
@@ -124,7 +126,7 @@ private struct Walk {
     defer { try? FileManager.default.removeItem(at: url) }
     let (w, h) = (96, 40)
     let writer = try LinearDNGWriter(url: url, width: w, height: h, baselineExposure: 0.5,
-                                     make: "Nikon", model: "Z 8", notes: "two photos, 12° apart", previewEdge: 32)
+                                     make: "Nikon", model: "Z 8", dateTime: "2026:12:13 10:15:30", notes: "two photos, 12° apart", previewEdge: 32)
     let rows = [UInt16](repeating: 13107, count: w * 3 * h)
     try rows.withUnsafeBufferPointer { try writer.append($0, rows: h) }
     try writer.finish()
@@ -132,4 +134,5 @@ private struct Walk {
     #expect(walk.check() == [])
     #expect(walk.string("IFD0", 271) == "Nikon" && walk.string("IFD0", 272) == "Z 8")
     #expect(walk.string("IFD0", 270) == "two photos, 12 deg apart")
+    #expect(walk.string("IFD0.Exif", 36867) == "2026:12:13 10:15:30")
 }

@@ -4,8 +4,8 @@
 // white), its colour as the camera described the frame, a small preview, and the LiDAR's depth map in the same file.
 // Tonalité opens it as it opens any RAW, and so does any DNG reader (docs/PHOTO-MODE.md).
 //
-// Written from the DNG specification (1.5 for the depth map: NewSubfileType 8, PhotometricInterpretation 51177,
-// DepthFormat, DepthNear, DepthFar, DepthUnits, DepthMeasureType) and TIFF 6.0, as Tonalité's linear DNG writer is
+// Written from the DNG specification 1.7.1 (the depth map's, from 1.5: NewSubfileType 8, PhotometricInterpretation
+// 51177, DepthFormat, DepthNear, DepthFar, DepthUnits, DepthMeasureType), TIFF 6.0, TIFF/EP and EXIF 2.32, as Tonalité's linear DNG writer is
 // (tonality-editor, crates/raw/src/dng_write.rs, the owner's: its layout, directories first, then the pixels). Plain
 // Swift, so it is tested on Linux.
 //
@@ -19,7 +19,8 @@ import Foundation
 public struct DepthMap: Equatable, Sendable {
     public var width: Int
     public var height: Int
-    /// Row-major from the top left, metres; 0 or not finite where the scanner measured nothing.
+    /// Row-major from the top left, metres; 0 or not finite where the scanner measured nothing (the DNG gets an
+    /// estimate there: `filled`).
     public var metres: [Float]
 
     public init(width: Int, height: Int, metres: [Float]) {
@@ -95,12 +96,9 @@ public struct MosaicDNG: Sendable {
         sensels.withUnsafeBufferPointer { p in
             for v in p { raw.append(UInt8(v & 0xFF)); raw.append(UInt8(v >> 8)) }
         }
-        let depthBytes = depth.flatMap { d in d.range.map { r in
-            // DepthNear one step below the nearest measured depth, so that a measured sample is never 0: 0 stays
-            // "nothing measured", and the file's values still map linearly from DepthNear to DepthFar.
-            let stored = (near: max(0, r.near - (r.far - r.near) / 65534), far: r.far)
-            return (d, stored, Self.depthSamples(d, stored))
-        } }
+        // DNG allows no holes in a depth map: where nothing was measured, an estimate (DepthRegister.swift). 0 is then
+        // DepthNear, the nearest depth, and 65535 DepthFar, the farthest.
+        let depthBytes = depth.flatMap { $0.filled() }.flatMap { d in d.range.map { r in (d, r, Self.depthSamples(d, r)) } }
 
         // IFD0: the preview, and what describes the whole photo.
         var ifd0: [TIFF.Entry] = [
@@ -121,7 +119,7 @@ public struct MosaicDNG: Sendable {
             .ascii(305, software),
             .long(330, depthBytes == nil ? [0] : [0, 0]),  // SubIFDs, placed below
             .bytes(50706, [1, 7, 1, 0]),           // DNGVersion: written to DNG 1.7.1.0
-            .bytes(50707, [1, 4, 0, 0]),
+            .bytes(50707, [1, 2, 0, 0]),           // DNGBackwardVersion: 1.2 for PreviewColorSpace (DNG 1.7.1, Appendix A)
             .ascii(50708, "\(make) \(model)"),
             .srational(50721, Self.inverse(cameraToXYZ).map(Double.init)),
             .rational(50728, asShotNeutral.map(Double.init)),
@@ -164,7 +162,7 @@ public struct MosaicDNG: Sendable {
             .long(50717, [UInt32(white.rounded())]),
             .long(50719, [0, 0]),                  // DefaultCropOrigin: the whole open gate
             .long(50720, [UInt32(width), UInt32(height)]),
-        ]
+        ] + TIFF.Entry.resolution
 
         var ifds = [TIFF.IFD(entries: ifd0, pixels: preview.rgb), TIFF.IFD(entries: mosaic, pixels: raw)]
         if let (d, _, samples) = depthBytes {
@@ -180,7 +178,7 @@ public struct MosaicDNG: Sendable {
                 .long(278, [UInt32(d.height)]),
                 .long(279, [UInt32(samples.count)]),
                 .short(284, [1]),
-            ], pixels: samples))
+            ] + TIFF.Entry.resolution, pixels: samples))
         }
         let subIFDs = ifds.count - 1
         if !exifEntries.isEmpty { ifds.append(TIFF.IFD(entries: exifEntries, pixels: Data())) }
@@ -214,13 +212,12 @@ public struct MosaicDNG: Sendable {
         }
     }
 
-    /// The depth as 16-bit samples, linear from `near` (0) to `far` (65535); nothing measured is 0, and a measured
-    /// depth is at least 1.
+    /// The depth (with no holes: `filled`) as 16-bit samples, linear from `near` (0) to `far` (65535).
     static func depthSamples(_ d: DepthMap, _ range: (near: Float, far: Float)) -> Data {
         var out = Data(capacity: d.metres.count * 2)
         let span = range.far - range.near
         for m in d.metres {
-            let v: UInt16 = m.isFinite && m > 0 ? UInt16(max(1, min(65535, ((m - range.near) / span * 65535).rounded()))) : 0
+            let v = UInt16(max(0, min(65535, ((m - range.near) / span * 65535).rounded())))
             out.append(UInt8(v & 0xFF)); out.append(UInt8(v >> 8))
         }
         return out

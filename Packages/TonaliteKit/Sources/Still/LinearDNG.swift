@@ -61,15 +61,18 @@ public final class LinearDNGWriter {
             .ascii(305, "Tonalité"),
             .long(330, [0]),                       // SubIFDs: the preview, placed below
             .bytes(50706, [1, 7, 1, 0]),           // DNGVersion: written to DNG 1.7.1.0
-            .bytes(50707, [1, 4, 0, 0]),
+            .bytes(50707, [1, 2, 0, 0]),           // DNGBackwardVersion: 1.2 for PreviewColorSpace (DNG 1.7.1, Appendix A)
             .ascii(50708, "Tonalité merge"),
             .long(50717, [65535, 65535, 65535]),   // WhiteLevel
             .srational(50721, MosaicDNG.inverse(Self.rec2020ToXYZ).map(Double.init)),
             .rational(50728, [1, 1, 1]),           // AsShotNeutral: D65 is (1, 1, 1) in Rec. 2020
             .srational(50730, [Double(baselineExposure)]),
             .short(50778, [21]),                   // CalibrationIlluminant1: D65
-        ]
+        ] + TIFF.Entry.resolution
         if let dateTime { ifd0.append(.ascii(306, dateTime)) }
+        // EXIF's own directory (EXIF 2.32; DNG prefers it to TIFF/EP's tags in IFD 0): when the photos were taken.
+        let exif: [TIFF.Entry] = dateTime.map { [.ascii(36867, $0), .undefined(36864, Array("0232".utf8))] } ?? []
+        if !exif.isEmpty { ifd0.append(.long(34665, [0])) }
         if let make { ifd0.append(.ascii(271, make)) }
         if let notes { ifd0.append(.ascii(270, notes)) }
         let previewIFD: [TIFF.Entry] = [
@@ -86,8 +89,12 @@ public final class LinearDNGWriter {
             .short(284, [1]),
             TIFF.Entry.previewSRGB,
         ] + TIFF.Entry.resolution
-        let (head, strips) = TIFF.head([(ifd0, width * height * 6), (previewIFD, preview.count)]) { dirs in
-            [0: [.long(330, [UInt32(dirs[1])])]]
+        var dirs: [(entries: [TIFF.Entry], pixels: Int)] = [(ifd0, width * height * 6), (previewIFD, preview.count)]
+        if !exif.isEmpty { dirs.append((exif, 0)) }
+        let (head, strips) = TIFF.head(dirs) { at in
+            var links: [TIFF.Entry] = [.long(330, [UInt32(at[1])])]
+            if !exif.isEmpty { links.append(.long(34665, [UInt32(at[2])])) }
+            return [0: links]
         }
         previewStart = strips[1]
         FileManager.default.createFile(atPath: url.path, contents: nil)

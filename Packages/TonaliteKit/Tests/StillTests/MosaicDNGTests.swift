@@ -125,7 +125,7 @@ private func grey(_ w: Int, _ h: Int, level: Float = 0.18, black: Float = 256, w
     let ifd0 = r.ifd(r.u32(4))
     #expect(r.ints(ifd0[51177]) == [1], "linear")
     let near = r.rationals(ifd0[51178])[0], far = r.rationals(ifd0[51179])[0]
-    #expect(abs(near - (0.5 - 4.0 / 65534)) < 1e-6 && far == 4.5, "near is one step below the nearest measured")
+    #expect(near == 0.5 && far == 4.5, "0 is the nearest depth, 65535 the farthest")
     #expect(r.ints(ifd0[51180]) == [1] && r.ints(ifd0[51181]) == [1])
     let subs = r.ints(ifd0[330])
     #expect(subs.count == 2)
@@ -135,10 +135,44 @@ private func grey(_ w: Int, _ h: Int, level: Float = 0.18, black: Float = 256, w
     #expect(r.ints(depth[256]) == [8] && r.ints(depth[257]) == [6])
     let at = r.ints(depth[273])[0]
     func metresAt(_ i: Int) -> Double { near + Double(r.u16(at + 2 * i)) / 65535 * (far - near) }
-    #expect(r.u16(at) == 1 && r.u16(at + 47 * 2) == 65535, "the nearest measured is 1, not 0")
-    #expect(abs(metresAt(0) - 0.5) < 0.0001)
+    #expect(r.u16(at) == 0 && r.u16(at + 47 * 2) == 65535)
     #expect(abs(metresAt(1) - 2) < 0.0001)
-    #expect(r.u16(at + 20) == 0 && r.u16(at + 22) == 0, "nothing measured is 0")
+    // DNG allows no holes: the two unmeasured samples are estimated from what is around them (2 m, and the 0.5 m corner).
+    #expect(abs(metresAt(10) - 2) < 0.15 && abs(metresAt(11) - 2) < 0.15, "holes filled: \(metresAt(10)), \(metresAt(11))")
+}
+
+@Test func holesAreFilledFromWhatWasMeasuredAroundThem() throws {
+    // A ramp, its middle third unmeasured, and a map with nothing measured at all.
+    let w = 30, h = 10
+    var metres = (0..<(w * h)).map { Float(1 + Double($0 % w) / 10) }
+    for y in 0..<h { for x in 10..<20 { metres[y * w + x] = 0 } }
+    let filled = try #require(DepthMap(width: w, height: h, metres: metres).filled())
+    #expect(filled.metres.allSatisfy { $0.isFinite && $0 > 0 }, "no holes")
+    #expect(filled.metres[5 * w + 3] == metres[5 * w + 3], "measurements kept")
+    // Estimates lie between the measurements on either side.
+    #expect(filled.metres[(5 * w + 10)...(5 * w + 19)].allSatisfy { (1.85...3.05).contains($0) }, "between 1.9 m and 3 m")
+    #expect(DepthMap(width: 4, height: 3, metres: [Float](repeating: 0, count: 12)).filled() == nil)
+}
+
+@Test func theDepthIsRegisteredToTheFramesView() throws {
+    // The phone's case: a 4:3 depth map (its camera's 4032 × 3024) for a 4224 × 3024 frame, one lens, one focal
+    // length: the frame sees 96 pixels more on each side. A depth that grows along the reference's x.
+    let kf: [Double] = [3000, 0, 2112, 0, 3000, 1512, 0, 0, 1]
+    let kd: [Double] = [3000, 0, 2016, 0, 3000, 1512, 0, 0, 1]
+    let (dw, dh) = (320, 240)
+    let metres = (0..<(dw * dh)).map { i -> Float in Float(1 + (Double(i % dw) + 0.5) * 4032 / Double(dw) / 4032) }
+    let d = DepthMap(width: dw, height: dh, metres: metres)
+    let r = d.registered(toFrame: 4224, 3024, frameIntrinsics: kf, intrinsics: kd, reference: (4032, 3024))
+    #expect(r.width == 335 && r.height == 240, "the frame's aspect at the map's rows")
+    for i in [20, 100, 167, 250, 314] {
+        let x = (Double(i) + 0.5) * 4224 / 335
+        let want = 1 + (x - 96) / 4032
+        #expect(abs(Double(r.metres[120 * 335 + i]) - want) < 0.002, "column \(i): \(r.metres[120 * 335 + i]) for \(want)")
+    }
+    #expect(r.metres[120 * 335] == 0 && r.metres[120 * 335 + 334] == 0, "the frame's edges are beyond the depth's view")
+    // Without intrinsics: the same view, stretched.
+    let s = d.registered(toFrame: 4224, 3024, frameIntrinsics: nil, intrinsics: nil, reference: nil)
+    #expect(abs(Double(s.metres[0]) - Double(metres[0])) < 0.01 && s.width == 335)
 }
 
 @Test func aMosaicOfTheWrongShapeIsRefused() {

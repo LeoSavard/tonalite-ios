@@ -63,7 +63,7 @@ public enum PhotoMerge {
             if taken.focalLength35 == nil { notes.append("\(source.name): no 35 mm focal length, 28 mm taken") }
             let halfDiagonal = (Double(picture.width * picture.width + picture.height * picture.height)).squareRoot() / 2
             let camera = Intrinsics(focal: halfDiagonal * f35 / 21.633, cx: Double(picture.width) / 2, cy: Double(picture.height) / 2)
-            let lens = (taken.camera ?? "a camera") + String(format: " %.0f mm", f35)
+            let lens = ((taken.camera ?? "").isEmpty ? "a camera" : taken.camera!) + String(format: " %.0f mm", f35)
             frames.append(Frame(name: source.name, lens: lens, picture: picture, rotation: .identity, camera: camera))
         }
         notes.insert("from " + sources.map(\.name).joined(separator: ", ")

@@ -72,7 +72,12 @@ public enum ShotWriter {
             var dng = dng(f, orientation: orientation, date: date, model: model, timeZone: timeZone)
             var camera = f.camera
             camera.file = Shot.fileName(f.camera.name, takenAt: date, timeZone: timeZone)
-            if f.camera.name == mainName { dng.depth = depth?.map }
+            if f.camera.name == mainName, let depth {
+                // Onto the frame's view, as DNG asks (DepthRegister.swift).
+                let ref = depth.referenceWidth.flatMap { w in depth.referenceHeight.map { (width: w, height: $0) } }
+                dng.depth = depth.map.registered(toFrame: w, h, frameIntrinsics: f.camera.intrinsics,
+                                                 intrinsics: depth.intrinsics, reference: ref)
+            }
             try dng.write(to: folder.appendingPathComponent(camera.file))
             cameras.append(camera)
         }
