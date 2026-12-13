@@ -32,9 +32,11 @@ public enum TestWorld {
 
     /// A camera's 'btp2' frame of the world (BGGR, 12 bits, black 256), as `ShotWriter.Frame`: `rotation` world →
     /// camera, `camera` its intrinsics, `vignette` how much darker its corners are (0 none; 0.4 is 40 % at a radius
-    /// of the half diagonal), `exposure` the brightness of the world's white in the sensor's range.
+    /// of the half diagonal), `exposure` the brightness of the world's white in the sensor's range. `spot`, a lamp-lit
+    /// room: the world's light falling off from one direction, exp(−falloff · angle²), the angle in radians.
     public static func frame(name: String, rotation: Rotation, camera k: Intrinsics, width: Int, height: Int,
-                             exposure: Double = 0.8, vignette: Double = 0, time: Double = 0) -> ShotWriter.Frame {
+                             exposure: Double = 0.8, vignette: Double = 0, time: Double = 0,
+                             spot: (direction: (Double, Double, Double), falloff: Double)? = nil) -> ShotWriter.Frame {
         let black: Float = 256, white: Float = 4095
         let pattern: [UInt8] = [2, 1, 1, 0]
         let back = rotation.transposed
@@ -48,8 +50,9 @@ public enum TestWorld {
                 for sy in 0..<3 {
                     for sx in 0..<3 {
                         let px = Double(x) + (Double(sx) + 0.5) / 3, py = Double(y) + (Double(sy) + 0.5) / 3
-                        let c = colour(back.apply(((px - k.cx) / k.focal, (py - k.cy) / k.focal, 1)))
-                        v += (colourIndex == 0 ? c.0 : colourIndex == 1 ? c.1 : c.2) / 9
+                        let d = back.apply(((px - k.cx) / k.focal, (py - k.cy) / k.focal, 1))
+                        let c = colour(d)
+                        v += (colourIndex == 0 ? c.0 : colourIndex == 1 ? c.1 : c.2) / 9 * light(d, spot)
                     }
                 }
                 let dx = Double(x) - Double(width) / 2, dy = Double(y) - Double(height) / 2
@@ -66,6 +69,16 @@ public enum TestWorld {
         return ShotWriter.Frame(camera: cam, packed: Data(Btp2.pack(sensels, width: width, height: height)),
                                 bytesPerRow: width * 3 / 2, pattern: pattern, black: black, white: white,
                                 cameraToXYZ: srgbToXYZ, gain: 1)
+    }
+
+    /// How much of the world's light a direction gets: all of it, or a spot's share.
+    static func light(_ d: (Double, Double, Double), _ spot: (direction: (Double, Double, Double), falloff: Double)?) -> Double {
+        guard let spot else { return 1 }
+        let s = spot.direction
+        let dot = d.0 * s.0 + d.1 * s.1 + d.2 * s.2
+        let n = (d.0 * d.0 + d.1 * d.1 + d.2 * d.2).squareRoot() * (s.0 * s.0 + s.1 * s.1 + s.2 * s.2).squareRoot()
+        let angle = acos(max(-1, min(1, dot / max(n, 1e-12))))
+        return exp(-spot.falloff * angle * angle)
     }
 
     static func hsv(_ h: Double, _ s: Double, _ v: Double) -> (Double, Double, Double) {

@@ -110,6 +110,33 @@ private func worldLuminance(_ d: (Double, Double, Double)) -> Double {
     #expect(r.numbers(try r.directory(r.first)[274]) == [6], "turned as the shot was")
 }
 
+@Test func aShotOfThreeLensesInALampLitRoomKeepsItsLight() throws {
+    // The phone's three cameras at a room lit from where they look (2026-12-13, the owner's shot of a lamp-lit room:
+    // its merge was white). Three lenses sharing their middles can't tell the room's light falling off from their own
+    // corners': only the reference keeps no fall-off, the others are fitted to it, and none is ever extrapolated.
+    let dir = try folder()
+    let look = Rotation.camera(yaw: 0.4, pitch: 0.05)
+    let toward = look.transposed.apply((0, 0, 1))
+    var frames: [ShotWriter.Frame] = []
+    for (name, fov) in [("main", 70.0), ("ultraWide", 105.0), ("telephoto", 22.0)] {
+        let k = Intrinsics(fieldOfView: fov, width: 320, height: 240)
+        var f = TestWorld.frame(name: name, rotation: look, camera: k, width: 320, height: 240,
+                                exposure: name == "telephoto" ? 0.4 : 0.8, vignette: name == "ultraWide" ? 0.45 : 0.15,
+                                spot: (toward, 2.5))
+        if name != "main" { f.camera.fromMain = [1, 0, 0, 10, 0, 1, 0, 0, 0, 0, 1, 0] }
+        frames.append(f)
+    }
+    _ = try ShotWriter.write(frames, depth: nil, into: dir, date: Date(), orientation: 1, together: .nearest)
+    let out = try Merge.shot(dir)
+    print(out.notes.joined(separator: "\n"))
+    let notes = out.notes.joined(separator: " ")
+    #expect(!notes.contains("fall-off main"), "the reference lens keeps no fall-off")
+    // The merged file's exposure is the frames' give or take a few stops, not twenty: what made the merge white.
+    let r = try TIFF.Reader(Data(contentsOf: out.url))
+    let baseline = r.numbers(try r.directory(r.first)[50730]).first ?? 99
+    #expect(abs(baseline) < 4, "BaselineExposure \(baseline)")
+}
+
 @Test func framesStraightDownMergeFlatAndFramesWithNothingInThemStayWhereTheMotionSaid() throws {
     // The phone on its back, its camera to the table: two black frames looking straight down, the motion 0.2° apart.
     let k = Intrinsics(fieldOfView: 70, width: 320, height: 240)

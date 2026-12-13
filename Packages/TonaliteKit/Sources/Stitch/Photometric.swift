@@ -14,6 +14,8 @@ public struct Photometric: Sendable {
     public var gains: [Double]
     /// Each lens's fall-off, as the log: (a, b) of a r² + b r⁴.
     public var falloff: [String: (Double, Double)]
+    /// The farthest r² each lens's fall-off was measured at: beyond it the correction is held, never extrapolated.
+    public var reach: [String: Double] = [:]
     /// The samples the fit used, and its residual (log units).
     public var samples = 0
     public var residual = 0.0
@@ -24,7 +26,7 @@ public struct Photometric: Sendable {
     @inline(__always)
     public func factor(_ i: Int, _ view: Frame, x: Double, y: Double) -> Float {
         let (a, b) = falloff[view.lens] ?? (0, 0)
-        let r2 = Self.radius2(view, x, y)
+        let r2 = min(Self.radius2(view, x, y), reach[view.lens] ?? .infinity)
         return Float(exp(gains[i] + a * r2 + b * r2 * r2))
     }
 
@@ -36,15 +38,45 @@ public struct Photometric: Sendable {
         return (dx * dx + dy * dy) / half2
     }
 
+    /// The most a lens's fall-off may be believed: its log at the farthest point measured, from 3 stops down to half
+    /// a stop up. A fit beyond is a fit of something else (parallax, a lamp, moving things): gains alone instead.
+    static let believable = (-3 * M_LN2)...(0.5 * M_LN2)
+
     /// The fit, `reference` keeping a gain of 1. Without enough overlap, no change.
+    ///
+    /// A lens's fall-off can be told from the scene's own light only where the lens sees one place at different
+    /// distances from its middle: two frames of it that overlap (a panorama). Frames of different lenses all looking
+    /// one way (a shot of three cameras) share their middles, and a light falling off from the middle fits every
+    /// lens's fall-off at once: only how the lenses differ can be found. There the reference's lens keeps none, and
+    /// the others are fitted to agree with it.
     public static func fit(_ frames: [Frame], reference: Int, fitFalloff: Bool = true) -> Photometric {
+        let fitted = fit(frames, reference: reference, falloffOf: fitFalloff ? lensesToFit(frames, reference: reference) : [])
+        guard !fitted.falloff.isEmpty else { return fitted }
+        // Each lens's fall-off, at the farthest it was measured, believable; else gains alone.
+        for (lens, (a, b)) in fitted.falloff {
+            let r2 = fitted.reach[lens] ?? 1
+            if !believable.contains(a * r2 + b * r2 * r2) { return fit(frames, reference: reference, falloffOf: []) }
+        }
+        return fitted
+    }
+
+    /// The lenses whose fall-off the frames can tell: all when one lens has two frames, else all but the reference's.
+    static func lensesToFit(_ frames: [Frame], reference: Int) -> [String] {
         let lenses = Array(Set(frames.map(\.lens))).sorted()
+        let counts = Dictionary(grouping: frames, by: \.lens).mapValues(\.count)
+        if counts.values.contains(where: { $0 >= 2 }) { return lenses }
+        return lenses.filter { $0 != frames[reference].lens }
+    }
+
+    static func fit(_ frames: [Frame], reference: Int, falloffOf lenses: [String]) -> Photometric {
+        let fitFalloff = !lenses.isEmpty
         // Unknowns: a gain for each frame but the reference, then a and b for each lens.
         func gainIndex(_ i: Int) -> Int? { i == reference ? nil : (i < reference ? i : i - 1) }
         let nGains = frames.count - 1
         let nUnknowns = nGains + (fitFalloff ? 2 * lenses.count : 0)
         guard nUnknowns > 0 else { return none(frames.count) }
         var rows: [(coef: [(Int, Double)], value: Double)] = []
+        var reachOf: [String: Double] = [:]
         for i in frames.indices {
             for j in frames.indices where j > i {
                 let a = frames[i], b = frames[j]
@@ -62,10 +94,13 @@ public struct Photometric: Sendable {
                         var coef: [(Int, Double)] = []
                         if let gi = gainIndex(i) { coef.append((gi, 1)) }
                         if let gj = gainIndex(j) { coef.append((gj, -1)) }
-                        if fitFalloff {
-                            let li = lenses.firstIndex(of: a.lens)!, lj = lenses.firstIndex(of: b.lens)!
+                        if let li = lenses.firstIndex(of: a.lens) {
                             coef.append((nGains + 2 * li, ra)); coef.append((nGains + 2 * li + 1, ra * ra))
+                            reachOf[a.lens] = max(reachOf[a.lens] ?? 0, ra)
+                        }
+                        if let lj = lenses.firstIndex(of: b.lens) {
                             coef.append((nGains + 2 * lj, -rb)); coef.append((nGains + 2 * lj + 1, -rb * rb))
+                            reachOf[b.lens] = max(reachOf[b.lens] ?? 0, rb)
                         }
                         rows.append((coef, log(Double(va)) - log(Double(vb))))
                     }
@@ -94,6 +129,7 @@ public struct Photometric: Sendable {
             for (k, lens) in lenses.enumerated() { falloff[lens] = (solution[nGains + 2 * k], solution[nGains + 2 * k + 1]) }
         }
         var out = Photometric(gains: gains, falloff: falloff)
+        out.reach = reachOf.filter { falloff[$0.key] != nil }
         out.samples = keep.count
         out.residual = residual
         return out

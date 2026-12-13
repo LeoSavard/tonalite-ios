@@ -85,6 +85,13 @@ and `Merge.shot(folder)`.
    the same points, twice, the points off the first fit by more than three times its residual left out the second
    time (a thing that moved, an edge misplaced). The first frame (or the main
    camera's) keeps a gain of 1.
+
+   A lens's fall-off can only be told from the scene's own light where the lens sees one place at different
+   distances from its middle: two frames of it overlapping, a panorama. A shot of three cameras has one frame a lens,
+   all sharing their middles, and a room lit from where they look fits every lens's fall-off at once: only how the
+   lenses differ is known. There the main camera's lens keeps none and the others are fitted to agree with it. Each
+   lens's correction is held beyond the farthest point the overlap measured, never extrapolated; and a fall-off of
+   more than 3 stops down or half a stop up there is not believed: gains alone instead.
 4. **The picture** (`Stitcher.swift`): a projection, flat for a view within 55° of its middle every way (seen from
    the middle, so a view straight down or up is flat too), a cylinder
    around the vertical for a wider one, a sphere for one also more than 60° up or down from level; its pixels as fine as the frames' at their middle
@@ -108,8 +115,16 @@ world (median). A shot of three lenses: each lens placed within 0.05°.
 
 The phone's three-camera shot of 13 December (the ceiling, a lamp at 1.5 m): 7 282 × 5 390 in 19 s on the Mac. The
 telephoto 1.7 stops and the ultra wide 0.8 under the main camera at its exposure (their apertures), the ultra wide's
-corners 2.5 stops down. At 100 %, the lamp's bar steps where the ultra wide meets the main camera: parallax, the
+corners 2.5 stops down (that figure from the fit before it was bounded: see below). At 100 %, the lamp's bar steps where the ultra wide meets the main camera: parallax, the
 lenses a centimetre apart and the lamp near; a merge by rotation cannot remove it (below).
+
+The owner's three-camera shots of a lamp-lit room (13 December, 18:04 to 18:08) merged white. The fit had given the
+ultra wide's corners a fall-off of e^−14 (the main camera's e^−3.6), each agreeing with the other where they overlap
+and both meaningless beyond: the merge is scaled by the brightest a corrected frame can be, so the picture fell into
+the lowest codes of 16 bits and `BaselineExposure` rose by 20 stops. With the rules above the same shot merges as it
+should (main none, ultra wide −3.48 at r², telephoto −1.19), in 23 s on the Mac. What is left in it: the telephoto's
+frame is cooler than the main camera's (only the light is matched, not the colour), and the frames were 0.67 s apart,
+so the children moved between them.
 
 ### On the iPhone 17 Pro (2026-12-13, `App/TonaliteCrawl/PhotoOnPhone.swift`, `testPanoramasAndMerges`)
 
