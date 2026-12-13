@@ -77,14 +77,16 @@ and `Merge.shot(folder)`.
    barely change across a tile). From the frame the others overlap most, outwards. A grid over ±5° on small pictures,
    then a climb on larger ones: the 27 points of a cube around the best so far fitted with a quadratic, whose top is
    tried with all three axes together (a turn about the line of sight and a tilt trade off where the overlap is to
-   one side; one axis at a time stalls there), the cube halved when its middle is best. Both frames are compared at
+   one side; one axis at a time stalls there), the cube halved when its middle is best. A frame whose best match
+   correlates under 0.5 (a plain wall, the dark) stays where the motion or the calibration said. Both frames are compared at
    pixels of the same size: a sharp level against a blurred one leans (0.2° on the tests).
 3. **Exposure** (`Photometric.swift`): each frame a gain, each lens its corners' fall-off (log: a r² + b r⁴, r from
    the middle to the half diagonal), fitted together by least squares on the logs of the luminance two frames see at
    the same points, twice, the points off the first fit by more than three times its residual left out the second
    time (a thing that moved, an edge misplaced). The first frame (or the main
    camera's) keeps a gain of 1.
-4. **The picture** (`Stitcher.swift`): a projection, flat for a view within 55° of its middle every way, a cylinder
+4. **The picture** (`Stitcher.swift`): a projection, flat for a view within 55° of its middle every way (seen from
+   the middle, so a view straight down or up is flat too), a cylinder
    around the vertical for a wider one, a sphere for one also more than 60° up or down from level; its pixels as fine as the frames' at their middle
    (the finest lens's, for a shot of three), at most 150 million. Each pixel is a direction; each frame that sees it
    gives its colour divided by its gain and fall-off, weighed by its distance from its own edges, squared, so that
@@ -108,6 +110,18 @@ The phone's three-camera shot of 13 December (the ceiling, a lamp at 1.5 m): 7 2
 telephoto 1.7 stops and the ultra wide 0.8 under the main camera at its exposure (their apertures), the ultra wide's
 corners 2.5 stops down. At 100 %, the lamp's bar steps where the ultra wide meets the main camera: parallax, the
 lenses a centimetre apart and the lamp near; a merge by rotation cannot remove it (below).
+
+### On the iPhone 17 Pro (2026-12-13, `App/TonaliteCrawl/PhotoOnPhone.swift`, `testPanoramasAndMerges`)
+
+The phone lay on its back, its camera to the surface: two frames with each lens, Hold on, then a shot of three
+cameras, each merged on the phone. A frame takes 0.7 to 1.0 s from the shutter to the map (the DNG written, 26 MB).
+The merges: the ultra wide's in 5.2 s, the main lens's in 19.8 s, the telephoto's in 45 s, three cameras' in 19.7 s.
+
+The frames were black, which found two faults, both fixed: two frames looking straight down (pitch −88°) were merged
+on a cylinder around the vertical, 16 674 × 5 542 for the main lens and the 150-million-pixel cap for the
+telephoto (900 MB, hence its 45 s), where a flat view fits (the telephoto's now 3 720 × 4 690, 105 MB, 8.6 s on the
+Mac); and the alignment turned black frames by up to 2.9° on correlations of 0.01 to 0.36, where it now keeps the
+motion's. Pictures with something in them, by hand: next.
 
 ## Limits
 

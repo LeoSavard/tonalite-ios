@@ -133,15 +133,19 @@ public enum Align {
     public struct Report: Sendable {
         public var turned: [Double] = []     // degrees each frame was turned
         public var score: [Double] = []      // its correlation with the frames placed before it
+        /// Frames left where the motion (or calibration) said: too little in them to match (a correlation under `trust`).
+        public var kept: [Bool] = []
         public var root = 0
     }
 
     /// Refines every frame's rotation but the root's (the frame overlapping the others most, or `root`), each within
-    /// `range` radians of where it was said to look.
-    public static func refine(_ frames: inout [Frame], root: Int? = nil, range: Double = 5 * .pi / 180) -> Report {
+    /// `range` radians of where it was said to look. A frame whose best match correlates under `trust` (a plain wall,
+    /// the dark) stays where it was said to look.
+    public static func refine(_ frames: inout [Frame], root: Int? = nil, range: Double = 5 * .pi / 180, trust: Double = 0.5) -> Report {
         var report = Report()
         report.turned = Array(repeating: 0, count: frames.count)
         report.score = Array(repeating: 1, count: frames.count)
+        report.kept = Array(repeating: false, count: frames.count)
         guard frames.count > 1 else { return report }
         var overlaps = [[Double]](repeating: [Double](repeating: 0, count: frames.count), count: frames.count)
         for i in frames.indices { for j in frames.indices where i != j { overlaps[i][j] = overlap(frames[i], frames[j]) } }
@@ -158,9 +162,13 @@ public enum Align {
             let neighbours = placed.filter { overlaps[next][$0] + overlaps[$0][next] > 0.02 }
             if !neighbours.isEmpty {
                 let (rotation, score) = refine(frames[next], against: neighbours.map { frames[$0] }, range: range)
-                report.turned[next] = (rotation * frames[next].rotation.transposed).angle * 180 / .pi
                 report.score[next] = score
-                frames[next].rotation = rotation
+                if score >= trust {
+                    report.turned[next] = (rotation * frames[next].rotation.transposed).angle * 180 / .pi
+                    frames[next].rotation = rotation
+                } else {
+                    report.kept[next] = true
+                }
             }
             placed.append(next)
         }

@@ -109,3 +109,21 @@ private func worldLuminance(_ d: (Double, Double, Double)) -> Double {
     let r = try TIFF.Reader(Data(contentsOf: out.url))
     #expect(r.numbers(try r.directory(r.first)[274]) == [6], "turned as the shot was")
 }
+
+@Test func framesStraightDownMergeFlatAndFramesWithNothingInThemStayWhereTheMotionSaid() throws {
+    // The phone on its back, its camera to the table: two black frames looking straight down, the motion 0.2° apart.
+    let k = Intrinsics(fieldOfView: 70, width: 320, height: 240)
+    let said = [Rotation.camera(yaw: 1.8, pitch: -88 * deg), .camera(yaw: 1.8, pitch: -87.8 * deg)]
+    var frames = try (0..<2).map { i in
+        let f = TestWorld.frame(name: "main", rotation: said[i], camera: k, width: 320, height: 240, exposure: 0)
+        let dng = ShotWriter.dng(f, orientation: 6, date: Date())
+        return Frame(name: "\(i)", lens: "main", picture: Picture.develop(dng), rotation: said[i], camera: k)
+    }
+    let report = Align.refine(&frames, root: 0)
+    #expect(report.kept[1], "a black frame matched (score \(report.score[1]))")
+    #expect(frames[1].rotation == said[1])
+    let (projection, middle) = Merge.panoramaShape(frames)
+    #expect(projection == .flat)
+    let plan = Plan.covering(frames, projection: projection, middle: middle, focal: k.focal)
+    #expect(plan.width < 400 && plan.height < 400, "\(plan.width) × \(plan.height) for two frames of 320 × 240")
+}

@@ -81,8 +81,8 @@ public enum Merge {
            progress: progress)
     }
 
-    /// The projection for a panorama, and its middle: flat if every frame is within about 55° of the middle, else a
-    /// cylinder if within 60° up and down, else a sphere. The middle level: the horizon stays level.
+    /// The projection for a panorama, and its middle: flat if every frame is within 55° of the middle, else a
+    /// cylinder if within 60° up and down, else a sphere. The middle's rows level: the horizon stays level.
     static func panoramaShape(_ frames: [Frame]) -> (Projection, Rotation) {
         // The middle: the frames' mean direction, by their forward vectors.
         var f = (0.0, 0.0, 0.0)
@@ -92,22 +92,23 @@ public enum Merge {
         let pitch = asin(max(-1, min(1, f.2 / max(n, 1e-9))))
         let flat = Rotation.camera(yaw: yaw, pitch: pitch)
         let level = Rotation.camera(yaw: yaw, pitch: 0)
-        // How far each frame's corners are from the middle.
-        var across = 0.0, up = 0.0
-        for v in frames {
-            for (x, y) in [(0.0, 0.0), (Double(v.picture.width), 0), (0, Double(v.picture.height)), (Double(v.picture.width), Double(v.picture.height))] {
-                let d = level.apply(v.direction(x, y))
-                across = max(across, abs(atan2(d.0, d.2)))
-                up = max(up, abs(asin(max(-1, min(1, d.1 / max(1e-9, (d.0 * d.0 + d.1 * d.1 + d.2 * d.2).squareRoot()))))))
-            }
+        let corners = frames.flatMap { v in
+            [(0.0, 0.0), (Double(v.picture.width), 0), (0, Double(v.picture.height)), (Double(v.picture.width), Double(v.picture.height))]
+                .map { v.direction($0.0, $0.1) }
         }
+        // Flat if every corner is within 55° of the middle, across and up, seen from the middle itself (a view
+        // straight down or up as well as one at the horizon).
         let limit = 55 * Double.pi / 180
-        if across < limit && up < limit {
-            // Flat, unless a corner is too near the side for it.
-            let worst = frames.flatMap { v in
-                [(0.0, 0.0), (Double(v.picture.width), Double(v.picture.height))].map { flat.apply(v.direction($0.0, $0.1)).2 }
-            }.min() ?? 1
-            if worst > 0.5 { return (.flat, flat) }
+        let flatFits = corners.allSatisfy { c in
+            let d = flat.apply(c)
+            return d.2 > 0 && abs(atan2(d.0, d.2)) < limit && abs(atan2(d.1, d.2)) < limit
+        }
+        if flatFits { return (.flat, flat) }
+        // Wider: a cylinder around the vertical while every corner is within 60° of level, else a sphere.
+        var up = 0.0
+        for c in corners {
+            let d = level.apply(c)
+            up = max(up, abs(asin(max(-1, min(1, d.1 / max(1e-9, (d.0 * d.0 + d.1 * d.1 + d.2 * d.2).squareRoot()))))))
         }
         return (up < 60 * .pi / 180 ? .cylinder : .sphere, level)
     }
@@ -122,9 +123,10 @@ public enum Merge {
         let plan = makePlan(frames)
         progress("Merging", 0)
         var lines = notes
-        lines.append(String(format: "aligned from %@: turned %@", frames[report.root].name,
+        lines.append(String(format: "aligned from %@: %@", frames[report.root].name,
                             report.turned.enumerated().filter { $0.offset != report.root }
-                                .map { String(format: "%.2f° (%.2f)", $0.element, report.score[$0.offset]) }.joined(separator: ", ")))
+                                .map { report.kept[$0.offset] ? String(format: "kept where the motion said (%.2f)", report.score[$0.offset])
+                                    : String(format: "turned %.2f° (%.2f)", $0.element, report.score[$0.offset]) }.joined(separator: ", ")))
         lines.append(String(format: "exposures: gains %@ stops; fall-off %@; %d samples, residual %.3f",
                             photometric.gains.map { String(format: "%+.2f", $0 / log(2)) }.joined(separator: ", "),
                             photometric.falloff.sorted { $0.key < $1.key }.map { String(format: "%@ %.2f, %.2f", $0.key, $0.value.0, $0.value.1) }.joined(separator: "; "),

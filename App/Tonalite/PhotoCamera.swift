@@ -509,7 +509,8 @@ struct PhotoModeView: View {
             PanoramaMap(model: model.panorama).frame(height: 120)
             HStack {
                 Text(model.panorama.isEmpty ? "Take the first frame" + (hold ? "; it sets the exposure" : "")
-                     : "\(model.panorama.frames.count) frames" + (auto ? "; bring the dot into the ring" : ""))
+                     : "\(model.panorama.frames.count) frame\(model.panorama.frames.count == 1 ? "" : "s")"
+                       + (auto ? "; bring the dot into the ring" : ""))
                     .font(.footnote).foregroundStyle(Color.fg2)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("panorama.status")

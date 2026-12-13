@@ -368,7 +368,7 @@ final class Crawler {
             let status = app.staticTexts["panorama.status"]
             for n in 1...3 {
                 guard tap("camera.shutter", at: "Camera, panorama") else { return }
-                if !waitUntil(20, { status.label.hasPrefix("\(n) frames") }) {
+                if !waitUntil(20, { status.label.hasPrefix("\(n) frame") }) {
                     return problem("Camera, panorama", "shutter", "frame \(n) did not come (\(status.label))")
                 }
             }

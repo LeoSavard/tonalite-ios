@@ -178,7 +178,7 @@ final class PhotoOnPhone: XCTestCase {
             for n in 1...2 {
                 let pressed = Date()
                 shutter.tap()
-                while !status.label.hasPrefix("\(n) frames") && Date().timeIntervalSince(pressed) < 20 {
+                while !status.label.hasPrefix("\(n) frame") && Date().timeIntervalSince(pressed) < 20 {
                     RunLoop.current.run(until: Date().addingTimeInterval(0.2))
                 }
                 print(String(format: "PHOTO %@: frame %d after %.1f s (%@)", name, n, Date().timeIntervalSince(pressed), status.label))
