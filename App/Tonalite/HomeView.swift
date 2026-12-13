@@ -2,8 +2,10 @@
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
 // Home, as Tonalité's (tonality-editor, web/src/routes/+page.svelte): the photos opened lately, as their edits render
 // them, and the way to the rest — here the Photos library and Files, where the web editor has its folders. The Glossary
-// and Settings are in the header.
+// and Settings are in the header, with Takes. The camera button at the bottom right is the phone's own (Camera.swift;
+// docs/ONE-APP.md): the web editor has no camera.
 
+import Capture
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -15,6 +17,8 @@ struct HomeView: View {
     @State private var recent = RecentStore.shared
     @State private var glossary = false
     @State private var browsing = false
+    @State private var camera = false
+    @AppStorage(CameraMode.key) private var cameraMode = CameraMode.video
 
     var body: some View {
         NavigationStack {
@@ -46,6 +50,17 @@ struct HomeView: View {
                     }
                 }
                 .padding(16)
+                .padding(.bottom, 76)
+            }
+            .overlay(alignment: .bottomTrailing) {
+                CameraButton(mode: $cameraMode) { camera = true }
+                    .padding(16)
+            }
+            .fullScreenCover(isPresented: $camera, onDismiss: {
+                DevelopQueue.shared.refresh(in: Takes.shared.root)
+                Task { await TakesModel.shared.sendIfAllowed() }
+            }) {
+                CameraCover(mode: $cameraMode)
             }
             .background(Color.ground)
             .navigationTitle("Tonalité")
@@ -55,6 +70,10 @@ struct HomeView: View {
                 if case .success(let url) = result { openFile(url) }
             }
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    NavigationLink("Takes") { TakesView() }
+                        .accessibilityIdentifier("home.takes")
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Glossary") { glossary = true }
                 }

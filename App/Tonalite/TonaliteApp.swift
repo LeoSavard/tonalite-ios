@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
 
+import Capture
 import Develop
 import SwiftUI
 
@@ -12,6 +13,8 @@ struct TonaliteApp: App {
         // Black and white's spectra, fitted once in the background, so the first photo turned black and white
         // doesn't wait for them.
         Task.detached(priority: .utility) { Spectral.prepare() }
+        // What the develop after a take says goes with what the camera says (Camera.swift).
+        DevelopQueue.shared.log = { Takes.shared.say($0) }
     }
 
     var body: some Scene {

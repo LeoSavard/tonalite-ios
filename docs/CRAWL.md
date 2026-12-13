@@ -36,16 +36,24 @@ audit.
 
 1. **Pages:** Home and Settings, upright and on their side; every choice in Settings, then back as it was; every
    glossary entry.
-2. **Each photo:** the time to the first picture; every group of the strip and every tab; every slider dragged (the
+2. **The camera:** Settings → Camera; the camera button held, then Photo (still to build: its page) and Video. The
+   simulator has no camera, so video mode is a **stand-in camera** (`App/Tonalite/Camera.swift`, simulator builds
+   only): it plays a recorded take and Record puts a copy of it where the camera puts a take, its movie named by the
+   time, as if just recorded. `dev/crawl` makes that take on the Mac, a made-up scene in the iPhone's RAW frame format
+   recorded as the phone records the mosaic (`take-develop synthetic`, then `take-develop mosaic-take`: 48 frames of
+   512 × 384, the mosaic as a picture in HEVC Main 10: a Mac's encoders lack HEVC 4:2:2, and the simulator has no
+   ProRes decoder), and passes it as `TONALITE_STAND_IN_TAKE`.
+   Then Takes: the take listed, opened, and developed on the simulator's GPU, its developed movie shown.
+3. **Each photo:** the time to the first picture; every group of the strip and every tab; every slider dragged (the
    other way at the end of its range), back, then double-tapped to its default (scrolling the sheet to reach it); every
    choice, brought up from under the strip first, a value opened for typing submitted as it stands; undo and redo in bursts; the
    histogram and the loupe; the photo alone and back; View; Export (a JPEG, then Add to Photos is not pressed);
    away and back; on its side; back to Home.
-3. **After every step:** the app still running (relaunched if not, and counted), no alert left open, and a
+4. **After every step:** the app still running (relaunched if not, and counted), no alert left open, and a
    screenshot.
 
-Nothing destructive is pressed: delete, revert, remove, reset, discard, forget, add to Photos, save the edit, share,
-and the panel height are skipped by name.
+Nothing destructive is pressed: delete, revert, remove, reset, discard, forget, add to Photos, save to Photos, save
+the edit, share, free up space, send anyway, and the panel height are skipped by name.
 
 ## What it reports
 

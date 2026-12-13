@@ -1,0 +1,655 @@
+// SPDX-License-Identifier: Apache-2.0
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+// Takes: what the camera recorded (Documents/Takes), the develop on the phone (Capture's DevelopView, from Tonalité
+// NLE's OpenGateLab), and sending to your server (Server's FootageQueue), with where each take is: Phone; Sending,
+// 40 %; Phone and server; Server (tonality-nle's APP.md, "Where each file is"). A take goes to the server's videos
+// folder by the path tonality-editor defines (crates/api/src/footage.rs).
+//
+// Nothing is sent until a server is paired and the person asks: Send, or Settings → Camera's "Send by itself", which
+// follows its rule (Wi-Fi by default; Wi-Fi and the charger; any network). A send the person asked for goes on when
+// the app leaves the screen, as a continued processing task with its progress in the system's own view; one the app
+// started by itself runs while the app is open. Either way the queue keeps its place, and the server says how much of
+// each file it has. Free up space frees the phone's copies of a take once the server has checked them, never by itself.
+
+import AVKit
+import BackgroundTasks
+import Capture
+import Network
+import Observation
+import Photos
+import Server
+import SwiftUI
+import UIKit
+
+/// When takes go to the server by themselves (Settings → Camera). Off until the person turns it on.
+struct SendRules: Codable, Equatable {
+    enum When: String, Codable, CaseIterable, Identifiable {
+        case wifi, wifiAndCharger, anyNetwork
+        var id: String { rawValue }
+        var label: String {
+            switch self {
+            case .wifi: "on Wi-Fi"
+            case .wifiAndCharger: "on Wi-Fi, on the charger"
+            case .anyNetwork: "on any network, mobile data too"
+            }
+        }
+    }
+
+    var automatic = false
+    var when = When.wifi
+
+    private static let key = "takes.send"
+    static var saved: SendRules {
+        get { UserDefaults.standard.data(forKey: key).flatMap { try? JSONDecoder().decode(SendRules.self, from: $0) } ?? SendRules() }
+        set { UserDefaults.standard.set(try? JSONEncoder().encode(newValue), forKey: key) }
+    }
+}
+
+/// The network and the charger, as the rules read them.
+@MainActor @Observable
+final class Conditions {
+    static let shared = Conditions()
+    private(set) var onWiFi = false
+    private(set) var online = false
+    private let monitor = NWPathMonitor()
+
+    private init() {
+        UIDevice.current.isBatteryMonitoringEnabled = true
+        monitor.pathUpdateHandler = { path in
+            let wifi = path.status == .satisfied && path.usesInterfaceType(.wifi) && !path.isExpensive
+            let online = path.status == .satisfied
+            Task { @MainActor in
+                let became = wifi && !Conditions.shared.onWiFi
+                (Conditions.shared.onWiFi, Conditions.shared.online) = (wifi, online)
+                if became { await TakesModel.shared.sendIfAllowed() }
+            }
+        }
+        monitor.start(queue: DispatchQueue(label: "com.leosavard.tonalite.network"))
+    }
+
+    var charging: Bool { [.charging, .full].contains(UIDevice.current.batteryState) }
+
+    func allow(_ rules: SendRules) -> Bool {
+        switch rules.when {
+        case .wifi: onWiFi
+        case .wifiAndCharger: onWiFi && charging
+        case .anyNetwork: online
+        }
+    }
+}
+
+/// The takes on the phone, and the queue that sends them.
+@MainActor @Observable
+final class TakesModel {
+    static let shared = TakesModel()
+
+    struct Take: Identifiable, Equatable {
+        let folder: URL
+        let footage: FootageTake
+        /// The take's files on the phone, in bytes.
+        let bytes: Int64
+        /// What the phone developed of it (developed.mov, and the rest of `MosaicDevelop.filmNames`).
+        let films: [URL]
+        /// Why the last develop on the phone failed (its develop-failed.json), if it did.
+        let developFailed: String?
+        var id: String { footage.day + "/" + footage.take }
+        /// The take as the server files it: its run and its own folder.
+        var name: String { footage.take }
+        /// Its own folder (take-01), and the camera session it is from.
+        var title: String { folder.lastPathComponent }
+        var run: String { folder.deletingLastPathComponent().lastPathComponent }
+    }
+
+    private(set) var takes: [Take] = []
+    private(set) var marks: [String: [String: FootageWhere]] = [:]
+    private(set) var problems: [String: String] = [:]
+    private(set) var sending = false
+    private(set) var progress: FootageQueue.Progress?
+    var notice: String?
+
+    let queue = FootageQueue(root: Takes.shared.root, stateURL: Takes.queueState)
+    private var work: Task<Void, Never>?
+
+    /// Reads the takes again, newest first, and where each one is.
+    func refresh() async {
+        let root = Takes.shared.root
+        takes = await Task.detached(priority: .userInitiated) { Self.scan(root) }.value
+        await readMarks()
+    }
+
+    fileprivate func readMarks() async {
+        var m: [String: [String: FootageWhere]] = [:]
+        for t in takes { m[t.id] = await queue.marks(take: t.footage.take, day: t.footage.day) }
+        marks = m
+        var p: [String: String] = [:]
+        for e in await queue.entries { if let why = e.problem { p[e.take.day + "/" + e.take.take] = why } }
+        problems = p
+    }
+
+    /// Every folder holding a mosaic.json under `root`: a take.
+    nonisolated private static func scan(_ root: URL) -> [Take] {
+        let fm = FileManager.default
+        guard let walk = fm.enumerator(at: root, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) else { return [] }
+        var out: [Take] = []
+        for case let url as URL in walk where url.lastPathComponent == MosaicLayout.fileName {
+            let folder = url.deletingLastPathComponent()
+            guard let footage = FootageTake(folder: folder, root: root) else { continue }
+            let names = (try? fm.contentsOfDirectory(atPath: folder.path)) ?? []
+            let bytes = names.reduce(Int64(0)) { sum, name in
+                sum + ((try? fm.attributesOfItem(atPath: folder.appendingPathComponent(name).path)[.size] as? NSNumber)?.int64Value ?? 0)
+            }
+            let films = MosaicDevelop.filmNames.map { folder.appendingPathComponent($0) }.filter { fm.fileExists(atPath: $0.path) }
+            let failed = (try? Data(contentsOf: folder.appendingPathComponent("develop-failed.json")))
+                .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+                .map { ($0["error"] as? String) ?? "the develop failed" }
+            out.append(Take(folder: folder, footage: footage, bytes: bytes, films: films, developFailed: failed))
+        }
+        return out.sorted { $0.folder.path > $1.folder.path }
+    }
+
+    func files(_ take: Take) -> [String: FootageWhere] { marks[take.id] ?? [:] }
+
+    /// Where the take is, as one line.
+    func standing(_ take: Take) -> String {
+        let files = files(take)
+        guard !files.isEmpty else { return "Phone" }
+        if files.values.contains(.server) { return "Server" }
+        if files.values.allSatisfy({ $0 == .phoneAndServer }) { return "Phone and server" }
+        let sent = files.values.reduce(0.0) { sum, f in
+            switch f {
+            case .phone: sum
+            case .sending(let fraction): sum + fraction
+            case .phoneAndServer, .server: sum + 1
+            }
+        }
+        return sent > 0 ? "Sending, \(Int((sent / Double(files.count) * 100).rounded())) %" : "Phone"
+    }
+
+    /// The take is on the server, checked: its space on the phone may be freed.
+    func canFree(_ take: Take) -> Bool {
+        let files = files(take)
+        return !files.isEmpty && files.values.allSatisfy { $0 == .phoneAndServer || $0 == .server }
+            && files.contains { $0.key != MosaicLayout.fileName && $0.value == .phoneAndServer }
+    }
+
+    /// What is still to send, in bytes, roughly: the takes' files not on the server.
+    func toSend(_ chosen: [Take]) -> Int64 {
+        chosen.filter { !files($0).values.allSatisfy { $0 == .phoneAndServer || $0 == .server } || files($0).isEmpty }
+            .reduce(0) { $0 + $1.bytes - $1.films.reduce(0) { $0 + Self.size($1) } }
+    }
+
+    nonisolated private static func size(_ url: URL) -> Int64 {
+        ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber)?.int64Value ?? 0
+    }
+
+    private var paired: (server: URL, token: String)? {
+        guard let pairing = YourServer.shared.pairing, let token = Keychain.token(for: pairing.deviceId) else { return nil }
+        return (pairing.server, token)
+    }
+
+    /// Sends by itself, if the person turned it on, the server takes footage and the rule allows it now.
+    func sendIfAllowed() async {
+        let rules = SendRules.saved
+        guard rules.automatic, !sending, paired != nil, Conditions.shared.allow(rules) else { return }
+        if case .ready(let c) = YourServer.shared.state, !c.takesFootage { return }
+        await refresh()
+        guard !takes.isEmpty else { return }
+        await send(asked: false)
+    }
+
+    /// Queues `chosen` (every take, if nil) and sends what waits. Asked by the person, it goes on in the background
+    /// as a continued processing task where the system allows one; else while the app is open.
+    func send(_ chosen: [Take]? = nil, asked: Bool = true) async {
+        guard !sending else { return }
+        guard paired != nil else {
+            notice = "Pair a server first: Settings → Your server."
+            return
+        }
+        for t in chosen ?? takes { await queue.add(t.folder) }
+        await readMarks()
+        sending = true
+        if asked, startContinued(title: "Sending \(chosen.map { $0.count == 1 ? $0[0].name : "\($0.count) takes" } ?? "your takes")") {
+            return
+        }
+        // While the app is open; a little longer if it leaves the screen.
+        let grace = UIApplication.shared.beginBackgroundTask(withName: "Sending takes") { [weak self] in self?.work?.cancel() }
+        work = Task { await self.runQueue(task: nil) }
+        await work?.value
+        UIApplication.shared.endBackgroundTask(grace)
+    }
+
+    /// Stops sending; the queue keeps its place.
+    func stop() { work?.cancel() }
+
+    /// A continued processing task for the send: true when submitted (`runQueue` then runs in it).
+    private func startContinued(title: String) -> Bool {
+        let id = "\(Bundle.main.bundleIdentifier ?? "com.leosavard.tonalite").send.\(UUID().uuidString.prefix(8))"
+        let registered = BGTaskScheduler.shared.register(forTaskWithIdentifier: id, using: nil) { task in
+            guard let task = task as? BGContinuedProcessingTask else {
+                task.setTaskCompleted(success: false)
+                return
+            }
+            let box = ContinuedTask(task)
+            Task { @MainActor in
+                let model = TakesModel.shared
+                model.work = Task { await model.runQueue(task: box) }
+                box.task.expirationHandler = { Task { @MainActor in TakesModel.shared.work?.cancel() } }
+                await model.work?.value
+                box.task.setTaskCompleted(success: !model.takes.contains { model.problems[$0.id] != nil })
+            }
+        }
+        guard registered else { return false }
+        let request = BGContinuedProcessingTaskRequest(identifier: id, title: title, subtitle: "Starting")
+        request.strategy = .fail
+        do {
+            try BGTaskScheduler.shared.submit(request)
+            return true
+        } catch {
+            Takes.shared.say("sending: no continued processing task (\(error)); sending while the app is open")
+            return false
+        }
+    }
+
+    private func runQueue(task: ContinuedTask?) async {
+        defer { sending = false; progress = nil; work = nil }
+        guard let paired else { return }
+        // The system's view of the send: bytes, over every take still to go.
+        let total = max(toSend(takes), 1)
+        task?.task.progress.totalUnitCount = total
+        let counted = Counted()
+        do {
+            try await queue.run(client: ServerClient(), server: paired.server, token: paired.token) { p in
+                let done = counted.update(p)
+                if let task {
+                    task.task.progress.completedUnitCount = min(done, total)
+                    task.task.updateTitle(task.task.title, subtitle: "\(p.doing.capitalized) \(p.take)")
+                }
+                Task { @MainActor in
+                    TakesModel.shared.progress = p
+                    await TakesModel.shared.readMarks()
+                }
+            }
+        } catch {
+            notice = "Your server no longer knows this phone: pair it again in Settings → Your server."
+            await YourServer.shared.refresh()
+        }
+        await readMarks()
+    }
+
+    /// Frees the phone's copies of what the server has checked; the take stays listed, its movie on the server.
+    func freeUpSpace(_ take: Take) async {
+        let freed = await queue.freeUpSpace(take: take.footage.take, day: take.footage.day,
+                                            keep: Set([MosaicLayout.fileName] + MosaicDevelop.filmNames))
+        notice = freed > 0 ? "\(ByteCountFormatter.string(fromByteCount: freed, countStyle: .file)) freed on this iPhone." : nil
+        await refresh()
+        DevelopQueue.shared.refresh(in: Takes.shared.root)
+    }
+
+    /// Deletes the take's folder from the phone, and its place in the queue; what the server has stays there.
+    func delete(_ take: Take) async {
+        do {
+            try FileManager.default.removeItem(at: take.folder)
+        } catch {
+            notice = "Couldn’t delete \(take.name): \(error.localizedDescription)"
+        }
+        await queue.remove(take: take.footage.take, day: take.footage.day)
+        await refresh()
+        DevelopQueue.shared.refresh(in: Takes.shared.root)
+    }
+
+    /// A developed movie into the Photos library, as a video of its own.
+    func saveToPhotos(_ film: URL) async {
+        guard await PHPhotoLibrary.requestAuthorization(for: .addOnly) == .authorized else {
+            notice = "Tonalité may not add to your library: Settings → Privacy → Photos."
+            return
+        }
+        do {
+            try await PHPhotoLibrary.shared().performChanges {
+                PHAssetCreationRequest.forAsset().addResource(with: .video, fileURL: film, options: nil)
+            }
+            notice = "Saved to Photos."
+        } catch {
+            notice = "Couldn’t save to Photos: \(error.localizedDescription)"
+        }
+    }
+
+    /// Develops one take now, as Develop does them all.
+    func develop(_ take: Take) {
+        let s = CameraSettings.store.record
+        DevelopQueue.shared.start([take.folder], in: Takes.shared.root, format: s.movie, develop: s.develop,
+                                  deleteMosaic: s.deleteMosaicAfterDevelop) {
+            Task { await TakesModel.shared.refresh() }
+        }
+    }
+}
+
+/// The system's continued processing task, handed from its handler's queue to the main actor; only the main actor
+/// uses it after.
+private final class ContinuedTask: @unchecked Sendable {
+    let task: BGContinuedProcessingTask
+    init(_ task: BGContinuedProcessingTask) { self.task = task }
+}
+
+/// The bytes sent so far, across files, from the queue's progress.
+private final class Counted: @unchecked Sendable {
+    private let lock = NSLock()
+    private var sent: [String: Int64] = [:]
+
+    func update(_ p: FootageQueue.Progress) -> Int64 {
+        lock.withLock {
+            if p.doing == "sending" { sent[p.take + "/" + p.file] = p.sent }
+            return sent.values.reduce(0, +)
+        }
+    }
+}
+
+// MARK: - The screens
+
+struct TakesView: View {
+    @State private var model = TakesModel.shared
+    @Bindable private var server = YourServer.shared
+    @ObservedObject private var develop = DevelopQueue.shared
+    @ObservedObject private var settings = CameraSettings.store
+    @State private var deleting: TakesModel.Take?
+    @State private var mobileData: Int64?
+
+    var body: some View {
+        List {
+            Group {
+                Section {
+                    NavigationLink {
+                        DevelopView(folder: Takes.shared.root, format: settings.record.movie, develop: settings.record.develop,
+                                    deleteMosaic: settings.record.deleteMosaicAfterDevelop)
+                            .scrollContentBackground(.hidden)
+                            .background(Color.ground)
+                            .navigationTitle("Develop")
+                    } label: {
+                        Text(develop.takes.isEmpty ? "Develop" : "Develop (\(develop.takes.count) to develop)")
+                    }
+                    .accessibilityIdentifier("takes.develop")
+                    if develop.running {
+                        Text(develop.line).font(.footnote.monospacedDigit())
+                        ProgressView(value: develop.fraction)
+                    }
+                } footer: {
+                    Text("Develop makes each take's movie on the phone, beside its mosaic: Settings → Camera says how.")
+                }
+                ServerSection(sendAll: sendAll)
+                Section {
+                    if model.takes.isEmpty {
+                        Text("No takes yet. The camera button on Recent records one; takes are kept here and in the Files app (On My iPhone, Tonalité, Takes).")
+                            .foregroundStyle(Color.fg2)
+                    }
+                    ForEach(model.takes) { take in
+                        NavigationLink { TakeView(take: take) } label: { TakeRow(take: take) }
+                            .swipeActions {
+                                Button("Delete", role: .destructive) { deleting = take }
+                            }
+                    }
+                } header: {
+                    Text("Takes")
+                }
+            }
+            .listRowBackground(Color.panel)
+        }
+        .scrollContentBackground(.hidden)
+        .background(Color.ground)
+        .navigationTitle("Takes")
+        .navigationBarTitleDisplayMode(.inline)
+        .task {
+            develop.refresh(in: Takes.shared.root)
+            await model.refresh()
+        }
+        .refreshable { await model.refresh() }
+        .deleteDialog($deleting)
+        .mobileDataDialog($mobileData) { Task { await model.send() } }
+        .notices(model)
+    }
+
+    private func sendAll() {
+        if !Conditions.shared.onWiFi { mobileData = model.toSend(model.takes); return }
+        Task { await model.send() }
+    }
+}
+
+/// Your server, in Takes: whether it takes footage, and Send.
+private struct ServerSection: View {
+    let sendAll: () -> Void
+    @State private var model = TakesModel.shared
+    @Bindable private var server = YourServer.shared
+
+    var body: some View {
+        Section {
+            switch server.state {
+            case .notPaired:
+                Text("Pair your own Tonalité server in Settings → Your server to send takes to its videos folder. Nothing is sent until you do, and ask.")
+                    .foregroundStyle(Color.fg2)
+            case .checking:
+                Text("Asking your server what it takes…").foregroundStyle(Color.fg2)
+            case .ready(let c) where c.takesFootage:
+                if model.sending {
+                    if let p = model.progress, !p.file.isEmpty {
+                        Text("\(p.doing.capitalized) \(p.file) of \(p.take)").font(.footnote)
+                        if p.size > 0 { ProgressView(value: Double(p.sent), total: Double(p.size)) }
+                    } else {
+                        Text("Sending…").font(.footnote)
+                    }
+                    Button("Stop sending") { model.stop() }
+                        .accessibilityIdentifier("takes.stop")
+                } else {
+                    Button("Send all to your server") { sendAll() }
+                        .disabled(model.takes.isEmpty)
+                        .accessibilityIdentifier("takes.send")
+                }
+            case .ready:
+                Text("Your server doesn’t take footage: turn on its videos folder ([devices] videos) to send takes to it.")
+                    .foregroundStyle(Color.fg2)
+            case .unreachable(let why):
+                Text("Your server can’t be reached: \(why)").foregroundStyle(Color.fg2)
+            case .removed:
+                Text("Your server no longer knows this phone: pair it again in Settings → Your server.").foregroundStyle(Color.fg2)
+            }
+        } header: {
+            Text("Your server")
+        } footer: {
+            if case .ready(let c) = server.state, c.takesFootage {
+                Text(SendRules.saved.automatic
+                     ? "Takes go by themselves \(SendRules.saved.when.label) (Settings → Camera). Each goes into the server’s videos folder, by day, checked file by file against the phone’s."
+                     : "Each take goes into the server’s videos folder, by day, checked file by file against the phone’s. A send you start goes on when you leave the app, while iOS allows; one that stops goes on from where it was.")
+            }
+        }
+        .task(id: server.pairing?.deviceId) { if server.pairing != nil { await server.refresh() } }
+    }
+}
+
+private struct TakeRow: View {
+    let take: TakesModel.Take
+    @State private var model = TakesModel.shared
+    @ObservedObject private var develop = DevelopQueue.shared
+
+    var body: some View {
+        let toDevelop = develop.takes.contains { $0.standardizedFileURL == take.folder.standardizedFileURL }
+        VStack(alignment: .leading, spacing: 2) {
+            Text(take.title).font(.subheadline).foregroundStyle(Color.fg)
+            Text(take.run).font(.caption).foregroundStyle(Color.fg2).lineLimit(1).truncationMode(.middle)
+            Text([take.footage.day, ByteCountFormatter.string(fromByteCount: take.bytes, countStyle: .file), model.standing(take),
+                  toDevelop ? "to develop" : nil].compactMap { $0 }.joined(separator: " · "))
+                .font(.caption).foregroundStyle(Color.fg2)
+            if let why = model.problems[take.id] {
+                Text(why).font(.caption).foregroundStyle(Color.danger)
+            }
+            if take.films.isEmpty, take.developFailed != nil {
+                Text("The last develop failed").font(.caption).foregroundStyle(Color.danger)
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("take.\(take.name)")
+    }
+}
+
+/// One take: its files and where each is, what the phone developed, and what can be done with it.
+struct TakeView: View {
+    let take: TakesModel.Take
+    @State private var model = TakesModel.shared
+    @Bindable private var server = YourServer.shared
+    @ObservedObject private var develop = DevelopQueue.shared
+    @State private var deleting: TakesModel.Take?
+    @State private var freeing = false
+    @State private var mobileData: Int64?
+    @Environment(\.dismiss) private var dismiss
+
+    /// As it is now: the model reads the take again after each change.
+    private var current: TakesModel.Take { model.takes.first { $0.id == take.id } ?? take }
+
+    var body: some View {
+        let take = current
+        let files = model.files(take)
+        List {
+            Group {
+                Section {
+                    LabeledContent("Recorded in", value: take.run)
+                    LabeledContent("Day", value: take.footage.day)
+                    LabeledContent("On this iPhone", value: ByteCountFormatter.string(fromByteCount: take.bytes, countStyle: .file))
+                    LabeledContent("Where", value: model.standing(take))
+                    if let why = model.problems[take.id] { Text(why).font(.footnote).foregroundStyle(Color.danger) }
+                }
+                Section("Developed") {
+                    if take.films.isEmpty {
+                        if MosaicDevelop.needsDeveloping(take.folder) {
+                            if develop.running {
+                                Text(develop.line).font(.footnote.monospacedDigit())
+                                ProgressView(value: develop.fraction)
+                            } else {
+                                if let why = take.developFailed {
+                                    Text("The last develop failed: \(why)").font(.footnote).foregroundStyle(Color.danger)
+                                        .accessibilityIdentifier("take.develop.failed")
+                                }
+                                Button(take.developFailed == nil ? "Develop this take" : "Develop again") { model.develop(take) }
+                                    .accessibilityIdentifier("take.develop")
+                            }
+                        } else {
+                            Text("Not developed on this iPhone.").foregroundStyle(Color.fg2)
+                        }
+                    }
+                    ForEach(take.films, id: \.self) { film in
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(film.lastPathComponent).font(.subheadline)
+                            HStack(spacing: 8) {
+                                NavigationLink { FilmView(film: film) } label: { Text("Play").fixedSize() }
+                                    .buttonStyle(ControlButtonStyle(tone: .panel))
+                                    .accessibilityIdentifier("take.play")
+                                ShareLink(item: film) { Text("Share").fixedSize() }
+                                    .buttonStyle(ControlButtonStyle(tone: .panel))
+                                Button { Task { await model.saveToPhotos(film) } } label: { Text("Save to Photos").fixedSize() }
+                                    .buttonStyle(ControlButtonStyle(tone: .panel))
+                            }
+                        }
+                        .accessibilityIdentifier("take.film.\(film.lastPathComponent)")
+                    }
+                }
+                Section {
+                    ForEach(take.footage.files, id: \.self) { name in
+                        LabeledContent(name, value: label(files[name]))
+                    }
+                } header: {
+                    Text("Files")
+                } footer: {
+                    Text("What goes to your server: the mosaic, its description and what was recorded beside it. A developed movie stays on the phone.")
+                }
+                Section {
+                    if case .ready(let c) = server.state, c.takesFootage, !model.sending, model.standing(take) != "Phone and server", model.standing(take) != "Server" {
+                        Button("Send to your server") {
+                            if Conditions.shared.onWiFi { Task { await model.send([take]) } } else { mobileData = model.toSend([take]) }
+                        }
+                        .accessibilityIdentifier("take.send")
+                    }
+                    if model.canFree(take) {
+                        Button("Free up space") { freeing = true }
+                            .accessibilityIdentifier("take.free")
+                    }
+                    Button("Delete from this iPhone", role: .destructive) { deleting = take }
+                        .foregroundStyle(Color.danger)
+                        .accessibilityIdentifier("take.delete")
+                } footer: {
+                    Text(model.canFree(take)
+                         ? "Free up space: your server has this take, checked file by file; the phone’s copies of what it has go, the take and what was developed stay."
+                         : "Free up space comes once your server has the take, checked file by file.")
+                }
+            }
+            .listRowBackground(Color.panel)
+        }
+        .scrollContentBackground(.hidden)
+        .background(Color.ground)
+        .navigationTitle(take.title)
+        .navigationBarTitleDisplayMode(.inline)
+        .task { await model.readMarks() }
+        .confirmationDialog("Free up space on this iPhone?", isPresented: $freeing, titleVisibility: .visible) {
+            Button("Free up space", role: .destructive) { Task { await model.freeUpSpace(take) } }
+        } message: {
+            Text("The mosaic and what was recorded beside it go from the phone; your server keeps them. The take can then no longer be developed on the phone.")
+        }
+        .deleteDialog($deleting) { dismiss() }
+        .mobileDataDialog($mobileData) { Task { await model.send([take]) } }
+        .notices(model)
+    }
+
+    private func label(_ where_: FootageWhere?) -> String {
+        switch where_ {
+        case nil, .phone?: "Phone"
+        case .sending(let f)?: "Sending, \(Int((f * 100).rounded())) %"
+        case .phoneAndServer?: "Phone and server"
+        case .server?: "Server"
+        }
+    }
+}
+
+/// A developed movie, played.
+private struct FilmView: View {
+    let film: URL
+    @State private var player: AVPlayer?
+
+    var body: some View {
+        VideoPlayer(player: player)
+            .background(Color.black)
+            .navigationTitle(film.lastPathComponent)
+            .navigationBarTitleDisplayMode(.inline)
+            .onAppear {
+                let p = AVPlayer(url: film)
+                p.play()
+                player = p
+            }
+            .onDisappear { player?.pause() }
+    }
+}
+
+private extension View {
+    func deleteDialog(_ deleting: Binding<TakesModel.Take?>, then: @escaping () -> Void = {}) -> some View {
+        confirmationDialog(deleting.wrappedValue.map { "Delete \($0.name) from this iPhone?" } ?? "",
+                           isPresented: Binding(get: { deleting.wrappedValue != nil }, set: { if !$0 { deleting.wrappedValue = nil } }),
+                           titleVisibility: .visible) {
+            Button("Delete", role: .destructive) {
+                if let take = deleting.wrappedValue { Task { await TakesModel.shared.delete(take); then() } }
+                deleting.wrappedValue = nil
+            }
+        } message: {
+            Text("Its mosaic, what was developed and everything beside it go. A copy already on your server stays there.")
+        }
+    }
+
+    func mobileDataDialog(_ bytes: Binding<Int64?>, send: @escaping () -> Void) -> some View {
+        confirmationDialog("This iPhone isn’t on Wi-Fi", isPresented: Binding(get: { bytes.wrappedValue != nil }, set: { if !$0 { bytes.wrappedValue = nil } }),
+                           titleVisibility: .visible) {
+            Button("Send anyway") { send() }
+        } message: {
+            Text("About \(ByteCountFormatter.string(fromByteCount: bytes.wrappedValue ?? 0, countStyle: .file)) to send, which may use mobile data.")
+        }
+    }
+
+    func notices(_ model: TakesModel) -> some View {
+        alert("Takes", isPresented: Binding(get: { model.notice != nil }, set: { if !$0 { model.notice = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(model.notice ?? "")
+        }
+    }
+}

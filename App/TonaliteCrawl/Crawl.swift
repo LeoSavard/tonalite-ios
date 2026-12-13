@@ -4,7 +4,8 @@
 // what they meet on the way. Run by `dev/crawl` on the simulator; it writes report.json, report.md and screenshots to
 // the folder in TONALITE_CRAWL_OUT, and opens the photos listed (colon-separated) in TONALITE_CRAWL_PHOTOS.
 //
-// 1. Pages: Home, Settings and every Glossary entry, upright and on its side.
+// 1. Pages: Home, Settings and every Glossary entry, upright and on its side; Settings → Camera, Takes and the camera
+//    button in both modes (the simulator has no camera: video mode only opens and closes).
 // 2. The editor, per photo: time to the first picture; every group, tab and slider; the column on the photo
 //    (histogram, loupe, View, the photo alone and back); undo and redo in bursts; Export to the share sheet; away to the Home
 //    screen and back; on its side.
@@ -231,7 +232,7 @@ final class Crawler {
     private var arguments: [String] = []
     /// Never tapped: they lose work or write outside the app (as crawl.mjs's DANGER).
     /// "Version" is History's menu of a version, whose items include deleting.
-    private let danger = /(?i)delete|revert|remove|reset|discard|forget|add to photos|save the edit|share|^version$|panel height/
+    private let danger = /(?i)delete|revert|remove|reset|discard|forget|add to photos|save the edit|share|^version$|panel height|free up|save to photos|send anyway/
 
     init() {
         let env = ProcessInfo.processInfo.environment
@@ -270,6 +271,7 @@ final class Crawler {
             }
         }
         XCUIDevice.shared.orientation = .portrait
+        camera()
         step("Glossary") {
             tapIfThere(app.buttons["Glossary"])
             look("Glossary")
@@ -299,6 +301,76 @@ final class Crawler {
             }
             if i < 40 { problem("Glossary", "content", "\(i) entries reached, expected 40") }
             tapIfThere(app.buttons["Close"])
+        }
+    }
+
+    /// The camera (docs/ONE-APP.md, step 6): Settings → Camera, the camera button in both modes, and Takes. The
+    /// simulator has no camera: video mode is the stand-in camera (Camera.swift), which plays the take dev/crawl made
+    /// (TONALITE_STAND_IN_TAKE) and records a copy of it. The take is then opened in Takes and developed on the
+    /// simulator's GPU. Never tapped: Delete, Free up space, Share, Save to Photos.
+    func camera() {
+        step("Settings → Camera") {
+            tapIfThere(app.buttons["Settings"])
+            let link = app.buttons["settings.camera"]
+            var swipes = 0
+            while !(link.exists && link.isHittable) && swipes < 4 { app.swipeUp(velocity: .slow); swipes += 1 }
+            if tap("settings.camera", at: "Settings → Camera") {
+                look("Settings → Camera")
+                goBack()
+            }
+            goBack()
+        }
+        step("Camera, photo") {
+            let button = app.buttons["camera.open"]
+            guard button.waitForExistence(timeout: 3) else { return problem("Camera, photo", "missing", "no camera button on Home") }
+            button.press(forDuration: 1.0)
+            if tap("camera.mode.photo", at: "Camera, photo") {
+                look("Camera, photo")
+                tap("camera.close", at: "Camera, photo")
+            }
+        }
+        let standIn = !(ProcessInfo.processInfo.environment["TONALITE_STAND_IN_TAKE"] ?? "").isEmpty
+        step("Camera, video") {
+            let button = app.buttons["camera.open"]
+            guard button.waitForExistence(timeout: 3) else { return }
+            button.press(forDuration: 1.0)
+            guard tap("camera.mode.video", at: "Camera, video") else { return }
+            look("Camera, video")
+            if standIn, tap("camera.record", at: "Camera, video") {
+                if !app.staticTexts["camera.recorded"].waitForExistence(timeout: 10) {
+                    problem("Camera, video", "record", "the stand-in camera recorded nothing")
+                }
+            }
+            tap("Close the camera", at: "Camera, video")
+            if !button.waitForExistence(timeout: 5) {
+                problem("Camera, video", "navigation", "closing the camera did not return to Home")
+            }
+        }
+        step("Takes") {
+            guard tap("home.takes", at: "Takes") else { return }
+            look("Takes")
+            defer { goBack() }
+            guard standIn else { return }
+            let row = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'take.'")).firstMatch
+            guard row.waitForExistence(timeout: 10) else { return problem("Takes", "content", "the take just recorded is not listed") }
+            row.tap()
+            look("A take")
+            defer { goBack() }
+            guard tap("take.develop", at: "A take") else { return }
+            // 48 small frames; the simulator's GPU is the Mac's, through Metal's simulator layer.
+            let film = app.descendants(matching: .any)["take.film.developed.mov"]
+            let failed = app.staticTexts["take.develop.failed"]
+            let start = Date()
+            while !film.exists && !failed.exists && Date().timeIntervalSince(start) < 300 {
+                RunLoop.current.run(until: Date().addingTimeInterval(2))
+            }
+            if film.exists {
+                look("A take, developed")
+            } else if failed.exists {
+                problem("A take", "develop", failed.label)
+            } else {
+                problem("A take", "develop", "no developed movie after five minutes")
+            }
         }
     }
 
@@ -546,6 +618,11 @@ final class Crawler {
     // MARK: Driving
 
     private func launch(_ args: [String]) {
+        var args = args
+        // The simulator's stand-in camera plays this take, and Record copies it (Camera.swift).
+        if let take = ProcessInfo.processInfo.environment["TONALITE_STAND_IN_TAKE"], !take.isEmpty {
+            args += ["-TonaliteStandInTake", take]
+        }
         arguments = args
         app.terminate()
         app.launchArguments = args
