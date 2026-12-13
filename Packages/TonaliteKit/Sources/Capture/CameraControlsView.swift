@@ -1,0 +1,306 @@
+// SPDX-License-Identifier: Apache-2.0
+// Part of Tonalité NLE, by LeoSavard on GitHub.
+//
+// The camera screen's controls (CameraControl.swift), two taps deep as in Final Cut Camera: a grid of what each is now
+// (the shutter, ISO, white balance, focus, exposure compensation, the take's rates and turn, the tools, the settings);
+// tapped, its choices open over the bottom of the picture and stay open while values are tapped there.
+// The shutter, ISO, white balance and focus change the camera at once, during a take too; the orientation and the
+// rate a take plays at count from the next take; the rate it records at opens the camera again, between takes.
+// Drawn to Tonalité's style guide (Style.swift): controls of the control height, the open one and the chosen values in
+// the one blue, one panel open at a time, one line of help in it.
+
+#if os(iOS)  // the camera: the iPhone only (the package also builds for the Mac, for opengate-develop)
+import SwiftUI
+
+/// The camera's controls, two-tap as Final Cut Camera's: a grid of what each is now; tapped, one opens its choices over
+/// the picture (`CameraControlPanel`), open until the button is tapped again.
+public enum ControlPanel: String, Identifiable {
+    case shutter, iso, whiteBalance, focus, exposure, take, tools
+    public var id: String { rawValue }
+}
+
+public struct CameraControlsGrid: View {
+    @ObservedObject var model: CameraModel
+    @Binding var open: ControlPanel?
+    /// The settings sheet, or nil where it may not open (a plan runs the screen).
+    public var onSettings: (() -> Void)?
+
+    public var body: some View {
+        VStack(spacing: 6) {
+            HStack(spacing: 6) {
+                cell(.shutter, "Shutter", shutterText)
+                cell(.iso, "ISO", isoText)
+                cell(.whiteBalance, "WB", whiteBalanceText)
+                cell(.focus, "Focus", focusText)
+            }
+            HStack(spacing: 6) {
+                cell(.exposure, "Exposure", String(format: "%+.1f", model.bias))
+                cell(.take, "Take", rateText)
+                cell(.tools, "Tools", toolsText)
+                Button { onSettings?() } label: {
+                    VStack(spacing: 1) {
+                        Text("More").font(.caption2).foregroundStyle(Color.muted)
+                        Image(systemName: "gearshape").font(.system(size: 16))
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .controlButton()
+                .disabled(onSettings == nil || model.state != .standby)
+                .accessibilityLabel("Settings")
+                .accessibilityHint("Recording, the picture on this screen, the developed movie; the camera opens again if they change")
+            }
+        }
+    }
+
+    // MARK: What each is now
+
+    private var c: CameraControls { model.controls }
+    private var s: Recorder.Status { model.status }
+
+    /// The shutter now, as an angle of the frame's time.
+    private var angleNow: Double { s.exposureMs / 1000 * Double(model.fps) * 360 }
+
+    private var shutterText: String {
+        let speed = s.exposureMs > 0 ? String(format: "1/%.0f", 1000 / s.exposureMs) : "–"
+        switch c.shutter {
+        case .auto: return "A \(speed)"
+        case .angle: return CameraControls.angleLabel(c.shutterAngle) + (abs(angleNow - c.shutterAngle) > 1 && s.exposureMs > 0 ? String(format: " (%.0f°)", angleNow) : "")
+        case .speed: return "1/\(c.shutterSpeed)"
+        }
+    }
+
+    private var isoText: String { c.iso > 0 ? "\(c.iso)" : String(format: "A %.0f", s.iso) }
+
+    private var whiteBalanceText: String {
+        switch c.whiteBalance {
+        case .auto: return String(format: "A %.0f", (s.kelvin / 50).rounded() * 50)
+        case .kelvin: return "\(c.kelvin)" + (c.tint == 0 ? "" : String(format: " %+d", c.tint))
+        }
+    }
+
+    private var focusText: String { (c.focus == .auto ? (s.held ? "AF held" : "AF") : String(format: "MF %.2f", s.lensPosition)) }
+
+    private var rateText: String { c.playsAt(model.fps) == model.fps ? "\(model.fps) fps" : "\(model.fps)→\(c.playsAt(model.fps))" }
+
+    private var toolsText: String {
+        guard model.monitoring else { return model.previewMode == .developed && model.waveformsOn ? "wave" : "off" }
+        switch model.overlay {
+        case .zebras: return "zebras"
+        case .falseColour: return "false col."
+        case .none: return model.waveformsOn ? "wave" : "off"
+        }
+    }
+
+    /// A control's name, small, over what it is now; tapped, its choices open (one at a time).
+    private func cell(_ p: ControlPanel, _ title: String, _ value: String) -> some View {
+        Button {
+            withAnimation(.easeOut(duration: 0.15)) { open = open == p ? nil : p }
+        } label: {
+            VStack(spacing: 1) {
+                Text(title).font(.caption2).foregroundStyle(Color.muted)
+                Text(value).font(.subheadline.monospacedDigit()).foregroundStyle(Color.fg)
+                    .lineLimit(1).minimumScaleFactor(0.7)
+            }
+            .frame(maxWidth: .infinity, minHeight: 44)
+        }
+        .controlButton(pressed: open == p)
+        .accessibilityLabel("\(title), \(value)")
+    }
+}
+
+/// The choices of one of the camera's controls, shown over the picture; they stay open as values are tapped (the
+/// control's button closes them). The take's rates are folded to what they are, unfolded by a tap until one is chosen.
+public struct CameraControlPanel: View {
+    @ObservedObject var model: CameraModel
+    public let panel: ControlPanel
+    /// Whether the recording rate may be changed here: not while a plan runs the screen.
+    public var canChangeRate: Bool
+    /// A new recording rate: the camera is opened again with it.
+    public var onRate: (Int) -> Void
+    public var close: () -> Void
+
+    public var body: some View {
+        VStack(spacing: 6) { content }
+            .padding(12)
+            .background(Color.panel.opacity(0.94), in: RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous))
+            .contentShape(Rectangle())
+            .tint(Color.pick)
+    }
+
+    private var c: CameraControls { model.controls }
+    private var s: Recorder.Status { model.status }
+    /// The folded row open, if one is: its values show under it until one is tapped.
+    @State private var fold: String?
+
+    /// A setting folded to its name and value; tapped, its values unfold under it, and fold again once one is chosen.
+    private func folded<V: View>(_ id: String, _ title: String, _ value: String, @ViewBuilder _ choices: () -> V) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Button {
+                withAnimation(.easeOut(duration: 0.15)) { fold = fold == id ? nil : id }
+            } label: {
+                HStack {
+                    Text(title).foregroundStyle(Color.fg2)
+                    Spacer()
+                    Text(value).monospacedDigit().foregroundStyle(Color.fg)
+                    Image(systemName: fold == id ? "chevron.up" : "chevron.down").font(.caption).foregroundStyle(Color.muted)
+                }
+                .font(.subheadline)
+                .frame(minHeight: Metrics.control)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if fold == id { choices() }
+        }
+    }
+
+    // MARK: The choices
+
+    private func binding<T>(_ path: WritableKeyPath<CameraControls, T>) -> Binding<T> {
+        Binding(get: { model.controls[keyPath: path] }, set: { v in
+            var n = model.controls
+            n[keyPath: path] = v
+            model.setControls(n)
+        })
+    }
+
+    private func set(_ change: (inout CameraControls) -> Void) {
+        var n = model.controls
+        change(&n)
+        model.setControls(n)
+    }
+
+    /// A row of values, the one chosen lit.
+    private func values<T: Hashable>(_ list: [T], chosen: T?, label: @escaping (T) -> String, pick: @escaping (T) -> Void) -> some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(list, id: \.self) { v in
+                        Button { pick(v) } label: { Text(label(v)).monospacedDigit() }
+                            .chip(pressed: v == chosen)
+                            .id(v)
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+            .onAppear { if let chosen { proxy.scrollTo(chosen, anchor: .center) } }
+        }
+    }
+
+    private func note(_ text: String) -> some View {
+        Text(text).font(.caption).foregroundStyle(Color.muted).frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder private var content: some View {
+            switch panel {
+            case .shutter:
+                Picker("Shutter", selection: binding(\.shutter)) {
+                    Text("Auto").tag(ShutterMode.auto); Text("Angle").tag(ShutterMode.angle); Text("Speed").tag(ShutterMode.speed)
+                }
+                .pickerStyle(.segmented)
+                switch c.shutter {
+                case .auto:
+                    note("The camera's choice. Hold the shutter at an angle of the frame's time, or at a speed; with the ISO on auto, it then follows the meter.")
+                case .angle:
+                    values(CameraControls.angles, chosen: c.shutterAngle, label: CameraControls.angleLabel) { a in set { $0.shutterAngle = a } }
+                    note(String(format: "%@ at %d fps is 1/%.0f s; never longer than a frame.", CameraControls.angleLabel(c.shutterAngle), model.fps,
+                                360 * Double(model.fps) / c.shutterAngle))
+                case .speed:
+                    values(CameraControls.speeds, chosen: c.shutterSpeed, label: { "1/\($0)" }) { v in set { $0.shutterSpeed = v } }
+                    note(String(format: "1/%d s at %d fps is %.0f°; never longer than a frame.", c.shutterSpeed, model.fps,
+                                360 * Double(model.fps) / Double(c.shutterSpeed)))
+                }
+            case .iso:
+                values([0] + CameraControls.isos, chosen: c.iso, label: { $0 == 0 ? "auto" : "\($0)" }) { v in set { $0.iso = v } }
+                note(c.iso > 0 && c.shutter == .auto ? "ISO held: the shutter follows the meter, within a frame's time."
+                     : c.iso == 0 && c.shutter != .auto ? "Shutter held: the ISO follows the meter, exposure compensation and all."
+                     : String(format: "The meter is %+.1f stops from its target.", s.offset))
+            case .whiteBalance:
+                Picker("White balance", selection: binding(\.whiteBalance)) {
+                    Text("Auto").tag(WhiteBalanceMode.auto); Text("Manual").tag(WhiteBalanceMode.kelvin)
+                }
+                .pickerStyle(.segmented)
+                if c.whiteBalance == .kelvin {
+                    values(CameraControls.kelvins, chosen: c.kelvin, label: { "\($0)" }) { k in set { $0.kelvin = k } }
+                    HStack {
+                        Text("K").font(.subheadline).foregroundStyle(Color.fg2).frame(width: 40, alignment: .leading)
+                        Slider(value: Binding(get: { Double(c.kelvin) }, set: { v in set { $0.kelvin = Int((v / 50).rounded()) * 50 } }),
+                               in: 2000...10000)
+                        Text("\(c.kelvin)").font(.subheadline.monospacedDigit()).frame(width: 52)
+                    }
+                    HStack {
+                        Text("Tint").font(.subheadline).foregroundStyle(Color.fg2).frame(width: 40, alignment: .leading)
+                        Slider(value: Binding(get: { Double(c.tint) }, set: { v in set { $0.tint = Int(v.rounded()) } }), in: -150...150)
+                        Text(String(format: "%+d", c.tint)).font(.subheadline.monospacedDigit()).frame(width: 52)
+                    }
+                } else {
+                    HStack {
+                        note(String(format: "The camera's, now %.0f K, tint %+.0f; held for each take as it begins.", s.kelvin, s.tint))
+                        Button("Hold") { model.holdWhiteBalance() }.chip()
+                    }
+                }
+            case .focus:
+                Picker("Focus", selection: binding(\.focus)) {
+                    Text("Auto").tag(FocusMode.auto); Text("Manual").tag(FocusMode.manual)
+                }
+                .pickerStyle(.segmented)
+                if c.focus == .manual {
+                    HStack {
+                        Text("near").font(.subheadline).foregroundStyle(Color.fg2)
+                        Slider(value: binding(\.lensPosition), in: 0...1)
+                        Text("far").font(.subheadline).foregroundStyle(Color.fg2)
+                    }
+                    note(String(format: "Lens at %.2f (0 the nearest it focuses, 1 the farthest). A tap still sets where it exposes.", c.lensPosition))
+                } else {
+                    HStack {
+                        note("Tap to focus and expose there; hold to keep both; double-tap for the centre.")
+                        Button("Hold here") { set { $0.focus = .manual; $0.lensPosition = s.lensPosition } }.chip()
+                    }
+                }
+            case .take:
+                folded("records", "Records", "\(model.fps) fps") {
+                    values(CameraControls.rates, chosen: model.fps, label: { "\($0)" }) { v in
+                        if v != model.fps { onRate(v) }
+                        fold = nil
+                    }
+                    .disabled(!canChangeRate || model.state != .standby)
+                    .opacity(canChangeRate && model.state == .standby ? 1 : 0.4)
+                }
+                folded("plays", "Plays at", c.playbackFps == 0 ? "as recorded" : "\(c.playbackFps) fps") {
+                    values([0] + CameraControls.playbackRates, chosen: c.playbackFps, label: { $0 == 0 ? "same" : "\($0)" }) { v in
+                        set { $0.playbackFps = v }
+                        fold = nil
+                    }
+                }
+                HStack {
+                    Text("Turned").font(.subheadline).foregroundStyle(Color.fg2).frame(width: 64, alignment: .leading)
+                    values(CameraControls.orientations, chosen: c.orientation, label: { $0 < 0 ? "as held" : "\($0)°" }) { v in set { $0.orientation = v } }
+                }
+                note(rateNote + " Turned: how a player turns the take, from the next one.")
+            case .exposure:
+                HStack {
+                    Text("Exposure").font(.subheadline).foregroundStyle(Color.fg)
+                    Spacer()
+                    Text(String(format: "%+.1f EV", model.bias)).font(.subheadline.monospacedDigit()).foregroundStyle(Color.fg2)
+                    Button("0") { model.setBias(0) }.chip()
+                }
+                Slider(value: Binding(get: { model.bias }, set: { model.setBias(($0 * 3).rounded() / 3) }), in: model.biasRange)
+                note("The camera's meter, moved by a third of a stop at a time: what the automatic shutter or ISO aims at.")
+            case .tools:
+                EmptyView()  // the camera screen's own (CameraScreen.swift)
+            }
+    }
+
+    private var rateNote: String {
+        let plays = c.playsAt(model.fps)
+        var t = canChangeRate ? "A new recording rate opens the camera again (between takes). " : ""
+        if plays == model.fps {
+            t += "Plays as recorded, with sound."
+        } else {
+            let speed = Double(plays) / Double(model.fps)
+            t += String(format: "Undercranked or overcranked: what moves goes %@ (%.2g×). From the next take; the movie is without sound, which the mosaic keeps.",
+                        speed > 1 ? "faster" : "slower", speed)
+        }
+        return t
+    }
+}
+#endif

@@ -1,0 +1,442 @@
+// SPDX-License-Identifier: Apache-2.0
+// Part of Tonalité NLE, by LeoSavard on GitHub.
+//
+// The camera's controls, as a cinema camera has them: the shutter as an angle of the frame's time or as a speed, the
+// ISO, the white balance in kelvins and tint, the focus by hand, the take's orientation, and the rate the take plays
+// at, which may differ from the rate it is recorded at (undercranked or overcranked). `CameraControls` is what the
+// settings keep and what each take's settings.json records as the take began; `CameraControl` holds the camera to
+// them while the recorder is open (Recorder.swift), and the camera screen changes them between and during takes
+// (CameraScreen.swift).
+//
+// The camera offers its own automatic exposure, or one held by hand: a shutter and an ISO, both. With only one of the
+// two held, the other is set here from the camera's own meter (`exposureTargetOffset`, which counts the exposure
+// compensation), a step five times a second, as a camera's shutter priority or ISO priority does. The same step sets
+// again what is held by hand if the camera has moved from it (events.jsonl's `control` events, `heldAgain`).
+//
+// The frames come white-balanced ('btp2', docs/research/OPEN-GATE.md): the white balance is in the mosaic, and a
+// colour temperature held by hand is held in the recording.
+
+#if os(iOS)  // the camera: the iPhone only (the package also builds for the Mac, for opengate-develop)
+import AVFoundation
+
+/// How the shutter is set.
+public enum ShutterMode: String, Codable, CaseIterable, Identifiable {
+    /// The camera's choice (within `RecordSettings.longestExposure`, if that is set).
+    case auto
+    /// An angle of the frame's time: 180° exposes for half of it, 1/48 s at 24 frames a second.
+    case angle
+    /// A speed, 1/x of a second, whatever the frame rate.
+    case speed
+
+    public var id: String { rawValue }
+}
+
+public enum WhiteBalanceMode: String, Codable, CaseIterable, Identifiable {
+    /// The camera's, held for each take as it begins.
+    case auto
+    /// A colour temperature and a tint, held.
+    case kelvin
+
+    public var id: String { rawValue }
+}
+
+public enum FocusMode: String, Codable, CaseIterable, Identifiable {
+    /// The camera's, where the screen was tapped (a long press holds it there).
+    case auto
+    /// The lens held where it is set (`lensPosition`).
+    case manual
+
+    public var id: String { rawValue }
+}
+
+public struct CameraControls: Codable, Equatable {
+    public var shutter = ShutterMode.auto
+    /// Degrees of the frame's time, with the shutter at an angle.
+    public var shutterAngle = 180.0
+    /// 1/x of a second, with the shutter at a speed.
+    public var shutterSpeed = 50
+    /// 0: automatic.
+    public var iso = 0
+    public var whiteBalance = WhiteBalanceMode.auto
+    public var kelvin = 5600
+    /// Green to magenta, as AVFoundation counts it: below 0 greener, above more magenta.
+    public var tint = 0
+    public var focus = FocusMode.auto
+    /// 0 the nearest the lens focuses, 1 the farthest (AVFoundation's `lensPosition`, not a distance).
+    public var lensPosition: Float = 0.5
+    /// Degrees clockwise a player turns the take upright: -1 as the phone is held when the take begins; else 0
+    /// (landscape, the phone's top to the left), 90 (portrait), 180 (landscape, the top to the right) or 270
+    /// (portrait, upside down).
+    public var orientation = -1
+    /// Frames a second the developed movie plays at; 0 as recorded. Fewer recorded than played (undercranked): what
+    /// moves goes faster; more (overcranked): slower. The sound, at the speed it was recorded, stays in the mosaic and
+    /// is left out of the movie.
+    public var playbackFps = 0
+
+    public init() {}
+
+    /// Controls kept by an earlier version lack the newer fields: those take their defaults.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        func get<T: Decodable>(_ key: CodingKeys, _ value: inout T) throws {
+            if let v = try c.decodeIfPresent(T.self, forKey: key) { value = v }
+        }
+        try get(.shutter, &shutter)
+        try get(.shutterAngle, &shutterAngle)
+        try get(.shutterSpeed, &shutterSpeed)
+        try get(.iso, &iso)
+        try get(.whiteBalance, &whiteBalance)
+        try get(.kelvin, &kelvin)
+        try get(.tint, &tint)
+        try get(.focus, &focus)
+        try get(.lensPosition, &lensPosition)
+        try get(.orientation, &orientation)
+        try get(.playbackFps, &playbackFps)
+    }
+
+    /// The shutter asked for, in seconds, at `fps` frames a second; nil when the camera chooses.
+    public func shutterSeconds(fps: Int) -> Double? {
+        switch shutter {
+        case .auto: return nil
+        case .angle: return shutterAngle / 360 / Double(max(fps, 1))
+        case .speed: return 1 / Double(max(shutterSpeed, 1))
+        }
+    }
+
+    /// The rate the movie plays at, for a take recorded at `fps`.
+    public func playsAt(_ fps: Int) -> Int { playbackFps > 0 ? playbackFps : fps }
+
+    public static let angles: [Double] = [11.25, 22.5, 45, 90, 120, 144, 172.8, 180, 216, 270, 360]
+    public static let speeds = [8, 15, 24, 25, 30, 48, 50, 60, 96, 100, 120, 125, 250, 500, 1000, 2000, 4000, 8000]
+    public static let isos = [50, 64, 80, 100, 125, 160, 200, 250, 320, 400, 500, 640, 800, 1000, 1250, 1600, 2000, 2500, 3200, 4000, 5000, 6400]
+    public static let kelvins = [2700, 3200, 4000, 4300, 5000, 5600, 6000, 6500, 7500]
+    public static let orientations = [-1, 0, 90, 180, 270]
+    /// Rates a take may be recorded at; the camera offers some of them (the recorder says if not).
+    public static let rates = [1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 18, 20, 24, 25, 30, 48, 50, 60]
+    /// Rates a movie may play at.
+    public static let playbackRates = [12, 15, 18, 24, 25, 30, 48, 50, 60]
+
+    public static func angleLabel(_ a: Double) -> String { a == a.rounded() ? String(format: "%.0f°", a) : String(format: "%g°", a) }
+
+    public static func orientationLabel(_ o: Int) -> String {
+        switch o {
+        case 0: return "landscape, top to the left"
+        case 90: return "portrait"
+        case 180: return "landscape, top to the right"
+        case 270: return "portrait, upside down"
+        default: return "as the phone is held"
+        }
+    }
+
+    public func shutterLabel(fps: Int) -> String {
+        switch shutter {
+        case .auto: return "auto"
+        case .angle: return Self.angleLabel(shutterAngle)
+        case .speed: return "1/\(shutterSpeed)"
+        }
+    }
+
+    public var isoLabel: String { iso > 0 ? "\(iso)" : "auto" }
+    public var whiteBalanceLabel: String { whiteBalance == .auto ? "auto" : "\(kelvin) K" + (tint == 0 ? "" : String(format: " %+d", tint)) }
+    public var focusLabel: String { focus == .auto ? "auto" : String(format: "%.2f", lensPosition) }
+
+    /// What differs from the camera's own choices, for the settings' summary.
+    public func summary(fps: Int) -> [String] {
+        var parts: [String] = []
+        if shutter != .auto { parts.append("shutter \(shutterLabel(fps: fps))") }
+        if iso > 0 { parts.append("ISO \(iso)") }
+        if whiteBalance == .kelvin { parts.append("white balance \(whiteBalanceLabel)") }
+        if focus == .manual { parts.append("focus held at \(focusLabel)") }
+        if orientation >= 0 { parts.append("turned \(orientation)°") }
+        if playsAt(fps) != fps { parts.append("plays at \(playsAt(fps)) fps") }
+        return parts
+    }
+}
+
+/// Holds the camera to its controls while the recorder is open.
+public final class CameraControl {
+    /// What the camera is doing, for the camera screen.
+    public struct Reading {
+        public var iso: Float = 0
+        public var exposureSeconds = 0.0
+        /// The meter's offset from its target, in stops (the exposure compensation counted).
+        public var offset: Float = 0
+        public var bias: Float = 0
+        public var kelvin: Float = 0
+        public var tint: Float = 0
+        public var lensPosition: Float = 0
+        public var whiteBalanceHeld = false
+        public var exposureHeld = false
+        public var focusHeld = false
+    }
+
+    private let cam: AVCaptureDevice
+    private let fps: Int
+    /// The longest the camera's own exposure may be (`RecordSettings.longestExposure`), if capped.
+    private let longest: CMTime?
+    private let queue = DispatchQueue(label: "record.camera-control")
+    private let lock = NSLock()
+    private let log: (String, [String: Any]) -> Void
+    // Under `lock`.
+    private var controls: CameraControls
+    private var exposureHeld = false
+    private var focusHeld = false
+    private var takeWhiteBalance = false
+    // On `queue`.
+    private var meter: DispatchSourceTimer?
+    private var drifts = 0
+    private var lastDriftNote = Date.distantPast
+
+    public init(camera: AVCaptureDevice, fps: Int, controls: CameraControls, longestExposure: Int, log: @escaping (String, [String: Any]) -> Void) {
+        (cam, self.fps, self.controls, self.log) = (camera, fps, controls, log)
+        longest = longestExposure > 0 ? CMTime(value: 1, timescale: CMTimeScale(longestExposure)) : nil
+    }
+
+    public var current: CameraControls { lock.withLock { controls } }
+
+    /// Holds the camera to `c`, now (`wait`) or as soon as it can.
+    public func apply(_ c: CameraControls, wait: Bool = false) {
+        lock.withLock { controls = c }
+        let work = { [self] in configure(c) }
+        if wait { queue.sync(execute: work) } else { queue.async(execute: work) }
+    }
+
+    public func stop() {
+        queue.sync {
+            meter?.cancel()
+            meter = nil
+        }
+    }
+
+    // MARK: Exposure
+
+    private var format: AVCaptureDevice.Format { cam.activeFormat }
+
+    /// A shutter the format allows, no longer than a frame (nor, set here rather than by hand, than `longest`).
+    private func duration(_ seconds: Double, capped: Bool = false) -> CMTime {
+        var top = CMTimeMinimum(format.maxExposureDuration, CMTime(value: 1, timescale: CMTimeScale(max(fps, 1))))
+        if capped, let longest { top = CMTimeMinimum(top, longest) }
+        let t = CMTime(seconds: seconds, preferredTimescale: 1_000_000_000)
+        return CMTimeMaximum(format.minExposureDuration, CMTimeMinimum(top, t))
+    }
+
+    private func iso(_ v: Float) -> Float { min(max(v, format.minISO), format.maxISO) }
+
+    private func configure(_ c: CameraControls) {
+        // Changed again since (a slider dragged): the latest is applied instead.
+        guard lock.withLock({ controls }) == c else { return }
+        guard (try? cam.lockForConfiguration()) != nil else {
+            log("control", ["error": "the camera refused its configuration"])
+            return
+        }
+        defer { cam.unlockForConfiguration() }
+        let held = lock.withLock { exposureHeld }
+        let shutter = c.shutterSeconds(fps: fps).map { duration($0) }
+        let fixedISO = c.iso > 0 ? iso(Float(c.iso)) : nil
+        var note: [String: Any] = [:]
+        switch (shutter, fixedISO) {
+        case (nil, nil):
+            // The cap is set in the camera's own exposure mode, then held there if a long press held it.
+            if cam.isExposureModeSupported(.continuousAutoExposure) { cam.exposureMode = .continuousAutoExposure }
+            cam.activeMaxExposureDuration = longest.map { duration(CMTimeGetSeconds($0)) } ?? .invalid
+            if held, cam.isExposureModeSupported(.locked) { cam.exposureMode = .locked }
+            note["exposure"] = "the camera's" + (longest.map { String(format: ", 1/%.0f s at most", 1 / CMTimeGetSeconds($0)) } ?? "")
+        case let (s?, i?):
+            cam.setExposureModeCustom(duration: s, iso: i, completionHandler: nil)
+            note["exposure"] = ["shutterMs": CMTimeGetSeconds(s) * 1000, "iso": Double(i)]
+        case let (s?, nil):
+            cam.setExposureModeCustom(duration: s, iso: iso(cam.iso), completionHandler: nil)
+            note["exposure"] = ["shutterMs": CMTimeGetSeconds(s) * 1000, "iso": "from the meter"]
+        case let (nil, i?):
+            cam.setExposureModeCustom(duration: duration(CMTimeGetSeconds(cam.exposureDuration), capped: true), iso: i, completionHandler: nil)
+            note["exposure"] = ["shutter": "from the meter", "iso": Double(i)]
+        }
+        // Either held by hand: a step five times a second, which meters the other if it is the camera's, and holds
+        // what is held by hand there. On the phone (2026-12-12) a shutter and an ISO set as the session opened were
+        // the camera's own a second later, the mode still custom: set once, they do not stay.
+        let byHand = shutter != nil || fixedISO != nil
+        if byHand, meter == nil {
+            let t = DispatchSource.makeTimerSource(queue: queue)
+            t.schedule(deadline: .now() + 0.2, repeating: 0.2)
+            t.setEventHandler { [weak self] in self?.step() }
+            t.resume()
+            meter = t
+        } else if !byHand {
+            meter?.cancel()
+            meter = nil
+        }
+
+        switch c.whiteBalance {
+        case .auto:
+            // Held for a take as it begins (`beginTake`).
+            if !lock.withLock({ takeWhiteBalance }), cam.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance) {
+                cam.whiteBalanceMode = .continuousAutoWhiteBalance
+            }
+            note["whiteBalance"] = "the camera's"
+        case .kelvin:
+            let g = gains(kelvin: c.kelvin, tint: c.tint)
+            cam.setWhiteBalanceModeLocked(with: g, completionHandler: nil)
+            note["whiteBalance"] = ["kelvin": c.kelvin, "tint": c.tint, "gains": [g.redGain, g.greenGain, g.blueGain]]
+        }
+
+        switch c.focus {
+        case .auto:
+            if !lock.withLock({ focusHeld }), cam.isFocusModeSupported(.continuousAutoFocus) { cam.focusMode = .continuousAutoFocus }
+            note["focus"] = "the camera's"
+        case .manual:
+            if cam.isLockingFocusWithCustomLensPositionSupported {
+                cam.setFocusModeLocked(lensPosition: min(max(c.lensPosition, 0), 1), completionHandler: nil)
+            }
+            note["focus"] = ["lensPosition": c.lensPosition]
+        }
+        note["orientation"] = c.orientation
+        note["playbackFps"] = c.playsAt(fps)
+        log("controls", note)
+    }
+
+    /// One step five times a second, while the shutter or the ISO is held by hand: the one held by hand set again if
+    /// the camera has moved from it; the other, if it is the camera's, moved towards the meter's target by at most a
+    /// stop, a little short of it so that it settles rather than hunts.
+    private func step() {
+        let (c, held) = lock.withLock { (controls, exposureHeld) }
+        guard !held else { return }
+        let shutter = c.shutterSeconds(fps: fps).map { duration($0) }
+        let fixedISO = c.iso > 0 ? iso(Float(c.iso)) : nil
+        guard shutter != nil || fixedISO != nil else { return }
+        let nowDuration = cam.exposureDuration, nowISO = cam.iso
+        var wantDuration = shutter ?? nowDuration
+        var wantISO = fixedISO ?? nowISO
+        let offset = Double(cam.exposureTargetOffset)
+        if offset.isFinite, abs(offset) > 0.12 {
+            let factor = pow(2, max(-1, min(1, -offset * 0.6)))
+            if shutter != nil, fixedISO == nil { wantISO = iso(nowISO * Float(factor)) }
+            if shutter == nil, fixedISO != nil { wantDuration = duration(CMTimeGetSeconds(nowDuration) * factor, capped: true) }
+        }
+        let moved = { (now: Double, want: Double) in abs(now - want) > want * 0.02 }
+        let durationOff = moved(CMTimeGetSeconds(nowDuration), CMTimeGetSeconds(wantDuration))
+        let isoOff = moved(Double(nowISO), Double(wantISO))
+        let modeOff = cam.exposureMode != .custom
+        guard durationOff || isoOff || modeOff else { return }
+        guard (try? cam.lockForConfiguration()) != nil else { return }
+        defer { cam.unlockForConfiguration() }
+        cam.setExposureModeCustom(duration: wantDuration, iso: wantISO, completionHandler: nil)
+        // What was held by hand and found moved, written down once a second at most, with what was found.
+        guard (shutter != nil && durationOff) || (fixedISO != nil && isoOff) || modeOff else { return }
+        drifts += 1
+        guard Date().timeIntervalSince(lastDriftNote) >= 1 else { return }
+        lastDriftNote = Date()
+        log("control", ["heldAgain": drifts, "mode": cam.exposureMode.rawValue,
+                        "found": ["shutterMs": CMTimeGetSeconds(nowDuration) * 1000, "iso": Double(nowISO)],
+                        "held": ["shutterMs": CMTimeGetSeconds(wantDuration) * 1000, "iso": Double(wantISO)]])
+    }
+
+    /// The exposure compensation: the camera's own exposure follows it, and so does the meter here.
+    public func setBias(_ stops: Float) {
+        queue.async { [self] in
+            guard (try? cam.lockForConfiguration()) != nil else { return }
+            cam.setExposureTargetBias(min(max(stops, cam.minExposureTargetBias), cam.maxExposureTargetBias))
+            cam.unlockForConfiguration()
+            log("control", ["bias": stops])
+        }
+    }
+
+    public var biasRange: ClosedRange<Float> { cam.minExposureTargetBias...cam.maxExposureTargetBias }
+
+    // MARK: Focus and exposure where the screen is tapped
+
+    /// Focus (unless it is held by hand) and expose at `point` (0 to 1 across and down the frame as the sensor reads
+    /// it), and keep doing so there; with `hold`, then hold both where they settle.
+    public func focus(at point: CGPoint, hold: Bool = false) {
+        queue.async { [self] in
+            let c = lock.withLock { () -> CameraControls in
+                (exposureHeld, focusHeld) = (false, false)
+                return controls
+            }
+            guard (try? cam.lockForConfiguration()) != nil else { return }
+            if c.focus == .auto {
+                if cam.isFocusPointOfInterestSupported { cam.focusPointOfInterest = point }
+                if cam.isFocusModeSupported(.continuousAutoFocus) { cam.focusMode = .continuousAutoFocus }
+            }
+            if cam.isExposurePointOfInterestSupported { cam.exposurePointOfInterest = point }
+            let cameraExposes = c.shutter == .auto && c.iso == 0
+            if cameraExposes, cam.isExposureModeSupported(.continuousAutoExposure) { cam.exposureMode = .continuousAutoExposure }
+            cam.unlockForConfiguration()
+            log("control", ["focus": [point.x, point.y], "hold": hold])
+            guard hold else { return }
+            // Held once the camera has had a moment to focus and expose there.
+            queue.asyncAfter(deadline: .now() + 1) { [self] in
+                guard (try? cam.lockForConfiguration()) != nil else { return }
+                if c.focus == .auto, cam.isFocusModeSupported(.locked) { cam.focusMode = .locked }
+                if cameraExposes, cam.isExposureModeSupported(.locked) { cam.exposureMode = .locked }
+                cam.unlockForConfiguration()
+                lock.withLock { (exposureHeld, focusHeld) = (true, c.focus == .auto) }
+                log("control", ["held": true, "lens": cam.lensPosition, "iso": cam.iso,
+                                "exposureMs": CMTimeGetSeconds(cam.exposureDuration) * 1000])
+            }
+        }
+    }
+
+    // MARK: White balance
+
+    /// The camera's gains for a colour temperature and tint, in the order they come: the least made 1, so that their
+    /// ratios are kept, and none above what the camera allows.
+    private func gains(kelvin: Int, tint: Int) -> AVCaptureDevice.WhiteBalanceGains {
+        var g = cam.deviceWhiteBalanceGains(for: .init(temperature: Float(kelvin), tint: Float(tint)))
+        let least = min(g.redGain, g.greenGain, g.blueGain)
+        if least > 0, least < 1 { (g.redGain, g.greenGain, g.blueGain) = (g.redGain / least, g.greenGain / least, g.blueGain / least) }
+        let top = cam.maxWhiteBalanceGain
+        (g.redGain, g.greenGain, g.blueGain) = (min(max(g.redGain, 1), top), min(max(g.greenGain, 1), top), min(max(g.blueGain, 1), top))
+        return g
+    }
+
+    /// The camera's white balance now, as a colour temperature (to 50 K) and a tint: what holding it by hand starts from.
+    public func whiteBalanceNow() -> (kelvin: Int, tint: Int) {
+        let t = cam.temperatureAndTintValues(for: cam.deviceWhiteBalanceGains)
+        let k = Int((t.temperature / 50).rounded()) * 50
+        return (min(max(k, 2000), 10000), Int(t.tint.rounded()))
+    }
+
+    /// A take begins: the camera's own white balance is held for it, as a camera holds it while recording.
+    public func beginTake() {
+        guard current.whiteBalance == .auto else { return }
+        queue.sync {
+            guard (try? cam.lockForConfiguration()) != nil else { return }
+            let g = cam.deviceWhiteBalanceGains, top = cam.maxWhiteBalanceGain
+            let gains = AVCaptureDevice.WhiteBalanceGains(redGain: min(max(g.redGain, 1), top), greenGain: min(max(g.greenGain, 1), top),
+                                                          blueGain: min(max(g.blueGain, 1), top))
+            let done = DispatchSemaphore(value: 0)
+            cam.setWhiteBalanceModeLocked(with: gains) { _ in done.signal() }
+            cam.unlockForConfiguration()
+            _ = done.wait(timeout: .now() + 1)
+            lock.withLock { takeWhiteBalance = true }
+        }
+    }
+
+    /// Between takes the camera's own white balance follows the scene again.
+    public func endTake() {
+        guard lock.withLock({ takeWhiteBalance }) else { return }
+        lock.withLock { takeWhiteBalance = false }
+        queue.async { [self] in
+            guard current.whiteBalance == .auto, (try? cam.lockForConfiguration()) != nil else { return }
+            if cam.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance) { cam.whiteBalanceMode = .continuousAutoWhiteBalance }
+            cam.unlockForConfiguration()
+        }
+    }
+
+    // MARK: Reading
+
+    public func reading() -> Reading {
+        var r = Reading()
+        (r.iso, r.exposureSeconds, r.offset, r.bias) = (cam.iso, CMTimeGetSeconds(cam.exposureDuration), cam.exposureTargetOffset, cam.exposureTargetBias)
+        let t = cam.temperatureAndTintValues(for: cam.deviceWhiteBalanceGains)
+        (r.kelvin, r.tint, r.lensPosition) = (t.temperature, t.tint, cam.lensPosition)
+        let c = current
+        lock.withLock {
+            r.whiteBalanceHeld = c.whiteBalance == .kelvin || takeWhiteBalance
+            r.exposureHeld = exposureHeld || (c.shutter != .auto && c.iso > 0)
+            r.focusHeld = focusHeld || c.focus == .manual
+        }
+        return r
+    }
+}
+#endif
