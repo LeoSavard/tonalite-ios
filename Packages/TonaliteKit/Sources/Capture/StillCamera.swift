@@ -48,6 +48,8 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     public private(set) var cameras: [CaptureCamera] = []
     public private(set) var depthWay = DepthWay.none
     public private(set) var notes: [String] = []
+    /// What the camera chose when it opened (formats, rates, the session's cost), for each shot's notes.
+    private var setup: [String] = []
     private var devices: [CaptureCamera: AVCaptureDevice] = [:]
     private var outputs: [ObjectIdentifier: CaptureCamera] = [:]
     private var videoOutputs: [AVCaptureVideoDataOutput] = []
@@ -218,8 +220,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
             } else {
                 session.addOutput(out)
             }
-            guard out.availableVideoPixelFormatTypes.contains(Self.btp2) else { throw err("'btp2' not offered for the \(c.label) camera") }
-            out.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: Self.btp2]
+            // 'btp2' is asked for once the camera's format is set (`rawFrames`): the output offers it only then.
             out.alwaysDiscardsLateVideoFrames = true
             out.setSampleBufferDelegate(self, queue: frames)
             if let conn = out.connection(with: .video) {
@@ -247,7 +248,10 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         for rate in [30, 24, 15] {
             steps = Array(repeating: 0, count: cameras.count)
             while true {
-                if try setFormats(rate: rate, steps: steps), withinCost() { return note(rate: rate) }
+                if try setFormats(rate: rate, steps: steps), withinCost() {
+                    try rawFrames()
+                    return note(rate: rate)
+                }
                 // A smaller format for the last camera that has one, the main camera's kept largest.
                 guard let k = (1..<max(1, cameras.count)).reversed().first(where: { i in
                     i < cameras.count && steps[i] + 1 < Self.rawFormats(devices[cameras[i]]!, multi: true).count
@@ -269,12 +273,30 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     }
 
     private func note(rate: Int) {
+        setup = ["depth: " + depthWay.rawValue]
         for c in cameras {
-            let d = CMVideoFormatDescriptionGetDimensions(devices[c]!.activeFormat.formatDescription)
-            say("\(c.label): \(d.width)×\(d.height) 'btp2' at \(rate) a second")
+            let dev = devices[c]!
+            let d = CMVideoFormatDescriptionGetDimensions(dev.activeFormat.formatDescription)
+            setup.append("\(c.label) (\(dev.localizedName)): \(d.width)×\(d.height) 'btp2' at \(rate) a second")
+        }
+        if depthWay == .beside, let lidar {
+            let d = lidar.activeDepthDataFormat.map { CMVideoFormatDescriptionGetDimensions($0.formatDescription) }
+            setup.append("LiDAR beside: depth \(d?.width ?? 0)×\(d?.height ?? 0)")
         }
         if let several = session as? AVCaptureMultiCamSession {
-            say(String(format: "cost: hardware %.2f, system pressure %.2f", several.hardwareCost, several.systemPressureCost))
+            setup.append(String(format: "cost: hardware %.2f, system pressure %.2f", several.hardwareCost, several.systemPressureCost))
+        }
+        setup.forEach(say)
+    }
+
+    /// Each output's frames as 'btp2', which it offers once its camera runs a 'btp2' format.
+    private func rawFrames() throws {
+        session.beginConfiguration()
+        defer { session.commitConfiguration() }
+        for out in videoOutputs {
+            let c = outputs[ObjectIdentifier(out)]?.label ?? "a"
+            guard out.availableVideoPixelFormatTypes.contains(Self.btp2) else { throw err("'btp2' not offered for the \(c) camera") }
+            out.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: Self.btp2]
         }
     }
 
@@ -393,7 +415,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
             if got != nil { break }
             Thread.sleep(forTimeInterval: 0.02)
         }
-        var shotNotes = notes
+        var shotNotes = notes + setup
         if got == nil {
             // Two seconds: what came, and a note of what did not.
             got = lock.withLock { () -> Pending? in
@@ -428,7 +450,9 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         let mainTime = frames.first { $0.camera.name == CaptureCamera.main.rawValue }?.camera.time ?? now
         let spread = frames.map { abs($0.camera.time - mainTime) }.max() ?? 0
         let together: Shot.Together = spread <= 0.001 ? .synchronised : .nearest
+        shotNotes.append(String(format: "the main camera's frame %.0f ms after the shutter", (mainTime - now) * 1000))
         if frames.count > 1 { shotNotes.append(String(format: "frames within %.1f ms of the main camera's", spread * 1000)) }
+        if let d = p.depth { shotNotes.append(String(format: "depth %.0f ms from the main camera's frame", (d.time - mainTime) * 1000)) }
         shotNotes.append("thermal state: \(Phone.thermal)")
         return try ShotWriter.write(frames, depth: p.depth, into: folder, date: date, orientation: orientation, together: together,
                                     notes: shotNotes, model: Self.model)
