@@ -76,7 +76,8 @@ final class PhotoModel {
         summary = "Stand-in camera: a made-up chart" + (threeCameras ? ", three cameras" : "") + (depth ? ", with depth" : "")
         state = .ready
         #else
-        let cam = StillCamera(options: .init(threeCameras: threeCameras, depth: depth)) { Takes.shared.say($0) }
+        // Not a closure made here: it would be the main actor's, and the camera calls it from its own queue.
+        let cam = StillCamera(options: .init(threeCameras: threeCameras, depth: depth), say: PhotoModel.log)
         Task {
             do {
                 try await Task.detached(priority: .userInitiated) { try cam.open() }.value
@@ -103,6 +104,9 @@ final class PhotoModel {
         }
         #endif
     }
+
+    /// What the camera says, into the app's log; from any queue.
+    nonisolated static func log(_ line: String) { Takes.shared.say(line) }
 
     private static func depthLabel(_ way: StillCamera.DepthWay) -> String {
         switch way {

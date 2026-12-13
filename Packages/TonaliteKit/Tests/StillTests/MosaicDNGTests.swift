@@ -124,7 +124,8 @@ private func grey(_ w: Int, _ h: Int, level: Float = 0.18, black: Float = 256, w
     let r = Reader(try m.data())
     let ifd0 = r.ifd(r.u32(4))
     #expect(r.ints(ifd0[51177]) == [1], "linear")
-    #expect(r.rationals(ifd0[51178]) == [0.5] && r.rationals(ifd0[51179]) == [4.5])
+    let near = r.rationals(ifd0[51178])[0], far = r.rationals(ifd0[51179])[0]
+    #expect(abs(near - (0.5 - 4.0 / 65534)) < 1e-6 && far == 4.5, "near is one step below the nearest measured")
     #expect(r.ints(ifd0[51180]) == [1] && r.ints(ifd0[51181]) == [1])
     let subs = r.ints(ifd0[330])
     #expect(subs.count == 2)
@@ -133,8 +134,9 @@ private func grey(_ w: Int, _ h: Int, level: Float = 0.18, black: Float = 256, w
     #expect(r.ints(depth[262]) == [51177])
     #expect(r.ints(depth[256]) == [8] && r.ints(depth[257]) == [6])
     let at = r.ints(depth[273])[0]
-    func metresAt(_ i: Int) -> Double { 0.5 + Double(r.u16(at + 2 * i)) / 65535 * 4 }
-    #expect(r.u16(at) == 0 && r.u16(at + 47 * 2) == 65535)
+    func metresAt(_ i: Int) -> Double { near + Double(r.u16(at + 2 * i)) / 65535 * (far - near) }
+    #expect(r.u16(at) == 1 && r.u16(at + 47 * 2) == 65535, "the nearest measured is 1, not 0")
+    #expect(abs(metresAt(0) - 0.5) < 0.0001)
     #expect(abs(metresAt(1) - 2) < 0.0001)
     #expect(r.u16(at + 20) == 0 && r.u16(at + 22) == 0, "nothing measured is 0")
 }

@@ -93,7 +93,12 @@ public struct MosaicDNG: Sendable {
         sensels.withUnsafeBufferPointer { p in
             for v in p { raw.append(UInt8(v & 0xFF)); raw.append(UInt8(v >> 8)) }
         }
-        let depthBytes = depth.flatMap { d in d.range.map { (d, $0, Self.depthSamples(d, $0)) } }
+        let depthBytes = depth.flatMap { d in d.range.map { r in
+            // DepthNear one step below the nearest measured depth, so that a measured sample is never 0: 0 stays
+            // "nothing measured", and the file's values still map linearly from DepthNear to DepthFar.
+            let stored = (near: max(0, r.near - (r.far - r.near) / 65534), far: r.far)
+            return (d, stored, Self.depthSamples(d, stored))
+        } }
 
         // IFD0: the preview, and what describes the whole photo.
         var ifd0: [TIFF.Entry] = [
@@ -178,12 +183,13 @@ public struct MosaicDNG: Sendable {
         }
     }
 
-    /// The depth as 16-bit samples, linear from `near` (0) to `far` (65535); nothing measured is 0.
+    /// The depth as 16-bit samples, linear from `near` (0) to `far` (65535); nothing measured is 0, and a measured
+    /// depth is at least 1.
     static func depthSamples(_ d: DepthMap, _ range: (near: Float, far: Float)) -> Data {
         var out = Data(capacity: d.metres.count * 2)
         let span = range.far - range.near
         for m in d.metres {
-            let v: UInt16 = m.isFinite && m > 0 ? UInt16(max(0, min(65535, ((m - range.near) / span * 65535).rounded()))) : 0
+            let v: UInt16 = m.isFinite && m > 0 ? UInt16(max(1, min(65535, ((m - range.near) / span * 65535).rounded()))) : 0
             out.append(UInt8(v & 0xFF)); out.append(UInt8(v >> 8))
         }
         return out

@@ -85,6 +85,9 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         return d.width * d.height
     }
 
+    /// The slowest frame rate a photo's preview may fall to in the dark, one camera only.
+    private static let slowest = 15
+
     private static func holds(_ f: AVCaptureDevice.Format, _ rate: Int) -> Bool {
         f.videoSupportedFrameRateRanges.contains { $0.maxFrameRate >= Double(rate) && $0.minFrameRate <= Double(rate) }
     }
@@ -243,24 +246,51 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         }
         session.commitConfiguration()
         committed = true
-        // Formats and rates, the cost read once each is set.
-        var steps: [Int] = Array(repeating: 0, count: cameras.count)
+        // Formats and rates, the cost read once each is set: the other cameras step down first, then the main one.
+        var tried: [String] = []
         for rate in [30, 24, 15] {
-            steps = Array(repeating: 0, count: cameras.count)
-            while true {
-                if try setFormats(rate: rate, steps: steps), withinCost() {
-                    try rawFrames()
-                    return note(rate: rate)
+            let counts = cameras.map { c in
+                Self.rawFormats(devices[c]!, multi: multi, depth: c == .main && depthWay == .throughLidarCamera)
+                    .filter { Self.holds($0, rate) }.count
+            }
+            if let k = counts.firstIndex(of: 0) {
+                tried.append("\(rate) a second: no 'btp2' format for the \(cameras[k].label) camera"
+                             + (multi ? " beside another" : ""))
+                continue
+            }
+            for mainStep in 0..<counts[0] {
+                var steps = [mainStep] + Array(repeating: 0, count: cameras.count - 1)
+                while true {
+                    guard try setFormats(rate: rate, steps: steps) else {
+                        tried.append("\(rate) a second: no LiDAR format beside")
+                        break
+                    }
+                    if withinCost() {
+                        try rawFrames()
+                        return note(rate: rate)
+                    }
+                    tried.append(attempt(rate: rate))
+                    guard let k = (1..<cameras.count).reversed().first(where: { steps[$0] + 1 < counts[$0] }) else { break }
+                    steps[k] += 1
                 }
-                // A smaller format for the last camera that has one, the main camera's kept largest.
-                guard let k = (1..<max(1, cameras.count)).reversed().first(where: { i in
-                    i < cameras.count && steps[i] + 1 < Self.rawFormats(devices[cameras[i]]!, multi: true).count
-                }) else { break }
-                steps[k] += 1
             }
         }
-        // Too costly at any rate or size: `open` tries fewer cameras.
-        throw err("the phone cannot run " + cameras.map(\.label).joined(separator: ", ") + " together")
+        // Too costly at any rate or size: `open` tries fewer cameras. The tries, the first and the last, say why.
+        let shown = tried.count <= 6 ? tried : Array(tried.prefix(3)) + ["…"] + Array(tried.suffix(3))
+        throw err("the phone cannot run " + cameras.map(\.label).joined(separator: ", ") + " together ("
+                  + "\(tried.count) tries: " + shown.joined(separator: "; ") + ")")
+    }
+
+    /// One try's formats and cost, for the notes.
+    private func attempt(rate: Int) -> String {
+        let sizes = cameras.map { c -> String in
+            let d = CMVideoFormatDescriptionGetDimensions(devices[c]!.activeFormat.formatDescription)
+            return "\(d.width)×\(d.height)"
+        }
+        let cost = (session as? AVCaptureMultiCamSession).map {
+            String(format: "hardware %.2f, pressure %.2f", $0.hardwareCost, $0.systemPressureCost)
+        } ?? ""
+        return "\(rate) a second, " + sizes.joined(separator: " + ") + ": " + cost
     }
 
     /// Back to no session, for another try.
@@ -277,7 +307,9 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         for c in cameras {
             let dev = devices[c]!
             let d = CMVideoFormatDescriptionGetDimensions(dev.activeFormat.formatDescription)
-            setup.append("\(c.label) (\(dev.localizedName)): \(d.width)×\(d.height) 'btp2' at \(rate) a second")
+            let slowest = Int((1 / dev.activeVideoMaxFrameDuration.seconds).rounded())
+            setup.append("\(c.label) (\(dev.localizedName)): \(d.width)×\(d.height) 'btp2' at \(rate) a second"
+                         + (slowest < rate ? ", down to \(slowest) in the dark" : ""))
         }
         if depthWay == .beside, let lidar {
             let d = lidar.activeDepthDataFormat.map { CMVideoFormatDescriptionGetDimensions($0.formatDescription) }
@@ -320,7 +352,10 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
             dev.activeFormat = format
             let each = CMTime(value: 1, timescale: CMTimeScale(rate))
             dev.activeVideoMinFrameDuration = each
-            dev.activeVideoMaxFrameDuration = each
+            // One camera: the exposure may stretch to 1/15 s in the dark rather than the ISO climbing. Several
+            // cameras keep one fixed rate, so that their frames stay together.
+            dev.activeVideoMaxFrameDuration = !multi && rate > Self.slowest && Self.holds(format, Self.slowest)
+                ? CMTime(value: 1, timescale: CMTimeScale(Self.slowest)) : each
             if c == .main, depthWay == .throughLidarCamera, let depth = Self.largestDepth(format) { dev.activeDepthDataFormat = depth }
             dev.unlockForConfiguration()
         }
