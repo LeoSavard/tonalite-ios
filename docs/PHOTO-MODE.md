@@ -47,9 +47,15 @@ editor as any RAW does.
 `Capture/StillCamera.swift`. Each camera runs its largest 'btp2' format, the same frames a take records, at the
 highest rate up to 30 they all hold; where the phone says three cameras cost too much (`hardwareCost`,
 `systemPressureCost`), a lower rate, then smaller formats for the ultra wide and telephoto, then for the main camera
-too, each try's formats and cost in the note. Where no 'btp2' format may run beside another camera at all, the main
-camera runs alone and the shutter takes the ultra wide and the telephoto **each alone just after**, at the main
-camera's exposure time and ISO (within what each holds): the full mosaic of every lens, not of one moment. The
+too, each try's formats and cost in the note. Where no 'btp2' format may run beside another camera at all:
+
+1. **Through the triple camera**, if it gives 'btp2': one session, the shutter switching lens by zoom (telephoto,
+   main, ultra wide), no fallback to another lens. The iPhone 17 Pro's triple camera has no 'btp2' format.
+2. **One after another, swapped in**: the main camera runs alone, and the shutter swaps each lens's input into the
+   running session in turn, **telephoto, main, ultra wide**, each lens's format set when the camera opened, all at
+   the exposure time, ISO and white the main camera had when the shutter was pressed (within what each holds). Then
+   the main camera back on its own exposure and white, and the depth. The full mosaic of every lens, not of one
+   moment. The
 shutter keeps the first frame each camera gives after it is pressed. With one camera, the exposure may stretch to
 1/15 s in the dark (the preview slows to 15 frames a second) rather than the ISO climbing; several cameras keep one
 fixed rate.
@@ -76,14 +82,15 @@ what each shot's notes say. What it found:
 - **Three cameras**: no 'btp2' format of any lens may run beside another camera (`isMultiCamSupported`: main 0 of 3,
   ultra wide 0 of 2, telephoto 0 of 2), at any rate. The triple camera's photo output does give each lens's photo of
   one moment (`isVirtualDeviceConstituentPhotoDeliverySupported`), but processed only: no Bayer RAW, no ProRAW for
-  them. So each lens alone just after: the ultra wide 0.85 s and the telephoto 1.55 s after the main camera's frame
-  (1.8 s and 2.9 s with the depth first), each 4224 × 3024. Each lens starting alone is most of that time.
-- **One white for the three**: frames come white-balanced, and a lens started alone has not found its white yet (its
+  them, and the triple camera has no 'btp2' format, so no switching by zoom either. So one after another, swapped
+  in: the telephoto's frame 0.47 s after the shutter, the main camera's 1.24 s, the ultra wide's 1.75 s, all three
+  within 1.2–1.3 s, each 4224 × 3024; a swap is 350–500 ms of it, the session reconnecting. (First tried: each lens
+  in a session of its own, started after the main camera's frame: 0.85 s and 1.55 s after it, 2.9 s with the depth.)
+- **One white for the three**: frames come white-balanced, and a lens just started has not found its white yet (its
   first frames, read either way, gave the wall a colour the main camera's did not). So each lens holds the main
-  camera's white point (`temperatureAndTintValues`, then that lens's own gains): 4931 K, tint 11 on the test wall.
-  It is read before the depth: the depth's stop and start of the cameras' session leaves the main camera with gains
-  of 0 (no white yet). Where the gains are still 0, the shutter waits up to half a second, else each lens finds its
-  own, with a note.
+  camera's white point at the shutter (`temperatureAndTintValues`, then that lens's own gains): 4931 K, tint 11 on
+  the test wall. Just after the depth's stop and start of the session the main camera's gains are 0 (no white yet):
+  the shutter waits up to half a second, else each lens finds its own, with a note.
 - **The ultra wide's and telephoto's pattern**: their frames say `ProResRAW_BayerPattern` 0, the main camera's 3. With
   the white held, a white wall's red and blue over green: main (BGGR) 1.15 and 0.88, ultra wide read as RGGB 1.13 and
   0.88, telephoto 1.04 and 0.89; read as BGGR they would be swapped. So 0 is RGGB, in the order of the names.
@@ -100,10 +107,10 @@ exposes there.
 
 ## Next
 
-- **Three cameras of one moment**: not in 'btp2' on this phone (above). The choice is the owner's: each lens's full
-  mosaic a second apart (now), or the three of one moment processed (the triple camera's photos, or processed video
-  formats that run together), the main camera's mosaic kept in both.
-- **Faster lenses after**: each lens's session prepared before the shutter, to bring 0.85 s and 1.55 s down.
+- **Three cameras of one moment**: not in 'btp2' on this phone (above). The owner's wish (2026-12-13): of one moment,
+  else one after another as fast as can be, telephoto first, then main, then ultra wide: what is built.
+- **Faster still**: a swap is 350–500 ms. Shorter only if a later iOS lets 'btp2' run beside another camera, or the
+  triple camera give 'btp2'; the probe for the second runs on each open (the notes say).
 - **A colour chart** in daylight through each lens, the three DNGs side by side, and the DNG in the editor against the
   same scene from the Camera app.
 - **The centre and its context**: the telephoto's frame placed in the ultra wide's with the intrinsics and `fromMain`,
