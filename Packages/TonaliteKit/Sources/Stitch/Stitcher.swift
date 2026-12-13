@@ -139,7 +139,7 @@ public enum Stitcher {
             return (top - 2, bottom + 2)
         }
         let band = 32
-        var rows = [UInt16](repeating: 0, count: plan.width * band * 3)
+        var rows = [Float](repeating: 0, count: plan.width * band * 3)
         var emptyCount = 0
         var emptyRows = [Int](repeating: 0, count: band)
         var y0 = 0
@@ -169,10 +169,11 @@ public enum Stitcher {
                         }
                         let o = (r * plan.width + x) * 3
                         if weights > 0 {
-                            let s = 65535 / (weights * headroom)
-                            out[o] = UInt16(max(0, min(65535, (sum.0 * s).rounded())))
-                            out[o + 1] = UInt16(max(0, min(65535, (sum.1 * s).rounded())))
-                            out[o + 2] = UInt16(max(0, min(65535, (sum.2 * s).rounded())))
+                            // Within the file's white (1.0, where DNG clips), as floats: no shadow lost to rounding.
+                            let s = 1 / (weights * headroom)
+                            out[o] = max(0, min(1, sum.0 * s))
+                            out[o + 1] = max(0, min(1, sum.1 * s))
+                            out[o + 2] = max(0, min(1, sum.2 * s))
                         } else {
                             (out[o], out[o + 1], out[o + 2]) = (0, 0, 0)
                             empty += 1

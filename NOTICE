@@ -43,6 +43,9 @@ Published methods implemented from their papers (no code copied):
 - The DNG files written (Packages/TonaliteKit/Sources/Still: MosaicDNG.swift, LinearDNG.swift, TIFF.swift) follow
   the published specifications: Adobe, Digital Negative (DNG) Specification 1.7.1; Adobe, TIFF Revision 6.0;
   ISO 12234-2 (TIFF/EP); CIPA DC-008-2019, Exif 2.32.
+- A merge's DNG (Packages/TonaliteKit/Sources/Still/FloatTiles.swift): IEEE 754 half floats; Adobe, Photoshop TIFF
+  Technical Note 3 (the floating-point predictor); RFC 1950 (zlib) and RFC 1951 (Deflate), with Apple's Compression
+  framework for Deflate itself. Its layout is Tonalité's own (tonality-editor, crates/raw/src/dng_write.rs).
 - Bradford chromatic adaptation: K. M. Lam, "Metamerism and Colour Constancy", PhD thesis, University of Bradford,
   1985.
 - OKLab: B. Ottosson, "A perceptual color space for image processing", 2020 (bottosson.github.io/posts/oklab).

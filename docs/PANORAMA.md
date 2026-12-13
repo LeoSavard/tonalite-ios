@@ -98,10 +98,23 @@ and `Merge.shot(folder)`.
    (the finest lens's, for a shot of three), at most 150 million. Each pixel is a direction; each frame that sees it
    gives its colour divided by its gain and fall-off, weighed by its distance from its own edges, squared, so that
    seams fade, and by its priority (a shot's finer lens counts more, as the square of its focal length).
-5. **The merged DNG** (`Still/LinearDNG.swift`): written row by row as the picture is made, too large to hold.
-   Linear Rec. 2020, 16 bits a channel (LinearRaw, the colour matrix Rec. 2020's, AsShotNeutral 1 1 1), white at the
-   brightest value the merge holds; `BaselineExposure` brings the first frame's white back, so it opens as bright as
-   its frames. A small sRGB preview in its SubIFD. Its notes (ImageDescription) say what the merge found.
+5. **The merged DNG** (`Still/LinearDNG.swift`): written band by band as the picture is made, too large to hold.
+   Linear Rec. 2020 (LinearRaw, the colour matrix Rec. 2020's, AsShotNeutral 1 1 1) as Tonalité writes its own
+   linear DNGs (tonality-editor, `crates/raw/src/dng_write.rs`): 16-bit floats in 256² tiles, Deflate with the
+   floating-point predictor (`Still/FloatTiles.swift`; Apple's Deflate, stored blocks on Linux), white 1.0 at the
+   brightest value the merge holds; `BaselineExposure` brings the first frame's white back. Tonalité's server and this
+   app's editor decode that layout themselves and keep its `BaselineExposure` (`Decode/LinearDNG.swift`); a 16-bit
+   integer DNG they read as any other RAW, at the stand-in exposure, 1.15 stops. A small sRGB preview in its SubIFD.
+   Its notes (ImageDescription) say what the merge found.
+
+   Until 13 December the merge wrote 16-bit integers: the editor opened them at the stand-in, as many stops dark as
+   the merge had headroom, and black where a fit had gone wrong (the owner's three lamp-lit shots: +18 to +21 stops,
+   black but for the ultra wide's corners). The floats also keep the shadows: the old merges rounded them to 1/65 535
+   of the brightest value. Deflate makes the merge about 40 % smaller (the 18:08 shot: 131 MB, 223 MB before). A
+   merge opens about as bright as its frames do in another DNG reader; in Tonalité, which shows the camera's own
+   DNGs at the stand-in and not at their `BaselineExposure`, it differs from its main frame by the difference
+   (the 18:08 shot: a stop darker, its main frame stating +0.10). Core Image opens no DNG under about 100 kB: no
+   merge is that small.
 
 A shot of three cameras: the main camera's frame in the middle, the others placed by their calibration
 (`fromMain`), then aligned on the pictures (the calibration is a degree out or so); a flat view at the finest lens's

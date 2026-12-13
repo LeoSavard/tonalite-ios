@@ -51,9 +51,9 @@ editor as any RAW does.
 Both writers (this one and the merge's `Still/LinearDNG.swift`) follow the published specifications, and
 `Tests/StillTests/ConformanceTests.swift` reads every directory back against them:
 
-- **DNG 1.7.1** (Adobe; the PDF the owner gave, 2026-12-13): `DNGVersion` 1.7.1.0; `DNGBackwardVersion` 1.2.0.0,
-  the least Appendix A allows: `PreviewColorSpace` (sRGB on each RGB preview) needs 1.2, and depth maps "should not
-  increase" it; `UniqueCameraModel`, `ColorMatrix1` and `Orientation` in IFD 0; the CFA image's `CFARepeatPatternDim`,
+- **DNG 1.7.1** (Adobe; the PDF the owner gave, 2026-12-13): `DNGVersion` 1.7.1.0; `DNGBackwardVersion` the least
+  Appendix A allows: 1.2.0.0 for the camera's (`PreviewColorSpace`, sRGB on each RGB preview, needs 1.2, and depth
+  maps "should not increase" it), 1.4.0.0 for a merge's (floating-point samples and Deflate); `UniqueCameraModel`, `ColorMatrix1` and `Orientation` in IFD 0; the CFA image's `CFARepeatPatternDim`,
   `CFAPattern`, `BlackLevel` and `WhiteLevel`; the depth map's tags in IFD 0, the map as above.
 - **TIFF 6.0**: directories with their tags in ascending order, every directory and every value of more than four
   bytes on a word boundary, ASCII 7-bit and ended by a NUL, and every image's `XResolution`, `YResolution` and

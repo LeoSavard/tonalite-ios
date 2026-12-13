@@ -84,7 +84,23 @@ private struct Walk {
             func need(_ t: [Int], _ why: String) {
                 for tag in t where !tags.contains(tag) { out.append("\(name): no tag \(tag) (\(why))") }
             }
-            need([254, 256, 257, 258, 259, 262, 273, 277, 278, 279], "TIFF 6.0 image")
+            need([254, 256, 257, 258, 259, 262, 277], "TIFF 6.0 image")
+            // Its pixels in strips or in tiles (TIFF 6.0, section 15), each within the file.
+            if tags.contains(322) {
+                need([323, 324, 325], "TIFF 6.0 tiles")
+                if let off = fields.first(where: { $0.tag == 324 }), let n = fields.first(where: { $0.tag == 325 }) {
+                    let w = fields.first { $0.tag == 256 }.map { value($0, 0) } ?? 0, h = fields.first { $0.tag == 257 }.map { value($0, 0) } ?? 0
+                    let tw = fields.first { $0.tag == 322 }.map { value($0, 0) } ?? 1, th = fields.first { $0.tag == 323 }.map { value($0, 0) } ?? 1
+                    if tw % 16 != 0 || th % 16 != 0 { out.append("\(name): tiles not a multiple of 16") }
+                    let tiles = ((w + tw - 1) / tw) * ((h + th - 1) / th)
+                    if off.count != tiles || n.count != tiles { out.append("\(name): \(off.count) tile offsets for \(tiles) tiles") }
+                    for i in 0..<min(off.count, n.count) where value(off, i) == 0 || value(off, i) + value(n, i) > d.count {
+                        out.append("\(name): tile \(i) beyond the file"); break
+                    }
+                }
+            } else {
+                need([273, 278, 279], "TIFF 6.0 strips")
+            }
             let photometric = fields.first { $0.tag == 262 }.map { value($0, 0) } ?? 0
             need([282, 283, 296], "TIFF 6.0 image's resolution")
             if photometric == 2 { need([50970], "DNG RGB preview") }

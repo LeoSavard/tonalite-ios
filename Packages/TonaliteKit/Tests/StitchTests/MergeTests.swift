@@ -16,11 +16,7 @@ private let deg = Double.pi / 180
 
 /// The merged DNG's luminance at (x, y), as the world's linear brightness.
 private func luminance(_ url: URL, _ x: Int, _ y: Int, stops: Float) throws -> Double {
-    let r = try TIFF.Reader(Data(contentsOf: url))
-    let ifd0 = try r.directory(r.first)
-    let w = Int(r.numbers(ifd0[256])[0])
-    let at = Int(r.numbers(ifd0[273])[0]) + (y * w + x) * 6
-    let rgb = (0..<3).map { Double(r.u16(at + 2 * $0)) / 65535 * pow(2, Double(stops)) }
+    let rgb = try LinearDNGWriter.pixel(url, x: x, y: y).map { Double($0) * pow(2, Double(stops)) }
     return 0.2627 * rgb[0] + 0.6780 * rgb[1] + 0.0593 * rgb[2]
 }
 
