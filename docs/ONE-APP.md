@@ -78,8 +78,8 @@ package.
 
 | NLEKit | TonaliteKit | Notes |
 |---|---|---|
-| `TonalityMetal` | `Kernels` | The generated kernels and their runner, as they are. The kernels are made by tonality-editor's `tonality-msl` (ONE-SERVER.md step 3) and copied here by a new `dev/sync-kernels`, as `dev/sync-from-web` copies the glossary. The Beelink checks that the copy matches the generator at the commit it names. |
-| `TonalityRaw` | `Mosaic` | Tonalité's ingest for a sensor frame. |
+| `TonalityMetal` | `MetalKernels` | The generated kernels and their runner, as they are. The kernels are made by tonality-editor's `tonality-msl` (ONE-SERVER.md step 3) and copied here by a new `dev/sync-kernels`, as `dev/sync-from-web` copies the glossary. The Beelink checks that the copy matches the generator at the commit it names. |
+| `TonalityRaw` | `RawIngest` | Tonalité's ingest for a sensor frame. |
 | `NLEVideo` | `Video` | |
 | `NLECapture` | `Capture` | Its `Style.swift` merges with `App/Tonalite/Style.swift`. Both come from Tonalité's style guide, and the app keeps one. |
 | `NLEServer` | into `Server` | `Capabilities.footage` and the `FoundationNetworking` import (so it builds on Linux) come back. The Your server screens stay the app's (`YourServer.swift`, `ServerSettings.swift`), with the copy's footage settings added. `NLEServerTests` merge into `ServerTests`. The upload queue is new (step 7), plain Foundation so Linux tests it. |
@@ -211,7 +211,7 @@ change.
 |---|---|---|
 | 0 | This plan, and ONE-SERVER.md | the owner has answered (done 2026-12-12, but for the open question) |
 | 1 | **The phone's documents.** APP.md, PLAN.md §5, CAPTURE.md's phone half and INSTALL.md's iPhone sections, with their history, under `docs/` | they read here, with their links fixed, and DESIGN.md's Goals and the port's rule amended as decided above |
-| 2 | **The GPU libraries.** `Kernels`, `Mosaic`, `Video` from NLEKit, with history (Swift 5 mode per target); `dev/sync-kernels` | the app builds for the iPhone with them linked and unused; `dev/test` passes on the Mac and on the Beelink; the kernels match tonality-editor's generator (after its step 3) |
+| 2 | **The GPU libraries.** `MetalKernels`, `RawIngest`, `Video` from NLEKit, with history (Swift 5 mode per target); `dev/sync-kernels` | the app builds for the iPhone with them linked and unused; `dev/test` passes on the Mac and on the Beelink; the kernels match tonality-editor's generator (after its step 3) |
 | 3 | **One server.** `Server` gains the footage capabilities; Your server shows them | `ServerTests` (with NLEServer's cases) pass on Linux; pairing with the owner's server shows the footage line |
 | 4 | **The capture module.** `Capture` from NLEKit, with history | `take-develop` gives the same frames as `opengate-develop` at the source commit |
 | 5 | **The test app.** `Lab` and `App/TonaliteLab` from OpenGateLab, with history; `docs/LAB.md`; `dev/run-plan`, `dev/install-on-phone` | the owner's plans (`quick check`, `anywhere`, the two worst-case plans) run from Tonalité Lab with the same results; OpenGateLab can be removed from the phone; a clean clone builds the lab with a free team |
@@ -232,7 +232,7 @@ module (tonality-editor #37 and #38 are merged; deploying them is the owner's).
 - **The App Store app grows.** A camera and 27,000 lines of generated Metal. The lab stays out of it, and the kernels
   are compiled when first used.
 - **Two rendering rules in one app.** Clear while they stay in separate targets (`Render` hand-written with
-  references; `Kernels` generated), and held together by the parity checks. Step 5b's test settles the long term.
+  references; `MetalKernels` generated), and held together by the parity checks. Step 5b's test settles the long term.
 - **Swift 5 code in a Swift 6 package.** Strict concurrency is off in the imported targets until step 9. Nothing new
   depends on their types being `Sendable`.
 - **A lab others build.** Strangers will sign and run it. It must say plainly what it records, and where it puts
