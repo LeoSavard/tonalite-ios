@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Part of Tonalité NLE, by LeoSavard on GitHub.
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios (from Tonalité NLE's NLEKit)
 //
 // The recorder's settings: what is recorded and how it is encoded, how the frames are developed, and what is logged.
 // They are kept between launches (`SettingsStore`), written into each run's folder (`settings.json`), and varied one at
@@ -9,13 +9,14 @@
 // the mosaic at a low frame rate and a low rate, with the LiDAR's depth beside it if the phone allows. For the phone
 // alone: 30 or 60 frames a second developed at half size with no demosaic, while recording or after the take.
 
+#if canImport(Metal)  // the GPU and the camera: Apple's platforms only; on Linux this compiles to nothing (docs/CI.md)
 #if os(iOS)  // the camera: the iPhone only (the package also builds for the Mac, for opengate-develop)
 import AVFoundation
 import Foundation
-import NLEVideo
+import Video
 import SwiftUI
-import TonalityMetal
-import TonalityRaw
+import MetalKernels
+import RawIngest
 
 /// The working images' precision (RawDeveloper.HalfFloats): which intermediates are kept in 16-bit floats.
 public enum Precision: String, CaseIterable, Codable, Identifiable {
@@ -337,4 +338,5 @@ extension RecordSettings {
         (highlights, fusedInput, packedRCD, sharedFilters) = (on, on, on, on)
     }
 }
+#endif
 #endif

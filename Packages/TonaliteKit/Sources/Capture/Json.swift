@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-// Part of Tonalité NLE, by LeoSavard on GitHub.
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios (from Tonalité NLE's NLEKit)
 //
 // A take's records as JSON (stats.json, develop.json), from what Foundation's types hold: data as hex, and a number
 // that is not finite as null.
 
+#if canImport(Metal)  // the GPU and the camera: Apple's platforms only; on Linux this compiles to nothing (docs/CI.md)
 import Foundation
 
 /// Values as JSONSerialization takes them, and files of them.
@@ -41,3 +42,4 @@ extension Double {
     /// Rounded to the microsecond: enough for a record, and short.
     public var rounded3: Double { (self * 1e6).rounded() / 1e6 }
 }
+#endif

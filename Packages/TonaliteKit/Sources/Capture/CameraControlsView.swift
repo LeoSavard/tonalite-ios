@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Part of Tonalité NLE, by LeoSavard on GitHub.
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios (from Tonalité NLE's NLEKit)
 //
 // The camera screen's controls (CameraControl.swift), two taps deep as in Final Cut Camera: a grid of what each is now
 // (the shutter, ISO, white balance, focus, exposure compensation, the take's rates and turn, the tools, the settings);
@@ -9,6 +9,7 @@
 // Drawn to Tonalité's style guide (Style.swift): controls of the control height, the open one and the chosen values in
 // the one blue, one panel open at a time, one line of help in it.
 
+#if canImport(Metal)  // the GPU and the camera: Apple's platforms only; on Linux this compiles to nothing (docs/CI.md)
 #if os(iOS)  // the camera: the iPhone only (the package also builds for the Mac, for opengate-develop)
 import SwiftUI
 
@@ -303,4 +304,5 @@ public struct CameraControlPanel: View {
         return t
     }
 }
+#endif
 #endif

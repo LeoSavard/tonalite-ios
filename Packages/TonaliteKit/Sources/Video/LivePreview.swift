@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
-// Part of Tonalité NLE, by LeoSavard on GitHub.
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios (from Tonalité NLE's NLEKit)
 //
 // What a camera screen shows of the output: the picture small, back in HLG R′G′B′ for a Metal layer that shows HLG
 // (`shaders/ios/preview.wgsl`), and its waveforms (`shaders/ios/waveform.wgsl`). Encoded after a frame's develop,
 // from the output planes the movie gets, so that what is shown is what is recorded. The images are a ring, so that
 // a screen can show one while the next is written.
 
+#if canImport(Metal)  // the GPU and the camera: Apple's platforms only; on Linux this compiles to nothing (docs/CI.md)
 import Metal
-import TonalityMetal
+import MetalKernels
 
 public final class LivePreview {
     public enum WaveformMode: Int, CaseIterable, Sendable {
@@ -86,3 +87,4 @@ public final class LivePreview {
         enc.endEncoding()
     }
 }
+#endif

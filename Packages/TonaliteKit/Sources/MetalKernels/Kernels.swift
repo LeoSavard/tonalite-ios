@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-// Part of Tonalité NLE, by LeoSavard on GitHub.
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios (from Tonalité NLE's NLEKit)
 //
 // The kernels in `Kernels/`, as `nle-msl` wrote them from the WGSL, compiled for this device when first used, and
 // dispatched by name with their uniforms, textures and storage buffers in binding order (`kernels.json` says which
 // Metal slot each one takes). A uniform is filled field by field, by the names the WGSL gives them, at the offsets
 // naga read there: no layout is copied into Swift.
 
+#if canImport(Metal)  // the GPU and the camera: Apple's platforms only; on Linux this compiles to nothing (docs/CI.md)
 import Foundation
 import Metal
 
@@ -177,3 +178,4 @@ public final class Kernels {
         enc.dispatchThreadgroups(groups, threadsPerThreadgroup: size)
     }
 }
+#endif

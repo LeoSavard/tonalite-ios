@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Part of Tonalité NLE, by LeoSavard on GitHub.
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios (from Tonalité NLE's NLEKit)
 //
 // One 'btp2' frame, or a decoded ProRes RAW frame's mosaic, → HLG planes (4:2:0, 4:2:2 or 4:4:4), on the GPU:
 // this project's unpacking (for 'btp2'), then Tonalité's RAW ingest as `tonality_engine::ingest::Ingest::demosaic`
@@ -13,9 +13,10 @@
 // `nle-develop` (crates/nle-develop) runs the same passes on a Linux machine, and its tests check these kernels'
 // arithmetic.
 
+#if canImport(Metal)  // the GPU and the camera: Apple's platforms only; on Linux this compiles to nothing (docs/CI.md)
 import Foundation
 import Metal
-import TonalityMetal
+import MetalKernels
 
 /// What a develop makes of the mosaic.
 public enum DevelopSize: String, Codable, Sendable, CaseIterable {
@@ -621,3 +622,4 @@ public final class RawDeveloper {
         return t.width * t.height * texel
     }
 }
+#endif

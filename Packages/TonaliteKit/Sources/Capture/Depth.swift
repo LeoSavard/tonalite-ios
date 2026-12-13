@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Part of Tonalité NLE, by LeoSavard on GitHub.
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios (from Tonalité NLE's NLEKit)
 //
 // Depth beside a take (docs/CAPTURE.md, "Depth"): the LiDAR scanner's depth maps as the camera gives them while the
 // take records, for a workstation to read. Three files in the take's folder:
@@ -19,6 +19,7 @@
 //
 // A map is small (320 × 240 is 154 kB before packing), so this costs the take little beside its movie.
 
+#if canImport(Metal)  // the GPU and the camera: Apple's platforms only; on Linux this compiles to nothing (docs/CI.md)
 import AVFoundation
 import CoreVideo
 import Foundation
@@ -144,3 +145,4 @@ public final class DepthLog {
         ]
     }
 }
+#endif

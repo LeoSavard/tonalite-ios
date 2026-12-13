@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Part of Tonalité NLE, by LeoSavard on GitHub.
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios (from Tonalité NLE's NLEKit)
 //
 // The camera screen's monitor while the mosaic records (`shaders/ios/monitor.wgsl`, docs/research/OPEN-GATE.md,
 // "Exposing by the sensor"): the sensor's frame shown small, in a look, with zebras or false colour judged by the
@@ -12,10 +12,11 @@
 // `scale` × `scale` of its 2 × 2 blocks. The images are a ring, as LivePreview's, so that a screen can show one while
 // the next is written; the figures are read from a slot once its command buffer has completed.
 
+#if canImport(Metal)  // the GPU and the camera: Apple's platforms only; on Linux this compiles to nothing (docs/CI.md)
 import Metal
-import NLEVideo
-import TonalityMetal
-import TonalityRaw
+import Video
+import MetalKernels
+import RawIngest
 
 public final class SensorMonitor {
     /// How the picture is shown.
@@ -156,3 +157,4 @@ public final class SensorMonitor {
         return f
     }
 }
+#endif

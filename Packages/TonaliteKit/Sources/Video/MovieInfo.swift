@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-// Part of Tonalité NLE, by LeoSavard on GitHub.
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios (from Tonalité NLE's NLEKit)
 //
 // What a finished movie holds, read back from the file for a run's log: each track's codec, size, frame rate, data
 // rate and format extensions (colour, chroma, bit depth), and the length.
 
+#if canImport(Metal)  // the GPU and the camera: Apple's platforms only; on Linux this compiles to nothing (docs/CI.md)
 import AVFoundation
 import Foundation
 
@@ -74,3 +75,4 @@ public enum MovieInfo {
         return b.allSatisfy({ $0 >= 32 && $0 < 127 }) ? String(decoding: b, as: UTF8.self) : String(v)
     }
 }
+#endif

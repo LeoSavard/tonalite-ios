@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Part of Tonalité NLE, by LeoSavard on GitHub.
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios (from Tonalité NLE's NLEKit)
 //
 // What the capture stage loses, measured on the phone with its own encoder, on any scene (docs/research/OPEN-GATE.md,
 // "The mosaic, recorded"). While a take records its mosaic, the recorder keeps a frame now and then as the camera
@@ -9,13 +9,14 @@
 // The grey map at full size (GreyMaps.swift), what a program measuring the take reads, is compared too: the
 // reference's and the movie's, in the camera's sensels.
 
+#if canImport(Metal)  // the GPU and the camera: Apple's platforms only; on Linux this compiles to nothing (docs/CI.md)
 import AVFoundation
 import CoreVideo
 import Foundation
 import Metal
-import NLEVideo
-import TonalityMetal
-import TonalityRaw
+import Video
+import MetalKernels
+import RawIngest
 
 public enum MosaicQuality {
     public static let folder = "ref"
@@ -303,3 +304,4 @@ public enum MosaicQuality {
         return t
     }
 }
+#endif

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Part of Tonalité NLE, by LeoSavard on GitHub.
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios (from Tonalité NLE's NLEKit)
 //
 // What a take needs for stabilisation later, in the NLE, at no cost to the recording: the phone's motion as Core
 // Motion gives it (`motion.csv`), and each frame's time, fate, exposure and lens (`frames.csv`), with the metadata
@@ -7,6 +7,7 @@
 // computed from them on the phone. Both files are beside the take's movie and share the frames' clock. Core Motion's
 // manager is the iPhone's alone: on a Mac (`opengate-develop`) there is no `MotionLog`.
 
+#if canImport(Metal)  // the GPU and the camera: Apple's platforms only; on Linux this compiles to nothing (docs/CI.md)
 import AVFoundation
 #if os(iOS)
 import CoreMotion
@@ -233,3 +234,4 @@ public final class FrameLog {
         return (m.columns.0.x, m.columns.1.y, m.columns.2.x, m.columns.2.y)
     }
 }
+#endif

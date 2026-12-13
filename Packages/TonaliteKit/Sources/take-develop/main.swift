@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Part of Tonalité NLE, by LeoSavard on GitHub.
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios (from Tonalité NLE's NLEKit)
 //
 // opengate-develop: the open-gate recorder's GPU path on a Mac, for testing without the phone.
 //
@@ -83,15 +83,16 @@
 // instead, width × height little-endian 16-bit sensels at those levels (256:65520 from the clean decoder for the main
 // camera); the JSON still gives the size, the colour matrix and the gain.
 
+#if canImport(Metal) && os(macOS)  // a Mac command: elsewhere this compiles to nothing (docs/CI.md)
 import Accelerate
 import CoreVideo
 import Foundation
 import ImageIO
 import Metal
-import NLECapture
-import NLEVideo
-import TonalityMetal
-import TonalityRaw
+import Capture
+import Video
+import MetalKernels
+import RawIngest
 import UniformTypeIdentifiers
 
 func fail(_ s: String) -> Never {
@@ -731,3 +732,4 @@ case "grey-maps":
 default:
     fail("usage: opengate-develop still|rgb|planes|profile|preview|movie|mosaic|mosaic-take|quality|develop-take|maps|grey-maps …")
 }
+#endif

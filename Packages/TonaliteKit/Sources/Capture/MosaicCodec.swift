@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Part of Tonalité NLE, by LeoSavard on GitHub.
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios (from Tonalité NLE's NLEKit)
 //
 // Capture now, develop later (docs/research/OPEN-GATE.md, "The mosaic, recorded"). The phone at its hottest cannot
 // develop 30 frames a second, so the recorder can keep the sensor's mosaic instead, in two stages:
@@ -14,13 +14,14 @@
 //
 // The packing is lossy twice over: the square root's codes, then HEVC. The pixels are all the WGSL's.
 
+#if canImport(Metal)  // the GPU and the camera: Apple's platforms only; on Linux this compiles to nothing (docs/CI.md)
 import AVFoundation
 import CoreVideo
 import Foundation
 import Metal
-import NLEVideo
-import TonalityMetal
-import TonalityRaw
+import Video
+import MetalKernels
+import RawIngest
 #if os(iOS)
 import os
 #endif
@@ -797,3 +798,4 @@ func awaitValue<T>(_ body: @escaping @Sendable () async throws -> T) throws -> T
     done.wait()
     return try result.get()
 }
+#endif

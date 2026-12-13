@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Part of Tonalité NLE, by LeoSavard on GitHub.
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios (from Tonalité NLE's NLEKit)
 //
 // The camera's controls, as a cinema camera has them: the shutter as an angle of the frame's time or as a speed, the
 // ISO, the white balance in kelvins and tint, the focus by hand, the take's orientation, and the rate the take plays
@@ -16,6 +16,7 @@
 // The frames come white-balanced ('btp2', docs/research/OPEN-GATE.md): the white balance is in the mosaic, and a
 // colour temperature held by hand is held in the recording.
 
+#if canImport(Metal)  // the GPU and the camera: Apple's platforms only; on Linux this compiles to nothing (docs/CI.md)
 #if os(iOS)  // the camera: the iPhone only (the package also builds for the Mac, for opengate-develop)
 import AVFoundation
 
@@ -439,4 +440,5 @@ public final class CameraControl {
         return r
     }
 }
+#endif
 #endif

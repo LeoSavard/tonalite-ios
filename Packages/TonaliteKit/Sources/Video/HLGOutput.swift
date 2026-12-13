@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
-// Part of Tonalité NLE, by LeoSavard on GitHub.
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios (from Tonalité NLE's NLEKit)
 //
 // Where the developed frames go: 10-bit biplanar pixel buffers (video range; 4:2:0, 4:2:2 or 4:4:4) tagged HLG
 // BT.2020, whose two planes the output kernel writes through their IOSurface, then the hardware encoder (HEVC or
 // ProRes) into a QuickTime movie.
 
+#if canImport(Metal)  // the GPU and the camera: Apple's platforms only; on Linux this compiles to nothing (docs/CI.md)
 import AVFoundation
 import CoreImage
 import CoreVideo
 import Foundation
 import ImageIO
-import TonalityMetal
+import MetalKernels
 import VideoToolbox
 
 /// What the hardware encodes the developed frames into.
@@ -387,3 +388,4 @@ public final class HLGMovieWriter {
         if writer.status != .completed { throw SetupError("writer: \(String(describing: writer.error))") }
     }
 }
+#endif

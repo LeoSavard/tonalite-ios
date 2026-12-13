@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-// Part of Tonalité NLE, by LeoSavard on GitHub.
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios (from Tonalité NLE's NLEKit)
 //
 // 10-bit biplanar pixel buffers (P010, P210, P410), the frames the camera, the kernels and the encoders share: their
 // chroma layout, and their two planes as textures a kernel reads or writes in place, through the buffer's IOSurface.
 
+#if canImport(Metal)  // the GPU and the camera: Apple's platforms only; on Linux this compiles to nothing (docs/CI.md)
 import CoreVideo
 import Metal
 
@@ -55,3 +56,4 @@ public enum Biplanar {
     static let surfaceStorage = MTLStorageMode.shared
     #endif
 }
+#endif

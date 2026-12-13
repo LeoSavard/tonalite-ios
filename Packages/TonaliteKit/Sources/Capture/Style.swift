@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Part of Tonalité NLE, by LeoSavard on GitHub.
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios (from Tonalité NLE's NLEKit)
 //
 // The look: Tonalité's style guide (LeoSavard/tonality-editor, docs/STYLE.md), as Tonalité for iPhone builds it in
 // SwiftUI (LeoSavard/tonalite-ios, App/Tonalite/Style.swift, from which these tokens are taken), so that the camera
@@ -8,6 +8,7 @@
 // other saturated colour but the warnings, the errors and the recording mark; one size per kind of control (36
 // points, 44 to touch); rounded rectangles for controls, round only for marks; nothing smaller than 12 points.
 
+#if canImport(Metal)  // the GPU and the camera: Apple's platforms only; on Linux this compiles to nothing (docs/CI.md)
 #if os(iOS)  // the camera: the iPhone only (the package also builds for the Mac, for opengate-develop)
 import SwiftUI
 
@@ -109,4 +110,5 @@ extension View {
             .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous))
     }
 }
+#endif
 #endif

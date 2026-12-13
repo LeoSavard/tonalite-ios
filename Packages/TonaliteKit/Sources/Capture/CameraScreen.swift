@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Part of Tonalité NLE, by LeoSavard on GitHub.
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios (from Tonalité NLE's NLEKit)
 //
 // The camera screen: the recorder (Recorder.swift) as a camera is used. It shows what is being recorded, in HDR on a
 // Metal layer that shows HLG, with its waveforms (Y′, or R′G′B′ over one another or side by side): recording the
@@ -16,13 +16,14 @@
 // costs; and the autopilot
 // (Autopilot.swift) may run the screen from a script, takes and all.
 
+#if canImport(Metal)  // the GPU and the camera: Apple's platforms only; on Linux this compiles to nothing (docs/CI.md)
 #if os(iOS)  // the camera: the iPhone only (the package also builds for the Mac, for opengate-develop)
 import AVFoundation
 import Metal
-import NLEVideo
+import Video
 import QuartzCore
 import SwiftUI
-import TonalityMetal
+import MetalKernels
 import UIKit
 
 /// Where the camera screen keeps its sessions and says what happens: the app's (OpenGateLab's `Lab`). Each session
@@ -1152,4 +1153,5 @@ public struct CameraView: View {
         return lines.joined(separator: "\n")
     }
 }
+#endif
 #endif

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Part of Tonalité NLE, by LeoSavard on GitHub.
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios (from Tonalité NLE's NLEKit)
 //
 // The grey map at full size, and the colour beside it (docs/research/OPEN-GATE.md, "A grey map at full size"). Every
 // sensel is read as grey, its value times its colour's correction (`shaders/raw/grey.wgsl`): for a subject that is
@@ -14,15 +14,16 @@
 //
 // The pixels are all the WGSL's; what is done here is arithmetic on a few thousand tiles' sums, and file writing.
 
+#if canImport(Metal)  // the GPU and the camera: Apple's platforms only; on Linux this compiles to nothing (docs/CI.md)
 import AVFoundation
 import CoreGraphics
 import CoreVideo
 import Foundation
 import ImageIO
 import Metal
-import NLEVideo
-import TonalityMetal
-import TonalityRaw
+import Video
+import MetalKernels
+import RawIngest
 import UniformTypeIdentifiers
 
 /// Each colour's correction for the grey map, as estimated from a take or written by hand: `grey.json` beside it.
@@ -344,3 +345,4 @@ public final class GreyMaps {
         return result
     }
 }
+#endif

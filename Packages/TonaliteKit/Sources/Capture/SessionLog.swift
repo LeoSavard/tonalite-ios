@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Part of Tonalité NLE, by LeoSavard on GitHub.
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios (from Tonalité NLE's NLEKit)
 //
 // The detailed logs of a run, to be worked through off the phone:
 //
@@ -9,6 +9,7 @@
 //   the system announced), `frame`, `gpu`, `append`, `drop` (each frame's way through), `profile`, `compile`.
 // - `device.json` and `settings.json`: the phone and the settings, written first.
 
+#if canImport(Metal)  // the GPU and the camera: Apple's platforms only; on Linux this compiles to nothing (docs/CI.md)
 #if os(iOS)  // the camera: the iPhone only (the package also builds for the Mac, for opengate-develop)
 import AVFoundation
 import Darwin
@@ -207,4 +208,5 @@ public enum DeviceInfo {
 public func onMain<T>(_ body: () -> T) -> T {
     Thread.isMainThread ? body() : DispatchQueue.main.sync(execute: body)
 }
+#endif
 #endif

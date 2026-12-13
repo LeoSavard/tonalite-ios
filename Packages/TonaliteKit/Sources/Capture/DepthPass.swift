@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Part of Tonalité NLE, by LeoSavard on GitHub.
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios (from Tonalité NLE's NLEKit)
 //
 // The LiDAR's depth on its own (docs/research/OPEN-GATE.md, "Two tracks"): the LiDAR depth camera alone, in a session
 // of one camera, for a few seconds. It answers what the scanner sees at the distance the phone is used at, whatever
@@ -11,6 +11,7 @@
 // (`picture.bin`, 8-bit luma rows from the top, and `picture.json`), and `depth-pass.json`: what was chosen and
 // counted.
 
+#if canImport(Metal)  // the GPU and the camera: Apple's platforms only; on Linux this compiles to nothing (docs/CI.md)
 #if os(iOS)  // the camera: the iPhone only (the package also builds for the Mac, for opengate-develop)
 import AVFoundation
 import CoreMedia
@@ -156,4 +157,5 @@ public final class DepthPass: NSObject, AVCaptureDepthDataOutputDelegate, AVCapt
         }
     }
 }
+#endif
 #endif

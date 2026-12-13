@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
-// Part of Tonalité NLE, by LeoSavard on GitHub.
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios (from Tonalité NLE's NLEKit)
 //
 // What a 'btp2' frame says about itself, in its buffer attachments (docs/research/OPEN-GATE.md, "The frames:
 // format"): the Bayer pattern, levels, the camera-to-XYZ matrix and the gain. The same dictionary comes from
 // `CVBufferCopyAttachments` on the phone and from OpenGateLab's `frameNNNN.json` dumps on a Mac.
 
+#if canImport(Metal)  // the GPU and the camera: Apple's platforms only; on Linux this compiles to nothing (docs/CI.md)
 import Foundation
-import TonalityMetal
+import MetalKernels
 
 public struct Btp2Frame {
     public var width: Int
@@ -91,3 +92,4 @@ extension Data {
         self.init(bytes)
     }
 }
+#endif

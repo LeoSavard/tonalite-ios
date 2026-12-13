@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Part of Tonalité NLE, by LeoSavard on GitHub.
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios (from Tonalité NLE's NLEKit)
 //
 // The recorder the research points to (docs/research/OPEN-GATE.md). The main camera's open-gate 'btp2' frames,
 // developed on the GPU by Tonalité's RAW ingest (TonalityRaw: the WGSL, translated by naga), written as 10-bit HLG
@@ -39,12 +39,13 @@
 // if it does not, the recorder says why, records two seconds of the LiDAR's depth on its own before the session opens
 // (`depth-before/`, DepthPass.swift), and then records without depth.
 
+#if canImport(Metal)  // the GPU and the camera: Apple's platforms only; on Linux this compiles to nothing (docs/CI.md)
 #if os(iOS)  // the camera: the iPhone only (the package also builds for the Mac, for opengate-develop)
 import AVFoundation
 import Metal
-import NLEVideo
-import TonalityMetal
-import TonalityRaw
+import Video
+import MetalKernels
+import RawIngest
 import UIKit
 
 public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptureAudioDataOutputSampleBufferDelegate,
@@ -1421,4 +1422,5 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
         say("GPU ms \(s["gpuMs"]!); append ms \(s["appendMs"]!); thermal \(s["thermalStateFrames"]!); phone \(s["phone"]!)")
     }
 }
+#endif
 #endif

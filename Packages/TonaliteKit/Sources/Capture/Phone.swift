@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-// Part of Tonalité NLE, by LeoSavard on GitHub.
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios (from Tonalité NLE's NLEKit)
 //
 // The phone's state, in the words a take's records use: how warm it is, its battery, whether it charges.
 
+#if canImport(Metal)  // the GPU and the camera: Apple's platforms only; on Linux this compiles to nothing (docs/CI.md)
 import Foundation
 #if os(iOS)
 import UIKit
@@ -53,3 +54,4 @@ public func fourcc(_ v: OSType) -> String {
 }
 
 public func fourccCode(_ s: String) -> OSType { s.utf8.reduce(0) { ($0 << 8) | OSType($1) } }
+#endif

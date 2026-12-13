@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Part of Tonalité NLE, by LeoSavard on GitHub.
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios (from Tonalité NLE's NLEKit)
 //
 // The develop stage, on the phone (docs/research/OPEN-GATE.md, "The mosaic, recorded"): the takes whose mosaic is not
 // developed yet, developed one after another when the user chooses (NLECapture's MosaicDevelop), each into its
@@ -14,14 +14,15 @@
 // The app's Info.plist must permit the tasks' identifiers, `<its bundle identifier>.develop.*`
 // (BGTaskSchedulerPermittedIdentifiers), and pass on its scene's phases (`scene(active:)`).
 
+#if canImport(Metal)  // the GPU and the camera: Apple's platforms only; on Linux this compiles to nothing (docs/CI.md)
 #if os(iOS)
 import BackgroundTasks
 import Foundation
 import Metal
-import NLEVideo
+import Video
 import SwiftUI
-import TonalityMetal
-import TonalityRaw
+import MetalKernels
+import RawIngest
 import UIKit
 
 public final class DevelopQueue: ObservableObject {
@@ -492,4 +493,5 @@ public struct DevelopView: View {
             ? "On My iPhone, OpenGateLab" : "the folder \(folder.lastPathComponent)"
     }
 }
+#endif
 #endif
