@@ -29,8 +29,9 @@ public final class LinearDNGWriter {
                                                0.0000000, 0.0280727, 1.0609851]
 
     /// `baselineExposure`: the stops a normal rendering brightens 65535 by (the picture's white is 65535 at 0).
+    /// `make`: the camera's maker, nil where the photos merged come from more than one (TIFF's Make is optional).
     public init(url: URL, width: Int, height: Int, baselineExposure: Float, orientation: UInt16 = 1,
-                model: String = "iPhone", dateTime: String? = nil, notes: String? = nil, previewEdge: Int = 512) throws {
+                make: String? = "Apple", model: String = "iPhone", dateTime: String? = nil, notes: String? = nil, previewEdge: Int = 512) throws {
         guard width > 0, height > 0, width * height * 6 < Int(UInt32.max) else {
             throw MosaicDNG.Failure.shape("a picture of \(width) × \(height) is beyond one strip")
         }
@@ -50,7 +51,6 @@ public final class LinearDNGWriter {
             .short(258, [16, 16, 16]),
             .short(259, [1]),
             .short(262, [34892]),                  // LinearRaw
-            .ascii(271, "Apple"),
             .ascii(272, model),
             .long(273, [0]),                       // StripOffsets, placed by TIFF.head
             .short(274, [min(max(orientation, 1), 8)]),
@@ -60,7 +60,7 @@ public final class LinearDNGWriter {
             .short(284, [1]),
             .ascii(305, "Tonalité"),
             .long(330, [0]),                       // SubIFDs: the preview, placed below
-            .bytes(50706, [1, 5, 0, 0]),
+            .bytes(50706, [1, 7, 1, 0]),           // DNGVersion: written to DNG 1.7.1.0
             .bytes(50707, [1, 4, 0, 0]),
             .ascii(50708, "Tonalité merge"),
             .long(50717, [65535, 65535, 65535]),   // WhiteLevel
@@ -70,6 +70,7 @@ public final class LinearDNGWriter {
             .short(50778, [21]),                   // CalibrationIlluminant1: D65
         ]
         if let dateTime { ifd0.append(.ascii(306, dateTime)) }
+        if let make { ifd0.append(.ascii(271, make)) }
         if let notes { ifd0.append(.ascii(270, notes)) }
         let previewIFD: [TIFF.Entry] = [
             .long(254, [1]),
@@ -83,7 +84,8 @@ public final class LinearDNGWriter {
             .long(278, [UInt32(previewHeight)]),
             .long(279, [UInt32(preview.count)]),
             .short(284, [1]),
-        ]
+            TIFF.Entry.previewSRGB,
+        ] + TIFF.Entry.resolution
         let (head, strips) = TIFF.head([(ifd0, width * height * 6), (previewIFD, preview.count)]) { dirs in
             [0: [.long(330, [UInt32(dirs[1])])]]
         }

@@ -109,19 +109,21 @@ public enum Stitcher {
     /// result's is that plus the stops its brightest possible value needs. `progress` gets the share of rows done.
     @discardableResult
     public static func render(_ frames: [Frame], plan: Plan, photometric: Photometric, baselineExposure: Float, to url: URL,
-                              model: String = "iPhone", dateTime: String? = nil, notes: String? = nil,
+                              make: String? = "Apple", model: String = "iPhone", dateTime: String? = nil, notes: String? = nil,
                               progress: (Double) -> Void = { _ in }) throws -> Result {
-        // The brightest a corrected frame can be: the sensor's white over its smallest correction.
-        var brightest: Float = 1
+        // The brightest a corrected frame can be: its brightest pixel (the sensor's white, or a decoded photo's
+        // highlights) over its smallest correction.
+        var brightest: Float = 0.05
         for (i, v) in frames.enumerated() {
+            let peak = Picture.value(v.picture.rgb.max() ?? 0)
             for (x, y) in [(0.0, 0.0), (Double(v.picture.width) / 2, Double(v.picture.height) / 2)] {
-                brightest = max(brightest, 1 / photometric.factor(i, v, x: x, y: y))
+                brightest = max(brightest, peak / photometric.factor(i, v, x: x, y: y))
             }
         }
         let headroom = brightest * 1.02
         let writer = try LinearDNGWriter(url: url, width: plan.width, height: plan.height,
                                          baselineExposure: baselineExposure + log2(headroom), orientation: plan.orientation,
-                                         model: model, dateTime: dateTime, notes: notes)
+                                         make: make, model: model, dateTime: dateTime, notes: notes)
         // Each frame's rows of the result, from its outline.
         let spans: [(Int, Int)] = frames.map { v in
             var top = Int.max, bottom = Int.min

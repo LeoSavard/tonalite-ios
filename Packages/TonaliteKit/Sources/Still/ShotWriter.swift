@@ -100,6 +100,10 @@ public enum ShotWriter {
         dng.orientation = orientation
         dng.model = model
         dng.dateTime = Shot.exifDate(date, timeZone: timeZone)
+        dng.exif.exposureSeconds = f.camera.exposureSeconds
+        dng.exif.iso = f.camera.iso
+        dng.exif.focalLength = f.camera.focalLength
+        dng.exif.focalLength35 = f.camera.focalLength35
         return dng
     }
 
@@ -114,6 +118,10 @@ public enum ShotWriter {
         dng.orientation = orientation
         dng.model = model
         dng.dateTime = Shot.exifDate(date, timeZone: timeZone)
+        dng.exif.exposureSeconds = stack.seconds
+        dng.exif.iso = f.camera.iso
+        dng.exif.focalLength = f.camera.focalLength
+        dng.exif.focalLength35 = f.camera.focalLength35
         var camera = f.camera
         camera.file = Shot.fileName(f.camera.name, takenAt: date, timeZone: timeZone)
         camera.frameSeconds = f.camera.exposureSeconds

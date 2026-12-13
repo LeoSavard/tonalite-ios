@@ -31,6 +31,7 @@ let package = Package(
         .library(name: "Still", targets: ["Still"]),
         .library(name: "Cut", targets: ["Cut"]),
         .library(name: "Stitch", targets: ["Stitch"]),
+        .library(name: "PhotoMerge", targets: ["PhotoMerge"]),
         .executable(name: "evidence-check", targets: ["evidence-check"]),
         .library(name: "MetalKernels", targets: ["MetalKernels"]),
         .library(name: "RawIngest", targets: ["RawIngest"]),
@@ -54,6 +55,7 @@ let package = Package(
         .target(name: "Still", swiftSettings: optimised),
         // Merges: a panorama's frames, or a shot's three cameras, into one linear DNG.
         .target(name: "Stitch", dependencies: ["Still"], swiftSettings: optimised),
+        .target(name: "PhotoMerge", dependencies: ["Decode", "Stitch", "Still"], swiftSettings: optimised),
         // The video editor's projects: the web NLE's, each clip graded by the photo editor's recipe.
         .target(name: "Cut", dependencies: ["Develop"]),
         .executableTarget(name: "evidence-check", dependencies: ["Evidence"]),
@@ -79,7 +81,7 @@ let package = Package(
         .testTarget(name: "StillTests", dependencies: ["Still"]),
         .testTarget(name: "StitchTests", dependencies: ["Stitch", "Still"]),
         .testTarget(name: "CutTests", dependencies: ["Cut", "Develop"]),
-        .testTarget(name: "RenderTests", dependencies: ["Render", "Decode", "Export", "Develop", "Masks", "Evidence", "ColorScience", "Cut"]),
+        .testTarget(name: "RenderTests", dependencies: ["Render", "Decode", "PhotoMerge", "Stitch", "Export", "Develop", "Masks", "Evidence", "ColorScience", "Cut"]),
     ],
     swiftLanguageModes: [.v6]
 )

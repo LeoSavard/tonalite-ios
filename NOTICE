@@ -40,6 +40,9 @@ Published methods implemented from their papers (no code copied):
   Physical Society 41(6), 2002.
 - The Digital Negative (DNG) Specification 1.6 — Adobe: which DNGs hold linear data (PhotometricInterpretation,
   Compression) and their BaselineExposure (Packages/TonaliteKit/Sources/Decode/LinearDNG.swift).
+- The DNG files written (Packages/TonaliteKit/Sources/Still: MosaicDNG.swift, LinearDNG.swift, TIFF.swift) follow
+  the published specifications: Adobe, Digital Negative (DNG) Specification 1.7.1; Adobe, TIFF Revision 6.0;
+  ISO 12234-2 (TIFF/EP); CIPA DC-008-2019, Exif 2.32.
 - Bradford chromatic adaptation: K. M. Lam, "Metamerism and Colour Constancy", PhD thesis, University of Bradford,
   1985.
 - OKLab: B. Ottosson, "A perceptual color space for image processing", 2020 (bottosson.github.io/posts/oklab).

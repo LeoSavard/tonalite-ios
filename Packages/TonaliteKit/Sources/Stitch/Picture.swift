@@ -54,6 +54,49 @@ public struct Picture: Sendable {
         }
     }
 
+    /// A picture made from rows of another decode: RGBA half floats in linear Rec. 2020 (Core Image's `RGBAh`), a
+    /// band at a time, so that a large photo is never held twice.
+    public struct Builder {
+        public let width: Int
+        public let height: Int
+        /// Multiplies every value (to keep a bright photo under `top`).
+        public var scale: Float = 1
+        private var rgb: [UInt16]
+
+        public init(width: Int, height: Int) {
+            (self.width, self.height) = (width, height)
+            rgb = [UInt16](repeating: 0, count: width * height * 3)
+        }
+
+        /// `count` rows from row `y`: `bytes` holds them, `bytesPerRow` apart, four halves a pixel.
+        public mutating func add(rows y: Int, count: Int, rgbaHalf bytes: UnsafeRawBufferPointer, bytesPerRow: Int) {
+            let w = width, k = scale
+            rgb.withUnsafeMutableBufferPointer { o in
+                DispatchQueue.concurrentPerform(iterations: count) { r in
+                    let row = bytes.baseAddress!.advanced(by: r * bytesPerRow).assumingMemoryBound(to: UInt16.self)
+                    let out = (y + r) * w * 3
+                    for x in 0..<w {
+                        o[out + x * 3] = Picture.code(Picture.half(row[x * 4]) * k)
+                        o[out + x * 3 + 1] = Picture.code(Picture.half(row[x * 4 + 1]) * k)
+                        o[out + x * 3 + 2] = Picture.code(Picture.half(row[x * 4 + 2]) * k)
+                    }
+                }
+            }
+        }
+
+        public func build() -> Picture { Picture(width: width, height: height, rgb: rgb) }
+    }
+
+    /// An IEEE half float's value from its bits (Float16 itself is not on every platform this builds for).
+    @inline(__always)
+    static func half(_ h: UInt16) -> Float {
+        let sign: Float = h & 0x8000 != 0 ? -1 : 1
+        let exponent = Int((h >> 10) & 0x1F), mantissa = Float(h & 0x3FF)
+        if exponent == 0 { return sign * mantissa * (1.0 / 16_777_216) }        // subnormal: m × 2⁻²⁴
+        if exponent == 31 { return mantissa == 0 ? sign * .infinity : .nan }
+        return sign * (1 + mantissa / 1024) * Float(sign: .plus, exponent: exponent - 15, significand: 1)
+    }
+
     /// The bilinear develop of a mosaic: `scale` multiplies it (the frame's exposure against the reference's).
     public static func develop(_ dng: MosaicDNG, scale: Float = 1) -> Picture {
         let w = dng.width, h = dng.height

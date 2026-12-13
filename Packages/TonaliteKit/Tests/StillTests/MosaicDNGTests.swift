@@ -83,7 +83,7 @@ private func grey(_ w: Int, _ h: Int, level: Float = 0.18, black: Float = 256, w
     #expect(r.d[0] == 0x49 && r.u16(2) == 42)
     let ifd0 = r.ifd(r.u32(4))
     #expect(r.ints(ifd0[254]) == [1], "IFD0 is the preview")
-    #expect(r.ints(ifd0[50706]) == [1, 5, 0, 0])
+    #expect(r.ints(ifd0[50706]) == [1, 7, 1, 0])
     #expect(r.ints(ifd0[274]) == [6])
     #expect(abs(r.rationals(ifd0[50730])[0] - 1.5) < 1e-6)
     #expect(r.rationals(ifd0[50728]) == [1, 1, 1])

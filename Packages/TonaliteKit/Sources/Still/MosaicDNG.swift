@@ -56,6 +56,8 @@ public struct MosaicDNG: Sendable {
     public var software = "Tonalité"
     /// When it was taken, as EXIF writes it ("yyyy:MM:dd HH:mm:ss").
     public var dateTime: String?
+    /// How it was taken, for EXIF's own directory (other apps' info panels, the merge's focal length).
+    public var exif = Exif()
     public var depth: DepthMap?
     /// The preview's long edge, at most.
     public var previewEdge = 512
@@ -118,15 +120,18 @@ public struct MosaicDNG: Sendable {
             .short(284, [1]),
             .ascii(305, software),
             .long(330, depthBytes == nil ? [0] : [0, 0]),  // SubIFDs, placed below
-            .bytes(50706, [1, 5, 0, 0]),
+            .bytes(50706, [1, 7, 1, 0]),           // DNGVersion: written to DNG 1.7.1.0
             .bytes(50707, [1, 4, 0, 0]),
             .ascii(50708, "\(make) \(model)"),
             .srational(50721, Self.inverse(cameraToXYZ).map(Double.init)),
             .rational(50728, asShotNeutral.map(Double.init)),
             .srational(50730, [Double(baselineExposure)]),
             .short(50778, [21]),                   // CalibrationIlluminant1: D65
-        ]
+            TIFF.Entry.previewSRGB,
+        ] + TIFF.Entry.resolution
         if let dateTime { ifd0.append(.ascii(306, dateTime)) }
+        let exifEntries = exif.entries(dateTime: dateTime)
+        if !exifEntries.isEmpty { ifd0.append(.long(34665, [0])) }   // ExifIFD, placed below
         if let (_, range, _) = depthBytes {
             ifd0 += [
                 .short(51177, [1]),                // DepthFormat: linear
@@ -177,9 +182,35 @@ public struct MosaicDNG: Sendable {
                 .short(284, [1]),
             ], pixels: samples))
         }
+        let subIFDs = ifds.count - 1
+        if !exifEntries.isEmpty { ifds.append(TIFF.IFD(entries: exifEntries, pixels: Data())) }
         return TIFF.file(ifds) { offsets in
-            // IFD0's SubIFDs: every directory after it.
-            [0: [.long(330, offsets.dropFirst().map(UInt32.init))]]
+            // IFD0's SubIFDs: the mosaic and the depth; then EXIF's directory, last.
+            var links: [TIFF.Entry] = [.long(330, offsets[1...subIFDs].map(UInt32.init))]
+            if !exifEntries.isEmpty { links.append(.long(34665, [UInt32(offsets[subIFDs + 1])])) }
+            return [0: links]
+        }
+    }
+
+    /// EXIF's own directory: what the camera said of the exposure and the lens.
+    public struct Exif: Sendable, Equatable {
+        public var exposureSeconds: Double?
+        public var iso: Double?
+        public var focalLength: Double?
+        public var focalLength35: Double?
+
+        public init() {}
+
+        func entries(dateTime: String?) -> [TIFF.Entry] {
+            var e: [TIFF.Entry] = []
+            if let s = exposureSeconds, s > 0 { e.append(.rational(33434, [s])) }
+            if let iso, iso > 0 { e.append(.short(34855, [UInt16(min(iso, 65535).rounded())])) }
+            if !e.isEmpty || focalLength != nil || focalLength35 != nil, let dateTime { e.append(.ascii(36867, dateTime)) }
+            if let f = focalLength, f > 0 { e.append(.rational(37386, [f])) }
+            if let f = focalLength35, f > 0 { e.append(.short(41989, [UInt16(min(f, 65535).rounded())])) }
+            // ExifVersion, which EXIF 2.32 makes mandatory in its directory.
+            if !e.isEmpty { e.append(.undefined(36864, Array("0232".utf8))) }
+            return e
         }
     }
 

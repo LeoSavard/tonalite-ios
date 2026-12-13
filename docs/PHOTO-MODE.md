@@ -42,6 +42,25 @@ Tonalité's own linear DNG writer (tonality-editor's `crates/raw/src/dng_write.r
 Core Image's `CIRAWFilter` reads it (the tests decode a neutral grey and check it stays neutral), so it opens in the
 editor as any RAW does.
 
+### The specifications
+
+Both writers (this one and the merge's `Still/LinearDNG.swift`) follow the published specifications, and
+`Tests/StillTests/ConformanceTests.swift` reads every directory back against them:
+
+- **DNG 1.7.1** (Adobe): `DNGVersion` 1.7.1.0, `DNGBackwardVersion` 1.4.0.0 (nothing in the files changes how an
+  older reader reads the image; the depth map's tags, from 1.5, are skipped by a reader that doesn't know them),
+  `UniqueCameraModel` and `ColorMatrix1` in IFD 0, the CFA image's `BlackLevel` and `WhiteLevel`, and
+  `PreviewColorSpace` sRGB on each RGB preview.
+- **TIFF 6.0**: directories with their tags in ascending order, every directory and every value of more than four
+  bytes on a word boundary, ASCII 7-bit and ended by a NUL, and an RGB image's `XResolution`, `YResolution` and
+  `ResolutionUnit` (72 per inch: the file has no print size). Text outside ASCII is spelled in ASCII, not dropped:
+  "Tonalité" is written "Tonalite", "°" " deg", "→" "->".
+- **TIFF/EP** (ISO 12234-2): the CFA image's `CFARepeatPatternDim` and `CFAPattern`, `Make` and `Model` in IFD 0.
+- **EXIF 2.32** (CIPA DC-008): an Exif IFD, pointed at from IFD 0 (`ExifIFDPointer`), with `ExifVersion` "0232",
+  the exposure time, ISO, the focal length and its 35 mm equivalent, and when the shot was taken.
+
+A merge of photos taken before names the camera they all came from (`Make`, `Model`), or none when they differ.
+
 ## The camera
 
 `Capture/StillCamera.swift`. Each camera runs its largest 'btp2' format, the same frames a take records, at the

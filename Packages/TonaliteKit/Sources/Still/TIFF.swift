@@ -26,10 +26,27 @@ enum TIFF {
             Entry(tag: tag, kind: 1, count: UInt32(v.count), bytes: v)
         }
 
+        /// TIFF 6.0's ASCII: 7-bit, NUL-terminated. Accents dropped from their letters (é → e), degrees and times
+        /// spelt out, anything else left out.
         static func ascii(_ tag: UInt16, _ s: String) -> Entry {
-            let b = Array(s.utf8.filter { $0 < 0x80 && $0 != 0 }) + [0]
+            let plain = s.replacingOccurrences(of: "°", with: " deg").replacingOccurrences(of: "×", with: "x")
+                .replacingOccurrences(of: "→", with: "->").replacingOccurrences(of: "’", with: "'")
+                .folding(options: .diacriticInsensitive, locale: nil)
+            let b = Array(plain.utf8.filter { $0 < 0x80 && $0 != 0 }) + [0]
             return Entry(tag: tag, kind: 2, count: UInt32(b.count), bytes: b)
         }
+
+        /// TIFF 6.0's UNDEFINED: bytes whose meaning the tag defines (EXIF's version).
+        static func undefined(_ tag: UInt16, _ v: [UInt8]) -> Entry {
+            Entry(tag: tag, kind: 7, count: UInt32(v.count), bytes: v)
+        }
+
+        /// XResolution, YResolution and ResolutionUnit, which TIFF 6.0 requires of a baseline RGB image (a preview):
+        /// 72 pixels an inch, as no print size is meant.
+        static let resolution: [Entry] = [.rational(282, [72]), .rational(283, [72]), .short(296, [2])]
+
+        /// DNG's PreviewColorSpace for an 8-bit preview: sRGB.
+        static let previewSRGB = Entry.long(50970, [2])
 
         /// Rationals over 10⁶, six decimals, as Tonalité writes its matrices.
         static func rational(_ tag: UInt16, _ v: [Double]) -> Entry {

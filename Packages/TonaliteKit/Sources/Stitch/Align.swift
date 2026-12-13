@@ -90,29 +90,38 @@ public enum Align {
 
     /// How well `child`, turned so, matches the samples: the correlation in each tile, weighted by its samples.
     static func score(_ child: Frame, level: Int, rotation: Rotation, against sets: [[Sample]]) -> Double {
+        scoreAndCount(child, level: level, rotation: rotation, against: sets).score
+    }
+
+    /// The score, and how many samples it counted.
+    static func scoreAndCount(_ child: Frame, level: Int, rotation: Rotation, against sets: [[Sample]]) -> (score: Double, count: Int) {
         let l = child.levels[level]
         var total = 0.0, weight = 0.0
-        var sums: [Int: (n: Double, a: Double, b: Double, aa: Double, bb: Double, ab: Double)] = [:]
+        // Each tile's sums, six a tile: n, a, b, aa, bb, ab.
+        var sums: [Double] = []
         for set in sets {
+            let tiles = (set.map(\.tile).max() ?? -1) + 1
             sums.removeAll(keepingCapacity: true)
-            for s in set {
-                guard let p = child.project(s.d, rotation: rotation),
-                      let b = l.sample((p.0 + 0.5) / l.scale - 0.5, (p.1 + 0.5) / l.scale - 0.5) else { continue }
-                let a = Double(s.v), bb = Double(b)
-                var t = sums[s.tile] ?? (0, 0, 0, 0, 0, 0)
-                t.n += 1; t.a += a; t.b += bb; t.aa += a * a; t.bb += bb * bb; t.ab += a * bb
-                sums[s.tile] = t
+            sums.append(contentsOf: repeatElement(0, count: tiles * 6))
+            sums.withUnsafeMutableBufferPointer { t in
+                for s in set {
+                    guard let p = child.project(s.d, rotation: rotation),
+                          let b = l.sample((p.0 + 0.5) / l.scale - 0.5, (p.1 + 0.5) / l.scale - 0.5) else { continue }
+                    let a = Double(s.v), bb = Double(b), k = s.tile * 6
+                    t[k] += 1; t[k + 1] += a; t[k + 2] += bb; t[k + 3] += a * a; t[k + 4] += bb * bb; t[k + 5] += a * bb
+                }
             }
-            for t in sums.values where t.n >= 16 {
-                let n = t.n
-                let cov = t.ab / n - t.a / n * t.b / n
-                let va = t.aa / n - t.a * t.a / (n * n), vb = t.bb / n - t.b * t.b / (n * n)
+            for k in stride(from: 0, to: sums.count, by: 6) where sums[k] >= 16 {
+                let n = sums[k]
+                let ma = sums[k + 1] / n, mb = sums[k + 2] / n
+                let cov = sums[k + 5] / n - ma * mb
+                let va = sums[k + 3] / n - ma * ma, vb = sums[k + 4] / n - mb * mb
                 guard va > 1e-10, vb > 1e-10 else { continue }
                 total += cov / (va * vb).squareRoot() * n
                 weight += n
             }
         }
-        return weight >= 50 ? total / weight : -2
+        return (weight >= 30 ? total / weight : -2, Int(weight))
     }
 
     /// The share of `a`'s picture that `b` sees, roughly.
@@ -175,13 +184,120 @@ public enum Align {
         return report
     }
 
+    // MARK: Photos taken beforehand
+
+    /// Places frames that come with no rotation (photos chosen afterwards), in their order: the first looks ahead and
+    /// level; each next one is looked for anywhere it would still overlap one of the last `anchors` frames placed
+    /// (`search`), and the best place refined. A frame found nowhere (a correlation under `trust`) is put a frame's
+    /// width less a third to the right of the one before, and `kept` says so. `Merge.photos` then refines them all
+    /// together, as a panorama's.
+    public static func chain(_ frames: inout [Frame], anchors: Int = 3, trust: Double = 0.4,
+                             progress: (Double) -> Void = { _ in }) -> Report {
+        var report = Report()
+        report.turned = Array(repeating: 0, count: frames.count)
+        report.score = Array(repeating: 1, count: frames.count)
+        report.kept = Array(repeating: false, count: frames.count)
+        guard !frames.isEmpty else { return report }
+        frames[0].rotation = Rotation.camera(yaw: 0, pitch: 0)
+        for i in 1..<max(1, frames.count) {
+            progress(Double(i - 1) / Double(frames.count - 1))
+            // The best few places against any of the anchors, then those refined.
+            var candidates: [(rotation: Rotation, score: Double, anchor: Int)] = []
+            for j in (max(0, i - anchors)..<i).reversed() {
+                candidates += search(frames[i], from: frames[j]).map { ($0.0, $0.1, j) }
+            }
+            candidates.sort { $0.score > $1.score }
+            var best: (Rotation, Double)?
+            for c in candidates.prefix(3) {
+                var child = frames[i]
+                child.rotation = c.rotation
+                let refined = refine(child, against: [frames[c.anchor]], range: 2 * coarse(frames[i]), grid: false)
+                if refined.1 > (best?.1 ?? -2) { best = refined }
+            }
+            if let best, best.1 >= trust {
+                frames[i].rotation = best.0
+                report.score[i] = best.1
+            } else {
+                // Nowhere: beside the one before, to the right, as a panorama is usually taken.
+                let across = 2 * atan(Double(frames[i - 1].picture.width) / 2 / frames[i - 1].camera.focal)
+                frames[i].rotation = turn((0, -across * 2 / 3, 0)) * frames[i - 1].rotation
+                report.score[i] = best?.1 ?? -2
+                report.kept[i] = true
+            }
+        }
+        progress(1)
+        return report
+    }
+
+    /// The angle a pixel of a frame's smallest picture spans.
+    static func coarse(_ f: Frame) -> Double { f.levels.last!.scale * f.pixelAngle }
+
+    /// Where `child` may look, against `anchor`: every turn of the anchor's camera that keeps a tenth of the anchor
+    /// in view, two of the smallest pictures' pixels apart across and up, rolled −4°, 0 or 4°; scored on the smallest
+    /// pictures; the best few, apart from each other.
+    static func search(_ child: Frame, from anchor: Frame, keep: Int = 3) -> [(Rotation, Double)] {
+        let lc = child.levels.count - 1
+        let seen = child.levels[lc].scale * child.pixelAngle
+        let la = level(anchor, angle: seen)
+        let all = samples(anchor, level: la, step: 4)
+        guard all.count >= 30 else { return [] }
+        func half(_ f: Frame, _ size: Int) -> Double { atan(Double(size) / 2 / f.camera.focal) }
+        let reachX = (half(child, child.picture.width) + half(anchor, anchor.picture.width)) * 0.9
+        let reachY = (half(child, child.picture.height) + half(anchor, anchor.picture.height)) * 0.9
+        let step = 2 * seen
+        let nx = Int(reachX / step), ny = Int(reachY / step)
+        var found: [(a: (Double, Double, Double), score: Double)] = []
+        let least = max(30, all.count / 10)
+        for roll in [-4.0, 0, 4].map({ $0 * .pi / 180 }) {
+            for iy in -ny...ny {
+                for ix in -nx...nx {
+                    // About the camera's y, the picture moves across; about its x, up and down.
+                    let a = (Double(iy) * step, Double(ix) * step, roll)
+                    let (score, n) = scoreAndCount(child, level: lc, rotation: turn(a) * anchor.rotation, against: [all])
+                    guard n >= least else { continue }
+                    found.append((a, score))
+                }
+            }
+        }
+        found.sort { $0.score > $1.score }
+        var kept: [(a: (Double, Double, Double), score: Double)] = []
+        for f in found where kept.count < keep {
+            let apart = kept.allSatisfy { k in
+                max(abs(k.a.0 - f.a.0), abs(k.a.1 - f.a.1)) > 3 * step || abs(k.a.2 - f.a.2) > 0.01
+            }
+            if apart { kept.append(f) }
+        }
+        return kept.map { (turn($0.a) * anchor.rotation, $0.score) }
+    }
+
+    /// Every point of `a`'s luminance at `level`, `step` apart, wherever another frame may see it.
+    static func samples(_ a: Frame, level: Int, step: Int, tile: Int = 8) -> [Sample] {
+        let l = a.levels[min(level, a.levels.count - 1)]
+        var out: [Sample] = []
+        let across = l.width / (step * tile) + 1
+        for y in stride(from: step / 2, to: l.height, by: step) {
+            for x in stride(from: step / 2, to: l.width, by: step) {
+                let d = a.direction((Double(x) + 0.5) * l.scale - 0.5, (Double(y) + 0.5) * l.scale - 0.5)
+                out.append((d, l.values[y * l.width + x], (y / (step * tile)) * across + x / (step * tile)))
+            }
+        }
+        return out
+    }
+
     /// One frame against those placed: a grid over the range on small pictures, then a finer search on larger ones.
-    static func refine(_ child: Frame, against placed: [Frame], range: Double) -> (Rotation, Double) {
+    static func refine(_ child: Frame, against placed: [Frame], range: Double, grid: Bool = true) -> (Rotation, Double) {
         let start = child.rotation
         var best = (0.0, 0.0, 0.0)
         var bestScore = -2.0
         // Coarse: pixels of about range/12.
-        let passes: [(angle: Double, grid: Bool)] = [(range / 12, true), (range / 48, false), (child.pixelAngle * 4, false), (child.pixelAngle, false)]
+        // Coarse to fine: the grid over the range, if asked; then climbs, each finer than the one before, the last at
+        // the picture's own pixels.
+        var passes: [(angle: Double, grid: Bool)] = grid ? [(range / 12, true)] : []
+        for angle in [range / 48, child.pixelAngle * 4, child.pixelAngle] where angle >= child.pixelAngle {
+            if let last = passes.last, angle > last.angle / 1.5 { continue }
+            passes.append((angle, false))
+        }
+        if passes.last.map({ $0.angle > child.pixelAngle }) ?? true { passes.append((child.pixelAngle, false)) }
         for pass in passes {
             let lc = level(child, angle: pass.angle)
             // The frames placed at pixels as large as the child's: a sharp picture against a blurred one leans.
