@@ -81,8 +81,9 @@ what each shot's notes say. What it found:
 - **One white for the three**: frames come white-balanced, and a lens started alone has not found its white yet (its
   first frames, read either way, gave the wall a colour the main camera's did not). So each lens holds the main
   camera's white point (`temperatureAndTintValues`, then that lens's own gains): 4931 K, tint 11 on the test wall.
-  Just opened, the main camera may report gains of 0 (no white yet); the shutter waits up to half a second for it,
-  else each lens finds its own, with a note.
+  It is read before the depth: the depth's stop and start of the cameras' session leaves the main camera with gains
+  of 0 (no white yet). Where the gains are still 0, the shutter waits up to half a second, else each lens finds its
+  own, with a note.
 - **The ultra wide's and telephoto's pattern**: their frames say `ProResRAW_BayerPattern` 0, the main camera's 3. With
   the white held, a white wall's red and blue over green: main (BGGR) 1.15 and 0.88, ultra wide read as RGGB 1.13 and
   0.88, telephoto 1.04 and 0.89; read as BGGR they would be swapped. So 0 is RGGB, in the order of the names.

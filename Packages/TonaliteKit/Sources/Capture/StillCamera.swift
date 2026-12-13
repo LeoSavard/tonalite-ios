@@ -477,6 +477,31 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         }
         var p = got!
         shotNotes += p.failures
+        // The main camera's white point, which each lens takes in its own gains: one white for the three. Read before
+        // the depth, whose stop and start of the session loses it; the conversion raises an exception for gains
+        // outside 1…the most: checked first.
+        var white: AVCaptureDevice.WhiteBalanceTemperatureAndTintValues?
+        if !lensesAfter.isEmpty, let m = devices[.main] {
+            // Just opened, the camera may not have found its white yet (gains 0): up to half a second for it.
+            let most = m.maxWhiteBalanceGain
+            func fits(_ g: AVCaptureDevice.WhiteBalanceGains) -> Bool {
+                [g.redGain, g.greenGain, g.blueGain].allSatisfy { $0 >= 1 && $0 <= most }
+            }
+            var g = m.deviceWhiteBalanceGains
+            for _ in 0..<25 where !fits(g) {
+                Thread.sleep(forTimeInterval: 0.02)
+                g = m.deviceWhiteBalanceGains
+            }
+            let usable = fits(g)
+            if usable {
+                white = m.temperatureAndTintValues(for: g)
+                shotNotes.append(String(format: "white: the main camera's, %.0f K, tint %.0f, for the other lenses",
+                                        white!.temperature, white!.tint))
+            } else {
+                shotNotes.append(String(format: "white: the main camera's gains %.2f, %.2f, %.2f (most %.2f) say no white point; each lens its own",
+                                        g.redGain, g.greenGain, g.blueGain, most))
+            }
+        }
         if depthWay == .after {
             do {
                 p.depth = try depthAlone()
@@ -487,30 +512,6 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         }
         var frames = cameras.compactMap { p.frames[$0] }
         if !lensesAfter.isEmpty, let main = frames.first {
-            // The main camera's white point, which each lens takes in its own gains: one white for the three. The
-            // conversion raises an exception for gains outside 1…the most: checked first.
-            var white: AVCaptureDevice.WhiteBalanceTemperatureAndTintValues?
-            if let m = devices[.main] {
-                // Just opened, the camera may not have found its white yet (gains 0): up to half a second for it.
-                let most = m.maxWhiteBalanceGain
-                func fits(_ g: AVCaptureDevice.WhiteBalanceGains) -> Bool {
-                    [g.redGain, g.greenGain, g.blueGain].allSatisfy { $0 >= 1 && $0 <= most }
-                }
-                var g = m.deviceWhiteBalanceGains
-                for _ in 0..<25 where !fits(g) {
-                    Thread.sleep(forTimeInterval: 0.02)
-                    g = m.deviceWhiteBalanceGains
-                }
-                let usable = fits(g)
-                if usable {
-                    white = m.temperatureAndTintValues(for: g)
-                    shotNotes.append(String(format: "white: the main camera's, %.0f K, tint %.0f, for the other lenses",
-                                            white!.temperature, white!.tint))
-                } else {
-                    shotNotes.append(String(format: "white: the main camera's gains %.2f, %.2f, %.2f (most %.2f) say no white point; each lens its own",
-                                            g.redGain, g.greenGain, g.blueGain, most))
-                }
-            }
             session.stopRunning()
             for c in lensesAfter {
                 do {
