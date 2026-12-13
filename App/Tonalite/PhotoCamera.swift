@@ -245,9 +245,11 @@ struct PhotoModeView: View {
             #if targetEnvironment(simulator)
             if let thumb = model.thumbnail {
                 Image(uiImage: thumb).resizable().scaledToFit().opacity(0.6)
+                    .accessibilityLabel("The last shot")
             } else {
                 Text("This simulator has no camera: the shutter takes a made-up chart.")
-                    .font(.subheadline).foregroundStyle(Color.fg2).multilineTextAlignment(.center).padding(16)
+                    .font(.subheadline).foregroundStyle(Color.fg2).multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true).padding(16)
             }
             #endif
             switch model.state {
