@@ -71,6 +71,7 @@ flowchart LR
 | `Neural` | Vision requests and Core ML models, producing masks as textures | Not started |
 | `Server` | The user's own Tonalité server: the pairing link, pairing, capabilities, unpairing, and footage (a take's files into the server's videos folder, piece by piece, checked by SHA-256; `FootageQueue`) (plain Foundation, tested on Linux with a stand-in `URLProtocol`) | Started: pairing, footage |
 | `Still` | Photo mode's files: the sensor's mosaic as a DNG with the LiDAR's depth inside (`MosaicDNG`, `TIFF`), a shot's description (`Shot`), the frames into a shot's folder (`ShotWriter`), and a made-up chart for where there is no camera (`TestChart`) (plain Swift, tested on Linux; Core Image reads the DNG in the tests on the Mac) | Started: docs/PHOTO-MODE.md |
+| `Cut` | The video editor's projects, as Tonalité NLE's web editor keeps them (`project.rs`'s JSON and checks), each clip with its grade, a recipe of the photo editor (plain Swift, tested on Linux) | Started: docs/VIDEO-EDITOR.md |
 | `Capture`, `Video`, `MetalKernels`, `RawIngest` | The camera, from Tonalité NLE's NLEKit: the recorder (the sensor's mosaic during a take, in a `.mosaic` file named by when the take began), photo mode's camera (`StillCamera`), its screen and controls, the develop after a take; movies; the kernels translated from Tonalité's WGSL; the RAW frame's develop | Imported (docs/ONE-APP.md); in the app since step 6 ("The camera", below) |
 
 ## The camera
@@ -86,7 +87,9 @@ the background only for a paid developer team, whose entitlement a personal team
 sends them to the paired server, only when asked, into its videos folder by the path the server defines
 (tonality-editor's `crates/api/src/footage.rs`), each take marked Phone; Sending, 40 %; Phone and server; Server. Each
 take has a page: its files and where each is, Develop this take, Share and Save to Photos for what was developed, Send,
-Free up space and Delete. Free up space is offered only once the server has checked the whole take, file by file, and
+Free up space and Delete. Videos (`VideoEditor.swift`; docs/VIDEO-EDITOR.md) cuts what the phone developed into a
+storyline, as Tonalité NLE's web editor does, and grades each clip with the photo editor: a still of the clip is edited
+there, and the clip's frames go through the same develop (Export's `VideoGrade.swift`). Free up space is offered only once the server has checked the whole take, file by file, and
 never happens by itself: it frees the phone's copies of what the server has, keeping the take's description (so it stays
 listed) and what the phone developed. A send the person starts goes on when the app leaves the screen, as a continued
 processing task whose progress iOS shows; a send the app starts by itself runs while the app is open. Sending by itself

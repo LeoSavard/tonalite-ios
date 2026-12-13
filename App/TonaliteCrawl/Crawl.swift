@@ -304,7 +304,8 @@ final class Crawler {
         }
     }
 
-    /// The camera (docs/ONE-APP.md, step 6): Settings → Camera, the camera button in both modes, and Takes. The
+    /// The camera (docs/ONE-APP.md, step 6): Settings → Camera, the camera button in both modes, Takes, and the video
+    /// editor (Videos), whose footage is the take developed in Takes. The
     /// simulator has no camera: photo mode's shutter takes a made-up chart (Still's TestChart), opened in the editor;
     /// video mode is the stand-in camera (Camera.swift), which plays the take dev/crawl made
     /// (TONALITE_STAND_IN_TAKE) and records a copy of it. The take is then opened in Takes and developed on the
@@ -394,6 +395,25 @@ final class Crawler {
             } else {
                 problem("A take", "develop", "no developed movie after five minutes")
             }
+        }
+        step("Videos") {
+            guard tap("home.videos", at: "Videos") else { return }
+            defer { goBack() }
+            look("Videos")
+            // The take developed above is the footage: added to the storyline, chosen, played.
+            guard standIn else { return }
+            let add = app.buttons["video.add"].firstMatch
+            guard add.waitForExistence(timeout: 15) else { return problem("Videos", "content", "the developed take is not in the footage") }
+            add.tap()
+            let item = app.buttons["video.item.0"]
+            guard item.waitForExistence(timeout: 5) else { return problem("Videos", "storyline", "the clip added is not in the storyline") }
+            item.tap()
+            if !app.buttons["video.setIn"].waitForExistence(timeout: 10) { return problem("Videos", "storyline", "choosing the clip shows no in and out") }
+            look("Videos, a clip")
+            tap("video.play", at: "Videos")
+            RunLoop.current.run(until: Date().addingTimeInterval(2))
+            look("Videos, playing", audit: false)
+            tap("video.remove", at: "Videos")
         }
     }
 

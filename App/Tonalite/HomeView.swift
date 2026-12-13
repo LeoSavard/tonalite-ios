@@ -2,7 +2,7 @@
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
 // Home, as Tonalité's (tonality-editor, web/src/routes/+page.svelte): the photos opened lately, as their edits render
 // them, and the way to the rest — here the Photos library and Files, where the web editor has its folders. The Glossary
-// and Settings are in the header, with Takes. The camera button at the bottom right is the phone's own (Camera.swift;
+// and Settings are in the header, with Takes and Videos (the video editor). The camera button at the bottom right is the phone's own (Camera.swift;
 // docs/ONE-APP.md): the web editor has no camera.
 
 import Capture
@@ -76,6 +76,10 @@ struct HomeView: View {
                 ToolbarItem(placement: .topBarLeading) {
                     NavigationLink("Takes") { TakesView() }
                         .accessibilityIdentifier("home.takes")
+                }
+                ToolbarItem(placement: .topBarLeading) {
+                    NavigationLink("Videos") { VideoEditorView(edit: openFile) }
+                        .accessibilityIdentifier("home.videos")
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Glossary") { glossary = true }
