@@ -133,11 +133,22 @@ final class VideoModel {
         var list: [Footage] = []
         for (key, url) in found {
             guard let d = try? await AVURLAsset(url: url).load(.duration).seconds, d > 0 else { continue }
-            let parts = key.split(separator: "/")
-            let name = parts.count >= 3 ? "\(parts[parts.count - 2]) · \(parts[parts.count - 3])" : url.lastPathComponent
-            list.append(Footage(key: key, url: url, name: name, duration: d))
+            list.append(Footage(key: key, url: url, name: Self.name(key: key), duration: d))
         }
         footage = list
+    }
+
+    /// A clip's name: its take, and when its run began (`run-20261213-105028-camera` → 13 Dec, 10:50:28).
+    static func name(key: String) -> String {
+        let parts = key.split(separator: "/").map(String.init)
+        guard parts.count >= 3 else { return parts.last ?? key }
+        let take = parts[parts.count - 2], run = parts[parts.count - 3]
+        let digits = run.dropFirst(4).prefix(15)
+        let parse = DateFormatter()
+        parse.locale = Locale(identifier: "en_US_POSIX")
+        parse.dateFormat = "yyyyMMdd-HHmmss"
+        guard run.hasPrefix("run-"), let date = parse.date(from: String(digits)) else { return "\(take) · \(run)" }
+        return "\(take) · " + date.formatted(.dateTime.day().month(.abbreviated).hour().minute().second())
     }
 
     // MARK: The viewer
@@ -369,31 +380,31 @@ struct VideoEditorView: View {
             if let i = model.selected, model.project.items.indices.contains(i) {
                 let it = model.project.items[i]
                 HStack {
-                    Button { model.setIn() } label: { Text("Set in").padding(.horizontal, 8) }.buttonStyle(ControlButtonStyle())
+                    Button { model.setIn() } label: { Text("Set in").fixedSize().padding(.horizontal, 8) }.buttonStyle(ControlButtonStyle())
                         .accessibilityIdentifier("video.setIn")
                     Spacer()
                     Text("\(VideoModel.time(it.inS)) → \(VideoModel.time(it.outS))").font(.footnote.monospacedDigit())
                         .foregroundStyle(Color.fg)
                     Spacer()
-                    Button { model.setOut() } label: { Text("Set out").padding(.horizontal, 8) }.buttonStyle(ControlButtonStyle())
+                    Button { model.setOut() } label: { Text("Set out").fixedSize().padding(.horizontal, 8) }.buttonStyle(ControlButtonStyle())
                         .accessibilityIdentifier("video.setOut")
                 }
                 HStack {
-                    Button { model.move(by: -1) } label: { Text("◀ Earlier").padding(.horizontal, 8) }
+                    Button { model.move(by: -1) } label: { Text("◀ Earlier").fixedSize().padding(.horizontal, 8) }
                         .buttonStyle(ControlButtonStyle()).disabled(i == 0)
                         .accessibilityLabel("Move earlier")
                     Spacer()
-                    Button { model.remove() } label: { Text("Remove").padding(.horizontal, 8) }.buttonStyle(ControlButtonStyle())
+                    Button { model.remove() } label: { Text("Remove").fixedSize().padding(.horizontal, 8) }.buttonStyle(ControlButtonStyle())
                         .accessibilityIdentifier("video.remove")
                     Spacer()
-                    Button { model.move(by: 1) } label: { Text("Later ▶").padding(.horizontal, 8) }
+                    Button { model.move(by: 1) } label: { Text("Later ▶").fixedSize().padding(.horizontal, 8) }
                         .buttonStyle(ControlButtonStyle()).disabled(i + 1 >= model.project.items.count)
                         .accessibilityLabel("Move later")
                 }
                 HStack {
                     Button {
                         Task { if let still = await model.gradeStill() { edit(still) } }
-                    } label: { Text("Grade").padding(.horizontal, 12) }
+                    } label: { Text("Grade").fixedSize().padding(.horizontal, 12) }
                     .buttonStyle(ControlButtonStyle(tone: .primary))
                     .accessibilityHint("Opens the frame under the playhead in the photo editor; the clip takes its edit")
                     .accessibilityIdentifier("video.grade")
@@ -417,10 +428,10 @@ struct VideoEditorView: View {
                     Text("· \(VideoModel.time(p.duration)) · \(p.fps.formatted()) fps HLG").font(.footnote).foregroundStyle(Color.fg2)
                 }
                 Spacer()
-                Button { Task { await model.playAll() } } label: { Text("▶ Play").padding(.horizontal, 8) }
+                Button { Task { await model.playAll() } } label: { Text("▶ Play").fixedSize().padding(.horizontal, 8) }
                     .buttonStyle(ControlButtonStyle()).disabled(p.items.isEmpty)
                     .accessibilityIdentifier("video.play")
-                Button { Task { await model.export() } } label: { Text("Export").padding(.horizontal, 8) }
+                Button { Task { await model.export() } } label: { Text("Export").fixedSize().padding(.horizontal, 8) }
                     .buttonStyle(ControlButtonStyle(tone: .primary)).disabled(p.items.isEmpty || model.exporting != nil)
                     .accessibilityIdentifier("video.export")
             }
@@ -482,7 +493,7 @@ struct VideoEditorView: View {
             HStack {
                 Text("Footage").font(.headline).foregroundStyle(Color.fg)
                 Spacer()
-                Button { Task { await model.rescan() } } label: { Text("Rescan").padding(.horizontal, 8) }
+                Button { Task { await model.rescan() } } label: { Text("Rescan").fixedSize().padding(.horizontal, 8) }
                     .buttonStyle(ControlButtonStyle())
                     .disabled(model.scanning)
             }

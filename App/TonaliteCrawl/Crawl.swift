@@ -413,6 +413,8 @@ final class Crawler {
             tap("video.play", at: "Videos")
             RunLoop.current.run(until: Date().addingTimeInterval(2))
             look("Videos, playing", audit: false)
+            // Play leaves the clip unchosen: chosen again, then taken out, as it was.
+            item.tap()
             tap("video.remove", at: "Videos")
         }
     }
