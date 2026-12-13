@@ -342,8 +342,9 @@ public actor FootageQueue {
     }
 
     /// Sends what is waiting, take after take, file after file, piece after piece, until everything is on the server
-    /// or something stops it: the network (the queue keeps its place; run it again later), or the server's refusal
-    /// (kept as the take's `problem`). Throws only when the device is no longer paired.
+    /// or something stops it: the network (the queue keeps its place; run it again later), the task being cancelled
+    /// (the system ending the time it gave in the background: the same), or the server's refusal (kept as the take's
+    /// `problem`). Throws only when the device is no longer paired.
     public func run(client: ServerClient, server: URL, token: String,
                     progress: (@Sendable (Progress) -> Void)? = nil) async throws {
         for i in entries.indices where !entries[i].isOnServer {
@@ -353,8 +354,11 @@ public actor FootageQueue {
             } catch let e as ServerError where e.unpaired {
                 save()
                 throw e
-            } catch ServerError.unreachable(let why) {
+            } catch ServerError.unreachable(let why) where !Task.isCancelled {
                 entries[i].problem = "Couldn’t reach your server: \(why)"
+                save()
+                return
+            } catch where Task.isCancelled || error is CancellationError {
                 save()
                 return
             } catch {
@@ -386,6 +390,7 @@ public actor FootageQueue {
             let piece = max(1 << 20, Int(standing.piece ?? 64 << 20))
             var restarts = 0
             while !standing.done {
+                try Task.checkCancellation()
                 entries[i].files[j].sent = standing.offset
                 save()
                 progress?(Progress(take: take.take, file: name, sent: standing.offset, size: size, doing: "sending"))
@@ -423,6 +428,23 @@ public actor FootageQueue {
             }
             entries[i].problem = "Your server’s copy of \(mismatched.joined(separator: ", ")) differs; it will be sent again."
         }
+    }
+
+    /// Frees the phone's copies of a take's files once the server has them, checked (`Entry.isOnServer`), keeping
+    /// `keep` (the take's description, so the take is still listed, and what the phone made of it). Never by itself:
+    /// a person asks. Returns the bytes freed; nothing when the take isn't all on the server.
+    @discardableResult
+    public func freeUpSpace(take: String, day: String, keep: Set<String> = ["mosaic.json"]) -> Int64 {
+        guard let e = entries.first(where: { $0.take.take == take && $0.take.day == day }), e.isOnServer else { return 0 }
+        let folder = root.appendingPathComponent(e.folder)
+        var freed: Int64 = 0
+        for f in e.files where f.isOnServer && !keep.contains(f.name) {
+            let url = folder.appendingPathComponent(f.name)
+            let size = Self.size(of: url)
+            guard FileManager.default.fileExists(atPath: url.path), size == f.size else { continue }
+            if (try? FileManager.default.removeItem(at: url)) != nil { freed += size }
+        }
+        return freed
     }
 
     private func save() {
