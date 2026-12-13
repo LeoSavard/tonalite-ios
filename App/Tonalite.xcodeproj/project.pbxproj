@@ -19,6 +19,7 @@
 		7A100000000000000000000A /* Still in Frameworks */ = {isa = PBXBuildFile; productRef = 7A110000000000000000000A /* Still */; };
 		7A100000000000000000000B /* Cut in Frameworks */ = {isa = PBXBuildFile; productRef = 7A110000000000000000000B /* Cut */; };
 		7A100000000000000000000C /* Stitch in Frameworks */ = {isa = PBXBuildFile; productRef = 7A110000000000000000000C /* Stitch */; };
+		7A100000000000000000000D /* PhotoMerge in Frameworks */ = {isa = PBXBuildFile; productRef = 7A110000000000000000000D /* PhotoMerge */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -67,6 +68,7 @@
 				7A100000000000000000000A /* Still in Frameworks */,
 				7A100000000000000000000B /* Cut in Frameworks */,
 				7A100000000000000000000C /* Stitch in Frameworks */,
+				7A100000000000000000000D /* PhotoMerge in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -131,6 +133,7 @@
 				7A110000000000000000000A /* Still */,
 				7A110000000000000000000B /* Cut */,
 				7A110000000000000000000C /* Stitch */,
+				7A110000000000000000000D /* PhotoMerge */,
 			);
 			productName = Tonalite;
 			productReference = 7A2000000000000000000001 /* Tonalite.app */;
@@ -474,6 +477,10 @@
 		7A110000000000000000000C /* Stitch */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = Stitch;
+		};
+		7A110000000000000000000D /* PhotoMerge */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = PhotoMerge;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

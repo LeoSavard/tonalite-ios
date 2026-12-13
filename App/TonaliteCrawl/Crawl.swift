@@ -272,6 +272,24 @@ final class Crawler {
         }
         XCUIDevice.shared.orientation = .portrait
         camera()
+        // Merge photos taken before (MergePhotos.swift): the sheet, its two ways in, Merge waiting for two photos.
+        // Its pickers are iOS's own, out of the app: the merge itself is tested in TonaliteKit (PhotosTests) and on
+        // the phone.
+        step("Merge photos") {
+            guard tap("open.merge", at: "Merge photos") else { return }
+            guard app.buttons["merge.go"].waitForExistence(timeout: 5) else {
+                return problem("Merge photos", "content", "the sheet did not open")
+            }
+            look("Merge photos")
+            if app.buttons["merge.go"].isEnabled { problem("Merge photos", "state", "Merge is on with no photos chosen") }
+            for id in ["merge.photos", "merge.files"] where !app.buttons[id].exists {
+                problem("Merge photos", "content", "\(id) is missing")
+            }
+            tap("Close", at: "Merge photos")
+            if !app.buttons["open.merge"].waitForExistence(timeout: 5) {
+                problem("Merge photos", "navigation", "Close did not return to Home")
+            }
+        }
         step("Glossary") {
             tapIfThere(app.buttons["Glossary"])
             look("Glossary")

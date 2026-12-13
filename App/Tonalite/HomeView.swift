@@ -3,7 +3,8 @@
 // Home, as Tonalité's (tonality-editor, web/src/routes/+page.svelte): the photos opened lately, as their edits render
 // them, and the way to the rest — here the Photos library and Files, where the web editor has its folders. The Glossary
 // and Settings are in the header, with Takes and Videos (the video editor). The camera button at the bottom right is the phone's own (Camera.swift;
-// docs/ONE-APP.md): the web editor has no camera.
+// docs/ONE-APP.md): the web editor has no camera. Nor a merge: "Merge photos into a panorama" is the phone's own too
+// (MergePhotos.swift).
 
 import Capture
 import SwiftUI
@@ -20,6 +21,7 @@ struct HomeView: View {
     @State private var recent = RecentStore.shared
     @State private var glossary = false
     @State private var browsing = false
+    @State private var merging = false
     @State private var camera = false
     @AppStorage(CameraMode.key) private var cameraMode = CameraMode.video
 
@@ -38,6 +40,17 @@ struct HomeView: View {
                             .accessibilityIdentifier("open.files")
                     }
                     .padding(.top, 16)
+                    // Photos taken before, merged into one (MergePhotos.swift): the phone's own, as its camera is.
+                    Button { merging = true } label: {
+                        Label("Merge photos into a panorama", systemImage: "rectangle.split.3x1")
+                            .font(.subheadline.weight(.medium))
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .foregroundStyle(Color.fg)
+                            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Color.fg2, lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("open.merge")
+                    .padding(.top, 8)
                     if !recent.entries.isEmpty {
                         Text("Recent").font(.subheadline.weight(.medium)).foregroundStyle(Color.fg2)
                             .padding(.top, 32).padding(.bottom, 12)
@@ -73,6 +86,7 @@ struct HomeView: View {
             .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(for: HomePage.self) { _ in VideoEditorView(edit: openFile) }
             .sheet(isPresented: $glossary) { GlossaryView() }
+            .sheet(isPresented: $merging) { MergePhotosView(open: openFile) }
             .fileImporter(isPresented: $browsing, allowedContentTypes: [.rawImage, .image]) { result in
                 if case .success(let url) = result { openFile(url) }
             }
