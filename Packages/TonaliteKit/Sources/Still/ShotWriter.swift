@@ -41,13 +41,16 @@ public enum ShotWriter {
     }
 
     /// The colour pattern of a 'btp2' frame's buffer from its `ProResRAW_BayerPattern`, as DNG's CFAPattern (0 red,
-    /// 1 green, 2 blue, from the first sensel along the row). 3, the main camera's, is BGGR. 0, the ultra-wide's and
-    /// the telephoto's on an iPhone 17 Pro, is BGGR in the buffer too: read as RGGB a white wall comes out blue where
-    /// the main camera's is warm, read as BGGR the three lenses agree (2026-12-13, docs/PHOTO-MODE.md). Likely
-    /// RGGB sensors mounted turned half a turn, their frames turned upright. A colour chart should confirm it. The
-    /// others are refused until seen.
+    /// 1 green, 2 blue, from the first sensel along the row). 3, the main camera's, is BGGR. 0, the ultra wide's and
+    /// the telephoto's on an iPhone 17 Pro, is RGGB: with the main camera's white held, a wall's red and blue over
+    /// green agree with the main camera's read so, and are swapped read as BGGR (docs/PHOTO-MODE.md). 1 and 2 are
+    /// refused until seen.
     public static func pattern(bayer: Int) -> [UInt8]? {
-        bayer == 3 || bayer == 0 ? [2, 1, 1, 0] : nil
+        switch bayer {
+        case 0: [0, 1, 1, 2]
+        case 3: [2, 1, 1, 0]
+        default: nil
+        }
     }
 
     /// Writes the shot into `folder` (made if missing): a DNG for each frame, named by `date` and the camera, the

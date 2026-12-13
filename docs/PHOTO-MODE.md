@@ -78,11 +78,14 @@ what each shot's notes say. What it found:
   one moment (`isVirtualDeviceConstituentPhotoDeliverySupported`), but processed only: no Bayer RAW, no ProRAW for
   them. So each lens alone just after: the ultra wide 0.85 s and the telephoto 1.55 s after the main camera's frame
   (1.8 s and 2.9 s with the depth first), each 4224 × 3024. Each lens starting alone is most of that time.
-- **The ultra wide's and telephoto's pattern**: their frames say `ProResRAW_BayerPattern` 0, the main camera's 3. Read
-  as RGGB, a white wall comes out blue (sRGB 114, 124, 131) where the main camera's is warm (104, 102, 97); read as
-  BGGR it agrees (125, 119, 102), and the raw values' order on the wall (the first sensel lowest, the fourth highest)
-  is the main camera's. So 0 is BGGR in the buffer, likely an RGGB sensor turned half a turn. A colour chart under
-  daylight should confirm it.
+- **One white for the three**: frames come white-balanced, and a lens started alone has not found its white yet (its
+  first frames, read either way, gave the wall a colour the main camera's did not). So each lens holds the main
+  camera's white point (`temperatureAndTintValues`, then that lens's own gains): 4931 K, tint 11 on the test wall.
+  Just opened, the main camera may report gains of 0 (no white yet); the shutter waits up to half a second for it,
+  else each lens finds its own, with a note.
+- **The ultra wide's and telephoto's pattern**: their frames say `ProResRAW_BayerPattern` 0, the main camera's 3. With
+  the white held, a white wall's red and blue over green: main (BGGR) 1.15 and 0.88, ultra wide read as RGGB 1.13 and
+  0.88, telephoto 1.04 and 0.89; read as BGGR they would be swapped. So 0 is RGGB, in the order of the names.
 
 The simulator has no camera: its shutter writes a made-up chart (`Still/TestChart.swift`: colour patches and a grey
 ramp, mosaicked as the phone's sensor is, the ultra wide's twice as wide and the telephoto's three times closer, a depth
@@ -100,8 +103,8 @@ exposes there.
   mosaic a second apart (now), or the three of one moment processed (the triple camera's photos, or processed video
   formats that run together), the main camera's mosaic kept in both.
 - **Faster lenses after**: each lens's session prepared before the shutter, to bring 0.85 s and 1.55 s down.
-- **A colour chart** in daylight through each lens, to confirm the ultra wide's and telephoto's pattern, and the DNG
-  in the editor against the same scene from the Camera app.
+- **A colour chart** in daylight through each lens, the three DNGs side by side, and the DNG in the editor against the
+  same scene from the Camera app.
 - **The centre and its context**: the telephoto's frame placed in the ultra wide's with the intrinsics and `fromMain`,
   then refined on the pictures themselves; a later step, in Tonalité's engine.
 - **Sending shots** to the paired server: the footage intake files into the videos folder; photos belong in the

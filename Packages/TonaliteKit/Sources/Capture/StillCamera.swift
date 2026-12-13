@@ -487,10 +487,39 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         }
         var frames = cameras.compactMap { p.frames[$0] }
         if !lensesAfter.isEmpty, let main = frames.first {
+            // The main camera's white point, which each lens takes in its own gains: one white for the three. The
+            // conversion raises an exception for gains outside 1…the most: checked first.
+            var white: AVCaptureDevice.WhiteBalanceTemperatureAndTintValues?
+            if let m = devices[.main] {
+                // Just opened, the camera may not have found its white yet (gains 0): up to half a second for it.
+                let most = m.maxWhiteBalanceGain
+                func fits(_ g: AVCaptureDevice.WhiteBalanceGains) -> Bool {
+                    [g.redGain, g.greenGain, g.blueGain].allSatisfy { $0 >= 1 && $0 <= most }
+                }
+                var g = m.deviceWhiteBalanceGains
+                for _ in 0..<25 where !fits(g) {
+                    Thread.sleep(forTimeInterval: 0.02)
+                    g = m.deviceWhiteBalanceGains
+                }
+                let usable = fits(g)
+                if usable {
+                    white = m.temperatureAndTintValues(for: g)
+                    shotNotes.append(String(format: "white: the main camera's, %.0f K, tint %.0f, for the other lenses",
+                                            white!.temperature, white!.tint))
+                } else {
+                    shotNotes.append(String(format: "white: the main camera's gains %.2f, %.2f, %.2f (most %.2f) say no white point; each lens its own",
+                                            g.redGain, g.greenGain, g.blueGain, most))
+                }
+            }
             session.stopRunning()
             for c in lensesAfter {
                 do {
-                    frames.append(try lensAlone(c, exposure: main.camera))
+                    frames.append(try lensAlone(c, exposure: main.camera, white: white))
+                    if let d = devices[c] {
+                        let g = d.deviceWhiteBalanceGains
+                        shotNotes.append(String(format: "%@: white %@, gains %.2f, %.2f, %.2f", c.label,
+                                                d.whiteBalanceMode == .locked ? "held" : "its own", g.redGain, g.greenGain, g.blueGain))
+                    }
                 } catch {
                     shotNotes.append("\(c.label): \((error as NSError).localizedDescription)")
                 }
@@ -619,9 +648,11 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     // MARK: Depth alone
 
     /// One map from the LiDAR camera alone: the cameras' session stops for it and starts again after.
-    /// One 'btp2' frame from `camera` alone, at the main camera's exposure where it can hold it. The caller has
-    /// stopped the cameras' session.
-    private func lensAlone(_ camera: CaptureCamera, exposure: Shot.Camera) throws -> ShotWriter.Frame {
+    /// One 'btp2' frame from `camera` alone, at the main camera's exposure where it can hold it and at its white
+    /// point (`white`): a lens started alone has not found its own white yet, and its frames come white-balanced.
+    /// The caller has stopped the cameras' session.
+    private func lensAlone(_ camera: CaptureCamera, exposure: Shot.Camera,
+                           white: AVCaptureDevice.WhiteBalanceTemperatureAndTintValues?) throws -> ShotWriter.Frame {
         guard let dev = devices[camera], let format = Self.rawFormats(dev, multi: false).first(where: { Self.holds($0, 30) })
                 ?? Self.rawFormats(dev, multi: false).first else { throw err("no 'btp2' format") }
         let alone = AVCaptureSession()
@@ -658,7 +689,19 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
             alone.stopRunning()
             out.setSampleBufferDelegate(nil, queue: nil)
         }
-        // The main camera's exposure, within what this one holds; the first frame made with it is kept.
+        // The main camera's exposure and white, within what this one holds; the first frame made with both is kept.
+        catcher.waiting = 2
+        if let white, dev.isLockingWhiteBalanceWithCustomDeviceGainsSupported, dev.maxWhiteBalanceGain >= 1 {
+            var g = dev.deviceWhiteBalanceGains(for: white)
+            let most = dev.maxWhiteBalanceGain
+            (g.redGain, g.greenGain, g.blueGain) = (min(max(g.redGain, 1), most), min(max(g.greenGain, 1), most),
+                                                    min(max(g.blueGain, 1), most))
+            try dev.lockForConfiguration()
+            dev.setWhiteBalanceModeLocked(with: g) { sync in catcher.queue.async { catcher.set(CMTimeGetSeconds(sync)) } }
+            dev.unlockForConfiguration()
+        } else {
+            catcher.queue.async { catcher.set(0) }
+        }
         if let seconds = exposure.exposureSeconds, let iso = exposure.iso, dev.isExposureModeSupported(.custom) {
             let f = dev.activeFormat
             let duration = CMTime(seconds: min(max(seconds, f.minExposureDuration.seconds), f.maxExposureDuration.seconds),
@@ -666,11 +709,11 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
             let speed = min(max(Float(iso), f.minISO), f.maxISO)
             try dev.lockForConfiguration()
             dev.setExposureModeCustom(duration: duration, iso: speed) { sync in
-                catcher.queue.async { catcher.after = CMTimeGetSeconds(sync) }
+                catcher.queue.async { catcher.set(CMTimeGetSeconds(sync)) }
             }
             dev.unlockForConfiguration()
         } else {
-            catcher.queue.async { catcher.after = 0 }
+            catcher.queue.async { catcher.set(0) }
         }
         guard catcher.done.wait(timeout: .now() + 3) == .success else { throw err("no frame came alone") }
         return try catcher.queue.sync { try catcher.result!.get() }
@@ -679,8 +722,17 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     private final class FrameCatcher: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, @unchecked Sendable {
         let queue = DispatchQueue(label: "still.lens")
         let done = DispatchSemaphore(value: 0)
-        /// The time from which a frame is kept; none until the exposure is set.
+        /// The time from which a frame is kept; none until the exposure and the white are set.
         var after: Double? { didSet { since = 0 } }
+        /// The settings still to apply, each with the time from which its frames have it.
+        var waiting = 0
+        private var latest = 0.0
+
+        func set(_ time: Double) {
+            latest = max(latest, time)
+            waiting -= 1
+            if waiting <= 0 { after = latest }
+        }
         /// Frames since the exposure was set: the fourth is kept even if its time says otherwise (another clock).
         var since = 0
         var copy: ((CVPixelBuffer, CMSampleBuffer, Double) throws -> ShotWriter.Frame)?
