@@ -127,9 +127,10 @@ while it changes to 1 s frames (the notes count them). No alignment yet: a tripo
 
 ## The screen
 
-`App/Tonalite/PhotoCamera.swift`. The picture, Three cameras and Depth (a chip lit is on; tapped again, off), the
-shutter, the last shot (tapped, its main DNG opens in the editor) and Video. A tap on the picture focuses and
-exposes there.
+`App/Tonalite/PhotoCamera.swift`. The picture, Panorama, Three cameras and Depth (a chip lit is on; tapped again,
+off), the shutter, the last shot (tapped, its main DNG opens in the editor, or its merge) and Video. A tap on the
+picture focuses and exposes there. A shot of three cameras, or a panorama, has **Merge** under the picture: one linear
+DNG of them all, beside them (docs/PANORAMA.md). Panorama lit, the lens chips, Hold and Auto, and the map: docs/PANORAMA.md.
 
 ## Next
 
@@ -139,8 +140,9 @@ exposes there.
   triple camera give 'btp2'; the probe for the second runs on each open (the notes say).
 - **A colour chart** in daylight through each lens, the three DNGs side by side, and the DNG in the editor against the
   same scene from the Camera app.
-- **The centre and its context**: the telephoto's frame placed in the ultra wide's with the intrinsics and `fromMain`,
-  then refined on the pictures themselves; a later step, in Tonalité's engine.
+- **The centre and its context**: built (docs/PANORAMA.md): the telephoto's frame placed in the ultra wide's with
+  the intrinsics and `fromMain`, then aligned on the pictures themselves, at the main lens's pixels. Parallax remains
+  for things near.
 - **Sending shots** to the paired server: the footage intake files into the videos folder; photos belong in the
   server's photos folder. Where they go is the owner's call, with tonality-editor (docs/ONE-SERVER.md).
 - **The shader comparison** (docs/ONE-APP.md, step 5b) on these DNGs: full-sensor frames, high resolution. The

@@ -1,0 +1,128 @@
+# Panoramas and merges
+
+The owner's request (2026-12-13): "Start working on merging images, for panoramas and shots like these. I would like
+a guided panorama tool that can use any of the three lenses and show thumbnails where a shot has already been taken
+and store the raw DNGs in the working folder for a high resolution and high bit depth image. Exposure has to get
+locked, or transitions between images need to get smoothed."
+
+Both are built: the exposure is held from the first frame (Hold, on by default), and the merge matches what still
+differs (each frame's gain, each lens's fall-off) and fades every seam.
+
+## Taking one
+
+`App/Tonalite/PhotoPanorama.swift`, in photo mode (docs/PHOTO-MODE.md). Panorama lit:
+
+- **The lens**: Ultra wide, Main or Telephoto, opened alone (`StillCamera.Options.lens`), its 'btp2' frames full
+  size; the main lens's chip tapped again stays the main lens, another's tapped again goes back to it. Fixed once the
+  first frame is taken.
+- **Hold** (on by default): the first frame holds the exposure, white and focus (`StillCamera.hold`) until Done. An
+  exposure by hand (Shutter, ISO) holds as it is. Off, each frame is exposed on its own and the merge brings them
+  together.
+- **Auto** (on by default): after the first frame, a frame is taken when the camera looks at a target, within 5 %
+  of a frame's width, and the phone has been steady (turning under 0.06 rad/s) for a third of a second.
+- **The picture** has a ring in its middle and the next target's dot: bring the dot into the ring.
+- **The map** under the picture: each frame's thumbnail where it looked (yaw across, growing to the left as the
+  phone turns left; pitch up), turned as it was held, the camera's view now as a frame, the targets beside the frames
+  as rings, the next one lit. It shows three frames' width at least, the whole way round at most.
+- **Done** ends the panorama: the exposure is the camera's own again, and the panorama is the last shot; **Merge the
+  panorama** under the picture merges it, and the thumbnail then opens the merge in the editor.
+
+The targets (`Still/PanoramaGuide.swift`): rings around the world's vertical, the first at the first frame's height,
+the next a frame's height less 30 % above and below while they stay off the poles; around a ring, a frame's width
+less 30 %, the yaw step widened by 1/cos(pitch). The next target is the nearest to where the camera looks of those not
+taken (no frame within a fifth of a frame's width of it) and beside a frame taken (within a frame and a half).
+
+The simulator has no camera and no motion: its stand-in phone turns a step to the left after each frame, and each
+frame is a made-up world all around (`Still/TestWorld.swift`), so that dev/crawl takes three frames, merges them and
+opens the merge in the editor.
+
+## The folder
+
+`Shots/pano-<yyyyMMdd-HHmmss>/`, beside the shots:
+
+- `001-main.dng`, `002-main.dng`, …: each frame a mosaic DNG as photo mode writes them (docs/PHOTO-MODE.md, "The
+  DNG"), the lens in its name.
+- `panorama.json` (`Still/Panorama.swift`), rewritten after each frame: when, the lens, whether the exposure was
+  held, and for each frame its file, size, time, exposure, ISO, focal length, intrinsic matrix, field of view and
+  rotation (below), with its yaw and pitch in degrees for reading.
+- `merged.dng`, once merged.
+
+## Directions
+
+`Still/Rotation.swift`. The world: z up, against gravity; x and y level, CoreMotion's
+`xArbitraryCorrectedZVertical` (its x is wherever the motion started: a panorama's frames share it, and the merge
+needs no more). A camera: x along the sensor's rows, y down its columns, z out of the lens, the frame as the sensor
+reads it. A frame's rotation takes a world direction to the camera's, v_c = R v_w; the direction falls on pixel
+K R v_w, K the frame's intrinsics.
+
+From the phone's motion: CoreMotion's attitude matrix, read whichever way round takes the world's down to where the
+phone measures gravity (`PanoramaGuide.worldToPhone`; the documentation does not say, and a check costs nothing),
+then the back camera's axes against the phone's (`Rotation.phoneToBackCamera`: the camera's x is the phone's −y, its
+y the phone's −x, its z the phone's −z; held upright, a frame turns a quarter clockwise, TIFF orientation 6, which
+the shots' DNGs confirm).
+
+## The merge
+
+`Packages/TonaliteKit/Sources/Stitch`, plain Swift, tested on Linux (`Tests/StitchTests`): `Merge.panorama(folder)`
+and `Merge.shot(folder)`.
+
+1. **Develop** (`Picture.swift`): each DNG demosaicked bilinearly (each sensel's two missing colours the mean of its
+   neighbours of those colours), through its own matrix to XYZ and linear Rec. 2020 (D65), scaled by its
+   `BaselineExposure` against the first frame's. Kept as 16-bit codes of the square root (up to 8, four stops over
+   white): finer than the sensor near black, half a float's memory. And its luminance at full size (or halved until
+   1 600 pixels on the long side), then halves down to 64 pixels.
+2. **Alignment** (`Align.swift`): the phone's motion (or a three-camera shot's calibration) says roughly where each
+   frame looked; each frame is turned until its luminance matches the frames already placed where they overlap, by
+   their normalised correlation in tiles of 8 × 8 samples (a frame's brightness and the fall-off of its corners
+   barely change across a tile). From the frame the others overlap most, outwards. A grid over ±5° on small pictures,
+   then a climb on larger ones: the 27 points of a cube around the best so far fitted with a quadratic, whose top is
+   tried with all three axes together (a turn about the line of sight and a tilt trade off where the overlap is to
+   one side; one axis at a time stalls there), the cube halved when its middle is best. Both frames are compared at
+   pixels of the same size: a sharp level against a blurred one leans (0.2° on the tests).
+3. **Exposure** (`Photometric.swift`): each frame a gain, each lens its corners' fall-off (log: a r² + b r⁴, r from
+   the middle to the half diagonal), fitted together by least squares on the logs of the luminance two frames see at
+   the same points, twice, the points off the first fit by more than three times its residual left out the second
+   time (a thing that moved, an edge misplaced). The first frame (or the main
+   camera's) keeps a gain of 1.
+4. **The picture** (`Stitcher.swift`): a projection, flat for a view within 55° of its middle every way, a cylinder
+   around the vertical for a wider one, a sphere for one also more than 60° up or down from level; its pixels as fine as the frames' at their middle
+   (the finest lens's, for a shot of three), at most 150 million. Each pixel is a direction; each frame that sees it
+   gives its colour divided by its gain and fall-off, weighed by its distance from its own edges, squared, so that
+   seams fade, and by its priority (a shot's finer lens counts more, as the square of its focal length).
+5. **The merged DNG** (`Still/LinearDNG.swift`): written row by row as the picture is made, too large to hold.
+   Linear Rec. 2020, 16 bits a channel (LinearRaw, the colour matrix Rec. 2020's, AsShotNeutral 1 1 1), white at the
+   brightest value the merge holds; `BaselineExposure` brings the first frame's white back, so it opens as bright as
+   its frames. A small sRGB preview in its SubIFD. Its notes (ImageDescription) say what the merge found.
+
+A shot of three cameras: the main camera's frame in the middle, the others placed by their calibration
+(`fromMain`), then aligned on the pictures (the calibration is a degree out or so); a flat view at the finest lens's
+pixels, turned as the shot was. Written as `<shot>-merged.dng` beside the frames.
+
+### On the Mac (2026-12-13)
+
+The tests: three frames 30° apart of the made-up world, the motion off by up to 1.8°: aligned within 0.04°, the
+third frame's third more light found (+0.41 stops), the corners' fall-off within 6 %; the picture within 6 % of the
+world (median). A shot of three lenses: each lens placed within 0.05°.
+
+The phone's three-camera shot of 13 December (the ceiling, a lamp at 1.5 m): 7 282 × 5 390 in 19 s on the Mac. The
+telephoto 1.7 stops and the ultra wide 0.8 under the main camera at its exposure (their apertures), the ultra wide's
+corners 2.5 stops down. At 100 %, the lamp's bar steps where the ultra wide meets the main camera: parallax, the
+lenses a centimetre apart and the lamp near; a merge by rotation cannot remove it (below).
+
+## Limits
+
+- **Parallax**: frames are merged as if taken from one point. Near things double where frames meet: turn the phone
+  about its lens, not the wrist, for a panorama of a near subject. For three cameras the lenses are a centimetre or
+  two apart: things nearer than a few metres step at the seams. The depth could place them; later.
+- **Memory**: each frame is developed whole (12.8 million pixels, 77 MB). Twenty main frames is 1.5 GB; the phone
+  may refuse more. Frames could be read in bands instead.
+- **The develop** is bilinear: soft beside the editor's. The merged DNG is what the editor grades; for its detail,
+  the editor's own demosaic of each frame first (Core Image's `CIRAWFilter`) is the next step.
+- **Movement** between frames (people, water, leaves) is not handled: the frames blend where they overlap.
+
+## Next
+
+- The merge from the editor's own develop, frame by frame (detail and noise as the editor's).
+- Seams cut along the frames' quietest paths instead of blended, for things that moved.
+- Depth for parallax on three-camera shots.
+- The phone's measurements of a real panorama: how far the motion's rotations are from the merge's.

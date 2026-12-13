@@ -25,8 +25,13 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         public var threeCameras: Bool
         /// The LiDAR's depth inside the main camera's DNG.
         public var depth: Bool
+        /// The one lens to open in the main camera's place (a panorama's): the ultra wide or the telephoto alone,
+        /// with neither depth nor the other cameras.
+        public var lens: CaptureCamera
 
-        public init(threeCameras: Bool = false, depth: Bool = true) { (self.threeCameras, self.depth) = (threeCameras, depth) }
+        public init(threeCameras: Bool = false, depth: Bool = true, lens: CaptureCamera = .main) {
+            (self.threeCameras, self.depth, self.lens) = (lens == .main && threeCameras, lens == .main && depth, lens)
+        }
     }
 
     /// How the depth is taken, the first of these the phone allows.
@@ -149,13 +154,13 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         }
         var found: [CaptureCamera: AVCaptureDevice] = [:]
         for c in wanted {
-            if let d = AVCaptureDevice.default(c.deviceType, for: .video, position: .back) {
+            if let d = AVCaptureDevice.default(c == .main ? options.lens.deviceType : c.deviceType, for: .video, position: .back) {
                 found[c] = d
             } else {
                 notes.append("no \(c.label) camera on this phone")
             }
         }
-        guard found[.main] != nil else { throw err("no main camera on this phone") }
+        guard found[.main] != nil else { throw err("no \(options.lens.label) camera on this phone") }
         wanted = wanted.filter { found[$0] != nil }
         physical = found
         let lidar = options.depth ? AVCaptureDevice.default(.builtInLiDARDepthCamera, for: .video, position: .back) : nil
@@ -727,6 +732,53 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         }
     }
 
+    // MARK: Panoramas
+
+    /// One frame, the first after now, of the lens open (`Options.lens`, by its name), and how it turns upright.
+    /// Blocks for a frame or two: call it off the main thread.
+    public func grab() throws -> (frame: ShotWriter.Frame, orientation: UInt16) {
+        let now = CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock()))
+        let angle = rotation.map { Int($0.videoRotationAngleForHorizonLevelCapture.rounded()) } ?? 90
+        lock.withLock { pending = Pending(after: now, wantsDepth: false) }
+        defer { lock.withLock { pending = nil } }
+        for _ in 0..<100 {
+            if let frame = lock.withLock({ pending?.frames[.main] }) {
+                var f = frame
+                f.camera.name = options.lens.rawValue
+                return (f, Self.tiffOrientation(rotation: angle))
+            }
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        let failures = lock.withLock { pending?.failures ?? [] }
+        throw err("no frame came from the \(options.lens.label) camera" + (failures.isEmpty ? "" : ": " + failures.joined(separator: "; ")))
+    }
+
+    /// Holds the exposure, white and focus as they are now (a panorama's frames alike), or lets the camera choose
+    /// them again (an exposure by hand stays as it was set).
+    public func hold(_ on: Bool) {
+        guard let dev = devices[.main], (try? dev.lockForConfiguration()) != nil else { return }
+        defer { dev.unlockForConfiguration() }
+        if on {
+            if dev.exposureMode != .custom, dev.isExposureModeSupported(.locked) { dev.exposureMode = .locked }
+            if dev.isWhiteBalanceModeSupported(.locked) { dev.whiteBalanceMode = .locked }
+            if dev.isFocusModeSupported(.locked) { dev.focusMode = .locked }
+        } else {
+            if dev.exposureMode == .locked, dev.isExposureModeSupported(.continuousAutoExposure) { dev.exposureMode = .continuousAutoExposure }
+            if dev.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance) { dev.whiteBalanceMode = .continuousAutoWhiteBalance }
+            if dev.isFocusModeSupported(.continuousAutoFocus) { dev.focusMode = .continuousAutoFocus }
+        }
+    }
+
+    /// The frames' size, as the sensor reads them.
+    public var frameSize: (width: Int, height: Int) {
+        guard let f = devices[.main]?.activeFormat else { return (4032, 3024) }
+        let d = CMVideoFormatDescriptionGetDimensions(f.formatDescription)
+        return (Int(d.width), Int(d.height))
+    }
+
+    /// The lens's field of view across its long side, degrees.
+    public var fieldOfView: Double { Double(devices[.main]?.activeFormat.videoFieldOfView ?? 70) }
+
     // MARK: The shutter
 
     /// Takes a shot into `folder`: the first frame of each camera after now, the depth, and `shot.json`. Blocks for
@@ -1037,7 +1089,8 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     }
 
     /// The phone's model, as the system names it ("iPhone18,1").
-    static let model: String = {
+    /// The phone's model (`iPhone18,1`), for the DNGs.
+    public static let model: String = {
         var u = utsname()
         uname(&u)
         return withUnsafeBytes(of: &u.machine) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }

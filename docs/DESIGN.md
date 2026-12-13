@@ -81,7 +81,9 @@ the mode last used; holding it chooses Photo or Video (`Camera.swift`). Video mo
 OpenGateLab had it: each time it opens, a run folder under the app's Documents (`Takes/run-<time>-camera-…`), a take
 folder in it for each take, which the Files app shows (On My iPhone, Tonalité). Photo mode (`PhotoCamera.swift`;
 docs/PHOTO-MODE.md) keeps one moment of the sensor's mosaic as a DNG with the LiDAR's depth inside, and with Three
-cameras the ultra wide's and telephoto's frames beside it, in `Shots/shot-<time>/`; the last shot opens in the editor. Takes
+cameras the ultra wide's and telephoto's frames beside it, in `Shots/shot-<time>/`; the last shot opens in the editor.
+A guided panorama keeps each frame's mosaic in `Shots/pano-<time>/`, and Merge (Stitch) makes one linear DNG of a
+panorama's frames or of three cameras' (docs/PANORAMA.md). Takes
 (`TakesView.swift`) develops the takes on the phone (Capture's `DevelopView`, a continued processing task; the GPU in
 the background only for a paid developer team, whose entitlement a personal team can't sign: `App/Signing.xcconfig`) and
 sends them to the paired server, only when asked, into its videos folder by the path the server defines

@@ -195,6 +195,13 @@ public struct MosaicDNG: Sendable {
         return out
     }
 
+    /// A small sRGB picture of it, `edge` pixels on the long side at most, as the sensor reads (not turned).
+    public func thumbnail(edge: Int) -> (width: Int, height: Int, rgb: Data) {
+        var d = self
+        d.previewEdge = edge
+        return d.previewPixels()
+    }
+
     /// A small picture of the photo, for a file browser: each block's red, mean green and blue, at the camera's
     /// gain, into sRGB. Not the develop: no demosaic, no tone curve beyond sRGB's.
     func previewPixels() -> (width: Int, height: Int, rgb: Data) {
@@ -227,7 +234,7 @@ public struct MosaicDNG: Sendable {
         return (pw, ph, Data(out))
     }
 
-    static func multiply(_ a: [Float], _ b: [Float]) -> [Float] {
+    public static func multiply(_ a: [Float], _ b: [Float]) -> [Float] {
         var out = [Float](repeating: 0, count: 9)
         for r in 0..<3 {
             for c in 0..<3 {
@@ -240,7 +247,7 @@ public struct MosaicDNG: Sendable {
     }
 
     /// The inverse of a 3 × 3 matrix: DNG's ColorMatrix goes from XYZ to the camera.
-    static func inverse(_ m: [Float]) -> [Float] {
+    public static func inverse(_ m: [Float]) -> [Float] {
         let (a, b, c, d, e, f, g, h, i) = (m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8])
         let det = a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g)
         guard abs(det) > 1e-12 else { return [1, 0, 0, 0, 1, 0, 0, 0, 1] }

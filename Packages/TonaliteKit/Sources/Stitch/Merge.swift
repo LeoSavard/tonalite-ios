@@ -1,0 +1,139 @@
+// SPDX-License-Identifier: Apache-2.0
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+// A panorama's folder, or a shot of three cameras, into one linear DNG beside its frames (docs/PANORAMA.md): the
+// frames read and developed, aligned, their exposures brought together, and rendered. Plain Swift, tested on Linux.
+
+import Foundation
+import Still
+
+public enum Merge {
+    public struct Outcome: Sendable {
+        public var url: URL
+        public var result: Stitcher.Result
+        /// What the merge did, for the notes and the log.
+        public var notes: [String]
+    }
+
+    /// The panorama in `folder` (Panorama.swift) into `merged.dng` beside its frames.
+    public static func panorama(_ folder: URL, maxPixels: Int = 150_000_000,
+                                progress: @escaping (String, Double) -> Void = { _, _ in }) throws -> Outcome {
+        let pano = try Panorama.read(folder)
+        guard pano.frames.count >= 2 else { throw MosaicDNG.Failure.shape("a panorama needs two frames") }
+        progress("Developing", 0)
+        var dngs: [MosaicDNG] = []
+        for f in pano.frames { dngs.append(try MosaicDNG.read(folder.appendingPathComponent(f.file))) }
+        let reference = dngs[0].baselineExposure
+        var frames: [Frame] = []
+        for (k, (f, dng)) in zip(pano.frames, dngs).enumerated() {
+            progress("Developing", Double(k) / Double(dngs.count))
+            let camera = f.camera ?? Intrinsics(fieldOfView: 70, width: dng.width, height: dng.height)
+            let picture = Picture.develop(dng, scale: pow(2, dng.baselineExposure - reference))
+            frames.append(Frame(name: f.file, lens: pano.lens, picture: picture, rotation: f.rotation, camera: camera))
+        }
+        return try finish(frames, reference: reference, plan: { frames in
+            let (projection, middle) = panoramaShape(frames)
+            var plan = Plan.covering(frames, projection: projection, middle: middle, focal: frames[0].camera.focal, maxPixels: maxPixels)
+            plan.orientation = 1
+            return plan
+        }, root: nil, range: 5 * .pi / 180, url: folder.appendingPathComponent("merged.dng"),
+           date: pano.taken, notes: ["panorama of \(pano.frames.count) frames, \(pano.lens)" + (pano.exposureHeld ? ", exposure held" : "")],
+           progress: progress)
+    }
+
+    /// The shot of several cameras in `folder` (Shot.swift) into `<its name>-merged.dng`: the main camera's frame in
+    /// the middle, the others placed by their calibration against it, at the resolution of `resolution`'s lens.
+    public static func shot(_ folder: URL, resolution: String = "main", maxPixels: Int = 150_000_000,
+                            progress: @escaping (String, Double) -> Void = { _, _ in }) throws -> Outcome {
+        let shot = try Shot.read(folder)
+        guard shot.cameras.count >= 2 else { throw MosaicDNG.Failure.shape("a merge needs frames of two cameras") }
+        guard let main = shot.cameras.firstIndex(where: { $0.name == "main" }) else { throw MosaicDNG.Failure.shape("no main camera's frame") }
+        progress("Developing", 0)
+        var dngs: [MosaicDNG] = []
+        for c in shot.cameras { dngs.append(try MosaicDNG.read(folder.appendingPathComponent(c.file))) }
+        let reference = dngs[main].baselineExposure
+        var frames: [Frame] = []
+        for (k, (c, dng)) in zip(shot.cameras, dngs).enumerated() {
+            progress("Developing", Double(k) / Double(dngs.count))
+            let camera = Intrinsics(matrix: c.intrinsics) ?? c.focalLength35.map { f35 in
+                let halfDiagonal = (Double(dng.width * dng.width + dng.height * dng.height)).squareRoot() / 2
+                return Intrinsics(focal: halfDiagonal * f35 / 21.635, cx: Double(dng.width) / 2, cy: Double(dng.height) / 2)
+            } ?? Intrinsics(fieldOfView: 70, width: dng.width, height: dng.height)
+            // Each camera against the main one: the rotation of `fromMain` (3 × 4, rotation then translation).
+            var rotation = Rotation.identity
+            if let m = c.fromMain, m.count == 12, let r = Rotation.nearest([m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10]]) {
+                rotation = r
+            }
+            let picture = Picture.develop(dng, scale: pow(2, dng.baselineExposure - reference))
+            frames.append(Frame(name: c.file, lens: c.name, picture: picture, rotation: rotation, camera: camera))
+        }
+        // A finer lens counts more where it overlaps.
+        let coarsest = frames.map(\.camera.focal).min() ?? 1
+        for i in frames.indices { frames[i].priority = Float(pow(frames[i].camera.focal / coarsest, 2)) }
+        let focal = frames.first { $0.lens == resolution }?.camera.focal ?? frames[main].camera.focal
+        let orientation = dngs[main].orientation
+        let base = (shot.cameras[main].file as NSString).deletingPathExtension.replacingOccurrences(of: "-main", with: "")
+        return try finish(frames, reference: reference, plan: { frames in
+            var plan = Plan.covering(frames, projection: .flat, middle: frames[main].rotation, focal: focal, maxPixels: maxPixels)
+            plan.orientation = orientation
+            return plan
+        }, root: main, range: 2 * .pi / 180, url: folder.appendingPathComponent(base + "-merged.dng"),
+           date: shot.taken, notes: ["merge of " + shot.cameras.map(\.name).joined(separator: ", ") + " at the \(resolution) lens's resolution"],
+           progress: progress)
+    }
+
+    /// The projection for a panorama, and its middle: flat if every frame is within about 55° of the middle, else a
+    /// cylinder if within 60° up and down, else a sphere. The middle level: the horizon stays level.
+    static func panoramaShape(_ frames: [Frame]) -> (Projection, Rotation) {
+        // The middle: the frames' mean direction, by their forward vectors.
+        var f = (0.0, 0.0, 0.0)
+        for v in frames { let d = v.rotation.forward; f = (f.0 + d.0, f.1 + d.1, f.2 + d.2) }
+        let yaw = atan2(f.1, f.0)
+        let n = (f.0 * f.0 + f.1 * f.1 + f.2 * f.2).squareRoot()
+        let pitch = asin(max(-1, min(1, f.2 / max(n, 1e-9))))
+        let flat = Rotation.camera(yaw: yaw, pitch: pitch)
+        let level = Rotation.camera(yaw: yaw, pitch: 0)
+        // How far each frame's corners are from the middle.
+        var across = 0.0, up = 0.0
+        for v in frames {
+            for (x, y) in [(0.0, 0.0), (Double(v.picture.width), 0), (0, Double(v.picture.height)), (Double(v.picture.width), Double(v.picture.height))] {
+                let d = level.apply(v.direction(x, y))
+                across = max(across, abs(atan2(d.0, d.2)))
+                up = max(up, abs(asin(max(-1, min(1, d.1 / max(1e-9, (d.0 * d.0 + d.1 * d.1 + d.2 * d.2).squareRoot()))))))
+            }
+        }
+        let limit = 55 * Double.pi / 180
+        if across < limit && up < limit {
+            // Flat, unless a corner is too near the side for it.
+            let worst = frames.flatMap { v in
+                [(0.0, 0.0), (Double(v.picture.width), Double(v.picture.height))].map { flat.apply(v.direction($0.0, $0.1)).2 }
+            }.min() ?? 1
+            if worst > 0.5 { return (.flat, flat) }
+        }
+        return (up < 60 * .pi / 180 ? .cylinder : .sphere, level)
+    }
+
+    static func finish(_ frames: [Frame], reference: Float, plan makePlan: ([Frame]) -> Plan, root: Int?, range: Double,
+                       url: URL, date: String, notes: [String], progress: @escaping (String, Double) -> Void) throws -> Outcome {
+        var frames = frames
+        progress("Aligning", 0)
+        let report = Align.refine(&frames, root: root, range: range)
+        progress("Matching exposures", 0)
+        let photometric = Photometric.fit(frames, reference: report.root)
+        let plan = makePlan(frames)
+        progress("Merging", 0)
+        var lines = notes
+        lines.append(String(format: "aligned from %@: turned %@", frames[report.root].name,
+                            report.turned.enumerated().filter { $0.offset != report.root }
+                                .map { String(format: "%.2f° (%.2f)", $0.element, report.score[$0.offset]) }.joined(separator: ", ")))
+        lines.append(String(format: "exposures: gains %@ stops; fall-off %@; %d samples, residual %.3f",
+                            photometric.gains.map { String(format: "%+.2f", $0 / log(2)) }.joined(separator: ", "),
+                            photometric.falloff.sorted { $0.key < $1.key }.map { String(format: "%@ %.2f, %.2f", $0.key, $0.value.0, $0.value.1) }.joined(separator: "; "),
+                            photometric.samples, photometric.residual))
+        let formatter = ISO8601DateFormatter()
+        let exifDate = formatter.date(from: date).map { Shot.exifDate($0, timeZone: .current) }
+        let result = try Stitcher.render(frames, plan: plan, photometric: photometric, baselineExposure: reference, to: url,
+                                         dateTime: exifDate, notes: lines.joined(separator: "; ")) { progress("Merging", $0) }
+        lines.append(String(format: "%d × %d, %@, %.1f %% unseen", result.width, result.height, result.projection.rawValue, result.empty * 100))
+        return Outcome(url: url, result: result, notes: lines)
+    }
+}

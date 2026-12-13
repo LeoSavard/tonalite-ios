@@ -54,6 +54,18 @@ enum TIFF {
     /// The file: `ifds` in order (the first is IFD0, the only one in the chain), each directory's strip after all
     /// the directories. `links` gives, from every directory's offset, entries to put in place (SubIFDs).
     static func file(_ ifds: [IFD], links: ([Int]) -> [Int: [Entry]]) -> Data {
+        let (head, strips) = head(ifds.map { ($0.entries, $0.pixels.count) }, links: links)
+        var out = head
+        for (i, ifd) in ifds.enumerated() {
+            out.count = strips[i]
+            out += ifd.pixels
+        }
+        return out
+    }
+
+    /// The header and the directories of a file whose strips, of `pixels` bytes each, follow them in order, and where
+    /// each strip goes: for a writer that has no pixels yet (LinearDNG streams its rows).
+    static func head(_ ifds: [(entries: [Entry], pixels: Int)], links: ([Int]) -> [Int: [Entry]]) -> (Data, [Int]) {
         var ifds = ifds
         for i in ifds.indices { ifds[i].entries.sort { $0.tag < $1.tag } }
         func size(_ e: [Entry]) -> Int {
@@ -64,7 +76,7 @@ enum TIFF {
         var dirs: [Int] = []
         for ifd in ifds { dirs.append(at); at += size(ifd.entries); at += at % 2 }
         var strips: [Int] = []
-        for ifd in ifds { at += at % 2; strips.append(at); at += ifd.pixels.count }
+        for ifd in ifds { at += at % 2; strips.append(at); at += ifd.pixels }
         // The offsets, in place: none changes a directory's size.
         let linked = links(dirs)
         for i in ifds.indices {
@@ -74,7 +86,7 @@ enum TIFF {
             }
             ifds[i].entries = entries
         }
-        var out = Data(capacity: at)
+        var out = Data(capacity: strips.first ?? at)
         out += [0x49, 0x49, 42, 0] + le32(8)
         for (i, ifd) in ifds.enumerated() {
             out.count = dirs[i]
@@ -95,10 +107,52 @@ enum TIFF {
             out += le32(0)                         // no next directory: the others are SubIFDs
             out += values
         }
-        for (i, ifd) in ifds.enumerated() {
-            out.count = strips[i]
-            out += ifd.pixels
+        return (out, strips)
+    }
+
+    /// A classic little-endian TIFF's directories, read back: tag → (type, count, value bytes). For the files this
+    /// module writes (and DNGs laid out alike), not every TIFF.
+    struct Reader {
+        let data: Data
+
+        init(_ data: Data) throws {
+            guard data.count >= 8, data[data.startIndex] == 0x49, data[data.startIndex + 1] == 0x49 else {
+                throw MosaicDNG.Failure.shape("not a little-endian TIFF")
+            }
+            self.data = data
         }
-        return out
+
+        func u16(_ at: Int) -> Int { Int(data[data.startIndex + at]) | Int(data[data.startIndex + at + 1]) << 8 }
+        func u32(_ at: Int) -> Int { u16(at) | u16(at + 2) << 16 }
+        var first: Int { u32(4) }
+
+        /// A directory: each tag's type, count and the offset of its values.
+        func directory(_ at: Int) throws -> [UInt16: (kind: Int, count: Int, at: Int)] {
+            guard at + 2 <= data.count else { throw MosaicDNG.Failure.shape("a directory beyond the file") }
+            var out: [UInt16: (Int, Int, Int)] = [:]
+            let n = u16(at)
+            for i in 0..<n {
+                let e = at + 2 + 12 * i
+                let kind = u16(e + 2), count = u32(e + 4)
+                let width = [1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 7: 1, 10: 8, 11: 4, 12: 8][kind] ?? 1
+                out[UInt16(u16(e))] = (kind, count, width * count <= 4 ? e + 8 : u32(e + 8))
+            }
+            return out
+        }
+
+        /// A tag's values as numbers (shorts, longs, bytes, rationals).
+        func numbers(_ e: (kind: Int, count: Int, at: Int)?) -> [Double] {
+            guard let e else { return [] }
+            return (0..<e.count).map { i in
+                switch e.kind {
+                case 1, 7: Double(data[data.startIndex + e.at + i])
+                case 3: Double(u16(e.at + 2 * i))
+                case 4: Double(u32(e.at + 4 * i))
+                case 5: Double(u32(e.at + 8 * i)) / Double(max(1, u32(e.at + 8 * i + 4)))
+                case 10: Double(Int32(bitPattern: UInt32(u32(e.at + 8 * i)))) / Double(Int32(bitPattern: UInt32(max(1, u32(e.at + 8 * i + 4)))))
+                default: 0
+                }
+            }
+        }
     }
 }

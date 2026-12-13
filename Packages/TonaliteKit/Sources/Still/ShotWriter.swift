@@ -69,13 +69,7 @@ public enum ShotWriter {
             guard f.packed.count >= f.bytesPerRow * h, f.bytesPerRow >= w * 3 / 2 else {
                 throw MosaicDNG.Failure.shape("the \(f.camera.name) camera's frame is \(f.packed.count) bytes, not \(h) rows of \(f.bytesPerRow)")
             }
-            let sensels = f.packed.withUnsafeBytes { Btp2.unpack($0, width: w, height: h, bytesPerRow: f.bytesPerRow) }
-            var dng = MosaicDNG(width: w, height: h, sensels: sensels, pattern: f.pattern, black: f.black, white: f.white,
-                                cameraToXYZ: f.cameraToXYZ)
-            dng.baselineExposure = f.gain > 0 ? log2(f.gain) : 0
-            dng.orientation = orientation
-            dng.model = model
-            dng.dateTime = Shot.exifDate(date, timeZone: timeZone)
+            var dng = dng(f, orientation: orientation, date: date, model: model, timeZone: timeZone)
             var camera = f.camera
             camera.file = Shot.fileName(f.camera.name, takenAt: date, timeZone: timeZone)
             if f.camera.name == mainName { dng.depth = depth?.map }
@@ -93,6 +87,20 @@ public enum ShotWriter {
         shot.notes = notes
         try shot.write(folder)
         return shot
+    }
+
+    /// One frame as a mosaic DNG (the caller has checked its size against its bytes).
+    public static func dng(_ f: Frame, orientation: UInt16, date: Date, model: String = "iPhone",
+                           timeZone: TimeZone = .current) -> MosaicDNG {
+        let w = f.camera.width, h = f.camera.height
+        let sensels = f.packed.withUnsafeBytes { Btp2.unpack($0, width: w, height: h, bytesPerRow: f.bytesPerRow) }
+        var dng = MosaicDNG(width: w, height: h, sensels: sensels, pattern: f.pattern, black: f.black, white: f.white,
+                            cameraToXYZ: f.cameraToXYZ)
+        dng.baselineExposure = f.gain > 0 ? log2(f.gain) : 0
+        dng.orientation = orientation
+        dng.model = model
+        dng.dateTime = Shot.exifDate(date, timeZone: timeZone)
+        return dng
     }
 
     /// Writes a long exposure into `folder`: `stack` as the main camera's DNG, with `like`'s levels, matrix, gain and

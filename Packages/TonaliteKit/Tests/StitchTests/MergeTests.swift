@@ -1,0 +1,111 @@
+// SPDX-License-Identifier: Apache-2.0
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+
+import Foundation
+import Testing
+@testable import Still
+@testable import Stitch
+
+private func folder() throws -> URL {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("merge-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    return dir
+}
+
+private let deg = Double.pi / 180
+
+/// The merged DNG's luminance at (x, y), as the world's linear brightness.
+private func luminance(_ url: URL, _ x: Int, _ y: Int, stops: Float) throws -> Double {
+    let r = try TIFF.Reader(Data(contentsOf: url))
+    let ifd0 = try r.directory(r.first)
+    let w = Int(r.numbers(ifd0[256])[0])
+    let at = Int(r.numbers(ifd0[273])[0]) + (y * w + x) * 6
+    let rgb = (0..<3).map { Double(r.u16(at + 2 * $0)) / 65535 * pow(2, Double(stops)) }
+    return 0.2627 * rgb[0] + 0.6780 * rgb[1] + 0.0593 * rgb[2]
+}
+
+private func worldLuminance(_ d: (Double, Double, Double)) -> Double {
+    let c = TestWorld.colour(d)
+    return 0.2126 * c.0 + 0.7152 * c.1 + 0.0722 * c.2
+}
+
+@Test func aPanoramaIsAlignedItsExposuresMatchedAndMergedIntoTheWorld() throws {
+    let dir = try folder()
+    let k = Intrinsics(fieldOfView: 60, width: 320, height: 240)
+    var pano = Panorama(taken: "2026-12-13T12:00:00Z", lens: "main", exposureHeld: false)
+    // Three frames 30° apart; the phone's motion off by up to 1.5°; the corners 30 % darker; the last a third brighter.
+    let truth = [Rotation.camera(yaw: 30 * deg, pitch: 0), .camera(yaw: 0, pitch: 2 * deg), .camera(yaw: -30 * deg, pitch: 0, roll: 1 * deg)]
+    let said = [Rotation.camera(yaw: 31 * deg, pitch: 0.5 * deg), .camera(yaw: 0, pitch: 2 * deg), .camera(yaw: -28.8 * deg, pitch: -0.8 * deg)]
+    for i in 0..<3 {
+        let f = TestWorld.frame(name: "main", rotation: truth[i], camera: k, width: 320, height: 240,
+                                exposure: i == 2 ? 0.8 * 1.33 : 0.8, vignette: 0.3)
+        let name = Panorama.fileName(i + 1, lens: "main")
+        try ShotWriter.dng(f, orientation: 1, date: Date()).write(to: dir.appendingPathComponent(name))
+        var frame = Panorama.Frame(file: name, width: 320, height: 240, time: Double(i), rotation: said[i])
+        frame.intrinsics = f.camera.intrinsics
+        pano.frames.append(frame)
+    }
+    try pano.write(dir)
+    let out = try Merge.panorama(dir)
+    print(out.notes.joined(separator: "\n"))
+    #expect(FileManager.default.fileExists(atPath: dir.appendingPathComponent("merged.dng").path))
+
+    // Aligned: every frame back where it truly looked, against the middle one, within a twentieth of a degree.
+    var frames = try (0..<3).map { i in
+        Frame(name: "\(i)", lens: "main", picture: Picture.develop(try MosaicDNG.read(dir.appendingPathComponent(pano.frames[i].file))),
+             rotation: said[i], camera: k)
+    }
+    let report = Align.refine(&frames, root: 1)
+    for i in [0, 2] {
+        let error = (frames[i].rotation * frames[1].rotation.transposed * (truth[i] * truth[1].transposed).transposed).angle / deg
+        #expect(error < 0.05, "frame \(i) off by \(error)°; turned \(report.turned[i])°, score \(report.score[i])")
+    }
+    // Exposures: the third frame's gain about a third, the fall-off about −0.36 at the corner.
+    let p = Photometric.fit(frames, reference: 1)
+    #expect(abs(exp(p.gains[2]) - 1.33) < 0.05, "gain \(exp(p.gains[2]))")
+    #expect(abs(exp(p.gains[0]) - 1) < 0.05, "gain \(exp(p.gains[0]))")
+    let (a, b) = p.falloff["main"] ?? (0, 0)
+    #expect(abs(exp(a + b) - 0.7) < 0.06, "the corners' fall-off \(exp(a + b))")
+
+    // The picture: the world's brightness (0.8 of it), where the frames overlap too.
+    let plan = Plan.covering(frames, projection: Merge.panoramaShape(frames).0, middle: Merge.panoramaShape(frames).1, focal: k.focal)
+    #expect(plan.width == out.result.width && plan.height == out.result.height)
+    var errors: [Double] = []
+    for y in stride(from: plan.height / 4, to: plan.height * 3 / 4, by: 7) {
+        for x in stride(from: 10, to: plan.width - 10, by: 13) {
+            guard let d = plan.direction(x, y) else { continue }
+            let seen = try luminance(out.url, x, y, stops: out.result.baselineExposure)
+            guard seen > 0 else { continue }
+            errors.append(abs(seen - 0.8 * worldLuminance(d)) / max(0.05, 0.8 * worldLuminance(d)))
+        }
+    }
+    errors.sort()
+    let median = errors[errors.count / 2]
+    #expect(median < 0.06, "the median error \(median) over \(errors.count) points")
+}
+
+@Test func aShotOfThreeLensesIsMergedAtTheMainLenssResolution() throws {
+    let dir = try folder()
+    let date = Date(timeIntervalSince1970: 1_800_000_000)
+    let lenses: [(String, Double, Rotation)] = [("main", 70, .identity),
+                                               ("ultraWide", 105, Align.turn((0.3 * deg, -0.2 * deg, 0))),
+                                               ("telephoto", 22, Align.turn((-0.2 * deg, 0.25 * deg, 0.1 * deg)))]
+    let look = Rotation.camera(yaw: 0.4, pitch: 0.05)
+    var frames: [ShotWriter.Frame] = []
+    for (name, fov, offset) in lenses {
+        let k = Intrinsics(fieldOfView: fov, width: 320, height: 240)
+        var f = TestWorld.frame(name: name, rotation: offset * look, camera: k, width: 320, height: 240,
+                                exposure: name == "ultraWide" ? 0.6 : 0.8, vignette: name == "ultraWide" ? 0.45 : 0.15)
+        // The calibration says the lenses are parallel: the merge finds the rest.
+        if name != "main" { f.camera.fromMain = [1, 0, 0, 10, 0, 1, 0, 0, 0, 0, 1, 0] }
+        frames.append(f)
+    }
+    _ = try ShotWriter.write(frames, depth: nil, into: dir, date: date, orientation: 6, together: .nearest)
+    let out = try Merge.shot(dir)
+    print(out.notes.joined(separator: "\n"))
+    // Wider than the main camera's frame (the ultra wide around it), at the main lens's pixels.
+    #expect(out.result.width > 320 && out.result.height > 240 && out.result.projection == .flat)
+    #expect(out.url.lastPathComponent.hasSuffix("-merged.dng"))
+    let r = try TIFF.Reader(Data(contentsOf: out.url))
+    #expect(r.numbers(try r.directory(r.first)[274]) == [6], "turned as the shot was")
+}

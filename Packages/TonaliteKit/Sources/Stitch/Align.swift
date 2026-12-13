@@ -1,0 +1,267 @@
+// SPDX-License-Identifier: Apache-2.0
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+// Where each frame looked, refined on the pictures themselves (docs/PANORAMA.md, "Alignment"). The phone's motion (or
+// the lenses' calibration) says roughly; each frame is then turned, a fraction of a degree at a time, until its
+// luminance matches the frames already placed where they overlap (their normalised correlation in small tiles, which a
+// frame's own brightness and its corners' fall-off barely move: the fall-off is nearly flat across a tile). From the frame the others overlap most, outwards. Small pictures
+// first, then larger ones. Plain Swift, tested on Linux.
+
+import Foundation
+import Still
+
+/// A frame to merge.
+public struct Frame: Sendable {
+    public var name: String
+    /// The lens, for its corners' fall-off: frames of one lens share it.
+    public var lens: String
+    public var picture: Picture
+    /// World → camera (Rotation.swift); refined by `Align`.
+    public var rotation: Rotation
+    public var camera: Intrinsics
+    /// How much this frame counts where frames overlap: a finer one more.
+    public var priority: Float = 1
+    /// Its luminance, smaller and smaller, for the alignment and the exposure fit.
+    public var levels: [Luminance]
+
+    public init(name: String, lens: String, picture: Picture, rotation: Rotation, camera: Intrinsics) {
+        (self.name, self.lens, self.picture, self.rotation, self.camera) = (name, lens, picture, rotation, camera)
+        levels = Luminance.levels(picture)
+    }
+
+    /// The pixel a world direction falls on, in the full picture; nil behind the camera.
+    @inline(__always)
+    func project(_ d: (Double, Double, Double), rotation r: Rotation? = nil) -> (Double, Double)? {
+        let v = (r ?? rotation).apply(d)
+        guard v.2 > 1e-6 else { return nil }
+        return (camera.focal * v.0 / v.2 + camera.cx - 0.5, camera.focal * v.1 / v.2 + camera.cy - 0.5)
+    }
+
+    /// The world direction of a pixel of the full picture.
+    @inline(__always)
+    func direction(_ x: Double, _ y: Double) -> (Double, Double, Double) {
+        rotation.transposed.apply(((x + 0.5 - camera.cx) / camera.focal, (y + 0.5 - camera.cy) / camera.focal, 1))
+    }
+
+    /// Radians a pixel spans at the middle.
+    var pixelAngle: Double { 1 / camera.focal }
+}
+
+public enum Align {
+    /// A small rotation about the camera's own axes (radians), exactly (Rodrigues).
+    static func turn(_ a: (Double, Double, Double)) -> Rotation {
+        let t = (a.0 * a.0 + a.1 * a.1 + a.2 * a.2).squareRoot()
+        guard t > 1e-15 else { return .identity }
+        let (x, y, z) = (a.0 / t, a.1 / t, a.2 / t)
+        let c = cos(t), s = sin(t), C = 1 - c
+        return Rotation([c + x * x * C, x * y * C - z * s, x * z * C + y * s,
+                         y * x * C + z * s, c + y * y * C, y * z * C - x * s,
+                         z * x * C - y * s, z * y * C + x * s, c + z * z * C])
+    }
+
+    typealias Sample = (d: (Double, Double, Double), v: Float, tile: Int)
+
+    /// Points of `a`'s luminance at `level` where `b` sees them: the world direction, `a`'s value and the tile of
+    /// `tile` × `tile` points it falls in.
+    static func samples(_ a: Frame, level: Int, into b: Frame, tile: Int = 8) -> [Sample] {
+        let l = a.levels[min(level, a.levels.count - 1)]
+        // Every other point, or fewer on a large level: some 30 000 at most.
+        let step = max(2, Int((Double(l.width * l.height) / 30_000).squareRoot().rounded(.up)))
+        var out: [Sample] = []
+        let across = l.width / (step * tile) + 1
+        let margin = 0.08
+        for y in stride(from: step / 2, to: l.height, by: step) {
+            for x in stride(from: step / 2, to: l.width, by: step) {
+                let px = (Double(x) + 0.5) * l.scale - 0.5, py = (Double(y) + 0.5) * l.scale - 0.5
+                let d = a.direction(px, py)
+                guard let p = b.project(d), p.0 > Double(b.picture.width) * margin, p.1 > Double(b.picture.height) * margin,
+                      p.0 < Double(b.picture.width) * (1 - margin), p.1 < Double(b.picture.height) * (1 - margin) else { continue }
+                out.append((d, l.values[y * l.width + x], (y / (step * tile)) * across + x / (step * tile)))
+            }
+        }
+        return out
+    }
+
+    /// The level of `v` whose pixels span about `angle` radians.
+    static func level(_ v: Frame, angle: Double) -> Int {
+        var best = 0
+        for (i, l) in v.levels.enumerated() where l.scale * v.pixelAngle <= angle * 1.5 { best = i }
+        return best
+    }
+
+    /// How well `child`, turned so, matches the samples: the correlation in each tile, weighted by its samples.
+    static func score(_ child: Frame, level: Int, rotation: Rotation, against sets: [[Sample]]) -> Double {
+        let l = child.levels[level]
+        var total = 0.0, weight = 0.0
+        var sums: [Int: (n: Double, a: Double, b: Double, aa: Double, bb: Double, ab: Double)] = [:]
+        for set in sets {
+            sums.removeAll(keepingCapacity: true)
+            for s in set {
+                guard let p = child.project(s.d, rotation: rotation),
+                      let b = l.sample((p.0 + 0.5) / l.scale - 0.5, (p.1 + 0.5) / l.scale - 0.5) else { continue }
+                let a = Double(s.v), bb = Double(b)
+                var t = sums[s.tile] ?? (0, 0, 0, 0, 0, 0)
+                t.n += 1; t.a += a; t.b += bb; t.aa += a * a; t.bb += bb * bb; t.ab += a * bb
+                sums[s.tile] = t
+            }
+            for t in sums.values where t.n >= 16 {
+                let n = t.n
+                let cov = t.ab / n - t.a / n * t.b / n
+                let va = t.aa / n - t.a * t.a / (n * n), vb = t.bb / n - t.b * t.b / (n * n)
+                guard va > 1e-10, vb > 1e-10 else { continue }
+                total += cov / (va * vb).squareRoot() * n
+                weight += n
+            }
+        }
+        return weight >= 50 ? total / weight : -2
+    }
+
+    /// The share of `a`'s picture that `b` sees, roughly.
+    static func overlap(_ a: Frame, _ b: Frame) -> Double {
+        let l = a.levels.last!
+        var seen = 0, all = 0
+        for y in stride(from: 0, to: l.height, by: 2) {
+            for x in stride(from: 0, to: l.width, by: 2) {
+                all += 1
+                let d = a.direction((Double(x) + 0.5) * l.scale, (Double(y) + 0.5) * l.scale)
+                if let p = b.project(d), p.0 >= 0, p.1 >= 0, p.0 < Double(b.picture.width), p.1 < Double(b.picture.height) { seen += 1 }
+            }
+        }
+        return Double(seen) / Double(max(all, 1))
+    }
+
+    /// What the alignment did to each frame.
+    public struct Report: Sendable {
+        public var turned: [Double] = []     // degrees each frame was turned
+        public var score: [Double] = []      // its correlation with the frames placed before it
+        public var root = 0
+    }
+
+    /// Refines every frame's rotation but the root's (the frame overlapping the others most, or `root`), each within
+    /// `range` radians of where it was said to look.
+    public static func refine(_ frames: inout [Frame], root: Int? = nil, range: Double = 5 * .pi / 180) -> Report {
+        var report = Report()
+        report.turned = Array(repeating: 0, count: frames.count)
+        report.score = Array(repeating: 1, count: frames.count)
+        guard frames.count > 1 else { return report }
+        var overlaps = [[Double]](repeating: [Double](repeating: 0, count: frames.count), count: frames.count)
+        for i in frames.indices { for j in frames.indices where i != j { overlaps[i][j] = overlap(frames[i], frames[j]) } }
+        let first = root ?? frames.indices.max { overlaps[$0].reduce(0, +) < overlaps[$1].reduce(0, +) }!
+        report.root = first
+        var placed: [Int] = [first]
+        var left = Set(frames.indices).subtracting([first])
+        while !left.isEmpty {
+            // The frame that overlaps the placed ones most.
+            guard let next = left.max(by: { a, b in
+                placed.reduce(0) { $0 + overlaps[a][$1] + overlaps[$1][a] } < placed.reduce(0) { $0 + overlaps[b][$1] + overlaps[$1][b] }
+            }) else { break }
+            left.remove(next)
+            let neighbours = placed.filter { overlaps[next][$0] + overlaps[$0][next] > 0.02 }
+            if !neighbours.isEmpty {
+                let (rotation, score) = refine(frames[next], against: neighbours.map { frames[$0] }, range: range)
+                report.turned[next] = (rotation * frames[next].rotation.transposed).angle * 180 / .pi
+                report.score[next] = score
+                frames[next].rotation = rotation
+            }
+            placed.append(next)
+        }
+        return report
+    }
+
+    /// One frame against those placed: a grid over the range on small pictures, then a finer search on larger ones.
+    static func refine(_ child: Frame, against placed: [Frame], range: Double) -> (Rotation, Double) {
+        let start = child.rotation
+        var best = (0.0, 0.0, 0.0)
+        var bestScore = -2.0
+        // Coarse: pixels of about range/12.
+        let passes: [(angle: Double, grid: Bool)] = [(range / 12, true), (range / 48, false), (child.pixelAngle * 4, false), (child.pixelAngle, false)]
+        for pass in passes {
+            let lc = level(child, angle: pass.angle)
+            // The frames placed at pixels as large as the child's: a sharp picture against a blurred one leans.
+            let seen = child.levels[lc].scale * child.pixelAngle
+            let sets = placed.map { p in samples(p, level: level(p, angle: seen), into: child) }
+            func s(_ a: (Double, Double, Double)) -> Double {
+                score(child, level: lc, rotation: turn(a) * start, against: sets)
+            }
+            bestScore = s(best)
+            if pass.grid {
+                let n = 12
+                for i in -n...n {
+                    for j in -n...n {
+                        let a = (Double(i) * range / Double(n), Double(j) * range / Double(n), best.2)
+                        let v = s(a)
+                        if v > bestScore { (best, bestScore) = (a, v) }
+                    }
+                }
+            }
+            (best, bestScore) = climb(s, from: best, score: bestScore, step: pass.angle, smallest: pass.angle / 8)
+        }
+        return (turn(best) * start, bestScore)
+    }
+
+    /// The top of `f` near `start`: the 27 points of a cube `step` across fitted with a quadratic, whose top is tried
+    /// (the three axes together, as a turn about the line of sight and a tilt often trade off); the best point of the
+    /// cube kept when that is no better; the cube halved when its middle is best, down to `smallest`.
+    static func climb(_ f: ((Double, Double, Double)) -> Double, from start: (Double, Double, Double), score: Double,
+                      step: Double, smallest: Double) -> ((Double, Double, Double), Double) {
+        var best = start, bestScore = score, h = step
+        var rounds = 0
+        while h >= smallest, rounds < 40 {
+            rounds += 1
+            var v = [Double](repeating: 0, count: 27)
+            var top = (13, bestScore)
+            for i in 0..<27 {
+                let o = (i % 3 - 1, i / 3 % 3 - 1, i / 9 - 1)
+                v[i] = i == 13 ? bestScore : f((best.0 + Double(o.0) * h, best.1 + Double(o.1) * h, best.2 + Double(o.2) * h))
+                if v[i] > top.1 { top = (i, v[i]) }
+            }
+            // The quadratic: gradient and curvature from the cube's faces and edges (in steps of h).
+            func at(_ i: Int, _ axis: Int) -> Int { axis == 0 ? i % 3 - 1 : axis == 1 ? i / 3 % 3 - 1 : i / 9 - 1 }
+            var g = [0.0, 0.0, 0.0], H = [[Double]](repeating: [0, 0, 0], count: 3)
+            for a in 0..<3 {
+                var plus = 0.0, minus = 0.0, middle = 0.0
+                for i in 0..<27 {
+                    switch at(i, a) { case 1: plus += v[i]; case -1: minus += v[i]; default: middle += v[i] }
+                }
+                g[a] = (plus - minus) / 18
+                H[a][a] = (plus + minus - 2 * middle) / 9
+                for b in (a + 1)..<3 where b < 3 {
+                    var sum = 0.0
+                    for i in 0..<27 { sum += v[i] * Double(at(i, a) * at(i, b)) }
+                    H[a][b] = sum / 12; H[b][a] = H[a][b]
+                }
+            }
+            var moved = false
+            if let d = solve3(H, g.map { -$0 }) {
+                let length = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).squareRoot()
+                let k = length > 2 ? 2 / length : 1
+                let a = (best.0 + d[0] * k * h, best.1 + d[1] * k * h, best.2 + d[2] * k * h)
+                let value = f(a)
+                if value > top.1 + 1e-12 { (best, bestScore, moved) = (a, value, true) }
+            }
+            if !moved, top.0 != 13 {
+                let o = (top.0 % 3 - 1, top.0 / 3 % 3 - 1, top.0 / 9 - 1)
+                best = (best.0 + Double(o.0) * h, best.1 + Double(o.1) * h, best.2 + Double(o.2) * h)
+                bestScore = top.1
+                moved = true
+            }
+            if !moved { h /= 2 }
+        }
+        return (best, bestScore)
+    }
+
+    /// x with A x = b for a 3 × 3 A (Cramer); nil when A is nearly singular.
+    static func solve3(_ A: [[Double]], _ b: [Double]) -> [Double]? {
+        func det(_ m: [[Double]]) -> Double {
+            m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
+                + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0])
+        }
+        let d = det(A)
+        let size = A.flatMap { $0 }.map(abs).max() ?? 0
+        guard abs(d) > 1e-12 * size * size * size, size > 0 else { return nil }
+        return (0..<3).map { c in
+            var m = A
+            for r in 0..<3 { m[r][c] = b[r] }
+            return det(m) / d
+        }
+    }
+}

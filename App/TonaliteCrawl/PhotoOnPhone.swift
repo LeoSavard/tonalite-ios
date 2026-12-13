@@ -152,6 +152,84 @@ final class PhotoOnPhone: XCTestCase {
         app.terminate()
     }
 
+    /// Panoramas (docs/PANORAMA.md) with each lens: two frames where the phone lies (Auto off, the exposure held),
+    /// Done, the merge; then a shot of three cameras merged. The folders stay in Documents/Shots, read on the Mac.
+    func testPanoramasAndMerges() {
+        for lens in ["ultraWide", "main", "telephoto"] {
+            let name = "panorama, \(lens)"
+            app = XCUIApplication()
+            app.launchArguments = ["-camera.mode", "photo", "-photo.panorama", "YES", "-photo.panorama.lens", lens,
+                                   "-photo.panorama.auto", "NO", "-photo.panorama.hold", "YES"]
+            app.launch()
+            let open = app.buttons["camera.open"]
+            XCTAssertTrue(open.waitForExistence(timeout: 20), "\(name): no camera button")
+            open.tap()
+            allowIfAsked()
+            let shutter = app.buttons["camera.shutter"]
+            let started = Date()
+            while !(shutter.exists && shutter.isEnabled) && Date().timeIntervalSince(started) < 30 {
+                allowIfAsked()
+                RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+            }
+            guard shutter.isEnabled else { XCTFail("\(name): the camera never got ready"); continue }
+            RunLoop.current.run(until: Date().addingTimeInterval(2))
+            say("\(name), open")
+            let status = app.staticTexts["panorama.status"]
+            for n in 1...2 {
+                let pressed = Date()
+                shutter.tap()
+                while !status.label.hasPrefix("\(n) frames") && Date().timeIntervalSince(pressed) < 20 {
+                    RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+                }
+                print(String(format: "PHOTO %@: frame %d after %.1f s (%@)", name, n, Date().timeIntervalSince(pressed), status.label))
+            }
+            keep("\(name), two frames")
+            say("\(name), two frames")
+            app.buttons["panorama.done"].tap()
+            merge(name)
+            app.buttons["camera.close"].tap()
+            app.terminate()
+        }
+        // Three cameras, merged.
+        app = XCUIApplication()
+        app.launchArguments = ["-camera.mode", "photo", "-photo.panorama", "NO", "-photo.threeCameras", "YES", "-photo.depth", "NO"]
+        app.launch()
+        app.buttons["camera.open"].tap()
+        allowIfAsked()
+        let shutter = app.buttons["camera.shutter"]
+        let started = Date()
+        while !(shutter.exists && shutter.isEnabled) && Date().timeIntervalSince(started) < 30 {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        }
+        RunLoop.current.run(until: Date().addingTimeInterval(2))
+        shutter.tap()
+        XCTAssertTrue(app.buttons["photo.last"].waitForExistence(timeout: 30), "three cameras: no shot")
+        merge("three cameras")
+        app.buttons["camera.close"].tap()
+        app.terminate()
+    }
+
+    /// Merge, waited for, its time printed.
+    private func merge(_ name: String) {
+        let button = app.buttons["photo.merge"]
+        guard button.waitForExistence(timeout: 10) else { return XCTFail("\(name): no Merge") }
+        let pressed = Date()
+        button.tap()
+        let last = app.buttons["photo.last"]
+        var seen: [String] = []
+        while !(last.exists && last.label == "Edit the merge") && Date().timeIntervalSince(pressed) < 300 {
+            let m = app.descendants(matching: .any)["photo.merging"]
+            if m.exists { seen.append(m.label) }
+            if app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'The merge failed'")).firstMatch.exists { break }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        }
+        print(String(format: "PHOTO %@: merge after %.1f s; %@", name, Date().timeIntervalSince(pressed),
+                     Array(Set(seen)).sorted().joined(separator: " / ")))
+        say("\(name), merged")
+        keep("\(name), merged")
+        XCTAssertTrue(last.label == "Edit the merge", "\(name): no merge")
+    }
+
     func testThreeShots() {
         shot("main, depth", three: false, depth: true)
         shot("three cameras, depth", three: true, depth: true)

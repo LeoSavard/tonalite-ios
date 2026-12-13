@@ -353,6 +353,50 @@ final class Crawler {
             tap("Back to Tonalité", at: "A shot in the editor")
             if !button.waitForExistence(timeout: 5) { problem("Camera, photo", "navigation", "Home did not come back") }
         }
+        step("Camera, panorama") {
+            // Panorama on, three frames of the made-up world (the stand-in phone turns between them), Done, the merge,
+            // and the merge opened in the editor; then panorama off again.
+            let button = app.buttons["camera.open"]
+            guard button.waitForExistence(timeout: 3) else { return }
+            button.press(forDuration: 1.0)
+            guard tap("camera.mode.photo", at: "Camera, panorama"), tap("photo.panorama", at: "Camera, panorama") else { return }
+            defer {
+                if app.buttons["photo.panorama"].exists, app.buttons["photo.panorama"].isSelected { tap("photo.panorama", at: "Camera, panorama") }
+                tapIfThere(app.buttons["camera.close"])
+            }
+            look("Camera, panorama")
+            let status = app.staticTexts["panorama.status"]
+            for n in 1...3 {
+                guard tap("camera.shutter", at: "Camera, panorama") else { return }
+                if !waitUntil(20, { status.label.hasPrefix("\(n) frames") }) {
+                    return problem("Camera, panorama", "shutter", "frame \(n) did not come (\(status.label))")
+                }
+            }
+            look("Camera, panorama, three frames")
+            guard tap("panorama.done", at: "Camera, panorama"), tap("photo.merge", at: "Camera, panorama") else { return }
+            let last = app.buttons["photo.last"]
+            if !waitUntil(120, { last.exists && last.label == "Edit the merge" }) {
+                return problem("Camera, panorama", "merge", "no merge within 120 s" + (app.staticTexts.matching(
+                    NSPredicate(format: "label BEGINSWITH 'The merge failed'")).firstMatch.exists ? ": it failed" : ""))
+            }
+            look("Camera, panorama, merged")
+            last.tap()
+            guard app.buttons["Back to Tonalité"].waitForExistence(timeout: 20) else {
+                return problem("Camera, panorama", "edit", "the merge did not open in the editor")
+            }
+            let histogram = app.descendants(matching: .any)["histogram"]
+            if !(histogram.waitForExistence(timeout: 30) && waitUntil(30, { (histogram.value as? String) != "Nothing counted yet" })) {
+                problem("A panorama in the editor", "open", app.staticTexts["Can’t open this photo"].exists
+                        ? "Can’t open this photo" : "no picture within 30 s")
+            }
+            look("A panorama in the editor", audit: false)
+            tap("Back to Tonalité", at: "A panorama in the editor")
+            // Back on Home: the camera again, to turn panorama off.
+            if button.waitForExistence(timeout: 5) {
+                button.press(forDuration: 1.0)
+                tap("camera.mode.photo", at: "Camera, panorama")
+            }
+        }
         let standIn = !(ProcessInfo.processInfo.environment["TONALITE_STAND_IN_TAKE"] ?? "").isEmpty
         step("Camera, video") {
             let button = app.buttons["camera.open"]

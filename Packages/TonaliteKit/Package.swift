@@ -1,7 +1,7 @@
 // swift-tools-version: 6.2
 // SPDX-License-Identifier: Apache-2.0
 // The engine of Tonalité for iPhone, as packages that build and test without the app.
-// Plain-Swift modules (ColorScience, Develop, Masks, History, Match, Server, Still, Cut, Evidence, evidence-check) build on Linux too. Render (Metal), Decode (Core
+// Plain-Swift modules (ColorScience, Develop, Masks, History, Match, Server, Still, Stitch, Cut, Evidence, evidence-check) build on Linux too. Render (Metal), Decode (Core
 // Image) and Library (PhotoKit) need Apple platforms; on Linux their sources compile to nothing (docs/CI.md).
 // The camera's libraries (MetalKernels, RawIngest, Video, Capture, take-develop) came from Tonalité NLE's NLEKit with
 // their history (docs/ONE-APP.md). Their kernels are Tonalité's WGSL translated by naga (tonality-nle's `nle-msl`, to
@@ -30,6 +30,7 @@ let package = Package(
         .library(name: "Server", targets: ["Server"]),
         .library(name: "Still", targets: ["Still"]),
         .library(name: "Cut", targets: ["Cut"]),
+        .library(name: "Stitch", targets: ["Stitch"]),
         .executable(name: "evidence-check", targets: ["evidence-check"]),
         .library(name: "MetalKernels", targets: ["MetalKernels"]),
         .library(name: "RawIngest", targets: ["RawIngest"]),
@@ -51,6 +52,8 @@ let package = Package(
         .target(name: "Server"),
         // Photo mode's files: the sensor's mosaic as a DNG with the LiDAR's depth inside, and the shot's description.
         .target(name: "Still", swiftSettings: optimised),
+        // Merges: a panorama's frames, or a shot's three cameras, into one linear DNG.
+        .target(name: "Stitch", dependencies: ["Still"], swiftSettings: optimised),
         // The video editor's projects: the web NLE's, each clip graded by the photo editor's recipe.
         .target(name: "Cut", dependencies: ["Develop"]),
         .executableTarget(name: "evidence-check", dependencies: ["Evidence"]),
@@ -74,6 +77,7 @@ let package = Package(
         .testTarget(name: "MatchTests", dependencies: ["Match", "Develop", "ColorScience"]),
         .testTarget(name: "ServerTests", dependencies: ["Server"]),
         .testTarget(name: "StillTests", dependencies: ["Still"]),
+        .testTarget(name: "StitchTests", dependencies: ["Stitch", "Still"]),
         .testTarget(name: "CutTests", dependencies: ["Cut", "Develop"]),
         .testTarget(name: "RenderTests", dependencies: ["Render", "Decode", "Export", "Develop", "Masks", "Evidence", "ColorScience", "Cut"]),
     ],
