@@ -11,6 +11,8 @@
 import PackageDescription
 
 let swift5: [SwiftSetting] = [.swiftLanguageMode(.v5)]
+/// Optimised in Debug builds too: loops over a whole sensor (Still's stacking and DNGs) are many times slower without.
+let optimised: [SwiftSetting] = [.unsafeFlags(["-O"], .when(configuration: .debug))]
 
 let package = Package(
     name: "TonaliteKit",
@@ -48,7 +50,7 @@ let package = Package(
         .target(name: "Match", dependencies: ["Develop", "ColorScience"]),
         .target(name: "Server"),
         // Photo mode's files: the sensor's mosaic as a DNG with the LiDAR's depth inside, and the shot's description.
-        .target(name: "Still"),
+        .target(name: "Still", swiftSettings: optimised),
         // The video editor's projects: the web NLE's, each clip graded by the photo editor's recipe.
         .target(name: "Cut", dependencies: ["Develop"]),
         .executableTarget(name: "evidence-check", dependencies: ["Evidence"]),

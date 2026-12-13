@@ -79,6 +79,79 @@ final class PhotoOnPhone: XCTestCase {
         app.terminate()
     }
 
+    /// Opens photo mode with one camera and no depth; true once its shutter is ready.
+    private func openOneCamera(_ name: String) -> Bool {
+        app = XCUIApplication()
+        app.launchArguments = ["-camera.mode", "photo", "-photo.threeCameras", "NO", "-photo.depth", "NO"]
+        app.launch()
+        let open = app.buttons["camera.open"]
+        guard open.waitForExistence(timeout: 20) else { XCTFail("\(name): no camera button"); return false }
+        open.tap()
+        allowIfAsked()
+        let shutter = app.buttons["camera.shutter"]
+        let started = Date()
+        while !(shutter.exists && shutter.isEnabled) && Date().timeIntervalSince(started) < 30 {
+            allowIfAsked()
+            RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        }
+        guard shutter.isEnabled else { XCTFail("\(name): the camera never got ready"); return false }
+        return true
+    }
+
+    private func choose(_ menu: String, _ value: String) {
+        app.buttons[menu].tap()
+        let v = app.buttons["\(menu).\(value)"]
+        XCTAssertTrue(v.waitForExistence(timeout: 3), "no \(menu) \(value)")
+        v.tap()
+    }
+
+    /// Long exposures (docs/PHOTO-MODE.md, "Long exposures"): 2 s to the end; 8 s stopped after 2.5 s; and a short
+    /// exposure by hand, 1/250 at ISO 400.
+    func testLongExposures() {
+        guard openOneCamera("long exposures") else { return }
+        say("long exposures, open")
+        choose("photo.shutterSpeed", "1/250")
+        choose("photo.iso", "400")
+        RunLoop.current.run(until: Date().addingTimeInterval(1.5))
+        keep("1/250 at ISO 400, the picture")
+        var last = app.buttons["photo.last"]
+        app.buttons["camera.shutter"].tap()
+        XCTAssertTrue(last.waitForExistence(timeout: 20), "1/250: no shot")
+        say("1/250 at ISO 400, taken")
+        // Both back to the camera's own, then 2 s alone (its ISO keeping the brightness).
+        choose("photo.iso", "400")
+        choose("photo.shutterSpeed", "2 s")
+        RunLoop.current.run(until: Date().addingTimeInterval(1.5))
+        for (name, stopAfter) in [("2 s", nil), ("8 s, stopped", 6)] as [(String, Double?)] {
+            if name.hasPrefix("8") { choose("photo.shutterSpeed", "8 s") }
+            let before = app.buttons["photo.last"].exists ? app.buttons["photo.last"].label : ""
+            let pressed = Date()
+            app.buttons["camera.shutter"].tap()
+            let exposing = app.staticTexts["photo.exposing"]
+            XCTAssertTrue(exposing.waitForExistence(timeout: 5), "\(name): no progress shown")
+            var seen: [String] = []
+            while exposing.exists && Date().timeIntervalSince(pressed) < 30 {
+                if exposing.exists { seen.append(exposing.label) }
+                if let s = stopAfter, Date().timeIntervalSince(pressed) > s, app.buttons["camera.shutter"].label.hasPrefix("Stop") {
+                    keep("\(name), during")
+                    app.buttons["camera.shutter"].tap()
+                    print(String(format: "PHOTO %@: stopped at %.1f s", name, Date().timeIntervalSince(pressed)))
+                }
+                RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+            }
+            print(String(format: "PHOTO %@: done after %.1f s; progress: %@", name, Date().timeIntervalSince(pressed),
+                         Array(Set(seen)).sorted().joined(separator: " / ")))
+            last = app.buttons["photo.last"]
+            XCTAssertTrue(last.waitForExistence(timeout: 20), "\(name): no shot")
+            _ = before
+            RunLoop.current.run(until: Date().addingTimeInterval(1))
+            say("\(name), taken")
+            keep("\(name), taken")
+        }
+        app.buttons["camera.close"].tap()
+        app.terminate()
+    }
+
     func testThreeShots() {
         shot("main, depth", three: false, depth: true)
         shot("three cameras, depth", three: true, depth: true)

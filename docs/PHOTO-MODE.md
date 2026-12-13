@@ -99,6 +99,32 @@ The simulator has no camera: its shutter writes a made-up chart (`Still/TestChar
 ramp, mosaicked as the phone's sensor is, the ultra wide's twice as wide and the telephoto's three times closer, a depth
 slope), so that dev/crawl takes a shot and opens it in the editor.
 
+## Exposure by hand
+
+`App/Tonalite/PhotoExposure.swift`, `StillCamera.expose` and `handExposure`. Two chips, Shutter and ISO, each opening
+its row of values (Final Cut Camera's two-tap menus); the chosen value tapped again is the camera's own again. The
+picture shows the exposure as it is set. A shutter alone keeps the light the camera's own exposure aimed at, by the
+ISO; an ISO alone by the shutter. "Aimed at": in the dark the camera's own exposure runs out of shutter and ISO and
+falls short, by `exposureTargetOffset` stops; the hand's exposure makes that up.
+
+## Long exposures
+
+A shutter longer than one frame may be (`StillCamera.longestFrame`: 1 s on the iPhone 17 Pro's 'btp2' formats) is a
+long exposure, marked ⧗ in the row: frames as long as they may be, at the ISO that gives the whole exposure its light
+(or the hand's), added sensel by sensel (`Still/Stack.swift`) until their times make the shutter. The focus and white
+are held meanwhile. The picture shows the sum growing brighter, a few times a second, with the seconds and frames so
+far; the shutter button, a stop square in a ring of the share done, stops it short, keeping what was added.
+
+The DNG is one mosaic: the frames' mean in 16 bits (black and white 16 times the sensor's; the four bits more are
+what averaging adds), and `BaselineExposure` the frame's gain plus log₂ of the frames, the sum's brightness.
+Highlights clip where each frame clipped, so a long exposure keeps them as one frame does. `shot.json` has the frames
+and each one's time (`frames`, `frameSeconds`; `exposureSeconds` their sum). Still is built with `-O` even in Debug:
+the sum runs over 12.8 million sensels a frame.
+
+On the iPhone 17 Pro (2026-12-13): 1/250 at ISO 400 exactly as asked; 2 s as two frames of 1 s; 8 s stopped at four
+frames written as a 4 s exposure. The first frame comes about 2 s after the shutter: the camera leaves out three
+while it changes to 1 s frames (the notes count them). No alignment yet: a tripod, or the phone set down.
+
 ## The screen
 
 `App/Tonalite/PhotoCamera.swift`. The picture, Three cameras and Depth (a chip lit is on; tapped again, off), the

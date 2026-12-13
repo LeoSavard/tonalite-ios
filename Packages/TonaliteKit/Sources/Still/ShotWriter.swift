@@ -94,4 +94,27 @@ public enum ShotWriter {
         try shot.write(folder)
         return shot
     }
+
+    /// Writes a long exposure into `folder`: `stack` as the main camera's DNG, with `like`'s levels, matrix, gain and
+    /// description (one of its frames), and `shot.json`.
+    @discardableResult
+    public static func write(stack: Stack, like f: Frame, into folder: URL, date: Date, orientation: UInt16,
+                             notes: [String] = [], model: String = "iPhone", timeZone: TimeZone = .current) throws -> Shot {
+        guard stack.count > 0 else { throw MosaicDNG.Failure.shape("a long exposure needs a frame") }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        var dng = stack.dng(pattern: f.pattern, black: f.black, white: f.white, cameraToXYZ: f.cameraToXYZ, gain: f.gain)
+        dng.orientation = orientation
+        dng.model = model
+        dng.dateTime = Shot.exifDate(date, timeZone: timeZone)
+        var camera = f.camera
+        camera.file = Shot.fileName(f.camera.name, takenAt: date, timeZone: timeZone)
+        camera.frameSeconds = f.camera.exposureSeconds
+        camera.exposureSeconds = stack.seconds
+        camera.frames = stack.count
+        try dng.write(to: folder.appendingPathComponent(camera.file))
+        var shot = Shot(taken: ISO8601DateFormatter().string(from: date), together: .single, cameras: [camera])
+        shot.notes = notes
+        try shot.write(folder)
+        return shot
+    }
 }

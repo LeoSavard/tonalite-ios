@@ -41,6 +41,9 @@ public struct Shot: Codable, Equatable, Sendable {
         public var intrinsics: [Double]?
         /// Where this camera is against the main one: row-major 3 × 4, rotation then translation in millimetres.
         public var fromMain: [Double]?
+        /// A long exposure: the frames added into it, each of `frameSeconds`; `exposureSeconds` is their sum.
+        public var frames: Int?
+        public var frameSeconds: Double?
 
         public init(name: String, file: String, width: Int, height: Int, time: Double) {
             (self.name, self.file, self.width, self.height, self.time) = (name, file, width, height, time)

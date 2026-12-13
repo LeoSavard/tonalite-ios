@@ -21,7 +21,7 @@ enum PhotoOptions {
 @MainActor
 @Observable
 final class PhotoModel {
-    enum State: Equatable { case starting, ready, taking, failed(String) }
+    enum State: Equatable { case starting, ready, taking, exposing, failed(String) }
 
     struct LastShot {
         let folder: URL
@@ -38,6 +38,17 @@ final class PhotoModel {
     var last: LastShot?
     var thumbnail: UIImage?
     var problem: String?
+    /// The longest one frame may be, and the ISOs: what the exposure controls offer.
+    var longestFrame = 1.0 / 15
+    var isoRange: ClosedRange<Float> = 25...12800
+    /// A long exposure under way: the share done, the frames added, the sum as it grows.
+    var exposingShare = 0.0
+    var exposingFrames = 0
+    var exposingSeconds = 0.0
+    var stackPicture: UIImage?
+    private let stopFlag = StopFlag()
+    /// The exposure by hand, applied again when the camera opens.
+    private var hand: (seconds: Double?, iso: Float?) = (nil, nil)
     private var camera: StillCamera?
     private var rotation: AVCaptureDevice.RotationCoordinator?
     private var rotationWatch: NSKeyValueObservation?
@@ -97,7 +108,10 @@ final class PhotoModel {
                 let names = cam.cameras.map(\.label).joined(separator: ", ")
                 summary = names + (cam.depthWay == .none ? "" : ", depth " + Self.depthLabel(cam.depthWay))
                 notes = cam.notes
+                longestFrame = cam.longestFrame
+                isoRange = cam.isoRange
                 state = .ready
+                if hand.seconds != nil || hand.iso != nil { expose(seconds: hand.seconds, iso: hand.iso) }
             } catch {
                 state = .failed((error as NSError).localizedDescription)
             }
@@ -126,7 +140,18 @@ final class PhotoModel {
         Task.detached { cam.close() }
     }
 
+    /// The exposure by hand (nil and nil: the camera's own), shown in the picture as it is set.
+    func expose(seconds: Double?, iso: Float?) {
+        hand = (seconds, iso)
+        guard let cam = camera else { return }
+        Task.detached { cam.expose(seconds: seconds, iso: iso) }
+    }
+
     func shutter(threeCameras: Bool, depth: Bool) {
+        if let s = hand.seconds, s > longestFrame * 1.01 {
+            longExposure(seconds: s, iso: hand.iso)
+            return
+        }
         guard state == .ready else { return }
         state = .taking
         problem = nil
@@ -156,6 +181,104 @@ final class PhotoModel {
         }
     }
 
+    /// Stops a long exposure: what was added is kept.
+    func stopExposure() { stopFlag.value = true }
+
+    private func longExposure(seconds: Double, iso: Float?) {
+        guard state == .ready else { return }
+        state = .exposing
+        problem = nil
+        stopFlag.value = false
+        (exposingShare, exposingFrames, exposingSeconds, stackPicture) = (0, 0, seconds, nil)
+        let date = Date()
+        let folder = Self.newFolder(date)
+        let turn = Self.turn(rotation?.videoRotationAngleForHorizonLevelCapture ?? 90)
+        let progress = Self.progress(self, turn: turn)
+        let stopped = Self.stopped(stopFlag)
+        #if targetEnvironment(simulator)
+        let work: @Sendable () throws -> Shot = { try Self.standInLongExposure(seconds: seconds, into: folder, date: date,
+                                                                              progress: progress, stopped: stopped) }
+        #else
+        guard let cam = camera else { return }
+        let work: @Sendable () throws -> Shot = {
+            try cam.longExposure(seconds: seconds, iso: iso, into: folder, date: date, progress: progress, stopped: stopped)
+        }
+        #endif
+        Task {
+            do {
+                let shot = try await Task.detached(priority: .userInitiated, operation: work).value
+                let taken = LastShot(folder: folder, shot: shot)
+                last = taken
+                Takes.shared.say("long exposure: \(folder.lastPathComponent); " + shot.notes.joined(separator: "; "))
+                thumbnail = await Task.detached(priority: .utility) { Self.thumbnail(taken.main) }.value
+            } catch {
+                problem = (error as NSError).localizedDescription
+                try? FileManager.default.removeItem(at: folder)
+            }
+            stackPicture = nil
+            state = .ready
+        }
+    }
+
+    /// The camera's progress into the model, from the camera's queue. Made here, not in a main-actor method: a closure
+    /// made there would be the main actor's, and checked as such when the camera calls it.
+    nonisolated private static func progress(_ model: PhotoModel, turn: UIImage.Orientation)
+        -> @Sendable (Double, Int, Int, Int, Data) -> Void {
+        { [weak model] share, frames, w, h, rgb in
+            let image = picture(width: w, height: h, rgb: rgb).map { UIImage(cgImage: $0, scale: 1, orientation: turn) }
+            nonisolated(unsafe) let shown = image
+            Task { @MainActor in
+                guard let model, model.state == .exposing else { return }
+                (model.exposingShare, model.exposingFrames) = (share, frames)
+                if let shown { model.stackPicture = shown }
+            }
+        }
+    }
+
+    nonisolated private static func stopped(_ flag: StopFlag) -> @Sendable () -> Bool { { flag.value } }
+
+    /// How a picture as the sensor reads it turns upright, from the rotation the camera's coordinator gives.
+    nonisolated static func turn(_ degrees: CGFloat) -> UIImage.Orientation {
+        switch ((Int(degrees.rounded()) % 360) + 360) % 360 {
+        case 90: .right
+        case 180: .down
+        case 270: .left
+        default: .up
+        }
+    }
+
+    /// RGB rows as an image.
+    nonisolated static func picture(width: Int, height: Int, rgb: Data) -> CGImage? {
+        guard width > 0, height > 0, rgb.count >= width * height * 3,
+              let provider = CGDataProvider(data: rgb as CFData) else { return nil }
+        return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 24, bytesPerRow: width * 3,
+                       space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue),
+                       provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+    }
+
+    #if targetEnvironment(simulator)
+    /// The simulator's long exposure: the made-up chart, a tenth of a second a frame, at most twelve.
+    nonisolated private static func standInLongExposure(seconds: Double, into folder: URL, date: Date,
+                                                        progress: @Sendable (Double, Int, Int, Int, Data) -> Void,
+                                                        stopped: @Sendable () -> Bool) throws -> Shot {
+        let one = TestChart.frame(camera: "main", width: 1024, height: 768, zoom: 1, time: 0)
+        var like = one
+        like.camera.exposureSeconds = seconds / 12
+        var stack = Stack(width: 1024, height: 768)
+        for _ in 0..<12 where !stopped() {
+            Thread.sleep(forTimeInterval: 0.1)
+            one.packed.withUnsafeBytes { stack.add(packed: $0, bytesPerRow: one.bytesPerRow, exposure: seconds / 12) }
+            // As one frame of twelve: the sum grows to the chart's own brightness.
+            let p = stack.preview(edge: 480, pattern: one.pattern, black: one.black, white: one.white,
+                                  cameraToXYZ: one.cameraToXYZ, gain: one.gain / 12)
+            progress(Double(stack.count) / 12, stack.count, p.width, p.height, p.rgb)
+        }
+        like.gain = one.gain / 12
+        return try ShotWriter.write(stack: stack, like: like, into: folder, date: date, orientation: 1,
+                                    notes: ["stand-in long exposure: \(stack.count) frames of the made-up chart"])
+    }
+    #endif
+
     /// The DNG's own preview, turned as the phone was held.
     nonisolated static func thumbnail(_ url: URL) -> UIImage? {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
@@ -184,6 +307,8 @@ struct PhotoModeView: View {
     @AppStorage(PhotoOptions.threeCamerasKey) private var threeCameras = false
     @AppStorage(PhotoOptions.depthKey) private var depth = true
     @State private var model = PhotoModel()
+    @State private var seconds: Double?
+    @State private var iso: Float?
 
     var body: some View {
         VStack(spacing: 12) {
@@ -200,6 +325,8 @@ struct PhotoModeView: View {
                 chip("Depth", on: depth) { depth.toggle() }
                     .accessibilityIdentifier("photo.depth")
             }
+            ExposureControls(seconds: $seconds, iso: $iso, longestFrame: model.longestFrame, isoRange: model.isoRange)
+                .disabled(model.state == .exposing)
             picture
             VStack(spacing: 4) {
                 Text(model.summary).font(.footnote).foregroundStyle(Color.fg2)
@@ -229,6 +356,8 @@ struct PhotoModeView: View {
         .onDisappear { model.stop() }
         .onChange(of: threeCameras) { restart() }
         .onChange(of: depth) { restart() }
+        .onChange(of: seconds) { model.expose(seconds: seconds, iso: iso) }
+        .onChange(of: iso) { model.expose(seconds: seconds, iso: iso) }
         .onChange(of: scenePhase) {
             if scenePhase == .background { model.stop() }
             if scenePhase == .active, model.layer == nil, model.state != .starting { restart() }
@@ -260,6 +389,19 @@ struct PhotoModeView: View {
             case .starting: ProgressView("Starting the camera…").tint(Color.fg).foregroundStyle(Color.fg)
             case .failed(let why): Text(why).font(.subheadline).foregroundStyle(Color.danger).multilineTextAlignment(.center).padding(16)
             case .taking: ProgressView().tint(Color.fg)
+            case .exposing:
+                if let sum = model.stackPicture {
+                    Image(uiImage: sum).resizable().scaledToFit().accessibilityLabel("The long exposure so far")
+                }
+                VStack {
+                    Spacer()
+                    Text(String(format: "%.1f s of %@ · %d frames", model.exposingShare * model.exposingSeconds,
+                                HandExposure.label(seconds: model.exposingSeconds), model.exposingFrames))
+                        .font(.footnote.monospacedDigit()).padding(.horizontal, 10).padding(.vertical, 4)
+                        .background(Color.ground.opacity(0.7), in: Capsule())
+                        .accessibilityIdentifier("photo.exposing")
+                }
+                .padding(10)
             case .ready: EmptyView()
             }
         }
@@ -267,15 +409,28 @@ struct PhotoModeView: View {
         .clipShape(RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous))
     }
 
-    private var shutter: some View {
-        Button { model.shutter(threeCameras: threeCameras, depth: depth) } label: {
-            Circle().fill(Color.fg).frame(width: 64, height: 64)
-                .overlay(Circle().stroke(Color.fg, lineWidth: 3).padding(-6))
-                .opacity(model.state == .ready ? 1 : 0.4)
+    @ViewBuilder private var shutter: some View {
+        if model.state == .exposing {
+            // A long exposure: the shutter stops it short, keeping what was added.
+            Button { model.stopExposure() } label: {
+                ZStack {
+                    Circle().trim(from: 0, to: model.exposingShare).stroke(Color.fg, lineWidth: 3).rotationEffect(.degrees(-90))
+                        .frame(width: 76, height: 76)
+                    RoundedRectangle(cornerRadius: 6).fill(Color.danger).frame(width: 28, height: 28)
+                }
+            }
+            .accessibilityLabel("Stop the long exposure")
+            .accessibilityIdentifier("camera.shutter")
+        } else {
+            Button { model.shutter(threeCameras: threeCameras, depth: depth) } label: {
+                Circle().fill(Color.fg).frame(width: 64, height: 64)
+                    .overlay(Circle().stroke(Color.fg, lineWidth: 3).padding(-6))
+                    .opacity(model.state == .ready ? 1 : 0.4)
+            }
+            .disabled(model.state != .ready)
+            .accessibilityLabel(seconds.map { $0 > model.longestFrame * 1.01 } == true ? "Take a long exposure" : "Take a photo")
+            .accessibilityIdentifier("camera.shutter")
         }
-        .disabled(model.state != .ready)
-        .accessibilityLabel("Take a photo")
-        .accessibilityIdentifier("camera.shutter")
     }
 
     @ViewBuilder private var lastShot: some View {

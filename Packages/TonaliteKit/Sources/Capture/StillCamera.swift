@@ -70,6 +70,13 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     private var running = false
     /// Through the triple camera, the lens a shot waits for: its frames, and only its, are kept.
     private var sequenceLens: CaptureCamera?
+    /// A long exposure being added up.
+    private var stacking: StackRun?
+    /// The camera's own exposure when a hand first took it: what a shutter or an ISO alone keeps the brightness of.
+    /// Its light is what the camera aimed at: in the dark it runs short of it (`exposureTargetOffset`, in stops).
+    private var ownExposure: (seconds: Double, iso: Float, offset: Float)?
+    /// The longest frame time before a hand's exposure lengthened it.
+    private var ownLongestFrame: CMTime?
 
     /// The cameras shot each alone after the main one, where the phone runs no two 'btp2' cameras together.
     private var lensesAfter: [CaptureCamera] = []
@@ -502,6 +509,224 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         depthOut.setDelegate(nil, callbackQueue: nil)
     }
 
+    // MARK: Exposure by hand
+
+    /// The longest exposure one frame of the running format may have: longer is a long exposure, frames added.
+    public var longestFrame: Double {
+        guard let f = devices[.main]?.activeFormat else { return 1.0 / 15 }
+        let slowest = f.videoSupportedFrameRateRanges.map(\.minFrameRate).min() ?? 15
+        return min(f.maxExposureDuration.seconds, 1 / max(slowest, 0.01))
+    }
+
+    /// The camera's own exposure now, and how far short of its aim it is (stops, within ±8).
+    private static func own(_ dev: AVCaptureDevice) -> (seconds: Double, iso: Float, offset: Float) {
+        let offset = dev.exposureTargetOffset
+        return (dev.exposureDuration.seconds, dev.iso, offset.isFinite ? min(max(offset, -8), 8) : 0)
+    }
+
+    /// The ISOs the main camera holds.
+    public var isoRange: ClosedRange<Float> {
+        guard let f = devices[.main]?.activeFormat else { return 100...3200 }
+        return f.minISO...f.maxISO
+    }
+
+    /// The exposure a hand asks for: `seconds` and `iso`, with only one the other keeping the brightness the camera's
+    /// own exposure had (a shutter or an ISO priority), seconds over `longestFrame` given to each frame of a long
+    /// exposure at the ISO that keeps it. Nil for both: the camera's own exposure.
+    public func handExposure(seconds: Double?, iso: Float?, total: Double? = nil) -> (seconds: Double, iso: Float)? {
+        guard seconds != nil || iso != nil, let dev = devices[.main] else { return nil }
+        let own = ownExposure ?? Self.own(dev)
+        let range = isoRange
+        let longest = longestFrame
+        let f = dev.activeFormat
+        func clampS(_ s: Double) -> Double { min(max(s, f.minExposureDuration.seconds), longest) }
+        func clampI(_ i: Float) -> Float { min(max(i, range.lowerBound), range.upperBound) }
+        let light = own.seconds * Double(own.iso) * pow(2, -Double(own.offset))
+        switch (seconds, iso) {
+        case let (s?, i?): return (clampS(s), clampI(i))
+        case let (s?, nil):
+            // The whole exposure's light as the camera's own: a long one at a lower ISO.
+            return (clampS(s), clampI(Float(light / s)))
+        case let (nil, i?): return (clampS(light / Double(i)), clampI(i))
+        default: return nil
+        }
+    }
+
+    /// Holds the main camera's exposure as `handExposure` says, so the picture shows it (a long exposure's frames are
+    /// shown one at a time); nil for both gives the camera its own exposure again.
+    public func expose(seconds: Double?, iso: Float?) {
+        guard let dev = devices[.main], (try? dev.lockForConfiguration()) != nil else { return }
+        defer { dev.unlockForConfiguration() }
+        if seconds == nil, iso == nil {
+            ownExposure = nil
+            if let t = ownLongestFrame { dev.activeVideoMaxFrameDuration = t }
+            ownLongestFrame = nil
+            if dev.isExposureModeSupported(.continuousAutoExposure) { dev.exposureMode = .continuousAutoExposure }
+            return
+        }
+        if ownExposure == nil {
+            ownExposure = Self.own(dev)
+            ownLongestFrame = dev.activeVideoMaxFrameDuration
+        }
+        guard let hand = handExposure(seconds: seconds, iso: iso), dev.isExposureModeSupported(.custom) else { return }
+        let frame = CMTime(seconds: max(hand.seconds, 1.0 / 30), preferredTimescale: 1_000_000)
+        if frame > dev.activeVideoMaxFrameDuration { dev.activeVideoMaxFrameDuration = frame }
+        dev.setExposureModeCustom(duration: CMTime(seconds: hand.seconds, preferredTimescale: 1_000_000), iso: hand.iso)
+    }
+
+    /// A long exposure of `seconds` (Still's Stack): the main camera's frames, each as long as a frame may be, at
+    /// `iso` (nil: the ISO that keeps the camera's own brightness), added until their times make `seconds` or
+    /// `stopped` says so. `progress` has the share done, the frames so far and a small picture of the sum (RGB rows,
+    /// as the sensor reads), a few times a second, from the camera's queue. The focus and white are held meanwhile.
+    public func longExposure(seconds: Double, iso: Float?, into folder: URL, date: Date = Date(),
+                             progress: @escaping @Sendable (_ share: Double, _ frames: Int, _ width: Int, _ height: Int, _ rgb: Data) -> Void,
+                             stopped: @escaping @Sendable () -> Bool) throws -> Shot {
+        guard let dev = devices[.main] else { throw err("no main camera") }
+        let angle = rotation.map { Int($0.videoRotationAngleForHorizonLevelCapture.rounded()) } ?? 90
+        let orientation = Self.tiffOrientation(rotation: angle)
+        let started = CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock()))
+        // Each frame as long as it may be. A shutter alone: the ISO that gives the whole exposure the camera's own
+        // light, its frames sharing it.
+        let own = ownExposure ?? Self.own(dev)
+        let perFrame = min(seconds, longestFrame)
+        let light = own.seconds * Double(own.iso) * pow(2, -Double(own.offset))
+        guard let hand = handExposure(seconds: perFrame, iso: iso ?? Float(light / seconds)) else {
+            throw err("no exposure")
+        }
+        let frames = max(1, Int((seconds / hand.seconds - 1e-6).rounded(.up)))
+        let before = (min: dev.activeVideoMinFrameDuration, max: dev.activeVideoMaxFrameDuration, exposure: dev.exposureMode,
+                      duration: dev.exposureDuration, iso: dev.iso, white: dev.whiteBalanceMode, focus: dev.focusMode)
+        let run = StackRun(frames: frames, frameSeconds: hand.seconds, progress: progress, stopped: stopped)
+        try dev.lockForConfiguration()
+        let frameTime = CMTime(seconds: max(hand.seconds, 1.0 / 30), preferredTimescale: 1_000_000)
+        dev.activeVideoMaxFrameDuration = max(frameTime, dev.activeVideoMaxFrameDuration)
+        dev.activeVideoMinFrameDuration = frameTime
+        if dev.isWhiteBalanceModeSupported(.locked) { dev.whiteBalanceMode = .locked }
+        if dev.isFocusModeSupported(.locked) { dev.focusMode = .locked }
+        dev.setExposureModeCustom(duration: CMTime(seconds: hand.seconds, preferredTimescale: 1_000_000), iso: hand.iso) { sync in
+            run.start(after: CMTimeGetSeconds(sync))
+        }
+        dev.unlockForConfiguration()
+        lock.withLock { stacking = run }
+        // The camera says when the exposure is in place, but not when it already was: then from two frames on.
+        let asked = CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock()))
+        DispatchQueue.global().asyncAfter(deadline: .now() + 2 * max(hand.seconds, 1.0 / 30) + 0.2) {
+            run.start(after: asked + max(hand.seconds, 1.0 / 30), unlessStarted: true)
+        }
+        defer {
+            lock.withLock { stacking = nil }
+            // Back as the screen had it: the frame times, the focus and white, the hand's exposure or the camera's own.
+            if (try? dev.lockForConfiguration()) != nil {
+                dev.activeVideoMinFrameDuration = before.min
+                dev.activeVideoMaxFrameDuration = before.max
+                if dev.isWhiteBalanceModeSupported(before.white) { dev.whiteBalanceMode = before.white }
+                if dev.isFocusModeSupported(before.focus) { dev.focusMode = before.focus }
+                if before.exposure == .custom {
+                    dev.setExposureModeCustom(duration: before.duration, iso: before.iso)
+                } else if dev.isExposureModeSupported(before.exposure) {
+                    dev.exposureMode = before.exposure
+                }
+                dev.unlockForConfiguration()
+            }
+        }
+        // As long as the exposure, then some (the frames' own time, and a slow first one), or until stopped.
+        let deadline = Date().addingTimeInterval(seconds * 1.5 + Double(frames) * 0.05 + 3)
+        var ended = false, stoppedShort = false
+        while !ended, Date() < deadline {
+            ended = run.done.wait(timeout: .now() + 0.1) == .success
+            if !ended, stopped() { stoppedShort = true; break }
+        }
+        let result = run.finish()
+        guard let stack = result.stack, let like = result.like, stack.count > 0 else {
+            throw err((stoppedShort ? "the long exposure was stopped before its first frame" : "no frame came for the long exposure")
+                      + " (\(result.early) before its exposure was in place)")
+        }
+        var notes = notes + setup
+        let each = hand.seconds >= 1 ? String(format: "%.1f s", hand.seconds) : String(format: "1/%.0f s", 1 / hand.seconds)
+        notes.append(String(format: "long exposure: %d frames of %@ at ISO %.0f, %.2f s in all, asked %.2f s",
+                            stack.count, each, hand.iso, stack.seconds, seconds))
+        if stack.count < frames { notes.append("stopped short: \(stack.count) frames of \(frames)") }
+        if result.early > 0 { notes.append("\(result.early) frames before the exposure was in place, left out") }
+        if result.dropped > 0 { notes.append("\(result.dropped) frames came while one was being added, and were left out") }
+        let last = CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock()))
+        notes.append(String(format: "%.2f s from the shutter to the last frame", last - started))
+        notes.append("thermal state: \(Phone.thermal)")
+        return try ShotWriter.write(stack: stack, like: like, into: folder, date: date, orientation: orientation,
+                                    notes: notes, model: Self.model)
+    }
+
+    /// A long exposure's frames as they come, on the camera's queue.
+    private final class StackRun: @unchecked Sendable {
+        let frames: Int
+        let frameSeconds: Double
+        let progress: @Sendable (Double, Int, Int, Int, Data) -> Void
+        let stopped: @Sendable () -> Bool
+        let done = DispatchSemaphore(value: 0)
+        private let lock = NSLock()
+        private var after: Double?
+        private var stack: Stack?
+        private var like: ShotWriter.Frame?
+        private var finished = false
+        private var shown = 0.0
+        private(set) var dropped = 0
+        /// Frames before the exposure was in place, left out.
+        private(set) var early = 0
+
+        init(frames: Int, frameSeconds: Double, progress: @escaping @Sendable (Double, Int, Int, Int, Data) -> Void,
+             stopped: @escaping @Sendable () -> Bool) {
+            (self.frames, self.frameSeconds, self.progress, self.stopped) = (frames, frameSeconds, progress, stopped)
+        }
+
+        func start(after t: Double, unlessStarted: Bool = false) {
+            lock.withLock { if !(unlessStarted && after != nil) { after = t } }
+        }
+
+        func take(_ sb: CMSampleBuffer, camera: StillCamera) {
+            let t = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sb))
+            guard let after = lock.withLock({ finished ? nil : self.after }), t >= after else {
+                lock.withLock { early += 1 }
+                return
+            }
+            guard let pb = CMSampleBufferGetImageBuffer(sb) else { return }
+            if stopped() { end(); return }
+            CVPixelBufferLockBaseAddress(pb, .readOnly)
+            defer { CVPixelBufferUnlockBaseAddress(pb, .readOnly) }
+            guard let base = CVPixelBufferGetBaseAddress(pb) else { return }
+            let w = CVPixelBufferGetWidth(pb), h = CVPixelBufferGetHeight(pb), bpr = CVPixelBufferGetBytesPerRow(pb)
+            if like == nil {
+                // The first frame describes them all: levels, matrix, gain, the lens.
+                guard let f = try? camera.copyFrame(pb, sb: sb, camera: .main, time: t) else { end(); return }
+                like = f
+                stack = Stack(width: w, height: h)
+            }
+            guard stack?.width == w, stack?.height == h else { dropped += 1; return }
+            stack!.add(packed: UnsafeRawBufferPointer(start: base, count: bpr * h), bytesPerRow: bpr, exposure: frameSeconds)
+            let n = stack!.count
+            let now = CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock()))
+            if n >= frames || now - shown > 0.25, let like {
+                shown = now
+                let p = stack!.preview(edge: 480, pattern: like.pattern, black: like.black, white: like.white,
+                                       cameraToXYZ: like.cameraToXYZ, gain: like.gain)
+                progress(Double(n) / Double(frames), n, p.width, p.height, p.rgb)
+            }
+            if n >= frames { end() }
+        }
+
+        private func end() {
+            let first = lock.withLock { () -> Bool in
+                defer { finished = true }
+                return !finished
+            }
+            if first { done.signal() }
+        }
+
+        /// What was added; no more after.
+        func finish() -> (stack: Stack?, like: ShotWriter.Frame?, dropped: Int, early: Int) {
+            lock.withLock { finished = true }
+            return (stack, like, dropped, lock.withLock { early })
+        }
+    }
+
     // MARK: The shutter
 
     /// Takes a shot into `folder`: the first frame of each camera after now, the depth, and `shot.json`. Blocks for
@@ -832,6 +1057,10 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
 
     public func captureOutput(_ output: AVCaptureOutput, didOutput sb: CMSampleBuffer, from connection: AVCaptureConnection) {
         guard var camera = outputs[ObjectIdentifier(output)] else { return }
+        if let run = lock.withLock({ stacking }) {
+            run.take(sb, camera: self)
+            return
+        }
         if let triple {
             // Through the triple camera: only the lens a shot waits for, and only while it is the one running.
             guard let lens = lock.withLock({ sequenceLens }), triple.activePrimaryConstituent?.deviceType == lens.deviceType else { return }
@@ -855,7 +1084,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         }
     }
 
-    private func copyFrame(_ pb: CVPixelBuffer, sb: CMSampleBuffer, camera: CaptureCamera, time: Double) throws -> ShotWriter.Frame {
+    fileprivate func copyFrame(_ pb: CVPixelBuffer, sb: CMSampleBuffer, camera: CaptureCamera, time: Double) throws -> ShotWriter.Frame {
         var attachments = (CVBufferCopyAttachments(pb, .shouldPropagate) as? [String: Any]) ?? [:]
         for (k, v) in (CVBufferCopyAttachments(pb, .shouldNotPropagate) as? [String: Any]) ?? [:] { attachments[k] = v }
         let w = CVPixelBufferGetWidth(pb), h = CVPixelBufferGetHeight(pb), bpr = CVPixelBufferGetBytesPerRow(pb)

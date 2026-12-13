@@ -234,3 +234,31 @@ private func grey(_ w: Int, _ h: Int, level: Float = 0.18, black: Float = 256, w
     #expect(ShotWriter.pattern(bayer: 0) == [0, 1, 1, 2])
     #expect(ShotWriter.pattern(bayer: 1) == nil && ShotWriter.pattern(bayer: 2) == nil, "unseen: refused")
 }
+
+@Test func aLongExposureIsItsFramesMeanAndTheirSumsBrightness() throws {
+    let w = 8, h = 4
+    var stack = Stack(width: w, height: h)
+    // Four frames of a flat 100 above a black of 16, one sensel noisy, one clipped in every frame.
+    for k in 0..<4 {
+        var s = [UInt16](repeating: 116, count: w * h)
+        s[3] = UInt16(116 + (k % 2 == 0 ? 5 : -5))
+        s[5] = 4095
+        let packed = Btp2.pack(s, width: w, height: h)
+        packed.withUnsafeBytes { stack.add(packed: $0, bytesPerRow: w * 3 / 2, exposure: 0.25) }
+    }
+    #expect(stack.count == 4 && stack.seconds == 1)
+    let mean = stack.mean16()
+    #expect(mean[0] == 116 * 16 && mean[3] == 116 * 16, "the mean, in 16 bits")
+    #expect(mean[5] == 4095 * 16, "a highlight clipped in every frame stays at white")
+    let dng = stack.dng(pattern: [2, 1, 1, 0], black: 16, white: 4095, cameraToXYZ: [1, 0, 0, 0, 1, 0, 0, 0, 1], gain: 2)
+    #expect(dng.black == 256 && dng.white == 65520)
+    #expect(abs(dng.baselineExposure - 3) < 1e-6, "the gain's stop and two for four frames")
+    // The preview brightens with each frame.
+    var one = Stack(width: w, height: h)
+    one.add(sensels: [UInt16](repeating: 116, count: w * h), exposure: 0.25)
+    let a = one.preview(edge: 4, pattern: [2, 1, 1, 0], black: 16, white: 4095, cameraToXYZ: [1, 0, 0, 0, 1, 0, 0, 0, 1], gain: 1)
+    let b = stack.preview(edge: 4, pattern: [2, 1, 1, 0], black: 16, white: 4095, cameraToXYZ: [1, 0, 0, 0, 1, 0, 0, 0, 1], gain: 1)
+    #expect(b.rgb[0] > a.rgb[0])
+    // And it is a DNG the writer takes.
+    #expect(try dng.data().count > w * h * 2)
+}
