@@ -9,6 +9,9 @@ import Capture
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// The pages Home opens by value, made only when opened.
+enum HomePage: Hashable { case videos }
+
 struct HomeView: View {
     let choose: () -> Void
     let open: (String) -> Void
@@ -68,6 +71,7 @@ struct HomeView: View {
             .background(Color.ground)
             .navigationTitle("Tonalité")
             .navigationBarTitleDisplayMode(.inline)
+            .navigationDestination(for: HomePage.self) { _ in VideoEditorView(edit: openFile) }
             .sheet(isPresented: $glossary) { GlossaryView() }
             .fileImporter(isPresented: $browsing, allowedContentTypes: [.rawImage, .image]) { result in
                 if case .success(let url) = result { openFile(url) }
@@ -78,7 +82,8 @@ struct HomeView: View {
                         .accessibilityIdentifier("home.takes")
                 }
                 ToolbarItem(placement: .topBarLeading) {
-                    NavigationLink("Videos") { VideoEditorView(edit: openFile) }
+                    // Made when opened: the page's model is not for Home to build on each redraw.
+                    NavigationLink("Videos", value: HomePage.videos)
                         .accessibilityIdentifier("home.videos")
                 }
                 ToolbarItem(placement: .topBarTrailing) {

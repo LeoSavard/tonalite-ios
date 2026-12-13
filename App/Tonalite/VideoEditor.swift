@@ -53,9 +53,6 @@ final class VideoModel {
         exportsFolder = documents.appendingPathComponent("Exports", isDirectory: true)
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         stills = support.appendingPathComponent("Grade stills", isDirectory: true)
-        try? FileManager.default.createDirectory(at: exportsFolder, withIntermediateDirectories: true)
-        try? FileManager.default.createDirectory(at: stills, withIntermediateDirectories: true)
-        if GradeCompositor.grader == nil, let gpu = try? GPU() { GradeCompositor.grader = try? FrameGrader(gpu: gpu) }
     }
 
     var clips: [String: URL] { Dictionary(footage.map { ($0.key, $0.url) }, uniquingKeysWith: { a, _ in a }) }
@@ -64,6 +61,13 @@ final class VideoModel {
     // MARK: Projects
 
     func load() async {
+        let (exportsFolder, stills) = (exportsFolder, stills)
+        // The grader's kernels compile once, off the main thread (on the simulator this takes seconds).
+        await Task.detached(priority: .userInitiated) {
+            try? FileManager.default.createDirectory(at: exportsFolder, withIntermediateDirectories: true)
+            try? FileManager.default.createDirectory(at: stills, withIntermediateDirectories: true)
+            if GradeCompositor.grader == nil, let gpu = try? GPU() { GradeCompositor.grader = try? FrameGrader(gpu: gpu) }
+        }.value
         projects = store.list()
         if projects.isEmpty, let first = try? store.save(Project.create(name: "First edit")) { projects = [first] }
         if let current = projects.first(where: { $0.id == project.id }) ?? projects.first { project = current }
@@ -365,31 +369,31 @@ struct VideoEditorView: View {
             if let i = model.selected, model.project.items.indices.contains(i) {
                 let it = model.project.items[i]
                 HStack {
-                    Button("Set in") { model.setIn() }.buttonStyle(ControlButtonStyle())
+                    Button { model.setIn() } label: { Text("Set in").padding(.horizontal, 8) }.buttonStyle(ControlButtonStyle())
                         .accessibilityIdentifier("video.setIn")
                     Spacer()
                     Text("\(VideoModel.time(it.inS)) → \(VideoModel.time(it.outS))").font(.footnote.monospacedDigit())
                         .foregroundStyle(Color.fg)
                     Spacer()
-                    Button("Set out") { model.setOut() }.buttonStyle(ControlButtonStyle())
+                    Button { model.setOut() } label: { Text("Set out").padding(.horizontal, 8) }.buttonStyle(ControlButtonStyle())
                         .accessibilityIdentifier("video.setOut")
                 }
                 HStack {
-                    Button { model.move(by: -1) } label: { Label("Earlier", systemImage: "chevron.left") }
+                    Button { model.move(by: -1) } label: { Text("◀ Earlier").padding(.horizontal, 8) }
                         .buttonStyle(ControlButtonStyle()).disabled(i == 0)
                         .accessibilityLabel("Move earlier")
                     Spacer()
-                    Button("Remove") { model.remove() }.buttonStyle(ControlButtonStyle())
+                    Button { model.remove() } label: { Text("Remove").padding(.horizontal, 8) }.buttonStyle(ControlButtonStyle())
                         .accessibilityIdentifier("video.remove")
                     Spacer()
-                    Button { model.move(by: 1) } label: { Label("Later", systemImage: "chevron.right") }
+                    Button { model.move(by: 1) } label: { Text("Later ▶").padding(.horizontal, 8) }
                         .buttonStyle(ControlButtonStyle()).disabled(i + 1 >= model.project.items.count)
                         .accessibilityLabel("Move later")
                 }
                 HStack {
                     Button {
                         Task { if let still = await model.gradeStill() { edit(still) } }
-                    } label: { Label("Grade", systemImage: "camera.filters") }
+                    } label: { Text("Grade").padding(.horizontal, 12) }
                     .buttonStyle(ControlButtonStyle(tone: .primary))
                     .accessibilityHint("Opens the frame under the playhead in the photo editor; the clip takes its edit")
                     .accessibilityIdentifier("video.grade")
@@ -413,10 +417,10 @@ struct VideoEditorView: View {
                     Text("· \(VideoModel.time(p.duration)) · \(p.fps.formatted()) fps HLG").font(.footnote).foregroundStyle(Color.fg2)
                 }
                 Spacer()
-                Button { Task { await model.playAll() } } label: { Label("Play", systemImage: "play.fill") }
+                Button { Task { await model.playAll() } } label: { Text("▶ Play").padding(.horizontal, 8) }
                     .buttonStyle(ControlButtonStyle()).disabled(p.items.isEmpty)
                     .accessibilityIdentifier("video.play")
-                Button("Export") { Task { await model.export() } }
+                Button { Task { await model.export() } } label: { Text("Export").padding(.horizontal, 8) }
                     .buttonStyle(ControlButtonStyle(tone: .primary)).disabled(p.items.isEmpty || model.exporting != nil)
                     .accessibilityIdentifier("video.export")
             }
@@ -442,12 +446,12 @@ struct VideoEditorView: View {
     private func storyItem(_ i: Int, _ it: Project.Item) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text("\(i + 1)").font(.caption.weight(.semibold))
-            Text(VideoModel.time(it.duration)).font(.caption.monospacedDigit())
+            Text(VideoModel.time(it.duration)).font(.caption.monospacedDigit()).lineLimit(1).fixedSize()
             if it.grade != nil { Image(systemName: "camera.filters").font(.caption) }
         }
         .foregroundStyle(Color.fg)
         .padding(8)
-        .frame(width: max(56, min(200, it.duration * 12)), alignment: .leading)
+        .frame(minWidth: max(72, min(200, it.duration * 12)), alignment: .leading)
         .background(model.selected == i ? Color.pickGround : Color.raised,
                     in: RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous)
@@ -478,7 +482,8 @@ struct VideoEditorView: View {
             HStack {
                 Text("Footage").font(.headline).foregroundStyle(Color.fg)
                 Spacer()
-                Button("Rescan") { Task { await model.rescan() } }.buttonStyle(ControlButtonStyle())
+                Button { Task { await model.rescan() } } label: { Text("Rescan").padding(.horizontal, 8) }
+                    .buttonStyle(ControlButtonStyle())
                     .disabled(model.scanning)
             }
             if model.footage.isEmpty {
