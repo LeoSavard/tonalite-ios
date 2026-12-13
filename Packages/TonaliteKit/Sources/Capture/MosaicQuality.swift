@@ -62,7 +62,7 @@ public enum MosaicQuality {
 
     /// Whether a take has references and the movie to compare them with.
     public static func canMeasure(_ take: URL) -> Bool {
-        FileManager.default.fileExists(atPath: take.appendingPathComponent(MosaicLayout.movieName).path) && !references(take).isEmpty
+        FileManager.default.fileExists(atPath: MosaicLayout.movieURL(take).path) && !references(take).isEmpty
     }
 
     /// Compares each reference with its frame in the movie, writes `quality.json` beside them and returns it; the
@@ -100,9 +100,9 @@ public enum MosaicQuality {
         let mapMosaic = try GreyMaps.texture(device, .r16Uint, first.frame.width, first.frame.height)
         let whole = layout.params()
 
-        let asset = AVURLAsset(url: take.appendingPathComponent(MosaicLayout.movieName))
+        let asset = MosaicLayout.asset(layout.movieURL(take))
         guard let track = try awaitValue({ try await asset.loadTracks(withMediaType: .video) }).first else {
-            throw SetupError("\(MosaicLayout.movieName) has no video")
+            throw SetupError("\(layout.movieName) has no video")
         }
         let reader = try AVAssetReader(asset: asset)
         let out = AVAssetReaderTrackOutput(track: track, outputSettings: [
@@ -186,7 +186,7 @@ public enum MosaicQuality {
         func worst(_ key: String, _ plane: String) -> Double {
             results.compactMap { ($0[plane] as? [String: Any])?[key] as? Double }.max() ?? 0
         }
-        let movie = MovieInfo.describe(take.appendingPathComponent(MosaicLayout.movieName))
+        let movie = MovieInfo.describe(MosaicLayout.movieURL(take))
         let bytes = (movie["bytes"] as? Int) ?? 0, seconds = (movie["seconds"] as? Double) ?? 0
         var summary: [String: Any] = [:]
         for plane in ["luma", "chroma"] {

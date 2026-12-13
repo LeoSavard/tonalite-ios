@@ -104,8 +104,10 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
     /// The camera screen shows the developed output (else the camera's preview, or none).
     private var developsPreview: Bool { cameraScreen && settings.shownPreview == .developed }
     private var mosaic: Bool { settings.capture == .mosaic }
-    /// The take's movie: the mosaic's, or the developed picture's.
-    private var movieName: String { mosaic ? MosaicLayout.movieName : "opengate.mov" }
+    /// The take's movie: the mosaic's (named for when its take began, `MosaicLayout.movie`), or the developed picture's.
+    private var movieName: String { mosaic ? lock.withLock { mosaicMovie } : "opengate.mov" }
+    /// The mosaic movie's name in the take being recorded, or the last one.
+    private var mosaicMovie = MosaicLayout.legacyMovieName
     /// The half size developed beside the mosaic (`halfBesideMosaic`), as `nle-develop` names a take's half size.
     public static let halfMovieName = "developed-half.mov"
     private(set) var preview: LivePreview?
@@ -506,11 +508,13 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
         // The mosaic keeps the frames' own times and the sound; the developed movie plays at this rate.
         let plays = controls.playsAt(settings.fps)
         layout.playbackFps = plays == settings.fps ? nil : plays
+        layout.movie = MosaicLayout.movieName(recordedAt: Date())
+        lock.withLock { mosaicMovie = layout.movieName }
         try layout.write(dir)
         // Not a picture: no colour is claimed for it, and it is never turned (the layout says how the developed one is).
         let format = MosaicLayout.movieFormat(bitsPerSecond: settings.mosaicBitsPerSecond, audio: movie.audio,
                                               keyFrameSeconds: settings.mosaicKeyFrameSeconds, arrangement: layout.arrangement ?? .planes)
-        let w = try HLGMovieWriter(url: dir.appendingPathComponent(MosaicLayout.movieName), width: layout.movieWidth, height: layout.movieHeight,
+        let w = try HLGMovieWriter(url: layout.movieURL(dir), width: layout.movieWidth, height: layout.movieHeight,
                                    fps: settings.fps, format: format, realTime: true, hlg: false)
         for note in w.notes { say("writer: \(note)") }
         events.write("writer", ["videoSettings": w.videoSettings, "audio": movie.audio.rawValue, "capture": "mosaic"])

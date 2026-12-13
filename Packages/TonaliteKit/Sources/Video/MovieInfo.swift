@@ -11,6 +11,14 @@ import Foundation
 public enum MovieInfo {
     private final class Box: @unchecked Sendable { var value: [String: Any] = [:] }
 
+    /// The movie at `url` as an asset. A take's mosaic (`.mosaic`) is a QuickTime movie under a name of our own, which
+    /// AVFoundation is told, since it knows a file's type by its extension.
+    public static func asset(_ url: URL) -> AVURLAsset {
+        url.pathExtension.lowercased() == "mosaic"
+            ? AVURLAsset(url: url, options: [AVURLAssetOverrideMIMETypeKey: "video/quicktime"])
+            : AVURLAsset(url: url)
+    }
+
     /// The movie at `url`, as JSON-ready values. Waits for AVFoundation; not for the main thread.
     public static func describe(_ url: URL) -> [String: Any] {
         let box = Box()
@@ -18,7 +26,7 @@ public enum MovieInfo {
         Task.detached {
             var out: [String: Any] = [:]
             do {
-                let asset = AVURLAsset(url: url)
+                let asset = asset(url)
                 out["seconds"] = try await asset.load(.duration).seconds
                 out["bytes"] = ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? Int) ?? 0
                 var tracks: [[String: Any]] = []

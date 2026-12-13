@@ -92,6 +92,11 @@ public struct MosaicLayout: Codable, Sendable, Equatable {
     public var codec: String
     public var bitsPerSecond: Int
     public var packing = Self.valuesPacking
+    /// The mosaic movie's name in the take: the date and time its recording began, where it began, with the extension
+    /// `.mosaic` (`20261213-101530.mosaic`; the owner's choice, 2026-12-12), so it is never taken for a movie to play.
+    /// It is a QuickTime movie: open it with `MosaicLayout.asset`. Absent in a take written before then, whose movie is
+    /// `mosaic.mov`.
+    public var movie: String?
 
     static let valuesPacking = "4:2:2 10-bit video range; luma: green of the even rows | green of the odd rows; chroma: (red, blue); "
         + "code = range.0 + sqrt(clamp((sensel − curveZero) / (fullScale − curveZero), 0, 1)) × (range.1 − range.0)"
@@ -149,8 +154,38 @@ public struct MosaicLayout: Codable, Sendable, Equatable {
     public var planeSize: (width: Int, height: Int) { (sensorWidth / 2, sensorHeight / 2) }
 
     public static let fileName = "mosaic.json"
-    public static let movieName = "mosaic.mov"
     public static let framesName = "mosaic-frames.jsonl"
+    /// The mosaic movie's extension: a QuickTime movie of the sensor's mosaic, not a picture to show.
+    public static let movieExtension = "mosaic"
+    /// The movie's name in a take written before the `.mosaic` name (`movie` absent).
+    public static let legacyMovieName = "mosaic.mov"
+
+    /// The movie's name for a recording that began at `date`, in the phone's time zone: `yyyyMMdd-HHmmss.mosaic`.
+    public static func movieName(recordedAt date: Date, timeZone: TimeZone = .current) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.calendar = Calendar(identifier: .gregorian)
+        f.timeZone = timeZone
+        f.dateFormat = "yyyyMMdd-HHmmss"
+        return "\(f.string(from: date)).\(movieExtension)"
+    }
+
+    /// The movie's name in this take.
+    public var movieName: String { movie ?? Self.legacyMovieName }
+
+    /// The movie in the take folder `take`.
+    public func movieURL(_ take: URL) -> URL { take.appendingPathComponent(movieName) }
+
+    /// The movie of the take folder `take`, from its layout; `mosaic.mov` where there is none to read.
+    public static func movieURL(_ take: URL) -> URL {
+        ((try? read(take))?.movieName).map { take.appendingPathComponent($0) } ?? take.appendingPathComponent(legacyMovieName)
+    }
+
+    /// The movie as an asset. AVFoundation knows a file's type by its extension, and `.mosaic` is ours: it is told
+    /// the file is a QuickTime movie, which it is.
+    public static func asset(_ url: URL) -> AVURLAsset {
+        MovieInfo.asset(url)
+    }
 
     public static func read(_ take: URL) throws -> MosaicLayout {
         try JSONDecoder().decode(MosaicLayout.self, from: Data(contentsOf: take.appendingPathComponent(fileName)))
@@ -386,7 +421,7 @@ public final class MosaicDevelop {
     public static func needsDeveloping(_ take: URL) -> Bool {
         let fm = FileManager.default
         return fm.fileExists(atPath: take.appendingPathComponent(MosaicLayout.fileName).path)
-            && fm.fileExists(atPath: take.appendingPathComponent(MosaicLayout.movieName).path)
+            && fm.fileExists(atPath: MosaicLayout.movieURL(take).path)
             && !fm.fileExists(atPath: take.appendingPathComponent(outputName).path)
     }
 
@@ -464,9 +499,9 @@ public final class MosaicDevelop {
                          progress: (Progress) -> Bool) throws -> [String: Any] {
         let t0 = Date()
         let fm = FileManager.default
-        let asset = AVURLAsset(url: take.appendingPathComponent(MosaicLayout.movieName))
+        let asset = MosaicLayout.asset(layout.movieURL(take))
         guard let videoTrack = try awaitValue({ try await asset.loadTracks(withMediaType: .video) }).first else {
-            throw SetupError("\(MosaicLayout.movieName) has no video")
+            throw SetupError("\(layout.movieName) has no video")
         }
         let audioTrack = try awaitValue({ try await asset.loadTracks(withMediaType: .audio) }).first
         let duration = try awaitValue({ try await asset.load(.duration) })

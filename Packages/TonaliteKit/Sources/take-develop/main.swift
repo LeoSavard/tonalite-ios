@@ -642,14 +642,15 @@ case "mosaic-take":
     if !codecGiven { format.codec = arrangement == .picture ? .hevc : .proRes422HQ }
     if arrangement == .picture, format.codec.chroma != .c420 { fail("the mosaic as a picture is 4:2:0: --codec hevc") }
     format.bitsPerSecond = Int(mbps * 1e6)
-    let layout = MosaicLayout(frame: dev.frame, fps: fps, rotation: rotate, codec: format.codec, bitsPerSecond: format.bitsPerSecond,
+    var layout = MosaicLayout(frame: dev.frame, fps: fps, rotation: rotate, codec: format.codec, bitsPerSecond: format.bitsPerSecond,
                               chroma: redBlue, arrangement: arrangement)
+    layout.movie = MosaicLayout.movieName(recordedAt: Date())
     let packer = MosaicPacker(kernels: kernels, layout: layout)
     let writer: HLGMovieWriter
     do {
         try FileManager.default.createDirectory(at: take, withIntermediateDirectories: true)
         try layout.write(take)
-        writer = try HLGMovieWriter(url: take.appendingPathComponent(MosaicLayout.movieName), width: layout.movieWidth,
+        writer = try HLGMovieWriter(url: layout.movieURL(take), width: layout.movieWidth,
                                     height: layout.movieHeight, fps: fps, format: format, realTime: false, hlg: false)
     } catch { fail("\(error)") }
     let log = MosaicFrameLog(take: take)

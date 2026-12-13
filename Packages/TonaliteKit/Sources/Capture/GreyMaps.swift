@@ -270,9 +270,9 @@ public final class GreyMaps {
     /// its time from the first and its planes, until it returns false or `until` frames have been read.
     public static func frames(of take: URL, until: Int = .max, _ body: (Int, Double, CVPixelBuffer) throws -> Bool) throws {
         let layout = try MosaicLayout.read(take)
-        let asset = AVURLAsset(url: take.appendingPathComponent(MosaicLayout.movieName))
+        let asset = MosaicLayout.asset(layout.movieURL(take))
         guard let track = try awaitValue({ try await asset.loadTracks(withMediaType: .video) }).first else {
-            throw SetupError("\(MosaicLayout.movieName) has no video")
+            throw SetupError("\(layout.movieName) has no video")
         }
         let reader = try AVAssetReader(asset: asset)
         let out = AVAssetReaderTrackOutput(track: track, outputSettings: [

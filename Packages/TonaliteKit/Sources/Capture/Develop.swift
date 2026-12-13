@@ -278,7 +278,7 @@ public final class DevelopQueue: ObservableObject {
                 stats["timeline"] = timeline
                 stats["memory"] = ["peakFootprintMB": peakFootprint, "leastLeftMB": leastLeft, "afterMB": Phone.footprintMB]
                 if deleteMosaic {
-                    try? FileManager.default.removeItem(at: take.appendingPathComponent(MosaicLayout.movieName))
+                    try? FileManager.default.removeItem(at: MosaicLayout.movieURL(take))
                     stats["mosaicDeleted"] = true
                 }
                 try? Json.write(stats, to: take.appendingPathComponent(MosaicDevelop.statsName))
