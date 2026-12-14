@@ -28,6 +28,14 @@ public struct Frame: Sendable {
         levels = Luminance.levels(picture)
     }
 
+    /// Matched on `small`, the same picture read smaller (its own decode, filtered as the decoder filters): its levels
+    /// in this picture's pixels. A merge read large places best matched at about the size it was designed for: the
+    /// trees' 39 photos read at 56 % matched on their own levels left nine of them misplaced, and read at 25 % none.
+    public mutating func match(on small: Picture) {
+        let k = Double(picture.width) / Double(small.width)
+        levels = Luminance.levels(small).map { Luminance(width: $0.width, height: $0.height, scale: $0.scale * k, values: $0.values) }
+    }
+
     /// The pixel a world direction falls on, in the full picture; nil behind the camera.
     @inline(__always)
     func project(_ d: (Double, Double, Double), rotation r: Rotation? = nil) -> (Double, Double)? {
@@ -188,8 +196,9 @@ public enum Align {
 
     /// Places frames that come with no rotation (photos chosen afterwards), in their order: the first looks ahead and
     /// level; each next one is looked for anywhere it would still overlap one of the last `anchors` frames placed
-    /// (`search`), and the best place refined. A frame found nowhere (a correlation under `trust`) is put a frame's
-    /// width less a third to the right of the one before, and `kept` says so. `Merge.photos` then refines them all
+    /// (`search`), and the best place refined; failing that, anywhere it would overlap any frame placed. A frame found
+    /// nowhere still (a correlation under `trust`) is put a frame's width less a third to the right of the one before,
+    /// and `kept` says so. `Merge.photos` then refines them all
     /// together, as a panorama's.
     public static func chain(_ frames: inout [Frame], anchors: Int = 3, trust: Double = 0.4,
                              progress: (Double) -> Void = { _ in }) -> Report {
@@ -201,18 +210,29 @@ public enum Align {
         frames[0].rotation = Rotation.camera(yaw: 0, pitch: 0)
         for i in 1..<max(1, frames.count) {
             progress(Double(i - 1) / Double(frames.count - 1))
-            // The best few places against any of the anchors, then those refined.
-            var candidates: [(rotation: Rotation, score: Double, anchor: Int)] = []
-            for j in (max(0, i - anchors)..<i).reversed() {
-                candidates += search(frames[i], from: frames[j]).map { ($0.0, $0.1, j) }
+            // The best few places against any of the anchors, then the best six of them refined (three were too few
+            // for a photo of the trees read at half its size: its place was the search's fourth).
+            func place(against anchors: [Int], keep: Int, refining: Int) -> (Rotation, Double)? {
+                var candidates: [(rotation: Rotation, score: Double, anchor: Int)] = []
+                for j in anchors { candidates += search(frames[i], from: frames[j], keep: keep).map { ($0.0, $0.1, j) } }
+                candidates.sort { $0.score > $1.score }
+                var best: (Rotation, Double)?
+                for c in candidates.prefix(refining) {
+                    var child = frames[i]
+                    child.rotation = c.rotation
+                    let refined = refine(child, against: [frames[c.anchor]], range: 2 * coarse(frames[i]), grid: false)
+                    if refined.1 > (best?.1 ?? -2) { best = refined }
+                }
+                return best
             }
-            candidates.sort { $0.score > $1.score }
-            var best: (Rotation, Double)?
-            for c in candidates.prefix(3) {
-                var child = frames[i]
-                child.rotation = c.rotation
-                let refined = refine(child, against: [frames[c.anchor]], range: 2 * coarse(frames[i]), grid: false)
-                if refined.1 > (best?.1 ?? -2) { best = refined }
+            var best = place(against: Array((max(0, i - anchors)..<i).reversed()), keep: 3, refining: 6)
+            if (best?.1 ?? -2) < trust {
+                // Not beside the last few: against every frame placed so far (those found nowhere aside), more places
+                // each (the photos of a panorama taken back and forth overlap ones taken long before).
+                // Many more places tried, so more chances of a false one: it must correlate better (a photo turned a
+                // quarter, which no roll tried can match, was placed at 0.4 somewhere wrong).
+                let placed = (0..<i).filter { !report.kept[$0] }
+                if let again = place(against: placed, keep: 6, refining: 12), again.1 >= max(trust, 0.55) { best = again }
             }
             if let best, best.1 >= trust {
                 frames[i].rotation = best.0
@@ -289,15 +309,19 @@ public enum Align {
         let start = child.rotation
         var best = (0.0, 0.0, 0.0)
         var bestScore = -2.0
-        // Coarse: pixels of about range/12.
-        // Coarse to fine: the grid over the range, if asked; then climbs, each finer than the one before, the last at
-        // the picture's own pixels.
+        // Coarse to fine: the grid over the range, if asked; then climbs, each finer than the one before.
+        // The climbs' angles from the coarsest: after the grid, half its step; without it, half the range (the
+        // search's own step, as uncertain as the place it found); each next half the one before, the last at the
+        // picture's own pixels: the same steps in angle however large the photos were read. (Before, a fixed list [range/48, 4 px, 1 px], unsorted: a photo read at
+        // half its size or more had range/48 above its pixel, its climbs began at its finest level, where a place the
+        // search found a few pixels off scores nothing in foliage, and it was found nowhere: 14 of the trees' 39.)
         var passes: [(angle: Double, grid: Bool)] = grid ? [(range / 12, true)] : []
-        for angle in [range / 48, child.pixelAngle * 4, child.pixelAngle] where angle >= child.pixelAngle {
-            if let last = passes.last, angle > last.angle / 1.5 { continue }
+        var angle = grid ? range / 24 : range / 2
+        while angle > child.pixelAngle * 1.5 {
             passes.append((angle, false))
+            angle /= 2
         }
-        if passes.last.map({ $0.angle > child.pixelAngle }) ?? true { passes.append((child.pixelAngle, false)) }
+        passes.append((child.pixelAngle, false))
         for pass in passes {
             let lc = level(child, angle: pass.angle)
             // The frames placed at pixels as large as the child's: a sharp picture against a blurred one leans.

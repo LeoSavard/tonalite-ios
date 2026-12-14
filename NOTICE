@@ -66,6 +66,13 @@ Published methods implemented from their papers (no code copied):
 - CIE daylight and illuminant A: CIE 15, Colorimetry; Planck's law.
 - PCG hash (grain): M. Jarzynski, M. Olano, "Hash Functions for GPU Rendering", Journal of Computer Graphics Techniques
   9(3), 2020.
+- Maximum flow (a panorama's seams, Packages/TonaliteKit/Sources/Stitch/MaxFlow.swift): Y. Boykov, V. Kolmogorov,
+  "An Experimental Comparison of Min-Cut/Max-Flow Algorithms for Energy Minimization in Vision", IEEE Transactions on
+  Pattern Analysis and Machine Intelligence 26(9), 2004.
+- Seams cut around what differs (Stitch/Seams.swift): V. Kwatra, A. Schödl, I. Essa, G. Turk, A. Bobick, "Graphcut
+  Textures: Image and Video Synthesis Using Graph Cuts", ACM Transactions on Graphics 22(3) (SIGGRAPH), 2003.
+- Spherical linear interpolation of rotations (steadying by the phone's motion, Cut/MotionSteadying.swift):
+  K. Shoemake, "Animating Rotation with Quaternion Curves", SIGGRAPH 1985.
 
 Ported from Tonalité (tonality-editor, the owner's own Apache-2.0 work): its develop math (light and Highlights by
 region, base curve, tone pad, mixer, vibrance, colour grading, output; colour film's curves; black and white's spectral

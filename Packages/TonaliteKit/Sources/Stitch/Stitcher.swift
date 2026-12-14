@@ -3,8 +3,9 @@
 // The merge's picture (docs/PANORAMA.md, "The merge"): every pixel a direction of the world, through a projection
 // (flat for a view narrow enough, a cylinder around the vertical for a wide one, a sphere for a tall one); each frame
 // that sees the direction gives its colour, divided by its exposure's correction, weighed by how far it is from its
-// own edges (squared, so that seams fade) and by its priority (a finer lens counts more); written row by row into a
-// linear DNG. Plain Swift, tested on Linux.
+// own edges (squared, so that seams fade) and by its priority (a finer lens counts more); or, given seams (Seams.swift),
+// from the frame the seams give each place, blended only across the seams; written row by row into a linear DNG.
+// Plain Swift, tested on Linux.
 
 import Foundation
 import Still
@@ -110,7 +111,7 @@ public enum Stitcher {
     @discardableResult
     public static func render(_ frames: [Frame], plan: Plan, photometric: Photometric, baselineExposure: Float, to url: URL,
                               make: String? = "Apple", model: String = "iPhone", dateTime: String? = nil, notes: String? = nil,
-                              progress: (Double) -> Void = { _ in }) throws -> Result {
+                              seams: Seams? = nil, progress: (Double) -> Void = { _ in }) throws -> Result {
         // The brightest a corrected frame can be: its brightest pixel (the sensor's white, or a decoded photo's
         // highlights) over its smallest correction.
         var brightest: Float = 0.05
@@ -153,6 +154,8 @@ public enum Stitcher {
                     var empty = 0
                     for x in 0..<plan.width {
                         var sum: (Float, Float, Float) = (0, 0, 0), weights: Float = 0
+                        // The seams' shares, kept apart: used where they give this place to a frame that sees it.
+                        var cutSum: (Float, Float, Float) = (0, 0, 0), cutWeights: Float = 0
                         if let d = plan.direction(x, y) {
                             for i in near {
                                 let v = frames[i]
@@ -165,8 +168,17 @@ public enum Stitcher {
                                 let k = weight / photometric.factor(i, v, x: p.0, y: p.1)
                                 sum.0 += c.0 * k; sum.1 += c.1 * k; sum.2 += c.2 * k
                                 weights += weight
+                                if let seams {
+                                    let share = seams.share(i, x: x, y: y)
+                                    if share > 0 {
+                                        let ks = share / photometric.factor(i, v, x: p.0, y: p.1)
+                                        cutSum.0 += c.0 * ks; cutSum.1 += c.1 * ks; cutSum.2 += c.2 * ks
+                                        cutWeights += share
+                                    }
+                                }
                             }
                         }
+                        if cutWeights > 1e-3 { (sum, weights) = (cutSum, cutWeights) }
                         let o = (r * plan.width + x) * 3
                         if weights > 0 {
                             // Within the file's white (1.0, where DNG clips), as floats: no shadow lost to rounding.

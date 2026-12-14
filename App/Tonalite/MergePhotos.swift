@@ -25,6 +25,8 @@ final class MergePhotosModel {
     var ignoreRotation = false
     /// The tone smoothing pass (Photometric.smoothed).
     var smoothTones = true
+    /// Each place from one photo, the seams cut where the photos agree (Stitch's Seams): no ghosts of what moved.
+    var cutSeams = true
     /// Where the chosen photos are copied while they are merged: gone when the sheet closes.
     private let work = FileManager.default.temporaryDirectory.appendingPathComponent("merge-\(UUID().uuidString)", isDirectory: true)
 
@@ -98,14 +100,14 @@ final class MergePhotosModel {
         let folder = PhotoModel.newFolder(Date(), kind: "merge")
         let url = folder.appendingPathComponent("merged.dng")
         let sources = sources
-        let (ignoreRotation, smoothTones) = (self.ignoreRotation, self.smoothTones)
+        let (ignoreRotation, smoothTones, cutSeams) = (self.ignoreRotation, self.smoothTones, self.cutSeams)
         let progress = Self.progress(self)
         Task {
             do {
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                 let out = try await Task.detached(priority: .userInitiated) {
                     try PhotoMerge.merge(sources, to: url, ignoreRotation: ignoreRotation, smoothTones: smoothTones,
-                                         progress: progress)
+                                         cutSeams: cutSeams, progress: progress)
                 }.value
                 Takes.shared.say("merge of photos: \(folder.lastPathComponent)/\(out.url.lastPathComponent); "
                                  + out.notes.joined(separator: "; "))
@@ -175,8 +177,10 @@ struct MergePhotosView: View {
                         .accessibilityIdentifier("merge.ignoreRotation")
                     Toggle("Smooth tones", isOn: $model.smoothTones)
                         .accessibilityIdentifier("merge.smoothTones")
+                    Toggle("Cut around moving things", isOn: $model.cutSeams)
+                        .accessibilityIdentifier("merge.cutSeams")
                 } footer: {
-                    Text("Ignore rotation when the phone pointed up or down: it can't tell which way it is held there, and may say it turned between photos when it didn't. Smooth tones evens out the light where the photos meet, past what one brightness for each can.")
+                    Text("Ignore rotation when the phone pointed up or down: it can't tell which way it is held there, and may say it turned between photos when it didn't. Smooth tones evens out the light where the photos meet, past what one brightness for each can. Cut around moving things takes each place from one photo, the seams where the photos agree, so that branches or people that moved don't show twice.")
                 }
                 .disabled(model.merging != nil)
                 Section {

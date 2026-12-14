@@ -55,15 +55,26 @@ private func half(_ h: UInt16) -> Float {
 #if canImport(CoreImage)
 import PhotoMerge
 
-/// Photos from anywhere merged, when MERGE_PHOTOS lists them (colon-separated): a check by eye on real photos.
+/// Photos from anywhere merged, when MERGE_PHOTOS lists them (colon-separated), or a folder of them: a check by eye on
+/// real photos. MERGE_OUT is the DNG written (a temporary file by default); MERGE_IGNORE_ROTATION=1,
+/// MERGE_SMOOTH_TONES=0 and MERGE_CUT_SEAMS=0 as the sheet's options; MERGE_BUDGET the pixels read (all photos
+/// together, 120 million by default) and MERGE_SEAM_CELLS the seams' grid (2 million).
 ///   MERGE_PHOTOS=a.dng:b.dng:c.dng swift test --filter photosFromAnywhereMerge
 @Test(.enabled(if: ProcessInfo.processInfo.environment["MERGE_PHOTOS"] != nil))
 func photosFromAnywhereMerge() throws {
-    let urls = ProcessInfo.processInfo.environment["MERGE_PHOTOS"]!.split(separator: ":").map { URL(fileURLWithPath: String($0)) }
+    let env = ProcessInfo.processInfo.environment
+    var urls = env["MERGE_PHOTOS"]!.split(separator: ":").map { URL(fileURLWithPath: String($0)) }
+    if urls.count == 1, (try? urls[0].resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
+        urls = try FileManager.default.contentsOfDirectory(at: urls[0], includingPropertiesForKeys: nil)
+            .filter { !$0.lastPathComponent.hasPrefix(".") }.sorted { $0.lastPathComponent < $1.lastPathComponent }
+    }
     let sources = PhotoMerge.ordered(urls.map { PhotoMerge.Source(url: $0, name: $0.lastPathComponent) })
-    let out = FileManager.default.temporaryDirectory.appendingPathComponent("photos-merged.dng")
+    let out = env["MERGE_OUT"].map { URL(fileURLWithPath: $0) } ?? FileManager.default.temporaryDirectory.appendingPathComponent("photos-merged.dng")
     let start = Date()
-    let outcome = try PhotoMerge.merge(sources, to: out) { what, share in
+    let outcome = try PhotoMerge.merge(sources, to: out, ignoreRotation: env["MERGE_IGNORE_ROTATION"] == "1",
+                                       smoothTones: env["MERGE_SMOOTH_TONES"] != "0", cutSeams: env["MERGE_CUT_SEAMS"] != "0",
+                                       seamCells: Int(env["MERGE_SEAM_CELLS"] ?? "") ?? 2_000_000,
+                                       budget: Int(env["MERGE_BUDGET"] ?? "") ?? 120_000_000) { what, share in
         if share == 0 { print(String(format: "%@ from %.1f s", what, Date().timeIntervalSince(start))) }
     }
     print(outcome.notes.joined(separator: "\n"))

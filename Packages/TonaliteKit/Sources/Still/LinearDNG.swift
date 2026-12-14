@@ -45,8 +45,11 @@ public final class LinearDNGWriter {
     /// `baselineExposure`: the stops a normal rendering brightens 1.0 by (the picture's white is 1.0 at 0); values
     /// above 1.0 are clipped, as DNG says, so the picture is kept within it.
     /// `make`: the camera's maker, nil where the photos merged come from more than one (TIFF's Make is optional).
+    /// `subsecond` and `focalLength35` are EXIF's SubsecTimeOriginal and FocalLenIn35mmFilm, for a photo rather
+    /// than a merge (a test set's, `docs/PANORAMA.md`); `uniqueCameraModel` DNG's, "Tonalité merge" for a merge.
     public init(url: URL, width: Int, height: Int, baselineExposure: Float, orientation: UInt16 = 1,
-                make: String? = "Apple", model: String = "iPhone", dateTime: String? = nil, notes: String? = nil, previewEdge: Int = 512) throws {
+                make: String? = "Apple", model: String = "iPhone", dateTime: String? = nil, notes: String? = nil, previewEdge: Int = 512,
+                subsecond: String? = nil, focalLength35: Int? = nil, uniqueCameraModel: String = "Tonalité merge") throws {
         guard width > 0, height > 0, width * height * 6 + width * height / 4 < Int(UInt32.max) else {
             throw MosaicDNG.Failure.shape("a picture of \(width) × \(height) is beyond what a TIFF can address")
         }
@@ -84,7 +87,7 @@ public final class LinearDNGWriter {
             .short(339, [3, 3, 3]),                // SampleFormat: IEEE float
             .bytes(50706, [1, 7, 1, 0]),           // DNGVersion: written to DNG 1.7.1.0
             .bytes(50707, [1, 4, 0, 0]),           // DNGBackwardVersion: 1.4 for floats and Deflate (DNG 1.7.1, Appendix A)
-            .ascii(50708, "Tonalité merge"),
+            .ascii(50708, uniqueCameraModel),
             .long(50717, [1, 1, 1]),               // WhiteLevel 1.0, floating point's default, stated as Tonalité does
             .srational(50721, MosaicDNG.inverse(Self.rec2020ToXYZ).map(Double.init)),
             .rational(50728, [1, 1, 1]),           // AsShotNeutral: D65 is (1, 1, 1) in Rec. 2020
@@ -93,7 +96,9 @@ public final class LinearDNGWriter {
         ] + TIFF.Entry.resolution
         if let dateTime { ifd0.append(.ascii(306, dateTime)) }
         // EXIF's own directory (EXIF 2.32; DNG prefers it to TIFF/EP's tags in IFD 0): when the photos were taken.
-        let exif: [TIFF.Entry] = dateTime.map { [.ascii(36867, $0), .undefined(36864, Array("0232".utf8))] } ?? []
+        var exif: [TIFF.Entry] = dateTime.map { [.undefined(36864, Array("0232".utf8)), .ascii(36867, $0)] } ?? []
+        if !exif.isEmpty, let subsecond { exif.append(.ascii(37521, subsecond)) }
+        if !exif.isEmpty, let focalLength35 { exif.append(.short(41989, [UInt16(focalLength35)])) }
         if !exif.isEmpty { ifd0.append(.long(34665, [0])) }
         if let make { ifd0.append(.ascii(271, make)) }
         if let notes { ifd0.append(.ascii(270, notes)) }

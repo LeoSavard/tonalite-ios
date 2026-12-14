@@ -217,18 +217,25 @@ public struct Luminance: Sendable {
         var first = [Float](repeating: 0, count: max(1, w * h))
         p.rgb.withUnsafeBufferPointer { s in
             first.withUnsafeMutableBufferPointer { o in
+                // A tent twice the step wide ([1, 3, 3, 1] / 8 each way for a half): a box of the step alone aliases
+                // fine texture (pine needles), and a picture read large then matched no better than chance.
+                let reach = f == 1 ? 0 : f / 2
+                let weights = (-reach..<(f + reach)).map { d in Float(max(0, 1 - abs(Double(d) + 0.5 - Double(f) / 2) / Double(f))) }
                 DispatchQueue.concurrentPerform(iterations: h) { y in
                     for x in 0..<w {
-                        var sum: Float = 0
-                        for dy in 0..<f {
-                            let row = ((y * f + dy) * p.width + x * f) * 3
-                            for dx in 0..<f {
-                                let i = row + dx * 3
+                        var sum: Float = 0, total: Float = 0
+                        for (a, wy) in weights.enumerated() {
+                            let py = min(p.height - 1, max(0, y * f + a - reach))
+                            for (b, wx) in weights.enumerated() {
+                                let px = min(p.width - 1, max(0, x * f + b - reach))
+                                let i = (py * p.width + px) * 3
                                 let r = Picture.value(s[i]), g = Picture.value(s[i + 1]), b = Picture.value(s[i + 2])
-                                sum += Picture.luma.0 * r + Picture.luma.1 * g + Picture.luma.2 * b
+                                let k = wy * wx
+                                sum += k * (Picture.luma.0 * r + Picture.luma.1 * g + Picture.luma.2 * b)
+                                total += k
                             }
                         }
-                        o[y * w + x] = sum / Float(f * f)
+                        o[y * w + x] = sum / total
                     }
                 }
             }

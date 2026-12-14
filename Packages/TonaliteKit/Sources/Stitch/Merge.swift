@@ -20,7 +20,7 @@ public enum Merge {
     }
 
     /// The panorama in `folder` (Panorama.swift) into `merged.dng` beside its frames.
-    public static func panorama(_ folder: URL, smoothTones: Bool = true, maxPixels: Int = 150_000_000,
+    public static func panorama(_ folder: URL, smoothTones: Bool = true, cutSeams: Bool = true, maxPixels: Int = 150_000_000,
                                 progress: @escaping (String, Double) -> Void = { _, _ in }) throws -> Outcome {
         let pano = try Panorama.read(folder)
         guard pano.frames.count >= 2 else { throw MosaicDNG.Failure.shape("a panorama needs two frames") }
@@ -42,17 +42,18 @@ public enum Merge {
             return plan
         }, root: nil, range: 5 * .pi / 180, url: folder.appendingPathComponent("merged.dng"),
            date: pano.taken, notes: ["panorama of \(pano.frames.count) frames, \(pano.lens)" + (pano.exposureHeld ? ", exposure held" : "")],
-           progress: progress, smoothTones: smoothTones)
+           progress: progress, smoothTones: smoothTones, seamCells: cutSeams ? 2_000_000 : nil)
     }
 
     /// Photos taken beforehand, in their order, into one DNG at `url`: placed against each other without any motion
     /// (`Align.chain`), then refined, matched and merged as a panorama's frames. Each frame's `rotation` is ignored;
     /// its `lens` groups frames whose corners darken alike (the same camera and focal length).
     /// `orientation` is the result's (TIFF's, 1 upright); `smoothTones` adds the tone smoothing pass
-    /// (`Photometric.smoothed`).
+    /// (`Photometric.smoothed`); `cutSeams` takes each place from one photo, the seams cut where they agree
+    /// (`Seams`), on a grid of at most `seamCells` cells.
     public static func photos(_ frames: [Frame], to url: URL, date: Date, notes: [String] = [], make: String? = nil,
                               model: String = "Tonalite merge", orientation: UInt16 = 1, smoothTones: Bool = true,
-                              maxPixels: Int = 150_000_000,
+                              cutSeams: Bool = true, seamCells: Int = 2_000_000, maxPixels: Int = 150_000_000,
                               progress: @escaping (String, Double) -> Void = { _, _ in }) throws -> Outcome {
         guard frames.count >= 2 else { throw MosaicDNG.Failure.shape("a panorama needs two photos") }
         var frames = frames
@@ -68,7 +69,8 @@ public enum Merge {
             plan.orientation = orientation
             return plan
         }, root: nil, range: 2 * .pi / 180, url: url, date: ISO8601DateFormatter().string(from: date), notes: lines,
-           progress: progress, said: "placed", make: make, model: model, smoothTones: smoothTones)
+           progress: progress, said: "placed", make: make, model: model, smoothTones: smoothTones,
+           seamCells: cutSeams ? seamCells : nil)
     }
 
     /// The shot of several cameras in `folder` (Shot.swift) into `<its name>-merged.dng`: the main camera's frame in
@@ -147,7 +149,7 @@ public enum Merge {
     static func finish(_ frames: [Frame], reference: Float, plan makePlan: ([Frame]) -> Plan, root: Int?, range: Double,
                        url: URL, date: String, notes: [String], progress: @escaping (String, Double) -> Void,
                        said: String = "where the motion said", make: String? = "Apple", model: String = "iPhone",
-                       smoothTones: Bool = false) throws -> Outcome {
+                       smoothTones: Bool = false, seamCells: Int? = nil) throws -> Outcome {
         var frames = frames
         progress("Aligning", 0)
         let report = Align.refine(&frames, root: root, range: range)
@@ -158,6 +160,11 @@ public enum Merge {
             photometric = photometric.smoothed(frames)
         }
         let plan = makePlan(frames)
+        var seams: Seams?
+        if let seamCells {
+            progress("Cutting seams", 0)
+            seams = Seams.cut(frames, plan: plan, photometric: photometric, cells: seamCells) { progress("Cutting seams", $0) }
+        }
         progress("Merging", 0)
         var lines = notes
         lines.append(String(format: "aligned from %@: %@", frames[report.root].name,
@@ -172,10 +179,12 @@ public enum Merge {
             let most = photometric.tone.flatMap { $0 }.map { abs($0) }.max() ?? 0
             lines.append(String(format: "tones smoothed, at most %.2f stops", Double(most) / log(2)))
         }
+        if let seams { lines.append(seams.notes) }
         let formatter = ISO8601DateFormatter()
         let exifDate = formatter.date(from: date).map { Shot.exifDate($0, timeZone: .current) }
         let result = try Stitcher.render(frames, plan: plan, photometric: photometric, baselineExposure: reference, to: url,
-                                         make: make, model: model, dateTime: exifDate, notes: lines.joined(separator: "; ")) { progress("Merging", $0) }
+                                         make: make, model: model, dateTime: exifDate, notes: lines.joined(separator: "; "),
+                                         seams: seams) { progress("Merging", $0) }
         lines.append(String(format: "%d × %d, %@, %.1f %% unseen", result.width, result.height, result.projection.rawValue, result.empty * 100))
         return Outcome(url: url, result: result, notes: lines)
     }

@@ -6,7 +6,7 @@ and store the raw DNGs in the working folder for a high resolution and high bit 
 locked, or transitions between images need to get smoothed."
 
 Both are built: the exposure is held from the first frame (Hold, on by default), and the merge matches what still
-differs (each frame's gain, each lens's fall-off) and fades every seam.
+differs (each frame's gain, each lens's fall-off) and cuts its seams where the frames agree ("Seams").
 
 ## Taking one
 
@@ -175,7 +175,7 @@ into `Shots/merge-<time>/merged.dng`, which then opens in the editor. The engine
    the coarsest level, every turn that leaves a tenth of it overlapping, two pixels a step, rolled −4°, 0° or +4°;
    the three best then refined as a panorama's frames are, at every level. A photo whose best is under a correlation
    of 0.4 is put beside the one before, and the notes say so.
-4. Then as a panorama's frames: exposures matched, flat, cylinder or sphere, seams faded, one linear DNG with the
+4. Then as a panorama's frames: exposures matched, flat, cylinder or sphere, seams cut, one linear DNG with the
    camera named where all came from one (DNG's `Make`, `Model`), its notes saying where each photo went.
 
 Two options, on the sheet (the owner's request, 2026-12-13):
@@ -198,9 +198,107 @@ Two options, on the sheet (the owner's request, 2026-12-13):
   overlap they differ by 0.082 on average with gains alone, 0.021 smoothed. A camera panorama is smoothed too; a
   shot of three cameras is not (its lenses' differences are fitted as fall-off).
 
+- **Cut around moving things** (on unless turned off): seams cut where the photos agree instead of blending every
+  overlap ("Seams", below).
+
 On the Mac: four photos of the made-up world, 30° apart, no order known: placed within 0.1° and merged in 2.9 s,
 1.6 s of it placing. White balance is not matched between photos: each photo's own is kept, and the gains are
 luminance only; photos taken with one white balance (or a RAW's as shot) merge best.
+
+## Seams: cut around what moved
+
+The owner (2026-12-13), of the 39 photos of trees overhead merged on the phone: "It has a lot of ghosts of branches
+that have moved however. That set is extremely challenging. See if you can resolve it on the computer, sparing no
+compute." Blending every overlap, a branch the wind moved between two photos shows twice, each half-transparent.
+`Stitch/Seams.swift` (for photos merged and the camera's panoramas alike, `Merge.panorama`'s and `Merge.photos`'s
+`cutSeams`, on by default) instead gives each place of the merge to one photo, and cuts between photos where they agree, so
+that what moved is taken whole from one of them: graph-cut textures (Kwatra, Schödl, Essa, Turk, Bobick 2003), the
+minimum cut by Boykov and Kolmogorov's maximum flow (2004; `Stitch/MaxFlow.swift`, written from the paper, Int64
+capacities, checked against brute force on 300 random graphs).
+
+1. **The grid**: the merge's plan in cells of a few pixels (`seamCells`, 2 million cells by default, 8 million in
+   the runs below); each photo's look over the cells it covers: the log of its luminance (its exposure, fall-off and
+   smoothed tones taken out), how far in from its edges, and its fine **detail** (the mean size of the Laplacian of
+   its log luminance at its finest level, over the cell and two cells around).
+2. **The order**: the photo that overlaps the others most first, then each the photo overlapping those laid most.
+3. **Each photo cut against what is laid**: where it overlaps, a graph of the shared cells, the source keeping what
+   is laid, the sink taking this photo. Between neighbouring cells, the cost of a seam there: how far apart the two
+   photos are in log luminance at both cells (at most 1: a moved branch is as bad as can be wherever it is) plus a
+   floor of 0.02 (shorter seams). Each cell's own cost of either side: 0.05 × how near its photo's edge it is, and
+   0.1 for each unit of log detail the photo lacks against the other (at most 2 units): a shaken or out-of-focus
+   photo gives way to a sharp one where the seam allows. Cells beside the laid photo alone, or this photo alone,
+   pay the seam cost to leave them.
+4. **Softened**: each cell's share of each photo, the mean over the cells one around it of those given to that photo
+   (where it sees), up to four photos a cell; the render (`Stitcher.render`) takes a place from the photos the seams
+   give it, bilinear between cells, and from the old blend only where they give it to none that sees it.
+
+The tests (`StitchTests/SeamsTests`): a moved thing between two photos, blended, shows at 0.28 and 0.59 of its
+strength in the two places; cut, at 0.00 and 1.00 (no ghost). Two photos overlapping, one shaken (a 9-pixel smear):
+without the detail term, the sharp one is taken in about half the overlap (0.46, 0.54 the two ways round); with it,
+about 0.8 (the seam runs near the sharp photo's edge).
+
+### Placing photos read large (fixed 2026-12-13)
+
+Merged on the Mac "sparing no compute" (all 39 read at 56 % of their size, 600 million pixels), 17 of the 39 were
+found nowhere and the merge came apart, where the phone, at 25 %, had placed all but one. Not the rotation (honouring
+it, 14 failed). `Align.refine` climbed through a fixed list of angles, [a 48th of its range, 4 pixels, 1 pixel],
+skipping any not finer than the one before: a photo read at a quarter had a 48th of the range under a pixel, and
+climbed 4 pixels then 1; read at a half, the 48th was 1.3 pixels, the 4 was skipped, and its climbs began at its
+finest level, where a place the search found a few pixels off scores nothing in foliage (0.73 at the search, 0.05
+refined). Now the climbs start at the search's own step (half the range) or after the grid (half its step), each
+next half the one before, down to the picture's pixels: the same steps in angle however large the photos are read.
+And a photo is refined from the search's best six places, not three (one of the trees' was its fourth); one still
+found nowhere is searched again against every photo placed so far, six places each, the best twelve refined, and
+taken only at a correlation of 0.55 or more (more places tried are more chances of a false one: two photos turned a
+quarter, which no roll tried matches, were placed at 0.4 somewhere wrong). And the matching's largest level, when the
+photo is read larger than 1600 pixels, is now filtered by a tent twice the step wide rather than a box of the step,
+which aliased the needles (the refined correlations of 15 of the trees read at 40 % rose from 0.58–0.73 to
+0.61–0.75). On those 15: read at 40 %, 3 found nowhere before, none after; read at 18 %, none either way.
+
+On all 39 read at 56 % that still left one found nowhere and nine kept where the chain put them, a block of the
+merge misplaced, where read at 25 % all fitted. So a photo read larger than 1600 pixels is now **matched on its own
+smaller decode** (`PhotoMerge.matchEdge`, 1600 on the long side; `Frame.match(on:)`): placed, its exposure fitted and
+its seams cut on the size the matching was made for, and rendered from the large one. Each photo is decoded twice
+(the second small, quick).
+
+## Test sets
+
+`TestSets/` holds photos for the merge, as the merge reads them (Tonalité's linear DNG, half floats in Deflate
+tiles, at most 1008 pixels on the long side, each with its own orientation, maker, model, time to the sub-second and
+35 mm focal length), made by `RenderTests/TestSetTests.swift`'s `aTestSetIsMadeFromPhotos` (`MAKE_TEST_SET=<folder>
+MAKE_TEST_SET_OUT=TestSets/<name>`), and merged by `theTreesOverheadMergeWithEveryPhotoPlaced` (`MERGE_TEST_SETS=1`):
+
+- **`pano-trees`** (the owner's, 13 December 2026, 39 photos, 141 MB): pines overhead, from below, an iPhone 17 Pro
+  at 100 mm (35 mm equivalent; every photo's EXIF says so). Hard on purpose: needles and branches everywhere (all
+  texture, nothing to tell one place from another at a glance), branches moving in the wind between photos, the
+  phone's orientation flipping from 6 to 3 at IMG_4062 while the phone did not turn (pointed up, it can't tell),
+  exposures over about six stops (sky to shade), and five of the photos shaken (IMG_4074, 4039, 4045, 4036, 4073:
+  the least fine detail of the 39, by the mean Laplacian of their middles). Merged from the test set on the Mac
+  (ignoring rotation, smooth tones, seams cut): every photo placed, 3922 × 5770, in 211 s.
+
+The originals (48 MP DNGs, 2.4 GB) merged on the Mac, ignoring rotation, read at 56 % (600 million pixels), seams on
+8 million cells:
+
+| | Placed | Size | Time |
+|---|---|---|---|
+| Before (blended, 56 %) | 22 of 39, 17 found nowhere | 17050 × 8796, 68 % unseen | 6 min |
+| Climbs fixed, six places, retry, sharp seams | 38 of 39, a block misplaced | 10786 × 13906 | 7 min |
+| Matched on a smaller decode | **all 39** | **10078 × 14882**, 41 % unseen | 9.4 min (reading 3, placing 2.3, aligning 1.3, seams 0.2, merging 2.4) |
+
+![The trees overhead, 39 photos merged](images/pano-trees.jpg)
+
+The same places at full size (2000 × 1400 pixels of the merge each), the same placing, blended (left: seams off) and
+cut (right):
+
+![Blended and cut, where several photos overlap](images/pano-trees-seams-1.jpg)
+![Blended and cut, a branch that moved](images/pano-trees-seams-2.jpg)
+![Blended and cut, near a trunk](images/pano-trees-seams-3.jpg)
+
+Blended, the branches the wind moved show two and three times over, half-transparent, and the shaken photos' smear
+lies over the sharp ones; cut, each place is one photo, sharp where a sharp one sees it.
+
+Where a branch moved and the photos disagree all along the overlap, the cut still has to cross it and the branch
+steps at the seam (in the middle crop, lower right).
 
 ## Limits
 
@@ -211,11 +309,13 @@ luminance only; photos taken with one white balance (or a RAW's as shot) merge b
   may refuse more. Frames could be read in bands instead.
 - **The develop** is bilinear: soft beside the editor's. The merged DNG is what the editor grades; for its detail,
   the editor's own demosaic of each frame first (Core Image's `CIRAWFilter`) is the next step.
-- **Movement** between frames (people, water, leaves) is not handled: the frames blend where they overlap.
+- **Movement** between frames (people, water, leaves): cut around where the photos agree ("Seams"); where they
+  disagree everywhere (a whole tree swaying across the overlap), the cut takes the cheapest path through it and a
+  branch can still step at the seam. Within one photo, a shaken photo stays shaken where no other sees it.
 
 ## Next
 
 - The merge from the editor's own develop, frame by frame (detail and noise as the editor's).
-- Seams cut along the frames' quietest paths instead of blended, for things that moved.
+- The seams' costs on gradients as well as luminance, and a multi-band blend across them.
 - Depth for parallax on three-camera shots.
 - The phone's measurements of a real panorama: how far the motion's rotations are from the merge's.

@@ -30,15 +30,20 @@ public enum PhotoMerge {
             .map(\.element.0)
     }
 
+    /// The long side photos are matched at (placed, their exposures fitted, their seams cut): read larger, each is
+    /// also read this small for it.
+    public static let matchEdge = 1600
+
     /// Merges `sources`, in their order, into a DNG at `url`. All together decoded to at most `budget` pixels (each
     /// photo reduced alike): a merge's memory is about six bytes a pixel.
     ///
     /// `ignoreRotation`: each photo as its sensor read it, whatever way the phone said it was held. Pointed up at a
     /// tree or down at the ground, a phone can't tell which way is up, and the way it says can turn between two photos
     /// of one panorama while the phone did not. The result then shows the way most of the photos said.
-    /// `smoothTones`: the tone smoothing pass (`Photometric.smoothed`).
+    /// `smoothTones`: the tone smoothing pass (`Photometric.smoothed`). `cutSeams`: each place from one photo, the
+    /// seams cut where the photos agree (Stitch's `Seams`), on a grid of at most `seamCells` cells.
     public static func merge(_ sources: [Source], to url: URL, ignoreRotation: Bool = false, smoothTones: Bool = true,
-                             budget: Int = 120_000_000,
+                             cutSeams: Bool = true, seamCells: Int = 2_000_000, budget: Int = 120_000_000,
                              progress: @escaping (String, Double) -> Void = { _, _ in }) throws -> Merge.Outcome {
         guard sources.count >= 2 else { throw MosaicDNG.Failure.shape("a panorama needs two photos") }
         // Their sizes, for one reduction that fits them all.
@@ -77,7 +82,23 @@ public enum PhotoMerge {
             let halfDiagonal = (Double(picture.width * picture.width + picture.height * picture.height)).squareRoot() / 2
             let camera = Intrinsics(focal: halfDiagonal * f35 / 21.633, cx: Double(picture.width) / 2, cy: Double(picture.height) / 2)
             let lens = ((taken.camera ?? "").isEmpty ? "a camera" : taken.camera!) + String(format: " %.0f mm", f35)
-            frames.append(Frame(name: source.name, lens: lens, picture: picture, rotation: .identity, camera: camera))
+            var frame = Frame(name: source.name, lens: lens, picture: picture, rotation: .identity, camera: camera)
+            // Read larger than it is matched at: matched on its own smaller decode (`Frame.match(on:)`).
+            if longEdge > matchEdge {
+                var small: Picture.Builder?
+                var smallWidth = 0
+                try ImageDecoder.decodeRows(source.url, maxDimension: matchEdge, begin: { w, h in
+                    small = Picture.Builder(width: w, height: h)
+                    smallWidth = w
+                }) { y, rows, bytes in
+                    small?.add(rows: y, count: rows, rgbaHalf: bytes, bytesPerRow: smallWidth * 8)
+                }
+                if var s = small?.build() {
+                    if ignoreRotation { s = s.oriented(Picture.inverse(orientation(source.url))) }
+                    frame.match(on: s)
+                }
+            }
+            frames.append(frame)
         }
         notes.insert("from " + sources.map(\.name).joined(separator: ", ")
                      + (reduce < 1 ? String(format: ", read at %.0f %% of their size", reduce * 100) : ""), at: 0)
@@ -93,7 +114,7 @@ public enum PhotoMerge {
         }
         return try Merge.photos(frames, to: url, date: first ?? Date(), notes: notes, make: one ? cameras[0].make : nil,
                                 model: one ? (cameras[0].model ?? "Tonalite merge") : "Tonalite merge", orientation: shown,
-                                smoothTones: smoothTones, progress: progress)
+                                smoothTones: smoothTones, cutSeams: cutSeams, seamCells: seamCells, progress: progress)
     }
 
     /// A photo's orientation as stored (TIFF's, 1–8), 1 when it says none.
