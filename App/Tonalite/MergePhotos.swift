@@ -1,0 +1,244 @@
+// SPDX-License-Identifier: Apache-2.0
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+// A panorama from photos taken before (docs/PANORAMA.md, "From photos taken before"): photos chosen in Photos or in
+// Files, any camera's, placed by what they show and merged into one linear DNG (PhotoMerge), in a folder of its own
+// under Shots, then opened in the editor. The web editor has no merge: this is the phone's, as its camera is.
+
+import Library
+import PhotoMerge
+import PhotosUI
+import Stitch
+import SwiftUI
+import UniformTypeIdentifiers
+
+@MainActor @Observable
+final class MergePhotosModel {
+    /// The photos chosen, copied into `work`, in the order they will be merged.
+    private(set) var sources: [PhotoMerge.Source] = []
+    /// What is being done ("Reading the photos", "Placing", …) while a merge runs.
+    private(set) var merging: String?
+    private(set) var share = 0.0
+    /// Photos still being fetched from the library or Files.
+    private(set) var fetching = 0
+    var problem: String?
+    /// Each photo as its sensor read it, whatever way the phone said it was held (PhotoMerge.merge).
+    var ignoreRotation = false
+    /// The tone smoothing pass (Photometric.smoothed).
+    var smoothTones = true
+    /// Each place from one photo, the seams cut where the photos agree (Stitch's Seams): no ghosts of what moved.
+    var cutSeams = true
+    /// Where the chosen photos are copied while they are merged: gone when the sheet closes.
+    private let work = FileManager.default.temporaryDirectory.appendingPathComponent("merge-\(UUID().uuidString)", isDirectory: true)
+
+    init() { try? FileManager.default.createDirectory(at: work, withIntermediateDirectories: true) }
+
+    func discard() { try? FileManager.default.removeItem(at: work) }
+
+    func remove(_ source: PhotoMerge.Source) {
+        sources.removeAll { $0 == source }
+        try? FileManager.default.removeItem(at: source.url)
+    }
+
+    /// Photos chosen in the library: their originals (a RAW where there is one).
+    func add(_ items: [PhotosPickerItem]) {
+        let ids = items.compactMap(\.itemIdentifier)
+        if ids.count < items.count { problem = "Some of those photos aren't in your library." }
+        guard !ids.isEmpty else { return }
+        fetching += ids.count
+        Task {
+            let status = await PhotoLibrary.requestAccess()
+            guard status == .authorized || status == .limited else {
+                problem = PhotoLibraryError.notAuthorized.description
+                fetching -= ids.count
+                return
+            }
+            var added: [PhotoMerge.Source] = []
+            for id in ids {
+                do {
+                    let original = try await PhotoLibrary.original(localIdentifier: id)
+                    let kept = work.appendingPathComponent(UUID().uuidString).appendingPathExtension(original.url.pathExtension)
+                    try FileManager.default.moveItem(at: original.url, to: kept)
+                    added.append(PhotoMerge.Source(url: kept, name: original.filename))
+                } catch {
+                    problem = "A photo couldn't be read: \(error)"
+                }
+                fetching -= 1
+            }
+            await take(added)
+        }
+    }
+
+    /// Photos chosen in Files: copied, since Files lends them only for a moment.
+    func add(_ urls: [URL]) {
+        var added: [PhotoMerge.Source] = []
+        for url in urls {
+            let lent = url.startAccessingSecurityScopedResource()
+            defer { if lent { url.stopAccessingSecurityScopedResource() } }
+            let kept = work.appendingPathComponent(UUID().uuidString).appendingPathExtension(url.pathExtension)
+            do {
+                try FileManager.default.copyItem(at: url, to: kept)
+                added.append(PhotoMerge.Source(url: kept, name: url.lastPathComponent))
+            } catch {
+                problem = "\(url.lastPathComponent) couldn't be read: \(error.localizedDescription)"
+            }
+        }
+        Task { await take(added) }
+    }
+
+    /// Adds photos, then orders them all by when they were taken (where every one says).
+    private func take(_ added: [PhotoMerge.Source]) async {
+        let all = sources + added
+        sources = await Task.detached(priority: .userInitiated) { PhotoMerge.ordered(all) }.value
+    }
+
+    /// Merges the photos into Shots/merge-…/merged.dng; `done` gets the DNG.
+    func merge(done: @escaping (URL) -> Void) {
+        guard sources.count >= 2, merging == nil else { return }
+        merging = "Reading the photos"
+        share = 0
+        problem = nil
+        let folder = PhotoModel.newFolder(Date(), kind: "merge")
+        let url = folder.appendingPathComponent("merged.dng")
+        let sources = sources
+        let (ignoreRotation, smoothTones, cutSeams) = (self.ignoreRotation, self.smoothTones, self.cutSeams)
+        let progress = Self.progress(self)
+        Task {
+            do {
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                let out = try await Task.detached(priority: .userInitiated) {
+                    try PhotoMerge.merge(sources, to: url, ignoreRotation: ignoreRotation, smoothTones: smoothTones,
+                                         cutSeams: cutSeams, progress: progress)
+                }.value
+                Takes.shared.say("merge of photos: \(folder.lastPathComponent)/\(out.url.lastPathComponent); "
+                                 + out.notes.joined(separator: "; "))
+                merging = nil
+                done(out.url)
+            } catch {
+                try? FileManager.default.removeItem(at: folder)
+                problem = "The merge failed: " + (error as NSError).localizedDescription
+                merging = nil
+            }
+        }
+    }
+
+    nonisolated private static func progress(_ model: MergePhotosModel) -> @Sendable (String, Double) -> Void {
+        { [weak model] what, share in
+            Task { @MainActor in
+                guard let model, model.merging != nil else { return }
+                (model.merging, model.share) = (what, share)
+            }
+        }
+    }
+}
+
+struct MergePhotosView: View {
+    /// The merged DNG, to open in the editor.
+    let open: (URL) -> Void
+    @State private var model = MergePhotosModel()
+    @State private var choosing = false
+    @State private var picked: [PhotosPickerItem] = []
+    @State private var browsing = false
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    Text("Choose two or more photos that overlap, taken from one place while turning the camera. They are placed by what they show, their light matched, and merged into one DNG in Shots; then it opens here to edit.")
+                        .font(.subheadline).foregroundStyle(Color.fg2)
+                    HStack(spacing: 8) {
+                        button("From Photos", systemImage: "photo.on.rectangle") { choosing = true }
+                            .accessibilityIdentifier("merge.photos")
+                        button("From Files", systemImage: "folder") { browsing = true }
+                            .accessibilityIdentifier("merge.files")
+                    }
+                    .disabled(model.merging != nil)
+                }
+                .listRowBackground(Color.clear)
+                if !model.sources.isEmpty || model.fetching > 0 {
+                    Section(model.sources.count == 1 ? "1 photo" : "\(model.sources.count) photos") {
+                        ForEach(model.sources, id: \.url) { source in
+                            HStack {
+                                Text(source.name).font(.subheadline).foregroundStyle(Color.fg)
+                                    .lineLimit(1).truncationMode(.middle)
+                                Spacer()
+                                Button("Remove \(source.name)", systemImage: "minus.circle") { model.remove(source) }
+                                    .labelStyle(.iconOnly).foregroundStyle(Color.fg2)
+                                    .disabled(model.merging != nil)
+                            }
+                        }
+                        if model.fetching > 0 {
+                            HStack { ProgressView(); Text("Fetching \(model.fetching)").foregroundStyle(Color.fg2) }
+                        }
+                    }
+                }
+                Section {
+                    Toggle("Ignore each photo's rotation", isOn: $model.ignoreRotation)
+                        .accessibilityIdentifier("merge.ignoreRotation")
+                    Toggle("Smooth tones", isOn: $model.smoothTones)
+                        .accessibilityIdentifier("merge.smoothTones")
+                    Toggle("Cut around moving things", isOn: $model.cutSeams)
+                        .accessibilityIdentifier("merge.cutSeams")
+                } footer: {
+                    Text("Ignore rotation when the phone pointed up or down: it can't tell which way it is held there, and may say it turned between photos when it didn't. Smooth tones evens out the light where the photos meet, past what one brightness for each can. Cut around moving things takes each place from one photo, the seams where the photos agree, so that branches or people that moved don't show twice.")
+                }
+                .disabled(model.merging != nil)
+                Section {
+                    if let what = model.merging {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(what).font(.subheadline).foregroundStyle(Color.fg)
+                            ProgressView(value: model.share)
+                        }
+                        .accessibilityElement(children: .combine)
+                        .accessibilityIdentifier("merge.progress")
+                    } else {
+                        Button("Merge") {
+                            model.merge { url in
+                                dismiss()
+                                open(url)
+                            }
+                        }
+                        .disabled(model.sources.count < 2 || model.fetching > 0)
+                        .accessibilityIdentifier("merge.go")
+                    }
+                    if let problem = model.problem {
+                        Text(problem).font(.footnote).foregroundStyle(Color.fg2)
+                    }
+                } footer: {
+                    Text("Merged in the order they were taken, where every photo says when; otherwise as chosen.")
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background(Color.ground)
+            .navigationTitle("Merge photos")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Close") { dismiss() }.disabled(model.merging != nil)
+                }
+            }
+            .photosPicker(isPresented: $choosing, selection: $picked, matching: .images, photoLibrary: .shared())
+            .onChange(of: picked) { _, items in
+                guard !items.isEmpty else { return }
+                picked = []
+                model.add(items)
+            }
+            .fileImporter(isPresented: $browsing, allowedContentTypes: [.rawImage, .image], allowsMultipleSelection: true) { result in
+                if case .success(let urls) = result { model.add(urls) }
+            }
+        }
+        .interactiveDismissDisabled(model.merging != nil)
+        .onDisappear { model.discard() }
+    }
+
+    private func button(_ title: String, systemImage: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: systemImage)
+                .font(.subheadline.weight(.medium))
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .foregroundStyle(Color.ground)
+                .background(Color.fg, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+}

@@ -1,0 +1,110 @@
+// SPDX-License-Identifier: Apache-2.0
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+// The video editor's grading pass, end to end on the Mac's GPU: a grey HLG movie cut into two clips, the second graded
+// a stop brighter by the photo editor's develop, exported as HLG; the second clip's frames come out a stop brighter,
+// the first's as they were.
+
+#if canImport(Metal) && canImport(AVFoundation)
+import AVFoundation
+import CoreImage
+import Cut
+import Develop
+import Export
+import Foundation
+import Render
+import Testing
+
+/// A grey HLG movie, as the phone's develop writes them: `seconds` at 30 frames a second, HEVC Main 10, the grey
+/// `level` in linear Rec. 2020 (1 the reference white).
+private func greyMovie(_ url: URL, level: Float = 0.145, width: Int = 256, height: Int = 144, seconds: Int = 2) async throws {
+    let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
+    let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
+        AVVideoCodecKey: AVVideoCodecType.hevc, AVVideoWidthKey: width, AVVideoHeightKey: height,
+        AVVideoColorPropertiesKey: [
+            AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_2020,
+            AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_2100_HLG,
+            AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_2020,
+        ],
+    ])
+    let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
+        kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange,
+        kCVPixelBufferWidthKey as String: width, kCVPixelBufferHeightKey as String: height,
+    ])
+    writer.add(input)
+    writer.startWriting()
+    writer.startSession(atSourceTime: .zero)
+    let linear = CGColorSpace(name: CGColorSpace.extendedLinearITUR_2020)!
+    let context = CIContext(options: [.workingColorSpace: linear])
+    let grey = CIImage(color: CIColor(red: CGFloat(level), green: CGFloat(level), blue: CGFloat(level), colorSpace: linear)!)
+        .cropped(to: CGRect(x: 0, y: 0, width: width, height: height))
+    for n in 0..<(30 * seconds) {
+        while !input.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(5)) }
+        var pb: CVPixelBuffer?
+        CVPixelBufferPoolCreatePixelBuffer(nil, adaptor.pixelBufferPool!, &pb)
+        let buffer = try #require(pb)
+        CVBufferSetAttachment(buffer, kCVImageBufferColorPrimariesKey, kCVImageBufferColorPrimaries_ITU_R_2020, .shouldPropagate)
+        CVBufferSetAttachment(buffer, kCVImageBufferTransferFunctionKey, kCVImageBufferTransferFunction_ITU_R_2100_HLG, .shouldPropagate)
+        CVBufferSetAttachment(buffer, kCVImageBufferYCbCrMatrixKey, kCVImageBufferYCbCrMatrix_ITU_R_2020, .shouldPropagate)
+        context.render(grey, to: buffer, bounds: grey.extent, colorSpace: CGColorSpace(name: CGColorSpace.itur_2100_HLG)!)
+        adaptor.append(buffer, withPresentationTime: CMTime(value: CMTimeValue(n), timescale: 30))
+    }
+    input.markAsFinished()
+    await writer.finishWriting()
+}
+
+/// The mean of the frame at `seconds`, decoded as it is (no tone mapping, no conversion) and read by Core Image in linear Rec. 2020.
+private func mean(_ asset: AVAsset, at seconds: Double) async throws -> Double {
+    let track = try #require(try await asset.loadTracks(withMediaType: .video).first)
+    let reader = try AVAssetReader(asset: asset)
+    // As decoded, in YUV: a conversion to RGB here would apply HLG's system gamma (display light), which Core Image
+    // does not undo.
+    let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
+        kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange,
+    ])
+    reader.add(output)
+    reader.startReading()
+    var frame: CVPixelBuffer?
+    while let sample = output.copyNextSampleBuffer() {
+        frame = CMSampleBufferGetImageBuffer(sample)
+        if CMSampleBufferGetPresentationTimeStamp(sample).seconds >= seconds { break }
+    }
+    reader.cancelReading()
+    let ci = CIImage(cvPixelBuffer: try #require(frame))
+    let average = CIFilter(name: "CIAreaAverage", parameters: [kCIInputImageKey: ci, kCIInputExtentKey: CIVector(cgRect: ci.extent)])!
+    var px = [Float](repeating: 0, count: 4)
+    CIContext().render(average.outputImage!, toBitmap: &px, rowBytes: 16, bounds: CGRect(x: 0, y: 0, width: 1, height: 1),
+                       format: .RGBAf, colorSpace: CGColorSpace(name: CGColorSpace.extendedLinearITUR_2020))
+    return Double(px[0] + px[1] + px[2]) / 3
+}
+
+@Test func aGradedClipComesOutBrighterAndTheOtherAsItWas() async throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("storyline-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    let movie = dir.appendingPathComponent("grey.mov")
+    try await greyMovie(movie)
+    GradeCompositor.grader = try FrameGrader(gpu: GPU())
+    var project = Project.create(name: "Grey")
+    (project.width, project.height, project.fpsNum) = (256, 144, 30)
+    project.add(key: "grey", duration: 2)
+    project.trim(0, outS: 1, clipDuration: 2)
+    project.add(key: "grey", duration: 2)
+    project.trim(1, inS: 1, clipDuration: 2)
+    var brighter = EditRecipe()
+    brighter.exposure = 1
+    project.items[1].grade = brighter
+    let storyline = try await StorylineComposition.make(project, clips: ["grey": movie])
+    let out = dir.appendingPathComponent("out.mov")
+    try await storyline.export(to: out)
+    let exported = AVURLAsset(url: out)
+    let duration = try await exported.load(.duration).seconds
+    #expect(abs(duration - 2) < 0.1)
+    let source = try await mean(AVURLAsset(url: movie), at: 0.5)
+    let first = try await mean(exported, at: 0.5)
+    let second = try await mean(exported, at: 1.5)
+    #expect(abs(first - source) / source < 0.03, "ungraded: \(first) against \(source)")
+    #expect(abs(second / first - 2) < 0.15, "a stop brighter: \(second) against \(first)")
+    let tags = try await exported.loadTracks(withMediaType: .video).first?.load(.formatDescriptions).first
+        .flatMap { CMFormatDescriptionGetExtensions($0) as? [String: Any] }
+    #expect(tags?[kCVImageBufferTransferFunctionKey as String] as? String == kCVImageBufferTransferFunction_ITU_R_2100_HLG as String)
+}
+#endif

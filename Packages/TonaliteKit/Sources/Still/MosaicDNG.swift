@@ -4,8 +4,8 @@
 // white), its colour as the camera described the frame, a small preview, and the LiDAR's depth map in the same file.
 // Tonalité opens it as it opens any RAW, and so does any DNG reader (docs/PHOTO-MODE.md).
 //
-// Written from the DNG specification (1.5 for the depth map: NewSubfileType 8, PhotometricInterpretation 51177,
-// DepthFormat, DepthNear, DepthFar, DepthUnits, DepthMeasureType) and TIFF 6.0, as Tonalité's linear DNG writer is
+// Written from the DNG specification 1.7.1 (the depth map's, from 1.5: NewSubfileType 8, PhotometricInterpretation
+// 51177, DepthFormat, DepthNear, DepthFar, DepthUnits, DepthMeasureType), TIFF 6.0, TIFF/EP and EXIF 2.32, as Tonalité's linear DNG writer is
 // (tonality-editor, crates/raw/src/dng_write.rs, the owner's: its layout, directories first, then the pixels). Plain
 // Swift, so it is tested on Linux.
 //
@@ -19,7 +19,8 @@ import Foundation
 public struct DepthMap: Equatable, Sendable {
     public var width: Int
     public var height: Int
-    /// Row-major from the top left, metres; 0 or not finite where the scanner measured nothing.
+    /// Row-major from the top left, metres; 0 or not finite where the scanner measured nothing (the DNG gets an
+    /// estimate there: `filled`).
     public var metres: [Float]
 
     public init(width: Int, height: Int, metres: [Float]) {
@@ -56,6 +57,8 @@ public struct MosaicDNG: Sendable {
     public var software = "Tonalité"
     /// When it was taken, as EXIF writes it ("yyyy:MM:dd HH:mm:ss").
     public var dateTime: String?
+    /// How it was taken, for EXIF's own directory (other apps' info panels, the merge's focal length).
+    public var exif = Exif()
     public var depth: DepthMap?
     /// The preview's long edge, at most.
     public var previewEdge = 512
@@ -93,7 +96,9 @@ public struct MosaicDNG: Sendable {
         sensels.withUnsafeBufferPointer { p in
             for v in p { raw.append(UInt8(v & 0xFF)); raw.append(UInt8(v >> 8)) }
         }
-        let depthBytes = depth.flatMap { d in d.range.map { (d, $0, Self.depthSamples(d, $0)) } }
+        // DNG allows no holes in a depth map: where nothing was measured, an estimate (DepthRegister.swift). 0 is then
+        // DepthNear, the nearest depth, and 65535 DepthFar, the farthest.
+        let depthBytes = depth.flatMap { $0.filled() }.flatMap { d in d.range.map { r in (d, r, Self.depthSamples(d, r)) } }
 
         // IFD0: the preview, and what describes the whole photo.
         var ifd0: [TIFF.Entry] = [
@@ -113,15 +118,18 @@ public struct MosaicDNG: Sendable {
             .short(284, [1]),
             .ascii(305, software),
             .long(330, depthBytes == nil ? [0] : [0, 0]),  // SubIFDs, placed below
-            .bytes(50706, [1, 5, 0, 0]),
-            .bytes(50707, [1, 4, 0, 0]),
+            .bytes(50706, [1, 7, 1, 0]),           // DNGVersion: written to DNG 1.7.1.0
+            .bytes(50707, [1, 2, 0, 0]),           // DNGBackwardVersion: 1.2 for PreviewColorSpace (DNG 1.7.1, Appendix A)
             .ascii(50708, "\(make) \(model)"),
             .srational(50721, Self.inverse(cameraToXYZ).map(Double.init)),
             .rational(50728, asShotNeutral.map(Double.init)),
             .srational(50730, [Double(baselineExposure)]),
             .short(50778, [21]),                   // CalibrationIlluminant1: D65
-        ]
+            TIFF.Entry.previewSRGB,
+        ] + TIFF.Entry.resolution
         if let dateTime { ifd0.append(.ascii(306, dateTime)) }
+        let exifEntries = exif.entries(dateTime: dateTime)
+        if !exifEntries.isEmpty { ifd0.append(.long(34665, [0])) }   // ExifIFD, placed below
         if let (_, range, _) = depthBytes {
             ifd0 += [
                 .short(51177, [1]),                // DepthFormat: linear
@@ -154,7 +162,7 @@ public struct MosaicDNG: Sendable {
             .long(50717, [UInt32(white.rounded())]),
             .long(50719, [0, 0]),                  // DefaultCropOrigin: the whole open gate
             .long(50720, [UInt32(width), UInt32(height)]),
-        ]
+        ] + TIFF.Entry.resolution
 
         var ifds = [TIFF.IFD(entries: ifd0, pixels: preview.rgb), TIFF.IFD(entries: mosaic, pixels: raw)]
         if let (d, _, samples) = depthBytes {
@@ -170,23 +178,56 @@ public struct MosaicDNG: Sendable {
                 .long(278, [UInt32(d.height)]),
                 .long(279, [UInt32(samples.count)]),
                 .short(284, [1]),
-            ], pixels: samples))
+            ] + TIFF.Entry.resolution, pixels: samples))
         }
+        let subIFDs = ifds.count - 1
+        if !exifEntries.isEmpty { ifds.append(TIFF.IFD(entries: exifEntries, pixels: Data())) }
         return TIFF.file(ifds) { offsets in
-            // IFD0's SubIFDs: every directory after it.
-            [0: [.long(330, offsets.dropFirst().map(UInt32.init))]]
+            // IFD0's SubIFDs: the mosaic and the depth; then EXIF's directory, last.
+            var links: [TIFF.Entry] = [.long(330, offsets[1...subIFDs].map(UInt32.init))]
+            if !exifEntries.isEmpty { links.append(.long(34665, [UInt32(offsets[subIFDs + 1])])) }
+            return [0: links]
         }
     }
 
-    /// The depth as 16-bit samples, linear from `near` (0) to `far` (65535); nothing measured is 0.
+    /// EXIF's own directory: what the camera said of the exposure and the lens.
+    public struct Exif: Sendable, Equatable {
+        public var exposureSeconds: Double?
+        public var iso: Double?
+        public var focalLength: Double?
+        public var focalLength35: Double?
+
+        public init() {}
+
+        func entries(dateTime: String?) -> [TIFF.Entry] {
+            var e: [TIFF.Entry] = []
+            if let s = exposureSeconds, s > 0 { e.append(.rational(33434, [s])) }
+            if let iso, iso > 0 { e.append(.short(34855, [UInt16(min(iso, 65535).rounded())])) }
+            if !e.isEmpty || focalLength != nil || focalLength35 != nil, let dateTime { e.append(.ascii(36867, dateTime)) }
+            if let f = focalLength, f > 0 { e.append(.rational(37386, [f])) }
+            if let f = focalLength35, f > 0 { e.append(.short(41989, [UInt16(min(f, 65535).rounded())])) }
+            // ExifVersion, which EXIF 2.32 makes mandatory in its directory.
+            if !e.isEmpty { e.append(.undefined(36864, Array("0232".utf8))) }
+            return e
+        }
+    }
+
+    /// The depth (with no holes: `filled`) as 16-bit samples, linear from `near` (0) to `far` (65535).
     static func depthSamples(_ d: DepthMap, _ range: (near: Float, far: Float)) -> Data {
         var out = Data(capacity: d.metres.count * 2)
         let span = range.far - range.near
         for m in d.metres {
-            let v: UInt16 = m.isFinite && m > 0 ? UInt16(max(0, min(65535, ((m - range.near) / span * 65535).rounded()))) : 0
+            let v = UInt16(max(0, min(65535, ((m - range.near) / span * 65535).rounded())))
             out.append(UInt8(v & 0xFF)); out.append(UInt8(v >> 8))
         }
         return out
+    }
+
+    /// A small sRGB picture of it, `edge` pixels on the long side at most, as the sensor reads (not turned).
+    public func thumbnail(edge: Int) -> (width: Int, height: Int, rgb: Data) {
+        var d = self
+        d.previewEdge = edge
+        return d.previewPixels()
     }
 
     /// A small picture of the photo, for a file browser: each block's red, mean green and blue, at the camera's
@@ -221,7 +262,7 @@ public struct MosaicDNG: Sendable {
         return (pw, ph, Data(out))
     }
 
-    static func multiply(_ a: [Float], _ b: [Float]) -> [Float] {
+    public static func multiply(_ a: [Float], _ b: [Float]) -> [Float] {
         var out = [Float](repeating: 0, count: 9)
         for r in 0..<3 {
             for c in 0..<3 {
@@ -234,7 +275,7 @@ public struct MosaicDNG: Sendable {
     }
 
     /// The inverse of a 3 × 3 matrix: DNG's ColorMatrix goes from XYZ to the camera.
-    static func inverse(_ m: [Float]) -> [Float] {
+    public static func inverse(_ m: [Float]) -> [Float] {
         let (a, b, c, d, e, f, g, h, i) = (m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8])
         let det = a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g)
         guard abs(det) > 1e-12 else { return [1, 0, 0, 0, 1, 0, 0, 0, 1] }

@@ -12,8 +12,9 @@ Tonalité):
 
 - `<yyyyMMdd-HHmmss>-main.dng`: the main camera's frame, the sensor's whole mosaic as the camera gave it, and the
   LiDAR's depth map inside it.
-- `<yyyyMMdd-HHmmss>-ultraWide.dng`, `…-telephoto.dng`: with Three cameras, the other cameras' frames of the same
-  moment. The telephoto's is the detailed centre, the ultra wide's the context around it.
+- `<yyyyMMdd-HHmmss>-ultraWide.dng`, `…-telephoto.dng`: with Three cameras, the other cameras' frames, of the same
+  moment where the phone runs them together, else each just after (below, "On the iPhone 17 Pro"). The telephoto's
+  is the detailed centre, the ultra wide's the context around it.
 - `shot.json` (`Still/Shot.swift`): when, how the frames were matched in time (`single`, `synchronised` when every
   frame is within a millisecond of the main camera's, else `nearest`), and for each camera its frame's size and time,
   exposure, ISO, lens position, focal length, its intrinsic matrix for the frame, and where it sits against the main
@@ -31,19 +32,57 @@ Tonalité's own linear DNG writer (tonality-editor's `crates/raw/src/dng_write.r
   `CalibrationIlluminant1` D65; `AsShotNeutral` 1, 1, 1, as the frames come white-balanced; `BaselineExposure` =
   log₂ of the frame's gain, what the camera would multiply by for a normal exposure) and the orientation the phone
   was held in.
-- Sub-IFD 1: the mosaic, 16-bit, uncompressed, CFA BGGR, `BlackLevel` and `WhiteLevel` as the frame says.
+- Sub-IFD 1: the mosaic, 16-bit, uncompressed, CFA BGGR (`ShotWriter.pattern`), `BlackLevel` and `WhiteLevel` as the
+  frame says. No lens shading correction: 'btp2' is the sensor before it, and the ultra wide's corners are far darker
+  than its centre (a vignette opcode, measured per lens, is for later).
 - Sub-IFD 2 (the main camera's only): the depth map, 16-bit, `NewSubfileType` 8, `PhotometricInterpretation` Depth,
-  linear, metres, `DepthNear` and `DepthFar` its nearest and furthest, measured along the optical axis.
+  linear from `DepthNear` (0) to `DepthFar` (65535), metres, measured along the optical axis. As DNG asks, it sees
+  what the mosaic sees, pixel for pixel once scaled, and has no holes (`Still/DepthRegister.swift`): the LiDAR's
+  320 × 240 map, 4:3, is resampled through both cameras' intrinsics onto the mosaic's 4224 × 3024 view (335 × 240:
+  the mosaic sees a little more on each side than the depth camera), and what was not measured, there and at those
+  edges, is estimated from the measurements around it. `shot.json` keeps the depth as measured: its size and
+  intrinsics.
 
 Core Image's `CIRAWFilter` reads it (the tests decode a neutral grey and check it stays neutral), so it opens in the
 editor as any RAW does.
+
+### The specifications
+
+Both writers (this one and the merge's `Still/LinearDNG.swift`) follow the published specifications, and
+`Tests/StillTests/ConformanceTests.swift` reads every directory back against them:
+
+- **DNG 1.7.1** (Adobe; the PDF the owner gave, 2026-12-13): `DNGVersion` 1.7.1.0; `DNGBackwardVersion` the least
+  Appendix A allows: 1.2.0.0 for the camera's (`PreviewColorSpace`, sRGB on each RGB preview, needs 1.2, and depth
+  maps "should not increase" it), 1.4.0.0 for a merge's (floating-point samples and Deflate); `UniqueCameraModel`, `ColorMatrix1` and `Orientation` in IFD 0; the CFA image's `CFARepeatPatternDim`,
+  `CFAPattern`, `BlackLevel` and `WhiteLevel`; the depth map's tags in IFD 0, the map as above.
+- **TIFF 6.0**: directories with their tags in ascending order, every directory and every value of more than four
+  bytes on a word boundary, ASCII 7-bit and ended by a NUL, and every image's `XResolution`, `YResolution` and
+  `ResolutionUnit` (72 per inch: the file has no print size). Text outside ASCII is spelled in ASCII, not dropped:
+  "Tonalité" is written "Tonalite", "°" " deg", "→" "->".
+- **TIFF/EP** (ISO 12234-2): the CFA image's `CFARepeatPatternDim` and `CFAPattern`, `Make` and `Model` in IFD 0.
+- **EXIF 2.32** (CIPA DC-008): an Exif IFD, pointed at from IFD 0 (`ExifIFDPointer`; DNG prefers it to TIFF/EP's
+  tags in IFD 0), with `ExifVersion` "0232", the exposure time, ISO, the focal length and its 35 mm equivalent, and
+  when the shot was taken; a merge's, when its first frame or photo was taken.
+
+A merge of photos taken before names the camera they all came from (`Make`, `Model`), or none when they differ.
 
 ## The camera
 
 `Capture/StillCamera.swift`. Each camera runs its largest 'btp2' format, the same frames a take records, at the
 highest rate up to 30 they all hold; where the phone says three cameras cost too much (`hardwareCost`,
-`systemPressureCost`), a lower rate, then smaller formats for the ultra wide and telephoto, then the main camera alone,
-with a note. The shutter keeps the first frame each camera gives after it is pressed.
+`systemPressureCost`), a lower rate, then smaller formats for the ultra wide and telephoto, then for the main camera
+too, each try's formats and cost in the note. Where no 'btp2' format may run beside another camera at all:
+
+1. **Through the triple camera**, if it gives 'btp2': one session, the shutter switching lens by zoom (telephoto,
+   main, ultra wide), no fallback to another lens. The iPhone 17 Pro's triple camera has no 'btp2' format.
+2. **One after another, swapped in**: the main camera runs alone, and the shutter swaps each lens's input into the
+   running session in turn, **telephoto, main, ultra wide**, each lens's format set when the camera opened, all at
+   the exposure time, ISO and white the main camera had when the shutter was pressed (within what each holds). Then
+   the main camera back on its own exposure and white, and the depth. The full mosaic of every lens, not of one
+   moment. The
+shutter keeps the first frame each camera gives after it is pressed. With one camera, the exposure may stretch to
+1/15 s in the dark (the preview slows to 15 frames a second) rather than the ISO climbing; several cameras keep one
+fixed rate.
 
 The depth, the first way the phone allows:
 
@@ -53,26 +92,81 @@ The depth, the first way the phone allows:
 3. **Just after**: the LiDAR camera alone, the cameras' session stopped for it, a second or so after the frames
    (the scanner's fourth map is kept: the first are thin). For a still scene, the same depth.
 
-Which way each phone allows is what the first shots on the owner's iPhone will tell: the notes in `shot.json` say
-what was asked, what ran and why. The recorder found that the LiDAR camera sees through the main camera's lens
-(Recorder.swift, `lidarPlan`), so the third is expected with the main camera.
+The notes in `shot.json` say what was asked, what ran and why.
+
+### On the iPhone 17 Pro (2026-12-13, `App/TonaliteCrawl/PhotoOnPhone.swift`)
+
+The UI test shoots three times on the phone (main and depth; three cameras and depth; three cameras alone) and prints
+what each shot's notes say. What it found:
+
+- **Main camera**: 4224 × 3024 'btp2' at 30 a second (the binned open gate: no 48 MP 'btp2' format), the frame 10–33 ms
+  after the shutter. In a dim room, 1/15 s at ISO 1600–2500 with the 1/15 s floor; 1/30 s at ISO 3200 without.
+- **Depth**: just after (way 3), 320 × 240, about 0.6 s after the main camera's frame. The LiDAR camera gives no
+  'btp2' frames and runs beside none of the cameras in 'btp2'.
+- **Three cameras**: no 'btp2' format of any lens may run beside another camera (`isMultiCamSupported`: main 0 of 3,
+  ultra wide 0 of 2, telephoto 0 of 2), at any rate. The triple camera's photo output does give each lens's photo of
+  one moment (`isVirtualDeviceConstituentPhotoDeliverySupported`), but processed only: no Bayer RAW, no ProRAW for
+  them, and the triple camera has no 'btp2' format, so no switching by zoom either. So one after another, swapped
+  in: the telephoto's frame 0.47 s after the shutter, the main camera's 1.24 s, the ultra wide's 1.75 s, all three
+  within 1.2–1.3 s, each 4224 × 3024; a swap is 350–500 ms of it, the session reconnecting. (First tried: each lens
+  in a session of its own, started after the main camera's frame: 0.85 s and 1.55 s after it, 2.9 s with the depth.)
+- **One white for the three**: frames come white-balanced, and a lens just started has not found its white yet (its
+  first frames, read either way, gave the wall a colour the main camera's did not). So each lens holds the main
+  camera's white point at the shutter (`temperatureAndTintValues`, then that lens's own gains): 4931 K, tint 11 on
+  the test wall. Just after the depth's stop and start of the session the main camera's gains are 0 (no white yet):
+  the shutter waits up to half a second, else each lens finds its own, with a note.
+- **The ultra wide's and telephoto's pattern**: their frames say `ProResRAW_BayerPattern` 0, the main camera's 3. With
+  the white held, a white wall's red and blue over green: main (BGGR) 1.15 and 0.88, ultra wide read as RGGB 1.13 and
+  0.88, telephoto 1.04 and 0.89; read as BGGR they would be swapped. So 0 is RGGB, in the order of the names.
 
 The simulator has no camera: its shutter writes a made-up chart (`Still/TestChart.swift`: colour patches and a grey
 ramp, mosaicked as the phone's sensor is, the ultra wide's twice as wide and the telephoto's three times closer, a depth
 slope), so that dev/crawl takes a shot and opens it in the editor.
 
+## Exposure by hand
+
+`App/Tonalite/PhotoExposure.swift`, `StillCamera.expose` and `handExposure`. Two chips, Shutter and ISO, each opening
+its row of values (Final Cut Camera's two-tap menus); the chosen value tapped again is the camera's own again. The
+picture shows the exposure as it is set. A shutter alone keeps the light the camera's own exposure aimed at, by the
+ISO; an ISO alone by the shutter. "Aimed at": in the dark the camera's own exposure runs out of shutter and ISO and
+falls short, by `exposureTargetOffset` stops; the hand's exposure makes that up.
+
+## Long exposures
+
+A shutter longer than one frame may be (`StillCamera.longestFrame`: 1 s on the iPhone 17 Pro's 'btp2' formats) is a
+long exposure, marked ⧗ in the row: frames as long as they may be, at the ISO that gives the whole exposure its light
+(or the hand's), added sensel by sensel (`Still/Stack.swift`) until their times make the shutter. The focus and white
+are held meanwhile. The picture shows the sum growing brighter, a few times a second, with the seconds and frames so
+far; the shutter button, a stop square in a ring of the share done, stops it short, keeping what was added.
+
+The DNG is one mosaic: the frames' mean in 16 bits (black and white 16 times the sensor's; the four bits more are
+what averaging adds), and `BaselineExposure` the frame's gain plus log₂ of the frames, the sum's brightness.
+Highlights clip where each frame clipped, so a long exposure keeps them as one frame does. `shot.json` has the frames
+and each one's time (`frames`, `frameSeconds`; `exposureSeconds` their sum). Still is built with `-O` even in Debug:
+the sum runs over 12.8 million sensels a frame.
+
+On the iPhone 17 Pro (2026-12-13): 1/250 at ISO 400 exactly as asked; 2 s as two frames of 1 s; 8 s stopped at four
+frames written as a 4 s exposure. The first frame comes about 2 s after the shutter: the camera leaves out three
+while it changes to 1 s frames (the notes count them). No alignment yet: a tripod, or the phone set down.
+
 ## The screen
 
-`App/Tonalite/PhotoCamera.swift`. The picture, Three cameras and Depth (a chip lit is on; tapped again, off), the
-shutter, the last shot (tapped, its main DNG opens in the editor) and Video. A tap on the picture focuses and
-exposes there.
+`App/Tonalite/PhotoCamera.swift`. The picture, Panorama, Three cameras and Depth (a chip lit is on; tapped again,
+off), the shutter, the last shot (tapped, its main DNG opens in the editor, or its merge) and Video. A tap on the
+picture focuses and exposes there. A shot of three cameras, or a panorama, has **Merge** under the picture: one linear
+DNG of them all, beside them (docs/PANORAMA.md). Panorama lit, the lens chips, Hold and Auto, and the map: docs/PANORAMA.md.
 
 ## Next
 
-- **The first shots on the iPhone**, with the owner's go-ahead: which depth way, the formats and their cost, the
-  frames' spread in time, and the DNG in the editor against the same scene from the Camera app.
-- **The centre and its context**: the telephoto's frame placed in the ultra wide's with the intrinsics and `fromMain`,
-  then refined on the pictures themselves; a later step, in Tonalité's engine.
+- **Three cameras of one moment**: not in 'btp2' on this phone (above). The owner's wish (2026-12-13): of one moment,
+  else one after another as fast as can be, telephoto first, then main, then ultra wide: what is built.
+- **Faster still**: a swap is 350–500 ms. Shorter only if a later iOS lets 'btp2' run beside another camera, or the
+  triple camera give 'btp2'; the probe for the second runs on each open (the notes say).
+- **A colour chart** in daylight through each lens, the three DNGs side by side, and the DNG in the editor against the
+  same scene from the Camera app.
+- **The centre and its context**: built (docs/PANORAMA.md): the telephoto's frame placed in the ultra wide's with
+  the intrinsics and `fromMain`, then aligned on the pictures themselves, at the main lens's pixels. Parallax remains
+  for things near.
 - **Sending shots** to the paired server: the footage intake files into the videos folder; photos belong in the
   server's photos folder. Where they go is the owner's call, with tonality-editor (docs/ONE-SERVER.md).
 - **The shader comparison** (docs/ONE-APP.md, step 5b) on these DNGs: full-sensor frames, high resolution. The

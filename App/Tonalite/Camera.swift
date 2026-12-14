@@ -78,6 +78,10 @@ final class Takes: CameraHost, @unchecked Sendable {
         Task { await TakesModel.shared.sendIfAllowed() }
     }
 
+    /// The names of what the phone develops of a take (Capture's `MosaicDevelop.filmNames`): the video editor's
+    /// footage. Here so that the editor need not import Capture.
+    static var filmNames: [String] { MosaicDevelop.filmNames }
+
     /// One camera session at a time: what was said before it is let go.
     func beginSession() -> Int {
         lock.withLock { log = "" }
