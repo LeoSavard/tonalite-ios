@@ -36,7 +36,9 @@ audit.
 
 1. **Pages:** Home and Settings, upright and on their side; every choice in Settings, then back as it was; every
    glossary entry.
-2. **The camera:** Settings → Camera; the camera button held, then Photo (still to build: its page) and Video. The
+2. **The camera:** Settings → Camera; the camera button held, then Photo (Three cameras on, the shutter, which on the simulator
+   writes a made-up chart, and the shot opened in the editor) and Video; then Videos, the video editor, with
+   the take developed in Takes added to the storyline, chosen and played. The
    simulator has no camera, so video mode is a **stand-in camera** (`App/Tonalite/Camera.swift`, simulator builds
    only): it plays a recorded take and Record puts a copy of it where the camera puts a take, its movie named by the
    time, as if just recorded. `dev/crawl` makes that take on the Mac, a made-up scene in the iPhone's RAW frame format

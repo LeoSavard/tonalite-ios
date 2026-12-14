@@ -5,6 +5,8 @@
 #if canImport(Metal)
 @testable import Decode
 import Foundation
+import Still
+import Stitch
 import Testing
 
 @Suite("Linear DNGs")
@@ -44,6 +46,22 @@ struct LinearDNGTests {
         #expect(LinearDNG.baselineExposure(url) == 0.83)
         let negative = try dng(littleEndian: littleEndian, photometric: 34892, compression: 52546, baseline: (-1, 2))
         #expect(LinearDNG.baselineExposure(negative) == -0.5)
+    }
+
+    @Test("A merge's DNG keeps its own BaselineExposure: half floats in Deflate tiles, as Tonalité writes")
+    func merges() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("m-\(UUID().uuidString).dng")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let writer = try LinearDNGWriter(url: url, width: 300, height: 300, baselineExposure: 3.9)
+        let rows = [Float](repeating: 0.01, count: 300 * 300 * 3)
+        try rows.withUnsafeBufferPointer { try writer.append($0, rows: 300) }
+        try writer.finish()
+        #expect(abs((LinearDNG.baselineExposure(url) ?? 0) - 3.9) < 1e-6)
+    }
+
+    @Test("A camera's merge opens at the exposure the editor shows its frames at: the stand-in")
+    func mergesMatchTheEditor() {
+        #expect(Merge.editorExposure == Float(ImageDecoder.standInBaselineEV))
     }
 
     @Test("A mosaic DNG, a linear one stating none, or one out of range: Tonalité's stand-in instead")

@@ -24,7 +24,7 @@ SwiftUI.*
 
 | Web (`web/src/`) | iOS (`App/Tonalite/`) | State |
 |---|---|---|
-| `routes/+page.svelte` (Home: Recent, folders) | `HomeView.swift`, `RecentStore.swift` | Recent as a grid with each edit's thumbnail; open From Photos or From Files, two buttons (the owner, 2026-12-08). Missing: selecting several, batch copy and export. Folders are the Photos library and the Files app. |
+| `routes/+page.svelte` (Home: Recent, folders) | `PhotosPage.swift`, `RecentStore.swift` | Home → Photos (the phone's Home has two zones since 2026-12-13, `HomeView.swift`). Recent as a grid with each edit's thumbnail; open From Photos or From Files, two buttons (the owner, 2026-12-08). Missing: selecting several, batch copy and export. Folders are the Photos library and the Files app. |
 | Opening a file from a folder or from Immich | `SharedInbox.swift`, `EditorModel.receive`, `Decode/ReceivedFiles.swift` | The platform's stand-in: the share sheet. Another app (Immich's share menu, Files, Mail) shares a photo; Tonalité reads it by its content, keeps it by its hash, lists it in Recent, and Export makes the photo of it (DESIGN.md, "Photos from other apps"). |
 | `routes/settings/+page.svelte`, `lib/settings.ts` | `SettingsView.swift`, `AppSettings.swift` | Output space, clipping warnings, hand (left-handed on the left, right-handed on the right; on its side the tools follow the hand, the owner's note, 2026-12-08, made on the web too), then Your server. Missing: models, Immich (not on a phone). |
 | `lib/modules/devices/Devices.svelte` (the server's Settings → Devices) | `ServerSettings.swift`, `YourServer.swift`, TonaliteKit `Server` | The phone's half: the QR code's `tonalite://pair` link, or the address and code typed; the token in the Keychain; the server's state; unpair. |
@@ -63,9 +63,50 @@ SwiftUI.*
 
 | Swift | What | Notes |
 |---|---|---|
-| `Camera.swift` | The camera button on Recent, Photo and Video modes, Capture's `CameraHost` (where takes go, the session's log) | From Tonalité NLE's OpenGateLab (`OpenGateLabApp.swift`, `Lab.swift`). No web counterpart. Photo mode is still to build. |
+| `Camera.swift` | The camera button on Recent, Photo and Video modes, Capture's `CameraHost` (where takes go, the session's log) | From Tonalité NLE's OpenGateLab (`OpenGateLabApp.swift`, `Lab.swift`). No web counterpart. |
+| `PhotoCamera.swift` | Photo mode: the sensor's mosaic of one moment as a DNG, the LiDAR's depth inside, optionally three cameras at once; the last shot opens in the editor | No web counterpart (docs/PHOTO-MODE.md). Capture's `StillCamera`, Still's `ShotWriter`. Missing: sending shots to the server (where photos go is the owner's call). |
+| `PhotoExposure.swift` | Photo mode's Shutter and ISO, long exposures | No web counterpart (docs/PHOTO-MODE.md). |
+| `PhotoPanorama.swift` | The guided panorama: one lens, the phone's motion, the map of frames and targets, Hold and Auto; Merge (Stitch) | No web counterpart (docs/PANORAMA.md). Still's `PanoramaGuide`, `Panorama`; Stitch's `Merge`. |
+| `MergePhotos.swift` | Merge photos taken before: photos from Photos or Files placed by their pictures and merged into one DNG (PhotoMerge) | No web counterpart (docs/PANORAMA.md, "From photos taken before"). |
 | `TakesView.swift` | Takes: develop on the phone, send to your server, where each take and each of its files is; a take's page with Develop this take, Share and Save to Photos for what was developed, Send, Free up space (only once the server has checked the take) and Delete | From OpenGateLab's Takes, with Server's `FootageQueue`. The server's side is tonality-editor's `crates/api/src/footage.rs`. A send the person starts goes on in the background as a continued processing task; one the app starts by itself (the rules below) runs while the app is open. Missing: a background `URLSession`, for sends iOS lets run for hours. |
+| `HomeView.swift` | Home: two zones, Photos and Videos, each opening its page; Glossary, Settings, the camera button | The web editor's Home is the Photos page. The owner's layout (2026-12-13, "Two zones, then a page"). `HomeNavigation` keeps where Home got to while a photo is open. |
+| `VideosPage.swift` | Home → Videos: Takes, New timeline, the timelines and the clips, latest first; the camera in video mode | No web page of its own: the web NLE's project menu and footage list, as a phone's page (docs/VIDEO-EDITOR.md). |
+| `VideoLibrary.swift` | The timelines, the clips (takes' films, videos brought in from Photos or Files), the clips' edits | The web NLE keeps projects and footage on the server; these are the phone's. |
+| `VideoEditor.swift` | A timeline | Translated from Tonalité NLE's web editor (tonality-nle `crates/nle/web/index.html`, `app.js`; projects as `crates/nle/src/project.rs`): the viewer, Set in and Set out, Earlier, Remove, Later, the storyline with Play and Export, Exports. The phone's own: Add video (your clips, Photos, Files), Rename, Delete this timeline, Edit the clip (docs/VIDEO-EDITOR.md). Missing: the web's "The picture alone". |
+| `ClipEditor.swift` | A clip's own edit: Grade, Sound (level, mute), Steadying | No web counterpart (docs/VIDEO-EDITOR.md, "A clip's own edit"). Cut's `ClipEdit`, Export's `SteadyAnalysis`; a take of the camera steadied by its phone's motion (Cut's `MotionSteadying`, "Steadying by the phone's motion"): the server can read the same `motion.csv`, `frames.csv` and `stats.json`. |
 | `CameraSettingsView.swift` | Settings → Camera | From OpenGateLab's `Settings.swift`, the part a person sets; and sending by itself, off until turned on, on Wi-Fi by default (the owner's answer in tonality-nle's APP.md), or on Wi-Fi with the charger, or on any network. |
+
+## To bring to the web editor and the server (2026-12-13)
+
+What the phone gained on 13 December that the web editor or the server has no counterpart of yet, and where each is
+written down:
+
+- **Home in two zones** (`HomeView.swift`, `PhotosPage.swift`, `VideosPage.swift`): Photos (the web's Home: Open,
+  Recent, Merge photos) and Videos (Takes, New timeline, the timelines, the clips, Add videos from Takes, Photos or
+  Files); Glossary and Settings in Home's top bar; the camera button on Home and on each page. The map above.
+- **A clip's own edit** (docs/VIDEO-EDITOR.md, "A clip's own edit"): grade, sound level and mute, steadying, applied
+  wherever the clip is used. Kept as Cut's `ClipEdit` by clip key in `Documents/Clips/edits.json`: `grade` (a
+  recipe), `grade_from`, `volume_db`, `muted`, `steady` (`times`, `dx`, `dy`, `zoom`, and for a steadying by motion
+  `homographies` and `size`). The web NLE's project keeps a grade per storyline item; the phone moved it to the clip.
+- **Steadying by the phone's motion** (docs/VIDEO-EDITOR.md, "Steadying by the phone's motion"): a take's
+  `motion.csv`, `frames.csv` and `stats.json` (which the server already receives with a take) give each frame's turn;
+  `Cut/MotionSteadying.swift` is plain Swift, the server's Rust can follow it step for step. The camera ← phone axes
+  and the measured 0 ms offset are recorded there.
+- **Merges as bright as the editor shows their frames** (docs/PANORAMA.md, "The merge"): a merge's BaselineExposure
+  is the editor's stand-in reference (1.15) plus its headroom.
+- **Merge photos' options** (docs/PANORAMA.md, "From photos taken before"): Ignore each photo's rotation, Smooth tones,
+  Cut around moving things; and the placing fix for photos read large ("Placing photos read large"; only above twice `matchEdge`, for the phone's memory).
+- **Seams** (docs/PANORAMA.md, "Seams: cut around what moved"): graph cuts on a grid, with each photo's detail so that
+  a shaken photo gives way to a sharp one.
+- **The linear DNG writer** (`Still/LinearDNG.swift`) can carry a photo's own EXIF (sub-seconds, the 35 mm focal
+  length, a `UniqueCameraModel` other than "Tonalité merge") for the test sets; EXIF's tags in ascending order
+  (`ExifVersion` before `DateTimeOriginal`), as TIFF asks. Merges are written as before.
+- **Test sets** (docs/PANORAMA.md, "Test sets"): `TestSets/pano-trees`, 39 photos as the merge reads them, for the
+  server's merge to be checked against the same photos.
+
+The server took up the video side on 14 December (tonality-editor's docs/VIDEO.md): module `video` renders a clip
+through its own edit, and the phone can send it that work. What the app needs for it, and the phone's heavy work
+with no server route yet: docs/SERVER-OFFLOAD.md.
 
 ## Tools
 
