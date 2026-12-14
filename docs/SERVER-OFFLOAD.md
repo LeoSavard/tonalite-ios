@@ -15,6 +15,9 @@ A take's develop: the take's mosaic, sent as footage, developed on the server be
 A timeline's export: the phone's project, each clip with its own edit, exported into one movie (#50, module
 `video-editor`).
 
+Steadying: a clip's shaking measured on the server, by the take's motion or by the picture, and returned as the phone
+keeps it (#52, module `video-steady`); a render or an export through an edit with it, steadied.
+
 A clip's render: a film of a take the phone sent, rendered through the clip's own edit (its grade, its sound's level
 and mute, its length, a quarter turn) into a 10-bit HLG movie (AV1 in MP4, with AAC sound) at the take's size.
 
@@ -26,8 +29,9 @@ All the routes are under the devices prefix, with the phone's token (`Authorizat
 | GET | `/api/device/video/clips?day=…&take=…` | The take's films as clips. Each is the server's `Clip` (`key`, `name`, `duration`, `size`, `colour`, …) with `file`, its name in the take. A take's packed mosaic is not listed: it is not a clip until it is developed |
 | POST | `/api/device/video/clips/render` | `{ day, take, file, edit }`, or `{ key, edit }` with a key from the list: `202` with `{ jobId, file }`. `404` for a film the server hasn't got; `422` for an edit it can't render (below) |
 | POST | `/api/device/video/takes/develop` | `{ day, take, size: "full" \| "half", force }`: the take developed beside its mosaic. `202` with `{ jobId, file }`; `409` while the take is being developed, or where the server can't write in its folder; `404` without a videos folder (#47) |
-| POST | `/api/device/video/timelines/export` | `{ project, edits }`: `project` is the phone's `Project` as `ProjectStore` writes it, its items' `grade` translated into `EditParams`; `edits` is each clip's `ClipEdit` by key, as a render's `edit` (a `steady` is refused, `422`). `202` with `{ jobId, file }`; `404` for a clip the server hasn't got (#50) |
-| GET | `/api/device/video/jobs/{id}` | The job: `state` is `queued`, `running`, `done` or `failed`. While it runs, `stage` and `done` (0…1). When done, `file`, `bytes`, `width`, `height`, and for a develop `key`, the clip it made. When failed, `error`, a sentence to show |
+| POST | `/api/device/video/timelines/export` | `{ project, edits }`: `project` is the phone's `Project` as `ProjectStore` writes it, its items' `grade` translated into `EditParams`; `edits` is each clip's `ClipEdit` by key, as a render's `edit` (a `steady` refused, `422`, on a server without `video-steady`). `202` with `{ jobId, file }`; `404` for a clip the server hasn't got (#50) |
+| POST | `/api/device/video/clips/steady` | `{ day, take, file }` or `{ key }`: the clip's steadying measured on the server. `202` with `{ jobId }`; `404` for a film the server hasn't got. Done, the job's poll has `steady` (#52) |
+| GET | `/api/device/video/jobs/{id}` | The job: `state` is `queued`, `running`, `done` or `failed`. While it runs, `stage` and `done` (0…1). When done, `file`, `bytes`, `width`, `height`, for a develop `key`, the clip it made, and for a steadying `steady`. When failed, `error`, a sentence to show |
 | GET | `/api/device/video/jobs/{id}/file` | The movie or the developed film, served by ranges, as an attachment named `file` |
 
 `day` and `take` are those the phone sent the take's files with (`Footage.swift`, `FootagePath`): `day` is
@@ -44,7 +48,7 @@ without module `video`:
 "video": { "render": true, "develop": true, "steady": false, "timelines": true, "formats": false }
 ```
 
-Each is `true` only where the server does that work (`develop` from #47; `timelines` from #50, on a server built with `video-editor`). `Capabilities` (`Server/Server.swift`) needs the field:
+Each is `true` only where the server does that work (`develop` from #47; `timelines` from #50, on a server built with `video-editor`; `steady` from #52, with `video-steady`). `Capabilities` (`Server/Server.swift`) needs the field:
 
 ```swift
 /// The video work the server takes (tonality-editor's docs/VIDEO.md); missing from a server older than its #46.
@@ -71,7 +75,7 @@ identity:
 | `muted` | `muted` | The same |
 | `inS`, `outS` | — (a storyline item's in and out) | Seconds into the clip. Left out, the whole clip |
 | `turns` | — | Quarter turns clockwise, 0…3, on top of the film's own rotation. 0 for a take as recorded |
-| `steady` | `steady` | Not rendered yet. An edit with one is refused (`422`) until `video.steady` is true, never rendered unsteadied |
+| `steady` | `steady` | The same `Steadying`, field for field (`times`, `dx`, `dy`, `zoom`, `homographies`, `size`), applied to each frame before the grade as `VideoGrade` does. On a server without `video.steady`, an edit with one is refused (`422`), never rendered unsteadied |
 | — | `grade_from` | The phone's still, kept on the phone. Not sent: the grade is |
 
 The server's grade has every effect a photo has except the ML modules' (a model's mask, depth, haze): a grade with
@@ -129,6 +133,24 @@ lists), `VideoEditor`'s Export can offer *Export on your server*:
 The server also keeps timelines of its own (`/api/video/timelines`, the web's timeline page) in the same JSON; the
 phone doesn't need them to export.
 
+### Steadying on the server
+
+When `video.steady` is true and the clip is on the server, the clip editor's Steady can offer *Steady on your
+server* instead of reading every frame on the phone (`SteadyAnalysis.measure`):
+
+1. Send the take's `motion.csv`, `frames.csv` and `stats.json` with its films, as footage (`Footage.swift` already
+   sends a take's sidecars). With them, the server steadies by the phone's motion, as `Steadying.from(motion:…)`;
+   without them, by the picture. A take is read from its own folder on the server, even where the same film is also
+   in another of its folders.
+2. `POST …/clips/steady` with the take's `day`, `take` and `file` (or the clip's `key`), and poll the job as a
+   render's.
+3. Done, keep `steady` in the clip's edit (`ClipEditStore`), as the phone's own measuring would. It decodes as the
+   phone's `Steadying`, so the phone's own export applies it too.
+
+By the picture, the server matches frames by phase correlation to a share of a pixel, where Vision's registration
+finds whole pixels: its shifts are finer than the phone's, never coarser. By the motion it is the phone's code,
+ported with its tests.
+
 ### A defect in the phone's full-size develop
 
 Porting the take develop to the server found that the phone's full-size kernels, `rcd_conv_tile` and
@@ -144,7 +166,6 @@ What the phone computes that the server can't yet take. Each has a planned route
 
 | The phone's work | Where | The server's route, planned | The server's step |
 |---|---|---|---|
-| **Steadying**: by the picture (shifts by phase correlation), and by the phone's motion (homographies from `motion.csv`, `frames.csv`, `stats.json`) | `Export/SteadyAnalysis.swift`, `Cut/MotionSteadying.swift` | `POST /api/device/video/clips/steady`: the clip's `Steadying` measured there, returned as the phone keeps it; then `steady` rendered in a clip's render. Capability `video.steady` | VIDEO.md step 7, module `video-steady` |
 | **HEVC and other formats** of an export | `Export/Exporter.swift` | A clip's render and a timeline's export take a format. Capability `video.formats` | VIDEO.md step 8, module `video-formats` |
 | **Model masks**: the sky for any camera, hair, depth, skin, hair and clothes | `Masks/SkyMatte.swift` (an iPhone photo's own mattes); Vision | Claims, uploads and masks (DESIGN.md, "Helper mode") | DEVICES.md step 2 |
 | **Full-resolution exports and batches** of a photo | `Export/Exporter.swift`, `ExportSheet.swift` | Exports from an edit, then batches | DEVICES.md step 3 |
