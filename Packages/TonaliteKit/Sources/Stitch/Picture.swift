@@ -52,7 +52,7 @@ public struct Picture: Sendable {
         var out = [UInt16](repeating: 0, count: rgb.count)
         rgb.withUnsafeBufferPointer { s in
             out.withUnsafeMutableBufferPointer { o in
-                DispatchQueue.concurrentPerform(iterations: oh) { y in
+                parallelFor(oh) { y in
                     for x in 0..<ow {
                         let (sx, sy) = from(x, y)
                         let i = (sy * w + sx) * 3, j = (y * ow + x) * 3
@@ -109,7 +109,7 @@ public struct Picture: Sendable {
         public mutating func add(rows y: Int, count: Int, rgbaHalf bytes: UnsafeRawBufferPointer, bytesPerRow: Int) {
             let w = width, k = scale
             rgb.withUnsafeMutableBufferPointer { o in
-                DispatchQueue.concurrentPerform(iterations: count) { r in
+                parallelFor(count) { r in
                     let row = bytes.baseAddress!.advanced(by: r * bytesPerRow).assumingMemoryBound(to: UInt16.self)
                     let out = (y + r) * w * 3
                     for x in 0..<w {
@@ -159,7 +159,7 @@ public struct Picture: Sendable {
         }
         dng.sensels.withUnsafeBufferPointer { s in
             out.withUnsafeMutableBufferPointer { o in
-                DispatchQueue.concurrentPerform(iterations: h) { y in
+                parallelFor(h) { y in
                     for x in 0..<w {
                         let phase = (y % 2) * 2 + x % 2
                         var cam: (Float, Float, Float) = (0, 0, 0)
@@ -221,7 +221,7 @@ public struct Luminance: Sendable {
                 // fine texture (pine needles), and a picture read large then matched no better than chance.
                 let reach = f == 1 ? 0 : f / 2
                 let weights = (-reach..<(f + reach)).map { d in Float(max(0, 1 - abs(Double(d) + 0.5 - Double(f) / 2) / Double(f))) }
-                DispatchQueue.concurrentPerform(iterations: h) { y in
+                parallelFor(h) { y in
                     for x in 0..<w {
                         var sum: Float = 0, total: Float = 0
                         for (a, wy) in weights.enumerated() {

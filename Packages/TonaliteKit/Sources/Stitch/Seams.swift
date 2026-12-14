@@ -75,7 +75,7 @@ public struct Seams: Sendable {
         // Each frame's look, over the cells its outline covers.
         var looks = [Look](repeating: Look(), count: frames.count)
         looks.withUnsafeMutableBufferPointer { out in
-            DispatchQueue.concurrentPerform(iterations: frames.count) { i in
+            parallelFor(frames.count) { i in
                 out[i] = Self.look(frames[i], i, plan: plan, cell: cell, gw: gw, gh: gh, photometric: photometric)
             }
         }
@@ -183,7 +183,7 @@ public struct Seams: Sendable {
         var softShares = [Float](repeating: 0, count: gw * gh * kept)
         softFrames.withUnsafeMutableBufferPointer { sf in
             softShares.withUnsafeMutableBufferPointer { ss in
-                DispatchQueue.concurrentPerform(iterations: gh) { y in
+                parallelFor(gh) { y in
                     var counts: [Int16: Float] = [:]
                     for x in 0..<gw {
                         counts.removeAll(keepingCapacity: true)
