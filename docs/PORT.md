@@ -95,7 +95,7 @@ written down:
 - **Merges as bright as the editor shows their frames** (docs/PANORAMA.md, "The merge"): a merge's BaselineExposure
   is the editor's stand-in reference (1.15) plus its headroom.
 - **Merge photos' options** (docs/PANORAMA.md, "From photos taken before"): Ignore each photo's rotation, Smooth tones,
-  Cut around moving things; and the placing fix for photos read large ("Placing photos read large").
+  Cut around moving things; and the placing fix for photos read large ("Placing photos read large"; only above twice `matchEdge`, for the phone's memory).
 - **Seams** (docs/PANORAMA.md, "Seams: cut around what moved"): graph cuts on a grid, with each photo's detail so that
   a shaken photo gives way to a sharp one.
 - **The linear DNG writer** (`Still/LinearDNG.swift`) can carry a photo's own EXIF (sub-seconds, the 35 mm focal

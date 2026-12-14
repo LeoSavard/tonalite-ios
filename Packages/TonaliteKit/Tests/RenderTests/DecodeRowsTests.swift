@@ -81,6 +81,19 @@ func photosFromAnywhereMerge() throws {
     print(String(format: "wrote %@ in %.1f s", out.path, Date().timeIntervalSince(start)))
 }
 
+/// A merge read at the phone's budget is read once: 39 photos of 48 MP in 120 million pixels come out about 2016 px
+/// long, and reading each again at `matchEdge` crashed the phone out of memory (2026-12-13, 23:08). Read more than
+/// twice as large (the Mac's 56 %, 4516 px), each is read small too, to be placed.
+@Test func aMergeReadAtThePhonesBudgetIsReadOnce() {
+    let (width, height) = (8064, 6048)    // 48 MP
+    let reduce = (120_000_000 / Double(width * height * 39)).squareRoot()
+    let longEdge = Int((Double(width) * reduce).rounded())
+    #expect(longEdge > PhotoMerge.matchEdge)
+    #expect(!PhotoMerge.readsSmallToMatch(longEdge: longEdge))
+    #expect(PhotoMerge.readsSmallToMatch(longEdge: 4516))
+    #expect(!PhotoMerge.readsSmallToMatch(longEdge: 2 * PhotoMerge.matchEdge))
+}
+
 /// Pointed up, a phone can't tell which way it is held: half the photos say it turned a quarter while it did not.
 /// Ignoring their rotation, all are placed, and the result shows the way the first said.
 @Test func photosWhoseRotationTurnedMidwayArePlacedIgnoringIt() throws {

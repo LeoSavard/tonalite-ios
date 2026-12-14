@@ -256,10 +256,19 @@ which aliased the needles (the refined correlations of 15 of the trees read at 4
 0.61–0.75). On those 15: read at 40 %, 3 found nowhere before, none after; read at 18 %, none either way.
 
 On all 39 read at 56 % that still left one found nowhere and nine kept where the chain put them, a block of the
-merge misplaced, where read at 25 % all fitted. So a photo read larger than 1600 pixels is now **matched on its own
-smaller decode** (`PhotoMerge.matchEdge`, 1600 on the long side; `Frame.match(on:)`): placed, its exposure fitted and
-its seams cut on the size the matching was made for, and rendered from the large one. Each photo is decoded twice
-(the second small, quick).
+merge misplaced, where read at 25 % all fitted. So a photo read more than twice 1600 pixels is now **matched on its
+own smaller decode** (`PhotoMerge.matchEdge`, 1600 on the long side; `Frame.match(on:)`): placed, its exposure fitted
+and its seams cut on the size the matching was made for, and rendered from the large one. Such a photo is decoded
+twice (the second small, quick).
+
+At first this was any photo read larger than 1600 pixels. On the phone (its budget of 120 million pixels, the trees'
+48 MP photos read at 25 %, about 2016 px long) that read every photo twice and kept levels up to 1600 px rather than
+1008, about 240 MB more across 39 photos, and the merge ran out of memory while reading them (crash of 2026-12-13,
+23:08, twice: `swift_abortAllocationFailure` in `Picture.oriented`). Read under twice `matchEdge`, a photo's levels
+start from it halved (1008 px here, near the size matching was made for) and it is read once
+(`PhotoMerge.readsSmallToMatch`, tested by `aMergeReadAtThePhonesBudgetIsReadOnce`). The trees at the phone's budget
+on the Mac, before and after: all 39 placed either way, the same layout (7762 × 11464 and 7860 × 11492), 401 s and
+314 s.
 
 ## Test sets
 

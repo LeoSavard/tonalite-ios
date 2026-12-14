@@ -30,9 +30,15 @@ public enum PhotoMerge {
             .map(\.element.0)
     }
 
-    /// The long side photos are matched at (placed, their exposures fitted, their seams cut): read larger, each is
-    /// also read this small for it.
+    /// The long side photos are matched at (placed, their exposures fitted, their seams cut): read more than twice
+    /// as large, each is also read this small for it.
     public static let matchEdge = 1600
+
+    /// Whether a photo read with `longEdge` on its long side is also read at `matchEdge` to be matched on. Only where
+    /// read more than twice as large: the trees' 39 photos at the phone's budget (about 2016 px) read twice crashed
+    /// the phone out of memory (2026-12-13, 23:08), and matched on their own levels (made from the picture halved,
+    /// 1008 px) all are placed alike.
+    public static func readsSmallToMatch(longEdge: Int) -> Bool { longEdge > 2 * matchEdge }
 
     /// Merges `sources`, in their order, into a DNG at `url`. All together decoded to at most `budget` pixels (each
     /// photo reduced alike): a merge's memory is about six bytes a pixel.
@@ -83,8 +89,8 @@ public enum PhotoMerge {
             let camera = Intrinsics(focal: halfDiagonal * f35 / 21.633, cx: Double(picture.width) / 2, cy: Double(picture.height) / 2)
             let lens = ((taken.camera ?? "").isEmpty ? "a camera" : taken.camera!) + String(format: " %.0f mm", f35)
             var frame = Frame(name: source.name, lens: lens, picture: picture, rotation: .identity, camera: camera)
-            // Read larger than it is matched at: matched on its own smaller decode (`Frame.match(on:)`).
-            if longEdge > matchEdge {
+            // Read far larger than it is matched at: matched on its own smaller decode (`Frame.match(on:)`).
+            if readsSmallToMatch(longEdge: longEdge) {
                 var small: Picture.Builder?
                 var smallWidth = 0
                 try ImageDecoder.decodeRows(source.url, maxDimension: matchEdge, begin: { w, h in
