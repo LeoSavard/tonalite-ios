@@ -11,12 +11,13 @@ import SwiftUI
 
 /// One entry of the tool strip, in the order a photo is usually worked on (Tonalité's).
 enum ToolGroup: String, CaseIterable, Identifiable {
-    case rendering, light, colour, effects, history
+    case crop, rendering, light, colour, effects, history
 
     var id: Self { self }
 
     var label: String {
         switch self {
+        case .crop: "Crop"
         case .rendering: "Rendering"
         case .light: "Light"
         case .colour: "Colour"
@@ -27,6 +28,7 @@ enum ToolGroup: String, CaseIterable, Identifiable {
 
     var symbol: String {
         switch self {
+        case .crop: "crop"
         case .rendering: "square.grid.3x3.topleft.filled"
         case .light: "sun.max"
         case .colour: "circle.hexagongrid"
@@ -37,6 +39,7 @@ enum ToolGroup: String, CaseIterable, Identifiable {
 
     var tools: [Tool] {
         switch self {
+        case .crop: [.crop]
         case .rendering: [.rendering]
         case .light: [.light, .curve]
         case .colour: [.whiteBalance, .mixer, .grading]
@@ -48,7 +51,7 @@ enum ToolGroup: String, CaseIterable, Identifiable {
 
 /// One tool: a tab of its group.
 enum Tool: String, CaseIterable, Identifiable {
-    case rendering, light, curve, whiteBalance, mixer, grading, film, history
+    case crop, rendering, light, curve, whiteBalance, mixer, grading, film, history
 
     var id: Self { self }
 
@@ -56,6 +59,7 @@ enum Tool: String, CaseIterable, Identifiable {
     /// with its film module (`FILM_LABEL`).
     var label: String {
         switch self {
+        case .crop: "Crop and straighten"
         case .rendering: "Tone rendering"
         case .light: "Light"
         case .curve: "Curve"

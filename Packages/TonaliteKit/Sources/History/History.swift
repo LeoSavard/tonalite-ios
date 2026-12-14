@@ -206,10 +206,11 @@ public struct History: Codable, Sendable, Equatable {
 /// the colour, black and white with film and grain, or the tone rendering (Tonalité's `SECTIONS`,
 /// web/src/lib/state/edit-view.ts).
 public enum VersionSection: String, CaseIterable, Sendable {
-    case light, colour, film, rendering
+    case geometry, light, colour, film, rendering
 
     public var label: String {
         switch self {
+        case .geometry: "Crop and straighten"
         case .light: "Light"
         case .colour: "Colour"
         case .film: "Black & white, film, grain"
@@ -219,6 +220,8 @@ public enum VersionSection: String, CaseIterable, Sendable {
 
     public func copy(from source: EditRecipe, into target: inout EditRecipe) {
         switch self {
+        case .geometry:
+            target.geometry = source.geometry
         case .light:
             target.cameraToneMap = source.cameraToneMap
             target.exposure = source.exposure
@@ -278,6 +281,9 @@ public enum Setting {
             if x != y { out.append(Difference(setting: setting, text: "\(label) \(format(y))")) }
         }
         let plain = { (v: Double) in signed(v, decimals: 0) }
+        for text in geometryWords(from: a.geometry ?? Geometry(), to: b.geometry ?? Geometry()) {
+            out.append(Difference(setting: "geometry", text: text))
+        }
         if a.cameraToneMap != b.cameraToneMap {
             out.append(Difference(setting: "cameraToneMap", text: "ProRAW tone map \(b.cameraToneMap ? "on" : "off")"))
         }
@@ -352,6 +358,25 @@ public enum Setting {
             number("film.amount", "Film", x.amount, y.amount) { "\(Int($0.rounded())) %" }
             number("film.interlayer", "Interlayer effects", x.interlayer, y.interlayer) { "\(Int($0.rounded()))" }
         }
+        return out
+    }
+
+    /// "Straightened +2.5°", "Cropped", "Turned": what a geometry change did, in the crop tool's words (the web's
+    /// `describeGeometry`, edit-view.ts). Crop, straighten and keystone are one setting, as the server's history
+    /// groups them.
+    static func geometryWords(from a: Geometry, to b: Geometry) -> [String] {
+        var out: [String] = []
+        if b.isIdentity && !a.isIdentity { return ["Crop and straighten reset"] }
+        if a.rotate % 4 != b.rotate % 4 { out.append("Turned") }
+        if a.flip != b.flip { out.append(b.flip ? "Mirrored" : "Mirroring undone") }
+        if a.angle != b.angle { out.append("Straightened \(signed(b.angle, decimals: 1))°") }
+        if a.vertical != b.vertical { out.append("Vertical \(signed(b.vertical, decimals: 0))") }
+        if a.horizontal != b.horizontal { out.append("Horizontal \(signed(b.horizontal, decimals: 0))") }
+        if a.aspect != b.aspect { out.append("Aspect \(signed(b.aspect, decimals: 0))") }
+        let (ca, cb) = (a.crop, b.crop)
+        let moved = abs(ca.left - cb.left) + abs(ca.top - cb.top) + abs(ca.right - cb.right) + abs(ca.bottom - cb.bottom) > 1e-6
+        // Straightening resizes the crop by itself; only a crop nobody else explains is "Cropped".
+        if moved && out.isEmpty { out.append("Cropped") }
         return out
     }
 

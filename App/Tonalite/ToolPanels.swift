@@ -14,6 +14,7 @@ struct ToolPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             switch tool {
+            case .crop: CropPanel(model: model)
             case .rendering: RenderingPanel(model: model)
             case .curve: CurvePanel(model: model)
             case .mixer: MixerPanel(model: model)

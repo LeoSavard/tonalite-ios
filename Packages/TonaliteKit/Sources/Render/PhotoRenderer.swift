@@ -23,6 +23,7 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
     private let localMapKernel: LocalMapKernel
     private let densityKernel: DensityMapKernel
     private let present: PresentKernel
+    private let warp: WarpKernel
     private let histogramKernel: HistogramKernel
     private let histogramBuffer: MTLBuffer?
     /// A histogram is being read back; a newer draw asks for another when it arrives.
@@ -49,6 +50,10 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
     public var isRAW = false { didSet { view?.requestDraw() } }
     /// The edit being shown.
     public var recipe = EditRecipe() { didSet { view?.requestDraw() } }
+    /// The crop, straighten, keystone and turns the view shows (`Geometry`): the shown edit's, or in the crop tool
+    /// the whole picture around the crop. Nil shows the picture as developed. The map it makes is applied by the
+    /// present pass, as Tonalité's view pass applies it, so the developed texture is never resampled on the way.
+    public var geometry: Geometry? { didSet { if geometry != oldValue { view?.requestDraw() } } }
     /// Another version, left of a vertical line `at` this share of the view's width; the edit is right of it.
     public var split: (recipe: EditRecipe, at: Double)? { didSet { view?.requestDraw() } }
     /// Whether the image is developed with the recipe; off, it is shown as it is (a rendering already).
@@ -58,8 +63,22 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
     public var background = SIMD3<Float>(repeating: 0.0423) { didSet { view?.requestDraw() } }
     /// Zoom and pan, in the view's points (Tonalité's viewport): fit by default.
     public var viewport = Viewport.fit { didSet { if viewport != oldValue { view?.requestDraw() } } }
-    /// The decoded photo's size in pixels: what the viewport places.
+    /// The decoded photo's size in pixels: the picture, before any crop.
     public var imageSize: CGSize? { image.map { CGSize(width: $0.width, height: $0.height) } }
+    /// What is shown, in pixels: the geometry's output, or the picture without one. What the viewport places.
+    public var shownSize: CGSize? {
+        guard let image else { return nil }
+        if let geometry, !geometry.isIdentity {
+            let s = geometry.outputSize(SIMD2(image.width, image.height))
+            return CGSize(width: s.x, height: s.y)
+        }
+        return CGSize(width: image.width, height: image.height)
+    }
+    /// Output (0…1) → the developed texture's uv, for the present pass.
+    private var shownMap: Matrix3 {
+        guard let image, let geometry, !geometry.isIdentity else { return .identity }
+        return geometry.toPicture(Double(image.width) / Double(max(1, image.height)))
+    }
     /// Show each image pixel as a sharp square when the image is enlarged (the loupe), rather than smoothed.
     public var pixelated = false { didSet { view?.requestDraw() } }
     /// Mark pixels at the screen's white (red) and at black (blue).
@@ -87,6 +106,7 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
         localMapKernel = try LocalMapKernel(gpu: gpu)
         densityKernel = try DensityMapKernel(gpu: gpu)
         present = try PresentKernel(gpu: gpu)
+        warp = try WarpKernel(gpu: gpu)
         histogramKernel = try HistogramKernel(gpu: gpu)
         histogramBuffer = histogramKernel.makeBuffer()
     }
@@ -166,8 +186,9 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
             let perPoint = view.bounds.width > 0 ? Double(target.width) / view.bounds.width : 1
             let zoomed = Viewport(zoom: viewport.zoom, panX: viewport.panX * perPoint, panY: viewport.panY * perPoint)
             let placement = zoomed.placement(
-                of: CGSize(width: image.width, height: image.height),
+                of: shownSize ?? CGSize(width: image.width, height: image.height),
                 in: CGSize(width: target.width, height: target.height)).rect
+            let map = shownMap
             let levels = HistogramKernel.thresholds(headroom: headroom)
             let clip = Clipping(
                 high: showClipping.high, low: showClipping.low, highLevel: levels.high, lowLevel: levels.low)
@@ -176,13 +197,13 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
                 develop(split.recipe, into: other, headroom: headroom, commands: commands)
                 let line = Float((Double(target.width) * min(max(split.at, 0), 1)).rounded())
                 present.encode(
-                    into: commands, source: other, destination: target, placement: placement, background: background,
-                    clip: clip, nearest: pixelated, columns: 0..<line)
+                    into: commands, source: other, destination: target, placement: placement, geometry: map,
+                    background: background, clip: clip, nearest: pixelated, columns: 0..<line)
                 columns = line..<Float(target.width)
             }
             present.encode(
-                into: commands, source: developed, destination: target, placement: placement, background: background,
-                clip: clip, nearest: pixelated, columns: columns)
+                into: commands, source: developed, destination: target, placement: placement, geometry: map,
+                background: background, clip: clip, nearest: pixelated, columns: columns)
             if develops { countTones(developed, headroom: headroom, into: commands) }
         } else {
             present.encode(into: commands, source: blank, destination: target, placement: .zero, background: background)
@@ -257,14 +278,21 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
         developKernel.encode(
             into: commands, source: image, destination: target, parameters: parameters,
             region: parameters.regional > 0 ? regionMap() : nil)
+        // Through the edit's crop, as the export goes (Tonalité's thumbnails show the crop).
+        var cropped = target
+        if let geometry = recipe.geometry, !geometry.isIdentity,
+           let warped = WarpKernel.output(for: target, geometry: geometry, on: gpu.device) {
+            warp.encode(into: commands, source: target, destination: warped, geometry: geometry)
+            cropped = warped
+        }
         commands.commit()
         commands.waitUntilCompleted()
         guard commands.status == .completed,
               let linear = CGColorSpace(name: CGColorSpace.extendedLinearITUR_2020),
               let sRGB = CGColorSpace(name: CGColorSpace.sRGB),
-              let developed = CIImage(mtlTexture: target, options: [.colorSpace: linear])
+              let developed = CIImage(mtlTexture: cropped, options: [.colorSpace: linear])
         else { return nil }
-        let scale = min(1, Double(longEdge) / Double(max(image.width, image.height)))
+        let scale = min(1, Double(longEdge) / Double(max(cropped.width, cropped.height)))
         let shown = developed.oriented(.downMirrored)
             .transformed(by: CGAffineTransform(scaleX: scale, y: scale))
         return CIContext(mtlCommandQueue: gpu.queue).createCGImage(shown, from: shown.extent.integral, format: .RGBA8, colorSpace: sRGB)

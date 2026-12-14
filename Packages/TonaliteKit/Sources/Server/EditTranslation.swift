@@ -146,6 +146,17 @@ public struct ServerEdit: Codable, Equatable, Sendable {
         } else {
             t["grain"] = nil
         }
+        if let g = r.geometry {
+            // Field for field: the names and units are the server's (`Geometry`).
+            t["geometry"] = .object([
+                "rotate": .number(Double(g.rotate)), "flip": .bool(g.flip), "angle": .number(g.angle),
+                "vertical": .number(g.vertical), "horizontal": .number(g.horizontal), "aspect": .number(g.aspect),
+                "crop": .object(["left": .number(g.crop.left), "top": .number(g.crop.top), "right": .number(g.crop.right), "bottom": .number(g.crop.bottom)]),
+                "ratio": .number(g.ratio),
+            ])
+        } else {
+            t["geometry"] = nil
+        }
         // `cameraToneMap` is the phone's decode's (Apple's ProRAW tone map); the server has no such field.
         tree = t
     }
@@ -221,6 +232,19 @@ public struct ServerEdit: Codable, Equatable, Sendable {
             grain.layered = g["layered"]?.bool ?? false
             r.grain = grain
         }
+        if let g = t["geometry"], !g.isNull {
+            var geo = Geometry()
+            geo.rotate = Int(g["rotate"]?.number ?? 0)
+            geo.flip = g["flip"]?.bool ?? false
+            geo.angle = g["angle"]?.number ?? 0
+            geo.vertical = g["vertical"]?.number ?? 0
+            geo.horizontal = g["horizontal"]?.number ?? 0
+            geo.aspect = g["aspect"]?.number ?? 0
+            let c = g["crop"]
+            geo.crop = Crop(left: c?["left"]?.number ?? 0, top: c?["top"]?.number ?? 0, right: c?["right"]?.number ?? 1, bottom: c?["bottom"]?.number ?? 1)
+            geo.ratio = g["ratio"]?.number ?? 0
+            r.geometry = geo
+        }
         return r
     }
 
@@ -237,7 +261,6 @@ public struct ServerEdit: Codable, Equatable, Sendable {
         func nonZero(_ v: JSONValue?) -> Bool { (v?.number ?? 0) != 0 }
         on("primaries", "Primaries")
         on("lens", "Lens")
-        on("geometry", "Crop and straighten")
         on("lensBlur", "Lens blur")
         on("lut", "LUT")
         on("negative", "Negative")

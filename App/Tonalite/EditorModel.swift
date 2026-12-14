@@ -116,8 +116,118 @@ final class EditorModel {
             cameraRenderer?.viewport = viewport
         }
     }
-    /// The decoded photo's size, in pixels: what zoom and the loupe's mark are measured against.
-    var shownSize: CGSize? { renderer?.imageSize }
+    /// What is shown, in pixels (the crop's output, or the whole photo): what zoom and the loupe's mark are measured
+    /// against.
+    var shownSize: CGSize? { renderer?.shownSize }
+
+    // MARK: Crop and straighten (Tonalité's editor.svelte.ts, "geometry"; the math is Develop's Geometry)
+
+    /// The crop tool is open: the canvas shows everything the straightened picture covers, with the crop drawn on it
+    /// (`CropOverlay`), at fit.
+    var cropping = false {
+        didSet {
+            guard cropping != oldValue else { return }
+            if cropping { viewport = .fit }
+            showRecipes()
+        }
+    }
+
+    /// The picture's size: the decoded photo's, before any crop.
+    private var pictureSize: SIMD2<Int>? {
+        guard let s = renderer?.imageSize else { return nil }
+        return SIMD2(Int(s.width), Int(s.height))
+    }
+
+    private func frame(of g: Geometry) -> Geometry.Frame? { pictureSize.map { g.frame($0) } }
+
+    /// What the crop tool shows: everything the straightened picture covers, and the crop with it.
+    private func cropView(_ g: Geometry) -> Geometry {
+        guard let b = frame(of: g)?.bounds else { return g }
+        var shown = g
+        shown.crop = Crop(
+            left: min(b.left, g.crop.left), top: min(b.top, g.crop.top), right: max(b.right, g.crop.right),
+            bottom: max(b.bottom, g.crop.bottom))
+        return shown
+    }
+
+    /// The geometry the canvas shows for an edit: the edit's, or in the crop tool the whole picture around its crop.
+    private func displayedGeometry(_ recipe: EditRecipe) -> Geometry? {
+        let g = recipe.geometry ?? Geometry()
+        if cropping && !holding && comparing == nil { return cropView(g) }
+        return g.isIdentity ? nil : g
+    }
+
+    /// The crop tool's frame on the screen, in the shown output's coordinates (left, top, right, bottom, 0…1).
+    var cropOnScreen: [Double]? {
+        guard pictureSize != nil else { return nil }
+        let g = recipe.geometry ?? Geometry()
+        let all = cropView(g).crop
+        let c = g.crop
+        func pre(_ x: Double, _ y: Double) -> SIMD2<Double> { SIMD2((x - all.left) / all.width, (y - all.top) / all.height) }
+        let corners = [g.twist(pre(c.left, c.top)), g.twist(pre(c.right, c.bottom))]
+        return [min(corners[0].x, corners[1].x), min(corners[0].y, corners[1].y), max(corners[0].x, corners[1].x), max(corners[0].y, corners[1].y)]
+    }
+
+    /// A crop drawn on the screen (the shown output's coordinates) back in crop coordinates.
+    private func cropFromScreen(_ r: [Double]) -> Crop {
+        let g = recipe.geometry ?? Geometry()
+        let all = cropView(g).crop
+        func back(_ s: Double, _ t: Double) -> SIMD2<Double> {
+            let p = g.untwist(SIMD2(s, t))
+            return SIMD2(all.left + p.x * all.width, all.top + p.y * all.height)
+        }
+        let (a, b) = (back(r[0], r[1]), back(r[2], r[3]))
+        return Crop(left: min(a.x, b.x), top: min(a.y, b.y), right: max(a.x, b.x), bottom: max(a.y, b.y))
+    }
+
+    /// Whether a crop drawn on the screen lies inside the convex outline the picture makes after straightening and
+    /// keystone.
+    func cropFits(_ r: [Double]) -> Bool {
+        guard let quad = frame(of: recipe.geometry ?? Geometry())?.quad else { return false }
+        return cropFromScreen(r).corners.allSatisfy { Geometry.inside(quad, $0) }
+    }
+
+    /// Changes the geometry, fitting the crop to it, and drops it altogether once it does nothing.
+    func setGeometry(_ change: (inout Geometry) -> Void) {
+        guard let size = pictureSize else { return }
+        let was = recipe.geometry ?? Geometry()
+        var next = was
+        change(&next)
+        next = next.fitted(from: was, Double(size.x) / Double(max(1, size.y)))
+        recipe.geometry = next.isIdentity && next.ratio == 0 ? nil : next
+    }
+
+    /// The crop as drawn on the screen.
+    func setCrop(_ r: [Double]) {
+        var g = recipe.geometry ?? Geometry()
+        g.crop = cropFromScreen(r)
+        recipe.geometry = g
+    }
+
+    func turn(by: Int) {
+        let g = recipe.geometry ?? Geometry()
+        setGeometry { $0.rotate = ((g.rotate + by) % 4 + 4) % 4; $0.ratio = g.ratio > 0 ? 1 / g.ratio : 0 }
+        commit()
+    }
+
+    /// The photo's own proportions in the output's orientation.
+    var originalRatio: Double {
+        let size = pictureSize ?? SIMD2(3, 2)
+        return (recipe.geometry?.rotate ?? 0) % 2 != 0 ? Double(size.y) / Double(size.x) : Double(size.x) / Double(size.y)
+    }
+
+    func resetGeometry() {
+        recipe.geometry = nil
+        commit()
+    }
+
+    /// A point of what is shown (0…1) in the picture's own frame, so the loupe holds through a crop, a turn and the
+    /// mirror (the web keeps its probe in the picture's frame).
+    func picturePoint(_ shown: CGPoint) -> CGPoint {
+        guard let size = pictureSize, let g = renderer?.geometry, !g.isIdentity else { return shown }
+        let p = Geometry.map(g.toPicture(Double(size.x) / Double(max(1, size.y))), SIMD2(shown.x, shown.y))
+        return CGPoint(x: min(max(p.x, 0), 1), y: min(max(p.y, 0), 1))
+    }
 
     // MARK: Loupe
 
@@ -458,6 +568,7 @@ final class EditorModel {
     private func showRecipes() {
         let shown = comparing.flatMap { history?.node($0)?.recipe } ?? (holding ? comparedRecipe : recipe)
         renderer?.recipe = shown
+        renderer?.geometry = displayedGeometry(shown)
         loupeRenderer?.recipe = shown
         renderer?.split = split && comparing == nil && !holding ? (comparedRecipe, splitAt) : nil
     }

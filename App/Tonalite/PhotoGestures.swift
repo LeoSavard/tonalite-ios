@@ -46,7 +46,7 @@ struct PhotoGestures: View {
                 .simultaneousGesture(SpatialTapGesture(count: 1).onEnded { v in
                     guard Date().timeIntervalSince(heldUntil) > 0.3, model.loupeOn, let image = model.shownSize,
                           let at = model.viewport.imagePoint(v.location, image: image, in: g.size) else { return }
-                    model.loupeCenter = at
+                    model.loupeCenter = model.picturePoint(at)
                 })
                 .accessibilityElement()
                 .accessibilityLabel("Photo")
@@ -77,7 +77,7 @@ struct PhotoGestures: View {
             .onEnded { v in
                 dragged = nil
                 if let moving = loupeMoving {
-                    model.loupeCenter = moving
+                    model.loupeCenter = model.picturePoint(moving)
                     loupeMoving = nil
                 }
             }

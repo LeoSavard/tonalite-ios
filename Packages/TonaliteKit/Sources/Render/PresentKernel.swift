@@ -24,15 +24,18 @@ public final class PresentKernel {
             width: size.width, height: size.height)
     }
 
-    /// Encodes the draw. `placement` is where the image goes, in destination pixels; `stops` is an exposure gain;
-    /// `columns`, the destination's columns written (all by default).
+    /// Encodes the draw. `placement` is where the output goes, in destination pixels; `geometry` takes the output
+    /// (0…1) to the source's uv (the crop's map, `Geometry.Frame.toPicture`; the identity shows the whole source);
+    /// `stops` is an exposure gain; `columns`, the destination's columns written (all by default).
     public func encode(
         into commands: MTLCommandBuffer, source: MTLTexture, destination: MTLTexture, placement: CGRect,
-        stops: Float = 0, displaySpace: RGBColorSpace = .displayP3, background: SIMD3<Float> = SIMD3(0.02, 0.02, 0.02),
-        clip: Clipping = Clipping(), nearest: Bool = false, columns: Range<Float>? = nil
+        geometry: Matrix3 = .identity, stops: Float = 0, displaySpace: RGBColorSpace = .displayP3,
+        background: SIMD3<Float> = SIMD3(0.02, 0.02, 0.02), clip: Clipping = Clipping(), nearest: Bool = false,
+        columns: Range<Float>? = nil
     ) {
         guard let encoder = commands.makeComputeCommandEncoder() else { return }
         var matrix = RGBColorSpace.rec2020.conversion(to: displaySpace).metalFloat3x3
+        var map = geometry.metalFloat3x3
         var params = PresentParams(
             origin: SIMD2(Float(placement.minX), Float(placement.minY)),
             size: SIMD2(Float(placement.width), Float(placement.height)),
@@ -45,6 +48,7 @@ public final class PresentKernel {
         encoder.setTexture(destination, index: 1)
         encoder.setBytes(&matrix, length: matrix.count * MemoryLayout<Float>.stride, index: 0)
         encoder.setBytes(&params, length: MemoryLayout<PresentParams>.stride, index: 1)
+        encoder.setBytes(&map, length: map.count * MemoryLayout<Float>.stride, index: 2)
         let w = pipeline.threadExecutionWidth
         let h = max(1, pipeline.maxTotalThreadsPerThreadgroup / w)
         encoder.dispatchThreads(

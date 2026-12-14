@@ -91,7 +91,7 @@ final class TakesModel {
         let bytes: Int64
         /// What the phone developed of it (developed.mov, and the rest of `MosaicDevelop.filmNames`).
         let films: [URL]
-        /// What your server developed of it and sent back (`TakesModel.serverFilmNames`; ServerJobs.swift).
+        /// What your server developed of it and sent back (`TakesModel.isServerFilm`; ServerJobs.swift).
         let serverFilms: [URL]
         /// Why the last develop on the phone failed (its develop-failed.json), if it did.
         let developFailed: String?
@@ -142,7 +142,7 @@ final class TakesModel {
                 sum + ((try? fm.attributesOfItem(atPath: folder.appendingPathComponent(name).path)[.size] as? NSNumber)?.int64Value ?? 0)
             }
             let films = MosaicDevelop.filmNames.map { folder.appendingPathComponent($0) }.filter { fm.fileExists(atPath: $0.path) }
-            let serverFilms = serverFilmNames.map { folder.appendingPathComponent($0) }.filter { fm.fileExists(atPath: $0.path) }
+            let serverFilms = names.filter(Self.isServerFilm).sorted().map { folder.appendingPathComponent($0) }
             let failed = (try? Data(contentsOf: folder.appendingPathComponent("develop-failed.json")))
                 .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
                 .map { ($0["error"] as? String) ?? "the develop failed" }
@@ -169,8 +169,26 @@ final class TakesModel {
         return sent > 0 ? "Sending, \(Int((sent / Double(files.count) * 100).rounded())) %" : "Phone"
     }
 
-    /// The films your server develops of a take and sends back (10-bit HLG AV1 in MP4; docs/SERVER-OFFLOAD.md).
-    nonisolated static let serverFilmNames = ["developed.mp4", "developed-half.mp4"]
+    /// A film your server developed of a take and sent back (docs/SERVER-OFFLOAD.md): kept as the server names it
+    /// with `-server` before the extension (`developed-server.mov`, `developed-half-server.mp4`), so a server's HEVC
+    /// `developed.mov` never replaces the phone's own.
+    nonisolated static func isServerFilm(_ name: String) -> Bool {
+        let n = name as NSString
+        return n.deletingPathExtension.hasSuffix("-server") && ["mov", "mp4"].contains(n.pathExtension.lowercased())
+    }
+
+    /// The server's own name for one of its films kept here (`isServerFilm`): what a render names.
+    nonisolated static func serverFile(_ local: String) -> String {
+        let n = local as NSString
+        let stem = n.deletingPathExtension
+        return "\(stem.hasSuffix("-server") ? String(stem.dropLast(7)) : stem).\(n.pathExtension)"
+    }
+
+    /// Where a film the server names `file` is kept in the take's folder.
+    nonisolated static func localName(forServerFile file: String) -> String {
+        let n = file as NSString
+        return "\(n.deletingPathExtension)-server.\(n.pathExtension.isEmpty ? "mp4" : n.pathExtension)"
+    }
 
     /// The server has every file of the take: it can develop it, and render its films.
     func onServer(_ take: Take) -> Bool {

@@ -70,13 +70,26 @@ final class ServerJobs {
         return (pairing.server, token)
     }
 
-    /// A take the server has, developed there beside its mosaic; its film comes back into the take's folder as
-    /// `developed.mp4` (or `developed-half.mp4`). Nil, or why it couldn't start.
+    /// The codec to ask for: HEVC where the server offers it (`Capabilities.preferredCodec`), which every phone
+    /// plays; else the server's own. Asked once per server.
+    private var codecFor: (server: URL, codec: String?)?
+
+    private func codec(_ server: URL, _ token: String) async -> String? {
+        if let codecFor, codecFor.server == server { return codecFor.codec }
+        let codec = (try? await client.capabilities(server: server, token: token))?.preferredCodec
+        codecFor = (server, codec)
+        return codec
+    }
+
+    /// A take the server has, developed there beside its mosaic; its film comes back into the take's folder under
+    /// the server's name with `-server` before the extension (`developed-half-server.mov`;
+    /// `TakesModel.localName(forServerFile:)`). Nil, or why it couldn't start.
     func develop(take: TakesModel.Take, size: DevelopSizeOnServer, force: Bool = false) async -> String? {
         guard let (server, token) = paired else { return "Pair a server first (Settings → Your server)." }
         do {
-            let started = try await client.developTake(server: server, token: token, day: take.footage.day, take: take.footage.take, size: size, force: force)
-            let name = started.file ?? (size == .half ? "developed-half.mp4" : "developed.mp4")
+            let codec = await codec(server, token)
+            let started = try await client.developTake(server: server, token: token, day: take.footage.day, take: take.footage.take, size: size, force: force, codec: codec)
+            let name = TakesModel.localName(forServerFile: started.file ?? (size == .half ? "developed-half.mp4" : "developed.mp4"))
             add(Job(id: started.jobId, kind: .develop(take: take.id), label: "\(take.name), \(size.rawValue) size",
                     destination: take.folder.appendingPathComponent(name), state: .queued))
             return nil
@@ -90,14 +103,16 @@ final class ServerJobs {
     func render(clip key: String, name: String, day: String, take: String, file: String, edit: ClipEdit, into folder: URL) async -> String? {
         guard let (server, token) = paired else { return "Pair a server first (Settings → Your server)." }
         do {
-            let started = try await client.renderClip(server: server, token: token, day: day, take: take, file: file, edit: ServerClipEdit(edit))
+            let codec = await codec(server, token)
+            let started = try await client.renderClip(server: server, token: token, day: day, take: take, file: file, edit: ServerClipEdit(edit), codec: codec)
+            let ext = (started.file as NSString?)?.pathExtension ?? ""
             let f = DateFormatter()
             f.dateFormat = "yyyyMMdd-HHmmss"
             let stamp = f.string(from: Date())
             let base = name.replacingOccurrences(of: "/", with: "-")
             try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             add(Job(id: started.jobId, kind: .render(clip: key), label: name,
-                    destination: folder.appendingPathComponent("\(base)-server-\(stamp).mp4"), state: .queued))
+                    destination: folder.appendingPathComponent("\(base)-server-\(stamp).\(ext.isEmpty ? "mp4" : ext)"), state: .queued))
             return nil
         } catch {
             return "\(error)"

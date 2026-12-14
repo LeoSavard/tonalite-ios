@@ -144,7 +144,7 @@ final class VideoLibrary {
         let root = Takes.shared.root, base = documents
         let imported = documents.appendingPathComponent(Self.importedFolder, isDirectory: true)
         // The phone's films of a take, and the ones your server developed and sent back (ServerJobs.swift).
-        let names = Set(Takes.filmNames + TakesModel.serverFilmNames)
+        let names = Set(Takes.filmNames)
         let found: [(String, URL, Date)] = await Task.detached(priority: .utility) {
             var out: [(String, URL, Date)] = []
             func add(_ url: URL) {
@@ -154,7 +154,7 @@ final class VideoLibrary {
             }
             let walk = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.contentModificationDateKey])
             while let url = walk?.nextObject() as? URL {
-                if names.contains(url.lastPathComponent) { add(url) }
+                if names.contains(url.lastPathComponent) || TakesModel.isServerFilm(url.lastPathComponent) { add(url) }
             }
             for url in (try? FileManager.default.contentsOfDirectory(at: imported, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
             where !url.lastPathComponent.hasPrefix(".") { add(url) }

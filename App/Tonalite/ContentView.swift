@@ -54,6 +54,8 @@ struct ContentView: View {
     @Environment(\.displayScale) private var displayScale
 
     private var editing: Bool { model.phase == .showing || model.phase == .saving }
+    /// The crop tool is open on the photo (Tonalité's `cropping`): the crop is drawn on it, at fit.
+    private var cropping: Bool { editing && !toolsHidden && !clean && tool == .crop }
 
     var body: some View {
         ZStack {
@@ -280,6 +282,7 @@ struct ContentView: View {
             activity
         }
         .clipped()
+        .onChange(of: cropping, initial: true) { _, on in model.cropping = on }
     }
 
     /// The edit: the photo, its gestures, the loupe, the split's line and the zoom.
@@ -290,6 +293,7 @@ struct ContentView: View {
                 PhotoCanvas(renderer: renderer)
             }
             if editing { PhotoGestures(model: model, loupeMoving: $loupeMoving) }
+            if cropping && !model.holding { CropOverlay(model: model) }
             if editing && !clean { LoupeOverlay(model: model, moving: loupeMoving) }
             if editing && !clean && model.split { SplitLine(model: model) }
             if editing && !clean && model.holding { holdingLabel }

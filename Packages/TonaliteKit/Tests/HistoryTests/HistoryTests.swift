@@ -142,6 +142,23 @@ struct HistoryTests {
         var grain = EditRecipe()
         grain.grain = Grain(amount: 40, size: 0)
         #expect(Setting.summary(from: EditRecipe(), to: grain) == "Grain 40 · Grain size 5 µm")
+        // Crop and straighten, in the crop tool's words (the web's `describeGeometry`): one setting.
+        var straight = EditRecipe()
+        straight.geometry = Geometry()
+        straight.geometry?.angle = 2.5
+        straight.geometry?.crop = Crop(left: 0.05, top: 0.05, right: 0.95, bottom: 0.95)
+        #expect(Setting.summary(from: EditRecipe(), to: straight) == "Straightened +2.5°")
+        var cropped = EditRecipe()
+        cropped.geometry = Geometry()
+        cropped.geometry?.crop = Crop(left: 0.2, top: 0, right: 1, bottom: 1)
+        #expect(Setting.summary(from: EditRecipe(), to: cropped) == "Cropped")
+        var turned = cropped
+        turned.geometry?.rotate = 1
+        turned.geometry?.flip = true
+        turned.geometry?.vertical = -10
+        #expect(Setting.summary(from: cropped, to: turned, limit: 4) == "Turned")
+        #expect(Setting.changed(from: cropped, to: turned) == ["geometry"])
+        #expect(Setting.summary(from: turned, to: EditRecipe()) == "Crop and straighten reset")
     }
 
     @Test("Sections between them cover the whole recipe")
@@ -155,6 +172,8 @@ struct HistoryTests {
         source.film = Film(amount: 60, interlayer: 20)
         source.monochrome = Monochrome(film: "orthochromatic", filter: "green")
         source.grain = Grain(amount: 30, size: 70)
+        source.geometry = Geometry()
+        source.geometry?.angle = 3
         var target = EditRecipe()
         for s in VersionSection.allCases { s.copy(from: source, into: &target) }
         #expect(target == source)

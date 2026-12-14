@@ -32,6 +32,12 @@ extension Requests {
          "video":{"render":true,"develop":true,"steady":false,"timelines":true,"formats":false}}
         """.utf8))
         #expect(with.rendersClips && with.developsTakes && !with.steadiesClips)
+        #expect(with.video?.codecs == nil && with.preferredCodec == nil)
+        let formats = try JSONDecoder().decode(Capabilities.self, from: Data("""
+        {"server":"s","version":"0.2","modules":["video-formats"],"device":{"id":"d","name":"n","grants":[]},
+         "limits":{"upload":1,"device":1,"keepDays":1},"video":{"render":true,"develop":true,"steady":true,"timelines":true,"formats":true,"codecs":["av1","hevc"]}}
+        """.utf8))
+        #expect(formats.preferredCodec == "hevc")
         let older = try JSONDecoder().decode(Capabilities.self, from: Data("""
         {"server":"s","version":"0.1","modules":[],"device":{"id":"d","name":"n","grants":[]},"limits":{"upload":1,"device":1,"keepDays":1}}
         """.utf8))
@@ -56,6 +62,7 @@ extension Requests {
         let sent: Data = Stub.seen.first?.httpBody ?? Data()
         let body = try JSONDecoder().decode(JSONValue.self, from: sent)
         #expect(body["file"] == .string("developed.mp4") && body["day"] == .string("2026-12-13"))
+        #expect(body["codec"] == nil, "the server's own codec when none is asked for")
         #expect(body["edit"]?["grade"]?["exposure"]?["ev"] == .number(0.5))
         #expect(body["edit"]?["grade"]?["processVersion"] == .number(12))
         #expect(Stub.seen.first?.url?.path == "/api/device/video/clips/render")
@@ -63,11 +70,11 @@ extension Requests {
 
     @Test func aDevelopNamesTheSize() async throws {
         let session = Stub.session(202, #"{"jobId":"j2","file":"developed-half.mp4"}"#)
-        let started = try await ServerClient(session: session).developTake(server: server, token: "t", day: "2026-12-13", take: "run-1/take-01", size: .half, force: true)
+        let started = try await ServerClient(session: session).developTake(server: server, token: "t", day: "2026-12-13", take: "run-1/take-01", size: .half, force: true, codec: "hevc")
         #expect(started.jobId == "j2")
         let sent: Data = Stub.seen.first?.httpBody ?? Data()
         let body = try JSONDecoder().decode(JSONValue.self, from: sent)
-        #expect(body["size"] == .string("half") && body["force"] == .bool(true))
+        #expect(body["size"] == .string("half") && body["force"] == .bool(true) && body["codec"] == .string("hevc"))
         #expect(Stub.seen.first?.url?.path == "/api/device/video/takes/develop")
     }
 

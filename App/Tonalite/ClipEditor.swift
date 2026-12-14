@@ -113,8 +113,8 @@ final class ClipModel {
     /// the phone's own developed.mov never goes to the server).
     var onServer: (day: String, take: String, file: String)? {
         guard let clip, serverCaps?.rendersClips == true, let take = takeOnServer,
-              TakesModel.serverFilmNames.contains(clip.url.lastPathComponent) else { return nil }
-        return (take.footage.day, take.footage.take, clip.url.lastPathComponent)
+              TakesModel.isServerFilm(clip.url.lastPathComponent) else { return nil }
+        return (take.footage.day, take.footage.take, TakesModel.serverFile(clip.url.lastPathComponent))
     }
 
     /// The server has the take, but this film is the phone's: develop it there first.

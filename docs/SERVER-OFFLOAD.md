@@ -82,7 +82,8 @@ sidecars.
 For a clip of a take the server has (every file of it checked, `TakesModel.onServer`), when `video.render` is true:
 
 1. The clip editor's **Your server** section offers *Render on your server* (`ClipEditor.swift`). Only for a film
-   the server developed itself (`developed.mp4`, `developed-half.mp4`, brought back by the develop below): the
+   the server developed itself (`developed.mp4` or `.mov`, `developed-half.mp4` or `.mov`, brought back by the
+   develop below and kept as `developed-server.mov` and the like, `TakesModel.localName(forServerFile:)`): the
    phone's own `developed.mov` never goes to the server, so for it the section says to develop there first.
 2. `POST …/clips/render` with `{ day, take, file, edit }`, the edit as `ServerClipEdit` (TonaliteKit's
    `Server/Video.swift`): the grade translated (`ServerEdit`, below), the level and mute. The clip is named by its
@@ -103,6 +104,12 @@ the phone's recipe out of it as the web's sliders read it (`edit-view.ts`: White
 Blacks from `tone.blackEv` about −8, Contrast from the slope) and writes the recipe back into it, so a field the
 phone doesn't know (a lens, a mask, a newer server's) stays as it was. `missing` names what the phone can't render
 of an edit, for the incomplete-edit panel to come (PARITY.md). Tested on Linux (`ServerTests`).
+
+**The codec** (tonality-editor #53, module `video-formats`, on the owner's server since 2026-12-14): capabilities'
+`video.codecs` lists `av1` and `hevc`; a render, a develop or an export takes `codec`, and the server's own is AV1.
+The app asks for HEVC whenever the server lists it (`Capabilities.preferredCodec`, `ServerJobs.codec`): a
+`hvc1` Main 10 HLG QuickTime file every phone plays, named `developed.mov` or `developed-half.mov` there. Kept on
+the phone with `-server` before the extension, so the server's `developed.mov` never replaces the phone's own.
 
 **Against a real server** (`Tests/ServerTests/LiveServerTests.swift`): with `TONALITE_LIVE_DEVICE` (the device's
 `{deviceId, token}` file), `TONALITE_LIVE_SERVER` and `TONALITE_LIVE_TAKE` set, one test sends a take as footage,

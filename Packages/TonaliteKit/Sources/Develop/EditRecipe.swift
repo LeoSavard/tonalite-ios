@@ -12,6 +12,12 @@ public struct EditRecipe: Codable, Sendable, Hashable {
     /// old recipe keeps rendering with the process it names.
     public var process: Int = EditRecipe.currentProcess
 
+    // MARK: Crop
+
+    /// Crop, straighten, keystone and quarter turns (`Geometry`, the server's `sc:Geometry`): `nil` is none, as every
+    /// photo edited before it existed.
+    public var geometry: Geometry?
+
     // MARK: Light
 
     /// Stops, −5 to 5.
@@ -97,6 +103,7 @@ public struct EditRecipe: Codable, Sendable, Hashable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let d = EditRecipe()
         process = try c.decodeIfPresent(Int.self, forKey: .process) ?? 1
+        geometry = try c.decodeIfPresent(Geometry.self, forKey: .geometry)
         exposure = try c.decodeIfPresent(Double.self, forKey: .exposure) ?? d.exposure
         contrast = try c.decodeIfPresent(Double.self, forKey: .contrast) ?? d.contrast
         highlights = try c.decodeIfPresent(Double.self, forKey: .highlights) ?? d.highlights

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
-// Shows a linear Rec. 2020 image on the screen: scaled to fit, multiplied by a gain, converted to the display's
-// linear space. Values above 1 stay above 1: on an HDR screen (extended dynamic range) they are brighter than SDR
+// Shows a linear Rec. 2020 image on the screen: scaled to fit, through the crop's map (Tonalité's view.wgsl: one
+// projective map from the output, 0…1, to the developed picture's uv; the identity without a crop), multiplied by a
+// gain, converted to the display's linear space. Values above 1 stay above 1: on an HDR screen (extended dynamic range) they are brighter than SDR
 // white, up to the screen's headroom. With clipping shown (Tonalité's view.wgsl), a pixel at the screen's white is
 // red and one at black blue. Only the columns in `span` are written: the split draws the compared version left of its
 // line and the edit right of it, in two passes. Reference: Evidence "present.*".
@@ -24,14 +25,17 @@ kernel void present_linear(
     texture2d<float, access::write> dst [[texture(1)]],
     constant float3x3 &toDisplay [[buffer(0)]],
     constant PresentParams &p [[buffer(1)]],
+    constant float3x3 &geometry [[buffer(2)]],
     uint2 gid [[thread_position_in_grid]])
 {
     if (gid.x >= dst.get_width() || gid.y >= dst.get_height() || float(gid.x) < p.span.x || float(gid.x) >= p.span.y) {
         return;
     }
-    const float2 uv = (float2(gid) + 0.5f - p.origin) / p.size;
+    const float2 o = (float2(gid) + 0.5f - p.origin) / p.size;
+    const float3 h = geometry * float3(o, 1.0f);
+    const float2 uv = h.xy / h.z;
     float3 colour = p.background.rgb;
-    if (all(uv >= 0.0f) && all(uv <= 1.0f)) {
+    if (all(o >= 0.0f) && all(o <= 1.0f) && h.z > 0.0f && all(uv >= 0.0f) && all(uv <= 1.0f)) {
         constexpr sampler bilinear(filter::linear, address::clamp_to_edge, coord::normalized);
         constexpr sampler pixels(filter::nearest, address::clamp_to_edge, coord::normalized);
         const float3 rgb = p.nearest > 0.5f ? src.sample(pixels, uv).rgb : src.sample(bilinear, uv).rgb;

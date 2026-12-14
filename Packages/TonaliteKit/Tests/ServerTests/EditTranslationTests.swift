@@ -89,7 +89,27 @@ private let serversEdit = """
     {"processVersion":12,"geometry":{"rotate":1},"masks":[{"mask":"sky","exposure":-1}],"presence":{"clarity":20},
      "detail":{"sharpenAmount":40},"haze":0,"film":{"amount":100,"stock":"velvia"}}
     """.utf8))
-    #expect(e.missing == ["Crop and straighten", "Texture, Clarity, Dehaze", "Sharpening and noise", "Masks", "Film stock"])
+    #expect(e.missing == ["Texture, Clarity, Dehaze", "Sharpening and noise", "Masks", "Film stock"])
+}
+
+@Test func theGeometryGoesFieldForField() throws {
+    var r = EditRecipe()
+    var g = Geometry()
+    g.rotate = 3
+    g.flip = true
+    g.angle = -2.5
+    g.vertical = 20
+    g.crop = Crop(left: 0.1, top: 0.2, right: 0.9, bottom: 0.8)
+    g.ratio = 1.5
+    r.geometry = g
+    let e = ServerEdit(r)
+    let json = String(decoding: try e.json(), as: UTF8.self)
+    #expect(json.contains(#""geometry":{"angle":-2.5,"aspect":0,"crop":{"bottom":0.8,"left":0.1,"right":0.9,"top":0.2},"flip":true,"horizontal":0,"ratio":1.5,"rotate":3,"vertical":20}"#))
+    #expect(try ServerEdit.decoded(e.json()).recipe.geometry == g)
+    // The server's own, with a field left out, as its serde default reads it; none when the phone has none.
+    let fromServer = try ServerEdit.decoded(Data(#"{"processVersion":12,"geometry":{"rotate":1,"crop":{"right":0.5}}}"#.utf8))
+    #expect(fromServer.recipe.geometry?.rotate == 1 && fromServer.recipe.geometry?.crop.right == 0.5 && fromServer.recipe.geometry?.flip == false)
+    #expect(ServerEdit(EditRecipe(), over: fromServer).tree["geometry"] == nil)
 }
 
 @Test func aClipsEditGoesInTheServersWords() throws {

@@ -24,15 +24,23 @@ extension Capabilities {
         public let timelines: Bool
         /// Formats beyond the server's own (HEVC).
         public let formats: Bool
+        /// The codecs a render, a develop or an export may ask for (`av1`, `hevc`; tonality-editor's `video-formats`,
+        /// #53). The server's own is AV1; missing on a server without the module.
+        public let codecs: [String]?
 
-        public init(render: Bool, develop: Bool, steady: Bool = false, timelines: Bool = false, formats: Bool = false) {
+        public init(render: Bool, develop: Bool, steady: Bool = false, timelines: Bool = false, formats: Bool = false, codecs: [String]? = nil) {
             self.render = render
             self.develop = develop
             self.steady = steady
             self.timelines = timelines
             self.formats = formats
+            self.codecs = codecs
         }
     }
+
+    /// The codec to ask the server for: HEVC whenever it offers it (a film every phone plays, `hvc1` Main 10 HLG in
+    /// a QuickTime file), else nothing, which is the server's own AV1.
+    public var preferredCodec: String? { video?.codecs?.contains("hevc") == true ? "hevc" : nil }
 
     public var rendersClips: Bool { video?.render == true }
     public var developsTakes: Bool { video?.develop == true }
@@ -125,17 +133,18 @@ extension ServerClient {
         return try await decode(sendJSON(request))
     }
 
-    /// A film of a take rendered through `edit` on the server: the job.
-    public func renderClip(server: URL, token: String, day: String, take: String, file: String, edit: ServerClipEdit) async throws -> JobStarted {
-        struct Body: Encodable { let day: String, take: String, file: String, edit: ServerClipEdit }
-        return try await decode(sendJSON(post(server, "video/clips/render", token: token, body: Body(day: day, take: take, file: file, edit: edit))))
+    /// A film of a take rendered through `edit` on the server, in `codec` (`Capabilities.preferredCodec`; nil for
+    /// the server's own): the job.
+    public func renderClip(server: URL, token: String, day: String, take: String, file: String, edit: ServerClipEdit, codec: String? = nil) async throws -> JobStarted {
+        struct Body: Encodable { let day: String, take: String, file: String, edit: ServerClipEdit, codec: String? }
+        return try await decode(sendJSON(post(server, "video/clips/render", token: token, body: Body(day: day, take: take, file: file, edit: edit, codec: codec))))
     }
 
     /// A take the phone sent, developed beside its mosaic on the server: the job. `force` develops again over a film
     /// already there; without it a take developed before answers at once.
-    public func developTake(server: URL, token: String, day: String, take: String, size: DevelopSizeOnServer, force: Bool = false) async throws -> JobStarted {
-        struct Body: Encodable { let day: String, take: String, size: DevelopSizeOnServer, force: Bool }
-        return try await decode(sendJSON(post(server, "video/takes/develop", token: token, body: Body(day: day, take: take, size: size, force: force))))
+    public func developTake(server: URL, token: String, day: String, take: String, size: DevelopSizeOnServer, force: Bool = false, codec: String? = nil) async throws -> JobStarted {
+        struct Body: Encodable { let day: String, take: String, size: DevelopSizeOnServer, force: Bool, codec: String? }
+        return try await decode(sendJSON(post(server, "video/takes/develop", token: token, body: Body(day: day, take: take, size: size, force: force, codec: codec))))
     }
 
     public func job(server: URL, token: String, id: String) async throws -> Job {

@@ -70,6 +70,7 @@ public final class Exporter: @unchecked Sendable {
     private let develop: DevelopKernel
     private let localMap: LocalMapKernel
     private let densityMap: DensityMapKernel
+    private let warp: WarpKernel
     private let context: CIContext
     private let linearRec2020 = CGColorSpace(name: CGColorSpace.extendedLinearITUR_2020)!
 
@@ -79,6 +80,7 @@ public final class Exporter: @unchecked Sendable {
         develop = try DevelopKernel(gpu: gpu)
         localMap = try LocalMapKernel(gpu: gpu)
         densityMap = try DensityMapKernel(gpu: gpu)
+        warp = try WarpKernel(gpu: gpu)
         context = CIContext(mtlCommandQueue: gpu.queue, options: [
             .workingColorSpace: linearRec2020,
             .workingFormat: CIFormat.RGBAh,
@@ -122,7 +124,8 @@ public final class Exporter: @unchecked Sendable {
         }
     }
 
-    /// The photo developed for `headroom`, as a Core Image image (the right way up, linear Rec. 2020).
+    /// The photo developed for `headroom`, then through the edit's crop, straighten, keystone and turns (the warp,
+    /// as Tonalité's export runs it after the develop), as a Core Image image (the right way up, linear Rec. 2020).
     private func developed(_ decoded: DecodedImage, _ recipe: EditRecipe, headroom: Double) throws -> CIImage {
         let source = decoded.texture
         let d = MTLTextureDescriptor.texture2DDescriptor(
@@ -141,9 +144,18 @@ public final class Exporter: @unchecked Sendable {
         develop.encode(
             into: commands, source: source, destination: texture, parameters: parameters, region: region,
             density: density)
+        var output = texture
+        if let geometry = recipe.geometry, !geometry.isIdentity {
+            guard let warped = WarpKernel.output(for: texture, geometry: geometry, on: gpu.device) else {
+                throw ExportError.noTexture
+            }
+            warped.label = "export, warped"
+            warp.encode(into: commands, source: texture, destination: warped, geometry: geometry)
+            output = warped
+        }
         commands.commit()
         commands.waitUntilCompleted()
-        guard let image = CIImage(mtlTexture: texture, options: [.colorSpace: linearRec2020]) else {
+        guard let image = CIImage(mtlTexture: output, options: [.colorSpace: linearRec2020]) else {
             throw ExportError.noTexture
         }
         // Metal's rows run top to bottom, Core Image's bottom to top.
