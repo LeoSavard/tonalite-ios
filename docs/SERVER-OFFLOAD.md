@@ -2,7 +2,7 @@
 
 *Written 2026-12-14, for updating the app. It follows the server: tonality-editor's docs/VIDEO.md ("Running the
 phone's compute here") and docs/DEVICES.md. The server's pull requests: #45 (module `video`, the clip), #46 (the
-phone's video routes) and #47 (a take's develop), not merged yet. Nothing here is built in the app yet.*
+phone's video routes), #47 (a take's develop) and #50 (timelines, module `video-editor`), not all merged yet. Nothing here is built in the app yet.*
 
 The owner's rule (2026-12-14): whatever the phone does, the server does the same or more, and any compute the phone
 does can be sent to the server. The app stays complete on its own (DESIGN.md, "Your own server"): the server is
@@ -11,6 +11,9 @@ offered only where its capabilities say it can do the work, and only once the pe
 ## What the server takes today
 
 A take's develop: the take's mosaic, sent as footage, developed on the server beside it at full or half size (#47).
+
+A timeline's export: the phone's project, each clip with its own edit, exported into one movie (#50, module
+`video-editor`).
 
 A clip's render: a film of a take the phone sent, rendered through the clip's own edit (its grade, its sound's level
 and mute, its length, a quarter turn) into a 10-bit HLG movie (AV1 in MP4, with AAC sound) at the take's size.
@@ -23,6 +26,7 @@ All the routes are under the devices prefix, with the phone's token (`Authorizat
 | GET | `/api/device/video/clips?day=…&take=…` | The take's films as clips. Each is the server's `Clip` (`key`, `name`, `duration`, `size`, `colour`, …) with `file`, its name in the take. A take's packed mosaic is not listed: it is not a clip until it is developed |
 | POST | `/api/device/video/clips/render` | `{ day, take, file, edit }`, or `{ key, edit }` with a key from the list: `202` with `{ jobId, file }`. `404` for a film the server hasn't got; `422` for an edit it can't render (below) |
 | POST | `/api/device/video/takes/develop` | `{ day, take, size: "full" \| "half", force }`: the take developed beside its mosaic. `202` with `{ jobId, file }`; `409` while the take is being developed, or where the server can't write in its folder; `404` without a videos folder (#47) |
+| POST | `/api/device/video/timelines/export` | `{ project, edits }`: `project` is the phone's `Project` as `ProjectStore` writes it, its items' `grade` translated into `EditParams`; `edits` is each clip's `ClipEdit` by key, as a render's `edit` (a `steady` is refused, `422`). `202` with `{ jobId, file }`; `404` for a clip the server hasn't got (#50) |
 | GET | `/api/device/video/jobs/{id}` | The job: `state` is `queued`, `running`, `done` or `failed`. While it runs, `stage` and `done` (0…1). When done, `file`, `bytes`, `width`, `height`, and for a develop `key`, the clip it made. When failed, `error`, a sentence to show |
 | GET | `/api/device/video/jobs/{id}/file` | The movie or the developed film, served by ranges, as an attachment named `file` |
 
@@ -37,10 +41,10 @@ found by its content, so `day`, `take` and `file` always name it.
 without module `video`:
 
 ```json
-"video": { "render": true, "develop": true, "steady": false, "timelines": false, "formats": false }
+"video": { "render": true, "develop": true, "steady": false, "timelines": true, "formats": false }
 ```
 
-Each is `true` only where the server does that work (`develop` from #47). `Capabilities` (`Server/Server.swift`) needs the field:
+Each is `true` only where the server does that work (`develop` from #47; `timelines` from #50, on a server built with `video-editor`). `Capabilities` (`Server/Server.swift`) needs the field:
 
 ```swift
 /// The video work the server takes (tonality-editor's docs/VIDEO.md); missing from a server older than its #46.
@@ -110,6 +114,21 @@ What differs from the phone's develop:
 - **Full size** on the server demosaics with Tonalité's own passes (as a photo's RAW), not the phone's tile kernels.
 - **The take's sound** is copied, or re-encoded to AAC where an MP4 can't carry it.
 
+### Exporting a timeline on the server
+
+When `video.timelines` is true and every clip of the project is on the server (each a take it has, or a clip it
+lists), `VideoEditor`'s Export can offer *Export on your server*:
+
+1. Find each clip's key on the server (`GET …/clips?day&take`, as for a render), and write the project with those
+   keys. A clip only on the phone (from Photos or Files) has to be sent first, as footage.
+2. `POST …/timelines/export` with the project and each clip's edit (`ClipEdit`, translated as for a render). The
+   server fits each clip into the project's frame at its rate with black around it, as `StorylineComposition` does,
+   and keeps each clip's sound with its frames; a clip without sound, or muted, is silence.
+3. Poll the job and download the film as a render's. It is 10-bit HLG AV1 with AAC, named after the project.
+
+The server also keeps timelines of its own (`/api/video/timelines`, the web's timeline page) in the same JSON; the
+phone doesn't need them to export.
+
 ### A defect in the phone's full-size develop
 
 Porting the take develop to the server found that the phone's full-size kernels, `rcd_conv_tile` and
@@ -126,7 +145,6 @@ What the phone computes that the server can't yet take. Each has a planned route
 | The phone's work | Where | The server's route, planned | The server's step |
 |---|---|---|---|
 | **Steadying**: by the picture (shifts by phase correlation), and by the phone's motion (homographies from `motion.csv`, `frames.csv`, `stats.json`) | `Export/SteadyAnalysis.swift`, `Cut/MotionSteadying.swift` | `POST /api/device/video/clips/steady`: the clip's `Steadying` measured there, returned as the phone keeps it; then `steady` rendered in a clip's render. Capability `video.steady` | VIDEO.md step 7, module `video-steady` |
-| **A timeline's export**: the storyline, each clip through its edit | `Export/StorylineComposition.swift`, `VideoEditor.swift` | `POST /api/device/video/timelines/export`: a project as the phone keeps it (`Cut/Project.swift`), with its clips' edits. Capability `video.timelines` | VIDEO.md step 6, module `video-editor` |
 | **HEVC and other formats** of an export | `Export/Exporter.swift` | A clip's render and a timeline's export take a format. Capability `video.formats` | VIDEO.md step 8, module `video-formats` |
 | **Model masks**: the sky for any camera, hair, depth, skin, hair and clothes | `Masks/SkyMatte.swift` (an iPhone photo's own mattes); Vision | Claims, uploads and masks (DESIGN.md, "Helper mode") | DEVICES.md step 2 |
 | **Full-resolution exports and batches** of a photo | `Export/Exporter.swift`, `ExportSheet.swift` | Exports from an edit, then batches | DEVICES.md step 3 |
