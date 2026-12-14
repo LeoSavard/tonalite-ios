@@ -3,7 +3,7 @@
 // Crop and straighten: the tool's controls, as Tonalité's CropSection (tonality-editor,
 // web/src/lib/ui/sections/CropSection.svelte). The geometry is fitted by the model, which has the picture's size, so
 // this panel only asks for changes; the crop itself is drawn on the photo (CropOverlay). Upright (Level, Vertical,
-// Full) is not here yet: the web shows that row only with its line finder (docs/PORT.md).
+// Full) asks the model, which has the developed picture to find lines in (`EditorModel.upright`).
 
 import Develop
 import SwiftUI
@@ -13,6 +13,7 @@ struct CropPanel: View {
     // The proportions fold into one pill (the owner, 2026-11-19, on the web): they are chosen once, and six pills
     // took two rows.
     @State private var choosing = false
+    @State private var uprightNote = ""
 
     private struct Ratio: Identifiable {
         let label: String
@@ -80,11 +81,6 @@ struct CropPanel: View {
                     .chip(pressed: g.flip)
                     .accessibilityAddTraits(g.flip ? .isSelected : [])
                     .accessibilityIdentifier("crop.mirror")
-                Button("Reset") { model.resetGeometry() }
-                    .chip()
-                    .disabled(model.recipe.geometry == nil)
-                    .accessibilityLabel("Reset crop and straighten")
-                    .accessibilityIdentifier("crop.reset")
             }
             if choosing {
                 Wrap(spacing: 6) {
@@ -102,6 +98,29 @@ struct CropPanel: View {
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel("Crop proportions")
             }
+            Wrap(spacing: 6) {
+                Text("Upright").font(.caption).foregroundStyle(Color.fg2)
+                ForEach(Upright.Mode.allCases, id: \.self) { mode in
+                    Button(mode.rawValue.capitalized) { upright(mode) }
+                        .chip()
+                        .disabled(model.uprighting)
+                        .accessibilityLabel("Upright: \(mode.rawValue.capitalized)")
+                        .accessibilityIdentifier("crop.upright.\(mode.rawValue)")
+                }
+                // At the end of this row, which has room for it: the row above is full (the owner, 2026-11-19).
+                Button("Reset") { model.resetGeometry() }
+                    .chip()
+                    .disabled(model.recipe.geometry == nil)
+                    .accessibilityLabel("Reset crop and straighten")
+                    .accessibilityIdentifier("crop.reset")
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Upright")
+            if model.uprighting {
+                Text("Finding the photo's lines…").font(.footnote).foregroundStyle(Color.fg2)
+            } else if !uprightNote.isEmpty {
+                Text(uprightNote).font(.footnote).foregroundStyle(Color.fg2)
+            }
             slider("Straighten", range: -45...45, step: 0.1, format: { "\(signed($0, decimals: 1))°" }, \.angle)
             slider("Vertical", range: -100...100, step: 1, format: { signed($0, decimals: 0) }, \.vertical)
             slider("Horizontal", range: -100...100, step: 1, format: { signed($0, decimals: 0) }, \.horizontal)
@@ -110,6 +129,13 @@ struct CropPanel: View {
                 .font(.footnote).foregroundStyle(Color.fg2).fixedSize(horizontal: false, vertical: true)
         }
         .padding(.vertical, 6)
+    }
+
+    private func upright(_ mode: Upright.Mode) {
+        uprightNote = ""
+        Task {
+            if !(await model.upright(mode)) { uprightNote = "Not enough straight lines in this photo for that." }
+        }
     }
 
     /// One of the geometry's numbers on a Tonalité slider: each change refits the crop (`EditorModel.setGeometry`).

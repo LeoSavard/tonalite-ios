@@ -216,6 +216,31 @@ final class EditorModel {
         return (recipe.geometry?.rotate ?? 0) % 2 != 0 ? Double(size.y) / Double(size.x) : Double(size.x) / Double(size.y)
     }
 
+    /// Upright: the picture as developed, its lines found and the geometry solved so they stand true (`Upright`).
+    /// The lens's 35 mm focal length, in picture diagonals, sets Aspect when the photo gives it. False when the
+    /// photo hasn't the lines for the mode.
+    func upright(_ mode: Upright.Mode) async -> Bool {
+        guard let renderer, let size = pictureSize, !uprighting else { return false }
+        uprighting = true
+        defer { uprighting = false }
+        let url = sourceURL
+        let was = recipe.geometry ?? Geometry()
+        let aspect = Double(size.x) / Double(max(1, size.y))
+        guard let read = renderer.luminance(edge: 800) else { return false }
+        let next = await Task.detached(priority: .userInitiated) {
+            let f35 = url.map { ImageDecoder.taken($0).focalLength35 } ?? nil
+            let focal = f35.flatMap { $0 > 0 ? $0 / 43.27 : nil }
+            let segments = Upright.segments(read.lum, width: read.width, height: read.height)
+            return Upright.solve(was, aspect: aspect, segments: segments, mode: mode, focal: focal)
+        }.value
+        guard let next, url == sourceURL else { return false }
+        recipe.geometry = next
+        commit()
+        return true
+    }
+    /// Whether Upright is finding lines (the panel shows it and waits).
+    private(set) var uprighting = false
+
     func resetGeometry() {
         recipe.geometry = nil
         commit()

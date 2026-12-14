@@ -299,6 +299,44 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
     }
 
     /// The map Highlights by region reads: the whole frame's, placed for a part of it; else the image's own, made
+    /// The developed picture's luminance (Rec. 2020 weights on the linear develop at headroom 1), box-averaged to
+    /// at most `edge` on its long side, rows top first: what Upright finds lines in. Nil without a photo.
+    public func luminance(edge: Int) -> (lum: [Float], width: Int, height: Int)? {
+        guard let image, let commands = gpu.queue.makeCommandBuffer() else { return nil }
+        let d = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .rgba16Float, width: image.width, height: image.height, mipmapped: false)
+        d.usage = [.shaderRead, .shaderWrite]
+        d.storageMode = .private
+        guard let target = gpu.device.makeTexture(descriptor: d) else { return nil }
+        let parameters = DevelopParameters(recipe, asShot: asShot, headroom: 1, isRAW: isRAW)
+        developKernel.encode(
+            into: commands, source: image, destination: target, parameters: parameters,
+            region: parameters.regional > 0 ? regionMap() : nil)
+        commands.commit()
+        commands.waitUntilCompleted()
+        guard commands.status == .completed,
+              let linear = CGColorSpace(name: CGColorSpace.extendedLinearITUR_2020),
+              let developed = CIImage(mtlTexture: target, options: [.colorSpace: linear])
+        else { return nil }
+        // Box-averaged by k, as the web does it, so the lines are the picture's and not the noise's.
+        let k = max(1, (max(image.width, image.height) + edge - 1) / edge)
+        let (w, h) = (image.width / k, image.height / k)
+        guard w > 0, h > 0 else { return nil }
+        let shown = developed.oriented(.downMirrored)
+            .transformed(by: CGAffineTransform(scaleX: 1 / Double(k), y: 1 / Double(k)))
+        var pixels = [Float](repeating: 0, count: w * h * 4)
+        let rect = CGRect(x: 0, y: 0, width: w, height: h)
+        pixels.withUnsafeMutableBytes { bytes in
+            CIContext(mtlCommandQueue: gpu.queue).render(
+                shown, toBitmap: bytes.baseAddress!, rowBytes: w * 16, bounds: rect, format: .RGBAf, colorSpace: linear)
+        }
+        var lum = [Float](repeating: 0, count: w * h)
+        for i in 0..<(w * h) {
+            lum[i] = 0.2126 * pixels[i * 4] + 0.7152 * pixels[i * 4 + 1] + 0.0722 * pixels[i * 4 + 2]
+        }
+        return (lum, w, h)
+    }
+
     /// once (on the same queue, so it is ready before any develop sent after it).
     public func regionMap() -> RegionMap? {
         if let partOf {
