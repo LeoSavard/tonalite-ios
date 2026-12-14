@@ -9,6 +9,9 @@ import Foundation
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 /// A pairing code and the server it is for: what the editor's QR code holds (`tonalite://pair?server=…&code=…`), or
 /// what the person typed.
@@ -73,8 +76,23 @@ public struct Capabilities: Codable, Equatable, Sendable {
     public let modules: [String]
     public let device: Device
     public let limits: Limits
+    /// Whether the server takes footage into its videos folder (`[devices] videos`; tonality-editor's pull request
+    /// #38). Missing from a server older than that. From Tonalité NLE's copy of this file (its NLEServer).
+    public let footage: Footage?
+
+    /// What the server takes from the camera: `POST /api/device/footage/uploads` and the routes after it (Footage.swift).
+    public struct Footage: Codable, Equatable, Sendable {
+        /// The server has a videos folder.
+        public let videos: Bool
+        /// The largest file it takes, in bytes.
+        public let limit: Int64?
+        /// The size of the pieces a file is sent in, in bytes.
+        public let piece: Int64?
+    }
 
     public func has(_ module: String) -> Bool { modules.contains(module) }
+    /// The server takes footage.
+    public var takesFootage: Bool { footage?.videos == true }
 }
 
 /// A paired device's token and who it is, as `POST /api/device/pair` answers.
@@ -138,15 +156,17 @@ public struct ServerClient: Sendable {
         _ = try await send(request)
     }
 
-    private func authorized(_ server: URL, _ path: String, token: String) -> URLRequest {
+    func authorized(_ server: URL, _ path: String, token: String) -> URLRequest {
         var request = URLRequest(url: server.appending(path: "api/device/" + path))
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         return request
     }
 
-    private func send(_ request: URLRequest) async throws -> Data {
+    /// The request made, and the server's answer whatever its status. Fails only when the server can't be reached or
+    /// doesn't answer as HTTP.
+    func exchange(_ request: URLRequest, timeout: TimeInterval = 20) async throws -> (HTTPURLResponse, Data) {
         var request = request
-        request.timeoutInterval = 20
+        request.timeoutInterval = timeout
         let data: Data, response: URLResponse
         do {
             (data, response) = try await session.data(for: request)
@@ -154,16 +174,24 @@ public struct ServerClient: Sendable {
             throw ServerError.unreachable(error.localizedDescription)
         }
         guard let http = response as? HTTPURLResponse else { throw ServerError.notTonalite }
-        guard (200..<300).contains(http.statusCode) else {
-            let text = String(decoding: data.prefix(500), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-            let isSentence = !text.isEmpty && !text.hasPrefix("<") && !text.hasPrefix("{")
-            if http.statusCode == 404 { throw ServerError.notTonalite }
-            throw ServerError.refused(status: http.statusCode, message: isSentence ? text : "Your server answered \(http.statusCode).")
-        }
+        return (http, data)
+    }
+
+    /// The refusal for an answer that isn't a success: the server's own sentence where it gave one.
+    static func refusal(_ http: HTTPURLResponse, _ data: Data) -> ServerError {
+        let text = String(decoding: data.prefix(500), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        let isSentence = !text.isEmpty && !text.hasPrefix("<") && !text.hasPrefix("{")
+        if http.statusCode == 404 { return .notTonalite }
+        return .refused(status: http.statusCode, message: isSentence ? text : "Your server answered \(http.statusCode).")
+    }
+
+    private func send(_ request: URLRequest) async throws -> Data {
+        let (http, data) = try await exchange(request)
+        guard (200..<300).contains(http.statusCode) else { throw Self.refusal(http, data) }
         return data
     }
 
-    private func decode<T: Decodable>(_ data: Data) throws -> T {
+    func decode<T: Decodable>(_ data: Data) throws -> T {
         do { return try JSONDecoder().decode(T.self, from: data) } catch { throw ServerError.notTonalite }
     }
 }

@@ -67,3 +67,34 @@ model, film types, filters and lights, developers, alternative processes and gra
 camera.
 Within it:
 - ACES Reference Gamut Compression: Academy Software Foundation (Apache-2.0), as Tonalité credits it.
+
+The camera's libraries (Packages/TonaliteKit/Sources/MetalKernels, RawIngest, Video, Capture, take-develop) come
+from Tonalité NLE (LeoSavard/tonality-nle, the owner's own Apache-2.0 work), with their history. Within them:
+- Tonalité's RAW ingest shaders run as the Metal that naga translated from them
+  (Packages/TonaliteKit/Sources/MetalKernels/Kernels/*.metal; each file names the WGSL it came from).
+- vkdt — Johannes Hanika, hanatos on GitHub (BSD-2-Clause): https://github.com/hanatos/vkdt. Tonalité's WGSL ports
+  of its RCD demosaic and highlight reconstruction (vkdt @ 13756b3e), translated to Metal: MetalKernels/Kernels/
+  hilite_*.metal and rcd_*.metal. The RCD method is by Luis Sanz Rodríguez (LuisSR on GitHub). Its licence:
+
+    Copyright 2019 Johannes Hanika
+
+    Redistribution and use in source and binary forms, with or without modification, are permitted provided that
+    the following conditions are met:
+
+    1. Redistributions of source code must retain the above copyright notice, this list of conditions and the
+       following disclaimer.
+    2. Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the
+       following disclaimer in the documentation and/or other materials provided with the distribution.
+
+    THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED
+    WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A
+    PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY
+    DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
+    PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+    CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR
+    OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH
+    DAMAGE.
+
+- naga — the gfx-rs developers (MIT OR Apache-2.0): https://github.com/gfx-rs/wgpu. Translates the WGSL to the Metal
+  Shading Language, on the developer's machine; the helper functions it writes into each .metal file are its output.
+  It ships in nothing here.

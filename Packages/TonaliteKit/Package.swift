@@ -3,8 +3,14 @@
 // The engine of Tonalité for iPhone, as packages that build and test without the app.
 // Plain-Swift modules (ColorScience, Develop, Masks, History, Match, Server, Evidence, evidence-check) build on Linux too. Render (Metal), Decode (Core
 // Image) and Library (PhotoKit) need Apple platforms; on Linux their sources compile to nothing (docs/CI.md).
+// The camera's libraries (MetalKernels, RawIngest, Video, Capture, take-develop) came from Tonalité NLE's NLEKit with
+// their history (docs/ONE-APP.md). Their kernels are Tonalité's WGSL translated by naga (tonality-nle's `nle-msl`, to
+// be tonality-editor's `tonality-msl`): Swift never writes their pixel operations. They build in the Swift 5 language
+// mode until they are moved to Swift 6, one by one.
 
 import PackageDescription
+
+let swift5: [SwiftSetting] = [.swiftLanguageMode(.v5)]
 
 let package = Package(
     name: "TonaliteKit",
@@ -21,6 +27,11 @@ let package = Package(
         .library(name: "Match", targets: ["Match"]),
         .library(name: "Server", targets: ["Server"]),
         .executable(name: "evidence-check", targets: ["evidence-check"]),
+        .library(name: "MetalKernels", targets: ["MetalKernels"]),
+        .library(name: "RawIngest", targets: ["RawIngest"]),
+        .library(name: "Video", targets: ["Video"]),
+        .library(name: "Capture", targets: ["Capture"]),
+        .executable(name: "take-develop", targets: ["take-develop"]),
     ],
     targets: [
         .target(name: "ColorScience"),
@@ -35,6 +46,18 @@ let package = Package(
         .target(name: "Match", dependencies: ["Develop", "ColorScience"]),
         .target(name: "Server"),
         .executableTarget(name: "evidence-check", dependencies: ["Evidence"]),
+        // Tonalité's WGSL on Metal: the kernels, compiled once each when first used and dispatched by name. Copied as
+        // they are: SwiftPM would otherwise build them into one library, where every translation's helpers collide.
+        .target(name: "MetalKernels", resources: [.copy("Kernels")], swiftSettings: swift5),
+        // Tonalité's RAW ingest for one sensor frame ('btp2' or sensels) to HLG planes.
+        .target(name: "RawIngest", dependencies: ["MetalKernels"], swiftSettings: swift5),
+        // HLG frames, movies, and what a screen shows of them.
+        .target(name: "Video", dependencies: ["MetalKernels"], swiftSettings: swift5),
+        // The capture module: the sensor's mosaic recorded during a take, and developed later.
+        .target(name: "Capture", dependencies: ["MetalKernels", "RawIngest", "Video"], swiftSettings: swift5),
+        // The develop as a Mac command (a take, or 'btp2' frames, to a movie).
+        .executableTarget(name: "take-develop", dependencies: ["MetalKernels", "RawIngest", "Video", "Capture"],
+                          swiftSettings: swift5),
         .testTarget(name: "ColorScienceTests", dependencies: ["ColorScience"]),
         .testTarget(name: "EvidenceTests", dependencies: ["Evidence"]),
         .testTarget(name: "DevelopTests", dependencies: ["Develop", "ColorScience"]),
