@@ -119,6 +119,8 @@ only the files that import Capture see its.
 6. **Detail and lens**: sharpening, noise reduction, the lens corrections stored in the file.
 7. **TestFlight**: signed builds from CI.
 
+What the server has that the phone has not yet, on all three sides, and the order to build it: docs/PARITY.md.
+
 ## Your own server
 
 *Decided 2026-12-07: optional, helper mode first, paired with device tokens. Built so far: pairing, on both sides

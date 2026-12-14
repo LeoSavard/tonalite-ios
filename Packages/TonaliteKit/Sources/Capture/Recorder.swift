@@ -105,7 +105,12 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
     private var developsPreview: Bool { cameraScreen && settings.shownPreview == .developed }
     private var mosaic: Bool { settings.capture == .mosaic }
     /// The take's movie: the mosaic's (named for when its take began, `MosaicLayout.movie`), or the developed picture's.
+    /// Takes the lock: never read under it (`lock` is not recursive; `movieNameLocked` there).
     private var movieName: String { mosaic ? lock.withLock { mosaicMovie } : "opengate.mov" }
+    /// `movieName` for a caller already holding `lock`. Reading `movieName` under the lock deadlocked the camera's
+    /// queue, and every thread after it, in `writeStats` at the end of a take (2026-12-13, 20:33 and 20:35: the
+    /// watchdog killed the app with its main thread waiting in `status()`).
+    private var movieNameLocked: String { mosaic ? mosaicMovie : "opengate.mov" }
     /// The mosaic movie's name in the take being recorded, or the last one.
     private var mosaicMovie = MosaicLayout.legacyMovieName
     /// The half size developed beside the mosaic (`halfBesideMosaic`), as `nle-develop` names a take's half size.
@@ -1396,7 +1401,7 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
                 "captureCamera": settings.camera.rawValue,
                 "depth": ["asked": settings.depth.rawValue, "recording": depthActive, "why": depthNote ?? "",
                           "mapsInSession": depthReceived, "droppedInSession": depthDropped, "mapsBefore": depthBeforeMaps] as [String: Any],
-                "capture": settings.capture.rawValue, "movieName": movieName, "references": referencesKept,
+                "capture": settings.capture.rawValue, "movieName": movieNameLocked, "references": referencesKept,
                 "stoppedBy": guardStop ?? "user or length",
                 "received": received, "developed": developed, "written": written, "dropped": drops,
                 "gpuMs": stats(gpuMs), "appendMs": stats(appendMs), "finishSeconds": finishSeconds,
