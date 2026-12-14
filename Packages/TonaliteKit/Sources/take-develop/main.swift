@@ -251,7 +251,7 @@ func develop(_ dev: RawDeveloper, _ texture: MTLTexture, _ bytes: Data, into pb:
     let planes: (luma: MTLTexture, chroma: MTLTexture)
     do { planes = try Biplanar.planes(of: pb, device: device) } catch { fail("\(error)") }
     guard let cmd = kernels.queue.makeCommandBuffer() else { fail("no command buffer") }
-    dev.encode(cmd, input, luma: planes.luma, chroma: planes.chroma)
+    do { try dev.encode(cmd, input, luma: planes.luma, chroma: planes.chroma) } catch { fail("\(error)") }
     // The planes are the IOSurface's: bring the GPU's writes back to it.
     if let blit = cmd.makeBlitCommandEncoder() {
         blit.synchronize(resource: planes.luma)
@@ -342,9 +342,10 @@ case "rgb":
     let rowBytes = dev.width * 8
     guard let cmd = kernels.queue.makeCommandBuffer(),
           let out = device.makeBuffer(length: rowBytes * dev.height, options: .storageModeShared) else { fail("no buffer") }
-    dev.encode(cmd, input, luma: nil, chroma: nil)
+    do { try dev.encode(cmd, input, luma: nil, chroma: nil) } catch { fail("\(error)") }
+    guard let rgb = dev.rgb else { fail("the develop kept no frame") }
     if let blit = cmd.makeBlitCommandEncoder() {
-        blit.copy(from: dev.rgb, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),
+        blit.copy(from: rgb, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),
                   sourceSize: MTLSize(width: dev.width, height: dev.height, depth: 1),
                   to: out, destinationOffset: 0, destinationBytesPerRow: rowBytes, destinationBytesPerImage: rowBytes * dev.height)
         blit.endEncoding()
@@ -421,7 +422,7 @@ case "mosaic":
     kernels.dispatch("mosaic_unpack", enc, uniforms: [layout.params(origin: dev.frame.origin, outSize: (dev.width, dev.height))],
                      textures: [src.luma, src.chroma, sensels], grid: layout.planeSize)
     enc.endEncoding()
-    dev2.encode(cmd, .sensels(sensels), luma: dst.luma, chroma: dst.chroma)
+    do { try dev2.encode(cmd, .sensels(sensels), luma: dst.luma, chroma: dst.chroma) } catch { fail("\(error)") }
     if let blit = cmd.makeBlitCommandEncoder() {
         for p in [src.luma, src.chroma, dst.luma, dst.chroma] { blit.synchronize(resource: p) }
         blit.endEncoding()
