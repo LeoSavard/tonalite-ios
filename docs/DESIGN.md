@@ -2,6 +2,9 @@
 
 *Tonalité for iPhone. Decisions are dated; change them here first, then in code.*
 
+*Planned and decided 2026-12-12: this app and Tonalité NLE's iPhone app become one app, Tonalité, with one server
+([ONE-APP.md](ONE-APP.md)). The decisions below change as its steps land.*
+
 ## Goals
 
 1. A RAW editor for iPhone, released to the public on the App Store.
@@ -290,3 +293,5 @@ rendering, as planned above, replaces this if the iPhone's memory limit is reach
 ## Open questions for the owner
 
 - The app's public name and bundle identifier (placeholder: `com.leosavard.tonalite`).
+- The photo develop's kernels: hand-written, or generated from Tonalité's WGSL, once the test of their reliability
+  and speed on the iPhone is done (ONE-APP.md, "Generated against hand-written").
