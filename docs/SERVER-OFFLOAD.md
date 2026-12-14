@@ -21,15 +21,19 @@ keeps it (#52, module `video-steady`); a render or an export through an edit wit
 A clip's render: a film of a take the phone sent, rendered through the clip's own edit (its grade, its sound's level
 and mute, its length, a quarter turn) into a 10-bit HLG movie (AV1 in MP4, with AAC sound) at the take's size.
 
+Formats: with module `video-formats` (#53), any of the above in **HEVC** (10-bit Main 10, HLG, `hvc1`, in a QuickTime
+movie, as AVFoundation writes), encoded on the server's GPU; and **Apple Log** and **Apple Log 2** footage rendered
+(graded from scene light; Apple Wide Gamut taken to Rec. 2020), where a server without the module refuses it.
+
 All the routes are under the devices prefix, with the phone's token (`Authorization: Bearer …`), as `Server`'s
 `ServerClient` already sends it. They need the server's modules `devices` and `video`.
 
 | Method | Path | What |
 |---|---|---|
 | GET | `/api/device/video/clips?day=…&take=…` | The take's films as clips. Each is the server's `Clip` (`key`, `name`, `duration`, `size`, `colour`, …) with `file`, its name in the take. A take's packed mosaic is not listed: it is not a clip until it is developed |
-| POST | `/api/device/video/clips/render` | `{ day, take, file, edit }`, or `{ key, edit }` with a key from the list: `202` with `{ jobId, file }`. `404` for a film the server hasn't got; `422` for an edit it can't render (below) |
-| POST | `/api/device/video/takes/develop` | `{ day, take, size: "full" \| "half", force }`: the take developed beside its mosaic. `202` with `{ jobId, file }`; `409` while the take is being developed, or where the server can't write in its folder; `404` without a videos folder (#47) |
-| POST | `/api/device/video/timelines/export` | `{ project, edits }`: `project` is the phone's `Project` as `ProjectStore` writes it, its items' `grade` translated into `EditParams`; `edits` is each clip's `ClipEdit` by key, as a render's `edit` (a `steady` refused, `422`, on a server without `video-steady`). `202` with `{ jobId, file }`; `404` for a clip the server hasn't got (#50) |
+| POST | `/api/device/video/clips/render` | `{ day, take, file, edit, codec }`, or `{ key, edit, codec }` with a key from the list: `202` with `{ jobId, file }`. `codec` is `"av1"` (the default) or `"hevc"` (#53). `404` for a film the server hasn't got; `422` for an edit or footage it can't render (below); `409` for HEVC where `codecs` hasn't it |
+| POST | `/api/device/video/takes/develop` | `{ day, take, size: "full" \| "half", force, codec }`: the take developed beside its mosaic, into `developed.mp4` (AV1) or, with `codec: "hevc"`, `developed.mov` as the phone writes it (`-half` at half size). `202` with `{ jobId, file }`; `409` while the take is being developed, where the server can't write in its folder, or for HEVC where `codecs` hasn't it; `404` without a videos folder (#47) |
+| POST | `/api/device/video/timelines/export` | `{ project, edits, codec }` (`codec` as a render's, #53): `project` is the phone's `Project` as `ProjectStore` writes it, its items' `grade` translated into `EditParams`; `edits` is each clip's `ClipEdit` by key, as a render's `edit` (a `steady` refused, `422`, on a server without `video-steady`). `202` with `{ jobId, file }`; `404` for a clip the server hasn't got (#50) |
 | POST | `/api/device/video/clips/steady` | `{ day, take, file }` or `{ key }`, with `budget` if it likes (the most the picture may be enlarged, 0.02…0.2, 0.1 where none), and `steady`, a steadying the server made before, to fit again to a new budget without reading the film: the clip's steadying measured on the server. `202` with `{ jobId }`; `404` for a film the server hasn't got. Done, the job's poll has `steady` (#52) |
 | GET | `/api/device/video/jobs/{id}` | The job: `state` is `queued`, `running`, `done` or `failed`. While it runs, `stage` and `done` (0…1). When done, `file`, `bytes`, `width`, `height`, for a develop `key`, the clip it made, and for a steadying `steady`. When failed, `error`, a sentence to show |
 | GET | `/api/device/video/jobs/{id}/file` | The movie or the developed film, served by ranges, as an attachment named `file` |
@@ -45,10 +49,10 @@ found by its content, so `day`, `take` and `file` always name it.
 without module `video`:
 
 ```json
-"video": { "render": true, "develop": true, "steady": false, "timelines": true, "formats": false }
+"video": { "render": true, "develop": true, "steady": false, "timelines": true, "formats": true, "codecs": ["av1", "hevc"] }
 ```
 
-Each is `true` only where the server does that work (`develop` from #47; `timelines` from #50, on a server built with `video-editor`; `steady` from #52, with `video-steady`). `Capabilities` (`Server/Server.swift`) needs the field:
+Each is `true` only where the server does that work (`develop` from #47; `timelines` from #50, on a server built with `video-editor`; `steady` from #52, with `video-steady`; `formats` from #53, with `video-formats`: Apple Log and Apple Log 2 rendered). `codecs` (#53) is what a film can be encoded as there: always `"av1"`, and `"hevc"` where the server has `video-formats` and its GPU encodes HEVC (missing from an older server: AV1 only). `Capabilities` (`Server/Server.swift`) needs the field:
 
 ```swift
 /// The video work the server takes (tonality-editor's docs/VIDEO.md); missing from a server older than its #46.
@@ -60,6 +64,8 @@ public struct Video: Codable, Equatable, Sendable {
     public let steady: Bool
     public let timelines: Bool
     public let formats: Bool
+    /// What a film can be encoded as: `"av1"`, and `"hevc"` where the server's GPU encodes it (missing before #53).
+    public let codecs: [String]?
 }
 ```
 
@@ -110,11 +116,13 @@ When `video.develop` is true and the take's mosaic is on the server (checked, `F
 
 What differs from the phone's develop:
 
-- **The file**: `developed.mp4` at full size, `developed-half.mp4` at half, 10-bit HLG (BT.2020) **AV1** in MP4, not
-  the phone's HEVC `developed.mov`: the server's ffmpeg has no HEVC encoder (HEVC comes with its `video-formats`).
-  Phones from the A17 Pro on decode AV1 in hardware; on older ones the app should render on the server rather than
-  download. `TakesView` should list `developed.mp4` as a developed take as it does
-  `developed.mov`. The mosaic is never touched; the phone's own `developed.mov`, if it sent one, is left as it is.
+- **The file**: where `codecs` has `"hevc"`, ask for `codec: "hevc"`: the server writes the phone's own
+  `developed.mov` (`developed-half.mov` at half size), 10-bit HLG (BT.2020) HEVC tagged `hvc1`, which every phone
+  plays. Otherwise `developed.mp4` (`developed-half.mp4`), the same picture in **AV1** in MP4: phones from the A17 Pro
+  on decode AV1 in hardware; on older ones the app should render on the server rather than download. `TakesView`
+  should list `developed.mp4` as a developed take as it does `developed.mov`. The mosaic is never touched; a develop
+  never writes over a film unless asked (`force`), so the phone's own `developed.mov`, if it sent one, is left as it
+  is, and asked for again it answers with that film.
 - **Full size** on the server demosaics with Tonalité's own passes (as a photo's RAW), not the phone's tile kernels.
 - **The take's sound** is copied, or re-encoded to AAC where an MP4 can't carry it.
 
@@ -170,7 +178,7 @@ What the phone computes that the server can't yet take. Each has a planned route
 
 | The phone's work | Where | The server's route, planned | The server's step |
 |---|---|---|---|
-| **HEVC and other formats** of an export | `Export/Exporter.swift` | A clip's render and a timeline's export take a format. Capability `video.formats` | VIDEO.md step 8, module `video-formats` |
+| **ProRes RAW** footage | — | Rendered once the server's clean-room decoder exists; until then listed and refused | VIDEO.md step 8, module `video-formats` (after ONE-SERVER.md step 2) |
 | **Model masks**: the sky for any camera, hair, depth, skin, hair and clothes | `Masks/SkyMatte.swift` (an iPhone photo's own mattes); Vision | Claims, uploads and masks (DESIGN.md, "Helper mode") | DEVICES.md step 2 |
 | **Full-resolution exports and batches** of a photo | `Export/Exporter.swift`, `ExportSheet.swift` | Exports from an edit, then batches | DEVICES.md step 3 |
 | **Merges and panoramas** | `Stitch` (`Stitcher.swift`, `Merge.swift`), `PhotoMerge/PhotoMerge.swift` | Merges, once the server's editor has them; the test set `TestSets/pano-trees` checks the two against each other | DEVICES.md step 5 |
