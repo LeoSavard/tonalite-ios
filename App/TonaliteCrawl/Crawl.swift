@@ -4,7 +4,8 @@
 // what they meet on the way. Run by `dev/crawl` on the simulator; it writes report.json, report.md and screenshots to
 // the folder in TONALITE_CRAWL_OUT, and opens the photos listed (colon-separated) in TONALITE_CRAWL_PHOTOS.
 //
-// 1. Pages: Home, Settings and every Glossary entry, upright and on its side.
+// 1. Pages: Home, Settings and every Glossary entry, upright and on its side; Settings → Camera, Takes and the camera
+//    button in both modes (the simulator has no camera: video mode only opens and closes).
 // 2. The editor, per photo: time to the first picture; every group, tab and slider; the column on the photo
 //    (histogram, loupe, View, the photo alone and back); undo and redo in bursts; Export to the share sheet; away to the Home
 //    screen and back; on its side.
@@ -231,7 +232,7 @@ final class Crawler {
     private var arguments: [String] = []
     /// Never tapped: they lose work or write outside the app (as crawl.mjs's DANGER).
     /// "Version" is History's menu of a version, whose items include deleting.
-    private let danger = /(?i)delete|revert|remove|reset|discard|forget|add to photos|save the edit|share|^version$|panel height/
+    private let danger = /(?i)delete|revert|remove|reset|discard|forget|add to photos|save the edit|share|^version$|panel height|free up|save to photos|send anyway/
 
     init() {
         let env = ProcessInfo.processInfo.environment
@@ -270,6 +271,37 @@ final class Crawler {
             }
         }
         XCUIDevice.shared.orientation = .portrait
+        camera()
+        // Merge photos taken before (MergePhotos.swift): the sheet, its two ways in, Merge waiting for two photos.
+        // Its pickers are iOS's own, out of the app: the merge itself is tested in TonaliteKit (PhotosTests) and on
+        // the phone.
+        // Home's two zones, each a page with its camera button (HomeView.swift).
+        step("Photos") {
+            guard tap("home.photos", at: "Photos") else { return }
+            look("Photos")
+            for id in ["open.photos", "open.files", "open.merge", "photos.camera"] where !app.buttons[id].exists {
+                problem("Photos", "content", "\(id) is missing")
+            }
+        }
+        step("Merge photos") {
+            defer { goBack() }
+            guard tap("open.merge", at: "Merge photos") else { return }
+            guard app.buttons["merge.go"].waitForExistence(timeout: 5) else {
+                return problem("Merge photos", "content", "the sheet did not open")
+            }
+            look("Merge photos")
+            if app.buttons["merge.go"].isEnabled { problem("Merge photos", "state", "Merge is on with no photos chosen") }
+            for id in ["merge.photos", "merge.files"] where !app.buttons[id].exists {
+                problem("Merge photos", "content", "\(id) is missing")
+            }
+            if !app.switches["merge.ignoreRotation"].exists || !app.switches["merge.smoothTones"].exists {
+                problem("Merge photos", "content", "the options are missing")
+            }
+            tap("Close", at: "Merge photos")
+            if !app.buttons["open.merge"].waitForExistence(timeout: 5) {
+                problem("Merge photos", "navigation", "Close did not return to Photos")
+            }
+        }
         step("Glossary") {
             tapIfThere(app.buttons["Glossary"])
             look("Glossary")
@@ -299,6 +331,189 @@ final class Crawler {
             }
             if i < 40 { problem("Glossary", "content", "\(i) entries reached, expected 40") }
             tapIfThere(app.buttons["Close"])
+        }
+    }
+
+    /// The camera (docs/ONE-APP.md, step 6): Settings → Camera, the camera button in both modes, Takes, and Videos: a
+    /// timeline made, the take developed in Takes added to it, its clip's own edit, then the timeline deleted. The
+    /// simulator has no camera: photo mode's shutter takes a made-up chart (Still's TestChart), opened in the editor;
+    /// video mode is the stand-in camera (Camera.swift), which plays the take dev/crawl made
+    /// (TONALITE_STAND_IN_TAKE) and records a copy of it. The take is then opened in Takes and developed on the
+    /// simulator's GPU. Never tapped: Delete, Free up space, Share, Save to Photos.
+    func camera() {
+        step("Settings → Camera") {
+            tapIfThere(app.buttons["Settings"])
+            let link = app.buttons["settings.camera"]
+            var swipes = 0
+            while !(link.exists && link.isHittable) && swipes < 4 { app.swipeUp(velocity: .slow); swipes += 1 }
+            if tap("settings.camera", at: "Settings → Camera") {
+                look("Settings → Camera")
+                goBack()
+            }
+            goBack()
+        }
+        step("Camera, photo") {
+            let button = app.buttons["camera.open"]
+            guard button.waitForExistence(timeout: 3) else { return problem("Camera, photo", "missing", "no camera button on Home") }
+            button.press(forDuration: 1.0)
+            guard tap("camera.mode.photo", at: "Camera, photo") else { return }
+            look("Camera, photo")
+            // Three cameras on, a shot (the simulator's is a made-up chart), then it opens in the editor.
+            let three = app.buttons["photo.threeCameras"]
+            let wasOn = three.exists && three.isSelected
+            if !wasOn { tap("photo.threeCameras", at: "Camera, photo") }
+            guard tap("camera.shutter", at: "Camera, photo") else { return }
+            let last = app.buttons["photo.last"]
+            guard last.waitForExistence(timeout: 20) else {
+                tap("camera.close", at: "Camera, photo")
+                return problem("Camera, photo", "shutter", "no shot came")
+            }
+            look("Camera, photo, taken")
+            if !wasOn { tap("photo.threeCameras", at: "Camera, photo") }
+            last.tap()
+            guard app.buttons["Back to Tonalité"].waitForExistence(timeout: 20) else {
+                return problem("Camera, photo", "edit", "the shot did not open in the editor")
+            }
+            let histogram = app.descendants(matching: .any)["histogram"]
+            if !(histogram.waitForExistence(timeout: 30) && waitUntil(30, { (histogram.value as? String) != "Nothing counted yet" })) {
+                problem("A shot in the editor", "open", app.staticTexts["Can’t open this photo"].exists
+                        ? "Can’t open this photo" : "no picture within 30 s")
+            }
+            look("A shot in the editor", audit: false)
+            tap("Back to Tonalité", at: "A shot in the editor")
+            if !button.waitForExistence(timeout: 5) { problem("Camera, photo", "navigation", "Home did not come back") }
+        }
+        step("Camera, panorama") {
+            // Panorama on, three frames of the made-up world (the stand-in phone turns between them), Done, the merge,
+            // and the merge opened in the editor; then panorama off again.
+            let button = app.buttons["camera.open"]
+            guard button.waitForExistence(timeout: 3) else { return }
+            button.press(forDuration: 1.0)
+            guard tap("camera.mode.photo", at: "Camera, panorama"), tap("photo.panorama", at: "Camera, panorama") else { return }
+            defer {
+                if app.buttons["photo.panorama"].exists, app.buttons["photo.panorama"].isSelected { tap("photo.panorama", at: "Camera, panorama") }
+                tapIfThere(app.buttons["camera.close"])
+            }
+            look("Camera, panorama")
+            let status = app.staticTexts["panorama.status"]
+            for n in 1...3 {
+                guard tap("camera.shutter", at: "Camera, panorama") else { return }
+                if !waitUntil(20, { status.label.hasPrefix("\(n) frame") }) {
+                    return problem("Camera, panorama", "shutter", "frame \(n) did not come (\(status.label))")
+                }
+            }
+            look("Camera, panorama, three frames")
+            guard tap("panorama.done", at: "Camera, panorama"), tap("photo.merge", at: "Camera, panorama") else { return }
+            let last = app.buttons["photo.last"]
+            if !waitUntil(120, { last.exists && last.label == "Edit the merge" }) {
+                return problem("Camera, panorama", "merge", "no merge within 120 s" + (app.staticTexts.matching(
+                    NSPredicate(format: "label BEGINSWITH 'The merge failed'")).firstMatch.exists ? ": it failed" : ""))
+            }
+            look("Camera, panorama, merged")
+            last.tap()
+            guard app.buttons["Back to Tonalité"].waitForExistence(timeout: 20) else {
+                return problem("Camera, panorama", "edit", "the merge did not open in the editor")
+            }
+            let histogram = app.descendants(matching: .any)["histogram"]
+            if !(histogram.waitForExistence(timeout: 30) && waitUntil(30, { (histogram.value as? String) != "Nothing counted yet" })) {
+                problem("A panorama in the editor", "open", app.staticTexts["Can’t open this photo"].exists
+                        ? "Can’t open this photo" : "no picture within 30 s")
+            }
+            look("A panorama in the editor", audit: false)
+            tap("Back to Tonalité", at: "A panorama in the editor")
+            // Back on Home: the camera again, to turn panorama off.
+            if button.waitForExistence(timeout: 5) {
+                button.press(forDuration: 1.0)
+                tap("camera.mode.photo", at: "Camera, panorama")
+            }
+        }
+        let standIn = !(ProcessInfo.processInfo.environment["TONALITE_STAND_IN_TAKE"] ?? "").isEmpty
+        step("Camera, video") {
+            let button = app.buttons["camera.open"]
+            guard button.waitForExistence(timeout: 3) else { return }
+            button.press(forDuration: 1.0)
+            guard tap("camera.mode.video", at: "Camera, video") else { return }
+            look("Camera, video")
+            if standIn, tap("camera.record", at: "Camera, video") {
+                if !app.staticTexts["camera.recorded"].waitForExistence(timeout: 10) {
+                    problem("Camera, video", "record", "the stand-in camera recorded nothing")
+                }
+            }
+            tap("Close the camera", at: "Camera, video")
+            if !button.waitForExistence(timeout: 5) {
+                problem("Camera, video", "navigation", "closing the camera did not return to Home")
+            }
+        }
+        step("Takes") {
+            guard tap("home.videos", at: "Takes") else { return }
+            defer { goBack() }
+            guard tap("home.takes", at: "Takes") else { return }
+            look("Takes")
+            defer { goBack() }
+            guard standIn else { return }
+            let row = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'take.'")).firstMatch
+            guard row.waitForExistence(timeout: 10) else { return problem("Takes", "content", "the take just recorded is not listed") }
+            row.tap()
+            look("A take")
+            defer { goBack() }
+            guard tap("take.develop", at: "A take") else { return }
+            // 48 small frames; the simulator's GPU is the Mac's, through Metal's simulator layer.
+            let film = app.descendants(matching: .any)["take.film.developed.mov"]
+            let failed = app.staticTexts["take.develop.failed"]
+            let start = Date()
+            while !film.exists && !failed.exists && Date().timeIntervalSince(start) < 300 {
+                RunLoop.current.run(until: Date().addingTimeInterval(2))
+            }
+            if film.exists {
+                look("A take, developed")
+            } else if failed.exists {
+                problem("A take", "develop", failed.label)
+            } else {
+                problem("A take", "develop", "no developed movie after five minutes")
+            }
+        }
+        step("Videos") {
+            guard tap("home.videos", at: "Videos") else { return }
+            defer { goBack() }
+            look("Videos")
+            if !app.buttons["videos.camera"].exists { problem("Videos", "content", "no camera button") }
+            // A timeline made, the take developed above added from the clips, chosen, edited on its own, played, and
+            // the timeline deleted, as it was.
+            guard tap("videos.newTimeline", at: "Videos") else { return }
+            guard tap("Create", at: "Videos") else { return }
+            guard app.buttons["video.addVideo"].waitForExistence(timeout: 10) else { return problem("Videos", "timeline", "the new timeline did not open") }
+            look("A timeline")
+            defer {
+                if tap("video.project", at: "A timeline"), tap("video.delete", at: "A timeline") {
+                    tap("Delete the timeline", at: "A timeline")
+                    if !app.buttons["videos.newTimeline"].waitForExistence(timeout: 5) {
+                        problem("A timeline", "navigation", "deleting the timeline did not return to Videos")
+                    }
+                }
+            }
+            guard standIn else { return }
+            guard tap("video.addVideo", at: "A timeline"), tap("video.add.clips", at: "A timeline") else { return }
+            let add = app.buttons["video.add"].firstMatch
+            guard add.waitForExistence(timeout: 15) else { return problem("A timeline", "content", "the developed take is not in the clips") }
+            look("Your clips")
+            add.tap()
+            tap("Done", at: "Your clips")
+            let item = app.buttons["video.item.0"]
+            guard item.waitForExistence(timeout: 5) else { return problem("A timeline", "storyline", "the clip added is not in the storyline") }
+            item.tap()
+            if !app.buttons["video.setIn"].waitForExistence(timeout: 10) { return problem("A timeline", "storyline", "choosing the clip shows no in and out") }
+            look("A timeline, a clip")
+            if tap("video.editClip", at: "A timeline") {
+                if app.descendants(matching: .any)["clip.level"].waitForExistence(timeout: 10) {
+                    look("A clip's own edit")
+                } else {
+                    problem("A clip's own edit", "content", "the clip's page did not open")
+                }
+                goBack()
+            }
+            tap("video.play", at: "A timeline")
+            RunLoop.current.run(until: Date().addingTimeInterval(2))
+            look("A timeline, playing", audit: false)
         }
     }
 
@@ -419,7 +634,7 @@ final class Crawler {
 
         step("\(name): back to Home") {
             tap("Back to Tonalité", at: name)
-            if !app.buttons["open.photos"].waitForExistence(timeout: 5) { problem(name, "navigation", "Home did not come back") }
+            if !app.buttons["home.photos"].waitForExistence(timeout: 5) { problem(name, "navigation", "Home did not come back") }
         }
     }
 
@@ -546,6 +761,11 @@ final class Crawler {
     // MARK: Driving
 
     private func launch(_ args: [String]) {
+        var args = args
+        // The simulator's stand-in camera plays this take, and Record copies it (Camera.swift).
+        if let take = ProcessInfo.processInfo.environment["TONALITE_STAND_IN_TAKE"], !take.isEmpty {
+            args += ["-TonaliteStandInTake", take]
+        }
         arguments = args
         app.terminate()
         app.launchArguments = args

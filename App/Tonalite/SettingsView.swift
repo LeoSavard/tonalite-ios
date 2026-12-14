@@ -40,6 +40,12 @@ struct SettingsView: View {
                         choice(settings.hand == .right, "Right-handed", "Strip and tools on the right") { settings.hand = .right }
                     }
                 }
+                section("Camera") {
+                    Text("What the camera records, and what Develop makes of it in Takes.")
+                    NavigationLink { CameraSettingsView() } label: { Text("Camera settings").padding(.horizontal, 12) }
+                        .controlButton()
+                        .accessibilityIdentifier("settings.camera")
+                }
                 YourServerSection()
             }
             .padding(16)

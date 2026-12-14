@@ -21,7 +21,7 @@
 | Minimum OS | iOS 26 | Newest SwiftUI and design language with no fallback code; iPhone 11 (A13) and newer. |
 | Language and UI | Swift 6, strict concurrency; SwiftUI | The platform's current idiom. Data races are compile errors. |
 | Look | Tonalité's style guide (tonality-editor, docs/STYLE.md), in SwiftUI | The owner's choice (2026-12-07): the two editors look and behave alike. The same layout on a phone (top bar, photo on mid-grey, the open group's sheet, the tool strip), the same neutral greys and one blue, the same thumb-first slider (no jump, detent, finer as the finger rises, hold for fine mode, double tap resets). Native where the platform does better: haptics at the detent, Photos' own permission and pickers. The system typeface, since IBM Plex's licence (OFL) is not one this app takes. |
-| The port | A translation of Tonalité's web editor, file by file (docs/PORT.md) | The owner's choice (2026-12-07): "a translation to iOS rather than a different project to maintain". The same screens, words, defaults and rules as the web editor on a phone: Home with Recent, Settings, the Glossary, the top bar, the column on the photo, the tool sheet and strip, the View and Export sheets. The platform only where the web has a stand-in for it. |
+| The port | A translation of Tonalité's web editor, file by file (docs/PORT.md) | The owner's choice (2026-12-07): "a translation to iOS rather than a different project to maintain". The same screens, words, defaults and rules as the web editor on a phone: Home (since 2026-12-13 two zones, Photos with Recent and Videos with the timelines and clips), Settings, the Glossary, the top bar, the column on the photo, the tool sheet and strip, the View and Export sheets. The platform only where the web has a stand-in for it. |
 | Licence | Apache-2.0, public repository | Same as Tonalité; patent grant; compatible with the App Store. |
 | RAW decode | Core Image `CIRAWFilter` | Apple's decoder, shipped with the OS: Apple ProRAW and the camera list Apple maintains, no licence obligations. It returns linear, scene-referred data when its look is turned off (`boostAmount = 0`, no default tone curve). A decoder of our own (DNG first, from the public spec) only if we need control `CIRAWFilter` doesn't give. LibRaw is out: LGPL/CDDL. |
 | ProRAW's own tone map | On or off, saved with each photo (`EditRecipe.cameraToneMap`), on for a new one; the switch heads Light | The owner's choices: "I would say on" after the A/B (2026-12-08), then "an On/Off setting saved by photo, with the default being On" (2026-12-08), as the web editor's Light offers it (`EditParams::camera_tone_map`). Apple's ProRAW carries a local tone map (DNG's ProfileGainTableMap) that Photos applies: without it a backlit ProRAW is far darker than in Photos (the owner's report, 2026-12-07: median 0.04 against Photos' 0.25). It is applied in the linear light before the develop (`CIRAWFilter`'s `localToneMapAmount`); saving, exporting, the loupe and Match the camera follow the photo's switch. A photo opens decoded as its edit says (read before the file is decoded); turning the switch, Undo or a version over it decodes the photo again. An edit stored before the switch has none and opens On, as the phone's single setting showed it (on by default). With it, Tonalité's default rendering comes within ΔE 2.6 of the camera's (1.6 after Match the camera), against 19.0 and 9.2 without. The web editor reads the same map from the DNG, from the DNG 1.6 specification (tonality-editor, branch `profile-gain-table-map`, not merged), and both apply it as the specification says ("The decode, as the server's", below); there an edit made before its process version 13 stays Off, as the server showed it then. |
@@ -72,7 +72,41 @@ flowchart LR
 | `History` | Each photo's edit history (a tree of versions, Tonalité's folding rules, summaries) and the app's store of it (a JSON file per photo in Application Support) | Started |
 | `Masks` | The Swift reference of each mask step: the sky's edge (`SkyMatte`, on the GPU `SkyMatteKernel`) | Started: the sky's edge |
 | `Neural` | Vision requests and Core ML models, producing masks as textures | Not started |
-| `Server` | The user's own Tonalité server: the pairing link, pairing, capabilities, unpairing (plain Foundation, tested on Linux with a stand-in `URLProtocol`) | Started: pairing |
+| `Server` | The user's own Tonalité server: the pairing link, pairing, capabilities, unpairing, and footage (a take's files into the server's videos folder, piece by piece, checked by SHA-256; `FootageQueue`) (plain Foundation, tested on Linux with a stand-in `URLProtocol`) | Started: pairing, footage |
+| `Still` | Photo mode's files: the sensor's mosaic as a DNG with the LiDAR's depth inside (`MosaicDNG`, `TIFF`), a shot's description (`Shot`), the frames into a shot's folder (`ShotWriter`), and a made-up chart for where there is no camera (`TestChart`) (plain Swift, tested on Linux; Core Image reads the DNG in the tests on the Mac) | Started: docs/PHOTO-MODE.md |
+| `Cut` | The video editor's projects, as Tonalité NLE's web editor keeps them (`project.rs`'s JSON and checks); each clip's own edit (`ClipEdit`: its grade, a recipe of the photo editor; its sound's level; its steadying, by shifts measured on the picture or by the phone's motion beside a take, `MotionSteadying`) (plain Swift, tested on Linux) | Started: docs/VIDEO-EDITOR.md |
+| `Stitch` | Panoramas and merges: placing frames by the phone's motion or by their pictures alone (`Align`), exposures, fall-off and smoothed tones (`Photometric`), seams cut where frames agree (`Seams`, `MaxFlow`), the render into a linear DNG (`Stitcher`, `Merge`) (plain Swift, tested on Linux) | Started: docs/PANORAMA.md |
+| `PhotoMerge` | Photos taken before, from any camera, read as the editor decodes them and merged by `Stitch` | Started: docs/PANORAMA.md, "From photos taken before" |
+| `Capture`, `Video`, `MetalKernels`, `RawIngest` | The camera, from Tonalité NLE's NLEKit: the recorder (the sensor's mosaic during a take, in a `.mosaic` file named by when the take began), photo mode's camera (`StillCamera`), its screen and controls, the develop after a take; movies; the kernels translated from Tonalité's WGSL; the RAW frame's develop | Imported (docs/ONE-APP.md); in the app since step 6 ("The camera", below) |
+
+## The camera
+
+The phone's own: the web editor has no camera (docs/ONE-APP.md). The button at the bottom right of Recent opens it in
+the mode last used; holding it chooses Photo or Video (`Camera.swift`). Video mode is Capture's camera screen, as
+OpenGateLab had it: each time it opens, a run folder under the app's Documents (`Takes/run-<time>-camera-…`), a take
+folder in it for each take, which the Files app shows (On My iPhone, Tonalité). Photo mode (`PhotoCamera.swift`;
+docs/PHOTO-MODE.md) keeps one moment of the sensor's mosaic as a DNG with the LiDAR's depth inside, and with Three
+cameras the ultra wide's and telephoto's frames beside it, in `Shots/shot-<time>/`; the last shot opens in the editor.
+A guided panorama keeps each frame's mosaic in `Shots/pano-<time>/`, and Merge (Stitch) makes one linear DNG of a
+panorama's frames or of three cameras' (docs/PANORAMA.md). Takes
+(`TakesView.swift`) develops the takes on the phone (Capture's `DevelopView`, a continued processing task; the GPU in
+the background only for a paid developer team, whose entitlement a personal team can't sign: `App/Signing.xcconfig`) and
+sends them to the paired server, only when asked, into its videos folder by the path the server defines
+(tonality-editor's `crates/api/src/footage.rs`), each take marked Phone; Sending, 40 %; Phone and server; Server. Each
+take has a page: its files and where each is, Develop this take, Share and Save to Photos for what was developed, Send,
+Free up space and Delete. Videos (`VideoEditor.swift`; docs/VIDEO-EDITOR.md) cuts what the phone developed into a
+storyline, as Tonalité NLE's web editor does, and grades each clip with the photo editor: a still of the clip is edited
+there, and the clip's frames go through the same develop (Export's `VideoGrade.swift`). Free up space is offered only once the server has checked the whole take, file by file, and
+never happens by itself: it frees the phone's copies of what the server has, keeping the take's description (so it stays
+listed) and what the phone developed. A send the person starts goes on when the app leaves the screen, as a continued
+processing task whose progress iOS shows; a send the app starts by itself runs while the app is open. Sending by itself
+is off until the person turns it on in Settings → Camera, and then follows its rule: on Wi-Fi (the default, the owner's
+answer in tonality-nle's APP.md), on Wi-Fi with the phone on its charger, or on any network. Off Wi-Fi, a send the
+person starts asks first. The queue keeps its place in Application Support, and the server says how much of each file it
+has. Settings → Camera holds what a person sets (`CameraSettingsView.swift`); the lab's settings stay with the test app.
+The simulator has no camera: there, video mode is a stand-in camera that plays a recorded take (docs/CRAWL.md). The app
+target turns on Swift's member import visibility: Capture's style has the same names as the app's (`Style.swift`), and
+only the files that import Capture see its.
 
 ## Milestones
 
@@ -92,7 +126,8 @@ flowchart LR
 
 *Decided 2026-12-07: optional, helper mode first, paired with device tokens. Built so far: pairing, on both sides
 (2026-12-07). Next: masks from the server (claims, uploads, masks), then exports. The server's side: tonality-editor's
-docs/DEVICES.md.*
+docs/DEVICES.md. Video work on the server (a clip's render, then a take's develop, steadying and timelines), and the
+phone's heavy work with no route yet: docs/SERVER-OFFLOAD.md (2026-12-14).*
 
 The app is complete on its own. A user who runs Tonalité (LeoSavard/tonality-editor) can pair it, and the app then
 offers what only the server can do, as the web editor is already a client of that server.

@@ -337,6 +337,48 @@ private struct TakeOnDisk {
         #expect(await again.entries.first?.isOnServer == true)
     }
 
+    @Test func freeingSpaceKeepsTheDescriptionAndOnlyWhatTheServerHas() async throws {
+        let session = FootageServer.session()
+        let t = try TakeOnDisk(movieBytes: 5000)
+        let queue = FootageQueue(root: t.root, stateURL: t.state)
+        await queue.add(t.folder)
+        let take = try #require(await queue.entries.first).take
+        // Not sent yet: nothing is freed.
+        #expect(await queue.freeUpSpace(take: take.take, day: take.day) == 0)
+        try await queue.run(client: ServerClient(session: session), server: server, token: token)
+        let freed = await queue.freeUpSpace(take: take.take, day: take.day)
+        let fm = FileManager.default
+        #expect(freed == 5000 + 13 + 10, "the movie, stats.json and settings.json")
+        #expect(!fm.fileExists(atPath: t.folder.appendingPathComponent("20261213-101530.mosaic").path))
+        #expect(fm.fileExists(atPath: t.folder.appendingPathComponent("mosaic.json").path), "the take is still listed")
+        #expect(fm.fileExists(atPath: t.folder.appendingPathComponent("developed.mov").path), "never sent, never freed")
+        let marks = await queue.marks(take: take.take, day: take.day)
+        #expect(marks["20261213-101530.mosaic"] == .server && marks["mosaic.json"] == .phoneAndServer)
+        // A second run sends nothing and finds nothing missing.
+        try await queue.run(client: ServerClient(session: session), server: server, token: token)
+        #expect(await queue.entries.first?.isOnServer == true)
+    }
+
+    @Test func aCancelledSendKeepsItsPlace() async throws {
+        let session = FootageServer.session()
+        let t = try TakeOnDisk()
+        let queue = FootageQueue(root: t.root, stateURL: t.state)
+        await queue.add(t.folder)
+        let client = ServerClient(session: session)
+        // Cancelled once the movie's first piece is on its way: as the system ends a send in the background.
+        let task = Task {
+            try await queue.run(client: client, server: server, token: token) { p in
+                if p.doing == "sending", p.sent > 0 { withUnsafeCurrentTask { $0?.cancel() } }
+            }
+        }
+        try await task.value
+        let stopped = try #require(await queue.entries.first)
+        #expect(!stopped.isOnServer)
+        #expect(stopped.problem == nil, "a cancelled send is not a problem")
+        try await queue.run(client: client, server: server, token: token)
+        #expect(await queue.entries.first?.isOnServer == true)
+    }
+
     @Test func anUnpairedPhoneStops() async throws {
         let session = FootageServer.session()
         let t = try TakeOnDisk(movieBytes: 10)

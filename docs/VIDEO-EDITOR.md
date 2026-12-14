@@ -1,0 +1,157 @@
+# The video editor
+
+The owner's direction (2026-12-13): "Use the web NLE as a base. In the context of the video editor, use the tonality
+editor as a colour grading pass." The base is Tonalité NLE's web editor (tonality-nle `crates/nle/web`, and
+`crates/nle/src/project.rs` for projects and exports), since the editor part has not landed in tonality-editor yet
+(docs/ONE-APP.md).
+
+## What it is
+
+Home has two zones since 13 December (the owner: "start with a video or photo choice, then videos and photos each
+have a recents section"), each with a word on what developing means there. **Videos**
+(`App/Tonalite/VideosPage.swift`) holds:
+
+- **Takes**, where the camera's takes are developed into films, and **New timeline** ("Name of the new timeline").
+- **Timelines**, the latest first, each opening its editor; held, **Delete the timeline** (its clips and exports
+  stay).
+- **Clips**, the latest first, each opening its own edit: the films the phone developed of its takes (Takes,
+  `developed.mov` and the rest of Capture's `MosaicDevelop.filmNames`) and videos brought in, with **Add video**
+  (**From Photos**, **From Files**), copied into Documents/Videos.
+- The camera button at the bottom right, in video mode (Photos' page has its own, in photo mode; Home's keeps the
+  mode last used).
+
+A **timeline** (`App/Tonalite/VideoEditor.swift`) is the web's page on a phone, in its words:
+
+- **The viewer**: a clip of the storyline plays whole, as edited, from its in point, so that **Set in** and **Set
+  out** take the playhead. **Earlier**, **Remove** and **Later** move it; **Edit the clip** opens its own edit.
+- **Storyline**: the clips in order, its length and "60 fps HLG"; **Play** plays it all; **Export** writes it.
+  **Add video**: **From your clips**, **From Photos** or **From Files** (the owner, 2026-12-13: "I couldn't find how
+  to add videos to the timeline"), each added whole at the end.
+- **Exports**: what was exported, to play or share.
+- The menu at the top right: **Rename**, and **Delete this timeline** (the owner: "or remove an existing timeline").
+
+Where Home has got to is kept while a photo is open in the editor (`HomeNavigation`): grading a clip opens a still of
+it in the photo editor, and **Back to Tonalité** returns to the clip.
+
+## A clip's own edit
+
+The owner (2026-12-13): "The video section must include a way to go into a video and edit it separately from the
+timeline, audio levels, stabilisation, colour grading, etc. and the changes must be applied in the timeline."
+`App/Tonalite/ClipEditor.swift`, kept as Cut's `ClipEdit` (plain Swift, tested on Linux) by the clip's key, all of
+them in Documents/Clips/edits.json, and applied by `StorylineComposition` wherever the clip is used:
+
+- **Grade**: as before, the frame under the playhead opens in the photo editor; whatever is done to that still grades
+  the clip. A grade made on a storyline item before (12 and 13 December) moves to its clip when the videos load.
+- **Sound**: **Level**, −40 to +12 dB in half decibels, and **Mute**: an audio mix, each clip's level from where it
+  starts on the storyline.
+- **Steadying**: by the phone's motion where the clip is a take of Tonalité's camera (below), otherwise by the
+  picture (`Export/SteadyAnalysis.swift`, `Cut/ClipEdit.swift`'s `Steadying`): every frame read 1024 pixels wide,
+  its shift from the frame before found by Vision's translational registration; the path of the picture their sum,
+  smoothed by a Gaussian of 0.6 s; each frame shifted from its path to the smooth one, at most a tenth of the frame
+  each way, and the picture enlarged by just what the largest shift needs (up to a fifth). In the stored picture,
+  before the clip's rotation. Turns and tilts of the camera are not undone. Vision's registration finds whole pixels:
+  read 256 wide at first, a hand-held take of the owner's measured no shake at all (its shake, about 5 pixels of a
+  4216-pixel film, was under one pixel there), hence 1024. Near either end of a clip the Gaussian narrows to stay
+  even about the frame, so that a pan keeps its course to the ends (the first and last frames are left as they are).
+  The tests: a pan with a shake of ±1 % every other frame steadies to within 0.2 % a frame of the pan; Vision's sign
+  checked on a picture moved 10 and 6 pixels. The clip editor says which way a clip was steadied.
+
+### Steadying by the phone's motion
+
+The owner (2026-12-13): "integrating the motion.csv into the stabilisation algorithm". Tonalité's camera writes,
+beside each take, Core Motion's attitude about a hundred times a second (`motion.csv`: `t` on the host clock,
+`qw,qx,qy,qz` the phone in a world frame with z up), each frame's capture time, its time in the movie and the
+camera's intrinsics (`frames.csv`: `t`, `movie`, `fx`, `cx`, `cy` in the sensor's pixels), and the sensor's size
+(`stats.json`'s `captureSize`); Capture's `Motion.swift`. `Cut/MotionSteadying.swift` (plain Swift, tested on
+Linux):
+
+1. **Where the camera looked at each frame**: the frame's movie time to the host clock through `frames.csv`
+   (between frames in proportion), the attitude there (slerp between samples), turned into the picture's axes by
+   `TakeMotion.cameraFromPhone`: the picture's x is the phone's −y, its y the phone's −x, the lens out of the back
+   (−z). Fitted on two of the owner's takes against Vision's shifts between frames: on a sharp take at 60 fps the
+   motion predicts Vision's shifts within 1.6 pixels a frame (Vision 1.08 × the motion's), best with the samples at
+   the frames' own times (0 ms; −7 ms on a dark take, where Vision is unreliable).
+2. **The smooth path**: the quaternions averaged under a Gaussian of 0.6 s (σ in frames), along one hemisphere,
+   narrowed near the ends as above.
+3. **Each frame turned** from where it looked to where the smooth path looks: the homography `K · Cₖᵀ Sₖ · K⁻¹`, with
+   K the intrinsics in the film's pixels (the sensor's picture cropped about its middle, or scaled where the film is
+   smaller by a quarter or more: a half-size develop) and the enlargement about the picture's middle folded into
+   K⁻¹. It undoes turns about all three axes, the roll included, which a shift can't.
+4. **The enlargement**: the least that keeps the turned frame covering the picture for nine frames in ten, at most
+   `1 + 2 · margin` (a fifth); a frame that would show its edge even so is turned only part of the way (its turn
+   slerped towards none until it covers).
+
+Kept in the clip's edit as `Steadying` with `homographies` (nine numbers a frame, row-major, from a pixel of the
+steadied picture to the frame's, y down) and `size` (the film's width and height they are in); an edit kept before
+reads as a steadying by shifts. The compositor (`Export/VideoGrade.swift`'s `steadied`) takes the nearest analysed
+frame's homography, maps the frame's corners through its inverse, and warps by Core Image's `CIPerspectiveTransform`
+(exact for a homography: four points fix it), in the stored picture before the clip's rotation, then crops.
+
+Measured on the Mac (`RenderTests/SteadyByMotionTests`, `STEADY_TAKE=…/developed.mov`): every frame as the compositor
+turns it, the mean difference of each frame from the one before (512 wide, the middle 80 %, of 255), and the shake
+left by Vision at 1024 wide (whole pixels, so coarse):
+
+| Take | Frames | As shot | By Vision | By the motion | Reading the steadying |
+|---|---|---|---|---|---|
+| The owner's hand-held take (compare-20261212, 4216 × 3016, 60 fps) | 240 | 1.51 (5.1 px) | 1.42 (3.3 px) | **0.98** (2.7 px) | Vision 22 s; the motion 0.13 s |
+| A take on the charger (autopilot 20261210-014656, still) | 300 | 0.68 | 0.68 | 0.69 (zoom 1.0002) | Vision 32 s; the motion 0.18 s |
+
+Steadied by the motion, the hand-held take's frames differ a third less; the still one is left as it was, but for its
+resampling. Reading the motion costs nothing next to measuring the picture, so a take with its motion beside it is
+steadied by the motion, and others by the picture.
+
+Not yet: **rolling shutter** (the sensor reads its rows over some milliseconds while the phone turns, so a frame is
+sheared, not only turned: a homography per band of rows, from the motion at each band's time, would undo it); the
+lens's distortion (the intrinsics are a pinhole's); the phone's movement as opposed to its turns (Core Motion's
+acceleration is in `motion.csv`, but a shift of the phone moves near things more than far ones, which no single
+homography undoes); and a choice of how steady (the 0.6 s is fixed).
+
+## Projects
+
+`Cut/Project.swift` (plain Swift, tested on Linux) reads and writes the web's JSON as it is: `id`, `name`, `width`,
+`height`, `fps_num`, `fps_den`, `items` (`key`, `in_s`, `out_s`), `updated`, a missing field taking the web's default
+(3840 × 2160, 60 fps). The checks before a save or an export are the web's (`validate`). The phone keeps them in
+Documents/Projects, which the Files app shows. A clip's key on the phone is its path under Documents; the server's
+library keys are its own, so a project moved between the two needs its keys matched (with Takes' sending, later).
+
+The phone adds two fields the server's reader ignores: `grade`, the clip's recipe, and `grade_from`, the still it is
+edited on.
+
+## The grade
+
+**Grade** keeps the frame under the playhead, ungraded, as a 10-bit HLG HEIF and opens it in the photo editor, as a
+file shared with the app is opened. Whatever is done to that still in the editor is the clip's grade: when the video
+editor opens again, each clip takes its still's edit as it now is (the editor's `EditStore`). **Clear the grade**
+forgets it.
+
+Each frame of a graded clip goes through the photo editor's own develop, the same kernel an exported photo goes
+through (`Export/VideoGrade.swift`: Render's `DevelopKernel`, Develop.metal), in the editor's working space (linear
+Rec. 2020, 1 the reference white), developed for an HLG screen's headroom (1000 cd/m² over 203, ITU-R BT.2408), and
+written back as HLG. A test on the Mac's GPU exports a grey HLG movie cut in two, the second clip graded a stop
+brighter: the first comes out within 3 % of its source, the second twice as bright, and the file is tagged HLG
+(`Tests/RenderTests/StorylineTests.swift`).
+
+## Export
+
+`Export/StorylineComposition.swift`: the clips cut by their in and out points one after another, each frame fitted
+into the project's frame (letterboxed where the shapes differ) at the project's rate, through the grade, into an HEVC
+movie tagged HLG (Rec. 2020), the sound in AAC, as the web's export conforms its clips (`segment_args`). Exports go to
+Documents/Exports.
+
+## Open questions for the owner
+
+- **An SDR clip in the HLG storyline.** AVFoundation converts a clip that isn't HLG into the storyline's HLG before
+  the grade sees it: an SDR clip's white stays where it was and its mid-grey comes out darker (about its level to the
+  power 1.2, HLG's system gamma). The web places SDR white at 203 cd/m² by libplacebo. Which is right is a tone call,
+  by eye. The phone's own footage is HLG and passes unconverted.
+- **The grade's still.** One still a clip, the frame under the playhead when Grade was pressed. A grade that changes
+  along a clip, or one grade for several clips, is to decide.
+
+## Next
+
+- The photo editor's tools that read the whole frame (Highlights by region, a developer's adjacency) run on each
+  video frame as on a photo; their cost a frame on the iPhone is to measure.
+- Trimming on the storyline by dragging, as the web's next steps have it.
+- Steadying by the picture that also undoes turns (Vision's homographic registration), for clips without the phone's
+  motion; rolling shutter by the motion (above); the cost of either on a long 4K clip on the phone.
+- A clip's own trim and speed; the sound's fades between clips.

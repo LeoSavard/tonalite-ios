@@ -6,5 +6,13 @@
 //     DEVELOPMENT_TEAM = <your team ID>
 //
 // Without that file, builds for the simulator still work; a device build asks for a team.
+//
+// A paid developer team may also give the develop after a take the GPU in the background (Capture's Develop.swift),
+// which a personal team can't sign; add to the same file:
+//
+//     CODE_SIGN_ENTITLEMENTS = Tonalite.entitlements
+//
+// Without it the develop still runs as a continued processing task, and where iOS gives the background no GPU it waits
+// for the app to come back, from its last checkpoint; its log says which.
 
 #include? "Signing.local.xcconfig"

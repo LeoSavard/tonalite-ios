@@ -15,6 +15,11 @@
 		7A1000000000000000000006 /* ColorScience in Frameworks */ = {isa = PBXBuildFile; productRef = 7A1100000000000000000006 /* ColorScience */; };
 		7A1000000000000000000007 /* History in Frameworks */ = {isa = PBXBuildFile; productRef = 7A1100000000000000000007 /* History */; };
 		7A1000000000000000000008 /* Server in Frameworks */ = {isa = PBXBuildFile; productRef = 7A1100000000000000000008 /* Server */; };
+		7A1000000000000000000009 /* Capture in Frameworks */ = {isa = PBXBuildFile; productRef = 7A1100000000000000000009 /* Capture */; };
+		7A100000000000000000000A /* Still in Frameworks */ = {isa = PBXBuildFile; productRef = 7A110000000000000000000A /* Still */; };
+		7A100000000000000000000B /* Cut in Frameworks */ = {isa = PBXBuildFile; productRef = 7A110000000000000000000B /* Cut */; };
+		7A100000000000000000000C /* Stitch in Frameworks */ = {isa = PBXBuildFile; productRef = 7A110000000000000000000C /* Stitch */; };
+		7A100000000000000000000D /* PhotoMerge in Frameworks */ = {isa = PBXBuildFile; productRef = 7A110000000000000000000D /* PhotoMerge */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -59,6 +64,11 @@
 				7A1000000000000000000006 /* ColorScience in Frameworks */,
 				7A1000000000000000000007 /* History in Frameworks */,
 				7A1000000000000000000008 /* Server in Frameworks */,
+				7A1000000000000000000009 /* Capture in Frameworks */,
+				7A100000000000000000000A /* Still in Frameworks */,
+				7A100000000000000000000B /* Cut in Frameworks */,
+				7A100000000000000000000C /* Stitch in Frameworks */,
+				7A100000000000000000000D /* PhotoMerge in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -119,6 +129,11 @@
 				7A1100000000000000000006 /* ColorScience */,
 				7A1100000000000000000007 /* History */,
 				7A1100000000000000000008 /* Server */,
+				7A1100000000000000000009 /* Capture */,
+				7A110000000000000000000A /* Still */,
+				7A110000000000000000000B /* Cut */,
+				7A110000000000000000000C /* Stitch */,
+				7A110000000000000000000D /* PhotoMerge */,
 			);
 			productName = Tonalite;
 			productReference = 7A2000000000000000000001 /* Tonalite.app */;
@@ -285,6 +300,9 @@
 				INFOPLIST_FILE = "Tonalite-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = "Tonalité";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.photography";
+				INFOPLIST_KEY_NSCameraUsageDescription = "Tonalité records your takes with the camera.";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Tonalité reaches your own Tonalité server on your network, once you pair it.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Tonalité records sound with your takes.";
 				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "Tonalité adds the photos you export to your library.";
 				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Tonalité opens the photos you choose and saves your edits back to them, non-destructively.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
@@ -301,6 +319,7 @@
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SUPPORTS_MACCATALYST = NO;
 				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
 				TARGETED_DEVICE_FAMILY = 1;
 			};
 			name = Debug;
@@ -315,6 +334,9 @@
 				INFOPLIST_FILE = "Tonalite-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = "Tonalité";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.photography";
+				INFOPLIST_KEY_NSCameraUsageDescription = "Tonalité records your takes with the camera.";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Tonalité reaches your own Tonalité server on your network, once you pair it.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Tonalité records sound with your takes.";
 				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "Tonalité adds the photos you export to your library.";
 				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Tonalité opens the photos you choose and saves your edits back to them, non-destructively.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
@@ -331,6 +353,7 @@
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SUPPORTS_MACCATALYST = NO;
 				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
 				TARGETED_DEVICE_FAMILY = 1;
 			};
 			name = Release;
@@ -438,6 +461,26 @@
 		7A1100000000000000000008 /* Server */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = Server;
+		};
+		7A1100000000000000000009 /* Capture */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = Capture;
+		};
+		7A110000000000000000000A /* Still */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = Still;
+		};
+		7A110000000000000000000B /* Cut */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = Cut;
+		};
+		7A110000000000000000000C /* Stitch */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = Stitch;
+		};
+		7A110000000000000000000D /* PhotoMerge */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = PhotoMerge;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

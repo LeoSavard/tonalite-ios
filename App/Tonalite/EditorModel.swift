@@ -12,6 +12,7 @@ import Export
 import Foundation
 import History
 import Library
+import Match
 import Observation
 import PhotosUI
 import Render

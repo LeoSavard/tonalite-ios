@@ -43,6 +43,10 @@
 //       at once at most (MosaicDevelop.framesInFlight; 1 develops them one after another); --repeat n: the take developed
 //       n times in one process, as the phone's queue develops one take after another, with the GPU memory still
 //       allocated after each (MTLDevice.currentAllocatedSize), to find what one take leaves behind
+//   opengate-develop synthetic <frame.json> [--width 1024] [--height 768] [--frames n]
+//       a made-up scene in the iPhone's 'btp2' format, for a stand-in camera (dev/stand-in-take; docs/CRAWL.md): its
+//       description into <frame.json>, then, with --frames, that many frames on standard output (bars of colour
+//       drifting across a grey ramp, linear Rec. 709 through the sensor's levels), to pipe into mosaic-take
 //   opengate-develop maps <frameNNNN.data.bin> <frameNNNN.json> <out> [--unaligned]
 //       one dump's grey map at full size and its colour map at half (GreyMaps.swift): <out>-grey.png (16-bit linear
 //       grey, every sensel times its colour's correction) and <out>-colour.png (16-bit linear camera RGB), with the
@@ -684,6 +688,58 @@ case "mosaic-take":
     log.close()
     do { try writer.finish() } catch { fail("\(error)") }
     print("\(n) frames of the mosaic, \(format.codec.label), into \(take.path)")
+case "synthetic":
+    let w = option("--width").flatMap(Int.init) ?? 1024
+    let h = option("--height").flatMap(Int.init) ?? 768
+    guard args.count == 2 else { fail("usage: opengate-develop synthetic <frame.json> [--width w] [--height h] [--frames n]") }
+    guard w % 8 == 0, w >= 64, h % 2 == 0, h >= 64 else { fail("--width a multiple of 8, --height even, both 64 or more") }
+    let (black, white): (Float, Float) = (256, 4095)
+    // White-balanced camera RGB → XYZ: the scene is made in linear Rec. 709, so the matrix is Rec. 709's (D65).
+    let rec709: [Float] = [0.4124, 0.3576, 0.1805, 0.2126, 0.7152, 0.0722, 0.0193, 0.1192, 0.9505]
+    let matrix = rec709.map { String(format: "%08x", $0.bitPattern.bigEndian) }.joined()
+    let description: [String: Any] = [
+        "width": w, "height": h, "bytesPerRow": w * 3 / 2,
+        "attachments": ["propagate": [
+            "ProResRAW_BayerPattern": 3, "ProResRAW_BlackLevel": black, "ProResRAW_WhiteLevel": white,
+            "ProResRAW_GainFactor": 1, "ProResRAW_ColorMatrix": ["hex": matrix],
+        ] as [String: Any]],
+    ]
+    do {
+        try JSONSerialization.data(withJSONObject: description, options: [.prettyPrinted, .sortedKeys])
+            .write(to: URL(fileURLWithPath: args[1]))
+    } catch { fail("\(error)") }
+    guard maxFrames != Int.max else { break }
+    let bars: [SIMD3<Float>] = [[0.6, 0.6, 0.6], [0.6, 0.6, 0.05], [0.05, 0.6, 0.6], [0.05, 0.6, 0.05],
+                                [0.6, 0.05, 0.6], [0.6, 0.05, 0.05], [0.05, 0.05, 0.6], [0.02, 0.02, 0.02]]
+    var row = [UInt8](repeating: 0, count: w * 3 / 2)
+    let out = FileHandle.standardOutput
+    for n in 0..<maxFrames {
+        var frame = Data(capacity: row.count * h)
+        for y in 0..<h {
+            for x in stride(from: 0, to: w, by: 2) {
+                // BGGR: blue at (0, 0), red at (1, 1), green elsewhere.
+                func sensel(_ x: Int) -> Int {
+                    let rgb: SIMD3<Float>
+                    if y < h * 2 / 3 {
+                        rgb = bars[((x + n * 4) * bars.count / w) % bars.count]
+                    } else {
+                        let v = Float(x) / Float(w)
+                        rgb = SIMD3(repeating: v * v * 0.9)
+                    }
+                    let c = (y % 2 == 0) ? (x % 2 == 0 ? rgb.z : rgb.y) : (x % 2 == 0 ? rgb.y : rgb.x)
+                    return Int((black + c * (white - black)).rounded())
+                }
+                // Two sensels in three bytes: the first's bits 11–4, the second's, then their bits 3–0, the first's low.
+                let a = sensel(x), b = sensel(x + 1)
+                let i = x / 2 * 3
+                row[i] = UInt8(a >> 4)
+                row[i + 1] = UInt8(b >> 4)
+                row[i + 2] = UInt8((a & 0xF) | ((b & 0xF) << 4))
+            }
+            frame.append(contentsOf: row)
+        }
+        out.write(frame)
+    }
 case "maps":
     guard args.count == 4 else { fail("usage: opengate-develop maps <frame.data.bin> <frame.json> <out>") }
     let dev = developer(args[2])

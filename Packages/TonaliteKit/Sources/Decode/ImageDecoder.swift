@@ -71,7 +71,7 @@ public final class ImageDecoder: @unchecked Sendable {
     /// `toneMap`, a file that carries its own local tone map has it applied (`DecodedImage.carriesToneMap`). With
     /// `skyMatte`, Apple's sky matte comes too where the file has one (`DecodedImage.skyMatte`).
     public func decode(_ url: URL, maxDimension: Int, toneMap: Bool = false, skyMatte: Bool = false) throws -> DecodedImage {
-        let (image, isRAW, fullSize, asShot, carries) = try load(url, maxDimension: CGFloat(maxDimension), toneMap: toneMap)
+        let (image, isRAW, fullSize, asShot, carries) = try Self.load(url, maxDimension: CGFloat(maxDimension), toneMap: toneMap)
         let texture = try render(image, label: url.lastPathComponent)
         var decoded = DecodedImage(texture: texture, isRAW: isRAW, fullSize: fullSize, asShot: asShot, carriesToneMap: carries)
         if skyMatte, let matte = Self.appleSkyMatte(url) {
@@ -95,7 +95,7 @@ public final class ImageDecoder: @unchecked Sendable {
     /// upright image), moved inside the image where it would cross an edge: the loupe's tile. Core Image decodes only
     /// what the square needs. Its texture is the tile; the rest describes the whole photo.
     public func decodeRegion(_ url: URL, center: CGPoint, size: Int, toneMap: Bool = false) throws -> DecodedImage {
-        let (image, isRAW, fullSize, asShot, carries) = try load(url, maxDimension: .greatestFiniteMagnitude, toneMap: toneMap)
+        let (image, isRAW, fullSize, asShot, carries) = try Self.load(url, maxDimension: .greatestFiniteMagnitude, toneMap: toneMap)
         let extent = image.extent.integral
         let side = CGFloat(size)
         let w = min(side, extent.width), h = min(side, extent.height)
@@ -198,6 +198,79 @@ public final class ImageDecoder: @unchecked Sendable {
     /// 5D Mark IV 0.6, Sony α7 III 0.35, Fujifilm X-T3 0.12).
     public static let standInBaselineEV = 1.15
 
+    // MARK: Into memory, for merging
+
+    private static let memoryContext = CIContext(options: [
+        .workingColorSpace: CGColorSpace(name: CGColorSpace.extendedLinearITUR_2020)!,
+        .workingFormat: CIFormat.RGBAh,
+        .cacheIntermediates: false,
+        .name: "Tonalité decode to memory",
+    ])
+
+    /// Decodes `url` as `decode` does (scene-referred, linear Rec. 2020, upright, reduced to `maxDimension` on its
+    /// long edge), into memory rather than a texture, a band of rows at a time, so that a large photo is never held
+    /// whole twice: `begin` is told the size, then `band` gets each band's first row, its rows, and its RGBA half
+    /// floats (`width` × 8 bytes a row), top to bottom.
+    public static func decodeRows(_ url: URL, maxDimension: Int, rowsAtATime: Int = 256, begin: (_ width: Int, _ height: Int) -> Void,
+                                  band: (_ y: Int, _ rows: Int, _ rgbaHalf: UnsafeRawBufferPointer) -> Void) throws {
+        let (decoded, _, _, _, _) = try load(url, maxDimension: CGFloat(maxDimension), toneMap: false)
+        let extent = decoded.extent.integral
+        guard extent.width > 0, extent.height > 0, extent.width.isFinite, extent.height.isFinite else { throw DecodeError.emptyImage }
+        let image = decoded.transformed(by: CGAffineTransform(translationX: -extent.minX, y: -extent.minY))
+        let w = Int(extent.width), h = Int(extent.height)
+        begin(w, h)
+        let space = CGColorSpace(name: CGColorSpace.extendedLinearITUR_2020)!
+        var buffer = [UInt8](repeating: 0, count: w * 8 * min(rowsAtATime, h))
+        var y = 0
+        while y < h {
+            let rows = min(rowsAtATime, h - y)
+            // Core Image's y runs up from the bottom; the bitmap's rows run down from the band's top.
+            let bounds = CGRect(x: 0, y: h - y - rows, width: w, height: rows)
+            buffer.withUnsafeMutableBytes { b in
+                memoryContext.render(image, toBitmap: b.baseAddress!, rowBytes: w * 8, bounds: bounds, format: .RGBAh, colorSpace: space)
+            }
+            buffer.withUnsafeBytes { band(y, rows, UnsafeRawBufferPointer(rebasing: $0[0..<(w * 8 * rows)])) }
+            y += rows
+        }
+    }
+
+    /// What a photo's metadata says of how it was taken: when, with which camera, and its focal length (in 35 mm
+    /// film's terms where the file says, else as is), for ordering and placing photos merged afterwards.
+    public struct Taken: Sendable, Equatable {
+        public var date: Date?
+        /// Make and model together ("Nikon Z 8"), and each.
+        public var camera: String?
+        public var make: String?
+        public var model: String?
+        public var focalLength: Double?
+        public var focalLength35: Double?
+    }
+
+    public static func taken(_ url: URL) -> Taken {
+        var t = Taken()
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let p = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] else { return t }
+        let exif = p[kCGImagePropertyExifDictionary] as? [CFString: Any] ?? [:]
+        let tiff = p[kCGImagePropertyTIFFDictionary] as? [CFString: Any] ?? [:]
+        t.focalLength = (exif[kCGImagePropertyExifFocalLength] as? NSNumber)?.doubleValue
+        t.focalLength35 = (exif[kCGImagePropertyExifFocalLenIn35mmFilm] as? NSNumber)?.doubleValue
+        t.make = (tiff[kCGImagePropertyTIFFMake] as? String)?.trimmingCharacters(in: .whitespaces)
+        t.model = (tiff[kCGImagePropertyTIFFModel] as? String)?.trimmingCharacters(in: .whitespaces)
+        t.camera = [t.make, t.model].compactMap { $0 }.joined(separator: " ")
+        if let s = exif[kCGImagePropertyExifDateTimeOriginal] as? String {
+            let f = DateFormatter()
+            f.locale = Locale(identifier: "en_US_POSIX")
+            f.dateFormat = "yyyy:MM:dd HH:mm:ss"
+            var date = f.date(from: s)
+            if let digits = (exif[kCGImagePropertyExifSubsecTimeOriginal] as? String)?.trimmingCharacters(in: .whitespaces),
+               let sub = Double(digits), let d = date {
+                date = d.addingTimeInterval(sub / pow(10, Double(digits.count)))
+            }
+            t.date = date
+        }
+        return t
+    }
+
     /// Whether the file is a RAW, by its content (ImageIO reads the header), not its name. CIRAWFilter alone won't
     /// tell: it opens ordinary images too.
     public static func isRAW(_ url: URL) -> Bool {
@@ -218,7 +291,7 @@ public final class ImageDecoder: @unchecked Sendable {
         return (tiff[kCGImagePropertyTIFFMake] as? String)?.trimmingCharacters(in: .whitespaces) == "Apple"
     }
 
-    private func load(_ url: URL, maxDimension: CGFloat, toneMap: Bool) throws -> (CIImage, Bool, CGSize, Chromaticity, Bool) {
+    private static func load(_ url: URL, maxDimension: CGFloat, toneMap: Bool) throws -> (CIImage, Bool, CGSize, Chromaticity, Bool) {
         if Self.isRAW(url), let raw = CIRAWFilter(imageURL: url) {
             let native = raw.nativeSize
             let longEdge = max(native.width, native.height)
