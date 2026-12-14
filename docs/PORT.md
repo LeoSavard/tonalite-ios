@@ -48,7 +48,7 @@ SwiftUI.*
 | `lib/ui/CurveEditor.svelte` | `CurveEditor` (`ToolPanels.swift`) | Done (master curve). Missing: the channel curves. |
 | `lib/ui/TonePad.svelte` | `TonePad` (`ToolPanels.swift`) | Done, with X and Y to type on the keyboard `type="number"` gives on an iPhone (numbers and punctuation). Fine (a fifth of the pad, a line per step) is the phone's for now (the owner, 2026-12-08): not on the web yet. |
 | `lib/ui/ColorWheel.svelte` | `ColorWheel` (`ToolPanels.swift`) | Done. |
-| `lib/ui/ColorMixer.svelte` | `MixerPanel` (`ToolPanels.swift`) | Saturation and vibrance. Missing: the per-hue mixer. |
+| `lib/ui/ColorMixer.svelte` | `MixerPanel` (`ToolPanels.swift`) | Saturation and vibrance. Missing: the per-hue mixer; `Mixer::scene` in the stored recipe (the phone renders a RAW's bands on the scene, as the web does for a mixer first moved since its look stage; a web edit from before, whose bands act in OKLab after the tones, needs the flag to read alike). |
 | `lib/ui/sections/LightSection.svelte` | `.light` and `CameraToneMapRow` (`ToolPanels.swift`) | Done: the ProRAW tone map switch where the photo carries one, then the six sliders. |
 | `lib/editor/catalog.ts` | `Tool.swift` | The groups and tools the engine can do yet. |
 | `lib/editor/match-camera.ts` | `Match` (TonaliteKit) | Done. |

@@ -13,6 +13,10 @@
 //                 sensor reads them (never turned, like the frames); each packed with DEFLATE (RFC 1951, no header)
 //                 when that is smaller. In Python: numpy.frombuffer(zlib.decompress(bytes, -15), "<f2").
 //
+// The three go to the server with the take's other sidecars (Server/Footage.swift, `FootageTake.sidecars`), and the
+// server reads them as written here: tonality-editor's crates/video/src/depth.rs (`tonality_video::depth`, whose
+// tests write and read this format). A change to what is written here is a change there.
+//
 // The packing is Foundation's `.zlib`, which Apple documents (for the Compression library it comes from) as raw
 // DEFLATE at level 5. The translation in `extrinsicColumns` and `pixelSizeMillimetres` are in millimetres, as
 // AVCameraCalibrationData gives them.

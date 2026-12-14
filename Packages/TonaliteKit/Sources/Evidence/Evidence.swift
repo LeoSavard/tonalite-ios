@@ -340,10 +340,11 @@ public enum EvidenceFile {
     public static func read(_ url: URL) throws -> [Float] {
         let data = try Data(contentsOf: url)
         guard data.count % 4 == 0 else { throw EvidenceError.malformed(url.lastPathComponent) }
-        return stride(from: 0, to: data.count, by: 4).map { offset in
-            let bits = data[data.startIndex + offset..<data.startIndex + offset + 4]
-                .enumerated().reduce(UInt32(0)) { $0 | UInt32($1.element) << (8 * UInt32($1.offset)) }
-            return Float(bitPattern: bits)
+        // Each value's four bytes loaded as they lie, little-endian, whatever the machine's own order.
+        return data.withUnsafeBytes { bytes in
+            (0..<bytes.count / 4).map {
+                Float(bitPattern: UInt32(littleEndian: bytes.loadUnaligned(fromByteOffset: 4 * $0, as: UInt32.self)))
+            }
         }
     }
 }
