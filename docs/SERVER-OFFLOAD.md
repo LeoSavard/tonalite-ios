@@ -30,7 +30,7 @@ All the routes are under the devices prefix, with the phone's token (`Authorizat
 | POST | `/api/device/video/clips/render` | `{ day, take, file, edit }`, or `{ key, edit }` with a key from the list: `202` with `{ jobId, file }`. `404` for a film the server hasn't got; `422` for an edit it can't render (below) |
 | POST | `/api/device/video/takes/develop` | `{ day, take, size: "full" \| "half", force }`: the take developed beside its mosaic. `202` with `{ jobId, file }`; `409` while the take is being developed, or where the server can't write in its folder; `404` without a videos folder (#47) |
 | POST | `/api/device/video/timelines/export` | `{ project, edits }`: `project` is the phone's `Project` as `ProjectStore` writes it, its items' `grade` translated into `EditParams`; `edits` is each clip's `ClipEdit` by key, as a render's `edit` (a `steady` refused, `422`, on a server without `video-steady`). `202` with `{ jobId, file }`; `404` for a clip the server hasn't got (#50) |
-| POST | `/api/device/video/clips/steady` | `{ day, take, file }` or `{ key }`: the clip's steadying measured on the server. `202` with `{ jobId }`; `404` for a film the server hasn't got. Done, the job's poll has `steady` (#52) |
+| POST | `/api/device/video/clips/steady` | `{ day, take, file }` or `{ key }`, with `budget` if it likes (the most the picture may be enlarged, 0.02…0.2, 0.1 where none), and `steady`, a steadying the server made before, to fit again to a new budget without reading the film: the clip's steadying measured on the server. `202` with `{ jobId }`; `404` for a film the server hasn't got. Done, the job's poll has `steady` (#52) |
 | GET | `/api/device/video/jobs/{id}` | The job: `state` is `queued`, `running`, `done` or `failed`. While it runs, `stage` and `done` (0…1). When done, `file`, `bytes`, `width`, `height`, for a develop `key`, the clip it made, and for a steadying `steady`. When failed, `error`, a sentence to show |
 | GET | `/api/device/video/jobs/{id}/file` | The movie or the developed film, served by ranges, as an attachment named `file` |
 
@@ -148,8 +148,12 @@ server* instead of reading every frame on the phone (`SteadyAnalysis.measure`):
    phone's `Steadying`, so the phone's own export applies it too.
 
 By the picture, the server matches frames by phase correlation to a share of a pixel, where Vision's registration
-finds whole pixels: its shifts are finer than the phone's, never coarser. By the motion it is the phone's code,
-ported with its tests.
+finds whole pixels: its shifts are finer than the phone's, never coarser. It also fits the path within the `budget`
+asked: smoothed through the clip's ends (the phone's window narrows there), then held inside a corridor about the
+camera's path, so a still but jittery hand is held still and a jolt is eased rather than clamped. Its steadying
+keeps two fields of its own, `budget` and `moved` (what it measured), which the phone's `Steadying` ignores; to let
+the user change the budget on the phone, keep them and send the steadying back with the new `budget`. By the motion
+it is the phone's code, ported with its tests, the budget capping the enlargement (the phone's own reaches 0.2).
 
 ### A defect in the phone's full-size develop
 
