@@ -32,6 +32,43 @@ public struct Picture: Sendable {
         return t * t * top
     }
 
+    /// The picture as TIFF's `orientation` (1–8, TIFF 6.0 and EXIF) says to show a picture stored like this one: 6 a
+    /// quarter turn clockwise, 8 anticlockwise, 3 a half turn, 2 and 4 mirrored, 5 and 7 across a diagonal.
+    public func oriented(_ orientation: UInt16) -> Picture {
+        guard (2...8).contains(orientation) else { return self }
+        let w = width, h = height
+        let across = orientation >= 5
+        let ow = across ? h : w, oh = across ? w : h
+        // The stored pixel shown at (x, y).
+        let from: (Int, Int) -> (Int, Int) = switch orientation {
+        case 2: { x, y in (w - 1 - x, y) }
+        case 3: { x, y in (w - 1 - x, h - 1 - y) }
+        case 4: { x, y in (x, h - 1 - y) }
+        case 5: { x, y in (y, x) }
+        case 6: { x, y in (y, h - 1 - x) }
+        case 7: { x, y in (w - 1 - y, h - 1 - x) }
+        default: { x, y in (w - 1 - y, x) }
+        }
+        var out = [UInt16](repeating: 0, count: rgb.count)
+        rgb.withUnsafeBufferPointer { s in
+            out.withUnsafeMutableBufferPointer { o in
+                DispatchQueue.concurrentPerform(iterations: oh) { y in
+                    for x in 0..<ow {
+                        let (sx, sy) = from(x, y)
+                        let i = (sy * w + sx) * 3, j = (y * ow + x) * 3
+                        o[j] = s[i]; o[j + 1] = s[i + 1]; o[j + 2] = s[i + 2]
+                    }
+                }
+            }
+        }
+        return Picture(width: ow, height: oh, rgb: out)
+    }
+
+    /// The orientation that undoes `orientation`: a quarter turn the other way, the others their own.
+    public static func inverse(_ orientation: UInt16) -> UInt16 {
+        orientation == 6 ? 8 : orientation == 8 ? 6 : orientation
+    }
+
     /// Rec. 2020's luminance.
     static let luma: (Float, Float, Float) = (0.2627, 0.6780, 0.0593)
 

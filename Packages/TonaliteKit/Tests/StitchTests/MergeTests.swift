@@ -63,14 +63,16 @@ private func worldLuminance(_ d: (Double, Double, Double)) -> Double {
     let (a, b) = p.falloff["main"] ?? (0, 0)
     #expect(abs(exp(a + b) - 0.7) < 0.06, "the corners' fall-off \(exp(a + b))")
 
-    // The picture: the world's brightness (0.8 of it), where the frames overlap too.
+    // The picture: the world's brightness (0.8 of it), where the frames overlap too, at the frames' own exposure (the
+    // merge is written to open at the editor's, `Merge.editorExposure`).
+    let frameStops = try MosaicDNG.read(dir.appendingPathComponent(pano.frames[0].file)).baselineExposure
     let plan = Plan.covering(frames, projection: Merge.panoramaShape(frames).0, middle: Merge.panoramaShape(frames).1, focal: k.focal)
     #expect(plan.width == out.result.width && plan.height == out.result.height)
     var errors: [Double] = []
     for y in stride(from: plan.height / 4, to: plan.height * 3 / 4, by: 7) {
         for x in stride(from: 10, to: plan.width - 10, by: 13) {
             guard let d = plan.direction(x, y) else { continue }
-            let seen = try luminance(out.url, x, y, stops: out.result.baselineExposure)
+            let seen = try luminance(out.url, x, y, stops: out.result.baselineExposure - Merge.editorExposure + frameStops)
             guard seen > 0 else { continue }
             errors.append(abs(seen - 0.8 * worldLuminance(d)) / max(0.05, 0.8 * worldLuminance(d)))
         }

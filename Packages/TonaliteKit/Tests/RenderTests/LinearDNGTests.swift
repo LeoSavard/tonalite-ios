@@ -6,6 +6,7 @@
 @testable import Decode
 import Foundation
 import Still
+import Stitch
 import Testing
 
 @Suite("Linear DNGs")
@@ -56,6 +57,11 @@ struct LinearDNGTests {
         try rows.withUnsafeBufferPointer { try writer.append($0, rows: 300) }
         try writer.finish()
         #expect(abs((LinearDNG.baselineExposure(url) ?? 0) - 3.9) < 1e-6)
+    }
+
+    @Test("A camera's merge opens at the exposure the editor shows its frames at: the stand-in")
+    func mergesMatchTheEditor() {
+        #expect(Merge.editorExposure == Float(ImageDecoder.standInBaselineEV))
     }
 
     @Test("A mosaic DNG, a linear one stating none, or one out of range: Tonalité's stand-in instead")

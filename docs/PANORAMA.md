@@ -110,11 +110,16 @@ and `Merge.shot(folder)`.
    Until 13 December the merge wrote 16-bit integers: the editor opened them at the stand-in, as many stops dark as
    the merge had headroom, and black where a fit had gone wrong (the owner's three lamp-lit shots: +18 to +21 stops,
    black but for the ultra wide's corners). The floats also keep the shadows: the old merges rounded them to 1/65 535
-   of the brightest value. Deflate makes the merge about 40 % smaller (the 18:08 shot: 131 MB, 223 MB before). A
-   merge opens about as bright as its frames do in another DNG reader; in Tonalité, which shows the camera's own
-   DNGs at the stand-in and not at their `BaselineExposure`, it differs from its main frame by the difference
-   (the 18:08 shot: a stop darker, its main frame stating +0.10). Core Image opens no DNG under about 100 kB: no
-   merge is that small.
+   of the brightest value. Deflate makes the merge about 40 % smaller (the 18:08 shot: 131 MB, 223 MB before). Core
+   Image opens no DNG under about 100 kB: no merge is that small.
+
+   **As bright as Tonalité shows its frames** (the owner's choice, 2026-12-13: "They should match Tonalité"). The
+   editor shows the camera's own mosaic DNGs at the stand-in, 1.15 stops, and not at their `BaselineExposure`. A
+   panorama's or a shot's merge states the stand-in plus its headroom (`Merge.editorExposure`, tested equal to
+   `ImageDecoder.standInBaselineEV`), so it opens as bright as its first (or main) frame does in the editor. Before,
+   it stated its frames' own exposure and opened that far from them (the 18:08 shot: a stop darker, its main frame
+   stating +0.10). In another DNG reader, which keeps the frames' `BaselineExposure`, the merge and its frames differ
+   by the same amount. A merge of photos taken before keeps 0: its photos were decoded as the editor shows them.
 
 A shot of three cameras: the main camera's frame in the middle, the others placed by their calibration
 (`fromMain`), then aligned on the pictures (the calibration is a degree out or so); a flat view at the finest lens's
@@ -172,6 +177,26 @@ into `Shots/merge-<time>/merged.dng`, which then opens in the editor. The engine
    of 0.4 is put beside the one before, and the notes say so.
 4. Then as a panorama's frames: exposures matched, flat, cylinder or sphere, seams faded, one linear DNG with the
    camera named where all came from one (DNG's `Make`, `Model`), its notes saying where each photo went.
+
+Two options, on the sheet (the owner's request, 2026-12-13):
+
+- **Ignore each photo's rotation** (off unless chosen): each photo as its sensor read it, whatever its EXIF
+  `Orientation` says, and the result shown the way most of the photos said (the first of them on a tie). Pointed up
+  at trees or down at the ground, a phone can't tell which way it is held, and the way it says can turn between two
+  photos of one panorama while the phone did not: the owner's 39 photos of trees overhead (13 December) were decoded
+  upright, so half of them were turned a quarter against the rest, and placing searches rolls of ±4° only. One
+  photo was found nowhere, several kept where they were put, and the merge came out in pieces. The test
+  (`RenderTests`, `photosWhoseRotationTurnedMidwayArePlacedIgnoringIt`): four DNGs, the last two saying 6 (turned a
+  quarter): upright, one is found nowhere; ignoring rotation, all are placed.
+- **Smooth tones** (on unless turned off): after the gains and fall-off, what is left of the photos' differences where
+  they overlap (a phone's own tone curve and local adjustments in a HEIC or JPEG, a fall-off not of the form
+  a r² + b r⁴, light that changed between photos) is taken out by each photo's own smooth correction: a 6 × 6 grid
+  of log gains over the photo, bilinear between, fitted by least squares on the same pairs of points as the exposure,
+  each grid point held to its neighbours and a little towards none, at most a stop either way
+  (`Photometric.smoothed`, conjugate gradients). A pair more than 0.5 apart in log is taken for something that moved
+  and left out. The test: three frames, the middle one 0.5 brighter in log on its right than its left: where they
+  overlap they differ by 0.082 on average with gains alone, 0.021 smoothed. A camera panorama is smoothed too; a
+  shot of three cameras is not (its lenses' differences are fitted as fall-off).
 
 On the Mac: four photos of the made-up world, 30° apart, no order known: placed within 0.1° and merged in 2.9 s,
 1.6 s of it placing. White balance is not matched between photos: each photo's own is kept, and the gains are

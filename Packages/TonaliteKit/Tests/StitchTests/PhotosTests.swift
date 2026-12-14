@@ -56,3 +56,58 @@ private let deg = Double.pi / 180
     print(out.notes.joined(separator: "\n"))
     #expect(out.result.width > 3 * 320 / 2 && out.result.projection != .sphere)
 }
+
+@Test func aPictureTurnsAsItsOrientationSays() {
+    // 3 × 2: pixel k's red is k.
+    let p = Picture(width: 3, height: 2, rgb: (0..<6).flatMap { [UInt16($0), 0, 0] })
+    func reds(_ q: Picture) -> [UInt16] { stride(from: 0, to: q.rgb.count, by: 3).map { q.rgb[$0] } }
+    // A quarter turn clockwise: the stored first column the top row, read from the bottom up.
+    let six = p.oriented(6)
+    #expect(six.width == 2 && six.height == 3)
+    #expect(reds(six) == [3, 0, 4, 1, 5, 2])
+    #expect(reds(p.oriented(8)) == [2, 5, 1, 4, 0, 3])
+    #expect(reds(p.oriented(3)) == [5, 4, 3, 2, 1, 0])
+    for o: UInt16 in 1...8 { #expect(reds(p.oriented(o).oriented(Picture.inverse(o))) == reds(p), "orientation \(o)") }
+}
+
+@Test func theToneSmoothingTakesOutWhatTheGainsLeave() throws {
+    // Three photos, the middle one brighter on its right than its left (a phone's own tone, light that changed): no
+    // gain or fall-off says that, the smoothing does.
+    let k = Intrinsics(fieldOfView: 60, width: 320, height: 240)
+    let truth = [Rotation.camera(yaw: 0.4, pitch: 0.05), .camera(yaw: 0.4 - 25 * deg, pitch: 0.05), .camera(yaw: 0.4 - 50 * deg, pitch: 0.05)]
+    let frames = (0..<3).map { i in
+        let f = TestWorld.frame(name: "main", rotation: truth[i], camera: k, width: 320, height: 240, exposure: 0.7)
+        var picture = Picture.develop(ShotWriter.dng(f, orientation: 1, date: Date()))
+        if i == 1 {
+            for y in 0..<240 {
+                for x in 0..<320 {
+                    let gain = Float(exp(0.5 * (Double(x) / 320 - 0.5)))
+                    for c in 0..<3 { let j = (y * 320 + x) * 3 + c; picture.rgb[j] = Picture.code(Picture.value(picture.rgb[j]) * gain) }
+                }
+            }
+        }
+        return Frame(name: "\(i)", lens: "test", picture: picture, rotation: truth[i], camera: k)
+    }
+    // How far apart the frames are where they overlap, corrected: the mean of the logs' differences.
+    func apart(_ p: Photometric) -> Double {
+        var sum = 0.0, n = 0
+        for (i, j) in [(0, 1), (1, 2)] {
+            for y in stride(from: 10, to: 230, by: 9) {
+                for x in stride(from: 5, to: 315, by: 7) {
+                    guard let q = frames[j].project(frames[i].direction(Double(x), Double(y))),
+                          let a = frames[i].picture.sample(Double(x), Double(y)), let b = frames[j].picture.sample(q.0, q.1) else { continue }
+                    let la = Double(a.1) / Double(p.factor(i, frames[i], x: Double(x), y: Double(y)))
+                    let lb = Double(b.1) / Double(p.factor(j, frames[j], x: q.0, y: q.1))
+                    guard la > 0.01, lb > 0.01 else { continue }
+                    sum += abs(log(la / lb)); n += 1
+                }
+            }
+        }
+        return sum / Double(max(n, 1))
+    }
+    let fit = Photometric.fit(frames, reference: 0, fitFalloff: false)
+    let smoothed = fit.smoothed(frames)
+    print(String(format: "apart: %.3f fitted, %.3f smoothed", apart(fit), apart(smoothed)))
+    #expect(apart(smoothed) < apart(fit) / 2)
+    #expect(apart(smoothed) < 0.03)
+}

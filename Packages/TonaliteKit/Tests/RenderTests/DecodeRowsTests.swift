@@ -69,6 +69,33 @@ func photosFromAnywhereMerge() throws {
     print(outcome.notes.joined(separator: "\n"))
     print(String(format: "wrote %@ in %.1f s", out.path, Date().timeIntervalSince(start)))
 }
+
+/// Pointed up, a phone can't tell which way it is held: half the photos say it turned a quarter while it did not.
+/// Ignoring their rotation, all are placed, and the result shows the way the first said.
+@Test func photosWhoseRotationTurnedMidwayArePlacedIgnoringIt() throws {
+    let deg = Double.pi / 180
+    let k = Intrinsics(fieldOfView: 60, width: 320, height: 240)
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("turned-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    var sources: [PhotoMerge.Source] = []
+    for i in 0..<4 {
+        let f = TestWorld.frame(name: "main", rotation: .camera(yaw: 0.6 - Double(i) * 22 * deg, pitch: 0.05), camera: k,
+                                width: 320, height: 240, exposure: 0.7)
+        let url = dir.appendingPathComponent("\(i).dng")
+        try ShotWriter.dng(f, orientation: i < 2 ? 1 : 6, date: Date()).write(to: url)
+        sources.append(PhotoMerge.Source(url: url, name: "\(i).dng"))
+    }
+    let out = try PhotoMerge.merge(sources, to: dir.appendingPathComponent("merged.dng"), ignoreRotation: true)
+    print(out.notes.joined(separator: "\n"))
+    #expect(!out.notes.contains { $0.hasPrefix("found nowhere") })
+    #expect(out.notes.contains { $0.contains("2 said to be held otherwise") })
+    #expect(out.result.width > 3 * 320 / 2)
+    // As they said they were held, the turned ones are found nowhere.
+    let upright = try PhotoMerge.merge(sources, to: dir.appendingPathComponent("upright.dng"))
+    print(upright.notes.joined(separator: "\n"))
+    #expect(upright.notes.contains { $0.hasPrefix("found nowhere") })
+}
 #endif
 
 #if canImport(CoreImage)

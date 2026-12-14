@@ -21,6 +21,10 @@ final class MergePhotosModel {
     /// Photos still being fetched from the library or Files.
     private(set) var fetching = 0
     var problem: String?
+    /// Each photo as its sensor read it, whatever way the phone said it was held (PhotoMerge.merge).
+    var ignoreRotation = false
+    /// The tone smoothing pass (Photometric.smoothed).
+    var smoothTones = true
     /// Where the chosen photos are copied while they are merged: gone when the sheet closes.
     private let work = FileManager.default.temporaryDirectory.appendingPathComponent("merge-\(UUID().uuidString)", isDirectory: true)
 
@@ -94,12 +98,14 @@ final class MergePhotosModel {
         let folder = PhotoModel.newFolder(Date(), kind: "merge")
         let url = folder.appendingPathComponent("merged.dng")
         let sources = sources
+        let (ignoreRotation, smoothTones) = (self.ignoreRotation, self.smoothTones)
         let progress = Self.progress(self)
         Task {
             do {
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                 let out = try await Task.detached(priority: .userInitiated) {
-                    try PhotoMerge.merge(sources, to: url, progress: progress)
+                    try PhotoMerge.merge(sources, to: url, ignoreRotation: ignoreRotation, smoothTones: smoothTones,
+                                         progress: progress)
                 }.value
                 Takes.shared.say("merge of photos: \(folder.lastPathComponent)/\(out.url.lastPathComponent); "
                                  + out.notes.joined(separator: "; "))
@@ -164,6 +170,15 @@ struct MergePhotosView: View {
                         }
                     }
                 }
+                Section {
+                    Toggle("Ignore each photo's rotation", isOn: $model.ignoreRotation)
+                        .accessibilityIdentifier("merge.ignoreRotation")
+                    Toggle("Smooth tones", isOn: $model.smoothTones)
+                        .accessibilityIdentifier("merge.smoothTones")
+                } footer: {
+                    Text("Ignore rotation when the phone pointed up or down: it can't tell which way it is held there, and may say it turned between photos when it didn't. Smooth tones evens out the light where the photos meet, past what one brightness for each can.")
+                }
+                .disabled(model.merging != nil)
                 Section {
                     if let what = model.merging {
                         VStack(alignment: .leading, spacing: 6) {

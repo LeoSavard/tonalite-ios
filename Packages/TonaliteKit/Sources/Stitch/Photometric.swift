@@ -19,6 +19,10 @@ public struct Photometric: Sendable {
     /// The samples the fit used, and its residual (log units).
     public var samples = 0
     public var residual = 0.0
+    /// The tone smoothing (`smoothed(_:)`): for each frame, its correction's log on a grid of `toneGrid` × `toneGrid`
+    /// points over the frame, corners included, bilinear between them; empty, none.
+    public var tone: [[Float]] = []
+    public static let toneGrid = 6
 
     public static func none(_ count: Int) -> Photometric { Photometric(gains: Array(repeating: 0, count: count), falloff: [:]) }
 
@@ -27,7 +31,109 @@ public struct Photometric: Sendable {
     public func factor(_ i: Int, _ view: Frame, x: Double, y: Double) -> Float {
         let (a, b) = falloff[view.lens] ?? (0, 0)
         let r2 = min(Self.radius2(view, x, y), reach[view.lens] ?? .infinity)
-        return Float(exp(gains[i] + a * r2 + b * r2 * r2))
+        var log = gains[i] + a * r2 + b * r2 * r2
+        if !tone.isEmpty {
+            var t: Float = 0
+            Self.toneNodes(view, x, y) { n, w in t += w * tone[i][n] }
+            log += Double(t)
+        }
+        return Float(exp(log))
+    }
+
+    /// The four grid points around (x, y) in `view`, and their bilinear weights.
+    @inline(__always)
+    static func toneNodes(_ view: Frame, _ x: Double, _ y: Double, _ each: (Int, Float) -> Void) {
+        let g = toneGrid
+        let u = min(max((x + 0.5) / Double(view.picture.width), 0), 1) * Double(g - 1)
+        let v = min(max((y + 0.5) / Double(view.picture.height), 0), 1) * Double(g - 1)
+        let u0 = min(Int(u), g - 2), v0 = min(Int(v), g - 2)
+        let fu = Float(u - Double(u0)), fv = Float(v - Double(v0))
+        each(v0 * g + u0, (1 - fu) * (1 - fv))
+        each(v0 * g + u0 + 1, fu * (1 - fv))
+        each((v0 + 1) * g + u0, (1 - fu) * fv)
+        each((v0 + 1) * g + u0 + 1, fu * fv)
+    }
+
+    /// The most the tone smoothing may change a point: a stop either way.
+    static let toneLimit: Float = Float(M_LN2)
+
+    /// A tone smoothing pass over this fit: what the gains and fall-off leave of the frames' differences where they
+    /// overlap (a phone's own tone curve, a lens's fall-off not of the form a r² + b r⁴, light that changed between
+    /// photos), taken out gently by each frame's own smooth correction (`tone`). Least squares on the logs, as the
+    /// fit, each grid point held to its neighbours and towards none, by conjugate gradients (the unknowns are many).
+    public func smoothed(_ frames: [Frame]) -> Photometric {
+        let g = Self.toneGrid, nodes = g * g
+        let n = frames.count * nodes
+        // Samples: each a pair of points, one in each frame, where both see the same place.
+        var rows: [(coef: [(Int, Float)], value: Float)] = []
+        for i in frames.indices {
+            for j in frames.indices where j > i {
+                let a = frames[i], b = frames[j]
+                let la = a.levels[min(1, a.levels.count - 1)], lb = b.levels[min(1, b.levels.count - 1)]
+                let step = max(1, Int((Double(la.width * la.height) / 2500).squareRoot()))
+                for y in stride(from: step / 2, to: la.height, by: step) {
+                    for x in stride(from: step / 2, to: la.width, by: step) {
+                        let px = (Double(x) + 0.5) * la.scale - 0.5, py = (Double(y) + 0.5) * la.scale - 0.5
+                        guard let q = b.project(a.direction(px, py)),
+                              let vb = lb.sample((q.0 + 0.5) / lb.scale - 0.5, (q.1 + 0.5) / lb.scale - 0.5) else { continue }
+                        let va = la.values[y * la.width + x]
+                        guard va > 0.01, vb > 0.01, va < 0.8, vb < 0.8 else { continue }
+                        let d = Foundation.log(va / factor(i, a, x: px, y: py)) - Foundation.log(vb / factor(j, b, x: q.0, y: q.1))
+                        // A difference this large is something that moved, not a tone.
+                        guard abs(d) < 0.5 else { continue }
+                        var coef: [(Int, Float)] = []
+                        Self.toneNodes(a, px, py) { k, w in coef.append((i * nodes + k, w)) }
+                        Self.toneNodes(b, q.0, q.1) { k, w in coef.append((j * nodes + k, -w)) }
+                        rows.append((coef, d))
+                    }
+                }
+            }
+        }
+        guard rows.count >= 2 * nodes else { return self }
+        // Each grid point held to its neighbours (smoothness) as strongly as a tenth of the samples a point has, and
+        // towards none by a hundredth.
+        let perNode = Float(rows.count * 8) / Float(n)
+        let smooth = max(1, perNode * 0.1), ridge = max(0.1, perNode * 0.01)
+        func normal(_ x: [Float]) -> [Float] {
+            var out = [Float](repeating: 0, count: n)
+            for r in rows {
+                var ax: Float = 0
+                for (k, c) in r.coef { ax += c * x[k] }
+                for (k, c) in r.coef { out[k] += c * ax }
+            }
+            for f in frames.indices {
+                for v in 0..<g {
+                    for u in 0..<g {
+                        let k = f * nodes + v * g + u
+                        out[k] += ridge * x[k]
+                        if u + 1 < g { let d = smooth * (x[k] - x[k + 1]); out[k] += d; out[k + 1] -= d }
+                        if v + 1 < g { let d = smooth * (x[k] - x[k + g]); out[k] += d; out[k + g] -= d }
+                    }
+                }
+            }
+            return out
+        }
+        var rhs = [Float](repeating: 0, count: n)
+        for r in rows { for (k, c) in r.coef { rhs[k] += c * r.value } }
+        // Conjugate gradients from none.
+        var x = [Float](repeating: 0, count: n)
+        var r = rhs, p = rhs
+        var rr = r.reduce(0) { $0 + $1 * $1 }
+        let stop = rr * 1e-8
+        for _ in 0..<300 where rr > stop {
+            let ap = normal(p)
+            let pap = zip(p, ap).reduce(0) { $0 + $1.0 * $1.1 }
+            guard pap > 0 else { break }
+            let alpha = rr / pap
+            for k in 0..<n { x[k] += alpha * p[k]; r[k] -= alpha * ap[k] }
+            let next = r.reduce(0) { $0 + $1 * $1 }
+            let beta = next / rr
+            for k in 0..<n { p[k] = r[k] + beta * p[k] }
+            rr = next
+        }
+        var out = self
+        out.tone = frames.indices.map { f in (0..<nodes).map { min(max(x[f * nodes + $0], -Self.toneLimit), Self.toneLimit) } }
+        return out
     }
 
     /// The squared distance from the middle, the half diagonal 1.

@@ -7,6 +7,11 @@ import Foundation
 import Still
 
 public enum Merge {
+    /// The exposure Tonalité's editor shows a camera's mosaic DNG at, whatever the file's own BaselineExposure (the
+    /// editor's stand-in, `ImageDecoder.standInBaselineEV`, as LibRaw on the server). A merge of the camera's frames
+    /// is written to open as bright as its middle frame does in the editor (the owner's choice, 2026-12-13).
+    public static let editorExposure: Float = 1.15
+
     public struct Outcome: Sendable {
         public var url: URL
         public var result: Stitcher.Result
@@ -15,7 +20,7 @@ public enum Merge {
     }
 
     /// The panorama in `folder` (Panorama.swift) into `merged.dng` beside its frames.
-    public static func panorama(_ folder: URL, maxPixels: Int = 150_000_000,
+    public static func panorama(_ folder: URL, smoothTones: Bool = true, maxPixels: Int = 150_000_000,
                                 progress: @escaping (String, Double) -> Void = { _, _ in }) throws -> Outcome {
         let pano = try Panorama.read(folder)
         guard pano.frames.count >= 2 else { throw MosaicDNG.Failure.shape("a panorama needs two frames") }
@@ -30,21 +35,24 @@ public enum Merge {
             let picture = Picture.develop(dng, scale: pow(2, dng.baselineExposure - reference))
             frames.append(Frame(name: f.file, lens: pano.lens, picture: picture, rotation: f.rotation, camera: camera))
         }
-        return try finish(frames, reference: reference, plan: { frames in
+        return try finish(frames, reference: editorExposure, plan: { frames in
             let (projection, middle) = panoramaShape(frames)
             var plan = Plan.covering(frames, projection: projection, middle: middle, focal: frames[0].camera.focal, maxPixels: maxPixels)
             plan.orientation = 1
             return plan
         }, root: nil, range: 5 * .pi / 180, url: folder.appendingPathComponent("merged.dng"),
            date: pano.taken, notes: ["panorama of \(pano.frames.count) frames, \(pano.lens)" + (pano.exposureHeld ? ", exposure held" : "")],
-           progress: progress)
+           progress: progress, smoothTones: smoothTones)
     }
 
     /// Photos taken beforehand, in their order, into one DNG at `url`: placed against each other without any motion
     /// (`Align.chain`), then refined, matched and merged as a panorama's frames. Each frame's `rotation` is ignored;
     /// its `lens` groups frames whose corners darken alike (the same camera and focal length).
+    /// `orientation` is the result's (TIFF's, 1 upright); `smoothTones` adds the tone smoothing pass
+    /// (`Photometric.smoothed`).
     public static func photos(_ frames: [Frame], to url: URL, date: Date, notes: [String] = [], make: String? = nil,
-                              model: String = "Tonalite merge", maxPixels: Int = 150_000_000,
+                              model: String = "Tonalite merge", orientation: UInt16 = 1, smoothTones: Bool = true,
+                              maxPixels: Int = 150_000_000,
                               progress: @escaping (String, Double) -> Void = { _, _ in }) throws -> Outcome {
         guard frames.count >= 2 else { throw MosaicDNG.Failure.shape("a panorama needs two photos") }
         var frames = frames
@@ -57,10 +65,10 @@ public enum Merge {
         return try finish(frames, reference: 0, plan: { frames in
             let (projection, middle) = panoramaShape(frames)
             var plan = Plan.covering(frames, projection: projection, middle: middle, focal: focal, maxPixels: maxPixels)
-            plan.orientation = 1
+            plan.orientation = orientation
             return plan
         }, root: nil, range: 2 * .pi / 180, url: url, date: ISO8601DateFormatter().string(from: date), notes: lines,
-           progress: progress, said: "placed", make: make, model: model)
+           progress: progress, said: "placed", make: make, model: model, smoothTones: smoothTones)
     }
 
     /// The shot of several cameras in `folder` (Shot.swift) into `<its name>-merged.dng`: the main camera's frame in
@@ -95,7 +103,7 @@ public enum Merge {
         let focal = frames.first { $0.lens == resolution }?.camera.focal ?? frames[main].camera.focal
         let orientation = dngs[main].orientation
         let base = (shot.cameras[main].file as NSString).deletingPathExtension.replacingOccurrences(of: "-main", with: "")
-        return try finish(frames, reference: reference, plan: { frames in
+        return try finish(frames, reference: editorExposure, plan: { frames in
             var plan = Plan.covering(frames, projection: .flat, middle: frames[main].rotation, focal: focal, maxPixels: maxPixels)
             plan.orientation = orientation
             return plan
@@ -138,12 +146,17 @@ public enum Merge {
 
     static func finish(_ frames: [Frame], reference: Float, plan makePlan: ([Frame]) -> Plan, root: Int?, range: Double,
                        url: URL, date: String, notes: [String], progress: @escaping (String, Double) -> Void,
-                       said: String = "where the motion said", make: String? = "Apple", model: String = "iPhone") throws -> Outcome {
+                       said: String = "where the motion said", make: String? = "Apple", model: String = "iPhone",
+                       smoothTones: Bool = false) throws -> Outcome {
         var frames = frames
         progress("Aligning", 0)
         let report = Align.refine(&frames, root: root, range: range)
         progress("Matching exposures", 0)
-        let photometric = Photometric.fit(frames, reference: report.root)
+        var photometric = Photometric.fit(frames, reference: report.root)
+        if smoothTones {
+            progress("Smoothing tones", 0)
+            photometric = photometric.smoothed(frames)
+        }
         let plan = makePlan(frames)
         progress("Merging", 0)
         var lines = notes
@@ -155,6 +168,10 @@ public enum Merge {
                             photometric.gains.map { String(format: "%+.2f", $0 / log(2)) }.joined(separator: ", "),
                             photometric.falloff.sorted { $0.key < $1.key }.map { String(format: "%@ %.2f, %.2f", $0.key, $0.value.0, $0.value.1) }.joined(separator: "; "),
                             photometric.samples, photometric.residual))
+        if !photometric.tone.isEmpty {
+            let most = photometric.tone.flatMap { $0 }.map { abs($0) }.max() ?? 0
+            lines.append(String(format: "tones smoothed, at most %.2f stops", Double(most) / log(2)))
+        }
         let formatter = ISO8601DateFormatter()
         let exifDate = formatter.date(from: date).map { Shot.exifDate($0, timeZone: .current) }
         let result = try Stitcher.render(frames, plan: plan, photometric: photometric, baselineExposure: reference, to: url,
