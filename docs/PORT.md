@@ -104,6 +104,10 @@ written down:
 - **Test sets** (docs/PANORAMA.md, "Test sets"): `TestSets/pano-trees`, 39 photos as the merge reads them, for the
   server's merge to be checked against the same photos.
 
+The server took up the video side on 14 December (tonality-editor's docs/VIDEO.md): module `video` renders a clip
+through its own edit, and the phone can send it that work. What the app needs for it, and the phone's heavy work
+with no server route yet: docs/SERVER-OFFLOAD.md.
+
 ## Tools
 
 - `web/scripts/crawl.mjs`: `App/TonaliteCrawl` and `dev/crawl` (docs/CRAWL.md), an XCUITest bundle.

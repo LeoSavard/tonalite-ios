@@ -123,7 +123,8 @@ only the files that import Capture see its.
 
 *Decided 2026-12-07: optional, helper mode first, paired with device tokens. Built so far: pairing, on both sides
 (2026-12-07). Next: masks from the server (claims, uploads, masks), then exports. The server's side: tonality-editor's
-docs/DEVICES.md.*
+docs/DEVICES.md. Video work on the server (a clip's render, then a take's develop, steadying and timelines), and the
+phone's heavy work with no route yet: docs/SERVER-OFFLOAD.md (2026-12-14).*
 
 The app is complete on its own. A user who runs Tonalité (LeoSavard/tonality-editor) can pair it, and the app then
 offers what only the server can do, as the web editor is already a client of that server.
