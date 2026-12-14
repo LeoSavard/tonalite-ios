@@ -11,6 +11,7 @@
 import AVFoundation
 import ColorScience
 import CoreImage
+import Cut
 import Develop
 import Metal
 import Render
@@ -26,12 +27,19 @@ public final class GradeInstruction: NSObject, AVVideoCompositionInstructionProt
     public let recipe: EditRecipe?
     /// The source track's own turn (`preferredTransform`), applied before the grade.
     public let transform: CGAffineTransform?
+    /// The clip's steadying, and where in the clip this stretch starts (seconds): a frame's time in the clip is its
+    /// time in the stretch plus that.
+    public let steady: Steadying?
+    public let clipStart: Double
 
-    public init(timeRange: CMTimeRange, track: CMPersistentTrackID, recipe: EditRecipe?, transform: CGAffineTransform? = nil) {
+    public init(timeRange: CMTimeRange, track: CMPersistentTrackID, recipe: EditRecipe?, transform: CGAffineTransform? = nil,
+                steady: Steadying? = nil, clipStart: Double = 0) {
         self.timeRange = timeRange
         self.track = track
         self.recipe = recipe
         self.transform = transform
+        self.steady = steady
+        self.clipStart = clipStart
         // Every frame through the compositor, graded or not: it also fits the clip into the project's frame.
         requiredSourceTrackIDs = [NSNumber(value: track)]
         passthroughTrackID = kCMPersistentTrackID_Invalid
@@ -142,8 +150,12 @@ public final class GradeCompositor: NSObject, AVVideoCompositing, @unchecked Sen
                 return
             }
             do {
-                // The source's own rotation, then the grade.
+                // The steadying (in the stored picture, as it was measured), the source's own rotation, then the grade.
                 var image = CIImage(cvPixelBuffer: frame)
+                if let steady = instruction.steady {
+                    let t = (request.compositionTime - instruction.timeRange.start).seconds + instruction.clipStart
+                    image = Self.steadied(image, steady, at: t)
+                }
                 if let turn = instruction.transform, !turn.isIdentity {
                     image = image.transformed(by: Self.coreImage(turn, height: image.extent.height))
                 }
@@ -154,6 +166,50 @@ public final class GradeCompositor: NSObject, AVVideoCompositing, @unchecked Sen
                 request.finish(with: error)
             }
         }
+    }
+
+    /// `image` steadied at `time`: turned by the steadying's homography (by the phone's motion), or shifted and
+    /// enlarged about its middle (measured on the picture); cropped to its own frame again.
+    static func steadied(_ image: CIImage, _ steady: Steadying, at time: Double) -> CIImage {
+        let e = image.extent
+        if let h = steady.homography(at: time), let size = steady.size, size.count == 2, let inverse = Self.inverse(h) {
+            // The homography is in the film's pixels, y down: from a steadied pixel to the frame's. Where each corner
+            // of the frame lands, through its inverse, in this image's pixels with Core Image's y up.
+            let sx = Double(e.width) / Double(size[0]), sy = Double(e.height) / Double(size[1])
+            let w = Double(size[0]), hgt = Double(size[1])
+            func land(_ x: Double, _ y: Double) -> CIVector {
+                let p = (inverse[0] * x + inverse[1] * y + inverse[2], inverse[3] * x + inverse[4] * y + inverse[5],
+                         inverse[6] * x + inverse[7] * y + inverse[8])
+                return CIVector(x: e.minX + p.0 / p.2 * sx, y: e.minY + (hgt - p.1 / p.2) * sy)
+            }
+            let f = CIFilter(name: "CIPerspectiveTransform")!
+            f.setValue(image, forKey: kCIInputImageKey)
+            f.setValue(land(0, 0), forKey: "inputTopLeft")
+            f.setValue(land(w, 0), forKey: "inputTopRight")
+            f.setValue(land(0, hgt), forKey: "inputBottomLeft")
+            f.setValue(land(w, hgt), forKey: "inputBottomRight")
+            return (f.outputImage ?? image).cropped(to: e)
+        }
+        let (dx, dy) = steady.shift(at: time)
+        let z = CGFloat(steady.zoom)
+        // Core Image's y is up: a shift down is a negative y.
+        let t = CGAffineTransform(translationX: CGFloat(dx) * e.width, y: -CGFloat(dy) * e.height)
+            .concatenating(CGAffineTransform(translationX: -e.midX, y: -e.midY))
+            .concatenating(CGAffineTransform(scaleX: z, y: z))
+            .concatenating(CGAffineTransform(translationX: e.midX, y: e.midY))
+        return image.clampedToExtent().transformed(by: t).cropped(to: e)
+    }
+
+    /// A 3 × 3 matrix's inverse (row-major), in doubles; nil if it has none.
+    static func inverse(_ m: [Float]) -> [Double]? {
+        let a = m.map(Double.init)
+        let c00 = a[4] * a[8] - a[5] * a[7], c01 = a[5] * a[6] - a[3] * a[8], c02 = a[3] * a[7] - a[4] * a[6]
+        let det = a[0] * c00 + a[1] * c01 + a[2] * c02
+        guard abs(det) > 1e-12 else { return nil }
+        let r = 1 / det
+        return [c00 * r, (a[2] * a[7] - a[1] * a[8]) * r, (a[1] * a[5] - a[2] * a[4]) * r,
+                c01 * r, (a[0] * a[8] - a[2] * a[6]) * r, (a[2] * a[3] - a[0] * a[5]) * r,
+                c02 * r, (a[1] * a[6] - a[0] * a[7]) * r, (a[0] * a[4] - a[1] * a[3]) * r]
     }
 
     /// A track's `preferredTransform` (y down) as Core Image's (y up): flipped in, turned, flipped out. Where the

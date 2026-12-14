@@ -1,0 +1,356 @@
+// SPDX-License-Identifier: Apache-2.0
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+// The phone's videos (docs/VIDEO-EDITOR.md): the timelines (the web NLE's projects, Cut's Project), the clips they
+// can use (what the phone developed of its takes, and videos brought in from Photos or Files), and each clip's own
+// edit (Cut's ClipEdit, made in the clip editor and applied in every timeline). One for the app, shared by the
+// Videos page, the timeline and the clip editor. The web editor keeps its footage on the server; this is the phone's.
+
+import AVFoundation
+import CoreTransferable
+import Cut
+import Decode
+import Develop
+import Export
+import History
+import PhotosUI
+import Render
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// A movie on the phone a timeline can use.
+struct Footage: Identifiable, Equatable {
+    /// Its path under Documents: the timeline's key for it.
+    let key: String
+    let url: URL
+    let name: String
+    let duration: Double
+    /// When it was made or brought in: the newest first.
+    let date: Date
+    /// Brought in from Photos or Files, rather than developed from a take.
+    var imported: Bool { key.hasPrefix(VideoLibrary.importedFolder + "/") }
+    var id: String { key }
+}
+
+/// A movie handed over by the Photos picker: copied out of its temporary place into Documents/Videos.
+struct PickedMovie: Transferable {
+    let url: URL
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(importedContentType: .movie) { received in
+            PickedMovie(url: try VideoLibrary.keep(received.file))
+        }
+    }
+}
+
+@MainActor
+@Observable
+final class VideoLibrary {
+    static let shared = VideoLibrary()
+    /// Where videos brought in are kept, under Documents.
+    nonisolated static let importedFolder = "Videos"
+
+    private(set) var projects: [Project] = []
+    private(set) var footage: [Footage] = []
+    private(set) var edits: [String: ClipEdit] = [:]
+    private(set) var scanning = false
+    private(set) var loaded = false
+    /// Videos being brought in.
+    private(set) var importing = 0
+    var problem: String?
+
+    private let documents: URL
+    private let store: ProjectStore
+    private let editStore: ClipEditStore
+    let stills: URL
+    private var thumbnails: [String: UIImage] = [:]
+
+    private init() {
+        documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        store = ProjectStore(folder: documents.appendingPathComponent("Projects", isDirectory: true))
+        editStore = ClipEditStore(folder: documents.appendingPathComponent("Clips", isDirectory: true))
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        stills = support.appendingPathComponent("Grade stills", isDirectory: true)
+    }
+
+    var clips: [String: URL] { Dictionary(footage.map { ($0.key, $0.url) }, uniquingKeysWith: { a, _ in a }) }
+    var durations: [String: Double] { Dictionary(footage.map { ($0.key, $0.duration) }, uniquingKeysWith: { a, _ in a }) }
+    func clip(_ key: String) -> Footage? { footage.first { $0.key == key } }
+    func project(_ id: String) -> Project? { projects.first { $0.id == id } }
+    func edit(_ key: String) -> ClipEdit { edits[key] ?? ClipEdit() }
+
+    /// The timelines that use a clip.
+    func uses(_ key: String) -> [Project] { projects.filter { $0.items.contains { $0.key == key } } }
+
+    // MARK: Loading
+
+    /// Once: the grader's kernels, the timelines, the clips and their edits. Again: the clips and grades only.
+    func load() async {
+        if !loaded {
+            let stills = stills
+            // The grader's kernels compile once, off the main thread (on the simulator this takes seconds).
+            await Task.detached(priority: .userInitiated) {
+                try? FileManager.default.createDirectory(at: stills, withIntermediateDirectories: true)
+                if GradeCompositor.grader == nil, let gpu = try? GPU() { GradeCompositor.grader = try? FrameGrader(gpu: gpu) }
+            }.value
+            projects = store.list()
+            edits = editStore.load()
+            migrateGrades()
+            loaded = true
+        }
+        await rescan()
+        refreshGrades()
+    }
+
+    /// A storyline item graded before clips had edits: its grade moves to its clip, where the clip has none.
+    private func migrateGrades() {
+        var changedEdits = false
+        for p in projects.indices {
+            var changed = false
+            for i in projects[p].items.indices where projects[p].items[i].gradeFrom != nil {
+                let key = projects[p].items[i].key
+                if edits[key]?.gradeFrom == nil {
+                    var e = edits[key] ?? ClipEdit()
+                    (e.grade, e.gradeFrom) = (projects[p].items[i].grade, projects[p].items[i].gradeFrom)
+                    edits[key] = e
+                    changedEdits = true
+                }
+                (projects[p].items[i].grade, projects[p].items[i].gradeFrom) = (nil, nil)
+                changed = true
+            }
+            if changed { _ = try? store.save(projects[p]) }
+        }
+        if changedEdits { try? editStore.save(edits) }
+    }
+
+    /// Each graded clip takes its still's edit as it now is (made in the photo editor since).
+    func refreshGrades() {
+        guard let photoEdits = try? EditStore.standard() else { return }
+        var changed = false
+        for (key, e) in edits {
+            guard let from = e.gradeFrom, let edit = try? photoEdits.load(from) else { continue }
+            let grade: EditRecipe? = edit.current == EditRecipe() ? nil : edit.current
+            if e.grade != grade {
+                edits[key]?.grade = grade
+                changed = true
+            }
+        }
+        if changed { try? editStore.save(edits) }
+    }
+
+    /// The clips: what the phone developed of its takes, and the videos brought in, the newest first.
+    func rescan() async {
+        scanning = true
+        defer { scanning = false }
+        let root = Takes.shared.root, base = documents
+        let imported = documents.appendingPathComponent(Self.importedFolder, isDirectory: true)
+        let names = Set(Takes.filmNames)
+        let found: [(String, URL, Date)] = await Task.detached(priority: .utility) {
+            var out: [(String, URL, Date)] = []
+            func add(_ url: URL) {
+                let date = (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                let key = String(url.standardizedFileURL.path.dropFirst(base.standardizedFileURL.path.count + 1))
+                out.append((key, url, date))
+            }
+            let walk = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.contentModificationDateKey])
+            while let url = walk?.nextObject() as? URL {
+                if names.contains(url.lastPathComponent) { add(url) }
+            }
+            for url in (try? FileManager.default.contentsOfDirectory(at: imported, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+            where !url.lastPathComponent.hasPrefix(".") { add(url) }
+            return out.sorted { $0.2 > $1.2 }
+        }.value
+        var list: [Footage] = []
+        for (key, url, date) in found {
+            // Known already: its duration needn't be read again.
+            if let known = footage.first(where: { $0.key == key }) {
+                list.append(known)
+                continue
+            }
+            guard let d = try? await AVURLAsset(url: url).load(.duration).seconds, d > 0 else { continue }
+            list.append(Footage(key: key, url: url, name: Self.name(key: key), duration: d, date: date))
+        }
+        footage = list
+    }
+
+    /// A clip's name: a take's, and when its run began (`run-20261213-105028-camera` → 13 Dec, 10:50:28); a video
+    /// brought in, its file's.
+    static func name(key: String) -> String {
+        let parts = key.split(separator: "/").map(String.init)
+        if parts.first == importedFolder, let file = parts.last { return (file as NSString).deletingPathExtension }
+        guard parts.count >= 3 else { return parts.last ?? key }
+        let take = parts[parts.count - 2], run = parts[parts.count - 3]
+        let digits = run.dropFirst(4).prefix(15)
+        let parse = DateFormatter()
+        parse.locale = Locale(identifier: "en_US_POSIX")
+        parse.dateFormat = "yyyyMMdd-HHmmss"
+        guard run.hasPrefix("run-"), let date = parse.date(from: String(digits)) else { return "\(take) · \(run)" }
+        return "\(take) · " + date.formatted(.dateTime.day().month(.abbreviated).hour().minute().second())
+    }
+
+    // MARK: Timelines
+
+    @discardableResult
+    func create(_ name: String) -> Project? {
+        guard let p = try? store.save(Project.create(name: name)) else {
+            problem = "The timeline could not be made."
+            return nil
+        }
+        projects.insert(p, at: 0)
+        return p
+    }
+
+    func save(_ project: Project) {
+        guard let saved = try? store.save(project) else { return problem = "The timeline could not be saved." }
+        projects.removeAll { $0.id == saved.id }
+        projects.insert(saved, at: 0)
+    }
+
+    func delete(_ id: String) {
+        do {
+            try store.delete(id)
+            projects.removeAll { $0.id == id }
+        } catch {
+            problem = "The timeline could not be deleted: \(error.localizedDescription)"
+        }
+    }
+
+    // MARK: Clips
+
+    func setEdit(_ key: String, _ edit: ClipEdit) {
+        edits[key] = edit
+        do { try editStore.save(edits) } catch { problem = "The clip's edit could not be saved." }
+    }
+
+    /// Videos chosen in Photos, kept in Documents/Videos; their keys, in order.
+    func bringIn(_ items: [PhotosPickerItem]) async -> [String] {
+        importing += items.count
+        var keys: [String] = []
+        for item in items {
+            do {
+                if let movie = try await item.loadTransferable(type: PickedMovie.self) { keys.append(key(movie.url)) }
+            } catch {
+                problem = "A video couldn't be brought in: \(error.localizedDescription)"
+            }
+            importing -= 1
+        }
+        await rescan()
+        return keys
+    }
+
+    /// Videos chosen in Files, copied (Files lends them only for a moment); their keys, in order.
+    func bringIn(_ urls: [URL]) async -> [String] {
+        var keys: [String] = []
+        for url in urls {
+            let lent = url.startAccessingSecurityScopedResource()
+            defer { if lent { url.stopAccessingSecurityScopedResource() } }
+            do { keys.append(key(try Self.keep(url))) } catch {
+                problem = "\(url.lastPathComponent) couldn't be brought in: \(error.localizedDescription)"
+            }
+        }
+        await rescan()
+        return keys
+    }
+
+    private func key(_ url: URL) -> String {
+        String(url.standardizedFileURL.path.dropFirst(documents.standardizedFileURL.path.count + 1))
+    }
+
+    /// Copies a movie into Documents/Videos under its own name, numbered where the name is taken.
+    nonisolated static func keep(_ url: URL) throws -> URL {
+        let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let folder = documents.appendingPathComponent(importedFolder, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let ext = url.pathExtension.isEmpty ? "mov" : url.pathExtension
+        let stem = FootagePathName.cleaned((url.lastPathComponent as NSString).deletingPathExtension)
+        var target = folder.appendingPathComponent(stem).appendingPathExtension(ext)
+        var n = 2
+        while FileManager.default.fileExists(atPath: target.path) {
+            target = folder.appendingPathComponent("\(stem)-\(n)").appendingPathExtension(ext)
+            n += 1
+        }
+        try FileManager.default.copyItem(at: url, to: target)
+        return target
+    }
+
+    /// A video brought in, deleted from the phone, and from the timelines that use it.
+    func deleteImported(_ key: String) {
+        guard let clip = clip(key), clip.imported else { return }
+        try? FileManager.default.removeItem(at: clip.url)
+        footage.removeAll { $0.key == key }
+        edits[key] = nil
+        try? editStore.save(edits)
+        for var p in projects where p.items.contains(where: { $0.key == key }) {
+            p.items.removeAll { $0.key == key }
+            save(p)
+        }
+    }
+
+    // MARK: The grade
+
+    /// The frame of clip `key` at `time`, ungraded, as a 10-bit HLG still for the photo editor; the clip's grade
+    /// follows that still's edit from now on. Returns the still, for the editor to open.
+    func gradeStill(_ key: String, at time: Double) async -> URL? {
+        guard let url = clips[key] else { return nil }
+        let still = stills.appendingPathComponent("\(FootagePathName.cleaned(key))-\(Int(time * 1000)).heic")
+        do {
+            let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+            generator.appliesPreferredTrackTransform = true
+            generator.dynamicRangePolicy = .matchSource
+            generator.requestedTimeToleranceBefore = .zero
+            generator.requestedTimeToleranceAfter = .zero
+            let (frame, _) = try await generator.image(at: CMTime(seconds: time, preferredTimescale: 600))
+            let hlg = CGColorSpace(name: CGColorSpace.itur_2100_HLG)!
+            try CIContext().writeHEIF10Representation(of: CIImage(cgImage: frame), to: still, colorSpace: hlg)
+            guard let shared = RecentStore.shared.sharedDirectory else { return nil }
+            let received = try ReceivedFiles.receive(still, into: shared)
+            var e = edit(key)
+            e.gradeFrom = received.key
+            setEdit(key, e)
+            return still
+        } catch {
+            problem = "The frame could not be kept: \(error)"
+            return nil
+        }
+    }
+
+    // MARK: Thumbnails
+
+    /// A frame of the clip a second in (or its middle, if shorter), small; kept while the app runs.
+    func thumbnail(_ clip: Footage) async -> UIImage? {
+        if let t = thumbnails[clip.key] { return t }
+        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: clip.url))
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: 360, height: 360)
+        guard let (frame, _) = try? await generator.image(at: CMTime(seconds: min(1, clip.duration / 2), preferredTimescale: 600))
+        else { return nil }
+        let image = UIImage(cgImage: frame)
+        thumbnails[clip.key] = image
+        return image
+    }
+}
+
+/// A file's name made safe: letters, digits, `.`, `_` and `-` (as the server's footage names).
+enum FootagePathName {
+    static func cleaned(_ s: String) -> String {
+        let out = String(s.unicodeScalars.map { u in
+            u.isASCII && (CharacterSet.alphanumerics.contains(u) || "._-".unicodeScalars.contains(u)) ? Character(u) : "-"
+        })
+        return out.isEmpty ? "edit" : out
+    }
+}
+
+/// A clip's picture, as a card's top: its thumbnail once made.
+struct ClipThumbnail: View {
+    let clip: Footage
+    @State private var image: UIImage?
+
+    var body: some View {
+        Color.raised
+            .aspectRatio(16 / 9, contentMode: .fit)
+            .overlay {
+                if let image { Image(uiImage: image).resizable().scaledToFill() }
+            }
+            .clipped()
+            .task(id: clip.key) { image = await VideoLibrary.shared.thumbnail(clip) }
+    }
+}

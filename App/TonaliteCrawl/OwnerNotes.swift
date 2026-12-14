@@ -247,12 +247,15 @@ final class OwnerNotes: XCTestCase {
         shot("history, two branches")
     }
 
-    /// "The Open a photo button should really be two buttons": the library, and Files.
+    /// "The Open a photo button should really be two buttons": the library, and Files (on Home's Photos page since
+    /// 13 December).
     @MainActor
     func testHomeOpensFromPhotosAndFiles() throws {
         let app = XCUIApplication()
         app.launch()
-        XCTAssertTrue(app.buttons["open.photos"].waitForExistence(timeout: 30))
+        XCTAssertTrue(app.buttons["home.photos"].waitForExistence(timeout: 30))
+        app.buttons["home.photos"].tap()
+        XCTAssertTrue(app.buttons["open.photos"].waitForExistence(timeout: 10))
         let files = app.buttons["open.files"]
         XCTAssertTrue(files.exists)
         XCTAssertLessThan(app.buttons["open.photos"].frame.minX, files.frame.minX, "side by side")

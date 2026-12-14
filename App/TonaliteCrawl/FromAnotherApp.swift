@@ -77,6 +77,10 @@ final class FromAnotherApp: XCTestCase {
         let edited = exposure.value as? String
         XCTAssertNotEqual(edited, "0.00 EV")
         app.buttons["Back to Tonalité"].tap()
+        // Recent is on Home's Photos page.
+        let photos = app.buttons["home.photos"]
+        XCTAssertTrue(photos.waitForExistence(timeout: 10))
+        photos.tap()
         let tile = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", named)).firstMatch
         XCTAssertTrue(tile.waitForExistence(timeout: 10), "Recent doesn't list it\n\(app.debugDescription)")
         tile.tap()
