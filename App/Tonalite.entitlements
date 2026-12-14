@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- SPDX-License-Identifier: Apache-2.0. Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+The GPU in the background, for the develop after a take: continued processing tasks (Capture's Develop.swift). A
+personal team can't sign it, so the project doesn't name this file: a paid team names it in Signing.local.xcconfig
+(Signing.xcconfig says how). -->
+<plist version="1.0">
+<dict>
+	<key>com.apple.developer.background-tasks.continued-processing.gpu</key>
+	<true/>
+</dict>
+</plist>

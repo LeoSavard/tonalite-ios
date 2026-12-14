@@ -25,6 +25,7 @@
 // The keyboard moves nothing: it comes up over the strip and the sheet, and the sheet lifts only the row being typed in
 // to just above it, over the foot of the photo, its top cut off (the owner's note, 2026-12-10; `ToolSheet`).
 
+import Decode
 import History
 import PhotosUI
 import Render
@@ -76,6 +77,9 @@ struct ContentView: View {
             ViewSheet(model: model)
         }
         .onChange(of: scenePhase) { _, phase in
+            // A develop stopped in the background, or by the app being closed, goes on from its checkpoint when the app
+            // comes back (Capture's Develop.swift).
+            Takes.scene(active: phase == .active)
             switch phase {
             case .active:
                 model.returnedToScreen()

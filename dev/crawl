@@ -53,10 +53,25 @@ if [[ ${#photos[@]} -gt 0 && -n "$files" ]]; then
   cp "$first" "$files/File Provider Storage/$shared"
   trap 'rm -f "$files/File Provider Storage/$shared"' EXIT
 fi
+# The stand-in camera's take (App/Tonalite/Camera.swift): a made-up scene recorded as the phone records the mosaic,
+# by take-develop on this Mac: the mosaic as a picture, in HEVC Main 10 (a Mac's encoders lack HEVC 4:2:2, and the
+# simulator has no ProRes decoder).
+standin=""
+if (cd Packages/TonaliteKit && swift build --product take-develop >"$out/stand-in.log" 2>&1); then
+  td="Packages/TonaliteKit/.build/debug/take-develop"
+  mkdir -p "$out/stand-in"
+  "$td" synthetic "$out/stand-in/frame.json" --width 512 --height 384 >>"$out/stand-in.log" 2>&1
+  if "$td" synthetic "$out/stand-in/frame.json" --width 512 --height 384 --frames 48 \
+      | "$td" mosaic-take "$out/stand-in/frame.json" "$out/stand-in/take" --fps 24 --every 1000 \
+          --arrangement picture --codec hevc >>"$out/stand-in.log" 2>&1; then
+    standin="$(cd "$out/stand-in/take" && pwd)"
+  fi
+fi
+[[ -n "$standin" ]] || echo "crawl: no stand-in take (see $out/stand-in.log): the camera is walked without one"
 # xcodebuild passes TEST_RUNNER_<NAME> to the tests as <NAME>.
 status=0
 TEST_RUNNER_TONALITE_CRAWL_OUT="$out" TEST_RUNNER_TONALITE_CRAWL_PHOTOS="$joined" TEST_RUNNER_TONALITE_SERVER="$server" \
-  TEST_RUNNER_TONALITE_CRAWL_SHARED="$shared" \
+  TEST_RUNNER_TONALITE_CRAWL_SHARED="$shared" TEST_RUNNER_TONALITE_STAND_IN_TAKE="$standin" \
   xcodebuild test -project App/Tonalite.xcodeproj -scheme TonaliteCrawl \
     -destination "platform=iOS Simulator,id=$sim" \
     -derivedDataPath "${TONALITE_DERIVED_DATA:-$HOME/.cache/tonalite-ios-crawl-dd}" \

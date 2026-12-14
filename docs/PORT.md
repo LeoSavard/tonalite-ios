@@ -59,6 +59,14 @@ SwiftUI.*
 | `lib/modules/masks` (model masks) | — | From the user's server first (docs/DESIGN.md, "Your own server"). |
 | `lib/modules/immich`, `intake`, `copies`, `luts`, `proof`; `film` beyond colour film's curves | — | Later; Immich and intake are the server's. |
 
+## The phone's own
+
+| Swift | What | Notes |
+|---|---|---|
+| `Camera.swift` | The camera button on Recent, Photo and Video modes, Capture's `CameraHost` (where takes go, the session's log) | From Tonalité NLE's OpenGateLab (`OpenGateLabApp.swift`, `Lab.swift`). No web counterpart. Photo mode is still to build. |
+| `TakesView.swift` | Takes: develop on the phone, send to your server, where each take and each of its files is; a take's page with Develop this take, Share and Save to Photos for what was developed, Send, Free up space (only once the server has checked the take) and Delete | From OpenGateLab's Takes, with Server's `FootageQueue`. The server's side is tonality-editor's `crates/api/src/footage.rs`. A send the person starts goes on in the background as a continued processing task; one the app starts by itself (the rules below) runs while the app is open. Missing: a background `URLSession`, for sends iOS lets run for hours. |
+| `CameraSettingsView.swift` | Settings → Camera | From OpenGateLab's `Settings.swift`, the part a person sets; and sending by itself, off until turned on, on Wi-Fi by default (the owner's answer in tonality-nle's APP.md), or on Wi-Fi with the charger, or on any network. |
+
 ## Tools
 
 - `web/scripts/crawl.mjs`: `App/TonaliteCrawl` and `dev/crawl` (docs/CRAWL.md), an XCUITest bundle.
