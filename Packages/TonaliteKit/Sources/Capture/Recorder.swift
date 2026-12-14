@@ -96,6 +96,8 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
     private var compileSeconds = 0.0
     private var recording = false
     private var finished = false
+    /// Whether a frame's develop has failed (a kernel that would not run, a texture not given): said once.
+    private var developFailed = false
     private var start = CMTime.invalid
     private var rotation = 0
 
@@ -394,11 +396,11 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
         let dev = try settings.developer(kernels: kernels, frame: first)
         // Compiled now, so that the take does not wait for them.
         let t0 = CACurrentMediaTime()
-        var names = dev.kernelNames(btp2: true, output: movie.codec.chroma)
+        var names = try dev.kernelNames(btp2: true, output: movie.codec.chroma)
         if developsPreview { names += LivePreview.kernelNames(chroma: movie.codec.chroma) }
         try kernels.prepare(names)
         compileSeconds = CACurrentMediaTime() - t0
-        for k in kernels.compileTimes { events.write("compile", ["kernel": k.name, "seconds": k.seconds.rounded3]) }
+        for k in kernels.compileTimes { events.write("compile", ["kernel": k.name, "seconds": k.seconds.rounded3, "archived": k.archived]) }
         say(String(format: "%d kernels compiled in %.2f s on %@: %@", names.count, compileSeconds, metal.name, names.joined(separator: ", ")))
         events.write("developer", dev.settings)
         if settings.profileBeforeTake {
@@ -448,7 +450,7 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
         try kernels.prepare(MosaicPacker.kernelNames + (half?.kernelNames(btp2: true, output: movie.codec.chroma) ?? [])
                             + (m == nil ? [] : SensorMonitor.kernelNames))
         compileSeconds = CACurrentMediaTime() - t0
-        for k in kernels.compileTimes { events.write("compile", ["kernel": k.name, "seconds": k.seconds.rounded3]) }
+        for k in kernels.compileTimes { events.write("compile", ["kernel": k.name, "seconds": k.seconds.rounded3, "archived": k.archived]) }
         events.write("packer", ["layout": Json.encodable(layout), "halfBeside": half?.settings ?? NSNull()])
         if settings.profileBeforeTake {
             do { try profilePacker(p) } catch { say("profile: \(error)") }
@@ -1059,6 +1061,16 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
             event = ["n": n, "pts": elapsed.rounded3, "ageMs": ((arrive - CMTimeGetSeconds(pts)) * 1000).rounded3,
                      "inFlight": lock.withLock { inFlight }, "encoderReady": w?.isReady ?? false]
         }
+        // Why a frame could not be developed, said and logged once: every frame after it drops the same way.
+        func report(_ error: Error) {
+            let first = lock.withLock { () -> Bool in
+                defer { developFailed = true }
+                return !developFailed
+            }
+            guard first else { return }
+            say("develop: \(error); frames are being dropped")
+            events.write("develop", ["error": "\(error)"])
+        }
         func drop(_ why: String) {
             lock.withLock { if take { drops[why, default: 0] += 1 } else { standbyDrops[why, default: 0] += 1 } }
             if log { event["drop"] = why; events.write("frame", event) }
@@ -1095,8 +1107,13 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
                     halfDrop("encoderBusy")
                 } else if let b = try? hw.makeBuffer(), let hp = try? Biplanar.planes(of: b, device: metal) {
                     h.frame = info
-                    h.encode(c, .btp2(words), luma: hp.luma, chroma: hp.chroma)
-                    halfOut = (hw, b)
+                    do {
+                        try h.encode(c, .btp2(words), luma: hp.luma, chroma: hp.chroma)
+                        halfOut = (hw, b)
+                    } catch {
+                        halfDrop("noDevelop")
+                        report(error)
+                    }
                 } else {
                     halfDrop("noOutputBuffer")
                 }
@@ -1105,18 +1122,32 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
         } else if let dev = developer, settings.passTimingEvery > 0, frameCount % settings.passTimingEvery == 0 {
             split = true
             dev.frame = info
-            for p in dev.passes(.btp2(words), luma: planes.luma, chroma: planes.chroma) {
+            let passes: [RawDeveloper.Pass]
+            do {
+                passes = try dev.passes(.btp2(words), luma: planes.luma, chroma: planes.chroma)
+            } catch {
+                report(error)
+                return drop("noDevelop")
+            }
+            for p in passes {
                 guard let c = kernels.queue.makeCommandBuffer(), let e = c.makeComputeCommandEncoder() else { return drop("noCommandBuffer") }
                 dev.encode(p, e)
                 e.endEncoding()
                 cmds.append(c)
                 kernelOf.append(p.kernel)
             }
+            // A kernel that could not run encoded nothing: the frame is dropped, with the reason, not written short.
+            if let f = kernels.firstFailure { report(SetupError("\(f.kernel): \(f.error)")); return drop("noDevelop") }
         } else if let dev = developer {
             split = false
             dev.frame = info
             guard let c = kernels.queue.makeCommandBuffer() else { return drop("noCommandBuffer") }
-            dev.encode(c, .btp2(words), luma: planes.luma, chroma: planes.chroma)
+            do {
+                try dev.encode(c, .btp2(words), luma: planes.luma, chroma: planes.chroma)
+            } catch {
+                report(error)
+                return drop("noDevelop")
+            }
             cmds.append(c)
         } else {
             return drop("noDeveloper")

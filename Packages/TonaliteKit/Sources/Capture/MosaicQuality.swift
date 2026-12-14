@@ -143,12 +143,12 @@ public enum MosaicQuality {
             viaMosaic.frame = f
             let src = try Biplanar.planes(of: pb, device: device)
             guard let cmd = kernels.queue.makeCommandBuffer() else { throw SetupError("no command buffer") }
-            direct.encode(cmd, .btp2(words), luma: planesDirect.luma, chroma: planesDirect.chroma)
+            try direct.encode(cmd, .btp2(words), luma: planesDirect.luma, chroma: planesDirect.chroma)
             if let enc = cmd.makeComputeCommandEncoder() {
                 kernels.dispatch("mosaic_unpack", enc, uniforms: [unpack], textures: [src.luma, src.chroma, sensels], grid: layout.planeSize)
                 enc.endEncoding()
             }
-            viaMosaic.encode(cmd, .sensels(sensels), luma: planesMosaic.luma, chroma: planesMosaic.chroma)
+            try viaMosaic.encode(cmd, .sensels(sensels), luma: planesMosaic.luma, chroma: planesMosaic.chroma)
             greyDirect.frame = ref.frame
             greyDirect.encodeGrey(cmd, .btp2(words), into: mapDirect)
             greyMosaic.encodeGrey(cmd, .mosaic(luma: src.luma, chroma: src.chroma, params: whole), into: mapMosaic)

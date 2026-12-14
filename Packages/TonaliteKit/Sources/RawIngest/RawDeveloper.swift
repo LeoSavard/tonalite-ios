@@ -163,23 +163,17 @@ public final class RawDeveloper {
     public var optimisations: Optimisations = .all
 
     private let norm, cfa, vh: MTLTexture
-    /// The passes' unpacked 'btp2' frame, made when first used. Sensels of 16 bits or fewer: 16 bits hold them
-    /// exactly, at half the traffic of the kernels' declared r32uint (Metal reads and writes a `uint` texture of
-    /// either, and a `float` texture of any precision).
-    private lazy var mosaic = try! texture(width, height, .r16Uint)
-    /// RCD's diagonal discriminator and low-pass green: full size for the passes; for the tiles, together in a
-    /// texture of the red and blue pixels only, half as wide (`ingest/rcd_conv_tile.wgsl`), or as large as the frame
-    /// without `packedRCD`. Made when first used.
-    private lazy var pq = try! texture(width, height, halfFloats.contains(.rcd) ? .r16Float : .r32Float)
-    private lazy var lp = try! texture(width, height, halfFloats.contains(.rcd) ? .r16Float : .r32Float)
-    private lazy var pqlp = try! texture((width + 1) / 2, height, halfFloats.contains(.rcd) ? .rg16Float : .rg32Float)
-    private lazy var pqlpWide = try! texture(width, height, halfFloats.contains(.rcd) ? .rg16Float : .rg32Float)
-    /// The passes' green and red/blue, made when they first run.
-    private lazy var green = try! texture(width, height, .r32Float)
-    private lazy var rb = try! texture(width, height, .rgba32Float)
-    /// The developed frame: white-balanced camera RGB, 1 at the clip level (alpha: clip coverage). Made when first
-    /// used: the tiles writing the output's planes never write it.
-    public private(set) lazy var rgb = try! texture(width, height, .rgba16Float)
+    /// The working textures a plan makes when it first needs them (`made`), by name. `mosaic`: the passes' unpacked
+    /// 'btp2' frame (sensels of 16 bits or fewer: 16 bits hold them exactly, at half the traffic of the kernels'
+    /// declared r32uint; Metal reads and writes a `uint` texture of either, and a `float` texture of any precision).
+    /// `pq` and `lp`: RCD's diagonal discriminator and low-pass green, full size, for the passes; for the tiles,
+    /// together in one texture of the red and blue pixels only, half as wide (`pqlp`, `ingest/rcd_conv_tile.wgsl`),
+    /// or as large as the frame without `packedRCD` (`pqlpWide`). `green` and `rb`: the passes' green and red/blue.
+    /// `rgb`: the developed frame. A texture the phone cannot give is an error of the plan's, not the app's end.
+    private var working: [String: MTLTexture] = [:]
+    /// The developed frame, once a develop that writes it has been planned: white-balanced camera RGB, 1 at the clip
+    /// level (alpha: clip coverage). The tiles writing the output's planes never write it.
+    public var rgb: MTLTexture? { working["rgb"] }
     private var levels: [MTLTexture] = []
     private var assembled: [MTLTexture] = []
 
@@ -264,6 +258,14 @@ public final class RawDeveloper {
 
     private func texture(_ w: Int, _ h: Int, _ format: MTLPixelFormat) throws -> MTLTexture {
         try Self.texture(kernels.device, w, h, format)
+    }
+
+    /// The working texture `name`, made at `w` × `h` in `format` the first time it is asked for.
+    private func made(_ name: String, _ w: Int, _ h: Int, _ format: MTLPixelFormat) throws -> MTLTexture {
+        if let t = working[name] { return t }
+        let t = try texture(w, h, format)
+        working[name] = t
+        return t
     }
 
     /// `IngestParams` (`shaders/uniforms/ingest_params.wgsl`, from Tonalité's `tonality_engine::ingest`).
@@ -378,10 +380,10 @@ public final class RawDeveloper {
     /// A frame's passes, in order: `luma` and `chroma` are the output's planes (`r16Uint` at the output size,
     /// `rg16Uint` at half of it for 4:2:0, half its width for 4:2:2, its size for 4:4:4), or nil to stop at the
     /// developed frame (`rgb`).
-    public func passes(_ input: Input, luma: MTLTexture?, chroma: MTLTexture?) -> [Pass] {
-        guard let luma, let chroma else { return plan(input, output: nil) }
+    public func passes(_ input: Input, luma: MTLTexture?, chroma: MTLTexture?) throws -> [Pass] {
+        guard let luma, let chroma else { return try plan(input, output: nil) }
         precondition(luma.width == outputWidth && luma.height == outputHeight, "the luma plane is not the output's size")
-        return plan(input, output: (luma, chroma, outputChroma(of: chroma)))
+        return try plan(input, output: (luma, chroma, outputChroma(of: chroma)))
     }
 
     /// The output's chroma layout, from the size of its chroma plane.
@@ -397,21 +399,26 @@ public final class RawDeveloper {
     /// The kernels a frame runs with the present settings, in order and each once: what to compile before a
     /// recording (`Kernels.prepare`).
     /// `btp2`: for frames as the camera gives them; else for a take's mosaic or a decoded frame's sensels.
-    public func kernelNames(btp2: Bool, output: Chroma?) -> [String] {
+    public func kernelNames(btp2: Bool, output: Chroma?) throws -> [String] {
         // Any texture serves: only the passes' kernels are wanted, never run.
         let any = norm
         let input: Input = btp2 ? .btp2(any) : (onePass ? .mosaic(luma: any, chroma: any, params: Uniform("MosaicParams")) : .sensels(any))
         var names: [String] = []
-        for p in plan(input, output: output.map { (any, any, $0) }, namesOnly: true) where !names.contains(p.kernel) {
+        for p in try plan(input, output: output.map { (any, any, $0) }, namesOnly: true) where !names.contains(p.kernel) {
             names.append(p.kernel)
         }
         return names
     }
 
-    private func plan(_ input: Input, output: (luma: MTLTexture, chroma: MTLTexture, layout: Chroma)?, namesOnly: Bool = false) -> [Pass] {
+    private func plan(_ input: Input, output: (luma: MTLTexture, chroma: MTLTexture, layout: Chroma)?, namesOnly: Bool = false) throws -> [Pass] {
         var out: [Pass] = []
         // For the names alone, the textures made when first used are not made.
-        func made(_ t: @autoclosure () -> MTLTexture) -> MTLTexture { namesOnly ? norm : t() }
+        func made(_ name: String, _ w: Int, _ h: Int, _ format: MTLPixelFormat) throws -> MTLTexture {
+            if namesOnly { return norm }
+            return try self.made(name, w, h, format)
+        }
+        let rcdOne: MTLPixelFormat = halfFloats.contains(.rcd) ? .r16Float : .r32Float
+        let rcdTwo: MTLPixelFormat = halfFloats.contains(.rcd) ? .rg16Float : .rg32Float
         func add(_ k: String, _ u: Uniform, _ t: [MTLTexture], _ g: (Int, Int)) { out.append(Pass(kernel: k, uniforms: [u], textures: t, grid: g)) }
         // One invocation of a half-size kernel writes a 2 × 2 block of the output.
         let halfGrid = (outputWidth / 2, outputHeight / 2)
@@ -465,8 +472,9 @@ public final class RawDeveloper {
             precondition(texture.width >= w && texture.height >= h, "the sensels are smaller than the developed frame")
             add("normalize_half", ingestParams(in: (w, h), out: (hw, hh)), [texture, norm, levels[0]], tiles(w, h))
         case (.btp2(let words), false):
-            add("btp2_mosaic", unpack, [words, made(mosaic)], (w, h))
-            add("ingest_normalize", base, [made(mosaic), norm], (w, h))
+            let mosaic = try made("mosaic", w, h, .r16Uint)
+            add("btp2_mosaic", unpack, [words, mosaic], (w, h))
+            add("ingest_normalize", base, [mosaic, norm], (w, h))
             add("hilite_half", ingestParams(in: (w, h), out: (hw, hh)), [norm, levels[0]], (hw, hh))
         case (.sensels(let texture), false):
             precondition(texture.width >= w && texture.height >= h, "the sensels are smaller than the developed frame")
@@ -506,25 +514,38 @@ public final class RawDeveloper {
 
         // RCD demosaic.
         let wide = packed ? "" : "_wide"
-        func discr() -> MTLTexture { packed ? made(pqlp) : made(pqlpWide) }
+        func discr() throws -> MTLTexture {
+            try packed ? made("pqlp", (w + 1) / 2, h, rcdTwo) : made("pqlpWide", w, h, rcdTwo)
+        }
         if tiled {
             let direct = optimisations.contains(.sharedFilters) ? "" : "_direct"
-            add("rcd_conv_tile" + wide + direct, base, [cfa, vh, discr()], tiles(w, h, height: 16))
+            let d = try discr()
+            add("rcd_conv_tile" + wide + direct, base, [cfa, vh, d], tiles(w, h, height: 16))
         } else {
-            add("rcd_conv", base, [cfa, vh, made(pq), made(lp)], (w, h))
+            let pq = try made("pq", w, h, rcdOne)
+            let lp = try made("lp", w, h, rcdOne)
+            add("rcd_conv", base, [cfa, vh, pq, lp], (w, h))
         }
         switch (tiled, output) {
         case (true, let (luma, chroma, layout)?):
+            let d = try discr()
             out.append(Pass(kernel: "rcd_hlg_" + layout.kernelSuffix + wide, uniforms: [base, outputParams()],
-                            textures: [cfa, vh, discr(), luma, chroma], grid: tiles(outputWidth, outputHeight)))
+                            textures: [cfa, vh, d, luma, chroma], grid: tiles(outputWidth, outputHeight)))
         case (true, nil):
-            add("rcd_fill" + wide, base, [cfa, vh, discr(), norm, made(rgb)], tiles(w, h))
+            let d = try discr()
+            let rgb = try made("rgb", w, h, .rgba16Float)
+            add("rcd_fill" + wide, base, [cfa, vh, d, norm, rgb], tiles(w, h))
         case (false, _):
-            add("rcd_green", base, [cfa, vh, made(lp), made(green)], (w, h))
-            add("rcd_rb_diag", base, [cfa, made(pq), made(green), made(rb)], (w, h))
-            add("rcd_rb_green", base, [vh, made(green), made(rb), norm, made(rgb)], (w, h))
+            let pq = try made("pq", w, h, rcdOne)
+            let lp = try made("lp", w, h, rcdOne)
+            let green = try made("green", w, h, .r32Float)
+            let rb = try made("rb", w, h, .rgba32Float)
+            let rgb = try made("rgb", w, h, .rgba16Float)
+            add("rcd_green", base, [cfa, vh, lp, green], (w, h))
+            add("rcd_rb_diag", base, [cfa, pq, green, rb], (w, h))
+            add("rcd_rb_green", base, [vh, green, rb, norm, rgb], (w, h))
             if let (luma, chroma, layout) = output {
-                add("hlg_" + layout.kernelSuffix, outputParams(), [made(rgb), luma, chroma], (outputWidth / 2, outputHeight / 2))
+                add("hlg_" + layout.kernelSuffix, outputParams(), [rgb, luma, chroma], (outputWidth / 2, outputHeight / 2))
             }
         }
         return out
@@ -534,11 +555,14 @@ public final class RawDeveloper {
         kernels.dispatch(pass.kernel, enc, uniforms: pass.uniforms, textures: pass.textures, grid: pass.grid)
     }
 
-    /// Encodes one frame's passes into `cmd` (see `passes`).
-    public func encode(_ cmd: MTLCommandBuffer, _ input: Input, luma: MTLTexture?, chroma: MTLTexture?) {
-        guard let enc = cmd.makeComputeCommandEncoder() else { return }
-        for pass in passes(input, luma: luma, chroma: chroma) { encode(pass, enc) }
+    /// Encodes one frame's passes into `cmd` (see `passes`). A working texture the phone cannot give, or a kernel it
+    /// cannot run (`Kernels.firstFailure`), is thrown, and nothing of the frame is encoded.
+    public func encode(_ cmd: MTLCommandBuffer, _ input: Input, luma: MTLTexture?, chroma: MTLTexture?) throws {
+        let passes = try passes(input, luma: luma, chroma: chroma)
+        guard let enc = cmd.makeComputeCommandEncoder() else { throw SetupError("no command encoder") }
+        for pass in passes { encode(pass, enc) }
         enc.endEncoding()
+        if let f = kernels.firstFailure { throw SetupError("\(f.kernel): \(f.error)") }
     }
 
     /// Where a frame's GPU time goes.
@@ -584,8 +608,9 @@ public final class RawDeveloper {
             if let e = cmd.error { throw SetupError("GPU: \(e)") }
             return (cmd.gpuEndTime - cmd.gpuStartTime) * 1000
         }
-        let all = passes(input, luma: luma, chroma: chroma)
+        let all = try passes(input, luma: luma, chroma: chroma)
         _ = try run { enc in all.forEach { encode($0, enc) } } // the first frame pays for setting up
+        if let f = kernels.firstFailure { throw SetupError("\(f.kernel): \(f.error)") }
         var frames: [Double] = []
         for _ in 0..<rounds { frames.append(try run { enc in all.forEach { encode($0, enc) } }) }
         var order: [String] = []

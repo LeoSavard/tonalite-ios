@@ -601,10 +601,12 @@ public final class MosaicDevelop {
                 kernels.dispatch("mosaic_unpack", enc, uniforms: [unpack], textures: [src.luma, src.chroma, sensels],
                                  grid: layout.planeSize)
                 enc.endEncoding()
-                dev.encode(cmd, .sensels(sensels), luma: dst.luma, chroma: dst.chroma)
+                try dev.encode(cmd, .sensels(sensels), luma: dst.luma, chroma: dst.chroma)
             } else {
-                dev.encode(cmd, .mosaic(luma: src.luma, chroma: src.chroma, params: whole), luma: dst.luma, chroma: dst.chroma)
+                try dev.encode(cmd, .mosaic(luma: src.luma, chroma: src.chroma, params: whole), luma: dst.luma, chroma: dst.chroma)
             }
+            // A kernel that could not run encoded nothing: the frame is not committed as if it had.
+            if let f = kernels.firstFailure { throw SetupError("\(f.kernel): \(f.error)") }
             cmd.commit()
             return cmd
         }
