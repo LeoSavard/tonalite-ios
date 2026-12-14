@@ -108,7 +108,8 @@ later merges (HDR, panorama, focus stack). The live preview, histogram, loupe, V
 stay on the phone.
 
 **Depth the phone records.** With Depth: LiDAR on, the camera records the scanner's maps beside each take
-(`Capture/Depth.swift`: metres, with their times and the scanner's calibration), and Send carries them with the take
+(`Capture/Depth.swift`: metres, with their times and the scanner's calibration; the recorder's depth side is
+`Capture/RecorderDepth.swift`), and Send carries them with the take
 (`Server/Footage.swift`). The server reads them (tonality-editor's `tonality_video::depth`) and makes of a map the
 nearness its depth module takes, so lens blur and haze by distance on a take can run there from the sensor's depth
 rather than a model's, once the server's per-frame step exists (its docs/VIDEO.md).
