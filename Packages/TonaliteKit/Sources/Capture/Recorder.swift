@@ -37,7 +37,7 @@
 // records, in a session of several cameras, and its depth maps go beside each take (NLECapture's Depth.swift). Whether
 // the phone lets a RAW format and the LiDAR camera run together is found out when the recorder opens (`lidarPlan`):
 // if it does not, the recorder says why, records two seconds of the LiDAR's depth on its own before the session opens
-// (`depth-before/`, DepthPass.swift), and then records without depth.
+// (`depth-before/`, DepthPass.swift), and then records without depth. The depth side is RecorderDepth.swift.
 
 #if canImport(Metal)  // the GPU and the camera: Apple's platforms only; on Linux this compiles to nothing (docs/CI.md)
 #if os(iOS)  // the camera: the iPhone only (the package also builds for the Mac, for opengate-develop)
@@ -48,24 +48,24 @@ import MetalKernels
 import RawIngest
 import UIKit
 
-public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptureAudioDataOutputSampleBufferDelegate,
-    AVCaptureDepthDataOutputDelegate {
-    private let dir: URL
-    private let settings: RecordSettings
-    private let events: EventLog
-    private var say: (String) -> Void = { _ in }
+public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptureAudioDataOutputSampleBufferDelegate {
+    // What the depth side (RecorderDepth.swift) shares with the frames' side is internal; the rest is private.
+    let dir: URL
+    let settings: RecordSettings
+    let events: EventLog
+    var say: (String) -> Void = { _ in }
     /// One camera's session; with depth, replaced when the recorder opens by a session of several cameras.
-    private var session = AVCaptureSession()
+    var session = AVCaptureSession()
     private let video = AVCaptureVideoDataOutput()
     private let audio = AVCaptureAudioDataOutput()
-    private let depthOut = AVCaptureDepthDataOutput()
-    private let depthQueue = DispatchQueue(label: "record.depth", qos: .utility)
+    let depthOut = AVCaptureDepthDataOutput()
+    let depthQueue = DispatchQueue(label: "record.depth", qos: .utility)
     private let frames = DispatchQueue(label: "record.frames")
     private let sound = DispatchQueue(label: "record.sound")
     private let writes = DispatchQueue(label: "record.writes")
     /// Reference frames go to storage here, off the writer's queue.
     private let refs = DispatchQueue(label: "record.refs", qos: .utility)
-    private let lock = NSLock()
+    let lock = NSLock()
     private let done = DispatchSemaphore(value: 0)
 
     private var metal: MTLDevice!
@@ -94,8 +94,8 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
     /// The same frame under the developer's other settings, for comparison.
     private var profileOthers: [String: Any] = [:]
     private var compileSeconds = 0.0
-    private var recording = false
-    private var finished = false
+    var recording = false
+    var finished = false
     private var start = CMTime.invalid
     private var rotation = 0
 
@@ -177,23 +177,15 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
     private(set) var cameraControl: CameraControl?
     /// Bytes free where the session records, at the last tick.
     private var freeBytes = -1
-    // Depth: whether the LiDAR camera runs beside the one that records, why not if it was asked for and does not, the
-    // take's log (under `lock`), and the session's counts.
-    private var depthActive = false
-    private var depthNote: String?
-    private var depthLog: DepthLog?
-    private var depthReceived = 0
-    private var depthDropped = 0
+    // Depth (RecorderDepth.swift): whether the LiDAR camera runs beside the one that records, why not if it was asked
+    // for and does not, the take's log (under `lock`), and the session's counts.
+    var depthActive = false
+    var depthNote: String?
+    var depthLog: DepthLog?
+    var depthReceived = 0
+    var depthDropped = 0
     /// Maps recorded before the session opened, where depth could not be recorded beside the frames.
-    private var depthBeforeMaps = 0
-
-    /// The LiDAR camera as it will run beside the one that records.
-    private struct LidarPlan {
-        public let device: AVCaptureDevice
-        public let format: AVCaptureDevice.Format
-        public let depth: AVCaptureDevice.Format
-        public let fps: Int
-    }
+    var depthBeforeMaps = 0
     public static let reserveBytes = 2_000_000_000
 
     /// Recorders not yet freed, this one included: 1 at each take's start, or a take's memory is still held.
@@ -211,7 +203,7 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
         }
     }
 
-    private func err(_ s: String) -> NSError { NSError(domain: "OpenGateLab", code: 4, userInfo: [NSLocalizedDescriptionKey: s]) }
+    func err(_ s: String) -> NSError { NSError(domain: "OpenGateLab", code: 4, userInfo: [NSLocalizedDescriptionKey: s]) }
 
     private func access(_ media: AVMediaType) -> Bool {
         let s = DispatchSemaphore(value: 0)
@@ -262,18 +254,8 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
             .filter { f in f.videoSupportedFrameRateRanges.contains { $0.maxFrameRate >= Double(fps) && $0.minFrameRate <= Double(fps) } }
         guard !raw.isEmpty else { throw err("no 'btp2' format of the \(settings.camera.label) camera at \(fps) fps") }
         // Depth beside the frames: the LiDAR scanner's camera in the same session, if the phone lets the two run
-        // together; if not, the take is recorded without it and the log says why.
-        var lidar: LidarPlan?
-        if settings.depth == .lidar {
-            do {
-                lidar = try lidarPlan(beside: cam, raw: raw)
-            } catch {
-                depthNote = (error as NSError).localizedDescription
-                say("depth: \(depthNote ?? ""); not beside the frames, so before them")
-                events.write("depth", ["asked": "lidar", "recording": false, "why": depthNote ?? ""])
-                depthBefore()
-            }
-        }
+        // together; if not, the take is recorded without it and the log says why (RecorderDepth.swift).
+        let lidar = planDepth(beside: cam, raw: raw)
         let multi = lidar != nil
         guard let format = (multi ? raw.filter(\.isMultiCamSupported) : raw).max(by: { area($0) < area($1) }) else {
             throw err("no 'btp2' format at \(fps) fps")
@@ -353,22 +335,7 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
             c.isCameraIntrinsicMatrixDeliveryEnabled = true
             intrinsicsDelivered = true
         }
-        if let lidar {
-            do {
-                try addLidar(lidar)
-                depthActive = true
-                let d = CMVideoFormatDescriptionGetDimensions(lidar.depth.formatDescription)
-                let v = CMVideoFormatDescriptionGetDimensions(lidar.format.formatDescription)
-                events.write("depth", ["asked": "lidar", "recording": true, "width": d.width, "height": d.height, "perSecond": lidar.fps,
-                                       "type": fourcc(CMFormatDescriptionGetMediaSubType(lidar.depth.formatDescription)),
-                                       "cameraFormat": [v.width, v.height], "filtered": settings.depthFiltered])
-                say("depth: LiDAR, \(d.width)×\(d.height) maps, \(lidar.fps) a second" + (settings.depthFiltered ? ", filtered" : ""))
-            } catch {
-                depthNote = (error as NSError).localizedDescription
-                say("depth: \(depthNote ?? ""); recording without it")
-                events.write("depth", ["asked": "lidar", "recording": false, "why": depthNote ?? ""])
-            }
-        }
+        if let lidar { startDepth(lidar) }
         session.commitConfiguration()
         if let several = session as? AVCaptureMultiCamSession {
             // Each must stay under 1 for the session to run, and to go on running as the phone warms.
@@ -486,8 +453,7 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
             phase = "recording"
         }
         motion?.begin(in: dir)
-        let depth = depthActive ? DepthLog(folder: dir) : nil
-        lock.withLock { depthLog = depth }
+        openDepthLog(in: dir)
         let fl = settings.motion ? FrameLog(folder: dir) : nil
         writes.sync { movieStart = nil }
         frames.sync {
@@ -534,8 +500,7 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
             phase = "recording"
         }
         motion?.begin(in: dir)
-        let depth = depthActive ? DepthLog(folder: dir) : nil
-        lock.withLock { depthLog = depth }
+        openDepthLog(in: dir)
         let fl = settings.motion ? FrameLog(folder: dir) : nil
         let ml = MosaicFrameLog(take: dir)
         writes.sync { (movieStart, mosaicLog) = (nil, ml) }
@@ -591,13 +556,7 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
         }) {
             sidecars["mosaicFrames"] = n
         }
-        if let depth = lock.withLock({ () -> DepthLog? in
-            defer { depthLog = nil }
-            return depthLog
-        }) {
-            // Closed on the queue that writes it, after the map it may be writing.
-            sidecars["depth"] = depthQueue.sync { depth.close() }
-        }
+        if let depth = closeDepthLog() { sidecars["depth"] = depth }
         let info = MovieInfo.describe(folder.appendingPathComponent(movieName))
         events.write("movie", info)
         try writeStats(to: folder, movie: info, finishSeconds: finishSeconds, sidecars: sidecars)
@@ -627,91 +586,6 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
             session.commitConfiguration()
         }
         return layer
-    }
-
-    // MARK: Depth
-
-    /// What recording the LiDAR scanner's depth beside `cam`'s frames takes, or why this phone cannot.
-    private func lidarPlan(beside cam: AVCaptureDevice, raw: [AVCaptureDevice.Format]) throws -> LidarPlan {
-        guard AVCaptureMultiCamSession.isMultiCamSupported else { throw err("this phone runs one camera at a time") }
-        guard let lidar = AVCaptureDevice.default(.builtInLiDARDepthCamera, for: .video, position: .back) else {
-            throw err("no LiDAR camera on this phone")
-        }
-        guard raw.contains(where: \.isMultiCamSupported) else {
-            throw err("no 'btp2' format of the \(settings.camera.label) camera may run beside another camera")
-        }
-        let sets = AVCaptureDevice.DiscoverySession(deviceTypes: [cam.deviceType, .builtInLiDARDepthCamera], mediaType: .video, position: .back)
-            .supportedMultiCamDeviceSets
-        guard sets.contains(where: { $0.contains(cam) && $0.contains(lidar) }) else {
-            throw err("the \(settings.camera.label) camera and the LiDAR camera do not run together on this phone "
-                      + "(the LiDAR camera sees through the main camera's lens: try another camera)")
-        }
-        let rate = settings.depthFps > 0 ? settings.depthFps : settings.fps
-        func area(_ f: AVCaptureDevice.Format) -> Int32 {
-            let d = CMVideoFormatDescriptionGetDimensions(f.formatDescription)
-            return d.width * d.height
-        }
-        func holds(_ f: AVCaptureDevice.Format, _ rate: Int) -> Bool {
-            f.videoSupportedFrameRateRanges.contains { $0.maxFrameRate >= Double(rate) && $0.minFrameRate <= Double(rate) }
-        }
-        // The camera's smallest picture that comes with depth: only the depth is kept.
-        let formats = lidar.formats.filter { $0.isMultiCamSupported && !$0.supportedDepthDataFormats.isEmpty && holds($0, rate) }
-        guard let format = formats.min(by: { area($0) < area($1) }) else {
-            throw err("no format of the LiDAR camera gives depth \(rate) times a second beside another camera")
-        }
-        // Its largest map, in 16-bit floats if it has them (any other type is converted as it is written).
-        let depths = format.supportedDepthDataFormats
-        let float16 = depths.filter { CMFormatDescriptionGetMediaSubType($0.formatDescription) == kCVPixelFormatType_DepthFloat16 }
-        guard let depth = (float16.isEmpty ? depths : float16).max(by: { area($0) < area($1) }) else { throw err("the LiDAR camera's format has no depth") }
-        return LidarPlan(device: lidar, format: format, depth: depth, fps: rate)
-    }
-
-    /// Adds the LiDAR camera and its depth output to the session being configured; on any refusal, takes them out
-    /// again and says why.
-    private func addLidar(_ plan: LidarPlan) throws {
-        let input = try AVCaptureDeviceInput(device: plan.device)
-        guard session.canAddInput(input) else { throw err("the session refuses the LiDAR camera") }
-        session.addInputWithNoConnections(input)
-        do {
-            guard session.canAddOutput(depthOut) else { throw err("the session refuses the depth output") }
-            session.addOutputWithNoConnections(depthOut)
-            guard let port = input.ports(for: .depthData, sourceDeviceType: plan.device.deviceType, sourceDevicePosition: plan.device.position).first else {
-                throw err("the LiDAR camera has no depth port")
-            }
-            let c = AVCaptureConnection(inputPorts: [port], output: depthOut)
-            guard session.canAddConnection(c) else { throw err("the session refuses the depth connection") }
-            session.addConnection(c)
-            try plan.device.lockForConfiguration()
-            plan.device.activeFormat = plan.format
-            plan.device.activeDepthDataFormat = plan.depth
-            let each = CMTime(value: 1, timescale: CMTimeScale(plan.fps))
-            plan.device.activeVideoMinFrameDuration = each
-            plan.device.activeVideoMaxFrameDuration = each
-            if plan.depth.videoSupportedFrameRateRanges.contains(where: { $0.minFrameRate <= Double(plan.fps) && Double(plan.fps) <= $0.maxFrameRate }) {
-                plan.device.activeDepthDataMinFrameDuration = each
-            }
-            plan.device.unlockForConfiguration()
-            depthOut.isFilteringEnabled = settings.depthFiltered
-            depthOut.alwaysDiscardsLateDepthData = true
-            depthOut.setDelegate(self, callbackQueue: depthQueue)
-        } catch {
-            if session.outputs.contains(depthOut) { session.removeOutput(depthOut) }
-            session.removeInput(input)
-            throw error
-        }
-    }
-
-    public func depthDataOutput(_ output: AVCaptureDepthDataOutput, didOutput depthData: AVDepthData, timestamp: CMTime, connection: AVCaptureConnection) {
-        let log = lock.withLock { () -> DepthLog? in
-            depthReceived += 1
-            return recording && !finished ? depthLog : nil
-        }
-        log?.write(depthData, t: CMTimeGetSeconds(timestamp))
-    }
-
-    public func depthDataOutput(_ output: AVCaptureDepthDataOutput, didDrop depthData: AVDepthData, timestamp: CMTime, connection: AVCaptureConnection,
-                         reason: AVCaptureOutput.DataDroppedReason) {
-        lock.withLock { depthDropped += 1 }
     }
 
     /// With the system's noise reduction refused (the settings): switches off what this iOS lets an app switch off
@@ -754,21 +628,6 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
         c.setValue(false, forKey: "automaticallyEnablesLowLightVideoNoiseReduction")
         c.setValue(false, forKey: "lowLightVideoNoiseReductionEnabled")
         return was + "; now off, and no longer switched by the system"
-    }
-
-    /// The LiDAR's depth before the frames, where it cannot be recorded beside them: two seconds of the LiDAR camera
-    /// alone (DepthPass.swift), in the run's `depth-before/`, before the session opens.
-    private func depthBefore() {
-        let folder = dir.appendingPathComponent("depth-before")
-        do {
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            let stats = try DepthPass.run(to: folder, seconds: 2, filtered: settings.depthFiltered, say: say)
-            depthBeforeMaps = (stats["maps"] as? Int) ?? 0
-            events.write("depthBefore", stats)
-        } catch {
-            say("depth before the frames: \((error as NSError).localizedDescription)")
-            events.write("depthBefore", ["failed": (error as NSError).localizedDescription])
-        }
     }
 
     /// Writes what the event log holds so far (the app may be stopped before it closes).
@@ -904,8 +763,7 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
         session.stopRunning()
         video.setSampleBufferDelegate(nil, queue: nil)
         audio.setSampleBufferDelegate(nil, queue: nil)
-        depthOut.setDelegate(nil, callbackQueue: nil)
-        lock.withLock { depthLog = nil }
+        stopDepth()
         session.beginConfiguration()
         session.inputs.forEach(session.removeInput)
         session.outputs.forEach(session.removeOutput)
@@ -1394,8 +1252,7 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
                 "settings": Json.encodable(settings), "summary": settings.summary,
                 "captureSize": [captureSize.width, captureSize.height], "developer": developer?.settings ?? [:], "rotation": rotation,
                 "captureCamera": settings.camera.rawValue,
-                "depth": ["asked": settings.depth.rawValue, "recording": depthActive, "why": depthNote ?? "",
-                          "mapsInSession": depthReceived, "droppedInSession": depthDropped, "mapsBefore": depthBeforeMaps] as [String: Any],
+                "depth": depthStats,
                 "capture": settings.capture.rawValue, "movieName": movieName, "references": referencesKept,
                 "stoppedBy": guardStop ?? "user or length",
                 "received": received, "developed": developed, "written": written, "dropped": drops,
