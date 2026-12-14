@@ -10,6 +10,7 @@ import AVFoundation
 import AVKit
 import Cut
 import Export
+import Server
 import SwiftUI
 
 @MainActor
@@ -96,6 +97,39 @@ final class ClipModel {
     /// The clip is a take of Tonalité's camera, with the phone's motion beside its film.
     var hasMotion: Bool { clip.map { SteadyAnalysis.hasMotion($0.url) } ?? false }
 
+    /// Your server's capabilities, once paired and reached.
+    var serverCaps: Capabilities? { if case .ready(let c) = YourServer.shared.state { c } else { nil } }
+
+    /// The take this clip is a film of, when your server has every file of it.
+    private var takeOnServer: TakesModel.Take? {
+        guard let clip, !clip.imported else { return nil }
+        let folder = clip.url.deletingLastPathComponent().standardizedFileURL
+        let takes = TakesModel.shared
+        guard let take = takes.takes.first(where: { $0.folder.standardizedFileURL == folder }), takes.onServer(take) else { return nil }
+        return take
+    }
+
+    /// The clip as your server can render it: a film it developed itself of a take it has (docs/SERVER-OFFLOAD.md;
+    /// the phone's own developed.mov never goes to the server).
+    var onServer: (day: String, take: String, file: String)? {
+        guard let clip, serverCaps?.rendersClips == true, let take = takeOnServer,
+              TakesModel.serverFilmNames.contains(clip.url.lastPathComponent) else { return nil }
+        return (take.footage.day, take.footage.take, clip.url.lastPathComponent)
+    }
+
+    /// The server has the take, but this film is the phone's: develop it there first.
+    var needsServerFilm: Bool { onServer == nil && serverCaps?.rendersClips == true && takeOnServer != nil }
+
+    /// Rendered on your server through this edit, into the timelines' Exports (ServerJobs.swift).
+    func renderOnServer() async {
+        guard let clip, let on = onServer else { return }
+        let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        if let why = await ServerJobs.shared.render(clip: key, name: clip.name, day: on.day, take: on.take, file: on.file, edit: edit,
+                                                    into: documents.appendingPathComponent("Exports", isDirectory: true)) {
+            library.problem = why
+        }
+    }
+
     func gradeStill() async -> URL? {
         player.pause()
         return await library.gradeStill(key, at: playhead)
@@ -108,6 +142,7 @@ struct ClipEditorView: View {
     let edit: (URL) -> Void
     @State private var model: ClipModel
     @State private var library = VideoLibrary.shared
+    @State private var jobs = ServerJobs.shared
     @State private var deleting = false
     @Environment(\.dismiss) private var dismiss
 
@@ -139,6 +174,7 @@ struct ClipEditorView: View {
                 grade
                 sound
                 steady
+                server
             }
             .padding(16)
         }
@@ -216,6 +252,45 @@ struct ClipEditorView: View {
             }
             Toggle("Mute", isOn: Binding(get: { model.edit.muted }, set: { model.setMuted($0) }))
                 .accessibilityIdentifier("clip.mute")
+        }
+    }
+
+    /// Render on your server (docs/SERVER-OFFLOAD.md, "In the app"): the film comes back into the timelines' Exports.
+    private var server: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            heading("Your server")
+            if let on = model.onServer, let caps = model.serverCaps {
+                let job = jobs.job(for: .render(clip: key))
+                let notYet = ServerClipEdit.notYet(model.edit, on: caps)
+                if let job, job.isActive {
+                    Text(job.line).font(.footnote.monospacedDigit()).foregroundStyle(Color.fg2).accessibilityIdentifier("clip.server.line")
+                    ProgressView(value: job.done)
+                } else {
+                    HStack {
+                        Button {
+                            Task { await model.renderOnServer() }
+                        } label: { Text("Render on your server").fixedSize().padding(.horizontal, 12) }
+                        .buttonStyle(ControlButtonStyle(tone: .primary))
+                        .disabled(notYet != nil)
+                        .accessibilityIdentifier("clip.server.render")
+                        Spacer()
+                    }
+                    if let job, job.state == .done {
+                        Text("Back from your server, in the timelines’ Exports: \(job.destination.lastPathComponent)")
+                            .font(.footnote).foregroundStyle(Color.fg2).accessibilityIdentifier("clip.server.done")
+                    } else if let job, job.state == .failed {
+                        Text(job.line).font(.footnote).foregroundStyle(Color.danger).accessibilityIdentifier("clip.server.failed")
+                    }
+                }
+                Text(notYet ?? "\(on.file) of \(on.take), rendered on your server through this edit; the film comes back into Exports.")
+                    .font(.footnote).foregroundStyle(Color.fg2)
+            } else if model.needsServerFilm {
+                Text("Your server has this take: develop it there first (Takes), and the film it makes can be rendered there.")
+                    .font(.footnote).foregroundStyle(Color.fg2)
+            } else {
+                Text("A film your server developed of a take it has can be rendered there (Settings → Your server).")
+                    .font(.footnote).foregroundStyle(Color.fg2)
+            }
         }
     }
 

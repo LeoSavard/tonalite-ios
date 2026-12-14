@@ -124,9 +124,11 @@ What the server has that the phone has not yet, on all three sides, and the orde
 ## Your own server
 
 *Decided 2026-12-07: optional, helper mode first, paired with device tokens. Built so far: pairing, on both sides
-(2026-12-07). Next: masks from the server (claims, uploads, masks), then exports. The server's side: tonality-editor's
-docs/DEVICES.md. Video work on the server (a clip's render, then a take's develop, steadying and timelines), and the
-phone's heavy work with no route yet: docs/SERVER-OFFLOAD.md (2026-12-14).*
+(2026-12-07); footage, a take's files into the server's videos folder (2026-12-13); a take developed on the server
+and a clip rendered there through its edit, with the recipe's translation to the server's edit (2026-12-14,
+`Server/EditTranslation.swift`). Next: masks from the server (claims, uploads, masks), then exports. The server's
+side: tonality-editor's docs/DEVICES.md. Video work on the server, and the phone's heavy work with no route yet:
+docs/SERVER-OFFLOAD.md; the whole of what is left: docs/PARITY.md.*
 
 The app is complete on its own. A user who runs Tonalité (LeoSavard/tonality-editor) can pair it, and the app then
 offers what only the server can do, as the web editor is already a client of that server.

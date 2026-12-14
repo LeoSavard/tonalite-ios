@@ -79,6 +79,8 @@ public struct Capabilities: Codable, Equatable, Sendable {
     /// Whether the server takes footage into its videos folder (`[devices] videos`; tonality-editor's pull request
     /// #38). Missing from a server older than that. From Tonalité NLE's copy of this file (its NLEServer).
     public let footage: Footage?
+    /// The video work the server takes (Video.swift). Missing from a server older than tonality-editor's #46.
+    public let video: Video?
 
     /// What the server takes from the camera: `POST /api/device/footage/uploads` and the routes after it (Footage.swift).
     public struct Footage: Codable, Equatable, Sendable {

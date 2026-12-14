@@ -1,0 +1,256 @@
+// SPDX-License-Identifier: Apache-2.0
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+// The phone's recipe as the server's edit (tonality-editor, crates/color/src/params.rs: `EditParams`, camelCase JSON,
+// as a photo's sidecar and a clip's grade hold it), and back. Process 2 is the server's develop math, so each field
+// maps one for one; the units are the same but for Whites and Blacks, which the server stores as the white and black
+// points in stops (`tone.whiteEv`, `tone.blackEv`; the web's `edit-view.ts` reads the sliders from them as here).
+// The edit is kept as a JSON tree: whatever the phone doesn't know (a field of a newer server, a tool the phone
+// hasn't yet) stays in it untouched, so an edit that went through the phone loses nothing (docs/DESIGN.md, "The
+// edit format").
+
+import ColorScience
+import Develop
+import Foundation
+
+/// A JSON value, as the tree an edit is kept in.
+public enum JSONValue: Codable, Equatable, Sendable {
+    case null
+    case bool(Bool)
+    case number(Double)
+    case string(String)
+    case array([JSONValue])
+    case object([String: JSONValue])
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        if c.decodeNil() { self = .null }
+        else if let b = try? c.decode(Bool.self) { self = .bool(b) }
+        else if let n = try? c.decode(Double.self) { self = .number(n) }
+        else if let s = try? c.decode(String.self) { self = .string(s) }
+        else if let a = try? c.decode([JSONValue].self) { self = .array(a) }
+        else { self = .object(try c.decode([String: JSONValue].self)) }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        switch self {
+        case .null: try c.encodeNil()
+        case .bool(let b): try c.encode(b)
+        case .number(let n): try c.encode(n)
+        case .string(let s): try c.encode(s)
+        case .array(let a): try c.encode(a)
+        case .object(let o): try c.encode(o)
+        }
+    }
+
+    public var number: Double? { if case .number(let n) = self { n } else { nil } }
+    public var string: String? { if case .string(let s) = self { s } else { nil } }
+    public var bool: Bool? { if case .bool(let b) = self { b } else { nil } }
+    public var object: [String: JSONValue]? { if case .object(let o) = self { o } else { nil } }
+    public var array: [JSONValue]? { if case .array(let a) = self { a } else { nil } }
+    public var isNull: Bool { self == .null }
+
+    public subscript(key: String) -> JSONValue? { object?[key] }
+}
+
+/// The server's edit (`EditParams`): a JSON tree, read into the phone's recipe and written from it.
+public struct ServerEdit: Codable, Equatable, Sendable {
+    /// The server's `PROCESS_VERSION` the translation is made for: whites and blacks are offsets from the camera's
+    /// points (`CAMERA_POINTS_VERSION`), as the phone's process 2 has them (`Tone.cameraWhiteEV`).
+    public static let processVersion = 12
+    /// Where the Whites slider reads 0, in stops over grey: the server's `DEFAULT_WHITE_EV` (the web's `WHITE_ZERO_EV`).
+    public static let whiteZeroEV = 3.63
+    /// Where Blacks reads 0: `DEFAULT_BLACK_EV`.
+    public static let blackZeroEV = -8.0
+
+    public var tree: [String: JSONValue]
+
+    public init(tree: [String: JSONValue] = [:]) { self.tree = tree }
+
+    public init(from decoder: Decoder) throws {
+        tree = try decoder.singleValueContainer().decode([String: JSONValue].self)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(tree)
+    }
+
+    public static func decoded(_ data: Data) throws -> ServerEdit { try JSONDecoder().decode(ServerEdit.self, from: data) }
+
+    /// JSON with sorted keys: the same edit is the same bytes.
+    public func json() throws -> Data {
+        let e = JSONEncoder()
+        e.outputFormatting = [.sortedKeys]
+        return try e.encode(self)
+    }
+
+    // MARK: Recipe → edit
+
+    /// The recipe written over `base` (an edit the server sent, whose other fields are kept), or over nothing.
+    public init(_ r: EditRecipe, over base: ServerEdit? = nil) {
+        var t = base?.tree ?? [:]
+        t["processVersion"] = .number(Double(Self.processVersion))
+        t["exposure"] = .object(Self.set(t["exposure"], ["ev": .number(r.exposure)]))
+        var tone: [String: JSONValue] = [
+            "contrast": .number(1 + r.contrast / 100),
+            "whiteEv": .number(Self.whiteZeroEV - r.whites * 2 / 100),
+            "blackEv": .number(Self.blackZeroEV - r.blacks * 3 / 100),
+            "curve": .array(r.curve.map { .array([.number($0.x), .number($0.y)]) }),
+            "perChannel": .number(r.perChannel), "toWhite": .number(r.toWhite), "gamutMap": .number(r.gamutMap),
+        ]
+        // Left out at 0, as the server leaves them.
+        tone["highlights"] = r.highlights == 0 ? nil : .number(r.highlights)
+        tone["shadows"] = r.shadows == 0 ? nil : .number(r.shadows)
+        var toneTree = Self.set(t["tone"], tone)
+        if r.highlights == 0 { toneTree["highlights"] = nil }
+        if r.shadows == 0 { toneTree["shadows"] = nil }
+        t["tone"] = .object(toneTree)
+        if let w = r.whiteBalance {
+            t["whiteBalance"] = .object(Self.set(t["whiteBalance"], ["mode": .string("custom"), "temperatureK": .number(w.temperature), "tint": .number(w.tint)]))
+        } else {
+            t["whiteBalance"] = .object(Self.set(t["whiteBalance"], ["mode": .string("asShot")]))
+        }
+        t["saturation"] = .number(r.saturation)
+        t["vibrance"] = .number(r.vibrance)
+        var mixer = t["mixer"]?.object ?? [:]
+        for (name, band) in zip(Mixer.bandNames, r.mixer.bands) {
+            mixer[name] = .object(["hue": .number(band.hue), "saturation": .number(band.saturation), "luminance": .number(band.luminance)])
+        }
+        t["mixer"] = .object(mixer)
+        let g = r.grading
+        t["colorGrading"] = .object(Self.set(t["colorGrading"], [
+            "shadows": Self.wheel(g.shadows), "midtones": Self.wheel(g.midtones), "highlights": Self.wheel(g.highlights),
+            "global": Self.wheel(g.global), "blending": .number(g.blending), "balance": .number(g.balance),
+        ]))
+        if let f = r.film {
+            t["film"] = .object(Self.set(t["film"], ["amount": .number(f.amount), "interlayer": .number(f.interlayer)]))
+        } else {
+            t["film"] = nil
+        }
+        if let m = r.monochrome {
+            var mono = Self.set(t["monochrome"], ["film": .string(m.film), "filter": .string(m.filter)])
+            // The server leaves each default out; a kept value that is now the default goes too.
+            mono["light"] = m.light == "daylight" ? nil : .string(m.light)
+            mono["developer"] = m.developer == "standard" ? nil : .string(m.developer)
+            mono["development"] = m.development == 0 ? nil : .number(m.development)
+            mono["process"] = m.process.isEmpty ? nil : .string(m.process)
+            t["monochrome"] = .object(mono)
+        } else {
+            t["monochrome"] = nil
+        }
+        if let gr = r.grain {
+            var grain = Self.set(t["grain"], ["amount": .number(gr.amount), "size": .number(gr.size)])
+            grain["layered"] = gr.layered ? .bool(true) : nil
+            t["grain"] = .object(grain)
+        } else {
+            t["grain"] = nil
+        }
+        // `cameraToneMap` is the phone's decode's (Apple's ProRAW tone map); the server has no such field.
+        tree = t
+    }
+
+    private static func set(_ existing: JSONValue?, _ fields: [String: JSONValue]) -> [String: JSONValue] {
+        var o = existing?.object ?? [:]
+        for (k, v) in fields { o[k] = v }
+        return o
+    }
+
+    private static func wheel(_ w: GradeWheel) -> JSONValue {
+        .object(["hue": .number(w.hue), "saturation": .number(w.saturation), "luminance": .number(w.luminance)])
+    }
+
+    // MARK: Edit → recipe
+
+    /// The recipe the phone renders from this edit: each field the phone knows, read as the web's sliders read it;
+    /// the rest stays in `tree`. `missing` names what the phone can't render of it (docs/PARITY.md: an edit with a
+    /// field the phone lacks is not to be rendered as something it isn't).
+    public var recipe: EditRecipe {
+        var r = EditRecipe()
+        let t = tree
+        r.exposure = t["exposure"]?["ev"]?.number ?? 0
+        let tone = t["tone"]
+        if let c = tone?["contrast"]?.number { r.contrast = (c - 1) * 100 }
+        r.highlights = tone?["highlights"]?.number ?? 0
+        r.shadows = tone?["shadows"]?.number ?? 0
+        if let w = tone?["whiteEv"]?.number { r.whites = (Self.whiteZeroEV - w) / 2 * 100 }
+        if let b = tone?["blackEv"]?.number { r.blacks = (Self.blackZeroEV - b) / 3 * 100 }
+        if let points = tone?["curve"]?.array {
+            let curve = points.compactMap { p -> CurvePoint? in
+                guard let a = p.array, a.count == 2, let x = a[0].number, let y = a[1].number else { return nil }
+                return CurvePoint(x, y)
+            }
+            if curve.count >= 2 { r.curve = curve }
+        }
+        // Absent is 0 on the server (an edit saved before the field existed); the pad's start is for a new edit only.
+        r.perChannel = tone?["perChannel"]?.number ?? 0
+        r.toWhite = tone?["toWhite"]?.number ?? 0
+        r.gamutMap = tone?["gamutMap"]?.number ?? 0
+        if let wb = t["whiteBalance"], wb["mode"]?.string == "custom" {
+            r.whiteBalance = WhiteBalance(temperature: wb["temperatureK"]?.number ?? 5500, tint: wb["tint"]?.number ?? 0)
+        }
+        r.saturation = t["saturation"]?.number ?? 0
+        r.vibrance = t["vibrance"]?.number ?? 0
+        if let mixer = t["mixer"]?.object {
+            r.mixer.bands = Mixer.bandNames.map { name in
+                let b = mixer[name]
+                return MixerBand(hue: b?["hue"]?.number ?? 0, saturation: b?["saturation"]?.number ?? 0, luminance: b?["luminance"]?.number ?? 0)
+            }
+        }
+        if let g = t["colorGrading"] {
+            r.grading.shadows = Self.wheel(g["shadows"])
+            r.grading.midtones = Self.wheel(g["midtones"])
+            r.grading.highlights = Self.wheel(g["highlights"])
+            r.grading.global = Self.wheel(g["global"])
+            r.grading.blending = g["blending"]?.number ?? 50
+            r.grading.balance = g["balance"]?.number ?? 0
+        }
+        if let f = t["film"], !f.isNull {
+            r.film = Film(amount: f["amount"]?.number ?? 100, interlayer: f["interlayer"]?.number ?? 45)
+        }
+        if let m = t["monochrome"], !m.isNull {
+            var mono = Monochrome(film: m["film"]?.string ?? "panchromatic", filter: m["filter"]?.string ?? "none")
+            mono.light = m["light"]?.string ?? "daylight"
+            mono.developer = m["developer"]?.string ?? "standard"
+            mono.development = m["development"]?.number ?? 0
+            mono.process = m["process"]?.string ?? ""
+            r.monochrome = mono
+        }
+        if let g = t["grain"], !g.isNull {
+            var grain = Grain(amount: g["amount"]?.number ?? 40, size: g["size"]?.number ?? 50)
+            grain.layered = g["layered"]?.bool ?? false
+            r.grain = grain
+        }
+        return r
+    }
+
+    private static func wheel(_ v: JSONValue?) -> GradeWheel {
+        GradeWheel(hue: v?["hue"]?.number ?? 0, saturation: v?["saturation"]?.number ?? 0, luminance: v?["luminance"]?.number ?? 0)
+    }
+
+    /// What the phone can't render of this edit, by the server's names (`tonality_color::needs`): a field set to
+    /// something other than its default. Empty: the recipe renders the whole edit.
+    public var missing: [String] {
+        var out: [String] = []
+        let t = tree
+        func on(_ key: String, _ label: String) { if let v = t[key], !v.isNull { out.append(label) } }
+        func nonZero(_ v: JSONValue?) -> Bool { (v?.number ?? 0) != 0 }
+        on("primaries", "Primaries")
+        on("lens", "Lens")
+        on("geometry", "Crop and straighten")
+        on("lensBlur", "Lens blur")
+        on("lut", "LUT")
+        on("negative", "Negative")
+        on("defringe", "Defringe")
+        on("cameraProfile", "Camera profile")
+        if nonZero(t["haze"]) { out.append("Haze") }
+        if let p = t["presence"]?.object, p.values.contains(where: { ($0.number ?? 0) != 0 }) { out.append("Texture, Clarity, Dehaze") }
+        if let d = t["detail"]?.object, ["sharpenAmount", "denoiseLuminance", "denoiseChroma"].contains(where: { nonZero(d[$0]) }) { out.append("Sharpening and noise") }
+        if let m = t["masks"]?.array, !m.isEmpty { out.append("Masks") }
+        if let s = t["spots"]?.array, !s.isEmpty { out.append("Retouch") }
+        if let f = t["film"]?.object, let stock = f["stock"]?.string, !stock.isEmpty { out.append("Film stock") }
+        if let f = t["film"]?.object, nonZero(f["halation"]) { out.append("Halation") }
+        if t["mixer"]?["scene"]?.bool == true { out.append("Mixer on the scene's light") }
+        return out
+    }
+}

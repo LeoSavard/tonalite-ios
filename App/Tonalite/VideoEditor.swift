@@ -128,7 +128,8 @@ final class VideoModel {
 
     func loadExports() {
         let files = (try? FileManager.default.contentsOfDirectory(at: exportsFolder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
-        exports = files.filter { $0.pathExtension == "mov" }.sorted {
+        // The phone's exports (.mov) and the renders back from your server (.mp4, ServerJobs.swift).
+        exports = files.filter { ["mov", "mp4"].contains($0.pathExtension) }.sorted {
             let a = (try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
             let b = (try? $1.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
             return a > b

@@ -5,8 +5,19 @@ import Capture
 import Develop
 import SwiftUI
 
+/// iOS hands over a background download's end here, when it ended while the app was away (ServerJobs.swift).
+final class AppDelegate: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String,
+                     completionHandler: @escaping () -> Void) {
+        guard identifier == ServerJobs.sessionID else { return completionHandler() }
+        ServerJobs.Downloads.backgroundCompletion = completionHandler
+        ServerJobs.shared.wakeSession()
+    }
+}
+
 @main
 struct TonaliteApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @Bindable private var server = YourServer.shared
 
     init() {

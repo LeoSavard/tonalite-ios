@@ -77,22 +77,47 @@ one fails its job, and the error names what it needs. The phone has none of thos
 photo side need it too (DESIGN.md, "Helper mode"), so it belongs in `Server`, tested on Linux against the server's
 sidecars.
 
-### In the app
+### In the app (built 2026-12-14)
 
-For a clip of a take the server has (the take's page shows it checked, `FootageQueue`), when `video.render` is true:
+For a clip of a take the server has (every file of it checked, `TakesModel.onServer`), when `video.render` is true:
 
-1. In the clip editor, offer *Render on your server* beside the phone's own export (`Export/VideoGrade.swift`).
-2. `GET …/clips?day&take` once, to find the clip's `file`. Then `POST …/clips/render` with the edit translated.
-3. Poll `GET …/jobs/{id}` (every two seconds is plenty) and show `done` as the progress.
-4. Download `…/jobs/{id}/file` with a background `URLSession` download task, so it goes on while the app is
-   suspended. A local notification says it is back. Then hand it to Save to, as an export.
+1. The clip editor's **Your server** section offers *Render on your server* (`ClipEditor.swift`). Only for a film
+   the server developed itself (`developed.mp4`, `developed-half.mp4`, brought back by the develop below): the
+   phone's own `developed.mov` never goes to the server, so for it the section says to develop there first.
+2. `POST …/clips/render` with `{ day, take, file, edit }`, the edit as `ServerClipEdit` (TonaliteKit's
+   `Server/Video.swift`): the grade translated (`ServerEdit`, below), the level and mute. The clip is named by its
+   file in the take, so `GET …/clips` isn't needed. A steadying goes with the edit field for field (the owner's
+   server has `video-steady` since 2026-12-14); on a server without it the button is off, and the section says why
+   (`ServerClipEdit.notYet`).
+3. `ServerJobs` (`App/Tonalite/ServerJobs.swift`) polls `GET …/jobs/{id}` every two seconds and shows `stage` and
+   `done`; a server unreachable five times in a row fails the job.
+4. The film is downloaded from `…/jobs/{id}/file` by a background `URLSession` (`com.leosavard.tonalite.server-jobs`),
+   which goes on while the app is suspended; `AppDelegate` takes the session's events when iOS wakes the app for
+   them, and the job's destination is kept in the defaults so a relaunched app still files it. A notification says it
+   is back. It lands in the timelines' Exports as `<clip>-server-<time>.mp4`, listed with the phone's own exports.
 
 A film brought in from Photos or Files isn't on the server: it stays on the phone, or is sent first as footage.
 
+**The translation** (`Server/EditTranslation.swift`): `ServerEdit` keeps the server's edit as a JSON tree, reads
+the phone's recipe out of it as the web's sliders read it (`edit-view.ts`: Whites from `tone.whiteEv` about 3.63,
+Blacks from `tone.blackEv` about −8, Contrast from the slope) and writes the recipe back into it, so a field the
+phone doesn't know (a lens, a mask, a newer server's) stays as it was. `missing` names what the phone can't render
+of an edit, for the incomplete-edit panel to come (PARITY.md). Tested on Linux (`ServerTests`).
+
+**Against a real server** (`Tests/ServerTests/LiveServerTests.swift`): with `TONALITE_LIVE_DEVICE` (the device's
+`{deviceId, token}` file), `TONALITE_LIVE_SERVER` and `TONALITE_LIVE_TAKE` set, one test sends a take as footage,
+develops it at half size, renders a clip with a translated edit and a steadying, and brings both films back. Skipped
+when the variables are unset. Passed on 2026-12-14 against the owner's server: a 160 MB mosaic sent in 17 s,
+developed in 629 s, rendered in 53 s.
+
 ### Developing a take on the server
 
-When `video.develop` is true and the take's mosaic is on the server (checked, `FootageQueue`), "Develop this take"
-(`DevelopQueue`, `TakesView.swift`) can offer *Develop on your server*:
+When `video.develop` is true and the take's mosaic is on the server (checked, `FootageQueue`), the take's page offers
+*Develop on your server* (built 2026-12-14: `TakeView.serverDevelop`, `ServerJobs.develop`; Settings → Camera →
+Develop chooses where *Develop this take* runs: on this iPhone, on your server, or asked each time; the size is the
+one chosen for the phone's develop, full or half). The film comes back beside the mosaic and is listed with the
+phone's, marked "from your server", with Play, Share and Save to Photos; a server film is also a clip for the
+timelines and the clip editor:
 
 1. `POST …/takes/develop` with the take's `day` and `take` and the size. `force: true` develops again over the film
    there; without it, a take developed before answers at once with that film.

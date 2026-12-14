@@ -11,6 +11,7 @@ import Video
 
 struct CameraSettingsView: View {
     @ObservedObject private var store = CameraSettings.store
+    @Bindable private var settings = AppSettings.shared
     var inCamera = false
     @State private var rules = SendRules.saved
 
@@ -105,6 +106,10 @@ struct CameraSettingsView: View {
 
     private var developed: some View {
         Section {
+            Picker("Develop", selection: $settings.developWhere) {
+                ForEach(AppSettings.DevelopWhere.allCases, id: \.self) { Text($0.label).tag($0) }
+            }
+            .accessibilityIdentifier("camera.developWhere")
             Picker("Size", selection: $store.record.develop.size) {
                 Text("full, 4216 × 3016").tag(DevelopSize.full); Text("half, 2112 × 1512").tag(DevelopSize.half)
                 Text("grey, 4224 × 3024").tag(DevelopSize.grey); Text("combined, 4224 × 3024").tag(DevelopSize.combined)
@@ -140,7 +145,8 @@ struct CameraSettingsView: View {
                 times its colour's correction; where the subject has colour, the sensor's pattern shows. Combined: \
                 the grey given the half size's colour. Frames at once: fewer when the phone is hot; the movie is the \
                 same. Deleting the mosaic saves space on the phone; the take can then not be developed again, or \
-                sent to your server.
+                sent to your server. Develop: on this iPhone as these settings say; on your server once it has the \
+                take, full or half size as chosen here, the film brought back beside the mosaic; or asked each time.
                 """)
         }
     }

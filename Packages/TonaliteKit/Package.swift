@@ -50,7 +50,7 @@ let package = Package(
         .target(name: "Library"),
         .target(name: "History", dependencies: ["Develop", "ColorScience"]),
         .target(name: "Match", dependencies: ["Develop", "ColorScience"]),
-        .target(name: "Server"),
+        .target(name: "Server", dependencies: ["ColorScience", "Develop", "Cut"]),
         // Photo mode's files: the sensor's mosaic as a DNG with the LiDAR's depth inside, and the shot's description.
         .target(name: "Still", swiftSettings: optimised),
         // Merges: a panorama's frames, or a shot's three cameras, into one linear DNG.

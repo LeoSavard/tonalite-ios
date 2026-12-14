@@ -17,6 +17,7 @@ import Capture
 import Network
 import Observation
 import Photos
+import RawIngest
 import Server
 import SwiftUI
 import UIKit
@@ -90,6 +91,8 @@ final class TakesModel {
         let bytes: Int64
         /// What the phone developed of it (developed.mov, and the rest of `MosaicDevelop.filmNames`).
         let films: [URL]
+        /// What your server developed of it and sent back (`TakesModel.serverFilmNames`; ServerJobs.swift).
+        let serverFilms: [URL]
         /// Why the last develop on the phone failed (its develop-failed.json), if it did.
         let developFailed: String?
         var id: String { footage.day + "/" + footage.take }
@@ -139,10 +142,11 @@ final class TakesModel {
                 sum + ((try? fm.attributesOfItem(atPath: folder.appendingPathComponent(name).path)[.size] as? NSNumber)?.int64Value ?? 0)
             }
             let films = MosaicDevelop.filmNames.map { folder.appendingPathComponent($0) }.filter { fm.fileExists(atPath: $0.path) }
+            let serverFilms = serverFilmNames.map { folder.appendingPathComponent($0) }.filter { fm.fileExists(atPath: $0.path) }
             let failed = (try? Data(contentsOf: folder.appendingPathComponent("develop-failed.json")))
                 .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
                 .map { ($0["error"] as? String) ?? "the develop failed" }
-            out.append(Take(folder: folder, footage: footage, bytes: bytes, films: films, developFailed: failed))
+            out.append(Take(folder: folder, footage: footage, bytes: bytes, films: films, serverFilms: serverFilms, developFailed: failed))
         }
         return out.sorted { $0.folder.path > $1.folder.path }
     }
@@ -163,6 +167,15 @@ final class TakesModel {
             }
         }
         return sent > 0 ? "Sending, \(Int((sent / Double(files.count) * 100).rounded())) %" : "Phone"
+    }
+
+    /// The films your server develops of a take and sends back (10-bit HLG AV1 in MP4; docs/SERVER-OFFLOAD.md).
+    nonisolated static let serverFilmNames = ["developed.mp4", "developed-half.mp4"]
+
+    /// The server has every file of the take: it can develop it, and render its films.
+    func onServer(_ take: Take) -> Bool {
+        let files = files(take)
+        return !files.isEmpty && files.values.allSatisfy { $0 == .phoneAndServer || $0 == .server }
     }
 
     /// The take is on the server, checked: its space on the phone may be freed.
@@ -496,6 +509,8 @@ struct TakeView: View {
     @State private var deleting: TakesModel.Take?
     @State private var freeing = false
     @State private var mobileData: Int64?
+    @State private var jobs = ServerJobs.shared
+    @State private var askingWhere = false
     @Environment(\.dismiss) private var dismiss
 
     /// As it is now: the model reads the take again after each change.
@@ -524,28 +539,16 @@ struct TakeView: View {
                                     Text("The last develop failed: \(why)").font(.footnote).foregroundStyle(Color.danger)
                                         .accessibilityIdentifier("take.develop.failed")
                                 }
-                                Button(take.developFailed == nil ? "Develop this take" : "Develop again") { model.develop(take) }
+                                Button(take.developFailed == nil ? "Develop this take" : "Develop again") { developWhereChosen(take) }
                                     .accessibilityIdentifier("take.develop")
                             }
                         } else {
                             Text("Not developed on this iPhone.").foregroundStyle(Color.fg2)
                         }
                     }
-                    ForEach(take.films, id: \.self) { film in
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text(film.lastPathComponent).font(.subheadline)
-                            HStack(spacing: 8) {
-                                NavigationLink { FilmView(film: film) } label: { Text("Play").fixedSize() }
-                                    .buttonStyle(ControlButtonStyle(tone: .panel))
-                                    .accessibilityIdentifier("take.play")
-                                ShareLink(item: film) { Text("Share").fixedSize() }
-                                    .buttonStyle(ControlButtonStyle(tone: .panel))
-                                Button { Task { await model.saveToPhotos(film) } } label: { Text("Save to Photos").fixedSize() }
-                                    .buttonStyle(ControlButtonStyle(tone: .panel))
-                            }
-                        }
-                        .accessibilityIdentifier("take.film.\(film.lastPathComponent)")
-                    }
+                    ForEach(take.films, id: \.self) { film in filmRow(film) }
+                    ForEach(take.serverFilms, id: \.self) { film in filmRow(film, from: "your server") }
+                    serverDevelop(take)
                 }
                 Section {
                     ForEach(take.footage.files, id: \.self) { name in
@@ -590,7 +593,71 @@ struct TakeView: View {
         }
         .deleteDialog($deleting) { dismiss() }
         .mobileDataDialog($mobileData) { Task { await model.send([take]) } }
+        .confirmationDialog("Develop this take where?", isPresented: $askingWhere, titleVisibility: .visible) {
+            Button("On this iPhone") { model.develop(current) }
+            Button("On your server") { Task { await developOnServer(current, force: false) } }
+        } message: {
+            Text("Settings → Camera remembers a choice.")
+        }
         .notices(model)
+    }
+
+    private func filmRow(_ film: URL, from where_: String? = nil) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(film.lastPathComponent + (where_.map { ", from \($0)" } ?? "")).font(.subheadline)
+            HStack(spacing: 8) {
+                NavigationLink { FilmView(film: film) } label: { Text("Play").fixedSize() }
+                    .buttonStyle(ControlButtonStyle(tone: .panel))
+                    .accessibilityIdentifier("take.play")
+                ShareLink(item: film) { Text("Share").fixedSize() }
+                    .buttonStyle(ControlButtonStyle(tone: .panel))
+                Button { Task { await model.saveToPhotos(film) } } label: { Text("Save to Photos").fixedSize() }
+                    .buttonStyle(ControlButtonStyle(tone: .panel))
+            }
+        }
+        .accessibilityIdentifier("take.film.\(film.lastPathComponent)")
+    }
+
+    /// Whether your server can develop this take now: it develops takes, and has every file of this one.
+    private func serverCanDevelop(_ take: TakesModel.Take) -> Bool {
+        if case .ready(let c) = server.state { return c.developsTakes && model.onServer(take) }
+        return false
+    }
+
+    /// Develop on your server (docs/SERVER-OFFLOAD.md): the job's progress, then its film beside the mosaic.
+    @ViewBuilder private func serverDevelop(_ take: TakesModel.Take) -> some View {
+        if serverCanDevelop(take) {
+            let job = jobs.job(for: .develop(take: take.id))
+            if let job, job.isActive {
+                Text(job.line).font(.footnote.monospacedDigit()).accessibilityIdentifier("take.server.line")
+                ProgressView(value: job.done)
+            } else {
+                if let job, job.state == .failed {
+                    Text(job.line).font(.footnote).foregroundStyle(Color.danger).accessibilityIdentifier("take.server.failed")
+                }
+                Button(take.serverFilms.isEmpty ? "Develop on your server" : "Develop on your server again") {
+                    Task { await developOnServer(take, force: !take.serverFilms.isEmpty) }
+                }
+                .accessibilityIdentifier("take.server.develop")
+            }
+        }
+    }
+
+    private func developOnServer(_ take: TakesModel.Take, force: Bool) async {
+        let size: DevelopSizeOnServer = CameraSettings.store.record.develop.size == .half ? .half : .full
+        if let why = await jobs.develop(take: take, size: size, force: force) { model.notice = why }
+    }
+
+    /// Develop this take where Settings → Camera says: here; on your server, or here when it hasn't the take; or asked.
+    private func developWhereChosen(_ take: TakesModel.Take) {
+        switch AppSettings.shared.developWhere {
+        case .phone: model.develop(take)
+        case .server:
+            if serverCanDevelop(take) { Task { await developOnServer(take, force: false) } }
+            else { model.develop(take); model.notice = "Your server hasn’t this take yet: developed on this iPhone." }
+        case .ask:
+            if serverCanDevelop(take) { askingWhere = true } else { model.develop(take) }
+        }
     }
 
     private func label(_ where_: FootageWhere?) -> String {

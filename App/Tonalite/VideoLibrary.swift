@@ -143,7 +143,8 @@ final class VideoLibrary {
         defer { scanning = false }
         let root = Takes.shared.root, base = documents
         let imported = documents.appendingPathComponent(Self.importedFolder, isDirectory: true)
-        let names = Set(Takes.filmNames)
+        // The phone's films of a take, and the ones your server developed and sent back (ServerJobs.swift).
+        let names = Set(Takes.filmNames + TakesModel.serverFilmNames)
         let found: [(String, URL, Date)] = await Task.detached(priority: .utility) {
             var out: [(String, URL, Date)] = []
             func add(_ url: URL) {
