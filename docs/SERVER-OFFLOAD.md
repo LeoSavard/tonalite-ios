@@ -43,11 +43,12 @@ All the routes are under the devices prefix, with the phone's token (`Authorizat
 not in the videos folder; a develop's film is filed in the take, beside its mosaic. A film copied into another of the server's video folders is the same clip,
 found by its content, so `day`, `take` and `file` always name it.
 
-### Library mode (asked of the server 2026-12-14; the phone's half built)
+### Library mode (live on the server 2026-12-15, tonality-editor `video-prores-raw` at a0f006c; the phone's photo half built)
 
 The owner's ask: the phone edits on proxies of files that are on the server. The phone calls these, under the
-device prefix and a `library` grant the server's Settings → Devices gives a device (off by default, the server's
-choice); each is the web's own handler run as the device's person:
+device prefix and a `library` grant the server's Settings → Devices gives a device (`PUT /api/devices/{id}/grants
+{library}`; off by default, every route below answers 403 without it); each is the web's own handler run as the
+device's person. The server's table: its docs/DEVICES.md, "Library mode's routes".
 
 | Method | Route | What it is |
 |---|---|---|
@@ -61,8 +62,19 @@ choice); each is the web's own handler run as the device's person:
 | GET, PUT | `/api/device/library/assets/{key}/edit` | The edit state; a save `{edit, base, checkpoint, session}` answered with the state (`forked` when the base was stale) |
 | GET | `/api/device/library/assets/{key}/history` | `{head, photoHead, nodes[node + edit + exports], copies}` |
 
-Later: `POST …/loupe` for the phone's loupe at 1:1, exports (DEVICES.md step 3), and the server's clips on their
-proxies (`/api/device/library/video/clips…`, built against the server's paged clip list with tags).
+The clips (module `video`), live on the server, the phone's half to build:
+
+| Method | Route | What it is |
+|---|---|---|
+| GET | `/api/device/library/video/library` | `{scan, known, scanning, folders[{index, name}]}`; read only, the scan's choice stays the browser's |
+| GET | `/api/device/library/video/folders/{root}/list?dir=…` | `{folders[{name, take}], films[{name, size, clip \| null, unreadable}], pending, truncated}`; poll while `pending` > 0 |
+| GET | `/api/device/library/video/clips?offset=&limit=&q=&make=&model=&orientation=&resolution=&rate=&length=&colour=&year=` | A page: `{clips, total, facets{tag: [[value, count]]}, known, scanning}` |
+| GET | `/api/device/library/video/clips/{key}` | `{clip, edit, grade}` |
+| PUT | `/api/device/library/video/clips/{key}/edit` | The clip's edit |
+| GET | `/api/device/library/video/clips/{key}/poster` | Its poster |
+| POST, GET | `/api/device/library/video/clips/{key}/proxy`, then `…/proxy.mp4` | The proxy made when first asked, then served by ranges with the bearer header. Today AV1 10-bit HLG at 1080p or less: **AVFoundation decodes AV1 only in hardware, iPhone 15 Pro and later**; an older phone needs an HEVC proxy, or Immich's HEVC encode (8-bit SDR, mostly 720p), which the server may adopt for some clips |
+
+Later: `POST …/loupe` for the phone's loupe at 1:1, and exports (DEVICES.md step 3).
 
 ### Capabilities
 
