@@ -29,6 +29,7 @@ final class ClipModel {
     init(key: String) {
         self.key = key
         level = library.edit(key).volumeDB
+        SteadyLog.heartbeat()
     }
 
     var clip: Footage? { library.clip(key) }
@@ -51,6 +52,11 @@ final class ClipModel {
             let s = try await StorylineComposition.make(p, clips: library.clips, edits: library.edits, scale: 0.5)
             player.replaceCurrentItem(with: s.playerItem())
             await player.seek(to: CMTime(seconds: at, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+            // `-steady.play YES` (the test on the phone): the clip plays as soon as it is shown.
+            if UserDefaults.standard.bool(forKey: "steady.play") {
+                SteadyLog.note("playing \(clip.url.lastPathComponent)")
+                player.play()
+            }
         } catch {
             library.problem = "\(error)"
         }
@@ -339,6 +345,22 @@ private enum SteadyLog {
     nonisolated private static let queue = DispatchQueue(label: "steady.log")
     nonisolated(unsafe) private static var started = Date()
     nonisolated(unsafe) private static var last = Date.distantPast
+
+    nonisolated(unsafe) private static var beating = false
+
+    /// A line a second with the app's memory, for as long as the app runs (playback has no progress to note).
+    nonisolated static func heartbeat() {
+        guard on else { return }
+        queue.async {
+            guard !beating else { return }
+            beating = true
+            func beat() {
+                note("alive")
+                queue.asyncAfter(deadline: .now() + 1, execute: beat)
+            }
+            beat()
+        }
+    }
 
     /// A line, unless one was written in the last `every` seconds.
     nonisolated static func note(_ what: String, every: Double = 0) {

@@ -6,7 +6,9 @@
 // gone, or twenty minutes pass; what the screen showed and when is printed (STEADY lines). The app's diary is in its
 // Documents/steady-log.txt, read on the Mac (`devicectl device copy from`). Only on a phone, and only when asked:
 // TONALITE_PHONE_STEADY=1 (TEST_RUNNER_TONALITE_PHONE_STEADY for xcodebuild), or `picture` for the picture measured
-// even where the take has its motion (the app's `-steady.byPicture YES`): the path the owner's app died on.
+// even where the take has its motion (the app's `-steady.byPicture YES`): the path the owner's app died on; or
+// `play`, for the first clip played as it is edited for half a minute (the app's `-steady.play YES`), the app's
+// memory in the diary every second (the owner, 2026-12-15: the app dies every time the 14 s clip plays).
 
 import XCTest
 
@@ -15,8 +17,8 @@ final class SteadyOnPhone: XCTestCase {
         #if targetEnvironment(simulator)
         throw XCTSkip("the owner's clips: a phone only")
         #else
-        guard ["1", "picture"].contains(ProcessInfo.processInfo.environment["TONALITE_PHONE_STEADY"] ?? "") else {
-            throw XCTSkip("not asked (TONALITE_PHONE_STEADY=1, or picture)")
+        guard ["1", "picture", "play"].contains(ProcessInfo.processInfo.environment["TONALITE_PHONE_STEADY"] ?? "") else {
+            throw XCTSkip("not asked (TONALITE_PHONE_STEADY=1, picture or play)")
         }
         continueAfterFailure = true
         #endif
@@ -29,7 +31,37 @@ final class SteadyOnPhone: XCTestCase {
         add(a)
     }
 
+    func testPlayingTheFirstClip() throws {
+        guard ProcessInfo.processInfo.environment["TONALITE_PHONE_STEADY"] == "play" else { throw XCTSkip("not asked (play)") }
+        let app = XCUIApplication()
+        app.launchArguments = ["-steady.log", "YES", "-steady.play", "YES"]
+        app.launch()
+        let videos = app.buttons["home.videos"].firstMatch
+        guard videos.waitForExistence(timeout: 20) else { return XCTFail("no Videos button") }
+        videos.tap()
+        let clip = app.buttons["videos.clip.0"].firstMatch
+        guard clip.waitForExistence(timeout: 20) else { return XCTFail("no clip on the phone") }
+        print("STEADY clip: \(clip.label)")
+        clip.tap()
+        let toggle = app.descendants(matching: .any)["clip.steady"].firstMatch
+        guard toggle.waitForExistence(timeout: 20) else { return XCTFail("the clip's page did not open") }
+        keep(app, "playing")
+        let started = Date()
+        while Date().timeIntervalSince(started) < 30 {
+            RunLoop.current.run(until: Date().addingTimeInterval(2))
+            let t = Int(Date().timeIntervalSince(started))
+            guard app.state == .runningForeground else {
+                print("STEADY \(t) s: the app is gone while playing (state \(app.state.rawValue))")
+                XCTFail("the app died after \(t) s of playing")
+                return
+            }
+        }
+        print("STEADY 30 s: still playing")
+        keep(app, "after half a minute")
+    }
+
     func testSteadyingTheFirstClip() throws {
+        guard ProcessInfo.processInfo.environment["TONALITE_PHONE_STEADY"] != "play" else { throw XCTSkip("playing asked, not steadying") }
         let app = XCUIApplication()
         app.launchArguments = ["-steady.log", "YES"]
         if ProcessInfo.processInfo.environment["TONALITE_PHONE_STEADY"] == "picture" { app.launchArguments += ["-steady.byPicture", "YES"] }
