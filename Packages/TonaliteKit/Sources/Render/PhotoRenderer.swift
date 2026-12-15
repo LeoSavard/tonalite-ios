@@ -3,7 +3,9 @@
 // Draws the photo being edited into an MTKView, on demand, in extended dynamic range: develop (the recipe, for this
 // screen's headroom), then present (fit, Display P3). With a split, a second recipe is developed too and drawn left of
 // the line (Tonalité's split, web/src/lib/editor/editor.svelte.ts). An image that is already a rendering (the
-// camera's own, beside the edit) is shown as it is.
+// camera's own, beside the edit) is shown as it is. The developed picture is kept between draws while nothing it
+// depends on changes: straightening, cropping, zooming and the clipping marks only present it again (the owner,
+// 2026-12-15: the crop's guide moved in steps while straightening a 48 MP photo, each step a develop of the whole).
 
 #if canImport(MetalKit)
 import ColorScience
@@ -35,6 +37,7 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
     public var image: MTLTexture? {
         didSet {
             developed = nil
+            developedFor = nil
             region = nil
             haze = nil
             view?.requestDraw()
@@ -44,12 +47,12 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
     /// frame, whose map Highlights by region reads, where the part's first pixel sits in the frame, and the frame's
     /// size, in the part's pixels.
     public var partOf: (whole: PhotoRenderer, origin: SIMD2<Float>, frame: SIMD2<Float>)? {
-        didSet { view?.requestDraw() }
+        didSet { developedFor = nil; view?.requestDraw() }
     }
     /// The white the decoder made neutral.
-    public var asShot: Chromaticity = WhitePoint.d65 { didSet { view?.requestDraw() } }
+    public var asShot: Chromaticity = WhitePoint.d65 { didSet { developedFor = nil; view?.requestDraw() } }
     /// Whether the photo is a RAW (scene-referred) rather than a developed file.
-    public var isRAW = false { didSet { view?.requestDraw() } }
+    public var isRAW = false { didSet { developedFor = nil; view?.requestDraw() } }
     /// The edit being shown.
     public var recipe = EditRecipe() { didSet { view?.requestDraw() } }
     /// The crop, straighten, keystone and turns the view shows (`Geometry`): the shown edit's, or in the crop tool
@@ -88,11 +91,18 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
     /// Called with the developed photo's histogram after draws, at most one being counted at a time. Set, it asks
     /// for a draw: a histogram shown again is counted now, not at the next change (an empty one, on the iPhone).
     public var onHistogram: (@MainActor (HistogramData) -> Void)? {
-        didSet { if onHistogram != nil { view?.requestDraw() } }
+        didSet { if onHistogram != nil { histogramDue = true; view?.requestDraw() } }
     }
+    /// The developed picture is to be counted at the next draw: it was developed anew, or a histogram was asked for.
+    private var histogramDue = true
 
     private weak var view: MTKView?
     private var developed: MTLTexture?
+    /// What `developed` holds: the recipe without its geometry (the geometry is the present pass's), and the headroom
+    /// it was developed for. Nil when it has to be made again.
+    private var developedFor: (recipe: EditRecipe, headroom: Double)?
+    /// A line on the console a draw, with its GPU time, when the app runs with `-steady.log YES`.
+    private static let diary = UserDefaults.standard.bool(forKey: "steady.log")
     /// The split's other side, developed.
     private var compared: MTLTexture?
     /// The image's own map, made the first time an edit needs it.
@@ -186,7 +196,18 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
         let target = drawable.texture
         if let image, let developed = develops ? developedTexture(like: image) : image {
             let headroom = headroom(view)
-            if develops { develop(recipe, into: developed, headroom: headroom, commands: commands) }
+            var tones = recipe
+            tones.geometry = nil
+            let fresh = develops && !(developedFor.map { $0.recipe == tones && $0.headroom == headroom } ?? false)
+            if fresh {
+                develop(recipe, into: developed, headroom: headroom, commands: commands)
+                developedFor = (tones, headroom)
+                histogramDue = true
+                // A failed develop (the app went to the background mid-draw) left nothing to keep.
+                commands.addCompletedHandler { [weak self] b in
+                    if b.status != .completed { Task { @MainActor in self?.developedFor = nil } }
+                }
+            }
             // The viewport is in points; the drawable in pixels.
             let perPoint = view.bounds.width > 0 ? Double(target.width) / view.bounds.width : 1
             let zoomed = Viewport(zoom: viewport.zoom, panX: viewport.panX * perPoint, panY: viewport.panY * perPoint)
@@ -209,7 +230,12 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
             present.encode(
                 into: commands, source: developed, destination: target, placement: placement, geometry: map,
                 background: background, clip: clip, nearest: pixelated, columns: columns)
-            if develops { countTones(developed, headroom: headroom, into: commands) }
+            if develops, histogramDue { countTones(developed, headroom: headroom, into: commands) }
+            if Self.diary {
+                commands.addCompletedHandler { b in
+                    print(String(format: "draw: %@ %.1f ms GPU", fresh ? "developed" : "presented", (b.gpuEndTime - b.gpuStartTime) * 1000))
+                }
+            }
         } else {
             present.encode(into: commands, source: blank, destination: target, placement: .zero, background: background)
         }
@@ -251,6 +277,7 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
             return
         }
         histogramBusy = true
+        histogramDue = false
         histogramKernel.encode(into: commands, developed: developed, buffer: buffer, headroom: headroom)
         nonisolated(unsafe) let counted = buffer
         commands.addCompletedHandler { [weak self] buffer in
@@ -264,6 +291,7 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
                 if let data { self.onHistogram?(data) } else { self.histogramStale = true }
                 if self.histogramStale {
                     self.histogramStale = false
+                    self.histogramDue = true
                     self.view?.requestDraw()
                 }
             }
@@ -378,6 +406,7 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
         d.storageMode = .private
         developed = gpu.device.makeTexture(descriptor: d)
         developed?.label = "developed"
+        developedFor = nil
         return developed
     }
 
