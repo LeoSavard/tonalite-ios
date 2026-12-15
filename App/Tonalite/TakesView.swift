@@ -217,12 +217,15 @@ final class TakesModel {
     /// Why `chosen` can't go now for want of room on the server (the server would answer 507 to the first file
     /// past the allowance; this says so before anything is sent), else nil.
     func noRoom(for chosen: [Take]) -> String? {
-        guard let left = roomOnServer else { return nil }
+        guard case .ready(let c) = YourServer.shared.state, let space = c.footage?.space else { return nil }
         let needed = toSend(chosen)
-        guard needed > left else { return nil }
+        guard needed > space.left else { return nil }
         let f = { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) }
+        // The allowance ([devices] videos_quota) is one setting in the server's configuration file, for every
+        // phone's footage; Settings → Devices only shows it. Without one the limit is the disk's room.
         return (chosen.count == 1 ? "This take needs \(f(needed))" : "These takes need \(f(needed))")
-            + ", and your server has \(f(left)) left for footage. Free some room there, or raise this phone’s allowance in its Settings → Devices."
+            + ", and your server has \(f(space.left)) left for footage. "
+            + (space.quota > 0 ? "Free some room there, or ask the server’s owner to raise its allowance for phone footage." : "Free some room on the server’s disk.")
     }
 
     nonisolated private static func size(_ url: URL) -> Int64 {
@@ -514,7 +517,7 @@ private struct ServerSection: View {
                 Text((SendRules.saved.automatic
                      ? "Takes go by themselves \(SendRules.saved.when.label) (Settings → Camera). Each goes into the server’s videos folder, by day, checked file by file against the phone’s."
                      : "Each take goes into the server’s videos folder, by day, checked file by file against the phone’s. A send you start goes on when you leave the app, while iOS allows; one that stops goes on from where it was.")
-                     + (c.footage?.space.map { $0.quota > 0 ? " The room is this phone’s allowance there, less what its takes hold." : " The room is the server’s disk, less what it keeps in reserve." } ?? ""))
+                     + (c.footage?.space.map { $0.quota > 0 ? " The room is the server’s allowance for phone footage, less what the phones’ takes hold." : " The room is the server’s disk, less what it keeps in reserve." } ?? ""))
             }
         }
         .task(id: server.pairing?.deviceId) { if server.pairing != nil { await server.refresh() } }

@@ -94,9 +94,10 @@ public struct Capabilities: Codable, Equatable, Sendable {
         /// older server.
         public let space: Space?
 
-        /// Bytes. `free`: the disk's room less the server's reserve. `quota`: the phone's footage allowance
-        /// (`[devices] videos_quota`; 0 means none but the disk's). `used`: what the phone's takes hold there, with
-        /// uploads still arriving. `left`: what can still be sent, the lesser of the two.
+        /// Bytes. `free`: the disk's room less the server's reserve. `quota`: the server's allowance for every
+        /// phone's footage (`[devices] videos_quota` in its configuration file; 0 means none but the disk's).
+        /// `used`: what the phones' takes hold there, with uploads still arriving. `left`: what can still be sent,
+        /// the lesser of the two.
         public struct Space: Codable, Equatable, Sendable {
             public let free: Int64
             public let quota: Int64
