@@ -28,6 +28,7 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
     private let detailKernel: DetailKernel
     private let lensKernel: LensKernel
     private let retouchKernel: RetouchKernel
+    private let maskKernel: MaskKernel
     private let present: PresentKernel
     private let warp: WarpKernel
     private let histogramKernel: HistogramKernel
@@ -51,6 +52,7 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
             if measuresNoise { noise = nil }
             region = nil
             haze = nil
+            masks = nil
             view?.requestDraw()
         }
     }
@@ -115,6 +117,9 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
     public var pixelated = false { didSet { view?.requestDraw() } }
     /// Mark pixels at the screen's white (red) and at black (blue).
     public var showClipping = (high: false, low: false) { didSet { view?.requestDraw() } }
+    /// The mask layer shown over the picture (the masks panel's Show), by its place in the recipe's layers: what it
+    /// leaves out goes grey and dim. Nil shows none.
+    public var shownMask: Int? { didSet { if shownMask != oldValue { view?.requestDraw() } } }
     /// Called with the developed photo's histogram after draws, at most one being counted at a time. Set, it asks
     /// for a draw: a histogram shown again is counted now, not at the next change (an empty one, on the iPhone).
     public var onHistogram: (@MainActor (HistogramData) -> Void)? {
@@ -181,6 +186,9 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
     private var region: RegionMap?
     /// The haze map, under the white balance it was made with.
     private var haze: HazeTexture?
+    /// The mask layers' masks over the whole photo, and what they were made from: the layers, and the white balance
+    /// a colour range judged colours under (nil without one).
+    private var masks: (texture: MTLTexture, layers: [MaskLayer], whiteBalance: Matrix3?)?
     /// A draw was asked for while the app was in the background, where iOS refuses work on the GPU: it is made
     /// when the app is active again.
     private var drawWhenActive = false
@@ -195,6 +203,7 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
         detailKernel = try DetailKernel(gpu: gpu)
         lensKernel = try LensKernel(gpu: gpu)
         retouchKernel = try RetouchKernel(gpu: gpu)
+        maskKernel = try MaskKernel(gpu: gpu)
         present = try PresentKernel(gpu: gpu)
         warp = try WarpKernel(gpu: gpu)
         histogramKernel = try HistogramKernel(gpu: gpu)
@@ -308,7 +317,8 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
             }
             present.encode(
                 into: commands, source: developed, destination: target, placement: placement, geometry: map,
-                background: background, clip: clip, nearest: pixelated, columns: columns)
+                background: background, clip: clip, nearest: pixelated, columns: columns,
+                mask: develops ? maskShown(headroom: headroom, size: SIMD2(developed.width, developed.height), commands: commands) : nil)
             if develops, histogramDue { countTones(developed, headroom: headroom, into: commands) }
             if Self.diary {
                 commands.addCompletedHandler { b in
@@ -488,7 +498,48 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
         }
         developKernel.encode(
             into: commands, source: source, destination: target, parameters: parameters,
-            region: parameters.needsLocalMap ? regionMap() : nil, haze: parameters.needsHazeMap ? hazeMap(parameters) : nil, frame: frame, density: density)
+            region: parameters.needsLocalMap ? regionMap() : nil, haze: parameters.needsHazeMap ? hazeMap(parameters) : nil, frame: frame, density: density,
+            masks: maskReading(recipe, parameters, headroom: headroom, size: SIMD2(target.width, target.height), commands: commands))
+    }
+
+    /// The mask layers as the develop step reads them for an image `size` pixels big: the whole frame's masks, placed
+    /// for a loupe's tile in it. Nil without layers.
+    private func maskReading(
+        _ recipe: EditRecipe, _ parameters: DevelopParameters, headroom: Double, size: SIMD2<Int>, commands: MTLCommandBuffer
+    ) -> (textures: MaskTextures, origin: SIMD2<Float>, size: SIMD2<Float>)? {
+        guard !recipe.masks.isEmpty else { return nil }
+        let layers = MaskParameters(recipe, global: parameters, asShot: asShot, headroom: headroom, isRAW: isRAW)
+        guard !layers.isEmpty else { return nil }
+        let whole = partOf?.whole ?? self
+        guard let texture = whole.maskTexture(recipe.masks, whiteBalance: parameters.whiteBalance, commands: commands) else { return nil }
+        let place = partOf.map { ($0.origin, $0.frame) } ?? (SIMD2<Float>.zero, SIMD2<Float>(size))
+        return (MaskTextures(texture: texture, parameters: layers), place.0, place.1)
+    }
+
+    /// The shown mask layer's mask, placed for the developed image (`size` pixels; a loupe's tile in its frame).
+    private func maskShown(headroom: Double, size: SIMD2<Int>, commands: MTLCommandBuffer) -> PresentKernel.ShownMask? {
+        guard let i = shownMask, recipe.masks.indices.contains(i) else { return nil }
+        let parameters = DevelopParameters(recipe, asShot: asShot, headroom: headroom, isRAW: isRAW)
+        let whole = partOf?.whole ?? self
+        guard let texture = whole.maskTexture(recipe.masks, whiteBalance: parameters.whiteBalance, commands: commands) else { return nil }
+        let place = partOf.map {
+            SIMD4($0.origin.x / $0.frame.x, $0.origin.y / $0.frame.y, Float(size.x) / $0.frame.x, Float(size.y) / $0.frame.y)
+        } ?? SIMD4(0, 0, 1, 1)
+        return PresentKernel.ShownMask(texture: texture, slice: i, invert: recipe.masks[i].invert, place: place)
+    }
+
+    /// The layers' masks over the whole photo (`MaskKernel`), from the decoded image: made when the layers change, or
+    /// the white balance a colour range judges colours under; encoded into `commands`, ahead of the develop.
+    func maskTexture(_ layers: [MaskLayer], whiteBalance: Matrix3, commands: MTLCommandBuffer) -> MTLTexture? {
+        guard let image else { return nil }
+        let judged = layers.contains { $0.mask == MaskLayer.colorKind } ? whiteBalance : nil
+        if let masks, masks.layers == layers, masks.whiteBalance == judged { return masks.texture }
+        guard let texture = maskKernel.encode(
+            into: commands, layers: layers, frame: SIMD2(image.width, image.height), source: image, whiteBalance: whiteBalance)
+        else { return nil }
+        texture.label = "masks"
+        masks = (texture, layers, judged)
+        return texture
     }
 
     /// The photo's density map for an edit (`DensityMapKernel`), made from the decoded image: what the loupe's tile
@@ -539,7 +590,8 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
         let parameters = DevelopParameters(recipe, asShot: asShot, headroom: 1, isRAW: isRAW)
         developKernel.encode(
             into: commands, source: image, destination: target, parameters: parameters,
-            region: parameters.needsLocalMap ? regionMap() : nil, haze: parameters.needsHazeMap ? hazeMap(parameters) : nil)
+            region: parameters.needsLocalMap ? regionMap() : nil, haze: parameters.needsHazeMap ? hazeMap(parameters) : nil,
+            masks: maskReading(recipe, parameters, headroom: 1, size: SIMD2(target.width, target.height), commands: commands))
         // Through the edit's crop, as the export goes (Tonalité's thumbnails show the crop).
         var cropped = target
         if let geometry = recipe.geometry, !geometry.isIdentity,

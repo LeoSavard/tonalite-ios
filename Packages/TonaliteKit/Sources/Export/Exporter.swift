@@ -77,6 +77,7 @@ public final class Exporter: @unchecked Sendable {
     private let detail: DetailKernel
     private let lens: LensKernel
     private let retouch: RetouchKernel
+    private let masks: MaskKernel
     private let warp: WarpKernel
     private let context: CIContext
     private let linearRec2020 = CGColorSpace(name: CGColorSpace.extendedLinearITUR_2020)!
@@ -91,6 +92,7 @@ public final class Exporter: @unchecked Sendable {
         detail = try DetailKernel(gpu: gpu)
         lens = try LensKernel(gpu: gpu)
         retouch = try RetouchKernel(gpu: gpu)
+        masks = try MaskKernel(gpu: gpu)
         warp = try WarpKernel(gpu: gpu)
         context = CIContext(mtlCommandQueue: gpu.queue, options: [
             .workingColorSpace: linearRec2020,
@@ -190,9 +192,18 @@ public final class Exporter: @unchecked Sendable {
             ? region.flatMap { hazeMap.encode(into: commands, region: $0, whiteBalance: parameters.whiteBalance) } : nil
         // A developer's adjacency reads the frame it develops, at full size, as Tonalité's export does.
         let density = densityMap.encode(into: commands, source: source, parameters: parameters)
+        // The mask layers, their masks made from the frame developed (at most `MaskRaster.longEdge` across, read
+        // through a linear filter at full size).
+        var maskReading: (textures: MaskTextures, origin: SIMD2<Float>, size: SIMD2<Float>)?
+        let layers = MaskParameters(recipe, global: parameters, asShot: decoded.asShot, headroom: headroom, isRAW: decoded.isRAW)
+        if !layers.isEmpty, let m = masks.encode(
+            into: commands, layers: recipe.masks, frame: SIMD2(source.width, source.height), source: source,
+            whiteBalance: parameters.whiteBalance) {
+            maskReading = (MaskTextures(texture: m, parameters: layers), .zero, SIMD2(Float(source.width), Float(source.height)))
+        }
         develop.encode(
             into: commands, source: source, destination: texture, parameters: parameters, region: region, haze: haze,
-            density: density)
+            density: density, masks: maskReading)
         var output = texture
         if let geometry = recipe.geometry, !geometry.isIdentity {
             guard let warped = WarpKernel.output(for: texture, geometry: geometry, on: gpu.device) else {

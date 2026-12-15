@@ -1,0 +1,630 @@
+// SPDX-License-Identifier: Apache-2.0
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+// Mask layers (Tonalité's DESIGN.md §15; `tonality_color::params::MaskAdjustment`, `Gradient`, `Stroke`,
+// `tonality_color::color_range`, `shaders/develop/masks.wgsl`, `shaders/client/{brush,brush_composite,gradient}.wgsl`):
+// a mask, painted with the brush, drawn as a gradient or selected by colour, and the light and colour it adds on top
+// of the global edit where it is. Each value is added, weighted by the mask, to what the global edit does there:
+// `ev = global.ev + Σ wₖ · maskₖ.ev`. No layers is exactly the global edit.
+//
+// The plain-Swift reference: `MaskRaster` makes a layer's mask (Masks.metal's `mask_layer` is the same arithmetic),
+// `MaskParameters` turns the layers into what the develop step adds at a pixel (`MaskMix`), which `Develop.apply`
+// takes. Not yet here, from the web: the model masks (subject, sky, people: milestone 5's Vision masks and the
+// server's), a layer's curve, mixer, range, edge and detail.
+
+import ColorScience
+import Foundation
+
+/// One mask layer: which mask, and what it adds where the mask is.
+public struct MaskLayer: Codable, Sendable, Hashable {
+    /// Which mask: `brush` (only its strokes), `gradient` (`gradient`'s shape), `color` (`color`'s range), or a mask a
+    /// model makes (`subject`, `sky`, …), which this version keeps but does not render.
+    public var mask: String
+    /// Apply to everything the mask leaves out.
+    public var invert = false
+    /// How much of the mask applies, 0…100.
+    public var amount = 100.0
+    /// Stops, added to the global exposure.
+    public var exposure = 0.0
+    /// −100…100 each.
+    public var contrast = 0.0
+    public var saturation = 0.0
+    /// Warmer (+) or cooler (−), more magenta (+) or green (−), relative to the global white balance; −100…100.
+    public var temperature = 0.0
+    public var tint = 0.0
+    /// −100…100, as the global sliders: they move this layer's white and black points from the global ones.
+    public var whites = 0.0
+    public var blacks = 0.0
+    /// A gradient layer's shape; nil for any other kind.
+    public var gradient: MaskGradient?
+    /// A colour-range layer's colours; nil for any other kind.
+    public var color: ColorRange?
+    /// Brush strokes over the mask, in the order they were painted.
+    public var strokes: [Stroke] = []
+
+    public static let brush = "brush"
+    public static let gradientKind = "gradient"
+    public static let colorKind = "color"
+    /// The most layers an edit renders (`MAX_MASKS`).
+    public static let maxLayers = 8
+
+    public init(mask: String) { self.mask = mask }
+
+    /// A new layer of a kind, as the web's Add starts it (`addMask`): a linear gradient darkening the sky from the
+    /// top, a radial one in the middle of the frame, a colour range on skin tones.
+    public static func new(_ kind: NewKind) -> MaskLayer {
+        switch kind {
+        case .brush: return MaskLayer(mask: brush)
+        case .linear:
+            var m = MaskLayer(mask: gradientKind)
+            m.gradient = .linear(from: [0.5, 0.2], to: [0.5, 0.55])
+            return m
+        case .radial:
+            var m = MaskLayer(mask: gradientKind)
+            m.gradient = .radial(centre: [0.5, 0.5], axes: [0.25, 0.18], angle: 0, feather: 50)
+            return m
+        case .color:
+            var m = MaskLayer(mask: colorKind)
+            m.color = ColorRange()
+            return m
+        }
+    }
+
+    public enum NewKind: String, CaseIterable, Sendable {
+        case brush, linear, radial, color
+
+        public var label: String {
+            switch self {
+            case .brush: "Brush"
+            case .linear: "Linear gradient"
+            case .radial: "Radial gradient"
+            case .color: "Colour range"
+            }
+        }
+    }
+
+    /// Whether this version renders it: a brush, a gradient with its shape, or a colour range.
+    public var renders: Bool {
+        mask == Self.brush || (mask == Self.gradientKind && gradient != nil) || mask == Self.colorKind
+    }
+
+    /// "Brush", "Not linear gradient", … as the web names a layer (`MasksPanel`'s `label`), less the number.
+    public var kindLabel: String {
+        switch mask {
+        case Self.brush: "Brush"
+        case Self.gradientKind: gradient?.kind == .radial ? "Radial gradient" : "Linear gradient"
+        case Self.colorKind: "Colour range"
+        case "subject": "Subject"
+        case "sky": "Sky"
+        case "skin": "Skin"
+        case "face-skin": "Face skin"
+        case "body-skin": "Body skin"
+        case "hair": "Hair"
+        case "clothes": "Clothes"
+        case "depth": "Depth"
+        default: mask
+        }
+    }
+
+    /// Whether any adjustment moves anything: a layer at its defaults adds nothing.
+    public var adjusts: Bool {
+        exposure != 0 || contrast != 0 || saturation != 0 || temperature != 0 || tint != 0 || whites != 0 || blacks != 0
+            || (color.map { $0.uniformityHue > 0 || $0.uniformitySaturation > 0 } ?? false)
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case mask, invert, amount, exposure, contrast, saturation, temperature, tint, whites, blacks, gradient, color, strokes
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        mask = try c.decode(String.self, forKey: .mask)
+        invert = try c.decodeIfPresent(Bool.self, forKey: .invert) ?? false
+        amount = try c.decodeIfPresent(Double.self, forKey: .amount) ?? 100
+        exposure = try c.decodeIfPresent(Double.self, forKey: .exposure) ?? 0
+        contrast = try c.decodeIfPresent(Double.self, forKey: .contrast) ?? 0
+        saturation = try c.decodeIfPresent(Double.self, forKey: .saturation) ?? 0
+        temperature = try c.decodeIfPresent(Double.self, forKey: .temperature) ?? 0
+        tint = try c.decodeIfPresent(Double.self, forKey: .tint) ?? 0
+        whites = try c.decodeIfPresent(Double.self, forKey: .whites) ?? 0
+        blacks = try c.decodeIfPresent(Double.self, forKey: .blacks) ?? 0
+        gradient = try c.decodeIfPresent(MaskGradient.self, forKey: .gradient)
+        color = try c.decodeIfPresent(ColorRange.self, forKey: .color)
+        strokes = try c.decodeIfPresent([Stroke].self, forKey: .strokes) ?? []
+    }
+}
+
+/// A gradient layer's shape (`tonality_color::params::Gradient`), in the photo as shown. The weight falls linearly
+/// with position across the transition: a soft graduated neutral-density filter's density.
+public struct MaskGradient: Codable, Sendable, Hashable {
+    public enum Kind: String, Codable, Sendable { case linear, radial }
+    public var kind: Kind
+    /// Linear: full weight at and before `from`, none at and beyond `to`; `[x, y]` as fractions of the photo's width
+    /// and height.
+    public var from: [Double] = [0.5, 0.2]
+    public var to: [Double] = [0.5, 0.55]
+    /// Radial: full inside an ellipse, fading to none at its edge. `centre` as fractions of width and height; `axes`
+    /// the two semi-axes as fractions of the long edge; `angle` the first axis's direction, degrees clockwise from
+    /// horizontal; `feather` 0…100, how much of the radius the fade takes (0 is a hard edge).
+    public var centre: [Double] = [0.5, 0.5]
+    public var axes: [Double] = [0.25, 0.18]
+    public var angle = 0.0
+    public var feather = 50.0
+
+    public static func linear(from: [Double], to: [Double]) -> MaskGradient {
+        var g = MaskGradient(kind: .linear)
+        (g.from, g.to) = (from, to)
+        return g
+    }
+
+    public static func radial(centre: [Double], axes: [Double], angle: Double, feather: Double) -> MaskGradient {
+        var g = MaskGradient(kind: .radial)
+        (g.centre, g.axes, g.angle, g.feather) = (centre, axes, angle, feather)
+        return g
+    }
+
+    public init(kind: Kind) { self.kind = kind }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        kind = try c.decode(Kind.self, forKey: .kind)
+        from = try c.decodeIfPresent([Double].self, forKey: .from) ?? [0.5, 0.2]
+        to = try c.decodeIfPresent([Double].self, forKey: .to) ?? [0.5, 0.55]
+        centre = try c.decodeIfPresent([Double].self, forKey: .centre) ?? [0.5, 0.5]
+        axes = try c.decodeIfPresent([Double].self, forKey: .axes) ?? [0.25, 0.18]
+        angle = try c.decodeIfPresent(Double.self, forKey: .angle) ?? 0
+        feather = try c.decodeIfPresent(Double.self, forKey: .feather) ?? 50
+    }
+
+    /// The shape in a target's pixels (`Gradient::uniform`): linear, `a` = from, to; radial, `a.xy` the centre, `b`
+    /// the two semi-axes as vectors, `inner` the share of the radius inside which the weight is full.
+    public struct Pixels: Sendable, Equatable {
+        public var radial: Bool
+        public var inner: Double
+        public var a: SIMD4<Double>
+        public var b: SIMD4<Double>
+    }
+
+    /// In a target of `width` × `height` pixels covering the photo as shown.
+    public func pixels(width: Int, height: Int) -> Pixels {
+        let (w, h) = (Double(max(width, 1)), Double(max(height, 1)))
+        func px(_ p: [Double]) -> SIMD2<Double> { SIMD2(p[0] * w, p[1] * h) }
+        switch kind {
+        case .linear:
+            let (f, t) = (px(from), px(to))
+            return Pixels(radial: false, inner: 0, a: SIMD4(f.x, f.y, t.x, t.y), b: .zero)
+        case .radial:
+            let long = max(w, h)
+            let r = angle * .pi / 180
+            let (s, c) = (sin(r), cos(r))
+            let o = px(centre)
+            // The two semi-axes' ends, in pixels: a fraction of the long edge along each direction.
+            let ea = SIMD2(max(axes[0], 1e-6) * long * c, max(axes[0], 1e-6) * long * s)
+            let eb = SIMD2(max(axes[1], 1e-6) * long * -s, max(axes[1], 1e-6) * long * c)
+            return Pixels(
+                radial: true, inner: 1 - min(max(feather, 0), 100) / 100, a: SIMD4(o.x, o.y, 0, 0),
+                b: SIMD4(ea.x, ea.y, eb.x, eb.y))
+        }
+    }
+
+    /// The weight at a point of the target, in its pixels (`Gradient::weight`).
+    public static func weight(_ p: Pixels, at q: SIMD2<Double>) -> Double {
+        if !p.radial {
+            let d = SIMD2(p.a.z - p.a.x, p.a.w - p.a.y)
+            let t = ((q.x - p.a.x) * d.x + (q.y - p.a.y) * d.y) / max(d.x * d.x + d.y * d.y, 1e-12)
+            return 1 - min(max(t, 0), 1)
+        }
+        let v = SIMD2(q.x - p.a.x, q.y - p.a.y)
+        func proj(_ ax: SIMD2<Double>) -> Double { (v.x * ax.x + v.y * ax.y) / max(ax.x * ax.x + ax.y * ax.y, 1e-12) }
+        let pa = proj(SIMD2(p.b.x, p.b.y)), pb = proj(SIMD2(p.b.z, p.b.w))
+        let r = (pa * pa + pb * pb).squareRoot()
+        if p.inner >= 1 { return r <= 1 ? 1 : 0 }
+        return min(max(1 - (r - p.inner) / (1 - p.inner), 0), 1)
+    }
+}
+
+/// One brush stroke on a mask (`Stroke`), in the photo as shown.
+public struct Stroke: Codable, Sendable, Hashable {
+    /// Take the mask away instead of painting it in.
+    public var erase = false
+    /// The brush's radius, as a fraction of the photo's long edge.
+    public var radius = 0.05
+    /// 0 is a hard edge; 1 fades from the centre out.
+    public var feather = 0.5
+    /// How much one stroke lays down, 0…1; painting over it again adds more.
+    public var flow = 1.0
+    /// The path, `[x, y]` as fractions of the photo's width and height. One point is a dab.
+    public var points: [[Double]] = []
+
+    public init(erase: Bool = false, radius: Double = 0.05, feather: Double = 0.5, flow: Double = 1, points: [[Double]] = []) {
+        (self.erase, self.radius, self.feather, self.flow, self.points) = (erase, radius, feather, flow, points)
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        erase = try c.decodeIfPresent(Bool.self, forKey: .erase) ?? false
+        radius = try c.decodeIfPresent(Double.self, forKey: .radius) ?? 0.05
+        feather = try c.decodeIfPresent(Double.self, forKey: .feather) ?? 0.5
+        flow = try c.decodeIfPresent(Double.self, forKey: .flow) ?? 1
+        points = try c.decodeIfPresent([[Double]].self, forKey: .points) ?? []
+    }
+
+    /// The brush's settings as the panel sets them, each 0…100 (`brushStroke`): size is a radius from 0.3 % to 25 %
+    /// of the long edge, evenly in ratio.
+    public static func radius(size: Double) -> Double { 0.003 * pow(0.25 / 0.003, min(max(size, 0), 100) / 100) }
+
+    /// A stroke as the brush lays it down (`brushStroke`): size 0…100 as `radius(size:)`, feather and flow in %.
+    public init(erase: Bool, size: Double, feather: Double, flow: Double) {
+        self.init(erase: erase, radius: Self.radius(size: size), feather: feather / 100, flow: flow / 100)
+    }
+
+    /// The stroke as the edit keeps it (the web's `endStroke`): its path simplified to within a tenth of the radius
+    /// (at least half a pixel) in a `width` × `height` picture, and every number rounded to four decimals.
+    public func saved(width: Int, height: Int) -> Stroke {
+        let (w, h) = (Double(max(width, 1)), Double(max(height, 1)))
+        let round = { (v: Double) in (v * 1e4).rounded() / 1e4 }
+        let inPixels = points.filter { $0.count == 2 }.map { SIMD2($0[0] * w, $0[1] * h) }
+        let kept = Self.simplify(inPixels, tolerance: max(0.5, radius * max(w, h) * 0.1))
+        return Stroke(
+            erase: erase, radius: round(radius), feather: round(feather), flow: round(flow),
+            points: kept.map { [round($0.x / w), round($0.y / h)] })
+    }
+
+    /// Ramer–Douglas–Peucker (the web's `simplify`, gpu/brush.ts): the fewest points within `tolerance` of the path.
+    public static func simplify(_ points: [SIMD2<Double>], tolerance: Double) -> [SIMD2<Double>] {
+        guard points.count >= 3 else { return points }
+        var keep = [Bool](repeating: false, count: points.count)
+        keep[0] = true
+        keep[points.count - 1] = true
+        var stack = [(0, points.count - 1)]
+        while let (a, b) = stack.popLast() {
+            let (pa, pb) = (points[a], points[b])
+            let len = ((pb.x - pa.x) * (pb.x - pa.x) + (pb.y - pa.y) * (pb.y - pa.y)).squareRoot()
+            var worst = -1.0
+            var at = -1
+            for i in (a + 1)..<max(b, a + 1) {
+                let p = points[i]
+                let d = len < 1e-12
+                    ? ((p.x - pa.x) * (p.x - pa.x) + (p.y - pa.y) * (p.y - pa.y)).squareRoot()
+                    : abs((pb.x - pa.x) * (pa.y - p.y) - (pa.x - p.x) * (pb.y - pa.y)) / len
+                if d > worst { (worst, at) = (d, i) }
+            }
+            if worst > tolerance {
+                keep[at] = true
+                stack.append((a, at))
+                stack.append((at, b))
+            }
+        }
+        return points.indices.filter { keep[$0] }.map { points[$0] }
+    }
+
+    /// The stroke in a target's pixels: its segments (a dab is a segment from a point to itself), radius, feather
+    /// and flow (`stroke_px`).
+    public func pixels(width: Int, height: Int) -> (segments: [SIMD4<Double>], radius: Double, feather: Double, flow: Double) {
+        let (w, h) = (Double(width), Double(height))
+        let p = points.filter { $0.count == 2 }.map { SIMD2($0[0] * w, $0[1] * h) }
+        let segments: [SIMD4<Double>] = switch p.count {
+        case 0: []
+        case 1: [SIMD4(p[0].x, p[0].y, p[0].x, p[0].y)]
+        default: (1..<p.count).map { SIMD4(p[$0 - 1].x, p[$0 - 1].y, p[$0].x, p[$0].y) }
+        }
+        return (segments, max(radius, 0) * max(w, h), min(max(feather, 0), 1), min(max(flow, 0), 1))
+    }
+
+    /// The stroke's coverage at a point (`client/brush.wgsl`): its flow, falling to none over the edge, the most of
+    /// any segment's, so a stroke lays down its flow once however its segments overlap.
+    public static func coverage(
+        _ s: (segments: [SIMD4<Double>], radius: Double, feather: Double, flow: Double), at q: SIMD2<Double>
+    ) -> Double {
+        var d = Double.infinity
+        for seg in s.segments {
+            let a = SIMD2(seg.x, seg.y), ab = SIMD2(seg.z - seg.x, seg.w - seg.y)
+            let t = min(max(((q.x - a.x) * ab.x + (q.y - a.y) * ab.y) / max(ab.x * ab.x + ab.y * ab.y, 1e-8), 0), 1)
+            let e = q - (a + ab * t)
+            d = min(d, (e.x * e.x + e.y * e.y).squareRoot())
+        }
+        if d == .infinity { return 0 }
+        // At least a pixel of edge however hard the brush, so its outline is antialiased at every size.
+        let inner = min(s.radius * (1 - s.feather), s.radius - 1)
+        return s.flow * (1 - smoothstep(inner, s.radius, d))
+    }
+}
+
+/// A colour-range layer's colours (`tonality_color::color_range::ColorRange`): a hue sector with a saturation band and
+/// a soft edge, judged in OKLab after the edit's white balance, before its exposure.
+public struct ColorRange: Codable, Sendable, Hashable {
+    /// The sector's centre, OKLab hue in degrees, and its full width.
+    public var hue = 55.0
+    public var width = 40.0
+    /// Saturation (OKLab chroma over lightness, 0…100 for 0…0.5) from and to.
+    public var saturation: [Double] = [8, 60]
+    /// The soft edge beyond each limit: degrees of hue, and as many saturation points.
+    public var feather = 10.0
+    /// 0…100: how far the hue, and the saturation, of what the range selects are pulled toward its centre.
+    public var uniformityHue = 0.0
+    public var uniformitySaturation = 0.0
+
+    /// Below this OKLab lightness (about 0.8 % linear) a pixel's hue is mostly noise: it is not selected.
+    static let dark = 0.2
+
+    public init() {}
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        hue = try c.decodeIfPresent(Double.self, forKey: .hue) ?? 55
+        width = try c.decodeIfPresent(Double.self, forKey: .width) ?? 40
+        saturation = try c.decodeIfPresent([Double].self, forKey: .saturation) ?? [8, 60]
+        feather = try c.decodeIfPresent(Double.self, forKey: .feather) ?? 10
+        uniformityHue = try c.decodeIfPresent(Double.self, forKey: .uniformityHue) ?? 0
+        uniformitySaturation = try c.decodeIfPresent(Double.self, forKey: .uniformitySaturation) ?? 0
+    }
+
+    /// OKLab lightness, chroma and hue (degrees, 0…360) of linear Rec. 2020 light, through linear sRGB clipped at 0 as
+    /// the web judges it (`oklch` of `to_srgb`).
+    public static func lch(_ rec2020: RGB) -> RGB {
+        let srgb = toSRGB * rec2020
+        let clipped = RGB(max(srgb.x, 0), max(srgb.y, 0), max(srgb.z, 0))
+        let lab = OKLab.from(fromSRGB * clipped)
+        var h = atan2(lab.z, lab.y) * 180 / .pi
+        if h < 0 { h += 360 }
+        return RGB(lab.x, (lab.y * lab.y + lab.z * lab.z).squareRoot(), h)
+    }
+
+    static let toSRGB = RGBColorSpace.rec2020.conversion(to: .sRGB)
+    static let fromSRGB = RGBColorSpace.sRGB.conversion(to: .rec2020)
+
+    /// How much one colour (OKLab lightness, chroma, hue) is in the range, 0…1 (`color_range::weight`).
+    public func weight(_ lch: RGB) -> Double {
+        let (l, c, h) = (lch.x, lch.y, lch.z)
+        if l < Self.dark { return 0 }
+        let f = max(feather, 0.5)
+        let half = min(max(width / 2, 0), 180)
+        var d = (h - hue + 540).truncatingRemainder(dividingBy: 360)
+        if d < 0 { d += 360 }
+        d = abs(d - 180)
+        let wh = 1 - smoothstep(half, half + f, d)
+        let sat = min(c / l * 200, 200)
+        let (lo, hi) = (saturation[0], saturation[1])
+        let ws = smoothstep(lo - f, lo, sat) * (1 - smoothstep(hi, hi + f, sat))
+        return wh * ws
+    }
+
+    /// The uniformity the develop applies (`ColorRange::uniformity`): the pulls 0…1, the centre's hue in radians and
+    /// its saturation as OKLab chroma over lightness. Zero for none.
+    public var uniformity: SIMD4<Double> {
+        let (h, s) = (min(max(uniformityHue, 0), 100), min(max(uniformitySaturation, 0), 100))
+        if h == 0, s == 0 { return .zero }
+        var centre = hue.truncatingRemainder(dividingBy: 360)
+        if centre < 0 { centre += 360 }
+        return SIMD4(h / 100, s / 100, centre * .pi / 180, (saturation[0] + saturation[1]) / 2 / 200)
+    }
+}
+
+/// A layer's mask over a target covering the whole photo as shown, one value a pixel, 0…1: the kind's base (none for
+/// a brush, the gradient's shape, the colour range's selection), then each stroke painted on or erased from it
+/// (`client/brush_composite.wgsl`).
+public enum MaskRaster {
+    /// The long edge masks are made at: sampled through a linear filter by the develop step, at any size.
+    public static let longEdge = 2048
+
+    /// The size of a frame's masks: the frame's own when smaller.
+    public static func size(frameWidth: Int, frameHeight: Int) -> (width: Int, height: Int) {
+        let long = max(frameWidth, frameHeight, 1)
+        if long <= longEdge { return (max(frameWidth, 1), max(frameHeight, 1)) }
+        let k = Double(longEdge) / Double(long)
+        return (max(Int((Double(frameWidth) * k).rounded()), 1), max(Int((Double(frameHeight) * k).rounded()), 1))
+    }
+
+    /// `layer`'s mask at `width` × `height`. `colour`: the photo at a target pixel, linear Rec. 2020 after the edit's
+    /// white balance (a colour range's selection reads it; nil selects nothing).
+    public static func render(
+        _ layer: MaskLayer, width: Int, height: Int, colour: ((Int, Int) -> RGB)? = nil
+    ) -> [Double] {
+        var out = [Double](repeating: 0, count: width * height)
+        guard layer.renders else { return out }
+        let shape = layer.gradient.map { $0.pixels(width: width, height: height) }
+        let strokes = layer.strokes.map { (erase: $0.erase, px: $0.pixels(width: width, height: height)) }
+        for y in 0..<height {
+            for x in 0..<width {
+                let q = SIMD2(Double(x) + 0.5, Double(y) + 0.5)
+                var b = 0.0
+                if layer.mask == MaskLayer.gradientKind, let shape {
+                    b = MaskGradient.weight(shape, at: q)
+                } else if layer.mask == MaskLayer.colorKind, let range = layer.color, let colour {
+                    b = range.weight(ColorRange.lch(colour(x, y)))
+                }
+                for s in strokes {
+                    let c = Stroke.coverage(s.px, at: q)
+                    b = s.erase ? b * (1 - c) : b + (1 - b) * c
+                }
+                out[y * width + x] = b
+            }
+        }
+        return out
+    }
+
+    /// A mask read at a point of the frame, as fractions of its width and height: bilinear between the texels'
+    /// centres, clamped to the edge (the develop step's linear sampler).
+    public static func sample(_ m: [Double], width: Int, height: Int, at uv: SIMD2<Double>) -> Double {
+        let fx = min(max(uv.x * Double(width) - 0.5, 0), Double(width - 1))
+        let fy = min(max(uv.y * Double(height) - 0.5, 0), Double(height - 1))
+        let x0 = Int(fx), y0 = Int(fy)
+        let x1 = min(x0 + 1, width - 1), y1 = min(y0 + 1, height - 1)
+        let tx = fx - Double(x0), ty = fy - Double(y0)
+        let top = m[y0 * width + x0] * (1 - tx) + m[y0 * width + x1] * tx
+        let bottom = m[y1 * width + x0] * (1 - tx) + m[y1 * width + x1] * tx
+        return top * (1 - ty) + bottom * ty
+    }
+}
+
+/// What one layer adds at full weight, worked out once per recipe (`MaskLayer` in the web's uniform).
+public struct MaskLayerParameters: Sendable, Equatable {
+    /// White balance as gains in Bradford cone space, relative to the global one.
+    public var cone: RGB
+    /// Stops added to the exposure.
+    public var ev: Double
+    /// −1…1 each.
+    public var contrast: Double
+    public var saturation: Double
+    /// 0…1, and whether to invert the mask.
+    public var amount: Double
+    public var invert: Bool
+    /// The tone map's parameters at full weight, less the global ones: a RAW's black and white points, the toe's
+    /// pivot and the shoulder's white; a developed file's levels and knee.
+    public var black: Double
+    public var white: Double
+    public var toePivot: Double
+    public var shoulderWhite: Double
+    public var levelsBlack: Double
+    public var levelsWhite: Double
+    public var knee: Double
+    /// A colour range's uniformity (`ColorRange.uniformity`), zero for none.
+    public var uniformity: SIMD4<Double>
+}
+
+/// The layers' parameters, worked out once per recipe. `layers[i]` is nil for a layer this version doesn't render,
+/// which weighs nothing (and keeps its slot, so mask `i` stays layer `i`'s).
+public struct MaskParameters: Sendable, Equatable {
+    public var layers: [MaskLayerParameters?]
+    /// Linear Rec. 2020 to Bradford cone responses, and back: where a layer's white balance is a diagonal.
+    public var toCone: Matrix3
+    public var fromCone: Matrix3
+
+    public static let toConeMatrix = ChromaticAdaptation.bradford * RGBColorSpace.rec2020.toXYZ
+    public static let fromConeMatrix = toConeMatrix.inverse
+
+    public var isEmpty: Bool { !layers.contains { $0 != nil } }
+
+    /// The recipe's layers over the global develop `global` (made from the same recipe, `asShot`, `headroom` and
+    /// `isRAW`).
+    public init(_ r: EditRecipe, global: DevelopParameters, asShot: Chromaticity, headroom: Double, isRAW: Bool) {
+        toCone = Self.toConeMatrix
+        fromCone = Self.fromConeMatrix
+        let globalWhite = r.whiteBalance ?? WhiteBalance(asShot)
+        let toGlobal = global.whiteBalance.inverse
+        layers = r.masks.prefix(MaskLayer.maxLayers).map { m -> MaskLayerParameters? in
+            guard m.renders else { return nil }
+            // The layer's own edit: its whites, blacks and exposure added to the global ones (`layer_edit`), and its
+            // white moved from the global one (`mask_gains`): temperature ±100 is ±40 mired, tint ±100 is ±30.
+            var e = r
+            e.whites = clamp(r.whites + m.whites, -100, 100)
+            e.blacks = clamp(r.blacks + m.blacks, -100, 100)
+            e.exposure = r.exposure + clamp(m.exposure, -5, 5)
+            var cone = RGB(1, 1, 1)
+            if m.temperature != 0 || m.tint != 0 {
+                let mired = clamp(1e6 / globalWhite.temperature - 0.4 * clamp(m.temperature, -100, 100), 20, 1000)
+                e.whiteBalance = WhiteBalance(temperature: 1e6 / mired, tint: globalWhite.tint + 0.3 * clamp(m.tint, -100, 100))
+                let local = DevelopParameters(e, asShot: asShot, headroom: headroom, isRAW: isRAW).whiteBalance
+                // Both white balances are diagonal in cone space: the layer's over the global one is too.
+                let d = Self.toConeMatrix * local * toGlobal * Self.fromConeMatrix
+                cone = RGB(d[0, 0], d[1, 1], d[2, 2])
+            }
+            let p = DevelopParameters(e, asShot: asShot, headroom: headroom, isRAW: isRAW)
+            return MaskLayerParameters(
+                cone: cone, ev: clamp(m.exposure, -5, 5), contrast: clamp(m.contrast, -100, 100) / 100,
+                saturation: clamp(m.saturation, -100, 100) / 100, amount: clamp(m.amount, 0, 100) / 100, invert: m.invert,
+                black: p.black - global.black, white: p.white - global.white, toePivot: p.toePivot - global.toePivot,
+                shoulderWhite: p.shoulderWhite - global.shoulderWhite, levelsBlack: p.levelsBlack - global.levelsBlack,
+                levelsWhite: p.levelsWhite - global.levelsWhite, knee: p.knee - global.knee,
+                uniformity: m.mask == MaskLayer.colorKind ? (m.color?.uniformity ?? .zero) : .zero)
+        }
+    }
+
+    /// What the layers add at a pixel whose masks read `weights` (one a layer, as sampled).
+    public func mix(_ weights: [Double]) -> MaskMix {
+        var m = MaskMix()
+        for (i, layer) in layers.enumerated() {
+            guard let l = layer, i < weights.count else { continue }
+            var w = min(max(weights[i], 0), 1)
+            if l.invert { w = 1 - w }
+            w *= l.amount
+            if w <= 0 { continue }
+            m.cone *= RGB(pow(l.cone.x, w), pow(l.cone.y, w), pow(l.cone.z, w))
+            m.ev += w * l.ev
+            m.contrast += w * l.contrast
+            m.saturation += w * l.saturation
+            m.black += w * l.black
+            m.white += w * l.white
+            m.toePivot += w * l.toePivot
+            m.shoulderWhite += w * l.shoulderWhite
+            m.levelsBlack += w * l.levelsBlack
+            m.levelsWhite += w * l.levelsWhite
+            m.knee += w * l.knee
+            if l.uniformity.x + l.uniformity.y > 0 {
+                m.pulls.append(SIMD4(w * l.uniformity.x, w * l.uniformity.y, l.uniformity.z, l.uniformity.w))
+            }
+        }
+        m.toCone = toCone
+        m.fromCone = fromCone
+        return m
+    }
+}
+
+/// What the layers add up to at one pixel (`MaskMix`).
+public struct MaskMix: Sendable {
+    public var cone = RGB(1, 1, 1)
+    public var ev = 0.0
+    public var contrast = 0.0
+    public var saturation = 0.0
+    public var black = 0.0
+    public var white = 0.0
+    public var toePivot = 0.0
+    public var shoulderWhite = 0.0
+    public var levelsBlack = 0.0
+    public var levelsWhite = 0.0
+    public var knee = 0.0
+    /// Each colour range's uniformity by its weight: hue and saturation pulls, its centre.
+    public var pulls: [SIMD4<Double>] = []
+    var toCone = Matrix3.identity
+    var fromCone = Matrix3.identity
+
+    public init() {}
+
+    /// The develop's parameters at this pixel: the global ones with the layers added.
+    func shape(_ p: DevelopParameters) -> DevelopParameters {
+        var q = p
+        if cone != RGB(1, 1, 1) { q.whiteBalance = fromCone * Matrix3(diagonal: cone) * toCone * p.whiteBalance }
+        q.gain = p.gain * exp2(ev)
+        q.black += black
+        q.white += white
+        q.toePivot += toePivot
+        q.shoulderWhite += shoulderWhite
+        q.levelsBlack += levelsBlack
+        q.levelsWhite += levelsWhite
+        q.knee += knee
+        q.saturation += saturation
+        return q
+    }
+
+    /// Local contrast on tone-mapped, display-linear light (`mask_contrast`): a power S-curve through middle grey on
+    /// encoded luminance; `amount` −1…1 is an exponent of ½…2. The hue is kept.
+    static func contrast(_ c: RGB, _ amount: Double, headroom: Double) -> RGB {
+        if amount == 0 { return c }
+        let y = dot(c, luma2020)
+        if y <= 1e-10 { return c }
+        if headroom > 1, y >= 1 { return c }
+        let e = Tone.encode(y)
+        let g = exp2(amount)
+        let grey = Tone.greyEncoded
+        let o = e < grey ? grey * pow(e / grey, g) : 1 - (1 - grey) * pow((1 - e) / (1 - grey), g)
+        return c * (Tone.decode(o) / y)
+    }
+
+    /// Colour ranges' uniformity (`mask_uniformity`): each pulls the hue, and the saturation (OKLab chroma over
+    /// lightness), of what it selected toward its centre; lightness kept.
+    static func uniformity(_ c: RGB, _ pulls: [SIMD4<Double>]) -> RGB {
+        if pulls.isEmpty { return c }
+        var lab = OKLab.from(c)
+        if lab.x <= 1e-4 { return c }
+        for p in pulls {
+            var chroma = (lab.y * lab.y + lab.z * lab.z).squareRoot()
+            var h = atan2(lab.z, lab.y)
+            var d = p.z - h
+            d -= 2 * .pi * ((d + .pi) / (2 * .pi)).rounded(.down)
+            h += p.x * d
+            let s = chroma / lab.x
+            chroma = (s + p.y * (p.w - s)) * lab.x
+            lab = RGB(lab.x, chroma * cos(h), chroma * sin(h))
+        }
+        return OKLab.to(lab)
+    }
+}

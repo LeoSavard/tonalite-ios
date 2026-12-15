@@ -28,6 +28,8 @@ public let luma2020 = RGB(0.2627002120, 0.6779980715, 0.0593017165)
 // MARK: OKLab on linear Rec. 2020
 
 public enum OKLab {
+    /// Linear Rec. 2020 to OKLab's cone responses, before the cube root.
+    public static var toLMSMatrix: Matrix3 { toLMS }
     static let toLMS = Matrix3(rows:
         RGB(0.6166884418, 0.3601590705, 0.0230432935),
         RGB(0.2651401962, 0.6358564847, 0.0990302336),

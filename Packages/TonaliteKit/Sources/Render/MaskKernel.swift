@@ -1,0 +1,165 @@
+// SPDX-License-Identifier: Apache-2.0
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+// The mask layers' masks on the GPU (Shaders/Masks.metal; `MaskRaster` is the reference): one slice of an array
+// texture a layer, over the whole photo as shown, at `MaskRaster.size`; the develop step reads them through a linear
+// filter at any size (Tonalité's browser draws them at the proxy's size, its worker at the export's).
+
+#if canImport(Metal)
+import ColorScience
+import Develop
+import Metal
+
+/// The layers' masks and what each layer adds, as the develop step takes them.
+public struct MaskTextures {
+    /// One slice a layer, in the recipe's order.
+    public let texture: MTLTexture
+    public let parameters: MaskParameters
+
+    public init(texture: MTLTexture, parameters: MaskParameters) {
+        self.texture = texture
+        self.parameters = parameters
+    }
+
+    /// The layers' uniforms (`MaskLayerUniforms` in Develop.metal), eight slots.
+    var layerUniforms: [SIMD4<Float>] {
+        var out: [SIMD4<Float>] = []
+        for i in 0..<MaskLayer.maxLayers {
+            guard i < parameters.layers.count, let l = parameters.layers[i] else {
+                // A layer this version doesn't render: no amount, so it weighs nothing.
+                out += [SIMD4(1, 1, 1, 0), .zero, .zero, .zero, .zero, .zero]
+                continue
+            }
+            out += [
+                SIMD4(Float(l.cone.x), Float(l.cone.y), Float(l.cone.z), Float(l.ev)),
+                SIMD4(Float(l.contrast), Float(l.saturation), Float(l.amount), l.invert ? 1 : 0),
+                SIMD4(Float(l.black), Float(l.white), 0, Float(l.toePivot)),
+                SIMD4(0, Float(l.shoulderWhite), 0, 0),
+                SIMD4(Float(l.levelsBlack), Float(l.levelsWhite), Float(l.knee), 0),
+                SIMD4(l.uniformity),
+            ]
+        }
+        return out
+    }
+
+    /// `MaskUniforms`: where the developed image sits in the frame the masks cover, in its own pixels, and the frame's
+    /// size.
+    func uniforms(origin: SIMD2<Float>, frame: SIMD2<Float>) -> [Float] {
+        let cone = parameters.layers.contains { $0.map { $0.cone != RGB(1, 1, 1) } ?? false }
+        let pulls = parameters.layers.contains { $0.map { $0.uniformity != .zero } ?? false }
+        return [origin.x, origin.y, frame.x, frame.y,
+                Float(min(parameters.layers.count, MaskLayer.maxLayers)), cone ? 1 : 0, pulls ? 1 : 0, 0]
+            + parameters.toCone.metalFloat3x3 + parameters.fromCone.metalFloat3x3
+    }
+}
+
+public final class MaskKernel {
+    private let pipeline: MTLComputePipelineState
+    private let device: MTLDevice
+
+    public init(gpu: GPU) throws {
+        pipeline = try gpu.pipeline("mask_layer")
+        device = gpu.device
+    }
+
+    private struct Params {
+        var kind: UInt32 = 0
+        var slice: UInt32 = 0
+        var strokes: UInt32 = 0
+        var unused: UInt32 = 0
+        var a = SIMD4<Float>.zero
+        var b = SIMD4<Float>.zero
+        var shape = SIMD4<Float>.zero
+        var saturation = SIMD4<Float>.zero
+        var toSRGB: (SIMD4<Float>, SIMD4<Float>, SIMD4<Float>) = (.zero, .zero, .zero)
+        var toLMS: (SIMD4<Float>, SIMD4<Float>, SIMD4<Float>) = (.zero, .zero, .zero)
+        var source = SIMD4<Float>.zero
+    }
+
+    private struct StrokeUniforms {
+        var brush: SIMD4<Float>
+        var bounds: SIMD4<Float>
+        var segments: SIMD2<UInt32>
+        var unused = SIMD2<UInt32>.zero
+    }
+
+    private static func columns(_ m: Matrix3) -> (SIMD4<Float>, SIMD4<Float>, SIMD4<Float>) {
+        let f = m.metalFloat3x3
+        return (SIMD4(f[0], f[1], f[2], 0), SIMD4(f[4], f[5], f[6], 0), SIMD4(f[8], f[9], f[10], 0))
+    }
+
+    /// The layers' masks over a frame `frame` pixels big. `source`: the photo, linear Rec. 2020 as decoded, whose
+    /// first pixel sits at `sourceOrigin` in the frame (a colour range reads it, under `whiteBalance`, the develop's).
+    /// Nil when there are no layers.
+    public func encode(
+        into commands: MTLCommandBuffer, layers: [MaskLayer], frame: SIMD2<Int>, source: MTLTexture,
+        sourceOrigin: SIMD2<Float> = .zero, whiteBalance: Matrix3
+    ) -> MTLTexture? {
+        let layers = Array(layers.prefix(MaskLayer.maxLayers))
+        guard !layers.isEmpty else { return nil }
+        let size = MaskRaster.size(frameWidth: frame.x, frameHeight: frame.y)
+        let d = MTLTextureDescriptor()
+        d.textureType = .type2DArray
+        d.pixelFormat = .r16Float
+        d.width = size.width
+        d.height = size.height
+        d.arrayLength = layers.count
+        d.usage = [.shaderRead, .shaderWrite]
+        d.storageMode = .private
+        guard let texture = device.makeTexture(descriptor: d), let encoder = commands.makeComputeCommandEncoder() else { return nil }
+        encoder.label = "masks"
+        encoder.setComputePipelineState(pipeline)
+        encoder.setTexture(texture, index: 0)
+        encoder.setTexture(source, index: 1)
+        let toSRGB = Self.columns(RGBColorSpace.rec2020.conversion(to: .sRGB) * whiteBalance)
+        let toLMS = Self.columns(OKLab.toLMSMatrix * RGBColorSpace.sRGB.conversion(to: .rec2020))
+        for (i, layer) in layers.enumerated() {
+            var p = Params()
+            p.slice = UInt32(i)
+            if layer.renders {
+                if layer.mask == MaskLayer.gradientKind, let g = layer.gradient {
+                    let px = g.pixels(width: size.width, height: size.height)
+                    p.kind = px.radial ? 2 : 1
+                    p.a = SIMD4<Float>(px.a)
+                    p.b = SIMD4<Float>(px.b)
+                    p.shape = SIMD4(Float(px.inner), 0, 0, 0)
+                } else if layer.mask == MaskLayer.colorKind, let c = layer.color {
+                    p.kind = 3
+                    p.shape = SIMD4(Float(c.hue), Float(min(max(c.width / 2, 0), 180)), Float(c.feather), 0)
+                    p.saturation = SIMD4(Float(c.saturation[0]), Float(c.saturation[1]), 0, 0)
+                    (p.toSRGB, p.toLMS) = (toSRGB, toLMS)
+                    p.source = SIMD4(sourceOrigin.x, sourceOrigin.y, Float(frame.x), Float(frame.y))
+                }
+            }
+            var strokes: [StrokeUniforms] = []
+            var segments: [SIMD4<Float>] = []
+            for s in layer.renders ? layer.strokes : [] {
+                let px = s.pixels(width: size.width, height: size.height)
+                guard !px.segments.isEmpty else { continue }
+                let r = px.radius
+                let xs = px.segments.flatMap { [$0.x, $0.z] }, ys = px.segments.flatMap { [$0.y, $0.w] }
+                strokes.append(StrokeUniforms(
+                    brush: SIMD4(Float(r), Float(px.feather), Float(px.flow), s.erase ? 1 : 0),
+                    bounds: SIMD4(Float(xs.min()! - r), Float(ys.min()! - r), Float(xs.max()! + r), Float(ys.max()! + r)),
+                    segments: SIMD2(UInt32(segments.count), UInt32(px.segments.count))))
+                segments += px.segments.map { SIMD4<Float>($0) }
+            }
+            p.strokes = UInt32(strokes.count)
+            encoder.setBytes(&p, length: MemoryLayout<Params>.stride, index: 0)
+            // setBytes carries at most 4 KB: a long path goes in a buffer.
+            if strokes.isEmpty { strokes = [StrokeUniforms(brush: .zero, bounds: .zero, segments: .zero)] }
+            if segments.isEmpty { segments = [.zero] }
+            guard let strokeBuffer = device.makeBuffer(bytes: strokes, length: MemoryLayout<StrokeUniforms>.stride * strokes.count),
+                  let segmentBuffer = device.makeBuffer(bytes: segments, length: MemoryLayout<SIMD4<Float>>.stride * segments.count)
+            else { encoder.endEncoding(); return nil }
+            encoder.setBuffer(strokeBuffer, offset: 0, index: 1)
+            encoder.setBuffer(segmentBuffer, offset: 0, index: 2)
+            let w = pipeline.threadExecutionWidth
+            let h = max(1, pipeline.maxTotalThreadsPerThreadgroup / w)
+            encoder.dispatchThreads(
+                MTLSize(width: size.width, height: size.height, depth: 1), threadsPerThreadgroup: MTLSize(width: w, height: h, depth: 1))
+        }
+        encoder.endEncoding()
+        return texture
+    }
+}
+#endif

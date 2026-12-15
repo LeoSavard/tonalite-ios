@@ -35,6 +35,31 @@ struct DevelopUniforms {
     float4 haze;          // 1 with a haze map; unused ×3
 };
 
+// The tone map's parameters at one pixel: the uniforms' own, moved by the mask layers there (`MaskMix`).
+struct ToneShape {
+    float4 toe;       // as DevelopUniforms
+    float4 shoulder;
+    float4 levels;
+};
+
+// One mask layer at full weight (`MaskLayerParameters`), 96 bytes.
+struct MaskLayerUniforms {
+    float4 cone;      // white balance as Bradford cone gains over the global one; w: stops
+    float4 tone;      // contrast, saturation (−1…1), amount (0…1), 1 to invert
+    float4 toe;       // the tone map's points less the global ones: black, white, unused, pivot
+    float4 shoulder;  // unused, the shoulder's white, unused ×2
+    float4 levels;    // a developed file's black, white and knee; unused
+    float4 uniformity;// a colour range's pulls toward its centre: hue, saturation, the centre's hue, its saturation
+};
+
+// The layers' uniforms: where this image sits in the frame the masks cover, how many layers, the cone space.
+struct MaskUniforms {
+    float4 frame;     // this image's first pixel in the frame (x, y), the frame's size (z, w)
+    float4 count;     // layers; 1 when any moves the white balance; 1 when any has uniformity; unused
+    float4 toCone[3]; // linear Rec. 2020 → Bradford cone responses, columns
+    float4 fromCone[3];
+};
+
 constant float3 kLuma = float3(0.2627002120f, 0.6779980715f, 0.0593017165f);
 constant float kTau = 6.283185307f;
 constant float kPi = 3.141592654f;
@@ -377,7 +402,7 @@ static float straightStops(float u, float white, float headroom) {
     return k + (headroom - k) * (1.0f - pow(1.0f - t, n));
 }
 
-static float rawCurve(float u, constant DevelopUniforms &u_) {
+static float rawCurve(float u, thread const ToneShape &u_) {
     if (u >= 0.0f) { return encode1(0.18f * exp2(straightStops(u, u_.shoulder.y, u_.shoulder.x))); }
     const float x = clamp((u - u_.toe.x) / (u_.toe.y - u_.toe.x), 0.0f, 1.0f);
     const float s0 = logistic(0.0f, u_.toe.z, u_.toe.w);
@@ -385,7 +410,7 @@ static float rawCurve(float u, constant DevelopUniforms &u_) {
     return (logistic(x, u_.toe.z, u_.toe.w) - s0) / (s1 - s0);
 }
 
-static float displayCurve(float3 c, constant DevelopUniforms &u) {
+static float displayCurve(float3 c, thread const ToneShape &u) {
     const float y = max(dot(c, kLuma), 0.0f);
     float e = encode1(y);
     const float top = u.shoulder.w;
@@ -412,15 +437,15 @@ static float curveSample(constant float *lut, float v) {
 
 // Film rendering (Tonalité's `film_curve_in`, shaders/develop/film.wgsl; `Develop.film`): each channel through the
 // base curve and the user's curve on its own, after interlayer effects spread the channels apart in log exposure.
-static float3 film(float3 c, constant DevelopUniforms &u, constant float *lut) {
+static float3 film(float3 c, constant DevelopUniforms &u, thread const ToneShape &t, constant float *lut) {
     // A channel at zero has no log: hold it four stops under the black point, where the curve is flat anyway.
-    const float lowest = 0.18f * exp2(u.toe.x - 4.0f);
+    const float lowest = 0.18f * exp2(t.toe.x - 4.0f);
     const float3 x = log2(max(c, float3(lowest)) / 0.18f);
     const float3 s = x + u.film.y * (x - float3((x.x + x.y + x.z) / 3.0f));
     return float3(
-        decode1(curveSample(lut, rawCurve(s.x, u))),
-        decode1(curveSample(lut, rawCurve(s.y, u))),
-        decode1(curveSample(lut, rawCurve(s.z, u))));
+        decode1(curveSample(lut, rawCurve(s.x, t))),
+        decode1(curveSample(lut, rawCurve(s.y, t))),
+        decode1(curveSample(lut, rawCurve(s.z, t))));
 }
 
 // MARK: Black and white (Sources/Develop: Spectral, Developer, Grain, Process)
@@ -529,22 +554,69 @@ static float3 toneApply(float3 c, float e, bool developed) {
 
 // MARK: The step
 
+// What the mask layers add up to at one pixel (`MaskMix`).
+struct MaskMix {
+    float3 cone;
+    float ev;
+    float contrast;
+    float saturation;
+    ToneShape tone;
+    uint pulls;
+    float4 pull[8];
+};
+
+// Mask contrast (`MaskMix.contrast`): a power S-curve through middle grey on encoded luminance, hue kept.
+static float3 maskContrast(float3 c, float amount, float headroom) {
+    if (amount == 0.0f) { return c; }
+    const float y = dot(c, kLuma);
+    if (y <= 1e-10f) { return c; }
+    if (headroom > 1.0f && y >= 1.0f) { return c; }
+    const float e = encode1(y);
+    const float g = exp2(amount);
+    const float grey = 0.4613561295f;
+    const float o = e < grey ? grey * pow(e / grey, g) : 1.0f - (1.0f - grey) * pow((1.0f - e) / (1.0f - grey), g);
+    return c * (decode1(o) / y);
+}
+
+// Colour ranges' uniformity (`MaskMix.uniformity`): hue and saturation pulled toward each range's centre.
+static float3 maskUniformity(float3 c, thread const MaskMix &m) {
+    if (m.pulls == 0) { return c; }
+    float3 lab = toOKLab(c);
+    if (lab.x <= 1e-4f) { return c; }
+    for (uint i = 0; i < m.pulls; i++) {
+        const float4 p = m.pull[i];
+        float chroma = length(lab.yz);
+        float h = atan2(lab.z, lab.y);
+        float d = p.z - h;
+        d = d - kTau * floor((d + kPi) / kTau);
+        h += p.x * d;
+        const float s = chroma / lab.x;
+        chroma = (s + p.y * (p.w - s)) * lab.x;
+        lab = float3(lab.x, chroma * cos(h), chroma * sin(h));
+    }
+    return fromOKLab(lab);
+}
+
 static float3 develop(
     float3 input, constant DevelopUniforms &u, constant float *lut, constant float *monoTable, float detail, float4 model,
-    float2 hazeModel, float3 air, int2 at, float around)
+    float2 hazeModel, float3 air, int2 at, float around, thread const MaskMix &m, constant MaskUniforms &mu)
 {
     const bool raw = u.levels.w > 0.5f;
     const bool mixerOn = u.flags.y > 0.5f;
     const float vibrance = u.flags.x;
     const bool mono = u.mono.x > 0.5f;
-    float3 c = mat(u.wb) * input * u.light.w;
+    const ToneShape shape = m.tone;
+    const float gain = u.light.w * exp2(m.ev);
+    float3 c = mat(u.wb) * input;
+    if (mu.count.y > 0.5f) { c = mat(mu.fromCone) * (m.cone * (mat(mu.toCone) * c)); }
+    c *= gain;
     // Texture and Clarity, on the scene's light: a gain from the source's own detail, so exposure and white balance
     // don't move the bands. Then Dehaze: the airlight scaled into this pixel's exposure, the transmission at this
     // pixel's own luminance.
     if (u.local.z > 0.5f && u.region.w > 0.5f) { c = localContrast(c, input, model, u.local); }
     if (u.local.w != 0.0f && u.haze.x > 0.5f) {
         const float t = clamp(hazeModel.x * mapGuide(input) + hazeModel.y, 0.0f, 1.0f);
-        c = hazeApply(c, air * u.light.w, t, u.local.w);
+        c = hazeApply(c, air * gain, t, u.local.w);
     }
     c = lightApply(c, u.light, u.region.x, detail);
     if (mono) {
@@ -559,28 +631,29 @@ static float3 develop(
     if (raw) {
         c = gamutCompress(c);
         const float y = dot(c, kLuma);
-        e = y <= 1e-10f ? 0.0f : rawCurve(log2(y / 0.18f), u);
+        e = y <= 1e-10f ? 0.0f : rawCurve(log2(y / 0.18f), shape);
     } else {
-        e = displayCurve(c, u);
+        e = displayCurve(c, shape);
     }
     e = curveSample(lut, e);
     const float3 before = c;
     c = toneApply(c, e, !raw);
     if (u.look.x > 0.0f) {
-        const float lowest = 0.18f * exp2(u.toe.x - 4.0f);
+        const float lowest = 0.18f * exp2(shape.toe.x - 4.0f);
         const float3 x = log2(max(before, float3(lowest)) / 0.18f);
         const float3 o = float3(
-            decode1(curveSample(lut, rawCurve(x.x, u))),
-            decode1(curveSample(lut, rawCurve(x.y, u))),
-            decode1(curveSample(lut, rawCurve(x.z, u))));
+            decode1(curveSample(lut, rawCurve(x.x, shape))),
+            decode1(curveSample(lut, rawCurve(x.y, shape))),
+            decode1(curveSample(lut, rawCurve(x.z, shape))));
         c = mix(c, hueHold(before, o), u.look.x);
     }
     c = toWhite(c, u.look.y);
-    if (raw && u.film.x > 0.0f) { c = mix(c, film(before, u, lut), u.film.x); }
-    c = saturate(c, u.look.w);
+    if (raw && u.film.x > 0.0f) { c = mix(c, film(before, u, shape, lut), u.film.x); }
+    c = saturate(maskContrast(c, m.contrast, u.shoulder.z), u.look.w + m.saturation);
     if (!raw && mixerOn) { c = mixerOKLab(c, u.mixer); }
     if (!raw && vibrance != 0.0f) { c = sceneLook(c, u.mixer, false, vibrance); }
     if (u.flags.z > 0.5f) { c = colorGrade(c, u); }
+    c = maskUniformity(c, m);
     if (u.process.x > 0.5f) { c = processTones(c, u); }
 
     const float3x3 toDisplay = mat(u.toDisplay);
@@ -662,9 +735,12 @@ kernel void develop_image(
     texture2d<float, access::read> density [[texture(3)]],
     texture2d<float, access::read> hazeMap [[texture(4)]],
     texture2d<float, access::read> airlight [[texture(5)]],
+    texture2d_array<float, access::sample> masks [[texture(6)]],
     constant DevelopUniforms &u [[buffer(0)]],
     constant float *lut [[buffer(1)]],
     constant float *monoTable [[buffer(2)]],
+    constant MaskUniforms &mu [[buffer(3)]],
+    constant MaskLayerUniforms *layers [[buffer(4)]],
     uint2 gid [[thread_position_in_grid]])
 {
     if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) {
@@ -688,5 +764,37 @@ kernel void develop_image(
     const int2 at = int2(gid) + int2(u.frame.xy);
     float around = 0.0f;
     if (u.density.z > 0.5f) { around = densitySample(density, (float2(at) + 0.5f) * u.density.xy - 0.5f); }
-    dst.write(float4(develop(source, u, lut, monoTable, detail, model, hazeModel, air, at, around), 1.0f), gid);
+    // The mask layers at this pixel, each weighted by its mask (`MaskParameters.mix`): masks cover the whole frame as
+    // shown, read at this pixel's place in it through a linear filter.
+    MaskMix m;
+    m.cone = float3(1.0f);
+    m.ev = 0.0f;
+    m.contrast = 0.0f;
+    m.saturation = 0.0f;
+    m.tone = ToneShape{u.toe, u.shoulder, u.levels};
+    m.pulls = 0;
+    const uint count = uint(mu.count.x);
+    if (count > 0) {
+        constexpr sampler maskSampler(filter::linear, address::clamp_to_edge, coord::normalized);
+        const float2 uv = (float2(gid) + mu.frame.xy + 0.5f) / mu.frame.zw;
+        for (uint i = 0; i < min(count, 8u); i++) {
+            const MaskLayerUniforms l = layers[i];
+            float w = clamp(masks.sample(maskSampler, uv, i, level(0)).r, 0.0f, 1.0f);
+            if (l.tone.w > 0.5f) { w = 1.0f - w; }
+            w *= l.tone.z;
+            if (w <= 0.0f) { continue; }
+            m.cone *= pow(max(l.cone.xyz, float3(1e-6f)), float3(w));
+            m.ev += w * l.cone.w;
+            m.contrast += w * l.tone.x;
+            m.saturation += w * l.tone.y;
+            m.tone.toe += w * l.toe;
+            m.tone.shoulder += w * l.shoulder;
+            m.tone.levels += w * l.levels;
+            if (l.uniformity.x + l.uniformity.y > 0.0f) {
+                m.pull[m.pulls] = float4(w * l.uniformity.xy, l.uniformity.zw);
+                m.pulls += 1;
+            }
+        }
+    }
+    dst.write(float4(develop(source, u, lut, monoTable, detail, model, hazeModel, air, at, around, m, mu), 1.0f), gid);
 }

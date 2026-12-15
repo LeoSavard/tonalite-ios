@@ -9,9 +9,32 @@ import Metal
 
 public final class PresentKernel {
     private let pipeline: MTLComputePipelineState
+    /// Bound when no mask is shown: Metal wants every texture the kernel names.
+    private let noMask: MTLTexture?
 
     public init(gpu: GPU) throws {
         pipeline = try gpu.pipeline("present_linear")
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r16Float, width: 1, height: 1, mipmapped: false)
+        d.textureType = .type2DArray
+        d.arrayLength = 1
+        d.usage = .shaderRead
+        noMask = gpu.device.makeTexture(descriptor: d)
+    }
+
+    /// A mask to show over the picture (the masks panel's Show): what it leaves out goes grey and dim. `place` takes
+    /// the source's uv to the mask's: offset in xy, scale in zw (the identity, (0, 0, 1, 1), for the whole photo).
+    public struct ShownMask {
+        public var texture: MTLTexture
+        public var slice: Int
+        public var invert: Bool
+        public var place: SIMD4<Float>
+
+        public init(texture: MTLTexture, slice: Int, invert: Bool, place: SIMD4<Float> = SIMD4(0, 0, 1, 1)) {
+            self.texture = texture
+            self.slice = slice
+            self.invert = invert
+            self.place = place
+        }
     }
 
     /// Where an image of `imageSize` lands when fitted inside `destinationSize`, centred.
@@ -31,7 +54,7 @@ public final class PresentKernel {
         into commands: MTLCommandBuffer, source: MTLTexture, destination: MTLTexture, placement: CGRect,
         geometry: Matrix3 = .identity, stops: Float = 0, displaySpace: RGBColorSpace = .displayP3,
         background: SIMD3<Float> = SIMD3(0.02, 0.02, 0.02), clip: Clipping = Clipping(), nearest: Bool = false,
-        columns: Range<Float>? = nil
+        columns: Range<Float>? = nil, mask: ShownMask? = nil
     ) {
         guard let encoder = commands.makeComputeCommandEncoder() else { return }
         var matrix = RGBColorSpace.rec2020.conversion(to: displaySpace).metalFloat3x3
@@ -41,11 +64,14 @@ public final class PresentKernel {
             size: SIMD2(Float(placement.width), Float(placement.height)),
             gain: Float(exp2(Double(stops))), nearest: nearest ? 1 : 0, background: SIMD4(background, 1),
             clip: SIMD4(clip.high ? 1 : 0, clip.low ? 1 : 0, clip.highLevel, clip.lowLevel),
-            span: SIMD4(columns?.lowerBound ?? 0, columns?.upperBound ?? Float(destination.width), 0, 0))
+            span: SIMD4(columns?.lowerBound ?? 0, columns?.upperBound ?? Float(destination.width), 0, 0),
+            mask: mask.map { SIMD4(1, $0.invert ? 1 : 0, Float($0.slice), 0) } ?? .zero,
+            maskPlace: mask?.place ?? SIMD4(0, 0, 1, 1))
         encoder.label = "present"
         encoder.setComputePipelineState(pipeline)
         encoder.setTexture(source, index: 0)
         encoder.setTexture(destination, index: 1)
+        encoder.setTexture(mask?.texture ?? noMask, index: 2)
         encoder.setBytes(&matrix, length: matrix.count * MemoryLayout<Float>.stride, index: 0)
         encoder.setBytes(&params, length: MemoryLayout<PresentParams>.stride, index: 1)
         encoder.setBytes(&map, length: map.count * MemoryLayout<Float>.stride, index: 2)
@@ -73,7 +99,7 @@ public struct Clipping: Sendable, Equatable {
     }
 }
 
-/// Mirrors `PresentParams` in Present.metal: float2, float2, float, float, float4, float4, float4 (16-byte aligned).
+/// Mirrors `PresentParams` in Present.metal: float2, float2, float, float, float4 ×5 (16-byte aligned).
 struct PresentParams {
     var origin: SIMD2<Float>
     var size: SIMD2<Float>
@@ -82,5 +108,7 @@ struct PresentParams {
     var background: SIMD4<Float>
     var clip: SIMD4<Float>
     var span: SIMD4<Float>
+    var mask: SIMD4<Float>
+    var maskPlace: SIMD4<Float>
 }
 #endif

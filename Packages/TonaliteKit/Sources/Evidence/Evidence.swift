@@ -367,6 +367,81 @@ public enum EvidenceCatalog {
             RetouchFilter.apply(rgb: retouchScene(input, width: 128), width: 128, height: 96, spots: retouchSpots)
         })
 
+    /// Mask layers (Masks.metal, MaskKernel, the develop kernel's layers): a linear gradient with a stroke erased
+    /// from it, an inverted radial one, and a colour range with uniformity, over a RAW scene of greys and skin tones,
+    /// against MaskRaster and Develop.apply.
+    public static let masks = EvidenceCase(
+        name: "masks.layers-128x96",
+        count: 12288, seed: 0x3A5C_1215, inputScale: 1,
+        reference: { $0 },
+        outputSpace: .rec2020, maxMeanDeltaE: 0.05, maxP99DeltaE: 0.3,
+        width: 128, imageReference: { input in
+            let scene = masksScene(input, width: 128)
+            let (w, h) = (128, 96)
+            let rasters = masksRecipe.masks.map { layer in
+                MaskRaster.render(layer, width: w, height: h) { x, y in
+                    let i = 3 * (y * w + x)
+                    return masksRAW.whiteBalance * SIMD3(Double(scene[i]), Double(scene[i + 1]), Double(scene[i + 2]))
+                }
+            }
+            var out = [SIMD3<Double>](repeating: .zero, count: w * h)
+            for y in 0..<h {
+                for x in 0..<w {
+                    let uv = SIMD2((Double(x) + 0.5) / Double(w), (Double(y) + 0.5) / Double(h))
+                    let weights = rasters.map { MaskRaster.sample($0, width: w, height: h, at: uv) }
+                    let i = 3 * (y * w + x)
+                    out[y * w + x] = Develop.apply(
+                        SIMD3(Double(scene[i]), Double(scene[i + 1]), Double(scene[i + 2])), masksRAW,
+                        masks: masksLayers.mix(weights))
+                }
+            }
+            return out
+        })
+
+    public static let masksRecipe: EditRecipe = {
+        var r = EditRecipe()
+        r.exposure = 0.3
+        var a = MaskLayer.new(.linear)
+        a.exposure = -1
+        a.temperature = 30
+        a.strokes = [Stroke(erase: true, radius: 0.08, feather: 0.5, flow: 1, points: [[0.2, 0.25], [0.6, 0.3]])]
+        var b = MaskLayer.new(.radial)
+        b.invert = true
+        b.amount = 70
+        b.contrast = 40
+        b.saturation = -50
+        b.whites = -30
+        b.blacks = 25
+        var c = MaskLayer.new(.color)
+        c.exposure = 0.5
+        c.tint = -40
+        c.color?.uniformityHue = 60
+        c.color?.uniformitySaturation = 30
+        r.masks = [a, b, c]
+        return r
+    }()
+
+    public static let masksRAW = DevelopParameters(masksRecipe, asShot: WhitePoint.d50, headroom: 1, isRAW: true)
+    public static let masksLayers = MaskParameters(masksRecipe, global: masksRAW, asShot: WhitePoint.d50, headroom: 1, isRAW: true)
+
+    /// The masks case's picture: light falling from top to bottom over bands of grey and skin tones (some a little
+    /// red, for the uniformity), and the random inputs as a faint grain.
+    public static func masksScene(_ input: [Float], width: Int) -> [Float] {
+        let height = input.count / 3 / width
+        let tones: [SIMD3<Double>] = [SIMD3(0.5, 0.5, 0.5), SIMD3(0.62, 0.38, 0.27), SIMD3(0.7, 0.33, 0.3),
+                                      SIMD3(0.45, 0.3, 0.22), SIMD3(0.2, 0.35, 0.6), SIMD3(0.55, 0.42, 0.33)]
+        var out = input
+        for y in 0..<height {
+            for x in 0..<width {
+                let light = 0.6 * exp2(-3 * Double(y) / Double(height))
+                let c = tones[x * tones.count / width] * light
+                let i = 3 * (y * width + x)
+                for k in 0..<3 { out[i + k] = Float(max(c[k] + (Double(input[i + k]) - 0.5) * 0.004, 0)) }
+            }
+        }
+        return out
+    }
+
     public static let retouchSpots = [
         PixelSpot(kind: .heal, at: SIMD2(40, 48), from: SIMD2(88, 48), radius: 10, feather: 0, opacity: 1),
         PixelSpot(kind: .clone, at: SIMD2(40, 80), from: SIMD2(70, 80), radius: 6, feather: 0.5, opacity: 0.8),
@@ -533,7 +608,7 @@ public enum EvidenceCatalog {
     public static let all: [EvidenceCase] = [
         rec2020ToDisplayP3, present, decodeSRGB, develop, developHDR, developFile, developRegion, developRegionWide,
         skyEdge, skyEdgeWide, developFilm, developMono, developMonoDeveloped, developAdjacency, developAdjacencyWide,
-        detailDenoise, detailSharpen, detailBoth, lensRemap, lensDefringe, retouch,
+        detailDenoise, detailSharpen, detailBoth, lensRemap, lensDefringe, retouch, masks,
     ]
 
     public static func named(_ name: String) -> EvidenceCase? { all.first { $0.name == name } }

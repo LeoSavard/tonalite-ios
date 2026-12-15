@@ -1,0 +1,213 @@
+// SPDX-License-Identifier: Apache-2.0
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+// Mask layers' reference (Masks.swift): plain Swift, so these run on Linux too. After the web's own cases
+// (tonality-editor: `Gradient::weight`'s tests in crates/color/src/params.rs, crates/color/src/color_range.rs).
+
+import ColorScience
+@testable import Develop
+import Foundation
+import Testing
+
+@Suite("Masks")
+struct MasksTests {
+    private func parameters(_ r: EditRecipe, raw: Bool = true) -> (DevelopParameters, MaskParameters) {
+        let p = DevelopParameters(r, asShot: WhitePoint.d65, headroom: 1, isRAW: raw)
+        return (p, MaskParameters(r, global: p, asShot: WhitePoint.d65, headroom: 1, isRAW: raw))
+    }
+
+    private let colours: [RGB] = [
+        RGB(0.18, 0.18, 0.18), RGB(0.02, 0.01, 0.005), RGB(0.6, 0.3, 0.1), RGB(0.05, 0.2, 0.4), RGB(1.4, 1.1, 0.8),
+    ]
+
+    private func close(_ a: RGB, _ b: RGB, _ tolerance: Double = 1e-9) -> Bool {
+        let d = a - b
+        return max(abs(d.x), abs(d.y), abs(d.z)) < tolerance
+    }
+
+    @Test("A linear gradient is full before its start, none past its end, and falls evenly between")
+    func linear() {
+        let g = MaskGradient.linear(from: [0.5, 0.2], to: [0.5, 0.6]).pixels(width: 100, height: 100)
+        #expect(MaskGradient.weight(g, at: SIMD2(50, 10)) == 1)
+        #expect(MaskGradient.weight(g, at: SIMD2(10, 20)) == 1)
+        #expect(abs(MaskGradient.weight(g, at: SIMD2(80, 40)) - 0.5) < 1e-12)
+        #expect(abs(MaskGradient.weight(g, at: SIMD2(0, 50)) - 0.25) < 1e-12)
+        #expect(MaskGradient.weight(g, at: SIMD2(50, 90)) == 0)
+    }
+
+    @Test("A radial gradient is full inside, none at its outline, its axes on the long edge and turned by its angle")
+    func radial() {
+        // 200 × 100: the axes are fractions of the 200 px long edge, 40 and 20 px.
+        let flat = MaskGradient.radial(centre: [0.5, 0.5], axes: [0.2, 0.1], angle: 0, feather: 50).pixels(width: 200, height: 100)
+        #expect(MaskGradient.weight(flat, at: SIMD2(100, 50)) == 1)
+        #expect(MaskGradient.weight(flat, at: SIMD2(119, 50)) == 1)  // inside half the radius
+        #expect(abs(MaskGradient.weight(flat, at: SIMD2(130, 50)) - 0.5) < 1e-12)  // ¾ of the way out
+        #expect(MaskGradient.weight(flat, at: SIMD2(140, 50)) == 0)
+        #expect(abs(MaskGradient.weight(flat, at: SIMD2(100, 65)) - 0.5) < 1e-12)  // the short axis, 20 px
+        // Turned a right angle, the long axis is upright.
+        let turned = MaskGradient.radial(centre: [0.5, 0.5], axes: [0.2, 0.1], angle: 90, feather: 50).pixels(width: 200, height: 100)
+        #expect(abs(MaskGradient.weight(turned, at: SIMD2(100, 80)) - 0.5) < 1e-9)
+        #expect(abs(MaskGradient.weight(turned, at: SIMD2(115, 50)) - 0.5) < 1e-9)
+        // No feather: a hard edge.
+        let hard = MaskGradient.radial(centre: [0.5, 0.5], axes: [0.2, 0.1], angle: 0, feather: 0).pixels(width: 200, height: 100)
+        #expect(MaskGradient.weight(hard, at: SIMD2(139, 50)) == 1)
+        #expect(MaskGradient.weight(hard, at: SIMD2(141, 50)) == 0)
+    }
+
+    @Test("A stroke lays down its flow once, fading over its edge; painting adds to the mask and erasing takes away")
+    func brush() {
+        var layer = MaskLayer.new(.brush)
+        let stroke = Stroke(radius: 0.1, feather: 0.5, flow: 0.6, points: [[0.3, 0.5], [0.7, 0.5]])
+        layer.strokes = [stroke]
+        let (w, h) = (100, 50)
+        var m = MaskRaster.render(layer, width: w, height: h)
+        // On the path, a radius of 10 px: the flow, once, where the segments meet too.
+        #expect(abs(m[25 * w + 50] - 0.6) < 1e-12)
+        #expect(abs(m[25 * w + 30] - 0.6) < 1e-12)
+        #expect(m[25 * w + 10] == 0)
+        #expect(m[16 * w + 50] < 0.3 && m[16 * w + 50] > 0)  // in the feathered edge, 8.5 px off the path
+        #expect(m[45 * w + 50] == 0)
+        // A second stroke over it: b + (1 − b)·c.
+        layer.strokes.append(stroke)
+        m = MaskRaster.render(layer, width: w, height: h)
+        #expect(abs(m[25 * w + 50] - 0.84) < 1e-12)
+        // Erased at full flow: none left.
+        layer.strokes.append(Stroke(erase: true, radius: 0.1, feather: 0, flow: 1, points: [[0.5, 0.5]]))
+        m = MaskRaster.render(layer, width: w, height: h)
+        #expect(m[25 * w + 50] == 0)
+        #expect(abs(m[25 * w + 30] - 0.84) < 1e-12)
+    }
+
+    @Test("A colour range selects skin's hues at moderate saturation, not blue, grey or what is too dark to judge")
+    func colourRange() {
+        let range = ColorRange()
+        // A skin tone: warm, moderately saturated.
+        let skin = RGBColorSpace.sRGB.conversion(to: .rec2020) * RGB(0.6, 0.38, 0.28)
+        let lch = ColorRange.lch(skin)
+        #expect(range.weight(lch) == 1, "\(lch)")
+        #expect(range.weight(ColorRange.lch(RGB(0.05, 0.15, 0.6))) == 0)
+        #expect(range.weight(ColorRange.lch(RGB(0.3, 0.3, 0.3))) == 0)
+        #expect(range.weight(ColorRange.lch(skin * 0.002)) == 0)
+        // The raster reads the photo's colour at each pixel.
+        let layer = MaskLayer.new(.color)
+        let m = MaskRaster.render(layer, width: 2, height: 1) { x, _ in x == 0 ? skin : RGB(0.05, 0.15, 0.6) }
+        #expect(m == [1, 0])
+    }
+
+    @Test("A layer at full weight renders as the global edit with its exposure, whites, blacks and white balance added")
+    func fullWeight() {
+        for raw in [true, false] {
+            var r = EditRecipe()
+            r.exposure = 0.3
+            r.whites = 10
+            var layer = MaskLayer.new(.brush)
+            layer.exposure = 1
+            layer.whites = -30
+            layer.blacks = 20
+            layer.temperature = 40
+            layer.tint = -25
+            r.masks = [layer]
+            let (p, masks) = parameters(r, raw: raw)
+            var e = r
+            e.masks = []
+            e.exposure = 1.3
+            e.whites = -20
+            e.blacks = 20
+            let mired = 1e6 / WhiteBalance(WhitePoint.d65).temperature - 0.4 * 40
+            e.whiteBalance = WhiteBalance(temperature: 1e6 / mired, tint: WhiteBalance(WhitePoint.d65).tint - 7.5)
+            let (q, _) = parameters(e, raw: raw)
+            for c in colours {
+                let local = Develop.apply(c, p, masks: masks.mix([1]))
+                let alone = Develop.apply(c, q)
+                #expect(close(local, alone, 1e-6), "\(raw ? "RAW" : "developed") \(c): \(local) against \(alone)")
+                // Nothing where the mask is not.
+                #expect(close(Develop.apply(c, p, masks: masks.mix([0])), Develop.apply(c, p)))
+            }
+        }
+    }
+
+    @Test("Inverted, the layer is where the mask is not; its amount scales it; a half weight is half the stops")
+    func weights() {
+        var r = EditRecipe()
+        var layer = MaskLayer.new(.brush)
+        layer.exposure = 1
+        layer.invert = true
+        r.masks = [layer]
+        let (p, masks) = parameters(r)
+        var half = EditRecipe()
+        half.exposure = 0.5
+        let (h, _) = parameters(half)
+        let c = RGB(0.1, 0.12, 0.08)
+        #expect(close(Develop.apply(c, p, masks: masks.mix([1])), Develop.apply(c, p)))
+        #expect(close(Develop.apply(c, p, masks: masks.mix([0.5])), Develop.apply(c, h)))
+        r.masks[0].invert = false
+        r.masks[0].amount = 50
+        let (p2, m2) = parameters(r)
+        #expect(close(Develop.apply(c, p2, masks: m2.mix([1])), Develop.apply(c, h)))
+    }
+
+    @Test("Contrast steepens around grey and keeps grey; saturation adds to the global saturation")
+    func contrastAndSaturation() {
+        var r = EditRecipe()
+        var layer = MaskLayer.new(.brush)
+        layer.contrast = 50
+        r.masks = [layer]
+        let (p, masks) = parameters(r, raw: false)
+        let grey = RGB(repeating: Tone.decode(Tone.greyEncoded))
+        #expect(close(Develop.apply(grey, p, masks: masks.mix([1])), Develop.apply(grey, p), 1e-9))
+        let dark = RGB(repeating: 0.05)
+        #expect(Develop.apply(dark, p, masks: masks.mix([1])).y < Develop.apply(dark, p).y)
+        r.masks[0].contrast = 0
+        r.masks[0].saturation = 30
+        r.saturation = 10
+        let (p2, m2) = parameters(r, raw: false)
+        var global = EditRecipe()
+        global.saturation = 40
+        let (g, _) = parameters(global, raw: false)
+        let c = RGB(0.5, 0.2, 0.1)
+        #expect(close(Develop.apply(c, p2, masks: m2.mix([1])), Develop.apply(c, g), 1e-9))
+    }
+
+    @Test("Uniformity pulls a colour range's hues toward its centre, lightness kept")
+    func uniformity() {
+        var r = EditRecipe()
+        var layer = MaskLayer.new(.color)
+        layer.color?.uniformityHue = 100
+        r.masks = [layer]
+        let (p, masks) = parameters(r, raw: false)
+        let c = RGB(0.5, 0.2, 0.25)  // a pink, some way from the range's 55°
+        let out = Develop.apply(c, p, masks: masks.mix([1]))
+        let before = OKLab.from(Develop.apply(c, p)), after = OKLab.from(out)
+        #expect(abs(before.x - after.x) < 1e-7)
+        let hue = atan2(after.z, after.y) * 180 / .pi
+        #expect(abs(hue - 55) < 1e-4, "\(hue)")
+    }
+
+    @Test("A recipe's layers come back as they were stored, and a layer it doesn't render is kept, weighing nothing")
+    func roundTrip() throws {
+        var r = EditRecipe()
+        var a = MaskLayer.new(.radial)
+        a.exposure = -0.7
+        a.strokes = [Stroke(erase: true, radius: 0.02, feather: 0.3, flow: 0.8, points: [[0.1, 0.2], [0.3, 0.4]])]
+        var b = MaskLayer.new(.color)
+        b.color?.uniformitySaturation = 20
+        r.masks = [a, b, MaskLayer(mask: "sky")]
+        let back = try JSONDecoder().decode(EditRecipe.self, from: JSONEncoder().encode(r))
+        #expect(back.masks == r.masks)
+        let (_, masks) = parameters(r)
+        #expect(masks.layers.count == 3)
+        #expect(masks.layers[2] == nil)
+        // A recipe stored before masks: none.
+        let old = try JSONDecoder().decode(EditRecipe.self, from: Data("{}".utf8))
+        #expect(old.masks.isEmpty)
+    }
+
+    @Test func savedStrokeIsSimplifiedAndRounded() {
+        // A straight line of many points keeps its ends; a corner stays.
+        var line = Stroke(erase: false, size: 50, feather: 50, flow: 100)
+        line.points = (0...20).map { [Double($0) / 40, 0.25] } + [[0.5, 0.123456789]]
+        let saved = line.saved(width: 1000, height: 1000)
+        #expect(saved.points == [[0, 0.25], [0.5, 0.25], [0.5, 0.1235]])
+        #expect(saved.radius == (Stroke.radius(size: 50) * 1e4).rounded() / 1e4)
+        #expect(saved.feather == 0.5 && saved.flow == 1)
+    }
+}

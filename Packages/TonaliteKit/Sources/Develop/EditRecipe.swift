@@ -50,6 +50,9 @@ public struct EditRecipe: Codable, Sendable, Hashable {
     public var defringe: Defringe?
     /// Heal, clone and red-eye spots (Tonalité's `spots`), applied first of all, in order; empty for none.
     public var spots: [Spot] = []
+    /// Mask layers (Tonalité's `masks`, Masks.swift): local light and colour on top of the global edit, at most
+    /// `MaskLayer.maxLayers`; empty for none.
+    public var masks: [MaskLayer] = []
 
     // MARK: Rendering (a RAW only)
 
@@ -129,6 +132,7 @@ public struct EditRecipe: Codable, Sendable, Hashable {
         lens = try c.decodeIfPresent(Lens.self, forKey: .lens)
         defringe = try c.decodeIfPresent(Defringe.self, forKey: .defringe)
         spots = try c.decodeIfPresent([Spot].self, forKey: .spots) ?? []
+        masks = try c.decodeIfPresent([MaskLayer].self, forKey: .masks) ?? []
         perChannel = try c.decodeIfPresent(Double.self, forKey: .perChannel) ?? d.perChannel
         toWhite = try c.decodeIfPresent(Double.self, forKey: .toWhite) ?? d.toWhite
         // Every recipe stored so far names it; one that doesn't was made when a new photo started at 100.

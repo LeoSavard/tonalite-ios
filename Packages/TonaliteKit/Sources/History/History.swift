@@ -345,6 +345,7 @@ public enum Setting {
         } else if a.spots != b.spots {
             out.append(Difference(setting: "spots", text: "Spots adjusted"))
         }
+        out += maskDifferences(from: a.masks, to: b.masks)
         if a.whiteBalance != b.whiteBalance {
             let text = b.whiteBalance.map { "White balance \(Int($0.temperature.rounded())) K, tint \(signed($0.tint, decimals: 0))" }
                 ?? "White balance as shot"
@@ -441,6 +442,54 @@ public enum Setting {
     static let lightNames = [
         "daylight": "Daylight", "tungsten": "Tungsten light", "white-balance": "Light from white balance",
     ]
+}
+
+/// "Gradient exposure −1.00 EV", "Brush mask added": a mask layer is named by what its mask covers (the web's
+/// `describeMasks`, web/src/lib/state/edit-view.ts).
+func maskDifferences(from: [MaskLayer], to: [MaskLayer]) -> [Setting.Difference] {
+    let labels = [
+        "subject": "Subject", "skin": "Skin", "face-skin": "Face skin", "body-skin": "Body skin", "hair": "Hair",
+        "clothes": "Clothes", "depth": "Depth", "sky": "Sky", "brush": "Brush", "gradient": "Gradient", "color": "Colour range",
+    ]
+    func name(_ m: MaskLayer) -> String {
+        let n = "\(m.invert ? "not " : "")\((labels[m.mask] ?? m.mask).lowercased())"
+        return n.prefix(1).uppercased() + n.dropFirst()
+    }
+    func plain(_ v: Double) -> String { String(format: "%.0f", v.rounded()) }
+    let controls: [(String, (MaskLayer) -> Double, (Double) -> String)] = [
+        ("amount", \.amount, { "\(plain($0)) %" }),
+        ("exposure", \.exposure, { "\(signed($0, decimals: 2)) EV" }),
+        ("contrast", \.contrast, { signed($0, decimals: 0) }),
+        ("whites", \.whites, { signed($0, decimals: 0) }),
+        ("blacks", \.blacks, { signed($0, decimals: 0) }),
+        ("saturation", \.saturation, { signed($0, decimals: 0) }),
+        ("temperature", \.temperature, { signed($0, decimals: 0) }),
+        ("tint", \.tint, { signed($0, decimals: 0) }),
+    ]
+    var out: [Setting.Difference] = []
+    for (i, m) in to.enumerated() {
+        guard i < from.count, from[i].mask == m.mask else {
+            out.append(Setting.Difference(setting: "masks", text: "\(name(m)) mask added"))
+            continue
+        }
+        let was = from[i]
+        if was.invert != m.invert { out.append(Setting.Difference(setting: "masks", text: "\(name(m)) mask inverted")) }
+        for (label, get, show) in controls where abs(get(was) - get(m)) > 1e-9 {
+            out.append(Setting.Difference(setting: "masks", text: "\(name(m)) \(label) \(show(get(m)))"))
+        }
+        if was.gradient != m.gradient { out.append(Setting.Difference(setting: "masks", text: "\(name(m)) shape moved")) }
+        if was.color != m.color { out.append(Setting.Difference(setting: "masks", text: "\(name(m)) colours adjusted")) }
+        if m.strokes.count > was.strokes.count {
+            out.append(Setting.Difference(setting: "masks", text: "\(name(m)) mask painted"))
+        } else if m.strokes.count < was.strokes.count {
+            out.append(Setting.Difference(setting: "masks", text: m.strokes.isEmpty ? "\(name(m)) brush strokes cleared" : "\(name(m)) stroke undone"))
+        }
+    }
+    if from.count > to.count {
+        let n = from.count - to.count
+        out.append(Setting.Difference(setting: "masks", text: n == 1 ? "Mask removed" : "\(n) masks removed"))
+    }
+    return out
 }
 
 /// A minus sign, as typeset text has; a plus on positive values; zero bare.

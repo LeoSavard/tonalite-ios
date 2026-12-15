@@ -200,11 +200,16 @@ public enum Develop {
     /// where there is no map; `local`: both bands' models at the pixel (`LocalMap.model`), which Texture and Clarity
     /// read, nil without a map; `haze`: the transmission's model at the pixel (`HazeMap.model`) and the airlight,
     /// nil without a map. `place`: where the pixel is in the whole frame, for grain. `around`: the density map at the
-    /// pixel (`DensityMap.around`), for a developer's adjacency; without it, there is none.
+    /// pixel (`DensityMap.around`), for a developer's adjacency; without it, there is none. `masks`: what the mask
+    /// layers add at the pixel (`MaskParameters.mix`); nil is none.
     public static func apply(
-        _ input: RGB, _ p: DevelopParameters, detail: Double = 0, local: SIMD4<Double>? = nil,
-        haze: (model: SIMD2<Double>, air: RGB)? = nil, at place: FramePlace = .none, around: Double? = nil
+        _ input: RGB, _ global: DevelopParameters, detail: Double = 0, local: SIMD4<Double>? = nil,
+        haze: (model: SIMD2<Double>, air: RGB)? = nil, at place: FramePlace = .none, around: Double? = nil,
+        masks: MaskMix? = nil
     ) -> RGB {
+        // The layers move the white balance, the exposure, the tone map's points and the saturation where they are;
+        // grain stays on the global tone map, as the web's does.
+        let p = masks.map { $0.shape(global) } ?? global
         var c = p.whiteBalance * input * p.gain
         // Texture and Clarity, on the scene's light: a gain from the source's own detail, so exposure and white
         // balance don't move the bands. Then Dehaze: the airlight scaled into this pixel's exposure, the transmission
@@ -231,7 +236,7 @@ public enum Develop {
         if p.grainStops > 0, place.longEdge > 0 {
             let n = GrainNoise.noise(SIMD2(place.x, place.y), size: p.grainSize * place.longEdge)
             c = GrainNoise.apply(
-                c, n, stops: p.grainStops, stain: p.grainStain, black: p.black, white: p.white, developed: !p.isRAW)
+                c, n, stops: p.grainStops, stain: p.grainStain, black: global.black, white: global.white, developed: !p.isRAW)
         }
         var e: Double
         if p.isRAW {
@@ -257,10 +262,12 @@ public enum Develop {
         }
         c = ColourSteps.toWhite(c, p.toWhite)
         if p.filmAmount > 0 { c = mix(c, film(before, p), p.filmAmount) }
+        if let masks, masks.contrast != 0 { c = MaskMix.contrast(c, masks.contrast, headroom: p.headroom) }
         c = ColourSteps.saturate(c, p.saturation)
         if !p.isRAW, p.mixerOn { c = ColourSteps.mixerOKLab(c, p.mixer) }
         if !p.isRAW, p.vibrance != 0 { c = ColourSteps.sceneLook(c, p.mixer, bandsOn: false, vibrance: p.vibrance) }
         if p.gradeOn { c = ColourSteps.grade(c, p.grade, mid: p.gradeMid, exponent: p.gradeExponent) }
+        if let masks { c = MaskMix.uniformity(c, masks.pulls) }
         if let process = p.process { c = process.apply(c) }
         return output(c, p)
     }

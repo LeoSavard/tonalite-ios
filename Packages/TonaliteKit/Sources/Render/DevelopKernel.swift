@@ -19,6 +19,8 @@ public final class DevelopKernel {
     private var monoTable: [Float] = []
     /// Bound in the map's place when the develop step reads none.
     private let noMap: MTLTexture
+    /// Bound in the masks' place when there are no layers: one slice, 1 × 1.
+    private let noMasks: MTLTexture
 
     public init(gpu: GPU) throws {
         pipeline = try gpu.pipeline("develop_image")
@@ -28,6 +30,14 @@ public final class DevelopKernel {
         d.storageMode = .private
         guard let noMap = device.makeTexture(descriptor: d) else { throw RenderError.commandFailed("texture") }
         self.noMap = noMap
+        let m = MTLTextureDescriptor()
+        m.textureType = .type2DArray
+        m.pixelFormat = .r16Float
+        (m.width, m.height, m.arrayLength) = (1, 1, 1)
+        m.usage = .shaderRead
+        m.storageMode = .private
+        guard let noMasks = device.makeTexture(descriptor: m) else { throw RenderError.commandFailed("texture") }
+        self.noMasks = noMasks
     }
 
     private func lut(for curve: [Double]) -> MTLBuffer? {
@@ -57,11 +67,12 @@ public final class DevelopKernel {
     /// pixel sits in the whole frame and the frame's long edge, in the image's pixels, for what is laid over the
     /// frame (grain, the density map); by default the image is the whole frame. `density`: the frame's density map
     /// (`DensityMapKernel`), which a developer's adjacency reads (`parameters.needsDensityMap`); without one there is
-    /// no adjacency.
+    /// no adjacency. `masks`: the mask layers (`MaskKernel`), covering a frame `size` pixels big in which the image's
+    /// first pixel sits at `origin`; nil is none.
     public func encode(
         into commands: MTLCommandBuffer, source: MTLTexture, destination: MTLTexture, parameters: DevelopParameters,
         region: RegionMap? = nil, haze: HazeTexture? = nil, frame: (origin: SIMD2<Float>, longEdge: Float)? = nil,
-        density: DensityTexture? = nil
+        density: DensityTexture? = nil, masks: (textures: MaskTextures, origin: SIMD2<Float>, size: SIMD2<Float>)? = nil
     ) {
         guard let lut = lut(for: parameters.curve), let mono = mono(for: parameters.monoTable),
               let encoder = commands.makeComputeCommandEncoder()
@@ -96,6 +107,11 @@ public final class DevelopKernel {
         encoder.setBytes(&uniforms, length: MemoryLayout<DevelopUniforms>.stride, index: 0)
         encoder.setBuffer(lut, offset: 0, index: 1)
         encoder.setBuffer(mono, offset: 0, index: 2)
+        var maskUniforms = masks.map { $0.textures.uniforms(origin: $0.origin, frame: $0.size) } ?? [Float](repeating: 0, count: 32)
+        var layerUniforms = masks?.textures.layerUniforms ?? [SIMD4<Float>](repeating: .zero, count: 6)
+        encoder.setTexture(masks?.textures.texture ?? noMasks, index: 6)
+        encoder.setBytes(&maskUniforms, length: maskUniforms.count * 4, index: 3)
+        encoder.setBytes(&layerUniforms, length: layerUniforms.count * 16, index: 4)
         let w = pipeline.threadExecutionWidth
         let h = max(1, pipeline.maxTotalThreadsPerThreadgroup / w)
         encoder.dispatchThreads(

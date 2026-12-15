@@ -150,6 +150,14 @@ public struct ServerEdit: Codable, Equatable, Sendable {
                 "radius": .number(s.radius), "feather": .number(s.feather), "opacity": .number(s.opacity),
             ])
         })
+        // The mask layers, as the server's `MaskAdjustment`: each written over the layer it was read from when the
+        // kind is the same, so what the phone doesn't render of it (a curve, a mixer, an edge) is kept; left out when
+        // there are none.
+        let wereLayers = t["masks"]?.array ?? []
+        let stored = Self.storedLayers(for: r.masks, in: wereLayers)
+        t["masks"] = r.masks.isEmpty ? nil : .array(r.masks.enumerated().map { i, m in
+            .object(Self.maskLayer(m, over: stored[i].map { wereLayers[$0] }))
+        })
         if let w = r.whiteBalance {
             t["whiteBalance"] = .object(Self.set(t["whiteBalance"], ["mode": .string("custom"), "temperatureK": .number(w.temperature), "tint": .number(w.tint)]))
         } else {
@@ -203,6 +211,112 @@ public struct ServerEdit: Codable, Equatable, Sendable {
         }
         // `cameraToneMap` is the phone's decode's (Apple's ProRAW tone map); the server has no such field.
         tree = t
+    }
+
+    /// A layer as the server's `MaskAdjustment`, over what was stored for it: the fields past `tint` left out at
+    /// their defaults, as the server writes them.
+    private static func maskLayer(_ m: MaskLayer, over was: JSONValue?) -> [String: JSONValue] {
+        var o = set(was, [
+            "mask": .string(m.mask), "invert": .bool(m.invert), "amount": .number(m.amount), "exposure": .number(m.exposure),
+            "contrast": .number(m.contrast), "saturation": .number(m.saturation), "temperature": .number(m.temperature),
+            "tint": .number(m.tint),
+        ])
+        o["whites"] = m.whites == 0 ? nil : .number(m.whites)
+        o["blacks"] = m.blacks == 0 ? nil : .number(m.blacks)
+        func point(_ p: [Double]) -> JSONValue { .array(p.map { .number($0) }) }
+        o["gradient"] = m.gradient.map { g in
+            switch g.kind {
+            case .linear: .object(["kind": .string("linear"), "from": point(g.from), "to": point(g.to)])
+            case .radial:
+                .object(["kind": .string("radial"), "centre": point(g.centre), "axes": point(g.axes),
+                         "angle": .number(g.angle), "feather": .number(g.feather)])
+            }
+        }
+        if let c = m.color {
+            var range = set(was?["color"], [
+                "hue": .number(c.hue), "width": .number(c.width), "saturation": point(c.saturation), "feather": .number(c.feather),
+            ])
+            range["uniformityHue"] = c.uniformityHue == 0 ? nil : .number(c.uniformityHue)
+            range["uniformitySaturation"] = c.uniformitySaturation == 0 ? nil : .number(c.uniformitySaturation)
+            o["color"] = .object(range)
+        } else {
+            o["color"] = nil
+        }
+        o["strokes"] = m.strokes.isEmpty ? nil : .array(m.strokes.map { s in
+            .object(["erase": .bool(s.erase), "radius": .number(s.radius), "feather": .number(s.feather), "flow": .number(s.flow),
+                     "points": .array(s.points.map(point))])
+        })
+        return o
+    }
+
+    /// Which stored layer each of the recipe's layers was read from: first one it reads as exactly (a layer that
+    /// didn't change, wherever it moved when another was removed), then, for one that changed, the stored layer in
+    /// its place if it is of the same kind and not taken. Nil for a new layer.
+    private static func storedLayers(for layers: [MaskLayer], in stored: [JSONValue]) -> [Int?] {
+        let read = stored.map(maskLayer)
+        var taken = Set<Int>()
+        var out = [Int?](repeating: nil, count: layers.count)
+        for (i, m) in layers.enumerated() {
+            if let j = read.indices.first(where: { !taken.contains($0) && read[$0] == m }) {
+                out[i] = j
+                taken.insert(j)
+            }
+        }
+        for (i, m) in layers.enumerated() where out[i] == nil {
+            if i < read.count, !taken.contains(i), read[i]?.mask == m.mask {
+                out[i] = i
+                taken.insert(i)
+            }
+        }
+        return out
+    }
+
+    /// A layer from the server's `MaskAdjustment`.
+    private static func maskLayer(_ v: JSONValue) -> MaskLayer? {
+        guard let name = v["mask"]?.string else { return nil }
+        var m = MaskLayer(mask: name)
+        m.invert = v["invert"]?.bool ?? false
+        m.amount = v["amount"]?.number ?? 100
+        m.exposure = v["exposure"]?.number ?? 0
+        m.contrast = v["contrast"]?.number ?? 0
+        m.saturation = v["saturation"]?.number ?? 0
+        m.temperature = v["temperature"]?.number ?? 0
+        m.tint = v["tint"]?.number ?? 0
+        m.whites = v["whites"]?.number ?? 0
+        m.blacks = v["blacks"]?.number ?? 0
+        func point(_ p: JSONValue?, _ fallback: [Double]) -> [Double] {
+            let a = p?.array?.compactMap(\.number) ?? []
+            return a.count == 2 ? a : fallback
+        }
+        if let g = v["gradient"], !g.isNull {
+            if g["kind"]?.string == "radial" {
+                m.gradient = .radial(
+                    centre: point(g["centre"], [0.5, 0.5]), axes: point(g["axes"], [0.25, 0.18]),
+                    angle: g["angle"]?.number ?? 0, feather: g["feather"]?.number ?? 50)
+            } else {
+                m.gradient = .linear(from: point(g["from"], [0.5, 0.2]), to: point(g["to"], [0.5, 0.55]))
+            }
+        }
+        if let c = v["color"], !c.isNull {
+            var range = ColorRange()
+            range.hue = c["hue"]?.number ?? 55
+            range.width = c["width"]?.number ?? 40
+            range.saturation = point(c["saturation"], [8, 60])
+            range.feather = c["feather"]?.number ?? 10
+            range.uniformityHue = c["uniformityHue"]?.number ?? 0
+            range.uniformitySaturation = c["uniformitySaturation"]?.number ?? 0
+            m.color = range
+        }
+        m.strokes = (v["strokes"]?.array ?? []).map { s in
+            Stroke(
+                erase: s["erase"]?.bool ?? false, radius: s["radius"]?.number ?? 0.05, feather: s["feather"]?.number ?? 0.5,
+                flow: s["flow"]?.number ?? 1,
+                points: (s["points"]?.array ?? []).compactMap { p in
+                    let a = p.array?.compactMap(\.number) ?? []
+                    return a.count == 2 ? a : nil
+                })
+        }
+        return m
     }
 
     private static func set(_ existing: JSONValue?, _ fields: [String: JSONValue]) -> [String: JSONValue] {
@@ -276,6 +390,7 @@ public struct ServerEdit: Codable, Equatable, Sendable {
                     radius: s["radius"]?.number ?? 0.02, feather: s["feather"]?.number ?? 0, opacity: s["opacity"]?.number ?? 100)
             }
         }
+        r.masks = (t["masks"]?.array ?? []).compactMap(Self.maskLayer)
         r.saturation = t["saturation"]?.number ?? 0
         r.vibrance = t["vibrance"]?.number ?? 0
         if let mixer = t["mixer"]?.object {
@@ -343,7 +458,30 @@ public struct ServerEdit: Codable, Equatable, Sendable {
         on("negative", "Negative")
         on("cameraProfile", "Camera profile")
         if nonZero(t["haze"]) { out.append("Haze") }
-        if let m = t["masks"]?.array, !m.isEmpty { out.append("Masks") }
+        // Masks: the brush, gradients and colour ranges render here; the models' masks, and a layer's curve, mixer,
+        // range, edge and detail, not yet.
+        let layers = t["masks"]?.array ?? []
+        func any(_ test: (JSONValue) -> Bool) -> Bool { layers.contains(where: test) }
+        func set(_ v: JSONValue?) -> Bool { v.map { !$0.isNull } ?? false }
+        if any({ l in !["brush", "gradient", "color"].contains(l["mask"]?.string ?? "") || set(l["color"]?["within"]) }) {
+            out.append("Masks from models")
+        }
+        if any({ l in (l["curve"]?.array?.count ?? 0) > 0 && l["curve"] != .array([.array([.number(0), .number(0)]), .array([.number(1), .number(1)])]) }) {
+            out.append("Mask curve")
+        }
+        // A mixer moves something only where one of its numbers isn't zero.
+        func moves(_ v: JSONValue?) -> Bool {
+            switch v {
+            case .number(let n)?: n != 0
+            case .object(let o)?: o.values.contains { moves($0) }
+            case .array(let a)?: a.contains { moves($0) }
+            default: false
+            }
+        }
+        if any({ moves($0["mixer"]) }) { out.append("Mask colour mixer") }
+        if any({ set($0["range"]) }) { out.append("Mask range") }
+        if any({ set($0["edge"]) }) { out.append("Mask edge") }
+        if any({ nonZero($0["sharpness"]) || nonZero($0["noise"]) }) { out.append("Mask detail") }
         if let f = t["film"]?.object, let stock = f["stock"]?.string, !stock.isEmpty { out.append("Film stock") }
         if let f = t["film"]?.object, nonZero(f["halation"]) { out.append("Halation") }
         if t["mixer"]?["scene"]?.bool == true { out.append("Mixer on the scene's light") }
