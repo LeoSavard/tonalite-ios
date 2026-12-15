@@ -58,6 +58,15 @@ them in Documents/Clips/edits.json, and applied by `StorylineComposition` wherev
   The tests: a pan with a shake of ±1 % every other frame steadies to within 0.2 % a frame of the pan; Vision's sign
   checked on a picture moved 10 and 6 pixels. The clip editor says which way a clip was steadied.
 
+  *The crash of 2026-12-15.* The owner's app died twice steadying a take, and the phone kept no report. Found with
+  `TonaliteCrawl/SteadyOnPhone.swift` (the app launched with `-steady.log YES` keeps a diary of the measure with its
+  memory in Documents/steady-log.txt; `TONALITE_PHONE_STEADY=picture` asks for the picture measured even where the
+  take has its motion): each frame's buffer and Core Image's and Vision's objects are autoreleased and, in the
+  measure's task, lived until it returned: 3 MB a frame at 1024 wide (143 → 1475 MB over the take's 434 frames,
+  8 s on the iPhone 17 Pro); read full size, as then, 51 MB a frame, past the app's 3.4 GB in about 65 frames,
+  two seconds in. Now each frame is let go before the next (an autorelease pool a frame). The owner's two takes of
+  2026-12-13 also had no `stats.json` (below), so they took this path at all; by the motion they steady in 0.1 s.
+
 ### Steadying by the phone's motion
 
 The owner (2026-12-13): "integrating the motion.csv into the stabilisation algorithm". Tonalité's camera writes,

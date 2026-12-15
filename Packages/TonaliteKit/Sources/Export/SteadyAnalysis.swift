@@ -50,22 +50,27 @@ public enum SteadyAnalysis {
         var times: [Double] = []
         var motion: [(Double, Double)] = []
         var previous: CGImage?
+        // Each frame's objects let go before the next: the frame's buffer, Core Image's and Vision's are autoreleased,
+        // and on the phone they lived until this returned (2026-12-15: 3 MB a frame at 1024 wide; 51 MB a frame when
+        // the frames were read full size, which killed the app on a 434-frame take, two seconds in, no report kept).
         while let sample = output.copyNextSampleBuffer() {
-            guard let buffer = CMSampleBufferGetImageBuffer(sample) else { continue }
-            let time = CMSampleBufferGetPresentationTimeStamp(sample).seconds
-            let image = CIImage(cvPixelBuffer: buffer)
-            let scale = Double(width) / image.extent.width
-            guard let small = context.createCGImage(image.transformed(by: CGAffineTransform(scaleX: scale, y: scale)),
-                                                    from: CGRect(x: 0, y: 0, width: Double(width),
-                                                                 height: (image.extent.height * scale).rounded(.down))) else { continue }
-            if let previous {
-                motion.append(moved(from: previous, to: small))
-            } else {
-                motion.append((0, 0))
+            autoreleasepool {
+                guard let buffer = CMSampleBufferGetImageBuffer(sample) else { return }
+                let time = CMSampleBufferGetPresentationTimeStamp(sample).seconds
+                let image = CIImage(cvPixelBuffer: buffer)
+                let scale = Double(width) / image.extent.width
+                guard let small = context.createCGImage(image.transformed(by: CGAffineTransform(scaleX: scale, y: scale)),
+                                                        from: CGRect(x: 0, y: 0, width: Double(width),
+                                                                     height: (image.extent.height * scale).rounded(.down))) else { return }
+                if let previous {
+                    motion.append(moved(from: previous, to: small))
+                } else {
+                    motion.append((0, 0))
+                }
+                times.append(time)
+                previous = small
+                if duration > 0 { progress(min(1, time / duration)) }
             }
-            times.append(time)
-            previous = small
-            if duration > 0 { progress(min(1, time / duration)) }
         }
         if reader.status == .failed { throw reader.error ?? Failure.unreadable }
         return Steadying.from(times: times, motion: motion)
