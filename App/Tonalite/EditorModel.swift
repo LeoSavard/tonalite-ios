@@ -773,7 +773,7 @@ final class EditorModel {
             do {
                 let session = try await PhotoLibrary.beginEditing(localIdentifier: id, format: Self.format)
                 let original = try await PhotoLibrary.original(localIdentifier: id)
-                let photos = storedRecipe(session)
+                let photos = storedRecipe(session, key: id)
                 let toneMap = toneMapToOpen(key: id, photos: photos)
                 let decoded = try await Task.detached(priority: .userInitiated) {
                     try decoder.decode(original.url, maxDimension: longEdge, toneMap: toneMap)
@@ -1236,17 +1236,32 @@ final class EditorModel {
         session = try? await PhotoLibrary.beginEditing(localIdentifier: photoID, format: Self.format)
     }
 
-    private func storedRecipe(_ session: PhotoEditSession) -> EditRecipe {
+    private func storedRecipe(_ session: PhotoEditSession, key: String) -> EditRecipe {
         if let data = session.storedEdit {
             do {
                 return try EditRecipe.decoded(data)
             } catch {
                 notice = "\(error) Saving will replace it."
             }
-        } else if session.hasForeignEdit {
-            notice = "This photo was edited in another app. Tonalité starts from the original; saving replaces that edit."
+        } else if session.hasForeignEdit, !Self.noticedForeign(key) {
+            // Said once a photo: it opened ten times with the same words (the owner, 2026-12-15). A Portrait's
+            // only edit is the Camera's depth effect, which Tonalité's original is without.
+            notice = session.isDepthEffect
+                ? "This is a Portrait: Tonalité starts from the picture before the Camera’s depth effect, and saving replaces that effect."
+                : "This photo was edited in another app. Tonalité starts from the original; saving replaces that edit."
+            Self.setNoticedForeign(key)
         }
         return EditRecipe()
+    }
+
+    private static let noticedForeignKey = "noticedForeignEdit"
+    private static func noticedForeign(_ key: String) -> Bool {
+        (UserDefaults.standard.stringArray(forKey: noticedForeignKey) ?? []).contains(key)
+    }
+    private static func setNoticedForeign(_ key: String) {
+        var keys = UserDefaults.standard.stringArray(forKey: noticedForeignKey) ?? []
+        keys.append(key)
+        UserDefaults.standard.set(Array(keys.suffix(500)), forKey: noticedForeignKey)
     }
 
     private func close() {
