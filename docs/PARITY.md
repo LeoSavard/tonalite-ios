@@ -51,6 +51,7 @@ ported"), and the phone's own camera, photo mode and guided panorama, which the 
 |---|---|---|---|
 | Pairing, capabilities, unpairing | #37 | Done (`YourServer`, `Server`) | The `video` capability in `Capabilities` (SERVER-OFFLOAD.md, "Capabilities"). |
 | Footage: a take's files into the videos folder | #38, #41 | Done (`FootageQueue`, Takes) | — |
+| The room left for footage (`footage.space`; a `507` past it) | e35d8cc (2026-12-15) | Done: shown under Send in Takes; a take or Send all larger than it refused before sending | — |
 | A take developed on the server | #47 | — | ONE-APP.md step 8: Settings → Develop (on this phone, on my server, or ask); progress; Save to Photos from the server's movie. |
 | A clip rendered through its edit | #46 | — | SERVER-OFFLOAD.md, "In the app": Render on your server, the edit translated, the job polled, the file brought back in the background. |
 | A timeline exported on the server | planned (`timelines/export`) | — | The project as the phone keeps it, sent; the export brought back. |

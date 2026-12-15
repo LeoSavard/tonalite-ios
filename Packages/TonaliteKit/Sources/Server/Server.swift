@@ -90,11 +90,33 @@ public struct Capabilities: Codable, Equatable, Sendable {
         public let limit: Int64?
         /// The size of the pieces a file is sent in, in bytes.
         public let piece: Int64?
+        /// The room left for footage (tonality-editor's video-prores-raw e35d8cc, 2026-12-15); missing from an
+        /// older server.
+        public let space: Space?
+
+        /// Bytes. `free`: the disk's room less the server's reserve. `quota`: the phone's footage allowance
+        /// (`[devices] videos_quota`; 0 means none but the disk's). `used`: what the phone's takes hold there, with
+        /// uploads still arriving. `left`: what can still be sent, the lesser of the two.
+        public struct Space: Codable, Equatable, Sendable {
+            public let free: Int64
+            public let quota: Int64
+            public let used: Int64
+            public let left: Int64
+
+            public init(free: Int64, quota: Int64, used: Int64, left: Int64) {
+                self.free = free
+                self.quota = quota
+                self.used = used
+                self.left = left
+            }
+        }
     }
 
     public func has(_ module: String) -> Bool { modules.contains(module) }
     /// The server takes footage.
     public var takesFootage: Bool { footage?.videos == true }
+    /// The room left for footage on the server, in bytes; nil where the server doesn't say.
+    public var footageLeft: Int64? { footage?.space?.left }
 }
 
 /// A paired device's token and who it is, as `POST /api/device/pair` answers.

@@ -79,6 +79,15 @@ Later: `POST …/loupe` for the phone's loupe at 1:1, and exports (DEVICES.md st
 
 ### Capabilities
 
+**The room for footage** (tonality-editor's video-prores-raw e35d8cc, on the owner's server since 2026-12-15):
+`footage` gains `space: { free, quota, used, left }`, in bytes, missing from an older server. `free` is the disk's
+room less the server's reserve; `quota` this phone's footage allowance (`[devices] videos_quota`; 0 means none but
+the disk's); `used` what its takes hold there, with uploads still arriving; `left` what can still be sent, the lesser
+of the two. `POST /api/device/footage/uploads` answers `507` for a file that would go past it, before anything is
+sent. The phone (`Capabilities.footageLeft`; `TakesModel.noRoom`) shows the room under Send in Takes, refuses a take,
+or Send all, larger than it before sending (the message says what is needed and what is left), and asks the
+capabilities again after each send. The owner, 2026-12-15: the space shown somewhere obvious.
+
 `GET /api/device/capabilities` gains `video`, missing from a server older than #46 and `null` on a server built
 without module `video`:
 

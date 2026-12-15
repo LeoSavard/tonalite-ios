@@ -237,17 +237,19 @@ private struct TakeOnDisk {
     {"server":"tonality","version":"0.1.3","modules":["devices"],
      "device":{"id":"d1","name":"iPhone","grants":["helper"]},
      "limits":{"upload":536870912,"device":8589934592,"keepDays":7},
-     "footage":{"videos":true,"limit":274877906944,"piece":67108864}}
+     "footage":{"videos":true,"limit":274877906944,"piece":67108864,
+                "space":{"free":500000000000,"quota":100000000000,"used":25000000000,"left":75000000000}}}
     """#.utf8))
     #expect(with.takesFootage)
     #expect(with.footage?.limit == 256 << 30 && with.footage?.piece == 64 << 20)
+    #expect(with.footageLeft == 75_000_000_000 && with.footage?.space?.quota == 100_000_000_000)
     let without = try JSONDecoder().decode(Capabilities.self, from: Data(#"""
     {"server":"tonality","version":"0.1.3","modules":["devices"],
      "device":{"id":"d1","name":"iPhone","grants":["helper"]},
      "limits":{"upload":536870912,"device":8589934592,"keepDays":7},
      "footage":{"videos":false}}
     """#.utf8))
-    #expect(!without.takesFootage && without.footage?.limit == nil)
+    #expect(!without.takesFootage && without.footage?.limit == nil && without.footageLeft == nil)
     let older = try JSONDecoder().decode(Capabilities.self, from: Data(#"""
     {"server":"tonality","version":"0.1.2","modules":[],"device":{"id":"d1","name":"iPhone","grants":["helper"]},
      "limits":{"upload":536870912,"device":8589934592,"keepDays":7}}

@@ -209,6 +209,22 @@ final class TakesModel {
             .reduce(0) { $0 + $1.bytes - $1.films.reduce(0) { $0 + Self.size($1) } }
     }
 
+    /// The room left for footage on your server, as its capabilities last said; nil where it doesn't say.
+    var roomOnServer: Int64? {
+        if case .ready(let c) = YourServer.shared.state { c.footageLeft } else { nil }
+    }
+
+    /// Why `chosen` can't go now for want of room on the server (the server would answer 507 to the first file
+    /// past the allowance; this says so before anything is sent), else nil.
+    func noRoom(for chosen: [Take]) -> String? {
+        guard let left = roomOnServer else { return nil }
+        let needed = toSend(chosen)
+        guard needed > left else { return nil }
+        let f = { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) }
+        return (chosen.count == 1 ? "This take needs \(f(needed))" : "These takes need \(f(needed))")
+            + ", and your server has \(f(left)) left for footage. Free some room there, or raise this phone’s allowance in its Settings → Devices."
+    }
+
     nonisolated private static func size(_ url: URL) -> Int64 {
         ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber)?.int64Value ?? 0
     }
@@ -234,6 +250,10 @@ final class TakesModel {
         guard !sending else { return }
         guard paired != nil else {
             notice = "Pair a server first: Settings → Your server."
+            return
+        }
+        if let why = noRoom(for: chosen ?? takes) {
+            if asked { notice = why }
             return
         }
         for t in chosen ?? takes { await queue.add(t.folder) }
@@ -302,9 +322,10 @@ final class TakesModel {
             }
         } catch {
             notice = "Your server no longer knows this phone: pair it again in Settings → Your server."
-            await YourServer.shared.refresh()
         }
         await readMarks()
+        // The room left on the server changed with what was sent (or what it refused).
+        await YourServer.shared.refresh()
     }
 
     /// Frees the phone's copies of what the server has checked; the take stays listed, its movie on the server.
@@ -438,6 +459,7 @@ struct TakesView: View {
     }
 
     private func sendAll() {
+        if let why = model.noRoom(for: model.takes) { model.notice = why; return }
         if !Conditions.shared.onWiFi { mobileData = model.toSend(model.takes); return }
         Task { await model.send() }
     }
@@ -472,6 +494,11 @@ private struct ServerSection: View {
                         .disabled(model.takes.isEmpty)
                         .accessibilityIdentifier("takes.send")
                 }
+                if let left = c.footageLeft {
+                    LabeledContent("Room for footage there", value: ByteCountFormatter.string(fromByteCount: left, countStyle: .file))
+                        .font(.footnote).foregroundStyle(Color.fg2)
+                        .accessibilityIdentifier("takes.room")
+                }
             case .ready:
                 Text("Your server doesn’t take footage: turn on its videos folder ([devices] videos) to send takes to it.")
                     .foregroundStyle(Color.fg2)
@@ -484,9 +511,10 @@ private struct ServerSection: View {
             Text("Your server")
         } footer: {
             if case .ready(let c) = server.state, c.takesFootage {
-                Text(SendRules.saved.automatic
+                Text((SendRules.saved.automatic
                      ? "Takes go by themselves \(SendRules.saved.when.label) (Settings → Camera). Each goes into the server’s videos folder, by day, checked file by file against the phone’s."
                      : "Each take goes into the server’s videos folder, by day, checked file by file against the phone’s. A send you start goes on when you leave the app, while iOS allows; one that stops goes on from where it was.")
+                     + (c.footage?.space.map { $0.quota > 0 ? " The room is this phone’s allowance there, less what its takes hold." : " The room is the server’s disk, less what it keeps in reserve." } ?? ""))
             }
         }
         .task(id: server.pairing?.deviceId) { if server.pairing != nil { await server.refresh() } }
@@ -579,10 +607,16 @@ struct TakeView: View {
                 }
                 Section {
                     if case .ready(let c) = server.state, c.takesFootage, !model.sending, model.standing(take) != "Phone and server", model.standing(take) != "Server" {
+                        let noRoom = model.noRoom(for: [take])
                         Button("Send to your server") {
                             if Conditions.shared.onWiFi { Task { await model.send([take]) } } else { mobileData = model.toSend([take]) }
                         }
+                        .disabled(noRoom != nil)
                         .accessibilityIdentifier("take.send")
+                        if let noRoom {
+                            Text(noRoom).font(.footnote).foregroundStyle(Color.warning)
+                                .accessibilityIdentifier("take.noRoom")
+                        }
                     }
                     if model.canFree(take) {
                         Button("Free up space") { freeing = true }
