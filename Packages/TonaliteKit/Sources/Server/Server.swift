@@ -95,7 +95,8 @@ public struct Capabilities: Codable, Equatable, Sendable {
         public let space: Space?
 
         /// Bytes. `free`: the disk's room less the server's reserve. `quota`: the server's allowance for every
-        /// phone's footage (`[devices] videos_quota` in its configuration file; 0 means none but the disk's).
+        /// phone's footage (its administrator sets it in the web's Settings → Devices, over `[devices] videos_quota`
+        /// in the configuration file; 0 means none but the disk's).
         /// `used`: what the phones' takes hold there, with uploads still arriving. `left`: what can still be sent,
         /// the lesser of the two.
         public struct Space: Codable, Equatable, Sendable {
