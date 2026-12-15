@@ -276,18 +276,21 @@ struct ConflictSheet: View {
         }
     }
 
-    /// A setting's name from its path: the last part, as words (`tone.whiteEv` → "White ev", `mixer.orange.saturation`
-    /// → "Orange saturation").
+    /// A setting's name from its path, as the server groups them (a whole setting such as `whiteBalance`, or a leaf
+    /// such as `exposure.ev` or `mixer.orange.saturation`): every part as words, a trailing "ev" dropped
+    /// ("Exposure", "Mixer orange saturation", "White balance", "Tone white").
     static func label(_ path: String) -> String {
-        let parts = path.split(separator: ".").map(String.init).dropFirst()
-        let words = (parts.isEmpty ? [String(path.split(separator: ".").last ?? "")] : Array(parts))
+        var parts = path.split(separator: ".").map(String.init)
+        if parts.count > 1, parts.last == "ev" { parts.removeLast() }
+        let words = parts
             .map { part in
                 part.reduce(into: "") { out, ch in
                     if ch.isUppercase { out += " " + ch.lowercased() } else { out.append(ch) }
                 }
             }
             .joined(separator: " ")
-        return words.prefix(1).uppercased() + words.dropFirst()
+        let trimmed = words.hasSuffix(" ev") ? String(words.dropLast(3)) : words
+        return trimmed.prefix(1).uppercased() + trimmed.dropFirst()
     }
 
     /// A value as a short line: a number to two decimals, a word, a list or an object by its size, nothing as "Off".

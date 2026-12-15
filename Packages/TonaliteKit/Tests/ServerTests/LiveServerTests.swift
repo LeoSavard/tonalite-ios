@@ -166,3 +166,59 @@ struct LiveLibraryTests {
         #expect(recent.contains { $0.assetKey == key })
     }
 }
+
+/// The merge rule, live (docs/SYNC.md, "The owner's calls"; the server's `PUT …/edit` with `merged` and `conflict`):
+/// two saves from one base that set exposure two ways conflict on `exposure.ev` alone, and the resolution lands as a
+/// merge. The photo's edit ends as it began; the versions stay in its history.
+@Suite("The merge rule, live", .serialized)
+struct LiveMergeTests {
+    @Test("Two saves of exposure from one base conflict; the resolution merges and restores the edit")
+    func conflictAndResolution() async throws {
+        guard let live = Live.fromEnvironment else { return }
+        let client = ServerClient()
+        let capabilities = try await client.capabilities(server: live.server, token: live.token)
+        guard capabilities.device.grants.contains(libraryGrant) else {
+            print("  library mode: the server hasn't granted it to this device; skipped")
+            return
+        }
+        let roots = try await client.folders(server: live.server, token: live.token)
+        guard let root = roots.first else { return }
+        var dir = ""
+        var found: String?
+        for _ in 0..<4 {
+            let listing = try await client.list(server: live.server, token: live.token, root: root.index, dir: dir)
+            if let file = listing.files.first { found = (dir.isEmpty ? "" : dir + "/") + file.name; break }
+            guard let next = listing.folders.first else { break }
+            dir = dir.isEmpty ? next : dir + "/" + next
+        }
+        guard let path = found else { print("  no photo under \(root.name)"); return }
+        let key = try await client.open(server: live.server, token: live.token, root: root.index, path: path)
+        let start = try await client.edit(server: live.server, token: live.token, key: key)
+        let base = start.head
+        let ev = start.edit.value(at: "exposure.ev")?.number ?? 0
+        print("  \(path): head \(base), exposure \(ev)")
+        // A: +1 from the base.
+        let a = try await client.save(
+            server: live.server, token: live.token, key: key, edit: start.edit.setting("exposure.ev", to: .number(ev + 1)),
+            base: base, checkpoint: false, session: "live-a")
+        #expect(a.conflict == nil && a.head != base)
+        // B: −1 from the same base, another session: the same setting set two ways.
+        let b = try await client.save(
+            server: live.server, token: live.token, key: key, edit: start.edit.setting("exposure.ev", to: .number(ev - 1)),
+            base: base, checkpoint: false, session: "live-b")
+        let conflict = try #require(b.conflict, "the second save should conflict")
+        print("  conflict on \(conflict.settings.map(\.path)); theirs \(conflict.theirs), yours \(conflict.yours)")
+        #expect(b.forked && conflict.theirs == a.head && conflict.yours == b.head)
+        #expect(conflict.settings.map(\.path) == ["exposure.ev"])
+        #expect(conflict.settings.first?.theirs?.number == ev + 1 && conflict.settings.first?.yours?.number == ev - 1)
+        // Resolved: the exposure as it was, on top of theirs.
+        let theirs = try await client.history(server: live.server, token: live.token, key: key).nodes.first { $0.id == conflict.theirs }?.edit ?? a.edit
+        let resolved = ServerEdit.resolved(theirs: theirs, conflict: conflict, yours: []).setting("exposure.ev", to: ev == 0 ? nil : .number(ev))
+        let r = try await client.save(
+            server: live.server, token: live.token, key: key, edit: resolved, base: conflict.theirs, checkpoint: false,
+            session: "live-b", resolves: conflict.yours)
+        print("  resolved: merged \(r.merged?.from ?? []), head \(r.head), exposure \(r.edit.value(at: "exposure.ev")?.number ?? 0)")
+        #expect(r.conflict == nil && r.merged?.from == [conflict.theirs, conflict.yours])
+        #expect((r.edit.value(at: "exposure.ev")?.number ?? 0) == ev)
+    }
+}
