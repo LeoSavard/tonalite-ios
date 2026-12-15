@@ -107,8 +107,8 @@ week or more.
 
 Library mode, step 10's server half, came forward on 2026-12-14 at the owner's ask ("edit on proxies for files that
 are on the server; same for the web app"): the phone's half is built (the table above), the server's is asked.
-The owner's "same for the web app" is read as the web's video editor on clip proxies (ONE-SERVER.md step 10), since
-the web already edits its photos on proxies; the owner may correct that.
+The owner's "same for the web app" means the web's video editor on clip proxies (ONE-SERVER.md step 10; confirmed
+2026-12-15), since the web already edits its photos on proxies; that is the server side's step.
 
 Steps 3 to 5, 8 and 9 need nothing but the phone and the server's test cases. The server's parts of 6, 7, 10 and 11
 wait on the server's own steps, named in each, and are built when the phone's part of that step is.
@@ -144,8 +144,8 @@ Not started: the owner's call on whether it comes before or after the steps abov
   screen is to show (SYNC.md step 3).
 - **Library mode's rest** (above; approved 2026-12-15, the server building the routes as proposed): exports of a
   server photo from the server, a 1:1 loupe, History's labels, deletions and checkouts sent up, the server's clips
-  on proxies, and the merge rule's per-setting conflict screen in place of "saved as a branch"; and whether "same
-  for the web app" meant the web's video editor on proxies.
+  on proxies, and the merge rule's per-setting conflict screen in place of "saved as a branch". ("Same for the web
+  app" is the web's video editor on clip proxies, confirmed 2026-12-15: the server's step.)
 - ~~**Order.**~~ Decided 2026-12-14: features first, one at a time; the server only inside a step that needs it
   (above).
 - **Soft proofing on a phone.** Step 14 is in only if wanted.
