@@ -544,7 +544,11 @@ final class Crawler {
             guard group.exists else { continue }
             let groupName = group.identifier
             step("\(name): \(groupName)") {
-                if !group.isSelected { group.tap() }
+                guard app.reachGroup(group) else {
+                    problem("\(name): \(groupName)", "tap", "\(groupName) could not be scrolled into the strip")
+                    return
+                }
+                if !group.isSelected { press(group) }
                 let tabIDs = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'tab.'"))
                     .allElementsBoundByIndex.map(\.identifier)
                 for tab in tabIDs.isEmpty ? [groupName] : tabIDs {
@@ -679,8 +683,9 @@ final class Crawler {
         let sheetTop = app.windows.firstMatch.frame.height * 0.45
         // By name, not by place: a tap can add or remove buttons, and their places with them.
         var labels: [String] = []
-        for b in app.buttons.allElementsBoundByIndex where b.exists && b.isHittable && b.isEnabled {
-            guard b.frame.minY > sheetTop, !b.identifier.hasPrefix("tab."), !b.identifier.hasPrefix("group.") else { continue }
+        // The strip's groups first: one scrolled out of the strip has no point to tap, and asking makes XCUITest fail.
+        for b in app.buttons.allElementsBoundByIndex where !b.identifier.hasPrefix("group.") && b.exists && b.isHittable && b.isEnabled {
+            guard b.frame.minY > sheetTop, !b.identifier.hasPrefix("tab.") else { continue }
             let label = b.label
             if !label.isEmpty, label.firstMatch(of: danger) == nil, !labels.contains(label) { labels.append(label) }
         }

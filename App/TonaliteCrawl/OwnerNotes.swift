@@ -35,6 +35,7 @@ final class OwnerNotes: XCTestCase {
     @MainActor
     private func show(_ group: String, in app: XCUIApplication) {
         let button = app.buttons["group.\(group)"]
+        XCTAssertTrue(app.reachGroup(button), "\(group) could not be scrolled into the strip")
         if !button.isSelected { button.tap() }
     }
 
@@ -311,11 +312,16 @@ final class OwnerNotes: XCTestCase {
             }
         }
         let app2 = try open()
-        // Upright, the tool strip's row sits against the left edge.
-        XCTAssertTrue(app2.buttons["group.rendering"].waitForExistence(timeout: 10))
-        XCTAssertLessThan(app2.buttons["group.rendering"].frame.minX, 1, "left-handed, the row starts at the left edge")
-        XCTAssertLessThan(
-            app2.buttons["group.history"].frame.maxX, app2.windows.firstMatch.frame.maxX - 40, "and leaves the right")
+        // Upright, the tool strip's row sits against the left edge: a row that fits leaves the right, a longer one
+        // (eight groups are wider than a phone held upright) scrolls from its first group.
+        let first = app2.buttons["group.\(ToolGroups.first)"]
+        XCTAssertTrue(first.waitForExistence(timeout: 10))
+        XCTAssertLessThan(first.frame.minX, 1, "left-handed, the row starts at the left edge")
+        let last = app2.buttons["group.\(ToolGroups.last)"]
+        let width = app2.windows.firstMatch.frame.maxX
+        if last.frame.maxX - first.frame.minX < width {
+            XCTAssertLessThan(last.frame.maxX, width - 40, "and leaves the right")
+        }
         shot("left-handed, upright")
         XCUIDevice.shared.orientation = .landscapeLeft
         RunLoop.current.run(until: Date().addingTimeInterval(2))
