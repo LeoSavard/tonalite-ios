@@ -204,3 +204,102 @@ struct ServerFolderView: View {
         }
     }
 }
+
+// MARK: - A conflict
+
+/// A save the server could not merge: each setting both sides set, with its value before, theirs and yours, and
+/// which to keep (the owner's rule, docs/SYNC.md: a per-setting diff for the person, never a machine's choice).
+struct ConflictSheet: View {
+    let conflict: ServerEditState.Conflict
+    let model: EditorModel
+    @Environment(\.dismiss) private var dismiss
+    /// The settings kept from this phone's side; the rest are theirs.
+    @State private var yours: Set<String>
+
+    init(conflict: ServerEditState.Conflict, model: EditorModel) {
+        self.conflict = conflict
+        self.model = model
+        _yours = State(initialValue: Set(conflict.settings.map(\.path)))
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    Text("This photo was edited elsewhere since you opened it, and these settings were set both ways. Choose which to keep for each; everything else is merged already.")
+                        .font(.footnote).foregroundStyle(Color.fg2)
+                }
+                ForEach(conflict.settings) { setting in
+                    Section(Self.label(setting.path)) {
+                        row("Before", setting.base, chosen: nil)
+                        row("Theirs", setting.theirs, chosen: !yours.contains(setting.path)) { yours.remove(setting.path) }
+                        row("Yours", setting.yours, chosen: yours.contains(setting.path)) { yours.insert(setting.path) }
+                    }
+                }
+            }
+            .navigationTitle("Edited both ways")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Later") { model.keepConflictLater(); dismiss() }
+                        .accessibilityHint("Keeps your version as a branch; the next save stays on it")
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Keep these") { model.resolveConflict(yours: yours); dismiss() }
+                        .accessibilityIdentifier("conflict.keep")
+                }
+            }
+        }
+        .tint(Color.pick)
+    }
+
+    @ViewBuilder private func row(_ side: String, _ value: JSONValue?, chosen: Bool?, choose: (() -> Void)? = nil) -> some View {
+        let text = Self.text(value)
+        if let choose {
+            Button(action: choose) {
+                HStack {
+                    Text(side).foregroundStyle(Color.fg)
+                    Spacer()
+                    Text(text).foregroundStyle(Color.fg2)
+                    Image(systemName: chosen == true ? "checkmark.circle.fill" : "circle").foregroundStyle(Color.pick)
+                }
+            }
+            .accessibilityLabel("\(side): \(text)")
+            .accessibilityAddTraits(chosen == true ? .isSelected : [])
+        } else {
+            HStack {
+                Text(side).foregroundStyle(Color.fg2)
+                Spacer()
+                Text(text).foregroundStyle(Color.fg2)
+            }
+            .accessibilityElement(children: .combine)
+        }
+    }
+
+    /// A setting's name from its path: the last part, as words (`tone.whiteEv` → "White ev", `mixer.orange.saturation`
+    /// → "Orange saturation").
+    static func label(_ path: String) -> String {
+        let parts = path.split(separator: ".").map(String.init).dropFirst()
+        let words = (parts.isEmpty ? [String(path.split(separator: ".").last ?? "")] : Array(parts))
+            .map { part in
+                part.reduce(into: "") { out, ch in
+                    if ch.isUppercase { out += " " + ch.lowercased() } else { out.append(ch) }
+                }
+            }
+            .joined(separator: " ")
+        return words.prefix(1).uppercased() + words.dropFirst()
+    }
+
+    /// A value as a short line: a number to two decimals, a word, a list or an object by its size, nothing as "Off".
+    static func text(_ value: JSONValue?) -> String {
+        guard let value else { return "Off" }
+        switch value {
+        case .null: return "Off"
+        case .bool(let b): return b ? "On" : "Off"
+        case .number(let n): return n == n.rounded() ? String(Int(n)) : String(format: "%.2f", n)
+        case .string(let s): return s
+        case .array(let a): return "\(a.count) points"
+        case .object(let o): return o.count == 1 ? "1 field" : "\(o.count) fields"
+        }
+    }
+}

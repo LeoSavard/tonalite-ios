@@ -72,6 +72,11 @@ struct ContentView: View {
         } message: {
             Text(model.notice ?? "")
         }
+        .sheet(isPresented: Binding(get: { model.conflict != nil }, set: { if !$0 { model.keepConflictLater() } })) {
+            if let conflict = model.conflict {
+                ConflictSheet(conflict: conflict, model: model).presentationDetents([.medium, .large])
+            }
+        }
         .sheet(isPresented: $exporting) {
             ExportSheet(model: model).presentationDetents([.large])
         }

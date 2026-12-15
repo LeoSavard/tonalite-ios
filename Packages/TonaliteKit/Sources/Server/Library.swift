@@ -102,18 +102,72 @@ public struct ServerProxy: Equatable, Sendable {
     }
 }
 
-/// A photo's edit as the server holds it (`GET …/edit`, and what a save answers).
+/// A photo's edit as the server holds it (`GET …/edit`, and what a save answers). A save on a base that was no
+/// longer the head is merged by the server, three-way against the common ancestor, field by field (the owner's
+/// rule, docs/SYNC.md): the answer then carries `merged` (settings touched on one side only, merged on their own)
+/// or `conflict` (the same setting set two ways: the person's to resolve).
 public struct ServerEditState: Codable, Equatable, Sendable {
+    /// A clean merge: `node` is the merge node, now the head, and `from` the two it joins (theirs, then yours).
+    public struct Merged: Codable, Equatable, Sendable {
+        public var node: ServerHistory.Node
+        public var from: [String]
+    }
+
+    /// Settings both sides set to different values. `head`, `etag` and `edit` are yours — the fork you are on —
+    /// until a `PUT` with `base: theirs` and `resolves: yours` settles it.
+    public struct Conflict: Codable, Equatable, Sendable {
+        public struct Setting: Codable, Equatable, Sendable, Identifiable {
+            /// The server's dotted path (`tone.exposure`).
+            public var path: String
+            /// Nil where that side has the setting at its default or absent.
+            public var base: JSONValue?
+            public var theirs: JSONValue?
+            public var yours: JSONValue?
+            public var id: String { path }
+
+            public init(path: String, base: JSONValue?, theirs: JSONValue?, yours: JSONValue?) {
+                self.path = path
+                self.base = base
+                self.theirs = theirs
+                self.yours = yours
+            }
+
+            enum CodingKeys: String, CodingKey { case path, base, theirs, yours }
+
+            public init(from decoder: Decoder) throws {
+                let c = try decoder.container(keyedBy: CodingKeys.self)
+                path = try c.decode(String.self, forKey: .path)
+                func side(_ k: CodingKeys) throws -> JSONValue? {
+                    let v = try c.decodeIfPresent(JSONValue.self, forKey: k)
+                    return v?.isNull == true ? nil : v
+                }
+                base = try side(.base)
+                theirs = try side(.theirs)
+                yours = try side(.yours)
+            }
+        }
+
+        /// The common ancestor.
+        public var base: String
+        /// The server's head.
+        public var theirs: String
+        /// The node your save made.
+        public var yours: String
+        public var settings: [Setting]
+    }
+
     public var edit: ServerEdit
     public var etag: String
     /// The history node the edit is.
     public var head: String
     public var readOnly: Bool
     public var writable: Bool
-    /// The save went on a base that was no longer the head: it became a branch, nothing was lost.
+    /// The save went on a base that was no longer the head and could not be merged: it is a branch, nothing lost.
     public var forked: Bool
+    public var merged: Merged?
+    public var conflict: Conflict?
 
-    enum CodingKeys: String, CodingKey { case edit, etag, head, readOnly, writable, forked }
+    enum CodingKeys: String, CodingKey { case edit, etag, head, readOnly, writable, forked, merged, conflict }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -123,6 +177,47 @@ public struct ServerEditState: Codable, Equatable, Sendable {
         readOnly = try c.decodeIfPresent(Bool.self, forKey: .readOnly) ?? false
         writable = try c.decodeIfPresent(Bool.self, forKey: .writable) ?? !readOnly
         forked = try c.decodeIfPresent(Bool.self, forKey: .forked) ?? false
+        merged = try c.decodeIfPresent(Merged.self, forKey: .merged)
+        conflict = try c.decodeIfPresent(Conflict.self, forKey: .conflict)
+    }
+}
+
+extension ServerEdit {
+    /// The value at a dotted path (`tone.exposure`), nil where absent.
+    public func value(at path: String) -> JSONValue? {
+        var v: JSONValue? = .object(tree)
+        for part in path.split(separator: ".") {
+            v = v?[String(part)]
+            if v == nil { return nil }
+        }
+        return v
+    }
+
+    /// The edit with `value` at a dotted path, objects made on the way; nil removes the setting (its default).
+    public func setting(_ path: String, to value: JSONValue?) -> ServerEdit {
+        let parts = path.split(separator: ".").map(String.init)
+        guard !parts.isEmpty else { return self }
+        func set(_ object: [String: JSONValue], _ i: Int) -> [String: JSONValue] {
+            var o = object
+            let key = parts[i]
+            if i == parts.count - 1 {
+                if let value { o[key] = value } else { o[key] = nil }
+            } else {
+                let inner = set(o[key]?.object ?? [:], i + 1)
+                o[key] = inner.isEmpty && value == nil ? nil : .object(inner)
+            }
+            return o
+        }
+        return ServerEdit(tree: set(tree, 0))
+    }
+
+    /// The conflict resolved: theirs, with each setting in `yours` taken from your side instead.
+    public static func resolved(theirs: ServerEdit, conflict: ServerEditState.Conflict, yours: Set<String>) -> ServerEdit {
+        var edit = theirs
+        for setting in conflict.settings where yours.contains(setting.path) {
+            edit = edit.setting(setting.path, to: setting.yours)
+        }
+        return edit
     }
 }
 
@@ -183,6 +278,8 @@ struct ServerSave: Encodable {
     var base: String
     var checkpoint: Bool
     var session: String?
+    /// Resolving a conflict: the node of yours this save settles, saved on top of theirs (`base`).
+    var resolves: String?
 }
 
 extension ServerClient {
@@ -253,12 +350,14 @@ extension ServerClient {
     /// Saves `edit` as a version after `base`. A base that is no longer the head forks (`forked` in the answer)
     /// rather than failing; a `checkpoint` folds into the checkpoint before it from the same `session`.
     public func save(
-        server: URL, token: String, key: String, edit: ServerEdit, base: String, checkpoint: Bool, session: String?
+        server: URL, token: String, key: String, edit: ServerEdit, base: String, checkpoint: Bool, session: String?,
+        resolves: String? = nil
     ) async throws -> ServerEditState {
         var request = libraryRequest(server, "assets/\(key)/edit", token: token)
         request.httpMethod = "PUT"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONEncoder().encode(ServerSave(edit: edit, base: base, checkpoint: checkpoint, session: session))
+        request.httpBody = try JSONEncoder().encode(
+            ServerSave(edit: edit, base: base, checkpoint: checkpoint, session: session, resolves: resolves))
         return try await decode(send(request))
     }
 }

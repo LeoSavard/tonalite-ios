@@ -62,6 +62,35 @@ struct LibraryTests {
         #expect(history.nodes[1].exported && !history.nodes[0].exported)
     }
 
+    @Test("A merged save and a conflict read, and a conflict resolves from theirs with the chosen settings of yours")
+    func mergeAndConflict() throws {
+        let merged = try JSONDecoder().decode(ServerEditState.self, from: Data("""
+        {"edit":{"processVersion":12,"exposure":{"ev":0.5},"tone":{"contrast":1.1}},"etag":"m","head":"n9","readOnly":false,"writable":true,"write":"sidecar","exports":[],
+         "merged":{"node":{"id":"n9","parent":"n7","etag":"m","created":"2026-12-15T10:00:00Z","kind":"save","label":"Merged","delta":{},"edit":{"processVersion":12},"exports":[]},"from":["n7","n8"]}}
+        """.utf8))
+        #expect(merged.merged?.from == ["n7", "n8"] && merged.conflict == nil && !merged.forked && merged.head == "n9")
+        let conflicted = try JSONDecoder().decode(ServerEditState.self, from: Data("""
+        {"edit":{"processVersion":12,"exposure":{"ev":1.0}},"etag":"y","head":"n8","readOnly":false,"writable":true,"write":"sidecar","exports":[],"forked":true,
+         "conflict":{"base":"n5","theirs":"n7","yours":"n8","settings":[
+            {"path":"exposure.ev","base":0,"theirs":0.5,"yours":1.0},
+            {"path":"tone.curve","base":null,"theirs":[[0,0],[1,1]],"yours":null}]}}
+        """.utf8))
+        let c = try #require(conflicted.conflict)
+        #expect(conflicted.forked && c.theirs == "n7" && c.yours == "n8" && c.settings.count == 2)
+        #expect(c.settings[1].base == nil && c.settings[1].yours == nil && c.settings[1].theirs?.array?.count == 2)
+        let theirs = ServerEdit(tree: ["processVersion": .number(12), "exposure": .object(["ev": .number(0.5)]), "tone": .object(["curve": .array([]), "contrast": .number(1.2)])])
+        // Exposure from yours, the curve from theirs.
+        let one = ServerEdit.resolved(theirs: theirs, conflict: c, yours: ["exposure.ev"])
+        #expect(one.value(at: "exposure.ev")?.number == 1.0 && one.value(at: "tone.curve") != nil && one.value(at: "tone.contrast")?.number == 1.2)
+        // Both from yours: the curve goes (yours has it at its default).
+        let both = ServerEdit.resolved(theirs: theirs, conflict: c, yours: ["exposure.ev", "tone.curve"])
+        #expect(both.value(at: "tone.curve") == nil && both.value(at: "tone.contrast")?.number == 1.2)
+        // A setting made where nothing was.
+        #expect(ServerEdit().setting("mixer.orange.saturation", to: .number(10)).value(at: "mixer.orange.saturation")?.number == 10)
+        let body = try JSONSerialization.jsonObject(with: JSONEncoder().encode(ServerSave(edit: both, base: "n7", checkpoint: false, session: "s", resolves: "n8"))) as? [String: Any]
+        #expect(body?["resolves"] as? String == "n8" && body?["base"] as? String == "n7")
+    }
+
     @Test("A proxy is read from its headers, and refused when they don't fit")
     func proxy() throws {
         let url = URL(string: "https://example.test/api/device/library/assets/abc/proxy")!

@@ -144,7 +144,8 @@ Not started: the owner's call on whether it comes before or after the steps abov
   screen is to show (SYNC.md step 3).
 - **Library mode's rest** (above; approved 2026-12-15, the server building the routes as proposed): exports of a
   server photo from the server, a 1:1 loupe, History's labels, deletions and checkouts sent up, the server's clips
-  on proxies, and the merge rule's per-setting conflict screen in place of "saved as a branch". ("Same for the web
+  on proxies; the merge rule's conflict screen is built on the phone (`ConflictSheet`) and waits for the server's
+  merge to be deployed. ("Same for the web
   app" is the web's video editor on clip proxies, confirmed 2026-12-15: the server's step.)
 - ~~**Order.**~~ Decided 2026-12-14: features first, one at a time; the server only inside a step that needs it
   (above).

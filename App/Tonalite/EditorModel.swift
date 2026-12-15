@@ -921,6 +921,70 @@ final class EditorModel {
     private let client = ServerClient()
 
     var isServerPhoto: Bool { serverPhoto != nil }
+    /// A save the server could not merge: the same settings set two ways, for the person to resolve
+    /// (`ConflictSheet`). Until then the edit is the fork the save made; nothing is lost.
+    private(set) var conflict: ServerEditState.Conflict?
+    /// Theirs, as the server holds it, for the resolution.
+    private var conflictTheirs: ServerEdit?
+
+    /// Resolves the conflict: theirs, with the settings in `yours` taken from this phone's side, saved on top of
+    /// theirs; the edit then is the resolution.
+    func resolveConflict(yours: Set<String>) {
+        guard let conflict, let theirs = conflictTheirs, let photo = serverPhoto,
+              let (server, token) = YourServer.shared.credentials
+        else { return }
+        self.conflict = nil
+        conflictTheirs = nil
+        let resolved = ServerEdit.resolved(theirs: theirs, conflict: conflict, yours: yours)
+        let (key, session, client) = (photo.key, editSession, client)
+        let previous = serverSaves
+        serverSaves = Task { [weak self] in
+            await previous?.value
+            do {
+                let state = try await client.save(
+                    server: server, token: token, key: key, edit: resolved, base: conflict.theirs, checkpoint: false,
+                    session: session, resolves: conflict.yours)
+                let history = try await client.history(server: server, token: token, key: key)
+                guard let self, self.serverPhoto?.key == key else { return }
+                self.took(state, history: history)
+                self.recipe = state.edit.recipe
+                self.committed = self.recipe
+            } catch {
+                guard let self, self.serverPhoto?.key == key else { return }
+                self.notice = "Couldn’t save the resolution to your server: \(error)"
+            }
+        }
+    }
+
+    /// Keeps the fork instead: the conflict is put away, the edit stays as it is, and the next save goes on it.
+    func keepConflictLater() {
+        conflict = nil
+        conflictTheirs = nil
+    }
+
+    /// A save's answer taken in: the server's head and history, and what it says of the save.
+    private func took(_ state: ServerEditState, history: ServerHistory) {
+        serverPhoto?.update(with: history)
+        serverPhoto?.head = state.head
+        serverPhoto?.etag = state.etag
+        if var edit {
+            edit.history = History(nodes: History(server: history).nodes, head: state.head)
+            edit.draft = nil
+            self.edit = edit
+        }
+        if let conflict = state.conflict {
+            self.conflict = conflict
+            conflictTheirs = serverPhoto?.trees[conflict.theirs]
+            if conflictTheirs == nil {
+                // The server's head as the history has it.
+                conflictTheirs = history.nodes.first { $0.id == conflict.theirs }?.edit
+            }
+        } else if state.merged != nil {
+            notice = "Merged with a save made elsewhere since you opened the photo: the settings each side changed are both kept."
+        } else if state.forked {
+            notice = "Saved as a new branch: the photo had been edited elsewhere since you opened it."
+        }
+    }
 
     /// Opens a photo on the server (library mode): developed here from the server's proxy, its history the server's.
     /// `fileName` when known (Recent); else the server's.
@@ -981,17 +1045,7 @@ final class EditorModel {
                     server: server, token: token, key: key, edit: tree, base: base, checkpoint: checkpoint, session: session)
                 let history = try await client.history(server: server, token: token, key: key)
                 guard let self, self.serverPhoto?.key == key else { return }
-                self.serverPhoto?.update(with: history)
-                self.serverPhoto?.head = state.head
-                self.serverPhoto?.etag = state.etag
-                if var edit = self.edit {
-                    edit.history = History(nodes: History(server: history).nodes, head: state.head)
-                    edit.draft = nil
-                    self.edit = edit
-                }
-                if state.forked {
-                    self.notice = "Saved as a new branch: the photo had been edited elsewhere since you opened it."
-                }
+                self.took(state, history: history)
             } catch {
                 guard let self, self.serverPhoto?.key == key else { return }
                 self.notice = "Couldn’t save to your server: \(error)"
@@ -1214,6 +1268,8 @@ final class EditorModel {
         sourceURL = nil
         serverPhoto = nil
         pendingServerHistory = nil
+        conflict = nil
+        conflictTheirs = nil
         carriesToneMap = false
         shownLongEdge = 0
         if let original { try? FileManager.default.removeItem(at: original.url) }
