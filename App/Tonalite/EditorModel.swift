@@ -139,11 +139,15 @@ final class EditorModel {
         return SIMD2(Int(s.width), Int(s.height))
     }
 
-    private func frame(of g: Geometry) -> Geometry.Frame? { pictureSize.map { g.frame($0) } }
+    /// The picture's outline in crop coordinates. Not `Geometry.frame`, whose auto crop is a search of thousands of
+    /// steps: a crop drag asks for this up to twenty times a touch (the owner, 2026-12-15: a corner stuttered).
+    private func quad(of g: Geometry) -> [SIMD2<Double>]? {
+        pictureSize.map { g.quad(Double($0.x) / Double(max(1, $0.y))) }
+    }
 
     /// What the crop tool shows: everything the straightened picture covers, and the crop with it.
     private func cropView(_ g: Geometry) -> Geometry {
-        guard let b = frame(of: g)?.bounds else { return g }
+        guard let b = quad(of: g).map(Geometry.bounds) else { return g }
         var shown = g
         shown.crop = Crop(
             left: min(b.left, g.crop.left), top: min(b.top, g.crop.top), right: max(b.right, g.crop.right),
@@ -184,7 +188,7 @@ final class EditorModel {
     /// Whether a crop drawn on the screen lies inside the convex outline the picture makes after straightening and
     /// keystone.
     func cropFits(_ r: [Double]) -> Bool {
-        guard let quad = frame(of: recipe.geometry ?? Geometry())?.quad else { return false }
+        guard let quad = quad(of: recipe.geometry ?? Geometry()) else { return false }
         return cropFromScreen(r).corners.allSatisfy { Geometry.inside(quad, $0) }
     }
 
