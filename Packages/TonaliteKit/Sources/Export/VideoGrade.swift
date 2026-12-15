@@ -150,8 +150,14 @@ public final class GradeCompositor: NSObject, AVVideoCompositing, @unchecked Sen
                 return
             }
             do {
-                // The steadying (in the stored picture, as it was measured), the source's own rotation, then the grade.
+                // The frame no larger than the output needs (the viewer renders at half size: a 4216 × 3016 take's
+                // frame would otherwise be graded whole, two 102 MB textures a frame, 2026-12-15), then the steadying
+                // (in the stored picture, as it was measured), the source's own rotation, then the grade.
                 var image = CIImage(cvPixelBuffer: frame)
+                let size = request.renderContext.size, e = image.extent
+                let fit = min(max(size.width, size.height) / max(e.width, e.height), 1)
+                if fit < 1 { image = image.transformed(by: CGAffineTransform(scaleX: fit, y: fit)) }
+                if Self.diary { Self.note("frame \(Int(e.width))×\(Int(e.height)) → ×\(String(format: "%.2f", fit)) at \(String(format: "%.2f", request.compositionTime.seconds)) s") }
                 if let steady = instruction.steady {
                     let t = (request.compositionTime - instruction.timeRange.start).seconds + instruction.clipStart
                     image = Self.steadied(image, steady, at: t)
@@ -161,11 +167,26 @@ public final class GradeCompositor: NSObject, AVVideoCompositing, @unchecked Sen
                 }
                 if let recipe = instruction.recipe { image = try grader.graded(image, recipe: recipe) }
                 grader.write(image, to: out)
+                if Self.diary { Self.note("written") }
                 request.finish(withComposedVideoFrame: out)
             } catch {
                 request.finish(with: error)
             }
         }
+    }
+
+    /// A line on the app's console for each frame, with its memory, when the app runs with `-steady.log YES`
+    /// (tonalite-ios's clip editor keeps a diary then; a kill by the system leaves the phone no report, 2026-12-15).
+    static let diary = UserDefaults.standard.bool(forKey: "steady.log")
+
+    static func note(_ what: String) {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+        let kr = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) }
+        }
+        let footprint = kr == KERN_SUCCESS ? Double(info.phys_footprint) / 1e6 : -1
+        print(String(format: "grade: footprint %5.0f MB  %@", footprint, what))
     }
 
     /// `image` steadied at `time`: turned by the steadying's homography (by the phone's motion), or shifted and
