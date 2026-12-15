@@ -182,10 +182,10 @@ public struct StorylineComposition {
             pump.finish = { error in
                 if let error { done.resume(throwing: error) } else { done.resume() }
             }
-            pump.run(videoIn, videoOut, reader: reader) { seconds in
+            pump.run(videoIn, videoOut, reader: reader, writer: writer) { seconds in
                 if duration > 0 { progress(min(seconds / duration, 1)) }
             }
-            if let audioIn, let audioOut { pump.run(audioIn, audioOut, reader: reader) { _ in } }
+            if let audioIn, let audioOut { pump.run(audioIn, audioOut, reader: reader, writer: writer) { _ in } }
         }
         if reader.status == .failed { throw reader.error ?? Failure.empty }
         await writer.finishWriting()
@@ -202,7 +202,7 @@ public struct StorylineComposition {
         private let lock = NSLock()
         private let queue = DispatchQueue(label: "storyline.export")
 
-        func run(_ input: AVAssetWriterInput, _ output: AVAssetReaderOutput, reader: AVAssetReader,
+        func run(_ input: AVAssetWriterInput, _ output: AVAssetReaderOutput, reader: AVAssetReader, writer: AVAssetWriter,
                  progress: @escaping @Sendable (Double) -> Void) {
             lock.lock()
             running += 1
@@ -211,7 +211,13 @@ public struct StorylineComposition {
                 while input.isReadyForMoreMediaData {
                     if let sample = output.copyNextSampleBuffer() {
                         if !input.append(sample) {
-                            end(Failure.write("the writer refused a sample"))
+                            // The writer's own error says why (an encoder that failed, a disk that is full).
+                            let why = writer.error.map { error -> String in
+                                let ns = error as NSError
+                                let under = (ns.userInfo[NSUnderlyingErrorKey] as? NSError).map { " (\($0.domain) \($0.code))" } ?? ""
+                                return ": \(ns.localizedDescription) [\(ns.domain) \(ns.code)]\(under)"
+                            } ?? ""
+                            end(Failure.write("the writer refused a sample\(why)"))
                             return
                         }
                         progress(CMSampleBufferGetPresentationTimeStamp(sample).seconds)

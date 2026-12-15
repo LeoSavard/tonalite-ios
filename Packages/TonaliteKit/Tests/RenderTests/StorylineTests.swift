@@ -131,8 +131,9 @@ func anExportFollowsTheTimelinesSettings(encoding: Encoding) async throws {
     try await greyMovie(movie, seconds: 1)
     GradeCompositor.grader = try FrameGrader(gpu: GPU())
     var project = Project.create(name: "Shaped")
-    // A square frame from a 16:9 clip: fitted with black above and below, or filled.
-    (project.width, project.height, project.fpsNum) = (144, 144, 30)
+    // A square frame from a 16:9 clip: fitted with black above and below, or filled. (256 wide: an Intel Mac's
+    // HEVC encoder refuses a frame under about 160 wide, a parameter error from VideoToolbox.)
+    (project.width, project.height, project.fpsNum) = (256, 256, 30)
     project.encoding = encoding
     project.add(key: "grey", duration: 1)
     let storyline = try await StorylineComposition.make(project, clips: ["grey": movie])
@@ -140,7 +141,7 @@ func anExportFollowsTheTimelinesSettings(encoding: Encoding) async throws {
     try await storyline.export(to: out, project: project)
     let p = try await picture(out)
     #expect(abs(p.duration - 1) < 0.1)
-    #expect(p.width == 144 && p.height == 144)
+    #expect(p.width == 256 && p.height == 256)
     let expectedTransfer: CFString = switch encoding.colour {
     case .hlg: kCVImageBufferTransferFunction_ITU_R_2100_HLG
     case .pq: kCVImageBufferTransferFunction_SMPTE_ST_2084_PQ
@@ -155,7 +156,7 @@ func anExportFollowsTheTimelinesSettings(encoding: Encoding) async throws {
     case .proRes4444: kCMVideoCodecType_AppleProRes4444
     }
     #expect(p.codec == expectedCodec)
-    // Fitted, the frame is a third black (the clip's 144 rows of 256 scaled to 144 wide: 81 rows of 144); filled,
+    // Fitted, the frame is near half black (the clip fills 144 of its 256 rows); filled,
     // the grey covers it all.
     let level = try await mean(AVURLAsset(url: out), at: 0.5)
     let whole = try await mean(AVURLAsset(url: movie), at: 0.5)
