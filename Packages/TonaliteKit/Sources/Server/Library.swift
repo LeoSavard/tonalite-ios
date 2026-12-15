@@ -107,10 +107,28 @@ public struct ServerProxy: Equatable, Sendable {
 /// rule, docs/SYNC.md): the answer then carries `merged` (settings touched on one side only, merged on their own)
 /// or `conflict` (the same setting set two ways: the person's to resolve).
 public struct ServerEditState: Codable, Equatable, Sendable {
-    /// A clean merge: `node` is the merge node, now the head, and `from` the two it joins (theirs, then yours).
+    /// A clean merge: `node` is the merge node, now the head (its id; the server sends the id, or the node), and
+    /// `from` the two it joins (theirs, then yours).
     public struct Merged: Codable, Equatable, Sendable {
-        public var node: ServerHistory.Node
+        public var node: String
         public var from: [String]
+
+        enum CodingKeys: String, CodingKey { case node, from }
+
+        public init(node: String, from: [String]) {
+            self.node = node
+            self.from = from
+        }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            if let id = try? c.decode(String.self, forKey: .node) {
+                node = id
+            } else {
+                node = try c.decode(ServerHistory.Node.self, forKey: .node).id
+            }
+            from = try c.decodeIfPresent([String].self, forKey: .from) ?? []
+        }
     }
 
     /// Settings both sides set to different values. `head`, `etag` and `edit` are yours — the fork you are on —

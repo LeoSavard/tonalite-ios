@@ -69,6 +69,10 @@ struct LibraryTests {
          "merged":{"node":{"id":"n9","parent":"n7","etag":"m","created":"2026-12-15T10:00:00Z","kind":"save","label":"Merged","delta":{},"edit":{"processVersion":12},"exports":[]},"from":["n7","n8"]}}
         """.utf8))
         #expect(merged.merged?.from == ["n7", "n8"] && merged.conflict == nil && !merged.forked && merged.head == "n9")
+        #expect(merged.merged?.node == "n9")
+        // As the server sends it: the node's id.
+        let byId = try JSONDecoder().decode(ServerEditState.self, from: Data(#"{"edit":{},"etag":"m","head":"n9","readOnly":false,"writable":true,"write":"sidecar","exports":[],"copies":[],"merged":{"node":"n9","from":["n7","n8"]}}"#.utf8))
+        #expect(byId.merged?.node == "n9" && byId.merged?.from == ["n7", "n8"])
         let conflicted = try JSONDecoder().decode(ServerEditState.self, from: Data("""
         {"edit":{"processVersion":12,"exposure":{"ev":1.0}},"etag":"y","head":"n8","readOnly":false,"writable":true,"write":"sidecar","exports":[],"forked":true,
          "conflict":{"base":"n5","theirs":"n7","yours":"n8","settings":[
