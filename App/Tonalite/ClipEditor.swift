@@ -79,11 +79,13 @@ final class ClipModel {
         }
         guard let url = clip?.url, measuring == nil else { return }
         measuring = 0
-        SteadyLog.note("start \(url.lastPathComponent), motion beside it: \(SteadyAnalysis.hasMotion(url))")
+        // `-steady.byPicture YES` (the test on the phone): the picture measured even where the take has its motion.
+        let byPicture = UserDefaults.standard.bool(forKey: "steady.byPicture")
+        SteadyLog.note("start \(url.lastPathComponent), motion beside it: \(SteadyAnalysis.hasMotion(url))\(byPicture ? ", by the picture asked" : "")")
         measure = Task {
             do {
                 let steady = try await Task.detached(priority: .userInitiated) {
-                    if SteadyAnalysis.hasMotion(url), let byMotion = try? await SteadyAnalysis.fromMotion(url) { return byMotion }
+                    if !byPicture, SteadyAnalysis.hasMotion(url), let byMotion = try? await SteadyAnalysis.fromMotion(url) { return byMotion }
                     return try await SteadyAnalysis.measure(url) { p in
                         SteadyLog.note(String(format: "measuring %.0f %%", p * 100), every: 2)
                         Task { @MainActor in if self.measuring != nil { self.measuring = p } }

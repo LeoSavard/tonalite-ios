@@ -5,7 +5,8 @@
 // clip's own page opened, "Steady the picture" turned on, and the app watched until the steadying is kept, the app is
 // gone, or twenty minutes pass; what the screen showed and when is printed (STEADY lines). The app's diary is in its
 // Documents/steady-log.txt, read on the Mac (`devicectl device copy from`). Only on a phone, and only when asked:
-// TONALITE_PHONE_STEADY=1 (TEST_RUNNER_TONALITE_PHONE_STEADY for xcodebuild).
+// TONALITE_PHONE_STEADY=1 (TEST_RUNNER_TONALITE_PHONE_STEADY for xcodebuild), or `picture` for the picture measured
+// even where the take has its motion (the app's `-steady.byPicture YES`): the path the owner's app died on.
 
 import XCTest
 
@@ -14,7 +15,9 @@ final class SteadyOnPhone: XCTestCase {
         #if targetEnvironment(simulator)
         throw XCTSkip("the owner's clips: a phone only")
         #else
-        guard ProcessInfo.processInfo.environment["TONALITE_PHONE_STEADY"] == "1" else { throw XCTSkip("not asked (TONALITE_PHONE_STEADY=1)") }
+        guard ["1", "picture"].contains(ProcessInfo.processInfo.environment["TONALITE_PHONE_STEADY"] ?? "") else {
+            throw XCTSkip("not asked (TONALITE_PHONE_STEADY=1, or picture)")
+        }
         continueAfterFailure = true
         #endif
     }
@@ -29,6 +32,7 @@ final class SteadyOnPhone: XCTestCase {
     func testSteadyingTheFirstClip() throws {
         let app = XCUIApplication()
         app.launchArguments = ["-steady.log", "YES"]
+        if ProcessInfo.processInfo.environment["TONALITE_PHONE_STEADY"] == "picture" { app.launchArguments += ["-steady.byPicture", "YES"] }
         app.launch()
         let videos = app.buttons["home.videos"].firstMatch
         guard videos.waitForExistence(timeout: 20) else { return XCTFail("no Videos button") }
