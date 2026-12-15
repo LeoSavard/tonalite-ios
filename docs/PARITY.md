@@ -27,10 +27,10 @@ ported"), and the phone's own camera, photo mode and guided panorama, which the 
 | Crop | Crop and straighten (keystone), Upright | Done (2026-12-14) | — |
 | Rendering | Tone rendering | Done | — |
 | Light | Light | Done | Info on each slider (PORT.md). |
-| Light | Texture, Clarity, Dehaze (`presence`) | — | The local-contrast pyramid (`local[2]`, DESIGN.md "What it costs"), then the three sliders. |
-| Light | Curve | Master curve | The channel curves (R, G, B). |
+| Light | Texture, Clarity, Dehaze (`presence`) | Done (2026-12-14) | — |
+| Light | Curve | Done | — (the web has one curve) |
 | Colour | White balance | Done | — |
-| Colour | Mixer | Saturation, vibrance | The per-hue bands (hue, saturation, luminance by band; `MixerBand`). The recipe already holds them. |
+| Colour | Mixer | Done | The mixer on the scene's light (`Mixer::scene`). |
 | Colour | Colour grading | Done | — |
 | Colour | LUT (module `luts`) | — | A `.cube` file brought in from Files or the share sheet, the look pass after develop, the LUT list. |
 | Effects | Black and white, colour film, grain | The look, the developers, colour film's curves, grain | Film 5a (a negative inverted by its density), 5b (stocks as files, docs/STOCKS.md, Help → Stocks), 5d (alternative processes). |
@@ -93,7 +93,7 @@ week or more.
 | 1 | **The edit translation** (*built 2026-12-14*) | `Server/EditTranslation.swift`: recipe ↔ `EditParams` JSON, unknown fields kept | The evidence case against `/api/debug/parity` (*to do*: `parity_uploads` on) | M | the case passes for the recipe's every field |
 | 2 | **What the server already takes** (*built 2026-12-14*, live-tested) | Develop on my server; Render on your server; background downloads; HEVC asked for where the server offers it | The routes themselves (#46, #47, #53) | M | tried on the owner's phone |
 | 3 | **Crop and straighten** (*built 2026-12-14*) | `geometry` in the recipe, the map in the present pass, the export's warp, the overlay, History's words, the translation, Upright (Level, Vertical, Full) with the line finder (`Upright.swift`) | None: the phone's GPU does it | M | the web's `geometry.rs` cases pass here (they do); the owner tries it on a photo |
-| 4 | **Presence, the channel curves, the per-hue mixer** | The local-contrast pyramid in Metal; the curves and bands in the UI from the recipe's fields | None | M | parity cases for Texture, Clarity, Dehaze, each channel curve and each band |
+| 4 | **Texture, Clarity, Dehaze** (*built 2026-12-14*) | The local-contrast map's second band and the haze map in Metal (`LocalMap.metal`, `Haze.metal`), their plain-Swift references, the three sliders in the Light group, History's words, the translation. (The channel curves and the per-hue mixer this step once named: the web has no channel curves, and the bands were already on the phone.) | None: the phone's GPU does it | M | the Mac's evidence cases `develop.texture-clarity-*` and `develop.dehaze-*` (they pass); the owner tries it on a hazy photo |
 | 5 | **Detail, Lens, Retouch** | Sharpening and noise (milestone 6); the four lens corrections; spots | None foreseen: full-size noise reduction is a few passes on the phone's GPU | L | parity cases; the lens tool reads a file's own corrections as the server does |
 | 6 | **Masks** | Milestone 5: Vision's subject and person masks and the sky's edge as layers, brush and gradients, a colour range, edges, local adjustments; the web's `MasksPanel` | The model masks the phone has no model for (hair, skin, clothes, the sky of any camera): helper mode's claims, uploads and masks by name, cached rasters, "Sky (from your server)" — once DEVICES.md step 2 lands | L | a mask layer's adjustment renders as the server's; the owner's sky photo as the first case |
 | 7 | **Depth** | Lens blur and haze from photo mode's LiDAR map and a portrait's depth; tap to focus | A depth map for a photo without one, from the server's `depth` module | M | the web's depth cases on a photo-mode DNG |
@@ -131,6 +131,9 @@ Not started: the owner's call on whether it comes before or after the steps abov
 
 ## Open questions for the owner
 
+- **Edits and timelines kept in step between the phone and the server** (the owner's ask, 2026-12-14): the
+  investigation is docs/SYNC.md, with its own calls at the end (where the phone's photos live on the server, whether
+  timelines need operation-level merging, the stream on the web too).
 - **Photos on the server.** Where photo mode's shots and the phone's merges go when sent (SERVER-OFFLOAD.md). Until
   decided, photos stay on the phone.
 - ~~**Order.**~~ Decided 2026-12-14: features first, one at a time; the server only inside a step that needs it
