@@ -424,6 +424,59 @@ public enum EvidenceCatalog {
     public static let masksRAW = DevelopParameters(masksRecipe, asShot: WhitePoint.d50, headroom: 1, isRAW: true)
     public static let masksLayers = MaskParameters(masksRecipe, global: masksRAW, asShot: WhitePoint.d50, headroom: 1, isRAW: true)
 
+    /// A layer on a model's mask (Masks.metal's kind 4, read through a linear filter from a mask of another size)
+    /// with a stroke painted over it, against MaskRaster and Develop.apply.
+    public static let masksModel = EvidenceCase(
+        name: "masks.model-128x96",
+        count: 12288, seed: 0x3A5C_1216, inputScale: 1,
+        reference: { $0 },
+        outputSpace: .rec2020, maxMeanDeltaE: 0.05, maxP99DeltaE: 0.3,
+        width: 128, imageReference: { input in
+            let scene = masksScene(input, width: 128)
+            let (w, h) = (128, 96)
+            let raster = MaskRaster.render(masksModelRecipe.masks[0], width: w, height: h, model: masksModelMask)
+            var out = [SIMD3<Double>](repeating: .zero, count: w * h)
+            for y in 0..<h {
+                for x in 0..<w {
+                    let uv = SIMD2((Double(x) + 0.5) / Double(w), (Double(y) + 0.5) / Double(h))
+                    let i = 3 * (y * w + x)
+                    out[y * w + x] = Develop.apply(
+                        SIMD3(Double(scene[i]), Double(scene[i + 1]), Double(scene[i + 2])), masksModelRAW,
+                        masks: masksModelLayers.mix([MaskRaster.sample(raster, width: w, height: h, at: uv)]))
+                }
+            }
+            return out
+        })
+
+    public static let masksModelRecipe: EditRecipe = {
+        var r = EditRecipe()
+        var subject = MaskLayer(mask: "subject")
+        subject.exposure = 0.7
+        subject.saturation = 30
+        subject.temperature = -20
+        subject.strokes = [Stroke(erase: false, radius: 0.05, feather: 0.3, flow: 0.6, points: [[0.1, 0.8], [0.4, 0.9]])]
+        r.masks = [subject]
+        return r
+    }()
+
+    /// The subject's mask: a soft blob, at 50 × 40 (the frame's masks are 128 × 96).
+    public static let masksModelMask: ModelMask = {
+        let (w, h) = (50, 40)
+        var v = [UInt8](repeating: 0, count: w * h)
+        for y in 0..<h {
+            for x in 0..<w {
+                let dx = (Double(x) + 0.5) / Double(w) - 0.55, dy = (Double(y) + 0.5) / Double(h) - 0.45
+                let r = (dx * dx / 0.06 + dy * dy / 0.1).squareRoot()
+                v[y * w + x] = UInt8((255 * min(max(1.6 - 1.5 * r, 0), 1)).rounded())
+            }
+        }
+        return ModelMask(width: w, height: h, values: v)
+    }()
+
+    public static let masksModelRAW = DevelopParameters(masksModelRecipe, asShot: WhitePoint.d50, headroom: 1, isRAW: true)
+    public static let masksModelLayers = MaskParameters(
+        masksModelRecipe, global: masksModelRAW, asShot: WhitePoint.d50, headroom: 1, isRAW: true, models: ["subject"])
+
     /// The masks case's picture: light falling from top to bottom over bands of grey and skin tones (some a little
     /// red, for the uniformity), and the random inputs as a faint grain.
     public static func masksScene(_ input: [Float], width: Int) -> [Float] {
@@ -608,7 +661,7 @@ public enum EvidenceCatalog {
     public static let all: [EvidenceCase] = [
         rec2020ToDisplayP3, present, decodeSRGB, develop, developHDR, developFile, developRegion, developRegionWide,
         skyEdge, skyEdgeWide, developFilm, developMono, developMonoDeveloped, developAdjacency, developAdjacencyWide,
-        detailDenoise, detailSharpen, detailBoth, lensRemap, lensDefringe, retouch, masks,
+        detailDenoise, detailSharpen, detailBoth, lensRemap, lensDefringe, retouch, masks, masksModel,
     ]
 
     public static func named(_ name: String) -> EvidenceCase? { all.first { $0.name == name } }

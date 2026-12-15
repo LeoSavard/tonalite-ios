@@ -120,6 +120,16 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
     /// The mask layer shown over the picture (the masks panel's Show), by its place in the recipe's layers: what it
     /// leaves out goes grey and dim. Nil shows none.
     public var shownMask: Int? { didSet { if shownMask != oldValue { view?.requestDraw() } } }
+    /// The photo's masks from models (Vision's subject, the photo's own sky, skin and hair), by name: one channel,
+    /// 0…1, over the whole photo before the lens correction. A mask layer on one renders while it is here. A loupe's
+    /// tile reads its whole photo's.
+    public var modelMasks: [String: MTLTexture] = [:] {
+        didSet {
+            masks = nil
+            developedFor = nil
+            view?.requestDraw()
+        }
+    }
     /// Called with the developed photo's histogram after draws, at most one being counted at a time. Set, it asks
     /// for a draw: a histogram shown again is counted now, not at the next change (an empty one, on the iPhone).
     public var onHistogram: (@MainActor (HistogramData) -> Void)? {
@@ -508,9 +518,10 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
         _ recipe: EditRecipe, _ parameters: DevelopParameters, headroom: Double, size: SIMD2<Int>, commands: MTLCommandBuffer
     ) -> (textures: MaskTextures, origin: SIMD2<Float>, size: SIMD2<Float>)? {
         guard !recipe.masks.isEmpty else { return nil }
-        let layers = MaskParameters(recipe, global: parameters, asShot: asShot, headroom: headroom, isRAW: isRAW)
-        guard !layers.isEmpty else { return nil }
         let whole = partOf?.whole ?? self
+        let layers = MaskParameters(
+            recipe, global: parameters, asShot: asShot, headroom: headroom, isRAW: isRAW, models: Set(whole.modelMasks.keys))
+        guard !layers.isEmpty else { return nil }
         guard let texture = whole.maskTexture(recipe.masks, whiteBalance: parameters.whiteBalance, commands: commands) else { return nil }
         let place = partOf.map { ($0.origin, $0.frame) } ?? (SIMD2<Float>.zero, SIMD2<Float>(size))
         return (MaskTextures(texture: texture, parameters: layers), place.0, place.1)
@@ -533,9 +544,11 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
     func maskTexture(_ layers: [MaskLayer], whiteBalance: Matrix3, commands: MTLCommandBuffer) -> MTLTexture? {
         guard let image else { return nil }
         let judged = layers.contains { $0.mask == MaskLayer.colorKind } ? whiteBalance : nil
+        // A change of model masks clears the cache (`modelMasks`).
         if let masks, masks.layers == layers, masks.whiteBalance == judged { return masks.texture }
         guard let texture = maskKernel.encode(
-            into: commands, layers: layers, frame: SIMD2(image.width, image.height), source: image, whiteBalance: whiteBalance)
+            into: commands, layers: layers, frame: SIMD2(image.width, image.height), source: image, whiteBalance: whiteBalance,
+            models: modelMasks)
         else { return nil }
         texture.label = "masks"
         masks = (texture, layers, judged)

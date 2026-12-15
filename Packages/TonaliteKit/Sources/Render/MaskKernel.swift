@@ -56,9 +56,15 @@ public final class MaskKernel {
     private let pipeline: MTLComputePipelineState
     private let device: MTLDevice
 
+    /// Bound for a layer on no model's mask: Metal wants every texture the kernel names.
+    private let noModel: MTLTexture?
+
     public init(gpu: GPU) throws {
         pipeline = try gpu.pipeline("mask_layer")
         device = gpu.device
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r16Float, width: 1, height: 1, mipmapped: false)
+        d.usage = .shaderRead
+        noModel = gpu.device.makeTexture(descriptor: d)
     }
 
     private struct Params {
@@ -89,10 +95,11 @@ public final class MaskKernel {
 
     /// The layers' masks over a frame `frame` pixels big. `source`: the photo, linear Rec. 2020 as decoded, whose
     /// first pixel sits at `sourceOrigin` in the frame (a colour range reads it, under `whiteBalance`, the develop's).
-    /// Nil when there are no layers.
+    /// `models`: the photo's model masks by name (one channel, 0…1, over the whole frame; `ModelMask`), which layers
+    /// on a model's mask read. Nil when there are no layers.
     public func encode(
         into commands: MTLCommandBuffer, layers: [MaskLayer], frame: SIMD2<Int>, source: MTLTexture,
-        sourceOrigin: SIMD2<Float> = .zero, whiteBalance: Matrix3
+        sourceOrigin: SIMD2<Float> = .zero, whiteBalance: Matrix3, models: [String: MTLTexture] = [:]
     ) -> MTLTexture? {
         let layers = Array(layers.prefix(MaskLayer.maxLayers))
         guard !layers.isEmpty else { return nil }
@@ -112,9 +119,13 @@ public final class MaskKernel {
         encoder.setTexture(source, index: 1)
         let toSRGB = Self.columns(RGBColorSpace.rec2020.conversion(to: .sRGB) * whiteBalance)
         let toLMS = Self.columns(OKLab.toLMSMatrix * RGBColorSpace.sRGB.conversion(to: .rec2020))
+        let named = Set(models.keys)
         for (i, layer) in layers.enumerated() {
             var p = Params()
             p.slice = UInt32(i)
+            let model = layer.renders(models: named) && !layer.renders ? models[layer.mask] : nil
+            encoder.setTexture(model ?? noModel, index: 2)
+            if model != nil { p.kind = 4 }
             if layer.renders {
                 if layer.mask == MaskLayer.gradientKind, let g = layer.gradient {
                     let px = g.pixels(width: size.width, height: size.height)
@@ -132,7 +143,7 @@ public final class MaskKernel {
             }
             var strokes: [StrokeUniforms] = []
             var segments: [SIMD4<Float>] = []
-            for s in layer.renders ? layer.strokes : [] {
+            for s in layer.renders(models: named) ? layer.strokes : [] {
                 let px = s.pixels(width: size.width, height: size.height)
                 guard !px.segments.isEmpty else { continue }
                 let r = px.radius

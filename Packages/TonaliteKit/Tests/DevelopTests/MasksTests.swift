@@ -210,4 +210,22 @@ struct MasksTests {
         #expect(saved.radius == (Stroke.radius(size: 50) * 1e4).rounded() / 1e4)
         #expect(saved.feather == 0.5 && saved.flow == 1)
     }
+
+    @Test func modelLayerReadsThePhotosMask() {
+        // A 2 × 1 mask, black then white, read at 4 × 1: the outer texels clamp, the inner ones fall between.
+        let model = ModelMask(width: 2, height: 1, values: [0, 255])
+        let layer = MaskLayer(mask: "subject")
+        #expect(!layer.renders && !layer.renders(models: []) && layer.renders(models: ["subject"]))
+        #expect(!MaskLayer(mask: "depth").renders(models: ["depth"]))
+        let m = MaskRaster.render(layer, width: 4, height: 1, model: model)
+        #expect(m == [0, 0.25, 0.75, 1])
+        #expect(MaskRaster.render(layer, width: 4, height: 1) == [0, 0, 0, 0])
+        // Without the photo's mask the layer adds nothing; with it, it does.
+        let global = DevelopParameters(EditRecipe(), asShot: WhitePoint.d65, headroom: 1, isRAW: true)
+        var r = EditRecipe()
+        r.masks = [layer]
+        r.masks[0].exposure = 1
+        #expect(MaskParameters(r, global: global, asShot: WhitePoint.d65, headroom: 1, isRAW: true).isEmpty)
+        #expect(!MaskParameters(r, global: global, asShot: WhitePoint.d65, headroom: 1, isRAW: true, models: ["subject"]).isEmpty)
+    }
 }

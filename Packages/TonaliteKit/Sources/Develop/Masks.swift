@@ -8,8 +8,9 @@
 //
 // The plain-Swift reference: `MaskRaster` makes a layer's mask (Masks.metal's `mask_layer` is the same arithmetic),
 // `MaskParameters` turns the layers into what the develop step adds at a pixel (`MaskMix`), which `Develop.apply`
-// takes. Not yet here, from the web: the model masks (subject, sky, people: milestone 5's Vision masks and the
-// server's), a layer's curve, mixer, range, edge and detail.
+// takes. A layer on a model's mask (the subject, the sky…) reads the photo's `ModelMask` of that name, which the app
+// makes (Vision, the photo's own mattes) and the engine never stores. Not yet here, from the web: a depth layer's
+// band (`range`), a colour range kept to skin (`within`), a layer's curve, mixer, edge and detail.
 
 import ColorScience
 import Foundation
@@ -82,9 +83,18 @@ public struct MaskLayer: Codable, Sendable, Hashable {
         }
     }
 
-    /// Whether this version renders it: a brush, a gradient with its shape, or a colour range.
+    /// Whether this version renders it without a model's mask: a brush, a gradient with its shape, or a colour range.
     public var renders: Bool {
         mask == Self.brush || (mask == Self.gradientKind && gradient != nil) || mask == Self.colorKind
+    }
+
+    /// The masks models make (the web's `MASK_NAMES`, in its order): a layer on one renders where the photo has it.
+    public static let modelNames = ["subject", "skin", "face-skin", "body-skin", "hair", "clothes", "depth", "sky"]
+
+    /// Whether this version renders it, with the photo's model masks named `models`. Not a depth layer: its band of
+    /// distance (`range`) is not here yet.
+    public func renders(models: Set<String>) -> Bool {
+        renders || (mask != "depth" && Self.modelNames.contains(mask) && models.contains(mask))
     }
 
     /// "Brush", "Not linear gradient", … as the web names a layer (`MasksPanel`'s `label`), less the number.
@@ -415,12 +425,14 @@ public enum MaskRaster {
     }
 
     /// `layer`'s mask at `width` × `height`. `colour`: the photo at a target pixel, linear Rec. 2020 after the edit's
-    /// white balance (a colour range's selection reads it; nil selects nothing).
+    /// white balance (a colour range's selection reads it; nil selects nothing). `model`: the photo's mask the layer
+    /// names, for a layer on a model's mask (nil: the layer weighs nothing).
     public static func render(
-        _ layer: MaskLayer, width: Int, height: Int, colour: ((Int, Int) -> RGB)? = nil
+        _ layer: MaskLayer, width: Int, height: Int, colour: ((Int, Int) -> RGB)? = nil, model: ModelMask? = nil
     ) -> [Double] {
         var out = [Double](repeating: 0, count: width * height)
-        guard layer.renders else { return out }
+        let onModel = model != nil && layer.renders(models: [layer.mask])
+        guard layer.renders || onModel else { return out }
         let shape = layer.gradient.map { $0.pixels(width: width, height: height) }
         let strokes = layer.strokes.map { (erase: $0.erase, px: $0.pixels(width: width, height: height)) }
         for y in 0..<height {
@@ -431,6 +443,8 @@ public enum MaskRaster {
                     b = MaskGradient.weight(shape, at: q)
                 } else if layer.mask == MaskLayer.colorKind, let range = layer.color, let colour {
                     b = range.weight(ColorRange.lch(colour(x, y)))
+                } else if onModel, let model {
+                    b = min(max(model.sample(at: SIMD2(q.x / Double(width), q.y / Double(height))), 0), 1)
                 }
                 for s in strokes {
                     let c = Stroke.coverage(s.px, at: q)
@@ -453,6 +467,33 @@ public enum MaskRaster {
         let top = m[y0 * width + x0] * (1 - tx) + m[y0 * width + x1] * tx
         let bottom = m[y1 * width + x0] * (1 - tx) + m[y1 * width + x1] * tx
         return top * (1 - ty) + bottom * ty
+    }
+}
+
+/// A mask a model made for the photo (the subject, the sky, skin, hair): grey over the whole photo as shown, before
+/// the lens correction, at any size; a layer reads it through a linear filter. Eight bits a pixel, as Tonalité's
+/// server sends its masks (a grey PNG): plenty for a matte, and four of them at 2048 px are 12 MB.
+public struct ModelMask: Sendable, Equatable {
+    public let width: Int
+    public let height: Int
+    /// Row by row from the top, 0 (none) to 255 (all).
+    public let values: [UInt8]
+
+    public init(width: Int, height: Int, values: [UInt8]) {
+        precondition(values.count == width * height, "a model mask has a value a pixel")
+        (self.width, self.height, self.values) = (width, height, values)
+    }
+
+    /// The mask at a point of the frame, as fractions of its width and height: bilinear between the texels' centres,
+    /// clamped to the edge (the mask kernel's linear sampler).
+    public func sample(at uv: SIMD2<Double>) -> Double {
+        let fx = min(max(uv.x * Double(width) - 0.5, 0), Double(width - 1))
+        let fy = min(max(uv.y * Double(height) - 0.5, 0), Double(height - 1))
+        let x0 = Int(fx), y0 = Int(fy)
+        let x1 = min(x0 + 1, width - 1), y1 = min(y0 + 1, height - 1)
+        let tx = fx - Double(x0), ty = fy - Double(y0)
+        let v = { (x: Int, y: Int) in Double(values[y * width + x]) / 255 }
+        return (v(x0, y0) * (1 - tx) + v(x1, y0) * tx) * (1 - ty) + (v(x0, y1) * (1 - tx) + v(x1, y1) * tx) * ty
     }
 }
 
@@ -496,13 +537,16 @@ public struct MaskParameters: Sendable, Equatable {
 
     /// The recipe's layers over the global develop `global` (made from the same recipe, `asShot`, `headroom` and
     /// `isRAW`).
-    public init(_ r: EditRecipe, global: DevelopParameters, asShot: Chromaticity, headroom: Double, isRAW: Bool) {
+    /// `models`: the model masks the photo has (a layer on one of them renders).
+    public init(
+        _ r: EditRecipe, global: DevelopParameters, asShot: Chromaticity, headroom: Double, isRAW: Bool, models: Set<String> = []
+    ) {
         toCone = Self.toConeMatrix
         fromCone = Self.fromConeMatrix
         let globalWhite = r.whiteBalance ?? WhiteBalance(asShot)
         let toGlobal = global.whiteBalance.inverse
         layers = r.masks.prefix(MaskLayer.maxLayers).map { m -> MaskLayerParameters? in
-            guard m.renders else { return nil }
+            guard m.renders(models: models) else { return nil }
             // The layer's own edit: its whites, blacks and exposure added to the global ones (`layer_edit`), and its
             // white moved from the global one (`mask_gains`): temperature ±100 is ±40 mired, tint ±100 is ±30.
             var e = r

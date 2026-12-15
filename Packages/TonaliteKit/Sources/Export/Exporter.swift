@@ -104,11 +104,13 @@ public final class Exporter: @unchecked Sendable {
 
     /// Renders `recipe` applied to the photo at `source` (its original file) into a HEIC at `destination`, a ProRAW
     /// with its own tone map as the recipe says (`EditRecipe.cameraToneMap`).
-    public func renderHEIC(source: URL, recipe: EditRecipe, to destination: URL) throws {
+    /// `models`: the photo's masks from models, by name, which layers on them read (`PhotoRenderer.modelMasks`).
+    public func renderHEIC(source: URL, recipe: EditRecipe, to destination: URL, models: [String: ModelMask] = [:]) throws {
         let decoded = try decoder.decode(source, maxDimension: .max, toneMap: recipe.cameraToneMap)
         let profile = recipe.lens == nil ? nil : ImageDecoder.lensProfile(url: source)
-        let sdr = try developed(decoded, recipe, headroom: 1, profile: profile)
-        let hdr = try developed(decoded, recipe, headroom: Self.hdrHeadroom, profile: profile)
+        let models = textures(models, for: recipe)
+        let sdr = try developed(decoded, recipe, headroom: 1, profile: profile, models: models)
+        let hdr = try developed(decoded, recipe, headroom: Self.hdrHeadroom, profile: profile, models: models)
 
         let properties = Self.carriedProperties(from: source)
         let options: [CIImageRepresentationOption: Any] = [.hdrImage: hdr]
@@ -120,13 +122,14 @@ public final class Exporter: @unchecked Sendable {
 
     /// Renders `recipe` applied to the photo at `source` into a file at `destination`, as Tonalité's Export sheet
     /// makes one: JPEG or 16-bit TIFF, at full size or a long edge, in sRGB, Display P3 or Rec.2020, developed for
-    /// an SDR screen, with the original's capture metadata.
+    /// an SDR screen, with the original's capture metadata. `models`: as `renderHEIC`'s.
     public func render(
-        source: URL, recipe: EditRecipe, settings: ExportSettings, to destination: URL
+        source: URL, recipe: EditRecipe, settings: ExportSettings, to destination: URL, models: [String: ModelMask] = [:]
     ) throws {
         let decoded = try decoder.decode(source, maxDimension: settings.longEdge ?? .max, toneMap: recipe.cameraToneMap)
         let profile = recipe.lens == nil ? nil : ImageDecoder.lensProfile(url: source)
-        let image = try developed(decoded, recipe, headroom: 1, profile: profile).settingProperties(Self.carriedProperties(from: source))
+        let image = try developed(decoded, recipe, headroom: 1, profile: profile, models: textures(models, for: recipe))
+            .settingProperties(Self.carriedProperties(from: source))
         guard let space = CGColorSpace(name: settings.colorSpace.cgName) else { throw ExportError.encodeFailed }
         switch settings.format {
         case .jpeg:
@@ -141,7 +144,18 @@ public final class Exporter: @unchecked Sendable {
 
     /// The photo developed for `headroom`, then through the edit's crop, straighten, keystone and turns (the warp,
     /// as Tonalité's export runs it after the develop), as a Core Image image (the right way up, linear Rec. 2020).
-    private func developed(_ decoded: DecodedImage, _ recipe: EditRecipe, headroom: Double, profile: LensProfile? = nil) throws -> CIImage {
+    /// The model masks the recipe's layers read, as textures.
+    private func textures(_ models: [String: ModelMask], for recipe: EditRecipe) -> [String: MTLTexture] {
+        var out: [String: MTLTexture] = [:]
+        for name in Set(recipe.masks.map(\.mask)) {
+            if let m = models[name], let t = m.texture(on: gpu.device, label: "model mask, \(name)") { out[name] = t }
+        }
+        return out
+    }
+
+    private func developed(
+        _ decoded: DecodedImage, _ recipe: EditRecipe, headroom: Double, profile: LensProfile? = nil, models: [String: MTLTexture] = [:]
+    ) throws -> CIImage {
         var source = decoded.texture
         let d = MTLTextureDescriptor.texture2DDescriptor(
             pixelFormat: .rgba16Float, width: source.width, height: source.height, mipmapped: false)
@@ -195,10 +209,11 @@ public final class Exporter: @unchecked Sendable {
         // The mask layers, their masks made from the frame developed (at most `MaskRaster.longEdge` across, read
         // through a linear filter at full size).
         var maskReading: (textures: MaskTextures, origin: SIMD2<Float>, size: SIMD2<Float>)?
-        let layers = MaskParameters(recipe, global: parameters, asShot: decoded.asShot, headroom: headroom, isRAW: decoded.isRAW)
+        let layers = MaskParameters(
+            recipe, global: parameters, asShot: decoded.asShot, headroom: headroom, isRAW: decoded.isRAW, models: Set(models.keys))
         if !layers.isEmpty, let m = masks.encode(
             into: commands, layers: recipe.masks, frame: SIMD2(source.width, source.height), source: source,
-            whiteBalance: parameters.whiteBalance) {
+            whiteBalance: parameters.whiteBalance, models: models) {
             maskReading = (MaskTextures(texture: m, parameters: layers), .zero, SIMD2(Float(source.width), Float(source.height)))
         }
         develop.encode(

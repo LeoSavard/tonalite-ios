@@ -8,7 +8,7 @@
 using namespace metal;
 
 struct MaskRasterParams {
-    uint kind;          // 0 none (a brush), 1 a linear gradient, 2 a radial one, 3 a colour range
+    uint kind;          // 0 none (a brush), 1 a linear gradient, 2 a radial one, 3 a colour range, 4 a model's mask
     uint slice;         // the layer, in the array
     uint strokes;
     uint unused;
@@ -74,6 +74,7 @@ kernel void mask_layer(
     constant MaskRasterParams &p [[buffer(0)]],
     constant MaskStroke *strokes [[buffer(1)]],
     constant float4 *segments [[buffer(2)]],
+    texture2d<float, access::sample> model [[texture(2)]],
     uint2 gid [[thread_position_in_grid]])
 {
     const uint2 size = uint2(out.get_width(), out.get_height());
@@ -101,6 +102,10 @@ kernel void mask_layer(
             }
             b = colourWeight(p, columns(p.toSRGB) * (sum / float(k * k)));
         }
+    } else if (p.kind == 4) {
+        // `ModelMask.sample`: bilinear between its texels' centres, clamped to the edge.
+        constexpr sampler bilinear(filter::linear, address::clamp_to_edge, coord::normalized);
+        b = saturate(model.sample(bilinear, q / float2(size)).r);
     }
     for (uint s = 0; s < p.strokes; s++) {
         const MaskStroke st = strokes[s];

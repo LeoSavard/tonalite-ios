@@ -57,9 +57,9 @@ public struct DecodedImage: @unchecked Sendable {
 
 /// Decodes files with Core Image on the shared GPU. Core Image contexts are thread-safe (`@unchecked Sendable`).
 public final class ImageDecoder: @unchecked Sendable {
-    private let gpu: GPU
-    private let context: CIContext
-    private let linearRec2020 = CGColorSpace(name: CGColorSpace.extendedLinearITUR_2020)!
+    let gpu: GPU
+    let context: CIContext
+    let linearRec2020 = CGColorSpace(name: CGColorSpace.extendedLinearITUR_2020)!
 
     public init(gpu: GPU) {
         self.gpu = gpu

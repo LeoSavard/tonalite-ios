@@ -293,6 +293,29 @@ struct RenderTests {
         }
     }
 
+    @Test("Masks: a layer on a model's mask, read from a mask of another size, matches the reference")
+    func masksModel() throws {
+        let gpu = try GPU()
+        let develop = try DevelopKernel(gpu: gpu)
+        let maskKernel = try MaskKernel(gpu: gpu)
+        let evidenceCase = EvidenceCatalog.masksModel
+        let width = evidenceCase.width!
+        let model = try #require(EvidenceCatalog.masksModelMask.texture(on: gpu.device, label: "subject"))
+        try run(evidenceCase) { input in
+            let scene = EvidenceCatalog.masksScene(input, width: width)
+            return try Self.throughTextures(gpu, scene, width: width) { commands, source, destination in
+                let frame = SIMD2(source.width, source.height)
+                guard let texture = maskKernel.encode(
+                    into: commands, layers: EvidenceCatalog.masksModelRecipe.masks, frame: frame, source: source,
+                    whiteBalance: EvidenceCatalog.masksModelRAW.whiteBalance, models: ["subject": model])
+                else { Issue.record("no masks"); return }
+                develop.encode(
+                    into: commands, source: source, destination: destination, parameters: EvidenceCatalog.masksModelRAW,
+                    masks: (MaskTextures(texture: texture, parameters: EvidenceCatalog.masksModelLayers), .zero, SIMD2<Float>(frame)))
+            }
+        }
+    }
+
     @Test("Lens correction: a tile remapped from a crop with offsets matches the whole frame's rectangle")
     func lensTile() throws {
         let gpu = try GPU()
