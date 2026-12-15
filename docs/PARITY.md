@@ -136,14 +136,16 @@ Not started: the owner's call on whether it comes before or after the steps abov
 
 ## Open questions for the owner
 
-- **Edits and timelines kept in step between the phone and the server** (the owner's ask, 2026-12-14): the
-  investigation is docs/SYNC.md, with its own calls at the end (where the phone's photos live on the server, whether
-  timelines need operation-level merging, the stream on the web too).
-- **Photos on the server.** Where photo mode's shots and the phone's merges go when sent (SERVER-OFFLOAD.md). Until
-  decided, photos stay on the phone.
-- **Library mode's rest** (above): exports of a server photo from the server, a 1:1 loupe, History's labels,
-  deletions and checkouts sent up, and the server's clips on proxies; and whether "same for the web app" meant
-  the web's video editor on proxies.
+- ~~**Edits and timelines kept in step between the phone and the server**~~ Decided 2026-12-15 (docs/SYNC.md,
+  "The owner's calls"): the server holds the master history, devices pull and push, offline edits merge three-way
+  field by field, conflicts are shown per setting; timelines get the same history as photos.
+- ~~**Photos on the server.**~~ Decided 2026-12-15: the person's Immich library when there is one, else a folder
+  chosen at install, else limited server storage; capabilities report the space left, which the phone's upload
+  screen is to show (SYNC.md step 3).
+- **Library mode's rest** (above; approved 2026-12-15, the server building the routes as proposed): exports of a
+  server photo from the server, a 1:1 loupe, History's labels, deletions and checkouts sent up, the server's clips
+  on proxies, and the merge rule's per-setting conflict screen in place of "saved as a branch"; and whether "same
+  for the web app" meant the web's video editor on proxies.
 - ~~**Order.**~~ Decided 2026-12-14: features first, one at a time; the server only inside a step that needs it
   (above).
 - **Soft proofing on a phone.** Step 14 is in only if wanted.

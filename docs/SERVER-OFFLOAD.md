@@ -235,6 +235,6 @@ What the phone computes that the server can't yet take. Each has a planned route
 | **Model masks**: the sky for any camera, hair, depth, skin, hair and clothes | `Masks/SkyMatte.swift` (an iPhone photo's own mattes); Vision | Claims, uploads and masks (DESIGN.md, "Helper mode") | DEVICES.md step 2 |
 | **Full-resolution exports and batches** of a photo | `Export/Exporter.swift`, `ExportSheet.swift` | Exports from an edit, then batches | DEVICES.md step 3 |
 | **Merges and panoramas** | `Stitch` (`Stitcher.swift`, `Merge.swift`), `PhotoMerge/PhotoMerge.swift` | Merges, once the server's editor has them; the test set `TestSets/pano-trees` checks the two against each other | DEVICES.md step 5 |
-| **Photo mode's shots**: DNGs with the LiDAR's depth | `Capture/StillCamera.swift`, `Still/ShotWriter.swift` | None planned: where photos go on the server is the owner's call (PORT.md, "Missing: sending shots to the server") | — |
+| **Photo mode's shots**: DNGs with the LiDAR's depth | `Capture/StillCamera.swift`, `Still/ShotWriter.swift` | Decided 2026-12-15 (SYNC.md, "The owner's calls"): the person's Immich library, else a folder chosen at install, else limited server storage with the space left in capabilities. Was: none planned, where photos go on the server is the owner's call (PORT.md, "Missing: sending shots to the server") | — |
 
 The live preview, the histogram, the loupe, Vision's masks and Match the camera stay on the phone (DESIGN.md).

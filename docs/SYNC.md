@@ -67,7 +67,8 @@ receiver compares all three before keeping it.
 
 The phone's checkpoint (four seconds after a gesture) becomes `PUT /api/assets/{key}/edit` with `{edit, base,
 checkpoint, session}` — the body the web's editor already sends — over the background session, so it goes even if
-the app is put away. One request, one small body, the server's fork rule applies. The web editor needs no change
+the app is put away. One request, one small body, the server's fork rule applies — to become its merge rule
+(below, "The owner's calls", 2026-12-15). The web editor needs no change
 for this half; its own saves are already commits. The server mints the id; the phone sends whole edits and reads
 `head`, `etag` and `forked` from each answer, never assuming its last id is still the head (the server may have
 rewritten or pruned it). *Built 2026-12-14 for library mode, without the background session yet:
@@ -111,8 +112,13 @@ what it has (`POST /api/assets/{key}/history/sync` with each node's `(id, etag, 
 for 300 nodes); the server answers with the nodes the phone lacks or holds in an older form, **the ids it has
 dropped** (so the phone drops them too and never grows a pruned history back), and takes the nodes the server
 lacks, in one body each way. Git's have/want, without packs: the nodes are already the smallest unit. The heads are
-then compared: a different head is a fork, shown as the web shows one ("someone else saved in between"), never
-resolved by a machine. Pruning runs on the server only.
+then compared, and what follows is the owner's rule (2026-12-15): **the server holds the master history while it
+is reachable; every device pulls from it and pushes to it, and edits made apart are merged when the connection
+comes back.** The merge is three-way against the common ancestor node, field by field over the dotted paths. Edits
+that touch different settings merge on their own into a *merge node*. Edits that set the same setting to different
+values are a *conflict*, shown to the person as a per-setting diff (base, theirs, yours) to resolve, as git does,
+never resolved by a machine. This replaces "a stale save is always a fork": the server does the same merge for its
+own stale-base saves, so the web and the phone behave alike. Pruning runs on the server only.
 
 A node the phone made is taken only after the server re-derives it (the server's conditions): the parent exists,
 the id is 12 lowercase hex characters unused in that photo; the delta is folded onto the parent to get the full
@@ -121,8 +127,9 @@ mismatched etag refused; the edit is validated as the `PUT` validates one; then 
 
 ### 5. Timelines as versioned documents, on the same channel
 
-A timeline is small (an item is about a hundred bytes; a hundred-clip cut, a few kilobytes), so it needs no delta
-to be space-efficient. What it lacks is a version. The change: `PUT /api/video/timelines/{id}` takes `If-Match` with
+A timeline is small (an item is about a hundred bytes; a hundred-clip cut, a few kilobytes). The owner decided
+(2026-12-15) that its history is the same kind as a photo's: deltas, at most 300 nodes, a node a hundred to three
+hundred bytes, a whole history at most about 100 KB per timeline. What it lacks today is a version. The change: `PUT /api/video/timelines/{id}` takes `If-Match` with
 the ETag it was edited from (a hash of the document, as an edit's), answers `412` with the current document when
 stale, and keeps the last versions as a short history of the document (the same `History` type with the timeline's
 JSON as the "edit", so a timeline can be compared and restored as a photo's edit can). A `timeline` event carries
@@ -186,21 +193,32 @@ route; the stream carries edits, never files.
 |---|---|---|
 | 1 | **Deltas on the phone.** `delta`/`apply` in plain Swift equal to `history.rs`; `EditStore` stores nodes as deltas with the head cached; the wire form is the server's `Node` | the server's delta cases pass on Linux; a photo's store is a tenth of its size; nothing changes on screen |
 | 2 | **Push** (*the phone's half built 2026-12-14, library mode; the background session to come*). Each checkpoint is a `PUT …/edit` with `base`, `checkpoint`, `session`, for photos the server holds (library mode's grant, DEVICES.md step 4) | a photo edited on the phone shows its new version in the browser on reload, and a stale save is a fork there |
-| 3 | **Device-owned histories** on the server for helper-mode photos (the owner's call on where photos go) | the phone's own photos have a history on the server that the browser can open |
+| 3 | **The phone's photos and footage on the server**, where the owner decided (2026-12-15, below): Immich's library, a chosen folder, or limited server storage; capabilities report the space left and the limit, shown on the phone's upload screen (`TakesView`) | the phone's own photos have a history on the server that the browser can open; the upload screen shows the space left |
 | 4 | **The stream.** `/api/device/events` with `since`; the web's `/api/events` and `EventSource`; jobs on it instead of polling | a save in the browser appears on the open photo on the phone within seconds, and the other way |
 | 5 | **Reconciliation.** have/want per photo by `(id, etag, parent)`, dropped ids answered, phone-made nodes re-derived by the server; the long-absence path | a phone off for a day comes back with every version from both sides, in one request per photo touched |
 | 6 | **Timelines** with `If-Match` and `412` (new on the server, for the web's `PUT` too), versions and the `timeline` event; `ProjectStore` speaks it | a cut moved on the phone shows in the browser's timeline page live; a stale save forks |
-| 7 | **Operations for timelines**, if two people cut one at once (ONE-SERVER.md step 9) | concurrent trims on different clips merge |
+| 7 | **Merging**, the owner's rule (2026-12-15): three-way, field by field, on the server for photos and timelines; merge nodes; conflicts shown per setting (base, theirs, yours) on the phone and the web; the phone's "saved as a branch" notice becomes this | edits made apart on different settings merge on their own; the same setting changed both ways is shown as a diff to resolve |
 
 Steps 1 and 2 are the phone's alone and need only what the server has today. Step 3 waits on the owner. Steps 4 to 6
 are both sides, each a pull request on the server (`devices` module) and one here.
 
 ## The owner's calls
 
-- **Where the phone's photos live on the server.** Helper mode's cache with a device-owned history (step 3, no
-  sidecar, not browsable), or a "Phone" root folder that makes them ordinary assets with a sidecar (then step 2
-  alone covers them, and they appear in Recent and the folders). The second is simpler and makes the phone's
-  photos part of the library; the first keeps the library as the owner curates it.
-- **Whether a timeline needs operation-level merging** (step 7), or whether whole-document versions with forks are
-  enough for one person on two devices.
-- **The stream on the web too**, or the phone only: the web editor's tabs today don't see each other's saves either.
+*Decided 2026-12-15, in the home server's chat, relayed here by the Mac's channel session.*
+
+- **Where the phone's photos and footage live on the server.** With Immich: in the person's Immich library, under
+  its upload path and storage template; the phone needs no Immich token, since a paired device already holds its
+  person's Immich API key, sealed, so the server uploads on its behalf (as intake does for photos) and opens the file
+  from where Immich filed it. Without Immich: a folder chosen at install (a compose field, mounted or a Docker
+  volume); if none is set, the phone's media goes into server storage with a size limit set at install, holding only
+  the working files, and uploads are refused once it is full. The space left shows somewhere obvious: the phone's
+  upload screen, and the web's Videos and Settings. Capabilities report the space left and the limit.
+- **Timeline history:** the same kind as a photo's (section 5).
+- **Sync and merging:** the server holds the master history while reachable; devices pull and push; offline edits
+  merge on return, three-way and field by field, into merge nodes; a conflict is a per-setting diff for the person
+  (section 4). This replaces "a stale save is always a fork", on the web too. have/want stays the transport.
+- **The stream on the web too:** follows from the master-history rule (every device pulls from the server).
+
+What the phone builds from this, in order: the upload screen's space left (from capabilities, step 3); the merge
+rule in `saveToServer` once the server answers a save with a merge or a conflict (the notice becomes a per-setting
+diff screen, step 7); timeline versions (step 6).
