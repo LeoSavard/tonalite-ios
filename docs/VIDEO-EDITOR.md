@@ -26,7 +26,10 @@ A **timeline** (`App/Tonalite/VideoEditor.swift`) is the web's page on a phone, 
   out** take the playhead. **Earlier**, **Remove** and **Later** move it; **Edit the clip** opens its own edit.
 - **Storyline**: the clips in order, its length and "60 fps HLG"; **Play** plays it all; **Export** writes it.
   **Add video**: **From your clips**, **From Photos** or **From Files** (the owner, 2026-12-13: "I couldn't find how
-  to add videos to the timeline"), each added whole at the end.
+  to add videos to the timeline"), each added whole at the end. In **From your clips** each + turns into a check
+  for a moment, the row says "In the storyline ×2" and the title counts the storyline's clips (the owner,
+  2026-12-15: "the app did not indicate in any way that the clip had been added to the timeline, so I added it
+  twice").
 - **Exports**: what was exported, to play or share.
 - The menu at the top right: **Rename**, and **Delete this timeline** (the owner: "or remove an existing timeline").
 

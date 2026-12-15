@@ -259,7 +259,7 @@ struct VideoEditorView: View {
             Button("OK", role: .cancel) {}
         } message: { Text(model.problem ?? "") }
         .sheet(isPresented: $pickingClips) {
-            ClipPicker { keys in model.add(keys) }
+            ClipPicker(inStoryline: model.project.items.map(\.key)) { keys in model.add(keys) }
         }
         .sheet(item: Binding(get: { sharing.map(SharedFile.init) }, set: { sharing = $0?.url })) { file in
             ShareSheet(url: file.url).presentationDetents([.medium, .large])
@@ -403,11 +403,19 @@ struct VideoEditorView: View {
     }
 }
 
-/// The phone's clips, to add to a timeline: each with +, in the order added.
+/// The phone's clips, to add to a timeline: each with +, in the order added. Adding shows: the + becomes a check
+/// for a moment, the row says how many times the clip is in the storyline, and the title counts its clips (the
+/// owner once added a clip twice for want of any sign).
 struct ClipPicker: View {
+    let inStoryline: [String]
     let add: ([String]) -> Void
     @State private var library = VideoLibrary.shared
+    @State private var added: [String] = []
+    @State private var justAdded: String?
     @Environment(\.dismiss) private var dismiss
+
+    private var keys: [String] { inStoryline + added }
+    private func times(_ key: String) -> Int { keys.filter { $0 == key }.count }
 
     var body: some View {
         NavigationStack {
@@ -417,26 +425,40 @@ struct ClipPicker: View {
                         .font(.footnote).foregroundStyle(Color.fg2)
                 }
                 ForEach(library.footage) { clip in
+                    let n = times(clip.key)
                     HStack(spacing: 12) {
                         ClipThumbnail(clip: clip).frame(width: 96)
                             .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
                         VStack(alignment: .leading, spacing: 2) {
                             Text(clip.name).font(.subheadline).foregroundStyle(Color.fg).lineLimit(1)
                             Text(VideoModel.time(clip.duration)).font(.caption.monospacedDigit()).foregroundStyle(Color.fg2)
+                            if n > 0 {
+                                Text(n == 1 ? "In the storyline" : "In the storyline ×\(n)")
+                                    .font(.caption).foregroundStyle(Color.pick)
+                                    .accessibilityIdentifier("video.inStoryline")
+                            }
                         }
                         Spacer()
-                        Button { add([clip.key]) } label: {
-                            Image(systemName: "plus").frame(width: Metrics.control, height: Metrics.control)
+                        Button {
+                            add([clip.key]); added.append(clip.key)
+                            withAnimation { justAdded = clip.key }
+                            Task { try? await Task.sleep(for: .seconds(1)); if justAdded == clip.key { withAnimation { justAdded = nil } } }
+                        } label: {
+                            Image(systemName: justAdded == clip.key ? "checkmark" : "plus")
+                                .contentTransition(.symbolEffect(.replace))
+                                .frame(width: Metrics.control, height: Metrics.control)
                         }
                         .buttonStyle(ControlButtonStyle())
+                        .sensoryFeedback(.success, trigger: added.count)
                         .accessibilityLabel("Add \(clip.name) to the storyline")
+                        .accessibilityValue(n == 0 ? "" : "in the storyline \(n) \(n == 1 ? "time" : "times")")
                         .accessibilityIdentifier("video.add")
                     }
                 }
             }
             .scrollContentBackground(.hidden)
             .background(Color.ground)
-            .navigationTitle("Your clips")
+            .navigationTitle(keys.isEmpty ? "Your clips" : "Your clips · \(keys.count) in the storyline")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
