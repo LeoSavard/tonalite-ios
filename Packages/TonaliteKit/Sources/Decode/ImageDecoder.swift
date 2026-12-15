@@ -167,7 +167,7 @@ public final class ImageDecoder: @unchecked Sendable {
 
     /// Renders `image` (its own extent) into a new texture: linear Rec. 2020 half floats by default; not `managed`,
     /// as it is stored (a matte: no colour space, so no colour management).
-    private func render(
+    func render(
         _ image: CIImage, label: String, format: MTLPixelFormat = .rgba16Float, managed: Bool = true
     ) throws -> MTLTexture {
         let extent = image.extent.integral

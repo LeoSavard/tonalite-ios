@@ -126,7 +126,9 @@ What the server has that the phone has not yet, on all three sides, and the orde
 *Decided 2026-12-07: optional, helper mode first, paired with device tokens. Built so far: pairing, on both sides
 (2026-12-07); footage, a take's files into the server's videos folder (2026-12-13); a take developed on the server
 and a clip rendered there through its edit, with the recipe's translation to the server's edit (2026-12-14,
-`Server/EditTranslation.swift`). Next: masks from the server (claims, uploads, masks), then exports. The server's
+`Server/EditTranslation.swift`); library mode's phone half, the server's photos browsed and edited from the phone
+on their proxies (2026-12-14, the owner's ask; `ServerPhotos.swift`, `Decode/ProxyDecode.swift`). Next: the
+server's routes for library mode, then masks from the server (claims, uploads, masks), then exports. The server's
 side: tonality-editor's docs/DEVICES.md. Video work on the server, and the phone's heavy work with no route yet:
 docs/SERVER-OFFLOAD.md; the whole of what is left: docs/PARITY.md.*
 
@@ -156,8 +158,14 @@ stay on the phone.
 - **The edit format.** The edit the server receives is Tonalité's own (`EditParams`), translated from the recipe.
   Process 2 is Tonalité's develop math, so what the phone has maps field for field. Fields the phone doesn't know
   are never dropped.
-- **Library mode, later.** The app browses the server's folders and edits a photo there, developed on the phone from
-  the server's proxy and saved into the photo's own history (`If-Match`; a conflict becomes a branch).
+- **Library mode** (*the phone's half built 2026-12-14*). With the server's `library` grant, Photos → From your
+  server browses the server's roots and folders and its recent photos. A photo opened there is developed on the
+  phone from the server's proxy — camera-native linear RGB, which `CameraColor` resolves to the working space as the
+  server's packer does, so the phone's develop sees what the web's sees — and its history is the server's: read when
+  opened, every checkpoint a versioned `PUT` (a stale base becomes a branch, never a lost edit), the history read
+  back after each save so the server's folding and pruning show as they are. Nothing of it is kept on the phone but
+  Recent's thumbnail. What a server photo lacks on the phone until the server offers it: the loupe (no file here),
+  Export (made on the server), the half-second draft, and History's labels and deletions sent up.
 
 **Pairing and device tokens.** Tonalité has no sign-in of its own; today something in front of it (a login proxy,
 Tailscale) decides who reaches it. A native app can't pass a browser login, and a phone shouldn't need Tailscale to

@@ -106,7 +106,8 @@ struct ContentView: View {
                 if model.phase == .empty {
                     HomeView(
                         choose: { choosing = true }, open: { model.openRecent($0, longEdge: longEdge) },
-                        openFile: { model.receive($0, longEdge: longEdge) })
+                        openFile: { model.receive($0, longEdge: longEdge) },
+                        openServer: { model.openServer(key: $0, fileName: $1, longEdge: longEdge) })
                 } else {
                     editor(geometry)
                 }
@@ -364,6 +365,7 @@ struct ContentView: View {
                         Button("Loupe", systemImage: "magnifyingglass") { model.loupeOn.toggle() }
                             .controlButton(.overPhoto, pressed: model.loupeOn)
                             .accessibilityAddTraits(model.loupeOn ? .isSelected : [])
+                            .disabled(!model.hasLoupe)
                             .accessibilityHint("The detail at full resolution; tap or drag on the photo to move it")
                         Button("View", systemImage: "eye") { viewing = true }
                             .controlButton(.overPhoto, pressed: viewing)

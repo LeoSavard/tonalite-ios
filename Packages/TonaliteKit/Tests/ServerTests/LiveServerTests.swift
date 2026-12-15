@@ -120,3 +120,49 @@ func aTakeIsSentDevelopedAndRenderedOnTheServer() async throws {
     print("rendered in \(Int(Date().timeIntervalSince(started))) s: \(graded.lastPathComponent), \(gradedBytes) bytes")
     #expect(gradedBytes > 0)
 }
+
+// MARK: - Library mode
+
+/// Library mode against the real server (Library.swift): the roots, a folder, a photo's metadata, proxy and history.
+/// Needs the device's `library` grant; skipped, with a note, when the server hasn't given it.
+@Suite("Library mode, live", .serialized)
+struct LiveLibraryTests {
+    @Test("Folders are browsed, and a photo's metadata, proxy and history read")
+    func browseAndRead() async throws {
+        guard let live = Live.fromEnvironment else { return }
+        let client = ServerClient()
+        let capabilities = try await client.capabilities(server: live.server, token: live.token)
+        guard capabilities.device.grants.contains(libraryGrant) else {
+            print("  library mode: the server hasn't granted it to this device; skipped")
+            return
+        }
+        let start = Date()
+        let roots = try await client.folders(server: live.server, token: live.token)
+        print("  \(roots.count) root(s) in \(Int(Date().timeIntervalSince(start) * 1000)) ms: \(roots.map(\.name))")
+        guard let root = roots.first else { return }
+        // The first photo found, a few folders deep at most.
+        var dir = ""
+        var found: String?
+        for _ in 0..<4 {
+            let listing = try await client.list(server: live.server, token: live.token, root: root.index, dir: dir)
+            if let file = listing.files.first { found = (dir.isEmpty ? "" : dir + "/") + file.name; break }
+            guard let next = listing.folders.first else { break }
+            dir = dir.isEmpty ? next : dir + "/" + next
+        }
+        guard let path = found else { print("  no photo under \(root.name)"); return }
+        let key = try await client.open(server: live.server, token: live.token, root: root.index, path: path)
+        #expect(key.count == 40)
+        let meta = try await client.meta(server: live.server, token: live.token, key: key)
+        #expect(meta.info.width > 0 && meta.info.height > 0)
+        let t = Date()
+        let proxy = try await client.proxy(server: live.server, token: live.token, key: key, longEdge: 1024)
+        print("  \(meta.fileName): proxy \(proxy.width)×\(proxy.height), \(proxy.pixels.count / 1024) KiB in \(Int(Date().timeIntervalSince(t) * 1000)) ms; RAW \(meta.info.isRAW)")
+        #expect(max(proxy.width, proxy.height) <= 1024)
+        let history = try await client.history(server: live.server, token: live.token, key: key)
+        #expect(history.nodes.contains { $0.id == history.head })
+        let state = try await client.edit(server: live.server, token: live.token, key: key)
+        #expect(state.head == history.head)
+        let recent = try await client.recent(server: live.server, token: live.token)
+        #expect(recent.contains { $0.assetKey == key })
+    }
+}

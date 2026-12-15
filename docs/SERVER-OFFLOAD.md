@@ -43,6 +43,27 @@ All the routes are under the devices prefix, with the phone's token (`Authorizat
 not in the videos folder; a develop's film is filed in the take, beside its mosaic. A film copied into another of the server's video folders is the same clip,
 found by its content, so `day`, `take` and `file` always name it.
 
+### Library mode (asked of the server 2026-12-14; the phone's half built)
+
+The owner's ask: the phone edits on proxies of files that are on the server. The phone calls these, under the
+device prefix and a `library` grant the server's Settings → Devices gives a device (off by default, the server's
+choice); each is the web's own handler run as the device's person:
+
+| Method | Route | What it is |
+|---|---|---|
+| GET | `/api/device/library/folders` | The roots: `[{index, name}]` (the web's `/api/folders`) |
+| GET | `/api/device/library/folders/{root}/list?dir=…` | A folder: `{root, dir, folders, files[{name, size, modified, edited}], truncated}` |
+| POST | `/api/device/library/folders/{root}/open` `{path}` | Opens a photo: `{key}`; records it in the server's recent list |
+| GET | `/api/device/library/recent` | `[{assetKey, fileName, openedAt}]` |
+| GET | `/api/device/library/assets/{key}/meta` | The worker's `Meta` (`info.color`, `info.sourceKind`, `info.width`, `info.height`, `fileName`) |
+| GET | `/api/device/library/assets/{key}/proxy?long_edge=N` | `application/x-tonality-rgba16f` with `X-Width`, `X-Height`, `X-Process-Version`; brotli or gzip, never zstd for the phone |
+| GET | `/api/device/library/assets/{key}/thumb` | The photo as its edit renders it, small |
+| GET, PUT | `/api/device/library/assets/{key}/edit` | The edit state; a save `{edit, base, checkpoint, session}` answered with the state (`forked` when the base was stale) |
+| GET | `/api/device/library/assets/{key}/history` | `{head, photoHead, nodes[node + edit + exports], copies}` |
+
+Later: `POST …/loupe` for the phone's loupe at 1:1, exports (DEVICES.md step 3), and the server's clips on their
+proxies (`/api/device/library/video/clips…`, built against the server's paged clip list with tags).
+
 ### Capabilities
 
 `GET /api/device/capabilities` gains `video`, missing from a server older than #46 and `null` on a server built

@@ -65,10 +65,7 @@ final class ServerJobs {
     /// The latest job of its kind.
     func job(for kind: Kind) -> Job? { jobs.last { $0.kind == kind } }
 
-    private var paired: (server: URL, token: String)? {
-        guard let pairing = YourServer.shared.pairing, let token = Keychain.token(for: pairing.deviceId) else { return nil }
-        return (pairing.server, token)
-    }
+    private var paired: (server: URL, token: String)? { YourServer.shared.credentials }
 
     /// The codec to ask for: HEVC where the server offers it (`Capabilities.preferredCodec`), which every phone
     /// plays; else the server's own. Asked once per server.

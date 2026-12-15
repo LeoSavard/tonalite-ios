@@ -8,7 +8,7 @@ enable near real-time updates between the two." Nothing here is built. The owner
 
 The two projects already agree on more than it looks. The pieces below exist; the design that follows reuses them.
 
-| Piece | Server (tonality-editor, `video-formats`) | Phone (this app) |
+| Piece | Server (tonality-editor, modules `devices` and `video`) | Phone (this app) |
 |---|---|---|
 | The edit | `EditParams` JSON, versioned by `processVersion`; unknown fields kept | `EditRecipe`, translated field for field (`Server/EditTranslation.swift`); unknown fields carried through |
 | A photo's history | A tree in the sidecar (`crates/xmp/src/history.rs`): the root holds the whole edit, every other node only the fields that differ from its parent (`delta`) and the ones it clears; at most 300 nodes; a checkpoint folds later checkpoints of the same editing session; virtual copies are further heads in the same tree | A tree in `EditStore` (one JSON file per photo, `History/History.swift`): the same kinds, the same 300-node limit and session folding, but every node holds the whole recipe |
@@ -54,19 +54,30 @@ curve), against about a kilobyte and a half for a whole recipe. The phone adopts
   reads it unchanged.
 
 Identity stays the server's: a node id unique within one photo, the ETag a hash of the full edit. Two devices never
-make the same id, and a node's content never changes, so a node can be sent any number of times without harm.
+make the same id. **A node's content does change, though** (the server's reading of this document, 2026-12-14,
+from `history.rs`): a checkpoint from the same session within 180 s rewrites the head in place (new delta, etag and
+kind, same id) when it is an unforked, unlabelled, unexported, childless auto node touching the same controls, and
+an amend back to the parent deletes it; past 300 nodes, `prune` squashes the oldest plain node into its only child,
+which keeps its id but gets a new parent and delta; a save equal to its base seals an auto node into a save; labels
+and "delete after" change or drop nodes. So a node's identity on the wire is **(id, etag, parent)**, not the id
+alone, and for a node the server made, the server's copy is the truth. A node sent twice is still harmless: the
+receiver compares all three before keeping it.
 
 ### 2. Pushing: every checkpoint goes up as it is made
 
 The phone's checkpoint (four seconds after a gesture) becomes `PUT /api/assets/{key}/edit` with `{edit, base,
 checkpoint, session}` — the body the web's editor already sends — over the background session, so it goes even if
 the app is put away. One request, one small body, the server's fork rule applies. The web editor needs no change
-for this half; its own saves are already commits.
+for this half; its own saves are already commits. The server mints the id; the phone sends whole edits and reads
+`head`, `etag` and `forked` from each answer, never assuming its last id is still the head (the server may have
+rewritten or pruned it). *Built 2026-12-14 for library mode, without the background session yet:
+`EditorModel.saveToServer`, which reads the history back after each save.*
 
 For a photo the server doesn't hold in a folder (the phone's library photos, helper mode) the server has no sidecar
-to commit into. The one addition on the server: **a device-owned history per asset key**, kept where helper-mode
-uploads are kept, the same `History` type, so the browser can open "the phone's photos" through the device's view
-and the sidecar can be made from it the day the photo lands in a folder. This is the owner's open call on where
+to commit into. The one addition on the server: **a device-owned history per asset key**, the same `History` type
+(it is plain data, driven without a sidecar), kept **in the server's state directory, not with the uploads under
+its cache**, which its compose file calls safe to delete (the server's note). The browser can open "the phone's
+photos" through the device's view, and the sidecar can be made from it the day the photo lands in a folder. This is the owner's open call on where
 photos go (below); until then, pushing works for photos in the server's folders (library mode).
 
 ### 3. Delivery: one resumable stream per device
@@ -74,14 +85,18 @@ photos go (below); until then, pushing works for photos in the server's folders 
 `GET /api/device/events?since=<seq>` as `text/event-stream`, the SSE the server already uses for exports and the
 proxy already lets through under `/api/device/`. Each event is `{ seq, kind, key, head, etag, node? }`:
 
-- `edit`: a new node on a photo the device may see, **the node inline** (a few hundred bytes), so the receiver
-  applies it without a round trip;
+- `edit`: a node on a photo the device may see, **the node inline** (a few hundred bytes), so the receiver applies
+  it without a round trip; a known id with a new etag means *replaced*, not a new node, and a `dropped` list names
+  ids the server pruned;
 - `timeline`: a timeline's new version (its id, ETag, and the document when small);
 - `job`: a job's progress, which retires the two-second polling;
 - `asset`: a photo or take the device claimed, uploaded or was granted, now present or gone.
 
-The server keeps a ring of the last few thousand events per device (hundreds of kilobytes at most). A cursor older
-than the ring is answered with a reconciliation (4) instead of a replay. The web editor reads the same events on
+The server keeps a ring of the last few thousand events per device (hundreds of kilobytes at most), in memory, so
+the cursor is `{epoch, seq}` with the epoch changing at each server start: a cursor from another epoch, or older
+than the ring, is answered with a reconciliation (4) instead of a replay, never a silent gap. The server filters
+each device's stream to the keys it may see (its uploads and claims; with library mode, the library). Whether the
+owner's login proxy streams without buffering is to be checked. The web editor reads the same events on
 `/api/events` through `EventSource`, so a save on the phone appears in an open browser tab, and a save in the
 browser appears on an open photo on the phone, each within the checkpoint delay plus the network.
 
@@ -91,11 +106,18 @@ long absence it reconciles. Offline is normal, as DEVICES.md says: nothing waits
 
 ### 4. Reconciliation: have/want in one round trip
 
-For each photo open on both sides, or after a long absence for every photo the device touched: the phone sends the
-ids it has (`POST /api/assets/{key}/history/sync` with a list of short ids, a few kilobytes at most for 300 nodes);
-the server answers with the nodes the phone lacks and takes the nodes the server lacks, in one body each way. Git's
-have/want, without packs: the nodes are already the smallest unit. The heads are then compared: a different head is
-a fork, shown as the web shows one ("someone else saved in between"), never resolved by a machine.
+For each photo open on both sides, or after a long absence for every photo the device touched: the phone sends
+what it has (`POST /api/assets/{key}/history/sync` with each node's `(id, etag, parent)`, a few kilobytes at most
+for 300 nodes); the server answers with the nodes the phone lacks or holds in an older form, **the ids it has
+dropped** (so the phone drops them too and never grows a pruned history back), and takes the nodes the server
+lacks, in one body each way. Git's have/want, without packs: the nodes are already the smallest unit. The heads are
+then compared: a different head is a fork, shown as the web shows one ("someone else saved in between"), never
+resolved by a machine. Pruning runs on the server only.
+
+A node the phone made is taken only after the server re-derives it (the server's conditions): the parent exists,
+the id is 12 lowercase hex characters unused in that photo; the delta is folded onto the parent to get the full
+edit, whose etag and delta the server recomputes with its own functions and stores (never the phone's bytes), a
+mismatched etag refused; the edit is validated as the `PUT` validates one; then `prune`.
 
 ### 5. Timelines as versioned documents, on the same channel
 
@@ -163,11 +185,11 @@ route; the stream carries edits, never files.
 | # | Step | Done when |
 |---|---|---|
 | 1 | **Deltas on the phone.** `delta`/`apply` in plain Swift equal to `history.rs`; `EditStore` stores nodes as deltas with the head cached; the wire form is the server's `Node` | the server's delta cases pass on Linux; a photo's store is a tenth of its size; nothing changes on screen |
-| 2 | **Push.** Each checkpoint is a `PUT …/edit` with `base`, `checkpoint`, `session`, over the background session, for photos the server holds (library mode's grant, DEVICES.md step 4) | a photo edited on the phone shows its new version in the browser on reload, and a stale save is a fork there |
+| 2 | **Push** (*the phone's half built 2026-12-14, library mode; the background session to come*). Each checkpoint is a `PUT …/edit` with `base`, `checkpoint`, `session`, for photos the server holds (library mode's grant, DEVICES.md step 4) | a photo edited on the phone shows its new version in the browser on reload, and a stale save is a fork there |
 | 3 | **Device-owned histories** on the server for helper-mode photos (the owner's call on where photos go) | the phone's own photos have a history on the server that the browser can open |
 | 4 | **The stream.** `/api/device/events` with `since`; the web's `/api/events` and `EventSource`; jobs on it instead of polling | a save in the browser appears on the open photo on the phone within seconds, and the other way |
-| 5 | **Reconciliation.** have/want per photo; the long-absence path | a phone off for a day comes back with every version from both sides, in one request per photo touched |
-| 6 | **Timelines** with `If-Match`, versions and the `timeline` event; `ProjectStore` speaks it | a cut moved on the phone shows in the browser's timeline page live; a stale save forks |
+| 5 | **Reconciliation.** have/want per photo by `(id, etag, parent)`, dropped ids answered, phone-made nodes re-derived by the server; the long-absence path | a phone off for a day comes back with every version from both sides, in one request per photo touched |
+| 6 | **Timelines** with `If-Match` and `412` (new on the server, for the web's `PUT` too), versions and the `timeline` event; `ProjectStore` speaks it | a cut moved on the phone shows in the browser's timeline page live; a stale save forks |
 | 7 | **Operations for timelines**, if two people cut one at once (ONE-SERVER.md step 9) | concurrent trims on different clips merge |
 
 Steps 1 and 2 are the phone's alone and need only what the server has today. Step 3 waits on the owner. Steps 4 to 6

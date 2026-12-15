@@ -1,0 +1,264 @@
+// SPDX-License-Identifier: Apache-2.0
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+// Library mode (tonality-editor, docs/DEVICES.md, "Library mode"): the server's photos, browsed and edited from the
+// phone. The server's folders and recent list (web/src/lib/folders.ts, the web's Home), a photo's metadata and proxy
+// (web/src/lib/proxy.ts), and its edit and history (web/src/lib/history.ts) — the same routes the web editor uses,
+// under the device prefix and the `library` grant. The phone develops the proxy itself (Decode's `ProxyDecode`) and
+// saves into the photo's own history on the server; the server keeps the sidecar.
+
+import ColorScience
+import Foundation
+
+/// The grant a device needs for library mode, as `Capabilities.device.grants` lists it.
+public let libraryGrant = "library"
+
+/// One of the server's configured roots a person may browse.
+public struct ServerFolderRoot: Codable, Hashable, Sendable, Identifiable {
+    public let index: Int
+    public let name: String
+    public var id: Int { index }
+}
+
+/// One folder of a root: its subfolders, and the photos in it.
+public struct ServerListing: Codable, Equatable, Sendable {
+    public struct File: Codable, Equatable, Sendable, Identifiable {
+        public let name: String
+        public let size: Int64
+        /// Unix seconds.
+        public let modified: Int64
+        /// A sidecar sits beside it: it has been edited, here or elsewhere.
+        public let edited: Bool
+        public var id: String { name }
+    }
+
+    public let root: String
+    /// The folder listed, relative to the root, `/`-separated; empty for the root itself.
+    public let dir: String
+    public let folders: [String]
+    public let files: [File]
+    public let truncated: Bool
+}
+
+/// A photo opened lately on the server, by whoever paired this device.
+public struct ServerRecent: Codable, Equatable, Sendable, Identifiable {
+    public let assetKey: String
+    public let fileName: String
+    public let openedAt: String
+    public var id: String { assetKey }
+}
+
+/// What the server knows of a photo (the worker's `Meta`): the parts the phone develops with.
+public struct ServerPhotoMeta: Codable, Equatable, Sendable {
+    public struct Info: Codable, Equatable, Sendable {
+        public var make: String?
+        public var model: String?
+        public var lens: String?
+        /// Oriented, in pixels.
+        public var width: Int
+        public var height: Int
+        public var focalLengthMm: Double?
+        public var color: CameraColor
+        /// `raw` or `developed`; metadata cached before the field existed is RAW.
+        public var sourceKind: String?
+        /// A developed file's own space: `srgb`, `display-p3`, `adobe-rgb`, `rec2100-pq`.
+        public var sourceSpace: String?
+
+        public var isRAW: Bool { (sourceKind ?? "raw") != "developed" }
+    }
+
+    public var assetKey: String
+    public var fileName: String
+    public var processVersion: Int
+    public var info: Info
+}
+
+/// A proxy as the server sends it: linear camera-native RGB, half floats, rows top first, the alpha the clipped
+/// fraction of the pixel. `ProxyDecode` makes the phone's working image of it.
+public struct ServerProxy: Equatable, Sendable {
+    public static let contentType = "application/x-tonality-rgba16f"
+
+    public let width: Int
+    public let height: Int
+    public let processVersion: Int?
+    /// `width × height × 4` half floats.
+    public let pixels: Data
+
+    public init(width: Int, height: Int, processVersion: Int?, pixels: Data) {
+        self.width = width
+        self.height = height
+        self.processVersion = processVersion
+        self.pixels = pixels
+    }
+
+    /// The proxy of a response, checked against its headers; nil when they don't describe one.
+    public static func parse(_ http: HTTPURLResponse, _ data: Data) -> ServerProxy? {
+        guard let type = http.value(forHTTPHeaderField: "Content-Type"), type.hasPrefix(contentType),
+              let w = http.value(forHTTPHeaderField: "X-Width").flatMap({ Int($0) }),
+              let h = http.value(forHTTPHeaderField: "X-Height").flatMap({ Int($0) }),
+              w > 0, h > 0, data.count == w * h * 8
+        else { return nil }
+        let version = http.value(forHTTPHeaderField: "X-Process-Version").flatMap { Int($0) }
+        return ServerProxy(width: w, height: h, processVersion: version, pixels: data)
+    }
+}
+
+/// A photo's edit as the server holds it (`GET …/edit`, and what a save answers).
+public struct ServerEditState: Codable, Equatable, Sendable {
+    public var edit: ServerEdit
+    public var etag: String
+    /// The history node the edit is.
+    public var head: String
+    public var readOnly: Bool
+    public var writable: Bool
+    /// The save went on a base that was no longer the head: it became a branch, nothing was lost.
+    public var forked: Bool
+
+    enum CodingKeys: String, CodingKey { case edit, etag, head, readOnly, writable, forked }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        edit = try c.decodeIfPresent(ServerEdit.self, forKey: .edit) ?? ServerEdit()
+        etag = try c.decodeIfPresent(String.self, forKey: .etag) ?? ""
+        head = try c.decodeIfPresent(String.self, forKey: .head) ?? ""
+        readOnly = try c.decodeIfPresent(Bool.self, forKey: .readOnly) ?? false
+        writable = try c.decodeIfPresent(Bool.self, forKey: .writable) ?? !readOnly
+        forked = try c.decodeIfPresent(Bool.self, forKey: .forked) ?? false
+    }
+}
+
+/// A photo's history on the server: every version, oldest first, each with its full edit.
+public struct ServerHistory: Codable, Equatable, Sendable {
+    public struct Node: Codable, Equatable, Sendable, Identifiable {
+        public var id: String
+        public var parent: String?
+        public var etag: String
+        /// RFC 3339.
+        public var created: String
+        /// `original`, `imported`, `save` or `auto`.
+        public var kind: String
+        public var label: String?
+        public var session: String?
+        public var edit: ServerEdit
+        /// Exports were made from this version (the server's `exports` entries): it is never squashed.
+        public var exported: Bool
+
+        enum CodingKeys: String, CodingKey { case id, parent, etag, created, kind, label, session, edit, exports }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            id = try c.decode(String.self, forKey: .id)
+            parent = try c.decodeIfPresent(String.self, forKey: .parent)
+            etag = try c.decodeIfPresent(String.self, forKey: .etag) ?? ""
+            created = try c.decodeIfPresent(String.self, forKey: .created) ?? ""
+            kind = try c.decodeIfPresent(String.self, forKey: .kind) ?? "save"
+            label = try c.decodeIfPresent(String.self, forKey: .label)
+            session = try c.decodeIfPresent(String.self, forKey: .session)
+            edit = try c.decodeIfPresent(ServerEdit.self, forKey: .edit) ?? ServerEdit()
+            exported = !((try? c.decodeIfPresent([JSONValue].self, forKey: .exports)) ?? []).isEmpty
+        }
+
+        public func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(id, forKey: .id)
+            try c.encodeIfPresent(parent, forKey: .parent)
+            try c.encode(etag, forKey: .etag)
+            try c.encode(created, forKey: .created)
+            try c.encode(kind, forKey: .kind)
+            try c.encodeIfPresent(label, forKey: .label)
+            try c.encodeIfPresent(session, forKey: .session)
+            try c.encode(edit, forKey: .edit)
+        }
+    }
+
+    public var head: String
+    /// The photo's own current version, which a virtual copy's `head` is not.
+    public var photoHead: String?
+    public var nodes: [Node]
+}
+
+/// What a save sends: the edit, the version it was made from, whether it is a checkpoint (folds into the one
+/// before it from the same session) and the session.
+struct ServerSave: Encodable {
+    var edit: ServerEdit
+    var base: String
+    var checkpoint: Bool
+    var session: String?
+}
+
+extension ServerClient {
+    static let library = "library/"
+
+    func libraryRequest(_ server: URL, _ path: String, token: String, query: [String: String] = [:]) -> URLRequest {
+        var request = authorized(server, Self.library + path, token: token)
+        if !query.isEmpty, let url = request.url, var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) {
+            parts.queryItems = query.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
+            request.url = parts.url
+        }
+        return request
+    }
+
+    // MARK: Browsing
+
+    public func folders(server: URL, token: String) async throws -> [ServerFolderRoot] {
+        try await decode(send(libraryRequest(server, "folders", token: token)))
+    }
+
+    public func list(server: URL, token: String, root: Int, dir: String) async throws -> ServerListing {
+        try await decode(send(libraryRequest(server, "folders/\(root)/list", token: token, query: ["dir": dir])))
+    }
+
+    /// Opens a photo found by browsing: its key, under which everything else about it is asked.
+    public func open(server: URL, token: String, root: Int, path: String) async throws -> String {
+        var request = libraryRequest(server, "folders/\(root)/open", token: token)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(["path": path])
+        let answer: [String: String] = try await decode(send(request))
+        guard let key = answer["key"] else { throw ServerError.notTonalite }
+        return key
+    }
+
+    public func recent(server: URL, token: String) async throws -> [ServerRecent] {
+        try await decode(send(libraryRequest(server, "recent", token: token)))
+    }
+
+    // MARK: A photo
+
+    public func meta(server: URL, token: String, key: String) async throws -> ServerPhotoMeta {
+        try await decode(send(libraryRequest(server, "assets/\(key)/meta", token: token)))
+    }
+
+    /// The proxy, its long edge at most `longEdge` pixels. A big answer: given a minute.
+    public func proxy(server: URL, token: String, key: String, longEdge: Int) async throws -> ServerProxy {
+        let request = libraryRequest(server, "assets/\(key)/proxy", token: token, query: ["long_edge": String(longEdge)])
+        let (http, data) = try await exchange(request, timeout: 60)
+        guard (200..<300).contains(http.statusCode) else { throw Self.refusal(http, data) }
+        guard let proxy = ServerProxy.parse(http, data) else { throw ServerError.notTonalite }
+        return proxy
+    }
+
+    /// The photo as its edit renders it, small: JPEG.
+    public func thumbnail(server: URL, token: String, key: String) async throws -> Data {
+        try await send(libraryRequest(server, "assets/\(key)/thumb", token: token))
+    }
+
+    public func edit(server: URL, token: String, key: String) async throws -> ServerEditState {
+        try await decode(send(libraryRequest(server, "assets/\(key)/edit", token: token)))
+    }
+
+    public func history(server: URL, token: String, key: String) async throws -> ServerHistory {
+        try await decode(send(libraryRequest(server, "assets/\(key)/history", token: token)))
+    }
+
+    /// Saves `edit` as a version after `base`. A base that is no longer the head forks (`forked` in the answer)
+    /// rather than failing; a `checkpoint` folds into the checkpoint before it from the same `session`.
+    public func save(
+        server: URL, token: String, key: String, edit: ServerEdit, base: String, checkpoint: Bool, session: String?
+    ) async throws -> ServerEditState {
+        var request = libraryRequest(server, "assets/\(key)/edit", token: token)
+        request.httpMethod = "PUT"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(ServerSave(edit: edit, base: base, checkpoint: checkpoint, session: session))
+        return try await decode(send(request))
+    }
+}

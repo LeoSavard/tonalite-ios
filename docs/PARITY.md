@@ -57,7 +57,7 @@ ported"), and the phone's own camera, photo mode and guided panorama, which the 
 | Steadying on the server | VIDEO.md step 7 | — | Waits on the server. |
 | Model masks (helper mode) | DEVICES.md step 2 | — | Waits on the server: claims, uploads, masks by name. |
 | Full-resolution exports and batches | DEVICES.md step 3 | — | Waits on the server. |
-| Library mode | DEVICES.md step 4 | — | Waits on the server: browse the server's folders, develop from its proxy, save into the photo's history (`If-Match`). |
+| Library mode (*pulled forward 2026-12-14*: the owner asked for the phone to edit on proxies of the server's files) | DEVICES.md step 4 | Built on the phone: `ServerPhotos.swift` (the browser, the server's history as the phone's), `EditorModel.openServer` and `saveToServer`, `Decode/ProxyDecode.swift`, `ColorScience/CameraColor.swift`, `Server/Library.swift` | The server's side, asked of it 2026-12-14: the `library` grant and the routes under `/api/device/library/` (SERVER-OFFLOAD.md). Then: the loupe at 1:1 (`POST …/loupe`), exports of a server photo (step 3's), labels, deletions and checkouts in History sent up, the half-second draft, and the server's clips on their proxies (its clip list is now a page with tags, VIDEO.md "The library"). |
 | Merges | DEVICES.md step 5 | The phone merges on its own (Stitch, PhotoMerge) | Waits on the server; `TestSets/pano-trees` checks the two. |
 | Photo mode's shots | none planned | — | The owner's call on where photos go on the server. |
 
@@ -105,6 +105,11 @@ week or more.
 | 13 | **Soft proofing**, if the owner wants it on a phone | ColorSync's proof | Or the server's table | S | the web's proof case |
 | 14 | **Release** | ONE-APP.md step 12 | — | M | TestFlight from a release tag |
 
+Library mode, step 10's server half, came forward on 2026-12-14 at the owner's ask ("edit on proxies for files that
+are on the server; same for the web app"): the phone's half is built (the table above), the server's is asked.
+The owner's "same for the web app" is read as the web's video editor on clip proxies (ONE-SERVER.md step 10), since
+the web already edits its photos on proxies; the owner may correct that.
+
 Steps 3 to 5, 8 and 9 need nothing but the phone and the server's test cases. The server's parts of 6, 7, 10 and 11
 wait on the server's own steps, named in each, and are built when the phone's part of that step is.
 
@@ -136,6 +141,9 @@ Not started: the owner's call on whether it comes before or after the steps abov
   timelines need operation-level merging, the stream on the web too).
 - **Photos on the server.** Where photo mode's shots and the phone's merges go when sent (SERVER-OFFLOAD.md). Until
   decided, photos stay on the phone.
+- **Library mode's rest** (above): exports of a server photo from the server, a 1:1 loupe, History's labels,
+  deletions and checkouts sent up, and the server's clips on proxies; and whether "same for the web app" meant
+  the web's video editor on proxies.
 - ~~**Order.**~~ Decided 2026-12-14: features first, one at a time; the server only inside a step that needs it
   (above).
 - **Soft proofing on a phone.** Step 14 is in only if wanted.

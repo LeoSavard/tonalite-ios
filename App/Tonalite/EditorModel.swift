@@ -16,6 +16,7 @@ import Match
 import Observation
 import PhotosUI
 import Render
+import Server
 import SwiftUI
 
 @MainActor
@@ -275,6 +276,8 @@ final class EditorModel {
     /// The open photo's file, for the loupe's full-resolution tiles.
     private var sourceURL: URL?
     private var loupeTask: Task<Void, Never>?
+    /// The loupe decodes from the photo's file: a photo on the server has none here.
+    var hasLoupe: Bool { sourceURL != nil }
 
     func nextLoupeScale() {
         let i = Self.loupeScales.firstIndex(of: loupeScale) ?? 0
@@ -479,7 +482,7 @@ final class EditorModel {
     private func changed() {
         checkpointTask?.cancel()
         draftTask?.cancel()
-        guard edit != nil else { return }
+        guard edit != nil, serverPhoto == nil else { return }
         draftTask = Task { [weak self] in
             try? await Task.sleep(for: Self.draftDelay)
             guard !Task.isCancelled, let self, var edit = self.edit else { return }
@@ -504,6 +507,10 @@ final class EditorModel {
     private func record(checkpoint: Bool) {
         checkpointTask?.cancel()
         draftTask?.cancel()
+        if serverPhoto != nil {
+            saveToServer(checkpoint: checkpoint)
+            return
+        }
         guard var edit else { return }
         edit.history.commit(recipe, base: edit.history.head, checkpoint: checkpoint, session: editSession)
         edit.draft = nil
@@ -518,7 +525,7 @@ final class EditorModel {
     }
 
     private func persist() {
-        guard let store, let edit, let editKey else { return }
+        guard let store, let edit, let editKey, serverPhoto == nil else { return }
         do {
             try store.save(edit, for: editKey)
         } catch {
@@ -673,6 +680,12 @@ final class EditorModel {
     private func beginEdit(key: String, photos: EditRecipe) -> EditRecipe {
         editKey = key
         editSession = UUID().uuidString
+        if let pending = pendingServerHistory {
+            pendingServerHistory = nil
+            let stored = PhotoEdit(history: History(server: pending))
+            edit = stored
+            return stored.current
+        }
         var stored: PhotoEdit
         do {
             stored = try store?.load(key) ?? PhotoEdit(history: History(current: photos))
@@ -787,6 +800,11 @@ final class EditorModel {
 
     /// Opens what Home lists: a photo in the library, or one shared from another app (while it is kept).
     func openRecent(_ key: String, longEdge: Int) {
+        if key.hasPrefix(ServerPhoto.recentPrefix) {
+            let name = RecentStore.shared.entries.first { $0.key == key }?.fileName
+            openServer(key: String(key.dropFirst(ServerPhoto.recentPrefix.count)), fileName: name, longEdge: longEdge)
+            return
+        }
         guard key.hasPrefix(ReceivedFiles.keyPrefix) else {
             open(localIdentifier: key, longEdge: longEdge)
             return
@@ -858,7 +876,7 @@ final class EditorModel {
     /// Shows a decoded photo and continues the edit kept under `key`; `photos` is the edit Photos holds (none for a
     /// file). `toneMap`: whether it was decoded with its own tone map.
     private func show(
-        _ decoded: DecodedImage, key: String, photos: EditRecipe, fileName: String, source: URL, longEdge: Int,
+        _ decoded: DecodedImage, key: String, photos: EditRecipe, fileName: String, source: URL?, longEdge: Int,
         toneMap: Bool
     ) {
         renderer?.asShot = decoded.asShot
@@ -879,12 +897,106 @@ final class EditorModel {
         filename = fileName
         clipHigh = AppSettings.shared.clipHighlights
         clipLow = AppSettings.shared.clipShadows
-        prepareLoupe(isRAW: decoded.isRAW, asShot: decoded.asShot, url: source)
+        if let source {
+            prepareLoupe(isRAW: decoded.isRAW, asShot: decoded.asShot, url: source)
+        } else {
+            loupeRenderer?.image = nil
+            loupeOn = false
+        }
         info = PhotoInfo(
             isRAW: decoded.isRAW, pixelWidth: Int(decoded.fullSize.width),
             pixelHeight: Int(decoded.fullSize.height),
             aspect: Double(decoded.texture.width) / Double(max(decoded.texture.height, 1)))
         phase = .showing
+    }
+
+    // MARK: A photo on the server (library mode)
+
+    /// The open photo, when it lives on the server (ServerPhotos.swift): its history is kept there.
+    private var serverPhoto: ServerPhoto?
+    /// Its history as read when opening, for `beginEdit`.
+    private var pendingServerHistory: ServerHistory?
+    /// Saves to the server go one after another, in order.
+    private var serverSaves: Task<Void, Never>?
+    private let client = ServerClient()
+
+    var isServerPhoto: Bool { serverPhoto != nil }
+
+    /// Opens a photo on the server (library mode): developed here from the server's proxy, its history the server's.
+    /// `fileName` when known (Recent); else the server's.
+    func openServer(key: String, fileName: String?, longEdge: Int) {
+        guard let decoder else { return }
+        guard let (server, token) = YourServer.shared.credentials else {
+            phase = .failed("Pair a server first (Settings → Your server).")
+            return
+        }
+        loading?.cancel()
+        phase = .loading
+        let client = client
+        loading = Task {
+            do {
+                async let meta = client.meta(server: server, token: token, key: key)
+                async let history = client.history(server: server, token: token, key: key)
+                async let proxy = client.proxy(server: server, token: token, key: key, longEdge: longEdge)
+                let (m, h, p) = try await (meta, history, proxy)
+                let camera = m.info.color
+                let developed = !m.info.isRAW
+                let full = CGSize(width: m.info.width, height: m.info.height)
+                let name = fileName ?? m.fileName
+                let decoded = try await Task.detached(priority: .userInitiated) {
+                    try decoder.decode(
+                        proxyPixels: p.pixels, width: p.width, height: p.height, camera: camera, developed: developed,
+                        fullSize: full, label: name)
+                }.value
+                try Task.checkCancellation()
+                close()
+                let photo = ServerPhoto(key: key, fileName: name, history: h)
+                serverPhoto = photo
+                pendingServerHistory = h
+                recentKey = photo.recentKey
+                show(decoded, key: photo.recentKey, photos: EditRecipe(), fileName: name, source: nil, longEdge: longEdge,
+                     toneMap: false)
+                RecentStore.shared.opened(photo.recentKey, fileName: name)
+            } catch is CancellationError {
+            } catch {
+                phase = .failed("\(error)")
+            }
+        }
+    }
+
+    /// The edit as it is now, saved into the photo's history on the server: a checkpoint folds into the one before
+    /// it from this opening; a save seals. The server minds the versions: the history comes back as it kept it, and
+    /// a base that was no longer the head became a branch (`forked`), nothing lost.
+    private func saveToServer(checkpoint: Bool) {
+        guard let photo = serverPhoto, let edit, let (server, token) = YourServer.shared.credentials else { return }
+        let base = edit.history.head
+        if checkpoint, edit.history.node(base)?.recipe == recipe { return }
+        let tree = ServerEdit(recipe, over: photo.trees[base])
+        let (key, session, client) = (photo.key, editSession, client)
+        let previous = serverSaves
+        serverSaves = Task { [weak self] in
+            await previous?.value
+            do {
+                let state = try await client.save(
+                    server: server, token: token, key: key, edit: tree, base: base, checkpoint: checkpoint, session: session)
+                let history = try await client.history(server: server, token: token, key: key)
+                guard let self, self.serverPhoto?.key == key else { return }
+                self.serverPhoto?.update(with: history)
+                self.serverPhoto?.head = state.head
+                self.serverPhoto?.etag = state.etag
+                if var edit = self.edit {
+                    edit.history = History(nodes: History(server: history).nodes, head: state.head)
+                    edit.draft = nil
+                    self.edit = edit
+                }
+                if state.forked {
+                    self.notice = "Saved as a new branch: the photo had been edited elsewhere since you opened it."
+                }
+            } catch {
+                guard let self, self.serverPhoto?.key == key else { return }
+                self.notice = "Couldn’t save to your server: \(error)"
+            }
+        }
     }
 
     #if DEBUG
@@ -1037,6 +1149,7 @@ final class EditorModel {
     /// Renders the edit into a file, as the Export sheet asks (Tonalité's Export: JPEG or 16-bit TIFF, a size, a
     /// colour space). The file is in the temporary directory, named after the photo.
     func exportFile(_ settings: ExportSettings) async throws -> URL {
+        if serverPhoto != nil { throw ExportError.onServer }
         // The file the photo was opened from: the library's original, or (testing) a file.
         guard let exporter, let source = sourceURL else { throw ExportError.encodeFailed }
         record(checkpoint: false)
@@ -1099,6 +1212,8 @@ final class EditorModel {
         loupeTask?.cancel()
         redecoding?.cancel()
         sourceURL = nil
+        serverPhoto = nil
+        pendingServerHistory = nil
         carriesToneMap = false
         shownLongEdge = 0
         if let original { try? FileManager.default.removeItem(at: original.url) }

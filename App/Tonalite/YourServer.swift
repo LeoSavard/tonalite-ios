@@ -31,6 +31,18 @@ final class YourServer {
 
     private(set) var pairing: Pairing?
     private(set) var state: State = .notPaired
+
+    /// What a request to the server needs: its address and this device's token; nil until paired.
+    var credentials: (server: URL, token: String)? {
+        guard let pairing, let token = Keychain.token(for: pairing.deviceId) else { return nil }
+        return (pairing.server, token)
+    }
+
+    /// The server lets this device browse and edit its photos (DEVICES.md, "Library mode": the `library` grant).
+    var hasLibrary: Bool {
+        if case .ready(let capabilities) = state { return capabilities.device.grants.contains(libraryGrant) }
+        return false
+    }
     /// A link opened from the editor's QR code, waiting for the person to say yes: a link never pairs on its own.
     var offered: PairLink?
 

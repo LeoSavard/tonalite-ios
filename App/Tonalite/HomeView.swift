@@ -35,6 +35,8 @@ struct HomeView: View {
     let open: (String) -> Void
     /// A file chosen in Files: kept as a shared photo is (`EditorModel.receive`).
     let openFile: (URL) -> Void
+    /// A photo on the server: its key and file name.
+    let openServer: (String, String) -> Void
     @State private var navigation = HomeNavigation.shared
     @State private var library = VideoLibrary.shared
     @State private var glossary = false
@@ -86,7 +88,7 @@ struct HomeView: View {
     private func destination(_ page: HomePage) -> some View {
         switch page {
         case .photos:
-            PhotosPage(choose: choose, open: open, openFile: openFile)
+            PhotosPage(choose: choose, open: open, openFile: openFile, openServer: openServer)
         case .videos:
             VideosPage()
         case .takes:

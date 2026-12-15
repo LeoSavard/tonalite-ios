@@ -187,7 +187,7 @@ public struct ServerClient: Sendable {
         return .refused(status: http.statusCode, message: isSentence ? text : "Your server answered \(http.statusCode).")
     }
 
-    private func send(_ request: URLRequest) async throws -> Data {
+    func send(_ request: URLRequest) async throws -> Data {
         let (http, data) = try await exchange(request)
         guard (200..<300).contains(http.statusCode) else { throw Self.refusal(http, data) }
         return data

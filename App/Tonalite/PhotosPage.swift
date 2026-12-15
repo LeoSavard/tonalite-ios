@@ -12,8 +12,12 @@ struct PhotosPage: View {
     let open: (String) -> Void
     /// A file chosen in Files: kept as a shared photo is (`EditorModel.receive`).
     let openFile: (URL) -> Void
+    /// A photo on the server chosen in its browser: its key and file name (`EditorModel.openServer`).
+    let openServer: (String, String) -> Void
     @State private var recent = RecentStore.shared
+    @State private var server = YourServer.shared
     @State private var browsing = false
+    @State private var browsingServer = false
     @State private var merging = false
 
     var body: some View {
@@ -30,6 +34,12 @@ struct PhotosPage: View {
                         .accessibilityIdentifier("open.files")
                 }
                 .padding(.top, 16)
+                // The server's folders, when it lets this phone in (ServerPhotos.swift: library mode).
+                if server.hasLibrary {
+                    openButton("From your server", systemImage: "externaldrive") { browsingServer = true }
+                        .accessibilityIdentifier("open.server")
+                        .padding(.top, 8)
+                }
                 // Photos taken before, merged into one (MergePhotos.swift): the phone's own, as its camera is.
                 Button { merging = true } label: {
                     Label("Merge photos into a panorama", systemImage: "rectangle.split.3x1")
@@ -64,6 +74,7 @@ struct PhotosPage: View {
         .navigationTitle("Photos")
         .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $merging) { MergePhotosView(open: openFile) }
+        .sheet(isPresented: $browsingServer) { ServerBrowser(open: openServer) }
         .fileImporter(isPresented: $browsing, allowedContentTypes: [.rawImage, .image]) { result in
             if case .success(let url) = result { openFile(url) }
         }

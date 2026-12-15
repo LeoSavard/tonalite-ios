@@ -18,11 +18,14 @@ import Render
 public enum ExportError: Error, CustomStringConvertible {
     case noTexture
     case encodeFailed
+    /// The photo lives on the server, which renders its exports (DEVICES.md step 3 brings them to the phone).
+    case onServer
 
     public var description: String {
         switch self {
         case .noTexture: "not enough GPU memory to render the photo at full size"
         case .encodeFailed: "couldn't write the edited photo"
+        case .onServer: "a photo on your server is exported there: open it in the server's editor to export"
         }
     }
 }

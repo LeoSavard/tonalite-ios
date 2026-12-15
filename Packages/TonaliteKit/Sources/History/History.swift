@@ -45,6 +45,21 @@ public struct History: Codable, Sendable, Equatable {
         public var session: String?
         /// Saved to Photos from this version: it is never rewritten or squashed.
         public var exported = false
+
+        public init(
+            id: String, parent: String?, recipe: EditRecipe, created: Date, updated: Date, kind: Kind,
+            label: String? = nil, session: String? = nil, exported: Bool = false
+        ) {
+            self.id = id
+            self.parent = parent
+            self.recipe = recipe
+            self.created = created
+            self.updated = updated
+            self.kind = kind
+            self.label = label
+            self.session = session
+            self.exported = exported
+        }
     }
 
     public private(set) var head: String
@@ -84,6 +99,16 @@ public struct History: Codable, Sendable, Equatable {
 
     /// Records `recipe`, edited from `base`, as the new head.
     @discardableResult
+    /// A history kept elsewhere (a photo on the server, docs/SYNC.md), as it was read: `nodes` in creation order,
+    /// a root first; `head` one of them, else the last.
+    public init(nodes: [Node], head: String) {
+        let nodes = nodes.isEmpty
+            ? [Node(id: Self.original, parent: nil, recipe: EditRecipe(), created: Date(), updated: Date(), kind: .original)]
+            : nodes
+        self.nodes = nodes
+        self.head = nodes.contains { $0.id == head } ? head : nodes.last!.id
+    }
+
     public mutating func commit(
         _ recipe: EditRecipe, base: String, checkpoint: Bool, session: String?, now: Date = Date()
     ) -> Outcome {
