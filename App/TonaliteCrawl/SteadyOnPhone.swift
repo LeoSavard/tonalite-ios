@@ -14,14 +14,12 @@ import XCTest
 
 final class SteadyOnPhone: XCTestCase {
     override func setUpWithError() throws {
-        #if targetEnvironment(simulator)
-        throw XCTSkip("the owner's clips: a phone only")
-        #else
+        // A simulator too, with the owner's take copied into the app's container (2026-12-15, for the crash on
+        // playing: the Mac keeps a report of a simulator app's crash, the phone kept none).
         guard ["1", "picture", "play"].contains(ProcessInfo.processInfo.environment["TONALITE_PHONE_STEADY"] ?? "") else {
             throw XCTSkip("not asked (TONALITE_PHONE_STEADY=1, picture or play)")
         }
         continueAfterFailure = true
-        #endif
     }
 
     private func keep(_ app: XCUIApplication, _ name: String) {
