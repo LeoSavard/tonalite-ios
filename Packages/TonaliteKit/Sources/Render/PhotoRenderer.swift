@@ -27,6 +27,7 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
     private let densityKernel: DensityMapKernel
     private let detailKernel: DetailKernel
     private let lensKernel: LensKernel
+    private let retouchKernel: RetouchKernel
     private let present: PresentKernel
     private let warp: WarpKernel
     private let histogramKernel: HistogramKernel
@@ -45,6 +46,8 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
             lensed = nil
             fringed = nil
             lensedFor = nil
+            retouched = nil
+            retouchedFor = nil
             if measuresNoise { noise = nil }
             region = nil
             haze = nil
@@ -55,13 +58,13 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
     /// frame, whose map Highlights by region reads, where the part's first pixel sits in the frame, and the frame's
     /// size, in the part's pixels.
     public var partOf: (whole: PhotoRenderer, origin: SIMD2<Float>, frame: SIMD2<Float>)? {
-        didSet { developedFor = nil; lensedFor = nil; view?.requestDraw() }
+        didSet { developedFor = nil; lensedFor = nil; retouchedFor = nil; view?.requestDraw() }
     }
     /// What is shown is this rectangle of `image`'s pixel grid rather than the image itself: its origin from the
     /// image's first pixel (may fall outside it), its size. Set with a loupe tile decoded with a margin around it,
     /// which the lens pass reads from; nil shows the image whole.
     public var output: (origin: SIMD2<Int>, size: SIMD2<Int>)? {
-        didSet { developed = nil; developedFor = nil; lensed = nil; fringed = nil; lensedFor = nil; view?.requestDraw() }
+        didSet { developed = nil; developedFor = nil; lensed = nil; fringed = nil; lensedFor = nil; retouchedFor = nil; view?.requestDraw() }
     }
     /// The lens corrections the photo's file carries (`ImageDecoder.lensProfile`), what the edit's `lens` is set
     /// against; nil for a file without.
@@ -129,7 +132,21 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
     /// kept while the detail settings and the noise measurement hold. The screen's picture is denoised only, as the
     /// web's proxy is (sharpening shows in the loupe and the export); the loupe's tile gets both.
     private var detailed: MTLTexture?
-    private var detailedFor: (detail: Detail, noise: DetailNoise?)?
+    private var detailedFor: DetailKey?
+    private struct DetailKey: Equatable {
+        var detail: Detail
+        var noise: DetailNoise?
+        var spots: [Spot]
+    }
+    /// The photo with the edit's retouch spots (`RetouchKernel`), the image's size: what every pass after reads
+    /// when there are spots; kept while they and the tile's place hold.
+    private var retouched: MTLTexture?
+    private var retouchedFor: RetouchKey?
+    private struct RetouchKey: Equatable {
+        var spots: [Spot]
+        var offset: SIMD2<Double>
+        var frame: SIMD2<Int>
+    }
     /// The picture after the lens correction (`LensKernel`), and after the defringe, at the picture's size: what
     /// the develop reads when the edit asks for either (or the image is a tile with a margin to cut away).
     private var lensed: MTLTexture?
@@ -138,6 +155,7 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
     private struct LensKey: Equatable {
         var detail: Detail?
         var noise: DetailNoise?
+        var spots: [Spot]
         var lens: Lens?
         var defringe: Defringe?
         var profile: LensProfile?
@@ -176,6 +194,7 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
         densityKernel = try DensityMapKernel(gpu: gpu)
         detailKernel = try DetailKernel(gpu: gpu)
         lensKernel = try LensKernel(gpu: gpu)
+        retouchKernel = try RetouchKernel(gpu: gpu)
         present = try PresentKernel(gpu: gpu)
         warp = try WarpKernel(gpu: gpu)
         histogramKernel = try HistogramKernel(gpu: gpu)
@@ -256,7 +275,10 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
             tones.geometry = nil
             let fresh = develops && !(developedFor.map { $0.recipe == tones && $0.headroom == headroom } ?? false)
             if fresh {
-                let source = lensSource(for: recipe, from: detailSource(for: recipe, commands: commands) ?? image, commands: commands)
+                // The chain before the develop, as Tonalité's engine orders it: spots, sharpening and noise, lens,
+                // defringe; each pass is skipped when the edit asks for nothing of it.
+                let base = retouchSource(for: recipe, commands: commands) ?? image
+                let source = lensSource(for: recipe, from: detailSource(for: recipe, from: base, commands: commands) ?? base, commands: commands)
                 develop(recipe, from: source, into: developed, headroom: headroom, commands: commands)
                 developedFor = (tones, headroom)
                 histogramDue = true
@@ -300,21 +322,43 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
         commands.commit()
     }
 
-    /// What the develop reads for `recipe`: the photo after Sharpening and noise when the edit asks for them (the
-    /// screen's picture denoised only, the loupe's tile both), else the photo itself.
-    private func detailSource(for recipe: EditRecipe, commands: MTLCommandBuffer) -> MTLTexture? {
-        guard let image, var detail = recipe.detail else { return image }
+    /// The photo with the edit's spots healed, cloned and fixed, when it has any (the loupe's tile gets the spots
+    /// that touch it, placed in the frame), else the photo itself.
+    private func retouchSource(for recipe: EditRecipe, commands: MTLCommandBuffer) -> MTLTexture? {
+        guard let image else { return nil }
+        guard !recipe.spots.isEmpty else { return image }
+        let frame = partOf.map { SIMD2(Int($0.frame.x.rounded()), Int($0.frame.y.rounded())) } ?? SIMD2(image.width, image.height)
+        let outOffset = partOf.map { SIMD2(Double($0.origin.x), Double($0.origin.y)) } ?? .zero
+        let offset = outOffset - SIMD2(Double(output?.origin.x ?? 0), Double(output?.origin.y ?? 0))
+        let key = RetouchKey(spots: recipe.spots, offset: offset, frame: frame)
+        guard let retouched = sized(&retouched, SIMD2(image.width, image.height), "retouched") else { return image }
+        if retouchedFor == key { return retouched }
+        let spots = recipe.spots.map { PixelSpot($0, frame: frame, offset: offset) }
+        guard retouchKernel.encode(into: commands, source: image, destination: retouched, spots: spots) else { return image }
+        retouchedFor = key
+        commands.addCompletedHandler { [weak self] b in
+            if b.status != .completed { Task { @MainActor in self?.retouchedFor = nil } }
+        }
+        return retouched
+    }
+
+    /// What the develop reads for `recipe` after `source` (the photo, with its spots): the photo after Sharpening
+    /// and noise when the edit asks for them (the screen's picture denoised only, the loupe's tile both), else
+    /// `source` itself.
+    private func detailSource(for recipe: EditRecipe, from source: MTLTexture, commands: MTLCommandBuffer) -> MTLTexture? {
+        guard let image, var detail = recipe.detail else { return source }
         if partOf == nil { detail.sharpenAmount = 0 }
         if detail.denoises, noise == nil {
             measureNoise(of: image)
             detail.denoiseLuminance = 0
             detail.denoiseChroma = 0
         }
-        guard !detail.isNoop, let detailed = detailedTexture(like: image) else { return image }
-        if let detailedFor, detailedFor.detail == detail, detailedFor.noise == noise { return detailed }
-        guard detailKernel.encode(into: commands, source: image, destination: detailed, detail: detail, noise: noise)
-        else { return image }
-        detailedFor = (detail, noise)
+        guard !detail.isNoop, let detailed = detailedTexture(like: image) else { return source }
+        let key = DetailKey(detail: detail, noise: noise, spots: recipe.spots)
+        if detailedFor == key { return detailed }
+        guard detailKernel.encode(into: commands, source: source, destination: detailed, detail: detail, noise: noise)
+        else { return source }
+        detailedFor = key
         commands.addCompletedHandler { [weak self] b in
             if b.status != .completed { Task { @MainActor in self?.detailedFor = nil } }
         }
@@ -339,7 +383,7 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
         guard let lensed = sized(&lensed, size, "lensed") else { return source }
         let key = LensKey(
             detail: source === detailed ? detailedFor?.detail : nil, noise: source === detailed ? detailedFor?.noise : nil,
-            lens: recipe.lens, defringe: defringe, profile: lensProfile)
+            spots: recipe.spots, lens: recipe.lens, defringe: defringe, profile: lensProfile)
         let result: MTLTexture
         if defringe != nil, effective != nil {
             guard let fringed = sized(&fringed, size, "defringed") else { return source }
@@ -376,7 +420,33 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
         slot = gpu.device.makeTexture(descriptor: d)
         slot?.label = label
         lensedFor = nil
+        retouchedFor = nil
         return slot
+    }
+
+    /// The picture's log₂ luminance as the passes after the spots read it (the retouched photo when the edit has
+    /// spots, else the photo), box-averaged to at most `edge` on its long side, rows top first: what a heal or a
+    /// clone chooses its source on (the web's `proxyLuminance`). Waits for the GPU. Nil without a photo.
+    public func sourceLuminance(edge: Int) -> (lum: [Float], width: Int, height: Int)? {
+        guard let image else { return nil }
+        let source = (!recipe.spots.isEmpty && retouchedFor != nil ? retouched : nil) ?? image
+        guard let linear = CGColorSpace(name: CGColorSpace.extendedLinearITUR_2020),
+              let picture = CIImage(mtlTexture: source, options: [.colorSpace: linear])
+        else { return nil }
+        let k = max(1, (max(source.width, source.height) + edge - 1) / edge)
+        let (w, h) = (source.width / k, source.height / k)
+        guard w > 0, h > 0 else { return nil }
+        let shown = picture.oriented(.downMirrored).transformed(by: CGAffineTransform(scaleX: 1 / Double(k), y: 1 / Double(k)))
+        var pixels = [Float](repeating: 0, count: w * h * 4)
+        pixels.withUnsafeMutableBytes { bytes in
+            CIContext(mtlCommandQueue: gpu.queue).render(
+                shown, toBitmap: bytes.baseAddress!, rowBytes: w * 16, bounds: CGRect(x: 0, y: 0, width: w, height: h), format: .RGBAf, colorSpace: linear)
+        }
+        var lum = [Float](repeating: 0, count: w * h)
+        for i in 0..<(w * h) {
+            lum[i] = log2(max(0.2627 * pixels[i * 4] + 0.6780 * pixels[i * 4 + 1] + 0.0593 * pixels[i * 4 + 2], 1e-6))
+        }
+        return (lum, w, h)
     }
 
     /// Measures the photo's noise on its centre, once, off the main thread, and draws again with it.

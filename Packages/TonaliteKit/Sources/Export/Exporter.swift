@@ -76,6 +76,7 @@ public final class Exporter: @unchecked Sendable {
     private let densityMap: DensityMapKernel
     private let detail: DetailKernel
     private let lens: LensKernel
+    private let retouch: RetouchKernel
     private let warp: WarpKernel
     private let context: CIContext
     private let linearRec2020 = CGColorSpace(name: CGColorSpace.extendedLinearITUR_2020)!
@@ -89,6 +90,7 @@ public final class Exporter: @unchecked Sendable {
         densityMap = try DensityMapKernel(gpu: gpu)
         detail = try DetailKernel(gpu: gpu)
         lens = try LensKernel(gpu: gpu)
+        retouch = try RetouchKernel(gpu: gpu)
         warp = try WarpKernel(gpu: gpu)
         context = CIContext(mtlCommandQueue: gpu.queue, options: [
             .workingColorSpace: linearRec2020,
@@ -147,6 +149,14 @@ public final class Exporter: @unchecked Sendable {
               let commands = gpu.queue.makeCommandBuffer()
         else { throw ExportError.noTexture }
         texture.label = "export, headroom \(headroom)"
+        // The spots first of all, as Tonalité's engine runs them, into the second texture, which then takes the
+        // decoded one's place.
+        if !recipe.spots.isEmpty {
+            let frame = SIMD2(source.width, source.height)
+            if retouch.encode(into: commands, source: source, destination: texture, spots: recipe.spots.map { PixelSpot($0, frame: frame) }) {
+                swap(&source, &texture)
+            }
+        }
         // Sharpening and noise reduction at full size, before the develop, as Tonalité's export runs them: into
         // the second texture, which then takes the decoded one's place (the develop writes over the decode, which
         // is not needed again), so a 48 MP export needs no third picture in memory.

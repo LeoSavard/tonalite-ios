@@ -118,7 +118,8 @@ only the files that import Capture see its.
    other cameras' sky from the server's sky mask; a matte of professional quality (BiRefNet-HR) from a paired server.
 6. **Detail and lens**: sharpening, noise reduction (built 2026-12-15: `Develop/Detail.swift`, `Detail.metal`), the
    lens corrections stored in the file (built 2026-12-15: `Develop/Lens.swift`, `Lens.metal`; a DNG's own opcodes,
-   not the server's Sony, Fujifilm and lensfun tables).
+   not the server's Sony, Fujifilm and lensfun tables); retouch spots (built 2026-12-15: `Develop/Retouch.swift`,
+   `Retouch.metal`), first of all the passes.
 7. **TestFlight**: signed builds from CI.
 
 What the server has that the phone has not yet, on all three sides, and the order to build it: docs/PARITY.md.

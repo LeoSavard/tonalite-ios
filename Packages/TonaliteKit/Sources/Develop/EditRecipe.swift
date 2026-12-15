@@ -48,6 +48,8 @@ public struct EditRecipe: Codable, Sendable, Hashable {
     public var lens: Lens?
     /// Purple and green fringes taken out (Tonalité's `Defringe`); nil when both amounts are 0.
     public var defringe: Defringe?
+    /// Heal, clone and red-eye spots (Tonalité's `spots`), applied first of all, in order; empty for none.
+    public var spots: [Spot] = []
 
     // MARK: Rendering (a RAW only)
 
@@ -126,6 +128,7 @@ public struct EditRecipe: Codable, Sendable, Hashable {
         detail = try c.decodeIfPresent(Detail.self, forKey: .detail)
         lens = try c.decodeIfPresent(Lens.self, forKey: .lens)
         defringe = try c.decodeIfPresent(Defringe.self, forKey: .defringe)
+        spots = try c.decodeIfPresent([Spot].self, forKey: .spots) ?? []
         perChannel = try c.decodeIfPresent(Double.self, forKey: .perChannel) ?? d.perChannel
         toWhite = try c.decodeIfPresent(Double.self, forKey: .toWhite) ?? d.toWhite
         // Every recipe stored so far names it; one that doesn't was made when a new photo started at 100.

@@ -56,6 +56,8 @@ struct ContentView: View {
     private var editing: Bool { model.phase == .showing || model.phase == .saving }
     /// The crop tool is open on the photo (Tonalité's `cropping`): the crop is drawn on it, at fit.
     private var cropping: Bool { editing && !toolsHidden && !clean && tool == .crop }
+    /// The Retouch tool is open: its spots show on the photo, and a tap with a kind armed adds one.
+    private var retouching: Bool { editing && !toolsHidden && !clean && tool == .retouch }
 
     var body: some View {
         ZStack {
@@ -289,6 +291,7 @@ struct ContentView: View {
         }
         .clipped()
         .onChange(of: cropping, initial: true) { _, on in model.cropping = on }
+        .onChange(of: retouching, initial: true) { _, on in model.retouching = on }
     }
 
     /// The edit: the photo, its gestures, the loupe, the split's line and the zoom.
@@ -300,6 +303,7 @@ struct ContentView: View {
             }
             if editing { PhotoGestures(model: model, loupeMoving: $loupeMoving) }
             if cropping && !model.holding { CropOverlay(model: model) }
+            if retouching && !model.holding { RetouchOverlay(model: model) }
             if editing && !clean { LoupeOverlay(model: model, moving: loupeMoving) }
             if editing && !clean && model.split { SplitLine(model: model) }
             if editing && !clean && model.holding { holdingLabel }

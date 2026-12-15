@@ -143,6 +143,13 @@ public struct ServerEdit: Codable, Equatable, Sendable {
         } else {
             t["defringe"] = nil
         }
+        // The spots, as the server's `Spot`; left out when there are none.
+        t["spots"] = r.spots.isEmpty ? nil : .array(r.spots.map { s in
+            .object([
+                "kind": .string(s.kind.rawValue), "at": .array(s.at.map { .number($0) }), "from": .array(s.from.map { .number($0) }),
+                "radius": .number(s.radius), "feather": .number(s.feather), "opacity": .number(s.opacity),
+            ])
+        })
         if let w = r.whiteBalance {
             t["whiteBalance"] = .object(Self.set(t["whiteBalance"], ["mode": .string("custom"), "temperatureK": .number(w.temperature), "tint": .number(w.tint)]))
         } else {
@@ -260,6 +267,15 @@ public struct ServerEdit: Codable, Equatable, Sendable {
             if let h = d["greenHue"]?.array?.compactMap(\.number), h.count == 2 { defringe.greenHue = h }
             r.defringe = defringe.isZero ? nil : defringe
         }
+        if let spots = t["spots"]?.array {
+            r.spots = spots.compactMap { s in
+                guard let at = s["at"]?.array?.compactMap(\.number), at.count == 2 else { return nil }
+                let from = s["from"]?.array?.compactMap(\.number)
+                return Spot(
+                    kind: SpotKind(rawValue: s["kind"]?.string ?? "heal") ?? .heal, at: at, from: from?.count == 2 ? from! : at,
+                    radius: s["radius"]?.number ?? 0.02, feather: s["feather"]?.number ?? 0, opacity: s["opacity"]?.number ?? 100)
+            }
+        }
         r.saturation = t["saturation"]?.number ?? 0
         r.vibrance = t["vibrance"]?.number ?? 0
         if let mixer = t["mixer"]?.object {
@@ -328,7 +344,6 @@ public struct ServerEdit: Codable, Equatable, Sendable {
         on("cameraProfile", "Camera profile")
         if nonZero(t["haze"]) { out.append("Haze") }
         if let m = t["masks"]?.array, !m.isEmpty { out.append("Masks") }
-        if let s = t["spots"]?.array, !s.isEmpty { out.append("Retouch") }
         if let f = t["film"]?.object, let stock = f["stock"]?.string, !stock.isEmpty { out.append("Film stock") }
         if let f = t["film"]?.object, nonZero(f["halation"]) { out.append("Halation") }
         if t["mixer"]?["scene"]?.bool == true { out.append("Mixer on the scene's light") }

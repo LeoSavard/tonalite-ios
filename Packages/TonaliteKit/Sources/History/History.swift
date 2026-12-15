@@ -336,6 +336,15 @@ public enum Setting {
         if a.defringe != b.defringe {
             out.append(Difference(setting: "defringe", text: b.defringe == nil ? "No defringe" : "Defringe adjusted"))
         }
+        if b.spots.count > a.spots.count {
+            let n = b.spots.count - a.spots.count
+            out.append(Difference(setting: "spots", text: n == 1 ? "Spot added" : "\(n) spots added"))
+        } else if b.spots.count < a.spots.count {
+            let n = a.spots.count - b.spots.count
+            out.append(Difference(setting: "spots", text: n == 1 ? "Spot removed" : "\(n) spots removed"))
+        } else if a.spots != b.spots {
+            out.append(Difference(setting: "spots", text: "Spots adjusted"))
+        }
         if a.whiteBalance != b.whiteBalance {
             let text = b.whiteBalance.map { "White balance \(Int($0.temperature.rounded())) K, tint \(signed($0.tint, decimals: 0))" }
                 ?? "White balance as shot"

@@ -257,6 +257,20 @@ struct RenderTests {
         }
     }
 
+    @Test("Retouch: heal, clone and red eye over their boxes match RetouchFilter")
+    func retouch() throws {
+        let gpu = try GPU()
+        let kernel = try RetouchKernel(gpu: gpu)
+        let evidenceCase = EvidenceCatalog.retouch
+        let width = evidenceCase.width!
+        try run(evidenceCase) { input in
+            let scene = EvidenceCatalog.retouchScene(input, width: width)
+            return try Self.throughTextures(gpu, scene, width: width) { commands, source, destination in
+                #expect(kernel.encode(into: commands, source: source, destination: destination, spots: EvidenceCatalog.retouchSpots))
+            }
+        }
+    }
+
     @Test("Lens correction: a tile remapped from a crop with offsets matches the whole frame's rectangle")
     func lensTile() throws {
         let gpu = try GPU()

@@ -53,6 +53,7 @@ final class EditorModel {
     var recipe = EditRecipe() {
         didSet {
             guard recipe != oldValue else { return }
+            if let i = spotSelected, i >= recipe.spots.count { spotSelected = nil }
             showRecipes()
             // The tone map is part of the decode: turned over by its switch, Undo or a version, the photo is decoded again.
             if carriesToneMap, recipe.cameraToneMap != decodedToneMap { redecode() }
@@ -134,7 +135,7 @@ final class EditorModel {
     }
 
     /// The picture's size: the decoded photo's, before any crop.
-    private var pictureSize: SIMD2<Int>? {
+    var pictureSize: SIMD2<Int>? {
         guard let s = renderer?.imageSize else { return nil }
         return SIMD2(Int(s.width), Int(s.height))
     }
@@ -257,6 +258,82 @@ final class EditorModel {
         guard let size = pictureSize, let g = renderer?.geometry, !g.isIdentity else { return shown }
         let p = Geometry.map(g.toPicture(Double(size.x) / Double(max(1, size.y))), SIMD2(shown.x, shown.y))
         return CGPoint(x: min(max(p.x, 0), 1), y: min(max(p.y, 0), 1))
+    }
+
+    /// A point of the picture (0…1) on what is shown (0…1): `picturePoint` the other way, for marks drawn over the
+    /// photo (the retouch spots).
+    func shownPoint(_ picture: CGPoint) -> CGPoint {
+        guard let size = pictureSize, let g = renderer?.geometry, !g.isIdentity else { return picture }
+        let p = Geometry.map(g.toPicture(Double(size.x) / Double(max(1, size.y))).inverse, SIMD2(picture.x, picture.y))
+        return CGPoint(x: p.x, y: p.y)
+    }
+
+    // MARK: Retouch
+
+    /// What a new spot gets: its radius as a share of the long edge, its feather and opacity (the web's
+    /// `SpotSettings`).
+    struct SpotSettings: Equatable {
+        var radius = 0.02
+        var feather = 0.0
+        var opacity = 100.0
+    }
+
+    /// The retouch tool armed: a tap on the photo adds a spot of this kind. Nil, taps move the loupe as usual.
+    var retouchTool: SpotKind?
+    /// The spot selected in the list: the sliders set it, and its marks are drawn stronger.
+    var spotSelected: Int?
+    var spotSettings = SpotSettings()
+    /// The Retouch tool is open: the spots show on the photo. Closed, the tool is disarmed.
+    var retouching = false {
+        didSet { if !retouching { retouchTool = nil; spotSelected = nil } }
+    }
+
+    /// What the Size, Feather and Opacity sliders show: the selected spot's, else the next spot's.
+    var shownSpotSettings: SpotSettings {
+        guard let i = spotSelected, recipe.spots.indices.contains(i) else { return spotSettings }
+        let s = recipe.spots[i]
+        return SpotSettings(radius: s.radius, feather: s.feather, opacity: s.opacity)
+    }
+
+    /// A slider sets the selected spot, and what the next one gets (the web's `set`).
+    func setSpotSettings(radius: Double? = nil, feather: Double? = nil, opacity: Double? = nil) {
+        if let radius { spotSettings.radius = radius }
+        if let feather { spotSettings.feather = feather }
+        if let opacity { spotSettings.opacity = opacity }
+        guard let i = spotSelected, recipe.spots.indices.contains(i) else { return }
+        if let radius { recipe.spots[i].radius = radius }
+        if let feather { recipe.spots[i].feather = feather }
+        if let opacity { recipe.spots[i].opacity = opacity }
+    }
+
+    /// A tap with a retouch tool armed: a spot at `p` (0…1 of the picture), selected. Heal and clone take from
+    /// where the surroundings look most alike (`RetouchFilter.chooseSource`, on the picture's luminance at 512).
+    func addSpot(at p: CGPoint) {
+        guard let kind = retouchTool, p.x >= 0, p.x <= 1, p.y >= 0, p.y <= 1 else { return }
+        let at = [Double(p.x), Double(p.y)]
+        var from = at
+        if kind != .redEye, let lum = renderer?.sourceLuminance(edge: 512) {
+            let q = RetouchFilter.chooseSource(lum: lum.lum, width: lum.width, height: lum.height, at: SIMD2(at[0], at[1]), radius: spotSettings.radius)
+            from = [min(max(q.x, 0), 1), min(max(q.y, 0), 1)]
+        }
+        recipe.spots.append(Spot(kind: kind, at: at, from: from, radius: spotSettings.radius, feather: spotSettings.feather, opacity: spotSettings.opacity))
+        spotSelected = recipe.spots.count - 1
+        commit()
+    }
+
+    /// A drag of a spot's centre, or of its source, to `p` (0…1 of the picture); the overlay commits when it ends.
+    func moveSpot(_ i: Int, source: Bool, to p: CGPoint) {
+        guard recipe.spots.indices.contains(i) else { return }
+        let q = [min(max(Double(p.x), 0), 1), min(max(Double(p.y), 0), 1)]
+        if source { recipe.spots[i].from = q } else { recipe.spots[i].at = q }
+        spotSelected = i
+    }
+
+    func removeSpot(_ i: Int) {
+        guard recipe.spots.indices.contains(i) else { return }
+        recipe.spots.remove(at: i)
+        spotSelected = nil
+        commit()
     }
 
     // MARK: Loupe

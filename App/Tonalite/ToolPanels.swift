@@ -22,6 +22,7 @@ struct ToolPanel: View {
             case .film: MonoPanel(model: model)
             case .history: HistoryPanel(model: model)
             case .lens: LensPanel(model: model)
+            case .retouch: RetouchPanel(model: model)
             case .light, .presence, .whiteBalance, .detail:
                 if tool == .light, model.carriesToneMap { CameraToneMapRow(model: model) }
                 ForEach(tool.sliders(developed: model.isDeveloped)) { SliderRow(model: model, adjustment: $0) }
@@ -54,6 +55,77 @@ private struct CameraToneMapRow: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel("ProRAW tone map")
         .padding(.vertical, 6)
+    }
+}
+
+// MARK: Retouch
+
+/// Heal, clone and red-eye spots, as the web's Retouch section offers them (web/src/lib/ui/sections/
+/// RetouchSection.svelte): arm a tool, tap the photo; a spot's source can be dragged elsewhere (RetouchOverlay).
+/// Said in full, as the web says it: what each tool does to the pixels, and the steps.
+struct RetouchPanel: View {
+    let model: EditorModel
+
+    var body: some View {
+        let tool = model.retouchTool
+        let spots = model.recipe.spots
+        Wrap {
+            ForEach(SpotKind.allCases, id: \.self) { kind in
+                Button(kind.label) { model.retouchTool = tool == kind ? nil : kind }
+                    .chip(pressed: tool == kind)
+                    .accessibilityAddTraits(tool == kind ? .isSelected : [])
+                    .accessibilityIdentifier("retouch.\(kind.rawValue)")
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Retouch tool")
+        .padding(.vertical, 6)
+        VStack(alignment: .leading, spacing: 6) {
+            switch tool {
+            case nil:
+                Caption(text: "Removes small things from the photo (dust, a blemish, a stray hair) or red eye. Choose a tool above, then tap the photo where the fix should go; each tap adds a spot.")
+                Caption(text: "Heal covers the spot with texture from nearby and matches its light and colour to the edge, so it blends in. Clone copies nearby pixels exactly, for a hard edge or a pattern that blending would smear. Red eye turns a red pupil dark.")
+            case .redEye:
+                Caption(text: "Tap the middle of each red pupil. Inside the circle, red is brought down to the level of green and blue, so the pupil turns dark and the rest of the eye is left as it is.")
+                Caption(text: "Set Size to about the pupil before tapping; for the selected spot, Size changes it.")
+            case .heal, .clone:
+                Caption(text: "Tap the thing to remove. A solid circle marks it; a dashed circle marks where the replacement comes from, chosen for you two to four times the circle's radius away, where the surroundings look most alike. "
+                    + (tool == .heal ? "The texture is taken from there and its light and colour matched to the solid circle's edge." : "The pixels are copied from there as they are, light and colour included."))
+                Caption(text: "Drag the dashed circle to take from somewhere else, or the solid one to move the spot. Tap the tool again when you are done.")
+            }
+            Caption(text: "Size is the circle, as a share of the photo's long side. Feather is how gradually the fix fades out at its edge. Opacity is how much of it shows. They set the next spot, or the one selected in the list below\(spots.isEmpty ? "." : ", where × removes one.")")
+        }
+        .padding(.bottom, 4)
+        let shown = model.shownSpotSettings
+        ToneSlider(
+            label: "Size", accessibilityName: "Size", value: Binding(get: { Spot.sizeValue(shown.radius) }, set: { model.setSpotSettings(radius: Spot.radius(sizeValue: $0)) }),
+            range: 0...100, step: 0.5, defaultValue: Spot.sizeValue(0.02), format: { String(format: "%.1f %%", Spot.radius(sizeValue: $0) * 100) }, onCommit: model.commit)
+        ToneSlider(
+            label: "Feather", accessibilityName: "Feather", value: Binding(get: { shown.feather }, set: { model.setSpotSettings(feather: $0) }),
+            range: 0...100, format: { "\(Int($0.rounded()))" }, onCommit: model.commit)
+        ToneSlider(
+            label: "Opacity", accessibilityName: "Opacity", value: Binding(get: { shown.opacity }, set: { model.setSpotSettings(opacity: $0) }),
+            range: 0...100, defaultValue: 100, format: { "\(Int($0.rounded())) %" }, onCommit: model.commit)
+        if !spots.isEmpty {
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(Array(spots.enumerated()), id: \.offset) { i, s in
+                    HStack(spacing: 8) {
+                        Button("\(s.kind.label) \(i + 1)") { model.spotSelected = model.spotSelected == i ? nil : i }
+                            .chip(pressed: model.spotSelected == i)
+                            .accessibilityAddTraits(model.spotSelected == i ? .isSelected : [])
+                            .accessibilityIdentifier("spot.\(i)")
+                        Spacer(minLength: 0)
+                        Button { model.removeSpot(i) } label: { Image(systemName: "xmark").font(.footnote.weight(.medium)) }
+                            .chip()
+                            .accessibilityLabel("Remove \(s.kind.label) \(i + 1)")
+                            .accessibilityIdentifier("spot.\(i).remove")
+                    }
+                }
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Spots")
+            .padding(.top, 6)
+        }
     }
 }
 

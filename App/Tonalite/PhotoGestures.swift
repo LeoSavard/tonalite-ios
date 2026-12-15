@@ -36,7 +36,8 @@ struct PhotoGestures: View {
                     LongPressGesture(minimumDuration: 0.45, maximumDistance: 8)
                         .sequenced(before: DragGesture(minimumDistance: 0))
                         .updating($held) { value, state, _ in
-                            if case .second(true, _) = value { state = true }
+                            // Not while a retouch tool is armed: a finger there is placing a spot (the web's hold).
+                            if case .second(true, _) = value, model.retouchTool == nil { state = true }
                         })
                 .onChange(of: held) { _, on in
                     model.holding = on
@@ -44,9 +45,14 @@ struct PhotoGestures: View {
                 }
                 .sensoryFeedback(.impact(weight: .light), trigger: held) { _, on in on }
                 .simultaneousGesture(SpatialTapGesture(count: 1).onEnded { v in
-                    guard Date().timeIntervalSince(heldUntil) > 0.3, model.loupeOn, let image = model.shownSize,
+                    guard Date().timeIntervalSince(heldUntil) > 0.3, let image = model.shownSize,
                           let at = model.viewport.imagePoint(v.location, image: image, in: g.size) else { return }
-                    model.loupeCenter = model.picturePoint(at)
+                    // With a retouch tool armed, a tap adds a spot there (the web's `addSpot`); else it moves the loupe.
+                    if model.retouchTool != nil {
+                        model.addSpot(at: model.picturePoint(at))
+                    } else if model.loupeOn {
+                        model.loupeCenter = model.picturePoint(at)
+                    }
                 })
                 .accessibilityElement()
                 .accessibilityLabel("Photo")

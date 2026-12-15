@@ -356,6 +356,43 @@ public enum EvidenceCatalog {
         return out
     }
 
+    /// Retouch (Retouch.metal, RetouchKernel): a textured surface under light falling off across it, with a dark
+    /// blemish healed from a patch lit differently, another cloned, and a red pupil fixed, against RetouchFilter.
+    public static let retouch = EvidenceCase(
+        name: "retouch.spots-128x96",
+        count: 12288, seed: 0xDE7E_1026, inputScale: 1,
+        reference: { $0 },
+        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
+        width: 128, imageReference: { input in
+            RetouchFilter.apply(rgb: retouchScene(input, width: 128), width: 128, height: 96, spots: retouchSpots)
+        })
+
+    public static let retouchSpots = [
+        PixelSpot(kind: .heal, at: SIMD2(40, 48), from: SIMD2(88, 48), radius: 10, feather: 0, opacity: 1),
+        PixelSpot(kind: .clone, at: SIMD2(40, 80), from: SIMD2(70, 80), radius: 6, feather: 0.5, opacity: 0.8),
+        PixelSpot(kind: .redEye, at: SIMD2(110, 20), from: SIMD2(110, 20), radius: 6, feather: 0, opacity: 1),
+    ]
+
+    /// The retouch case's picture: a texture under light falling off to the right, a dark blemish where the heal
+    /// and the clone sit, a red pupil top right, and the random inputs as a faint grain.
+    public static func retouchScene(_ input: [Float], width: Int) -> [Float] {
+        let height = input.count / 3 / width
+        var out = input
+        for y in 0..<height {
+            for x in 0..<width {
+                let texture = 1 + 0.15 * (Double((x * 7 + y * 13) % 11) / 11 - 0.5)
+                let light = 0.4 * exp2(-Double(x) / 120)
+                var v = light * texture
+                if hypot(Double(x) - 40, Double(y) - 48) < 6 || hypot(Double(x) - 40, Double(y) - 80) < 4 { v *= 0.2 }
+                var c = SIMD3(v * 1.1, v, v * 0.9)
+                if hypot(Double(x) - 110, Double(y) - 20) < 5 { c = SIMD3(0.5, 0.12, 0.1) }
+                let i = 3 * (y * width + x)
+                for k in 0..<3 { out[i + k] = Float(max(c[k] + (Double(input[i + k]) - 0.5) * 0.004, 0)) }
+            }
+        }
+        return out
+    }
+
     /// The sky's edge (SkyMatte.metal, with LocalMap.metal's window means): a matte for the image refined against
     /// it, then the image darkened by two stops where the matte says sky, as the owner judged it, so that what is
     /// compared is colour. 64 × 64 takes the statistics at full resolution; 4096 × 1 averages two pixels into each
@@ -496,7 +533,7 @@ public enum EvidenceCatalog {
     public static let all: [EvidenceCase] = [
         rec2020ToDisplayP3, present, decodeSRGB, develop, developHDR, developFile, developRegion, developRegionWide,
         skyEdge, skyEdgeWide, developFilm, developMono, developMonoDeveloped, developAdjacency, developAdjacencyWide,
-        detailDenoise, detailSharpen, detailBoth, lensRemap, lensDefringe,
+        detailDenoise, detailSharpen, detailBoth, lensRemap, lensDefringe, retouch,
     ]
 
     public static func named(_ name: String) -> EvidenceCase? { all.first { $0.name == name } }
