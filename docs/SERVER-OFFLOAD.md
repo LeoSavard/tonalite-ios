@@ -59,7 +59,8 @@ device's person. The server's table: its docs/DEVICES.md, "Library mode's routes
 | GET | `/api/device/library/assets/{key}/meta` | The worker's `Meta` (`info.color`, `info.sourceKind`, `info.width`, `info.height`, `fileName`) |
 | GET | `/api/device/library/assets/{key}/proxy?long_edge=N` | `application/x-tonality-rgba16f` with `X-Width`, `X-Height`, `X-Process-Version`; brotli or gzip, never zstd for the phone |
 | GET | `/api/device/library/assets/{key}/thumb` | The photo as its edit renders it, small |
-| GET, PUT | `/api/device/library/assets/{key}/edit` | The edit state; a save `{edit, base, checkpoint, session}` answered with the state (`forked` when the base was stale) |
+| GET | `/api/device/library/folders/{root}/thumb?path=…&longEdge=N` (N ≤ 256) | A tile for a file in a folder, without opening it or touching Recent (live 2026-12-15, `video-prores-raw` 2c1dc2d): JPEG, or Immich's own thumbnail (WebP or JPEG; go by the content type) for an unedited photo Immich has; the grey "Incomplete edit" SVG for an edit the server can't render. `ETag` is the photo plus its edit, `cache-control: private, no-cache`: send `If-None-Match`, an unchanged tile answers 304. The first tile of a photo the server hasn't seen costs a read of the whole file and a decode, so ask for tiles a few at a time, as they scroll into view. The web's `/api/folders/{root}/thumb` |
+| GET, PUT | `/api/device/library/assets/{key}/edit` | The edit state; a save `{edit, base, checkpoint, session}` answered with the state (`forked` plus `conflict` when the base was stale and a setting was set two ways; `merged {node: <id>, from: [theirs, yours]}` after a resolve, ids throughout). Retries are idempotent (2c1dc2d): a save whose edit the head already holds adds no node and answers as the first did |
 | GET | `/api/device/library/assets/{key}/history` | `{head, photoHead, nodes[node + edit + exports], copies}` |
 
 The clips (module `video`), live on the server, the phone's half to build:
@@ -72,7 +73,7 @@ The clips (module `video`), live on the server, the phone's half to build:
 | GET | `/api/device/library/video/clips/{key}` | `{clip, edit, grade}` |
 | PUT | `/api/device/library/video/clips/{key}/edit` | The clip's edit |
 | GET | `/api/device/library/video/clips/{key}/poster` | Its poster |
-| POST, GET | `/api/device/library/video/clips/{key}/proxy`, then `…/proxy.mp4` | The proxy made when first asked, then served by ranges with the bearer header. Today AV1 10-bit HLG at 1080p or less: **AVFoundation decodes AV1 only in hardware, iPhone 15 Pro and later**; an older phone needs an HEVC proxy, or Immich's HEVC encode (8-bit SDR, mostly 720p), which the server may adopt for some clips |
+| POST, GET | `/api/device/library/video/clips/{key}/proxy`, then `…/proxy.mp4` | The proxy made when first asked, then served by ranges with the bearer header. Today AV1 10-bit HLG at 1080p or less: **AVFoundation decodes AV1 only in hardware, iPhone 15 Pro and later**; an older phone needs an HEVC proxy, or Immich's HEVC encode (8-bit SDR, mostly 720p), which the server may adopt for some clips. Live 2026-12-15: clips Immich has play Immich's 720p encode, `POST …/proxy` answering `{state: "ready", upright: true}` at once; **`upright: true` means the stream is already upright: apply only the edit's own turns, not the clip's `upright` field**. Unedited clips' posters are Immich's thumbnails |
 
 Later: `POST …/loupe` for the phone's loupe at 1:1, and exports (DEVICES.md step 3).
 
