@@ -45,8 +45,10 @@ them in Documents/Clips/edits.json, and applied by `StorylineComposition` wherev
 - **Sound**: **Level**, −40 to +12 dB in half decibels, and **Mute**: an audio mix, each clip's level from where it
   starts on the storyline.
 - **Steadying**: by the phone's motion where the clip is a take of Tonalité's camera (below), otherwise by the
-  picture (`Export/SteadyAnalysis.swift`, `Cut/ClipEdit.swift`'s `Steadying`): every frame read 1024 pixels wide,
-  its shift from the frame before found by Vision's translational registration; the path of the picture their sum,
+  picture (`Export/SteadyAnalysis.swift`, `Cut/ClipEdit.swift`'s `Steadying`): every frame read 1024 pixels wide
+  (the decoder scales it: scaling the full frame afterwards with Core Image took 42 of 44 s on a 4216 × 3016 take
+  of 434 frames on the Mac, 16 s now, the decode itself 5 s and Vision 2 s; 2026-12-15), its shift from the frame
+  before found by Vision's translational registration; the path of the picture their sum,
   smoothed by a Gaussian of 0.6 s; each frame shifted from its path to the smooth one, at most a tenth of the frame
   each way, and the picture enlarged by just what the largest shift needs (up to a fifth). In the stored picture,
   before the clip's rotation. Turns and tilts of the camera are not undone. Vision's registration finds whole pixels:
@@ -62,8 +64,10 @@ The owner (2026-12-13): "integrating the motion.csv into the stabilisation algor
 beside each take, Core Motion's attitude about a hundred times a second (`motion.csv`: `t` on the host clock,
 `qw,qx,qy,qz` the phone in a world frame with z up), each frame's capture time, its time in the movie and the
 camera's intrinsics (`frames.csv`: `t`, `movie`, `fx`, `cx`, `cy` in the sensor's pixels), and the sensor's size
-(`stats.json`'s `captureSize`); Capture's `Motion.swift`. `Cut/MotionSteadying.swift` (plain Swift, tested on
-Linux):
+(`stats.json`'s `captureSize`; where a take's stop was cut short and it has no `stats.json`, as the owner's two
+takes of 2026-12-13 20:32 and 20:33 were by the watchdog, `mosaic.json`'s `sensorWidth` and `sensorHeight`, else the
+film's own size: `motion.csv` and `frames.csv` alone make a take steadied by its motion); Capture's `Motion.swift`.
+`Cut/MotionSteadying.swift` (plain Swift, tested on Linux):
 
 1. **Where the camera looked at each frame**: the frame's movie time to the host clock through `frames.csv`
    (between frames in proportion), the attitude there (slerp between samples), turned into the picture's axes by

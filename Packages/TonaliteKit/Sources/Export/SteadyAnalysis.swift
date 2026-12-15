@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
-// A clip's shaking, measured for its steadying (Cut's `Steadying`): every frame read small (1024 pixels wide), and
-// how far its picture moved from the frame before found by Vision's translational registration. Turns and tilts are
-// not measured: the steadying shifts frames, it doesn't turn them. A take from Tonalité's camera has its phone's
-// motion beside it (`motion.csv`, `frames.csv`, `stats.json`): read here for Cut's steadying by the motion, which
-// turns frames about all three axes.
+// A clip's shaking, measured for its steadying (Cut's `Steadying`): every frame read small (1024 pixels wide, the
+// decoder scaling it: scaling the full frame afterwards took four times as long on a 4216 × 3016 take), and how far
+// its picture moved from the frame before found by Vision's translational registration. Turns and tilts are not
+// measured: the steadying shifts frames, it doesn't turn them. A take from Tonalité's camera has its phone's motion
+// beside it (`motion.csv`, `frames.csv`; the sensor's size in `stats.json`, or `mosaic.json` where the take's stop
+// was cut short): read here for Cut's steadying by the motion, which turns frames about all three axes.
 
 #if canImport(Vision) && canImport(AVFoundation)
 import AVFoundation
@@ -34,9 +35,14 @@ public enum SteadyAnalysis {
         guard let track = try await asset.loadTracks(withMediaType: .video).first else { throw Failure.noPicture }
         let duration = try await asset.load(.duration).seconds
         let reader = try AVAssetReader(asset: asset)
-        let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
-            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
-        ])
+        let natural = try await track.load(.naturalSize)
+        var settings: [String: Any] = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
+        if natural.width > Double(width) {
+            // Frames come out of the decoder already small (the height to the same scale, whole).
+            settings[kCVPixelBufferWidthKey as String] = width
+            settings[kCVPixelBufferHeightKey as String] = Int((natural.height * Double(width) / natural.width).rounded(.down))
+        }
+        let output = AVAssetReaderTrackOutput(track: track, outputSettings: settings)
         output.alwaysCopiesSampleData = false
         reader.add(output)
         guard reader.startReading() else { throw Failure.unreadable }
@@ -65,21 +71,30 @@ public enum SteadyAnalysis {
         return Steadying.from(times: times, motion: motion)
     }
 
-    /// The motion files beside a take's film: `motion.csv`, `frames.csv` and `stats.json` (Capture's Motion.swift).
+    /// The motion files beside a take's film: `motion.csv` and `frames.csv` (Capture's Motion.swift). The take's
+    /// `stats.json` is not required: a take whose stop was cut short (the owner's of 2026-12-13, the watchdog) has
+    /// none, and its sensor's size is in `mosaic.json`.
     public static func hasMotion(_ url: URL) -> Bool {
         let folder = url.deletingLastPathComponent()
-        return ["motion.csv", "frames.csv", "stats.json"].allSatisfy {
+        return ["motion.csv", "frames.csv"].allSatisfy {
             FileManager.default.fileExists(atPath: folder.appendingPathComponent($0).path)
         }
     }
 
-    /// The steadying of a take's film by the phone's motion (Cut's `TakeMotion`), from the files beside it.
+    /// The steadying of a take's film by the phone's motion (Cut's `TakeMotion`), from the files beside it. The
+    /// sensor's size: `stats.json`'s `captureSize`, else `mosaic.json`'s `sensorWidth` and `sensorHeight`, else the
+    /// film's own.
     public static func fromMotion(_ url: URL, seconds: Double = 0.6) async throws -> Steadying {
         let folder = url.deletingLastPathComponent()
         let motion = try String(contentsOf: folder.appendingPathComponent("motion.csv"), encoding: .utf8)
         let frames = try String(contentsOf: folder.appendingPathComponent("frames.csv"), encoding: .utf8)
-        let stats = try JSONSerialization.jsonObject(with: Data(contentsOf: folder.appendingPathComponent("stats.json"))) as? [String: Any]
-        let captured = (stats?["captureSize"] as? [NSNumber])?.map(\.intValue)
+        func json(_ name: String) -> [String: Any]? {
+            (try? Data(contentsOf: folder.appendingPathComponent(name))).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        }
+        let captured = (json("stats.json")?["captureSize"] as? [NSNumber])?.map(\.intValue)
+            ?? json("mosaic.json").flatMap { m in
+                (m["sensorWidth"] as? NSNumber).flatMap { w in (m["sensorHeight"] as? NSNumber).map { [w.intValue, $0.intValue] } }
+            }
         guard let track = try await AVURLAsset(url: url).loadTracks(withMediaType: .video).first else { throw Failure.noPicture }
         let size = try await track.load(.naturalSize)
         let sensor = captured.flatMap { $0.count == 2 ? ($0[0], $0[1]) : nil } ?? (Int(size.width), Int(size.height))

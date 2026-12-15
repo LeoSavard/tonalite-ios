@@ -12,6 +12,7 @@ import Cut
 import Export
 import Server
 import SwiftUI
+import os
 
 @MainActor
 @Observable
@@ -78,17 +79,23 @@ final class ClipModel {
         }
         guard let url = clip?.url, measuring == nil else { return }
         measuring = 0
+        SteadyLog.note("start \(url.lastPathComponent), motion beside it: \(SteadyAnalysis.hasMotion(url))")
         measure = Task {
             do {
                 let steady = try await Task.detached(priority: .userInitiated) {
                     if SteadyAnalysis.hasMotion(url), let byMotion = try? await SteadyAnalysis.fromMotion(url) { return byMotion }
-                    return try await SteadyAnalysis.measure(url) { p in Task { @MainActor in if self.measuring != nil { self.measuring = p } } }
+                    return try await SteadyAnalysis.measure(url) { p in
+                        SteadyLog.note(String(format: "measuring %.0f %%", p * 100), every: 2)
+                        Task { @MainActor in if self.measuring != nil { self.measuring = p } }
+                    }
                 }.value
-                guard !Task.isCancelled, measuring != nil else { return }
+                guard !Task.isCancelled, measuring != nil else { SteadyLog.note("dropped"); return }
                 measuring = nil
+                SteadyLog.note(String(format: "done: %@, enlarged %.1f %%", steady.byMotion ? "by the motion" : "by the picture", (steady.zoom - 1) * 100))
                 change { $0.steady = steady }
             } catch {
                 measuring = nil
+                SteadyLog.note("failed: \(error)")
                 library.problem = "The clip could not be steadied: \(error)"
             }
         }
@@ -317,6 +324,42 @@ struct ClipEditorView: View {
             } else {
                 Text("Measures how the picture shakes from frame to frame and shifts each frame along a smooth path. The picture is enlarged a little; turns of the camera are not undone.")
                     .font(.footnote).foregroundStyle(Color.fg2)
+            }
+        }
+    }
+}
+
+/// A diary of a steadying's measure, kept when the app is launched with `-steady.log YES` (the test on the phone,
+/// TonaliteCrawl's SteadyOnPhone.swift): what happened, when, and the app's memory then, one line each, in
+/// Documents/steady-log.txt. Read on the Mac with `devicectl device copy from`.
+private enum SteadyLog {
+    nonisolated static let on = UserDefaults.standard.bool(forKey: "steady.log")
+    nonisolated private static let queue = DispatchQueue(label: "steady.log")
+    nonisolated(unsafe) private static var started = Date()
+    nonisolated(unsafe) private static var last = Date.distantPast
+
+    /// A line, unless one was written in the last `every` seconds.
+    nonisolated static func note(_ what: String, every: Double = 0) {
+        guard on else { return }
+        queue.async {
+            let now = Date()
+            guard every == 0 || now.timeIntervalSince(last) >= every else { return }
+            last = now
+            var info = task_vm_info_data_t()
+            var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+            let kr = withUnsafeMutablePointer(to: &info) {
+                $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) }
+            }
+            let footprint = kr == KERN_SUCCESS ? Double(info.phys_footprint) / 1e6 : -1
+            let line = String(format: "%8.1f s  footprint %5.0f MB  available %5.0f MB  %@\n", now.timeIntervalSince(started), footprint,
+                              Double(os_proc_available_memory()) / 1e6, what)
+            let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("steady-log.txt")
+            if let h = try? FileHandle(forWritingTo: url) {
+                h.seekToEndOfFile()
+                h.write(Data(line.utf8))
+                try? h.close()
+            } else {
+                try? line.write(to: url, atomically: true, encoding: .utf8)
             }
         }
     }
