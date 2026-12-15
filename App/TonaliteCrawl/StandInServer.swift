@@ -1,0 +1,389 @@
+// SPDX-License-Identifier: Apache-2.0
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+// A stand-in Tonalité server for the crawl (docs/CRAWL.md, "The stand-in server"): plain HTTP on this machine's
+// loopback, which a debug build may pair with. It answers what the app asks of a server in library mode
+// (tonality-editor, docs/DEVICES.md, "Library mode's routes"): pairing and capabilities with the `library` grant,
+// one root with one folder, a recent photo, its metadata, a made-up proxy and thumbnail, its edit and history, and
+// saves — a conflict when the test asks for one (`conflictNext`). Nothing is a real photo; the shapes are the
+// server's, so the app's screens are walked as they would be against one.
+
+import Foundation
+import Network
+import UIKit
+
+final class StandInServer: @unchecked Sendable {
+    private var listener: NWListener?
+    private let queue = DispatchQueue(label: "stand-in server")
+    private let lock = NSLock()
+    /// The base URL once listening.
+    private(set) var base: URL?
+
+    // The server's state, under `lock`.
+    private var codes: Set<String> = []
+    private var devices: [String: (name: String, token: String)] = [:]
+    private var recent: [(key: String, name: String)] = [("a1b2c3d4e5f60718293a4b5c6d7e8f9012345678", "IMG_0001.JPG")]
+    private var histories: [String: [[String: Any]]] = [:]
+    private var heads: [String: String] = [:]
+    /// The next save answers a conflict on the exposure, as the server does when the same setting was set two ways.
+    var conflictNext = false
+    /// Every request's method and path, in order.
+    private(set) var requests: [String] = []
+
+    static let width = 512, height = 384
+
+    // MARK: Listening
+
+    func start() throws -> URL {
+        let parameters = NWParameters.tcp
+        parameters.requiredInterfaceType = .loopback
+        let listener = try NWListener(using: parameters, on: .any)
+        self.listener = listener
+        let ready = DispatchSemaphore(value: 0)
+        listener.stateUpdateHandler = { state in
+            if case .ready = state { ready.signal() }
+            if case .failed = state { ready.signal() }
+        }
+        listener.newConnectionHandler = { [weak self] connection in self?.serve(connection) }
+        listener.start(queue: queue)
+        _ = ready.wait(timeout: .now() + 5)
+        guard let port = listener.port?.rawValue else { throw NSError(domain: "stand-in", code: 1) }
+        let url = URL(string: "http://127.0.0.1:\(port)")!
+        base = url
+        return url
+    }
+
+    func stop() {
+        listener?.cancel()
+        listener = nil
+    }
+
+    private func serve(_ connection: NWConnection) {
+        connection.start(queue: queue)
+        var buffer = Data()
+        func read() {
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 1 << 20) { [weak self] data, _, done, error in
+                guard let self else { return }
+                if let data { buffer.append(data) }
+                if let request = Self.request(from: buffer) {
+                    let response = self.answer(request)
+                    connection.send(content: response, completion: .contentProcessed { _ in connection.cancel() })
+                } else if done || error != nil {
+                    connection.cancel()
+                } else {
+                    read()
+                }
+            }
+        }
+        read()
+    }
+
+    struct Request {
+        var method: String
+        var path: String
+        var query: [String: String]
+        var headers: [String: String]
+        var body: Data
+    }
+
+    /// A whole request once its headers and `Content-Length` of body have arrived.
+    private static func request(from data: Data) -> Request? {
+        guard let end = data.range(of: Data("\r\n\r\n".utf8)) else { return nil }
+        let head = String(decoding: data[data.startIndex..<end.lowerBound], as: UTF8.self)
+        var lines = head.components(separatedBy: "\r\n")
+        let first = lines.removeFirst().split(separator: " ")
+        guard first.count >= 2 else { return nil }
+        var headers: [String: String] = [:]
+        for line in lines {
+            guard let colon = line.firstIndex(of: ":") else { continue }
+            headers[line[..<colon].lowercased()] = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+        }
+        let length = Int(headers["content-length"] ?? "0") ?? 0
+        let body = data[end.upperBound...]
+        guard body.count >= length else { return nil }
+        let target = String(first[1])
+        let parts = target.split(separator: "?", maxSplits: 1)
+        var query: [String: String] = [:]
+        if parts.count == 2 {
+            for item in parts[1].split(separator: "&") {
+                let kv = item.split(separator: "=", maxSplits: 1)
+                query[String(kv[0])] = kv.count == 2 ? String(kv[1]).removingPercentEncoding ?? String(kv[1]) : ""
+            }
+        }
+        return Request(method: String(first[0]), path: String(parts[0]), query: query, headers: headers, body: Data(body.prefix(length)))
+    }
+
+    // MARK: Answering
+
+    private func response(_ status: Int, _ body: Data, type: String = "application/json", extra: [String: String] = [:]) -> Data {
+        var head = "HTTP/1.1 \(status) \(status == 200 ? "OK" : status == 204 ? "No Content" : "Nope")\r\n"
+        head += "Content-Type: \(type)\r\nContent-Length: \(body.count)\r\nConnection: close\r\n"
+        for (k, v) in extra { head += "\(k): \(v)\r\n" }
+        head += "\r\n"
+        return Data(head.utf8) + body
+    }
+
+    private func json(_ status: Int = 200, _ object: Any) -> Data {
+        response(status, (try? JSONSerialization.data(withJSONObject: object)) ?? Data("{}".utf8))
+    }
+
+    private func text(_ status: Int, _ message: String) -> Data {
+        response(status, Data(message.utf8), type: "text/plain")
+    }
+
+    private func answer(_ r: Request) -> Data {
+        lock.lock()
+        defer { lock.unlock() }
+        requests.append("\(r.method) \(r.path)")
+        let body = (try? JSONSerialization.jsonObject(with: r.body)) as? [String: Any] ?? [:]
+        switch (r.method, r.path) {
+        case ("POST", "/api/devices/pairings"):
+            let code = Self.hex(32)
+            codes.insert(code)
+            return json(200, ["code": code, "server": base?.absoluteString ?? "", "link": "", "qr": "", "expiresIn": 600])
+        case ("GET", "/api/devices"):
+            return json(200, devices.map { ["id": $0.key, "name": $0.value.name, "grants": ["helper", "library"]] })
+        case ("POST", "/api/device/pair"):
+            guard let code = body["code"] as? String, codes.remove(code) != nil else {
+                return text(403, "That code has been used or has expired. Make a new one in Settings → Devices.")
+            }
+            let id = Self.hex(16), token = Self.hex(48)
+            devices[id] = (body["name"] as? String ?? "phone", token)
+            return json(200, ["deviceId": id, "token": token])
+        case ("POST", "/stand-in/conflict"):
+            conflictNext = true
+            return response(204, Data())
+        default:
+            break
+        }
+        guard r.path.hasPrefix("/api/device/") else { return text(404, "Not here.") }
+        let bearer = r.headers["authorization"]?.replacingOccurrences(of: "Bearer ", with: "") ?? ""
+        guard let device = devices.first(where: { $0.value.token == bearer }) else { return text(401, "Unauthorized") }
+        switch (r.method, r.path) {
+        case ("GET", "/api/device/capabilities"):
+            return json(200, [
+                "server": "stand-in", "version": "0", "modules": ["devices", "video"],
+                "device": ["id": device.key, "name": device.value.name, "grants": ["helper", "library"]],
+                "limits": ["upload": 2_000_000_000, "device": 20_000_000_000, "keepDays": 7],
+                "footage": ["videos": false],
+            ])
+        case ("DELETE", "/api/device/self"):
+            devices[device.key] = nil
+            return response(204, Data())
+        case ("GET", "/api/device/library/folders"):
+            return json(200, [["index": 2, "name": "Editing folder"]])
+        case ("GET", "/api/device/library/folders/2/list"):
+            let dir = r.query["dir"] ?? ""
+            if dir.isEmpty {
+                return json(200, ["root": "Editing folder", "dir": "", "folders": ["2026"], "files": [], "truncated": false])
+            }
+            return json(200, [
+                "root": "Editing folder", "dir": dir, "folders": [],
+                "files": [
+                    ["name": "IMG_0001.JPG", "size": 4_100_000, "modified": 1_765_700_000, "edited": true],
+                    ["name": "DSC_0096.NEF", "size": 41_000_000, "modified": 1_765_600_000, "edited": false],
+                ],
+                "truncated": false,
+            ])
+        case ("POST", "/api/device/library/folders/2/open"):
+            let path = body["path"] as? String ?? ""
+            let name = String(path.split(separator: "/").last ?? "")
+            let key = Self.key(for: name)
+            recent.removeAll { $0.key == key }
+            recent.insert((key, name), at: 0)
+            return json(200, ["key": key])
+        case ("GET", "/api/device/library/recent"):
+            return json(200, recent.map { ["assetKey": $0.key, "fileName": $0.name, "openedAt": "2026-12-15T12:00:00Z"] })
+        default:
+            break
+        }
+        // A photo's routes.
+        let parts = r.path.split(separator: "/").map(String.init)
+        guard parts.count >= 6, parts[2] == "library", parts[3] == "assets" else { return text(404, "Not here.") }
+        let key = parts[4], what = parts[5]
+        let name = recent.first { $0.key == key }?.name ?? "IMG_0001.JPG"
+        switch (r.method, what) {
+        case ("GET", "meta"):
+            return json(200, [
+                "assetKey": key, "fileName": name, "processVersion": 12,
+                "info": [
+                    "make": "Stand-in", "model": "", "lens": "", "width": Self.width, "height": Self.height,
+                    "orientationFlip": 0, "sensor": "bayer", "iso": 100, "shutterS": 0.01, "aperture": 4, "focalLengthMm": 50,
+                    "capturedUnix": 1_765_600_000,
+                    "color": [
+                        "asShotMul": [1, 1, 1],
+                        "calibrations": [["temperatureK": 6504, "xyzToCamera": [
+                            [3.2406, -1.5372, -0.4986], [-0.9689, 1.8758, 0.0415], [0.0557, -0.2040, 1.0570],
+                        ]]],
+                    ],
+                    "sourceKind": "developed", "sourceSpace": "srgb",
+                ],
+            ])
+        case ("GET", "proxy"):
+            let (w, h) = (Self.width, Self.height)
+            return response(200, Self.proxy(w, h), type: "application/x-tonality-rgba16f",
+                            extra: ["X-Width": String(w), "X-Height": String(h), "X-Process-Version": "12"])
+        case ("GET", "thumb"):
+            return response(200, Self.thumbnail(), type: "image/jpeg")
+        case ("GET", "edit"):
+            return json(200, state(key))
+        case ("GET", "history"):
+            return json(200, ["head": head(key), "photoHead": head(key), "nodes": nodes(key), "copies": []])
+        case ("PUT", "edit"):
+            return json(200, save(key, body))
+        default:
+            return text(404, "Not here.")
+        }
+    }
+
+    // MARK: The history
+
+    private func nodes(_ key: String) -> [[String: Any]] {
+        if histories[key] == nil {
+            histories[key] = [[
+                "id": "original", "etag": "e0", "created": "2026-12-15T10:00:00Z", "kind": "original", "delta": [:],
+                "edit": ["processVersion": 12], "exports": [],
+            ]]
+            heads[key] = "original"
+        }
+        return histories[key]!
+    }
+
+    private func head(_ key: String) -> String {
+        _ = nodes(key)
+        return heads[key]!
+    }
+
+    private func node(_ key: String, _ id: String) -> [String: Any]? { nodes(key).first { $0["id"] as? String == id } }
+
+    private func state(_ key: String, extra: [String: Any] = [:]) -> [String: Any] {
+        let h = head(key)
+        let n = node(key, h) ?? [:]
+        var s: [String: Any] = [
+            "edit": n["edit"] ?? [:], "etag": n["etag"] ?? "", "head": h, "readOnly": false, "writable": true,
+            "write": "sidecar", "exports": [], "copies": [],
+        ]
+        for (k, v) in extra { s[k] = v }
+        return s
+    }
+
+    private func commit(_ key: String, edit: [String: Any], parent: String, kind: String, session: String?, merged: String? = nil) -> String {
+        _ = nodes(key)
+        let id = Self.hex(12)
+        var n: [String: Any] = [
+            "id": id, "parent": parent, "etag": Self.hex(12), "created": ISO8601DateFormatter().string(from: Date()),
+            "kind": kind, "delta": [:], "edit": edit, "exports": [],
+        ]
+        if let session { n["session"] = session }
+        if let merged { n["merged"] = merged; n["label"] = "Merged" }
+        histories[key]!.append(n)
+        heads[key] = id
+        return id
+    }
+
+    /// A save as the server answers one: kept as a node; a conflict on the exposure when asked for.
+    private func save(_ key: String, _ body: [String: Any]) -> [String: Any] {
+        let edit = body["edit"] as? [String: Any] ?? [:]
+        let base = body["base"] as? String ?? head(key)
+        let session = body["session"] as? String
+        let checkpoint = body["checkpoint"] as? Bool ?? false
+        if let resolves = body["resolves"] as? String {
+            let id = commit(key, edit: edit, parent: base, kind: "save", session: session, merged: resolves)
+            return state(key, extra: ["merged": ["node": id, "from": [base, resolves]]])
+        }
+        if conflictNext {
+            conflictNext = false
+            let theirsEdit = (node(key, base)?["edit"] as? [String: Any]) ?? [:]
+            var theirs = theirsEdit
+            let yoursEv = ((edit["exposure"] as? [String: Any])?["ev"] as? Double) ?? 0
+            let baseEv = ((theirsEdit["exposure"] as? [String: Any])?["ev"] as? Double) ?? 0
+            theirs["exposure"] = ["ev": baseEv + 1.5]
+            let theirsId = commit(key, edit: theirs, parent: base, kind: "save", session: "elsewhere")
+            let yoursId = commit(key, edit: edit, parent: base, kind: "save", session: session)
+            heads[key] = yoursId
+            return state(key, extra: [
+                "forked": true,
+                "conflict": [
+                    "base": base, "theirs": theirsId, "yours": yoursId,
+                    "settings": [["path": "exposure.ev", "base": (baseEv == 0 ? NSNull() : baseEv) as Any, "theirs": baseEv + 1.5, "yours": yoursEv]],
+                ],
+            ])
+        }
+        // A checkpoint from the same session folds into the head when the head is its own.
+        if checkpoint, let h = node(key, base), h["session"] as? String == session, h["kind"] as? String == "auto", heads[key] == base {
+            var folded = h
+            folded["edit"] = edit
+            folded["etag"] = Self.hex(12)
+            histories[key]![histories[key]!.count - 1] = folded
+            return state(key)
+        }
+        _ = commit(key, edit: edit, parent: base, kind: checkpoint ? "auto" : "save", session: session)
+        return state(key)
+    }
+
+    /// The versions a photo has, for the test to check.
+    func versions(_ key: String) -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return nodes(key).count
+    }
+
+    var recentKey: String {
+        lock.lock()
+        defer { lock.unlock() }
+        return recent.first!.key
+    }
+
+    // MARK: Made-up pictures
+
+    private static func hex(_ count: Int) -> String {
+        (0..<count).map { _ in String("0123456789abcdef".randomElement()!) }.joined()
+    }
+
+    private static func key(for name: String) -> String {
+        if name == "IMG_0001.JPG" { return "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678" }
+        var h: UInt64 = 1_469_598_103_934_665_603
+        for b in name.utf8 { h = (h ^ UInt64(b)) &* 1_099_511_628_211 }
+        return String(repeating: String(h, radix: 16), count: 4).prefix(40).description
+    }
+
+    /// IEEE half floats by hand: the simulator on an Intel Mac has no `Float16`.
+    private static func half(_ f: Float) -> UInt16 {
+        if f <= 0 { return 0 }
+        let e = Int(f.exponent), m = f.significandBitPattern >> 13
+        return UInt16(max(0, min(30, e + 15))) << 10 | UInt16(m)
+    }
+
+    /// A scene in linear sRGB: a sky from blue to pale, a darker ground, and a warm square — enough for a
+    /// histogram and for every tool to have something to do. Rows top first.
+    private static func proxy(_ w: Int, _ h: Int) -> Data {
+        var halves = [UInt16](repeating: 0, count: w * h * 4)
+        for y in 0..<h {
+            for x in 0..<w {
+                let v = Float(y) / Float(h - 1), u = Float(x) / Float(w - 1)
+                var r: Float, g: Float, b: Float
+                if v < 0.55 {
+                    r = 0.15 + 0.35 * v; g = 0.3 + 0.3 * v; b = 0.7
+                } else {
+                    r = 0.12 - 0.08 * (v - 0.55); g = 0.1; b = 0.05
+                }
+                if u > 0.6 && u < 0.85 && v > 0.35 && v < 0.75 { r = 0.6; g = 0.3; b = 0.08 }
+                let i = (y * w + x) * 4
+                halves[i] = half(r); halves[i + 1] = half(g); halves[i + 2] = half(b); halves[i + 3] = 0
+            }
+        }
+        return halves.withUnsafeBufferPointer { Data(buffer: $0) }
+    }
+
+    private static func thumbnail() -> Data {
+        let size = CGSize(width: 240, height: 180)
+        let image = UIGraphicsImageRenderer(size: size).image { context in
+            UIColor(red: 0.45, green: 0.6, blue: 0.85, alpha: 1).setFill()
+            context.fill(CGRect(origin: .zero, size: CGSize(width: size.width, height: size.height * 0.55)))
+            UIColor(red: 0.3, green: 0.25, blue: 0.18, alpha: 1).setFill()
+            context.fill(CGRect(x: 0, y: size.height * 0.55, width: size.width, height: size.height * 0.45))
+            UIColor(red: 0.8, green: 0.5, blue: 0.2, alpha: 1).setFill()
+            context.fill(CGRect(x: size.width * 0.6, y: size.height * 0.35, width: size.width * 0.25, height: size.height * 0.4))
+        }
+        return image.jpegData(compressionQuality: 0.8) ?? Data()
+    }
+}
