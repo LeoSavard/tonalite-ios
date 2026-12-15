@@ -4,7 +4,8 @@
 // §7), in double precision. Shaders/Develop.metal does exactly this per pixel, and the Mac's evidence holds the two
 // together (docs/CI.md). In order, on linear Rec. 2020:
 //
-//  1. white balance (a 3×3 matrix from the decoder's as-shot white to the chosen one) and exposure;
+//  1. white balance (a 3×3 matrix from the decoder's as-shot white to the chosen one) and exposure; Texture and
+//     Clarity (LocalMap), a gain from the source's own detail; Dehaze (HazeMap), the airlight at the pixel's exposure;
 //  2. the light: Highlights, Shadows and Contrast on each pixel's luminance, in stops from grey;
 //     black and white: the film's exposure in place of the colour (Spectral), then what the developer makes of it
 //     (Developer), its adjacency read from the frame's density map (DensityMap); grain (Grain.swift), in colour or
@@ -18,10 +19,11 @@
 //  6. the output: Display P3, colour beyond it met at constant lightness and hue (a RAW) or clipped, limited to the
 //     screen's headroom.
 //
-// Highlights below zero reads its ramp from the pixel's surroundings (LocalMap): `apply` takes the pixel's detail.
+// Highlights below zero reads its ramp from the pixel's surroundings (LocalMap): `apply` takes the pixel's detail,
+// and the maps' models at the pixel for Texture, Clarity and Dehaze.
 //
-// Not yet here, from Tonalité's core: Texture, Clarity, Dehaze, masks, lens corrections; from its film module:
-// stocks, halation, grain per dye layer, negatives (docs/PORT.md).
+// Not yet here, from Tonalité's core: masks, lens corrections; from its film module: stocks, halation, grain per dye
+// layer, negatives (docs/PORT.md).
 
 import ColorScience
 import Foundation
@@ -38,6 +40,10 @@ public struct DevelopParameters: Sendable {
     public var lightK: Double
     /// How far Highlights reads the pixel's surroundings (`LocalMap`), 0…1; above 0 the develop step needs the map.
     public var regional: Double
+    /// Texture's and Clarity's change in their band's contrast, −1…1, and Dehaze's amount, −1…1 (`Presence`).
+    public var texture: Double
+    public var clarity: Double
+    public var dehaze: Double
     /// A RAW's base curve: black and white points (stops from grey), the toe's steepness and pivot.
     public var black: Double
     public var white: Double
@@ -103,6 +109,9 @@ public struct DevelopParameters: Sendable {
         lightS = clamp(r.shadows, -100, 100) / 100 * Tone.lightSlopeRange
         lightK = max(clamp(r.contrast, -70, 100) / 100 * Tone.lightContrastGain, -0.9)
         regional = Tone.regional(highlights: r.highlights)
+        texture = clamp(r.presence?.texture ?? 0, -100, 100) / 100
+        clarity = clamp(r.presence?.clarity ?? 0, -100, 100) / 100
+        dehaze = clamp(r.presence?.dehaze ?? 0, -100, 100) / 100
 
         self.headroom = max(1, headroom)
         black = Tone.cameraBlackEV - clamp(r.blacks, -100, 100) / 100 * 3
@@ -169,6 +178,14 @@ public struct DevelopParameters: Sendable {
     /// Whether the photo is rendered in black and white.
     public var mono: Bool { !monoTable.isEmpty }
 
+    /// Whether Texture or Clarity moves the picture.
+    public var localContrastOn: Bool { texture != 0 || clarity != 0 }
+    /// Whether the develop step reads the frame's local-contrast map (`LocalMap`): Texture, Clarity, or Highlights
+    /// below zero.
+    public var needsLocalMap: Bool { localContrastOn || regional > 0 }
+    /// Whether the develop step reads the frame's haze map (`HazeMap`).
+    public var needsHazeMap: Bool { dehaze != 0 }
+
     /// Whether the develop step reads the frame's density map (`DensityMap`): black and white with a developer that
     /// has adjacency.
     public var needsDensityMap: Bool { mono && developerAdjacency != 0 }
@@ -180,12 +197,24 @@ public struct DevelopParameters: Sendable {
 public enum Develop {
     /// One pixel: linear Rec. 2020 in (scene-referred for a RAW), linear Rec. 2020 out (display-referred, 0 to the
     /// headroom, within Display P3). `detail`: the pixel's detail against its surroundings (`LocalMap.detail`), 0
-    /// where there is no map. `place`: where the pixel is in the whole frame, for grain. `around`: the density map at
-    /// the pixel (`DensityMap.around`), for a developer's adjacency; without it, there is none.
+    /// where there is no map; `local`: both bands' models at the pixel (`LocalMap.model`), which Texture and Clarity
+    /// read, nil without a map; `haze`: the transmission's model at the pixel (`HazeMap.model`) and the airlight,
+    /// nil without a map. `place`: where the pixel is in the whole frame, for grain. `around`: the density map at the
+    /// pixel (`DensityMap.around`), for a developer's adjacency; without it, there is none.
     public static func apply(
-        _ input: RGB, _ p: DevelopParameters, detail: Double = 0, at place: FramePlace = .none, around: Double? = nil
+        _ input: RGB, _ p: DevelopParameters, detail: Double = 0, local: SIMD4<Double>? = nil,
+        haze: (model: SIMD2<Double>, air: RGB)? = nil, at place: FramePlace = .none, around: Double? = nil
     ) -> RGB {
         var c = p.whiteBalance * input * p.gain
+        // Texture and Clarity, on the scene's light: a gain from the source's own detail, so exposure and white
+        // balance don't move the bands. Then Dehaze: the airlight scaled into this pixel's exposure, the transmission
+        // at this pixel's own luminance.
+        if p.localContrastOn, let local {
+            c = LocalMap.localContrast(input, c, model: local, texture: p.texture, clarity: p.clarity)
+        }
+        if p.dehaze != 0, let haze {
+            c = HazeMap.apply(c, air: haze.air * p.gain, t: HazeMap.transmission(input, model: haze.model), amount: p.dehaze)
+        }
         c = light(c, p, detail: detail)
         // Black and white: the film's exposure in place of the colour, before the tone map, as film is exposed; then
         // what the developer makes of it, its adjacency from the exposure around the pixel.

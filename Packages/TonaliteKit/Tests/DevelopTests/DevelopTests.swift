@@ -347,3 +347,79 @@ struct LocalMapTests {
         #expect(up.regional == 0 && Develop.apply(hi, up, detail: 0.5) == Develop.apply(hi, up))
     }
 }
+
+@Suite("Texture, Clarity and Dehaze")
+struct PresenceTests {
+    @Test("A flat frame has no bands; a fine checker is Texture's, raised at 100 and gone at −100")
+    func bands() {
+        let flat = LocalMapTests.frame(40, 40) { _, _ in 0.3 }
+        let flatMap = LocalMap(rgb: flat, width: 40, height: 40)
+        let grey = RGB(repeating: 0.3)
+        let at = LocalMap.position(x: 20, y: 20, width: 40, height: 40)
+        let unchanged = LocalMap.localContrast(grey, grey, model: flatMap.model(at: at), texture: 1, clarity: -1)
+        #expect(abs(unchanged.x - 0.3) < 1e-6 && abs(unchanged.z - 0.3) < 1e-6, "\(unchanged)")
+        // A checker of ±0.1 stop, two pixels wide: within the texture band on a 200-pixel frame (radius 1).
+        let (w, h) = (200, 60)
+        let image = LocalMapTests.frame(w, h) { x, y in
+            let even = (x / 2 + y / 2) % 2 == 0
+            let stops: Double = even ? 0.1 : -0.1
+            return 0.3 * exp2(stops)
+        }
+        let map = LocalMap(rgb: image, width: w, height: h)
+        func stops(texture: Double) -> Double {
+            let (hi, lo) = (30 * w + 100, 30 * w + 102)
+            func out(_ i: Int) -> Double {
+                let c = RGB(Double(image[3 * i]), Double(image[3 * i + 1]), Double(image[3 * i + 2]))
+                let at = LocalMap.position(x: i % w, y: i / w, width: w, height: h)
+                return dot(LocalMap.localContrast(c, c, model: map.model(at: at), texture: texture, clarity: 0), luma2020)
+            }
+            return abs(log2(out(hi) / out(lo)))
+        }
+        // The band's window is three pixels on this frame, so the checker is not the band exactly: raised, the
+        // checker's contrast grows well past its 0.2 stops; removed, little of it is left.
+        #expect(abs(stops(texture: 0) - 0.2) < 1e-6)
+        #expect(stops(texture: 1) > 0.3, "raised: \(stops(texture: 1))")
+        #expect(stops(texture: -1) < 0.1, "removed: \(stops(texture: -1))")
+    }
+
+    @Test("Dehaze finds the airlight in the sky, and +100 takes the ground away from it, −100 toward it")
+    func haze() {
+        // A sky of the airlight across the top; a textured ground below, seen through a transmission of 0.5.
+        let (w, h) = (64, 64)
+        let air = RGB(0.8, 0.85, 0.9)
+        // A fixed linear congruential sequence: the test needs the same ground each run, not randomness.
+        var seed: UInt64 = 7
+        func unit() -> Double {
+            seed = seed &* 6364136223846793005 &+ 1442695040888963407
+            return Double(seed >> 11) / Double(1 << 53)
+        }
+        var scene = [RGB](repeating: air, count: w * h)
+        for y in 24..<h {
+            for x in 0..<w {
+                let j = RGB(0.02 + 0.5 * unit(), 0.02 + 0.4 * unit(), 0.02 + 0.3 * unit())
+                scene[y * w + x] = j * 0.5 + air * 0.5
+            }
+        }
+        let rgb = scene.flatMap { [Float($0.x), Float($0.y), Float($0.z)] }
+        let map = HazeMap(rgb: rgb, width: w, height: h, whiteBalance: .identity)
+        #expect((map.air - air).max() < 1e-3 && (air - map.air).max() < 1e-3, "airlight \(map.air)")
+        var further = 0, nearer = 0
+        for y in 30..<60 {
+            for x in 4..<60 {
+                let c = scene[y * w + x]
+                let model = map.model(at: LocalMap.position(x: x, y: y, width: w, height: h))
+                let t = HazeMap.transmission(c, model: model)
+                let removed = HazeMap.apply(c, air: air, t: t, amount: 1)
+                let doubled = HazeMap.apply(c, air: air, t: t, amount: -1)
+                func distance(_ p: RGB) -> Double { let d = p - air; return (d * d).sum() }
+                if distance(removed) > distance(c) { further += 1 }
+                if distance(doubled) < distance(c) { nearer += 1 }
+            }
+        }
+        #expect(further > 30 * 56 * 9 / 10, "away from the air: \(further) of \(30 * 56)")
+        #expect(nearer > 30 * 56 * 9 / 10, "toward the air: \(nearer) of \(30 * 56)")
+        // At 0, nothing moves.
+        let still = HazeMap.apply(RGB(0.2, 0.3, 0.4), air: air, t: 0.5, amount: 0) - RGB(0.2, 0.3, 0.4)
+        #expect(abs(still.x) < 1e-12 && abs(still.y) < 1e-12 && abs(still.z) < 1e-12)
+    }
+}

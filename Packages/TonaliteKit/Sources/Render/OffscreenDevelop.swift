@@ -10,16 +10,19 @@ public final class OffscreenDevelop {
     private let gpu: GPU
     private let kernel: DevelopKernel
     private let localMap: LocalMapKernel
+    private let hazeMap: HazeMapKernel
     private let densityMap: DensityMapKernel
     private var destination: MTLTexture?
     /// The last source's map: Match the camera develops one source many times. The source is held, so another can't
     /// take its place in memory.
     private var region: (source: MTLTexture, map: RegionMap)?
+    private var haze: (source: MTLTexture, map: HazeTexture)?
 
     public init(gpu: GPU) throws {
         self.gpu = gpu
         kernel = try DevelopKernel(gpu: gpu)
         localMap = try LocalMapKernel(gpu: gpu)
+        hazeMap = try HazeMapKernel(gpu: gpu)
         densityMap = try DensityMapKernel(gpu: gpu)
     }
 
@@ -43,7 +46,7 @@ public final class OffscreenDevelop {
             throw RenderError.commandFailed("offscreen develop")
         }
         var map: RegionMap?
-        if parameters.regional > 0 {
+        if parameters.needsLocalMap || parameters.needsHazeMap {
             if let region, region.source === source {
                 map = region.map
             } else {
@@ -51,10 +54,19 @@ public final class OffscreenDevelop {
                 region = map.map { (source, $0) }
             }
         }
+        var hazeTexture: HazeTexture?
+        if parameters.needsHazeMap, let map {
+            if let haze, haze.source === source, haze.map.whiteBalance == parameters.whiteBalance {
+                hazeTexture = haze.map
+            } else {
+                hazeTexture = hazeMap.encode(into: commands, region: map, whiteBalance: parameters.whiteBalance)
+                haze = hazeTexture.map { (source, $0) }
+            }
+        }
         let density = densityMap.encode(into: commands, source: source, parameters: parameters)
         kernel.encode(
             into: commands, source: source, destination: destination, parameters: parameters, region: map,
-            density: density)
+            haze: hazeTexture, density: density)
         #if os(macOS)
         if destination.storageMode == .managed, let blit = commands.makeBlitCommandEncoder() {
             blit.synchronize(resource: destination)

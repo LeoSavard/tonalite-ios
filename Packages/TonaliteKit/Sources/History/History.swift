@@ -293,6 +293,10 @@ public enum Setting {
         number("shadows", "Shadows", a.shadows, b.shadows, plain)
         number("whites", "Whites", a.whites, b.whites, plain)
         number("blacks", "Blacks", a.blacks, b.blacks, plain)
+        let (pa, pb) = (a.presence ?? Presence(), b.presence ?? Presence())
+        number("texture", "Texture", pa.texture, pb.texture, plain)
+        number("clarity", "Clarity", pa.clarity, pb.clarity, plain)
+        number("dehaze", "Dehaze", pa.dehaze, pb.dehaze, plain)
         if a.whiteBalance != b.whiteBalance {
             let text = b.whiteBalance.map { "White balance \(Int($0.temperature.rounded())) K, tint \(signed($0.tint, decimals: 0))" }
                 ?? "White balance as shot"

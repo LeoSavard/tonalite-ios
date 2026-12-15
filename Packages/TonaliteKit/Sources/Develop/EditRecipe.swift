@@ -39,6 +39,9 @@ public struct EditRecipe: Codable, Sendable, Hashable {
     /// without one.
     public var cameraToneMap = true
 
+    /// Texture, Clarity and Dehaze (Tonalité's `Presence`); nil when all three are 0, as the web leaves it out.
+    public var presence: Presence?
+
     // MARK: Rendering (a RAW only)
 
     /// 0–100, the tone pad's X: how much the curves act on R, G and B apart (hue held) rather than on luminance.
@@ -112,6 +115,7 @@ public struct EditRecipe: Codable, Sendable, Hashable {
         blacks = try c.decodeIfPresent(Double.self, forKey: .blacks) ?? d.blacks
         curve = try c.decodeIfPresent([CurvePoint].self, forKey: .curve) ?? d.curve
         cameraToneMap = try c.decodeIfPresent(Bool.self, forKey: .cameraToneMap) ?? d.cameraToneMap
+        presence = try c.decodeIfPresent(Presence.self, forKey: .presence)
         perChannel = try c.decodeIfPresent(Double.self, forKey: .perChannel) ?? d.perChannel
         toWhite = try c.decodeIfPresent(Double.self, forKey: .toWhite) ?? d.toWhite
         // Every recipe stored so far names it; one that doesn't was made when a new photo started at 100.
@@ -133,6 +137,33 @@ public struct EditRecipe: Codable, Sendable, Hashable {
         monochrome = try c.decodeIfPresent(Monochrome.self, forKey: .monochrome)
         grain = try c.decodeIfPresent(Grain.self, forKey: .grain)
     }
+}
+
+/// Local contrast at two scales and haze, each −100…100 (Tonalité's `Presence`, crates/color/src/params.rs;
+/// DESIGN.md §7, "Local contrast" and "Dehaze"). Texture and Clarity: 0 leaves the picture alone, 100 doubles the
+/// band's contrast in stops, −100 removes it. Dehaze: 100 removes the haze the dark channel prior finds, −100
+/// doubles it.
+public struct Presence: Codable, Sendable, Hashable {
+    /// Fine detail: what lies within `LocalMap.textureRadiusShare` of the long edge.
+    public var texture: Double = 0
+    /// Middle detail: between that and `LocalMap.radiusShare`.
+    public var clarity: Double = 0
+    public var dehaze: Double = 0
+
+    public init(texture: Double = 0, clarity: Double = 0, dehaze: Double = 0) {
+        self.texture = texture
+        self.clarity = clarity
+        self.dehaze = dehaze
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        texture = try c.decodeIfPresent(Double.self, forKey: .texture) ?? 0
+        clarity = try c.decodeIfPresent(Double.self, forKey: .clarity) ?? 0
+        dehaze = try c.decodeIfPresent(Double.self, forKey: .dehaze) ?? 0
+    }
+
+    public var isZero: Bool { texture == 0 && clarity == 0 && dehaze == 0 }
 }
 
 /// Black and white (Tonalité's `Monochrome`, crates/color/src/params.rs; DESIGN.md §7, "Black and white"): the light as

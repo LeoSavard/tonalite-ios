@@ -31,6 +31,8 @@ struct DevelopUniforms {
     float4 processDark;   // a cyanotype's absorbance per channel, or a tintype's japan; w its luminance
     float4 processLight;  // the paper or the silver; w its luminance
     float4 density;       // the density map: its texels per pixel (x, y), 1 with a map; unused
+    float4 local;         // Texture, Clarity (each band's change in contrast, −1…1), 1 when either is on, Dehaze (−1…1)
+    float4 haze;          // 1 with a haze map; unused ×3
 };
 
 constant float3 kLuma = float3(0.2627002120f, 0.6779980715f, 0.0593017165f);
@@ -312,25 +314,54 @@ static float3 lightApply(float3 c, float4 light, float regional, float detail) {
     return c * exp2(v - u);
 }
 
-// MARK: Highlights by region (LocalMap.swift)
+// MARK: The local-contrast map (LocalMap.swift) and the haze map (Haze.swift)
 
-// The map's linear model at `f` texels (0 the first texel's centre), bilinear, clamped at the edges.
-static float2 mapModel(texture2d<float, access::read> map, float2 f) {
+// A map's linear models at `f` texels (0 the first texel's centre), bilinear, clamped at the edges.
+static float4 mapModel(texture2d<float, access::read> map, float2 f) {
     const int2 last = int2(map.get_width(), map.get_height()) - 1;
     const int2 base = int2(floor(f));
     const float2 t = f - floor(f);
-    const float2 c00 = map.read(uint2(clamp(base, int2(0), last))).xy;
-    const float2 c10 = map.read(uint2(clamp(base + int2(1, 0), int2(0), last))).xy;
-    const float2 c01 = map.read(uint2(clamp(base + int2(0, 1), int2(0), last))).xy;
-    const float2 c11 = map.read(uint2(clamp(base + int2(1, 1), int2(0), last))).xy;
+    const float4 c00 = map.read(uint2(clamp(base, int2(0), last)));
+    const float4 c10 = map.read(uint2(clamp(base + int2(1, 0), int2(0), last)));
+    const float4 c01 = map.read(uint2(clamp(base + int2(0, 1), int2(0), last)));
+    const float4 c11 = map.read(uint2(clamp(base + int2(1, 1), int2(0), last)));
     return mix(mix(c00, c10, t.x), mix(c01, c11, t.x), t.y);
 }
 
-// The pixel's log luminance less its base, bounded: the texture within a region, as the decode holds it.
+// The guide: the pixel's log₂ luminance, as decoded (`LocalMap.guide`).
+static float mapGuide(float3 source) {
+    return log2(max(dot(source, float3(0.2627f, 0.6780f, 0.0593f)), 0.000244140625f));
+}
+
+// The pixel's log luminance less the clarity band's base, bounded: the texture within a region, as the decode holds
+// it (`LocalMap.detail`).
 static float localDetail(float3 source, float2 model) {
-    const float l = log2(max(dot(source, float3(0.2627f, 0.6780f, 0.0593f)), 0.000244140625f));
-    const float delta = l - (model.x * l + model.y);
+    const float delta = mapGuide(source) - (model.x * mapGuide(source) + model.y);
     return 1.5f * tanh(delta / 1.5f);
+}
+
+// Texture and Clarity: the bands between the pixel and its fine base, and between the fine base and the wide one,
+// each raised or lowered, bounded, as a gain on the colour (`LocalMap.localContrast`). `model` is the map at the
+// pixel: the texture band's (a, b), then the clarity band's; `amount` is `local`.
+static float3 localContrast(float3 c, float3 source, float4 model, float4 amount) {
+    const float l = mapGuide(source);
+    const float fineBase = model.x * l + model.y;
+    const float midBase = model.z * l + model.w;
+    const float delta = amount.x * (l - fineBase) + amount.y * (fineBase - midBase);
+    return c * exp2(1.5f * tanh(delta / 1.5f));
+}
+
+// Dehaze (`HazeMap.apply`): I' = A + (I − A)·t^(e − 1), e = 1 − amount, t no lower than the pixel's own bound on its
+// transmission nor than t₀ = 0.1.
+static float hazeBound(float3 c, float3 air) {
+    const float3 n = c / max(air, float3(1e-6f));
+    return 1.0f - min(n.r, min(n.g, n.b));
+}
+
+static float3 hazeApply(float3 c, float3 air, float t, float amount) {
+    const float e = 1.0f - amount;
+    const float gain = pow(max(max(t, hazeBound(c, air)), 0.1f), e - 1.0f);
+    return max(air + (c - air) * gain, float3(0.0f));
 }
 
 static float logistic(float x, float k, float p) { return 1.0f / (1.0f + exp(-k * (x - p))); }
@@ -499,14 +530,22 @@ static float3 toneApply(float3 c, float e, bool developed) {
 // MARK: The step
 
 static float3 develop(
-    float3 input, constant DevelopUniforms &u, constant float *lut, constant float *monoTable, float detail, int2 at,
-    float around)
+    float3 input, constant DevelopUniforms &u, constant float *lut, constant float *monoTable, float detail, float4 model,
+    float2 hazeModel, float3 air, int2 at, float around)
 {
     const bool raw = u.levels.w > 0.5f;
     const bool mixerOn = u.flags.y > 0.5f;
     const float vibrance = u.flags.x;
     const bool mono = u.mono.x > 0.5f;
     float3 c = mat(u.wb) * input * u.light.w;
+    // Texture and Clarity, on the scene's light: a gain from the source's own detail, so exposure and white balance
+    // don't move the bands. Then Dehaze: the airlight scaled into this pixel's exposure, the transmission at this
+    // pixel's own luminance.
+    if (u.local.z > 0.5f && u.region.w > 0.5f) { c = localContrast(c, input, model, u.local); }
+    if (u.local.w != 0.0f && u.haze.x > 0.5f) {
+        const float t = clamp(hazeModel.x * mapGuide(input) + hazeModel.y, 0.0f, 1.0f);
+        c = hazeApply(c, air * u.light.w, t, u.local.w);
+    }
     c = lightApply(c, u.light, u.region.x, detail);
     if (mono) {
         const float e = monoExposure(c, monoTable, u.mono.y);
@@ -621,6 +660,8 @@ kernel void develop_image(
     texture2d<float, access::write> dst [[texture(1)]],
     texture2d<float, access::read> map [[texture(2)]],
     texture2d<float, access::read> density [[texture(3)]],
+    texture2d<float, access::read> hazeMap [[texture(4)]],
+    texture2d<float, access::read> airlight [[texture(5)]],
     constant DevelopUniforms &u [[buffer(0)]],
     constant float *lut [[buffer(1)]],
     constant float *monoTable [[buffer(2)]],
@@ -630,12 +671,22 @@ kernel void develop_image(
         return;
     }
     const float3 source = src.read(gid).rgb;
+    // Where this pixel is on the maps: its centre over the scale, less half a texel.
+    const float2 onMap = (float2(gid) + u.origin.xy + 0.5f) * u.region.yz - 0.5f;
     float detail = 0.0f;
+    float4 model = float4(0.0f);
     if (u.region.w > 0.5f) {
-        detail = localDetail(source, mapModel(map, (float2(gid) + u.origin.xy + 0.5f) * u.region.yz - 0.5f));
+        model = mapModel(map, onMap);
+        detail = localDetail(source, model.zw);
+    }
+    float2 hazeModel = float2(0.0f);
+    float3 air = float3(0.0f);
+    if (u.haze.x > 0.5f) {
+        hazeModel = mapModel(hazeMap, onMap).xy;
+        air = airlight.read(uint2(0, 0)).rgb;
     }
     const int2 at = int2(gid) + int2(u.frame.xy);
     float around = 0.0f;
     if (u.density.z > 0.5f) { around = densitySample(density, (float2(at) + 0.5f) * u.density.xy - 0.5f); }
-    dst.write(float4(develop(source, u, lut, monoTable, detail, at, around), 1.0f), gid);
+    dst.write(float4(develop(source, u, lut, monoTable, detail, model, hazeModel, air, at, around), 1.0f), gid);
 }

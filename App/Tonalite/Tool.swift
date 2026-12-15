@@ -41,7 +41,7 @@ enum ToolGroup: String, CaseIterable, Identifiable {
         switch self {
         case .crop: [.crop]
         case .rendering: [.rendering]
-        case .light: [.light, .curve]
+        case .light: [.light, .presence, .curve]
         case .colour: [.whiteBalance, .mixer, .grading]
         case .effects: [.film]
         case .history: [.history]
@@ -51,7 +51,7 @@ enum ToolGroup: String, CaseIterable, Identifiable {
 
 /// One tool: a tab of its group.
 enum Tool: String, CaseIterable, Identifiable {
-    case crop, rendering, light, curve, whiteBalance, mixer, grading, film, history
+    case crop, rendering, light, presence, curve, whiteBalance, mixer, grading, film, history
 
     var id: Self { self }
 
@@ -62,6 +62,7 @@ enum Tool: String, CaseIterable, Identifiable {
         case .crop: "Crop and straighten"
         case .rendering: "Tone rendering"
         case .light: "Light"
+        case .presence: "Texture, Clarity, Dehaze"
         case .curve: "Curve"
         case .whiteBalance: "White balance"
         case .mixer: "Mixer"
@@ -77,6 +78,7 @@ enum Tool: String, CaseIterable, Identifiable {
     func sliders(developed: Bool) -> [Adjustment] {
         switch self {
         case .light: [.exposure(developed: developed), .contrast, .highlights, .shadows, .whites, .blacks]
+        case .presence: [.texture, .clarity, .dehaze]
         case .whiteBalance: [.temperature, .tint]
         default: []
         }
@@ -158,6 +160,25 @@ struct Adjustment: Identifiable {
     static var gamutMap: Adjustment { Adjustment(
         "gamut-map", "Out-of-gamut colour", \.gamutMap, range: 0...100, bipolar: false, defaultValue: 0
     ) { $0 < 0.5 ? "Clip" : "\(Int($0.rounded()))" } }
+
+    // MARK: Texture, Clarity, Dehaze
+
+    /// One of Presence's numbers; all three back at 0 leaves no `presence` in the recipe at all, as the web's section
+    /// (web/src/lib/ui/sections/PresenceSection.svelte).
+    static func presence(_ id: String, _ label: String, _ field: WritableKeyPath<Presence, Double>) -> Adjustment {
+        Adjustment(
+            id: id, label: label, range: -100...100, step: 1, bipolar: true, gradient: nil,
+            format: { signed($0, decimals: 0) }, defaultValue: { _ in 0 },
+            get: { r, _ in (r.presence ?? Presence())[keyPath: field] },
+            set: { v, r, _ in
+                var p = r.presence ?? Presence()
+                p[keyPath: field] = v
+                r.presence = p.isZero ? nil : p
+            })
+    }
+    static var texture: Adjustment { presence("texture", "Texture", \.texture) }
+    static var clarity: Adjustment { presence("clarity", "Clarity", \.clarity) }
+    static var dehaze: Adjustment { presence("dehaze", "Dehaze", \.dehaze) }
 
     // MARK: Colour
 

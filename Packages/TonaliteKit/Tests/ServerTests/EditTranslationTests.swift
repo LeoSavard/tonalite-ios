@@ -89,7 +89,7 @@ private let serversEdit = """
     {"processVersion":12,"geometry":{"rotate":1},"masks":[{"mask":"sky","exposure":-1}],"presence":{"clarity":20},
      "detail":{"sharpenAmount":40},"haze":0,"film":{"amount":100,"stock":"velvia"}}
     """.utf8))
-    #expect(e.missing == ["Texture, Clarity, Dehaze", "Sharpening and noise", "Masks", "Film stock"])
+    #expect(e.missing == ["Sharpening and noise", "Masks", "Film stock"])
 }
 
 @Test func theGeometryGoesFieldForField() throws {
@@ -121,4 +121,17 @@ private let serversEdit = """
     #expect(json.contains(#""volumeDb":-6"#) && json.contains(#""muted":true"#) && json.contains(#""turns":0"#))
     #expect(json.contains(#""grade":{"#) && json.contains(#""ev":0.5"#))
     #expect(!json.contains("inS"))
+}
+
+@Test func presenceGoesFieldForFieldAndIsLeftOutAtZero() throws {
+    var r = EditRecipe()
+    r.presence = Presence(texture: 30, clarity: -10, dehaze: 45)
+    let e = ServerEdit(r)
+    let json = String(decoding: try e.json(), as: UTF8.self)
+    #expect(json.contains(#""presence":{"clarity":-10,"dehaze":45,"texture":30}"#))
+    #expect(try ServerEdit.decoded(e.json()).recipe.presence == r.presence)
+    // The server's own, with a field left out, as its serde default reads it; none when all three are 0.
+    let fromServer = try ServerEdit.decoded(Data(#"{"processVersion":12,"presence":{"clarity":20}}"#.utf8))
+    #expect(fromServer.recipe.presence == Presence(clarity: 20))
+    #expect(ServerEdit(EditRecipe(), over: fromServer).tree["presence"] == nil)
 }

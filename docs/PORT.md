@@ -45,10 +45,10 @@ SwiftUI.*
 | `lib/ui/Loupe.svelte` | `LoupeView.swift` | At the top left; a tap on the photo moves it, and a drag at fit (the owner asked for a loupe that moves). |
 | `lib/ui/HistoryPanel.svelte`, `tools/history/` | `HistoryPanel.swift` | The tree, drawn as the web draws it (newest at the top, a branch in its own lane), Back to original, open, name, compare, use a section of a version, delete later versions; press and hold a version to see it on the photo (made on the web too, 2026-12-08). |
 | `lib/ui/Slider.svelte` | `ToneSlider.swift`, `Touches.swift` | Done. A sideways drag moves it and a vertical one scrolls the sheet (the web's `touch-action: pan-y`); fine mode ends at a touch anywhere else, as the web's does. |
-| `lib/ui/CurveEditor.svelte` | `CurveEditor` (`ToolPanels.swift`) | Done (master curve). Missing: the channel curves. |
+| `lib/ui/CurveEditor.svelte` | `CurveEditor` (`ToolPanels.swift`) | Done (the web has one curve, no channel curves). |
 | `lib/ui/TonePad.svelte` | `TonePad` (`ToolPanels.swift`) | Done, with X and Y to type on the keyboard `type="number"` gives on an iPhone (numbers and punctuation). Fine (a fifth of the pad, a line per step) is the phone's for now (the owner, 2026-12-08): not on the web yet. |
 | `lib/ui/ColorWheel.svelte` | `ColorWheel` (`ToolPanels.swift`) | Done. |
-| `lib/ui/ColorMixer.svelte` | `MixerPanel` (`ToolPanels.swift`) | Saturation and vibrance. Missing: the per-hue mixer. |
+| `lib/ui/ColorMixer.svelte` | `MixerPanel` (`ToolPanels.swift`) | Done: Saturation and Vibrance, the eight bands (hue, saturation, luminance). Missing: the mixer on the scene's light (`Mixer::scene`), which the translation names. |
 | `lib/ui/sections/LightSection.svelte` | `.light` and `CameraToneMapRow` (`ToolPanels.swift`) | Done: the ProRAW tone map switch where the photo carries one, then the six sliders. |
 | `lib/editor/catalog.ts` | `Tool.swift` | The groups and tools the engine can do yet. |
 | `lib/editor/match-camera.ts` | `Match` (TonaliteKit) | Done. |
@@ -58,7 +58,10 @@ SwiftUI.*
 | `lib/ui/sections/CropSection.svelte`, `tools/crop/Panel.svelte` | `CropPanel.swift` | Done (2026-12-14): the proportions pill (Free, Original, 1:1, 4:5, 3:2, 16:9), swap, the turns, Mirror, Upright (Level, Vertical, Full; the line finder is `Develop/Upright.swift`, from `crates/color/src/upright.rs`, reading `PhotoRenderer.luminance`), Reset, Straighten, Vertical, Horizontal, Aspect. |
 | `lib/ui/CropOverlay.svelte` | `CropOverlay.swift` | Done: the frame, the thirds, eight grips and the move, a drag stopped at the last crop inside the straightened picture. |
 | `crates/color/src/geometry.rs` (the map, the auto crop, the fit); `shaders/server/warp.wgsl`; `lib/gpu/view.ts` (the map on screen); `editor.svelte.ts` "geometry" | `Geometry` (`Develop/Geometry.swift`); `Warp.metal`, `WarpKernel` (Render); `Present.metal` (the map on screen); `EditorModel.swift` "Crop and straighten" | Done: the same projective map on the screen, in the export and in Recent's thumbnail. The histogram still counts the whole picture, where the web's counts the output. |
-| `tools/presence`, `lut`, `depth`, `detail`, `retouch`, `lens`, `masks` | — | Not started: each with its engine step (docs/DESIGN.md, "Milestones"). |
+| `lib/ui/sections/PresenceSection.svelte`, `tools/presence/Panel.svelte` | `.presence` (`Tool.swift`: three sliders) | Done (2026-12-14): Texture, Clarity, Dehaze; all three at 0 leave no `presence` in the recipe. |
+| `shaders/develop/local.wgsl`, `shaders/client/guided_*.wgsl`, `local_pack.wgsl` | `LocalMap` (`Develop/LocalMap.swift`), `LocalMap.metal`, `LocalMapKernel` (Render), `Develop.metal` | Done: both bands of the local-contrast map, Texture and Clarity as a gain from the source's own detail, on the scene's light before the light stage, as the web. Not in the density map's own pass (a developer's adjacency reads the exposure without Texture, Clarity or Dehaze). |
+| `crates/engine/src/haze.rs`, `shaders/client/haze_*.wgsl`, `shaders/develop/haze.wgsl` | `HazeMap` (`Develop/Haze.swift`), `Haze.metal`, `HazeMapKernel` (Render), `Develop.metal` | Done: the dark channel prior, the airlight found on the GPU, the transmission refined by the guided filter and read at each pixel's own luminance; the map is remade when the white balance changes. |
+| `tools/lut`, `depth`, `detail`, `retouch`, `lens`, `masks` | — | Not started: each with its engine step (docs/DESIGN.md, "Milestones"). |
 | `lib/modules/masks` (model masks) | — | From the user's server first (docs/DESIGN.md, "Your own server"). |
 | `lib/modules/immich`, `intake`, `copies`, `luts`, `proof`; `film` beyond colour film's curves | — | Later; Immich and intake are the server's. |
 

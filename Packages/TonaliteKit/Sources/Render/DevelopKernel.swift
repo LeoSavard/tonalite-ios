@@ -50,15 +50,18 @@ public final class DevelopKernel {
         return monoBuffer
     }
 
-    /// Develops `source` into `destination` (the same size). `region`: the frame's map, which Highlights below zero
-    /// reads (`parameters.regional`); without one each pixel is toned on its own. `frame`: where the image's first
+    /// Develops `source` into `destination` (the same size). `region`: the frame's local-contrast map, which Texture,
+    /// Clarity and Highlights below zero read (`parameters.needsLocalMap`); without one each pixel is toned on its own.
+    /// `haze`: the frame's haze map, which Dehaze reads (`parameters.needsHazeMap`); without one Dehaze does nothing.
+    /// `frame`: where the image's first
     /// pixel sits in the whole frame and the frame's long edge, in the image's pixels, for what is laid over the
     /// frame (grain, the density map); by default the image is the whole frame. `density`: the frame's density map
     /// (`DensityMapKernel`), which a developer's adjacency reads (`parameters.needsDensityMap`); without one there is
     /// no adjacency.
     public func encode(
         into commands: MTLCommandBuffer, source: MTLTexture, destination: MTLTexture, parameters: DevelopParameters,
-        region: RegionMap? = nil, frame: (origin: SIMD2<Float>, longEdge: Float)? = nil, density: DensityTexture? = nil
+        region: RegionMap? = nil, haze: HazeTexture? = nil, frame: (origin: SIMD2<Float>, longEdge: Float)? = nil,
+        density: DensityTexture? = nil
     ) {
         guard let lut = lut(for: parameters.curve), let mono = mono(for: parameters.monoTable),
               let encoder = commands.makeComputeCommandEncoder()
@@ -68,10 +71,19 @@ public final class DevelopKernel {
         uniforms.frame = .init(place.origin.x, place.origin.y, place.longEdge, 0)
         let density = parameters.needsDensityMap ? density : nil
         if let density { uniforms.density = .init(density.scale.x, density.scale.y, 1, 0) }
-        let map = parameters.regional > 0 ? region : nil
+        let map = parameters.needsLocalMap ? region : nil
         if let map {
             uniforms.region = .init(Float(parameters.regional), map.scale.x, map.scale.y, 1)
             uniforms.origin = .init(map.origin.x, map.origin.y, 0, 0)
+        }
+        // The haze map is on the region map's grid, placed the same way.
+        let hazeMap = parameters.needsHazeMap ? haze : nil
+        if let hazeMap {
+            uniforms.haze = .init(1, 0, 0, 0)
+            if map == nil {
+                uniforms.region = .init(0, hazeMap.scale.x, hazeMap.scale.y, 0)
+                uniforms.origin = .init(hazeMap.origin.x, hazeMap.origin.y, 0, 0)
+            }
         }
         encoder.label = "develop"
         encoder.setComputePipelineState(pipeline)
@@ -79,6 +91,8 @@ public final class DevelopKernel {
         encoder.setTexture(destination, index: 1)
         encoder.setTexture(map?.texture ?? noMap, index: 2)
         encoder.setTexture(density?.texture ?? noMap, index: 3)
+        encoder.setTexture(hazeMap?.texture ?? noMap, index: 4)
+        encoder.setTexture(hazeMap?.air ?? noMap, index: 5)
         encoder.setBytes(&uniforms, length: MemoryLayout<DevelopUniforms>.stride, index: 0)
         encoder.setBuffer(lut, offset: 0, index: 1)
         encoder.setBuffer(mono, offset: 0, index: 2)
@@ -117,6 +131,8 @@ struct DevelopUniforms {
     var processDark: F4
     var processLight: F4
     var density = F4(0, 0, 0, 0)
+    var local = F4(0, 0, 0, 0)
+    var haze = F4(0, 0, 0, 0)
 
     init(_ p: DevelopParameters) {
         func columns(_ m: Matrix3) -> (F4, F4, F4) {
@@ -144,6 +160,7 @@ struct DevelopUniforms {
             Float(p.developerAdjacency), Float(p.developerReach), Float(p.developerGamma),
             Float(p.developerCompensation))
         grain = F4(Float(p.grainStops), Float(p.grainSize), Float(p.grainStain), 0)
+        local = F4(Float(p.texture), Float(p.clarity), p.localContrastOn ? 1 : 0, Float(p.dehaze))
         if let t = p.process {
             process = F4(Float(t.kind), 0, Float(t.luminanceAbsorbance), 0)
             processDark = F4(Float(t.dark.x), Float(t.dark.y), Float(t.dark.z), Float(t.dark.w))

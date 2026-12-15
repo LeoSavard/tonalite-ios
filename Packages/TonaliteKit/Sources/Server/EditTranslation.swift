@@ -106,6 +106,14 @@ public struct ServerEdit: Codable, Equatable, Sendable {
         if r.highlights == 0 { toneTree["highlights"] = nil }
         if r.shadows == 0 { toneTree["shadows"] = nil }
         t["tone"] = .object(toneTree)
+        // Left out when all three are 0, as the web leaves it.
+        if let p = r.presence, !p.isZero {
+            t["presence"] = .object(Self.set(t["presence"], [
+                "texture": .number(p.texture), "clarity": .number(p.clarity), "dehaze": .number(p.dehaze),
+            ]))
+        } else {
+            t["presence"] = nil
+        }
         if let w = r.whiteBalance {
             t["whiteBalance"] = .object(Self.set(t["whiteBalance"], ["mode": .string("custom"), "temperatureK": .number(w.temperature), "tint": .number(w.tint)]))
         } else {
@@ -200,6 +208,11 @@ public struct ServerEdit: Codable, Equatable, Sendable {
         if let wb = t["whiteBalance"], wb["mode"]?.string == "custom" {
             r.whiteBalance = WhiteBalance(temperature: wb["temperatureK"]?.number ?? 5500, tint: wb["tint"]?.number ?? 0)
         }
+        if let p = t["presence"], !p.isNull {
+            let presence = Presence(
+                texture: p["texture"]?.number ?? 0, clarity: p["clarity"]?.number ?? 0, dehaze: p["dehaze"]?.number ?? 0)
+            r.presence = presence.isZero ? nil : presence
+        }
         r.saturation = t["saturation"]?.number ?? 0
         r.vibrance = t["vibrance"]?.number ?? 0
         if let mixer = t["mixer"]?.object {
@@ -267,7 +280,6 @@ public struct ServerEdit: Codable, Equatable, Sendable {
         on("defringe", "Defringe")
         on("cameraProfile", "Camera profile")
         if nonZero(t["haze"]) { out.append("Haze") }
-        if let p = t["presence"]?.object, p.values.contains(where: { ($0.number ?? 0) != 0 }) { out.append("Texture, Clarity, Dehaze") }
         if let d = t["detail"]?.object, ["sharpenAmount", "denoiseLuminance", "denoiseChroma"].contains(where: { nonZero(d[$0]) }) { out.append("Sharpening and noise") }
         if let m = t["masks"]?.array, !m.isEmpty { out.append("Masks") }
         if let s = t["spots"]?.array, !s.isEmpty { out.append("Retouch") }

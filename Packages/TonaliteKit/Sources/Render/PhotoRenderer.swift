@@ -21,6 +21,7 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
     public let gpu: GPU
     private let developKernel: DevelopKernel
     private let localMapKernel: LocalMapKernel
+    private let hazeMapKernel: HazeMapKernel
     private let densityKernel: DensityMapKernel
     private let present: PresentKernel
     private let warp: WarpKernel
@@ -35,6 +36,7 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
         didSet {
             developed = nil
             region = nil
+            haze = nil
             view?.requestDraw()
         }
     }
@@ -95,6 +97,8 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
     private var compared: MTLTexture?
     /// The image's own map, made the first time an edit needs it.
     private var region: RegionMap?
+    /// The haze map, under the white balance it was made with.
+    private var haze: HazeTexture?
     /// A draw was asked for while the app was in the background, where iOS refuses work on the GPU: it is made
     /// when the app is active again.
     private var drawWhenActive = false
@@ -104,6 +108,7 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
         self.gpu = gpu
         developKernel = try DevelopKernel(gpu: gpu)
         localMapKernel = try LocalMapKernel(gpu: gpu)
+        hazeMapKernel = try HazeMapKernel(gpu: gpu)
         densityKernel = try DensityMapKernel(gpu: gpu)
         present = try PresentKernel(gpu: gpu)
         warp = try WarpKernel(gpu: gpu)
@@ -228,7 +233,7 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
         }
         developKernel.encode(
             into: commands, source: image, destination: target, parameters: parameters,
-            region: parameters.regional > 0 ? regionMap() : nil, frame: frame, density: density)
+            region: parameters.needsLocalMap ? regionMap() : nil, haze: parameters.needsHazeMap ? hazeMap(parameters) : nil, frame: frame, density: density)
     }
 
     /// The photo's density map for an edit (`DensityMapKernel`), made from the decoded image: what the loupe's tile
@@ -277,7 +282,7 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
         let parameters = DevelopParameters(recipe, asShot: asShot, headroom: 1, isRAW: isRAW)
         developKernel.encode(
             into: commands, source: image, destination: target, parameters: parameters,
-            region: parameters.regional > 0 ? regionMap() : nil)
+            region: parameters.needsLocalMap ? regionMap() : nil, haze: parameters.needsHazeMap ? hazeMap(parameters) : nil)
         // Through the edit's crop, as the export goes (Tonalité's thumbnails show the crop).
         var cropped = target
         if let geometry = recipe.geometry, !geometry.isIdentity,
@@ -311,7 +316,7 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
         let parameters = DevelopParameters(recipe, asShot: asShot, headroom: 1, isRAW: isRAW)
         developKernel.encode(
             into: commands, source: image, destination: target, parameters: parameters,
-            region: parameters.regional > 0 ? regionMap() : nil)
+            region: parameters.needsLocalMap ? regionMap() : nil, haze: parameters.needsHazeMap ? hazeMap(parameters) : nil)
         commands.commit()
         commands.waitUntilCompleted()
         guard commands.status == .completed,
@@ -348,6 +353,20 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
         region = localMapKernel.encode(into: commands, source: image)
         commands.commit()
         return region
+    }
+
+    /// The frame's haze map under the edit's white balance (`HazeMapKernel`): made the first time Dehaze moves and kept
+    /// while the white balance stays; the loupe's tile reads the whole frame's, placed for the tile.
+    public func hazeMap(_ parameters: DevelopParameters) -> HazeTexture? {
+        if let partOf {
+            return partOf.whole.hazeMap(parameters)?.reading(part: partOf.origin, ofFrame: partOf.frame)
+        }
+        if let haze, haze.whiteBalance == parameters.whiteBalance { return haze }
+        guard let region = regionMap(), let commands = gpu.queue.makeCommandBuffer() else { return nil }
+        commands.label = "haze map"
+        haze = hazeMapKernel.encode(into: commands, region: region, whiteBalance: parameters.whiteBalance)
+        commands.commit()
+        return haze
     }
 
     /// The developed image's texture, made once per photo.

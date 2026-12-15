@@ -111,6 +111,9 @@ struct HistoryTests {
     @Test("Summaries name what a step changed")
     func summary() {
         #expect(Setting.summary(from: EditRecipe(), to: recipe(exposure: 0.3, whites: -12)) == "Exposure +0.30 EV · Whites −12")
+        var presence = EditRecipe()
+        presence.presence = Presence(clarity: 25, dehaze: -5)
+        #expect(Setting.summary(from: EditRecipe(), to: presence) == "Clarity +25 · Dehaze −5")
         var many = recipe(exposure: 1, whites: 1)
         many.contrast = 5
         many.saturation = 10

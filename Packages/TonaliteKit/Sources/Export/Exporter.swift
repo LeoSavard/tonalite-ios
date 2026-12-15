@@ -69,6 +69,7 @@ public final class Exporter: @unchecked Sendable {
     private let decoder: ImageDecoder
     private let develop: DevelopKernel
     private let localMap: LocalMapKernel
+    private let hazeMap: HazeMapKernel
     private let densityMap: DensityMapKernel
     private let warp: WarpKernel
     private let context: CIContext
@@ -79,6 +80,7 @@ public final class Exporter: @unchecked Sendable {
         decoder = ImageDecoder(gpu: gpu)
         develop = try DevelopKernel(gpu: gpu)
         localMap = try LocalMapKernel(gpu: gpu)
+        hazeMap = try HazeMapKernel(gpu: gpu)
         densityMap = try DensityMapKernel(gpu: gpu)
         warp = try WarpKernel(gpu: gpu)
         context = CIContext(mtlCommandQueue: gpu.queue, options: [
@@ -137,12 +139,15 @@ public final class Exporter: @unchecked Sendable {
         else { throw ExportError.noTexture }
         texture.label = "export, headroom \(headroom)"
         let parameters = DevelopParameters(recipe, asShot: decoded.asShot, headroom: headroom, isRAW: decoded.isRAW)
-        // Highlights by region reads the frame it develops, at full size, as Tonalité's export does.
-        let region = parameters.regional > 0 ? localMap.encode(into: commands, source: source) : nil
+        // Texture, Clarity, Dehaze and Highlights by region read the frame they develop, at full size, as Tonalité's
+        // export does.
+        let region = parameters.needsLocalMap || parameters.needsHazeMap ? localMap.encode(into: commands, source: source) : nil
+        let haze = parameters.needsHazeMap
+            ? region.flatMap { hazeMap.encode(into: commands, region: $0, whiteBalance: parameters.whiteBalance) } : nil
         // A developer's adjacency reads the frame it develops, at full size, as Tonalité's export does.
         let density = densityMap.encode(into: commands, source: source, parameters: parameters)
         develop.encode(
-            into: commands, source: source, destination: texture, parameters: parameters, region: region,
+            into: commands, source: source, destination: texture, parameters: parameters, region: region, haze: haze,
             density: density)
         var output = texture
         if let geometry = recipe.geometry, !geometry.isIdentity {

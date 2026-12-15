@@ -178,6 +178,75 @@ public enum EvidenceCatalog {
         outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
         width: 2048, imageReference: region(width: 2048, count: 4096))
 
+    /// Texture and Clarity (LocalMap.metal's two bands, then the develop kernel reading both): the develop recipe
+    /// with Texture at 60 and Clarity at −40, on an image, Highlights below zero reading the same map. 64 × 64 reads
+    /// the map texel for texel; 2048 × 2 averages two pixels into each texel and reads between them.
+    public static let presenceRecipe: EditRecipe = {
+        var r = developRecipe
+        r.presence = Presence(texture: 60, clarity: -40)
+        return r
+    }()
+    public static let presenceRAW = DevelopParameters(presenceRecipe, asShot: WhitePoint.d50, headroom: 1, isRAW: true)
+    static func presence(width: Int, count: Int) -> @Sendable ([Float]) -> [SIMD3<Double>] {
+        { input in
+            let height = count / width
+            let map = LocalMap(rgb: input, width: width, height: height)
+            return (0..<count).map { i in
+                let at = LocalMap.position(x: i % width, y: i / width, width: width, height: height)
+                let model = map.model(at: at)
+                let detail = LocalMap.detail(triple(input, i), a: model.z, b: model.w)
+                return Develop.apply(triple(input, i), presenceRAW, detail: detail, local: model)
+            }
+        }
+    }
+    public static let developPresence = EvidenceCase(
+        name: "develop.texture-clarity-64x64",
+        count: 4096, seed: 0xDE7E_1017, inputScale: 8,
+        reference: { $0 },
+        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
+        width: 64, imageReference: presence(width: 64, count: 4096))
+    public static let developPresenceWide = EvidenceCase(
+        name: "develop.texture-clarity-2048x2",
+        count: 4096, seed: 0xDE7E_1018, inputScale: 8,
+        reference: { $0 },
+        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
+        width: 2048, imageReference: presence(width: 2048, count: 4096))
+
+    /// Dehaze (Haze.metal, with LocalMap.metal's guided passes, then the develop kernel reading the haze map and the
+    /// airlight): the develop recipe with Dehaze at 70 and Clarity at 20, on an image, so both maps are read at once.
+    public static let hazeRecipe: EditRecipe = {
+        var r = developRecipe
+        r.presence = Presence(clarity: 20, dehaze: 70)
+        return r
+    }()
+    public static let hazeRAW = DevelopParameters(hazeRecipe, asShot: WhitePoint.d50, headroom: 1, isRAW: true)
+    static func haze(width: Int, count: Int) -> @Sendable ([Float]) -> [SIMD3<Double>] {
+        { input in
+            let height = count / width
+            let map = LocalMap(rgb: input, width: width, height: height)
+            let haze = HazeMap(rgb: input, width: width, height: height, whiteBalance: hazeRAW.whiteBalance)
+            return (0..<count).map { i in
+                let at = LocalMap.position(x: i % width, y: i / width, width: width, height: height)
+                let model = map.model(at: at)
+                let detail = LocalMap.detail(triple(input, i), a: model.z, b: model.w)
+                return Develop.apply(
+                    triple(input, i), hazeRAW, detail: detail, local: model, haze: (haze.model(at: at), haze.air))
+            }
+        }
+    }
+    public static let developHaze = EvidenceCase(
+        name: "develop.dehaze-64x64",
+        count: 4096, seed: 0xDE7E_1019, inputScale: 8,
+        reference: { $0 },
+        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
+        width: 64, imageReference: haze(width: 64, count: 4096))
+    public static let developHazeWide = EvidenceCase(
+        name: "develop.dehaze-2048x2",
+        count: 4096, seed: 0xDE7E_1020, inputScale: 8,
+        reference: { $0 },
+        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
+        width: 2048, imageReference: haze(width: 2048, count: 4096))
+
     /// The sky's edge (SkyMatte.metal, with LocalMap.metal's window means): a matte for the image refined against
     /// it, then the image darkened by two stops where the matte says sky, as the owner judged it, so that what is
     /// compared is colour. 64 × 64 takes the statistics at full resolution; 4096 × 1 averages two pixels into each

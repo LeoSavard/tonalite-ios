@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
-// Highlights by region's map on the GPU (Shaders/LocalMap.metal), from the same constants as its reference
-// (Develop.LocalMap): built once per decoded photo, whatever the edit, and read by the develop step.
+// The local-contrast map on the GPU (Shaders/LocalMap.metal), from the same constants as its reference
+// (Develop.LocalMap): built once per decoded photo, whatever the edit, and read by the develop step for Texture,
+// Clarity and Highlights by region. Its averaged-down frame (`small`) is also the haze map's source (HazeMapKernel).
 
 #if canImport(Metal)
 import Develop
@@ -9,8 +10,10 @@ import Metal
 
 /// A frame's map, as the develop step reads it.
 public struct RegionMap: @unchecked Sendable {
-    /// The smoothed linear model (a, b) per texel, RGBA32Float.
+    /// The texture band's smoothed linear model (a, b) and the clarity band's, per texel, RGBA32Float.
     public let texture: MTLTexture
+    /// The frame averaged down to the map's grid (linear, as decoded), RGBA32Float: what the maps are made from.
+    public let small: MTLTexture
     /// The size of the image it was made from, in pixels.
     public let frame: SIMD2<Float>
     /// Map texels per pixel of the image being developed, across and down.
@@ -30,16 +33,72 @@ public struct RegionMap: @unchecked Sendable {
 }
 
 public final class LocalMapKernel {
-    private let down: MTLComputePipelineState
+    private let small: MTLComputePipelineState
+    private let stats: MTLComputePipelineState
     private let box: MTLComputePipelineState
     private let coef: MTLComputePipelineState
+    private let pack: MTLComputePipelineState
     private let device: MTLDevice
 
     public init(gpu: GPU) throws {
-        down = try gpu.pipeline("localmap_down")
+        small = try gpu.pipeline("localmap_small")
+        stats = try gpu.pipeline("localmap_stats")
         box = try gpu.pipeline("localmap_box")
         coef = try gpu.pipeline("localmap_coef")
+        pack = try gpu.pipeline("localmap_pack")
         device = gpu.device
+    }
+
+    /// A map-sized RGBA32Float texture on the GPU.
+    static func texture(_ device: MTLDevice, width: Int, height: Int, label: String) -> MTLTexture? {
+        let d = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .rgba32Float, width: width, height: height, mipmapped: false)
+        d.usage = [.shaderRead, .shaderWrite]
+        d.storageMode = .private
+        let t = device.makeTexture(descriptor: d)
+        t?.label = label
+        return t
+    }
+
+    /// Runs `pipeline` over `to`'s texels, `from` at texture 0, `to` at 1, the optional third texture at 2.
+    static func run(
+        _ encoder: MTLComputeCommandEncoder, _ pipeline: MTLComputePipelineState, _ from: MTLTexture, _ to: MTLTexture,
+        third: MTLTexture? = nil, _ set: () -> Void = {}
+    ) {
+        encoder.setComputePipelineState(pipeline)
+        encoder.setTexture(from, index: 0)
+        encoder.setTexture(to, index: 1)
+        if let third { encoder.setTexture(third, index: 2) }
+        set()
+        let tw = pipeline.threadExecutionWidth
+        let th = max(1, pipeline.maxTotalThreadsPerThreadgroup / tw)
+        encoder.dispatchThreads(
+            MTLSize(width: to.width, height: to.height, depth: 1),
+            threadsPerThreadgroup: MTLSize(width: tw, height: th, depth: 1))
+    }
+
+    /// The guided filter's smoothed coefficients (a, b) of `input`'s first channel against `small`'s log luminance
+    /// (`LocalMap.guided`), windows of radius `r`, into `out`; `a` and `b` are scratch of the same size. Self-guided
+    /// without an input.
+    func guided(
+        _ encoder: MTLComputeCommandEncoder, small: MTLTexture, input: MTLTexture?, radius r: Int, eps: Double,
+        scratch a: MTLTexture, _ b: MTLTexture, into out: MTLTexture
+    ) {
+        var selfGuided: UInt32 = input == nil ? 1 : 0
+        var epsilon = Float(eps)
+        func boxed(_ from: MTLTexture, _ to: MTLTexture, axis: UInt32) {
+            var radiusAxis = SIMD2<UInt32>(UInt32(r), axis)
+            Self.run(encoder, box, from, to) { encoder.setBytes(&radiusAxis, length: MemoryLayout<SIMD2<UInt32>>.size, index: 0) }
+        }
+        // The statistics into a, boxed (a → b → a), the model (a → b), boxed (b → a → out).
+        Self.run(encoder, stats, small, a, third: input ?? small) {
+            encoder.setBytes(&selfGuided, length: MemoryLayout<UInt32>.size, index: 0)
+        }
+        boxed(a, b, axis: 0)
+        boxed(b, a, axis: 1)
+        Self.run(encoder, coef, a, b) { encoder.setBytes(&epsilon, length: MemoryLayout<Float>.size, index: 0) }
+        boxed(b, a, axis: 0)
+        boxed(a, out, axis: 1)
     }
 
     /// Encodes `source`'s map (linear Rec. 2020, as decoded) into `commands`. Nil if the GPU has no memory for it.
@@ -47,47 +106,28 @@ public final class LocalMapKernel {
         let width = source.width, height = source.height
         let k = LocalMap.scale(width: width, height: height)
         let w = (width + k - 1) / k, h = (height + k - 1) / k
-        func texture() -> MTLTexture? {
-            let d = MTLTextureDescriptor.texture2DDescriptor(
-                pixelFormat: .rgba32Float, width: w, height: h, mipmapped: false)
-            d.usage = [.shaderRead, .shaderWrite]
-            d.storageMode = .private
-            return device.makeTexture(descriptor: d)
-        }
-        guard let a = texture(), let b = texture(), let encoder = commands.makeComputeCommandEncoder() else {
-            return nil
-        }
-        a.label = "region map"
+        guard let small = Self.texture(device, width: w, height: h, label: "small frame"),
+              let a = Self.texture(device, width: w, height: h, label: "map scratch a"),
+              let b = Self.texture(device, width: w, height: h, label: "map scratch b"),
+              let fine = Self.texture(device, width: w, height: h, label: "texture band"),
+              let map = Self.texture(device, width: w, height: h, label: "region map"),
+              let encoder = commands.makeComputeCommandEncoder()
+        else { return nil }
         encoder.label = "region map"
-        func run(_ pipeline: MTLComputePipelineState, _ from: MTLTexture, _ to: MTLTexture, _ set: () -> Void) {
-            encoder.setComputePipelineState(pipeline)
-            encoder.setTexture(from, index: 0)
-            encoder.setTexture(to, index: 1)
-            set()
-            let tw = pipeline.threadExecutionWidth
-            let th = max(1, pipeline.maxTotalThreadsPerThreadgroup / tw)
-            encoder.dispatchThreads(
-                MTLSize(width: to.width, height: to.height, depth: 1),
-                threadsPerThreadgroup: MTLSize(width: tw, height: th, depth: 1))
-        }
         var scale = UInt32(k)
-        var eps = Float(LocalMap.eps)
-        let r = UInt32(LocalMap.radius(width: width, height: height))
-        func boxed(_ from: MTLTexture, _ to: MTLTexture, axis: UInt32) {
-            var radiusAxis = SIMD2<UInt32>(r, axis)
-            run(box, from, to) { encoder.setBytes(&radiusAxis, length: MemoryLayout<SIMD2<UInt32>>.size, index: 0) }
-        }
-        // The statistics into a, boxed (a → b → a), the model (a → b), boxed (b → a → b): the map ends in b.
-        run(down, source, a) { encoder.setBytes(&scale, length: MemoryLayout<UInt32>.size, index: 0) }
-        boxed(a, b, axis: 0)
-        boxed(b, a, axis: 1)
-        run(coef, a, b) { encoder.setBytes(&eps, length: MemoryLayout<Float>.size, index: 0) }
-        boxed(b, a, axis: 0)
-        boxed(a, b, axis: 1)
+        Self.run(encoder, self.small, source, small) { encoder.setBytes(&scale, length: MemoryLayout<UInt32>.size, index: 0) }
+        guided(
+            encoder, small: small, input: nil, radius: LocalMap.radius(width: width, height: height, share: LocalMap.textureRadiusShare),
+            eps: LocalMap.textureEps, scratch: a, b, into: fine)
+        guided(
+            encoder, small: small, input: nil, radius: LocalMap.radius(width: width, height: height), eps: LocalMap.eps,
+            scratch: a, b, into: map)
+        // Both bands side by side: the texture band's (a, b) then the clarity band's, as the reference packs them.
+        Self.run(encoder, pack, fine, a, third: map)
         encoder.endEncoding()
         let inverse = 1 / Float(k)
         return RegionMap(
-            texture: b, frame: SIMD2(Float(width), Float(height)), scale: SIMD2(inverse, inverse))
+            texture: a, small: small, frame: SIMD2(Float(width), Float(height)), scale: SIMD2(inverse, inverse))
     }
 }
 #endif

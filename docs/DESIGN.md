@@ -252,7 +252,7 @@ process 2. The rest of process 1 is process 2's.
 What is not Tonalité's: on an HDR screen (headroom H over SDR white) the shoulder reaches H, its white point moves up
 log2(H) stops, the user's curve continues past 1 at slope 1, and a developed file keeps what it holds above white.
 At H = 1 it is exactly Tonalité's rendering. This, and the export's HDR headroom (two stops), are **placeholders**
-until the owner chooses by eye from an A/B on real photos. Not yet ported: Texture, Clarity, Dehaze, masks, film stocks and halation, grain per dye layer, negatives, lens corrections. A changed curve is a new process number: saved edits keep rendering with the process they
+until the owner chooses by eye from an A/B on real photos. Not yet ported: masks, film stocks and halation, grain per dye layer, negatives, lens corrections. A changed curve is a new process number: saved edits keep rendering with the process they
 name.
 
 **Highlights by region** (the owner's decision, 2026-12-08: "apply the same process on the phone as the server";
@@ -269,6 +269,18 @@ Rec. 2020; detail is a ratio within a region, so the two barely differ. Measured
 (2026-12-08), in the regions Highlights acts on (L* > 70), mean ΔE2000 phone to server: the owner's ProRAW 0.87 at
 Highlights 0, 0.91 at −70 and 0.96 at −100 (1.10 and 1.65 with each pixel toned on its own); a Canon EOS 5D Mark IV
 RAW 1.24, 1.12 and 1.09 (1.49 and 2.27). What remains is the decode's difference, not this step's.
+
+**Texture, Clarity and Dehaze** (2026-12-14; tonality-editor DESIGN.md §7, "Local contrast" and "Dehaze"). The same
+map carries a second, finer band (radius 0.3 % of the long edge, ε 0.04): Texture is the detail finer than that base,
+Clarity what lies between the fine base and the clarity band's, each raised or lowered as a gain on the colour, bounded
+at 1.5 stops, on the scene's light before the light stage (`LocalMap.localContrast`). Dehaze is the dark channel prior
+on the same averaged-down frame (`HazeMap`, `Haze.metal`): the airlight is the colour where the patch-minimum dark
+channel is greatest, found by one threadgroup on the GPU; the coarse transmission 1 − 0.95·(normalised dark channel) is
+refined by the guided filter against the frame's log luminance, and develop reads it at each pixel's own luminance,
+bounded below by the pixel's own constraint (Meng et al., 2013) and by 0.1. The amount is a power on the transmission:
++100 removes what the prior found, −100 doubles it. The haze map depends on the white balance, so it is remade when
+that changes and kept otherwise. The density map's own pass (a developer's adjacency) takes the exposure without these
+three; the web's takes them through its develop shader. Both maps have plain-Swift references and Mac evidence cases.
 
 ## The sky's edge
 

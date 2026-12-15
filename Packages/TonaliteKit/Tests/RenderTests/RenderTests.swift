@@ -124,6 +124,45 @@ struct RenderTests {
         }
     }
 
+    @Test("Texture and Clarity: both bands of the map and the develop kernel match LocalMap and Develop.apply", arguments: [
+        EvidenceCatalog.developPresence, EvidenceCatalog.developPresenceWide,
+    ])
+    func developPresence(evidenceCase: EvidenceCase) throws {
+        let gpu = try GPU()
+        let kernel = try DevelopKernel(gpu: gpu)
+        let map = try LocalMapKernel(gpu: gpu)
+        let parameters = EvidenceCatalog.presenceRAW
+        try run(evidenceCase) { rgb in
+            try Self.throughTextures(gpu, rgb, width: evidenceCase.width) { commands, source, destination in
+                let region = map.encode(into: commands, source: source)
+                #expect(region != nil)
+                kernel.encode(
+                    into: commands, source: source, destination: destination, parameters: parameters, region: region)
+            }
+        }
+    }
+
+    @Test("Dehaze: the haze map, the airlight and the develop kernel match HazeMap and Develop.apply", arguments: [
+        EvidenceCatalog.developHaze, EvidenceCatalog.developHazeWide,
+    ])
+    func developHaze(evidenceCase: EvidenceCase) throws {
+        let gpu = try GPU()
+        let kernel = try DevelopKernel(gpu: gpu)
+        let map = try LocalMapKernel(gpu: gpu)
+        let hazeMap = try HazeMapKernel(gpu: gpu)
+        let parameters = EvidenceCatalog.hazeRAW
+        try run(evidenceCase) { rgb in
+            try Self.throughTextures(gpu, rgb, width: evidenceCase.width) { commands, source, destination in
+                let region = map.encode(into: commands, source: source)
+                let haze = region.flatMap { hazeMap.encode(into: commands, region: $0, whiteBalance: parameters.whiteBalance) }
+                #expect(haze != nil)
+                kernel.encode(
+                    into: commands, source: source, destination: destination, parameters: parameters, region: region,
+                    haze: haze)
+            }
+        }
+    }
+
     @Test("The sky's edge: the kernel matches SkyMatte.refine", arguments: [
         EvidenceCatalog.skyEdge, EvidenceCatalog.skyEdgeWide,
     ])

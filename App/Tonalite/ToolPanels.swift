@@ -21,7 +21,7 @@ struct ToolPanel: View {
             case .grading: GradingPanel(model: model)
             case .film: MonoPanel(model: model)
             case .history: HistoryPanel(model: model)
-            case .light, .whiteBalance:
+            case .light, .presence, .whiteBalance:
                 if tool == .light, model.carriesToneMap { CameraToneMapRow(model: model) }
                 ForEach(tool.sliders(developed: model.isDeveloped)) { SliderRow(model: model, adjustment: $0) }
             }
