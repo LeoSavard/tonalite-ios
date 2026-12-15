@@ -70,17 +70,60 @@ public final class FrameGrader: @unchecked Sendable {
         ])
     }
 
-    /// `frame` developed with `recipe` for `headroom`, linear Rec. 2020, the right way up.
+    /// The frame's textures, kept from frame to frame while the size holds: made anew for each frame, a 3840-wide
+    /// export grew the app by 170 MB a frame until the system killed it at 3.4 GB, a frame's two textures not yet
+    /// returned when the next frame's were made (2026-12-15, the owner's graded take; at playback speed they were).
+    private var kept: (source: MTLTexture, out: MTLTexture)?
+
+    private func textures(_ w: Int, _ h: Int) throws -> (source: MTLTexture, out: MTLTexture) {
+        if let kept, kept.source.width == w, kept.source.height == h { return kept }
+        kept = nil
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: w, height: h, mipmapped: false)
+        // Core Image renders the frame into `source` (a render target, then) and reads the develop's `out`.
+        d.usage = [.shaderRead, .shaderWrite, .renderTarget]
+        d.storageMode = .shared
+        guard let source = gpu.device.makeTexture(descriptor: d), let out = gpu.device.makeTexture(descriptor: d) else {
+            throw RenderError.commandFailed("texture")
+        }
+        source.label = "grade, frame"
+        out.label = "grade, developed"
+        kept = (source, out)
+        return (source, out)
+    }
+
+    /// `frame` developed with `recipe` for `headroom` into `buffer`, as HLG: the compositor's frame, through the
+    /// kept textures, under the lock from the first render to the last.
+    public func grade(_ frame: CIImage, recipe: EditRecipe, headroom: Double = FrameGrader.hlgHeadroom, into buffer: CVPixelBuffer) throws {
+        lock.lock()
+        defer { lock.unlock() }
+        try autoreleasepool {
+            let extent = frame.extent.integral
+            let (source, out) = try textures(Int(extent.width), Int(extent.height))
+            let image = try develop(frame, recipe: recipe, headroom: headroom, source: source, out: out)
+            write(image, to: buffer)
+        }
+    }
+
+    /// `frame` developed with `recipe` for `headroom`, linear Rec. 2020, the right way up, in textures of its own
+    /// (a still of a clip; the compositor's frames go through `grade`).
     public func graded(_ frame: CIImage, recipe: EditRecipe, headroom: Double = FrameGrader.hlgHeadroom) throws -> CIImage {
         lock.lock()
         defer { lock.unlock() }
         let extent = frame.extent.integral
         let w = Int(extent.width), h = Int(extent.height)
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: w, height: h, mipmapped: false)
-        d.usage = [.shaderRead, .shaderWrite]
-        d.storageMode = .private
-        guard let source = gpu.device.makeTexture(descriptor: d), let out = gpu.device.makeTexture(descriptor: d),
-              let commands = gpu.queue.makeCommandBuffer() else { throw RenderError.commandFailed("texture") }
+        d.usage = [.shaderRead, .shaderWrite, .renderTarget]
+        d.storageMode = .shared
+        guard let source = gpu.device.makeTexture(descriptor: d), let out = gpu.device.makeTexture(descriptor: d) else {
+            throw RenderError.commandFailed("texture")
+        }
+        return try develop(frame, recipe: recipe, headroom: headroom, source: source, out: out)
+    }
+
+    private func develop(_ frame: CIImage, recipe: EditRecipe, headroom: Double, source: MTLTexture, out: MTLTexture) throws -> CIImage {
+        let extent = frame.extent.integral
+        let w = Int(extent.width), h = Int(extent.height)
+        guard let commands = gpu.queue.makeCommandBuffer() else { throw RenderError.commandFailed("commands") }
         // Core Image's rows run bottom to top, Metal's top to bottom.
         let upright = frame.transformed(by: CGAffineTransform(translationX: -extent.minX, y: -extent.minY))
             .oriented(.downMirrored)
@@ -92,11 +135,11 @@ public final class FrameGrader: @unchecked Sendable {
         develop.encode(into: commands, source: source, destination: out, parameters: parameters, region: region, density: density)
         commands.commit()
         commands.waitUntilCompleted()
+        if let error = commands.error { throw RenderError.commandFailed("develop: \(error)") }
         guard let image = CIImage(mtlTexture: out, options: [.colorSpace: linear]) else { throw RenderError.commandFailed("image") }
         return image.oriented(.downMirrored)
     }
 
-    /// Writes `image` into `buffer` as HLG, fitted inside it (letterboxed in black where the shapes differ).
     public func write(_ image: CIImage, to buffer: CVPixelBuffer) {
         let bw = CGFloat(CVPixelBufferGetWidth(buffer)), bh = CGFloat(CVPixelBufferGetHeight(buffer))
         let e = image.extent
@@ -135,7 +178,7 @@ public final class GradeCompositor: NSObject, AVVideoCompositing, @unchecked Sen
     public func renderContextChanged(_ newRenderContext: AVVideoCompositionRenderContext) {}
 
     public func startRequest(_ request: AVAsynchronousVideoCompositionRequest) {
-        queue.async { [self] in
+        queue.async { [self] in autoreleasepool {
             if cancelled {
                 request.finishCancelledRequest()
                 return
@@ -165,14 +208,17 @@ public final class GradeCompositor: NSObject, AVVideoCompositing, @unchecked Sen
                 if let turn = instruction.transform, !turn.isIdentity {
                     image = image.transformed(by: Self.coreImage(turn, height: image.extent.height))
                 }
-                if let recipe = instruction.recipe { image = try grader.graded(image, recipe: recipe) }
-                grader.write(image, to: out)
+                if let recipe = instruction.recipe {
+                    try grader.grade(image, recipe: recipe, into: out)
+                } else {
+                    grader.write(image, to: out)
+                }
                 if Self.diary { Self.note("written") }
                 request.finish(withComposedVideoFrame: out)
             } catch {
                 request.finish(with: error)
             }
-        }
+        } }
     }
 
     /// A line on the app's console for each frame, with its memory, when the app runs with `-steady.log YES`

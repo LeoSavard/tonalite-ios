@@ -144,6 +144,15 @@ written back as HLG. A test on the Mac's GPU exports a grey HLG movie cut in two
 brighter: the first comes out within 3 % of its source, the second twice as bright, and the file is tagged HLG
 (`Tests/RenderTests/StorylineTests.swift`).
 
+*The crash on playing and exporting a graded clip (2026-12-15).* The owner: the app died at once playing the 14 s
+take, graded, and on export; the ungraded 18 s take played. The phone kept no report (a kill by the system, signal
+9). With `devicectl device process launch --console` and `-steady.log YES`, `GradeCompositor` prints each frame's
+footprint: on export (frames 3840 wide) it grew 170 MB a frame, 92 MB to 3447 MB in thirty frames, then the kill at
+the app's 3.4 GB; at playback speed the memory came back between frames. The grader made two rgba16Float textures
+a frame (two 102 MB at 4216 × 3016), not returned before the next frame's. Now the compositor's frames go through
+`FrameGrader.grade(_:recipe:into:)`, which keeps the two textures between frames while the size holds and drains
+each frame's objects, and the frame is scaled to the output first (the viewer renders at half size).
+
 ## Export
 
 `Export/StorylineComposition.swift`: the clips cut by their in and out points one after another, each frame fitted
