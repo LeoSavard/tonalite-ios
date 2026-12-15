@@ -73,13 +73,21 @@ struct ServerBrowser: View {
         NavigationStack {
             List {
                 if !recent.isEmpty {
+                    // As Home lists the phone's recent photos: tiles, each as its edit renders it (the server's thumb).
                     Section("Recent on your server") {
-                        ForEach(recent) { r in
-                            Button { open(r.assetKey, r.fileName); dismiss() } label: {
-                                Label(r.fileName, systemImage: "photo").lineLimit(1).truncationMode(.middle)
+                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+                            ForEach(recent) { r in
+                                Button { open(r.assetKey, r.fileName); dismiss() } label: {
+                                    ServerTile(key: r.assetKey, name: r.fileName, client: client)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(r.fileName)
+                                .accessibilityHint("Opens it")
+                                .accessibilityIdentifier("server.recent.\(r.fileName)")
                             }
-                            .accessibilityIdentifier("server.recent.\(r.fileName)")
                         }
+                        .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+                        .listRowBackground(Color.clear)
                     }
                 }
                 Section("Folders") {
@@ -155,19 +163,29 @@ struct ServerFolderView: View {
                 }
                 ForEach(listing.files) { file in
                     Button { openFile(file.name) } label: {
-                        HStack {
-                            Label(file.name, systemImage: file.edited ? "photo.badge.checkmark" : "photo")
-                                .lineLimit(1).truncationMode(.middle)
+                        HStack(spacing: 12) {
+                            Image(systemName: "photo").foregroundStyle(Color.fg2).frame(width: 24)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(file.name).foregroundStyle(Color.fg).lineLimit(1).truncationMode(.middle)
+                                Text(Self.details(file)).font(.caption).foregroundStyle(Color.fg2)
+                            }
                             Spacer()
-                            if opening == file.name { ProgressView() }
+                            if opening == file.name {
+                                ProgressView()
+                            } else if file.edited {
+                                // The web's chip: its edit is in a sidecar beside it.
+                                Text("edited").font(.caption).foregroundStyle(Color.fg2)
+                                    .padding(.horizontal, 8).padding(.vertical, 2)
+                                    .background(Color.raised, in: Capsule())
+                            }
                         }
                     }
                     .disabled(opening != nil)
-                    .accessibilityLabel(file.edited ? "\(file.name), edited" : file.name)
+                    .accessibilityLabel(file.edited ? "\(file.name), edited, \(Self.details(file))" : "\(file.name), \(Self.details(file))")
                     .accessibilityIdentifier("server.file.\(file.name)")
                 }
                 if listing.truncated {
-                    Text("This folder has more than the server lists at once.").font(.footnote).foregroundStyle(Color.fg2)
+                    Text("This folder holds more than can be listed; the first 5,000 are shown.").font(.footnote).foregroundStyle(Color.fg2)
                 }
             } else if let failure {
                 Text(failure).foregroundStyle(Color.warning)
@@ -189,6 +207,13 @@ struct ServerFolderView: View {
         }
     }
 
+    /// Its size and when it was last changed, as the web's listing shows the size ("41.2 MB · 26 Oct 2026").
+    static func details(_ file: ServerListing.File) -> String {
+        let size = String(format: "%.1f MB", Double(file.size) / 1e6)
+        let date = Date(timeIntervalSince1970: TimeInterval(file.modified))
+        return "\(size) · \(date.formatted(date: .abbreviated, time: .omitted))"
+    }
+
     private func openFile(_ name: String) {
         guard let (server, token) = YourServer.shared.credentials else { return }
         opening = name
@@ -201,6 +226,40 @@ struct ServerFolderView: View {
             } catch {
                 failure = "\(error)"
             }
+        }
+    }
+}
+
+/// A photo on the server as a tile: its thumbnail as its edit renders it, fetched once, and its name.
+struct ServerTile: View {
+    let key: String
+    let name: String
+    let client: ServerClient
+    @State private var image: UIImage?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Color.raised
+                .aspectRatio(3 / 2, contentMode: .fit)
+                .overlay {
+                    if let image {
+                        Image(uiImage: image).resizable().scaledToFill()
+                    } else {
+                        Image(systemName: "photo").font(.title2).foregroundStyle(Color.fg2)
+                    }
+                }
+                .clipped()
+            Text(name).font(.subheadline).foregroundStyle(Color.fg)
+                .lineLimit(1).truncationMode(.middle)
+                .padding(8)
+        }
+        .background(Color.panel)
+        .clipShape(RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous))
+        .task(id: key) {
+            guard image == nil, let (server, token) = YourServer.shared.credentials,
+                  let data = try? await client.thumbnail(server: server, token: token, key: key)
+            else { return }
+            image = UIImage(data: data)
         }
     }
 }
