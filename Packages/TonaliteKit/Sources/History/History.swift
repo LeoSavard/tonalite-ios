@@ -322,6 +322,11 @@ public enum Setting {
         number("texture", "Texture", pa.texture, pb.texture, plain)
         number("clarity", "Clarity", pa.clarity, pb.clarity, plain)
         number("dehaze", "Dehaze", pa.dehaze, pb.dehaze, plain)
+        let (da, db) = (a.detail ?? Detail(), b.detail ?? Detail())
+        number("detail.sharpenAmount", "Sharpening", da.sharpenAmount, db.sharpenAmount) { "\(Int($0.rounded()))" }
+        number("detail.sharpenRadius", "Sharpening radius", da.sharpenRadius, db.sharpenRadius) { String(format: "%.1f px", $0) }
+        number("detail.denoiseLuminance", "Noise reduction", da.denoiseLuminance, db.denoiseLuminance) { "\(Int($0.rounded()))" }
+        number("detail.denoiseChroma", "Colour noise reduction", da.denoiseChroma, db.denoiseChroma) { "\(Int($0.rounded()))" }
         if a.whiteBalance != b.whiteBalance {
             let text = b.whiteBalance.map { "White balance \(Int($0.temperature.rounded())) K, tint \(signed($0.tint, decimals: 0))" }
                 ?? "White balance as shot"

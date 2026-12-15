@@ -25,6 +25,7 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
     private let localMapKernel: LocalMapKernel
     private let hazeMapKernel: HazeMapKernel
     private let densityKernel: DensityMapKernel
+    private let detailKernel: DetailKernel
     private let present: PresentKernel
     private let warp: WarpKernel
     private let histogramKernel: HistogramKernel
@@ -38,6 +39,9 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
         didSet {
             developed = nil
             developedFor = nil
+            detailed = nil
+            detailedFor = nil
+            if measuresNoise { noise = nil }
             region = nil
             haze = nil
             view?.requestDraw()
@@ -101,6 +105,24 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
     /// What `developed` holds: the recipe without its geometry (the geometry is the present pass's), and the headroom
     /// it was developed for. Nil when it has to be made again.
     private var developedFor: (recipe: EditRecipe, headroom: Double)?
+    /// The photo after Sharpening and noise (`DetailKernel`), what the develop reads when the edit asks for them:
+    /// kept while the detail settings and the noise measurement hold. The screen's picture is denoised only, as the
+    /// web's proxy is (sharpening shows in the loupe and the export); the loupe's tile gets both.
+    private var detailed: MTLTexture?
+    private var detailedFor: (detail: Detail, noise: DetailNoise?)?
+    /// The photo's noise, measured on its centre the first time noise reduction asks for it (off the main thread;
+    /// the picture is drawn without it until then), or given by whoever knows the photo at full size (the loupe).
+    public var noise: DetailNoise? {
+        didSet {
+            detailedFor = nil
+            developedFor = nil
+            view?.requestDraw()
+        }
+    }
+    /// Whether this renderer measures the noise on its own image. Off for the loupe, whose tile is a part of the
+    /// photo: the editor measures the whole photo's centre at full size and sets `noise`.
+    public var measuresNoise = true
+    private var measuringNoise = false
     /// A line on the console a draw, with its GPU time, when the app runs with `-steady.log YES`.
     private static let diary = UserDefaults.standard.bool(forKey: "steady.log")
     /// The split's other side, developed.
@@ -120,6 +142,7 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
         localMapKernel = try LocalMapKernel(gpu: gpu)
         hazeMapKernel = try HazeMapKernel(gpu: gpu)
         densityKernel = try DensityMapKernel(gpu: gpu)
+        detailKernel = try DetailKernel(gpu: gpu)
         present = try PresentKernel(gpu: gpu)
         warp = try WarpKernel(gpu: gpu)
         histogramKernel = try HistogramKernel(gpu: gpu)
@@ -200,7 +223,7 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
             tones.geometry = nil
             let fresh = develops && !(developedFor.map { $0.recipe == tones && $0.headroom == headroom } ?? false)
             if fresh {
-                develop(recipe, into: developed, headroom: headroom, commands: commands)
+                develop(recipe, from: detailSource(for: recipe, commands: commands), into: developed, headroom: headroom, commands: commands)
                 developedFor = (tones, headroom)
                 histogramDue = true
                 // A failed develop (the app went to the background mid-draw) left nothing to keep.
@@ -220,7 +243,7 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
                 high: showClipping.high, low: showClipping.low, highLevel: levels.high, lowLevel: levels.low)
             var columns: Range<Float>?
             if develops, let split, let other = comparedTexture(like: image) {
-                develop(split.recipe, into: other, headroom: headroom, commands: commands)
+                develop(split.recipe, from: image, into: other, headroom: headroom, commands: commands)
                 let line = Float((Double(target.width) * min(max(split.at, 0), 1)).rounded())
                 present.encode(
                     into: commands, source: other, destination: target, placement: placement, geometry: map,
@@ -243,8 +266,52 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
         commands.commit()
     }
 
-    private func develop(_ recipe: EditRecipe, into target: MTLTexture, headroom: Double, commands: MTLCommandBuffer) {
-        guard let image else { return }
+    /// What the develop reads for `recipe`: the photo after Sharpening and noise when the edit asks for them (the
+    /// screen's picture denoised only, the loupe's tile both), else the photo itself.
+    private func detailSource(for recipe: EditRecipe, commands: MTLCommandBuffer) -> MTLTexture? {
+        guard let image, var detail = recipe.detail else { return image }
+        if partOf == nil { detail.sharpenAmount = 0 }
+        if detail.denoises, noise == nil {
+            measureNoise(of: image)
+            detail.denoiseLuminance = 0
+            detail.denoiseChroma = 0
+        }
+        guard !detail.isNoop, let detailed = detailedTexture(like: image) else { return image }
+        if let detailedFor, detailedFor.detail == detail, detailedFor.noise == noise { return detailed }
+        guard detailKernel.encode(into: commands, source: image, destination: detailed, detail: detail, noise: noise)
+        else { return image }
+        detailedFor = (detail, noise)
+        commands.addCompletedHandler { [weak self] b in
+            if b.status != .completed { Task { @MainActor in self?.detailedFor = nil } }
+        }
+        return detailed
+    }
+
+    /// Measures the photo's noise on its centre, once, off the main thread, and draws again with it.
+    private func measureNoise(of image: MTLTexture) {
+        guard measuresNoise, !measuringNoise, let centre = detailKernel.centre(of: image, queue: gpu.queue) else { return }
+        measuringNoise = true
+        Task.detached(priority: .userInitiated) { [weak self] in
+            let noise = DetailNoise(rgb: centre.rgb, width: centre.width, height: centre.height)
+            await MainActor.run {
+                guard let self else { return }
+                self.measuringNoise = false
+                if self.measuresNoise { self.noise = noise }
+            }
+        }
+    }
+
+    /// The whole photo's noise at full size, measured on `texture`'s centre (the editor's decode of it), for a
+    /// renderer that shows a part of it. Waits for the GPU, then measures off the main thread.
+    public func measureNoise(from texture: MTLTexture) async -> DetailNoise? {
+        guard let centre = detailKernel.centre(of: texture, queue: gpu.queue) else { return nil }
+        return await Task.detached(priority: .userInitiated) {
+            DetailNoise(rgb: centre.rgb, width: centre.width, height: centre.height)
+        }.value
+    }
+
+    private func develop(_ recipe: EditRecipe, from source: MTLTexture?, into target: MTLTexture, headroom: Double, commands: MTLCommandBuffer) {
+        guard let image, let source else { return }
         let parameters = DevelopParameters(recipe, asShot: asShot, headroom: headroom, isRAW: isRAW)
         // The loupe's tile is part of a larger frame: its grain is the frame's, where the tile sits in it, and its
         // density map the whole photo's.
@@ -258,7 +325,7 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
             }
         }
         developKernel.encode(
-            into: commands, source: image, destination: target, parameters: parameters,
+            into: commands, source: source, destination: target, parameters: parameters,
             region: parameters.needsLocalMap ? regionMap() : nil, haze: parameters.needsHazeMap ? hazeMap(parameters) : nil, frame: frame, density: density)
     }
 
@@ -408,6 +475,19 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
         developed?.label = "developed"
         developedFor = nil
         return developed
+    }
+
+    /// The photo after Sharpening and noise, made when the edit first asks for them and kept while the photo's size stays.
+    private func detailedTexture(like image: MTLTexture) -> MTLTexture? {
+        if let detailed, detailed.width == image.width, detailed.height == image.height { return detailed }
+        let d = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .rgba16Float, width: image.width, height: image.height, mipmapped: false)
+        d.usage = [.shaderRead, .shaderWrite]
+        d.storageMode = .private
+        detailed = gpu.device.makeTexture(descriptor: d)
+        detailed?.label = "detailed"
+        detailedFor = nil
+        return detailed
     }
 
     /// The split's other side, made when a split is first drawn and kept while the photo's size stays.

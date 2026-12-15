@@ -280,6 +280,11 @@ final class EditorModel {
     /// The open photo's file, for the loupe's full-resolution tiles.
     private var sourceURL: URL?
     private var loupeTask: Task<Void, Never>?
+    /// The photo's noise at full size, measured once per photo on its centre when noise reduction first asks for it
+    /// while the loupe is open: what the loupe's tile is denoised with (the screen's picture measures its own proxy,
+    /// as the web does).
+    private var fullNoise: DetailNoise?
+    private var fullNoiseTask: Task<Void, Never>?
     /// The loupe decodes from the photo's file: a photo on the server has none here.
     var hasLoupe: Bool { sourceURL != nil }
 
@@ -312,6 +317,29 @@ final class EditorModel {
                         SIMD2(Float(frame.width), Float(frame.height)))
                 }
                 self.loupeRenderer?.image = tile.texture
+                self.measureFullNoise()
+            }
+        }
+    }
+
+    /// Measures the whole photo's noise at full size, once, for the loupe's tile; nothing until the edit asks for
+    /// noise reduction.
+    private func measureFullNoise() {
+        guard recipe.detail?.denoises == true, fullNoise == nil, fullNoiseTask == nil, loupeOn,
+              let decoder, let url = sourceURL, let loupe = loupeRenderer
+        else { return }
+        let toneMap = cameraToneMap
+        fullNoiseTask = Task { [weak self] in
+            let centre = try? await Task.detached(priority: .userInitiated) {
+                try decoder.decodeRegion(url, center: CGPoint(x: 0.5, y: 0.5), size: DetailFilter.measureSide, toneMap: toneMap)
+            }.value
+            var noise: DetailNoise?
+            if let centre { noise = await loupe.measureNoise(from: centre.texture) }
+            guard let self else { return }
+            self.fullNoiseTask = nil
+            if let noise, self.sourceURL == url {
+                self.fullNoise = noise
+                self.loupeRenderer?.noise = noise
             }
         }
     }
@@ -319,6 +347,10 @@ final class EditorModel {
     /// The loupe develops as the photo does.
     private func prepareLoupe(isRAW: Bool, asShot: Chromaticity, url: URL) {
         loupeRenderer?.image = nil
+        fullNoiseTask?.cancel()
+        fullNoiseTask = nil
+        fullNoise = nil
+        loupeRenderer?.noise = nil
         loupeRenderer?.isRAW = isRAW
         loupeRenderer?.asShot = asShot
         loupeRenderer?.recipe = recipe
@@ -606,6 +638,7 @@ final class EditorModel {
         renderer?.recipe = shown
         renderer?.geometry = displayedGeometry(shown)
         loupeRenderer?.recipe = shown
+        measureFullNoise()
         renderer?.split = split && comparing == nil && !holding ? (comparedRecipe, splitAt) : nil
     }
 
@@ -736,6 +769,7 @@ final class EditorModel {
             let exporter = try Exporter(gpu: gpu)
             let loupe = try PhotoRenderer(gpu: gpu)
             loupe.pixelated = true
+            loupe.measuresNoise = false
             let camera = try PhotoRenderer(gpu: gpu)
             camera.develops = false
             loupeRenderer = loupe

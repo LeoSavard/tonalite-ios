@@ -21,9 +21,14 @@ struct ToolPanel: View {
             case .grading: GradingPanel(model: model)
             case .film: MonoPanel(model: model)
             case .history: HistoryPanel(model: model)
-            case .light, .presence, .whiteBalance:
+            case .light, .presence, .whiteBalance, .detail:
                 if tool == .light, model.carriesToneMap { CameraToneMapRow(model: model) }
                 ForEach(tool.sliders(developed: model.isDeveloped)) { SliderRow(model: model, adjustment: $0) }
+                if tool == .detail {
+                    // Sharpening shows at full size only, as the web's section says under its sliders.
+                    Caption(text: "Sharpening shows in the loupe and in the export. Tap the photo to move the loupe.")
+                        .padding(.top, 6)
+                }
             }
         }
     }

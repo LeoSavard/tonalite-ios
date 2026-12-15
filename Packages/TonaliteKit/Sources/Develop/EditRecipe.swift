@@ -42,6 +42,9 @@ public struct EditRecipe: Codable, Sendable, Hashable {
     /// Texture, Clarity and Dehaze (Tonalité's `Presence`); nil when all three are 0, as the web leaves it out.
     public var presence: Presence?
 
+    /// Sharpening and noise reduction (Tonalité's `Detail`); nil when neither is asked for, as the web leaves it out.
+    public var detail: Detail?
+
     // MARK: Rendering (a RAW only)
 
     /// 0–100, the tone pad's X: how much the curves act on R, G and B apart (hue held) rather than on luminance.
@@ -116,6 +119,7 @@ public struct EditRecipe: Codable, Sendable, Hashable {
         curve = try c.decodeIfPresent([CurvePoint].self, forKey: .curve) ?? d.curve
         cameraToneMap = try c.decodeIfPresent(Bool.self, forKey: .cameraToneMap) ?? d.cameraToneMap
         presence = try c.decodeIfPresent(Presence.self, forKey: .presence)
+        detail = try c.decodeIfPresent(Detail.self, forKey: .detail)
         perChannel = try c.decodeIfPresent(Double.self, forKey: .perChannel) ?? d.perChannel
         toWhite = try c.decodeIfPresent(Double.self, forKey: .toWhite) ?? d.toWhite
         // Every recipe stored so far names it; one that doesn't was made when a new photo started at 100.
@@ -164,6 +168,44 @@ public struct Presence: Codable, Sendable, Hashable {
     }
 
     public var isZero: Bool { texture == 0 && clarity == 0 && dehaze == 0 }
+}
+
+/// Sharpening and noise reduction (Tonalité's `Detail`, crates/color/src/params.rs; DESIGN.md "Detail"), on the
+/// linear picture before the develop. Sharpening: 0…100 of Richardson–Lucy deconvolution with a Gaussian of
+/// `sharpenRadius` pixels (0.5…2) over `sharpenIterations`; noise reduction 0…100 for the luminance and for the
+/// colour, each a wavelet shrinkage in a variance-stabilized space (`DetailFilter`).
+public struct Detail: Codable, Sendable, Hashable {
+    public var sharpenAmount: Double = 0
+    public var sharpenRadius: Double = 1
+    public var sharpenIterations: Int = 10
+    public var denoiseLuminance: Double = 0
+    public var denoiseChroma: Double = 0
+
+    public init(
+        sharpenAmount: Double = 0, sharpenRadius: Double = 1, sharpenIterations: Int = 10,
+        denoiseLuminance: Double = 0, denoiseChroma: Double = 0
+    ) {
+        self.sharpenAmount = sharpenAmount
+        self.sharpenRadius = sharpenRadius
+        self.sharpenIterations = sharpenIterations
+        self.denoiseLuminance = denoiseLuminance
+        self.denoiseChroma = denoiseChroma
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        sharpenAmount = try c.decodeIfPresent(Double.self, forKey: .sharpenAmount) ?? 0
+        sharpenRadius = try c.decodeIfPresent(Double.self, forKey: .sharpenRadius) ?? 1
+        sharpenIterations = try c.decodeIfPresent(Int.self, forKey: .sharpenIterations) ?? 10
+        denoiseLuminance = try c.decodeIfPresent(Double.self, forKey: .denoiseLuminance) ?? 0
+        denoiseChroma = try c.decodeIfPresent(Double.self, forKey: .denoiseChroma) ?? 0
+    }
+
+    /// Nothing to do: no sharpening and no noise reduction, whatever the radius and iterations say.
+    public var isNoop: Bool { sharpenAmount == 0 && denoiseLuminance == 0 && denoiseChroma == 0 }
+    /// Whether the picture is denoised, and whether it is sharpened.
+    public var denoises: Bool { denoiseLuminance > 0 || denoiseChroma > 0 }
+    public var sharpens: Bool { sharpenAmount > 0 }
 }
 
 /// Black and white (Tonalité's `Monochrome`, crates/color/src/params.rs; DESIGN.md §7, "Black and white"): the light as

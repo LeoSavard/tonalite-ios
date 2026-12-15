@@ -215,6 +215,28 @@ struct RenderTests {
         return t
     }
 
+    @Test("Sharpening and noise: the detail kernel matches DetailFilter, noise measured the same way", arguments: [
+        EvidenceCatalog.detailDenoise, EvidenceCatalog.detailSharpen, EvidenceCatalog.detailBoth,
+    ])
+    func detail(evidenceCase: EvidenceCase) throws {
+        let gpu = try GPU()
+        let kernel = try DetailKernel(gpu: gpu)
+        let width = evidenceCase.width!
+        let settings: Detail = switch evidenceCase.name {
+        case "detail.denoise-128x128": Detail(denoiseLuminance: 60, denoiseChroma: 40)
+        case "detail.sharpen-128x128": Detail(sharpenAmount: 70, sharpenRadius: 1.2)
+        default: Detail(sharpenAmount: 50, sharpenRadius: 0.8, denoiseLuminance: 40, denoiseChroma: 60)
+        }
+        try run(evidenceCase) { input in
+            let scene = EvidenceCatalog.detailScene(input, width: width)
+            return try Self.throughTextures(gpu, scene, width: width) { commands, source, destination in
+                let noise = settings.denoises ? kernel.noise(of: source, queue: gpu.queue) : nil
+                #expect(!settings.denoises || noise != nil)
+                #expect(kernel.encode(into: commands, source: source, destination: destination, detail: settings, noise: noise))
+            }
+        }
+    }
+
     /// Puts RGB triples in a texture `width` pixels across (one row by default), runs `encode` from it into another,
     /// and reads that back.
     static func throughTextures(

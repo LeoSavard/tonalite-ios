@@ -247,6 +247,61 @@ public enum EvidenceCatalog {
         outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
         width: 2048, imageReference: haze(width: 2048, count: 4096))
 
+    /// Sharpening and noise (Detail.metal, DetailKernel): a lit scene with the noise of a camera on it, denoised,
+    /// sharpened, and both, against DetailFilter, each measuring the noise on the same picture. 128 × 128, one tile.
+    public static let detailDenoise = EvidenceCase(
+        name: "detail.denoise-128x128",
+        count: 16384, seed: 0xDE7E_1021, inputScale: 1,
+        reference: { $0 },
+        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
+        width: 128, imageReference: detail(Detail(denoiseLuminance: 60, denoiseChroma: 40), width: 128, count: 16384))
+    public static let detailSharpen = EvidenceCase(
+        name: "detail.sharpen-128x128",
+        count: 16384, seed: 0xDE7E_1022, inputScale: 1,
+        reference: { $0 },
+        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
+        width: 128, imageReference: detail(Detail(sharpenAmount: 70, sharpenRadius: 1.2), width: 128, count: 16384))
+    public static let detailBoth = EvidenceCase(
+        name: "detail.both-128x128",
+        count: 16384, seed: 0xDE7E_1023, inputScale: 1,
+        reference: { $0 },
+        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
+        width: 128, imageReference: detail(
+            Detail(sharpenAmount: 50, sharpenRadius: 0.8, denoiseLuminance: 40, denoiseChroma: 60), width: 128, count: 16384))
+
+    /// A detail case's picture from its random inputs: a ramp of light across the frame with a soft shape on it,
+    /// and on each channel the noise a camera would add, σ² = gain·level + read, so the noise model can be measured.
+    /// What the GPU receives and what the reference reads.
+    public static func detailScene(_ input: [Float], width: Int) -> [Float] {
+        let height = input.count / 3 / width
+        let (gain, read) = (0.004, 1e-5)
+        var out = input
+        for y in 0..<height {
+            for x in 0..<width {
+                let u = (Double(x) + 0.5) / Double(width), v = (Double(y) + 0.5) / Double(height)
+                let bump = exp(-((u - 0.5) * (u - 0.5) + (v - 0.5) * (v - 0.5)) / 0.02)
+                let level = 0.01 + 0.8 * u + 0.15 * bump
+                let sigma = (gain * level + read).squareRoot()
+                let i = 3 * (y * width + x)
+                for c in 0..<3 {
+                    // A uniform draw has variance 1/12: scaled by √12 it has the noise's.
+                    let tint = [1.0, 0.9, 0.8][c]
+                    out[i + c] = Float(max(level * tint + (Double(input[i + c]) - 0.5) * 3.4641016 * sigma, 0))
+                }
+            }
+        }
+        return out
+    }
+
+    static func detail(_ d: Detail, width: Int, count: Int) -> @Sendable ([Float]) -> [SIMD3<Double>] {
+        { input in
+            let height = count / width
+            let scene = detailScene(input, width: width)
+            let noise = DetailNoise(rgb: scene, width: width, height: height)
+            return DetailFilter.apply(rgb: scene, width: width, height: height, d, noise: noise)
+        }
+    }
+
     /// The sky's edge (SkyMatte.metal, with LocalMap.metal's window means): a matte for the image refined against
     /// it, then the image darkened by two stops where the matte says sky, as the owner judged it, so that what is
     /// compared is colour. 64 × 64 takes the statistics at full resolution; 4096 × 1 averages two pixels into each
@@ -387,6 +442,7 @@ public enum EvidenceCatalog {
     public static let all: [EvidenceCase] = [
         rec2020ToDisplayP3, present, decodeSRGB, develop, developHDR, developFile, developRegion, developRegionWide,
         skyEdge, skyEdgeWide, developFilm, developMono, developMonoDeveloped, developAdjacency, developAdjacencyWide,
+        detailDenoise, detailSharpen, detailBoth,
     ]
 
     public static func named(_ name: String) -> EvidenceCase? { all.first { $0.name == name } }

@@ -74,6 +74,7 @@ public final class Exporter: @unchecked Sendable {
     private let localMap: LocalMapKernel
     private let hazeMap: HazeMapKernel
     private let densityMap: DensityMapKernel
+    private let detail: DetailKernel
     private let warp: WarpKernel
     private let context: CIContext
     private let linearRec2020 = CGColorSpace(name: CGColorSpace.extendedLinearITUR_2020)!
@@ -85,6 +86,7 @@ public final class Exporter: @unchecked Sendable {
         localMap = try LocalMapKernel(gpu: gpu)
         hazeMap = try HazeMapKernel(gpu: gpu)
         densityMap = try DensityMapKernel(gpu: gpu)
+        detail = try DetailKernel(gpu: gpu)
         warp = try WarpKernel(gpu: gpu)
         context = CIContext(mtlCommandQueue: gpu.queue, options: [
             .workingColorSpace: linearRec2020,
@@ -132,15 +134,24 @@ public final class Exporter: @unchecked Sendable {
     /// The photo developed for `headroom`, then through the edit's crop, straighten, keystone and turns (the warp,
     /// as Tonalité's export runs it after the develop), as a Core Image image (the right way up, linear Rec. 2020).
     private func developed(_ decoded: DecodedImage, _ recipe: EditRecipe, headroom: Double) throws -> CIImage {
-        let source = decoded.texture
+        var source = decoded.texture
         let d = MTLTextureDescriptor.texture2DDescriptor(
             pixelFormat: .rgba16Float, width: source.width, height: source.height, mipmapped: false)
         d.usage = [.shaderRead, .shaderWrite]
         d.storageMode = .private
-        guard let texture = gpu.device.makeTexture(descriptor: d),
+        guard var texture = gpu.device.makeTexture(descriptor: d),
               let commands = gpu.queue.makeCommandBuffer()
         else { throw ExportError.noTexture }
         texture.label = "export, headroom \(headroom)"
+        // Sharpening and noise reduction at full size, before the develop, as Tonalité's export runs them: into
+        // the second texture, which then takes the decoded one's place (the develop writes over the decode, which
+        // is not needed again), so a 48 MP export needs no third picture in memory.
+        if let detail = recipe.detail, !detail.isNoop {
+            let noise = detail.denoises ? self.detail.noise(of: source, queue: gpu.queue) : nil
+            if self.detail.encode(into: commands, source: source, destination: texture, detail: detail, noise: noise) {
+                swap(&source, &texture)
+            }
+        }
         let parameters = DevelopParameters(recipe, asShot: decoded.asShot, headroom: headroom, isRAW: decoded.isRAW)
         // Texture, Clarity, Dehaze and Highlights by region read the frame they develop, at full size, as Tonalité's
         // export does.

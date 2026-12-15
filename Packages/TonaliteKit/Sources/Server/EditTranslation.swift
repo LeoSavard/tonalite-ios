@@ -114,6 +114,18 @@ public struct ServerEdit: Codable, Equatable, Sendable {
         } else {
             t["presence"] = nil
         }
+        // Left out when it does nothing, as the web leaves it; the radius and iterations ride along.
+        if let d = r.detail, !d.isNoop {
+            t["detail"] = .object(Self.set(t["detail"], [
+                "sharpenAmount": .number(d.sharpenAmount), "sharpenRadius": .number(d.sharpenRadius),
+                "sharpenIterations": .number(Double(d.sharpenIterations)),
+                "denoiseLuminance": .number(d.denoiseLuminance), "denoiseChroma": .number(d.denoiseChroma),
+            ]))
+        } else if var d = t["detail"]?.object {
+            // Turned off on the phone: the server's radius and iterations stay, the amounts go to 0.
+            for key in ["sharpenAmount", "denoiseLuminance", "denoiseChroma"] where d[key] != nil { d[key] = .number(0) }
+            t["detail"] = .object(d)
+        }
         if let w = r.whiteBalance {
             t["whiteBalance"] = .object(Self.set(t["whiteBalance"], ["mode": .string("custom"), "temperatureK": .number(w.temperature), "tint": .number(w.tint)]))
         } else {
@@ -213,6 +225,13 @@ public struct ServerEdit: Codable, Equatable, Sendable {
                 texture: p["texture"]?.number ?? 0, clarity: p["clarity"]?.number ?? 0, dehaze: p["dehaze"]?.number ?? 0)
             r.presence = presence.isZero ? nil : presence
         }
+        if let d = t["detail"], !d.isNull {
+            let detail = Detail(
+                sharpenAmount: d["sharpenAmount"]?.number ?? 0, sharpenRadius: d["sharpenRadius"]?.number ?? 1,
+                sharpenIterations: Int((d["sharpenIterations"]?.number ?? 10).rounded()),
+                denoiseLuminance: d["denoiseLuminance"]?.number ?? 0, denoiseChroma: d["denoiseChroma"]?.number ?? 0)
+            r.detail = detail.isNoop ? nil : detail
+        }
         r.saturation = t["saturation"]?.number ?? 0
         r.vibrance = t["vibrance"]?.number ?? 0
         if let mixer = t["mixer"]?.object {
@@ -280,7 +299,6 @@ public struct ServerEdit: Codable, Equatable, Sendable {
         on("defringe", "Defringe")
         on("cameraProfile", "Camera profile")
         if nonZero(t["haze"]) { out.append("Haze") }
-        if let d = t["detail"]?.object, ["sharpenAmount", "denoiseLuminance", "denoiseChroma"].contains(where: { nonZero(d[$0]) }) { out.append("Sharpening and noise") }
         if let m = t["masks"]?.array, !m.isEmpty { out.append("Masks") }
         if let s = t["spots"]?.array, !s.isEmpty { out.append("Retouch") }
         if let f = t["film"]?.object, let stock = f["stock"]?.string, !stock.isEmpty { out.append("Film stock") }

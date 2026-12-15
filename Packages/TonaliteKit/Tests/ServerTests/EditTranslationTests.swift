@@ -89,7 +89,22 @@ private let serversEdit = """
     {"processVersion":12,"geometry":{"rotate":1},"masks":[{"mask":"sky","exposure":-1}],"presence":{"clarity":20},
      "detail":{"sharpenAmount":40},"haze":0,"film":{"amount":100,"stock":"velvia"}}
     """.utf8))
-    #expect(e.missing == ["Sharpening and noise", "Masks", "Film stock"])
+    #expect(e.missing == ["Masks", "Film stock"])
+    #expect(e.recipe.detail == Detail(sharpenAmount: 40))
+}
+
+@Test func sharpeningAndNoiseGoBothWays() throws {
+    var r = EditRecipe()
+    r.detail = Detail(sharpenAmount: 30, sharpenRadius: 1.5, denoiseLuminance: 20, denoiseChroma: 50)
+    let e = ServerEdit(r)
+    #expect(e.tree["detail"]?["sharpenRadius"] == .number(1.5) && e.tree["detail"]?["sharpenIterations"] == .number(10))
+    #expect(e.recipe.detail == r.detail)
+    // Nothing asked for: no `detail` at all, and a server's zeros stay zeros.
+    #expect(ServerEdit(EditRecipe()).tree["detail"] == nil)
+    r.detail = nil
+    let off = ServerEdit(r, over: e)
+    #expect(off.tree["detail"]?["sharpenAmount"] == .number(0) && off.tree["detail"]?["sharpenRadius"] == .number(1.5))
+    #expect(off.recipe.detail == nil)
 }
 
 @Test func theGeometryGoesFieldForField() throws {

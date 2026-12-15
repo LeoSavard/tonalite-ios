@@ -116,7 +116,8 @@ only the files that import Capture see its.
    2026-12-08): an iPhone photo's own matte, brought from a third of the photo's size to all of it by a colour guided
    filter with the photo as its guide, no steepening (the owner's choice by eye; built: "The sky's edge", below);
    other cameras' sky from the server's sky mask; a matte of professional quality (BiRefNet-HR) from a paired server.
-6. **Detail and lens**: sharpening, noise reduction, the lens corrections stored in the file.
+6. **Detail and lens**: sharpening, noise reduction (built 2026-12-15: `Develop/Detail.swift`, `Detail.metal`), the
+   lens corrections stored in the file.
 7. **TestFlight**: signed builds from CI.
 
 What the server has that the phone has not yet, on all three sides, and the order to build it: docs/PARITY.md.

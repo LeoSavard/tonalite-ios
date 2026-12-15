@@ -11,7 +11,7 @@ import SwiftUI
 
 /// One entry of the tool strip, in the order a photo is usually worked on (Tonalité's).
 enum ToolGroup: String, CaseIterable, Identifiable {
-    case crop, rendering, light, colour, effects, history
+    case crop, rendering, light, colour, effects, detail, history
 
     var id: Self { self }
 
@@ -22,6 +22,7 @@ enum ToolGroup: String, CaseIterable, Identifiable {
         case .light: "Light"
         case .colour: "Colour"
         case .effects: "Effects"
+        case .detail: "Detail"
         case .history: "History"
         }
     }
@@ -33,6 +34,7 @@ enum ToolGroup: String, CaseIterable, Identifiable {
         case .light: "sun.max"
         case .colour: "circle.hexagongrid"
         case .effects: "sparkle"
+        case .detail: "aqi.medium"
         case .history: "clock.arrow.circlepath"
         }
     }
@@ -44,6 +46,7 @@ enum ToolGroup: String, CaseIterable, Identifiable {
         case .light: [.light, .presence, .curve]
         case .colour: [.whiteBalance, .mixer, .grading]
         case .effects: [.film]
+        case .detail: [.detail]
         case .history: [.history]
         }
     }
@@ -51,7 +54,7 @@ enum ToolGroup: String, CaseIterable, Identifiable {
 
 /// One tool: a tab of its group.
 enum Tool: String, CaseIterable, Identifiable {
-    case crop, rendering, light, presence, curve, whiteBalance, mixer, grading, film, history
+    case crop, rendering, light, presence, curve, whiteBalance, mixer, grading, film, detail, history
 
     var id: Self { self }
 
@@ -68,6 +71,7 @@ enum Tool: String, CaseIterable, Identifiable {
         case .mixer: "Mixer"
         case .grading: "Grading"
         case .film: "B&W and film"
+        case .detail: "Sharpening and noise"
         case .history: "History"
         }
     }
@@ -80,6 +84,7 @@ enum Tool: String, CaseIterable, Identifiable {
         case .light: [.exposure(developed: developed), .contrast, .highlights, .shadows, .whites, .blacks]
         case .presence: [.texture, .clarity, .dehaze]
         case .whiteBalance: [.temperature, .tint]
+        case .detail: [.sharpenAmount, .sharpenRadius, .denoiseLuminance, .denoiseChroma]
         default: []
         }
     }
@@ -179,6 +184,33 @@ struct Adjustment: Identifiable {
     static var texture: Adjustment { presence("texture", "Texture", \.texture) }
     static var clarity: Adjustment { presence("clarity", "Clarity", \.clarity) }
     static var dehaze: Adjustment { presence("dehaze", "Dehaze", \.dehaze) }
+
+    // MARK: Sharpening and noise
+
+    /// One of Detail's numbers; nothing asked for leaves no `detail` in the recipe at all, as the web's section
+    /// (web/src/lib/ui/sections/DetailSection.svelte).
+    static func detail(
+        _ id: String, _ label: String, _ field: WritableKeyPath<Detail, Double>, range: ClosedRange<Double> = 0...100,
+        step: Double = 1, defaultValue: Double = 0, format: @escaping (Double) -> String = { "\(Int($0.rounded()))" }
+    ) -> Adjustment {
+        Adjustment(
+            id: id, label: label, range: range, step: step, bipolar: false, gradient: nil,
+            format: format, defaultValue: { _ in defaultValue },
+            get: { r, _ in (r.detail ?? Detail())[keyPath: field] },
+            set: { v, r, _ in
+                var d = r.detail ?? Detail()
+                d[keyPath: field] = v
+                r.detail = d.isNoop ? nil : d
+            })
+    }
+    static var sharpenAmount: Adjustment { detail("sharpen-amount", "Sharpening", \.sharpenAmount) }
+    static var sharpenRadius: Adjustment {
+        detail("sharpen-radius", "Sharpening radius", \.sharpenRadius, range: 0.5...2, step: 0.1, defaultValue: 1) {
+            String(format: "%.1f px", $0)
+        }
+    }
+    static var denoiseLuminance: Adjustment { detail("denoise-luminance", "Noise reduction", \.denoiseLuminance) }
+    static var denoiseChroma: Adjustment { detail("denoise-chroma", "Colour noise reduction", \.denoiseChroma) }
 
     // MARK: Colour
 
