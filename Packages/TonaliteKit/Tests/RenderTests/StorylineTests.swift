@@ -107,4 +107,63 @@ private func mean(_ asset: AVAsset, at seconds: Double) async throws -> Double {
         .flatMap { CMFormatDescriptionGetExtensions($0) as? [String: Any] }
     #expect(tags?[kCVImageBufferTransferFunctionKey as String] as? String == kCVImageBufferTransferFunction_ITU_R_2100_HLG as String)
 }
+
+/// The tags of a movie's picture: transfer function and codec.
+private func picture(_ url: URL) async throws -> (transfer: String?, codec: FourCharCode, width: Int, height: Int, duration: Double) {
+    let asset = AVURLAsset(url: url)
+    let track = try #require(try await asset.loadTracks(withMediaType: .video).first)
+    let description = try #require(try await track.load(.formatDescriptions).first)
+    let tags = CMFormatDescriptionGetExtensions(description) as? [String: Any]
+    let size = try await track.load(.naturalSize)
+    return (tags?[kCVImageBufferTransferFunctionKey as String] as? String, CMFormatDescriptionGetMediaSubType(description),
+            Int(size.width), Int(size.height), try await asset.load(.duration).seconds)
+}
+
+@Test("The timeline's settings choose the frame, the colour and the codecs of the export", arguments: [
+    Encoding(colour: .sdr, video: .h264, videoMbps: 4),
+    Encoding(colour: .pq, video: .hevc),
+    Encoding(colour: .hlg, video: .proRes422, audio: .pcm, sampleRate: 96000, fill: true),
+])
+func anExportFollowsTheTimelinesSettings(encoding: Encoding) async throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("storyline-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    let movie = dir.appendingPathComponent("grey.mov")
+    try await greyMovie(movie, seconds: 1)
+    GradeCompositor.grader = try FrameGrader(gpu: GPU())
+    var project = Project.create(name: "Shaped")
+    // A square frame from a 16:9 clip: fitted with black above and below, or filled.
+    (project.width, project.height, project.fpsNum) = (144, 144, 30)
+    project.encoding = encoding
+    project.add(key: "grey", duration: 1)
+    let storyline = try await StorylineComposition.make(project, clips: ["grey": movie])
+    let out = dir.appendingPathComponent("out.mov")
+    try await storyline.export(to: out, project: project)
+    let p = try await picture(out)
+    #expect(abs(p.duration - 1) < 0.1)
+    #expect(p.width == 144 && p.height == 144)
+    let expectedTransfer: CFString = switch encoding.colour {
+    case .hlg: kCVImageBufferTransferFunction_ITU_R_2100_HLG
+    case .pq: kCVImageBufferTransferFunction_SMPTE_ST_2084_PQ
+    case .sdr: kCVImageBufferTransferFunction_ITU_R_709_2
+    }
+    #expect(p.transfer == expectedTransfer as String)
+    let expectedCodec: FourCharCode = switch encoding.video {
+    case .hevc: kCMVideoCodecType_HEVC
+    case .h264: kCMVideoCodecType_H264
+    case .proRes422: kCMVideoCodecType_AppleProRes422
+    case .proRes422HQ: kCMVideoCodecType_AppleProRes422HQ
+    case .proRes4444: kCMVideoCodecType_AppleProRes4444
+    }
+    #expect(p.codec == expectedCodec)
+    // Fitted, the frame is a third black (the clip's 144 rows of 256 scaled to 144 wide: 81 rows of 144); filled,
+    // the grey covers it all.
+    let level = try await mean(AVURLAsset(url: out), at: 0.5)
+    let whole = try await mean(AVURLAsset(url: movie), at: 0.5)
+    // (Read back in linear light; an SDR export's grey sits lower, converted by AVFoundation.)
+    if encoding.fill {
+        #expect(level > whole * 0.5, "filled: \(level) against \(whole)")
+    } else {
+        #expect(level < whole * 0.75 && level > whole * 0.25, "fitted: \(level) against \(whole)")
+    }
+}
 #endif

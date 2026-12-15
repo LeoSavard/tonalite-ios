@@ -19,6 +19,35 @@ import Testing
     #expect(item?["in_s"] as? Double == 1.5 && item?["id"] == nil, "the phone's own id is not saved")
 }
 
+@Test func theFrameTakesAShapeAndTheEncodingReadsBackWithItsDefaults() throws {
+    // A project from the web has the phone's defaults: HLG, HEVC, AAC at 48 kHz, clips fitted.
+    let web = try JSONDecoder().decode(Project.self, from: Data(#"{"id":"p1","name":"W"}"#.utf8))
+    #expect(web.encoding == Encoding() && web.shape == .landscape && web.ratioLabel == "16:9")
+    var p = Project.create(name: "Shapes")
+    (p.width, p.height) = Project.frame(.openGate, longEdge: 4216, current: (p.width, p.height))
+    #expect(p.width == 4216 && p.height == 3016 && p.shape == .openGate && p.ratioLabel == "1.40:1")
+    (p.width, p.height) = Project.frame(.portrait, longEdge: 3840, current: (p.width, p.height))
+    #expect(p.width == 2160 && p.height == 3840 && p.shape == .portrait && p.longEdge == 3840)
+    (p.width, p.height) = Project.frame(.square, longEdge: 1081, current: (p.width, p.height))
+    #expect(p.width == 1080 && p.height == 1080 && p.shape == .square)
+    (p.width, p.height) = Project.frame(.custom, longEdge: 0, current: (2001, 1000))
+    #expect(p.width == 2000 && p.height == 1000 && p.shape == .custom && p.ratioLabel == "2:1")
+    p.encoding = Encoding(colour: .pq, video: .proRes422HQ, videoMbps: 0, audio: .pcm, sampleRate: 96000, audioKbps: 256, fill: true)
+    let json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(p)) as? [String: Any]
+    #expect(json?["colour_space"] as? String == "rec2100-pq" && json?["video_codec"] as? String == "prores-422-hq"
+            && json?["audio_sample_rate"] as? Int == 96000 && json?["fill"] as? Bool == true)
+    let back = try JSONDecoder().decode(Project.self, from: JSONEncoder().encode(p))
+    #expect(back.encoding == p.encoding)
+    // H.264 is 8-bit: no HDR with it.
+    p.encoding = Encoding(colour: .hlg, video: .h264)
+    #expect(throws: Project.Problem.eightBitHDR) { try p.validate(durations: [:]) }
+    p.encoding.colour = .sdr
+    #expect(throws: Never.self) { try p.validate(durations: [:]) }
+    // The automatic bit rate: 4K at 60 in HEVC is about 50 Mb/s.
+    #expect(Encoding.automaticMbps(width: 3840, height: 2160, fps: 60, codec: .hevc) == 50)
+    #expect(Encoding(videoMbps: 80).mbps(width: 3840, height: 2160, fps: 60) == 80)
+}
+
 @Test func aGradeTravelsWithItsClip() throws {
     var p = Project.create(name: "  Graded  ")
     #expect(p.name == "Graded" && Project.isID(p.id))

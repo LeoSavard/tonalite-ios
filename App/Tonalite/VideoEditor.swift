@@ -51,6 +51,24 @@ final class VideoModel {
         save()
     }
 
+    /// A change to the timeline's settings (TimelineSettingsView), saved; the viewer shows the storyline again in
+    /// the new frame and colour.
+    func update(_ change: (inout Project) -> Void) {
+        let before = project
+        change(&project)
+        guard project != before else { return }
+        save()
+        Task {
+            if let i = selected { await select(i) } else if player.currentItem != nil { await show(project, at: playhead) }
+        }
+    }
+
+    /// What the storyline is: its length, rate, colour and codec.
+    var summary: String {
+        let p = project
+        return "\(Self.time(p.duration)) · \(p.width)×\(p.height) · \(p.fps.formatted()) fps · \(p.encoding.colour.short) · \(p.encoding.video.short)"
+    }
+
     // MARK: The viewer
 
     /// A clip of the storyline in the viewer: the whole clip, as edited, at its in point, so that its in and out can
@@ -145,7 +163,7 @@ final class VideoModel {
             let name = FootagePathName.cleaned(project.name) + "-" + f.string(from: Date()) + ".mov"
             let out = exportsFolder.appendingPathComponent(name)
             exporting = 0
-            try await s.export(to: out) { p in Task { @MainActor in self.exporting = p } }
+            try await s.export(to: out, project: project) { p in Task { @MainActor in self.exporting = p } }
             exporting = nil
             loadExports()
         } catch {
@@ -204,6 +222,7 @@ struct VideoEditorView: View {
     @State private var newName = ""
     @State private var deleting = false
     @State private var pickingClips = false
+    @State private var settings = false
     @State private var sharing: URL?
     @State private var playing: URL?
     @State private var library = VideoLibrary.shared
@@ -233,6 +252,8 @@ struct VideoEditorView: View {
                 Menu {
                     Button("Rename", systemImage: "pencil") { newName = model.project.name; naming = true }
                         .accessibilityIdentifier("video.rename")
+                    Button("Settings", systemImage: "slider.horizontal.3") { settings = true }
+                        .accessibilityIdentifier("video.settings")
                     Button("Delete this timeline", systemImage: "trash", role: .destructive) { deleting = true }
                         .accessibilityIdentifier("video.delete")
                 } label: {
@@ -258,6 +279,9 @@ struct VideoEditorView: View {
         .alert("Can’t do that", isPresented: Binding(get: { model.problem != nil }, set: { if !$0 { model.problem = nil } })) {
             Button("OK", role: .cancel) {}
         } message: { Text(model.problem ?? "") }
+        .sheet(isPresented: $settings) {
+            TimelineSettingsView(model: model)
+        }
         .sheet(isPresented: $pickingClips) {
             ClipPicker(inStoryline: model.project.items.map(\.key)) { keys in model.add(keys) }
         }
@@ -330,7 +354,7 @@ struct VideoEditorView: View {
                 let p = model.project
                 Text("Storyline").font(.headline).foregroundStyle(Color.fg)
                 if !p.items.isEmpty {
-                    Text("· \(VideoModel.time(p.duration)) · \(p.fps.formatted()) fps HLG").font(.footnote).foregroundStyle(Color.fg2)
+                    Text("· \(model.summary)").font(.footnote).foregroundStyle(Color.fg2).lineLimit(1).minimumScaleFactor(0.7)
                 }
                 Spacer()
                 Button { Task { await model.playAll() } } label: { Text("▶ Play").fixedSize().padding(.horizontal, 8) }

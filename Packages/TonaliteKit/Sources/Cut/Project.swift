@@ -20,6 +20,10 @@ public struct Project: Codable, Equatable, Sendable {
     public var items: [Item] = []
     /// Milliseconds since 1970, when last saved.
     public var updated: UInt64 = 0
+    /// The phone's own (the owner, 2026-12-15: "a specific colour space and encoding for both video and audio"):
+    /// how the export is written, and how a clip of another shape meets the frame. Flat fields the server's reader
+    /// ignores; its own export stays HLG HEVC.
+    public var encoding = Encoding()
 
     public struct Item: Codable, Equatable, Sendable, Identifiable {
         /// The clip: a key of the library it came from (the server's, or the phone's own: `Bin`).
@@ -49,6 +53,8 @@ public struct Project: Codable, Equatable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case id, name, width, height, fpsNum = "fps_num", fpsDen = "fps_den", items, updated
+        case colourSpace = "colour_space", videoCodec = "video_codec", videoMbps = "video_mbps"
+        case audioCodec = "audio_codec", audioSampleRate = "audio_sample_rate", audioKbps = "audio_kbps", fill
     }
 
     public init(id: String, name: String) {
@@ -66,6 +72,34 @@ public struct Project: Codable, Equatable, Sendable {
         fpsDen = try c.decodeIfPresent(Int.self, forKey: .fpsDen) ?? 1
         items = try c.decodeIfPresent([Item].self, forKey: .items) ?? []
         updated = try c.decodeIfPresent(UInt64.self, forKey: .updated) ?? 0
+        let d = Encoding()
+        encoding = Encoding(
+            colour: try c.decodeIfPresent(ColourSpace.self, forKey: .colourSpace) ?? d.colour,
+            video: try c.decodeIfPresent(VideoCodec.self, forKey: .videoCodec) ?? d.video,
+            videoMbps: try c.decodeIfPresent(Int.self, forKey: .videoMbps) ?? d.videoMbps,
+            audio: try c.decodeIfPresent(AudioCodec.self, forKey: .audioCodec) ?? d.audio,
+            sampleRate: try c.decodeIfPresent(Int.self, forKey: .audioSampleRate) ?? d.sampleRate,
+            audioKbps: try c.decodeIfPresent(Int.self, forKey: .audioKbps) ?? d.audioKbps,
+            fill: try c.decodeIfPresent(Bool.self, forKey: .fill) ?? d.fill)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(name, forKey: .name)
+        try c.encode(width, forKey: .width)
+        try c.encode(height, forKey: .height)
+        try c.encode(fpsNum, forKey: .fpsNum)
+        try c.encode(fpsDen, forKey: .fpsDen)
+        try c.encode(items, forKey: .items)
+        try c.encode(updated, forKey: .updated)
+        try c.encode(encoding.colour, forKey: .colourSpace)
+        try c.encode(encoding.video, forKey: .videoCodec)
+        try c.encode(encoding.videoMbps, forKey: .videoMbps)
+        try c.encode(encoding.audio, forKey: .audioCodec)
+        try c.encode(encoding.sampleRate, forKey: .audioSampleRate)
+        try c.encode(encoding.audioKbps, forKey: .audioKbps)
+        try c.encode(encoding.fill, forKey: .fill)
     }
 
     /// A new project, named as the web names one: trimmed, at most 80 characters, "Untitled" if empty.
@@ -110,6 +144,7 @@ public struct Project: Codable, Equatable, Sendable {
 
     public enum Problem: Error, Equatable, CustomStringConvertible {
         case width, height, frameRate
+        case eightBitHDR
         case noClip(item: Int)
         case cut(item: Int, clipDuration: Double)
 
@@ -118,6 +153,7 @@ public struct Project: Codable, Equatable, Sendable {
             case .width: "width"
             case .height: "height"
             case .frameRate: "frame rate"
+            case .eightBitHDR: "H.264 is 8-bit: with it, choose Rec. 709"
             case .noClip(let i): "item \(i): no such clip"
             case .cut(let i, let d): String(format: "item %d: in and out must lie in the clip (%.3f s)", i, d)
             }
@@ -129,6 +165,7 @@ public struct Project: Codable, Equatable, Sendable {
         guard width % 2 == 0, (16...8192).contains(width) else { throw Problem.width }
         guard height % 2 == 0, (16...8192).contains(height) else { throw Problem.height }
         guard fpsNum > 0, fpsDen > 0, fpsNum / fpsDen <= 240 else { throw Problem.frameRate }
+        guard !(encoding.video.bits == 8 && encoding.colour.isHDR) else { throw Problem.eightBitHDR }
         for (i, it) in items.enumerated() {
             guard let d = durations[it.key] else { throw Problem.noClip(item: i) }
             guard it.inS >= 0, it.outS > it.inS, it.outS <= d + 0.05 else { throw Problem.cut(item: i, clipDuration: d) }
@@ -180,6 +217,186 @@ public struct Project: Codable, Equatable, Sendable {
 }
 
 /// The projects, a JSON file each, in a folder (the phone's Documents/Projects).
+// MARK: The frame's shape
+
+extension Project {
+    /// The frame of Tonalité's camera at its open gate (the owner's takes: 4216 × 3016), for a timeline with no clip
+    /// yet to take the shape from.
+    public static let cameraFrame = (width: 4216, height: 3016)
+
+    /// A shape for the frame (the owner, 2026-12-15: "the open gate ratio, landscape and portrait 16:9, 1:1, or
+    /// just a custom aspect ratio"). Not stored: read from the width and height, with the camera's frame to tell
+    /// the open gate.
+    public enum Shape: String, CaseIterable, Sendable {
+        case openGate, landscape, portrait, square, custom
+
+        public var label: String {
+            switch self {
+            case .openGate: "Open gate"
+            case .landscape: "Landscape 16:9"
+            case .portrait: "Portrait 9:16"
+            case .square: "Square 1:1"
+            case .custom: "Custom"
+            }
+        }
+    }
+
+    /// The shape `width` × `height` is, against the open gate's frame.
+    public static func shape(width: Int, height: Int, openGate: (width: Int, height: Int) = cameraFrame) -> Shape {
+        guard width > 0, height > 0 else { return .custom }
+        let r = Double(width) / Double(height)
+        func near(_ x: Double) -> Bool { abs(r - x) < 0.005 }
+        if near(Double(openGate.width) / Double(openGate.height)) { return .openGate }
+        if near(16.0 / 9) { return .landscape }
+        if near(9.0 / 16) { return .portrait }
+        if near(1) { return .square }
+        return .custom
+    }
+
+    /// A frame of `shape` with its long edge `longEdge` pixels (the open gate's own ratio from `openGate`), both
+    /// sides even. A custom shape keeps the frame as it is.
+    public static func frame(_ shape: Shape, longEdge: Int, openGate: (width: Int, height: Int) = cameraFrame,
+                             current: (width: Int, height: Int)) -> (width: Int, height: Int) {
+        func even(_ x: Double) -> Int { max(16, Int((x / 2).rounded(.toNearestOrEven)) * 2) }
+        let long = even(Double(longEdge))
+        switch shape {
+        case .openGate: return (long, even(Double(long) * Double(openGate.height) / Double(openGate.width)))
+        case .landscape: return (long, even(Double(long) * 9 / 16))
+        case .portrait: return (even(Double(long) * 9 / 16), long)
+        case .square: return (long, long)
+        case .custom: return (even(Double(current.width)), even(Double(current.height)))
+        }
+    }
+
+    public var shape: Shape { Self.shape(width: width, height: height) }
+    public var longEdge: Int { max(width, height) }
+    /// The frame's ratio as words: "16:9", "4:3", "1.40:1".
+    public var ratioLabel: String {
+        func gcd(_ a: Int, _ b: Int) -> Int { b == 0 ? a : gcd(b, a % b) }
+        let g = max(1, gcd(width, height))
+        let (a, b) = (width / g, height / g)
+        return a <= 32 && b <= 32 ? "\(a):\(b)" : String(format: "%.2f:1", Double(width) / Double(height))
+    }
+
+    /// The frame rates offered.
+    public static let frameRates = [24, 25, 30, 48, 50, 60, 120]
+}
+
+// MARK: The export's encoding
+
+/// The colour the storyline is composed in and the export is tagged with. The grade renders for its headroom:
+/// HLG and PQ for a 1000 cd/m² screen over reference white at 203 (ITU-R BT.2408), Rec. 709 with none.
+public enum ColourSpace: String, Codable, CaseIterable, Sendable {
+    case hlg = "rec2100-hlg"
+    case pq = "rec2100-pq"
+    case sdr = "rec709"
+
+    public var label: String {
+        switch self {
+        case .hlg: "Rec. 2100 HLG"
+        case .pq: "Rec. 2100 PQ"
+        case .sdr: "Rec. 709 (SDR)"
+        }
+    }
+
+    public var short: String {
+        switch self {
+        case .hlg: "HLG"
+        case .pq: "PQ"
+        case .sdr: "SDR"
+        }
+    }
+
+    public var isHDR: Bool { self != .sdr }
+    /// What the screen holds above reference white, as the grade develops for it.
+    public var headroom: Double { isHDR ? 1000.0 / 203.0 : 1 }
+}
+
+public enum VideoCodec: String, Codable, CaseIterable, Sendable {
+    case hevc
+    case h264
+    case proRes422 = "prores-422"
+    case proRes422HQ = "prores-422-hq"
+    case proRes4444 = "prores-4444"
+
+    public var label: String {
+        switch self {
+        case .hevc: "HEVC (10-bit)"
+        case .h264: "H.264 (8-bit)"
+        case .proRes422: "ProRes 422"
+        case .proRes422HQ: "ProRes 422 HQ"
+        case .proRes4444: "ProRes 4444"
+        }
+    }
+
+    public var short: String {
+        switch self {
+        case .hevc: "HEVC"
+        case .h264: "H.264"
+        case .proRes422: "ProRes 422"
+        case .proRes422HQ: "ProRes 422 HQ"
+        case .proRes4444: "ProRes 4444"
+        }
+    }
+
+    public var bits: Int { self == .h264 ? 8 : self == .proRes4444 ? 12 : 10 }
+    /// Whether the bit rate is chosen (ProRes has its own).
+    public var hasBitRate: Bool { self == .hevc || self == .h264 }
+}
+
+public enum AudioCodec: String, Codable, CaseIterable, Sendable {
+    case aac
+    case pcm
+
+    public var label: String {
+        switch self {
+        case .aac: "AAC"
+        case .pcm: "Linear PCM (24-bit)"
+        }
+    }
+}
+
+/// How a timeline's export is written, and how its clips meet its frame.
+public struct Encoding: Codable, Equatable, Sendable {
+    public var colour: ColourSpace = .hlg
+    public var video: VideoCodec = .hevc
+    /// Megabits a second for HEVC and H.264; 0 is automatic (`automaticMbps`).
+    public var videoMbps = 0
+    public var audio: AudioCodec = .aac
+    public var sampleRate = 48000
+    /// Kilobits a second for AAC.
+    public var audioKbps = 256
+    /// A clip of another shape fills the frame, cropped about its middle, instead of fitting into it with black
+    /// around.
+    public var fill = false
+
+    public init(colour: ColourSpace = .hlg, video: VideoCodec = .hevc, videoMbps: Int = 0, audio: AudioCodec = .aac,
+                sampleRate: Int = 48000, audioKbps: Int = 256, fill: Bool = false) {
+        self.colour = colour
+        self.video = video
+        self.videoMbps = videoMbps
+        self.audio = audio
+        self.sampleRate = sampleRate
+        self.audioKbps = audioKbps
+        self.fill = fill
+    }
+
+    public static let sampleRates = [44100, 48000, 96000]
+    public static let audioKbpsChoices = [128, 192, 256, 320]
+    public static let videoMbpsChoices = [10, 20, 35, 50, 80, 120, 200]
+
+    /// The bit rate when none is chosen: about a tenth of a bit a pixel a frame for HEVC (4K at 60: 50 Mb/s, as the
+    /// iPhone records), half as much again for H.264.
+    public static func automaticMbps(width: Int, height: Int, fps: Double, codec: VideoCodec) -> Int {
+        let perPixel = codec == .h264 ? 0.15 : 0.1
+        return max(2, Int((Double(width * height) * fps * perPixel / 1e6).rounded()))
+    }
+
+    public func mbps(width: Int, height: Int, fps: Double) -> Int {
+        videoMbps > 0 ? videoMbps : Self.automaticMbps(width: width, height: height, fps: fps, codec: video)
+    }
+}
+
 public struct ProjectStore: Sendable {
     public let folder: URL
 

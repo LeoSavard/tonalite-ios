@@ -31,15 +31,20 @@ public final class GradeInstruction: NSObject, AVVideoCompositionInstructionProt
     /// time in the stretch plus that.
     public let steady: Steadying?
     public let clipStart: Double
+    /// The colour the frame is written in (the project's), and whether a clip of another shape fills the frame.
+    public let colour: ColourSpace
+    public let fill: Bool
 
     public init(timeRange: CMTimeRange, track: CMPersistentTrackID, recipe: EditRecipe?, transform: CGAffineTransform? = nil,
-                steady: Steadying? = nil, clipStart: Double = 0) {
+                steady: Steadying? = nil, clipStart: Double = 0, colour: ColourSpace = .hlg, fill: Bool = false) {
         self.timeRange = timeRange
         self.track = track
         self.recipe = recipe
         self.transform = transform
         self.steady = steady
         self.clipStart = clipStart
+        self.colour = colour
+        self.fill = fill
         // Every frame through the compositor, graded or not: it also fits the clip into the project's frame.
         requiredSourceTrackIDs = [NSNumber(value: track)]
         passthroughTrackID = kCMPersistentTrackID_Invalid
@@ -59,6 +64,25 @@ public final class FrameGrader: @unchecked Sendable {
     private let lock = NSLock()
     private let linear = CGColorSpace(name: CGColorSpace.extendedLinearITUR_2020)!
     public let hlg = CGColorSpace(name: CGColorSpace.itur_2100_HLG)!
+
+    /// Core Image's space for a colour, with 1 in the working space at reference white: HLG's code 0.75, PQ's 0.58
+    /// (203 cd/m²), Rec. 709's 1 (measured on the Mac, 2026-12-15).
+    public static func colorSpace(_ colour: ColourSpace) -> CGColorSpace {
+        switch colour {
+        case .hlg: CGColorSpace(name: CGColorSpace.itur_2100_HLG)!
+        case .pq: CGColorSpace(name: CGColorSpace.itur_2100_PQ)!
+        case .sdr: CGColorSpace(name: CGColorSpace.itur_709)!
+        }
+    }
+
+    /// The tags a frame and a file carry for a colour (primaries, transfer, matrix).
+    public static func tags(_ colour: ColourSpace) -> (primaries: CFString, transfer: CFString, matrix: CFString) {
+        switch colour {
+        case .hlg: (kCVImageBufferColorPrimaries_ITU_R_2020, kCVImageBufferTransferFunction_ITU_R_2100_HLG, kCVImageBufferYCbCrMatrix_ITU_R_2020)
+        case .pq: (kCVImageBufferColorPrimaries_ITU_R_2020, kCVImageBufferTransferFunction_SMPTE_ST_2084_PQ, kCVImageBufferYCbCrMatrix_ITU_R_2020)
+        case .sdr: (kCVImageBufferColorPrimaries_ITU_R_709_2, kCVImageBufferTransferFunction_ITU_R_709_2, kCVImageBufferYCbCrMatrix_ITU_R_709_2)
+        }
+    }
 
     public init(gpu: GPU) throws {
         self.gpu = gpu
@@ -93,14 +117,14 @@ public final class FrameGrader: @unchecked Sendable {
 
     /// `frame` developed with `recipe` for `headroom` into `buffer`, as HLG: the compositor's frame, through the
     /// kept textures, under the lock from the first render to the last.
-    public func grade(_ frame: CIImage, recipe: EditRecipe, headroom: Double = FrameGrader.hlgHeadroom, into buffer: CVPixelBuffer) throws {
+    public func grade(_ frame: CIImage, recipe: EditRecipe, colour: ColourSpace = .hlg, fill: Bool = false, into buffer: CVPixelBuffer) throws {
         lock.lock()
         defer { lock.unlock() }
         try autoreleasepool {
             let extent = frame.extent.integral
             let (source, out) = try textures(Int(extent.width), Int(extent.height))
-            let image = try develop(frame, recipe: recipe, headroom: headroom, source: source, out: out)
-            write(image, to: buffer)
+            let image = try develop(frame, recipe: recipe, headroom: colour.headroom, source: source, out: out)
+            write(image, to: buffer, colour: colour, fill: fill)
         }
     }
 
@@ -140,18 +164,23 @@ public final class FrameGrader: @unchecked Sendable {
         return image.oriented(.downMirrored)
     }
 
-    public func write(_ image: CIImage, to buffer: CVPixelBuffer) {
+    /// The image into the frame, fitted (black around where the shapes differ) or filling it (cropped about its
+    /// middle), written in `colour`.
+    public func write(_ image: CIImage, to buffer: CVPixelBuffer, colour: ColourSpace = .hlg, fill: Bool = false) {
         let bw = CGFloat(CVPixelBufferGetWidth(buffer)), bh = CGFloat(CVPixelBufferGetHeight(buffer))
         let e = image.extent
-        let scale = min(bw / e.width, bh / e.height)
+        let scale = fill ? max(bw / e.width, bh / e.height) : min(bw / e.width, bh / e.height)
+        let frame = CGRect(x: 0, y: 0, width: bw, height: bh)
         let fitted = image.transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY)
             .concatenating(CGAffineTransform(scaleX: scale, y: scale))
             .concatenating(CGAffineTransform(translationX: (bw - e.width * scale) / 2, y: (bh - e.height * scale) / 2)))
-        let framed = fitted.composited(over: CIImage(color: .black).cropped(to: CGRect(x: 0, y: 0, width: bw, height: bh)))
-        CVBufferSetAttachment(buffer, kCVImageBufferColorPrimariesKey, kCVImageBufferColorPrimaries_ITU_R_2020, .shouldPropagate)
-        CVBufferSetAttachment(buffer, kCVImageBufferTransferFunctionKey, kCVImageBufferTransferFunction_ITU_R_2100_HLG, .shouldPropagate)
-        CVBufferSetAttachment(buffer, kCVImageBufferYCbCrMatrixKey, kCVImageBufferYCbCrMatrix_ITU_R_2020, .shouldPropagate)
-        context.render(framed, to: buffer, bounds: CGRect(x: 0, y: 0, width: bw, height: bh), colorSpace: hlg)
+            .cropped(to: frame)
+        let framed = fitted.composited(over: CIImage(color: .black).cropped(to: frame))
+        let tags = Self.tags(colour)
+        CVBufferSetAttachment(buffer, kCVImageBufferColorPrimariesKey, tags.primaries, .shouldPropagate)
+        CVBufferSetAttachment(buffer, kCVImageBufferTransferFunctionKey, tags.transfer, .shouldPropagate)
+        CVBufferSetAttachment(buffer, kCVImageBufferYCbCrMatrixKey, tags.matrix, .shouldPropagate)
+        context.render(framed, to: buffer, bounds: frame, colorSpace: Self.colorSpace(colour))
     }
 }
 
@@ -209,9 +238,9 @@ public final class GradeCompositor: NSObject, AVVideoCompositing, @unchecked Sen
                     image = image.transformed(by: Self.coreImage(turn, height: image.extent.height))
                 }
                 if let recipe = instruction.recipe {
-                    try grader.grade(image, recipe: recipe, into: out)
+                    try grader.grade(image, recipe: recipe, colour: instruction.colour, fill: instruction.fill, into: out)
                 } else {
-                    grader.write(image, to: out)
+                    grader.write(image, to: out, colour: instruction.colour, fill: instruction.fill)
                 }
                 if Self.diary { Self.note("written") }
                 request.finish(withComposedVideoFrame: out)

@@ -156,12 +156,41 @@ a frame (two 102 MB at 4216 × 3016), not returned before the next frame's. Now 
 `FrameGrader.grade(_:recipe:into:)`, which keeps the two textures between frames while the size holds and drains
 each frame's objects, and the frame is scaled to the output first (the viewer renders at half size).
 
+## The timeline's settings
+
+The owner (2026-12-15): "The timelines need to have a configuration menu so that I can create videos in the open gate
+ratio, landscape and portrait 16:9, 1:1, or just a custom aspect ratio, and a specific colour space and encoding for
+both video and audio." **Settings** in the timeline's menu (`App/Tonalite/TimelineSettingsView.swift`; Cut's
+`Project.Shape` and `Encoding`), saved with the project as flat fields the web's reader ignores:
+
+- **Frame**: the shape (Open gate, the camera's own frame, 4216 × 3016; Landscape 16:9; Portrait 9:16; Square 1:1;
+  Custom, a width and a height typed in, made even) and the long edge (the camera's 4216, 4K, 2560, HD, 1280); the
+  frame rate (24 to 120); and how a clip of another shape meets the frame: fitted with black around (the web's way)
+  or filling it, cropped about its middle (`fill`).
+- **Picture**: the colour the storyline is composed in and the export is tagged with (`colour_space`: Rec. 2100 HLG,
+  the camera's own and the default; Rec. 2100 PQ; Rec. 709 SDR), the codec (`video_codec`: HEVC 10-bit, H.264 8-bit,
+  ProRes 422, 422 HQ, 4444) and, for HEVC and H.264, the bit rate (`video_mbps`; automatic is about a tenth of a bit
+  a pixel a frame, 50 Mb/s for 4K at 60, as the iPhone records; half as much again for H.264). H.264 with an HDR
+  colour is refused (`Project.Problem.eightBitHDR`): it is 8-bit.
+- **Sound**: AAC or linear PCM 24-bit (`audio_codec`), the sample rate (44.1, 48, 96 kHz) and AAC's bit rate.
+
+The grade renders for the colour's headroom: 1000 cd/m² over reference white at 203 for HLG and PQ (BT.2408), none
+for Rec. 709. Core Image places the working space's 1 at reference white in all three (HLG's code 0.75, PQ's 0.58,
+Rec. 709's 1; measured on the Mac, 2026-12-15), so the develop is the same and only the encoding differs. The
+storyline's header reads the settings back: "0:14.00 · 3840×2160 · 60 fps · HLG · HEVC". A project rendered on your
+server (`ServerJobs`) is still the server's HLG HEVC: it reads the frame and the rate, not the phone's encoding.
+
 ## Export
 
 `Export/StorylineComposition.swift`: the clips cut by their in and out points one after another, each frame fitted
-into the project's frame (letterboxed where the shapes differ) at the project's rate, through the grade, into an HEVC
-movie tagged HLG (Rec. 2020), the sound in AAC, as the web's export conforms its clips (`segment_args`). Exports go to
-Documents/Exports.
+into the project's frame (letterboxed where the shapes differ, or cropped to fill it) at the project's rate, through
+the grade, into a movie as the timeline's settings say, as the web's export conforms its clips (`segment_args`).
+The export reads the composition sample by sample and writes it with an asset writer (`export(to:project:)`): the
+picture through `AVAssetReaderVideoCompositionOutput` (10-bit 4:2:0 for HEVC and ProRes, 8-bit for H.264) into the
+chosen codec with the colour's tags, the sound through `AVAssetReaderAudioMixOutput` (the levels mixed, resampled
+to the project's rate) into AAC or PCM. An export session's preset would fix both codecs at once. Exports go to
+Documents/Exports. The Mac's `StorylineTests` export a square frame from a 16:9 grey clip in Rec. 709 H.264, PQ HEVC
+and HLG ProRes 422 with PCM at 96 kHz, filled and fitted, and check the file's size, tags, codec and grey.
 
 ## Open questions for the owner
 
