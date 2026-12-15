@@ -21,6 +21,7 @@ struct ToolPanel: View {
             case .grading: GradingPanel(model: model)
             case .film: MonoPanel(model: model)
             case .history: HistoryPanel(model: model)
+            case .lens: LensPanel(model: model)
             case .light, .presence, .whiteBalance, .detail:
                 if tool == .light, model.carriesToneMap { CameraToneMapRow(model: model) }
                 ForEach(tool.sliders(developed: model.isDeveloped)) { SliderRow(model: model, adjustment: $0) }
@@ -53,6 +54,60 @@ private struct CameraToneMapRow: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel("ProRAW tone map")
         .padding(.vertical, 6)
+    }
+}
+
+// MARK: Lens
+
+/// Lens correction from the file's own profile, and the defringe, as the web's Lens section offers them
+/// (web/src/lib/ui/sections/LensSection.svelte): On and Off, then a strength for each curve the profile has.
+struct LensPanel: View {
+    let model: EditorModel
+
+    var body: some View {
+        let on = model.recipe.lens != nil
+        if let profile = model.lensProfile {
+            Wrap {
+                Text("Lens correction").font(.subheadline).foregroundStyle(Color.fg2)
+                ForEach([false, true], id: \.self) { value in
+                    Button(value ? "On" : "Off") { model.setLens(value) }
+                        .chip(pressed: on == value)
+                        .accessibilityAddTraits(on == value ? .isSelected : [])
+                        .accessibilityIdentifier(value ? "lens.on" : "lens.off")
+                }
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Lens correction")
+            .padding(.vertical, 6)
+            Caption(text: profile.label)
+            if on {
+                if profile.distortion != nil { SliderRow(model: model, adjustment: .lensDistortion) }
+                if profile.hasChromatic { SliderRow(model: model, adjustment: .lensChromatic) }
+                if profile.vignetting != nil { SliderRow(model: model, adjustment: .lensVignetting) }
+                Caption(text: "100 % is the profile's correction; the frame is zoomed just enough to keep its edges filled.")
+                    .padding(.top, 6)
+            } else if profile.required {
+                Caption(text: "This lens is made to be corrected in software: uncorrected, the frame shows distortion the camera never let anyone see.")
+            }
+        } else if model.isDeveloped {
+            Caption(text: "A JPEG, HEIC or other developed file was corrected by its camera. Lens correction is for RAW files with their own profile.")
+        } else {
+            Caption(text: "No lens profile in this file. The phone reads a DNG's own corrections; Sony's and Fujifilm's tables and the lensfun database are on the server.")
+        }
+        SectionLabel(text: "Defringe")
+        let d = model.recipe.defringe ?? Defringe()
+        SliderRow(model: model, adjustment: .defringePurple)
+        if d.purple > 0 {
+            SliderRow(model: model, adjustment: .defringeHue("defringe-purple-from", "Purple from", \.purpleHue[0], defaultValue: 280))
+            SliderRow(model: model, adjustment: .defringeHue("defringe-purple-to", "Purple to", \.purpleHue[1], defaultValue: 345))
+        }
+        SliderRow(model: model, adjustment: .defringeGreen)
+        if d.green > 0 {
+            SliderRow(model: model, adjustment: .defringeHue("defringe-green-from", "Green from", \.greenHue[0], defaultValue: 120))
+            SliderRow(model: model, adjustment: .defringeHue("defringe-green-to", "Green to", \.greenHue[1], defaultValue: 165))
+        }
+        Caption(text: "A fringe is a purple or green edge where bright meets dark. Its hues are taken toward grey beside such edges only; a purple or green thing away from an edge keeps its colour.")
+            .padding(.top, 6)
     }
 }
 

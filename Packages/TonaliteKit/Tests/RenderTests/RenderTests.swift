@@ -237,15 +237,73 @@ struct RenderTests {
         }
     }
 
+    @Test("Lens correction: the remap and the defringe match their references", arguments: [
+        EvidenceCatalog.lensRemap, EvidenceCatalog.lensDefringe,
+    ])
+    func lens(evidenceCase: EvidenceCase) throws {
+        let gpu = try GPU()
+        let kernel = try LensKernel(gpu: gpu)
+        let width = evidenceCase.width!, height = evidenceCase.count / width
+        try run(evidenceCase) { input in
+            if evidenceCase.name == EvidenceCatalog.lensRemap.name {
+                return try Self.throughTextures(gpu, input, width: width) { commands, source, destination in
+                    kernel.encodeRemap(into: commands, source: source, destination: destination, params: EvidenceCatalog.lensParams(width: width, height: height))
+                }
+            }
+            let scene = EvidenceCatalog.defringeScene(input, width: width)
+            return try Self.throughTextures(gpu, scene, width: width) { commands, source, destination in
+                kernel.encodeDefringe(into: commands, source: source, destination: destination, defringe: EvidenceCatalog.lensDefringeSettings, longEdge: 4000)
+            }
+        }
+    }
+
+    @Test("Lens correction: a tile remapped from a crop with offsets matches the whole frame's rectangle")
+    func lensTile() throws {
+        let gpu = try GPU()
+        let kernel = try LensKernel(gpu: gpu)
+        let (w, h) = (160, 120)
+        var scene = [Float](repeating: 0, count: w * h * 3)
+        for y in 0..<h { for x in 0..<w {
+            scene[3 * (y * w + x)] = Float(sin(Double(x) * 0.07) * 0.4 + 0.5)
+            scene[3 * (y * w + x) + 1] = Float(cos(Double(y) * 0.05) * 0.4 + 0.5)
+            scene[3 * (y * w + x) + 2] = Float(sin(Double(x + y) * 0.03) * 0.4 + 0.5)
+        } }
+        let params = EvidenceCatalog.lensParams(width: w, height: h)
+        let whole = LensModel.remap(rgb: scene, inWidth: w, inHeight: h, params: params, outWidth: w, outHeight: h)
+        let tile = (x: 96, y: 60, w: 48, h: 40)
+        let sb = params.sourceBounds(x: Double(tile.x), y: Double(tile.y), width: Double(tile.w), height: Double(tile.h))
+        let (cx, cy) = (max(Int(sb.x0.rounded(.down)) - 3, 0), max(Int(sb.y0.rounded(.down)) - 3, 0))
+        let (cw, ch) = (min(Int(sb.x1.rounded(.up)) + 3, w) - cx, min(Int(sb.y1.rounded(.up)) + 3, h) - cy)
+        var crop = [Float](repeating: 0, count: cw * ch * 3)
+        for y in 0..<ch { for x in 0..<cw { for c in 0..<3 { crop[3 * (y * cw + x) + c] = scene[3 * ((cy + y) * w + cx + x) + c] } } }
+        let placed = LensModel.Params(
+            LensModel.effective(EvidenceCatalog.lensProfile, Lens(), aspect: Double(w) / Double(h)), center: EvidenceCatalog.lensProfile.center,
+            frame: SIMD2(w, h), outOffset: SIMD2(Double(tile.x), Double(tile.y)), inOffset: SIMD2(Double(cx), Double(cy)))
+        let got = try Self.throughTextures(gpu, crop, width: cw, output: (tile.w, tile.h)) { commands, source, destination in
+            kernel.encodeRemap(into: commands, source: source, destination: destination, params: placed)
+        }
+        var worst = 0.0
+        for y in 0..<tile.h { for x in 0..<tile.w {
+            let a = whole[(tile.y + y) * w + tile.x + x]
+            let b = SIMD3(Double(got[3 * (y * tile.w + x)]), Double(got[3 * (y * tile.w + x) + 1]), Double(got[3 * (y * tile.w + x) + 2]))
+            worst = max(worst, abs(a.x - b.x), abs(a.y - b.y), abs(a.z - b.z))
+        } }
+        #expect(worst < 2e-3, "tile against whole: \(worst)")
+    }
+
     /// Puts RGB triples in a texture `width` pixels across (one row by default), runs `encode` from it into another,
     /// and reads that back.
     static func throughTextures(
-        _ gpu: GPU, _ rgb: [Float], width rowWidth: Int? = nil, encode: (MTLCommandBuffer, MTLTexture, MTLTexture) -> Void
+        _ gpu: GPU, _ rgb: [Float], width rowWidth: Int? = nil, output: (width: Int, height: Int)? = nil,
+        encode: (MTLCommandBuffer, MTLTexture, MTLTexture) -> Void
     ) throws -> [Float] {
         let count = rgb.count / 3
         let width = rowWidth ?? count, height = count / width
+        // The destination is the source's size unless `output` says otherwise (a tile from a crop).
+        let (outWidth, outHeight) = output ?? (width, height)
+        let outCount = outWidth * outHeight
         // RGBA32Float textures: the kernels read and write them as floats, as they do rgba16Float.
-        func texture() throws -> MTLTexture {
+        func texture(_ width: Int = width, _ height: Int = height) throws -> MTLTexture {
             let d = MTLTextureDescriptor.texture2DDescriptor(
                 pixelFormat: .rgba32Float, width: width, height: height, mipmapped: false)
             d.usage = [.shaderRead, .shaderWrite]
@@ -256,7 +314,7 @@ struct RenderTests {
             return t
         }
         let source = try texture()
-        let destination = try texture()
+        let destination = try texture(outWidth, outHeight)
         var rgba = [Float](repeating: 1, count: count * 4)
         for i in 0..<count {
             for c in 0..<3 { rgba[4 * i + c] = rgb[3 * i + c] }
@@ -271,11 +329,11 @@ struct RenderTests {
         }
         commands.commit()
         commands.waitUntilCompleted()
-        var out = [Float](repeating: 0, count: count * 4)
+        var out = [Float](repeating: 0, count: outCount * 4)
         destination.getBytes(
-            &out, bytesPerRow: width * 16, from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0)
-        var result = [Float](repeating: 0, count: count * 3)
-        for i in 0..<count {
+            &out, bytesPerRow: outWidth * 16, from: MTLRegionMake2D(0, 0, outWidth, outHeight), mipmapLevel: 0)
+        var result = [Float](repeating: 0, count: outCount * 3)
+        for i in 0..<outCount {
             for c in 0..<3 { result[3 * i + c] = out[4 * i + c] }
         }
         return result

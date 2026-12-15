@@ -11,6 +11,7 @@
 import ColorScience
 import CoreImage
 import CoreImage.CIFilterBuiltins
+import Develop
 import Metal
 import ImageIO
 import Render
@@ -46,6 +47,9 @@ public struct DecodedImage: @unchecked Sendable {
     /// A loupe's tile (`decodeRegion`): where its first pixel sits in the upright photo at full resolution, and that
     /// photo's size, in pixels.
     public var placement: (origin: CGPoint, frame: CGSize)?
+    /// A loupe's tile decoded with a margin around it for the lens pass's reads (`decodeRegion`'s `reading`): the
+    /// tile itself within `texture`, its origin from the texture's first pixel (may fall outside it).
+    public var shown: (origin: CGPoint, size: CGSize)?
     /// Apple's semantic sky matte, when asked for and the file has one (iPhone photos): one channel, 1 the sky, a
     /// third of the photo's size each way, upright as `texture` is. `SkyMatteKernel` brings it to the texture's size.
     public var skyMatte: MTLTexture?
@@ -94,7 +98,12 @@ public final class ImageDecoder: @unchecked Sendable {
     /// Decodes a `size` × `size` square of `url` at full resolution, centred on `center` (0…1 across and down the
     /// upright image), moved inside the image where it would cross an edge: the loupe's tile. Core Image decodes only
     /// what the square needs. Its texture is the tile; the rest describes the whole photo.
-    public func decodeRegion(_ url: URL, center: CGPoint, size: Int, toneMap: Bool = false) throws -> DecodedImage {
+    /// `reading`, given the tile's rectangle and the photo's size (upright, top-left origin, pixels), names the
+    /// rectangle to decode instead: what a lens correction of the tile reads from. The texture is then that
+    /// rectangle (clipped to the photo) and `shown` places the tile within it.
+    public func decodeRegion(
+        _ url: URL, center: CGPoint, size: Int, toneMap: Bool = false, reading: ((CGRect, CGSize) -> CGRect)? = nil
+    ) throws -> DecodedImage {
         let (image, isRAW, fullSize, asShot, carries) = try Self.load(url, maxDimension: .greatestFiniteMagnitude, toneMap: toneMap)
         let extent = image.extent.integral
         let side = CGFloat(size)
@@ -104,10 +113,56 @@ public final class ImageDecoder: @unchecked Sendable {
         var y = extent.maxY - center.y * extent.height - h / 2
         x = min(max(x, extent.minX), extent.maxX - w).rounded()
         y = min(max(y, extent.minY), extent.maxY - h).rounded()
-        let tile = try render(image.cropped(to: CGRect(x: x, y: y, width: w, height: h)), label: "loupe")
+        let tileRect = CGRect(x: x - extent.minX, y: extent.maxY - (y + h), width: w, height: h)
+        var read = tileRect
+        var shown: (origin: CGPoint, size: CGSize)?
+        if let reading {
+            let asked = reading(tileRect, extent.size).integral.intersection(CGRect(origin: .zero, size: extent.size))
+            if !asked.isNull, asked.width >= 1, asked.height >= 1, asked != tileRect {
+                read = asked
+                shown = (CGPoint(x: tileRect.minX - asked.minX, y: tileRect.minY - asked.minY), tileRect.size)
+            }
+        }
+        let crop = CGRect(x: extent.minX + read.minX, y: extent.maxY - read.maxY, width: read.width, height: read.height)
+        let tile = try render(image.cropped(to: crop), label: "loupe")
         return DecodedImage(
             texture: tile, isRAW: isRAW, fullSize: fullSize, asShot: asShot, carriesToneMap: carries,
-            placement: (CGPoint(x: x - extent.minX, y: extent.maxY - (y + h)), extent.size))
+            placement: (read.origin, extent.size), shown: shown)
+    }
+
+    // MARK: The file's lens profile
+
+    /// The lens corrections a file carries, as a profile for the photo as the phone shows it (upright): a DNG's
+    /// WarpRectilinear and FixVignetteRadial opcodes (DNG 1.7 §7; the warp from OpcodeList3, the vignette from
+    /// either list), as Tonalité's server reads them. Nil for a file without them: other RAWs' tables (Sony's,
+    /// Fujifilm's, lensfun) are the server's.
+    public static func lensProfile(url: URL) -> LensProfile? {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        guard let head = try? handle.read(upToCount: 1 << 20), let tiff = LinearDNG.Tiff(Array(head)),
+              let ifd0At = tiff.u32(4), let ifd0 = tiff.ifd(at: ifd0At), ifd0[50706] != nil,  // DNGVersion
+              let mainAt = tiff.mainOffset(ifd0, ifd0At: ifd0At), let main = tiff.ifd(at: mainAt)
+        else { return nil }
+        func bytes(_ tag: Int) -> Data? {
+            guard let entry = tiff.bytesEntry(tag, at: mainAt), entry.offset >= 0, entry.count <= 1 << 20 else { return nil }
+            if entry.offset + entry.count <= head.count {
+                return head.subdata(in: entry.offset..<(entry.offset + entry.count))
+            }
+            guard (try? handle.seek(toOffset: UInt64(entry.offset))) != nil,
+                  let data = try? handle.read(upToCount: entry.count), data.count == entry.count
+            else { return nil }
+            return data
+        }
+        let list2 = bytes(51009).flatMap(DNGOpcodes.parse) ?? []
+        let list3 = bytes(51022).flatMap(DNGOpcodes.parse) ?? []
+        guard !list2.isEmpty || !list3.isEmpty else { return nil }
+        // The opcodes are stated over the active area of the sensor (the image before its default crop).
+        var size = SIMD2(Int(main[256]?.first ?? 0), Int(main[257]?.first ?? 0))
+        if let a = main[50829], a.count == 4, a[3] > a[1], a[2] > a[0] { size = SIMD2(Int(a[3] - a[1]), Int(a[2] - a[0])) }
+        guard size.x > 0, size.y > 0, var profile = DNGOpcodes.profile(list2: list2, list3: list3, size: size) else { return nil }
+        let orientation = Int(ifd0[274]?.first ?? 1)
+        profile.center = LensProfile.orientedCenter(profile.center, exifOrientation: orientation)
+        return profile
     }
 
     /// Where the camera's own rendering of a RAW came from.

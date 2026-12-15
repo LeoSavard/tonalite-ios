@@ -26,6 +26,7 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
     private let hazeMapKernel: HazeMapKernel
     private let densityKernel: DensityMapKernel
     private let detailKernel: DetailKernel
+    private let lensKernel: LensKernel
     private let present: PresentKernel
     private let warp: WarpKernel
     private let histogramKernel: HistogramKernel
@@ -41,6 +42,9 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
             developedFor = nil
             detailed = nil
             detailedFor = nil
+            lensed = nil
+            fringed = nil
+            lensedFor = nil
             if measuresNoise { noise = nil }
             region = nil
             haze = nil
@@ -51,7 +55,18 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
     /// frame, whose map Highlights by region reads, where the part's first pixel sits in the frame, and the frame's
     /// size, in the part's pixels.
     public var partOf: (whole: PhotoRenderer, origin: SIMD2<Float>, frame: SIMD2<Float>)? {
-        didSet { developedFor = nil; view?.requestDraw() }
+        didSet { developedFor = nil; lensedFor = nil; view?.requestDraw() }
+    }
+    /// What is shown is this rectangle of `image`'s pixel grid rather than the image itself: its origin from the
+    /// image's first pixel (may fall outside it), its size. Set with a loupe tile decoded with a margin around it,
+    /// which the lens pass reads from; nil shows the image whole.
+    public var output: (origin: SIMD2<Int>, size: SIMD2<Int>)? {
+        didSet { developed = nil; developedFor = nil; lensed = nil; fringed = nil; lensedFor = nil; view?.requestDraw() }
+    }
+    /// The lens corrections the photo's file carries (`ImageDecoder.lensProfile`), what the edit's `lens` is set
+    /// against; nil for a file without.
+    public var lensProfile: LensProfile? {
+        didSet { if lensProfile != oldValue { lensedFor = nil; developedFor = nil; view?.requestDraw() } }
     }
     /// The white the decoder made neutral.
     public var asShot: Chromaticity = WhitePoint.d65 { didSet { developedFor = nil; view?.requestDraw() } }
@@ -72,21 +87,26 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
     public var background = SIMD3<Float>(repeating: 0.0423) { didSet { view?.requestDraw() } }
     /// Zoom and pan, in the view's points (Tonalité's viewport): fit by default.
     public var viewport = Viewport.fit { didSet { if viewport != oldValue { view?.requestDraw() } } }
+    /// The picture's size in pixels (`output`'s when set, else the decoded image's), before any crop.
+    private var pictureSize: SIMD2<Int>? {
+        if let output { return output.size }
+        return image.map { SIMD2($0.width, $0.height) }
+    }
     /// The decoded photo's size in pixels: the picture, before any crop.
-    public var imageSize: CGSize? { image.map { CGSize(width: $0.width, height: $0.height) } }
+    public var imageSize: CGSize? { pictureSize.map { CGSize(width: $0.x, height: $0.y) } }
     /// What is shown, in pixels: the geometry's output, or the picture without one. What the viewport places.
     public var shownSize: CGSize? {
-        guard let image else { return nil }
+        guard let size = pictureSize else { return nil }
         if let geometry, !geometry.isIdentity {
-            let s = geometry.outputSize(SIMD2(image.width, image.height))
+            let s = geometry.outputSize(size)
             return CGSize(width: s.x, height: s.y)
         }
-        return CGSize(width: image.width, height: image.height)
+        return CGSize(width: size.x, height: size.y)
     }
     /// Output (0…1) → the developed texture's uv, for the present pass.
     private var shownMap: Matrix3 {
-        guard let image, let geometry, !geometry.isIdentity else { return .identity }
-        return geometry.toPicture(Double(image.width) / Double(max(1, image.height)))
+        guard let size = pictureSize, let geometry, !geometry.isIdentity else { return .identity }
+        return geometry.toPicture(Double(size.x) / Double(max(1, size.y)))
     }
     /// Show each image pixel as a sharp square when the image is enlarged (the loupe), rather than smoothed.
     public var pixelated = false { didSet { view?.requestDraw() } }
@@ -110,6 +130,18 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
     /// web's proxy is (sharpening shows in the loupe and the export); the loupe's tile gets both.
     private var detailed: MTLTexture?
     private var detailedFor: (detail: Detail, noise: DetailNoise?)?
+    /// The picture after the lens correction (`LensKernel`), and after the defringe, at the picture's size: what
+    /// the develop reads when the edit asks for either (or the image is a tile with a margin to cut away).
+    private var lensed: MTLTexture?
+    private var fringed: MTLTexture?
+    private var lensedFor: LensKey?
+    private struct LensKey: Equatable {
+        var detail: Detail?
+        var noise: DetailNoise?
+        var lens: Lens?
+        var defringe: Defringe?
+        var profile: LensProfile?
+    }
     /// The photo's noise, measured on its centre the first time noise reduction asks for it (off the main thread;
     /// the picture is drawn without it until then), or given by whoever knows the photo at full size (the loupe).
     public var noise: DetailNoise? {
@@ -143,6 +175,7 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
         hazeMapKernel = try HazeMapKernel(gpu: gpu)
         densityKernel = try DensityMapKernel(gpu: gpu)
         detailKernel = try DetailKernel(gpu: gpu)
+        lensKernel = try LensKernel(gpu: gpu)
         present = try PresentKernel(gpu: gpu)
         warp = try WarpKernel(gpu: gpu)
         histogramKernel = try HistogramKernel(gpu: gpu)
@@ -217,13 +250,14 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
         guard let drawable = view.currentDrawable, let commands = gpu.queue.makeCommandBuffer() else { return }
         commands.label = "photo view"
         let target = drawable.texture
-        if let image, let developed = develops ? developedTexture(like: image) : image {
+        if let image, let developed = develops ? developedTexture() : image {
             let headroom = headroom(view)
             var tones = recipe
             tones.geometry = nil
             let fresh = develops && !(developedFor.map { $0.recipe == tones && $0.headroom == headroom } ?? false)
             if fresh {
-                develop(recipe, from: detailSource(for: recipe, commands: commands), into: developed, headroom: headroom, commands: commands)
+                let source = lensSource(for: recipe, from: detailSource(for: recipe, commands: commands) ?? image, commands: commands)
+                develop(recipe, from: source, into: developed, headroom: headroom, commands: commands)
                 developedFor = (tones, headroom)
                 histogramDue = true
                 // A failed develop (the app went to the background mid-draw) left nothing to keep.
@@ -242,7 +276,7 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
             let clip = Clipping(
                 high: showClipping.high, low: showClipping.low, highLevel: levels.high, lowLevel: levels.low)
             var columns: Range<Float>?
-            if develops, let split, let other = comparedTexture(like: image) {
+            if develops, output == nil, let split, let other = comparedTexture() {
                 develop(split.recipe, from: image, into: other, headroom: headroom, commands: commands)
                 let line = Float((Double(target.width) * min(max(split.at, 0), 1)).rounded())
                 present.encode(
@@ -285,6 +319,64 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
             if b.status != .completed { Task { @MainActor in self?.detailedFor = nil } }
         }
         return detailed
+    }
+
+    /// What the develop reads after `source` (the photo, or the photo after Sharpening and noise): the lens
+    /// correction when the edit asks for one and the file has a profile, the defringe when the edit asks for it,
+    /// else `source` itself. A tile with a margin around it (`output`) is cut to the picture here, by an identity
+    /// remap, when the edit asks for no correction.
+    private func lensSource(for recipe: EditRecipe, from source: MTLTexture, commands: MTLCommandBuffer) -> MTLTexture {
+        guard let size = pictureSize else { return source }
+        let frame = partOf.map { SIMD2(Int($0.frame.x.rounded()), Int($0.frame.y.rounded())) } ?? size
+        var effective: LensModel.Effective?
+        if let lens = recipe.lens, let lensProfile {
+            let e = LensModel.effective(lensProfile, lens, aspect: Double(frame.x) / Double(max(frame.y, 1)))
+            if e.flags != 0 { effective = e }
+        }
+        if effective == nil, output != nil { effective = .identity }
+        let defringe = recipe.defringe.flatMap { $0.isZero ? nil : $0 }
+        guard effective != nil || defringe != nil else { return source }
+        guard let lensed = sized(&lensed, size, "lensed") else { return source }
+        let key = LensKey(
+            detail: source === detailed ? detailedFor?.detail : nil, noise: source === detailed ? detailedFor?.noise : nil,
+            lens: recipe.lens, defringe: defringe, profile: lensProfile)
+        let result: MTLTexture
+        if defringe != nil, effective != nil {
+            guard let fringed = sized(&fringed, size, "defringed") else { return source }
+            result = fringed
+        } else {
+            result = lensed
+        }
+        if lensedFor == key { return result }
+        var stage = source
+        if let effective {
+            let outOffset = partOf.map { SIMD2(Double($0.origin.x), Double($0.origin.y)) } ?? .zero
+            let inOffset = outOffset - SIMD2(Double(output?.origin.x ?? 0), Double(output?.origin.y ?? 0))
+            let params = LensModel.Params(
+                effective, center: lensProfile?.center ?? SIMD2(0.5, 0.5), frame: frame, outOffset: outOffset, inOffset: inOffset)
+            lensKernel.encodeRemap(into: commands, source: stage, destination: lensed, params: params)
+            stage = lensed
+        }
+        if let defringe {
+            lensKernel.encodeDefringe(into: commands, source: stage, destination: result, defringe: defringe, longEdge: max(frame.x, frame.y))
+        }
+        lensedFor = key
+        commands.addCompletedHandler { [weak self] b in
+            if b.status != .completed { Task { @MainActor in self?.lensedFor = nil } }
+        }
+        return result
+    }
+
+    /// A texture of the picture's size, made or kept.
+    private func sized(_ slot: inout MTLTexture?, _ size: SIMD2<Int>, _ label: String) -> MTLTexture? {
+        if let t = slot, t.width == size.x, t.height == size.y { return t }
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: size.x, height: size.y, mipmapped: false)
+        d.usage = [.shaderRead, .shaderWrite]
+        d.storageMode = .private
+        slot = gpu.device.makeTexture(descriptor: d)
+        slot?.label = label
+        lensedFor = nil
+        return slot
     }
 
     /// Measures the photo's noise on its centre, once, off the main thread, and draws again with it.
@@ -464,11 +556,12 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
         return haze
     }
 
-    /// The developed image's texture, made once per photo.
-    private func developedTexture(like image: MTLTexture) -> MTLTexture? {
-        if let developed, developed.width == image.width, developed.height == image.height { return developed }
+    /// The developed picture's texture, made once per photo.
+    private func developedTexture() -> MTLTexture? {
+        guard let size = pictureSize else { return nil }
+        if let developed, developed.width == size.x, developed.height == size.y { return developed }
         let d = MTLTextureDescriptor.texture2DDescriptor(
-            pixelFormat: .rgba16Float, width: image.width, height: image.height, mipmapped: false)
+            pixelFormat: .rgba16Float, width: size.x, height: size.y, mipmapped: false)
         d.usage = [.shaderRead, .shaderWrite]
         d.storageMode = .private
         developed = gpu.device.makeTexture(descriptor: d)
@@ -491,10 +584,11 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
     }
 
     /// The split's other side, made when a split is first drawn and kept while the photo's size stays.
-    private func comparedTexture(like image: MTLTexture) -> MTLTexture? {
-        if let compared, compared.width == image.width, compared.height == image.height { return compared }
+    private func comparedTexture() -> MTLTexture? {
+        guard let size = pictureSize else { return nil }
+        if let compared, compared.width == size.x, compared.height == size.y { return compared }
         let d = MTLTextureDescriptor.texture2DDescriptor(
-            pixelFormat: .rgba16Float, width: image.width, height: image.height, mipmapped: false)
+            pixelFormat: .rgba16Float, width: size.x, height: size.y, mipmapped: false)
         d.usage = [.shaderRead, .shaderWrite]
         d.storageMode = .private
         compared = gpu.device.makeTexture(descriptor: d)

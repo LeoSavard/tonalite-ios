@@ -11,7 +11,7 @@ import SwiftUI
 
 /// One entry of the tool strip, in the order a photo is usually worked on (Tonalité's).
 enum ToolGroup: String, CaseIterable, Identifiable {
-    case crop, rendering, light, colour, effects, detail, history
+    case crop, rendering, light, colour, effects, detail, lens, history
 
     var id: Self { self }
 
@@ -23,6 +23,7 @@ enum ToolGroup: String, CaseIterable, Identifiable {
         case .colour: "Colour"
         case .effects: "Effects"
         case .detail: "Detail"
+        case .lens: "Lens"
         case .history: "History"
         }
     }
@@ -35,6 +36,7 @@ enum ToolGroup: String, CaseIterable, Identifiable {
         case .colour: "circle.hexagongrid"
         case .effects: "sparkle"
         case .detail: "aqi.medium"
+        case .lens: "camera.aperture"
         case .history: "clock.arrow.circlepath"
         }
     }
@@ -47,6 +49,7 @@ enum ToolGroup: String, CaseIterable, Identifiable {
         case .colour: [.whiteBalance, .mixer, .grading]
         case .effects: [.film]
         case .detail: [.detail]
+        case .lens: [.lens]
         case .history: [.history]
         }
     }
@@ -54,7 +57,7 @@ enum ToolGroup: String, CaseIterable, Identifiable {
 
 /// One tool: a tab of its group.
 enum Tool: String, CaseIterable, Identifiable {
-    case crop, rendering, light, presence, curve, whiteBalance, mixer, grading, film, detail, history
+    case crop, rendering, light, presence, curve, whiteBalance, mixer, grading, film, detail, lens, history
 
     var id: Self { self }
 
@@ -72,6 +75,7 @@ enum Tool: String, CaseIterable, Identifiable {
         case .grading: "Grading"
         case .film: "B&W and film"
         case .detail: "Sharpening and noise"
+        case .lens: "Lens"
         case .history: "History"
         }
     }
@@ -211,6 +215,42 @@ struct Adjustment: Identifiable {
     }
     static var denoiseLuminance: Adjustment { detail("denoise-luminance", "Noise reduction", \.denoiseLuminance) }
     static var denoiseChroma: Adjustment { detail("denoise-chroma", "Colour noise reduction", \.denoiseChroma) }
+
+    // MARK: Lens
+
+    /// One of the lens correction's strengths, 0…200 % of the profile's correction; shown while the correction is
+    /// on, so the recipe's `lens` is there to write (web/src/lib/ui/sections/LensSection.svelte).
+    static func lens(_ id: String, _ label: String, _ field: WritableKeyPath<Lens, Double>) -> Adjustment {
+        Adjustment(
+            id: id, label: label, range: 0...200, step: 1, bipolar: false, gradient: nil,
+            format: { "\(Int($0.rounded())) %" }, defaultValue: { _ in 100 },
+            get: { r, _ in (r.lens ?? Lens())[keyPath: field] },
+            set: { v, r, _ in r.lens?[keyPath: field] = v })
+    }
+    static var lensDistortion: Adjustment { lens("lens-distortion", "Distortion", \.distortion) }
+    static var lensChromatic: Adjustment { lens("lens-ca", "Chromatic aberration", \.lateralCa) }
+    static var lensVignetting: Adjustment { lens("lens-vignetting", "Vignetting", \.vignetting) }
+
+    /// One of Defringe's numbers; both amounts at 0 leave no `defringe` in the recipe, as the web leaves it.
+    static func defringe(
+        _ id: String, _ label: String, _ field: WritableKeyPath<Defringe, Double>, range: ClosedRange<Double> = 0...100,
+        defaultValue: Double = 0, format: @escaping (Double) -> String = { "\(Int($0.rounded()))" }
+    ) -> Adjustment {
+        Adjustment(
+            id: id, label: label, range: range, step: 1, bipolar: false, gradient: nil,
+            format: format, defaultValue: { _ in defaultValue },
+            get: { r, _ in (r.defringe ?? Defringe())[keyPath: field] },
+            set: { v, r, _ in
+                var d = r.defringe ?? Defringe()
+                d[keyPath: field] = v
+                r.defringe = d.isZero ? nil : d
+            })
+    }
+    static var defringePurple: Adjustment { defringe("defringe-purple", "Purple", \.purple) }
+    static var defringeGreen: Adjustment { defringe("defringe-green", "Green", \.green) }
+    static func defringeHue(_ id: String, _ label: String, _ field: WritableKeyPath<Defringe, Double>, defaultValue: Double) -> Adjustment {
+        defringe(id, label, field, range: 0...360, defaultValue: defaultValue) { "\(Int($0.rounded()))°" }
+    }
 
     // MARK: Colour
 

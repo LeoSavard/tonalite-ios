@@ -44,6 +44,10 @@ public struct EditRecipe: Codable, Sendable, Hashable {
 
     /// Sharpening and noise reduction (Tonalité's `Detail`); nil when neither is asked for, as the web leaves it out.
     public var detail: Detail?
+    /// Lens correction from the file's own profile (Tonalité's `Lens`); nil is off, as the web's.
+    public var lens: Lens?
+    /// Purple and green fringes taken out (Tonalité's `Defringe`); nil when both amounts are 0.
+    public var defringe: Defringe?
 
     // MARK: Rendering (a RAW only)
 
@@ -120,6 +124,8 @@ public struct EditRecipe: Codable, Sendable, Hashable {
         cameraToneMap = try c.decodeIfPresent(Bool.self, forKey: .cameraToneMap) ?? d.cameraToneMap
         presence = try c.decodeIfPresent(Presence.self, forKey: .presence)
         detail = try c.decodeIfPresent(Detail.self, forKey: .detail)
+        lens = try c.decodeIfPresent(Lens.self, forKey: .lens)
+        defringe = try c.decodeIfPresent(Defringe.self, forKey: .defringe)
         perChannel = try c.decodeIfPresent(Double.self, forKey: .perChannel) ?? d.perChannel
         toWhite = try c.decodeIfPresent(Double.self, forKey: .toWhite) ?? d.toWhite
         // Every recipe stored so far names it; one that doesn't was made when a new photo started at 100.

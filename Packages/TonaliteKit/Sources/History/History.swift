@@ -327,6 +327,15 @@ public enum Setting {
         number("detail.sharpenRadius", "Sharpening radius", da.sharpenRadius, db.sharpenRadius) { String(format: "%.1f px", $0) }
         number("detail.denoiseLuminance", "Noise reduction", da.denoiseLuminance, db.denoiseLuminance) { "\(Int($0.rounded()))" }
         number("detail.denoiseChroma", "Colour noise reduction", da.denoiseChroma, db.denoiseChroma) { "\(Int($0.rounded()))" }
+        // As the web's history words them (web/src/lib/state/history-words.ts).
+        if (a.lens == nil) != (b.lens == nil) {
+            out.append(Difference(setting: "lens", text: "Lens correction \(b.lens == nil ? "off" : "on")"))
+        } else if a.lens != b.lens {
+            out.append(Difference(setting: "lens", text: "Lens correction adjusted"))
+        }
+        if a.defringe != b.defringe {
+            out.append(Difference(setting: "defringe", text: b.defringe == nil ? "No defringe" : "Defringe adjusted"))
+        }
         if a.whiteBalance != b.whiteBalance {
             let text = b.whiteBalance.map { "White balance \(Int($0.temperature.rounded())) K, tint \(signed($0.tint, decimals: 0))" }
                 ?? "White balance as shot"

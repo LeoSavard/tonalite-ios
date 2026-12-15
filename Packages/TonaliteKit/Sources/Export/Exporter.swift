@@ -75,6 +75,7 @@ public final class Exporter: @unchecked Sendable {
     private let hazeMap: HazeMapKernel
     private let densityMap: DensityMapKernel
     private let detail: DetailKernel
+    private let lens: LensKernel
     private let warp: WarpKernel
     private let context: CIContext
     private let linearRec2020 = CGColorSpace(name: CGColorSpace.extendedLinearITUR_2020)!
@@ -87,6 +88,7 @@ public final class Exporter: @unchecked Sendable {
         hazeMap = try HazeMapKernel(gpu: gpu)
         densityMap = try DensityMapKernel(gpu: gpu)
         detail = try DetailKernel(gpu: gpu)
+        lens = try LensKernel(gpu: gpu)
         warp = try WarpKernel(gpu: gpu)
         context = CIContext(mtlCommandQueue: gpu.queue, options: [
             .workingColorSpace: linearRec2020,
@@ -100,8 +102,9 @@ public final class Exporter: @unchecked Sendable {
     /// with its own tone map as the recipe says (`EditRecipe.cameraToneMap`).
     public func renderHEIC(source: URL, recipe: EditRecipe, to destination: URL) throws {
         let decoded = try decoder.decode(source, maxDimension: .max, toneMap: recipe.cameraToneMap)
-        let sdr = try developed(decoded, recipe, headroom: 1)
-        let hdr = try developed(decoded, recipe, headroom: Self.hdrHeadroom)
+        let profile = recipe.lens == nil ? nil : ImageDecoder.lensProfile(url: source)
+        let sdr = try developed(decoded, recipe, headroom: 1, profile: profile)
+        let hdr = try developed(decoded, recipe, headroom: Self.hdrHeadroom, profile: profile)
 
         let properties = Self.carriedProperties(from: source)
         let options: [CIImageRepresentationOption: Any] = [.hdrImage: hdr]
@@ -118,7 +121,8 @@ public final class Exporter: @unchecked Sendable {
         source: URL, recipe: EditRecipe, settings: ExportSettings, to destination: URL
     ) throws {
         let decoded = try decoder.decode(source, maxDimension: settings.longEdge ?? .max, toneMap: recipe.cameraToneMap)
-        let image = try developed(decoded, recipe, headroom: 1).settingProperties(Self.carriedProperties(from: source))
+        let profile = recipe.lens == nil ? nil : ImageDecoder.lensProfile(url: source)
+        let image = try developed(decoded, recipe, headroom: 1, profile: profile).settingProperties(Self.carriedProperties(from: source))
         guard let space = CGColorSpace(name: settings.colorSpace.cgName) else { throw ExportError.encodeFailed }
         switch settings.format {
         case .jpeg:
@@ -133,7 +137,7 @@ public final class Exporter: @unchecked Sendable {
 
     /// The photo developed for `headroom`, then through the edit's crop, straighten, keystone and turns (the warp,
     /// as Tonalité's export runs it after the develop), as a Core Image image (the right way up, linear Rec. 2020).
-    private func developed(_ decoded: DecodedImage, _ recipe: EditRecipe, headroom: Double) throws -> CIImage {
+    private func developed(_ decoded: DecodedImage, _ recipe: EditRecipe, headroom: Double, profile: LensProfile? = nil) throws -> CIImage {
         var source = decoded.texture
         let d = MTLTextureDescriptor.texture2DDescriptor(
             pixelFormat: .rgba16Float, width: source.width, height: source.height, mipmapped: false)
@@ -151,6 +155,22 @@ public final class Exporter: @unchecked Sendable {
             if self.detail.encode(into: commands, source: source, destination: texture, detail: detail, noise: noise) {
                 swap(&source, &texture)
             }
+        }
+        // Then the lens correction and the defringe, as Tonalité's engine orders them, each into the free texture.
+        if let lens = recipe.lens, let profile {
+            let frame = SIMD2(source.width, source.height)
+            let effective = LensModel.effective(profile, lens, aspect: Double(frame.x) / Double(max(frame.y, 1)))
+            if effective.flags != 0 {
+                self.lens.encodeRemap(
+                    into: commands, source: source, destination: texture,
+                    params: LensModel.Params(effective, center: profile.center, frame: frame))
+                swap(&source, &texture)
+            }
+        }
+        if let defringe = recipe.defringe, !defringe.isZero {
+            self.lens.encodeDefringe(
+                into: commands, source: source, destination: texture, defringe: defringe, longEdge: max(source.width, source.height))
+            swap(&source, &texture)
         }
         let parameters = DevelopParameters(recipe, asShot: decoded.asShot, headroom: headroom, isRAW: decoded.isRAW)
         // Texture, Clarity, Dehaze and Highlights by region read the frame they develop, at full size, as Tonalité's

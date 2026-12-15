@@ -302,6 +302,60 @@ public enum EvidenceCatalog {
         }
     }
 
+    /// Lens correction (Lens.metal, LensKernel): a 128 × 96 frame of random colour through a profile with barrel
+    /// distortion, lateral chromatic aberration and vignetting, against LensModel's remap; then a scene with a
+    /// purple fringe beside an edge, defringed, against DefringeFilter.
+    public static let lensRemap = EvidenceCase(
+        name: "lens.remap-128x96",
+        count: 12288, seed: 0xDE7E_1024, inputScale: 1,
+        reference: { $0 },
+        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
+        width: 128, imageReference: { input in
+            let p = lensParams(width: 128, height: 96)
+            return LensModel.remap(rgb: input, inWidth: 128, inHeight: 96, params: p, outWidth: 128, outHeight: 96)
+        })
+    public static let lensDefringe = EvidenceCase(
+        name: "lens.defringe-128x96",
+        count: 12288, seed: 0xDE7E_1025, inputScale: 1,
+        reference: { $0 },
+        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
+        width: 128, imageReference: { input in
+            DefringeFilter.apply(rgb: defringeScene(input, width: 128), width: 128, height: 96, lensDefringeSettings, longEdge: 4000)
+        })
+
+    /// The lens cases' profile: a ZV-1-like barrel pulled in by a tenth at the corner, red and blue a little
+    /// outside and inside green, two stops of falloff; its parameters for a frame.
+    public static let lensProfile = LensProfile(
+        id: "test", label: "test", center: SIMD2(0.48, 0.52),
+        distortion: LensCurve([SIMD2(0, 1), SIMD2(0.5, 0.97), SIMD2(1, 0.9)]),
+        caRed: LensCurve([SIMD2(0, 1), SIMD2(1, 1.004)]), caBlue: LensCurve([SIMD2(0, 1), SIMD2(1, 0.996)]),
+        vignetting: LensCurve([SIMD2(0, 1), SIMD2(1, 4)]))
+
+    public static func lensParams(width: Int, height: Int) -> LensModel.Params {
+        let e = LensModel.effective(lensProfile, Lens(), aspect: Double(width) / Double(height))
+        return LensModel.Params(e, center: lensProfile.center, frame: SIMD2(width, height))
+    }
+
+    public static let lensDefringeSettings = Defringe(purple: 80, green: 60)
+
+    /// A defringe case's picture: a bright patch on a dark field with a purple fringe along its left edge and a
+    /// green one along its right, a purple field far from any edge, and the random inputs as a faint grain.
+    public static func defringeScene(_ input: [Float], width: Int) -> [Float] {
+        let height = input.count / 3 / width
+        var out = input
+        for y in 0..<height {
+            for x in 0..<width {
+                var c: SIMD3<Float> = x >= 48 && x < 88 && y >= 20 && y < 76 ? SIMD3(0.6, 0.6, 0.6) : SIMD3(0.02, 0.02, 0.02)
+                if y >= 20 && y < 76 && x >= 45 && x < 48 { c = SIMD3(0.08, 0.02, 0.12) }
+                if y >= 20 && y < 76 && x >= 88 && x < 91 { c = SIMD3(0.03, 0.10, 0.03) }
+                if x < 16 { c = SIMD3(0.08, 0.02, 0.12) }
+                let i = 3 * (y * width + x)
+                for k in 0..<3 { out[i + k] = max(c[k] + (input[i + k] - 0.5) * 0.004, 0) }
+            }
+        }
+        return out
+    }
+
     /// The sky's edge (SkyMatte.metal, with LocalMap.metal's window means): a matte for the image refined against
     /// it, then the image darkened by two stops where the matte says sky, as the owner judged it, so that what is
     /// compared is colour. 64 × 64 takes the statistics at full resolution; 4096 × 1 averages two pixels into each
@@ -442,7 +496,7 @@ public enum EvidenceCatalog {
     public static let all: [EvidenceCase] = [
         rec2020ToDisplayP3, present, decodeSRGB, develop, developHDR, developFile, developRegion, developRegionWide,
         skyEdge, skyEdgeWide, developFilm, developMono, developMonoDeveloped, developAdjacency, developAdjacencyWide,
-        detailDenoise, detailSharpen, detailBoth,
+        detailDenoise, detailSharpen, detailBoth, lensRemap, lensDefringe,
     ]
 
     public static func named(_ name: String) -> EvidenceCase? { all.first { $0.name == name } }

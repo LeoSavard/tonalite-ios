@@ -285,6 +285,8 @@ final class EditorModel {
     /// as the web does).
     private var fullNoise: DetailNoise?
     private var fullNoiseTask: Task<Void, Never>?
+    /// The lens correction the loupe's tile was decoded for: a change re-decodes it, with the margin the new one reads.
+    private var loupeLens: Lens?
     /// The loupe decodes from the photo's file: a photo on the server has none here.
     var hasLoupe: Bool { sourceURL != nil }
 
@@ -300,26 +302,84 @@ final class EditorModel {
         let center = loupeCenter
         let size = min(2048, Int((Double(loupePixels) / loupeScale).rounded()))
         let toneMap = cameraToneMap
+        // A lens correction reads around the tile: the tile is decoded with that margin (`LensModel.sourceBounds`).
+        let lens = loupeRenderer?.recipe.lens ?? recipe.lens
+        loupeLens = lens
+        let reading = Self.lensReading(profile: lensProfile, lens: lens)
         loupeTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(250))
             guard !Task.isCancelled else { return }
             self?.loupeLoading = true
             let tile = try? await Task.detached(priority: .userInitiated) {
-                try decoder.decodeRegion(url, center: center, size: size, toneMap: toneMap)
+                try decoder.decodeRegion(url, center: center, size: size, toneMap: toneMap, reading: reading)
             }.value
             guard let self, !Task.isCancelled else { return }
             self.loupeLoading = false
             if let tile {
                 // Highlights by region reads the whole photo's map, the one the screen's picture was made with.
+                // The tile sits at its own origin in the frame; with a margin, the texture starts before it.
+                let shown = tile.shown?.origin ?? .zero
                 if let renderer = self.renderer, let (origin, frame) = tile.placement {
                     self.loupeRenderer?.partOf = (
-                        renderer, SIMD2(Float(origin.x), Float(origin.y)),
+                        renderer, SIMD2(Float(origin.x + shown.x), Float(origin.y + shown.y)),
                         SIMD2(Float(frame.width), Float(frame.height)))
+                }
+                self.loupeRenderer?.output = tile.shown.map {
+                    (SIMD2(Int($0.origin.x.rounded()), Int($0.origin.y.rounded())), SIMD2(Int($0.size.width.rounded()), Int($0.size.height.rounded())))
                 }
                 self.loupeRenderer?.image = tile.texture
                 self.measureFullNoise()
             }
         }
+    }
+
+    /// The rectangle of the photo (upright, pixels) a lens correction of `tile` reads from, with the remap's taps
+    /// around it: what the loupe decodes for the tile.
+    nonisolated static func lensReadRect(_ tile: CGRect, frame: CGSize, profile: LensProfile, lens: Lens) -> CGRect {
+        let e = LensModel.effective(profile, lens, aspect: frame.width / max(frame.height, 1))
+        guard e.flags != 0 else { return tile }
+        let p = LensModel.Params(e, center: profile.center, frame: SIMD2(Int(frame.width), Int(frame.height)))
+        let b = p.sourceBounds(x: tile.minX, y: tile.minY, width: tile.width, height: tile.height)
+        return CGRect(x: b.x0 - 3, y: b.y0 - 3, width: b.x1 - b.x0 + 6, height: b.y1 - b.y0 + 6).integral
+    }
+
+    /// What the loupe's decode reads for a tile: `lensReadRect`, while the edit corrects the lens of a file with a
+    /// profile; nil otherwise, and the tile itself is decoded.
+    nonisolated static func lensReading(profile: LensProfile?, lens: Lens?) -> (@Sendable (CGRect, CGSize) -> CGRect)? {
+        guard let profile, let lens else { return nil }
+        return { tile, frame in lensReadRect(tile, frame: frame, profile: profile, lens: lens) }
+    }
+
+    // MARK: The file's lens profile
+
+    /// The lens corrections the open photo's file carries (a DNG's own opcodes), read once per photo off the main
+    /// thread; nil for a file without them, or until read.
+    private(set) var lensProfile: LensProfile?
+    private var lensProfileTask: Task<Void, Never>?
+
+    private func readLensProfile(_ url: URL?) {
+        lensProfileTask?.cancel()
+        lensProfileTask = nil
+        lensProfile = nil
+        renderer?.lensProfile = nil
+        loupeRenderer?.lensProfile = nil
+        guard let url else { return }
+        lensProfileTask = Task { [weak self] in
+            let profile = await Task.detached(priority: .userInitiated) { ImageDecoder.lensProfile(url: url) }.value
+            guard let self, !Task.isCancelled, self.sourceURL == url else { return }
+            self.lensProfileTask = nil
+            self.lensProfile = profile
+            self.renderer?.lensProfile = profile
+            self.loupeRenderer?.lensProfile = profile
+            if profile != nil, self.recipe.lens != nil { self.refreshLoupe() }
+        }
+    }
+
+    /// Lens correction on (from the file's profile) or off, as the Lens tool's chips ask.
+    func setLens(_ on: Bool) {
+        guard (recipe.lens != nil) != on else { return }
+        recipe.lens = on ? Lens(profile: lensProfile?.id ?? "dng") : nil
+        commit()
     }
 
     /// Measures the whole photo's noise at full size, once, for the loupe's tile; nothing until the edit asks for
@@ -639,6 +699,8 @@ final class EditorModel {
         renderer?.geometry = displayedGeometry(shown)
         loupeRenderer?.recipe = shown
         measureFullNoise()
+        // The lens correction sets what the loupe's tile reads around itself: changed, the tile is decoded again.
+        if shown.lens != loupeLens, lensProfile != nil { refreshLoupe() }
         renderer?.split = split && comparing == nil && !holding ? (comparedRecipe, splitAt) : nil
     }
 
@@ -926,6 +988,7 @@ final class EditorModel {
         decodedToneMap = toneMap
         // Before the edit is set: should it differ from the decode after all, the photo is decoded again from here.
         sourceURL = source
+        readLensProfile(source)
         asShot = WhiteBalance(decoded.asShot)
         savedRecipe = photos
         let current = beginEdit(key: key, photos: photos)

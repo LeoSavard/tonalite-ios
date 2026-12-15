@@ -126,6 +126,23 @@ public struct ServerEdit: Codable, Equatable, Sendable {
             for key in ["sharpenAmount", "denoiseLuminance", "denoiseChroma"] where d[key] != nil { d[key] = .number(0) }
             t["detail"] = .object(d)
         }
+        // The lens correction and the defringe: left out when off, as the web leaves them.
+        if let l = r.lens {
+            t["lens"] = .object(Self.set(t["lens"], [
+                "profile": .string(l.profile), "distortion": .number(l.distortion),
+                "lateralCa": .number(l.lateralCa), "vignetting": .number(l.vignetting),
+            ]))
+        } else {
+            t["lens"] = nil
+        }
+        if let d = r.defringe, !d.isZero {
+            t["defringe"] = .object(Self.set(t["defringe"], [
+                "purple": .number(d.purple), "purpleHue": .array(d.purpleHue.map { .number($0) }),
+                "green": .number(d.green), "greenHue": .array(d.greenHue.map { .number($0) }),
+            ]))
+        } else {
+            t["defringe"] = nil
+        }
         if let w = r.whiteBalance {
             t["whiteBalance"] = .object(Self.set(t["whiteBalance"], ["mode": .string("custom"), "temperatureK": .number(w.temperature), "tint": .number(w.tint)]))
         } else {
@@ -232,6 +249,17 @@ public struct ServerEdit: Codable, Equatable, Sendable {
                 denoiseLuminance: d["denoiseLuminance"]?.number ?? 0, denoiseChroma: d["denoiseChroma"]?.number ?? 0)
             r.detail = detail.isNoop ? nil : detail
         }
+        if let l = t["lens"], !l.isNull {
+            r.lens = Lens(
+                profile: l["profile"]?.string ?? "", distortion: l["distortion"]?.number ?? 100,
+                lateralCa: l["lateralCa"]?.number ?? 100, vignetting: l["vignetting"]?.number ?? 100)
+        }
+        if let d = t["defringe"], !d.isNull {
+            var defringe = Defringe(purple: d["purple"]?.number ?? 0, green: d["green"]?.number ?? 0)
+            if let h = d["purpleHue"]?.array?.compactMap(\.number), h.count == 2 { defringe.purpleHue = h }
+            if let h = d["greenHue"]?.array?.compactMap(\.number), h.count == 2 { defringe.greenHue = h }
+            r.defringe = defringe.isZero ? nil : defringe
+        }
         r.saturation = t["saturation"]?.number ?? 0
         r.vibrance = t["vibrance"]?.number ?? 0
         if let mixer = t["mixer"]?.object {
@@ -292,11 +320,11 @@ public struct ServerEdit: Codable, Equatable, Sendable {
         func on(_ key: String, _ label: String) { if let v = t[key], !v.isNull { out.append(label) } }
         func nonZero(_ v: JSONValue?) -> Bool { (v?.number ?? 0) != 0 }
         on("primaries", "Primaries")
-        on("lens", "Lens")
+        // The phone reads a DNG's own profile; the server's tables (Sony's, Fujifilm's, lensfun) it has not.
+        if let l = t["lens"], !l.isNull, l["profile"]?.string != "dng" { out.append("Lens") }
         on("lensBlur", "Lens blur")
         on("lut", "LUT")
         on("negative", "Negative")
-        on("defringe", "Defringe")
         on("cameraProfile", "Camera profile")
         if nonZero(t["haze"]) { out.append("Haze") }
         if let m = t["masks"]?.array, !m.isEmpty { out.append("Masks") }

@@ -117,7 +117,8 @@ only the files that import Capture see its.
    filter with the photo as its guide, no steepening (the owner's choice by eye; built: "The sky's edge", below);
    other cameras' sky from the server's sky mask; a matte of professional quality (BiRefNet-HR) from a paired server.
 6. **Detail and lens**: sharpening, noise reduction (built 2026-12-15: `Develop/Detail.swift`, `Detail.metal`), the
-   lens corrections stored in the file.
+   lens corrections stored in the file (built 2026-12-15: `Develop/Lens.swift`, `Lens.metal`; a DNG's own opcodes,
+   not the server's Sony, Fujifilm and lensfun tables).
 7. **TestFlight**: signed builds from CI.
 
 What the server has that the phone has not yet, on all three sides, and the order to build it: docs/PARITY.md.
@@ -261,7 +262,7 @@ process 2. The rest of process 1 is process 2's.
 What is not Tonalité's: on an HDR screen (headroom H over SDR white) the shoulder reaches H, its white point moves up
 log2(H) stops, the user's curve continues past 1 at slope 1, and a developed file keeps what it holds above white.
 At H = 1 it is exactly Tonalité's rendering. This, and the export's HDR headroom (two stops), are **placeholders**
-until the owner chooses by eye from an A/B on real photos. Not yet ported: masks, film stocks and halation, grain per dye layer, negatives, lens corrections. A changed curve is a new process number: saved edits keep rendering with the process they
+until the owner chooses by eye from an A/B on real photos. Not yet ported: masks, film stocks and halation, grain per dye layer, negatives. A changed curve is a new process number: saved edits keep rendering with the process they
 name.
 
 **Highlights by region** (the owner's decision, 2026-12-08: "apply the same process on the phone as the server";
