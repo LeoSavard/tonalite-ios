@@ -76,25 +76,35 @@ final class VideoLibrary {
     var durations: [String: Double] { Dictionary(footage.map { ($0.key, $0.duration) }, uniquingKeysWith: { a, _ in a }) }
     func clip(_ key: String) -> Footage? { footage.first { $0.key == key } }
     func project(_ id: String) -> Project? { projects.first { $0.id == id } }
-    func edit(_ key: String) -> ClipEdit { edits[key] ?? ClipEdit() }
+    func edit(_ key: String) -> ClipEdit { readEdits(); return edits[key] ?? ClipEdit() }
 
     /// The timelines that use a clip.
     func uses(_ key: String) -> [Project] { projects.filter { $0.items.contains { $0.key == key } } }
 
     // MARK: Loading
 
-    /// Once: the grader's kernels, the timelines, the clips and their edits. Again: the clips and grades only.
+    /// The edits and timelines read from their files, once, before anything reads or changes an edit: a change
+    /// made before they were read was saved over them (2026-12-15: the owner's clip lost its grade after a relaunch,
+    /// Steady tapped on the clip's page while the kernels below still compiled).
+    private var read = false
+    private func readEdits() {
+        guard !read else { return }
+        read = true
+        projects = store.list()
+        edits = editStore.load()
+        migrateGrades()
+    }
+
+    /// Once: the timelines, the clips and their edits, and the grader's kernels. Again: the clips and grades only.
     func load() async {
         if !loaded {
+            readEdits()
             let stills = stills
             // The grader's kernels compile once, off the main thread (on the simulator this takes seconds).
             await Task.detached(priority: .userInitiated) {
                 try? FileManager.default.createDirectory(at: stills, withIntermediateDirectories: true)
                 if GradeCompositor.grader == nil, let gpu = try? GPU() { GradeCompositor.grader = try? FrameGrader(gpu: gpu) }
             }.value
-            projects = store.list()
-            edits = editStore.load()
-            migrateGrades()
             loaded = true
         }
         await rescan()
@@ -218,6 +228,7 @@ final class VideoLibrary {
     // MARK: Clips
 
     func setEdit(_ key: String, _ edit: ClipEdit) {
+        readEdits()
         edits[key] = edit
         do { try editStore.save(edits) } catch { problem = "The clip's edit could not be saved." }
     }
