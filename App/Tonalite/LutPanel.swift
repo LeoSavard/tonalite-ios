@@ -14,6 +14,8 @@ struct LutPanel: View {
 
     @State private var importing = false
     @State private var error = ""
+    /// The LUT whose Remove was tapped once: a second tap removes it.
+    @State private var removing: String?
 
     private static let cubeTypes: [UTType] = [UTType(filenameExtension: "cube") ?? .data]
 
@@ -70,6 +72,20 @@ struct LutPanel: View {
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel("Built for")
                 Caption(text: "\(lut.space.note) A LUT applies after everything else, to the picture as displayed; pick the space it was built in, which the file doesn’t say.")
+                if !library.isMissing(lut.id) {
+                    let asked = removing == lut.id
+                    Button(asked ? "Remove “\(lut.name)”? Edits that use it lose it" : "Remove from this iPhone") {
+                        if asked {
+                            library.remove(lut.id)
+                            removing = nil
+                            model.forgetLookTable(lut.id)
+                        } else {
+                            removing = lut.id
+                        }
+                    }
+                    .controlButton(.quiet)
+                    .accessibilityIdentifier("lut.remove")
+                }
             }
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: Self.cubeTypes) { result in

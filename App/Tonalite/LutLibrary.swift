@@ -81,6 +81,15 @@ final class LutLibrary {
         return lut
     }
 
+    /// Takes the LUT `id` names off this iPhone (the web's `remove`): an edit that names it then shows it missing.
+    func remove(_ id: String) {
+        if let directory {
+            for ext in ["cube", "json"] { try? FileManager.default.removeItem(at: directory.appendingPathComponent("\(id).\(ext)")) }
+        }
+        tables[id] = nil
+        luts.removeAll { $0.id == id }
+    }
+
     /// Whether this iPhone has no such LUT: an edit made where it was, opened where it isn't.
     func isMissing(_ id: String) -> Bool { !luts.contains { $0.id == id } }
 

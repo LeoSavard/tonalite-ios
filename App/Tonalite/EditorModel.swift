@@ -558,6 +558,12 @@ final class EditorModel {
         if loupeOn { refreshLoupe() }
     }
 
+    /// Drops a removed LUT's table from the renderer, so the photo shows what this iPhone can now render.
+    func forgetLookTable(_ id: String) {
+        try? renderer?.setLookTable(nil, id: id)
+        if loupeOn { refreshLoupe() }
+    }
+
     // MARK: Stocks (the web's `film` module's stocks)
 
     /// The model of the stock the edit's black and white names, on the renderer, when this iPhone has its file:

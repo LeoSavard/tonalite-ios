@@ -53,6 +53,17 @@ final class LutTool: XCTestCase {
         XCTAssertTrue(app.buttons["lut.space.rec709"].isSelected, "Rec.709 video was not chosen")
         XCTAssertFalse(srgb.isSelected, "sRGB stayed chosen")
 
+        // Removed from this iPhone, with a second tap: the edit still names it, and says this iPhone hasn't it.
+        let remove = app.buttons["lut.remove"]
+        XCTAssertTrue(remove.waitForExistence(timeout: 5), "no Remove from this iPhone")
+        for _ in 0..<3 where !remove.isHittable { app.swipeUp() }
+        remove.tap()
+        XCTAssertTrue(remove.label.hasPrefix("Remove “Crawl warm”?"), "Remove didn't ask first: \(remove.label)")
+        remove.tap()
+        let gone = app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'doesn’t have “Crawl warm”'")).firstMatch
+        XCTAssertTrue(gone.waitForExistence(timeout: 5), "the removed LUT is not shown missing")
+        XCTAssertFalse(remove.exists, "Remove stayed for a LUT this iPhone no longer has")
+
         choice.tap()
         app.buttons["None"].firstMatch.tap()
         XCTAssertEqual(choice.value as? String, "None", "None did not take the LUT off")
