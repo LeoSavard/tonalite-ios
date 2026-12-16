@@ -2,8 +2,10 @@
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
 // A shared timeline changed both here and on another device: the settings changed both ways, each kept from this
 // iPhone or the other device, then saved as the next version (TimelineSync.resolve; docs/VIDEO-EDITOR.md, "Shared with
-// your server"; tonality-editor docs/UI.md, "Conflicts on a timeline"). No web counterpart: the web keeps the tab's
-// version and puts the other in History.
+// your server"; tonality-editor docs/UI.md, "Conflicts on a timeline"). Each clash is named as the web's timeline page
+// names it (web/src/routes/videos/timelines/[id]/+page.svelte, `clashed`), a clip by its place in this iPhone's
+// storyline (ServerTimelineState.Conflict.name). No web counterpart for the choice: the web keeps the tab's version and
+// puts the other in History.
 
 import Server
 import SwiftUI
@@ -17,14 +19,13 @@ struct ConflictTimelineSheet: View {
     @State private var saving = false
     @Environment(\.dismiss) private var dismiss
 
-    private static let names = ["name": "Name", "size": "Frame size", "rate": "Frame rate", "items": "The storyline", "audio": "The sounds apart"]
-
     var body: some View {
         NavigationStack {
             List {
                 Section {
+                    let project = VideoLibrary.shared.project(id)
                     ForEach(conflict.settings, id: \.path) { s in
-                        Picker(Self.names[s.path] ?? s.path, selection: Binding(
+                        Picker(ServerTimelineState.Conflict.name(s.path, in: project), selection: Binding(
                             get: { theirs.contains(s.path) },
                             set: { if $0 { theirs.insert(s.path) } else { theirs.remove(s.path) } })) {
                             Text("This iPhone’s").tag(false)

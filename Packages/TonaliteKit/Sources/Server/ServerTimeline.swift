@@ -62,7 +62,8 @@ public enum ServerTimeline {
 extension ServerTimeline {
     /// A timeline as the server holds it, as the phone keeps it: each clip's key turned into the phone's by `local`
     /// (given the server's key and where the clip came from), each item's grade from the server's `EditParams`, `id`
-    /// the phone's. Fields the phone's `Project` doesn't know are left to the server's copy.
+    /// the phone's; each item's and sound's own id as the server gives it. Fields the phone's `Project` doesn't know
+    /// are left to the server's copy.
     public static func local(_ timeline: JSONValue, id: String, local: (String, Project.Source?) -> String) throws -> Project {
         guard case .object(var top) = timeline else { throw ServerError.notTonalite }
         var grades: [Int: EditRecipe] = [:]
@@ -94,15 +95,30 @@ extension ServerTimeline {
 
     /// The phone's timeline as the server should keep it: `project` in the server's terms (`project(_:keys:)`) with
     /// the server's own `id`, over `previous` (the server's last copy), whose top-level fields the phone doesn't
-    /// know are kept as they were.
+    /// know are kept as they were, and so are those of each item and sound, found by its id (another device's own).
     public static func shared(_ p: Project, id: String, keys: [String: String], over previous: JSONValue?) throws -> JSONValue {
         guard case .object(var top) = try project(p, keys: keys) else { return .null }
         top["id"] = .string(id)
         if case .object(let before)? = previous {
             for (k, v) in before where top[k] == nil && !["head", "forked", "merged", "conflict"].contains(k) { top[k] = v }
+            for (list, known) in [("items", itemFields), ("audio", soundFields)] {
+                guard case .array(let now)? = top[list], case .array(let then)? = before[list] else { continue }
+                var old: [String: [String: JSONValue]] = [:]
+                for case .object(let o) in then { if case .string(let i)? = o["id"] { old[i] = o } }
+                top[list] = .array(now.map { v in
+                    guard case .object(var o) = v, case .string(let i)? = o["id"], let was = old[i] else { return v }
+                    for (k, w) in was where o[k] == nil && !known.contains(k) { o[k] = w }
+                    return .object(o)
+                })
+            }
         }
         return .object(top)
     }
+
+    /// The fields of an item and a sound the phone writes, or leaves out to say "none": never taken from the server's
+    /// last copy.
+    static let itemFields: Set<String> = ["id", "key", "in_s", "out_s", "grade", "grade_from", "sound_apart", "from"]
+    static let soundFields: Set<String> = ["id", "key", "in_s", "out_s", "at_s", "from"]
 }
 
 extension ServerClient {

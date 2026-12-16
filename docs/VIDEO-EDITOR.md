@@ -159,7 +159,14 @@ The page never scrolls (`VideoEditor.swift`, `TimelineTracks.swift`). From the t
     where its sound was separated.
 - **Beside the menu:** the timeline's settings, a tap away. The ⋯ menu holds Rename, Exports and Delete.
 
-**Sound apart.** `Project.sounds`, `"audio": [{key, in_s, out_s, at_s}]`, and `Item.soundApart`, `"sound_apart"`,
+**Item ids** (2026-12-16, tonality-editor docs/VIDEO.md "Item ids"). Each storyline item and each sound apart has
+its own `id`, saved: a lowercase UUID made when it is made (`Project.newID`), kept through every trim, move, grade and
+separation; a cut in two keeps it on the first half and gives the second a new one, a sound separated is a new entry
+with its own, a clip added twice is two ids. One read from JSON is kept as it came (1 to 64 bytes), one used twice in a
+list replaced; a timeline saved before ids is given them once, in its file, when first read. So your server merges two
+devices' changes item by item, and its answers' ids are the phone's from then on.
+
+**Sound apart.** `Project.sounds`, `"audio": [{id, key, in_s, out_s, at_s}]`, and `Item.soundApart`, `"sound_apart"`,
 agreed with the server, which keeps and renders them (tonality-editor `video-prores-raw` dc83721). A separated clip's
 picture is silent; the same button on it brings its sound back, and the sound apart goes (`rejoinSound`). Each sound plays at its clip's own level and is cut at the storyline's end. The web's timeline page
 keeps these fields but doesn't show them yet.
@@ -169,9 +176,17 @@ keeps these fields but doesn't show them yet.
 Every timeline is on your server once paired with a server that keeps them and gives this iPhone its library
 (`TimelineSync.swift`; docs/TIMELINES-ON-SERVER.md). A change here is sent two seconds after the last of a run, from
 the version last seen, in this run's editing session; the server merges what changed elsewhere, or keeps it apart
-with its conflict, which the page offers to settle per setting (name, frame size, frame rate, the storyline, the
-sounds apart). On opening the app, coming back, and opening Videos, timelines changed, made or deleted elsewhere come
-here. A clip this iPhone can't play shows where it is ("On Léo's iPhone: take-01") and plays as black and silence; a
+with its conflict, which the page offers to settle per clash (`TimelineConflict.swift`). Since items have ids the
+server merges item by item, so a clash is small and named by this iPhone's storyline: "The in point of clip 2",
+"Clip 3's sound apart", "Sound 1's start", "Clip 2, removed on one side", "The order of the storyline" ("a clip"
+where it is gone here), and as before the name, frame size, frame rate, the storyline or the sounds apart whole (a
+timeline saved before ids). The other device's choice is put into the version kept: a field set on the item or sound
+with that id, an item replaced, put back or removed, the storyline in the other's order
+(`ServerTimelineState.Conflict.choose`). On opening the app, coming back, and opening Videos, timelines changed, made or deleted elsewhere come
+here; while the app is open, as they happen, from the server's event stream. Export on your server sends a timeline
+saved there by its id, and a clip whose take your server hasn't developed reads "Your server develops its take
+first, then exports." (unless a clip of the phone's has an edit made here, which only the timeline sent whole
+carries). A clip this iPhone can't play shows where it is ("On Léo's iPhone: take-01") and plays as black and silence; a
 clip here the server hasn't got shows an arrow, and its take is sent by the network rules. The line under the
 transport says where the timeline stands; tapped, what isn't on the server and how it gets there.
 

@@ -50,9 +50,9 @@ extension Requests {
         let all = try await ServerClient(session: list).timelines(server: server, token: "t")
         #expect(all.first?.items == 2 && all.first?.first == "aa")
 
-        let one = Stub.session(200, #"{"timeline":{"id":"p1","name":"Walk","items":[]},"head":"v2","clips":{},"missing":["bb"]}"#)
+        let one = Stub.session(200, #"{"timeline":{"id":"p1","name":"Walk","items":[]},"head":"v2","clips":{},"missing":["bb"],"pending":["cc"]}"#)
         let read = try await ServerClient(session: one).timeline(server: server, token: "t", id: "p1")
-        #expect(read.state.head == "v2" && read.clips.isEmpty && read.missing == ["bb"])
+        #expect(read.state.head == "v2" && read.clips.isEmpty && read.missing == ["bb"] && read.pending == ["cc"])
 
         let export = Stub.session(202, #"{"jobId":"j1","file":"Walk.mov"}"#)
         let job = try await ServerClient(session: export).exportSavedTimeline(server: server, token: "t", id: "p1", codec: "hevc")
@@ -63,5 +63,16 @@ extension Requests {
         let history = Stub.session(200, #"{"head":"v2","nodes":[{"id":"v1","parent":null,"merged":null,"created":"2026-12-16T10:00:00Z","label":null,"name":"Walk","items":1,"duration":4},{"id":"v2","parent":"v1","merged":null,"created":"2026-12-16T10:01:00Z","label":"Cut 1"}]}"#)
         let h = try await ServerClient(session: history).timelineHistory(server: server, token: "t", id: "p1")
         #expect(h.head == "v2" && h.versions.map(\.id) == ["v1", "v2"] && h.versions[1].label == "Cut 1")
+    }
+
+    @Test func aTimelineGoneIsSaidAsSuch() async throws {
+        let gone = Stub.session(404, "")
+        await #expect(throws: ServerError.refused(status: 404, message: "Your server doesn’t have that timeline any more.")) {
+            _ = try await ServerClient(session: gone).timeline(server: server, token: "t", id: "p1")
+        }
+        let missing = Stub.session(404, "Not on this server yet: IMG_1.MOV")
+        await #expect(throws: ServerError.refused(status: 404, message: "Not on this server yet: IMG_1.MOV")) {
+            _ = try await ServerClient(session: missing).exportSavedTimeline(server: server, token: "t", id: "p1")
+        }
     }
 }

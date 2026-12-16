@@ -48,7 +48,8 @@ final class ServerJobs {
         var line: String {
             switch state {
             case .queued: "Waiting on your server…"
-            case .running: "On your server" + (stage.map { ", \($0)" } ?? "") + String(format: ", %.0f %%", done * 100)
+            case .running: "On your server" + (stage.map { ", \($0 == "develop" ? "developing the takes first" : $0)" } ?? "")
+                + String(format: ", %.0f %%", done * 100)
             case .downloading: String(format: "Bringing it back, %.0f %%", done * 100)
                 + (bytes.map { " of " + ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "")
             case .done: "Back from your server: \(destination.lastPathComponent)"
@@ -125,17 +126,37 @@ final class ServerJobs {
         do {
             let codec = await codec(server, token)
             let started = try await client.exportTimeline(server: server, token: token, project: body, edits: edits, codec: codec)
-            let ext = (started.file as NSString?)?.pathExtension ?? ""
-            let f = DateFormatter()
-            f.dateFormat = "yyyyMMdd-HHmmss"
-            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            let name = FootagePathName.cleaned(project.name) + "-server-" + f.string(from: Date()) + "." + (ext.isEmpty ? "mp4" : ext)
-            add(Job(id: started.jobId, kind: .timeline(project: project.id), label: project.name,
-                    destination: folder.appendingPathComponent(name), state: .queued))
+            follow(started, project: project, into: folder)
             return nil
         } catch {
             return "\(error)"
         }
+    }
+
+    /// The timeline as saved on the server (`serverID`, TimelineSync's link) exported there by its id, each clip with
+    /// the server's edit of it; the takes it names that the server has but hasn't developed are developed first, in
+    /// the same job (stage `develop`). Into `folder` as `exportTimeline`. Nil, or why it couldn't start.
+    func exportSavedTimeline(project: Project, serverID: String, into folder: URL) async -> String? {
+        guard let (server, token) = paired else { return "Pair a server first (Settings → Your server)." }
+        do {
+            let codec = await codec(server, token)
+            let started = try await client.exportSavedTimeline(server: server, token: token, id: serverID, codec: codec)
+            follow(started, project: project, into: folder)
+            return nil
+        } catch {
+            return ServerError.librarySentence(error)
+        }
+    }
+
+    /// A timeline's export job followed, its film to come back into `folder` under its name, `-server` and the time.
+    private func follow(_ started: JobStarted, project: Project, into folder: URL) {
+        let ext = (started.file as NSString?)?.pathExtension ?? ""
+        let f = DateFormatter()
+        f.dateFormat = "yyyyMMdd-HHmmss"
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let name = FootagePathName.cleaned(project.name) + "-server-" + f.string(from: Date()) + "." + (ext.isEmpty ? "mp4" : ext)
+        add(Job(id: started.jobId, kind: .timeline(project: project.id), label: project.name,
+                destination: folder.appendingPathComponent(name), state: .queued))
     }
 
     private func add(_ job: Job) {
