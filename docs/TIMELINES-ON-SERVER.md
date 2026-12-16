@@ -1,0 +1,118 @@
+# Timelines on your server: export there, and one timeline on every device
+
+*Scoped 2026-12-16 at the owner's ask: "the phone does not send a timeline to the server for rendering. That would be
+a very good addition to the project in my opinion, this and sharing timelines across devices. This probably needs the
+phone's full resolution videos to all be synched to the server, so scope it." Nothing here is built. The owner's
+calls are at the end; the server's answers to the questions it was asked are under "What the server says".*
+
+## What there is to work with
+
+| Piece | Server (tonality-editor, `video-prores-raw`) | Phone (this app) |
+|---|---|---|
+| A clip's key | SHA-1 of its size and its first and last 4 MiB (`crates/video/src/media.rs` `key`): content, not path; a moved file keeps its key | A path under Documents (`Takes/<run>/<take>/developed.mov`, `Videos/<name>.mov`), or `Server/<key>.mp4` for a server clip opened on its preview |
+| Full-size footage | The videos folder ("Videos"); a take arrives by resumable footage uploads (`/api/device/footage/uploads`) | Takes' Send: the take's mosaic and the films developed of it, in the background, by the person's network rules (Wi-Fi, charger), with the space left shown |
+| Videos from Photos or Files | — | Copied into `Documents/Videos`; never sent |
+| Timelines | Versioned documents with merging: `PUT` with `If-Match` (a save from a version since moved past is merged, or kept apart with its conflict), history, restore, named versions; under the device prefix with the library grant (`/api/device/library/video/timelines…`) | `Documents/Projects`, one JSON each, the same format (Cut's `Project`, with the phone's `grade`, `grade_from`, and the sounds apart agreed today) |
+| Export | `POST /api/device/video/timelines/export` `{project, edits, codec}`: the whole project, each clip's edit, AV1 or HEVC, sounds apart rendered; `404` for a clip it hasn't got | `StorylineComposition` on the phone; the server's route never called |
+| A clip's edit | `GET/PUT …/library/video/clips/{key}/edit` | `ClipEditStore`, by the phone's key; translated both ways for your server's clips (`ServerClipDocument`) |
+| Opening a clip the device hasn't got | Proxies, `POST …/clips/{key}/proxy` then `proxy.mp4` | Built for your server's clips (ServerVideos.swift): downloaded into Caches and edited there |
+
+The two pieces that make the rest simple:
+
+- **The key is the content.** The phone can compute the server's key of any file it holds, with the same 8 MiB read,
+  in plain Swift, and know without asking whether a clip is the same film as one on the server. A clip sent once is
+  never sent again, under any name.
+- **The server already versions and merges timelines.** One person on two devices needs no new server rule: each
+  save names the version it was made from, and the server merges.
+
+## What each feature needs
+
+### 1. Export on your server
+
+1. **Keys.** For each clip of the timeline: its server key, computed on the phone (`ClipKey`, plain Swift, its cases
+   checked against the server's own function on files both sides read).
+2. **Is it there?** `GET …/library/video/clips/{key}` for each: 200, there; 404, to send.
+3. **Send what's missing, full size.** A take's film goes as Takes' Send already sends it. A video from Photos or
+   Files needs a place on the server (the owner's call below) and goes by the same resumable uploads. The page says
+   what will be sent and how much (`3 clips, 2.4 GB; 1.1 GB left on your server`), and the send follows the
+   person's network rules; Export on your server waits for it.
+4. **The project, in the server's terms.** Items and sounds keyed by server keys; each item's `grade` translated
+   into `EditParams` (the phone's `EditRecipe` translation, as a render's); each clip's `ClipEdit` as a render's
+   `edit`; a steadying only where the server has `video-steady`; `grade_from` left out (the phone's still).
+5. **Export.** `POST …/video/timelines/export` (or by the timeline's id, if the server adds it, question 3), the job
+   followed as a render's (`ServerJobs`, its progress on the page), the film downloaded into the timeline's Exports
+   when done, even with the app closed (the background session renders already use).
+6. **Where it shows.** Export becomes a menu: On this iPhone, On your server (where `video.timelines` is offered and
+   the library grant is given). The same sizes and codecs as the timeline's settings, where the server has them
+   (AV1, or HEVC with `video-formats`).
+
+Server work: none needed for a first version (questions 1–3 may add small routes).
+
+### 2. One timeline on every device
+
+1. **A timeline lives on the server once shared.** Its items and sounds are keyed by server keys, so it means the same
+   on every device. A device opens each clip from its own file where it holds one with that key, else from the
+   server's preview (built). A browser opens it on the web's timeline page; another phone in its Videos.
+2. **Sharing a phone timeline** is step 1's keys and sends, then `POST …/timelines` and `PUT` with the phone's
+   version, kept beside the local copy (`ProjectStore` gains the server's id and `head`).
+3. **Saving.** Each change saved as now, and sent with `If-Match: <head>` and the editing session
+   (`X-Tonality-Session`), so a run of trims is one version. `merged` answers are applied to the open timeline;
+   a `conflict` is shown per setting as the photo editor's `ConflictSheet` shows an edit's (question 5).
+4. **Seeing the other side's changes.** On opening a timeline and on coming back to the app, `GET` it and apply a
+   newer `head`. Live updates while both are open come with SYNC.md's stream (its step 4), not here.
+5. **Versions.** The server's history in the timeline's ⋯ menu: list, restore, name, as History does for a photo.
+6. **Clip edits.** A shared timeline's clips keep their edit on the server (`PUT …/clips/{key}/edit`), so a grade,
+   a level, a steadying made on the phone shows in the browser and the other way; the phone's local edit of a sent
+   clip moves there once.
+7. **Videos the phone hasn't got.** Opened on their previews (built), edited there; an export on the phone of a
+   timeline with previews in it says so (the export is of previews) and offers the server's export instead.
+
+Server work: none for the first steps, if the answers to the questions hold; later, the stream (SYNC.md step 4).
+
+### What "all the phone's full-resolution videos synced" means, and whether it is needed
+
+Two ways, and the first is enough for both features:
+
+| | **On demand** (proposed) | **Everything, always** |
+|---|---|---|
+| What goes | The clips of a timeline exported on the server or shared, when that is asked | Every take developed and every video brought in, as it arrives |
+| When | When asked, following the network rules; a shared timeline's new clips as they are added | In the background, as Takes' "send automatically" does for takes today |
+| Space on the server | What the timelines use | Everything the phone records |
+| Phone space | Free up space after (Takes' rule: only what is on both) | The same, for everything |
+| Built on | Takes' Send, extended to any clip | The same, plus a rule for imported videos |
+
+Rough sizes, at the app's own rates: an open-gate film developed on the phone about 570 MB a minute (HEVC, 10-bit,
+60 fps); 4K at 60 fps about 375 MB a minute; an iPhone video from Photos 375–750 MB a minute (HEVC) or several GB
+a minute (ProRes). A take's mosaic, which Send also sends, is larger still. On home Wi-Fi to a server on the same
+network a gigabyte is about a minute; through the internet, what the home's upload allows.
+
+## Steps
+
+| # | Step | Done when |
+|---|---|---|
+| 1 | **Keys.** `ClipKey` in `Server`, plain Swift, equal to `media.rs` `key` (SHA-1 written for Linux, CryptoKit on Apple); each clip's key kept beside it | the server's own keys of three films match the phone's, tested on Linux and the Mac |
+| 2 | **What's on the server.** A timeline's clips checked by key, the page saying which are there and what remains to send | a timeline of sent takes reads "on your server"; one with a video from Photos says what to send |
+| 3 | **Sending any clip.** Takes' Send for a single film, and the imported videos' place (the owner's call) | a video from Photos reaches the server and is found there by its key |
+| 4 | **Export on your server.** The menu, the project translated, the job, the film back in Exports | the owner's timeline exported on the server plays like the phone's export (the grade within the parity bounds), sounds apart in place |
+| 5 | **Shared timelines.** Share, save with `If-Match`, apply merges, conflicts per setting, refresh on open and return; clips by key, previews where the device hasn't the file | a cut made on the phone opens in the browser, trimmed there, and the phone shows the trim when it comes back |
+| 6 | **Versions and clip edits on the server.** The history in the menu; clip edits kept there for shared timelines | a grade made on the phone shows in the browser's export |
+| 7 | **Live** (SYNC.md step 4, both sides) | a trim in the browser shows on the open phone within seconds |
+
+Steps 1–4 are the export, steps 1–3 and 5–6 the sharing; step 7 is later. Each is a pull request here; steps 3 and 7
+may need the server's.
+
+## What the server says
+
+*To fill in: the five questions sent to the server session on 2026-12-16.*
+
+## The owner's calls
+
+1. **On demand, or everything?** Send the full-size clips when a timeline is exported on the server or shared
+   (proposed), or send every developed take and imported video as it arrives.
+2. **Where videos from Photos and Files go** on the server: with the takes in the videos folder (under their day,
+   in an `imported` folder), or into Immich (they came from the phone's Photos, which Immich may already hold), or
+   both.
+3. **Shared by default?** Every timeline shared with the server once paired with the library grant, or a Share per
+   timeline (proposed: per timeline, with a setting to share all).
+4. **After a clip is on both:** keep the phone's full-size copy, or offer Free up space for clips as Takes does for
+   takes (opened again from the server's preview).
