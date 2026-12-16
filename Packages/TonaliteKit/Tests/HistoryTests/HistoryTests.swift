@@ -164,6 +164,26 @@ struct HistoryTests {
         #expect(Setting.summary(from: turned, to: EditRecipe()) == "Crop and straighten reset")
     }
 
+    @Test("A mask layer's curve, mixer and detail in the web's words")
+    func maskLayerWords() {
+        var before = EditRecipe()
+        before.masks = [MaskLayer.new(.linear)]
+        // One step is one control: the summary names a setting once.
+        func step(_ change: (inout MaskLayer) -> Void) -> String {
+            let from = before
+            change(&before.masks[0])
+            return Setting.summary(from: from, to: before)
+        }
+        #expect(step { $0.highlights = -40 } == "Gradient highlights −40")
+        #expect(step { $0.shadows = 25 } == "Gradient shadows +25")
+        #expect(step { $0.sharpness = 30 } == "Gradient sharpness +30")
+        #expect(step { $0.noise = -20 } == "Gradient noise reduction −20")
+        // Highlights and Shadows have their own words: only a point of the curve's own is "curve edited".
+        #expect(step { $0.curve.append(CurvePoint(0.5, 0.6)) } == "Gradient curve edited")
+        #expect(step { $0.mixer.bands[2].saturation = 40 } == "Gradient colour mixer")
+        #expect(Setting.changed(from: EditRecipe(), to: before) == ["masks"])
+    }
+
     @Test("Sections between them cover the whole recipe")
     func sections() {
         var source = recipe(exposure: 1, whites: 3, temperature: 4000)

@@ -340,6 +340,18 @@ painted on it are). The masks are made again when the correction changes, which 
 11 ms for eight layers on the test Mac). A correction that only brightens (vignetting alone) leaves them as they are.
 The evidence: `masks.lens-128x96`, which masks left where they were drawn fail by a wide margin.
 
+## A mask layer's Detail
+
+A layer's sharpness and noise reduction are added to the edit's amounts where its mask is, as Tonalité's engine adds
+them (`shaders/detail/strength.wgsl`): the strengths at each pixel are drawn from the layers' masks for each tile, and
+the luminance's threshold and the sharpening's blend read them (`DetailStrength`, `detail_strength`). Sharpening and
+noise run before the lens correction and the masks are in the develop's frame, after it: they are read at the same
+place in the frame, a few pixels off near the corners of a distorting lens, as on the web. One thing differs from the
+develop's masks: a colour range judges the frame after Sharpening and noise, which these passes are about to make, so
+with a colour range among the layers the masks are made once more for them, the range judging the photo before the
+passes. Without one the develop's masks are used and nothing is made twice. The strengths cost one more texture of a
+tile's size (two 32-bit channels, 9 MB at the largest margin), made only when a layer asks.
+
 ## The decode, as the server's
 
 The phone decodes with Core Image (`CIRAWFilter`), the server with its own decoder (LibRaw's demosaic and the cameras'

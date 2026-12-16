@@ -207,9 +207,14 @@ public enum Develop {
         haze: (model: SIMD2<Double>, air: RGB)? = nil, at place: FramePlace = .none, around: Double? = nil,
         masks: MaskMix? = nil
     ) -> RGB {
-        // The layers move the white balance, the exposure, the tone map's points and the saturation where they are;
-        // grain stays on the global tone map, as the web's does.
+        // The layers move the white balance, the exposure, the tone map's points, the mixer's bands and the
+        // saturation where they are; grain stays on the global tone map, as the web's does.
         let p = masks.map { $0.shape(global) } ?? global
+        // The user's curve, then each layer's own where its mask is.
+        func curves(_ v: Double) -> Double {
+            let e = Tone.sample(p.curve, v)
+            return masks?.curved(e) ?? e
+        }
         var c = p.whiteBalance * input * p.gain
         // Texture and Clarity, on the scene's light: a gain from the source's own detail, so exposure and white
         // balance don't move the bands. Then Dehaze: the airlight scaled into this pixel's exposure, the transmission
@@ -246,7 +251,7 @@ public enum Develop {
         } else {
             e = displayCurve(c, p)
         }
-        e = Tone.sample(p.curve, e)
+        e = curves(e)
         let before = c
         c = toneApply(c, e, developed: !p.isRAW)
         if p.perChannel > 0 {
@@ -255,13 +260,12 @@ public enum Develop {
                 log2(max(before.x, lowest) / 0.18), log2(max(before.y, lowest) / 0.18),
                 log2(max(before.z, lowest) / 0.18))
             let o = RGB(
-                Tone.decode(Tone.sample(p.curve, rawCurve(x.x, p))),
-                Tone.decode(Tone.sample(p.curve, rawCurve(x.y, p))),
-                Tone.decode(Tone.sample(p.curve, rawCurve(x.z, p))))
+                Tone.decode(curves(rawCurve(x.x, p))), Tone.decode(curves(rawCurve(x.y, p))),
+                Tone.decode(curves(rawCurve(x.z, p))))
             c = mix(c, ColourSteps.hueHold(before, o), p.perChannel)
         }
         c = ColourSteps.toWhite(c, p.toWhite)
-        if p.filmAmount > 0 { c = mix(c, film(before, p), p.filmAmount) }
+        if p.filmAmount > 0 { c = mix(c, film(before, p, curves: curves), p.filmAmount) }
         if let masks, masks.contrast != 0 { c = MaskMix.contrast(c, masks.contrast, headroom: p.headroom) }
         c = ColourSteps.saturate(c, p.saturation)
         if !p.isRAW, p.mixerOn { c = ColourSteps.mixerOKLab(c, p.mixer) }
@@ -273,18 +277,15 @@ public enum Develop {
     }
 
     /// Film rendering (Tonalité's `film_curve_in`, shaders/develop/film.wgsl): each channel through the base curve
-    /// and the user's curve on its own, after interlayer effects spread the channels apart in log exposure. `c` is
+    /// and the curves (`curves`: the user's, then the mask layers') on its own, after interlayer effects spread the channels apart in log exposure. `c` is
     /// the light the tone curve takes.
-    static func film(_ c: RGB, _ p: DevelopParameters) -> RGB {
+    static func film(_ c: RGB, _ p: DevelopParameters, curves: (Double) -> Double) -> RGB {
         // A channel at zero has no log: hold it four stops under the black point, where the curve is flat anyway.
         let lowest = 0.18 * exp2(p.black - 4)
         let x = RGB(log2(max(c.x, lowest) / 0.18), log2(max(c.y, lowest) / 0.18), log2(max(c.z, lowest) / 0.18))
         let mean = (x.x + x.y + x.z) / 3
         let s = x + (x - RGB(repeating: mean)) * p.filmSpread
-        return RGB(
-            Tone.decode(Tone.sample(p.curve, rawCurve(s.x, p))),
-            Tone.decode(Tone.sample(p.curve, rawCurve(s.y, p))),
-            Tone.decode(Tone.sample(p.curve, rawCurve(s.z, p))))
+        return RGB(Tone.decode(curves(rawCurve(s.x, p))), Tone.decode(curves(rawCurve(s.y, p))), Tone.decode(curves(rawCurve(s.z, p))))
     }
 
     /// The light stage: a new luminance, the colour's ratios kept. Highlights' ramp is read at the pixel's level

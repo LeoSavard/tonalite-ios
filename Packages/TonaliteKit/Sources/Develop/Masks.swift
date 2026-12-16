@@ -14,8 +14,10 @@
 // vignetting: the web's `shaders/client/lens_mask.wgsl`, driven by `editor.svelte.ts`'s `maskLens` and
 // `layerTexture`, and `crates/engine/src/brush.rs`). A colour range is not moved: it is judged on the frame being
 // developed. A layer on a model's mask (the subject, the sky…) reads the photo's `ModelMask` of that name, which the app
-// makes (Vision, the photo's own mattes) and the engine never stores. Not yet here, from the web: a depth layer's
-// band (`range`), a colour range kept to skin (`within`), a layer's curve, mixer, edge and detail.
+// makes (Vision, the photo's own mattes) and the engine never stores. A layer's own curve comes after the global
+// curve (`layer_curves`), its colour mixer is added to the global one's bands, and its sharpness and noise reduction
+// are added to the global Detail amounts (`DetailStrength`, Detail.swift; the web's `detail/strength.wgsl`). Not yet
+// here, from the web: a depth layer's band (`range`), a colour range kept to skin (`within`), a layer's edge.
 
 import ColorScience
 import Foundation
@@ -40,6 +42,15 @@ public struct MaskLayer: Codable, Sendable, Hashable {
     /// −100…100, as the global sliders: they move this layer's white and black points from the global ones.
     public var whites = 0.0
     public var blacks = 0.0
+    /// −100…100: sharpening, and luminance noise reduction, added to the global Detail amounts where the mask is
+    /// (`DetailStrength`).
+    public var sharpness = 0.0
+    public var noise = 0.0
+    /// A curve over display-encoded values, applied after the global curve where the mask is. Highlights and Shadows
+    /// move its points at 75 % and 25 % (`highlights`, `shadows`). Empty is none.
+    public var curve: [CurvePoint] = []
+    /// Colour mixer values added to the global ones where the mask is.
+    public var mixer = Mixer()
     /// A gradient layer's shape; nil for any other kind.
     public var gradient: MaskGradient?
     /// A colour-range layer's colours; nil for any other kind.
@@ -123,11 +134,55 @@ public struct MaskLayer: Codable, Sendable, Hashable {
     /// Whether any adjustment moves anything: a layer at its defaults adds nothing.
     public var adjusts: Bool {
         exposure != 0 || contrast != 0 || saturation != 0 || temperature != 0 || tint != 0 || whites != 0 || blacks != 0
+            || sharpness != 0 || noise != 0 || hasCurve || !mixer.isZero
             || (color.map { $0.uniformityHue > 0 || $0.uniformitySaturation > 0 } ?? false)
     }
 
+    /// Whether the layer has a curve that does something (`has_curve`): not empty, and not the two ends alone.
+    public var hasCurve: Bool { !curve.isEmpty && curve != CurvePoint.identity }
+
+    /// Where Shadows and Highlights sit on a layer's curve (the web's `CURVE_ANCHORS`), and how far ±100 moves them.
+    public static let shadowsAnchor = 0.25
+    public static let highlightsAnchor = 0.75
+    static let anchorRange = 0.15
+
+    /// Highlights as the layer's curve holds it: its point at 75 %, ±100 being ±0.15 (the web's `curvePointOffset`,
+    /// `withCurvePoint`; web/src/lib/state/edit-view.ts). 0 takes the point away.
+    public var highlights: Double {
+        get { Self.offset(curve, at: Self.highlightsAnchor) }
+        set { curve = Self.with(curve, at: Self.highlightsAnchor, newValue) }
+    }
+
+    /// Shadows as the layer's curve holds it: its point at 25 %.
+    public var shadows: Double {
+        get { Self.offset(curve, at: Self.shadowsAnchor) }
+        set { curve = Self.with(curve, at: Self.shadowsAnchor, newValue) }
+    }
+
+    /// Whether a curve's point is Shadows' or Highlights' (the web's `isAnchor`).
+    public static func isAnchor(_ x: Double) -> Bool { abs(x - shadowsAnchor) < 1e-6 || abs(x - highlightsAnchor) < 1e-6 }
+
+    static func offset(_ curve: [CurvePoint], at x: Double) -> Double {
+        guard let p = curve.first(where: { abs($0.x - x) < 1e-6 }) else { return 0 }
+        // Rounded, so a slider's value comes back as it was set.
+        return ((p.y - x) / anchorRange * 100 * 1e6).rounded() / 1e6
+    }
+
+    /// `curve` with the point at `x` set to `v` (−100…100); a curve left doing nothing is no curve at all, as the
+    /// web stores it.
+    static func with(_ curve: [CurvePoint], at x: Double, _ v: Double) -> [CurvePoint] {
+        let rest = curve.filter { abs($0.x - x) >= 1e-6 }
+        var out = rest
+        if v != 0 {
+            out = (rest.isEmpty ? CurvePoint.identity : rest) + [CurvePoint(x, min(max(x + v / 100 * anchorRange, 0), 1))]
+            out.sort { $0.x < $1.x }
+        }
+        return out == CurvePoint.identity ? [] : out
+    }
+
     enum CodingKeys: String, CodingKey {
-        case mask, invert, amount, exposure, contrast, saturation, temperature, tint, whites, blacks, gradient, color, strokes
+        case mask, invert, amount, exposure, contrast, saturation, temperature, tint, whites, blacks, sharpness, noise
+        case curve, mixer, gradient, color, strokes
     }
 
     public init(from decoder: Decoder) throws {
@@ -142,6 +197,10 @@ public struct MaskLayer: Codable, Sendable, Hashable {
         tint = try c.decodeIfPresent(Double.self, forKey: .tint) ?? 0
         whites = try c.decodeIfPresent(Double.self, forKey: .whites) ?? 0
         blacks = try c.decodeIfPresent(Double.self, forKey: .blacks) ?? 0
+        sharpness = try c.decodeIfPresent(Double.self, forKey: .sharpness) ?? 0
+        noise = try c.decodeIfPresent(Double.self, forKey: .noise) ?? 0
+        curve = try c.decodeIfPresent([CurvePoint].self, forKey: .curve) ?? []
+        mixer = try c.decodeIfPresent(Mixer.self, forKey: .mixer) ?? Mixer()
         gradient = try c.decodeIfPresent(MaskGradient.self, forKey: .gradient)
         color = try c.decodeIfPresent(ColorRange.self, forKey: .color)
         strokes = try c.decodeIfPresent([Stroke].self, forKey: .strokes) ?? []
@@ -540,6 +599,10 @@ public struct MaskLayerParameters: Sendable, Equatable {
     public var knee: Double
     /// A colour range's uniformity (`ColorRange.uniformity`), zero for none.
     public var uniformity: SIMD4<Double>
+    /// The layer's own curve, `Tone.lutSize` entries; nil without one.
+    public var curve: [Double]? = nil
+    /// What the layer adds to the global mixer's bands, as `DevelopParameters.mixer`; nil when it moves none.
+    public var mixer: [RGB]? = nil
 }
 
 /// The layers' parameters, worked out once per recipe. `layers[i]` is nil for a layer this version doesn't render,
@@ -583,13 +646,20 @@ public struct MaskParameters: Sendable, Equatable {
                 cone = RGB(d[0, 0], d[1, 1], d[2, 2])
             }
             let p = DevelopParameters(e, asShot: asShot, headroom: headroom, isRAW: isRAW)
+            var bands: [RGB]?
+            if !m.mixer.isZero {
+                var mixed = EditRecipe()
+                mixed.mixer = m.mixer
+                bands = DevelopParameters(mixed, asShot: asShot, headroom: headroom, isRAW: isRAW).mixer
+            }
             return MaskLayerParameters(
                 cone: cone, ev: clamp(m.exposure, -5, 5), contrast: clamp(m.contrast, -100, 100) / 100,
                 saturation: clamp(m.saturation, -100, 100) / 100, amount: clamp(m.amount, 0, 100) / 100, invert: m.invert,
                 black: p.black - global.black, white: p.white - global.white, toePivot: p.toePivot - global.toePivot,
                 shoulderWhite: p.shoulderWhite - global.shoulderWhite, levelsBlack: p.levelsBlack - global.levelsBlack,
                 levelsWhite: p.levelsWhite - global.levelsWhite, knee: p.knee - global.knee,
-                uniformity: m.mask == MaskLayer.colorKind ? (m.color?.uniformity ?? .zero) : .zero)
+                uniformity: m.mask == MaskLayer.colorKind ? (m.color?.uniformity ?? .zero) : .zero,
+                curve: m.hasCurve ? Tone.curveLUT(m.curve) : nil, mixer: bands)
         }
     }
 
@@ -616,6 +686,12 @@ public struct MaskParameters: Sendable, Equatable {
             if l.uniformity.x + l.uniformity.y > 0 {
                 m.pulls.append(SIMD4(w * l.uniformity.x, w * l.uniformity.y, l.uniformity.z, l.uniformity.w))
             }
+            if let curve = l.curve { m.curves.append((w, curve)) }
+            if let bands = l.mixer {
+                var sum = m.mixer ?? [RGB](repeating: .zero, count: bands.count)
+                for b in bands.indices { sum[b] += w * bands[b] }
+                m.mixer = sum
+            }
         }
         m.toCone = toCone
         m.fromCone = fromCone
@@ -638,6 +714,10 @@ public struct MaskMix: Sendable {
     public var knee = 0.0
     /// Each colour range's uniformity by its weight: hue and saturation pulls, its centre.
     public var pulls: [SIMD4<Double>] = []
+    /// Each layer's curve by its weight, in the layers' order.
+    public var curves: [(weight: Double, lut: [Double])] = []
+    /// What the layers add to the global mixer's bands; nil when none of them here moves the mixer.
+    public var mixer: [RGB]?
     var toCone = Matrix3.identity
     var fromCone = Matrix3.identity
 
@@ -656,7 +736,19 @@ public struct MaskMix: Sendable {
         q.levelsWhite += levelsWhite
         q.knee += knee
         q.saturation += saturation
+        if let mixer {
+            for b in q.mixer.indices where b < mixer.count { q.mixer[b] += mixer[b] }
+            q.mixerOn = true
+        }
         return q
+    }
+
+    /// The layers' curves on a display-encoded value the global curve already shaped, each by its weight
+    /// (`layer_curves`): every curve reads the same value, and adds what it moves it by.
+    func curved(_ e: Double) -> Double {
+        var out = e
+        for c in curves { out += c.weight * (Tone.sample(c.lut, e) - e) }
+        return out
     }
 
     /// Local contrast on tone-mapped, display-linear light (`mask_contrast`): a power S-curve through middle grey on

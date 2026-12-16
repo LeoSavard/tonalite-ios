@@ -151,8 +151,8 @@ public struct ServerEdit: Codable, Equatable, Sendable {
             ])
         })
         // The mask layers, as the server's `MaskAdjustment`: each written over the layer it was read from when the
-        // kind is the same, so what the phone doesn't render of it (a curve, a mixer, an edge) is kept; left out when
-        // there are none.
+        // kind is the same, so what the phone doesn't render of it (an edge, a depth layer's band) is kept; left out
+        // when there are none.
         let wereLayers = t["masks"]?.array ?? []
         let stored = Self.storedLayers(for: r.masks, in: wereLayers)
         t["masks"] = r.masks.isEmpty ? nil : .array(r.masks.enumerated().map { i, m in
@@ -227,6 +227,19 @@ public struct ServerEdit: Codable, Equatable, Sendable {
         ])
         o["whites"] = m.whites == 0 ? nil : .number(m.whites)
         o["blacks"] = m.blacks == 0 ? nil : .number(m.blacks)
+        o["sharpness"] = m.sharpness == 0 ? nil : .number(m.sharpness)
+        o["noise"] = m.noise == 0 ? nil : .number(m.noise)
+        o["curve"] = m.curve.isEmpty ? nil : .array(m.curve.map { .array([.number($0.x), .number($0.y)]) })
+        // A mixer that moves nothing is left out, as the server leaves it.
+        if m.mixer.isZero {
+            o["mixer"] = nil
+        } else {
+            var mixer = was?["mixer"]?.object ?? [:]
+            for (name, band) in zip(Mixer.bandNames, m.mixer.bands) {
+                mixer[name] = .object(["hue": .number(band.hue), "saturation": .number(band.saturation), "luminance": .number(band.luminance)])
+            }
+            o["mixer"] = .object(mixer)
+        }
         func point(_ p: [Double]) -> JSONValue { .array(p.map { .number($0) }) }
         o["gradient"] = m.gradient.map { g in
             switch g.kind {
@@ -288,6 +301,18 @@ public struct ServerEdit: Codable, Equatable, Sendable {
         m.tint = v["tint"]?.number ?? 0
         m.whites = v["whites"]?.number ?? 0
         m.blacks = v["blacks"]?.number ?? 0
+        m.sharpness = v["sharpness"]?.number ?? 0
+        m.noise = v["noise"]?.number ?? 0
+        m.curve = (v["curve"]?.array ?? []).compactMap { p in
+            guard let a = p.array, a.count == 2, let x = a[0].number, let y = a[1].number else { return nil }
+            return CurvePoint(x, y)
+        }
+        if let mixer = v["mixer"]?.object {
+            m.mixer.bands = Mixer.bandNames.map { name in
+                let b = mixer[name]
+                return MixerBand(hue: b?["hue"]?.number ?? 0, saturation: b?["saturation"]?.number ?? 0, luminance: b?["luminance"]?.number ?? 0)
+            }
+        }
         func point(_ p: JSONValue?, _ fallback: [Double]) -> [Double] {
             let a = p?.array?.compactMap(\.number) ?? []
             return a.count == 2 ? a : fallback
@@ -468,30 +493,16 @@ public struct ServerEdit: Codable, Equatable, Sendable {
         on("negative", "Negative")
         on("cameraProfile", "Camera profile")
         if nonZero(t["haze"]) { out.append("Haze") }
-        // Masks: the brush, gradients and colour ranges render here; the models' masks, and a layer's curve, mixer,
-        // range, edge and detail, not yet.
+        // Masks: the brush, gradients and colour ranges render here, with a layer's curve, mixer and detail; the
+        // models' masks, a layer's range and its edge, not yet.
         let layers = t["masks"]?.array ?? []
         func any(_ test: (JSONValue) -> Bool) -> Bool { layers.contains(where: test) }
         func set(_ v: JSONValue?) -> Bool { v.map { !$0.isNull } ?? false }
         if any({ l in !["brush", "gradient", "color"].contains(l["mask"]?.string ?? "") || set(l["color"]?["within"]) }) {
             out.append("Masks from models")
         }
-        if any({ l in (l["curve"]?.array?.count ?? 0) > 0 && l["curve"] != .array([.array([.number(0), .number(0)]), .array([.number(1), .number(1)])]) }) {
-            out.append("Mask curve")
-        }
-        // A mixer moves something only where one of its numbers isn't zero.
-        func moves(_ v: JSONValue?) -> Bool {
-            switch v {
-            case .number(let n)?: n != 0
-            case .object(let o)?: o.values.contains { moves($0) }
-            case .array(let a)?: a.contains { moves($0) }
-            default: false
-            }
-        }
-        if any({ moves($0["mixer"]) }) { out.append("Mask colour mixer") }
         if any({ set($0["range"]) }) { out.append("Mask range") }
         if any({ set($0["edge"]) }) { out.append("Mask edge") }
-        if any({ nonZero($0["sharpness"]) || nonZero($0["noise"]) }) { out.append("Mask detail") }
         if let f = t["film"]?.object, let stock = f["stock"]?.string, !stock.isEmpty { out.append("Film stock") }
         if let f = t["film"]?.object, nonZero(f["halation"]) { out.append("Halation") }
         if t["mixer"]?["scene"]?.bool == true { out.append("Mixer on the scene's light") }

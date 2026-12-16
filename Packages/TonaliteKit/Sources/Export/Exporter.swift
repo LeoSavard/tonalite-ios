@@ -186,34 +186,59 @@ public final class Exporter: @unchecked Sendable {
                 swap(&source, &texture)
             }
         }
-        // Sharpening and noise reduction at full size, before the develop, as Tonalité's export runs them: into
-        // the second texture, which then takes the decoded one's place (the develop writes over the decode, which
-        // is not needed again), so a 48 MP export needs no third picture in memory.
-        if let detail = recipe.detail, !detail.isNoop {
-            let noise = detail.denoises ? self.detail.noise(of: source, queue: gpu.queue) : nil
-            if self.detail.encode(into: commands, source: source, destination: texture, detail: detail, noise: noise) {
-                swap(&source, &texture)
-            }
-        }
-        // Then the lens correction and the defringe, as Tonalité's engine orders them, each into the free texture.
+        // The lens correction, worked out ahead of its pass: the mask layers go through it, and Sharpening and noise
+        // read them first.
         var maskLens: LensModel.Params?
+        var lensParams: LensModel.Params?
         if let lens = recipe.lens, let profile {
             let frame = SIMD2(source.width, source.height)
             let effective = LensModel.effective(profile, lens, aspect: Double(frame.x) / Double(max(frame.y, 1)))
             if effective.flags != 0 {
-                self.lens.encodeRemap(
-                    into: commands, source: source, destination: texture,
-                    params: LensModel.Params(effective, center: profile.center, frame: frame))
-                swap(&source, &texture)
+                lensParams = LensModel.Params(effective, center: profile.center, frame: frame)
                 maskLens = MaskRaster.lens(effective, center: profile.center, frameWidth: frame.x, frameHeight: frame.y)
             }
+        }
+        let parameters = DevelopParameters(recipe, asShot: decoded.asShot, headroom: headroom, isRAW: decoded.isRAW)
+        // Sharpening and noise reduction at full size, before the develop, as Tonalité's export runs them: into
+        // the second texture, which then takes the decoded one's place (the develop writes over the decode, which
+        // is not needed again), so a 48 MP export needs no third picture in memory. A mask layer's own sharpness and
+        // noise reduction are added where its mask is (`DetailStrength`): the masks are the develop's, read at the
+        // same place in this frame, before the lens correction moves it, as on the web; a colour range, which the
+        // develop judges on the frame after these passes, judges the photo before them here.
+        let detailLayers = DetailStrength.layers(recipe.masks, models: Set(models.keys))
+        let layered = detailLayers.contains { $0 != nil }
+        var layerMasks: MTLTexture?
+        if let detail = recipe.detail ?? (layered ? Detail() : nil), !DetailStrength.most(detail, detailLayers).isNoop {
+            // The noise is the decoded photo's, as the screen measures it: the spots are not in `source` until
+            // `commands` runs, and change nothing of the noise.
+            let noise = DetailStrength.most(detail, detailLayers).denoises
+                ? self.detail.noise(of: decoded.texture, queue: gpu.queue) : nil
+            var detailMasks: DetailMasks?
+            if layered {
+                layerMasks = masks.encode(
+                    into: commands, layers: recipe.masks, frame: SIMD2(source.width, source.height), source: source,
+                    whiteBalance: parameters.whiteBalance, models: models, lens: maskLens)
+                detailMasks = layerMasks.map {
+                    DetailMasks(texture: $0, layers: detailLayers, origin: .zero, frame: SIMD2(Float(source.width), Float(source.height)))
+                }
+            }
+            if self.detail.encode(
+                into: commands, source: source, destination: texture, detail: detail, noise: noise, masks: detailMasks) {
+                swap(&source, &texture)
+            }
+        }
+        // The develop's masks are these, unless a colour range has the frame after these passes to judge.
+        if recipe.masks.contains(where: { $0.mask == MaskLayer.colorKind }) { layerMasks = nil }
+        // Then the lens correction and the defringe, as Tonalité's engine orders them, each into the free texture.
+        if let lensParams {
+            self.lens.encodeRemap(into: commands, source: source, destination: texture, params: lensParams)
+            swap(&source, &texture)
         }
         if let defringe = recipe.defringe, !defringe.isZero {
             self.lens.encodeDefringe(
                 into: commands, source: source, destination: texture, defringe: defringe, longEdge: max(source.width, source.height))
             swap(&source, &texture)
         }
-        let parameters = DevelopParameters(recipe, asShot: decoded.asShot, headroom: headroom, isRAW: decoded.isRAW)
         // Texture, Clarity, Dehaze and Highlights by region read the frame they develop, at full size, as Tonalité's
         // export does.
         let region = parameters.needsLocalMap || parameters.needsHazeMap ? localMap.encode(into: commands, source: source) : nil
@@ -227,7 +252,7 @@ public final class Exporter: @unchecked Sendable {
         var maskReading: (textures: MaskTextures, origin: SIMD2<Float>, size: SIMD2<Float>)?
         let layers = MaskParameters(
             recipe, global: parameters, asShot: decoded.asShot, headroom: headroom, isRAW: decoded.isRAW, models: Set(models.keys))
-        if !layers.isEmpty, let m = masks.encode(
+        if !layers.isEmpty, let m = layerMasks ?? masks.encode(
             into: commands, layers: recipe.masks, frame: SIMD2(source.width, source.height), source: source,
             whiteBalance: parameters.whiteBalance, models: models, lens: maskLens) {
             maskReading = (MaskTextures(texture: m, parameters: layers), .zero, SIMD2(Float(source.width), Float(source.height)))

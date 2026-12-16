@@ -424,6 +424,112 @@ public enum EvidenceCatalog {
     public static let masksRAW = DevelopParameters(masksRecipe, asShot: WhitePoint.d50, headroom: 1, isRAW: true)
     public static let masksLayers = MaskParameters(masksRecipe, global: masksRAW, asShot: WhitePoint.d50, headroom: 1, isRAW: true)
 
+    /// A layer's curve, colour mixer and Detail (Develop.metal's `curvesSample` and the bands a layer adds;
+    /// Detail.metal's `detail_strength`): a linear gradient with a curve (Highlights down, Shadows up, a point of its
+    /// own) and sharpness, and an inverted radial one with a mixer and noise reduction, over a global curve, mixer and
+    /// Detail; the scene with a camera's noise through the detail kernel with the layers' masks, then the develop,
+    /// against DetailFilter with `DetailStrength` and Develop.apply. A RAW, with the per-channel curves and the film
+    /// rendering on, so each place the curves are read is covered.
+    public static let masksTone = EvidenceCase(
+        name: "masks.tone-detail-128x96",
+        count: 12288, seed: 0x3A5C_1216, inputScale: 1,
+        reference: { $0 },
+        outputSpace: .rec2020, maxMeanDeltaE: 0.05, maxP99DeltaE: 0.3,
+        width: 128, imageReference: { input in
+            masksTone(input, recipe: masksToneRecipe, parameters: masksToneRAW, layers: masksToneLayers)
+        })
+    /// The same layers on a developed file: the mixer in OKLab after the tones, the curves on its own tones.
+    public static let masksToneFile = EvidenceCase(
+        name: "masks.tone-detail-file-128x96",
+        count: 12288, seed: 0x3A5C_1217, inputScale: 1,
+        reference: { $0 },
+        outputSpace: .rec2020, maxMeanDeltaE: 0.05, maxP99DeltaE: 0.3,
+        width: 128, imageReference: { input in
+            masksTone(input, recipe: masksToneFileRecipe, parameters: masksToneFileParameters, layers: masksToneFileLayers)
+        })
+
+    static func masksTone(_ input: [Float], recipe: EditRecipe, parameters: DevelopParameters, layers: MaskParameters) -> [SIMD3<Double>] {
+        let (w, h) = (128, 96)
+        let scene = masksToneScene(input, width: w)
+        let rasters = recipe.masks.map { MaskRaster.render($0, width: w, height: h) }
+        func weights(_ i: Int) -> [Double] {
+            let uv = SIMD2((Double(i % w) + 0.5) / Double(w), (Double(i / w) + 0.5) / Double(h))
+            return rasters.map { MaskRaster.sample($0, width: w, height: h, at: uv) }
+        }
+        let detailed = DetailFilter.apply(
+            rgb: scene, width: w, height: h, recipe.detail ?? Detail(), noise: DetailNoise(rgb: scene, width: w, height: h),
+            layers: DetailStrength.layers(recipe.masks), weights: weights)
+        return (0..<(w * h)).map { Develop.apply(detailed[$0], parameters, masks: layers.mix(weights($0))) }
+    }
+
+    public static let masksToneRecipe: EditRecipe = {
+        var r = EditRecipe()
+        r.exposure = 0.2
+        r.curve = [CurvePoint(0, 0), CurvePoint(0.4, 0.45), CurvePoint(1, 1)]
+        r.mixer.bands[1] = MixerBand(hue: 10, saturation: 20, luminance: 0)
+        r.perChannel = 30
+        r.film = Film(amount: 40, interlayer: 45)
+        r.detail = Detail(sharpenAmount: 30, sharpenRadius: 0.8, denoiseLuminance: 30, denoiseChroma: 40)
+        var a = MaskLayer.new(.linear)
+        a.gradient = .linear(from: [0.3, 0.2], to: [0.7, 0.8])
+        a.highlights = -60
+        a.shadows = 40
+        a.curve.append(CurvePoint(0.5, 0.56))
+        a.curve.sort { $0.x < $1.x }
+        a.sharpness = 60
+        a.noise = -80
+        var b = MaskLayer.new(.radial)
+        b.invert = true
+        b.amount = 80
+        b.mixer.bands[0] = MixerBand(hue: 40, saturation: -30, luminance: 20)
+        b.mixer.bands[1] = MixerBand(hue: -60, saturation: 50, luminance: -30)
+        b.mixer.bands[5] = MixerBand(hue: 30, saturation: 60, luminance: 10)
+        b.curve = [CurvePoint(0, 0.05), CurvePoint(1, 0.9)]
+        b.noise = 70
+        b.sharpness = -50
+        r.masks = [a, b]
+        return r
+    }()
+
+    public static let masksToneRAW = DevelopParameters(masksToneRecipe, asShot: WhitePoint.d50, headroom: 1, isRAW: true)
+    public static let masksToneLayers = MaskParameters(masksToneRecipe, global: masksToneRAW, asShot: WhitePoint.d50, headroom: 1, isRAW: true)
+
+    /// On a developed file: no global mixer and no global Detail, so the layers alone turn both on.
+    public static let masksToneFileRecipe: EditRecipe = {
+        var r = masksToneRecipe
+        r.mixer = Mixer()
+        r.film = nil
+        r.perChannel = 0
+        r.detail = nil
+        return r
+    }()
+
+    public static let masksToneFileParameters = DevelopParameters(masksToneFileRecipe, asShot: WhitePoint.d50, headroom: 1, isRAW: false)
+    public static let masksToneFileLayers = MaskParameters(
+        masksToneFileRecipe, global: masksToneFileParameters, asShot: WhitePoint.d50, headroom: 1, isRAW: false)
+
+    /// The tone case's picture: the masks case's bands of grey and colour under light falling from top to bottom, with
+    /// a camera's noise on each channel (σ² = gain·level + read), so the noise model can be measured.
+    public static func masksToneScene(_ input: [Float], width: Int) -> [Float] {
+        let height = input.count / 3 / width
+        let tones: [SIMD3<Double>] = [SIMD3(0.5, 0.5, 0.5), SIMD3(0.62, 0.38, 0.27), SIMD3(0.7, 0.33, 0.3),
+                                      SIMD3(0.45, 0.3, 0.22), SIMD3(0.2, 0.35, 0.6), SIMD3(0.3, 0.55, 0.25)]
+        let (gain, read) = (0.004, 1e-5)
+        var out = input
+        for y in 0..<height {
+            for x in 0..<width {
+                let light = 0.9 * exp2(-3 * Double(y) / Double(height))
+                let c = tones[x * tones.count / width] * light
+                let i = 3 * (y * width + x)
+                for k in 0..<3 {
+                    let sigma = (gain * c[k] + read).squareRoot()
+                    out[i + k] = Float(max(c[k] + (Double(input[i + k]) - 0.5) * 3.4641016 * sigma, 0))
+                }
+            }
+        }
+        return out
+    }
+
     /// A layer on a model's mask (Masks.metal's kind 4, read through a linear filter from a mask of another size)
     /// with a stroke painted over it, against MaskRaster and Develop.apply.
     public static let masksModel = EvidenceCase(
@@ -724,6 +830,7 @@ public enum EvidenceCatalog {
         rec2020ToDisplayP3, present, decodeSRGB, develop, developHDR, developFile, developRegion, developRegionWide,
         skyEdge, skyEdgeWide, developFilm, developMono, developMonoDeveloped, developAdjacency, developAdjacencyWide,
         detailDenoise, detailSharpen, detailBoth, lensRemap, lensDefringe, retouch, masks, masksModel, masksLens,
+        masksTone, masksToneFile,
     ]
 
     public static func named(_ name: String) -> EvidenceCase? { all.first { $0.name == name } }

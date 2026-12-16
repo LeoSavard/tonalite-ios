@@ -12,6 +12,12 @@
 // the generalized Anscombe transform, and Mäkitalo and Foi's exact unbiased inverse, 2013), else a fixed one.
 // Sharpening is Richardson–Lucy deconvolution of the luminance with a Gaussian point spread (Richardson 1972; Lucy
 // 1974), damped, the colour scaled with the luminance so hue is untouched.
+//
+// Detail per layer (`DetailStrength`; the web's `shaders/detail/strength.wgsl`, `DetailSettings::layers`,
+// `Detail::strength_map`): a mask layer's noise reduction and sharpness are added to the global amounts where its
+// mask is, so the luminance's threshold and the sharpening's blend are a strength at each pixel. The masks are in the
+// develop's frame and read at the same place in this one, which is the lens correction's few pixels away near the
+// corners of a distorting lens, as on the web.
 
 import Foundation
 
@@ -302,9 +308,11 @@ public enum DetailFilter {
         return max(d[d.count / 2] / 0.6745 / bandNoise[0], 1e-5)
     }
 
-    /// Noise reduction: `luminance` and `chroma` 0…100 (`Detail::denoise`, with the strength the same everywhere).
+    /// Noise reduction: `luminance` and `chroma` 0…100 (`Detail::denoise`). `strengths`: the luminance's strength at
+    /// each pixel, 0…1 (`DetailStrength.map`'s x), in place of `luminance`; nil is the same everywhere.
     public static func denoise(
-        rgb: [Float], width w: Int, height h: Int, luminance: Double, chroma: Double, under stab: Stabilization
+        rgb: [Float], width w: Int, height h: Int, luminance: Double, chroma: Double, under stab: Stabilization,
+        strengths: [SIMD2<Double>]? = nil
     ) -> [SIMD3<Double>] {
         var fine = (0..<(w * h)).map { toOpponent(pixel(rgb, $0), stab) }
         var acc = [SIMD3<Double>](repeating: SIMD3(repeating: 0), count: w * h)
@@ -314,9 +322,10 @@ public enum DetailFilter {
         for (j, noise) in bandNoise.enumerated() {
             let coarse = atrous(atrous(fine, w, h, step: 1 << j, axis: 0), w, h, step: 1 << j, axis: 1)
             let t = sigma * noise
-            let (tl, tc) = (kl * t * strength, kc * t * chromaNoise)
+            let tc = kc * t * chromaNoise
             for i in 0..<(w * h) {
                 let d = fine[i] - coarse[i]
+                let tl = kl * t * (strengths?[i].x ?? strength)
                 acc[i] += SIMD3(soft(d.x, tl), soft(d.y, tc), soft(d.z, tc))
             }
             fine = coarse
@@ -348,9 +357,11 @@ public enum DetailFilter {
     }
 
     /// Sharpening: Richardson–Lucy on the luminance, `iterations` times, blended by `amount` (0…100), the colour
-    /// scaled with it (`Detail::sharpen`, rl_*.wgsl).
+    /// scaled with it (`Detail::sharpen`, rl_*.wgsl). `strengths`: the blend at each pixel, 0…1
+    /// (`DetailStrength.map`'s y), in place of `amount`; nil is the same everywhere.
     public static func sharpen(
-        _ rgb: [SIMD3<Double>], width w: Int, height h: Int, amount: Double, sigma: Double, iterations: Int
+        _ rgb: [SIMD3<Double>], width w: Int, height h: Int, amount: Double, sigma: Double, iterations: Int,
+        strengths: [SIMD2<Double>]? = nil
     ) -> [SIMD3<Double>] {
         let (s, r) = sharpenRadius(sigma: sigma)
         let observed = rgb.map { max(($0.x + $0.y + $0.z) / 3, 0) }
@@ -364,7 +375,7 @@ public enum DetailFilter {
         let a = min(max(amount, 0), 100) / 100
         return (0..<(w * h)).map { i in
             let y = observed[i], e = max(estimate[i], 0)
-            let target = y + (e - y) * a
+            let target = y + (e - y) * (strengths?[i].y ?? a)
             let k = y > 1e-6 ? target / y : 1
             return rgb[i] * k
         }
@@ -381,16 +392,85 @@ public enum DetailFilter {
     }
 
     /// Both passes as the edit asks (`Detail::apply`): noise reduction, then sharpening; the picture as it was
-    /// when neither is asked for.
-    public static func apply(rgb: [Float], width w: Int, height h: Int, _ d: Detail, noise: DetailNoise) -> [SIMD3<Double>] {
+    /// when neither is asked for. `layers`: the mask layers' detail (`DetailStrength.layers`) and each layer's mask
+    /// over the frame at this pixel (`weights`: a pixel's index to the masks as sampled, one a layer); a pass runs
+    /// when the global amount or any layer asks for it.
+    public static func apply(
+        rgb: [Float], width w: Int, height h: Int, _ d: Detail, noise: DetailNoise,
+        layers: [DetailLayer?] = [], weights: ((Int) -> [Double])? = nil
+    ) -> [SIMD3<Double>] {
+        var strengths: [SIMD2<Double>]?
+        var most = d
+        if let weights, layers.contains(where: { $0 != nil }) {
+            strengths = (0..<(w * h)).map { DetailStrength.at(d, layers, weights: weights($0)) }
+            most = DetailStrength.most(d, layers)
+        }
         var out: [SIMD3<Double>]
-        if d.denoiseLuminance > 0 || d.denoiseChroma > 0 {
-            out = denoise(rgb: rgb, width: w, height: h, luminance: d.denoiseLuminance, chroma: d.denoiseChroma, under: noise.stabilization)
+        if most.denoiseLuminance > 0 || most.denoiseChroma > 0 {
+            out = denoise(
+                rgb: rgb, width: w, height: h, luminance: d.denoiseLuminance, chroma: d.denoiseChroma, under: noise.stabilization,
+                strengths: strengths)
         } else {
             out = (0..<(w * h)).map { pixel(rgb, $0) }
         }
-        if d.sharpenAmount > 0 {
-            out = sharpen(out, width: w, height: h, amount: d.sharpenAmount, sigma: d.sharpenRadius, iterations: d.sharpenIterations)
+        if most.sharpenAmount > 0 {
+            out = sharpen(
+                out, width: w, height: h, amount: d.sharpenAmount, sigma: d.sharpenRadius, iterations: d.sharpenIterations,
+                strengths: strengths)
+        }
+        return out
+    }
+}
+
+/// One mask layer's detail (`LayerDetail`): what it adds to the global noise reduction and sharpening at full weight
+/// (−1…1 each), and how its mask applies.
+public struct DetailLayer: Sendable, Equatable {
+    public var noise: Double
+    public var sharpness: Double
+    /// 0…1.
+    public var amount: Double
+    public var invert: Bool
+
+    public init(noise: Double, sharpness: Double, amount: Double, invert: Bool) {
+        (self.noise, self.sharpness, self.amount, self.invert) = (noise, sharpness, amount, invert)
+    }
+}
+
+/// Detail per layer (`detail/strength.wgsl`, `Detail::strength_map`): the strength of the luminance's noise reduction
+/// and of the sharpening at each pixel, the global amounts plus each mask layer's own, weighted by its mask as the
+/// develop weighs it (inverted, scaled by its amount).
+public enum DetailStrength {
+    /// The layers' detail, a slot a layer (`MaskLayer.maxLayers` at most); nil for a layer that changes neither
+    /// amount, or that this version doesn't render with the model masks named `models`.
+    public static func layers(_ masks: [MaskLayer], models: Set<String> = []) -> [DetailLayer?] {
+        masks.prefix(MaskLayer.maxLayers).map { m in
+            guard m.renders(models: models), m.sharpness != 0 || m.noise != 0 else { return nil }
+            return DetailLayer(
+                noise: min(max(m.noise, -100), 100) / 100, sharpness: min(max(m.sharpness, -100), 100) / 100,
+                amount: min(max(m.amount, 0), 100) / 100, invert: m.invert)
+        }
+    }
+
+    /// The strengths at a pixel whose masks read `weights` (one a layer, as sampled): x the luminance's noise
+    /// reduction, y the sharpening, 0…1 each.
+    public static func at(_ d: Detail, _ layers: [DetailLayer?], weights: [Double]) -> SIMD2<Double> {
+        var s = SIMD2(min(max(d.denoiseLuminance, 0), 100) / 100, min(max(d.sharpenAmount, 0), 100) / 100)
+        for (i, layer) in layers.enumerated() {
+            guard let l = layer, i < weights.count else { continue }
+            var w = min(max(weights[i], 0), 1)
+            if l.invert { w = 1 - w }
+            s += w * l.amount * SIMD2(l.noise, l.sharpness)
+        }
+        return SIMD2(min(max(s.x, 0), 1), min(max(s.y, 0), 1))
+    }
+
+    /// `d` with the most noise reduction and sharpening any pixel may get (`most_denoise`, `most_sharpen`): the
+    /// global amount plus every layer that adds. What decides which passes run, and a tile's margin.
+    public static func most(_ d: Detail, _ layers: [DetailLayer?]) -> Detail {
+        var out = d
+        for case let l? in layers {
+            out.denoiseLuminance += max(l.noise, 0) * 100 * l.amount
+            out.sharpenAmount += max(l.sharpness, 0) * 100 * l.amount
         }
         return out
     }
