@@ -67,8 +67,8 @@ flowchart LR
 | `Library` | PhotoKit: access, a photo's original (its RAW first), saving an edit (adjustment data and render), reverting | Started |
 | `Match` | Match the camera (Tonalité's): a RAW's look fitted to the camera's rendering with the editor's own controls; plain arithmetic, the renders handed in | Started |
 | `History` | Each photo's edit history (a tree of versions, Tonalité's folding rules, summaries) and the app's store of it (a JSON file per photo in Application Support) | Started |
-| `Masks` | The Swift reference of each mask step: the sky's edge (`SkyMatte`, on the GPU `SkyMatteKernel`) | Started: the sky's edge |
-| `Neural` | Vision requests and Core ML models, producing masks as textures | Not started |
+| `Masks` | The Swift reference of each mask step: the sky's edge (`SkyMatte`, on the GPU `SkyMatteKernel`). The mask layers themselves (brush, gradients, colour range, and what a layer adds) are in `Develop` (`Masks.swift`), which the develop step takes | Started: the sky's edge |
+| `Neural` | Vision requests and Core ML models, producing masks as textures | Not started (Vision's subject mask is in `Decode` for now) |
 | `Server` | The user's own Tonalité server: the pairing link, pairing, capabilities, unpairing, and footage (a take's files into the server's videos folder, piece by piece, checked by SHA-256; `FootageQueue`) (plain Foundation, tested on Linux with a stand-in `URLProtocol`) | Started: pairing, footage |
 | `Still` | Photo mode's files: the sensor's mosaic as a DNG with the LiDAR's depth inside (`MosaicDNG`, `TIFF`), a shot's description (`Shot`), the frames into a shot's folder (`ShotWriter`), and a made-up chart for where there is no camera (`TestChart`) (plain Swift, tested on Linux; Core Image reads the DNG in the tests on the Mac) | Started: docs/PHOTO-MODE.md |
 | `Cut` | The video editor's projects, as Tonalité NLE's web editor keeps them (`project.rs`'s JSON and checks); each clip's own edit (`ClipEdit`: its grade, a recipe of the photo editor; its sound's level; its steadying, by shifts measured on the picture or by the phone's motion beside a take, `MotionSteadying`) (plain Swift, tested on Linux) | Started: docs/VIDEO-EDITOR.md |
@@ -116,6 +116,11 @@ only the files that import Capture see its.
    2026-12-08): an iPhone photo's own matte, brought from a third of the photo's size to all of it by a colour guided
    filter with the photo as its guide, no steepening (the owner's choice by eye; built: "The sky's edge", below);
    other cameras' sky from the server's sky mask; a matte of professional quality (BiRefNet-HR) from a paired server.
+   Built 2026-12-15: the layers, brush, gradients and a colour range, with the light and colour a layer adds
+   (`Develop/Masks.swift`, `Masks.metal`, the Masks tool); Vision's subject and the photo's sky, skin and hair
+   mattes as masks a layer can be on (`Decode/ModelMasks.swift`: Vision is called from the decoder, which holds the
+   photo and the Core Image context, until the `Neural` module has more to hold); a layer's mask is in the picture
+   before the lens correction and not yet moved through it.
 6. **Detail and lens**: sharpening, noise reduction (built 2026-12-15: `Develop/Detail.swift`, `Detail.metal`), the
    lens corrections stored in the file (built 2026-12-15: `Develop/Lens.swift`, `Lens.metal`; a DNG's own opcodes,
    not the server's Sony, Fujifilm and lensfun tables); retouch spots (built 2026-12-15: `Develop/Retouch.swift`,
@@ -263,7 +268,7 @@ process 2. The rest of process 1 is process 2's.
 What is not Tonalité's: on an HDR screen (headroom H over SDR white) the shoulder reaches H, its white point moves up
 log2(H) stops, the user's curve continues past 1 at slope 1, and a developed file keeps what it holds above white.
 At H = 1 it is exactly Tonalité's rendering. This, and the export's HDR headroom (two stops), are **placeholders**
-until the owner chooses by eye from an A/B on real photos. Not yet ported: masks, film stocks and halation, grain per dye layer, negatives. A changed curve is a new process number: saved edits keep rendering with the process they
+until the owner chooses by eye from an A/B on real photos. Not yet ported: the model masks, film stocks and halation, grain per dye layer, negatives. A changed curve is a new process number: saved edits keep rendering with the process they
 name.
 
 **Highlights by region** (the owner's decision, 2026-12-08: "apply the same process on the phone as the server";

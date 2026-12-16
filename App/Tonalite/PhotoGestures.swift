@@ -4,7 +4,8 @@
 // Viewport.swift, its viewport.ts): pinch to zoom around the fingers, one finger to pan while zoomed, a double tap for
 // 100 % and back to fit, press and hold to see the photo as shot (or the version compared, as the web's `setBefore`).
 // With the loupe on, a tap puts it there, as on the web; at fit, where a finger has nothing to pan, a drag also takes
-// it along (the owner asked for a loupe that moves, 2026-12-07).
+// it along (the owner asked for a loupe that moves, 2026-12-07). With the masks' brush on, one finger paints instead
+// (the web's `startStroke`): a tap is a dab, a drag a stroke; a second finger makes it a pinch.
 
 import Render
 import SwiftUI
@@ -20,6 +21,8 @@ struct PhotoGestures: View {
     @GestureState private var held = false
     /// When the last hold ended: the lift that ends a hold is no tap for the loupe.
     @State private var heldUntil = Date.distantPast
+    /// A stroke is being painted.
+    @State private var stroking = false
 
     var body: some View {
         GeometryReader { g in
@@ -37,7 +40,8 @@ struct PhotoGestures: View {
                         .sequenced(before: DragGesture(minimumDistance: 0))
                         .updating($held) { value, state, _ in
                             // Not while a retouch tool is armed: a finger there is placing a spot (the web's hold).
-                            if case .second(true, _) = value, model.retouchTool == nil { state = true }
+                            // Nor while the brush is on: a finger there is painting.
+                            if case .second(true, _) = value, model.retouchTool == nil, !model.painting { state = true }
                         })
                 .onChange(of: held) { _, on in
                     model.holding = on
@@ -50,6 +54,9 @@ struct PhotoGestures: View {
                     // With a retouch tool armed, a tap adds a spot there (the web's `addSpot`); else it moves the loupe.
                     if model.retouchTool != nil {
                         model.addSpot(at: model.picturePoint(at))
+                    } else if model.painting {
+                        model.startStroke(at: model.picturePoint(at))
+                        model.endStroke()
                     } else if model.loupeOn {
                         model.loupeCenter = model.picturePoint(at)
                     }
@@ -71,7 +78,14 @@ struct PhotoGestures: View {
         DragGesture(minimumDistance: 4)
             .onChanged { v in
                 guard pinchFrom == nil else { return }
-                if model.viewport.isZoomed {
+                if model.painting || stroking {
+                    guard let at = photoPoint(v.location, size) else { return }
+                    if !stroking, let start = photoPoint(v.startLocation, size) {
+                        model.startStroke(at: model.picturePoint(start))
+                        stroking = true
+                    }
+                    model.extendStroke(to: model.picturePoint(at))
+                } else if model.viewport.isZoomed {
                     let last = dragged ?? .zero
                     model.viewport = model.viewport.panned(
                         by: CGSize(width: v.translation.width - last.width, height: v.translation.height - last.height))
@@ -82,6 +96,10 @@ struct PhotoGestures: View {
             }
             .onEnded { v in
                 dragged = nil
+                if stroking {
+                    stroking = false
+                    model.endStroke()
+                }
                 if let moving = loupeMoving {
                     model.loupeCenter = model.picturePoint(moving)
                     loupeMoving = nil
@@ -95,10 +113,22 @@ struct PhotoGestures: View {
             .onChanged { v in
                 let from = pinchFrom ?? model.viewport
                 pinchFrom = from
+                if stroking {
+                    stroking = false
+                    model.cancelStroke()
+                }
                 dragged = nil
                 model.viewport = from.zoomed(to: from.zoom * v.magnification, around: v.startLocation, in: size)
             }
             .onEnded { _ in pinchFrom = nil }
+    }
+
+    /// The point of what is shown under `p` (0…1), not kept on it.
+    private func photoPoint(_ p: CGPoint, _ size: CGSize) -> CGPoint? {
+        guard let image = model.shownSize else { return nil }
+        let r = model.viewport.placement(of: image, in: size).rect
+        guard r.width > 0, r.height > 0 else { return nil }
+        return CGPoint(x: (p.x - r.minX) / r.width, y: (p.y - r.minY) / r.height)
     }
 
     /// The point of the photo under `p`, kept on the photo.

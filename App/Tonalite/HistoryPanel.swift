@@ -41,7 +41,10 @@ struct HistoryPanel: View {
                         .frame(width: graphWidth, height: CGFloat(graph.rows.count) * Self.row)
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 0) {
+                    // Lazily: a long edit has hundreds of versions, each row a menu; built all at once they held the
+                    // main thread for seconds (and VoiceOver's snapshot of them longer). Rows are one height, so the
+                    // tree beside them stays in line.
+                    LazyVStack(alignment: .leading, spacing: 0) {
                         ForEach(graph.rows) { node in
                             row(node, history: history)
                         }

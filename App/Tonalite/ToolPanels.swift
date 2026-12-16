@@ -23,6 +23,7 @@ struct ToolPanel: View {
             case .history: HistoryPanel(model: model)
             case .lens: LensPanel(model: model)
             case .retouch: RetouchPanel(model: model)
+            case .masks: MasksPanel(model: model)
             case .light, .presence, .whiteBalance, .detail:
                 if tool == .light, model.carriesToneMap { CameraToneMapRow(model: model) }
                 ForEach(tool.sliders(developed: model.isDeveloped)) { SliderRow(model: model, adjustment: $0) }
@@ -204,14 +205,14 @@ struct SliderRow: View {
     }
 }
 
-private struct Caption: View {
+struct Caption: View {
     let text: String
     var body: some View {
         Text(text).font(.footnote).foregroundStyle(Color.fg2).fixedSize(horizontal: false, vertical: true)
     }
 }
 
-private struct SectionLabel: View {
+struct SectionLabel: View {
     let text: String
     var body: some View {
         Text(text.uppercased()).font(.caption.weight(.medium)).tracking(0.6).foregroundStyle(Color.muted)

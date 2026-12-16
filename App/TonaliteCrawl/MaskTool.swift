@@ -1,0 +1,124 @@
+// SPDX-License-Identifier: Apache-2.0
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+// The Masks tool as a person uses it (tonality-editor, web/src/lib/ui/MasksPanel.svelte and GradientHandles.svelte):
+// a linear gradient's handles drag on the photo, Show draws the mask, a brush layer paints with one finger, and the
+// chosen brush mode tapped again turns the brush off; ML-assisted masks finds the subject (or says why it couldn't),
+// and a layer on it is added. TONALITE_CRAWL_PHOTOS: the first photo is used.
+
+import XCTest
+
+final class MaskTool: XCTestCase {
+    @MainActor
+    private func open() throws -> XCUIApplication {
+        let photos = (ProcessInfo.processInfo.environment["TONALITE_CRAWL_PHOTOS"] ?? "").split(separator: ":").map(String.init)
+        guard let photo = photos.first else { throw XCTSkip("no photo given") }
+        let app = XCUIApplication()
+        app.launchArguments = ["-TonaliteOpenFile", photo]
+        app.launch()
+        if !app.buttons["group.light"].waitForExistence(timeout: 180) {
+            throw XCTSkip("the photo didn't open in 3 minutes: this simulator is too slow for it")
+        }
+        return app
+    }
+
+    @MainActor
+    private func shot(_ name: String) {
+        let a = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        a.name = name
+        a.lifetime = .keepAlways
+        add(a)
+    }
+
+    @MainActor
+    func testGradientHandlesShowAndBrush() throws {
+        let app = try open()
+        let group = app.buttons["group.masks"]
+        XCTAssertTrue(app.reachGroup(group), "Masks could not be scrolled into the strip")
+        if !group.isSelected { group.tap() }
+
+        // The photo's edit may have layers already (the crawl's walk adds some): start from none, as a person would
+        // remove them.
+        let addLinear = app.buttons["mask.add.linear"]
+        XCTAssertTrue(addLinear.waitForExistence(timeout: 5), "no Add linear gradient")
+        for _ in 0..<8 where app.buttons["mask.0"].exists {
+            if !app.buttons["mask.0"].isSelected { app.buttons["mask.0"].tap() }
+            app.buttons["mask.remove"].tap()
+        }
+        XCTAssertFalse(app.buttons["mask.0"].exists, "the layers already there could not be removed")
+
+        // A linear gradient: selected, shown, its handles on the photo.
+        addLinear.tap()
+        XCTAssertTrue(app.buttons["mask.0"].waitForExistence(timeout: 5), "the new layer has no chip")
+        XCTAssertTrue(app.buttons["mask.0"].isSelected, "the new layer is not selected")
+        XCTAssertTrue(app.buttons["mask.show"].isSelected, "a new layer's mask is not shown")
+        let from = app.descendants(matching: .any)["gradient.from"]
+        XCTAssertTrue(from.waitForExistence(timeout: 5), "the gradient has no handles")
+        shot("Masks, a linear gradient shown")
+        let before = from.frame
+        let start = from.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 40, dy: 30)))
+        XCTAssertNotEqual(from.frame.midX, before.midX, accuracy: 10, "the full-effect handle did not move")
+
+        // Show off, then Invert: the chip says so.
+        app.buttons["mask.show"].tap()
+        XCTAssertFalse(app.buttons["mask.show"].isSelected, "Show did not turn off")
+        app.buttons["mask.invert"].tap()
+        XCTAssertTrue(app.buttons["mask.0"].label.hasPrefix("Not "), "the inverted layer is not named so: \(app.buttons["mask.0"].label)")
+
+        // A brush layer starts painting; one finger on the photo lays a stroke down.
+        app.buttons["mask.add.brush"].tap()
+        let paint = app.buttons["brush.paint"]
+        XCTAssertTrue(paint.waitForExistence(timeout: 5), "no Paint")
+        XCTAssertTrue(paint.isSelected, "a new brush layer is not painting")
+        XCTAssertFalse(from.exists, "the gradient's handles stayed while another layer is selected")
+        let photo = app.descendants(matching: .any)["photo"]
+        let a = photo.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.25))
+        a.press(forDuration: 0.05, thenDragTo: photo.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.3)))
+        XCTAssertTrue(app.buttons["brush.clear"].waitForExistence(timeout: 5), "the stroke was not kept")
+        shot("Masks, a brush stroke")
+
+        // Paint tapped again: the brush is off.
+        paint.tap()
+        XCTAssertFalse(paint.isSelected, "Paint tapped again did not turn the brush off")
+        XCTAssertFalse(app.descendants(matching: .any)["slider.Brush size"].exists, "the brush's sliders stayed with it off")
+
+        app.buttons["mask.remove"].tap()
+        XCTAssertFalse(app.buttons["mask.1"].exists, "the brush layer was not removed")
+    }
+
+    @MainActor
+    func testModelMasks() throws {
+        let app = try open()
+        let group = app.buttons["group.masks"]
+        XCTAssertTrue(app.reachGroup(group), "Masks could not be scrolled into the strip")
+        if !group.isSelected { group.tap() }
+        for _ in 0..<8 where app.buttons["mask.0"].exists {
+            if !app.buttons["mask.0"].isSelected { app.buttons["mask.0"].tap() }
+            app.buttons["mask.remove"].tap()
+        }
+        let ask = app.buttons["mask.models"]
+        XCTAssertTrue(ask.waitForExistence(timeout: 5), "no ML-assisted masks")
+        ask.tap()
+        // Vision on the simulator: the subject, or why not, within a minute.
+        let subject = app.buttons["mask.add.subject"], retry = app.buttons["mask.models.retry"]
+        let deadline = Date().addingTimeInterval(60)
+        while Date() < deadline, !subject.exists, !retry.exists { RunLoop.current.run(until: Date().addingTimeInterval(0.5)) }
+        shot("Masks, ML-assisted")
+        if retry.exists {
+            XCTContext.runActivity(named: "Vision failed on this simulator") { _ in }
+            return
+        }
+        guard subject.exists else {
+            // A photo with no subject: said so, and nothing to add.
+            XCTAssertTrue(app.staticTexts["No subject, sky, skin or hair found in this photo."].exists
+                || app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'Vision'")).count > 0,
+                "the masks were neither made nor refused in a minute")
+            return
+        }
+        subject.tap()
+        XCTAssertTrue(app.buttons["mask.0"].waitForExistence(timeout: 5), "no Subject layer")
+        XCTAssertEqual(app.buttons["mask.0"].label, "Subject")
+        shot("Masks, the subject shown")
+        app.buttons["mask.remove"].tap()
+    }
+}

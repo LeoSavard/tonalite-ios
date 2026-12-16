@@ -58,6 +58,8 @@ struct ContentView: View {
     private var cropping: Bool { editing && !toolsHidden && !clean && tool == .crop }
     /// The Retouch tool is open: its spots show on the photo, and a tap with a kind armed adds one.
     private var retouching: Bool { editing && !toolsHidden && !clean && tool == .retouch }
+    /// The Masks tool is open: a gradient's handles show on the photo, the brush paints, Show draws the mask.
+    private var masking: Bool { editing && !toolsHidden && !clean && tool == .masks }
 
     var body: some View {
         ZStack {
@@ -292,6 +294,7 @@ struct ContentView: View {
         .clipped()
         .onChange(of: cropping, initial: true) { _, on in model.cropping = on }
         .onChange(of: retouching, initial: true) { _, on in model.retouching = on }
+        .onChange(of: masking, initial: true) { _, on in model.masking = on }
     }
 
     /// The edit: the photo, its gestures, the loupe, the split's line and the zoom.
@@ -304,6 +307,7 @@ struct ContentView: View {
             if editing { PhotoGestures(model: model, loupeMoving: $loupeMoving) }
             if cropping && !model.holding { CropOverlay(model: model) }
             if retouching && !model.holding { RetouchOverlay(model: model) }
+            if masking && !model.holding, !model.painting, let i = model.maskSelected { MaskOverlay(model: model, index: i) }
             if editing && !clean { LoupeOverlay(model: model, moving: loupeMoving) }
             if editing && !clean && model.split { SplitLine(model: model) }
             if editing && !clean && model.holding { holdingLabel }

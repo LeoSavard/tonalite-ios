@@ -11,7 +11,7 @@ import SwiftUI
 
 /// One entry of the tool strip, in the order a photo is usually worked on (Tonalité's).
 enum ToolGroup: String, CaseIterable, Identifiable {
-    case crop, rendering, light, colour, effects, detail, lens, history
+    case crop, rendering, light, colour, effects, detail, lens, masks, history
 
     var id: Self { self }
 
@@ -24,6 +24,7 @@ enum ToolGroup: String, CaseIterable, Identifiable {
         case .effects: "Effects"
         case .detail: "Detail"
         case .lens: "Lens"
+        case .masks: "Masks"
         case .history: "History"
         }
     }
@@ -37,6 +38,7 @@ enum ToolGroup: String, CaseIterable, Identifiable {
         case .effects: "sparkle"
         case .detail: "aqi.medium"
         case .lens: "camera.aperture"
+        case .masks: "circle.lefthalf.filled"
         case .history: "clock.arrow.circlepath"
         }
     }
@@ -50,6 +52,7 @@ enum ToolGroup: String, CaseIterable, Identifiable {
         case .effects: [.film]
         case .detail: [.detail, .retouch]
         case .lens: [.lens]
+        case .masks: [.masks]
         case .history: [.history]
         }
     }
@@ -57,7 +60,7 @@ enum ToolGroup: String, CaseIterable, Identifiable {
 
 /// One tool: a tab of its group.
 enum Tool: String, CaseIterable, Identifiable {
-    case crop, rendering, light, presence, curve, whiteBalance, mixer, grading, film, detail, retouch, lens, history
+    case crop, rendering, light, presence, curve, whiteBalance, mixer, grading, film, detail, retouch, lens, masks, history
 
     var id: Self { self }
 
@@ -77,6 +80,7 @@ enum Tool: String, CaseIterable, Identifiable {
         case .detail: "Sharpening and noise"
         case .retouch: "Retouch"
         case .lens: "Lens"
+        case .masks: "Masks"
         case .history: "History"
         }
     }
@@ -205,7 +209,9 @@ struct Adjustment: Identifiable {
             set: { v, r, _ in
                 var d = r.detail ?? Detail()
                 d[keyPath: field] = v
-                r.detail = d.isNoop ? nil : d
+                // Dropped only when every value is the default: a radius chosen before any sharpening does nothing
+                // yet (`isNoop`), but it is the person's, and its slider has to move and keep it.
+                r.detail = d == Detail() ? nil : d
             })
     }
     static var sharpenAmount: Adjustment { detail("sharpen-amount", "Sharpening", \.sharpenAmount) }

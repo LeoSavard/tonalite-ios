@@ -13,6 +13,7 @@ import Foundation
 import History
 import Library
 import Match
+import Metal
 import Observation
 import PhotosUI
 import Render
@@ -54,6 +55,9 @@ final class EditorModel {
         didSet {
             guard recipe != oldValue else { return }
             if let i = spotSelected, i >= recipe.spots.count { spotSelected = nil }
+            if let i = maskSelected, i >= recipe.masks.count { maskSelected = nil }
+            // An edit with a layer on a model's mask (opened, undone to, a version) asks for the photo's.
+            if modelMaskState == .notAsked, usesModelMasks { askModelMasks() }
             showRecipes()
             // The tone map is part of the decode: turned over by its switch, Undo or a version, the photo is decoded again.
             if carriesToneMap, recipe.cameraToneMap != decodedToneMap { redecode() }
@@ -254,10 +258,11 @@ final class EditorModel {
 
     /// A point of what is shown (0…1) in the picture's own frame, so the loupe holds through a crop, a turn and the
     /// mirror (the web keeps its probe in the picture's frame).
-    func picturePoint(_ shown: CGPoint) -> CGPoint {
+    /// Unclamped, a point off the picture stays off it (a gradient's handle may go past the edge).
+    func picturePoint(_ shown: CGPoint, clamped: Bool = true) -> CGPoint {
         guard let size = pictureSize, let g = renderer?.geometry, !g.isIdentity else { return shown }
         let p = Geometry.map(g.toPicture(Double(size.x) / Double(max(1, size.y))), SIMD2(shown.x, shown.y))
-        return CGPoint(x: min(max(p.x, 0), 1), y: min(max(p.y, 0), 1))
+        return clamped ? CGPoint(x: min(max(p.x, 0), 1), y: min(max(p.y, 0), 1)) : CGPoint(x: p.x, y: p.y)
     }
 
     /// A point of the picture (0…1) on what is shown (0…1): `picturePoint` the other way, for marks drawn over the
@@ -334,6 +339,178 @@ final class EditorModel {
         recipe.spots.remove(at: i)
         spotSelected = nil
         commit()
+    }
+
+    // MARK: Masks (the web's MasksPanel and the editor's mask state: `maskSelected`, `maskShown`, `brush`)
+
+    /// The brush as the panel sets it (the web's `BrushSettings`): what a stroke lays down, sliders 0…100.
+    struct BrushSettings: Equatable {
+        /// Painting or erasing: one finger on the photo lays a stroke down. Nil: the brush is off.
+        var erase: Bool?
+        var size = 50.0
+        var feather = 50.0
+        var flow = 100.0
+    }
+
+    /// The layer whose controls show: the sliders set it, and Show draws its mask.
+    var maskSelected: Int? { didSet { if maskSelected != oldValue { brush.erase = nil; showRecipes() } } }
+    /// The selected layer's mask drawn over the photo: what it leaves out goes grey and dim.
+    var maskShown = false { didSet { showRecipes() } }
+    var brush = BrushSettings()
+    /// The Masks tool is open: a gradient's handles show on the photo, and the brush paints. Closed, the brush is off
+    /// and no mask is drawn.
+    var masking = false {
+        didSet {
+            guard masking != oldValue else { return }
+            if !masking { brush.erase = nil }
+            showRecipes()
+        }
+    }
+
+    /// The brush paints: the Masks tool is open on a layer, with Paint or Erase on. Strokes go over any layer's mask,
+    /// as on the web: a brush layer is its strokes alone.
+    var painting: Bool {
+        guard masking, brush.erase != nil, let i = maskSelected else { return false }
+        return recipe.masks.indices.contains(i)
+    }
+
+    /// A new layer of `kind`, selected and shown (the web's `addMask`); a brush layer starts painting.
+    func addMask(_ kind: MaskLayer.NewKind) {
+        guard recipe.masks.count < MaskLayer.maxLayers else { return }
+        recipe.masks.append(.new(kind))
+        maskSelected = recipe.masks.count - 1
+        maskShown = true
+        brush.erase = kind == .brush ? false : nil
+        commit()
+    }
+
+    func removeMask(_ i: Int) {
+        guard recipe.masks.indices.contains(i) else { return }
+        recipe.masks.remove(at: i)
+        maskSelected = nil
+        brush.erase = nil
+        commit()
+    }
+
+    /// Changes the selected layer; the caller commits when its gesture ends.
+    func setMask(_ i: Int, _ change: (inout MaskLayer) -> Void) {
+        guard recipe.masks.indices.contains(i) else { return }
+        change(&recipe.masks[i])
+    }
+
+    // MARK: Model masks (the web's `masks` module: `MaskSet`, `askMaskSet`, its Notice)
+
+    /// The photo's masks from models: none asked for yet (nothing runs before the person asks, the owner's rule on
+    /// the web, 2026-12-01, unless the edit has a layer on one), being made, made (the names, and which made each),
+    /// or why they couldn't be.
+    enum ModelMaskState: Equatable {
+        case notAsked
+        case making
+        case made(names: [String], madeBy: [String: String])
+        case failed(String)
+    }
+
+    private(set) var modelMaskState = ModelMaskState.notAsked
+    /// The masks themselves, for the exports (the renderers hold them as textures).
+    private var modelMasks: [String: ModelMask] = [:]
+    private var modelMaskTask: Task<Void, Never>?
+
+    /// The edit has a layer on a model's mask.
+    var usesModelMasks: Bool { recipe.masks.contains { MaskLayer.modelNames.contains($0.mask) } }
+
+    /// The names the Add row offers, in the web's order.
+    var modelMaskNames: [String] {
+        guard case .made(let names, _) = modelMaskState else { return [] }
+        return MaskLayer.modelNames.filter { names.contains($0) }
+    }
+
+    /// "ML-assisted masks": Vision's subject, and the sky, skin and hair the iPhone marked (`ImageDecoder.modelMasks`).
+    func askModelMasks() {
+        guard let decoder, let url = sourceURL, modelMaskState != .making else { return }
+        modelMaskState = .making
+        let toneMap = decodedToneMap
+        modelMaskTask = Task {
+            let made = await Task.detached(priority: .userInitiated) { () -> Result<PhotoModelMasks, Error> in
+                Result { try decoder.modelMasks(url, toneMap: toneMap) }
+            }.value
+            guard !Task.isCancelled, url == sourceURL else { return }
+            switch made {
+            case .success(let set):
+                modelMasks = set.masks
+                var textures: [String: MTLTexture] = [:]
+                if let device = renderer?.gpu.device {
+                    for (name, mask) in set.masks { textures[name] = mask.texture(on: device, label: "model mask, \(name)") }
+                }
+                renderer?.modelMasks = textures
+                modelMaskState = .made(names: Array(set.masks.keys), madeBy: set.madeBy)
+                // The loupe's tile reads the whole photo's masks: developed again with them.
+                if loupeOn { refreshLoupe() }
+            case .failure(let error):
+                modelMaskState = .failed(error.localizedDescription)
+            }
+        }
+    }
+
+    /// A new photo: its masks are its own.
+    private func forgetModelMasks() {
+        modelMaskTask?.cancel()
+        modelMaskTask = nil
+        modelMasks = [:]
+        renderer?.modelMasks = [:]
+        modelMaskState = .notAsked
+    }
+
+    /// A layer on the model's mask `name`, as `addMask` adds one.
+    func addModelMask(_ name: String) {
+        guard recipe.masks.count < MaskLayer.maxLayers else { return }
+        recipe.masks.append(MaskLayer(mask: name))
+        maskSelected = recipe.masks.count - 1
+        maskShown = true
+        brush.erase = nil
+        commit()
+    }
+
+    /// The stroke being painted, live in the recipe as its layer's last; `startStroke` adds it, `endStroke` keeps it
+    /// simplified (the web's `startStroke`, `extendStroke`, `endStroke`).
+    private var stroking: (layer: Int, points: [SIMD2<Double>])?
+
+    /// A finger down on the photo with the brush on, at `p` (0…1 of the picture).
+    func startStroke(at p: CGPoint) {
+        guard painting, let i = maskSelected, let erase = brush.erase else { return }
+        let q = SIMD2(Double(p.x), Double(p.y))
+        var stroke = Stroke(erase: erase, size: brush.size, feather: brush.feather, flow: brush.flow)
+        stroke.points = [[q.x, q.y]]
+        recipe.masks[i].strokes.append(stroke)
+        stroking = (i, [q])
+    }
+
+    /// The finger moved: a point when it has gone a fraction of the radius (smooth curves without a point a pixel).
+    func extendStroke(to p: CGPoint) {
+        guard var s = stroking, recipe.masks.indices.contains(s.layer), let size = pictureSize,
+              let stroke = recipe.masks[s.layer].strokes.last, let last = s.points.last else { return }
+        let (w, h) = (Double(size.x), Double(size.y))
+        let q = SIMD2(Double(p.x), Double(p.y))
+        let spacing = max(1, 0.15 * stroke.radius * max(w, h))
+        guard ((q.x - last.x) * w * (q.x - last.x) * w + (q.y - last.y) * h * (q.y - last.y) * h).squareRoot() >= spacing else { return }
+        s.points.append(q)
+        stroking = s
+        recipe.masks[s.layer].strokes[recipe.masks[s.layer].strokes.count - 1].points.append([q.x, q.y])
+    }
+
+    /// The finger lifted: the stroke kept, simplified and rounded, as one step to undo.
+    func endStroke() {
+        guard let s = stroking else { return }
+        stroking = nil
+        guard recipe.masks.indices.contains(s.layer), let stroke = recipe.masks[s.layer].strokes.last, let size = pictureSize else { return }
+        recipe.masks[s.layer].strokes[recipe.masks[s.layer].strokes.count - 1] = stroke.saved(width: size.x, height: size.y)
+        commit()
+    }
+
+    /// A second finger came: that was a pinch, not a stroke.
+    func cancelStroke() {
+        guard let s = stroking else { return }
+        stroking = nil
+        if recipe.masks.indices.contains(s.layer), !recipe.masks[s.layer].strokes.isEmpty { recipe.masks[s.layer].strokes.removeLast() }
     }
 
     // MARK: Loupe
@@ -779,6 +956,9 @@ final class EditorModel {
         // The lens correction sets what the loupe's tile reads around itself: changed, the tile is decoded again.
         if shown.lens != loupeLens, lensProfile != nil { refreshLoupe() }
         renderer?.split = split && comparing == nil && !holding ? (comparedRecipe, splitAt) : nil
+        let mask = masking && maskShown && comparing == nil && !holding ? maskSelected : nil
+        renderer?.shownMask = mask
+        loupeRenderer?.shownMask = mask
     }
 
     /// The camera's own rendering beside the edit, at its zoom: a RAW's embedded JPEG, or Apple's rendering.
@@ -1065,6 +1245,7 @@ final class EditorModel {
         decodedToneMap = toneMap
         // Before the edit is set: should it differ from the decode after all, the photo is decoded again from here.
         sourceURL = source
+        forgetModelMasks()
         readLensProfile(source)
         asShot = WhiteBalance(decoded.asShot)
         savedRecipe = photos
@@ -1276,6 +1457,7 @@ final class EditorModel {
         guard let exporter, let session, let original, let photoID, phase == .showing else { return }
         record(checkpoint: false)
         let recipe = recipe
+        let models = modelMasks
         phase = .saving
         Task {
             do {
@@ -1287,7 +1469,7 @@ final class EditorModel {
                     let source = original.url
                     try await PhotoLibrary.save(session, edit: edit) { destination in
                         try await Task.detached(priority: .userInitiated) {
-                            try exporter.renderHEIC(source: source, recipe: recipe, to: destination)
+                            try exporter.renderHEIC(source: source, recipe: recipe, to: destination, models: models)
                         }.value
                     }
                 }
@@ -1392,8 +1574,9 @@ final class EditorModel {
         let destination = FileManager.default.temporaryDirectory
             .appendingPathComponent("\(stem)-edit\(size)\(space).\(settings.fileExtension)")
         try? FileManager.default.removeItem(at: destination)
+        let models = modelMasks
         try await Task.detached(priority: .userInitiated) {
-            try exporter.render(source: source, recipe: recipe, settings: settings, to: destination)
+            try exporter.render(source: source, recipe: recipe, settings: settings, to: destination, models: models)
         }.value
         if edit?.history.headNode.recipe == recipe {
             edit?.history.markExported()
