@@ -212,3 +212,18 @@ private let serversEdit = """
     r.lut = nil
     #expect(ServerEdit(r, over: e).tree["lut"] == nil)
 }
+
+@Test func aNegativeGoesBothWays() throws {
+    let e = try ServerEdit.decoded(Data("""
+    {"processVersion":12,"negative":{"base":[0.7,0.4,0.2],"gamma":0.55}}
+    """.utf8))
+    #expect(e.recipe.negative == Negative(base: [0.7, 0.4, 0.2], gamma: 0.55))
+    #expect(!e.missing.contains("Negative"))
+    var r = e.recipe
+    r.negative?.gamma = 0.7
+    let out = ServerEdit(r, over: e)
+    #expect(out.tree["negative"]?["gamma"] == .number(0.7))
+    #expect(out.recipe == r)
+    r.negative = nil
+    #expect(ServerEdit(r, over: e).tree["negative"] == nil)
+}

@@ -510,6 +510,25 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
         return (lum, w, h)
     }
 
+    /// The decoded photo's colours, linear Rec. 2020 as the develop reads them, box-averaged to at most `edge` pixels
+    /// on the long side, rows from the top: what a film negative starts from and its base is picked on.
+    public func sourcePixels(edge: Int) -> (rgb: [SIMD3<Double>], width: Int, height: Int)? {
+        guard let image, let linear = CGColorSpace(name: CGColorSpace.extendedLinearITUR_2020),
+              let picture = CIImage(mtlTexture: image, options: [.colorSpace: linear])
+        else { return nil }
+        let k = max(1, (max(image.width, image.height) + edge - 1) / edge)
+        let (w, h) = (image.width / k, image.height / k)
+        guard w > 0, h > 0 else { return nil }
+        let shown = picture.oriented(.downMirrored).transformed(by: CGAffineTransform(scaleX: 1 / Double(k), y: 1 / Double(k)))
+        var pixels = [Float](repeating: 0, count: w * h * 4)
+        pixels.withUnsafeMutableBytes { bytes in
+            CIContext(mtlCommandQueue: gpu.queue).render(
+                shown, toBitmap: bytes.baseAddress!, rowBytes: w * 16, bounds: CGRect(x: 0, y: 0, width: w, height: h), format: .RGBAf, colorSpace: linear)
+        }
+        let rgb = (0..<(w * h)).map { i in SIMD3(Double(pixels[i * 4]), Double(pixels[i * 4 + 1]), Double(pixels[i * 4 + 2])) }
+        return (rgb, w, h)
+    }
+
     /// Measures the photo's noise on its centre, once, off the main thread, and draws again with it.
     private func measureNoise(of image: MTLTexture) {
         guard measuresNoise, !measuringNoise, let centre = detailKernel.centre(of: image, queue: gpu.queue) else { return }

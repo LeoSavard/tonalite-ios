@@ -346,6 +346,11 @@ public enum Setting {
             out.append(Difference(setting: "spots", text: "Spots adjusted"))
         }
         out += maskDifferences(from: a.masks, to: b.masks)
+        if (a.negative == nil) != (b.negative == nil) {
+            out.append(Difference(setting: "negative", text: b.negative == nil ? "Positive" : "Film negative"))
+        } else if a.negative != b.negative {
+            out.append(Difference(setting: "negative", text: "Negative adjusted"))
+        }
         if a.lut?.id != b.lut?.id {
             out.append(Difference(setting: "lut", text: b.lut.map { "LUT \($0.name)" } ?? "No LUT"))
         } else if let lut = b.lut, a.lut != lut {

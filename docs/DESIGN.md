@@ -268,7 +268,7 @@ process 2. The rest of process 1 is process 2's.
 What is not Tonalité's: on an HDR screen (headroom H over SDR white) the shoulder reaches H, its white point moves up
 log2(H) stops, the user's curve continues past 1 at slope 1, and a developed file keeps what it holds above white.
 At H = 1 it is exactly Tonalité's rendering. This, and the export's HDR headroom (two stops), are **placeholders**
-until the owner chooses by eye from an A/B on real photos. Not yet ported: the model masks, film stocks and halation, grain per dye layer, negatives. A changed curve is a new process number: saved edits keep rendering with the process they
+until the owner chooses by eye from an A/B on real photos. Not yet ported: the model masks, film stocks and halation, grain per dye layer. A changed curve is a new process number: saved edits keep rendering with the process they
 name.
 
 **Highlights by region** (the owner's decision, 2026-12-08: "apply the same process on the phone as the server";

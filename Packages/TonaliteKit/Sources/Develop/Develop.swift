@@ -93,6 +93,8 @@ public struct DevelopParameters: Sendable {
     public var gradeExponent: Double
     /// The brightest the output may be, relative to SDR white: 1 for SDR, more on an HDR screen.
     public var headroom: Double
+    /// A film negative's base and 1/γ (`Negative.uniform`); all zero for a positive.
+    public var negative = SIMD4<Double>(repeating: 0)
     public var toDisplay: Matrix3
     public var fromDisplay: Matrix3
 
@@ -114,6 +116,7 @@ public struct DevelopParameters: Sendable {
         dehaze = clamp(r.presence?.dehaze ?? 0, -100, 100) / 100
 
         self.headroom = max(1, headroom)
+        negative = r.negative?.uniform ?? SIMD4(repeating: 0)
         black = Tone.cameraBlackEV - clamp(r.blacks, -100, 100) / 100 * 3
         white = Tone.cameraWhiteEV - clamp(r.whites, -100, 100) / 100 * 2
         toeK = Tone.contrastScale
@@ -195,6 +198,13 @@ public struct DevelopParameters: Sendable {
 }
 
 public enum Develop {
+    /// A film negative's inversion of the source (`Negative.invert`), from the uniform; a positive passes untouched.
+    public static func invert(_ c: RGB, _ n: SIMD4<Double>) -> RGB {
+        guard n.w > 0 else { return c }
+        func one(_ v: Double, _ b: Double) -> Double { max(pow(b / max(v, b * 1e-6), n.w) - 1, 0) * Negative.scale }
+        return RGB(one(c.x, n.x), one(c.y, n.y), one(c.z, n.z))
+    }
+
     /// One pixel: linear Rec. 2020 in (scene-referred for a RAW), linear Rec. 2020 out (display-referred, 0 to the
     /// headroom, within Display P3). `detail`: the pixel's detail against its surroundings (`LocalMap.detail`), 0
     /// where there is no map; `local`: both bands' models at the pixel (`LocalMap.model`), which Texture and Clarity
@@ -207,6 +217,8 @@ public enum Develop {
         haze: (model: SIMD2<Double>, air: RGB)? = nil, at place: FramePlace = .none, around: Double? = nil,
         masks: MaskMix? = nil
     ) -> RGB {
+        // A negative is inverted before anything else, as the web's develop reads its source.
+        let input = invert(input, global.negative)
         // The layers move the white balance, the exposure, the tone map's points and the saturation where they are;
         // grain stays on the global tone map, as the web's does.
         let p = masks.map { $0.shape(global) } ?? global

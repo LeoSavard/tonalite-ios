@@ -157,6 +157,7 @@ struct DevelopUniforms {
     var density = F4(0, 0, 0, 0)
     var local = F4(0, 0, 0, 0)
     var haze = F4(0, 0, 0, 0)
+    var negative = F4(0, 0, 0, 0)
 
     init(_ p: DevelopParameters) {
         func columns(_ m: Matrix3) -> (F4, F4, F4) {
@@ -174,6 +175,7 @@ struct DevelopUniforms {
         look = F4(Float(p.perChannel), Float(p.toWhite), Float(p.gamutMap), Float(p.saturation))
         flags = F4(Float(p.vibrance), p.mixerOn ? 1 : 0, p.gradeOn ? 1 : 0, 0)
         gradeSplit = F4(Float(p.gradeMid), Float(p.gradeExponent), 0, 0)
+        negative = F4(Float(p.negative.x), Float(p.negative.y), Float(p.negative.z), Float(p.negative.w))
         let m = p.mixer.map(f4)
         mixer = (m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7])
         let g = p.grade.map(f4)

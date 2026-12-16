@@ -605,6 +605,8 @@ struct MonoPanel: View {
         let look = model.look
         let developed = model.isDeveloped
         VStack(alignment: .leading, spacing: 0) {
+            // A negative is inverted from the camera's raw light: nothing to offer a developed file.
+            if !developed { NegativeSection(model: model) }
             Wrap {
                 chip("Colour", on: look == .colour, id: "look.colour") { model.setLook(.colour) }
                 if !developed || look == .film {

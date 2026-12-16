@@ -52,7 +52,9 @@ struct PhotoGestures: View {
                     guard Date().timeIntervalSince(heldUntil) > 0.3, let image = model.shownSize,
                           let at = model.viewport.imagePoint(v.location, image: image, in: g.size) else { return }
                     // With a retouch tool armed, a tap adds a spot there (the web's `addSpot`); else it moves the loupe.
-                    if model.retouchTool != nil {
+                    if model.pickingBase {
+                        model.pickBase(at: model.picturePoint(at))
+                    } else if model.retouchTool != nil {
                         model.addSpot(at: model.picturePoint(at))
                     } else if model.painting {
                         model.startStroke(at: model.picturePoint(at))

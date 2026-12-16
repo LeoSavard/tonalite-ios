@@ -461,6 +461,51 @@ final class EditorModel {
         modelMaskState = .notAsked
     }
 
+    // MARK: A film negative (the web's film module: `setNegative`, `pickBase`)
+
+    /// The film-base eyedropper is waiting for a tap on the photo.
+    var pickingBase = false
+
+    /// Turns a film negative on or off. On, it starts from the clearest film in the frame as its base and a white
+    /// balance that makes the inverted picture's mean grey (`Negative.start`); off, the white balance goes back to
+    /// as shot, as the web's.
+    func setNegative(_ on: Bool) {
+        pickingBase = false
+        guard on else {
+            recipe.negative = nil
+            recipe.whiteBalance = nil
+            commit()
+            return
+        }
+        guard let pixels = renderer?.sourcePixels(edge: 256), let shot = renderer?.asShot else { return }
+        let (negative, mean) = Negative.start(pixels.rgb)
+        let white = WhiteBalance(ChromaticAdaptation.white(neutralising: mean, in: .rec2020, asShot: shot))
+        recipe.negative = negative
+        recipe.whiteBalance = WhiteBalance(
+            temperature: min(max(white.temperature.rounded(), 2000), 12000), tint: min(max(white.tint.rounded(), -150), 150))
+        commit()
+    }
+
+    /// The film-base eyedropper: the photo's colour around `point` (0…1 of the picture) becomes the negative's base.
+    func pickBase(at point: CGPoint) {
+        pickingBase = false
+        guard recipe.negative != nil, (0...1).contains(point.x), (0...1).contains(point.y),
+              let pixels = renderer?.sourcePixels(edge: 1024)
+        else { return }
+        let cx = Int(point.x * Double(pixels.width)), cy = Int(point.y * Double(pixels.height))
+        var sum = SIMD3<Double>(repeating: 0), n = 0.0
+        for y in max(cy - 1, 0)...min(cy + 1, pixels.height - 1) {
+            for x in max(cx - 1, 0)...min(cx + 1, pixels.width - 1) {
+                sum += pixels.rgb[y * pixels.width + x]
+                n += 1
+            }
+        }
+        let rgb = sum / max(n, 1)
+        guard rgb.x > 0, rgb.y > 0, rgb.z > 0 else { return }
+        recipe.negative?.base = [rgb.x, rgb.y, rgb.z]
+        commit()
+    }
+
     // MARK: LUTs (the web's `luts` module)
 
     /// The table of the LUT the edit names, on the renderer, when this iPhone has its file: after the edit names

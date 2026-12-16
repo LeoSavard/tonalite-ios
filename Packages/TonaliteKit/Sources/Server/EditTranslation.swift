@@ -158,6 +158,10 @@ public struct ServerEdit: Codable, Equatable, Sendable {
         t["masks"] = r.masks.isEmpty ? nil : .array(r.masks.enumerated().map { i, m in
             .object(Self.maskLayer(m, over: stored[i].map { wereLayers[$0] }))
         })
+        // A film negative, as the server's `Negative`; left out for a positive.
+        t["negative"] = r.negative.map { n in
+            .object(["base": .array(n.base.map { .number($0) }), "gamma": .number(n.gamma)])
+        }
         // The LUT, as the server's `LookLut`; left out when there is none.
         t["lut"] = r.lut.map { l in
             .object(["id": .string(l.id), "name": .string(l.name), "amount": .number(l.amount), "space": .string(l.space.rawValue)])
@@ -395,6 +399,11 @@ public struct ServerEdit: Codable, Equatable, Sendable {
             }
         }
         r.masks = (t["masks"]?.array ?? []).compactMap(Self.maskLayer)
+        r.negative = t["negative"].flatMap { n -> Negative? in
+            guard n.object != nil else { return nil }
+            let base = n["base"]?.array?.compactMap(\.number) ?? []
+            return Negative(base: base.count == 3 ? base : [1, 1, 1], gamma: n["gamma"]?.number ?? 0.6)
+        }
         r.lut = t["lut"].flatMap { l in
             l["id"]?.string.map { id in
                 LookLut(
@@ -465,7 +474,6 @@ public struct ServerEdit: Codable, Equatable, Sendable {
         // The phone reads a DNG's own profile; the server's tables (Sony's, Fujifilm's, lensfun) it has not.
         if let l = t["lens"], !l.isNull, l["profile"]?.string != "dng" { out.append("Lens") }
         on("lensBlur", "Lens blur")
-        on("negative", "Negative")
         on("cameraProfile", "Camera profile")
         if nonZero(t["haze"]) { out.append("Haze") }
         // Masks: the brush, gradients and colour ranges render here; the models' masks, and a layer's curve, mixer,

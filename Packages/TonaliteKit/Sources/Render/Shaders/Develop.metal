@@ -33,6 +33,7 @@ struct DevelopUniforms {
     float4 density;       // the density map: its texels per pixel (x, y), 1 with a map; unused
     float4 local;         // Texture, Clarity (each band's change in contrast, −1…1), 1 when either is on, Dehaze (−1…1)
     float4 haze;          // 1 with a haze map; unused ×3
+    float4 negative;      // a film negative's base (xyz) and 1/γ (w); all zero for a positive
 };
 
 // The tone map's parameters at one pixel: the uniforms' own, moved by the mask layers there (`MaskMix`).
@@ -815,7 +816,13 @@ kernel void develop_image(
     if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) {
         return;
     }
-    const float3 source = src.read(gid).rgb;
+    // A film negative is inverted before anything else (`Develop.invert`; the web's negative.wgsl), as the web's
+    // develop reads its source.
+    float3 source = src.read(gid).rgb;
+    if (u.negative.w > 0.0f) {
+        const float3 b = u.negative.xyz;
+        source = max(pow(b / max(source, b * 1e-6f), float3(u.negative.w)) - 1.0f, 0.0f) * 0.0018f;
+    }
     // Where this pixel is on the maps: its centre over the scale, less half a texel.
     const float2 onMap = (float2(gid) + u.origin.xy + 0.5f) * u.region.yz - 0.5f;
     float detail = 0.0f;
