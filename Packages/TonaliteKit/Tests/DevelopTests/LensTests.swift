@@ -57,6 +57,21 @@ struct LensTests {
         #expect(touches)
     }
 
+    @Test("A tap through the correction and back lands where it was (the web's screenToSource and sourceToScreen)")
+    func tapsThroughTheLens() throws {
+        let e = LensModel.effective(barrel(), Lens(), aspect: 1.5)
+        let size = SIMD2(300.0, 200.0)
+        let p = LensModel.Params(e, center: SIMD2(0.5, 0.5), frame: SIMD2(300, 200))
+        func far(_ a: SIMD2<Double>, _ b: SIMD2<Double>) -> Double { ((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y)).squareRoot() }
+        // The centre stays; a corner moves, out to the picture's edge as the barrel is undone.
+        #expect(far(p.uncorrected(SIMD2(0.5, 0.5), size: size), SIMD2(0.5, 0.5)) < 1e-12)
+        #expect(far(p.uncorrected(SIMD2(0.05, 0.05), size: size), SIMD2(0.05, 0.05)) > 1e-3)
+        for q in [SIMD2(0.1, 0.2), SIMD2(0.5, 0.9), SIMD2(0.93, 0.07), SIMD2(0.3, 0.55)] {
+            let shown = try #require(p.corrected(q, size: size))
+            #expect(far(p.uncorrected(shown, size: size), q) < 1e-7, "\(q) → \(shown)")
+        }
+    }
+
     @Test("Half strength halves the displacement and the stops")
     func halfStrength() {
         var p = barrel()

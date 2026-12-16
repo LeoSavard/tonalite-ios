@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
 // A gradient layer's handles over the photo (tonality-editor, web/src/lib/ui/GradientHandles.svelte). The gradient is
-// kept in the picture before the crop, so everything here is in that frame and goes to the screen through the crop's
-// map, as the retouch spots do. Linear: the line from full effect to none, with a guide across each end; drag an end,
-// or the line to move both. Radial: the ellipse (and, dashed, where its feather starts), a handle at the centre to
-// move it and one at the end of each axis to size and turn it. Not yet as on the web: the lens correction's warp is
-// not on the way to the screen (the masks are drawn in the picture before it).
+// kept in the photo as decoded, before the lens correction and the crop, so everything here is in that frame and goes
+// to the screen through both (`EditorModel.shownPoint`, the web's `sourceToScreen`), as the retouch spots do. Linear:
+// the line from full effect to none, with a guide across each end; drag an end, or the line to move both. Radial: the
+// ellipse (and, dashed, where its feather starts), a handle at the centre to move it and one at the end of each axis
+// to size and turn it.
 
 import Develop
 import Render

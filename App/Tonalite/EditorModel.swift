@@ -261,19 +261,27 @@ final class EditorModel {
     }
 
     /// A point of what is shown (0…1) in the picture's own frame, so the loupe holds through a crop, a turn and the
-    /// mirror (the web keeps its probe in the picture's frame).
+    /// mirror (the web keeps its probe in the picture's frame); and, with `lens`, through the edit's lens correction
+    /// to the photo as decoded, where strokes, gradients, spots and the eyedroppers' points are (the web's
+    /// `screenToSource`). The loupe's centre is in the corrected picture: `lens: false`.
     /// Unclamped, a point off the picture stays off it (a gradient's handle may go past the edge).
-    func picturePoint(_ shown: CGPoint, clamped: Bool = true) -> CGPoint {
-        guard let size = pictureSize, let g = renderer?.geometry, !g.isIdentity else { return shown }
-        let p = Geometry.map(g.toPicture(Double(size.x) / Double(max(1, size.y))), SIMD2(shown.x, shown.y))
+    func picturePoint(_ shown: CGPoint, clamped: Bool = true, lens: Bool = true) -> CGPoint {
+        var p = SIMD2(Double(shown.x), Double(shown.y))
+        if let size = pictureSize, let g = renderer?.geometry, !g.isIdentity {
+            p = Geometry.map(g.toPicture(Double(size.x) / Double(max(1, size.y))), p)
+        }
+        if lens, let renderer { p = renderer.beforeLens(p) }
         return clamped ? CGPoint(x: min(max(p.x, 0), 1), y: min(max(p.y, 0), 1)) : CGPoint(x: p.x, y: p.y)
     }
 
-    /// A point of the picture (0…1) on what is shown (0…1): `picturePoint` the other way, for marks drawn over the
-    /// photo (the retouch spots).
+    /// A point of the photo as decoded (0…1) on what is shown (0…1): `picturePoint` the other way, through the lens
+    /// correction (the web's `sourceToScreen`), for marks drawn over the photo (the retouch spots, the gradients'
+    /// handles). A point the correction doesn't reach stays where it is before the crop.
     func shownPoint(_ picture: CGPoint) -> CGPoint {
-        guard let size = pictureSize, let g = renderer?.geometry, !g.isIdentity else { return picture }
-        let p = Geometry.map(g.toPicture(Double(size.x) / Double(max(1, size.y))).inverse, SIMD2(picture.x, picture.y))
+        var p = SIMD2(Double(picture.x), Double(picture.y))
+        if let renderer, let q = renderer.afterLens(p) { p = q }
+        guard let size = pictureSize, let g = renderer?.geometry, !g.isIdentity else { return CGPoint(x: p.x, y: p.y) }
+        p = Geometry.map(g.toPicture(Double(size.x) / Double(max(1, size.y))).inverse, p)
         return CGPoint(x: p.x, y: p.y)
     }
 

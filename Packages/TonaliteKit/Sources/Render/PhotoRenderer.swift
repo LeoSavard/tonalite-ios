@@ -873,6 +873,23 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
         return texture
     }
 
+    /// A point of the corrected picture (0…1) in the photo as decoded, before the edit's lens correction: where a tap
+    /// places a stroke, a gradient's handle or a spot (the web's `screenToSource`). The point itself without a
+    /// correction that moves the picture.
+    public func beforeLens(_ p: SIMD2<Double>) -> SIMD2<Double> {
+        guard let image, let params = maskLens(for: recipe) else { return p }
+        let s = MaskRaster.size(frameWidth: image.width, frameHeight: image.height)
+        return params.uncorrected(p, size: SIMD2(Double(s.width), Double(s.height)))
+    }
+
+    /// `beforeLens` the other way: where a point of the photo as decoded shows in the corrected picture (the web's
+    /// `sourceToScreen`); nil where the correction doesn't reach it.
+    public func afterLens(_ p: SIMD2<Double>) -> SIMD2<Double>? {
+        guard let image, let params = maskLens(for: recipe) else { return p }
+        let s = MaskRaster.size(frameWidth: image.width, frameHeight: image.height)
+        return params.corrected(p, size: SIMD2(Double(s.width), Double(s.height)))
+    }
+
     /// The edit's lens correction as the whole photo's masks take it (`MaskRaster.lens`): nil when the edit has none,
     /// the file no profile, or the correction leaves the picture in place.
     private func maskLens(for recipe: EditRecipe) -> LensModel.Params? {

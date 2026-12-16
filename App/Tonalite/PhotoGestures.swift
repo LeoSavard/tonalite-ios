@@ -62,7 +62,7 @@ struct PhotoGestures: View {
                         model.startStroke(at: model.picturePoint(at))
                         model.endStroke()
                     } else if model.loupeOn {
-                        model.loupeCenter = model.picturePoint(at)
+                        model.loupeCenter = model.picturePoint(at, lens: false)
                     }
                 })
                 .accessibilityElement()
@@ -105,7 +105,7 @@ struct PhotoGestures: View {
                     model.endStroke()
                 }
                 if let moving = loupeMoving {
-                    model.loupeCenter = model.picturePoint(moving)
+                    model.loupeCenter = model.picturePoint(moving, lens: false)
                     loupeMoving = nil
                 }
             }

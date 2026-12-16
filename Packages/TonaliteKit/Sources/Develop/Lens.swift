@@ -313,6 +313,32 @@ public enum LensModel {
             return (center + g * k.y * halfDiag, green, center + g * k.z * halfDiag, gain)
         }
 
+        /// A point of the corrected frame, as fractions of `size` (the frame these parameters were made for), where
+        /// it is in the picture before the correction: the green channel's geometry, where strokes, gradients and
+        /// spots are placed (the web's `sourcePoint`, editor.svelte.ts's `screenToSource`).
+        public func uncorrected(_ uv: SIMD2<Double>, size: SIMD2<Double>) -> SIMD2<Double> {
+            sources(uv * size).green / size
+        }
+
+        /// `uncorrected` the other way: where a point of the picture before the correction shows in the corrected
+        /// frame, by Newton's method from the point itself (the web's `sourceToScreen`); nil where it doesn't settle.
+        public func corrected(_ q: SIMD2<Double>, size: SIMD2<Double>) -> SIMD2<Double>? {
+            var p = q
+            let h = 1e-4
+            for _ in 0..<12 {
+                let f = uncorrected(p, size: size)
+                let e = q - f
+                if (e.x * e.x + e.y * e.y).squareRoot() < 1e-9 { return p }
+                let fx = (uncorrected(p + SIMD2(h, 0), size: size) - f) / h
+                let fy = (uncorrected(p + SIMD2(0, h), size: size) - f) / h
+                let det = fx.x * fy.y - fy.x * fx.y
+                guard abs(det) > 1e-15 else { return nil }
+                p += SIMD2(fy.y * e.x - fy.x * e.y, -fx.y * e.x + fx.x * e.y) / det
+            }
+            let e = q - uncorrected(p, size: size)
+            return (e.x * e.x + e.y * e.y).squareRoot() < 1e-6 ? p : nil
+        }
+
         /// The source pixels a corrected rectangle reads: `(x0, y0, x1, y1)` in frame pixels, exclusive at the far
         /// end, for the rectangle `(x, y, w, h)` of the corrected image. The image of a rectangle's edge under a
         /// continuous one-to-one map is the edge of its image, so walking the edge, with every channel's reach,
