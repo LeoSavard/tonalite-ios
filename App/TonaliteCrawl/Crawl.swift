@@ -190,14 +190,16 @@ final class OnThePhoto: XCTestCase {
         if tab.exists, !tab.isSelected { tab.tap() }
         let on = app.buttons["toneMap.on"], off = app.buttons["toneMap.off"]
         guard on.waitForExistence(timeout: 5) else { throw XCTSkip("this DNG carries no tone map") }
-        off.tap()
-        XCTAssertTrue(wait(10) { off.isSelected }, "Off is chosen")
-        let before = histogram.value as? String
-        on.tap()
-        XCTAssertTrue(wait(10) { histogram.value as? String != before }, "the tone map changes the photo: \(before ?? "")")
+        // From the photo as it opened, the other way and back: each turn decodes the RAW again, so the histogram is
+        // read once it has its answer, not at the tap (which read the photo before the turn, 2026-12-16).
+        let (first, second) = on.isSelected ? (off, on) : (on, off)
+        let start = histogram.value as? String
+        first.tap()
+        XCTAssertTrue(wait(10) { first.isSelected }, "\(first.identifier) is chosen")
+        XCTAssertTrue(wait(30) { histogram.value as? String != start }, "the tone map changes the photo: \(start ?? "")")
         add(XCTAttachment(screenshot: XCUIScreen.main.screenshot()))
-        off.tap()
-        XCTAssertTrue(wait(10) { histogram.value as? String == before }, "and off, it is as it was")
+        second.tap()
+        XCTAssertTrue(wait(30) { histogram.value as? String == start }, "and back, it is as it was: \(start ?? "")")
     }
 
     @MainActor
@@ -685,16 +687,28 @@ final class Crawler {
         let sheetTop = app.windows.firstMatch.frame.height * 0.45
         // By name, not by place: a tap can add or remove buttons, and their places with them.
         var labels: [String] = []
-        // The strip's groups first: one scrolled out of the strip has no point to tap, and asking makes XCUITest fail.
-        for b in app.buttons.allElementsBoundByIndex where !b.identifier.hasPrefix("group.") && b.exists && b.isHittable && b.isEnabled {
-            // Nor a control's ⓘ: it opens the glossary over the sheet (crawled on its own page, GlossaryPage).
-            guard b.frame.minY > sheetTop, !b.identifier.hasPrefix("tab."), !b.identifier.hasPrefix("info.") else { continue }
-            let label = b.label
-            if !label.isEmpty, label.firstMatch(of: danger) == nil, !labels.contains(label) { labels.append(label) }
+        // Not the strip's groups: one scrolled out of the strip has no point to tap, and asking makes XCUITest fail.
+        // From one snapshot of the screen: buttons read one by one by index vanish when the sheet redraws between
+        // them, and asking a gone one fails the test ("No matches found for Element at index 40", 2026-12-16). Each
+        // is checked again by its name before the tap.
+        let window = app.windows.firstMatch.frame
+        func walk(_ e: XCUIElementSnapshot) {
+            if e.elementType == .button, e.isEnabled, !e.identifier.hasPrefix("group."),
+               // Nor a control's ⓘ: it opens the glossary over the sheet (crawled on its own page, GlossaryPage).
+               !e.identifier.hasPrefix("tab."), !e.identifier.hasPrefix("info."),
+               e.frame.minY > sheetTop, window.intersects(e.frame) {
+                let label = e.label
+                if !label.isEmpty, label.firstMatch(of: danger) == nil, !labels.contains(label) { labels.append(label) }
+            }
+            e.children.forEach(walk)
         }
-        for label in labels.prefix(12) {
+        if let snapshot = try? app.snapshot() { walk(snapshot) }
+        // Twelve tapped at most, of those a finger can reach now.
+        var tapped = 0
+        for label in labels where tapped < 12 {
             let b = app.buttons[label].firstMatch
             guard b.exists, b.isHittable else { continue }
+            tapped += 1
             // Scrolled partly under the strip: brought up first, or the tap lands on the group there (History, at
             // the right hand's edge).
             let strip = app.buttons["group.rendering"]

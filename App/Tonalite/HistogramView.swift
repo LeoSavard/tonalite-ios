@@ -53,11 +53,20 @@ struct HistogramView: View {
         .environment(\.colorScheme, .dark)
     }
 
-    /// What the histogram says, in words: where the pixels are, or that none are counted yet.
+    /// What the histogram says, in words: where the pixels are (the brightness half of them are under, and the shares
+    /// at black and at white), or that none are counted yet.
     private var summary: String {
         guard let data, data.total > 0 else { return "Nothing counted yet" }
         let share = { (n: UInt32) in Int((Double(n) / Double(data.total) * 100).rounded()) }
-        return "\(share(data.atBlack)) % at black, \(share(data.atWhite)) % at white"
+        let counted = data.luma.reduce(0) { $0 + UInt64($1) }
+        var below: UInt64 = 0
+        var median = data.luma.count - 1
+        for (i, n) in data.luma.enumerated() {
+            below += UInt64(n)
+            if below * 2 >= counted { median = i; break }
+        }
+        let middle = Int((Double(median) / Double(max(data.luma.count - 1, 1)) * 100).rounded())
+        return "Half below \(middle) %, \(share(data.atBlack)) % at black, \(share(data.atWhite)) % at white"
     }
 
     /// A small triangle: lit when some pixels are clipped, coloured when their marking is on.
