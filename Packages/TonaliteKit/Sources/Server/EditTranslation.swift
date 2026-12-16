@@ -491,8 +491,13 @@ public struct ServerEdit: Codable, Equatable, Sendable {
         GradeWheel(hue: v?["hue"]?.number ?? 0, saturation: v?["saturation"]?.number ?? 0, luminance: v?["luminance"]?.number ?? 0)
     }
 
-    /// What the phone can't render of this edit, by the server's names (`tonality_color::needs`): a field set to
-    /// something other than its default. Empty: the recipe renders the whole edit.
+    /// The black-and-white stock the edit names (the server's `Need::Stock`, from `Monochrome.film` when it is no
+    /// film class): the edit renders as it was made only where that stock's file is (`StockLibrary`).
+    public var stock: String? {
+        guard let m = tree["monochrome"], !m.isNull, let film = m["film"]?.string else { return nil }
+        return Monochrome.classes.contains(film) ? nil : film
+    }
+
     /// The masks a layer can be on that the phone renders on a server's photo: drawn, picked, or the subject, which
     /// Vision finds in any picture. The phone's sky, skin and hair come from the iPhone's own mattes, which a proxy
     /// from the server doesn't carry.
@@ -543,11 +548,17 @@ public struct ServerEdit: Codable, Equatable, Sendable {
         return out
     }
 
-    /// What the phone can't render of this edit, for a RAW.
-    public var missing: [String] { missing(raw: true) }
+    /// What the phone can't render of this edit, by the server's names (`tonality_color::needs`), for a RAW: a field
+    /// set to something other than its default. Empty: the recipe renders the whole edit, given the files it names (a
+    /// LUT's table, and a black-and-white stock's model: `missing(raw:stocks:)` judges that one).
+    public var missing: [String] { missing(raw: true, stocks: nil) }
 
-    /// What the phone can't render of this edit, on a RAW (`raw`) or a developed file.
-    public func missing(raw: Bool) -> [String] {
+    /// What the phone can't render of this edit, on a RAW (`raw`) or a developed file, with the files at hand:
+    /// `stocks` holds the ids of the black-and-white stocks this iPhone has (`StockLibrary`). A stock renders from its
+    /// file, so the edit's stock is missing ("Film stock") exactly when its file is: the web doesn't show an edit
+    /// whose stock the install lacks until the file is imported or the edit goes on without it (`needs.rs`,
+    /// `stocks.ts`'s `isMissing`). A colour stock (`film.stock`) is always missing: the phone doesn't render one yet.
+    public func missing(raw: Bool = true, stocks: Set<String>? = nil) -> [String] {
         var out: [String] = []
         let t = tree
         func on(_ key: String, _ label: String) { if let v = t[key], !v.isNull { out.append(label) } }
@@ -568,7 +579,9 @@ public struct ServerEdit: Codable, Equatable, Sendable {
         }
         if any({ set($0["range"]) }) { out.append("Mask range") }
         if any({ set($0["edge"]) }) { out.append("Mask edge") }
-        if let f = t["film"]?.object, let stock = f["stock"]?.string, !stock.isEmpty { out.append("Film stock") }
+        let colourStock = (t["film"]?.object?["stock"]?.string).map { !$0.isEmpty } ?? false
+        let stockAbsent = stock.map { id in stocks.map { !$0.contains(id) } ?? false } ?? false
+        if colourStock || stockAbsent { out.append("Film stock") }
         if let f = t["film"]?.object, nonZero(f["halation"]) { out.append("Halation") }
         // A RAW's mixer from before the server's `scene` (2026-11): in OKLab after the tone curve, which the phone's
         // RAW develop doesn't do (it has the bands on the scene's light). A developed file's is the same on both.

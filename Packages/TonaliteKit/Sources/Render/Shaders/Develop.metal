@@ -34,6 +34,8 @@ struct DevelopUniforms {
     float4 local;         // Texture, Clarity (each band's change in contrast, −1…1), 1 when either is on, Dehaze (−1…1)
     float4 haze;          // 1 with a haze map; unused ×3
     float4 negative;      // a film negative's base (xyz) and 1/γ (w); all zero for a positive
+    float4 stock;         // a stock's curve: 1 when on, the toe in stops from grey, its width, the shoulder's strength
+    float4 stockShoulder; // the stock's shoulder in stops from grey, its width; unused ×2
 };
 
 // The tone map's parameters at one pixel: the uniforms' own, moved by the mask layers there (`MaskMix`).
@@ -497,6 +499,21 @@ static float monoExposure(float3 c, constant float *table, float side) {
 
 static float devSoftplus(float u) { return u > 0.0f ? u + log(1.0f + exp(-u)) : log(1.0f + exp(u)); }
 
+// A stock's curve (`StockCurve.print`; Tonalité's shaders/develop/stock.wgsl): through middle grey with slope 1, bent
+// below its toe into the fog its deepest shadows flatten into, and over above its shoulder. `s` is the uniforms'
+// `stock`, `h` their `stockShoulder`.
+static float stockSigmoid(float u) { return 1.0f / (1.0f + exp(-u)); }
+
+static float stockShape(float x, float4 s, float4 h) {
+    return s.z * devSoftplus((x - s.y) / s.z) - s.w * h.y * devSoftplus((x - h.x) / h.y);
+}
+
+static float stockPrint(float e, float4 s, float4 h) {
+    const float x = log2(max(e, 1e-10f) / 0.18f);
+    const float slope = stockSigmoid(-s.y / s.z) - s.w * stockSigmoid(-h.x / h.y);
+    return 0.18f * exp2((stockShape(x, s, h) - stockShape(0.0f, s, h)) / slope);
+}
+
 // The film's exposure as the developer leaves it (`Developer.apply`).
 static float developerApply(float e, float local, float adjacency, float4 d) {
     if (e <= 1e-10f || (adjacency == 0.0f && d.z == 1.0f && d.w == 0.0f)) { return e; }
@@ -658,6 +675,8 @@ static float3 develop(
     if (u.grain.x > 0.0f && u.frame.z > 0.0f) {
         c = grainApply(c, grainNoise(at, u.grain.y * u.frame.z), u.grain.x, u.grain.z, u.toe.x, u.toe.y, !raw);
     }
+    // A stock's curve: the shadows, grain and all, bent into its fog, the highlights over its shoulder.
+    if (u.stock.x > 0.5f) { c = float3(stockPrint(c.r, u.stock, u.stockShoulder)); }
     float e;
     if (raw) {
         c = gamutCompress(c);

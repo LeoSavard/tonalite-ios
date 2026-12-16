@@ -22,8 +22,11 @@
 // Highlights below zero reads its ramp from the pixel's surroundings (LocalMap): `apply` takes the pixel's detail,
 // and the maps' models at the pixel for Texture, Clarity and Dehaze.
 //
-// Not yet here, from Tonalité's core: masks, lens corrections; from its film module: stocks, halation, grain per dye
-// layer, negatives (docs/PORT.md).
+// A black-and-white stock (Stock.swift; the web's module `film`, "5b") takes the film type's place when its model is
+// given: its file's sensitivity makes the table, its fitted curve bends the exposure after the grain
+// (shaders/develop/stock.wgsl), and the print's black follows its fog (`tone_params` in crates/color/src/params/pack.rs).
+//
+// Not yet here, from Tonalité's film module: colour stocks, halation, grain per dye layer (docs/PORT.md).
 
 import ColorScience
 import Foundation
@@ -68,6 +71,12 @@ public struct DevelopParameters: Sendable {
     /// Black and white (`Monochrome`): the film's exposure over the colour cube (`Spectral.monoTable`:
     /// `Spectral.grid`³ values, red fastest); empty in colour.
     public var monoTable: [Float]
+    /// The stock the edit's black and white names, when its model was given (`init`'s `stock`): its sensitivity
+    /// made `monoTable`. Nil for a film type, and for a stock that wasn't given.
+    public var stock: StockModel?
+    /// The stock's curve, from a RAW in black and white: on the film's exposure after the grain. A developed file's
+    /// tones were already set by whatever wrote it.
+    public var stockCurve: StockCurve?
     /// The developer's adjacency and its reach (a share of the frame's long edge: the density map's blur), its
     /// contrast factor above the speed point (`Developer.gamma`) and its compensation.
     public var developerAdjacency: Double = 0
@@ -102,7 +111,10 @@ public struct DevelopParameters: Sendable {
     ///   - asShot: the white the decoder made neutral (CIRAWFilter's neutral chromaticity; D65 for other files).
     ///   - headroom: the brightest the output may be, relative to SDR white.
     ///   - isRAW: whether the source is scene-referred (a RAW through CIRAWFilter with its look off).
-    public init(_ r: EditRecipe, asShot: Chromaticity, headroom: Double, isRAW: Bool) {
+    ///   - stock: the model of the stock the edit's black and white names (`Monochrome.stock`), from its file
+    ///     (`StockLibrary.model`); one of another id is not used. Without it, a stock renders as panchromatic film
+    ///     with no curve of its own, as Tonalité packs a stock it lacks.
+    public init(_ r: EditRecipe, asShot: Chromaticity, headroom: Double, isRAW: Bool, stock: StockModel? = nil) {
         self.isRAW = isRAW
         let target = r.whiteBalance?.chromaticity ?? asShot
         whiteBalance = ChromaticAdaptation.rebalance(in: .rec2020, asShot: asShot, target: target)
@@ -131,14 +143,30 @@ public struct DevelopParameters: Sendable {
         perChannel = isRAW ? clamp(r.perChannel, 0, 100) / 100 : 0
         toWhite = isRAW ? clamp(r.toWhite, 0, 100) / 100 : 0
         gamutMap = isRAW ? clamp(r.gamutMap, 0, 100) / 100 : 0
-        // Black and white: a film type by its id; a stock this version doesn't have as panchromatic; a filter or
-        // light it doesn't know leaves the photo in colour, as Tonalité does.
+        // Black and white: a film type by its id; a stock by its file's sensitivity; a stock that wasn't given as
+        // panchromatic; a filter or light it doesn't know leaves the photo in colour, as Tonalité does.
+        let stock = stock.flatMap { s in r.monochrome?.stock == s.id ? s : nil }
+        self.stock = stock
         monoTable = r.monochrome.flatMap { m in
             let temperature = m.light == "white-balance" ? (r.whiteBalance ?? WhiteBalance(asShot)).temperature : 6504
+            if let s = stock, s.sensitivity.count == Spectral.samples {
+                return Spectral.monoTable(
+                    stock: s.id, sensitivity: s.sensitivity, filter: m.filter, light: m.light, temperature: temperature)
+            }
             let film = Spectral.filmSensitivity(m.film) != nil ? m.film : "panchromatic"
             return Spectral.monoTable(film: film, filter: m.filter, light: m.light, temperature: temperature)
         } ?? []
         let mono = !monoTable.isEmpty
+        // A stock's print puts its fog just above paper black, half a stop under the floor its toe flattens the
+        // shadows into, as a printer chooses exposure and grade for a negative; Blacks still moves it from there. The
+        // steepness follows the narrower range, so the midtones keep the contrast they have without a stock.
+        if isRAW, mono, let curve = stock?.curve {
+            stockCurve = curve
+            let pointsBlack = black
+            black = min(pointsBlack - Tone.cameraBlackEV + curve.floor - 0.5, white - 1)
+            toeK *= (white - black) / (white - pointsBlack)
+            toePivot = Tone.pivot(black: black, white: white, k: toeK)
+        }
         // Film rendering gives way to black and white, and to a developed file.
         filmAmount = isRAW && !mono ? r.film.map { clamp($0.amount, 0, 100) / 100 } ?? 0 : 0
         filmSpread = isRAW && !mono ? r.film.map { clamp($0.interlayer, 0, 100) / 100 * Film.interlayerSpread } ?? 0 : 0
@@ -255,6 +283,8 @@ public enum Develop {
             c = GrainNoise.apply(
                 c, n, stops: p.grainStops, stain: p.grainStain, black: global.black, white: global.white, developed: !p.isRAW)
         }
+        // A stock's curve: the shadows, grain and all, bent into its fog, the highlights over its shoulder.
+        if let curve = p.stockCurve { c = RGB(repeating: curve.print(c.x)) }
         var e: Double
         if p.isRAW {
             c = ColourSteps.gamutCompress(c)

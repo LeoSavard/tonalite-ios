@@ -93,6 +93,35 @@ private let serversEdit = """
     #expect(e.recipe.detail == Detail(sharpenAmount: 40))
 }
 
+/// A black-and-white stock is named where a film type would be (`Monochrome.film`), both ways; it is missing exactly
+/// when its file is, as the web holds an edit back while `isMissing` says so.
+@Test func aStockIsNamedBothWaysAndMissingWithoutItsFile() throws {
+    let e = try ServerEdit.decoded(Data("""
+    {"processVersion":12,"monochrome":{"film":"tri-x-400","filter":"yellow","developer":"acutance"}}
+    """.utf8))
+    #expect(e.stock == "tri-x-400")
+    #expect(e.recipe.monochrome?.film == "tri-x-400" && e.recipe.monochrome?.stock == "tri-x-400")
+    // The phone renders a stock, so nothing of the edit is beyond it; whether the file is here is the caller's to say.
+    #expect(e.missing.isEmpty)
+    #expect(e.missing(stocks: []) == ["Film stock"])
+    #expect(e.missing(stocks: ["hp5-plus"]) == ["Film stock"])
+    #expect(e.missing(stocks: ["hp5-plus", "tri-x-400"]).isEmpty)
+    // Written back: the stock's id, and another chosen on the phone.
+    var r = e.recipe
+    #expect(ServerEdit(r, over: e).tree["monochrome"]?["film"] == .string("tri-x-400"))
+    r.monochrome?.film = "hp5-plus"
+    let back = ServerEdit(r, over: e)
+    #expect(back.stock == "hp5-plus" && back.tree["monochrome"]?["developer"] == .string("acutance"))
+    #expect(try ServerEdit.decoded(back.json()).recipe == r)
+    // A film type is no stock, and a colour stock is beyond the phone whatever files it has.
+    r.monochrome?.film = "orthochromatic"
+    #expect(ServerEdit(r, over: e).stock == nil && ServerEdit(r, over: e).missing(stocks: []).isEmpty)
+    let colour = try ServerEdit.decoded(Data(#"{"processVersion":12,"film":{"amount":100,"stock":"a-slide"}}"#.utf8))
+    #expect(colour.stock == nil && colour.missing(stocks: ["a-slide"]) == ["Film stock"])
+    // Kept through the phone's write, which doesn't know the field.
+    #expect(ServerEdit(colour.recipe, over: colour).tree["film"]?["stock"] == .string("a-slide"))
+}
+
 @Test func maskLayersGoBothWaysAndKeepWhatThePhoneDoesntRender() throws {
     // The server's: a gradient with a curve and an edge (which the phone doesn't render), a brush with a stroke, a
     // mixer and its own detail, a colour range.

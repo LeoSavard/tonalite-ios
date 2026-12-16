@@ -74,6 +74,7 @@ struct RenderTests {
     @Test("Black and white, its developer, grain on the frame and a print: the kernel matches Develop.apply", arguments: [
         (EvidenceCatalog.developMono, EvidenceCatalog.developMonoRAW),
         (EvidenceCatalog.developMonoDeveloped, EvidenceCatalog.developMonoFile),
+        (EvidenceCatalog.developStock, EvidenceCatalog.developStockRAW),
     ])
     func developMono(evidenceCase: EvidenceCase, parameters: DevelopParameters) throws {
         let gpu = try GPU()

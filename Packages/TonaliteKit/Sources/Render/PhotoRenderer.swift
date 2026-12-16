@@ -151,6 +151,27 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
         }
     }
 
+    /// The stocks the edits' black and white names (`Monochrome.stock`), by id: each one's model, derived from its
+    /// file (`StockLibrary.model`; tonality-editor, web/src/lib/modules/film/stocks.ts's `stockFor`). A stock renders
+    /// while its model is here (`setStock`); without it, as panchromatic film with no curve of its own. A loupe's
+    /// tile reads its whole photo's.
+    public private(set) var stocks: [String: StockModel] = [:] {
+        didSet {
+            developedFor = nil
+            view?.requestDraw()
+        }
+    }
+
+    /// Takes the model of the stock `id` names, or forgets it (nil).
+    public func setStock(_ model: StockModel?, id: String) {
+        if stocks[id] != model { stocks[id] = model }
+    }
+
+    /// The model of the stock the recipe's black and white names, when it is here; a loupe's is its whole's.
+    private func stock(for recipe: EditRecipe) -> StockModel? {
+        recipe.monochrome?.stock.flatMap { (partOf?.whole.stocks ?? stocks)[$0] }
+    }
+
     /// Called with the developed photo's histogram after draws, at most one being counted at a time. Set, it asks
     /// for a draw: a histogram shown again is counted now, not at the next change (an empty one, on the iPhone).
     public var onHistogram: (@MainActor (HistogramData) -> Void)? {
@@ -607,7 +628,7 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
         _ recipe: EditRecipe, from source: MTLTexture?, into target: MTLTexture, headroom: Double, lensed: Bool, commands: MTLCommandBuffer
     ) {
         guard let image, let source else { return }
-        let parameters = DevelopParameters(recipe, asShot: asShot, headroom: headroom, isRAW: isRAW)
+        let parameters = DevelopParameters(recipe, asShot: asShot, headroom: headroom, isRAW: isRAW, stock: stock(for: recipe))
         // The loupe's tile is part of a larger frame: its grain is the frame's, where the tile sits in it, and its
         // density map the whole photo's.
         let frame = partOf.map { (origin: $0.origin, longEdge: max($0.frame.x, $0.frame.y)) }
@@ -651,7 +672,7 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
     /// The shown mask layer's mask, placed for the developed image (`size` pixels; a loupe's tile in its frame).
     private func maskShown(headroom: Double, size: SIMD2<Int>, commands: MTLCommandBuffer) -> PresentKernel.ShownMask? {
         guard let i = shownMask, recipe.masks.indices.contains(i) else { return nil }
-        let parameters = DevelopParameters(recipe, asShot: asShot, headroom: headroom, isRAW: isRAW)
+        let parameters = DevelopParameters(recipe, asShot: asShot, headroom: headroom, isRAW: isRAW, stock: stock(for: recipe))
         let whole = partOf?.whole ?? self
         // Over the picture shown, which went through the lens correction.
         guard let texture = whole.maskTexture(for: recipe, whiteBalance: parameters.whiteBalance, lensed: true, commands: commands) else { return nil }
@@ -769,7 +790,7 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
         d.usage = [.shaderRead, .shaderWrite]
         d.storageMode = .private
         guard let target = gpu.device.makeTexture(descriptor: d) else { return nil }
-        let parameters = DevelopParameters(recipe, asShot: asShot, headroom: 1, isRAW: isRAW)
+        let parameters = DevelopParameters(recipe, asShot: asShot, headroom: 1, isRAW: isRAW, stock: stock(for: recipe))
         developKernel.encode(
             into: commands, source: image, destination: target, parameters: parameters,
             region: parameters.needsLocalMap ? regionMap() : nil, haze: parameters.needsHazeMap ? hazeMap(parameters) : nil,
@@ -805,7 +826,7 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
         d.usage = [.shaderRead, .shaderWrite]
         d.storageMode = .private
         guard let target = gpu.device.makeTexture(descriptor: d) else { return nil }
-        let parameters = DevelopParameters(recipe, asShot: asShot, headroom: 1, isRAW: isRAW)
+        let parameters = DevelopParameters(recipe, asShot: asShot, headroom: 1, isRAW: isRAW, stock: stock(for: recipe))
         developKernel.encode(
             into: commands, source: image, destination: target, parameters: parameters,
             region: parameters.needsLocalMap ? regionMap() : nil, haze: parameters.needsHazeMap ? hazeMap(parameters) : nil)
