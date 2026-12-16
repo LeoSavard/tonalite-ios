@@ -14,6 +14,8 @@ struct StockSection: View {
     let mono: Monochrome
     private var shelf: StockShelf { StockShelf.shared }
 
+    @State private var helping = false
+
     @State private var importing = false
     @State private var busy = false
     @State private var error = ""
@@ -48,8 +50,12 @@ struct StockSection: View {
                     .accessibilityIdentifier("stock.remove")
             }
         } else {
-            Caption(text: "A stock is read from its maker's datasheet into a stock file and imported here; Tonalité ships none; the web editor's Help, under Stocks, tells how to make one.")
+            Caption(text: "A stock is read from its maker’s datasheet into a stock file and imported here; Tonalité ships none.")
         }
+        Button("How to make one") { helping = true }
+            .controlButton(.quiet)
+            .accessibilityIdentifier("stock.help")
+            .sheet(isPresented: $helping) { StocksHelp() }
         Button(busy ? "Reading the stock…" : "Import a stock file…") { importing = true }
             .chip()
             .disabled(busy)

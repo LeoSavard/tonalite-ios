@@ -14,6 +14,7 @@ struct IncompleteEdit: View {
 
     @State private var importing: (id: String, name: String)?
     @State private var error = ""
+    @State private var stocksHelp = false
     @State private var importingStock: String?
 
     var body: some View {
@@ -35,9 +36,14 @@ struct IncompleteEdit: View {
                                 .accessibilityIdentifier("incomplete.lut")
                         case .stock(let id):
                             Text("The film stock \(Text("“\(id)”").bold()): it isn’t on this iPhone.")
-                            Button("Import its stock file…") { importingStock = id }
-                                .chip()
-                                .accessibilityIdentifier("incomplete.stock")
+                            HStack(spacing: 6) {
+                                Button("Import its stock file…") { importingStock = id }
+                                    .chip()
+                                    .accessibilityIdentifier("incomplete.stock")
+                                Button("How to get a stock file") { stocksHelp = true }
+                                    .controlButton(.quiet)
+                                    .accessibilityIdentifier("incomplete.stockHelp")
+                            }
                         }
                     }
                     .font(.footnote)
@@ -100,5 +106,6 @@ struct IncompleteEdit: View {
                 self.error = "\(error)"
             }
         }
+        .sheet(isPresented: $stocksHelp) { StocksHelp() }
     }
 }

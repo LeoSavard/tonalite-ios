@@ -49,5 +49,15 @@ final class StockTool: XCTestCase {
         none.tap()
         XCTAssertTrue(none.isSelected, "None did not take the stock off")
         XCTAssertTrue(app.buttons["film.panchromatic"].isSelected, "None did not go back to panchromatic")
+
+        // Help → Film stocks, as the web's "how to make one".
+        let help = app.buttons["stock.help"]
+        XCTAssertTrue(help.waitForExistence(timeout: 5), "no How to make one")
+        for _ in 0..<3 where !help.isHittable { app.swipeUp() }
+        help.tap()
+        XCTAssertTrue(app.navigationBars["Film stocks"].waitForExistence(timeout: 5), "How to make one opened no help")
+        XCTAssertTrue(app.staticTexts["Making one from the datasheet"].exists, "the help has not its parts")
+        app.buttons["Close"].firstMatch.tap()
+        XCTAssertFalse(app.navigationBars["Film stocks"].waitForExistence(timeout: 2), "Close left the help up")
     }
 }
