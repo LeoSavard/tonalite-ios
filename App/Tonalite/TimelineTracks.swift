@@ -4,12 +4,19 @@
 // timeline page (tonality-editor web/src/routes/videos/timelines) lists its storyline and has no such tracks yet.
 //
 // - Time runs left to right under a playhead fixed in the middle: scrolling the timeline scrubs the picture, playing
-//   scrolls it; a pinch zooms. The storyline is the first row; each clip's sound separated from its picture
+//   scrolls it; a pinch zooms. A drag scrolls across (time) or up and down (rows), never both at once: the rows are a
+//   vertical scroll around a horizontal one (the owner, 2026-12-16: "it should scroll left/right or up/down, but not
+//   at the same time"), with the seconds marked on a ruler pinned above them.
+// - The storyline is the first row; where the rows leave room, each clip's sound is drawn under its picture, as a
+//   waveform, without being separated (the owner, 2026-12-16). A clip's sound separated from its picture
 //   (`Project.sounds`) goes in the rows under it, overlapping sounds stacked (`Project.soundLanes`). The rows show two
 //   and a part of a third; more scroll up and down within the timeline, which the screen around it never does.
 // - A tap chooses a clip or a sound: its outline turns yellow, with a bracket at each end. Dragging a bracket shortens
-//   or lengthens it (a storyline clip's in or out, the clips after it following; a sound's start or end). Holding a
-//   bracket still for a moment makes it fine: a tenth as far for the same move, with a tap felt.
+//   or lengthens it (a storyline clip's in or out, the clips after it following; a sound's start or end), the picture
+//   showing the frame at that edge. Holding the bracket still for a moment zooms the timeline in about the edge, so
+//   each frame is a few points wide, with a tap felt; the zoom goes back half a second after the bracket is let go.
+//   Scrubbing works the same way: held still mid-scrub, the timeline zooms in about the playhead (the owner,
+//   2026-12-16: "Scrubbing works the same way").
 // - Holding a clip lifts it to move: a storyline clip drops into its new place among the others, a sound anywhere in
 //   time (to the playhead when near it).
 // - A clip's title is the film's sign, then a settings sign where its own edit was changed (ClipEdit), then its name.
@@ -23,6 +30,13 @@ struct TimelineTracks: View {
     @State private var library = VideoLibrary.shared
     /// Points a second, once pinched; until then the timeline fits (`pps`).
     @State private var zoomed: CGFloat?
+    /// The zoom while a bracket or a scrub is held still: a few points a frame, gone half a second after letting go.
+    @State private var fineZoom: CGFloat?
+    @State private var unzoom: Task<Void, Never>?
+    /// The timeline's scroll across, in points.
+    @State private var offset: CGFloat = 0
+    /// A scrub held still: fine once it has been a moment.
+    @State private var scrubStill: Task<Void, Never>?
     @State private var zoomFrom: CGFloat?
     /// The timeline's width on screen.
     @State private var width: CGFloat = 0
@@ -30,21 +44,23 @@ struct TimelineTracks: View {
     /// The person is scrolling the timeline (or it is still gliding): its place sets the playhead.
     @State private var scrolling = false
     @State private var trim: Trim?
-    @State private var fine = false
     @State private var still: Task<Void, Never>?
     @State private var moving: Move?
 
     /// Points a second: as pinched, else the whole timeline in the half of the width right of the playhead at its
     /// start, so a timeline opens whole and stays whole as clips are added, until a pinch says otherwise.
     private var pps: CGFloat {
+        if let fineZoom { return fineZoom }
         if let zoomed { return zoomed }
         let length = max(model.project.length, 1)
         return min(max((width / 2 - 24) / CGFloat(length), 4), 120)
     }
 
     static let lane: CGFloat = 56
+    /// The sound drawn under a storyline clip's picture.
+    static let strip: CGFloat = 24
     static let gap: CGFloat = 6
-    static let ruler: CGFloat = 16
+    static let ruler: CGFloat = 18
     static let bracket: CGFloat = 16
     /// The rows in view: two and a part of a third (the owner's words).
     static let height: CGFloat = ruler + gap + 2.3 * (lane + gap)
@@ -73,24 +89,36 @@ struct TimelineTracks: View {
         GeometryReader { geo in
             let half = geo.size.width / 2
             ZStack(alignment: .top) {
-                ScrollView([.horizontal, .vertical]) {
-                    content
-                        .padding(.horizontal, half)
-                        .frame(minHeight: geo.size.height, alignment: .topLeading)
-                        .contentShape(Rectangle())
-                        .onTapGesture { model.selection = nil }
+                // Across around up and down: a drag goes one way or the other. The ruler scrolls across with time and
+                // stays above the rows when they scroll up and down.
+                ScrollView(.horizontal) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ruler(width: CGFloat(max(model.project.length, 1)) * pps)
+                            .padding(.horizontal, half)
+                        ScrollView(.vertical) {
+                            content
+                                .padding(.horizontal, half)
+                                .padding(.vertical, 4)
+                                .contentShape(Rectangle())
+                                .onTapGesture { model.selection = nil }
+                        }
+                        .scrollIndicators(.hidden)
+                        .frame(height: max(0, geo.size.height - Self.ruler))
+                    }
                 }
                 .scrollPosition($position)
-                .scrollIndicators(.hidden)
-                .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.x } action: { _, x in
-                    // The person's scroll moves the playhead; the playhead's own move (playing) scrolls back here.
-                    guard scrolling, abs(x - CGFloat(model.time) * pps) > 0.5 else { return }
-                    model.scrub(to: Double(x / pps))
-                }
-                .onScrollPhaseChange { _, phase in
-                    scrolling = phase == .interacting || phase == .decelerating
-                }
-
+                    .scrollIndicators(.hidden)
+                    .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.x } action: { _, x in
+                        offset = x
+                        // The person's scroll moves the playhead; the playhead's own move (playing) scrolls back here.
+                        guard scrolling, trim == nil, abs(x - CGFloat(model.time) * pps) > 0.5 else { return }
+                        model.scrub(to: Double(x / pps))
+                        waitForScrubStill()
+                    }
+                    .onScrollPhaseChange { _, phase in
+                        scrolling = phase == .interacting || phase == .decelerating
+                        if phase == .interacting { unzoom?.cancel() } else if phase == .idle, fineZoom != nil, trim == nil { zoomBack() }
+                    }
                 // The playhead.
                 Rectangle().fill(Color.fg).frame(width: 2).frame(maxHeight: .infinity)
                     .allowsHitTesting(false)
@@ -108,6 +136,7 @@ struct TimelineTracks: View {
                     .onChanged { value in
                         let from = zoomFrom ?? pps
                         zoomFrom = from
+                        fineZoom = nil
                         zoomed = min(max(from * value.magnification, 4), 400)
                         position.scrollTo(x: CGFloat(model.time) * pps)
                     }
@@ -118,15 +147,59 @@ struct TimelineTracks: View {
         .background(Color.strip, in: RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous))
         .clipShape(RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous))
         .onChange(of: model.time) { _, t in
-            if !scrolling { position.scrollTo(x: CGFloat(t) * pps) }
+            if !scrolling, trim == nil { position.scrollTo(x: CGFloat(t) * pps) }
         }
-        .sensoryFeedback(.impact(weight: .medium), trigger: fine) { _, now in now }
+        .sensoryFeedback(.impact(weight: .medium), trigger: fineZoom != nil) { _, now in now }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Timeline")
         .accessibilityIdentifier("video.timeline")
     }
 
+    // MARK: Zooming in when held still
+
+    /// The fine zoom: a few points a frame, and never less than six times the zoom it came from.
+    private var fineScale: CGFloat {
+        let fps = CGFloat(max(model.project.fps, 1))
+        return min(max(pps * 6, fps * 4), 1200)
+    }
+
+    /// Zoomed in about the timeline's time `t`, which stays where it is on the screen.
+    private func zoomIn(about t: Double) {
+        let half = width / 2
+        let screen = half + CGFloat(t) * pps - offset
+        let to = fineScale
+        unzoom?.cancel()
+        fineZoom = to
+        position.scrollTo(x: max(0, half + CGFloat(t) * to - screen))
+    }
+
+    /// Back to the zoom before, half a second after letting go, the playhead in the middle again.
+    private func zoomBack() {
+        unzoom?.cancel()
+        unzoom = Task {
+            try? await Task.sleep(for: .milliseconds(500))
+            guard !Task.isCancelled, trim == nil, !scrolling else { return }
+            fineZoom = nil
+            position.scrollTo(x: CGFloat(model.time) * pps)
+        }
+    }
+
+    /// A scrub held still for a moment: fine, about the playhead.
+    private func waitForScrubStill() {
+        scrubStill?.cancel()
+        guard fineZoom == nil else { return }
+        scrubStill = Task {
+            try? await Task.sleep(for: .milliseconds(450))
+            guard !Task.isCancelled, scrolling, trim == nil, fineZoom == nil else { return }
+            zoomIn(about: model.time)
+        }
+    }
+
     // MARK: The rows
+
+    /// The storyline has room for each clip's sound under its picture while there is at most one row of sounds apart.
+    private var stripped: Bool { (model.project.soundLanes.max() ?? -1) + 1 <= 1 }
+    private var storyline: CGFloat { Self.lane + (stripped ? Self.strip : 0) }
 
     private var content: some View {
         let p = model.project
@@ -134,14 +207,13 @@ struct TimelineTracks: View {
         let rows = (lanes.max() ?? -1) + 1
         let width = CGFloat(max(p.length, 1)) * pps
         return VStack(alignment: .leading, spacing: Self.gap) {
-            ruler(width: width)
             ZStack(alignment: .topLeading) {
                 let starts = p.starts
                 ForEach(Array(p.items.enumerated()), id: \.element.id) { i, it in
                     itemBlock(i, it, x: CGFloat(starts[i]) * pps)
                 }
             }
-            .frame(width: width, height: Self.lane, alignment: .topLeading)
+            .frame(width: width, height: storyline, alignment: .topLeading)
             ForEach(0..<rows, id: \.self) { row in
                 ZStack(alignment: .topLeading) {
                     ForEach(Array(p.sounds.enumerated()), id: \.element.id) { j, s in
@@ -155,17 +227,17 @@ struct TimelineTracks: View {
 
     /// Seconds marked along the top, at a step that keeps the marks apart.
     private func ruler(width: CGFloat) -> some View {
-        let steps: [Double] = [0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600]
+        let steps: [Double] = [1.0 / 30, 0.1, 0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600]
         let step = steps.first { $0 * Double(pps) >= 56 } ?? 600
-        let count = Int(Double(width / pps) / step) + 1
+        let count = min(Int(Double(width / pps) / step) + 1, 4000)
         return ZStack(alignment: .topLeading) {
             ForEach(0..<count, id: \.self) { n in
                 let t = Double(n) * step
                 HStack(spacing: 3) {
-                    Rectangle().fill(Color.line).frame(width: 1, height: Self.ruler)
+                    Rectangle().fill(Color.line).frame(width: 1, height: Self.ruler - 4)
                     Text(Self.mark(t)).font(.system(size: 10).monospacedDigit()).foregroundStyle(Color.muted)
                 }
-                .offset(x: CGFloat(t) * pps)
+                .alignmentGuide(.leading) { _ in -CGFloat(t) * pps }
             }
         }
         .frame(width: width, height: Self.ruler, alignment: .topLeading)
@@ -173,7 +245,8 @@ struct TimelineTracks: View {
     }
 
     private static func mark(_ t: Double) -> String {
-        t < 60 && t != t.rounded() ? String(format: "%.2g s", t) : String(format: "%d:%02d", Int(t) / 60, Int(t) % 60)
+        if t < 60 && t != t.rounded() { return String(format: t < 10 ? "%.2f s" : "%.1f s", t) }
+        return String(format: "%d:%02d", Int(t) / 60, Int(t) % 60)
     }
 
     // MARK: Blocks
@@ -184,21 +257,30 @@ struct TimelineTracks: View {
         let clip = library.clip(it.key)
         let edited = !library.edit(it.key).isEmpty
         let notOnServer = TimelineSync.shared.missing(in: model.project.id).contains(it.key)
-        return block(target, width: w, x: x) {
-            ZStack(alignment: .topLeading) {
-                Color.raised
-                if let clip {
-                    ClipThumbnail(clip: clip)
-                        .frame(width: min(w, Self.lane * 16 / 9), height: Self.lane)
-                        .clipped()
-                        .opacity(0.85)
-                        .accessibilityHidden(true)
+        return block(target, width: w, height: storyline, x: x) {
+            VStack(spacing: 0) {
+                ZStack(alignment: .topLeading) {
+                    Color.raised
+                    if let clip {
+                        ClipThumbnail(clip: clip)
+                            .frame(width: min(w, Self.lane * 16 / 9), height: Self.lane)
+                            .clipped()
+                            .opacity(0.85)
+                            .accessibilityHidden(true)
+                    }
+                    title(icon: "film", edited: edited, muted: it.soundApart, name: clip?.name ?? Self.elsewhere(it.from))
+                    if notOnServer && clip != nil {
+                        Image(systemName: "arrow.up.circle")
+                            .font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.warning)
+                            .padding(4).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                    }
                 }
-                title(icon: "film", edited: edited, muted: it.soundApart, name: clip?.name ?? Self.elsewhere(it.from))
-                if notOnServer && clip != nil {
-                    Image(systemName: "arrow.up.circle")
-                        .font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.warning)
-                        .padding(4).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                .frame(height: Self.lane)
+                // Its sound, under its picture, where there is room; flat where it was separated.
+                if stripped {
+                    waveform(clip, from: it.inS, to: it.outS, quiet: it.soundApart)
+                        .frame(height: Self.strip)
+                        .background(Color.strip.opacity(0.85))
                 }
             }
         }
@@ -219,15 +301,11 @@ struct TimelineTracks: View {
         let w = max(CGFloat(s.duration) * pps, 6)
         let clip = library.clip(s.key)
         let edited = !library.edit(s.key).isEmpty
-        return block(target, width: w, x: CGFloat(s.atS) * pps) {
+        return block(target, width: w, height: Self.lane, x: CGFloat(s.atS) * pps) {
             ZStack(alignment: .topLeading) {
                 Color.raised.opacity(0.7)
-                Image(systemName: "waveform")
-                    .resizable(resizingMode: .tile)
-                    .foregroundStyle(Color.line)
-                    .frame(height: Self.lane - 18)
-                    .offset(y: 16)
-                    .clipped()
+                waveform(clip, from: s.inS, to: s.outS, quiet: false)
+                    .padding(.top, 18)
                 title(icon: "waveform", edited: edited, muted: false, name: clip?.name ?? Self.elsewhere(s.from))
             }
         }
@@ -239,6 +317,30 @@ struct TimelineTracks: View {
         .accessibilityAction(named: "End a tenth of a second earlier") { nudge(target, start: false, by: -0.1) }
         .accessibilityAction(named: "Move a second later") { model.moveSound(j, to: s.atS + 1) }
         .accessibilityAction(named: "Move a second earlier") { model.moveSound(j, to: s.atS - 1) }
+    }
+
+    /// A clip's sound from `start` to `end` seconds of it, as its loudest sample in each fiftieth of a second
+    /// (Waveforms), drawn about a middle line; a flat line where it is quiet or not read yet.
+    private func waveform(_ clip: Footage?, from start: Double, to end: Double, quiet: Bool) -> some View {
+        let peaks = quiet ? nil : clip.flatMap { Waveforms.shared.peaks($0.key, url: $0.url) }
+        return Canvas { context, size in
+            let mid = size.height / 2
+            context.fill(Path(CGRect(x: 0, y: mid - 0.5, width: size.width, height: 1)), with: .color(Color.line))
+            guard let peaks, !peaks.isEmpty, end > start else { return }
+            let rate = Waveforms.rate
+            var x: CGFloat = 0
+            while x < size.width {
+                let t = start + Double(x / size.width) * (end - start)
+                let t2 = start + Double((x + 2) / size.width) * (end - start)
+                let a = max(0, Int(t * rate)), b = min(peaks.count, max(a + 1, Int(t2 * rate)))
+                let peak = a < b ? CGFloat(peaks[a..<b].max() ?? 0) : 0
+                let h = max(1, peak * (size.height - 4))
+                context.fill(Path(CGRect(x: x, y: mid - h / 2, width: 1.5, height: h)), with: .color(Color.fg2.opacity(0.8)))
+                x += 2
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 
     /// A clip this iPhone can't play, by where it is: "On Léo's iPhone: take-01" (the clip's `from`).
@@ -263,11 +365,11 @@ struct TimelineTracks: View {
     }
 
     /// A clip or sound on its row: chosen by a tap, moved by holding it, trimmed by its brackets once chosen.
-    private func block<Content: View>(_ target: Target, width: CGFloat, x: CGFloat, @ViewBuilder _ content: () -> Content) -> some View {
+    private func block<Content: View>(_ target: Target, width: CGFloat, height: CGFloat, x: CGFloat, @ViewBuilder _ content: () -> Content) -> some View {
         let chosen = model.selection == target
         let lifted = moving?.target == target
         return content()
-            .frame(width: width, height: Self.lane)
+            .frame(width: width, height: height)
             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             .overlay {
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
@@ -275,10 +377,10 @@ struct TimelineTracks: View {
             }
             // Outside its ends, so a short clip stays in view between them.
             .overlay(alignment: .leading) {
-                if chosen { bracket(target, start: true).alignmentGuide(.leading) { _ in Self.bracket - 3 } }
+                if chosen { bracket(target, start: true, height: height).alignmentGuide(.leading) { _ in Self.bracket - 3 } }
             }
             .overlay(alignment: .trailing) {
-                if chosen { bracket(target, start: false).alignmentGuide(.trailing) { d in d.width - (Self.bracket - 3) } }
+                if chosen { bracket(target, start: false, height: height).alignmentGuide(.trailing) { d in d.width - (Self.bracket - 3) } }
             }
             .scaleEffect(lifted ? 1.04 : 1)
             .shadow(color: .black.opacity(lifted ? 0.6 : 0), radius: 8, y: 4)
@@ -306,7 +408,7 @@ struct TimelineTracks: View {
     }
 
     /// A chosen block's bracket: drag it to trim; hold it still a moment for fine.
-    private func bracket(_ target: Target, start: Bool) -> some View {
+    private func bracket(_ target: Target, start: Bool, height: CGFloat) -> some View {
         ZStack {
             UnevenRoundedRectangle(
                 topLeadingRadius: start ? 6 : 0, bottomLeadingRadius: start ? 6 : 0,
@@ -316,7 +418,7 @@ struct TimelineTracks: View {
                 .font(.system(size: 16, weight: .bold))
                 .foregroundStyle(Color.black)
         }
-        .frame(width: Self.bracket, height: Self.lane)
+        .frame(width: Self.bracket, height: height)
         .contentShape(Rectangle().inset(by: -10))
         .highPriorityGesture(
             DragGesture(minimumDistance: 0, coordinateSpace: .global)
@@ -347,37 +449,62 @@ struct TimelineTracks: View {
     private func dragBracket(_ target: Target, start: Bool, dx: CGFloat) {
         if trim == nil {
             model.player.pause()
+            unzoom?.cancel()
             trim = Trim(target: target, start: start, base: value(target, start: start))
-            fine = false
+            // The picture shows the clip's frame at the edge being trimmed (the owner, 2026-12-16).
+            if case .item(let i) = target { Task { await model.beginTrimPreview(i) } }
             waitForStill()
         }
         guard var t = trim else { return }
         if abs(dx - t.lastDX) > 1.5 {
             t.lastDX = dx
-            if !fine { waitForStill() }
+            if t.fineFrom == nil { waitForStill() }
         }
-        let v = t.fineFrom.map { $0.value + Double(dx - $0.dx) / Double(pps) / 10 } ?? t.base + Double(dx) / Double(pps)
+        // Zoomed in, a point is a fraction of a frame: the drag maps at the zoom it is held at.
+        let v = t.fineFrom.map { $0.value + Double(dx - $0.dx) / Double(pps) } ?? t.base + Double(dx) / Double(pps)
         set(target, start: start, to: v)
         trim = t
+        showEdge(t)
     }
 
-    /// Fine once the bracket has been held still for a moment.
+    /// The frame at the edge being trimmed, in the viewer: a clip's first frame for its start, its last for its end.
+    private func showEdge(_ t: Trim) {
+        guard case .item(let i) = t.target, model.project.items.indices.contains(i) else { return }
+        let it = model.project.items[i]
+        model.previewEdge(t.start ? it.inS : max(it.inS, it.outS - model.project.frame))
+    }
+
+    /// Where on the timeline the edge being trimmed is.
+    private func edgeTime(_ t: Trim) -> Double {
+        let p = model.project
+        switch t.target {
+        case .item(let i):
+            guard p.items.indices.contains(i) else { return 0 }
+            return p.starts[i] + (t.start ? 0 : p.items[i].duration)
+        case .sound(let j):
+            guard p.sounds.indices.contains(j) else { return 0 }
+            return t.start ? p.sounds[j].atS : p.sounds[j].endS
+        }
+    }
+
+    /// Fine once the bracket has been held still for a moment: zoomed in about its edge.
     private func waitForStill() {
         still?.cancel()
         still = Task {
             try? await Task.sleep(for: .milliseconds(450))
-            guard !Task.isCancelled, var t = trim, !fine else { return }
+            guard !Task.isCancelled, var t = trim, t.fineFrom == nil else { return }
+            zoomIn(about: edgeTime(t))
             t.fineFrom = (t.lastDX, value(t.target, start: t.start))
             trim = t
-            fine = true
         }
     }
 
     private func endBracket() {
         still?.cancel()
+        let t = trim
         trim = nil
-        fine = false
-        model.committed()
+        if case .item? = t?.target { model.endTrimPreview() } else { model.committed() }
+        if fineZoom != nil { zoomBack() }
     }
 
     /// A tenth of a second at a time, for VoiceOver.
@@ -393,7 +520,7 @@ struct TimelineTracks: View {
         case .item: t.start ? "In" : "Out"
         case .sound: t.start ? "Starts at" : "Ends at"
         }
-        return Text("\(what) \(VideoModel.time(v))" + (fine ? " · fine" : ""))
+        return Text("\(what) \(VideoModel.time(v))" + (fineZoom != nil ? " · fine" : ""))
             .font(.caption.monospacedDigit().weight(.semibold))
             .foregroundStyle(Color.black)
             .padding(.horizontal, 8).padding(.vertical, 3)

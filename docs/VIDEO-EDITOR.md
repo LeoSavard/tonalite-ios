@@ -137,14 +137,19 @@ edited on. The sounds apart (`audio`, `sound_apart`, below) the server reads and
 
 The page never scrolls (`VideoEditor.swift`, `TimelineTracks.swift`). From the top:
 - **The picture**, with no controls of its own: a tap plays or pauses.
-- **The time, Play, and Export.**
+- **Undo, redo, the time, Play, History and Export.** History is the photo editor's tree (`TimelineHistory.swift` on
+  `VersionTreeList`), each version named by what changed.
 - **The tools:** + (your clips, Photos, Files), Edit clip (the chosen clip's own edit: its grade, sound, steadying),
   then, for the chosen clip, cut at the playhead, separate its sound, remove.
 - **The timeline:**
   - Time runs left to right under a playhead fixed in the middle. Scrolling scrubs the picture, playing scrolls the
-    timeline, and a pinch zooms. It opens whole and stays whole as clips are added, until a pinch.
-  - The storyline is the first row. A clip's sound separated from its picture goes in the rows below, overlapping
-    sounds stacked. Two rows and a part of a third are in view; more scroll within the timeline.
+    timeline, and a pinch zooms. It opens whole and stays whole as clips are added, until a pinch. A drag scrolls
+    across or up and down, never both at once; the ruler stays above the rows (2026-12-16).
+  - Held still mid-scrub, or while trimming, the timeline zooms in about the playhead or the edge, a few points a
+    frame, and goes back half a second after letting go; while trimming, the picture shows the frame at the edge.
+  - The storyline is the first row; where the rows leave room (one row of sounds apart at most), each clip's sound
+    is drawn under its picture as a waveform, without being separated. A clip's sound separated from its picture goes
+    in the rows below, overlapping sounds stacked. Two rows and a part of a third are in view; more scroll within the timeline.
   - A tap chooses a clip or a sound: a yellow outline, with a bracket at each end. Dragging a bracket trims (a clip's
     in or out, the clips after it following; a sound's start or end). Holding a bracket still for a moment makes the
     drag fine, a tenth as far, with a tap felt.
