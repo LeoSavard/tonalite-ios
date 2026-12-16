@@ -16,6 +16,10 @@
 
 ## Decisions (2026-12-07)
 
+*The interface the web and the phone share (the owner, 2026-12-16: one doc in tonality-editor, linked from here, not
+copied): tonality-editor's docs/UI.md, with its sources and the points still open for the owner. What is the phone's
+alone (the camera, its gestures) stays in this repository's docs, pointing back to it.*
+
 | Topic | Decision | Why |
 |---|---|---|
 | Minimum OS | iOS 26 | Newest SwiftUI and design language with no fallback code; iPhone 11 (A13) and newer. |

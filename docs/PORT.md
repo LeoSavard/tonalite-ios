@@ -4,6 +4,9 @@
 iPhone app is Tonalité's web editor (LeoSavard/tonality-editor, `web/`), on a phone, translated file by file into
 SwiftUI.*
 
+*Where the phone and the web agree on the interface, and where they still differ: tonality-editor's docs/UI.md (the
+shared record, 2026-12-16).*
+
 ## The rule
 
 - **The same screens, the same logic.** A screen, sheet or panel here does what the web editor's does on a phone, with

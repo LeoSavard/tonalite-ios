@@ -833,56 +833,6 @@ struct SharedFile: Identifiable {
     var id: URL { url }
 }
 
-/// A timeline changed both here and on another device (TimelineSync's conflict): each setting changed both ways, the
-/// other device's or this iPhone's, then kept as the next version on your server.
-struct ConflictTimelineSheet: View {
-    let id: String
-    let conflict: ServerTimelineState.Conflict
-    @State private var theirs: Set<String> = []
-    @State private var saving = false
-    @Environment(\.dismiss) private var dismiss
-
-    private static let names = ["name": "Name", "size": "Frame size", "rate": "Frame rate", "items": "The storyline", "audio": "The sounds apart"]
-
-    var body: some View {
-        NavigationStack {
-            List {
-                Section {
-                    ForEach(conflict.settings, id: \.path) { s in
-                        Picker(Self.names[s.path] ?? s.path, selection: Binding(
-                            get: { theirs.contains(s.path) },
-                            set: { if $0 { theirs.insert(s.path) } else { theirs.remove(s.path) } })) {
-                            Text("This iPhone’s").tag(false)
-                            Text("The other device’s").tag(true)
-                        }
-                        .accessibilityIdentifier("conflict.\(s.path)")
-                    }
-                } footer: {
-                    Text("These were changed here and on another device since this iPhone last saw the timeline. What you choose is kept on your server as the next version; both versions stay in its history.")
-                }
-            }
-            .scrollContentBackground(.hidden)
-            .background(Color.ground)
-            .navigationTitle("Changed in two places")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Later") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(saving ? "Keeping…" : "Keep") {
-                        saving = true
-                        Task {
-                            await TimelineSync.shared.resolve(id, theirs: theirs)
-                            dismiss()
-                        }
-                    }
-                    .disabled(saving)
-                }
-            }
-        }
-        .presentationDetents([.medium, .large])
-    }
-}
-
 /// The timeline's versions on your server (its history, as the web's timeline page keeps it): each with when, what it
 /// held and its name; one made current again (nothing is removed), or named so it is never folded away.
 struct TimelineVersionsSheet: View {
