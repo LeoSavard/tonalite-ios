@@ -505,7 +505,9 @@ final class Crawler {
             let item = app.buttons["video.item.0"]
             guard item.waitForExistence(timeout: 5) else { return problem("A timeline", "storyline", "the clip added is not in the storyline") }
             item.tap()
-            if !app.buttons["video.setIn"].waitForExistence(timeout: 10) { return problem("A timeline", "storyline", "choosing the clip shows no in and out") }
+            if !app.descendants(matching: .any)["video.handle.start"].waitForExistence(timeout: 10) {
+                return problem("A timeline", "storyline", "choosing the clip shows no brackets to trim it")
+            }
             look("A timeline, a clip")
             if tap("video.editClip", at: "A timeline") {
                 if app.descendants(matching: .any)["clip.level"].waitForExistence(timeout: 10) {

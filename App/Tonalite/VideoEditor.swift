@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
 // A timeline (docs/VIDEO-EDITOR.md), translated from Tonalité NLE's web editor (tonality-nle crates/nle/web:
-// index.html, app.js; projects as crates/nle/src/project.rs keeps them, Cut's Project): the viewer, the cut's in and
-// out set from the player, the storyline with Play and Export, and the exports. Videos are added from the phone's
-// clips, Photos or Files (the owner, 2026-12-13). Each clip's own edit (grade, sound, steadying) is made in the clip
-// editor (ClipEditor.swift) and applies here; the grade goes through the photo editor's develop (Export's
+// index.html, app.js; projects as crates/nle/src/project.rs keeps them, Cut's Project). Videos are added from the
+// phone's clips, Photos or Files (the owner, 2026-12-13). Each clip's own edit (grade, sound, steadying) is made in the
+// clip editor (ClipEditor.swift) and applies here; the grade goes through the photo editor's develop (Export's
 // VideoGrade.swift).
+//
+// The screen, as the owner laid it out (2026-12-16): it never scrolls. The viewer on top, then the time, Play and
+// Export, then the tools (add, the chosen clip's own edit, split, separate its sound, remove), then the timeline
+// (TimelineTracks.swift): the storyline and, under it, sounds separated from their pictures. The timeline's settings
+// are a tap away beside its menu, which holds Rename, the exports and Delete.
 
 import AVFoundation
 import AVKit
@@ -19,20 +23,38 @@ import UniformTypeIdentifiers
 @Observable
 final class VideoModel {
     var project: Project
-    var selected: Int?
-    /// What the viewer says, as the web's `#now`.
-    var now = "Pick a clip of the storyline."
+    /// The clip or sound chosen on the timeline: its brackets trim it, the tools act on it.
+    var selection: Selection?
     var exports: [URL] = []
     var exporting: Double?
     var problem: String?
     let player = AVPlayer()
     let library = VideoLibrary.shared
+    /// Where the playhead is on the timeline, seconds, as the player says (a thirtieth of a second at a time).
+    private(set) var time: Double = 0
+    private(set) var playing = false
     private let exportsFolder: URL
+    @ObservationIgnored private var clock: Any?
+    @ObservationIgnored private var rebuild: Task<Void, Never>?
+    @ObservationIgnored private var seeking = false
+    @ObservationIgnored private var nextSeek: Double?
+
+    enum Selection: Equatable {
+        case item(Int)
+        case sound(Int)
+    }
 
     init(project: Project) {
         self.project = project
         let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         exportsFolder = documents.appendingPathComponent("Exports", isDirectory: true)
+        clock = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 30), queue: .main) { [weak self] t in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if !self.seeking, t.seconds.isFinite { self.time = t.seconds }
+                self.playing = self.player.timeControlStatus == .playing
+            }
+        }
     }
 
     func load() async {
@@ -40,6 +62,7 @@ final class VideoModel {
         await library.load()
         if let p = library.project(project.id) { project = p }
         loadExports()
+        await show()
     }
 
     private func save() { library.save(project) }
@@ -51,19 +74,17 @@ final class VideoModel {
         save()
     }
 
-    /// A change to the timeline's settings (TimelineSettingsView), saved; the viewer shows the storyline again in
-    /// the new frame and colour.
+    /// A change to the timeline's settings (TimelineSettingsView), saved; the viewer shows the timeline again in the
+    /// new frame and colour.
     func update(_ change: (inout Project) -> Void) {
         let before = project
         change(&project)
         guard project != before else { return }
         save()
-        Task {
-            if let i = selected { await select(i) } else if player.currentItem != nil { await show(project, at: playhead) }
-        }
+        Task { await show() }
     }
 
-    /// What the storyline is: its length, rate, colour and codec.
+    /// What the timeline is: its length, frame, rate, colour and codec.
     var summary: String {
         let p = project
         return "\(Self.time(p.duration)) · \(p.width)×\(p.height) · \(p.fps.formatted()) fps · \(p.encoding.colour.short) · \(p.encoding.video.short)"
@@ -71,52 +92,67 @@ final class VideoModel {
 
     // MARK: The viewer
 
-    /// A clip of the storyline in the viewer: the whole clip, as edited, at its in point, so that its in and out can
-    /// be set from the player.
-    func select(_ i: Int) async {
-        guard project.items.indices.contains(i), let d = library.durations[project.items[i].key] else { return }
-        selected = i
-        var whole = project
-        whole.items = [project.items[i]]
-        whole.items[0].inS = 0
-        whole.items[0].outS = d
-        now = "Storyline \(i + 1): \(library.clip(project.items[i].key)?.name ?? "") · set its in and out from the player"
-        await show(whole, at: project.items[i].inS)
-    }
-
-    private func show(_ p: Project, at time: Double) async {
+    /// The whole timeline in the viewer, where the playhead was.
+    func show() async {
+        guard !project.items.isEmpty else {
+            player.replaceCurrentItem(with: nil)
+            time = 0
+            return
+        }
+        let at = min(time, project.duration)
+        let wasPlaying = playing
         do {
-            await library.provideGradeFiles(p)
-            let s = try await StorylineComposition.make(p, clips: library.clips, edits: library.edits, turns: library.turns, scale: 0.5)
+            await library.provideGradeFiles(project)
+            let s = try await StorylineComposition.make(project, clips: library.clips, edits: library.edits, turns: library.turns, scale: 0.5)
             player.replaceCurrentItem(with: s.playerItem())
-            await player.seek(to: CMTime(seconds: time, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+            await player.seek(to: CMTime(seconds: at, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+            if wasPlaying { player.play() }
         } catch {
             problem = "\(error)"
         }
     }
 
-    func playAll() async {
-        selected = nil
-        await show(project, at: 0)
-        player.play()
-        now = "The storyline, \(Self.time(project.duration))"
+    /// The viewer shown again a moment after the last of a run of changes (a trim dragged, a clip moved).
+    private func showSoon() {
+        rebuild?.cancel()
+        rebuild = Task {
+            try? await Task.sleep(for: .milliseconds(150))
+            guard !Task.isCancelled else { return }
+            await show()
+        }
     }
 
-    var playhead: Double { player.currentTime().seconds.isFinite ? player.currentTime().seconds : 0 }
+    func togglePlay() {
+        if playing {
+            player.pause()
+        } else {
+            if time >= project.duration - 0.05 { scrub(to: 0) }
+            player.play()
+        }
+    }
+
+    /// The playhead moved by the timeline's scrolling: the player paused and sought there, one seek at a time (the
+    /// last asked wins).
+    func scrub(to t: Double) {
+        let t = min(max(0, t), project.duration)
+        player.pause()
+        time = t
+        guard !seeking else { nextSeek = t; return }
+        seeking = true
+        let tolerance = CMTime(value: 1, timescale: 120)
+        player.seek(to: CMTime(seconds: t, preferredTimescale: 600), toleranceBefore: tolerance, toleranceAfter: tolerance) { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                self.seeking = false
+                if let next = self.nextSeek {
+                    self.nextSeek = nil
+                    self.scrub(to: next)
+                }
+            }
+        }
+    }
 
     // MARK: The cut
-
-    func setIn() {
-        guard let i = selected, let d = library.durations[project.items[i].key] else { return }
-        project.trim(i, inS: playhead, clipDuration: d)
-        save()
-    }
-
-    func setOut() {
-        guard let i = selected, let d = library.durations[project.items[i].key] else { return }
-        project.trim(i, outS: playhead, clipDuration: d)
-        save()
-    }
 
     /// Clips added whole at the end, in order.
     func add(_ keys: [String]) {
@@ -124,23 +160,76 @@ final class VideoModel {
             guard let d = library.durations[key] else { continue }
             project.add(key: key, duration: d)
         }
-        if !keys.isEmpty { save() }
+        if !keys.isEmpty {
+            save()
+            showSoon()
+        }
     }
 
-    func move(by step: Int) {
-        guard let i = selected, project.items.indices.contains(i + step) else { return }
-        project.move(from: i, to: i + step)
-        selected = i + step
-        save()
+    /// A storyline clip's in or out, while its bracket is dragged; kept with `committed`.
+    func trimItem(_ i: Int, inS: Double? = nil, outS: Double? = nil) {
+        guard project.items.indices.contains(i), let d = library.durations[project.items[i].key] else { return }
+        project.trim(i, inS: inS, outS: outS, clipDuration: d)
     }
 
-    func remove() {
-        guard let i = selected else { return }
-        project.remove(at: i)
-        selected = nil
-        player.replaceCurrentItem(with: nil)
-        now = "Pick a clip of the storyline."
+    /// A sound's start or end on the timeline, while its bracket is dragged; kept with `committed`.
+    func trimSound(_ j: Int, start: Double? = nil, end: Double? = nil) {
+        guard project.sounds.indices.contains(j), let d = library.durations[project.sounds[j].key] else { return }
+        project.trimSound(j, start: start, end: end, clipDuration: d)
+    }
+
+    func moveItem(_ i: Int, to target: Int) {
+        guard project.items.indices.contains(i), i != target else { return }
+        project.move(from: i, to: target)
+        selection = .item(min(max(0, target), project.items.count - 1))
+        committed()
+    }
+
+    func moveSound(_ j: Int, to atS: Double) {
+        project.moveSound(j, to: atS)
+        committed()
+    }
+
+    /// A run of changes done: saved, and the viewer shown again.
+    func committed() {
         save()
+        showSoon()
+    }
+
+    /// The chosen clip cut in two at the playhead.
+    func split() {
+        guard project.split(at: time) else {
+            problem = "Put the playhead inside a clip, a frame or more from its ends, to cut it there."
+            return
+        }
+        if let (i, _) = project.locate(time) { selection = .item(i) }
+        committed()
+    }
+
+    /// The chosen clip's sound separated: under the storyline, the picture silent.
+    func separateSound() {
+        guard case .item(let i) = selection, let j = project.separateSound(i) else { return }
+        selection = .sound(j)
+        committed()
+    }
+
+    func removeSelected() {
+        switch selection {
+        case .item(let i): project.remove(at: i)
+        case .sound(let j): project.removeSound(j)
+        case nil: return
+        }
+        selection = nil
+        committed()
+    }
+
+    /// The clip of the selection, whose own edit (grade, sound, steadying) the clip editor makes.
+    var selectedKey: String? {
+        switch selection {
+        case .item(let i): project.items.indices.contains(i) ? project.items[i].key : nil
+        case .sound(let j): project.sounds.indices.contains(j) ? project.sounds[j].key : nil
+        case nil: nil
+        }
     }
 
     // MARK: Exports
@@ -184,6 +273,8 @@ final class VideoModel {
 struct AddVideoMenu: View {
     /// Shows the phone's own clips to choose from; nil where they are already in view.
     var fromClips: (() -> Void)?
+    /// A + alone, as the timeline's tools show it.
+    var compact = false
     let added: ([String]) -> Void
     @State private var choosing = false
     @State private var picked: [PhotosPickerItem] = []
@@ -200,9 +291,14 @@ struct AddVideoMenu: View {
             Button("From Files", systemImage: "folder") { browsing = true }
                 .accessibilityIdentifier("video.add.files")
         } label: {
-            Label("Add video", systemImage: "plus").fixedSize().padding(.horizontal, 8)
+            if compact {
+                Image(systemName: "plus").frame(width: Metrics.control, height: Metrics.control)
+            } else {
+                Label("Add video", systemImage: "plus").fixedSize().padding(.horizontal, 8)
+            }
         }
         .buttonStyle(ControlButtonStyle(tone: .primary))
+        .accessibilityLabel("Add video")
         .accessibilityIdentifier("video.addVideo")
         .photosPicker(isPresented: $choosing, selection: $picked, matching: .videos, photoLibrary: .shared())
         .onChange(of: picked) { _, items in
@@ -225,8 +321,7 @@ struct VideoEditorView: View {
     @State private var deleting = false
     @State private var pickingClips = false
     @State private var settings = false
-    @State private var sharing: URL?
-    @State private var playing: URL?
+    @State private var showingExports = false
     @State private var library = VideoLibrary.shared
     @State private var navigation = HomeNavigation.shared
     @Environment(\.dismiss) private var dismiss
@@ -237,25 +332,28 @@ struct VideoEditorView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
-                viewer
-                if model.selected != nil { cut }
-                storyline
-                exportsSection
-            }
-            .padding(16)
+        VStack(spacing: 10) {
+            viewer
+            transport
+            tools
+            TimelineTracks(model: model)
         }
+        .padding(.horizontal, 16)
+        .padding(.bottom, 8)
         .background(Color.ground)
         .navigationTitle(model.project.name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
+                Button { settings = true } label: { Label("Timeline settings", systemImage: "gearshape") }
+                    .accessibilityIdentifier("video.settings")
+            }
+            ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Button("Rename", systemImage: "pencil") { newName = model.project.name; naming = true }
                         .accessibilityIdentifier("video.rename")
-                    Button("Settings", systemImage: "slider.horizontal.3") { settings = true }
-                        .accessibilityIdentifier("video.settings")
+                    Button("Exports", systemImage: "square.and.arrow.up.on.square") { model.loadExports(); showingExports = true }
+                        .accessibilityIdentifier("video.exports")
                     Button("Delete this timeline", systemImage: "trash", role: .destructive) { deleting = true }
                         .accessibilityIdentifier("video.delete")
                 } label: {
@@ -284,149 +382,178 @@ struct VideoEditorView: View {
         .sheet(isPresented: $settings) {
             TimelineSettingsView(model: model)
         }
+        .sheet(isPresented: $showingExports) {
+            ExportsSheet(model: model)
+        }
         .sheet(isPresented: $pickingClips) {
             ClipPicker(inStoryline: model.project.items.map(\.key)) { keys in model.add(keys) }
-        }
-        .sheet(item: Binding(get: { sharing.map(SharedFile.init) }, set: { sharing = $0?.url })) { file in
-            ShareSheet(url: file.url).presentationDetents([.medium, .large])
-        }
-        .sheet(item: Binding(get: { playing.map(SharedFile.init) }, set: { playing = $0?.url })) { file in
-            VideoPlayer(player: AVPlayer(url: file.url)).ignoresSafeArea()
         }
         .task { await model.load() }
         .onDisappear { model.player.pause() }
     }
 
+    /// The picture, as large as the screen leaves it: the timeline below plays and scrubs it, so it has no controls of
+    /// its own; a tap plays or pauses.
     private var viewer: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            VideoPlayer(player: model.player)
-                .aspectRatio(16 / 9, contentMode: .fit)
-                .clipShape(RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous))
-            Text(model.now).font(.footnote).foregroundStyle(Color.fg2)
-                .accessibilityIdentifier("video.now")
-        }
+        PlayerLayerView(player: model.player)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color.black, in: RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous))
+            .contentShape(Rectangle())
+            .onTapGesture { if !model.project.items.isEmpty { model.togglePlay() } }
+            .accessibilityElement()
+            .accessibilityLabel("The timeline's picture")
+            .accessibilityHint("Plays or pauses")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityIdentifier("video.viewer")
     }
 
-    /// The selected clip's in and out, its place, and the way to its own edit.
-    private var cut: some View {
-        VStack(spacing: 8) {
-            if let i = model.selected, model.project.items.indices.contains(i) {
-                let it = model.project.items[i]
-                HStack {
-                    Button { model.setIn() } label: { Text("Set in").fixedSize().padding(.horizontal, 8) }.buttonStyle(ControlButtonStyle())
-                        .accessibilityIdentifier("video.setIn")
-                    Spacer()
-                    Text("\(VideoModel.time(it.inS)) → \(VideoModel.time(it.outS))").font(.footnote.monospacedDigit())
-                        .foregroundStyle(Color.fg)
-                    Spacer()
-                    Button { model.setOut() } label: { Text("Set out").fixedSize().padding(.horizontal, 8) }.buttonStyle(ControlButtonStyle())
-                        .accessibilityIdentifier("video.setOut")
-                }
-                HStack {
-                    Button { model.move(by: -1) } label: { Text("◀ Earlier").fixedSize().padding(.horizontal, 8) }
-                        .buttonStyle(ControlButtonStyle()).disabled(i == 0)
-                        .accessibilityLabel("Move earlier")
-                    Spacer()
-                    Button { model.remove() } label: { Text("Remove").fixedSize().padding(.horizontal, 8) }.buttonStyle(ControlButtonStyle())
-                        .accessibilityIdentifier("video.remove")
-                    Spacer()
-                    Button { model.move(by: 1) } label: { Text("Later ▶").fixedSize().padding(.horizontal, 8) }
-                        .buttonStyle(ControlButtonStyle()).disabled(i + 1 >= model.project.items.count)
-                        .accessibilityLabel("Move later")
-                }
-                HStack {
-                    Button {
-                        model.player.pause()
-                        navigation.path.append(.clip(it.key))
-                    } label: { Label("Edit the clip", systemImage: "slider.horizontal.3").fixedSize().padding(.horizontal, 12) }
-                    .buttonStyle(ControlButtonStyle(tone: .primary))
-                    .accessibilityHint("Its grade, sound and steadying, wherever it is used")
-                    .accessibilityIdentifier("video.editClip")
-                    Spacer()
-                    Text(ClipEditorView.summary(library.edit(it.key))).font(.footnote).foregroundStyle(Color.fg2)
-                        .lineLimit(2).multilineTextAlignment(.trailing)
-                }
+    /// Where the playhead is, Play, and Export (or how far the export has gone).
+    private var transport: some View {
+        HStack(spacing: 10) {
+            Text("\(VideoModel.time(model.time)) / \(VideoModel.time(model.project.duration))")
+                .font(.footnote.monospacedDigit()).foregroundStyle(Color.fg2)
+                .accessibilityLabel("Playhead at \(VideoModel.time(model.time)) of \(VideoModel.time(model.project.duration))")
+                .accessibilityIdentifier("video.time")
+            Spacer(minLength: 0)
+            Button { model.togglePlay() } label: {
+                Image(systemName: model.playing ? "pause.fill" : "play.fill").frame(width: Metrics.control, height: Metrics.control)
             }
-        }
-    }
-
-    private var storyline: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                let p = model.project
-                Text("Storyline").font(.headline).foregroundStyle(Color.fg)
-                if !p.items.isEmpty {
-                    Text("· \(model.summary)").font(.footnote).foregroundStyle(Color.fg2).lineLimit(1).minimumScaleFactor(0.7)
-                }
-                Spacer()
-                Button { Task { await model.playAll() } } label: { Text("▶ Play").fixedSize().padding(.horizontal, 8) }
-                    .buttonStyle(ControlButtonStyle()).disabled(p.items.isEmpty)
-                    .accessibilityIdentifier("video.play")
+            .buttonStyle(ControlButtonStyle())
+            .disabled(model.project.items.isEmpty)
+            .accessibilityLabel(model.playing ? "Pause" : "Play")
+            .accessibilityIdentifier("video.play")
+            Spacer(minLength: 0)
+            if let e = model.exporting {
+                ProgressView(value: e).frame(width: 90).tint(Color.pick)
+                    .accessibilityLabel("Exporting, \(Int(e * 100)) percent")
+            } else {
                 Button { Task { await model.export() } } label: { Text("Export").fixedSize().padding(.horizontal, 8) }
-                    .buttonStyle(ControlButtonStyle()).disabled(p.items.isEmpty || model.exporting != nil)
+                    .buttonStyle(ControlButtonStyle())
+                    .disabled(model.project.items.isEmpty)
                     .accessibilityIdentifier("video.export")
             }
-            if let e = model.exporting {
-                ProgressView(value: e) { Text("Exporting…").font(.footnote) }.tint(Color.pick)
-            }
-            if model.project.items.isEmpty {
-                Text("Add a video: from your clips (the takes the camera developed, and videos brought in before), from Photos or from Files.")
-                    .font(.footnote).foregroundStyle(Color.fg2)
-            } else {
-                ScrollView(.horizontal) {
-                    HStack(spacing: 8) {
-                        ForEach(Array(model.project.items.enumerated()), id: \.element.id) { i, it in
-                            Button { Task { await model.select(i) } } label: { storyItem(i, it) }
-                                .buttonStyle(.plain)
-                                .accessibilityIdentifier("video.item.\(i)")
+        }
+    }
+
+    /// Above the timeline: add a video, the chosen clip's own edit, and what is done to the chosen clip or sound.
+    private var tools: some View {
+        HStack(spacing: 8) {
+            AddVideoMenu(fromClips: { pickingClips = true }, compact: true) { keys in model.add(keys) }
+            Button {
+                guard let key = model.selectedKey else { return }
+                model.player.pause()
+                navigation.path.append(.clip(key))
+            } label: {
+                Label {
+                    Text("Edit clip")
+                } icon: {
+                    Image(systemName: "film")
+                        .overlay(alignment: .bottomTrailing) {
+                            Image(systemName: "slider.horizontal.3").font(.system(size: 8, weight: .bold))
+                                .padding(1).background(Color.raised, in: Circle()).offset(x: 5, y: 4)
                         }
+                }
+                .labelStyle(.titleAndIcon)
+                .fixedSize().padding(.horizontal, 10)
+            }
+            .buttonStyle(ControlButtonStyle())
+            .disabled(model.selectedKey == nil)
+            .accessibilityLabel("Edit the chosen clip")
+            .accessibilityHint("Its grade, sound and steadying, wherever it is used")
+            .accessibilityIdentifier("video.editClip")
+            if library.importing > 0 {
+                ProgressView().accessibilityLabel("Bringing in \(library.importing) videos")
+            }
+            Spacer(minLength: 0)
+            Button { model.split() } label: {
+                Image(systemName: "scissors").frame(width: Metrics.control, height: Metrics.control)
+            }
+            .buttonStyle(ControlButtonStyle())
+            .disabled(model.project.items.isEmpty)
+            .accessibilityLabel("Cut the clip at the playhead")
+            .accessibilityIdentifier("video.split")
+            Button { model.separateSound() } label: {
+                Image(systemName: "waveform.badge.minus").frame(width: Metrics.control, height: Metrics.control)
+            }
+            .buttonStyle(ControlButtonStyle())
+            .disabled({ if case .item(let i) = model.selection { return model.project.items[safe: i]?.soundApart != false }; return true }())
+            .accessibilityLabel("Separate the clip's sound")
+            .accessibilityHint("It goes under the storyline, to trim and move on its own")
+            .accessibilityIdentifier("video.separate")
+            Button(role: .destructive) { model.removeSelected() } label: {
+                Image(systemName: "trash").frame(width: Metrics.control, height: Metrics.control)
+            }
+            .buttonStyle(ControlButtonStyle())
+            .disabled(model.selection == nil)
+            .accessibilityLabel(model.selection.map { if case .sound = $0 { "Remove the sound" } else { "Remove the clip" } } ?? "Remove")
+            .accessibilityIdentifier("video.remove")
+        }
+    }
+}
+
+/// The timeline's exports (the ⋯ menu's Exports): each played or shared.
+struct ExportsSheet: View {
+    let model: VideoModel
+    @State private var sharing: URL?
+    @State private var playing: URL?
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if model.exports.isEmpty {
+                    Text("Nothing exported yet.").foregroundStyle(Color.fg2)
+                }
+                ForEach(model.exports, id: \.self) { url in
+                    HStack {
+                        Text(url.lastPathComponent).font(.footnote).foregroundStyle(Color.fg).lineLimit(1).truncationMode(.middle)
+                        Spacer()
+                        Button("Play") { playing = url }.buttonStyle(ControlButtonStyle(tone: .quiet))
+                        Button("Share") { sharing = url }.buttonStyle(ControlButtonStyle(tone: .quiet))
                     }
                 }
             }
-            HStack {
-                AddVideoMenu(fromClips: { pickingClips = true }) { keys in model.add(keys) }
-                if library.importing > 0 {
-                    ProgressView().padding(.leading, 8)
-                    Text("Bringing in \(library.importing)").font(.footnote).foregroundStyle(Color.fg2)
-                }
+            .scrollContentBackground(.hidden)
+            .background(Color.ground)
+            .navigationTitle("Exports")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .sheet(item: Binding(get: { sharing.map(SharedFile.init) }, set: { sharing = $0?.url })) { file in
+                ShareSheet(url: file.url).presentationDetents([.medium, .large])
+            }
+            .sheet(item: Binding(get: { playing.map(SharedFile.init) }, set: { playing = $0?.url })) { file in
+                VideoPlayer(player: AVPlayer(url: file.url)).ignoresSafeArea()
             }
         }
+        .presentationDetents([.medium, .large])
+    }
+}
+
+/// A player's picture with no controls, aspect fitted.
+struct PlayerLayerView: UIViewRepresentable {
+    let player: AVPlayer
+
+    final class Host: UIView {
+        override static var layerClass: AnyClass { AVPlayerLayer.self }
+        var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
     }
 
-    private func storyItem(_ i: Int, _ it: Project.Item) -> some View {
-        let edited = !library.edit(it.key).isEmpty
-        return VStack(alignment: .leading, spacing: 4) {
-            Text("\(i + 1)").font(.caption.weight(.semibold))
-            Text(VideoModel.time(it.duration)).font(.caption.monospacedDigit()).lineLimit(1).fixedSize()
-            if edited { Image(systemName: "slider.horizontal.3").font(.caption) }
-        }
-        .foregroundStyle(Color.fg)
-        .padding(8)
-        .frame(minWidth: max(72, min(200, it.duration * 12)), alignment: .leading)
-        .background(model.selected == i ? Color.pickGround : Color.raised,
-                    in: RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous)
-            .stroke(model.selected == i ? Color.pick : Color.line))
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Clip \(i + 1), \(VideoModel.time(it.duration))" + (edited ? ", edited" : ""))
+    func makeUIView(context: Context) -> Host {
+        let v = Host()
+        v.playerLayer.player = player
+        v.playerLayer.videoGravity = .resizeAspect
+        v.backgroundColor = .black
+        return v
     }
 
-    private var exportsSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Exports").font(.headline).foregroundStyle(Color.fg)
-            if model.exports.isEmpty {
-                Text("Nothing exported yet.").font(.footnote).foregroundStyle(Color.fg2)
-            }
-            ForEach(model.exports, id: \.self) { url in
-                HStack {
-                    Text(url.lastPathComponent).font(.footnote).foregroundStyle(Color.fg).lineLimit(1).truncationMode(.middle)
-                    Spacer()
-                    Button("Play") { playing = url }.buttonStyle(ControlButtonStyle(tone: .quiet))
-                    Button("Share") { sharing = url }.buttonStyle(ControlButtonStyle(tone: .quiet))
-                }
-            }
-        }
+    func updateUIView(_ v: Host, context: Context) {
+        if v.playerLayer.player !== player { v.playerLayer.player = player }
     }
+}
+
+extension Array {
+    subscript(safe i: Int) -> Element? { indices.contains(i) ? self[i] : nil }
 }
 
 /// The phone's clips, to add to a timeline: each with +, in the order added. Adding shows: the + becomes a check

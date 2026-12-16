@@ -131,7 +131,33 @@ Documents/Projects, which the Files app shows. A clip's key on the phone is its 
 library keys are its own, so a project moved between the two needs its keys matched (with Takes' sending, later).
 
 The phone adds two fields the server's reader ignores: `grade`, the clip's recipe, and `grade_from`, the still it is
-edited on.
+edited on. The sounds apart (`audio`, `sound_apart`, below) the server reads and keeps.
+
+## The timeline's page (the owner's layout, 2026-12-16)
+
+The page never scrolls (`VideoEditor.swift`, `TimelineTracks.swift`). From the top:
+- **The picture**, with no controls of its own: a tap plays or pauses.
+- **The time, Play, and Export.**
+- **The tools:** + (your clips, Photos, Files), Edit clip (the chosen clip's own edit: its grade, sound, steadying),
+  then, for the chosen clip, cut at the playhead, separate its sound, remove.
+- **The timeline:**
+  - Time runs left to right under a playhead fixed in the middle. Scrolling scrubs the picture, playing scrolls the
+    timeline, and a pinch zooms. It opens whole and stays whole as clips are added, until a pinch.
+  - The storyline is the first row. A clip's sound separated from its picture goes in the rows below, overlapping
+    sounds stacked. Two rows and a part of a third are in view; more scroll within the timeline.
+  - A tap chooses a clip or a sound: a yellow outline, with a bracket at each end. Dragging a bracket trims (a clip's
+    in or out, the clips after it following; a sound's start or end). Holding a bracket still for a moment makes the
+    drag fine, a tenth as far, with a tap felt.
+  - Holding a clip lifts it to move: a storyline clip drops into its place among the others, a sound anywhere in
+    time, to the playhead when near it.
+  - A clip's title: the film's sign, a settings sign when its own edit was changed, its name; a speaker crossed out
+    where its sound was separated.
+- **Beside the menu:** the timeline's settings, a tap away. The ⋯ menu holds Rename, Exports and Delete.
+
+**Sound apart.** `Project.sounds`, `"audio": [{key, in_s, out_s, at_s}]`, and `Item.soundApart`, `"sound_apart"`,
+agreed with the server, which keeps and renders them (tonality-editor `video-prores-raw` dc83721). A separated clip's
+picture is silent. Each sound plays at its clip's own level and is cut at the storyline's end. The web's timeline page
+keeps these fields but doesn't show them yet.
 
 ## The grade
 
