@@ -282,11 +282,16 @@ for a store into a *vector* by a computed index (arrays are the safe form, and `
 (`ingest/hilite_writeback.wgsl`; an iPhone's sensor is Bayer, so it never runs here). Neither is seen failing; both
 are changed the same way, nothing computed differently: `k = select(k, vec3f(1.0), vec3u(0u, 1u, 2u) == vec3u(c))`,
 and `top`, `sum`, `n` as `array<f32, 3>` turned back into `vec3f` for `hilite_fill`. The phone's 25 kernels that
-include them are regenerated as above with that change applied too; `RawIngestTests` give the same numbers, the
-highlight fill included. The WGSL change itself is the server's session's (tonality-editor), which also has the
-server's own copies (`shaders/ingest/hilite_doub.wgsl`, and `shaders/ingest/rcd_rb_green.wgsl`, which keeps the
-`vec2f` `out[k]` of the tiled kernels' bug in the engine's separate passes); until it lands, regenerating from a
-tonality-editor or tonality-nle checkout drops these changes.
+include them are regenerated with that change applied too; `RawIngestTests` give the same numbers, the highlight
+fill included. The server found the same four sites (with its own copies, `shaders/ingest/hilite_doub.wgsl` and the
+engine's `shaders/ingest/rcd_rb_green.wgsl`) and fixed them in tonality-editor `video-prores-raw` 1fcf1ee, its
+arrays zero-initialised by declaration, byte-identical before and after on NVIDIA and on lavapipe.
+
+**Where the phone's kernels come from now.** nle-msl from tonality-nle `opengate-two-tracks` de6cb50, its
+`third_party/tonality` at 8b5eebc with `ingest/common.wgsl`, `ingest/hilite_writeback.wgsl` and
+`ingest/rcd_rb_at_g.wgsl` taken from tonality-editor 1fcf1ee (their copies at 8b5eebc were those files before
+48f900a and 1fcf1ee, byte for byte). Moving tonality-nle's submodule to them is the owner's call; until then,
+regenerating from tonality-nle as it stands drops the fixes.
 
 ## The heavy work with no route yet
 

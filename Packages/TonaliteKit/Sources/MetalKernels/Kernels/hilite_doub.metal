@@ -226,9 +226,9 @@ void hilite_writeback(
     metal::float3 wb_2 = {};
     type_13 c_1 = {};
     type_14 ch = type_14 {{1u, 0u, 1u, 2u, 1u, 2u, 1u, 0u, 1u}};
-    type_15 sum_1 = type_15 {{0.0, 0.0, 0.0}};
-    type_15 n_1 = type_15 {{0.0, 0.0, 0.0}};
-    type_15 top_1 = type_15 {{0.0, 0.0, 0.0}};
+    type_15 sum_1 = {};
+    type_15 n_1 = {};
+    type_15 top_1 = {};
     int i = 0;
     int i_1 = 0;
     metal::float4 c_2 = {};
@@ -257,138 +257,138 @@ void hilite_writeback(
         bool loop_init = true;
         while(true) {
             if (!loop_init) {
-                int _e124 = i;
-                i = as_type<int>(as_type<uint>(_e124) + as_type<uint>(1));
+                int _e112 = i;
+                i = as_type<int>(as_type<uint>(_e112) + as_type<uint>(1));
             }
             loop_init = false;
-            int _e96 = i;
-            if (_e96 < 9) {
+            int _e84 = i;
+            if (_e84 < 9) {
             } else {
                 break;
             }
             {
-                int _e99 = i;
-                uint k_2 = ch.inner[metal::min(unsigned(_e99), 8u)];
-                float _e104 = top_1.inner[metal::min(unsigned(k_2), 2u)];
-                int _e105 = i;
-                float _e107 = c_1.inner[metal::min(unsigned(_e105), 8u)];
-                top_1.inner[metal::min(unsigned(k_2), 2u)] = metal::max(_e104, _e107);
-                int _e109 = i;
-                float _e111 = c_1.inner[metal::min(unsigned(_e109), 8u)];
-                if (_e111 < softw) {
-                    float _e114 = sum_1.inner[metal::min(unsigned(k_2), 2u)];
-                    int _e115 = i;
-                    float _e117 = c_1.inner[metal::min(unsigned(_e115), 8u)];
-                    sum_1.inner[metal::min(unsigned(k_2), 2u)] = _e114 + _e117;
-                    float _e120 = n_1.inner[metal::min(unsigned(k_2), 2u)];
-                    n_1.inner[metal::min(unsigned(k_2), 2u)] = _e120 + 1.0;
+                int _e87 = i;
+                uint k_2 = ch.inner[metal::min(unsigned(_e87), 8u)];
+                float _e92 = top_1.inner[metal::min(unsigned(k_2), 2u)];
+                int _e93 = i;
+                float _e95 = c_1.inner[metal::min(unsigned(_e93), 8u)];
+                top_1.inner[metal::min(unsigned(k_2), 2u)] = metal::max(_e92, _e95);
+                int _e97 = i;
+                float _e99 = c_1.inner[metal::min(unsigned(_e97), 8u)];
+                if (_e99 < softw) {
+                    float _e102 = sum_1.inner[metal::min(unsigned(k_2), 2u)];
+                    int _e103 = i;
+                    float _e105 = c_1.inner[metal::min(unsigned(_e103), 8u)];
+                    sum_1.inner[metal::min(unsigned(k_2), 2u)] = _e102 + _e105;
+                    float _e108 = n_1.inner[metal::min(unsigned(k_2), 2u)];
+                    n_1.inner[metal::min(unsigned(k_2), 2u)] = _e108 + 1.0;
                 }
             }
         }
-        float _e127 = top_1.inner[0];
-        float _e129 = top_1.inner[1];
-        float _e131 = top_1.inner[2];
-        if (metal::max(_e127, metal::max(_e129, _e131)) > softw) {
-            metal::float3 _e135 = upsm;
-            float _e137 = sum_1.inner[0];
-            float _e139 = sum_1.inner[1];
-            float _e141 = sum_1.inner[2];
-            float _e144 = n_1.inner[0];
-            float _e146 = n_1.inner[1];
-            float _e148 = n_1.inner[2];
-            float _e151 = top_1.inner[0];
-            float _e153 = top_1.inner[1];
-            float _e155 = top_1.inner[2];
-            metal::float3 _e157 = wb_2;
-            metal::float3 _e158 = hilite_fill(_e135, metal::float3(_e137, _e139, _e141), metal::float3(_e144, _e146, _e148), metal::float3(_e151, _e153, _e155), _e157, clip_1);
+        float _e115 = top_1.inner[0];
+        float _e117 = top_1.inner[1];
+        float _e119 = top_1.inner[2];
+        if (metal::max(_e115, metal::max(_e117, _e119)) > softw) {
+            metal::float3 _e123 = upsm;
+            float _e125 = sum_1.inner[0];
+            float _e127 = sum_1.inner[1];
+            float _e129 = sum_1.inner[2];
+            float _e132 = n_1.inner[0];
+            float _e134 = n_1.inner[1];
+            float _e136 = n_1.inner[2];
+            float _e139 = top_1.inner[0];
+            float _e141 = top_1.inner[1];
+            float _e143 = top_1.inner[2];
+            metal::float3 _e145 = wb_2;
+            metal::float3 _e146 = hilite_fill(_e123, metal::float3(_e125, _e127, _e129), metal::float3(_e132, _e134, _e136), metal::float3(_e139, _e141, _e143), _e145, clip_1);
             bool loop_init_1 = true;
             while(true) {
                 if (!loop_init_1) {
-                    int _e183 = i_1;
-                    i_1 = as_type<int>(as_type<uint>(_e183) + as_type<uint>(1));
+                    int _e171 = i_1;
+                    i_1 = as_type<int>(as_type<uint>(_e171) + as_type<uint>(1));
                 }
                 loop_init_1 = false;
-                int _e161 = i_1;
-                if (_e161 < 9) {
+                int _e149 = i_1;
+                if (_e149 < 9) {
                 } else {
                     break;
                 }
                 {
-                    int _e164 = i_1;
-                    int _e166 = i_1;
-                    float _e168 = c_1.inner[metal::min(unsigned(_e166), 8u)];
-                    int _e169 = i_1;
-                    uint _e171 = ch.inner[metal::min(unsigned(_e169), 8u)];
-                    int _e173 = i_1;
-                    float _e175 = c_1.inner[metal::min(unsigned(_e173), 8u)];
-                    int _e177 = i_1;
-                    float _e179 = c_1.inner[metal::min(unsigned(_e177), 8u)];
-                    c_1.inner[metal::min(unsigned(_e164), 8u)] = metal::mix(_e168, metal::max(_e158[metal::min(unsigned(_e171), 2u)], _e175), metal::smoothstep(softw, clip_1, _e179));
+                    int _e152 = i_1;
+                    int _e154 = i_1;
+                    float _e156 = c_1.inner[metal::min(unsigned(_e154), 8u)];
+                    int _e157 = i_1;
+                    uint _e159 = ch.inner[metal::min(unsigned(_e157), 8u)];
+                    int _e161 = i_1;
+                    float _e163 = c_1.inner[metal::min(unsigned(_e161), 8u)];
+                    int _e165 = i_1;
+                    float _e167 = c_1.inner[metal::min(unsigned(_e165), 8u)];
+                    c_1.inner[metal::min(unsigned(_e152), 8u)] = metal::mix(_e156, metal::max(_e146[metal::min(unsigned(_e159), 2u)], _e163), metal::smoothstep(softw, clip_1, _e167));
                 }
             }
         }
-        float _e186 = c_1.inner[0];
-        put(o, _e186, dst);
-        float _e192 = c_1.inner[1];
-        put(as_type<metal::int2>(as_type<metal::uint2>(o) + as_type<metal::uint2>(metal::int2(0, 1))), _e192, dst);
-        float _e198 = c_1.inner[2];
-        put(as_type<metal::int2>(as_type<metal::uint2>(o) + as_type<metal::uint2>(metal::int2(0, 2))), _e198, dst);
-        float _e204 = c_1.inner[3];
-        put(as_type<metal::int2>(as_type<metal::uint2>(o) + as_type<metal::uint2>(metal::int2(1, 0))), _e204, dst);
-        float _e210 = c_1.inner[4];
-        put(as_type<metal::int2>(as_type<metal::uint2>(o) + as_type<metal::uint2>(metal::int2(1, 1))), _e210, dst);
-        float _e216 = c_1.inner[5];
-        put(as_type<metal::int2>(as_type<metal::uint2>(o) + as_type<metal::uint2>(metal::int2(1, 2))), _e216, dst);
-        float _e222 = c_1.inner[6];
-        put(as_type<metal::int2>(as_type<metal::uint2>(o) + as_type<metal::uint2>(metal::int2(2, 0))), _e222, dst);
-        float _e228 = c_1.inner[7];
-        put(as_type<metal::int2>(as_type<metal::uint2>(o) + as_type<metal::uint2>(metal::int2(2, 1))), _e228, dst);
-        float _e234 = c_1.inner[8];
-        put(as_type<metal::int2>(as_type<metal::uint2>(o) + as_type<metal::uint2>(metal::int2(2, 2))), _e234, dst);
+        float _e174 = c_1.inner[0];
+        put(o, _e174, dst);
+        float _e180 = c_1.inner[1];
+        put(as_type<metal::int2>(as_type<metal::uint2>(o) + as_type<metal::uint2>(metal::int2(0, 1))), _e180, dst);
+        float _e186 = c_1.inner[2];
+        put(as_type<metal::int2>(as_type<metal::uint2>(o) + as_type<metal::uint2>(metal::int2(0, 2))), _e186, dst);
+        float _e192 = c_1.inner[3];
+        put(as_type<metal::int2>(as_type<metal::uint2>(o) + as_type<metal::uint2>(metal::int2(1, 0))), _e192, dst);
+        float _e198 = c_1.inner[4];
+        put(as_type<metal::int2>(as_type<metal::uint2>(o) + as_type<metal::uint2>(metal::int2(1, 1))), _e198, dst);
+        float _e204 = c_1.inner[5];
+        put(as_type<metal::int2>(as_type<metal::uint2>(o) + as_type<metal::uint2>(metal::int2(1, 2))), _e204, dst);
+        float _e210 = c_1.inner[6];
+        put(as_type<metal::int2>(as_type<metal::uint2>(o) + as_type<metal::uint2>(metal::int2(2, 0))), _e210, dst);
+        float _e216 = c_1.inner[7];
+        put(as_type<metal::int2>(as_type<metal::uint2>(o) + as_type<metal::uint2>(metal::int2(2, 1))), _e216, dst);
+        float _e222 = c_1.inner[8];
+        put(as_type<metal::int2>(as_type<metal::uint2>(o) + as_type<metal::uint2>(metal::int2(2, 2))), _e222, dst);
         return;
     } else {
         metal::int2 o_1 = as_type<metal::int2>(as_type<uint>(2) * as_type<metal::uint2>(ipos));
-        float _e241 = at(as_type<metal::int2>(as_type<metal::uint2>(o_1) + as_type<metal::uint2>(metal::int2(0, 1))), cfa, P);
-        float _e246 = at(as_type<metal::int2>(as_type<metal::uint2>(o_1) + as_type<metal::uint2>(metal::int2(1, 1))), cfa, P);
-        float _e251 = at(as_type<metal::int2>(as_type<metal::uint2>(o_1) + as_type<metal::uint2>(metal::int2(1, 0))), cfa, P);
-        float _e252 = at(o_1, cfa, P);
-        c_2 = metal::float4(_e241, _e246, _e251, _e252);
-        float _e256 = c_2.x;
-        float _e258 = c_2.y;
-        float _e261 = c_2.z;
-        float _e263 = c_2.w;
-        float maxrgb = metal::max(metal::max(_e256, _e258), metal::max(_e261, _e263));
+        float _e229 = at(as_type<metal::int2>(as_type<metal::uint2>(o_1) + as_type<metal::uint2>(metal::int2(0, 1))), cfa, P);
+        float _e234 = at(as_type<metal::int2>(as_type<metal::uint2>(o_1) + as_type<metal::uint2>(metal::int2(1, 1))), cfa, P);
+        float _e239 = at(as_type<metal::int2>(as_type<metal::uint2>(o_1) + as_type<metal::uint2>(metal::int2(1, 0))), cfa, P);
+        float _e240 = at(o_1, cfa, P);
+        c_2 = metal::float4(_e229, _e234, _e239, _e240);
+        float _e244 = c_2.x;
+        float _e246 = c_2.y;
+        float _e249 = c_2.z;
+        float _e251 = c_2.w;
+        float maxrgb = metal::max(metal::max(_e244, _e246), metal::max(_e249, _e251));
         if (maxrgb > softw) {
-            metal::float4 _e271 = c_2;
-            metal::float4 m_1 = metal::select(metal::float4(0.0), metal::float4(1.0), _e271 < metal::float4(softw));
-            float _e276 = c_2.w;
-            float _e280 = c_2.x;
-            float _e284 = c_2.z;
-            float _e289 = c_2.y;
-            metal::float3 sum_2 = metal::float3(_e276 * m_1.w, (_e280 * m_1.x) + (_e284 * m_1.z), _e289 * m_1.y);
+            metal::float4 _e259 = c_2;
+            metal::float4 m_1 = metal::select(metal::float4(0.0), metal::float4(1.0), _e259 < metal::float4(softw));
+            float _e264 = c_2.w;
+            float _e268 = c_2.x;
+            float _e272 = c_2.z;
+            float _e277 = c_2.y;
+            metal::float3 sum_2 = metal::float3(_e264 * m_1.w, (_e268 * m_1.x) + (_e272 * m_1.z), _e277 * m_1.y);
             metal::float3 n_2 = metal::float3(m_1.w, m_1.x + m_1.z, m_1.y);
-            float _e300 = c_2.w;
-            float _e302 = c_2.x;
-            float _e304 = c_2.z;
-            float _e307 = c_2.y;
-            metal::float3 top_2 = metal::float3(_e300, metal::max(_e302, _e304), _e307);
-            metal::float3 _e309 = upsm;
-            metal::float3 _e310 = wb_2;
-            metal::float3 _e311 = hilite_fill(_e309, sum_2, n_2, top_2, _e310, clip_1);
-            metal::float4 _e314 = c_2;
-            metal::float4 t_2 = metal::smoothstep(metal::float4(softw), metal::float4(clip_1), _e314);
-            metal::float4 _e316 = c_2;
-            metal::float4 _e322 = c_2;
-            c_2 = metal::mix(_e316, metal::max(metal::float4(_e311.y, _e311.z, _e311.y, _e311.x), _e322), t_2);
+            float _e288 = c_2.w;
+            float _e290 = c_2.x;
+            float _e292 = c_2.z;
+            float _e295 = c_2.y;
+            metal::float3 top_2 = metal::float3(_e288, metal::max(_e290, _e292), _e295);
+            metal::float3 _e297 = upsm;
+            metal::float3 _e298 = wb_2;
+            metal::float3 _e299 = hilite_fill(_e297, sum_2, n_2, top_2, _e298, clip_1);
+            metal::float4 _e302 = c_2;
+            metal::float4 t_2 = metal::smoothstep(metal::float4(softw), metal::float4(clip_1), _e302);
+            metal::float4 _e304 = c_2;
+            metal::float4 _e310 = c_2;
+            c_2 = metal::mix(_e304, metal::max(metal::float4(_e299.y, _e299.z, _e299.y, _e299.x), _e310), t_2);
         }
-        float _e326 = c_2.w;
-        put(o_1, _e326, dst);
-        float _e332 = c_2.z;
-        put(as_type<metal::int2>(as_type<metal::uint2>(o_1) + as_type<metal::uint2>(metal::int2(1, 0))), _e332, dst);
-        float _e338 = c_2.x;
-        put(as_type<metal::int2>(as_type<metal::uint2>(o_1) + as_type<metal::uint2>(metal::int2(0, 1))), _e338, dst);
-        float _e344 = c_2.y;
-        put(as_type<metal::int2>(as_type<metal::uint2>(o_1) + as_type<metal::uint2>(metal::int2(1, 1))), _e344, dst);
+        float _e314 = c_2.w;
+        put(o_1, _e314, dst);
+        float _e320 = c_2.z;
+        put(as_type<metal::int2>(as_type<metal::uint2>(o_1) + as_type<metal::uint2>(metal::int2(1, 0))), _e320, dst);
+        float _e326 = c_2.x;
+        put(as_type<metal::int2>(as_type<metal::uint2>(o_1) + as_type<metal::uint2>(metal::int2(0, 1))), _e326, dst);
+        float _e332 = c_2.y;
+        put(as_type<metal::int2>(as_type<metal::uint2>(o_1) + as_type<metal::uint2>(metal::int2(1, 1))), _e332, dst);
         return;
     }
 }
