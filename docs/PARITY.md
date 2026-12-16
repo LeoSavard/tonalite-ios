@@ -43,7 +43,7 @@ ported"), and the phone's own camera, photo mode and guided panorama, which the 
 | — | Presets (`/api/presets`), copy and paste the look (`LookTools.svelte`) | Done (2026-12-15) | Kept on the phone (`PresetStore`, the web's file through Files and the share sheet); on the server too when paired, to do. |
 | — | Soft proofing (module `proof`) | — | A printer profile's proof and gamut warning. The server does it with LittleCMS; on the phone, ColorSync or the server. A view only. |
 | — | The incomplete edit (`IncompleteEdit.svelte`) | An edit needing what the phone lacks (a server's edit with a part the phone can't render, `ServerEdit.missing`; a LUT or a stock whose file isn't on the iPhone) isn't shown: the panel names each, offers Import its .cube file…, and Edit without it/them, a new version without those parts (`ServerEdit.without`); 2026-12-15 | A missing stock, once stocks are files; a server's LUT fetched from it. |
-| — | The readout (`Readout.svelte`), the selection bar | — | To check against the web's phone surface. |
+| — | The readout (`Readout.svelte`), the selection bar (`SelectionBar.svelte`) | The selection bar done (2026-12-15) | The selection bar: Select in Recent, then Paste look or Apply preset to every photo chosen, each a new version in its history (a photo on the server is left out, with its reason). The readout is the web's desktop surface only (`SidePanel.svelte`): its phone surface has none, so neither has the phone, which keeps the clipping line under the histogram. |
 
 ### The server for the phone (`/api/device/…`)
 

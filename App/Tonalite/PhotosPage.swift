@@ -2,7 +2,8 @@
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
 // Home → Photos: Tonalité's Home (tonality-editor, web/src/routes/+page.svelte): the photos opened lately, as their
 // edits render them, and the way to the rest, here the Photos library and Files, where the web editor has its
-// folders. The phone adds "Merge photos into a panorama" (MergePhotos.swift) and the camera in photo mode.
+// folders. The phone adds "Merge photos into a panorama" (MergePhotos.swift) and the camera in photo mode. Select
+// chooses photos in Recent to give them all one look (SelectionBar.swift), as the web's Photos page does.
 
 import SwiftUI
 import UniformTypeIdentifiers
@@ -19,6 +20,8 @@ struct PhotosPage: View {
     @State private var browsing = false
     @State private var browsingServer = false
     @State private var merging = false
+    /// Choosing several photos, to give them all one look (`SelectionBar`); nil when not choosing.
+    @State private var selected: [String]?
 
     var body: some View {
         ScrollView {
@@ -51,15 +54,44 @@ struct PhotosPage: View {
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("open.merge")
                 .padding(.top, 8)
-                Text("Recent").font(.subheadline.weight(.medium)).foregroundStyle(Color.fg2)
-                    .padding(.top, 32).padding(.bottom, 12)
+                HStack {
+                    Text("Recent").font(.subheadline.weight(.medium)).foregroundStyle(Color.fg2)
+                    Spacer()
+                    if !recent.entries.isEmpty {
+                        Button(selected == nil ? "Select" : "Cancel") { selected = selected == nil ? [] : nil }
+                            .controlButton(.quiet)
+                            .accessibilityIdentifier("recent.select")
+                    }
+                }
+                .padding(.top, 32).padding(.bottom, 12)
                 if recent.entries.isEmpty {
                     Text("The photos you open show here.").font(.footnote).foregroundStyle(Color.fg2)
                 }
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
                     ForEach(recent.entries) { entry in
-                        Button { open(entry.key) } label: { tile(entry) }
-                            .buttonStyle(.plain)
+                        let chosen = selected?.contains(entry.key) ?? false
+                        Button {
+                            if var keys = selected {
+                                if let i = keys.firstIndex(of: entry.key) { keys.remove(at: i) } else { keys.append(entry.key) }
+                                selected = keys
+                            } else {
+                                open(entry.key)
+                            }
+                        } label: {
+                            tile(entry)
+                                .overlay(alignment: .topTrailing) {
+                                    if selected != nil {
+                                        Image(systemName: chosen ? "checkmark.circle.fill" : "circle")
+                                            .font(.title3).foregroundStyle(Color.fg)
+                                            .shadow(color: .black.opacity(0.5), radius: 2)
+                                            .padding(8)
+                                    }
+                                }
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(chosen ? .isSelected : [])
+                        .accessibilityHint(selected == nil ? "Opens it" : "Chooses it")
+                        .accessibilityIdentifier("recent.photo")
                             .contextMenu {
                                 Button("Remove from Recent", systemImage: "minus.circle") { recent.forget(entry.key) }
                             }
@@ -69,7 +101,17 @@ struct PhotosPage: View {
             .padding(16)
             .padding(.bottom, 76)
         }
-        .overlay(alignment: .bottomTrailing) { SectionCameraButton(mode: .photo) }
+        .overlay(alignment: .bottomTrailing) { if selected == nil { SectionCameraButton(mode: .photo) } }
+        .safeAreaInset(edge: .bottom) {
+            if let keys = selected {
+                SelectionBar(
+                    keys: keys,
+                    names: Dictionary(recent.entries.map { ($0.key, $0.fileName) }, uniquingKeysWith: { a, _ in a })
+                ) { selected = nil }
+                .padding(.horizontal, 12)
+                .padding(.bottom, 8)
+            }
+        }
         .background(Color.ground)
         .navigationTitle("Photos")
         .navigationBarTitleDisplayMode(.inline)
@@ -108,7 +150,6 @@ struct PhotosPage: View {
         .background(Color.panel)
         .clipShape(RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous))
         .accessibilityElement(children: .combine)
-        .accessibilityHint("Opens it")
     }
 
     /// Read again when a thumbnail changes (`thumbnailVersion`).
