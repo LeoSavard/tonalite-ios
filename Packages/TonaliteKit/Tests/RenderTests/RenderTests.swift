@@ -337,6 +337,29 @@ struct RenderTests {
         }
     }
 
+    @Test("Masks: a depth layer's band of distance matches the reference")
+    func masksDepth() throws {
+        let gpu = try GPU()
+        let develop = try DevelopKernel(gpu: gpu)
+        let maskKernel = try MaskKernel(gpu: gpu)
+        let evidenceCase = EvidenceCatalog.masksDepth
+        let width = evidenceCase.width!
+        let model = try #require(EvidenceCatalog.masksDepthMask.texture(on: gpu.device, label: "depth"))
+        try run(evidenceCase) { input in
+            let scene = EvidenceCatalog.masksScene(input, width: width)
+            return try Self.throughTextures(gpu, scene, width: width) { commands, source, destination in
+                let frame = SIMD2(source.width, source.height)
+                guard let texture = maskKernel.encode(
+                    into: commands, layers: EvidenceCatalog.masksDepthRecipe.masks, frame: frame, source: source,
+                    whiteBalance: EvidenceCatalog.masksDepthRAW.whiteBalance, models: ["depth": model])
+                else { Issue.record("no masks"); return }
+                develop.encode(
+                    into: commands, source: source, destination: destination, parameters: EvidenceCatalog.masksDepthRAW,
+                    masks: (MaskTextures(texture: texture, parameters: EvidenceCatalog.masksDepthLayers), .zero, SIMD2<Float>(frame)))
+            }
+        }
+    }
+
     @Test("Masks: a layer on a model's mask, read from a mask of another size, matches the reference")
     func masksModel() throws {
         let gpu = try GPU()

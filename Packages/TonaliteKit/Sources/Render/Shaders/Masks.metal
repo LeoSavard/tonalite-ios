@@ -15,7 +15,7 @@ struct MaskRasterParams {
     uint unused;
     float4 a;           // linear: from, to; radial: the centre (target pixels)
     float4 b;           // radial: the two semi-axes as vectors
-    float4 shape;       // radial: inner; colour: hue (degrees), half width, feather, unused
+    float4 shape;       // radial: inner; colour: hue (degrees), half width, feather, unused; a model's: its band
     float4 saturation;  // colour: from, to (0…100 of chroma over lightness × 200)
     float4 toSRGB[3];   // colour: the source to linear sRGB under the edit's white balance, columns
     float4 toLMS[3];    // linear sRGB → OKLab's LMS, columns
@@ -126,6 +126,11 @@ kernel void mask_layer(
         // `ModelMask.sample`: bilinear between its texels' centres, clamped to the edge.
         constexpr sampler bilinear(filter::linear, address::clamp_to_edge, coord::normalized);
         b = saturate(model.sample(bilinear, q / float2(size)).r);
+        // `MaskRange.weight` (brush_composite.wgsl's `in_range`): only the band of the mask, when the layer has one.
+        if (p.shape.w > 0.5f) {
+            const float f = max(p.shape.z, 1e-4f);
+            b = smoothstep(p.shape.x - f, p.shape.x, b) * (1.0f - smoothstep(p.shape.y, p.shape.y + f, b));
+        }
     }
     for (uint s = 0; s < p.strokes; s++) {
         const MaskStroke st = strokes[s];

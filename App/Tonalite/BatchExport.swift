@@ -119,14 +119,16 @@ enum BatchExport {
         let stock: StockModel? = if let id = recipe.monochrome?.stock { await StockShelf.shared.model(id) } else { nil }
         try await Task.detached(priority: .userInitiated) {
             // A layer on a model's mask needs the masks made from this photo, as the editor makes them.
-            let models = recipe.masks.contains { MaskLayer.modelNames.contains($0.mask) }
+            var models = recipe.masks.contains { $0.mask != "depth" && MaskLayer.modelNames.contains($0.mask) }
                 ? (try? decoder.modelMasks(source, toneMap: recipe.cameraToneMap))?.masks ?? [:]
                 : [:]
-            // Lens blur and haze by distance read the photo's own depth map; without one they don't render, as in
-            // the editor.
-            let depth = recipe.lensBlur != nil || recipe.haze != 0
+            // Lens blur, haze by distance and a depth layer read the photo's own depth map; without one they don't
+            // render, as in the editor.
+            let depthLayer = recipe.masks.contains { $0.mask == "depth" }
+            let depth = recipe.lensBlur != nil || recipe.haze != 0 || depthLayer
                 ? ImageDecoder.photoDepth(source).flatMap { DepthMap(width: $0.width, height: $0.height, disparity: $0.disparity) }
                 : nil
+            if depthLayer, let depth { models["depth"] = ModelMask(depth: depth) }
             try exporter.render(
                 source: source, recipe: recipe, settings: settings, to: destination, models: models, lut: lut, stock: stock,
                 depth: depth)

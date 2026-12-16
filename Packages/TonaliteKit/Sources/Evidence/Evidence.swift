@@ -615,6 +615,60 @@ public enum EvidenceCatalog {
     public static let masksModelLayers = MaskParameters(
         masksModelRecipe, global: masksModelRAW, asShot: WhitePoint.d50, headroom: 1, isRAW: true, models: ["subject"])
 
+    /// A depth layer's band of distance (Masks.metal's kind 4 with a band, `MaskRange`): the photo's depth map as
+    /// its mask (`ModelMask(depth:)`, from a map of another size), the band given far end first, with a stroke erased
+    /// from it, against MaskRaster and Develop.apply.
+    public static let masksDepth = EvidenceCase(
+        name: "masks.depth-band-128x96",
+        count: 12288, seed: 0x3A5C_1217, inputScale: 1,
+        reference: { $0 },
+        outputSpace: .rec2020, maxMeanDeltaE: 0.05, maxP99DeltaE: 0.3,
+        width: 128, imageReference: { input in
+            let scene = masksScene(input, width: 128)
+            let (w, h) = (128, 96)
+            let raster = MaskRaster.render(masksDepthRecipe.masks[0], width: w, height: h, model: masksDepthMask)
+            var out = [SIMD3<Double>](repeating: .zero, count: w * h)
+            for y in 0..<h {
+                for x in 0..<w {
+                    let uv = SIMD2((Double(x) + 0.5) / Double(w), (Double(y) + 0.5) / Double(h))
+                    let i = 3 * (y * w + x)
+                    out[y * w + x] = Develop.apply(
+                        SIMD3(Double(scene[i]), Double(scene[i + 1]), Double(scene[i + 2])), masksDepthRAW,
+                        masks: masksDepthLayers.mix([MaskRaster.sample(raster, width: w, height: h, at: uv)]))
+                }
+            }
+            return out
+        })
+
+    public static let masksDepthRecipe: EditRecipe = {
+        var r = EditRecipe()
+        var depth = MaskLayer(mask: "depth")
+        depth.exposure = -0.8
+        depth.saturation = -40
+        depth.range = MaskRange(from: 70, to: 30, feather: 12)
+        depth.strokes = [Stroke(erase: true, radius: 0.06, feather: 0.4, flow: 1, points: [[0.3, 0.5], [0.6, 0.55]])]
+        r.masks = [depth]
+        return r
+    }()
+
+    /// Nearness rising down the frame with a near blob on the right, at 40 × 30.
+    public static let masksDepthMask: ModelMask = {
+        let (w, h) = (40, 30)
+        var v = [Float](repeating: 0, count: w * h)
+        for y in 0..<h {
+            for x in 0..<w {
+                let (u, t) = ((Double(x) + 0.5) / Double(w), (Double(y) + 0.5) / Double(h))
+                let blob = max(0, 1 - ((u - 0.75) * (u - 0.75) + (t - 0.4) * (t - 0.4)) / 0.03)
+                v[y * w + x] = Float(min(1, t * 0.8 + blob * 0.6))
+            }
+        }
+        return ModelMask(depth: DepthMap(width: w, height: h, nearness: v))
+    }()
+
+    public static let masksDepthRAW = DevelopParameters(masksDepthRecipe, asShot: WhitePoint.d50, headroom: 1, isRAW: true)
+    public static let masksDepthLayers = MaskParameters(
+        masksDepthRecipe, global: masksDepthRAW, asShot: WhitePoint.d50, headroom: 1, isRAW: true, models: ["depth"])
+
     /// Mask layers through the lens correction (Masks.metal's lens part, after Lens.metal's remap): the scene
     /// corrected by the lens cases' profile, then developed under a steep gradient and a brush stroke at the frame's
     /// edges, a layer on a model's mask, and a colour range with a stroke painted on it. The gradient, the strokes
@@ -1028,7 +1082,7 @@ public enum EvidenceCatalog {
         rec2020ToDisplayP3, present, decodeSRGB, develop, developHDR, developFile, developMixerAfter, developRegion, developRegionWide,
         skyEdge, skyEdgeWide, developFilm, developMono, developMonoDeveloped, developStock, developAdjacency,
         developAdjacencyWide,
-        detailDenoise, detailSharpen, detailBoth, lensRemap, lensDefringe, retouch, masks, masksEdge, masksModel, masksLens,
+        detailDenoise, detailSharpen, detailBoth, lensRemap, lensDefringe, retouch, masks, masksEdge, masksModel, masksDepth, masksLens,
         masksTone, masksToneFile, depthWhole, depthTile, depthFocus,
     ]
 

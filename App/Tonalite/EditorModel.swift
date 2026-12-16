@@ -419,18 +419,21 @@ final class EditorModel {
     private var modelMasks: [String: ModelMask] = [:]
     private var modelMaskTask: Task<Void, Never>?
 
-    /// The edit has a layer on a model's mask.
-    var usesModelMasks: Bool { recipe.masks.contains { MaskLayer.modelNames.contains($0.mask) } }
+    /// The edit has a layer on a model's mask (depth is the photo's own map: `usesDepth`).
+    var usesModelMasks: Bool { recipe.masks.contains { $0.mask != "depth" && MaskLayer.modelNames.contains($0.mask) } }
 
     /// The names the Add row offers, in the web's order.
     var modelMaskNames: [String] {
-        guard case .made(let names, _) = modelMaskState else { return [] }
+        var names: Set<String> = hasDepth ? ["depth"] : []
+        if case .made(let made, _) = modelMaskState { names.formUnion(made) }
         return MaskLayer.modelNames.filter { names.contains($0) }
     }
 
     /// "ML-assisted masks": Vision's subject, and the sky, skin and hair the iPhone marked (`ImageDecoder.modelMasks`).
     func askModelMasks() {
         guard let decoder, let url = sourceURL, modelMaskState != .making else { return }
+        // The photo's own depth map is one of its masks too (a depth layer's).
+        readDepth()
         modelMaskState = .making
         let toneMap = decodedToneMap
         modelMaskTask = Task {
@@ -440,8 +443,11 @@ final class EditorModel {
             guard !Task.isCancelled, url == sourceURL else { return }
             switch made {
             case .success(let set):
+                // The depth map's mask stays: it is read apart from the models (`readDepth`).
+                let depth = modelMasks["depth"]
                 modelMasks = set.masks
-                var textures: [String: MTLTexture] = [:]
+                modelMasks["depth"] = depth
+                var textures: [String: MTLTexture] = renderer?.modelMasks.filter { $0.key == "depth" } ?? [:]
                 if let device = renderer?.gpu.device {
                     for (name, mask) in set.masks { textures[name] = mask.texture(on: device, label: "model mask, \(name)") }
                 }
@@ -483,8 +489,8 @@ final class EditorModel {
     /// Tap to focus is waiting for a tap on the photo.
     var pickingFocus = false
 
-    /// The edit has a lens blur or haze by distance.
-    var usesDepth: Bool { recipe.lensBlur != nil || recipe.haze != 0 }
+    /// The edit has a lens blur or haze by distance, or a depth layer among its masks.
+    var usesDepth: Bool { recipe.lensBlur != nil || recipe.haze != 0 || recipe.masks.contains { $0.mask == "depth" } }
 
     var hasDepth: Bool { if case .read = depthState { true } else { false } }
 
@@ -503,6 +509,10 @@ final class EditorModel {
             if let read {
                 depthMap = read.0
                 renderer?.depth = read.0
+                // A depth layer's mask: the map at eight bits, as the server's depth mask.
+                let mask = ModelMask(depth: read.0)
+                modelMasks["depth"] = mask
+                if let device = renderer?.gpu.device { renderer?.modelMasks["depth"] = mask.texture(on: device, label: "model mask, depth") }
                 depthState = .read(source: read.1)
                 if loupeOn { refreshLoupe() }
             } else {
@@ -517,6 +527,8 @@ final class EditorModel {
         depthTask = nil
         depthMap = nil
         renderer?.depth = nil
+        modelMasks["depth"] = nil
+        renderer?.modelMasks["depth"] = nil
         depthState = .notRead
         pickingFocus = false
     }
@@ -625,7 +637,7 @@ final class EditorModel {
         if needs.contains(where: { if case .stock = $0 { true } else { false } }) { recipe.monochrome?.film = "panchromatic" }
         let labels = Set(needs.compactMap { if case .server(let l) = $0 { l } else { nil } })
         if !labels.isEmpty, var photo = serverPhoto, let head = edit?.history.head, let tree = photo.trees[head] {
-            photo.trees[head] = tree.without(labels)
+            photo.trees[head] = tree.without(labels, depth: hasDepth)
             serverPhoto = photo
             commit()
             saveToServer(checkpoint: false)

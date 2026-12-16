@@ -263,6 +263,9 @@ public struct ServerEdit: Codable, Equatable, Sendable {
         o["edge"] = m.edge.map {
             .object(set(was?["edge"], ["width": .number($0.width), "feather": .number($0.feather), "shift": .number($0.shift)]))
         }
+        o["range"] = m.range.map {
+            .object(set(was?["range"], ["from": .number($0.from), "to": .number($0.to), "feather": .number($0.feather)]))
+        }
         // A mixer that moves nothing is left out, as the server leaves it.
         if m.mixer.isZero {
             o["mixer"] = nil
@@ -348,6 +351,9 @@ public struct ServerEdit: Codable, Equatable, Sendable {
         }
         if let e = v["edge"], !e.isNull {
             m.edge = MaskEdge(width: e["width"]?.number ?? 20, feather: e["feather"]?.number ?? 100, shift: e["shift"]?.number ?? 0)
+        }
+        if let r = v["range"], !r.isNull {
+            m.range = MaskRange(from: r["from"]?.number ?? 0, to: r["to"]?.number ?? 100, feather: r["feather"]?.number ?? 0)
         }
         func point(_ p: JSONValue?, _ fallback: [Double]) -> [Double] {
             let a = p?.array?.compactMap(\.number) ?? []
@@ -545,12 +551,15 @@ public struct ServerEdit: Codable, Equatable, Sendable {
 
     /// The masks a layer can be on that the phone renders on a server's photo: drawn, picked, or the subject, which
     /// Vision finds in any picture. The phone's sky, skin and hair come from the iPhone's own mattes, which a proxy
-    /// from the server doesn't carry.
+    /// from the server doesn't carry; depth from the photo's own depth map, where it has one (`phoneMasks(depth:)`).
     static let phoneMasks: Set<String> = ["brush", "gradient", "color", "subject"]
+
+    static func phoneMasks(depth: Bool) -> Set<String> { depth ? phoneMasks.union(["depth"]) : phoneMasks }
 
     /// This edit with what `missing` names taken out (the web's `EditParams::without`): what "Edit without" saves, as
     /// a new version, so the photo shows as it then is. Everything else is kept as it was.
-    public func without(_ labels: Set<String>) -> ServerEdit {
+    /// `depth`: whether the photo has a depth map, as `missing` was given it.
+    public func without(_ labels: Set<String>, depth: Bool = false) -> ServerEdit {
         var t = tree
         func drop(_ key: String) { t[key] = nil }
         if labels.contains("Lens") { drop("lens") }
@@ -564,7 +573,7 @@ public struct ServerEdit: Codable, Equatable, Sendable {
         }
         if var layers = t["masks"]?.array {
             if labels.contains("Masks from models") {
-                layers = layers.filter { Self.phoneMasks.contains($0["mask"]?.string ?? "") }.map { l in
+                layers = layers.filter { Self.phoneMasks(depth: depth).contains($0["mask"]?.string ?? "") }.map { l in
                     guard var o = l.object, var c = o["color"]?.object, c["within"] != nil else { return l }
                     c["within"] = nil
                     o["color"] = .object(c)
@@ -613,15 +622,14 @@ public struct ServerEdit: Codable, Equatable, Sendable {
         if !depth { on("lensBlur", "Lens blur") }
         on("cameraProfile", "Camera profile")
         if !depth, nonZero(t["haze"]) { out.append("Haze") }
-        // Masks: the brush, gradients, colour ranges and the subject (`phoneMasks`) render here, with a layer's curve,
-        // mixer, detail and edge; the server's other models' masks and a layer's range, not yet.
+        // Masks: the brush, gradients, colour ranges, the subject and, with the photo's map, depth (`phoneMasks`)
+        // render here, with a layer's curve, mixer, detail, edge and band; the server's other models' masks, not yet.
         let layers = t["masks"]?.array ?? []
         func any(_ test: (JSONValue) -> Bool) -> Bool { layers.contains(where: test) }
         func set(_ v: JSONValue?) -> Bool { v.map { !$0.isNull } ?? false }
-        if any({ l in !Self.phoneMasks.contains(l["mask"]?.string ?? "") || set(l["color"]?["within"]) }) {
+        if any({ l in !Self.phoneMasks(depth: depth).contains(l["mask"]?.string ?? "") || set(l["color"]?["within"]) }) {
             out.append("Masks from models")
         }
-        if any({ set($0["range"]) }) { out.append("Mask range") }
         let colourStock = (t["film"]?.object?["stock"]?.string).map { !$0.isEmpty } ?? false
         let stockAbsent = stock.map { id in stocks.map { !$0.contains(id) } ?? false } ?? false
         if colourStock || stockAbsent { out.append("Film stock") }

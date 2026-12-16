@@ -173,7 +173,11 @@ public final class MaskKernel {
             }
             let model = layer.renders(models: named) && !layer.renders ? models[layer.mask] : nil
             encoder.setTexture(model ?? noModel, index: 2)
-            if model != nil { p.kind = 4 }
+            if model != nil {
+                p.kind = 4
+                // A band of the model's mask (a depth layer's distance): low, high, feather, and 1 for "applied".
+                if let r = layer.range?.uniform { p.shape = SIMD4(Float(r.x), Float(r.y), Float(r.z), 1) }
+            }
             if layer.renders {
                 if layer.mask == MaskLayer.gradientKind, let g = layer.gradient {
                     let px = g.pixels(width: size.width, height: size.height)

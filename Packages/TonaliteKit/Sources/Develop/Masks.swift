@@ -60,6 +60,9 @@ public struct MaskLayer: Codable, Sendable, Hashable {
     /// The mask's edge blurred and thresholded again (`MaskEdge`), after the shape, the colours and the strokes; nil
     /// is the edge as made.
     public var edge: MaskEdge?
+    /// Only where a model's mask lies in this band (`MaskRange`): a band of distance, for a depth layer; nil is the
+    /// mask as it is. Before the strokes, so painting still adds to or takes from what the band selects.
+    public var range: MaskRange?
 
     public static let brush = "brush"
     public static let gradientKind = "gradient"
@@ -110,10 +113,10 @@ public struct MaskLayer: Codable, Sendable, Hashable {
     /// The masks models make (the web's `MASK_NAMES`, in its order): a layer on one renders where the photo has it.
     public static let modelNames = ["subject", "skin", "face-skin", "body-skin", "hair", "clothes", "depth", "sky"]
 
-    /// Whether this version renders it, with the photo's model masks named `models`. Not a depth layer: its band of
-    /// distance (`range`) is not here yet.
+    /// Whether this version renders it, with the photo's model masks named `models` (a depth layer's is the photo's
+    /// depth map, `ModelMask(depth:)`).
     public func renders(models: Set<String>) -> Bool {
-        renders || (mask != "depth" && Self.modelNames.contains(mask) && models.contains(mask))
+        renders || (Self.modelNames.contains(mask) && models.contains(mask))
     }
 
     /// "Brush", "Not linear gradient", … as the web names a layer (`MasksPanel`'s `label`), less the number.
@@ -185,7 +188,7 @@ public struct MaskLayer: Codable, Sendable, Hashable {
 
     enum CodingKeys: String, CodingKey {
         case mask, invert, amount, exposure, contrast, saturation, temperature, tint, whites, blacks, sharpness, noise
-        case curve, mixer, gradient, color, strokes, edge
+        case curve, mixer, gradient, color, strokes, edge, range
     }
 
     public init(from decoder: Decoder) throws {
@@ -208,6 +211,33 @@ public struct MaskLayer: Codable, Sendable, Hashable {
         color = try c.decodeIfPresent(ColorRange.self, forKey: .color)
         strokes = try c.decodeIfPresent([Stroke].self, forKey: .strokes) ?? []
         edge = try c.decodeIfPresent(MaskEdge.self, forKey: .edge)
+        range = try c.decodeIfPresent(MaskRange.self, forKey: .range)
+    }
+}
+
+/// A band of a model's mask (Tonalité's `MaskRange`, crates/color/src/params.rs, and `in_range` in
+/// shaders/client/brush_composite.wgsl): 1 between `from` and `to` (0…100 of the mask; for depth, 0 the farthest and
+/// 100 the nearest, either order), fading to 0 over `feather` beyond each end.
+public struct MaskRange: Codable, Sendable, Hashable {
+    public var from: Double
+    public var to: Double
+    public var feather: Double
+
+    public init(from: Double, to: Double, feather: Double) {
+        (self.from, self.to, self.feather) = (from, to, feather)
+    }
+
+    /// The band as the shader takes it (`MaskRange::uniform`): low and high ends and the feather, 0…1.
+    public var uniform: SIMD3<Double> {
+        let a = min(max(from, 0), 100), b = min(max(to, 0), 100)
+        return SIMD3(min(a, b) / 100, max(a, b) / 100, min(max(feather, 0), 100) / 100)
+    }
+
+    /// How much of the mask's value `v` (0…1) the band keeps.
+    public func weight(_ v: Double) -> Double {
+        let u = uniform
+        let f = max(u.z, 1e-4)
+        return smoothstep(u.x - f, u.x, v) * (1 - smoothstep(u.y, u.y + f, v))
     }
 }
 
@@ -634,6 +664,7 @@ public enum MaskRaster {
                     b = range.weight(ColorRange.lch(colour(x, y)))
                 } else if onModel, let model {
                     b = min(max(model.sample(at: SIMD2(q.x / Double(width), q.y / Double(height))), 0), 1)
+                    if let range = layer.range { b = range.weight(b) }
                 }
                 for s in strokes {
                     let c = Stroke.coverage(s.px, at: q)
@@ -673,6 +704,14 @@ public struct ModelMask: Sendable, Equatable {
     public init(width: Int, height: Int, values: [UInt8]) {
         precondition(values.count == width * height, "a model mask has a value a pixel")
         (self.width, self.height, self.values) = (width, height, values)
+    }
+
+    /// A depth layer's mask: the photo's depth map (`DepthMap`), nearness at eight bits, 255 the nearest, as the
+    /// server's depth mask is.
+    public init(depth: DepthMap) {
+        self.init(width: depth.width, height: depth.height, values: depth.nearness.map {
+            UInt8((min(max(Double($0), 0), 1) * 255).rounded())
+        })
     }
 
     /// The mask at a point of the frame, as fractions of its width and height: bilinear between the texels' centres,

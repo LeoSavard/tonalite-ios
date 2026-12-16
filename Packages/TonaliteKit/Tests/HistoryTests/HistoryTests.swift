@@ -199,6 +199,12 @@ struct HistoryTests {
         #expect(step { $0.edge?.feather = 40 } == "Gradient edge feather 40 %")
         #expect(step { $0.edge?.shift = -25 } == "Gradient edge shift 25 in")
         #expect(step { $0.edge?.shift = 10 } == "Gradient edge shift 10 out")
+        // A depth layer's band, by its sliders' names.
+        var depth = EditRecipe()
+        depth.masks = [MaskLayer(mask: "depth")]
+        var banded = depth
+        banded.masks[0].range = MaskRange(from: 50, to: 100, feather: 15)
+        #expect(Setting.summary(from: depth, to: banded) == "Depth far edge 50")
         #expect(Setting.changed(from: EditRecipe(), to: before) == ["masks"])
     }
 

@@ -316,7 +316,8 @@ struct MasksTests {
         let model = ModelMask(width: 2, height: 1, values: [0, 255])
         let layer = MaskLayer(mask: "subject")
         #expect(!layer.renders && !layer.renders(models: []) && layer.renders(models: ["subject"]))
-        #expect(!MaskLayer(mask: "depth").renders(models: ["depth"]))
+        // A depth layer is one too: its mask is the photo's depth map (`ModelMask(depth:)`).
+        #expect(MaskLayer(mask: "depth").renders(models: ["depth"]))
         let m = MaskRaster.render(layer, width: 4, height: 1, model: model)
         #expect(m == [0, 0.25, 0.75, 1])
         #expect(MaskRaster.render(layer, width: 4, height: 1) == [0, 0, 0, 0])

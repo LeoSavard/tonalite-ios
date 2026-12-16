@@ -3,7 +3,8 @@
 // The Masks tool (tonality-editor, web/src/lib/ui/MasksPanel.svelte): layers, each a mask (painted with the brush,
 // drawn as a gradient or picked by colour, or made by a model: web/src/lib/modules/masks/Notice.svelte) and the
 // light and colour it adds where it is. Not here yet, from the web: the masks only the server's models make (face and
-// body skin, clothes, depth, any camera's sky), a colour range kept to skin and Refine edges (docs/PORT.md).
+// body skin, clothes, any camera's sky; depth is the photo's own map), a colour range kept to skin and Refine edges
+// (docs/PORT.md).
 
 import Develop
 import SwiftUI
@@ -105,6 +106,9 @@ struct MasksPanel: View {
                             .font(.footnote)
                     }
                 }
+                if case .read(let source) = model.depthState {
+                    Caption(text: source == "lidar" ? "Depth from the LiDAR scanner." : "Depth from the Portrait.")
+                }
             }
             .padding(.bottom, 6)
         }
@@ -164,6 +168,7 @@ struct MasksPanel: View {
             edge
             if let g = layer.gradient, layer.mask == MaskLayer.gradientKind { shape(g) }
             if layer.mask == MaskLayer.colorKind { colours(layer.color ?? ColorRange()) }
+            if layer.mask == "depth" { distance }
             brush
             SectionLabel(text: "Light")
             ToneSlider(
@@ -275,6 +280,26 @@ struct MasksPanel: View {
                 Caption(text: "Width is how far the edge reaches; Feather how soft it is across that width; Shift moves it inward or outward.")
                     .padding(.top, 4)
             }
+        }
+
+        /// A depth layer's band of distance (the web's masks module LayerControls.svelte): Near edge, Far edge and
+        /// Feather. No band is the map as it is, nearness all through.
+        @ViewBuilder private var distance: some View {
+            let r = layer.range ?? MaskRange(from: 0, to: 100, feather: 0)
+            let set = { (change: @escaping (inout MaskRange, Double) -> Void) in
+                { (v: Double) in model.setMask(i) { var next = $0.range ?? r; change(&next, v); $0.range = next } }
+            }
+            SectionLabel(text: "Distance")
+            Caption(text: "0 is the farthest part of the photo, 100 the nearest. Show the mask to see the band.")
+            ToneSlider(
+                label: "Near edge", accessibilityName: "Depth near edge", value: Binding(get: { r.to }, set: set { $0.to = $1 }),
+                range: 0...100, defaultValue: 100, format: { "\(Int($0.rounded()))" }, onCommit: model.commit)
+            ToneSlider(
+                label: "Far edge", accessibilityName: "Depth far edge", value: Binding(get: { r.from }, set: set { $0.from = $1 }),
+                range: 0...100, defaultValue: 50, format: { "\(Int($0.rounded()))" }, onCommit: model.commit)
+            ToneSlider(
+                label: "Feather", accessibilityName: "Depth feather", value: Binding(get: { r.feather }, set: set { $0.feather = $1 }),
+                range: 0...50, defaultValue: 15, format: { "\(Int($0.rounded()))" }, onCommit: model.commit)
         }
 
         @ViewBuilder private func shape(_ g: MaskGradient) -> some View {

@@ -454,6 +454,10 @@ func maskDifferences(from: [MaskLayer], to: [MaskLayer]) -> [Setting.Difference]
         ("edge width", { $0.edge?.width ?? 0 }, { plain($0) }),
         ("edge feather", { $0.edge?.feather ?? 100 }, { "\(plain($0)) %" }),
         ("edge shift", { $0.edge?.shift ?? 0 }, { v in v < 0 ? "\(plain(-v)) in" : v > 0 ? "\(plain(v)) out" : "0" }),
+        // Nor for a depth layer's band; these are its sliders' names.
+        ("near edge", { $0.range?.to ?? 100 }, { plain($0) }),
+        ("far edge", { $0.range?.from ?? 0 }, { plain($0) }),
+        ("distance feather", { $0.range?.feather ?? 0 }, { plain($0) }),
     ]
     // A layer's curve less Highlights' and Shadows' points, which have their own words (the web's `layerCurve`).
     func ownCurve(_ m: MaskLayer) -> [CurvePoint] { m.curve.filter { !MaskLayer.isAnchor($0.x) } }

@@ -377,3 +377,27 @@ private let serversEdit = """
     #expect(json.contains(#""lensBlur":{"amount":30,"focus":80,"range":10}"#) && json.contains(#""haze":12"#))
     #expect(ServerEdit(fresh).recipe.lensBlur == fresh.lensBlur)
 }
+
+/// A depth layer and its band of distance: read and written as the server's `range`, rendered where the photo has a
+/// depth map, missing ("Masks from models") where it has none.
+@Test func aDepthLayersBandGoesBothWays() throws {
+    let e = try ServerEdit.decoded(Data("""
+    {"processVersion":12,"masks":[
+     {"mask":"depth","invert":false,"amount":100,"exposure":-0.7,"contrast":0,"saturation":0,"temperature":0,"tint":0,
+      "range":{"from":20,"to":60,"feather":15}},
+     {"mask":"brush","invert":false,"amount":100,"exposure":0.3,"contrast":0,"saturation":0,"temperature":0,"tint":0}]}
+    """.utf8))
+    #expect(e.recipe.masks[0].range == MaskRange(from: 20, to: 60, feather: 15) && e.recipe.masks[1].range == nil)
+    #expect(e.missing(depth: false) == ["Masks from models"])
+    #expect(e.missing(depth: true).isEmpty)
+    // Without the photo's map, "Edit without" drops the depth layer; with it, nothing.
+    #expect(e.without(["Masks from models"]).tree["masks"]?.array?.count == 1)
+    #expect(e.without(["Masks from models"], depth: true).tree["masks"]?.array?.count == 2)
+    var r = e.recipe
+    r.masks[0].range?.to = 80
+    r.masks[1].range = nil
+    let back = ServerEdit(r, over: e)
+    #expect(back.tree["masks"]?.array?[0]["range"] == .object(["from": .number(20), "to": .number(80), "feather": .number(15)]))
+    #expect(back.tree["masks"]?.array?[1]["range"] == nil)
+    #expect(try ServerEdit.decoded(back.json()).recipe.masks == r.masks)
+}
