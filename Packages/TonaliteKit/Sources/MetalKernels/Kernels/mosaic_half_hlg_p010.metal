@@ -1,19 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
-// Part of Tonalité NLE, by LeoSavard on GitHub: translated by naga from `ios/mosaic_half_hlg.wgsl` and the files it requires
-// (crates/nle-shaders, `nle-msl`); do not edit. Their notices follow, and hold for this translation.
+// Part of Tonalité, by LeoSavard on GitHub: translated by naga from `ios/mosaic_half_hlg.wgsl` and the files it requires
+// (crates/capture-shaders, `tonality-capture-msl`); do not edit. Their notices follow, and hold for this translation.
 //
 // ---- uniforms/half_params.wgsl
 // SPDX-License-Identifier: Apache-2.0
-// Part of Tonalité NLE, by LeoSavard on GitHub.
+// Part of Tonalité, by LeoSavard on GitHub: https://github.com/LeoSavard/tonality-editor
 //
 // ---- uniforms/mosaic_params.wgsl
 // SPDX-License-Identifier: Apache-2.0
-// Part of Tonalité NLE, by LeoSavard on GitHub.
+// Part of Tonalité, by LeoSavard on GitHub: https://github.com/LeoSavard/tonality-editor
 //
 // ---- ios/mosaic_curve.wgsl
 // SPDX-License-Identifier: Apache-2.0
-// Part of Tonalité NLE, by LeoSavard on GitHub.
-// Capture now, develop later (docs/research/OPEN-GATE.md, "The mosaic, recorded"): a linear sensel ↔ a 10-bit code,
+// Part of Tonalité, by LeoSavard on GitHub: https://github.com/LeoSavard/tonality-editor
+// Capture now, develop later (tonality-nle's docs/research/OPEN-GATE.md, "The mosaic, recorded"): a linear sensel ↔ a 10-bit code,
 // 12 bits in 10, through the square root of (sensel − zero). With black − zero = r / a for the sensor's noise
 // (variance r + a × (sensel − black)), it is the noise's generalised Anscombe transform: every code is the same
 // fraction of the noise from black to white, so neither the 10-bit rounding nor the codec's loss falls more on the
@@ -22,12 +22,12 @@
 //
 // ---- ios/mosaic_blocks.wgsl
 // SPDX-License-Identifier: Apache-2.0
-// Part of Tonalité NLE, by LeoSavard on GitHub.
+// Part of Tonalité, by LeoSavard on GitHub: https://github.com/LeoSavard/tonality-editor
 //
 // ---- raw/half.wgsl
 // SPDX-License-Identifier: Apache-2.0
-// Part of Tonalité NLE, by LeoSavard on GitHub.
-// The half-size develop (docs/research/OPEN-GATE.md, "Half size, no demosaic"): one pixel of the picture for each
+// Part of Tonalité, by LeoSavard on GitHub: https://github.com/LeoSavard/tonality-editor
+// The half-size develop (tonality-nle's docs/research/OPEN-GATE.md, "Half size, no demosaic"): one pixel of the picture for each
 // 2 × 2 block of a Bayer mosaic. A block holds a red, a blue and two greens of its own, so no colour is
 // interpolated across the picture and RCD, half of the full develop's time, does not run. 4224 × 3024 gives
 // 2112 × 1512.
@@ -47,16 +47,16 @@
 //
 // ---- video/hlg.wgsl
 // SPDX-License-Identifier: Apache-2.0
-// Part of Tonalité NLE, by LeoSavard on GitHub.
+// Part of Tonalité, by LeoSavard on GitHub: https://github.com/LeoSavard/tonality-editor
 // HLG (ITU-R BT.2100) and BT.2020 Y′CbCr in 10 bits, narrow range: the signal an iPhone records and plays.
 //
 // ---- video/hlg_block.wgsl
 // SPDX-License-Identifier: Apache-2.0
-// Part of Tonalité NLE, by LeoSavard on GitHub.
+// Part of Tonalité, by LeoSavard on GitHub: https://github.com/LeoSavard/tonality-editor
 //
 // ---- ios/mosaic_half_hlg.wgsl
 // SPDX-License-Identifier: Apache-2.0
-// Part of Tonalité NLE, by LeoSavard on GitHub.
+// Part of Tonalité, by LeoSavard on GitHub: https://github.com/LeoSavard/tonality-editor
 // language: metal3.0
 #include <metal_stdlib>
 #include <simd/simd.h>

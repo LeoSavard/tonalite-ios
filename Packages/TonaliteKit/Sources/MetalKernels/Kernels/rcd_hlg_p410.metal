@@ -1,19 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0 AND BSD-2-Clause
-// Part of Tonalité NLE, by LeoSavard on GitHub: translated by naga from `ios/rcd_hlg_biplanar.wgsl` and the files it requires
-// (crates/nle-shaders, `nle-msl`), with CHROMA = 2; do not edit. Their notices follow, and hold for this translation.
+// Part of Tonalité, by LeoSavard on GitHub: translated by naga from `ios/rcd_hlg_biplanar.wgsl` and the files it requires
+// (crates/capture-shaders, `tonality-capture-msl`), with CHROMA = 2; do not edit. Their notices follow, and hold for this translation.
 //
 // ---- uniforms/output_params.wgsl
 // SPDX-License-Identifier: Apache-2.0
-// Part of Tonalité NLE, by LeoSavard on GitHub.
+// Part of Tonalité, by LeoSavard on GitHub: https://github.com/LeoSavard/tonality-editor
 //
 // ---- video/hlg.wgsl
 // SPDX-License-Identifier: Apache-2.0
-// Part of Tonalité NLE, by LeoSavard on GitHub.
+// Part of Tonalité, by LeoSavard on GitHub: https://github.com/LeoSavard/tonality-editor
 // HLG (ITU-R BT.2100) and BT.2020 Y′CbCr in 10 bits, narrow range: the signal an iPhone records and plays.
 //
 // ---- video/hlg_block.wgsl
 // SPDX-License-Identifier: Apache-2.0
-// Part of Tonalité NLE, by LeoSavard on GitHub.
+// Part of Tonalité, by LeoSavard on GitHub: https://github.com/LeoSavard/tonality-editor
 //
 // ---- uniforms/ingest_params.wgsl
 // SPDX-License-Identifier: Apache-2.0
@@ -70,7 +70,7 @@
 //
 // ---- ios/rcd_hlg_biplanar.wgsl
 // SPDX-License-Identifier: Apache-2.0
-// Part of Tonalité NLE, by LeoSavard on GitHub.
+// Part of Tonalité, by LeoSavard on GitHub: https://github.com/LeoSavard/tonality-editor
 // language: metal3.0
 #include <metal_stdlib>
 #include <simd/simd.h>

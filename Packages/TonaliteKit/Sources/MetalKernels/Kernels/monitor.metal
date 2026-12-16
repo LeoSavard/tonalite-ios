@@ -1,34 +1,34 @@
 // SPDX-License-Identifier: Apache-2.0
-// Part of Tonalité NLE, by LeoSavard on GitHub: translated by naga from `ios/monitor.wgsl` and the files it requires
-// (crates/nle-shaders, `nle-msl`); do not edit. Their notices follow, and hold for this translation.
+// Part of Tonalité, by LeoSavard on GitHub: translated by naga from `ios/monitor.wgsl` and the files it requires
+// (crates/capture-shaders, `tonality-capture-msl`); do not edit. Their notices follow, and hold for this translation.
 //
 // ---- uniforms/monitor_params.wgsl
 // SPDX-License-Identifier: Apache-2.0
-// Part of Tonalité NLE, by LeoSavard on GitHub.
+// Part of Tonalité, by LeoSavard on GitHub: https://github.com/LeoSavard/tonality-editor
 //
 // ---- raw/btp2.wgsl
 // SPDX-License-Identifier: Apache-2.0
-// Part of Tonalité NLE, by LeoSavard on GitHub.
+// Part of Tonalité, by LeoSavard on GitHub: https://github.com/LeoSavard/tonality-editor
 // The iPhone's 'btp2' Bayer frames (`kCVPixelFormatType_96VersatileBayerPacked12`), as measured on the owner's
-// iPhone 17 Pro and confirmed against Apple's ProRes RAW encoder (docs/research/OPEN-GATE.md, "The frames:
+// iPhone and confirmed against Apple's ProRes RAW encoder (tonality-nle's docs/research/OPEN-GATE.md, "The frames:
 // format"): 12-bit sensels, two in three bytes — the first's bits 11–4, the second's bits 11–4, then their bits
 // 3–0, the first's in the low half — so a group of eight sensels in three little-endian 32-bit words.
 //
 // ---- video/hlg.wgsl
 // SPDX-License-Identifier: Apache-2.0
-// Part of Tonalité NLE, by LeoSavard on GitHub.
+// Part of Tonalité, by LeoSavard on GitHub: https://github.com/LeoSavard/tonality-editor
 // HLG (ITU-R BT.2100) and BT.2020 Y′CbCr in 10 bits, narrow range: the signal an iPhone records and plays.
 //
 // ---- video/waveform.wgsl
 // SPDX-License-Identifier: Apache-2.0
-// Part of Tonalité NLE, by LeoSavard on GitHub.
+// Part of Tonalité, by LeoSavard on GitHub: https://github.com/LeoSavard/tonality-editor
 // Waveforms: for each column of a picture, how many of its pixels sit at each signal level, in four channels (R′,
 // G′, B′, then Y′). ios/preview.wgsl counts them into an array of `WAVE_BINS` counters, ios/waveform.wgsl draws
 // them; the array is laid out channel by channel, then level by level (0 at the bottom), then column by column.
 //
 // ---- ios/monitor.wgsl
 // SPDX-License-Identifier: Apache-2.0
-// Part of Tonalité NLE, by LeoSavard on GitHub.
+// Part of Tonalité, by LeoSavard on GitHub: https://github.com/LeoSavard/tonality-editor
 // language: metal3.0
 #include <metal_stdlib>
 #include <simd/simd.h>

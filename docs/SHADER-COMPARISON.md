@@ -9,9 +9,10 @@ separate test app is not needed for now. So the test runs in this app, on photo 
 
 - **The hand-written side.** `Render/Shaders/Develop.metal`, one compute pass, from `DevelopParameters` (Develop's
   translation of the editor's params).
-- **The generator.** Tonalité NLE's `crates/nle-shaders` (`nle-msl`) translates WGSL to MSL with naga 30.0.1, as wgpu
-  does. It already makes the camera's twenty-nine kernels (`MetalKernels`). docs/ONE-SERVER.md step 3 moves it into
-  tonality-editor as `tonality-msl`; it is not there yet.
+- **The generator.** tonality-editor's `crates/capture-shaders` (`tonality-capture-msl`, once Tonalité NLE's `nle-msl`;
+  `dev/sync-kernels` runs it) translates WGSL to MSL with naga 30.0.1, as wgpu
+  does. It makes the camera's fifty-seven kernels (`MetalKernels`); docs/ONE-SERVER.md step 3 moved it into
+  tonality-editor (`video-prores-raw`).
 - **The web's develop.** tonality-editor's `shaders/client/develop.wgsl`: a full-screen fragment pass over twenty-one
   `develop/` files, its parameters one uniform block (`shaders/uniforms/develop_params.wgsl`, made from the
   `DevelopParams` struct in `crates/color/src/params.rs`, which also fills it from a recipe), with the tone and black

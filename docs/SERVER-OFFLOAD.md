@@ -287,11 +287,10 @@ fill included. The server found the same four sites (with its own copies, `shade
 engine's `shaders/ingest/rcd_rb_green.wgsl`) and fixed them in tonality-editor `video-prores-raw` 1fcf1ee, its
 arrays zero-initialised by declaration, byte-identical before and after on NVIDIA and on lavapipe.
 
-**Where the phone's kernels come from now.** nle-msl from tonality-nle `opengate-two-tracks` de6cb50, its
-`third_party/tonality` at 8b5eebc with `ingest/common.wgsl`, `ingest/hilite_writeback.wgsl` and
-`ingest/rcd_rb_at_g.wgsl` taken from tonality-editor 1fcf1ee (their copies at 8b5eebc were those files before
-48f900a and 1fcf1ee, byte for byte). Moving tonality-nle's submodule to them is the owner's call; until then,
-regenerating from tonality-nle as it stands drops the fixes.
+**Where the phone's kernels come from now.** tonality-editor itself: `dev/sync-kernels <checkout>` runs its
+`tonality-capture-msl` (crates/capture-shaders, the generator that was tonality-nle's `nle-msl`) and records the commit
+in `dev/kernels-source` (1fcf1ee, `video-prores-raw`, on 2026-12-16). Its kernels are nle-msl's in every line of code;
+only the two comment lines naming the generator differ. tonality-nle and its submodule are no longer needed for them.
 
 ## The heavy work with no route yet
 

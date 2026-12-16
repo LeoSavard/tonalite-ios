@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-// Part of Tonalité NLE, by LeoSavard on GitHub: translated by naga from `ingest/normalize.wgsl` and the files it requires
-// (crates/nle-shaders, `nle-msl`); do not edit. Their notices follow, and hold for this translation.
+// Part of Tonalité, by LeoSavard on GitHub: translated by naga from `ingest/normalize.wgsl` and the files it requires
+// (crates/capture-shaders, `tonality-capture-msl`); do not edit. Their notices follow, and hold for this translation.
 //
 // ---- uniforms/ingest_params.wgsl
 // SPDX-License-Identifier: Apache-2.0

@@ -4,8 +4,8 @@
 // Plain-Swift modules (ColorScience, Develop, Masks, History, Match, Server, Still, Stitch, Cut, Evidence, evidence-check) build on Linux too. Render (Metal), Decode (Core
 // Image) and Library (PhotoKit) need Apple platforms; on Linux their sources compile to nothing (docs/CI.md).
 // The camera's libraries (MetalKernels, RawIngest, Video, Capture, take-develop) came from Tonalité NLE's NLEKit with
-// their history (docs/ONE-APP.md). Their kernels are Tonalité's WGSL translated by naga (tonality-nle's `nle-msl`, to
-// be tonality-editor's `tonality-msl`): Swift never writes their pixel operations. They build in the Swift 5 language
+// their history (docs/ONE-APP.md). Their kernels are Tonalité's WGSL translated by naga (tonality-editor's
+// `tonality-capture-msl`, run by dev/sync-kernels): Swift never writes their pixel operations. They build in the Swift 5 language
 // mode until they are moved to Swift 6, one by one.
 
 import PackageDescription

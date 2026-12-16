@@ -601,22 +601,24 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
         let whole = partOf?.whole ?? self
         var layers = DetailStrength.layers(recipe.masks, models: Set(whole.modelMasks.keys))
         var detail = recipe.detail ?? Detail()
-        func without(_ part: WritableKeyPath<DetailLayer, Double>) {
+        // By a flag, not a key path: a key path captured in the closure is a non-Sendable value Swift 6's region
+        // checking refuses in a whole-module (Release) build.
+        func without(noise: Bool) {
             layers = layers.map { layer in
                 guard var l = layer else { return nil }
-                l[keyPath: part] = 0
+                if noise { l.noise = 0 } else { l.sharpness = 0 }
                 return l.noise == 0 && l.sharpness == 0 ? nil : l
             }
         }
         if partOf == nil {
             detail.sharpenAmount = 0
-            without(\.sharpness)
+            without(noise: false)
         }
         if DetailStrength.most(detail, layers).denoises, noise == nil {
             measureNoise(of: image)
             detail.denoiseLuminance = 0
             detail.denoiseChroma = 0
-            without(\.noise)
+            without(noise: true)
         }
         guard !DetailStrength.most(detail, layers).isNoop, let detailed = detailedTexture(like: image) else { return source }
         var key = DetailKey(detail: detail, noise: noise, spots: recipe.spots)
