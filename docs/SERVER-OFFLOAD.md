@@ -258,6 +258,15 @@ average). tonality-nle's two tests (`the_full_size_of_one_colour_is_that_colour`
 pattern is right, and what the server saw belongs to its GPU, driver or backend (wgpu on Vulkan, or Mesa's software
 renderer) running the same WGSL; it is to be looked for there. The phone's own GPU has not run this test.
 
+**Found: NVIDIA's Vulkan driver (2026-12-16).** On the server (tonality-nle `opengate-two-tracks` de6cb50, its
+`third_party/tonality` at 8b5eebcd), `cargo test -p nle-develop --test develop the_full_size` fails on the hardware
+adapter, an NVIDIA GPU through Vulkan (one colour 8 codes off; full and half size 44.25 codes apart at worst, 12.27 on
+average), and passes with `NLE_GPU=software`, Mesa's lavapipe (0.75 codes at worst, 0.272 on average). The tiled RCD
+kernels are right on Metal and on lavapipe and wrong on that driver alone: most likely the workgroup memory and
+barriers in `rcd_tile_fill` racing there, rather than an indexing error. The phone and Metal are unaffected; so is the
+server's photo develop, which runs the engine's separate passes, not the tiles. The server's side looks for the cause;
+a WGSL change from it comes back to the phone's kernels, which share the code.
+
 ## The heavy work with no route yet
 
 What the phone computes that the server can't yet take. Each has a planned route, so the app can be ready for it.
