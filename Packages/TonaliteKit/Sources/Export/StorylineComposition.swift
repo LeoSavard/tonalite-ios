@@ -37,8 +37,10 @@ public struct StorylineComposition {
     /// The storyline of `project`, its clips found by key in `clips` and edited as `edits` says; `scale` shrinks the
     /// frame (for the screen). `turns`: quarter turns clockwise for a clip whose file doesn't say them itself (your
     /// server's proxy of a clip, stored on its side, and the turn its edit there gives it), on top of the file's own.
+    /// `gaps`: a clip not in `clips` (a shared timeline's, not on this device) is black and silent for its length, for a
+    /// preview; otherwise (an export) it is a failure naming it.
     public static func make(_ project: Project, clips: [String: URL], edits: [String: ClipEdit] = [:],
-                            turns: [String: Int] = [:], scale: Double = 1) async throws -> StorylineComposition {
+                            turns: [String: Int] = [:], scale: Double = 1, gaps: Bool = false) async throws -> StorylineComposition {
         guard !project.items.isEmpty else { throw Failure.empty }
         let composition = AVMutableComposition()
         guard let video = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid),
@@ -60,7 +62,17 @@ public struct StorylineComposition {
         }
         for item in project.items {
             let edit = edits[item.key] ?? ClipEdit()
-            guard let url = clips[item.key] else { throw Failure.noClip(item.key) }
+            guard let url = clips[item.key] else {
+                guard gaps else { throw Failure.noClip(item.key) }
+                let length = CMTime(seconds: item.duration, preferredTimescale: timescale)
+                video.insertEmptyTimeRange(CMTimeRange(start: cursor, duration: length))
+                audio.insertEmptyTimeRange(CMTimeRange(start: cursor, duration: length))
+                instructions.append(GradeInstruction(timeRange: CMTimeRange(start: cursor, duration: length), track: video.trackID,
+                                                     recipe: nil, colour: project.encoding.colour, gap: true))
+                levels.append((cursor, 1))
+                cursor = cursor + length
+                continue
+            }
             let asset = asset(url)
             guard let source = try await asset.loadTracks(withMediaType: .video).first else { throw Failure.noPicture(item.key) }
             let range = CMTimeRange(start: CMTime(seconds: item.inS, preferredTimescale: timescale),

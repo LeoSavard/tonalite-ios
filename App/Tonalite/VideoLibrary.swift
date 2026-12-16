@@ -228,19 +228,24 @@ final class VideoLibrary {
             return nil
         }
         projects.insert(p, at: 0)
+        TimelineSync.shared.changed(p.id)
         return p
     }
 
-    func save(_ project: Project) {
+    /// Kept here, and sent to your server a moment later (TimelineSync.swift), unless it came from there.
+    func save(_ project: Project, fromServer: Bool = false) {
         guard let saved = try? store.save(project) else { return problem = "The timeline could not be saved." }
         projects.removeAll { $0.id == saved.id }
         projects.insert(saved, at: 0)
+        if !fromServer { TimelineSync.shared.changed(saved.id) }
     }
 
-    func delete(_ id: String) {
+    /// Deleted here, and on your server unless it was deleted there.
+    func delete(_ id: String, fromServer: Bool = false) {
         do {
             try store.delete(id)
             projects.removeAll { $0.id == id }
+            if !fromServer { TimelineSync.shared.deleted(id) }
         } catch {
             problem = "The timeline could not be deleted: \(error.localizedDescription)"
         }

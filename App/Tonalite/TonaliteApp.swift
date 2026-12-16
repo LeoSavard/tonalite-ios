@@ -43,9 +43,18 @@ struct TonaliteApp: App {
                 // What the paired server offers, asked as the app opens and as it comes back: the screens that
                 // depend on it (Videos' From your server, the photo library, Takes' Send) waited for Settings →
                 // Your server → Check again before (the owner's report, 2026-12-16).
-                .task { await server.refreshIfStale() }
+                .task {
+                    await server.refreshIfStale()
+                    // Every timeline, both ways, with the server (TimelineSync.swift).
+                    await TimelineSync.shared.syncAll()
+                }
                 .onChange(of: phase) { _, now in
-                    if now == .active { Task { await server.refreshIfStale() } }
+                    if now == .active {
+                        Task {
+                            await server.refreshIfStale()
+                            await TimelineSync.shared.syncAll()
+                        }
+                    }
                 }
         }
     }

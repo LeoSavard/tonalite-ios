@@ -36,9 +36,12 @@ public final class GradeInstruction: NSObject, AVVideoCompositionInstructionProt
     /// The colour the frame is written in (the project's), and whether a clip of another shape fills the frame.
     public let colour: ColourSpace
     public let fill: Bool
+    /// A clip this device hasn't got, in a preview: black, with no source to wait for.
+    public let gap: Bool
 
     public init(timeRange: CMTimeRange, track: CMPersistentTrackID, recipe: EditRecipe?, transform: CGAffineTransform? = nil,
-                steady: Steadying? = nil, clipStart: Double = 0, colour: ColourSpace = .hlg, fill: Bool = false) {
+                steady: Steadying? = nil, clipStart: Double = 0, colour: ColourSpace = .hlg, fill: Bool = false, gap: Bool = false) {
+        self.gap = gap
         self.timeRange = timeRange
         self.track = track
         self.recipe = recipe
@@ -48,7 +51,7 @@ public final class GradeInstruction: NSObject, AVVideoCompositionInstructionProt
         self.colour = colour
         self.fill = fill
         // Every frame through the compositor, graded or not: it also fits the clip into the project's frame.
-        requiredSourceTrackIDs = [NSNumber(value: track)]
+        requiredSourceTrackIDs = gap ? [] : [NSNumber(value: track)]
         passthroughTrackID = kCMPersistentTrackID_Invalid
     }
 }
@@ -241,10 +244,36 @@ public final class GradeCompositor: NSObject, AVVideoCompositing, @unchecked Sen
 
     public func renderContextChanged(_ newRenderContext: AVVideoCompositionRenderContext) {}
 
+    /// A 10-bit video-range frame made black: luma at 64, chroma at 512, each in the high bits of 16.
+    static func black(_ buffer: CVPixelBuffer) {
+        CVPixelBufferLockBaseAddress(buffer, [])
+        defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
+        for plane in 0..<CVPixelBufferGetPlaneCount(buffer) {
+            guard let base = CVPixelBufferGetBaseAddressOfPlane(buffer, plane) else { continue }
+            let rows = CVPixelBufferGetHeightOfPlane(buffer, plane)
+            let bytesPerRow = CVPixelBufferGetBytesPerRowOfPlane(buffer, plane)
+            let value: UInt16 = plane == 0 ? 64 << 6 : 512 << 6
+            let words = bytesPerRow / 2
+            for y in 0..<rows {
+                let row = (base + y * bytesPerRow).assumingMemoryBound(to: UInt16.self)
+                for x in 0..<words { row[x] = value }
+            }
+        }
+    }
+
     public func startRequest(_ request: AVAsynchronousVideoCompositionRequest) {
         queue.async { [self] in autoreleasepool {
             if cancelled {
                 request.finishCancelledRequest()
+                return
+            }
+            if let instruction = request.videoCompositionInstruction as? GradeInstruction, instruction.gap {
+                guard let out = request.renderContext.newPixelBuffer() else {
+                    request.finish(with: NSError(domain: "Tonalite.Grade", code: 2, userInfo: [NSLocalizedDescriptionKey: "no buffer"]))
+                    return
+                }
+                Self.black(out)
+                request.finish(withComposedVideoFrame: out)
                 return
             }
             guard let instruction = request.videoCompositionInstruction as? GradeInstruction,

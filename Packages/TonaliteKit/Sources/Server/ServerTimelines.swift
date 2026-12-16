@@ -93,11 +93,12 @@ extension ServerClient {
         return try await decode(send(request))
     }
 
-    /// A timeline, the version it is, and the clips it names that the server holds, by key.
-    public func timeline(server: URL, token: String, id: String) async throws -> (state: ServerTimelineState, clips: [String: ServerClip]) {
-        struct Answer: Decodable { let timeline: JSONValue, head: String, clips: [String: ServerClip]? }
+    /// A timeline, the version it is, the clips it names that the server holds, by key, and the keys it names that the
+    /// server hasn't got (`missing`, 5d1d550).
+    public func timeline(server: URL, token: String, id: String) async throws -> (state: ServerTimelineState, clips: [String: ServerClip], missing: [String]) {
+        struct Answer: Decodable { let timeline: JSONValue, head: String, clips: [String: ServerClip]?, missing: [String]? }
         let a: Answer = try await decode(send(libraryRequest(server, "video/timelines/\(id)", token: token)))
-        return (ServerTimelineState(timeline: a.timeline, head: a.head), a.clips ?? [:])
+        return (ServerTimelineState(timeline: a.timeline, head: a.head), a.clips ?? [:], a.missing ?? [])
     }
 
     /// Saves `timeline` (its `id` the address's) from version `base`, in editing session `session`.

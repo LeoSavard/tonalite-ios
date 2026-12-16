@@ -104,7 +104,9 @@ final class VideoModel {
         let wasPlaying = playing
         do {
             await library.provideGradeFiles(project)
-            let s = try await StorylineComposition.make(project, clips: library.clips, edits: library.edits, turns: library.turns, scale: 0.5)
+            // A shared timeline's clip not on this iPhone plays as black and silence for its length.
+            let s = try await StorylineComposition.make(project, clips: library.clips, edits: library.edits, turns: library.turns,
+                                                        scale: 0.5, gaps: true)
             player.replaceCurrentItem(with: s.playerItem())
             await player.seek(to: CMTime(seconds: at, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
             if wasPlaying { player.play() }
@@ -190,6 +192,18 @@ final class VideoModel {
     func moveSound(_ j: Int, to atS: Double) {
         project.moveSound(j, to: atS)
         committed()
+    }
+
+    /// The timeline as it came from your server (changed on another device): shown, the selection kept where it
+    /// still names something.
+    func adoptFromServer(_ p: Project) {
+        project = p
+        switch selection {
+        case .item(let i) where !p.items.indices.contains(i): selection = nil
+        case .sound(let j) where !p.sounds.indices.contains(j): selection = nil
+        default: break
+        }
+        showSoon()
     }
 
     /// A run of changes done: saved, and the viewer shown again.
@@ -351,6 +365,9 @@ struct VideoEditorView: View {
     @State private var exportingOnServer = false
     @State private var server = YourServer.shared
     @State private var jobs = ServerJobs.shared
+    @State private var sync = TimelineSync.shared
+    @State private var resolving = false
+    @State private var showingMissing = false
     @State private var library = VideoLibrary.shared
     @State private var navigation = HomeNavigation.shared
     @Environment(\.dismiss) private var dismiss
@@ -364,11 +381,27 @@ struct VideoEditorView: View {
         VStack(spacing: 10) {
             viewer
             transport
-            // An export on your server, while it runs and when it ends.
+            // An export on your server, while it runs and when it ends; else where the timeline stands there.
             if let job = jobs.job(for: .timeline(project: model.project.id)), job.isActive || job.state == .failed {
                 Text(job.line).font(.footnote).foregroundStyle(job.state == .failed ? Color.warning : Color.fg2)
                     .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityIdentifier("video.serverJob")
+            } else if sync.conflicts[model.project.id] != nil {
+                Button { resolving = true } label: {
+                    Label("Changed on another device too: choose what to keep", systemImage: "arrow.triangle.branch")
+                        .font(.footnote).frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .buttonStyle(.plain).foregroundStyle(Color.warning)
+                .accessibilityIdentifier("video.conflict")
+            } else if let line = sync.line(for: model.project.id) {
+                Button { showingMissing = true } label: {
+                    Text(line).font(.footnote).foregroundStyle(Color.fg2)
+                        .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .buttonStyle(.plain)
+                .disabled(sync.missingClips(in: model.project.id).isEmpty)
+                .accessibilityHint("What isn’t on your server yet, and how it gets there")
+                .accessibilityIdentifier("video.sync")
             }
             tools
             TimelineTracks(model: model)
@@ -416,6 +449,33 @@ struct VideoEditorView: View {
         } message: { Text(model.problem ?? "") }
         .sheet(isPresented: $settings) {
             TimelineSettingsView(model: model)
+        }
+        .sheet(isPresented: $showingMissing) {
+            NavigationStack {
+                List(Array(sync.missingClips(in: model.project.id).enumerated()), id: \.offset) { _, m in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(m.name).foregroundStyle(Color.fg)
+                        Text(m.how).font(.caption).foregroundStyle(Color.fg2)
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+                .scrollContentBackground(.hidden)
+                .background(Color.ground)
+                .navigationTitle("Not on your server yet")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showingMissing = false } } }
+            }
+            .presentationDetents([.medium, .large])
+        }
+        .sheet(isPresented: $resolving) {
+            if let conflict = sync.conflicts[model.project.id] {
+                ConflictTimelineSheet(id: model.project.id, conflict: conflict)
+            }
+        }
+        // A change made on another device, come in: the page shows it, unless a trim is under way here.
+        .onChange(of: library.project(model.project.id)) { _, now in
+            guard let now, now != model.project else { return }
+            model.adoptFromServer(now)
         }
         .sheet(isPresented: $exportingOnServer) {
             ServerExportSheet(model: model)
@@ -678,4 +738,54 @@ struct ClipPicker: View {
 struct SharedFile: Identifiable {
     let url: URL
     var id: URL { url }
+}
+
+/// A timeline changed both here and on another device (TimelineSync's conflict): each setting changed both ways, the
+/// other device's or this iPhone's, then kept as the next version on your server.
+struct ConflictTimelineSheet: View {
+    let id: String
+    let conflict: ServerTimelineState.Conflict
+    @State private var theirs: Set<String> = []
+    @State private var saving = false
+    @Environment(\.dismiss) private var dismiss
+
+    private static let names = ["name": "Name", "size": "Frame size", "rate": "Frame rate", "items": "The storyline", "audio": "The sounds apart"]
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    ForEach(conflict.settings, id: \.path) { s in
+                        Picker(Self.names[s.path] ?? s.path, selection: Binding(
+                            get: { theirs.contains(s.path) },
+                            set: { if $0 { theirs.insert(s.path) } else { theirs.remove(s.path) } })) {
+                            Text("This iPhone’s").tag(false)
+                            Text("The other device’s").tag(true)
+                        }
+                        .accessibilityIdentifier("conflict.\(s.path)")
+                    }
+                } footer: {
+                    Text("These were changed here and on another device since this iPhone last saw the timeline. What you choose is kept on your server as the next version; both versions stay in its history.")
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background(Color.ground)
+            .navigationTitle("Changed in two places")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Later") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(saving ? "Keeping…" : "Keep") {
+                        saving = true
+                        Task {
+                            await TimelineSync.shared.resolve(id, theirs: theirs)
+                            dismiss()
+                        }
+                    }
+                    .disabled(saving)
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
 }

@@ -183,6 +183,7 @@ struct TimelineTracks: View {
         let w = max(CGFloat(it.duration) * pps, 6)
         let clip = library.clip(it.key)
         let edited = !library.edit(it.key).isEmpty
+        let notOnServer = TimelineSync.shared.missing(in: model.project.id).contains(it.key)
         return block(target, width: w, x: x) {
             ZStack(alignment: .topLeading) {
                 Color.raised
@@ -193,11 +194,17 @@ struct TimelineTracks: View {
                         .opacity(0.85)
                         .accessibilityHidden(true)
                 }
-                title(icon: "film", edited: edited, muted: it.soundApart, name: clip?.name ?? "A clip not on this iPhone")
+                title(icon: "film", edited: edited, muted: it.soundApart, name: clip?.name ?? Self.elsewhere(it.from))
+                if notOnServer && clip != nil {
+                    Image(systemName: "arrow.up.circle")
+                        .font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.warning)
+                        .padding(4).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                }
             }
         }
-        .accessibilityLabel("Clip \(i + 1), \(clip?.name ?? ""), \(VideoModel.time(it.duration))"
-                            + (edited ? ", its own settings changed" : "") + (it.soundApart ? ", its sound separated" : ""))
+        .accessibilityLabel("Clip \(i + 1), \(clip?.name ?? Self.elsewhere(it.from)), \(VideoModel.time(it.duration))"
+                            + (edited ? ", its own settings changed" : "") + (it.soundApart ? ", its sound separated" : "")
+                            + (notOnServer && clip != nil ? ", not on your server yet" : ""))
         .accessibilityIdentifier("video.item.\(i)")
         .accessibilityAction(named: "Start a tenth of a second later") { nudge(target, start: true, by: 0.1) }
         .accessibilityAction(named: "Start a tenth of a second earlier") { nudge(target, start: true, by: -0.1) }
@@ -221,7 +228,7 @@ struct TimelineTracks: View {
                     .frame(height: Self.lane - 18)
                     .offset(y: 16)
                     .clipped()
-                title(icon: "waveform", edited: edited, muted: false, name: clip?.name ?? "A clip not on this iPhone")
+                title(icon: "waveform", edited: edited, muted: false, name: clip?.name ?? Self.elsewhere(s.from))
             }
         }
         .accessibilityLabel("Sound of \(clip?.name ?? "a clip"), from \(VideoModel.time(s.atS)), \(VideoModel.time(s.duration))")
@@ -232,6 +239,12 @@ struct TimelineTracks: View {
         .accessibilityAction(named: "End a tenth of a second earlier") { nudge(target, start: false, by: -0.1) }
         .accessibilityAction(named: "Move a second later") { model.moveSound(j, to: s.atS + 1) }
         .accessibilityAction(named: "Move a second earlier") { model.moveSound(j, to: s.atS - 1) }
+    }
+
+    /// A clip this iPhone can't play, by where it is: "On Léo's iPhone: take-01" (the clip's `from`).
+    static func elsewhere(_ from: Project.Source?) -> String {
+        guard let from else { return "A clip not on this iPhone" }
+        return "On \(from.device): \(from.name)"
     }
 
     /// The film's (or sound's) sign, the settings sign where the clip's own edit was changed, and the name.

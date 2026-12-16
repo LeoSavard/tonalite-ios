@@ -82,7 +82,10 @@ struct VideosPage: View {
         .sheet(isPresented: $browsingServer) {
             ServerVideoBrowser { key in navigation.path.append(.clip(key)) }
         }
-        .task { await library.load() }
+        .task {
+            await library.load()
+            await TimelineSync.shared.syncAll()
+        }
     }
 
     private func buttonLabel(_ title: String, systemImage: String, filled: Bool) -> some View {

@@ -159,6 +159,17 @@ agreed with the server, which keeps and renders them (tonality-editor `video-pro
 picture is silent; the same button on it brings its sound back, and the sound apart goes (`rejoinSound`). Each sound plays at its clip's own level and is cut at the storyline's end. The web's timeline page
 keeps these fields but doesn't show them yet.
 
+## Shared with your server (2026-12-16)
+
+Every timeline is on your server once paired with a server that keeps them and gives this iPhone its library
+(`TimelineSync.swift`; docs/TIMELINES-ON-SERVER.md). A change here is sent two seconds after the last of a run, from
+the version last seen, in this run's editing session; the server merges what changed elsewhere, or keeps it apart
+with its conflict, which the page offers to settle per setting (name, frame size, frame rate, the storyline, the
+sounds apart). On opening the app, coming back, and opening Videos, timelines changed, made or deleted elsewhere come
+here. A clip this iPhone can't play shows where it is ("On Léo's iPhone: take-01") and plays as black and silence; a
+clip here the server hasn't got shows an arrow, and its take is sent by the network rules. The line under the
+transport says where the timeline stands; tapped, what isn't on the server and how it gets there.
+
 ## The grade
 
 **Grade** keeps the frame under the playhead, ungraded, as a 10-bit HLG HEIF and opens it in the photo editor, as a

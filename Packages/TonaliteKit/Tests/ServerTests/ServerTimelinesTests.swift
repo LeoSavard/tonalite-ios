@@ -50,9 +50,9 @@ extension Requests {
         let all = try await ServerClient(session: list).timelines(server: server, token: "t")
         #expect(all.first?.items == 2 && all.first?.first == "aa")
 
-        let one = Stub.session(200, #"{"timeline":{"id":"p1","name":"Walk","items":[]},"head":"v2","clips":{}}"#)
+        let one = Stub.session(200, #"{"timeline":{"id":"p1","name":"Walk","items":[]},"head":"v2","clips":{},"missing":["bb"]}"#)
         let read = try await ServerClient(session: one).timeline(server: server, token: "t", id: "p1")
-        #expect(read.state.head == "v2" && read.clips.isEmpty)
+        #expect(read.state.head == "v2" && read.clips.isEmpty && read.missing == ["bb"])
 
         let export = Stub.session(202, #"{"jobId":"j1","file":"Walk.mov"}"#)
         let job = try await ServerClient(session: export).exportSavedTimeline(server: server, token: "t", id: "p1", codec: "hevc")
