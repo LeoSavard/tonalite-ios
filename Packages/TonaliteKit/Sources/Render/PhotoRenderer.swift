@@ -121,7 +121,8 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
     /// leaves out goes grey and dim. Nil shows none.
     public var shownMask: Int? { didSet { if shownMask != oldValue { view?.requestDraw() } } }
     /// The photo's masks from models (Vision's subject, the photo's own sky, skin and hair), by name: one channel,
-    /// 0…1, over the whole photo before the lens correction. A mask layer on one renders while it is here. A loupe's
+    /// 0…1, over the whole photo before the lens correction (a layer on one takes it through the correction, as the
+    /// picture goes). A mask layer on one renders while it is here. A loupe's
     /// tile reads its whole photo's.
     public var modelMasks: [String: MTLTexture] = [:] {
         didSet {
@@ -196,9 +197,21 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
     private var region: RegionMap?
     /// The haze map, under the white balance it was made with.
     private var haze: HazeTexture?
-    /// The mask layers' masks over the whole photo, and what they were made from: the layers, and the white balance
-    /// a colour range judged colours under (nil without one).
-    private var masks: (texture: MTLTexture, layers: [MaskLayer], whiteBalance: Matrix3?)?
+    /// The mask layers' masks over the whole photo, and what they were made from: the layers, the lens correction
+    /// they went through (nil: none, they are over the picture as decoded), and what a colour range judged (nil
+    /// without one).
+    private var masks: (texture: MTLTexture, layers: [MaskLayer], lens: LensModel.Params?, judged: MaskJudged?)?
+    /// What a colour range judged colours on: the frame, which making of it, and under which white balance.
+    private struct MaskJudged: Equatable {
+        var whiteBalance: Matrix3
+        var source: ObjectIdentifier
+        var made: Int
+    }
+    /// Counts the times a pass before the develop (spots, sharpening and noise, lens, defringe) made its picture
+    /// again: what was made from one of them (a colour range's mask) is as old as the count it was made at.
+    private var sourceMade = 0
+    /// The lens correction as the masks take it, kept while what it was worked out from holds.
+    private var maskLensFor: (lens: Lens, profile: LensProfile, frame: SIMD2<Int>, params: LensModel.Params?)?
     /// A draw was asked for while the app was in the background, where iOS refuses work on the GPU: it is made
     /// when the app is active again.
     private var drawWhenActive = false
@@ -294,11 +307,8 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
             tones.geometry = nil
             let fresh = develops && !(developedFor.map { $0.recipe == tones && $0.headroom == headroom } ?? false)
             if fresh {
-                // The chain before the develop, as Tonalité's engine orders it: spots, sharpening and noise, lens,
-                // defringe; each pass is skipped when the edit asks for nothing of it.
-                let base = retouchSource(for: recipe, commands: commands) ?? image
-                let source = lensSource(for: recipe, from: detailSource(for: recipe, from: base, commands: commands) ?? base, commands: commands)
-                develop(recipe, from: source, into: developed, headroom: headroom, commands: commands)
+                let source = developSource(for: recipe, commands: commands) ?? image
+                develop(recipe, from: source, into: developed, headroom: headroom, lensed: true, commands: commands)
                 developedFor = (tones, headroom)
                 histogramDue = true
                 // A failed develop (the app went to the background mid-draw) left nothing to keep.
@@ -318,7 +328,7 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
                 high: showClipping.high, low: showClipping.low, highLevel: levels.high, lowLevel: levels.low)
             var columns: Range<Float>?
             if develops, output == nil, let split, let other = comparedTexture() {
-                develop(split.recipe, from: image, into: other, headroom: headroom, commands: commands)
+                develop(split.recipe, from: image, into: other, headroom: headroom, lensed: false, commands: commands)
                 let line = Float((Double(target.width) * min(max(split.at, 0), 1)).rounded())
                 present.encode(
                     into: commands, source: other, destination: target, placement: placement, geometry: map,
@@ -342,6 +352,15 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
         commands.commit()
     }
 
+    /// What the develop reads for `recipe`: the photo through the chain before the develop, as Tonalité's engine
+    /// orders it: spots, sharpening and noise, lens, defringe; each pass is skipped when the edit asks for nothing of
+    /// it, and kept while what it depends on holds. Nil without a photo.
+    private func developSource(for recipe: EditRecipe, commands: MTLCommandBuffer) -> MTLTexture? {
+        guard let image else { return nil }
+        let base = retouchSource(for: recipe, commands: commands) ?? image
+        return lensSource(for: recipe, from: detailSource(for: recipe, from: base, commands: commands) ?? base, commands: commands)
+    }
+
     /// The photo with the edit's spots healed, cloned and fixed, when it has any (the loupe's tile gets the spots
     /// that touch it, placed in the frame), else the photo itself.
     private func retouchSource(for recipe: EditRecipe, commands: MTLCommandBuffer) -> MTLTexture? {
@@ -356,6 +375,7 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
         let spots = recipe.spots.map { PixelSpot($0, frame: frame, offset: offset) }
         guard retouchKernel.encode(into: commands, source: image, destination: retouched, spots: spots) else { return image }
         retouchedFor = key
+        sourceMade += 1
         commands.addCompletedHandler { [weak self] b in
             if b.status != .completed { Task { @MainActor in self?.retouchedFor = nil } }
         }
@@ -379,6 +399,7 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
         guard detailKernel.encode(into: commands, source: source, destination: detailed, detail: detail, noise: noise)
         else { return source }
         detailedFor = key
+        sourceMade += 1
         commands.addCompletedHandler { [weak self] b in
             if b.status != .completed { Task { @MainActor in self?.detailedFor = nil } }
         }
@@ -425,6 +446,7 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
             lensKernel.encodeDefringe(into: commands, source: stage, destination: result, defringe: defringe, longEdge: max(frame.x, frame.y))
         }
         lensedFor = key
+        sourceMade += 1
         commands.addCompletedHandler { [weak self] b in
             if b.status != .completed { Task { @MainActor in self?.lensedFor = nil } }
         }
@@ -492,7 +514,11 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
         }.value
     }
 
-    private func develop(_ recipe: EditRecipe, from source: MTLTexture?, into target: MTLTexture, headroom: Double, commands: MTLCommandBuffer) {
+    /// `lensed`: `source` is the photo through the chain before the develop (`developSource`), so the mask layers go
+    /// through its lens correction; not when it is the photo as decoded.
+    private func develop(
+        _ recipe: EditRecipe, from source: MTLTexture?, into target: MTLTexture, headroom: Double, lensed: Bool, commands: MTLCommandBuffer
+    ) {
         guard let image, let source else { return }
         let parameters = DevelopParameters(recipe, asShot: asShot, headroom: headroom, isRAW: isRAW)
         // The loupe's tile is part of a larger frame: its grain is the frame's, where the tile sits in it, and its
@@ -509,20 +535,21 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
         developKernel.encode(
             into: commands, source: source, destination: target, parameters: parameters,
             region: parameters.needsLocalMap ? regionMap() : nil, haze: parameters.needsHazeMap ? hazeMap(parameters) : nil, frame: frame, density: density,
-            masks: maskReading(recipe, parameters, headroom: headroom, size: SIMD2(target.width, target.height), commands: commands))
+            masks: maskReading(recipe, parameters, headroom: headroom, size: SIMD2(target.width, target.height), lensed: lensed, commands: commands))
     }
 
     /// The mask layers as the develop step reads them for an image `size` pixels big: the whole frame's masks, placed
-    /// for a loupe's tile in it. Nil without layers.
+    /// for a loupe's tile in it. `lensed`: the image developed went through the lens correction, when the edit has
+    /// one (`maskTexture`). Nil without layers.
     private func maskReading(
-        _ recipe: EditRecipe, _ parameters: DevelopParameters, headroom: Double, size: SIMD2<Int>, commands: MTLCommandBuffer
+        _ recipe: EditRecipe, _ parameters: DevelopParameters, headroom: Double, size: SIMD2<Int>, lensed: Bool, commands: MTLCommandBuffer
     ) -> (textures: MaskTextures, origin: SIMD2<Float>, size: SIMD2<Float>)? {
         guard !recipe.masks.isEmpty else { return nil }
         let whole = partOf?.whole ?? self
         let layers = MaskParameters(
             recipe, global: parameters, asShot: asShot, headroom: headroom, isRAW: isRAW, models: Set(whole.modelMasks.keys))
         guard !layers.isEmpty else { return nil }
-        guard let texture = whole.maskTexture(recipe.masks, whiteBalance: parameters.whiteBalance, commands: commands) else { return nil }
+        guard let texture = whole.maskTexture(for: recipe, whiteBalance: parameters.whiteBalance, lensed: lensed, commands: commands) else { return nil }
         let place = partOf.map { ($0.origin, $0.frame) } ?? (SIMD2<Float>.zero, SIMD2<Float>(size))
         return (MaskTextures(texture: texture, parameters: layers), place.0, place.1)
     }
@@ -532,27 +559,57 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
         guard let i = shownMask, recipe.masks.indices.contains(i) else { return nil }
         let parameters = DevelopParameters(recipe, asShot: asShot, headroom: headroom, isRAW: isRAW)
         let whole = partOf?.whole ?? self
-        guard let texture = whole.maskTexture(recipe.masks, whiteBalance: parameters.whiteBalance, commands: commands) else { return nil }
+        // Over the picture shown, which went through the lens correction.
+        guard let texture = whole.maskTexture(for: recipe, whiteBalance: parameters.whiteBalance, lensed: true, commands: commands) else { return nil }
         let place = partOf.map {
             SIMD4($0.origin.x / $0.frame.x, $0.origin.y / $0.frame.y, Float(size.x) / $0.frame.x, Float(size.y) / $0.frame.y)
         } ?? SIMD4(0, 0, 1, 1)
         return PresentKernel.ShownMask(texture: texture, slice: i, invert: recipe.masks[i].invert, place: place)
     }
 
-    /// The layers' masks over the whole photo (`MaskKernel`), from the decoded image: made when the layers change, or
-    /// the white balance a colour range judges colours under; encoded into `commands`, ahead of the develop.
-    func maskTexture(_ layers: [MaskLayer], whiteBalance: Matrix3, commands: MTLCommandBuffer) -> MTLTexture? {
+    /// `recipe`'s layers' masks over the whole photo (`MaskKernel`), for the frame the develop reads. `lensed`: that
+    /// frame is the photo through the chain before the develop (the screen's picture, the loupe's tile), not the photo
+    /// as decoded (the thumbnail, the split's other side). Then, as Tonalité's editor does (`maskLens`,
+    /// `layerTexture`): the gradients, the strokes and the models' masks, placed on the picture before the lens, go
+    /// through the edit's lens correction, and a colour range judges the corrected frame, unmoved. Made when the
+    /// layers change, or the correction, or what a colour range judges (that frame, the white balance); encoded into
+    /// `commands`, ahead of the develop.
+    func maskTexture(for recipe: EditRecipe, whiteBalance: Matrix3, lensed: Bool, commands: MTLCommandBuffer) -> MTLTexture? {
         guard let image else { return nil }
-        let judged = layers.contains { $0.mask == MaskLayer.colorKind } ? whiteBalance : nil
+        let layers = recipe.masks
+        let lens = lensed ? maskLens(for: recipe) : nil
+        var source = image
+        var judged: MaskJudged?
+        if layers.contains(where: { $0.mask == MaskLayer.colorKind }) {
+            // This renderer's own frame for the edit: kept from its last draw, or made here (a loupe's tile asking
+            // first).
+            if lensed { source = developSource(for: recipe, commands: commands) ?? image }
+            judged = MaskJudged(whiteBalance: whiteBalance, source: ObjectIdentifier(source), made: source === image ? 0 : sourceMade)
+        }
         // A change of model masks clears the cache (`modelMasks`).
-        if let masks, masks.layers == layers, masks.whiteBalance == judged { return masks.texture }
+        if let masks, masks.layers == layers, masks.lens == lens, masks.judged == judged { return masks.texture }
         guard let texture = maskKernel.encode(
-            into: commands, layers: layers, frame: SIMD2(image.width, image.height), source: image, whiteBalance: whiteBalance,
-            models: modelMasks)
+            into: commands, layers: layers, frame: SIMD2(image.width, image.height), source: source, whiteBalance: whiteBalance,
+            models: modelMasks, lens: lens)
         else { return nil }
         texture.label = "masks"
-        masks = (texture, layers, judged)
+        masks = (texture, layers, lens, judged)
+        commands.addCompletedHandler { [weak self] b in
+            if b.status != .completed { Task { @MainActor in self?.masks = nil } }
+        }
         return texture
+    }
+
+    /// The edit's lens correction as the whole photo's masks take it (`MaskRaster.lens`): nil when the edit has none,
+    /// the file no profile, or the correction leaves the picture in place.
+    private func maskLens(for recipe: EditRecipe) -> LensModel.Params? {
+        guard let image, let lens = recipe.lens, let lensProfile else { return nil }
+        let frame = SIMD2(image.width, image.height)
+        if let m = maskLensFor, m.lens == lens, m.profile == lensProfile, m.frame == frame { return m.params }
+        let effective = LensModel.effective(lensProfile, lens, aspect: Double(frame.x) / Double(max(frame.y, 1)))
+        let params = MaskRaster.lens(effective, center: lensProfile.center, frameWidth: frame.x, frameHeight: frame.y)
+        maskLensFor = (lens, lensProfile, frame, params)
+        return params
     }
 
     /// The photo's density map for an edit (`DensityMapKernel`), made from the decoded image: what the loupe's tile
@@ -604,7 +661,7 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
         developKernel.encode(
             into: commands, source: image, destination: target, parameters: parameters,
             region: parameters.needsLocalMap ? regionMap() : nil, haze: parameters.needsHazeMap ? hazeMap(parameters) : nil,
-            masks: maskReading(recipe, parameters, headroom: 1, size: SIMD2(target.width, target.height), commands: commands))
+            masks: maskReading(recipe, parameters, headroom: 1, size: SIMD2(target.width, target.height), lensed: false, commands: commands))
         // Through the edit's crop, as the export goes (Tonalité's thumbnails show the crop).
         var cropped = target
         if let geometry = recipe.geometry, !geometry.isIdentity,

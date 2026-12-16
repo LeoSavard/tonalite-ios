@@ -321,6 +321,20 @@ from the edge. The halo goes; a mask there acts a little under full strength ove
 The evidence: `masks.sky-edge-64x64` and `masks.sky-edge-4096x1` (the models read between grid points), and on the Mac a
 2,100-pixel frame within 10⁻³ of the reference.
 
+## Masks and the lens correction
+
+A mask layer's gradient, its strokes and a model's mask are stored and made over the picture before the lens
+correction, as Tonalité stores them; the develop reads the picture after it. Tonalité's editor paints each mask at the
+proxy's size and then runs it through the lens pass's geometry (`shaders/client/lens_mask.wgsl`: the green channel, no
+vignetting, bilinear). The phone makes each mask in the corrected frame instead (`MaskRaster.render(lens:)`,
+`Masks.metal`): for a pixel of the frame, where the lens reads the picture (`LensModel.Params.sources`, green), and the
+gradient, the strokes and the model's mask there. The result is the web's less one resampling, and no second set of
+mask textures is kept: eight layers at 2048 px are already 50 MB, and the phone has been killed for memory before. A
+colour range is the exception, as on the web: it is judged on the frame being developed and is not moved (strokes
+painted on it are). The masks are made again when the correction changes, which costs what making them costs (about
+11 ms for eight layers on the test Mac). A correction that only brightens (vignetting alone) leaves them as they are.
+The evidence: `masks.lens-128x96`, which masks left where they were drawn fail by a wide margin.
+
 ## The decode, as the server's
 
 The phone decodes with Core Image (`CIRAWFilter`), the server with its own decoder (LibRaw's demosaic and the cameras'

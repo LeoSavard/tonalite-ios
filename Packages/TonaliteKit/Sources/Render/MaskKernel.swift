@@ -2,7 +2,10 @@
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
 // The mask layers' masks on the GPU (Shaders/Masks.metal; `MaskRaster` is the reference): one slice of an array
 // texture a layer, over the whole photo as shown, at `MaskRaster.size`; the develop step reads them through a linear
-// filter at any size (Tonalité's browser draws them at the proxy's size, its worker at the export's).
+// filter at any size (Tonalité's browser draws them at the proxy's size, its worker at the export's). With a lens
+// correction they are made in the corrected frame, as the develop reads them (the web's shaders/client/lens_mask.wgsl
+// moves each painted mask through the correction in a pass of its own; here the mask is made where it lands, so no
+// second set of textures is kept and nothing is resampled twice).
 
 #if canImport(Metal)
 import ColorScience
@@ -79,6 +82,8 @@ public final class MaskKernel {
         var toSRGB: (SIMD4<Float>, SIMD4<Float>, SIMD4<Float>) = (.zero, .zero, .zero)
         var toLMS: (SIMD4<Float>, SIMD4<Float>, SIMD4<Float>) = (.zero, .zero, .zero)
         var source = SIMD4<Float>.zero
+        var lensFrame = SIMD4<Float>.zero
+        var lens = SIMD4<Float>.zero
     }
 
     private struct StrokeUniforms {
@@ -93,13 +98,17 @@ public final class MaskKernel {
         return (SIMD4(f[0], f[1], f[2], 0), SIMD4(f[4], f[5], f[6], 0), SIMD4(f[8], f[9], f[10], 0))
     }
 
-    /// The layers' masks over a frame `frame` pixels big. `source`: the photo, linear Rec. 2020 as decoded, whose
-    /// first pixel sits at `sourceOrigin` in the frame (a colour range reads it, under `whiteBalance`, the develop's).
-    /// `models`: the photo's model masks by name (one channel, 0…1, over the whole frame; `ModelMask`), which layers
-    /// on a model's mask read. Nil when there are no layers.
+    /// The layers' masks over a frame `frame` pixels big. `source`: the frame being developed, linear Rec. 2020 (after
+    /// the lens correction when there is one), whose first pixel sits at `sourceOrigin` in the frame (a colour range
+    /// reads it, under `whiteBalance`, the develop's). `models`: the photo's model masks by name (one channel, 0…1,
+    /// over the whole picture before the lens; `ModelMask`), which layers on a model's mask read. `lens`: the
+    /// correction `source` went through, for the masks' size (`MaskRaster.lens`): the gradients, the strokes and the
+    /// models' masks are read where the lens reads the picture; nil when `source` is the picture as decoded. Nil when
+    /// there are no layers.
     public func encode(
         into commands: MTLCommandBuffer, layers: [MaskLayer], frame: SIMD2<Int>, source: MTLTexture,
-        sourceOrigin: SIMD2<Float> = .zero, whiteBalance: Matrix3, models: [String: MTLTexture] = [:]
+        sourceOrigin: SIMD2<Float> = .zero, whiteBalance: Matrix3, models: [String: MTLTexture] = [:],
+        lens: LensModel.Params? = nil
     ) -> MTLTexture? {
         let layers = Array(layers.prefix(MaskLayer.maxLayers))
         guard !layers.isEmpty else { return nil }
@@ -120,9 +129,17 @@ public final class MaskKernel {
         let toSRGB = Self.columns(RGBColorSpace.rec2020.conversion(to: .sRGB) * whiteBalance)
         let toLMS = Self.columns(OKLab.toLMSMatrix * RGBColorSpace.sRGB.conversion(to: .rec2020))
         let named = Set(models.keys)
+        // Metal wants the buffer bound with or without a correction.
+        var knots = (lens?.knots ?? []).map { SIMD4<Float>(Float($0.x), Float($0.y), Float($0.z), Float($0.w)) }
+        if knots.count != LensModel.knots { knots = [SIMD4<Float>](repeating: SIMD4(repeating: 1), count: LensModel.knots) }
+        knots.withUnsafeBytes { encoder.setBytes($0.baseAddress!, length: $0.count, index: 3) }
         for (i, layer) in layers.enumerated() {
             var p = Params()
             p.slice = UInt32(i)
+            if let lens, lens.knots.count == LensModel.knots {
+                p.lensFrame = SIMD4(Float(lens.center.x), Float(lens.center.y), Float(lens.halfDiag), Float(lens.zoom))
+                p.lens = SIMD4(Float(lens.rScale), 1, 0, 0)
+            }
             let model = layer.renders(models: named) && !layer.renders ? models[layer.mask] : nil
             encoder.setTexture(model ?? noModel, index: 2)
             if model != nil { p.kind = 4 }

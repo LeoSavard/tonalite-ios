@@ -183,6 +183,7 @@ public final class Exporter: @unchecked Sendable {
             }
         }
         // Then the lens correction and the defringe, as Tonalité's engine orders them, each into the free texture.
+        var maskLens: LensModel.Params?
         if let lens = recipe.lens, let profile {
             let frame = SIMD2(source.width, source.height)
             let effective = LensModel.effective(profile, lens, aspect: Double(frame.x) / Double(max(frame.y, 1)))
@@ -191,6 +192,7 @@ public final class Exporter: @unchecked Sendable {
                     into: commands, source: source, destination: texture,
                     params: LensModel.Params(effective, center: profile.center, frame: frame))
                 swap(&source, &texture)
+                maskLens = MaskRaster.lens(effective, center: profile.center, frameWidth: frame.x, frameHeight: frame.y)
             }
         }
         if let defringe = recipe.defringe, !defringe.isZero {
@@ -206,14 +208,15 @@ public final class Exporter: @unchecked Sendable {
             ? region.flatMap { hazeMap.encode(into: commands, region: $0, whiteBalance: parameters.whiteBalance) } : nil
         // A developer's adjacency reads the frame it develops, at full size, as Tonalité's export does.
         let density = densityMap.encode(into: commands, source: source, parameters: parameters)
-        // The mask layers, their masks made from the frame developed (at most `MaskRaster.longEdge` across, read
-        // through a linear filter at full size).
+        // The mask layers, their masks made for the frame developed (at most `MaskRaster.longEdge` across, read
+        // through a linear filter at full size): a colour range judges that frame, and what is placed on the picture
+        // before the lens (gradients, strokes, the models' masks) goes through the correction it went through.
         var maskReading: (textures: MaskTextures, origin: SIMD2<Float>, size: SIMD2<Float>)?
         let layers = MaskParameters(
             recipe, global: parameters, asShot: decoded.asShot, headroom: headroom, isRAW: decoded.isRAW, models: Set(models.keys))
         if !layers.isEmpty, let m = masks.encode(
             into: commands, layers: recipe.masks, frame: SIMD2(source.width, source.height), source: source,
-            whiteBalance: parameters.whiteBalance, models: models) {
+            whiteBalance: parameters.whiteBalance, models: models, lens: maskLens) {
             maskReading = (MaskTextures(texture: m, parameters: layers), .zero, SIMD2(Float(source.width), Float(source.height)))
         }
         develop.encode(
