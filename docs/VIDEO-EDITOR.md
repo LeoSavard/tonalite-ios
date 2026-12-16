@@ -171,8 +171,13 @@ keeps these fields but doesn't show them yet.
 Every timeline is on your server once paired with a server that keeps them and gives this iPhone its library
 (`TimelineSync.swift`; docs/TIMELINES-ON-SERVER.md). A change here is sent two seconds after the last of a run, from
 the version last seen, in this run's editing session; the server merges what changed elsewhere, or keeps it apart
-with its conflict, which the page offers to settle per setting (name, frame size, frame rate, the storyline, the
-sounds apart). On opening the app, coming back, and opening Videos, timelines changed, made or deleted elsewhere come
+with its conflict, which the page offers to settle per clash (`TimelineConflict.swift`). Since items have ids the
+server merges item by item, so a clash is small and named by this iPhone's storyline: "The in point of clip 2",
+"Clip 3's sound apart", "Sound 1's start", "Clip 2, removed on one side", "The order of the storyline" ("a clip"
+where it is gone here), and as before the name, frame size, frame rate, the storyline or the sounds apart whole (a
+timeline saved before ids). The other device's choice is put into the version kept: a field set on the item or sound
+with that id, an item replaced, put back or removed, the storyline in the other's order
+(`ServerTimelineState.Conflict.choose`). On opening the app, coming back, and opening Videos, timelines changed, made or deleted elsewhere come
 here. A clip this iPhone can't play shows where it is ("On Léo's iPhone: take-01") and plays as black and silence; a
 clip here the server hasn't got shows an arrow, and its take is sent by the network rules. The line under the
 transport says where the timeline stands; tapped, what isn't on the server and how it gets there.

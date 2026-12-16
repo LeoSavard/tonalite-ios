@@ -261,25 +261,17 @@ final class TimelineSync {
         await VideoLibrary.shared.rescan()
     }
 
-    /// The settings two saves changed both ways, settled: each named in `theirs` takes the other device's value, the
-    /// rest this iPhone's; the result saved over both as the next version.
+    /// What clashed when two saves changed the same thing, settled: each path named in `theirs` takes the other
+    /// device's value (a setting, an item's or sound's field by its id, an item whole or removed, the storyline's
+    /// order: `ServerTimelineState.Conflict.choose`), the rest this iPhone's; the result saved over both as the next
+    /// version.
     func resolve(_ id: String, theirs: Set<String>) async {
         guard let (server, token) = credentials, let conflict = conflicts[id], var link = links[id],
               let p = VideoLibrary.shared.project(id),
-              case .object(var top)? = try? ServerTimeline.shared(p, id: link.serverID, keys: link.keys, over: link.copy) else { return }
-        for s in conflict.settings where theirs.contains(s.path) {
-            let v = s.theirs ?? .null
-            switch s.path {
-            case "size":
-                if case .object(let o) = v { top["width"] = o["width"]; top["height"] = o["height"] }
-            case "rate":
-                if case .object(let o) = v { top["fps_num"] = o["fps_num"]; top["fps_den"] = o["fps_den"] }
-            default:
-                top[s.path] = v == .null ? nil : v
-            }
-        }
+              let mine = try? ServerTimeline.shared(p, id: link.serverID, keys: link.keys, over: link.copy) else { return }
+        let doc = ServerTimelineState.Conflict.choose(conflict.settings.filter { theirs.contains($0.path) }, in: mine)
         do {
-            let answer = try await client.saveTimeline(server: server, token: token, id: link.serverID, timeline: .object(top), base: link.head, session: nil)
+            let answer = try await client.saveTimeline(server: server, token: token, id: link.serverID, timeline: doc, base: link.head, session: nil)
             guard case .saved(let state) = answer else { return await pull(id) }
             link.head = state.head
             link.copy = state.timeline
