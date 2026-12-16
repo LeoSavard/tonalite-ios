@@ -2,7 +2,8 @@
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
 // A mask layer's mask, one value a pixel over the whole photo as shown (`MaskRaster.render` in Sources/Develop/
 // Masks.swift, which describes it; keep the two identical). Ported from Tonalité's WGSL (tonality-editor,
-// shaders/client/gradient.wgsl, brush.wgsl, brush_composite.wgsl, and crates/color/src/color_range.rs).
+// shaders/client/gradient.wgsl, brush.wgsl, brush_composite.wgsl, and crates/color/src/color_range.rs; the lens
+// correction's part from shaders/client/lens_mask.wgsl: the green channel's geometry, no vignetting).
 
 #include <metal_stdlib>
 using namespace metal;
@@ -19,7 +20,18 @@ struct MaskRasterParams {
     float4 toSRGB[3];   // colour: the source to linear sRGB under the edit's white balance, columns
     float4 toLMS[3];    // linear sRGB → OKLab's LMS, columns
     float4 source;      // colour: the source's first pixel in the frame (x, y), the frame's size (z, w)
+    float4 lensFrame;   // the lens correction, for a frame the target's size: the centre (x, y), the half-diagonal, the zoom
+    float4 lens;        // knots per unit radius; 1 when the frame went through the correction
 };
+
+constant int kMaskLensKnots = 64;
+
+// The correction's distortion at radius r (Lens.metal's `lensAt`, its first curve).
+static float lensDistortion(constant float4 *knots, float rScale, float r) {
+    const float x = clamp(r * rScale, 0.0f, float(kMaskLensKnots - 1));
+    const int i = min(int(floor(x)), kMaskLensKnots - 2);
+    return mix(knots[i].x, knots[i + 1].x, x - float(i));
+}
 
 struct MaskStroke {
     float4 brush;       // radius (target pixels), feather, flow, 1 to erase
@@ -75,11 +87,19 @@ kernel void mask_layer(
     constant MaskStroke *strokes [[buffer(1)]],
     constant float4 *segments [[buffer(2)]],
     texture2d<float, access::sample> model [[texture(2)]],
+    constant float4 *lensKnots [[buffer(3)]],
     uint2 gid [[thread_position_in_grid]])
 {
     const uint2 size = uint2(out.get_width(), out.get_height());
     if (gid.x >= size.x || gid.y >= size.y) { return; }
-    const float2 q = float2(gid) + 0.5f;
+    // This pixel of the frame being developed, which a colour range reads, and where it is in the picture before the
+    // lens (`LensModel.Params.sources`, green), which the gradient, a model's mask and the strokes are placed on.
+    const float2 pixel = float2(gid) + 0.5f;
+    float2 q = pixel;
+    if (p.lens.y > 0.5f) {
+        const float2 u = (pixel - p.lensFrame.xy) / p.lensFrame.z * p.lensFrame.w;
+        q = p.lensFrame.xy + u * lensDistortion(lensKnots, p.lens.x, length(u)) * p.lensFrame.z;
+    }
     float b = 0.0f;
     if (p.kind == 1 || p.kind == 2) {
         b = gradientWeight(p, q);
@@ -87,7 +107,7 @@ kernel void mask_layer(
         // The source at this mask pixel's place in the frame: the frame's pixels it covers, averaged (at most 4 × 4),
         // none where the source doesn't reach (a loupe's tile covers part of the frame).
         const float2 scale = p.source.zw / float2(size);
-        const float2 centre = q * scale - p.source.xy;
+        const float2 centre = pixel * scale - p.source.xy;
         const int k = clamp(int(round(max(scale.x, scale.y))), 1, 4);
         const int2 last = int2(source.get_width(), source.get_height()) - 1;
         if (centre.x >= 0.0f && centre.y >= 0.0f && centre.x <= float(last.x + 1) && centre.y <= float(last.y + 1)) {

@@ -8,7 +8,12 @@
 //
 // The plain-Swift reference: `MaskRaster` makes a layer's mask (Masks.metal's `mask_layer` is the same arithmetic),
 // `MaskParameters` turns the layers into what the develop step adds at a pixel (`MaskMix`), which `Develop.apply`
-// takes. A layer on a model's mask (the subject, the sky…) reads the photo's `ModelMask` of that name, which the app
+// takes. The masks are placed on the picture before the lens correction, and the develop reads the picture after it:
+// with a correction that moves the picture, `MaskRaster.render` makes each mask in the corrected frame, reading the
+// gradient, the strokes and a model's mask where the lens reads the picture (the green channel's geometry, no
+// vignetting: the web's `shaders/client/lens_mask.wgsl`, driven by `editor.svelte.ts`'s `maskLens` and
+// `layerTexture`, and `crates/engine/src/brush.rs`). A colour range is not moved: it is judged on the frame being
+// developed. A layer on a model's mask (the subject, the sky…) reads the photo's `ModelMask` of that name, which the app
 // makes (Vision, the photo's own mattes) and the engine never stores. Not yet here, from the web: a depth layer's
 // band (`range`), a colour range kept to skin (`within`), a layer's curve, mixer, edge and detail.
 
@@ -424,11 +429,23 @@ public enum MaskRaster {
         return (max(Int((Double(frameWidth) * k).rounded()), 1), max(Int((Double(frameHeight) * k).rounded()), 1))
     }
 
-    /// `layer`'s mask at `width` × `height`. `colour`: the photo at a target pixel, linear Rec. 2020 after the edit's
-    /// white balance (a colour range's selection reads it; nil selects nothing). `model`: the photo's mask the layer
-    /// names, for a layer on a model's mask (nil: the layer weighs nothing).
+    /// The lens correction as a frame's masks take it (`size(frameWidth:frameHeight:)` pixels): nil when it leaves the
+    /// picture where it is (none, or vignetting alone), and the masks with it.
+    public static func lens(_ effective: LensModel.Effective?, center: SIMD2<Double>, frameWidth: Int, frameHeight: Int) -> LensModel.Params? {
+        guard let effective, effective.moves else { return nil }
+        let s = size(frameWidth: frameWidth, frameHeight: frameHeight)
+        return LensModel.Params(effective, center: center, frame: SIMD2(s.width, s.height))
+    }
+
+    /// `layer`'s mask at `width` × `height`, over the frame being developed. `colour`: that frame at a target pixel,
+    /// linear Rec. 2020 after the edit's white balance (a colour range's selection reads it; nil selects nothing).
+    /// `model`: the photo's mask the layer names, for a layer on a model's mask (nil: the layer weighs nothing).
+    /// `lens`: the correction the frame went through, for a frame this size (`lens(_:center:frameWidth:frameHeight:)`):
+    /// the gradient, the strokes and the model's mask, placed on the picture before the lens, are read where the lens
+    /// reads the picture, so they stay on what they were drawn over. Nil: the frame is the picture as decoded.
     public static func render(
-        _ layer: MaskLayer, width: Int, height: Int, colour: ((Int, Int) -> RGB)? = nil, model: ModelMask? = nil
+        _ layer: MaskLayer, width: Int, height: Int, colour: ((Int, Int) -> RGB)? = nil, model: ModelMask? = nil,
+        lens: LensModel.Params? = nil
     ) -> [Double] {
         var out = [Double](repeating: 0, count: width * height)
         let onModel = model != nil && layer.renders(models: [layer.mask])
@@ -437,7 +454,9 @@ public enum MaskRaster {
         let strokes = layer.strokes.map { (erase: $0.erase, px: $0.pixels(width: width, height: height)) }
         for y in 0..<height {
             for x in 0..<width {
-                let q = SIMD2(Double(x) + 0.5, Double(y) + 0.5)
+                let pixel = SIMD2(Double(x) + 0.5, Double(y) + 0.5)
+                // Where this pixel of the frame is in the picture before the lens.
+                let q = lens?.sources(pixel).green ?? pixel
                 var b = 0.0
                 if layer.mask == MaskLayer.gradientKind, let shape {
                     b = MaskGradient.weight(shape, at: q)
@@ -471,7 +490,8 @@ public enum MaskRaster {
 }
 
 /// A mask a model made for the photo (the subject, the sky, skin, hair): grey over the whole photo as shown, before
-/// the lens correction, at any size; a layer reads it through a linear filter. Eight bits a pixel, as Tonalité's
+/// the lens correction (a layer on it moves it through the correction, `MaskRaster.render`), at any size; a layer
+/// reads it through a linear filter. Eight bits a pixel, as Tonalité's
 /// server sends its masks (a grey PNG): plenty for a matte, and four of them at 2048 px are 12 MB.
 public struct ModelMask: Sendable, Equatable {
     public let width: Int

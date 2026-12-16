@@ -192,6 +192,11 @@ public enum LensModel {
         /// centre in half-diagonals, before the zoom.
         public func source(_ u: SIMD2<Double>) -> SIMD2<Double> { u * at((u.x * u.x + u.y * u.y).squareRoot()).x }
 
+        /// Whether the correction moves the picture (distortion, or lateral CA and the zoom that goes with it), as
+        /// against only brightening it (vignetting): what is placed on the picture before the lens, a mask layer's
+        /// mask, then moves with it.
+        public var moves: Bool { flags & (LensModel.distortionFlag | LensModel.chromaticFlag) != 0 }
+
         /// Nothing to do: every knot 1 and no zoom.
         public static let identity = Effective(knots: [SIMD4<Double>](repeating: SIMD4(repeating: 1), count: LensModel.knots), flags: 0, zoom: 1)
     }

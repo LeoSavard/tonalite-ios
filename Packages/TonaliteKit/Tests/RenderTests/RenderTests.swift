@@ -316,6 +316,39 @@ struct RenderTests {
         }
     }
 
+    @Test("Masks: through the lens correction, the layers land where the lens takes the picture")
+    func masksLens() throws {
+        let gpu = try GPU()
+        let develop = try DevelopKernel(gpu: gpu)
+        let maskKernel = try MaskKernel(gpu: gpu)
+        let lensKernel = try LensKernel(gpu: gpu)
+        let evidenceCase = EvidenceCatalog.masksLens
+        let width = evidenceCase.width!
+        let model = try #require(EvidenceCatalog.masksModelMask.texture(on: gpu.device, label: "subject"))
+        try run(evidenceCase) { input in
+            let scene = EvidenceCatalog.masksScene(input, width: width)
+            return try Self.throughTextures(gpu, scene, width: width) { commands, source, destination in
+                let frame = SIMD2(source.width, source.height)
+                let d = MTLTextureDescriptor.texture2DDescriptor(
+                    pixelFormat: .rgba32Float, width: frame.x, height: frame.y, mipmapped: false)
+                d.usage = [.shaderRead, .shaderWrite]
+                d.storageMode = .private
+                guard let corrected = gpu.device.makeTexture(descriptor: d) else { Issue.record("no texture"); return }
+                lensKernel.encodeRemap(
+                    into: commands, source: source, destination: corrected,
+                    params: EvidenceCatalog.lensParams(width: frame.x, height: frame.y))
+                guard let texture = maskKernel.encode(
+                    into: commands, layers: EvidenceCatalog.masksLensRecipe.masks, frame: frame, source: corrected,
+                    whiteBalance: EvidenceCatalog.masksLensRAW.whiteBalance, models: ["subject": model],
+                    lens: EvidenceCatalog.masksLensParams(width: frame.x, height: frame.y))
+                else { Issue.record("no masks"); return }
+                develop.encode(
+                    into: commands, source: corrected, destination: destination, parameters: EvidenceCatalog.masksLensRAW,
+                    masks: (MaskTextures(texture: texture, parameters: EvidenceCatalog.masksLensLayers), .zero, SIMD2<Float>(frame)))
+            }
+        }
+    }
+
     @Test("Lens correction: a tile remapped from a crop with offsets matches the whole frame's rectangle")
     func lensTile() throws {
         let gpu = try GPU()
