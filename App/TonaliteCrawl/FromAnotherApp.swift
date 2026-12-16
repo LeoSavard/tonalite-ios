@@ -71,13 +71,20 @@ final class FromAnotherApp: XCTestCase {
         let export = app.buttons["selection.export"]
         XCTAssertTrue(export.waitForExistence(timeout: 5), "the selection bar has no Export to Photos")
         export.tap()
-        // Photos' permission, if iOS asks (adding to the library).
+        // Photos' permission, if iOS asks (adding to the library), whenever it asks and until it has its answer: a tap
+        // while the alert slides in is lost, and the batch then waits for the answer for as long as it takes
+        // ("Exporting… 0 of 1" for three minutes, 2026-12-16).
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let allow = springboard.alerts.buttons.matching(
             NSPredicate(format: "label IN %@", ["Allow Full Access", "Allow", "OK", "Allow Access to All Photos"])).firstMatch
-        if allow.waitForExistence(timeout: 5) { allow.tap() }
         let result = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Exported 1 of 1'")).firstMatch
-        XCTAssertTrue(result.waitForExistence(timeout: 180), "the batch didn't export it\n\(app.debugDescription)")
+        let exported = Date().addingTimeInterval(180)
+        while !result.exists, Date() < exported {
+            if allow.exists, allow.isHittable { allow.tap() }
+            Thread.sleep(forTimeInterval: 1)
+        }
+        XCTAssertTrue(
+            result.exists, "the batch didn't export it\n\(app.debugDescription)\n\(springboard.alerts.debugDescription)")
         add(XCTAttachment(screenshot: app.screenshot()))
     }
 
