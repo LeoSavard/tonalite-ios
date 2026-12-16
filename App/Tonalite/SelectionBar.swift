@@ -114,7 +114,7 @@ struct SelectionBar: View {
                 Text(exporting
                     ? "Exporting… \(results.count) of \(keys.count)"
                     : ran == "Applied to"
-                        ? "Applied to \(results.count - failed.count) of \(keys.count). Each photo’s Recent picture updates when it is next opened."
+                        ? "Applied to \(results.count - failed.count) of \(keys.count)."
                         : "Exported \(results.count - failed.count) of \(keys.count) into Photos (\(BatchExport.describe(ExportSheet.remembered()))).")
                     .font(.footnote).foregroundStyle(Color.fg2)
                     .fixedSize(horizontal: false, vertical: true)
@@ -135,7 +135,11 @@ struct SelectionBar: View {
 
     private func run(_ change: (inout EditRecipe) -> Void) {
         ran = "Applied to"
-        results = LookBatch.apply(keys, change: change)
+        let done = LookBatch.apply(keys, change: change)
+        results = done
+        // Recent shows each changed photo through its new look, redrawn one by one.
+        let changed = done.filter(\.ok).map(\.key)
+        if !changed.isEmpty { Task { await BatchExport.redrawRecent(changed) } }
     }
 
     private func export() {

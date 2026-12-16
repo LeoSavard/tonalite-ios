@@ -9,6 +9,7 @@ import Decode
 import Develop
 import Export
 import Foundation
+import ImageIO
 import History
 import Library
 import Photos
@@ -99,6 +100,44 @@ enum BatchExport {
             }
         }
         return done
+    }
+
+    /// Redraws each photo's picture in Recent through its kept edit, after a look was applied to a selection: Recent
+    /// would otherwise show the old picture until the photo is next opened. Read access is not asked for here: a
+    /// photo from the library is redrawn only when the app may already read it.
+    static func redrawRecent(_ keys: [String]) async {
+        guard let gpu = try? GPU(), let exporter = try? Exporter(gpu: gpu) else { return }
+        let decoder = ImageDecoder(gpu: gpu)
+        let store = try? EditStore.standard()
+        let settings = ExportSettings(format: .jpeg, quality: 80, longEdge: 512)
+        let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        for key in keys where !key.hasPrefix(ServerPhoto.recentPrefix) {
+            guard let recipe = (try? store?.load(key))?.current else { continue }
+            var original: URL?
+            defer { original.map { try? FileManager.default.removeItem(at: $0) } }
+            do {
+                let source: URL
+                let name: String
+                if key.hasPrefix(ReceivedFiles.keyPrefix) {
+                    guard let directory = RecentStore.shared.sharedDirectory, let url = ReceivedFiles.stored(key, in: directory)
+                    else { continue }
+                    (source, name) = (url, url.lastPathComponent)
+                } else {
+                    guard status == .authorized || status == .limited else { continue }
+                    let photo = try await PhotoLibrary.original(localIdentifier: key)
+                    original = photo.url
+                    (source, name) = (photo.url, photo.filename)
+                }
+                let file = try await render(
+                    source, name: "recent-\(name)", recipe: recipe, settings: settings, exporter: exporter, decoder: decoder)
+                defer { try? FileManager.default.removeItem(at: file) }
+                if let image = CGImageSourceCreateWithURL(file as CFURL, nil).flatMap({ CGImageSourceCreateImageAtIndex($0, 0, nil) }) {
+                    RecentStore.shared.keepThumbnail(image, for: key)
+                }
+            } catch {
+                continue
+            }
+        }
     }
 
     /// The photo's edit: the one kept on this iPhone, else the one Photos holds, else none (the photo as it is).
