@@ -7,6 +7,7 @@
 // with their keys mapped too). Plain Foundation.
 
 import Cut
+import Develop
 import Foundation
 #if canImport(FoundationNetworking)
 import FoundationNetworking
@@ -53,6 +54,52 @@ public enum ServerTimeline {
                 o["key"] = .string(server)
                 return .object(o)
             })
+        }
+        return .object(top)
+    }
+}
+
+extension ServerTimeline {
+    /// A timeline as the server holds it, as the phone keeps it: each clip's key turned into the phone's by `local`
+    /// (given the server's key and where the clip came from), each item's grade from the server's `EditParams`, `id`
+    /// the phone's. Fields the phone's `Project` doesn't know are left to the server's copy.
+    public static func local(_ timeline: JSONValue, id: String, local: (String, Project.Source?) -> String) throws -> Project {
+        guard case .object(var top) = timeline else { throw ServerError.notTonalite }
+        var grades: [Int: EditRecipe] = [:]
+        func source(_ o: [String: JSONValue]) -> Project.Source? {
+            guard let v = o["from"], let data = try? JSONEncoder().encode(v) else { return nil }
+            return try? JSONDecoder().decode(Project.Source.self, from: data)
+        }
+        if case .array(let items) = top["items"] {
+            top["items"] = .array(items.enumerated().map { i, v in
+                guard case .object(var o) = v, case .string(let key)? = o["key"] else { return v }
+                o["key"] = .string(local(key, source(o)))
+                if case .object(let tree)? = o["grade"] { grades[i] = ServerEdit(tree: tree).recipe }
+                o["grade"] = nil
+                return .object(o)
+            })
+        }
+        if case .array(let sounds) = top["audio"] {
+            top["audio"] = .array(sounds.map { v in
+                guard case .object(var o) = v, case .string(let key)? = o["key"] else { return v }
+                o["key"] = .string(local(key, source(o)))
+                return .object(o)
+            })
+        }
+        top["id"] = .string(id)
+        var p = try JSONDecoder().decode(Project.self, from: JSONEncoder().encode(JSONValue.object(top)))
+        for (i, g) in grades where p.items.indices.contains(i) { p.items[i].grade = g }
+        return p
+    }
+
+    /// The phone's timeline as the server should keep it: `project` in the server's terms (`project(_:keys:)`) with
+    /// the server's own `id`, over `previous` (the server's last copy), whose top-level fields the phone doesn't
+    /// know are kept as they were.
+    public static func shared(_ p: Project, id: String, keys: [String: String], over previous: JSONValue?) throws -> JSONValue {
+        guard case .object(var top) = try project(p, keys: keys) else { return .null }
+        top["id"] = .string(id)
+        if case .object(let before)? = previous {
+            for (k, v) in before where top[k] == nil && !["head", "forked", "merged", "conflict"].contains(k) { top[k] = v }
         }
         return .object(top)
     }

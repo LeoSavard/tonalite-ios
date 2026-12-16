@@ -63,3 +63,23 @@ extension Requests {
         #expect(o["codec"] == .string("hevc") && edits.count == 1)
     }
 }
+
+@Test func aTimelineComesBackInThePhonesTerms() throws {
+    var p = timeline()
+    p.items[0].from = .init(device: "Léo’s iPhone", name: "take-01", take: .init(day: "2026-12-13", take: "run-1/take-01", size: "full"))
+    let previous: JSONValue = .object(["id": .string("srv1"), "web_only": .string("kept"), "head": .string("v1")])
+    let sent = try ServerTimeline.shared(p, id: "srv1", keys: keys, over: previous)
+    guard case .object(let top) = sent else { Issue.record("not an object"); return }
+    #expect(top["id"] == .string("srv1") && top["web_only"] == .string("kept") && top["head"] == nil)
+    // Back: the keys the phone's again, the grade a recipe, the phone's own id.
+    let reverse = Dictionary(uniqueKeysWithValues: keys.map { ($1, $0) })
+    var askedWithTake = false
+    let back = try ServerTimeline.local(sent, id: "p1") { key, from in
+        if from?.take != nil { askedWithTake = true }
+        return reverse[key] ?? "Server/\(key).mp4"
+    }
+    #expect(askedWithTake, "the take a clip came from wasn't handed to the phone")
+    #expect(back.id == "p1" && back.items.map(\.key) == p.items.map(\.key) && back.sounds.map(\.key) == p.sounds.map(\.key))
+    #expect(back.items[0].grade?.exposure == 0.5 && back.items[0].gradeFrom == nil)
+    #expect(back.items[0].from == p.items[0].from && back.items[1].soundApart)
+}
