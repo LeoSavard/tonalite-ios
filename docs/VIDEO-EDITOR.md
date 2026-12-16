@@ -178,7 +178,10 @@ where it is gone here), and as before the name, frame size, frame rate, the stor
 timeline saved before ids). The other device's choice is put into the version kept: a field set on the item or sound
 with that id, an item replaced, put back or removed, the storyline in the other's order
 (`ServerTimelineState.Conflict.choose`). On opening the app, coming back, and opening Videos, timelines changed, made or deleted elsewhere come
-here. A clip this iPhone can't play shows where it is ("On Léo's iPhone: take-01") and plays as black and silence; a
+here; while the app is open, as they happen, from the server's event stream. Export on your server sends a timeline
+saved there by its id, and a clip whose take your server hasn't developed reads "Your server develops its take
+first, then exports." (unless a clip of the phone's has an edit made here, which only the timeline sent whole
+carries). A clip this iPhone can't play shows where it is ("On Léo's iPhone: take-01") and plays as black and silence; a
 clip here the server hasn't got shows an arrow, and its take is sent by the network rules. The line under the
 transport says where the timeline stands; tapped, what isn't on the server and how it gets there.
 

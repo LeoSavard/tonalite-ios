@@ -103,9 +103,9 @@ network a gigabyte is about a minute; through the internet, what the home's uplo
 | 2 | **What's on the server.** A timeline's clips checked by key, the page saying which are there and what remains to send | a timeline of sent takes reads "on your server"; one with a video from Photos says what to send |
 | 3 | **Sending any clip.** Takes' Send for a single film; a video from Photos or Files sent by the server's path; with Immich, its SHA-1 checked first and films handed to Immich's upload library by the server ("Immich, and a server without it") | a video from Photos that Immich backed up is found without sending; one it hasn't is sent once and the Immich app doesn't send it again |
 | 4 | **Export on your server.** The menu, the project translated, the job, the film back in Exports | the owner's timeline exported on the server plays like the phone's export (the grade within the parity bounds), sounds apart in place (*built 2026-12-16, steps 2 and 4 for takes and your server's clips*: Export → On your server, `TimelineOnServer.swift`, `ServerTimeline`; checked by hand against the owner's server, a 3 s timeline of one of its clips with a sound apart exported in 48 s, 4K HEVC with its sound) |
-| 5 | **Shared timelines.** Every timeline on the server; saves with `If-Match`, merges applied, conflicts per setting, refresh on open and return; clips by key, previews where the device hasn't the file; a missing clip says which device holds it and what to tap there, and that device sends it | a cut made on the phone opens in the browser, trimmed there, and the phone shows the trim when it comes back; a clip only on the phone reads "On Léo's iPhone" in the browser (*built 2026-12-16*: `TimelineSync.swift`, Server's `ServerTimelines`/`ServerTimeline.local`/`shared`, Cut's `Source`; checked against the owner's server by `TimelineSyncCrawl` in two steps: a timeline made on the simulator with a clip the server hasn't got, saved there with its `from` and listed as missing; renamed on the server from its version as another device would; the rename came to the phone, and its delete there deleted it on the server. Not yet: per-item merging, live updates; videos from Photos and Files wait on the server's step 4) |
+| 5 | **Shared timelines.** Every timeline on the server; saves with `If-Match`, merges applied, conflicts per setting, refresh on open and return; clips by key, previews where the device hasn't the file; a missing clip says which device holds it and what to tap there, and that device sends it | a cut made on the phone opens in the browser, trimmed there, and the phone shows the trim when it comes back; a clip only on the phone reads "On Léo's iPhone" in the browser (*built 2026-12-16*: `TimelineSync.swift`, Server's `ServerTimelines`/`ServerTimeline.local`/`shared`, Cut's `Source`; checked against the owner's server by `TimelineSyncCrawl` in two steps: a timeline made on the simulator with a clip the server hasn't got, saved there with its `from` and listed as missing; renamed on the server from its version as another device would; the rename came to the phone, and its delete there deleted it on the server. Per-item merging and live updates came after, below, "Ids, the event stream, export by id"; videos from Photos and Files wait on the server's step 4) |
 | 6 | **Versions, clip edits, Free up space.** The history in the menu; clip edits kept on the server; Free up space for clips on both | a grade made on the phone shows in the browser's export; a clip freed on the phone opens from its preview |
-| 7 | **Live** (SYNC.md step 4, both sides) | a trim in the browser shows on the open phone within seconds |
+| 7 | **Live** (SYNC.md step 4, both sides) | a trim in the browser shows on the open phone within seconds (*the phone's side built 2026-12-16*: the event stream, below; the stream checked to connect and say `ready` against the owner's server, the trim from a browser not yet tried by hand) |
 
 Steps 1–4 are the export, steps 1–3 and 5–6 the sharing; step 7 is later. Each is a pull request here; steps 3 and 7
 may need the server's.
@@ -148,6 +148,39 @@ SYNC.md's later operation log.
 
 **Server work the scope would bring:** the film read into the library on arrival; the export by id; unknown fields
 kept; and, if the owner chooses it, imported videos through Immich. Each is small by the server's account.
+
+## Ids, the event stream, export by id (built 2026-12-16)
+
+The server's next answers (tonality-editor `video-prores-raw`: docs/VIDEO.md "A timeline's history", "Item ids",
+"Merging by id", "Develop before export"; docs/DEVICES.md "The event stream"), and the phone's side of each:
+
+- **Item ids.** Each item and sound apart has an `id` (Cut's `Project.Item.id`, `Project.Sound.id`): a lowercase UUID
+  made with it, kept through every edit, the second half of a cut and a sound separated each a new one; one read is
+  kept as it came (1 to 64 bytes), and a timeline saved before ids is given them once, in its file. `ServerTimeline`
+  carries them both ways and keeps another device's own fields of an item or sound by its id; a save's answer whose
+  ids differ from those sent is taken here.
+- **Clashes by path.** The server now merges item by item, so a clash is `items/<id>/<field>`, `audio/<id>/<field>`,
+  `items/<id>` (removed on one side) or `items/order`, besides the settings as before. The conflict sheet names each by
+  this iPhone's storyline ("The in point of clip 2", "Sound 1's start", "Clip 3, removed on one side", "The order of the
+  storyline"), and `TimelineSync.resolve` puts the other side's chosen values into the version it saves
+  (Server's `ServerTimelineState.Conflict.name` and `choose`, tested on Linux).
+- **The event stream.** `GET /api/device/library/events` (Server's `ServerEvents.swift`: Server-Sent Events over
+  URLSession's bytes, parsed as the HTML standard says, resumed by `Last-Event-ID` and `?since`), named in the
+  capabilities as `events`. `TimelineSync` opens it while the app is in front and sync is on, closes it in the
+  background, opens it again after 1, 2, 4… up to 60 seconds, and keeps the last id heard. A `timeline` event whose
+  `head` and `updated` are what the link holds is its own save (or one seen); another pulls the linked timeline, brings
+  in a new one, or deletes it here (`deleted`, unless changed here since: then sent again); one heard while a save of
+  it is on its way waits for that save's answer. `reset` lists everything again (`syncAll`). Checked against the
+  owner's server: the capabilities name the stream, it connects with the device's token and says `ready` with its id,
+  and picking up from that id brings nothing and no reset.
+- **Export by id.** A timeline linked and with nothing waiting to be sent goes by its id
+  (`POST …/library/video/timelines/{id}/export`); `GET`'s `pending` names the clips whose takes the server has but
+  hasn't developed: each reads "Your server develops its take first, then exports." and doesn't hold the export back;
+  the job's first stage is `develop`. The body export stays for a timeline not linked or changed since. **One limit:**
+  the export by id takes each clip's edit as the server holds it, and the phone's edits of its own clips (a grade, a
+  level, a steadying) aren't on the server until step 6; so a timeline with such an edit is sent whole, as before,
+  where a pending take still needs "Develop on your server" first. The server could take the phone's `edits` in the
+  export by id's body to lift this.
 
 ## The owner's calls
 

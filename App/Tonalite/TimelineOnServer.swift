@@ -11,6 +11,13 @@
 // What isn't there says why and what to do: send the take, develop it there, or (for now) that videos brought in from
 // Photos or Files can't go to your server yet. With every clip there, the timeline goes in the server's terms
 // (`ServerTimeline`), each clip with its own edit, and the film comes back into the timeline's Exports (ServerJobs).
+//
+// A timeline saved on the server as it is here (TimelineSync's link, nothing waiting to be sent) is exported there by
+// its id instead (tonality-editor docs/VIDEO.md, "Develop before export"): the server names the takes it has but
+// hasn't developed (`pending`), develops them itself in the same job, then exports; such a clip doesn't hold the
+// export back. Only while no clip of the phone's has an edit made here (a grade, a level, a steadying), which the
+// export by id wouldn't have: the server exports each clip with its own edit, and the phone's edits of its own clips
+// aren't on the server yet (docs/TIMELINES-ON-SERVER.md, step 6). Otherwise the timeline goes whole, as before.
 
 import Cut
 import Foundation
@@ -27,7 +34,14 @@ final class TimelineOnServer {
         let name: String
         var serverKey: String?
         var problem: Problem?
+        /// Its take is on the server, not developed there yet: the export by id develops it first.
+        var pending = false
         var id: String { key }
+
+        var sentence: String {
+            if pending { return "Your server develops its take first, then exports." }
+            return problem?.sentence ?? "On your server."
+        }
     }
 
     enum Problem: Equatable {
@@ -61,11 +75,13 @@ final class TimelineOnServer {
 
     private(set) var phase = Phase.idle
     private(set) var clips: [Clip] = []
+    /// The server's id of the timeline when it is exported by that id (`savedOnServer`), else nil: sent whole.
+    private(set) var savedID: String?
     private let client = ServerClient()
     private let library = VideoLibrary.shared
 
-    /// Every clip is on the server.
-    var ready: Bool { phase == .checked && !clips.isEmpty && clips.allSatisfy { $0.serverKey != nil } }
+    /// Every clip is on the server, or developed there as the export by id begins.
+    var ready: Bool { phase == .checked && !clips.isEmpty && clips.allSatisfy { $0.serverKey != nil || $0.pending } }
 
     /// Each clip of `project` (its items and sounds apart, each once) looked for on the server.
     func check(_ project: Project) async {
@@ -120,7 +136,27 @@ final class TimelineOnServer {
                 }
             }
         }
+        await savedOnServer(project, server: server, token: token)
         phase = .checked
+    }
+
+    /// Whether `project` goes by the id it is saved under on the server: linked and nothing waiting to be sent, no
+    /// clip of the phone's with an edit made here, and every clip on the server or `pending` there (its take filed,
+    /// developed as the export begins). The pending clips then say so instead of holding the export back.
+    private func savedOnServer(_ project: Project, server: URL, token: String) async {
+        savedID = nil
+        guard let link = TimelineSync.shared.links[project.id], !link.dirty,
+              clips.allSatisfy({ ServerClips.isServer($0.key) || library.edit($0.key).isEmpty }),
+              let read = try? await client.timeline(server: server, token: token, id: link.serverID) else { return }
+        let pending = Set(read.pending), missing = Set(read.missing)
+        // The keys the saved timeline names, by the phone's.
+        let named = clips.map { c in link.keys[c.key] ?? (ServerClips.isServer(c.key) ? ServerClips.serverKey(c.key) : nil) }
+        guard named.allSatisfy({ $0 != nil && !missing.contains($0!) }) else { return }
+        savedID = link.serverID
+        for (i, k) in named.enumerated() where clips[i].serverKey == nil && pending.contains(k!) {
+            clips[i].pending = true
+            clips[i].problem = nil
+        }
     }
 
     /// The take a film of the phone's belongs to: the take whose folder holds it.
@@ -158,9 +194,16 @@ final class TimelineOnServer {
         return nil
     }
 
-    /// The timeline exported on the server, each clip with its own edit; nil, or why it couldn't start.
+    /// The timeline exported on the server, each clip with its own edit: by its id where it is saved there as it is
+    /// here, else sent whole. Nil, or why it couldn't start.
     func export(_ project: Project, into folder: URL) async -> String? {
         guard ready else { return "Not every clip of the timeline is on your server yet." }
+        if let savedID {
+            guard let link = TimelineSync.shared.links[project.id], link.serverID == savedID, !link.dirty else {
+                return "The timeline changed since its clips were looked for: Look again."
+            }
+            return await ServerJobs.shared.exportSavedTimeline(project: project, serverID: savedID, into: folder)
+        }
         let keys = Dictionary(uniqueKeysWithValues: clips.compactMap { c in c.serverKey.map { (c.key, $0) } })
         var edits: [String: ServerClipEdit] = [:]
         for c in clips {
@@ -201,9 +244,9 @@ struct ServerExportSheet: View {
                     case .checked:
                         ForEach(onServer.clips) { c in
                             VStack(alignment: .leading, spacing: 2) {
-                                Label(c.name, systemImage: c.serverKey == nil ? "exclamationmark.circle" : "checkmark.circle")
-                                    .foregroundStyle(c.serverKey == nil ? Color.warning : Color.fg)
-                                Text(c.problem?.sentence ?? "On your server.")
+                                Label(c.name, systemImage: c.pending ? "clock" : c.serverKey == nil ? "exclamationmark.circle" : "checkmark.circle")
+                                    .foregroundStyle(c.serverKey == nil && !c.pending ? Color.warning : Color.fg)
+                                Text(c.sentence)
                                     .font(.caption).foregroundStyle(Color.fg2)
                             }
                             .accessibilityElement(children: .combine)
@@ -211,7 +254,7 @@ struct ServerExportSheet: View {
                         }
                     }
                 } footer: {
-                    Text("Your server exports the timeline from its own copies at full size: a take’s film is the server’s develop of it, from the take’s mosaic. The film comes back into the timeline’s Exports.")
+                    Text("Your server exports the timeline from its own copies at full size: a take’s film is the server’s develop of it, from the take’s mosaic. The film comes back into the timeline’s Exports." + (onServer.savedID != nil ? " It exports the timeline as saved there." : ""))
                 }
                 if let problem {
                     Text(problem).foregroundStyle(Color.warning)
