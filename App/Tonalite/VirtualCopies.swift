@@ -15,6 +15,7 @@ struct VirtualCopies: View {
     /// What the name field is open for: "new", or a copy's id to rename it.
     @State private var naming: String?
     @State private var name = ""
+    @FocusState private var typing: Bool
     @State private var armed: String?
 
     var body: some View {
@@ -34,6 +35,8 @@ struct VirtualCopies: View {
                 HStack(spacing: 6) {
                     TextField("Name", text: $name)
                         .textFieldStyle(.roundedBorder)
+                        .submitLabel(.done)
+                        .focused($typing)
                         .onSubmit(submit)
                         .accessibilityIdentifier("copy.name")
                     Button(naming == "new" ? "Make it" : "Rename", action: submit)
@@ -41,6 +44,8 @@ struct VirtualCopies: View {
                         .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
                         .accessibilityIdentifier("copy.submit")
                 }
+                // Lifted above the keyboard with its button while typed in.
+                .typingRow(typing)
             }
             if !copies.isEmpty {
                 row(title: model.filename ?? "The photo", here: current == nil) { model.open(copy: nil) }

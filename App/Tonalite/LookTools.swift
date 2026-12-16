@@ -103,6 +103,7 @@ struct LookTools: View {
     @State private var choosing: Choosing?
     @State private var chosen: [EditSection] = LookClipboard.lastSections()
     @State private var name = ""
+    @FocusState private var naming: Bool
     @State private var error = ""
     @State private var note = ""
     @State private var armed: String?
@@ -149,18 +150,23 @@ struct LookTools: View {
             }
             .padding(.top, 2)
             if choosing == .save {
-                TextField("Name", text: $name)
-                    .textFieldStyle(.roundedBorder)
-                    .accessibilityLabel("Preset name")
-                    .accessibilityIdentifier("preset.name")
                 chooser
+                // The name and Save on one row, lifted above the keyboard while typed in (`typingRow`); Return saves.
                 HStack(spacing: 6) {
+                    TextField("Name", text: $name)
+                        .textFieldStyle(.roundedBorder)
+                        .submitLabel(.done)
+                        .focused($naming)
+                        .onSubmit { if canSave { save() } }
+                        .accessibilityLabel("Preset name")
+                        .accessibilityIdentifier("preset.name")
                     Button("Save preset") { save() }
                         .chip(.primary)
-                        .disabled(chosen.isEmpty || name.trimmingCharacters(in: .whitespaces).isEmpty)
+                        .disabled(!canSave)
                         .accessibilityIdentifier("preset.save")
                     Button("Cancel") { choosing = nil }.controlButton(.quiet)
                 }
+                .typingRow(naming)
             }
             if !error.isEmpty {
                 Text(error).font(.footnote).foregroundStyle(Color.warning).fixedSize(horizontal: false, vertical: true)
@@ -235,6 +241,8 @@ struct LookTools: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Sections")
     }
+
+    private var canSave: Bool { !chosen.isEmpty && !name.trimmingCharacters(in: .whitespaces).isEmpty }
 
     private func open(_ what: Choosing) {
         choosing = choosing == what ? nil : what
