@@ -740,9 +740,11 @@ public struct MaskLayerParameters: Sendable, Equatable {
     public var amount: Double
     public var invert: Bool
     /// The tone map's parameters at full weight, less the global ones: a RAW's black and white points, the toe's
-    /// pivot and the shoulder's white; a developed file's levels and knee.
+    /// steepness and pivot, and the shoulder's white; a developed file's levels and knee. The steepness moves only
+    /// with a stock (`tone_params` in crates/color/src/params/pack.rs: it follows the range the print's black leaves).
     public var black: Double
     public var white: Double
+    public var toeK: Double = 0
     public var toePivot: Double
     public var shoulderWhite: Double
     public var levelsBlack: Double
@@ -806,7 +808,8 @@ public struct MaskParameters: Sendable, Equatable {
             return MaskLayerParameters(
                 cone: cone, ev: clamp(m.exposure, -5, 5), contrast: clamp(m.contrast, -100, 100) / 100,
                 saturation: clamp(m.saturation, -100, 100) / 100, amount: clamp(m.amount, 0, 100) / 100, invert: m.invert,
-                black: p.black - global.black, white: p.white - global.white, toePivot: p.toePivot - global.toePivot,
+                black: p.black - global.black, white: p.white - global.white, toeK: p.toeK - global.toeK,
+                toePivot: p.toePivot - global.toePivot,
                 shoulderWhite: p.shoulderWhite - global.shoulderWhite, levelsBlack: p.levelsBlack - global.levelsBlack,
                 levelsWhite: p.levelsWhite - global.levelsWhite, knee: p.knee - global.knee,
                 uniformity: m.mask == MaskLayer.colorKind ? (m.color?.uniformity ?? .zero) : .zero,
@@ -829,6 +832,7 @@ public struct MaskParameters: Sendable, Equatable {
             m.saturation += w * l.saturation
             m.black += w * l.black
             m.white += w * l.white
+            m.toeK += w * l.toeK
             m.toePivot += w * l.toePivot
             m.shoulderWhite += w * l.shoulderWhite
             m.levelsBlack += w * l.levelsBlack
@@ -858,6 +862,7 @@ public struct MaskMix: Sendable {
     public var saturation = 0.0
     public var black = 0.0
     public var white = 0.0
+    public var toeK = 0.0
     public var toePivot = 0.0
     public var shoulderWhite = 0.0
     public var levelsBlack = 0.0
@@ -881,6 +886,7 @@ public struct MaskMix: Sendable {
         q.gain = p.gain * exp2(ev)
         q.black += black
         q.white += white
+        q.toeK += toeK
         q.toePivot += toePivot
         q.shoulderWhite += shoulderWhite
         q.levelsBlack += levelsBlack

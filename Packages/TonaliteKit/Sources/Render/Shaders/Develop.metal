@@ -50,7 +50,7 @@ struct ToneShape {
 struct MaskLayerUniforms {
     float4 cone;      // white balance as Bradford cone gains over the global one; w: stops
     float4 tone;      // contrast, saturation (−1…1), amount (0…1), 1 to invert
-    float4 toe;       // the tone map's points less the global ones: black, white, unused, pivot
+    float4 toe;       // the tone map's parameters less the global ones: black, white, steepness (a stock's), pivot
     float4 shoulder;  // unused, the shoulder's white, unused ×2
     float4 levels;    // a developed file's black, white and knee; unused
     float4 uniformity;// a colour range's pulls toward its centre: hue, saturation, the centre's hue, its saturation

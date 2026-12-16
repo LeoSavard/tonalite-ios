@@ -91,6 +91,30 @@ struct RenderTests {
         }
     }
 
+    @Test("A stock under mask layers: a layer's Blacks and Whites give the toe its own steepness, as Develop.apply")
+    func developStockMask() throws {
+        let gpu = try GPU()
+        let develop = try DevelopKernel(gpu: gpu)
+        let maskKernel = try MaskKernel(gpu: gpu)
+        let evidenceCase = EvidenceCatalog.developStockMask
+        let parameters = EvidenceCatalog.stockMaskRAW
+        let origin = SIMD2<Float>(Float(EvidenceCatalog.monoOrigin.x), Float(EvidenceCatalog.monoOrigin.y))
+        try run(evidenceCase) { input in
+            let scene = EvidenceCatalog.stockMaskScene(input)
+            return try Self.throughTextures(gpu, scene, width: evidenceCase.width) { commands, source, destination in
+                let frame = SIMD2(source.width, source.height)
+                guard let texture = maskKernel.encode(
+                    into: commands, layers: EvidenceCatalog.stockMaskRecipe.masks, frame: frame, source: source,
+                    whiteBalance: parameters.whiteBalance)
+                else { Issue.record("no masks"); return }
+                develop.encode(
+                    into: commands, source: source, destination: destination, parameters: parameters,
+                    frame: (origin, Float(EvidenceCatalog.monoFrame)),
+                    masks: (MaskTextures(texture: texture, parameters: EvidenceCatalog.stockMaskLayers), .zero, SIMD2<Float>(frame)))
+            }
+        }
+    }
+
     @Test("A developer's adjacency: the density map and the develop kernel match DensityMap and Develop.apply", arguments: [
         EvidenceCatalog.developAdjacency, EvidenceCatalog.developAdjacencyWide,
     ])

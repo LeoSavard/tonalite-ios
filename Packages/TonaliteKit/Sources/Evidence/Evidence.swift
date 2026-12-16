@@ -931,6 +931,51 @@ public enum EvidenceCatalog {
         outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
         width: 64, imageReference: mono(developStockRAW, width: 64, count: 4096))
 
+    /// A stock under mask layers that move Blacks and Whites (`tone_params` on `layer_edit` in Tonalité's
+    /// crates/color/src/params/pack.rs; `mask_add` in shaders/develop/masks.wgsl): with a stock the toe's steepness
+    /// follows the range the print's black leaves, so a layer has its own, summed under its mask with its points and
+    /// pivot. A linear gradient with Blacks −40 and Whites +30, and an inverted radial one the other way, on the
+    /// stock's recipe; the scene is mostly below middle grey, where the toe is.
+    public static let stockMaskRecipe: EditRecipe = {
+        var r = stockRecipe
+        var a = MaskLayer.new(.linear)
+        a.gradient = .linear(from: [0.2, 0.1], to: [0.8, 0.9])
+        a.blacks = -40
+        a.whites = 30
+        var b = MaskLayer.new(.radial)
+        b.invert = true
+        b.amount = 70
+        b.blacks = 25
+        b.whites = -50
+        r.masks = [a, b]
+        return r
+    }()
+    public static let stockMaskRAW = DevelopParameters(
+        stockMaskRecipe, asShot: WhitePoint.d50, headroom: 1, isRAW: true, stock: stockModel)
+    public static let stockMaskLayers = MaskParameters(
+        stockMaskRecipe, global: stockMaskRAW, asShot: WhitePoint.d50, headroom: 1, isRAW: true)
+    /// The case's picture: each channel from eight stops under middle grey to two over, evenly in stops.
+    public static func stockMaskScene(_ input: [Float]) -> [Float] {
+        input.map { Float(0.18 * exp2(-8 + 10 * Double($0))) }
+    }
+    public static let developStockMask = EvidenceCase(
+        name: "develop.stock-mask-tones-64x64",
+        count: 4096, seed: 0xDE7E_105C, inputScale: 1,
+        reference: { $0 },
+        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
+        width: 64, imageReference: { input in
+            let (w, h) = (64, 64)
+            let scene = stockMaskScene(input)
+            let rasters = stockMaskRecipe.masks.map { MaskRaster.render($0, width: w, height: h) }
+            return (0..<(w * h)).map { i in
+                let uv = SIMD2((Double(i % w) + 0.5) / Double(w), (Double(i / w) + 0.5) / Double(h))
+                let weights = rasters.map { MaskRaster.sample($0, width: w, height: h, at: uv) }
+                let place = FramePlace(
+                    x: monoOrigin.x + Int32(i % w), y: monoOrigin.y + Int32(i / w), longEdge: monoFrame)
+                return Develop.apply(triple(scene, i), stockMaskRAW, at: place, masks: stockMaskLayers.mix(weights))
+            }
+        })
+
     /// A developer's adjacency (the density map's kernels, then the develop kernel reading the map): black and white
     /// with the compensating developer, on an image, at SDR. 64 × 64 is its own map, blurred over half a texel;
     /// 4096 × 1 averages four pixels into each texel, blurred over eight and a half.
@@ -1080,7 +1125,7 @@ public enum EvidenceCatalog {
 
     public static let all: [EvidenceCase] = [
         rec2020ToDisplayP3, present, decodeSRGB, develop, developHDR, developFile, developMixerAfter, developRegion, developRegionWide,
-        skyEdge, skyEdgeWide, developFilm, developMono, developMonoDeveloped, developStock, developAdjacency,
+        skyEdge, skyEdgeWide, developFilm, developMono, developMonoDeveloped, developStock, developStockMask, developAdjacency,
         developAdjacencyWide,
         detailDenoise, detailSharpen, detailBoth, lensRemap, lensDefringe, retouch, masks, masksEdge, masksModel, masksDepth, masksLens,
         masksTone, masksToneFile, depthWhole, depthTile, depthFocus,
