@@ -83,3 +83,36 @@ extension Requests {
     #expect(back.items[0].grade?.exposure == 0.5 && back.items[0].gradeFrom == nil)
     #expect(back.items[0].from == p.items[0].from && back.items[1].soundApart)
 }
+
+@Test func itemAndSoundIdsGoAndComeBackAndAnotherDevicesFieldsStay() throws {
+    let p = timeline()
+    // The server's last copy: the first item with a field of another device's, and the grade this iPhone has since
+    // taken off the second.
+    guard case .object(var before) = try ServerTimeline.shared(p, id: "srv1", keys: keys, over: nil),
+          case .array(var items) = before["items"], case .object(var first) = items[0], case .object(var second) = items[1]
+    else { Issue.record("not the timeline's shape"); return }
+    first["web_note"] = .string("from a tab")
+    second["grade"] = .object(["exposure": .number(1)])
+    second["sound_apart"] = .bool(true)
+    items[0] = .object(first)
+    items[1] = .object(second)
+    before["items"] = .array(items)
+    var now = p
+    now.items[1].soundApart = false
+    let sent = try ServerTimeline.shared(now, id: "srv1", keys: keys, over: .object(before))
+    guard case .object(let top) = sent, case .array(let out) = top["items"], case .object(let o0) = out[0], case .object(let o1) = out[1],
+          case .array(let audio) = top["audio"], case .object(let s0) = audio[0]
+    else { Issue.record("not the timeline's shape"); return }
+    #expect(o0["id"] == .string(p.items[0].id) && o1["id"] == .string(p.items[1].id) && s0["id"] == .string(p.sounds[0].id))
+    #expect(o0["web_note"] == .string("from a tab"), "another device's own field of an item was lost")
+    #expect(o1["grade"] == nil && o1["sound_apart"] == nil, "a field the phone left out came back from the server's copy")
+
+    let back = try ServerTimeline.local(sent, id: "p1") { key, _ in key }
+    #expect(back.items.map(\.id) == p.items.map(\.id) && back.sounds.map(\.id) == p.sounds.map(\.id))
+    // The server's ids are the phone's from then on.
+    guard case .object(var answer) = sent, case .array(var answered) = answer["items"], case .object(var a0) = answered[0] else { return }
+    a0["id"] = .string("given-by-the-server")
+    answered[0] = .object(a0)
+    answer["items"] = .array(answered)
+    #expect(try ServerTimeline.local(.object(answer), id: "p1") { key, _ in key }.items[0].id == "given-by-the-server")
+}

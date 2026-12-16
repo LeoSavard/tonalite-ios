@@ -154,7 +154,14 @@ The page never scrolls (`VideoEditor.swift`, `TimelineTracks.swift`). From the t
     where its sound was separated.
 - **Beside the menu:** the timeline's settings, a tap away. The ⋯ menu holds Rename, Exports and Delete.
 
-**Sound apart.** `Project.sounds`, `"audio": [{key, in_s, out_s, at_s}]`, and `Item.soundApart`, `"sound_apart"`,
+**Item ids** (2026-12-16, tonality-editor docs/VIDEO.md "Item ids"). Each storyline item and each sound apart has
+its own `id`, saved: a lowercase UUID made when it is made (`Project.newID`), kept through every trim, move, grade and
+separation; a cut in two keeps it on the first half and gives the second a new one, a sound separated is a new entry
+with its own, a clip added twice is two ids. One read from JSON is kept as it came (1 to 64 bytes), one used twice in a
+list replaced; a timeline saved before ids is given them once, in its file, when first read. So your server merges two
+devices' changes item by item, and its answers' ids are the phone's from then on.
+
+**Sound apart.** `Project.sounds`, `"audio": [{id, key, in_s, out_s, at_s}]`, and `Item.soundApart`, `"sound_apart"`,
 agreed with the server, which keeps and renders them (tonality-editor `video-prores-raw` dc83721). A separated clip's
 picture is silent; the same button on it brings its sound back, and the sound apart goes (`rejoinSound`). Each sound plays at its clip's own level and is cut at the storyline's end. The web's timeline page
 keeps these fields but doesn't show them yet.

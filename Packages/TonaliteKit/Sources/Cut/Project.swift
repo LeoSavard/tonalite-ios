@@ -44,8 +44,10 @@ public struct Project: Codable, Equatable, Sendable {
         public var soundApart = false
         /// Where its clip came from, so another device can say where a clip it can't play is (a shared timeline).
         public var from: Source?
-        /// The phone's own, not saved: tells two cuts of one clip apart in the storyline.
-        public var id = UUID()
+        /// The item's own id (tonality-editor docs/VIDEO.md, "Item ids"), saved as `id`: made when the item is
+        /// made (`Project.newID`), kept through every edit, never reused, so a server merges two devices' changes
+        /// item by item. One read from JSON is kept as it came.
+        public var id = Project.newID()
 
         public init(key: String, inS: Double, outS: Double, grade: EditRecipe? = nil) {
             (self.key, self.inS, self.outS, self.grade) = (key, inS, outS, grade)
@@ -54,11 +56,12 @@ public struct Project: Codable, Equatable, Sendable {
         public var duration: Double { outS - inS }
 
         enum CodingKeys: String, CodingKey {
-            case key, inS = "in_s", outS = "out_s", grade, gradeFrom = "grade_from", soundApart = "sound_apart", from
+            case id, key, inS = "in_s", outS = "out_s", grade, gradeFrom = "grade_from", soundApart = "sound_apart", from
         }
 
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
+            id = Project.entryID(try? c.decodeIfPresent(String.self, forKey: .id))
             key = try c.decode(String.self, forKey: .key)
             inS = try c.decode(Double.self, forKey: .inS)
             outS = try c.decode(Double.self, forKey: .outS)
@@ -70,6 +73,7 @@ public struct Project: Codable, Equatable, Sendable {
 
         public func encode(to encoder: Encoder) throws {
             var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(id, forKey: .id)
             try c.encode(key, forKey: .key)
             try c.encode(inS, forKey: .inS)
             try c.encode(outS, forKey: .outS)
@@ -80,8 +84,8 @@ public struct Project: Codable, Equatable, Sendable {
         }
 
         public static func == (a: Item, b: Item) -> Bool {
-            a.key == b.key && a.inS == b.inS && a.outS == b.outS && a.grade == b.grade && a.gradeFrom == b.gradeFrom
-                && a.soundApart == b.soundApart && a.from == b.from
+            a.id == b.id && a.key == b.key && a.inS == b.inS && a.outS == b.outS && a.grade == b.grade
+                && a.gradeFrom == b.gradeFrom && a.soundApart == b.soundApart && a.from == b.from
         }
     }
 
@@ -116,8 +120,8 @@ public struct Project: Codable, Equatable, Sendable {
         public var atS: Double
         /// Where its clip came from (`Source`).
         public var from: Source?
-        /// The phone's own, not saved.
-        public var id = UUID()
+        /// The sound's own id, as an item's (`Item.id`), saved as `id`.
+        public var id = Project.newID()
 
         public init(key: String, inS: Double, outS: Double, atS: Double) {
             (self.key, self.inS, self.outS, self.atS) = (key, inS, outS, atS)
@@ -126,10 +130,11 @@ public struct Project: Codable, Equatable, Sendable {
         public var duration: Double { outS - inS }
         public var endS: Double { atS + duration }
 
-        enum CodingKeys: String, CodingKey { case key, inS = "in_s", outS = "out_s", atS = "at_s", from }
+        enum CodingKeys: String, CodingKey { case id, key, inS = "in_s", outS = "out_s", atS = "at_s", from }
 
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
+            id = Project.entryID(try? c.decodeIfPresent(String.self, forKey: .id))
             key = try c.decode(String.self, forKey: .key)
             inS = try c.decode(Double.self, forKey: .inS)
             outS = try c.decode(Double.self, forKey: .outS)
@@ -139,6 +144,7 @@ public struct Project: Codable, Equatable, Sendable {
 
         public func encode(to encoder: Encoder) throws {
             var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(id, forKey: .id)
             try c.encode(key, forKey: .key)
             try c.encode(inS, forKey: .inS)
             try c.encode(outS, forKey: .outS)
@@ -147,7 +153,7 @@ public struct Project: Codable, Equatable, Sendable {
         }
 
         public static func == (a: Sound, b: Sound) -> Bool {
-            a.key == b.key && a.inS == b.inS && a.outS == b.outS && a.atS == b.atS && a.from == b.from
+            a.id == b.id && a.key == b.key && a.inS == b.inS && a.outS == b.outS && a.atS == b.atS && a.from == b.from
         }
     }
 
@@ -183,6 +189,11 @@ public struct Project: Codable, Equatable, Sendable {
             audioKbps: try c.decodeIfPresent(Int.self, forKey: .audioKbps) ?? d.audioKbps,
             fill: try c.decodeIfPresent(Bool.self, forKey: .fill) ?? d.fill)
         sounds = try c.decodeIfPresent([Sound].self, forKey: .sounds) ?? []
+        // An id its list used before is replaced, as the server does: an id names one entry.
+        var seen = Set<String>()
+        for i in items.indices where !seen.insert(items[i].id).inserted { items[i].id = Self.newID() }
+        seen = []
+        for i in sounds.indices where !seen.insert(sounds[i].id).inserted { sounds[i].id = Self.newID() }
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -212,6 +223,16 @@ public struct Project: Codable, Equatable, Sendable {
         var p = Project(id: "p\(ms)", name: trimmed.isEmpty ? "Untitled" : String(trimmed.prefix(80)))
         p.updated = ms
         return p
+    }
+
+    /// A new item's or sound's id: a UUID (version 4) in lowercase, as the web's `crypto.randomUUID()` makes it.
+    public static func newID() -> String { UUID().uuidString.lowercased() }
+
+    /// An item's or sound's id as read: kept as it came where it is a string of 1 to 64 bytes, else a new one (the
+    /// server's rule, tonality-editor docs/VIDEO.md "Item ids").
+    public static func entryID(_ read: String?) -> String {
+        guard let read, (1...64).contains(read.utf8.count) else { return newID() }
+        return read
     }
 
     /// The web's rule for an id: 1 to 40 of a–z, 0–9 and `-`.
@@ -392,8 +413,9 @@ public struct Project: Codable, Equatable, Sendable {
     @discardableResult
     public mutating func split(at time: Double) -> Bool {
         guard let (i, offset) = locate(time), offset >= frame, items[i].duration - offset >= frame else { return false }
+        // The first half keeps the item's id; the second is a new item.
         var second = items[i]
-        second.id = UUID()
+        second.id = Self.newID()
         second.inS = items[i].inS + offset
         items[i].outS = second.inS
         items.insert(second, at: i + 1)
@@ -596,13 +618,35 @@ public struct ProjectStore: Sendable {
     public func list() -> [Project] {
         let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
         return files.filter { $0.pathExtension == "json" && !$0.lastPathComponent.hasPrefix(".") }
-            .compactMap { try? JSONDecoder().decode(Project.self, from: Data(contentsOf: $0)) }
+            .compactMap { try? read($0) }
             .sorted { $0.updated > $1.updated }
     }
 
     public func get(_ id: String) throws -> Project {
         guard Project.isID(id) else { throw CocoaError(.fileReadInvalidFileName) }
-        return try JSONDecoder().decode(Project.self, from: Data(contentsOf: url(id)))
+        return try read(url(id))
+    }
+
+    /// A project's file read; one saved before items and sounds kept their ids is written again with the ids just
+    /// made (its `updated` as it was), so they stay the same from one read to the next.
+    private func read(_ file: URL) throws -> Project {
+        let data = try Data(contentsOf: file)
+        let p = try JSONDecoder().decode(Project.self, from: data)
+        if Self.lacksIDs(data) { try? Self.encoder.encode(p).write(to: file, options: .atomic) }
+        return p
+    }
+
+    /// Some item or sound of the project's JSON has no `id`.
+    static func lacksIDs(_ data: Data) -> Bool {
+        guard let top = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
+        let entries = ((top["items"] as? [Any]) ?? []) + ((top["audio"] as? [Any]) ?? [])
+        return entries.contains { (($0 as? [String: Any])?["id"] as? String) == nil }
+    }
+
+    private static var encoder: JSONEncoder {
+        let e = JSONEncoder()
+        e.outputFormatting = [.prettyPrinted, .sortedKeys]
+        return e
     }
 
     /// Saves, stamped now; atomically, as the web does (a temporary file renamed over the old one).
@@ -611,9 +655,7 @@ public struct ProjectStore: Sendable {
         guard Project.isID(project.id) else { throw CocoaError(.fileWriteInvalidFileName) }
         var p = project
         p.updated = UInt64(now.timeIntervalSince1970 * 1000)
-        let e = JSONEncoder()
-        e.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try e.encode(p).write(to: url(p.id), options: .atomic)
+        try Self.encoder.encode(p).write(to: url(p.id), options: .atomic)
         return p
     }
 

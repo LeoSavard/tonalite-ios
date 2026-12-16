@@ -16,7 +16,9 @@ import Testing
     let out = try JSONSerialization.jsonObject(with: JSONEncoder().encode(p)) as? [String: Any]
     #expect(out?["fps_num"] as? Int == 60)
     let item = (out?["items"] as? [[String: Any]])?.first
-    #expect(item?["in_s"] as? Double == 1.5 && item?["id"] == nil, "the phone's own id is not saved")
+    #expect(item?["in_s"] as? Double == 1.5)
+    let id = try #require(item?["id"] as? String, "an item read without an id is given one, and saved")
+    #expect(id == p.items[0].id && UUID(uuidString: id) != nil && id == id.lowercased())
 }
 
 @Test func theFrameTakesAShapeAndTheEncodingReadsBackWithItsDefaults() throws {
@@ -104,7 +106,9 @@ import Testing
     #expect(p.separateSound(1) == 0)
     #expect(p.separateSound(1) == nil, "a sound separated twice")
     #expect(p.items[1].soundApart && !p.items[0].soundApart)
-    #expect(p.sounds == [Project.Sound(key: "b", inS: 0, outS: 6, atS: 4)])
+    var expected = Project.Sound(key: "b", inS: 0, outS: 6, atS: 4)
+    expected.id = p.sounds[0].id
+    #expect(p.sounds == [expected] && p.sounds[0].id != p.items[1].id)
     let data = try JSONEncoder().encode(p)
     let json = String(decoding: data, as: UTF8.self)
     #expect(json.contains(#""audio":[{"#) && json.contains(#""at_s":4"#) && json.contains(#""sound_apart":true"#))
@@ -173,4 +177,51 @@ import Testing
     let odd = #"{"id":"p2","name":"Odd","items":[{"key":"a","in_s":0,"out_s":1,"from":"somewhere"}]}"#
     let read = try JSONDecoder().decode(Project.self, from: Data(odd.utf8))
     #expect(read.items[0].from == nil)
+}
+
+// MARK: Item ids (tonality-editor docs/VIDEO.md, "Item ids")
+
+@Test func anItemsIdIsKeptAsItCameAndThroughEveryEdit() throws {
+    let json = #"{"id":"p1","name":"W","items":[{"id":"x","key":"a","in_s":0,"out_s":4},{"id":"x","key":"b","in_s":0,"out_s":2},{"id":7,"key":"c","in_s":0,"out_s":2}],"audio":[{"id":"s-1","key":"a","in_s":0,"out_s":1,"at_s":0.5}]}"#
+    var p = try JSONDecoder().decode(Project.self, from: Data(json.utf8))
+    #expect(p.items[0].id == "x" && p.sounds[0].id == "s-1")
+    #expect(p.items[1].id != "x" && !p.items[1].id.isEmpty, "an id its list used before is replaced")
+    #expect(UUID(uuidString: p.items[2].id) != nil, "an id that isn't a string is replaced by a new one")
+    let long = String(repeating: "a", count: 65)
+    #expect(Project.entryID(long) != long && Project.entryID(String(repeating: "é", count: 32)) == String(repeating: "é", count: 32))
+    #expect(Project.entryID("") != "")
+
+    let ids = p.items.map(\.id)
+    p.trim(0, inS: 1, clipDuration: 4)
+    p.move(from: 0, to: 2)
+    #expect(p.items.map(\.id) == [ids[1], ids[2], ids[0]], "a trim and a move keep each item's id")
+    // Back out and in: the ids as they were.
+    let back = try JSONDecoder().decode(Project.self, from: JSONEncoder().encode(p))
+    #expect(back == p && back.items.map(\.id) == p.items.map(\.id) && back.sounds[0].id == "s-1")
+}
+
+@Test func aCutInTwoKeepsTheIdOnTheFirstHalfAndASeparatedSoundHasItsOwn() {
+    var p = Project(id: "p1", name: "W")
+    p.add(key: "a", duration: 4)
+    p.add(key: "a", duration: 4)
+    #expect(p.items[0].id != p.items[1].id, "a clip added twice is two items, two ids")
+    let first = p.items[0].id
+    let cut = p.split(at: 1)
+    #expect(cut)
+    #expect(p.items[0].id == first && p.items[1].id != first && p.items[1].id != p.items[2].id)
+    #expect(UUID(uuidString: p.items[1].id) != nil && p.items[1].id == p.items[1].id.lowercased())
+    let sound = p.separateSound(0)!
+    #expect(p.sounds[sound].id != first && Set(p.items.map(\.id)).count == 3, "the sound apart is a new entry, the item keeps its id")
+}
+
+@Test func aProjectSavedBeforeIdsIsGivenThemOnceInItsFile() throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("ids-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let store = ProjectStore(folder: folder)
+    let old = #"{"id":"p1","name":"Old","items":[{"key":"a","in_s":0,"out_s":2}],"audio":[{"key":"a","in_s":0,"out_s":1,"at_s":0}],"updated":7}"#
+    try Data(old.utf8).write(to: folder.appendingPathComponent("p1.json"))
+    let first = try store.get("p1"), second = try store.get("p1")
+    #expect(first.items[0].id == second.items[0].id && first.sounds[0].id == second.sounds[0].id, "the ids made stay from one read to the next")
+    #expect(second.updated == 7, "writing the ids down isn't a save")
+    #expect(store.list().first?.items[0].id == first.items[0].id)
 }
