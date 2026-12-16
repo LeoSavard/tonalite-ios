@@ -99,8 +99,13 @@ struct TimelineTracks: View {
                             content
                                 .padding(.horizontal, half)
                                 .padding(.vertical, 4)
-                                .contentShape(Rectangle())
-                                .onTapGesture { model.selection = nil }
+                                // A tap off the clips lets the chosen one go: on a layer behind them, so the clips'
+                                // own elements keep their frames for VoiceOver and the crawl.
+                                .background {
+                                    Color.clear.contentShape(Rectangle())
+                                        .onTapGesture { model.selection = nil }
+                                        .accessibilityHidden(true)
+                                }
                         }
                         .scrollIndicators(.hidden)
                         .frame(height: max(0, geo.size.height - Self.ruler))
@@ -385,7 +390,8 @@ struct TimelineTracks: View {
             .scaleEffect(lifted ? 1.04 : 1)
             .shadow(color: .black.opacity(lifted ? 0.6 : 0), radius: 8, y: 4)
             .offset(x: lifted ? moving?.dx ?? 0 : 0)
-            .zIndex(lifted ? 1 : 0)
+            // Chosen, above its neighbours, so its brackets (outside its ends) can be taken over theirs.
+            .zIndex(lifted ? 2 : chosen ? 1 : 0)
             .onTapGesture { model.selection = target }
             .gesture(
                 LongPressGesture(minimumDuration: 0.35)
