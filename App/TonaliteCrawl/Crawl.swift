@@ -655,7 +655,9 @@ final class Crawler {
             let slider = app.descendants(matching: .any)[id]
             // The track, low in the row: its name and value are above it.
             guard reach(slider, down: 0.75) else {
-                problem(at, "slider", "\(id) could not be reached")
+                // Gone is not a problem: a slider shown only while another is set (Focus distance with Lens blur)
+                // goes when the walk sets that one back.
+                if slider.exists { problem(at, "slider", "\(id) could not be reached") }
                 continue
             }
             let before = slider.value as? String
@@ -706,7 +708,8 @@ final class Crawler {
         // Twelve tapped at most, of those a finger can reach now.
         var tapped = 0
         for label in labels where tapped < 12 {
-            let b = app.buttons[label].firstMatch
+            // Not the strip's group of the same name (Black and white's "Colour" chip and the Colour group).
+            let b = app.buttons.matching(NSPredicate(format: "label == %@ AND NOT (identifier BEGINSWITH 'group.')", label)).firstMatch
             guard b.exists, b.isHittable else { continue }
             tapped += 1
             // Scrolled partly under the strip: brought up first, or the tap lands on the group there (History, at
@@ -879,7 +882,8 @@ final class Crawler {
             scrollSheet(back: true)
             back += 1
         }
-        for _ in 0..<16 {
+        // Up to 40 scrolls (Black and white's long panel in a short sheet is about 25), stopping when one moves nothing.
+        for _ in 0..<40 {
             guard element.exists else { return false }
             if onSheet(element, down: down) { return true }
             let before = element.frame.minY
