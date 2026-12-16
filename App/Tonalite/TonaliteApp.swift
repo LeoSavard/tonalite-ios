@@ -19,6 +19,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 struct TonaliteApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @Bindable private var server = YourServer.shared
+    @Environment(\.scenePhase) private var phase
 
     init() {
         // Black and white's spectra, fitted once in the background, so the first photo turned black and white
@@ -38,6 +39,13 @@ struct TonaliteApp: App {
                 }
                 .sheet(isPresented: Binding(get: { server.offered != nil }, set: { if !$0 { server.offered = nil } })) {
                     if let link = server.offered { PairSheet(link: link) }
+                }
+                // What the paired server offers, asked as the app opens and as it comes back: the screens that
+                // depend on it (Videos' From your server, the photo library, Takes' Send) waited for Settings →
+                // Your server → Check again before (the owner's report, 2026-12-16).
+                .task { await server.refreshIfStale() }
+                .onChange(of: phase) { _, now in
+                    if now == .active { Task { await server.refreshIfStale() } }
                 }
         }
     }

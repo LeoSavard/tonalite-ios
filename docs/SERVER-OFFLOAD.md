@@ -72,7 +72,7 @@ The clips (module `video`), live on the server. The phone's half is built (2026-
 |---|---|---|---|
 | GET | `/api/device/library/video/library` | `{scan, known, scanning, folders[{index, name}]}`; read only, the scan's choice stays the browser's | Used: the folders, by name (`ServerClient.videoLibrary`) |
 | GET | `/api/device/library/video/folders/{root}/list?dir=…` | `{folders[{name, take}], films[{name, size, clip \| null, unreadable}], pending, truncated}`; poll while `pending` > 0 | Used: a folder's page, asked again every 2 s while `pending` > 0 (`videoList`) |
-| GET | `/api/device/library/video/clips?offset=&limit=&q=&make=&model=&orientation=&resolution=&rate=&length=&colour=&year=` | A page: `{clips, total, facets{tag: [[value, count]]}, known, scanning}` | Used: pages of 60, the search field as `q` (`clips`). Not yet: the tags' filters and `facets` (read, not shown) |
+| GET | `/api/device/library/video/clips?offset=&limit=&q=&make=&model=&orientation=&resolution=&rate=&length=&colour=&year=` | A page: `{clips, total, facets{tag: [[value, count]]}, known, scanning}` | Used: pages of 60, the search field as `q`, the tags chosen as their own parameters, `facets` as the tags' menus and the search's suggestions (`clips`); `scanning` is `{done, total}` or `null` |
 | GET | `/api/device/library/video/clips/{key}` | `{clip, edit, grade}` | Used: when a clip is opened and each time its page loads (`clip`) |
 | PUT | `/api/device/library/video/clips/{key}/edit` | The clip's edit | Used: 0.8 s after a change, the phone's edit written over the server's (`saveClip`) |
 | GET | `/api/device/library/video/clips/{key}/poster` | Its poster | Used: the rows' pictures, `longEdge=320` (`poster`) |

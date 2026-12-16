@@ -29,6 +29,38 @@ final class SteadyOnPhone: XCTestCase {
         add(a)
     }
 
+    /// The first clip played by its Play button, as a person does, and left while the player's controls hide (the
+    /// owner's report, 2026-12-16: the playback stops when they do). The player's diary says whether it went on.
+    func testPlayingByTheButton() throws {
+        guard ProcessInfo.processInfo.environment["TONALITE_PHONE_STEADY"] == "play" else { throw XCTSkip("not asked (play)") }
+        let app = XCUIApplication()
+        app.launchArguments = ["-steady.log", "YES"]
+        app.launch()
+        let videos = app.buttons["home.videos"].firstMatch
+        guard videos.waitForExistence(timeout: 20) else { return XCTFail("no Videos button") }
+        videos.tap()
+        let clip = app.buttons["videos.clip.0"].firstMatch
+        guard clip.waitForExistence(timeout: 20) else { return XCTFail("no clip on the phone") }
+        clip.tap()
+        guard app.descendants(matching: .any)["clip.steady"].firstMatch.waitForExistence(timeout: 20) else {
+            return XCTFail("the clip's page did not open")
+        }
+        // The picture, under the navigation bar: a tap shows the player's controls.
+        let grade = app.buttons["clip.grade"].firstMatch
+        let picture = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(CGVector(dx: 0, dy: grade.frame.minY * 0.45))
+        picture.tap()
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        for b in app.buttons.allElementsBoundByIndex.prefix(30) { print("STEADY button: \(b.identifier) / \(b.label)") }
+        let play = app.buttons.matching(NSPredicate(format: "label == 'Play' OR identifier == 'Play'")).firstMatch
+        guard play.waitForExistence(timeout: 10) else { return XCTFail("no Play button") }
+        print("STEADY tapping Play")
+        play.tap()
+        keep(app, "playing, controls shown")
+        RunLoop.current.run(until: Date().addingTimeInterval(10))
+        keep(app, "ten seconds later, controls hidden")
+        print("STEADY 10 s after Play")
+    }
+
     func testPlayingTheFirstClip() throws {
         guard ProcessInfo.processInfo.environment["TONALITE_PHONE_STEADY"] == "play" else { throw XCTSkip("not asked (play)") }
         let app = XCUIApplication()

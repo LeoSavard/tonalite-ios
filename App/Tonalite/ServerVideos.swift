@@ -309,13 +309,23 @@ final class ServerClipOpener {
     func cancel() { task?.cancel() }
 }
 
-/// Your server's videos: its clips, the latest first, searched by name and tags, and its folders of footage. A tap
-/// opens a clip on its preview.
+/// Your server's videos: its clips, the latest first, searched by name, folder or camera and filtered by their tags, and
+/// its folders of footage. A tap opens a clip on its preview. The tags are the web's (ClipBrowser.svelte): each value
+/// with its count, the chosen one chosen again to turn it off; typed, a tag's value is offered
+/// as a suggestion (the owner's note, 2026-12-16: typing "4K" or "portrait" found nothing, the text search reading
+/// only paths and cameras).
 struct ServerVideoBrowser: View {
     /// A clip opened: its key in the phone's video library.
     let opened: (String) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var search = ""
+    /// The tags chosen: a tag's name → its value.
+    @State private var asked: [String: String] = [:]
+    @State private var facets: [String: [ServerClipPage.Facet]] = [:]
+    /// The tags of the list before any text was typed: what the suggestions offer, since a text no clip's path or camera
+    /// holds ("portrait") leaves the list, and its tags, empty.
+    @State private var untyped: [String: [ServerClipPage.Facet]] = [:]
+    @State private var known = 0
     @State private var clips: [ServerClip] = []
     @State private var total: Int?
     @State private var scanning = false
@@ -326,6 +336,17 @@ struct ServerVideoBrowser: View {
 
     private let client = ServerClient()
     private static let page = 60
+    /// The server's tags, in the web's order and words (video.ts `TAG_NAMES`).
+    static let tags: [(id: String, label: String)] = [
+        ("make", "Make"), ("model", "Camera"), ("orientation", "Orientation"), ("resolution", "Resolution"),
+        ("rate", "Frame rate"), ("length", "Length"), ("colour", "Colour"), ("year", "Year"),
+    ]
+
+    /// What the list is asked for: the text and the tags.
+    private struct Query: Equatable {
+        let text: String
+        let tags: [String: String]
+    }
 
     var body: some View {
         NavigationStack {
@@ -333,7 +354,7 @@ struct ServerVideoBrowser: View {
                 if let failure {
                     Text(failure).foregroundStyle(Color.warning).accessibilityIdentifier("server.videos.failure")
                 }
-                if !roots.isEmpty, search.isEmpty {
+                if !roots.isEmpty, search.isEmpty, asked.isEmpty {
                     Section("Folders") {
                         ForEach(roots) { root in
                             NavigationLink(value: ServerBrowser.Place(root: root, dir: "")) {
@@ -343,12 +364,13 @@ struct ServerVideoBrowser: View {
                         }
                     }
                 }
+                if !facets.isEmpty { tagRows }
                 Section {
                     if let total {
                         if clips.isEmpty {
-                            Text(search.isEmpty
+                            Text(search.isEmpty && asked.isEmpty
                                  ? (scanning ? "Your server is still reading its films." : "No clip known yet: open a folder, and its films are read.")
-                                 : "No clip answers “\(search)”.")
+                                 : search.isEmpty ? "No clip has these tags." : "No clip answers “\(search)”.")
                                 .foregroundStyle(Color.fg2)
                         }
                         ForEach(Array(clips.enumerated()), id: \.element.id) { i, clip in
@@ -361,12 +383,27 @@ struct ServerVideoBrowser: View {
                         ProgressView().accessibilityLabel("Asking your server")
                     }
                 } header: {
-                    Text(total.map { "\($0) clip\($0 == 1 ? "" : "s")" + (scanning ? " so far" : "") } ?? "Clips")
+                    Text(total.map {
+                        "\($0.formatted()) clip\($0 == 1 ? "" : "s")"
+                            + (search.isEmpty && asked.isEmpty ? "" : " with these, of the \(known.formatted()) known")
+                            + (scanning ? " so far" : "")
+                    } ?? "Clips")
                 } footer: {
                     Text("A clip opens on a preview your server makes of it, kept on this iPhone while there is room. Its edit is kept on your server.")
                 }
             }
-            .searchable(text: $search, prompt: "Name, camera, year…")
+            .searchable(text: $search, prompt: "Name, folder or camera")
+            .searchSuggestions {
+                ForEach(suggestions, id: \.id) { s in
+                    Button {
+                        choose(s.tag, s.value)
+                        search = ""
+                    } label: {
+                        Label("\(s.label): \(s.value)", systemImage: "tag")
+                    }
+                    .accessibilityHint("Shows the clips with this tag")
+                }
+            }
             .navigationTitle("Your server’s videos")
             .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(for: ServerBrowser.Place.self) { place in
@@ -376,7 +413,7 @@ struct ServerVideoBrowser: View {
             .alert("Can’t open the clip", isPresented: Binding(get: { opener.failure != nil }, set: { if !$0 { opener.failure = nil } })) {
                 Button("OK", role: .cancel) {}
             } message: { Text(opener.failure ?? "") }
-            .task(id: search) {
+            .task(id: Query(text: search, tags: asked)) {
                 // A moment for the typing to pause.
                 if !search.isEmpty { try? await Task.sleep(for: .milliseconds(350)) }
                 guard !Task.isCancelled else { return }
@@ -384,6 +421,73 @@ struct ServerVideoBrowser: View {
             }
         }
         .tint(Color.pick)
+    }
+
+    /// A row of chips a tag with more than one value (or one chosen), as the web's: the twelve commonest, and the one
+    /// chosen wherever it ranks.
+    /// The tags in one row of menus, so the clips stay in view: each tag's values with their counts, the chosen one
+    /// ticked and chosen again to turn it off; a chosen tag shows its value on its chip. (The web lays a row of chips
+    /// out a tag; on a phone the eight rows took the screen.)
+    private var tagRows: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 6) {
+                ForEach(Self.tags, id: \.id) { tag in tagMenu(tag.id, tag.label) }
+            }
+            .padding(.horizontal, 2)
+        }
+        .scrollIndicators(.hidden)
+        .edgeShade(.horizontal, over: Color.ground)
+        .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 12))
+        .listRowBackground(Color.clear)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Tags")
+    }
+
+    @ViewBuilder
+    private func tagMenu(_ id: String, _ label: String) -> some View {
+        let values = facets[id] ?? []
+        let chosen = asked[id]
+        if values.count > 1 || chosen != nil {
+            Menu {
+                ForEach(values.prefix(30), id: \.value) { v in
+                    Button { choose(id, v.value) } label: {
+                        if chosen == v.value {
+                            Label("\(v.value) · \(v.count.formatted())", systemImage: "checkmark")
+                        } else {
+                            Text("\(v.value) · \(v.count.formatted())")
+                        }
+                    }
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Text(chosen ?? label)
+                    Image(systemName: "chevron.down").font(.caption2)
+                }
+                .font(.subheadline).lineLimit(1).fixedSize().padding(.horizontal, 10)
+            }
+            .buttonStyle(ControlButtonStyle(tone: .panel, pressed: chosen != nil, chip: true))
+            .accessibilityLabel(chosen.map { "\(label): \($0)" } ?? label)
+            .accessibilityAddTraits(chosen != nil ? .isSelected : [])
+            .accessibilityIdentifier("server.videos.tag.\(id)")
+        }
+    }
+
+    /// A tag's value chosen, or, tapped again, turned off (the web's `choose`).
+    private func choose(_ tag: String, _ value: String) {
+        if asked[tag] == value { asked[tag] = nil } else { asked[tag] = value }
+    }
+
+    /// The tags' values that hold the text typed, as suggestions.
+    private var suggestions: [(id: String, tag: String, label: String, value: String)] {
+        let typed = search.trimmingCharacters(in: .whitespaces).lowercased()
+        guard !typed.isEmpty else { return [] }
+        var out: [(id: String, tag: String, label: String, value: String)] = []
+        for tag in Self.tags {
+            for v in untyped[tag.id] ?? [] where v.value.lowercased().contains(typed) && asked[tag.id] != v.value {
+                out.append(("\(tag.id)=\(v.value)", tag.id, tag.label, v.value))
+            }
+        }
+        return Array(out.prefix(8))
     }
 
     private func open(_ clip: ServerClip) {
@@ -400,9 +504,11 @@ struct ServerVideoBrowser: View {
         }
         do {
             if roots.isEmpty { roots = (try? await client.videoLibrary(server: server, token: token).folders) ?? [] }
-            let page = try await client.clips(server: server, token: token, offset: 0, limit: Self.page, search: search)
+            let page = try await client.clips(server: server, token: token, offset: 0, limit: Self.page, search: search, tags: asked)
             guard !Task.isCancelled else { return }
             (clips, total, scanning, failure) = (page.clips, page.total, page.scanning, nil)
+            (facets, known) = (page.facets, page.known)
+            if search.isEmpty { untyped = page.facets }
         } catch {
             guard !Task.isCancelled else { return }
             failure = ServerError.librarySentence(error)
@@ -413,9 +519,10 @@ struct ServerVideoBrowser: View {
         guard !loadingMore, let (server, token) = YourServer.shared.credentials else { return }
         loadingMore = true
         defer { loadingMore = false }
-        let asked = search
-        guard let page = try? await client.clips(server: server, token: token, offset: clips.count, limit: Self.page, search: asked),
-              asked == search else { return }
+        let query = Query(text: search, tags: asked)
+        guard let page = try? await client.clips(server: server, token: token, offset: clips.count, limit: Self.page,
+                                                 search: query.text, tags: query.tags),
+              query == Query(text: search, tags: asked) else { return }
         let have = Set(clips.map(\.key))
         clips += page.clips.filter { !have.contains($0.key) }
         // Nothing new: the list is whole, whatever the count said.

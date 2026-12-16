@@ -72,6 +72,19 @@ final class YourServer {
     private static let key = "yourServer"
 
     private init() {
+        #if DEBUG
+        // The crawl against a real server (App/TonaliteCrawl/ServerVideosCrawl.swift): `-TonaliteDevice <device.json>
+        // -TonaliteServer <address>` pairs the simulator as the Mac's own device, {"deviceId", "token"} from POST
+        // /api/device/pair, with no pairing code to type. Never in a release.
+        let defaults = UserDefaults.standard
+        if let path = defaults.string(forKey: "TonaliteDevice"), let address = defaults.string(forKey: "TonaliteServer"),
+           let server = URL(string: address), let data = FileManager.default.contents(atPath: path),
+           let device = try? JSONDecoder().decode([String: String].self, from: data),
+           let id = device["deviceId"], let token = device["token"], (try? Keychain.save(token, for: id)) != nil {
+            pairing = Pairing(server: server, deviceId: id, name: "Crawl", pairedAt: Date())
+            return
+        }
+        #endif
         if let data = UserDefaults.standard.data(forKey: Self.key),
            let saved = try? JSONDecoder().decode(Pairing.self, from: data),
            Keychain.token(for: saved.deviceId) != nil {
@@ -103,12 +116,26 @@ final class YourServer {
     }
 
     /// Asks the server what it offers this device.
-    func refresh() async {
+    /// When the server last answered `refresh`, or failed to.
+    private var checkedAt: Date?
+
+    /// `refresh`, unless the server was asked less than a minute ago and answered, or is being asked now: for the
+    /// app's opening and its coming back.
+    func refreshIfStale() async {
+        if state == .checking { return }
+        if case .ready = state, let checkedAt, Date().timeIntervalSince(checkedAt) < 60 { return }
+        await refresh(quietly: true)
+    }
+
+    /// Asks the server what it offers now. `quietly`: a server already known keeps what it offers showing until the
+    /// answer comes, rather than "Checking…".
+    func refresh(quietly: Bool = false) async {
         guard let pairing, let token = Keychain.token(for: pairing.deviceId) else {
             state = .notPaired
             return
         }
-        state = .checking
+        defer { checkedAt = Date() }
+        if case .ready = state, quietly {} else { state = .checking }
         do {
             state = .ready(try await client.capabilities(server: pairing.server, token: token))
         } catch let error as ServerError where error.unpaired {

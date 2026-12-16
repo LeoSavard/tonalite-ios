@@ -31,7 +31,37 @@ final class ClipModel {
         self.key = key
         level = library.edit(key).volumeDB
         SteadyLog.heartbeat()
+        // With the diary on: the player each second, to see a playback stop (the owner's report, 2026-12-16: it
+        // stops when the controls hide).
+        if SteadyLog.on {
+            watch = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 1, preferredTimescale: 600), queue: .main) { [player] t in
+                let status = ["paused", "waiting", "playing"][min(player.timeControlStatus.rawValue, 2)]
+                let error = player.currentItem?.error.map { " error \($0)" } ?? ""
+                SteadyLog.note(String(format: "player %.2f s rate %.2f %@ %@%@", t.seconds, player.rate, status,
+                                      player.reasonForWaitingToPlay?.rawValue ?? "", error))
+            }
+            // Why the rate changed, as AVFoundation says (set by a call, an interruption, the app going away), and a
+            // stall or a failure to reach the end.
+            let center = NotificationCenter.default
+            notes = [
+                center.addObserver(forName: AVPlayer.rateDidChangeNotification, object: player, queue: .main) { note in
+                    let reason = (note.userInfo?[AVPlayer.rateDidChangeReasonKey] as? AVPlayer.RateDidChangeReason)?.rawValue ?? "?"
+                    SteadyLog.note("player rate changed: \(reason)")
+                },
+                center.addObserver(forName: AVPlayerItem.playbackStalledNotification, object: nil, queue: .main) { _ in
+                    SteadyLog.note("player stalled")
+                },
+                center.addObserver(forName: AVPlayerItem.failedToPlayToEndTimeNotification, object: nil, queue: .main) { note in
+                    SteadyLog.note("player failed: \(String(describing: note.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey]))")
+                },
+            ]
+        }
     }
+
+    @ObservationIgnored private var notes: [NSObjectProtocol] = []
+
+    /// The diary's watch of the player.
+    @ObservationIgnored private var watch: Any?
 
     var clip: Footage? { library.clip(key) }
     var edit: ClipEdit { library.edit(key) }
@@ -54,6 +84,7 @@ final class ClipModel {
         do {
             await library.provideGradeFiles(p)
             let s = try await StorylineComposition.make(p, clips: library.clips, edits: library.edits, turns: library.turns, scale: 0.5)
+            SteadyLog.note("player: the clip shown again (replaceCurrentItem)")
             player.replaceCurrentItem(with: s.playerItem())
             await player.seek(to: CMTime(seconds: at, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
             // `-steady.play YES` (the test on the phone): the clip plays as soon as it is shown.
