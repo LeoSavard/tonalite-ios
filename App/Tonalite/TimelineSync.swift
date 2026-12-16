@@ -12,6 +12,13 @@
 // - On opening the app, coming back to it, and opening Videos, the server's timelines are listed: one changed
 //   elsewhere comes in (unless changed here too, when it is sent and merged), one made elsewhere is added here, one
 //   deleted elsewhere goes here too (kept and sent again if it was changed here since).
+// - While the app is open, the server's event stream (tonality-editor docs/DEVICES.md, "The event stream"; the web's
+//   timeline page listens the same way, web/src/lib/modules/video/timeline.ts `listen`) says as it happens that a
+//   timeline changed: one whose `head` and `updated` are what the link holds is this iPhone's own save, or seen
+//   already; another is fetched, brought in, or deleted here. A `reset` lists everything again. The stream closes in
+//   the background and picks up from the last id heard, again after a second, two, four… up to a minute.
+// - Items and sounds keep their ids (Cut's `Project.Item.id`), so the server merges item by item; a clash is named
+//   and settled by its path (Server's ServerTimelineConflict.swift, TimelineConflict.swift).
 // - Keys: a clip goes as the server knows it, or will (`serverKey`): your server's clip by its key, a take's film as the
 //   server's film of that take and size where it has one, else (as a video from Photos or Files) by its content
 //   (`ClipKey`). Coming back, a key becomes the phone's (`localKey`): one sent from here, a take this phone holds (by
@@ -48,6 +55,8 @@ final class TimelineSync {
     /// What the last sync of a timeline said, by its id, where it failed.
     private(set) var problems: [String: String] = [:]
     private(set) var syncing = false
+    /// The event stream is open.
+    private(set) var listening = false
 
     private let client = ServerClient()
     private let file: URL
@@ -59,6 +68,21 @@ final class TimelineSync {
     private let keysFile: URL
     /// A take's films on the server, by take, for one pass.
     private var takeFilms: [String: [ClipOnServer]] = [:]
+    /// Saves on their way, by timeline (one may start another); a change heard meanwhile waits for their answer.
+    private var pushing: [String: Int] = [:]
+    private var heard: [String: TimelineChange] = [:]
+    /// Timelines being made on the server: one heard of meanwhile may be one of them, and waits.
+    private var creating = 0
+    private var heardUnlinked: Set<String> = []
+    /// The app is in front: the stream is open while it is.
+    private var active = false
+    private var listener: Task<Void, Never>?
+    private var listenerRun = 0
+    /// The last event's id heard, to pick up from.
+    private var lastEventID: String? {
+        get { UserDefaults.standard.string(forKey: "TimelineSync.lastEventID") }
+        set { UserDefaults.standard.set(newValue, forKey: "TimelineSync.lastEventID") }
+    }
 
     struct CachedKey: Codable { var size: Int64; var modified: Double; var key: String }
 
@@ -113,15 +137,35 @@ final class TimelineSync {
 
     // MARK: Sending
 
-    /// The phone's timeline `id` sent: made on the server first if it has none.
+    /// The phone's timeline `id` sent: made on the server first if it has none. What the event stream said of it
+    /// meanwhile is looked at once the answer is in.
     func push(_ id: String) async {
+        pushing[id, default: 0] += 1
+        await send(id)
+        pushing[id, default: 1] -= 1
+        guard pushing[id] == 0 else { return }
+        pushing[id] = nil
+        if let change = heard.removeValue(forKey: id) { await hear(change) }
+        if creating == 0, !heardUnlinked.isEmpty {
+            let waiting = heardUnlinked
+            heardUnlinked = []
+            let linked = Set(links.values.map(\.serverID))
+            for serverID in waiting where !linked.contains(serverID) { await bringIn(serverID) }
+        }
+    }
+
+    private func send(_ id: String) async {
         guard let (server, token) = credentials, let p = VideoLibrary.shared.project(id) else { return }
         do {
             if links[id] == nil {
+                creating += 1
+                defer { creating -= 1 }
                 let made = try await client.createTimeline(server: server, token: token, name: p.name)
                 guard case .object(let o) = made, case .string(let serverID)? = o["id"] else { throw ServerError.notTonalite }
                 let read = try await client.timeline(server: server, token: token, id: serverID)
-                links[id] = Link(serverID: serverID, head: read.state.head, copy: read.state.timeline, dirty: true)
+                var link = Link(serverID: serverID, head: read.state.head, copy: read.state.timeline, dirty: true)
+                Self.remember(read.state, in: &link)
+                links[id] = link
             }
             guard var link = links[id] else { return }
             let keys = await serverKeys(for: p, known: link.keys)
@@ -136,11 +180,10 @@ final class TimelineSync {
                 if let conflict = state.conflict { conflicts[id] = conflict }
             case .stale(let state):
                 // The version it was made from is gone: this one goes as the next, over the server's.
-                link.head = state.head
-                link.copy = state.timeline
+                Self.remember(state, in: &link)
                 links[id] = link
                 persist()
-                return await push(id)
+                return await send(id)
             }
             link.dirty = false
             links[id] = link
@@ -151,18 +194,33 @@ final class TimelineSync {
             // Deleted on the server since: made there again.
             links[id] = nil
             persist()
-            await push(id)
+            await send(id)
         } catch {
             problems[id] = "\(error)"
         }
     }
 
-    /// The server's answer to a save: its version; where it merged in changes made elsewhere, the merged timeline here.
+    /// The server's answer to a save: its version; where it merged in changes made elsewhere, or gave an item or
+    /// sound another id than the one sent, the timeline it kept here.
     private func adopt(_ state: ServerTimelineState, into link: inout Link, id: String, sent: JSONValue) {
+        Self.remember(state, in: &link)
+        if state.merged != nil || Self.entryIDs(state.timeline) != Self.entryIDs(sent) { apply(state.timeline, to: id, link: link) }
+    }
+
+    /// The version `state` is, its copy and its `updated`, as the link's last seen.
+    private static func remember(_ state: ServerTimelineState, in link: inout Link) {
         link.head = state.head
         link.copy = state.timeline
         if case .object(let o) = state.timeline, case .number(let u)? = o["updated"] { link.updated = UInt64(u) }
-        if state.merged != nil { apply(state.timeline, to: id, link: link) }
+    }
+
+    /// The ids of a timeline's items, then of its sounds.
+    private static func entryIDs(_ timeline: JSONValue) -> [String] {
+        guard case .object(let top) = timeline else { return [] }
+        return ["items", "audio"].flatMap { list -> [String] in
+            guard case .array(let a)? = top[list] else { return [] }
+            return a.map { if case .object(let o) = $0, case .string(let i)? = o["id"] { i } else { "" } }
+        }
     }
 
     // MARK: Bringing in
@@ -205,11 +263,12 @@ final class TimelineSync {
         do {
             let read = try await client.timeline(server: server, token: token, id: link.serverID)
             link.missing = read.missing
-            guard read.state.head != link.head else { links[id] = link; persist(); return }
+            // A version amended in place keeps its head and moves its `updated`: either one moved is a change.
+            var seen = link
+            Self.remember(read.state, in: &seen)
+            guard seen.head != link.head || seen.updated != link.updated else { links[id] = link; persist(); return }
             if link.dirty { links[id] = link; return await push(id) }
-            link.head = read.state.head
-            link.copy = read.state.timeline
-            if case .object(let o) = read.state.timeline, case .number(let u)? = o["updated"] { link.updated = UInt64(u) }
+            link = seen
             links[id] = link
             persist()
             apply(read.state.timeline, to: id, link: link)
@@ -227,7 +286,7 @@ final class TimelineSync {
         do {
             let read = try await client.timeline(server: server, token: token, id: serverID)
             var link = Link(serverID: serverID, head: read.state.head, copy: read.state.timeline)
-            if case .object(let o) = read.state.timeline, case .number(let u)? = o["updated"] { link.updated = UInt64(u) }
+            Self.remember(read.state, in: &link)
             link.missing = read.missing
             links[serverID] = link
             persist()
@@ -273,8 +332,7 @@ final class TimelineSync {
         do {
             let answer = try await client.saveTimeline(server: server, token: token, id: link.serverID, timeline: doc, base: link.head, session: nil)
             guard case .saved(let state) = answer else { return await pull(id) }
-            link.head = state.head
-            link.copy = state.timeline
+            Self.remember(state, in: &link)
             link.dirty = false
             links[id] = link
             conflicts[id] = state.conflict
@@ -332,6 +390,86 @@ final class TimelineSync {
             }
         }
         return out
+    }
+
+    // MARK: The event stream
+
+    /// The app came to the front (the stream opens, where the server has one and sync is on) or went to the background
+    /// (it closes).
+    func setActive(_ on: Bool) {
+        active = on
+        if on { listen() } else { stopListening() }
+    }
+
+    /// The stream opened, unless it is already, or can't be.
+    func listen() {
+        guard active, listener == nil, enabled, credentials != nil, YourServer.shared.events != nil else { return }
+        listenerRun += 1
+        let run = listenerRun
+        listener = Task { [weak self] in
+            await self?.runEvents()
+            if self?.listenerRun == run { self?.listener = nil; self?.listening = false }
+        }
+    }
+
+    func stopListening() {
+        listener?.cancel()
+        listener = nil
+        listening = false
+    }
+
+    /// The stream, read until the app goes to the background: opened again after it ends or fails, a second later,
+    /// then two, four… up to a minute, from the last id heard; not again where the server refuses this iPhone.
+    private func runEvents() async {
+        var delay = 1.0
+        while !Task.isCancelled, active {
+            guard let (server, token) = credentials, let events = YourServer.shared.events else { return }
+            do {
+                listening = true
+                for try await e in client.libraryEvents(server: server, token: token, path: events.path, since: lastEventID) {
+                    delay = 1
+                    if let id = e.id, id != lastEventID { lastEventID = id }
+                    await handle(LibraryEvent(e))
+                }
+            } catch let error as ServerError {
+                // Unpaired, no library grant, or no stream: listening again won't help until the server changes.
+                if case .refused(let status, _) = error, [401, 403, 404].contains(status) { listening = false; return }
+            } catch {}
+            listening = false
+            guard !Task.isCancelled else { return }
+            try? await Task.sleep(for: .seconds(delay))
+            delay = min(delay * 2, 60)
+        }
+    }
+
+    private func handle(_ event: LibraryEvent) async {
+        switch event {
+        case .ready, .other: break
+        case .timeline(let change): await hear(change)
+        case .reset: await syncAll()
+        }
+    }
+
+    /// A timeline's new head, as the stream says it: this iPhone's own save, or one seen already, when its `head` and
+    /// `updated` are what the link holds; else fetched, brought in, or deleted here (kept and sent again where it was
+    /// changed here since).
+    private func hear(_ change: TimelineChange) async {
+        guard let (id, link) = links.first(where: { $0.value.serverID == change.id }) else {
+            guard !change.deleted else { return }
+            // Perhaps one of this iPhone's being made: looked at once it is.
+            if creating > 0 { heardUnlinked.insert(change.id); return }
+            return await bringIn(change.id)
+        }
+        // A save of this timeline on its way: its answer comes first.
+        if pushing[id] != nil { heard[id] = change; return }
+        if change.deleted {
+            links[id] = nil
+            persist()
+            if link.dirty { await push(id) } else { VideoLibrary.shared.delete(id, fromServer: true) }
+            return
+        }
+        if change.head == link.head && change.updated == link.updated { return }
+        await pull(id)
     }
 
     // MARK: Keys
@@ -404,8 +542,7 @@ final class TimelineSync {
     func restore(_ id: String, version: String) async throws {
         guard let (server, token) = credentials, var link = links[id] else { throw NotShared() }
         let state = try await client.checkoutTimeline(server: server, token: token, id: link.serverID, node: version)
-        link.head = state.head
-        link.copy = state.timeline
+        Self.remember(state, in: &link)
         link.dirty = false
         links[id] = link
         persist()

@@ -78,6 +78,8 @@ public struct Capabilities: Codable, Equatable, Sendable {
     public let footage: Footage?
     /// The video work the server takes (Video.swift). Missing from a server older than tonality-editor's #46.
     public let video: Video?
+    /// The event stream (ServerEvents.swift): `null` without module `video-editor`, missing on an older server.
+    public let events: Events?
 
     /// What the server takes from the camera: `POST /api/device/footage/uploads` and the routes after it (Footage.swift).
     public struct Footage: Codable, Equatable, Sendable {
@@ -153,7 +155,7 @@ public enum ServerError: Error, Equatable, Sendable, CustomStringConvertible {
 /// Requests to a paired server. Stateless: the app keeps the address and the token.
 public struct ServerClient: Sendable {
     public static let prefix = "/api/device/"
-    private let session: URLSession
+    let session: URLSession
 
     public init(session: URLSession = .shared) {
         self.session = session

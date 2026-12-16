@@ -45,15 +45,23 @@ struct TonaliteApp: App {
                 // Your server → Check again before (the owner's report, 2026-12-16).
                 .task {
                     await server.refreshIfStale()
-                    // Every timeline, both ways, with the server (TimelineSync.swift).
+                    // Every timeline, both ways, with the server (TimelineSync.swift), then its changes as they
+                    // happen, from the server's event stream while the app is in front.
+                    if phase != .background { TimelineSync.shared.setActive(true) }
                     await TimelineSync.shared.syncAll()
+                    TimelineSync.shared.listen()
                 }
                 .onChange(of: phase) { _, now in
                     if now == .active {
+                        TimelineSync.shared.setActive(true)
                         Task {
                             await server.refreshIfStale()
                             await TimelineSync.shared.syncAll()
+                            // Only while still in front (`listen` asks).
+                            TimelineSync.shared.listen()
                         }
+                    } else if now == .background {
+                        TimelineSync.shared.setActive(false)
                     }
                 }
         }

@@ -44,6 +44,12 @@ final class YourServer {
         return false
     }
 
+    /// The server's event stream (Server's ServerEvents.swift): nil on a server without it.
+    var events: Capabilities.Events? {
+        if case .ready(let capabilities) = state { return capabilities.events }
+        return nil
+    }
+
     /// The server exports a timeline the phone sends it (TimelineOnServer.swift).
     var exportsTimelines: Bool {
         if case .ready(let capabilities) = state { return capabilities.video?.timelines == true }

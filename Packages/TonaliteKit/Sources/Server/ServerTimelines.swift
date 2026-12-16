@@ -94,11 +94,29 @@ extension ServerClient {
     }
 
     /// A timeline, the version it is, the clips it names that the server holds, by key, and the keys it names that the
-    /// server hasn't got (`missing`, 5d1d550).
-    public func timeline(server: URL, token: String, id: String) async throws -> (state: ServerTimelineState, clips: [String: ServerClip], missing: [String]) {
-        struct Answer: Decodable { let timeline: JSONValue, head: String, clips: [String: ServerClip]?, missing: [String]? }
-        let a: Answer = try await decode(send(libraryRequest(server, "video/timelines/\(id)", token: token)))
-        return (ServerTimelineState(timeline: a.timeline, head: a.head), a.clips ?? [:], a.missing ?? [])
+    /// server hasn't got: `pending`, a device's films of takes filed there, which the server develops itself as an
+    /// export of the timeline begins ("Develop before export"); `missing`, the rest (5d1d550).
+    public func timeline(server: URL, token: String, id: String) async throws
+        -> (state: ServerTimelineState, clips: [String: ServerClip], missing: [String], pending: [String]) {
+        struct Answer: Decodable { let timeline: JSONValue, head: String, clips: [String: ServerClip]?, missing: [String]?, pending: [String]? }
+        let a: Answer = try await decode(timelineSend(libraryRequest(server, "video/timelines/\(id)", token: token)))
+        return (ServerTimelineState(timeline: a.timeline, head: a.head), a.clips ?? [:], a.missing ?? [], a.pending ?? [])
+    }
+
+    /// A timeline route answered: a `404` is the timeline gone (deleted on another device), said as such, not as "not
+    /// a Tonalité server".
+    private func timelineSend(_ request: URLRequest, timeout: TimeInterval = 20) async throws -> Data {
+        let (http, data) = try await exchange(request, timeout: timeout)
+        try Self.checkTimeline(http, data)
+        return data
+    }
+
+    static func checkTimeline(_ http: HTTPURLResponse, _ data: Data, gone: String = "Your server doesn’t have that timeline any more.") throws {
+        if http.statusCode == 404 {
+            let text = String(decoding: data.prefix(500), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            throw ServerError.refused(status: 404, message: text.isEmpty || text.hasPrefix("<") || text.hasPrefix("{") ? gone : text)
+        }
+        guard (200..<300).contains(http.statusCode) else { throw Self.refusal(http, data) }
     }
 
     /// Saves `timeline` (its `id` the address's) from version `base`, in editing session `session`.
@@ -115,7 +133,7 @@ extension ServerClient {
             let s: Stale = try decode(data)
             return .stale(ServerTimelineState(timeline: s.timeline, head: s.head))
         }
-        guard (200..<300).contains(http.statusCode) else { throw Self.refusal(http, data) }
+        try Self.checkTimeline(http, data)
         return .saved(try Self.state(fromSaved: decode(data)))
     }
 
@@ -136,7 +154,7 @@ extension ServerClient {
     public func deleteTimeline(server: URL, token: String, id: String) async throws {
         var request = libraryRequest(server, "video/timelines/\(id)", token: token)
         request.httpMethod = "DELETE"
-        _ = try await send(request)
+        _ = try await timelineSend(request)
     }
 
     /// Its versions, oldest first, and the current one.
@@ -164,14 +182,16 @@ extension ServerClient {
         _ = try await send(request)
     }
 
-    /// The saved timeline exported on the server, in `codec` (nil: the server's own): the job.
+    /// The saved timeline exported on the server, in `codec` (nil: the server's own): the job. Its `pending` clips'
+    /// takes are developed there first, in the same job (stage `develop`); a `missing` clip refuses it (`404`, the
+    /// server's sentence naming them).
     public func exportSavedTimeline(server: URL, token: String, id: String, codec: String? = nil) async throws -> JobStarted {
         var request = libraryRequest(server, "video/timelines/\(id)/export", token: token)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONEncoder().encode(["codec": codec])
         let (http, data) = try await exchange(request, timeout: 60)
-        guard (200..<300).contains(http.statusCode) else { throw Self.refusal(http, data) }
+        try Self.checkTimeline(http, data, gone: "Your server doesn’t have this timeline, or every clip of it, yet.")
         return try decode(data)
     }
 }
