@@ -235,8 +235,9 @@ public struct Detail: Codable, Sendable, Hashable {
 /// gelatin or an alternative process (`ProcessTones`). Ids are Tonalité's, so an edit reads the same in both editors;
 /// defaults are left out of the stored edit, as Tonalité leaves them out.
 public struct Monochrome: Codable, Sendable, Hashable {
-    /// `panchromatic`, `panchromatic-extended`, `orthochromatic` or `blue-sensitive`; a name this version doesn't
-    /// know (a stock from Tonalité's file) is rendered as panchromatic, as Tonalité renders a stock it lacks.
+    /// `panchromatic`, `panchromatic-extended`, `orthochromatic` or `blue-sensitive`, or a stock's id (`stock`): a
+    /// stock renders from its file's model (`StockModel`, given to `DevelopParameters`); without it, as panchromatic
+    /// with no curve of its own, as Tonalité packs a stock it lacks.
     public var film = "panchromatic"
     /// `none`, `yellow`, `orange`, `red` or `green`.
     public var filter = "none"
@@ -248,6 +249,13 @@ public struct Monochrome: Codable, Sendable, Hashable {
     public var development: Double = 0
     /// An alternative process: `cyanotype` or `tintype`; empty is a silver gelatin print.
     public var process = ""
+
+    /// Black and white's film classes (the web's `CLASSES`): built in, never a stock.
+    public static let classes = ["panchromatic", "panchromatic-extended", "orthochromatic", "blue-sensitive"]
+
+    /// The stock the edit names: `film` when it is no class (the web's `Need::Stock`). The photo renders as the edit
+    /// was made only with that stock's file (`StockLibrary`).
+    public var stock: String? { Self.classes.contains(film) ? nil : film }
 
     enum CodingKeys: String, CodingKey { case film, filter, light, developer, development, process }
 
@@ -325,7 +333,7 @@ public struct Grain: Codable, Sendable, Hashable {
 /// Before the curves, each layer's development holds its neighbours back (interlayer effects, from the inhibitors
 /// couplers release), modelled as a spread in log exposure away from the pixel's mean: more separation, more
 /// colour, greys untouched. A RAW only: a developed file was already rendered by whatever wrote it. Tonalité's
-/// stocks (a film's datasheet, rendered spectrally) and halation are not here yet (docs/PORT.md).
+/// colour stocks (a reversal film's datasheet, rendered spectrally) and halation are not here yet (docs/PORT.md).
 public struct Film: Codable, Sendable, Hashable {
     /// 0–100: how far from the neutral rendering toward film's.
     public var amount: Double = 100

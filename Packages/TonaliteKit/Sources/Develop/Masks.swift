@@ -577,12 +577,12 @@ public struct MaskParameters: Sendable, Equatable {
             if m.temperature != 0 || m.tint != 0 {
                 let mired = clamp(1e6 / globalWhite.temperature - 0.4 * clamp(m.temperature, -100, 100), 20, 1000)
                 e.whiteBalance = WhiteBalance(temperature: 1e6 / mired, tint: globalWhite.tint + 0.3 * clamp(m.tint, -100, 100))
-                let local = DevelopParameters(e, asShot: asShot, headroom: headroom, isRAW: isRAW).whiteBalance
+                let local = DevelopParameters(e, asShot: asShot, headroom: headroom, isRAW: isRAW, stock: global.stock).whiteBalance
                 // Both white balances are diagonal in cone space: the layer's over the global one is too.
                 let d = Self.toConeMatrix * local * toGlobal * Self.fromConeMatrix
                 cone = RGB(d[0, 0], d[1, 1], d[2, 2])
             }
-            let p = DevelopParameters(e, asShot: asShot, headroom: headroom, isRAW: isRAW)
+            let p = DevelopParameters(e, asShot: asShot, headroom: headroom, isRAW: isRAW, stock: global.stock)
             return MaskLayerParameters(
                 cone: cone, ev: clamp(m.exposure, -5, 5), contrast: clamp(m.contrast, -100, 100) / 100,
                 saturation: clamp(m.saturation, -100, 100) / 100, amount: clamp(m.amount, 0, 100) / 100, invert: m.invert,

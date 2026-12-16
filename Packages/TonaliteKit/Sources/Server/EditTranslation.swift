@@ -463,9 +463,24 @@ public struct ServerEdit: Codable, Equatable, Sendable {
         GradeWheel(hue: v?["hue"]?.number ?? 0, saturation: v?["saturation"]?.number ?? 0, luminance: v?["luminance"]?.number ?? 0)
     }
 
+    /// The black-and-white stock the edit names (the server's `Need::Stock`, from `Monochrome.film` when it is no
+    /// film class): the edit renders as it was made only where that stock's file is (`StockLibrary`).
+    public var stock: String? {
+        guard let m = tree["monochrome"], !m.isNull, let film = m["film"]?.string else { return nil }
+        return Monochrome.classes.contains(film) ? nil : film
+    }
+
     /// What the phone can't render of this edit, by the server's names (`tonality_color::needs`): a field set to
-    /// something other than its default. Empty: the recipe renders the whole edit.
-    public var missing: [String] {
+    /// something other than its default. Empty: the recipe renders the whole edit, given the files it names (a LUT's
+    /// table, and a black-and-white stock's model: `missing(stocks:)` judges that one).
+    public var missing: [String] { missing(stocks: nil) }
+
+    /// `missing`, with the files at hand: `stocks` holds the ids of the black-and-white stocks this iPhone has
+    /// (`StockLibrary`). A stock renders from its file, so the edit's stock is missing ("Film stock") exactly when its
+    /// file is: the web doesn't show an edit whose stock the install lacks until the file is imported or the edit
+    /// goes on without it (`needs.rs`, `stocks.ts`'s `isMissing`), though its packer could fall back to the
+    /// panchromatic class. A colour stock (`film.stock`) is always missing: the phone doesn't render one yet.
+    public func missing(stocks: Set<String>?) -> [String] {
         var out: [String] = []
         let t = tree
         func on(_ key: String, _ label: String) { if let v = t[key], !v.isNull { out.append(label) } }
@@ -500,7 +515,9 @@ public struct ServerEdit: Codable, Equatable, Sendable {
         if any({ set($0["range"]) }) { out.append("Mask range") }
         if any({ set($0["edge"]) }) { out.append("Mask edge") }
         if any({ nonZero($0["sharpness"]) || nonZero($0["noise"]) }) { out.append("Mask detail") }
-        if let f = t["film"]?.object, let stock = f["stock"]?.string, !stock.isEmpty { out.append("Film stock") }
+        let colourStock = (t["film"]?.object?["stock"]?.string).map { !$0.isEmpty } ?? false
+        let stockAbsent = stock.map { id in stocks.map { !$0.contains(id) } ?? false } ?? false
+        if colourStock || stockAbsent { out.append("Film stock") }
         if let f = t["film"]?.object, nonZero(f["halation"]) { out.append("Halation") }
         if t["mixer"]?["scene"]?.bool == true { out.append("Mixer on the scene's light") }
         return out

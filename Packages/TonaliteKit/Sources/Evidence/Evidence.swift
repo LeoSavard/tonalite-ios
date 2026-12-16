@@ -686,6 +686,59 @@ public enum EvidenceCatalog {
         outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
         width: 64, imageReference: mono(developMonoFile, width: 64, count: 4096))
 
+    /// The synthetic stock Tonalité's tests and parity case use (tonality-editor,
+    /// crates/color/testdata/synthetic-stock.json, the same numbers): made for the purpose, named so nobody takes it
+    /// for a product.
+    public static let syntheticStock = Data(#"""
+    {
+     "format": "tonality-stock",
+     "version": 1,
+     "id": "tonality-synthetic",
+     "name": "Synthetic test stock (not a product)",
+     "maker": "Tonalité's tests",
+     "sheet": {"title": "Made for Tonalité's tests: no datasheet, no product", "date": "2026-11"},
+     "blackAndWhite": {
+      "sensitivity": {"graph": "made up", "unit": "relative", "covers": [350, 750], "values": [
+       0.5443, 0.6495, 0.7629, 0.873, 0.9659, 1.0281, 1.05, 1.0282, 0.9662, 0.8741, 0.7658, 0.6566,
+       0.5608, 0.4903, 0.4548, 0.4611, 0.513, 0.6088, 0.7392, 0.8852, 1.0204, 1.1163, 1.1507, 1.115,
+       1.017, 0.8779, 0.7246, 0.5811, 0.3474, 0.1884, 0.0799, 0.0, 0.0, 0.0, 0.0, 0.0]},
+      "curve": {"graph": "made up", "developer": "none", "development": "none", "exposure": "lux-seconds", "points": [
+       [-4.0, 0.2013], [-3.9, 0.2018], [-3.8, 0.2025], [-3.7, 0.2035], [-3.6, 0.2049], [-3.5, 0.2068],
+       [-3.4, 0.2095], [-3.3, 0.2131], [-3.2, 0.218], [-3.1, 0.2248], [-3.0, 0.2337], [-2.9, 0.2456],
+       [-2.8, 0.2611], [-2.7, 0.2808], [-2.6, 0.3054], [-2.5, 0.3352], [-2.4, 0.3704], [-2.3, 0.4108],
+       [-2.2, 0.4561], [-2.1, 0.5056], [-2.0, 0.5587], [-1.9, 0.6147], [-1.8, 0.673], [-1.7, 0.7331],
+       [-1.6, 0.7945], [-1.5, 0.8568], [-1.4, 0.9199], [-1.3, 0.9835], [-1.2, 1.0475], [-1.1, 1.1118],
+       [-1.0, 1.1762], [-0.9, 1.2408], [-0.8, 1.3054], [-0.7, 1.3701], [-0.6, 1.4346], [-0.5, 1.4991],
+       [-0.4, 1.5633], [-0.3, 1.6271], [-0.2, 1.6901], [-0.1, 1.7522], [0.0, 1.8128], [0.1, 1.8715],
+       [0.2, 1.928], [0.3, 1.982], [0.4, 2.0338], [0.5, 2.0837], [0.6, 2.1321], [0.7, 2.1794],
+       [0.8, 2.2261], [0.9, 2.2723], [1.0, 2.3183], [1.1, 2.3641], [1.2, 2.4097]]},
+      "iso": 400},
+     "notes": "Made from D = fog + G·(w·sp((E − e0)/w) − c·v·sp((E − e1)/v)) with fog 0.2, G 0.65, e0 −2.5, w 0.3, e1 0.2, v 0.2, c 0.3, sampled every 0.1 log E; the sensitivity is two Gaussian bumps on a floor, gone past 690 nm. It describes no film."
+    }
+    """#.utf8)
+    /// What the renderer takes from it (`StockFile.model`): its sensitivity, and the curve fitted to its points.
+    public static let stockModel: StockModel = {
+        guard let model = try? StockFile.parsed(syntheticStock).model else { fatalError("the synthetic stock reads") }
+        return model
+    }()
+    /// A stock from its file, on the develop recipe, at SDR, as the mono cases' tile: the synthetic stock's
+    /// sensitivity behind a yellow filter, grain, then its curve, and the print's black on its fog (Tonalité's parity
+    /// case `stock-synthetic`).
+    public static let stockRecipe: EditRecipe = {
+        var r = developRecipe
+        r.monochrome = Monochrome(film: stockModel.id, filter: "yellow")
+        r.grain = Grain(amount: 60, size: 30)
+        return r
+    }()
+    public static let developStockRAW = DevelopParameters(
+        stockRecipe, asShot: WhitePoint.d50, headroom: 1, isRAW: true, stock: stockModel)
+    public static let developStock = EvidenceCase(
+        name: "develop.raw-sdr-stock-64x64",
+        count: 4096, seed: 0xDE7E_105B, inputScale: 8,
+        reference: { $0 },
+        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
+        width: 64, imageReference: mono(developStockRAW, width: 64, count: 4096))
+
     /// A developer's adjacency (the density map's kernels, then the develop kernel reading the map): black and white
     /// with the compensating developer, on an image, at SDR. 64 × 64 is its own map, blurred over half a texel;
     /// 4096 × 1 averages four pixels into each texel, blurred over eight and a half.
@@ -722,7 +775,8 @@ public enum EvidenceCatalog {
 
     public static let all: [EvidenceCase] = [
         rec2020ToDisplayP3, present, decodeSRGB, develop, developHDR, developFile, developRegion, developRegionWide,
-        skyEdge, skyEdgeWide, developFilm, developMono, developMonoDeveloped, developAdjacency, developAdjacencyWide,
+        skyEdge, skyEdgeWide, developFilm, developMono, developMonoDeveloped, developStock, developAdjacency,
+        developAdjacencyWide,
         detailDenoise, detailSharpen, detailBoth, lensRemap, lensDefringe, retouch, masks, masksModel, masksLens,
     ]
 

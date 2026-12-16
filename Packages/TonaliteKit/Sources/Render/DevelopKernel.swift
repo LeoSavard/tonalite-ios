@@ -158,6 +158,8 @@ struct DevelopUniforms {
     var local = F4(0, 0, 0, 0)
     var haze = F4(0, 0, 0, 0)
     var negative = F4(0, 0, 0, 0)
+    var stock = F4(0, 0, 0, 0)
+    var stockShoulder = F4(0, 1, 0, 0)
 
     init(_ p: DevelopParameters) {
         func columns(_ m: Matrix3) -> (F4, F4, F4) {
@@ -176,6 +178,10 @@ struct DevelopUniforms {
         flags = F4(Float(p.vibrance), p.mixerOn ? 1 : 0, p.gradeOn ? 1 : 0, 0)
         gradeSplit = F4(Float(p.gradeMid), Float(p.gradeExponent), 0, 0)
         negative = F4(Float(p.negative.x), Float(p.negative.y), Float(p.negative.z), Float(p.negative.w))
+        if let c = p.stockCurve {
+            stock = F4(1, Float(c.toeAt), Float(c.toeWidth), Float(c.shoulder))
+            stockShoulder = F4(Float(c.shoulderAt), Float(c.shoulderWidth), 0, 0)
+        }
         let m = p.mixer.map(f4)
         mixer = (m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7])
         let g = p.grade.map(f4)

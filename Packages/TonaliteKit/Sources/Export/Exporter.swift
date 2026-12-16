@@ -106,15 +106,19 @@ public final class Exporter: @unchecked Sendable {
     /// with its own tone map as the recipe says (`EditRecipe.cameraToneMap`).
     /// `models`: the photo's masks from models, by name, which layers on them read (`PhotoRenderer.modelMasks`).
     /// `lut`: the table of the `.cube` file the recipe's LUT names (`EditRecipe.lut`); without it there is no look.
+    /// `stock`: the model of the stock the recipe's black and white names (`Monochrome.stock`, from
+    /// `StockLibrary.model`); without it the stock renders as panchromatic film with no curve of its own.
     public func renderHEIC(
-        source: URL, recipe: EditRecipe, to destination: URL, models: [String: ModelMask] = [:], lut: CubeLut? = nil
+        source: URL, recipe: EditRecipe, to destination: URL, models: [String: ModelMask] = [:], lut: CubeLut? = nil,
+        stock: StockModel? = nil
     ) throws {
         let decoded = try decoder.decode(source, maxDimension: .max, toneMap: recipe.cameraToneMap)
         let profile = recipe.lens == nil ? nil : ImageDecoder.lensProfile(url: source)
         let models = textures(models, for: recipe)
         let look = try look(recipe, lut)
-        let sdr = try developed(decoded, recipe, headroom: 1, profile: profile, models: models, look: look)
-        let hdr = try developed(decoded, recipe, headroom: Self.hdrHeadroom, profile: profile, models: models, look: look)
+        let sdr = try developed(decoded, recipe, headroom: 1, profile: profile, models: models, look: look, stock: stock)
+        let hdr = try developed(
+            decoded, recipe, headroom: Self.hdrHeadroom, profile: profile, models: models, look: look, stock: stock)
 
         let properties = Self.carriedProperties(from: source)
         let options: [CIImageRepresentationOption: Any] = [.hdrImage: hdr]
@@ -126,15 +130,16 @@ public final class Exporter: @unchecked Sendable {
 
     /// Renders `recipe` applied to the photo at `source` into a file at `destination`, as Tonalité's Export sheet
     /// makes one: JPEG or 16-bit TIFF, at full size or a long edge, in sRGB, Display P3 or Rec.2020, developed for
-    /// an SDR screen, with the original's capture metadata. `models` and `lut`: as `renderHEIC`'s.
+    /// an SDR screen, with the original's capture metadata. `models`, `lut` and `stock`: as `renderHEIC`'s.
     public func render(
         source: URL, recipe: EditRecipe, settings: ExportSettings, to destination: URL, models: [String: ModelMask] = [:],
-        lut: CubeLut? = nil
+        lut: CubeLut? = nil, stock: StockModel? = nil
     ) throws {
         let decoded = try decoder.decode(source, maxDimension: settings.longEdge ?? .max, toneMap: recipe.cameraToneMap)
         let profile = recipe.lens == nil ? nil : ImageDecoder.lensProfile(url: source)
         let image = try developed(
-            decoded, recipe, headroom: 1, profile: profile, models: textures(models, for: recipe), look: try look(recipe, lut))
+            decoded, recipe, headroom: 1, profile: profile, models: textures(models, for: recipe), look: try look(recipe, lut),
+            stock: stock)
             .settingProperties(Self.carriedProperties(from: source))
         guard let space = CGColorSpace(name: settings.colorSpace.cgName) else { throw ExportError.encodeFailed }
         switch settings.format {
@@ -167,7 +172,7 @@ public final class Exporter: @unchecked Sendable {
 
     private func developed(
         _ decoded: DecodedImage, _ recipe: EditRecipe, headroom: Double, profile: LensProfile? = nil, models: [String: MTLTexture] = [:],
-        look: (lut: LookLut, table: LookTable)? = nil
+        look: (lut: LookLut, table: LookTable)? = nil, stock: StockModel? = nil
     ) throws -> CIImage {
         var source = decoded.texture
         let d = MTLTextureDescriptor.texture2DDescriptor(
@@ -213,7 +218,8 @@ public final class Exporter: @unchecked Sendable {
                 into: commands, source: source, destination: texture, defringe: defringe, longEdge: max(source.width, source.height))
             swap(&source, &texture)
         }
-        let parameters = DevelopParameters(recipe, asShot: decoded.asShot, headroom: headroom, isRAW: decoded.isRAW)
+        let parameters = DevelopParameters(
+            recipe, asShot: decoded.asShot, headroom: headroom, isRAW: decoded.isRAW, stock: stock)
         // Texture, Clarity, Dehaze and Highlights by region read the frame they develop, at full size, as Tonalité's
         // export does.
         let region = parameters.needsLocalMap || parameters.needsHazeMap ? localMap.encode(into: commands, source: source) : nil

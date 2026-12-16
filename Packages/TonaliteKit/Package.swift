@@ -73,7 +73,8 @@ let package = Package(
                           swiftSettings: swift5),
         .testTarget(name: "ColorScienceTests", dependencies: ["ColorScience"]),
         .testTarget(name: "EvidenceTests", dependencies: ["Evidence"]),
-        .testTarget(name: "DevelopTests", dependencies: ["Develop", "ColorScience"]),
+        // The fixtures are Tonalité's own (tonality-editor, crates/color/testdata): the synthetic stocks, as they are.
+        .testTarget(name: "DevelopTests", dependencies: ["Develop", "ColorScience"], resources: [.copy("Fixtures")]),
         .testTarget(name: "MasksTests", dependencies: ["Masks", "Develop", "ColorScience"]),
         .testTarget(name: "HistoryTests", dependencies: ["History", "Develop", "ColorScience"]),
         .testTarget(name: "MatchTests", dependencies: ["Match", "Develop", "ColorScience"]),
