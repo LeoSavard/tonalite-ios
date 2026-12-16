@@ -396,6 +396,8 @@ final class VideoLibrary {
     func deleteImported(_ key: String) {
         guard let clip = clip(key), clip.imported else { return }
         try? FileManager.default.removeItem(at: clip.url)
+        // Not to be sent any more (ImportedFootage.swift).
+        Task { await ImportedFootage.shared.queue.remove(key: key) }
         forget(key)
     }
 
