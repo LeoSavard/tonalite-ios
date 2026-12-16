@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-// Part of Tonalité NLE, by LeoSavard on GitHub.
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+// Tonalité Lab, the test app (docs/LAB.md), which began as Tonalité NLE's OpenGateLab.
 //
 // Results, on the phone: each plan's run (Documents/autopilot/<id>/) and each run folder where the takes go, with a
 // short summary read from their logs (`stats.json`, `develop.json`, `quality.json`, `status.json`), and their logs
@@ -147,7 +148,7 @@ enum Export {
     static func appLog() throws -> URL {
         let f = DateFormatter()
         f.dateFormat = "yyyyMMdd-HHmm"
-        let dest = FileManager.default.temporaryDirectory.appendingPathComponent("OpenGateLab-log-\(f.string(from: Date())).txt")
+        let dest = FileManager.default.temporaryDirectory.appendingPathComponent("TonaliteLab-log-\(f.string(from: Date())).txt")
         try? FileManager.default.removeItem(at: dest)
         try FileManager.default.copyItem(at: Lab.logURL, to: dest)
         return dest

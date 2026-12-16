@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-// Part of Tonalité NLE, by LeoSavard on GitHub.
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+// Tonalité Lab, the test app (docs/LAB.md), which began as Tonalité NLE's OpenGateLab.
 //
 // Your server: the phone's half of Tonalité's Settings → Devices (docs/APP.md, "The server connection"; modelled on
 // Tonalité for iPhone's ServerSettings.swift). The pairing code arrives as the editor's QR code, read here by the app's
@@ -8,8 +9,8 @@
 // it takes footage into its videos folder. Uploads come next (docs/APP.md, step 5).
 
 import AVFoundation
-import NLECapture
-import NLEServer
+import Capture
+import Server
 import SwiftUI
 import UIKit
 

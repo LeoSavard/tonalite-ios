@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
-// Part of Tonalité NLE, by LeoSavard on GitHub.
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+// Tonalité Lab, the test app (docs/LAB.md), which began as Tonalité NLE's OpenGateLab.
 //
-// OpenGateLab, becoming Tonalité NLE's iPhone app (docs/APP.md: the owner chose, on 2026-12-12, that this app becomes
-// it). It records the camera's open-gate RAW frames in a form smaller than ProRes RAW (the sensor's mosaic, packed and
-// encoded as HEVC; NLECapture), develops them on the phone afterwards (docs/research/OPEN-GATE.md), and pairs with the
-// owner's server (NLEServer). The main screen keeps to what is used: the camera, the takes, the server and Settings,
+// The test app. It was OpenGateLab, chosen on 2026-12-12 to become Tonalité NLE's iPhone app (docs/APP.md); since the
+// two iPhone apps became one (docs/ONE-APP.md), Tonalité for iPhone is that app and this one stays the lab. It records the camera's open-gate RAW frames in a form smaller than ProRes RAW (the sensor's mosaic, packed and
+// encoded as HEVC; Capture), develops them on the phone afterwards (tonality-editor's docs/research/OPEN-GATE.md), and pairs with the
+// owner's server (Server). The main screen keeps to what is used: the camera, the takes, the server and Settings,
 // with where the takes go, the space and the phone's state. The lab (plans that run by themselves, the single tests,
 // their results and the log) is shown when Settings → Lab says so; a plan started from a Mac runs either way. Takes go
 // to a folder the user picks (an external SSD) or, without one, to the phone.
 
-import NLECapture
+import Capture
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -19,7 +20,7 @@ enum LabSwitch {
 }
 
 @main
-struct OpenGateLabApp: App {
+struct TonaliteLabApp: App {
     @StateObject private var lab = Lab()
     @StateObject private var settings = SettingsStore()
     @StateObject private var autopilot = Autopilot()
@@ -27,14 +28,14 @@ struct OpenGateLabApp: App {
     @Environment(\.scenePhase) private var phase
     var body: some Scene {
         WindowGroup {
-            // Always dark, on the style guide's neutral greys, with its one blue for what is chosen (NLECapture's Style.swift).
+            // Always dark, on the style guide's neutral greys, with its one blue for what is chosen (Capture's Style.swift).
             ContentView().environmentObject(lab).environmentObject(settings).environmentObject(autopilot).environmentObject(develop)
                 .preferredColorScheme(.dark)
                 .tint(Color.pick)
         }
         .onChange(of: phase) { _, p in
             // A develop stopped in the background, or by the app being closed, goes on from its checkpoint when the
-            // app comes back or is opened again (NLECapture's Develop.swift); an SSD may have been plugged in or out
+            // app comes back or is opened again (Capture's Develop.swift); an SSD may have been plugged in or out
             // meanwhile.
             develop.scene(active: p == .active)
             if p == .active {
@@ -128,7 +129,7 @@ struct ContentView: View {
                 .listRowBackground(Color.panel)
             }
             .neutralList()
-            .navigationTitle("OpenGateLab")
+            .navigationTitle("Tonalité Lab")
             .cannotStartAlert($problem)
             .fullScreenCover(isPresented: $camera, onDismiss: { develop.refresh(in: lab.outputFolder) }) {
                 CameraView(lab: lab, settingsSheet: { AnyView(SettingsView(inCamera: true)) }).environmentObject(settings)
@@ -245,7 +246,7 @@ struct TestsView: View {
                 Button("Import a plan…") { importing = true }
                 if let message { Text(message).font(.footnote) }
             } footer: {
-                Text("A plan is a JSON file (OpenGateLab/Plans in the repository, and Autopilot.swift, say what it holds), "
+                Text("A plan is a JSON file (App/TonaliteLab/TonaliteLab/Plans in the repository, and Autopilot.swift, say what it holds), "
                      + "imported from Files. Swipe an imported plan to delete it.")
             }
             Section {

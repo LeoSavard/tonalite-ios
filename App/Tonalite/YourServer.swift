@@ -73,6 +73,12 @@ final class YourServer {
         return true
     }
 
+    /// A link read as text (Tonalité Lab's own scanner, which compiles this file too), or nil if it is not one.
+    func link(_ text: String) -> PairLink? {
+        guard let url = URL(string: text.trimmingCharacters(in: .whitespacesAndNewlines)) else { return nil }
+        return PairLink(url: url, allowLoopbackHTTP: Self.allowLoopbackHTTP)
+    }
+
     /// Trades the code for this device's token. A server paired before is unpaired first.
     func pair(_ link: PairLink, name: String) async throws {
         let paired = try await client.pair(link, name: name)

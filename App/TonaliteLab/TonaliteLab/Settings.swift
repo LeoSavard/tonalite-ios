@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-// Part of Tonalité NLE, by LeoSavard on GitHub.
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+// Tonalité Lab, the test app (docs/LAB.md), which began as Tonalité NLE's OpenGateLab.
 //
-// The screens that set the recorder's settings (NLECapture's RecordSettings.swift), and the lab's sweeps of them.
+// The screens that set the recorder's settings (Capture's RecordSettings.swift), and the lab's sweeps of them.
 //
 // Two ways of working are tested with them (docs/research/OPEN-GATE.md, "Two tracks"). For a workstation to develop:
 // the mosaic at a low frame rate and a low rate, with the LiDAR's depth beside it if the phone allows. For the phone
@@ -9,11 +10,11 @@
 
 import AVFoundation
 import Foundation
-import NLECapture
-import NLEVideo
+import Capture
+import Video
 import SwiftUI
-import TonalityMetal
-import TonalityRaw
+import MetalKernels
+import RawIngest
 
 /// The variations a sweep records, each from the settings as they are.
 enum Sweep: String, CaseIterable, Identifiable {

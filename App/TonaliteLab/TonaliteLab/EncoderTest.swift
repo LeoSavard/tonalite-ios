@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-// Part of Tonalité NLE, by LeoSavard on GitHub.
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+// Tonalité Lab, the test app (docs/LAB.md), which began as Tonalité NLE's OpenGateLab.
 //
 // Test 3: can the phone's hardware encoder take 10-bit HEVC at open-gate sizes, and how fast. Synthetic frames
 // (a moving pattern, made once) are encoded as fast as the encoder takes them; the result says whether a session
@@ -9,14 +10,14 @@
 // 3840 × 2160), below what the phone's own 4K 120 fps recording needs. So each size is also tried in real-time mode,
 // with speed put before quality, and as two sessions at once (a second engine would double the total).
 //
-// Then every codec test 4 offers (NLEVideo's `Codec`), at the developed output's size, as fast as it goes and in
+// Then every codec test 4 offers (Video's `Codec`), at the developed output's size, as fast as it goes and in
 // real-time mode: what each costs the encoder, and the data rate it makes from the same frames.
 
 import CoreMedia
 import CoreVideo
 import Foundation
-import NLECapture
-import NLEVideo
+import Capture
+import Video
 import QuartzCore
 import VideoToolbox
 

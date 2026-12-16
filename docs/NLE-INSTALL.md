@@ -1,9 +1,14 @@
 # Installing: the recorder on the iPhone, the developer on a Linux machine
 
+*Imported 2026-12-16 from Tonalité NLE (archived), with its history, as its docs/INSTALL.md: how OpenGateLab was
+installed. For Tonalité Lab now, read docs/LAB.md; `ios/OpenGateLab/build-and-install` and `run-plan` are
+`dev/install-on-phone` and `dev/run-plan`, and the team goes in App/Signing.local.xcconfig. Paths in it are tonality-
+nle's.*
+
 *Part of Tonalité NLE, by LeoSavard on GitHub. Written 2026-12-11 with the branch `opengate-two-tracks`, on a Linux
 machine with no Mac. The Linux part was run as written. The Mac part follows the scripts that built and installed the
 app before this branch; this branch's Swift has not been through Xcode yet, so its first build may stop
-([HANDOFF.md](HANDOFF.md), "To do first", says where and what to do about it).*
+([HANDOFF.md](https://github.com/LeoSavard/tonality-nle/blob/main/docs/HANDOFF.md), "To do first", says where and what to do about it).*
 
 Three things are installed, each on its own machine:
 
@@ -94,12 +99,12 @@ use in the background, for the develop stage; a paid team only.
 `BUNDLE` is the same and the app is not deleted from the phone.
 
 **If the build stops,** the message names a file and a line. The likeliest places and the reason for each are in
-[HANDOFF.md](HANDOFF.md), "To do first". The Swift was checked on Linux against stand-ins for Apple's frameworks,
+[HANDOFF.md](https://github.com/LeoSavard/tonality-nle/blob/main/docs/HANDOFF.md), "To do first". The Swift was checked on Linux against stand-ins for Apple's frameworks,
 which shows it agrees with their documented names and not that Xcode accepts it.
 
 ### What to run first on the phone
 
-In this order; each says what it found in its log, and [research/OPEN-GATE.md](research/OPEN-GATE.md), "Two tracks",
+In this order; each says what it found in its log, and [research/OPEN-GATE.md](https://github.com/LeoSavard/tonality-editor/blob/video-research/docs/research/OPEN-GATE.md), "Two tracks",
 says how to read it.
 
 1. **Tests, "Survey the camera's formats".** Its last lines say whether the open gate can be recorded with the
@@ -172,7 +177,7 @@ nle-develop develop <take folder> --size half        # → developed-half.mov, 2
 ```
 
 `--codec nvenc` uses an NVIDIA card's encoder, `--gpu software` (or `NLE_GPU=software`) Mesa's software Vulkan,
-slow but exact. Every command and option is in [CAPTURE.md](CAPTURE.md), "On a Linux machine"; the depth maps are
+slow but exact. Every command and option is in [CAPTURE.md](https://github.com/LeoSavard/tonality-editor/blob/video-research/docs/CAPTURE.md), "On a Linux machine"; the depth maps are
 read by the Python in its "Depth". **To update** after a new bundle or a pull: the `cargo install` line again.
 **To remove:** `cargo uninstall nle-develop`.
 

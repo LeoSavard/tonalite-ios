@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-// Part of Tonalité NLE, by LeoSavard on GitHub.
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+// Tonalité Lab, the test app (docs/LAB.md), which began as Tonalité NLE's OpenGateLab.
 //
 // The autopilot: tests run one after another with no hand on the phone, from a plan. A plan is started from the app
-// (Tests: the plans built in, from `OpenGateLab/Plans/`, and any imported into Documents/plans), so that it runs
-// anywhere; or from the Mac, where `ios/OpenGateLab/run-plan` copies a plan into the app's Documents and launches
-// the app with `--plan plans/<name>.json --run <id>` (devicectl, by cable or over the network). Each step's run
+// (Tests: the plans built in, from `App/TonaliteLab/TonaliteLab/Plans/`, and any imported into Documents/plans), so
+// that it runs anywhere; or from the Mac, where `dev/run-plan` copies a plan into the app's Documents and launches the
+// app with `--plan plans/<name>.json --run <id>` (devicectl, by cable or over the network). Each step's run
 // folder goes where the app's output goes (the SSD if one was chosen and is plugged in, else the phone), and a copy of
 // its logs (everything but movies and frame dumps) into Documents/autopilot/<id>/, beside a `status.json` (which
 // run-plan polls), the session's `log.txt` and, at the end, `summary.txt` (Results shows and shares them).
@@ -17,7 +18,7 @@
 //   develop   the takes this plan has recorded so far whose mosaic is not developed yet ("scope": "all": every one in
 //             the output folder), into the settings' movie format, as the Develop screen does it; "max" seconds at
 //             most (6 hours); "prompt", a message shown while it runs (to ask the user to leave the app, say).
-//   quality   the quality check of the plan's takes recorded with reference frames (NLECapture's MosaicQuality).
+//   quality   the quality check of the plan's takes recorded with reference frames (Capture's MosaicQuality).
 //   check     stops the plan unless "freeGB" is free where it records and the battery holds "battery" % (or charges).
 //             Whatever the plan, it stops before any step with the battery under 10 %, even on the charger.
 //   prompt    shows "text" until the user taps Continue, or "seconds" have passed.
@@ -25,7 +26,7 @@
 //             warm as when the plan began), "max" seconds at most (900).
 //   wait      "seconds".
 //   survey, encoder   tests 1 and 3.
-//   depth     the LiDAR's depth on its own (NLECapture's DepthPass.swift), for "seconds" (5); "filtered": true has the system
+//   depth     the LiDAR's depth on its own (Capture's DepthPass.swift), for "seconds" (5); "filtered": true has the system
 //             smooth and fill the maps.
 // "settings" (in the plan, then in a step) change RecordSettings from its defaults, not from the settings kept on the
 // phone, field by field as in a run's settings.json; a field the settings do not have stops the plan before it starts.
@@ -42,8 +43,8 @@
 
 import Foundation
 import Metal
-import NLECapture
-import TonalityMetal
+import Capture
+import MetalKernels
 import UIKit
 
 /// A plan as Tests lists it.

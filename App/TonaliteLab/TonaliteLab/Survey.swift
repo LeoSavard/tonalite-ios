@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-// Part of Tonalité NLE, by LeoSavard on GitHub.
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+// Tonalité Lab, the test app (docs/LAB.md), which began as Tonalité NLE's OpenGateLab.
 //
 // Test 1: every format of every back camera, as AVFoundation describes it, the LiDAR camera's among them; and what
 // the recorder's settings depend on: which cameras the phone lets run together, which formats may, what depth each
@@ -9,7 +10,7 @@
 
 import AVFoundation
 import CoreMedia
-import NLECapture
+import Capture
 
 enum Survey {
     private static let stabilisations: [(String, AVCaptureVideoStabilizationMode)] = [

@@ -7,19 +7,22 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		0A0000000000000000000012 /* NLECapture in Frameworks */ = {isa = PBXBuildFile; productRef = 0A0000000000000000000011 /* NLECapture */; };
-		0A0000000000000000000014 /* NLEVideo in Frameworks */ = {isa = PBXBuildFile; productRef = 0A0000000000000000000013 /* NLEVideo */; };
-		0A0000000000000000000016 /* TonalityRaw in Frameworks */ = {isa = PBXBuildFile; productRef = 0A0000000000000000000015 /* TonalityRaw */; };
-		0A0000000000000000000018 /* TonalityMetal in Frameworks */ = {isa = PBXBuildFile; productRef = 0A0000000000000000000017 /* TonalityMetal */; };
-		0A000000000000000000001A /* NLEServer in Frameworks */ = {isa = PBXBuildFile; productRef = 0A0000000000000000000019 /* NLEServer */; };
+		0A000000000000000000001D /* YourServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A000000000000000000001C /* YourServer.swift */; };
+		0A0000000000000000000012 /* Capture in Frameworks */ = {isa = PBXBuildFile; productRef = 0A0000000000000000000011 /* Capture */; };
+		0A0000000000000000000014 /* Video in Frameworks */ = {isa = PBXBuildFile; productRef = 0A0000000000000000000013 /* Video */; };
+		0A0000000000000000000016 /* RawIngest in Frameworks */ = {isa = PBXBuildFile; productRef = 0A0000000000000000000015 /* RawIngest */; };
+		0A0000000000000000000018 /* MetalKernels in Frameworks */ = {isa = PBXBuildFile; productRef = 0A0000000000000000000017 /* MetalKernels */; };
+		0A000000000000000000001A /* Server in Frameworks */ = {isa = PBXBuildFile; productRef = 0A0000000000000000000019 /* Server */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
-		0A0000000000000000000001 /* OpenGateLab.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = OpenGateLab.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		0A000000000000000000001C /* YourServer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../Tonalite/YourServer.swift; sourceTree = "<group>"; };
+		0A000000000000000000001B /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = ../Signing.xcconfig; sourceTree = "<group>"; };
+		0A0000000000000000000001 /* TonaliteLab.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = TonaliteLab.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
-		0A0000000000000000000002 /* OpenGateLab */ = {isa = PBXFileSystemSynchronizedRootGroup; path = OpenGateLab; sourceTree = "<group>"; };
+		0A0000000000000000000002 /* TonaliteLab */ = {isa = PBXFileSystemSynchronizedRootGroup; path = TonaliteLab; sourceTree = "<group>"; };
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -27,11 +30,11 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				0A0000000000000000000012 /* NLECapture in Frameworks */,
-				0A0000000000000000000014 /* NLEVideo in Frameworks */,
-				0A0000000000000000000016 /* TonalityRaw in Frameworks */,
-				0A0000000000000000000018 /* TonalityMetal in Frameworks */,
-				0A000000000000000000001A /* NLEServer in Frameworks */,
+				0A0000000000000000000012 /* Capture in Frameworks */,
+				0A0000000000000000000014 /* Video in Frameworks */,
+				0A0000000000000000000016 /* RawIngest in Frameworks */,
+				0A0000000000000000000018 /* MetalKernels in Frameworks */,
+				0A000000000000000000001A /* Server in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -41,7 +44,9 @@
 		0A0000000000000000000004 = {
 			isa = PBXGroup;
 			children = (
-				0A0000000000000000000002 /* OpenGateLab */,
+				0A0000000000000000000002 /* TonaliteLab */,
+				0A000000000000000000001C /* YourServer.swift */,
+				0A000000000000000000001B /* Signing.xcconfig */,
 				0A0000000000000000000005 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -49,7 +54,7 @@
 		0A0000000000000000000005 /* Products */ = {
 			isa = PBXGroup;
 			children = (
-				0A0000000000000000000001 /* OpenGateLab.app */,
+				0A0000000000000000000001 /* TonaliteLab.app */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -57,9 +62,9 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
-		0A0000000000000000000006 /* OpenGateLab */ = {
+		0A0000000000000000000006 /* TonaliteLab */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = 0A0000000000000000000007 /* Build configuration list for PBXNativeTarget "OpenGateLab" */;
+			buildConfigurationList = 0A0000000000000000000007 /* Build configuration list for PBXNativeTarget "TonaliteLab" */;
 			buildPhases = (
 				0A0000000000000000000008 /* Sources */,
 				0A0000000000000000000003 /* Frameworks */,
@@ -70,18 +75,18 @@
 			dependencies = (
 			);
 			fileSystemSynchronizedGroups = (
-				0A0000000000000000000002 /* OpenGateLab */,
+				0A0000000000000000000002 /* TonaliteLab */,
 			);
-			name = OpenGateLab;
+			name = TonaliteLab;
 			packageProductDependencies = (
-				0A0000000000000000000011 /* NLECapture */,
-				0A0000000000000000000013 /* NLEVideo */,
-				0A0000000000000000000015 /* TonalityRaw */,
-				0A0000000000000000000017 /* TonalityMetal */,
-				0A0000000000000000000019 /* NLEServer */,
+				0A0000000000000000000011 /* Capture */,
+				0A0000000000000000000013 /* Video */,
+				0A0000000000000000000015 /* RawIngest */,
+				0A0000000000000000000017 /* MetalKernels */,
+				0A0000000000000000000019 /* Server */,
 			);
-			productName = OpenGateLab;
-			productReference = 0A0000000000000000000001 /* OpenGateLab.app */;
+			productName = TonaliteLab;
+			productReference = 0A0000000000000000000001 /* TonaliteLab.app */;
 			productType = "com.apple.product-type.application";
 		};
 /* End PBXNativeTarget section */
@@ -94,7 +99,7 @@
 				LastSwiftUpdateCheck = 2650;
 				LastUpgradeCheck = 2650;
 			};
-			buildConfigurationList = 0A000000000000000000000B /* Build configuration list for PBXProject "OpenGateLab" */;
+			buildConfigurationList = 0A000000000000000000000B /* Build configuration list for PBXProject "TonaliteLab" */;
 			developmentRegion = en;
 			hasScannedForEncodings = 0;
 			knownRegions = (
@@ -103,7 +108,7 @@
 			);
 			mainGroup = 0A0000000000000000000004;
 			packageReferences = (
-				0A0000000000000000000010 /* XCLocalSwiftPackageReference "../NLEKit" */,
+				0A0000000000000000000010 /* XCLocalSwiftPackageReference "../../Packages/TonaliteKit" */,
 			);
 			minimizedProjectReferenceProxies = 1;
 			preferredProjectObjectVersion = 77;
@@ -111,7 +116,7 @@
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
-				0A0000000000000000000006 /* OpenGateLab */,
+				0A0000000000000000000006 /* TonaliteLab */,
 			);
 		};
 /* End PBXProject section */
@@ -131,6 +136,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				0A000000000000000000001D /* YourServer.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -176,16 +182,17 @@
 		};
 		0A000000000000000000000E /* Debug */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = 0A000000000000000000001B /* Signing.xcconfig */;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = OpenGateLab;
+				INFOPLIST_KEY_CFBundleDisplayName = "Tonalité Lab";
 				INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace = YES;
-				INFOPLIST_KEY_NSCameraUsageDescription = "OpenGateLab records your takes from the camera, and reads your server's pairing code.";
-				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "OpenGateLab reaches your own server on your network, once you pair it.";
-				INFOPLIST_KEY_NSMicrophoneUsageDescription = "OpenGateLab records sound with your takes.";
+				INFOPLIST_KEY_NSCameraUsageDescription = "Tonalité Lab records your takes from the camera, and reads your server's pairing code.";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Tonalité Lab reaches your own server on your network, once you pair it.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Tonalité Lab records sound with your takes.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
@@ -194,7 +201,7 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 0.1;
-				PRODUCT_BUNDLE_IDENTIFIER = org.example.opengatelab;
+				PRODUCT_BUNDLE_IDENTIFIER = com.leosavard.tonalite.lab;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				TARGETED_DEVICE_FAMILY = 1;
 			};
@@ -202,16 +209,17 @@
 		};
 		0A000000000000000000000F /* Release */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = 0A000000000000000000001B /* Signing.xcconfig */;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = OpenGateLab;
+				INFOPLIST_KEY_CFBundleDisplayName = "Tonalité Lab";
 				INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace = YES;
-				INFOPLIST_KEY_NSCameraUsageDescription = "OpenGateLab records your takes from the camera, and reads your server's pairing code.";
-				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "OpenGateLab reaches your own server on your network, once you pair it.";
-				INFOPLIST_KEY_NSMicrophoneUsageDescription = "OpenGateLab records sound with your takes.";
+				INFOPLIST_KEY_NSCameraUsageDescription = "Tonalité Lab records your takes from the camera, and reads your server's pairing code.";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Tonalité Lab reaches your own server on your network, once you pair it.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Tonalité Lab records sound with your takes.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
@@ -220,7 +228,7 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 0.1;
-				PRODUCT_BUNDLE_IDENTIFIER = org.example.opengatelab;
+				PRODUCT_BUNDLE_IDENTIFIER = com.leosavard.tonalite.lab;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				TARGETED_DEVICE_FAMILY = 1;
 			};
@@ -229,7 +237,7 @@
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
-		0A0000000000000000000007 /* Build configuration list for PBXNativeTarget "OpenGateLab" */ = {
+		0A0000000000000000000007 /* Build configuration list for PBXNativeTarget "TonaliteLab" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				0A000000000000000000000E /* Debug */,
@@ -238,7 +246,7 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
-		0A000000000000000000000B /* Build configuration list for PBXProject "OpenGateLab" */ = {
+		0A000000000000000000000B /* Build configuration list for PBXProject "TonaliteLab" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				0A000000000000000000000C /* Debug */,
@@ -250,32 +258,32 @@
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */
-		0A0000000000000000000010 /* XCLocalSwiftPackageReference "../NLEKit" */ = {
+		0A0000000000000000000010 /* XCLocalSwiftPackageReference "../../Packages/TonaliteKit" */ = {
 			isa = XCLocalSwiftPackageReference;
-			relativePath = ../NLEKit;
+			relativePath = ../../Packages/TonaliteKit;
 		};
 /* End XCLocalSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
-		0A0000000000000000000011 /* NLECapture */ = {
+		0A0000000000000000000011 /* Capture */ = {
 			isa = XCSwiftPackageProductDependency;
-			productName = NLECapture;
+			productName = Capture;
 		};
-		0A0000000000000000000013 /* NLEVideo */ = {
+		0A0000000000000000000013 /* Video */ = {
 			isa = XCSwiftPackageProductDependency;
-			productName = NLEVideo;
+			productName = Video;
 		};
-		0A0000000000000000000015 /* TonalityRaw */ = {
+		0A0000000000000000000015 /* RawIngest */ = {
 			isa = XCSwiftPackageProductDependency;
-			productName = TonalityRaw;
+			productName = RawIngest;
 		};
-		0A0000000000000000000017 /* TonalityMetal */ = {
+		0A0000000000000000000017 /* MetalKernels */ = {
 			isa = XCSwiftPackageProductDependency;
-			productName = TonalityMetal;
+			productName = MetalKernels;
 		};
-		0A0000000000000000000019 /* NLEServer */ = {
+		0A0000000000000000000019 /* Server */ = {
 			isa = XCSwiftPackageProductDependency;
-			productName = NLEServer;
+			productName = Server;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

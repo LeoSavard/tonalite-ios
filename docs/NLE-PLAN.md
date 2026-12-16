@@ -1,11 +1,15 @@
 # Tonalité NLE — the plan
 
+*Imported 2026-12-16 from Tonalité NLE (archived), with its history, as its docs/PLAN.md: the NLE's whole plan, whose
+§5 is the iPhone app. Where it and docs/ONE-APP.md differ, ONE-APP.md is current. The research it cites (CAPTURE.md,
+research/OPEN-GATE.md and the rest) is in tonality-editor, branch video-research. Paths in it are tonality-nle's.*
+
 *Part of Tonalité NLE, by LeoSavard on GitHub. Written 2026-12-05, revised the same day with the owner's
 direction; nothing is built yet.*
 
-[RESEARCH.md](RESEARCH.md) found no free editor that edits server-hosted footage through proxies on both a phone and
+[RESEARCH.md](https://github.com/LeoSavard/tonality-nle/blob/main/docs/RESEARCH.md) found no free editor that edits server-hosted footage through proxies on both a phone and
 a Linux desktop. This page plans one, built on Tonalité. Audio sync has a page of its own,
-[AUDIO-SYNC.md](AUDIO-SYNC.md).
+[AUDIO-SYNC.md](https://github.com/LeoSavard/tonality-editor/blob/video-research/docs/AUDIO-SYNC.md).
 
 ## 1. What it is
 
@@ -78,7 +82,7 @@ Checked on the owner's own files on 2026-12-06 (HANDOFF.md, "Spike results").
 | **iPhone 17 Pro**, Final Cut Camera | HEVC Main 10, **HLG**, BT.2020, with Dolby Vision 8.4 metadata, 4K at **60.00 fps** (not 59.94); 16-bit PCM audio; time-of-day timecode; landscape, but flagged as rotated 90° (§4.4) | VideoToolbox on the iPhone (from its own copy, at once); ffmpeg on the server, with NVDEC | HDR in; the Dolby Vision metadata ignored (its base layer is plain HLG); the rotation flag not trusted blindly; 60.00 against the other cameras' 59.94 (§4.4) |
 | **iPhone 17 Pro**, Final Cut Camera, ProRes | **ProRes 422 HQ**, 10-bit 4:2:2, 3840 × 2160 at 30 fps (about 560 Mbit/s), in **Apple Log 2**; 16-bit PCM; time-of-day timecode; correctly flagged landscape. The log curve and gamut are named only by a `logs` atom in the sample description (`com.apple.apple-wide-gamut.apple-log`); the standard `colr` atom says primaries and transfer "unspecified", matrix BT.2020 | VideoToolbox on the iPhone; ffmpeg's ProRes decoder on the server | Apple Log 2's published curve and Apple Wide Gamut into linear Rec.2020 (§4.7's table); the `logs` atom read, since the colour tags alone would leave the footage uninterpreted |
 | **iPhone 17 Pro**, Blackmagic Camera | **ProRes RAW**, 4224×3024 open gate (4:3), 60 fps, about 2.7 Gbit/s (20 GB a minute), pre-white-balanced; AAC audio; time-of-day timecode; landscape, flagged as rotated 90° | **a patched ffmpeg** on the server (§4.7); Apple's frameworks on the iPhone | Tonalité's RAW ingest; very large uploads |
-| **iPhone 17 Pro**, the NLE's capture module ([CAPTURE.md](CAPTURE.md)) | a **take folder**: the open-gate sensor's mosaic, packed into HEVC 4:2:2 10-bit (`mosaic.mov`, about 3 GB a minute), with its layout, motion and sound; developed on the phone into 10-bit HLG (`developed.mov`) | the server's core, as one clip: its `developed.mov`, or until then its mosaic, listed but not shown | the mosaic developed again on the server, through Tonalité's ingest (feature `capture`, not built) |
+| **iPhone 17 Pro**, the NLE's capture module ([CAPTURE.md](https://github.com/LeoSavard/tonality-editor/blob/video-research/docs/CAPTURE.md)) | a **take folder**: the open-gate sensor's mosaic, packed into HEVC 4:2:2 10-bit (`mosaic.mov`, about 3 GB a minute), with its layout, motion and sound; developed on the phone into 10-bit HLG (`developed.mov`) | the server's core, as one clip: its `developed.mov`, or until then its mosaic, listed but not shown | the mosaic developed again on the server, through Tonalité's ingest (feature `capture`, not built) |
 | **Sony ZV-1**, XAVC S | H.264, 8-bit, **1920×1080 at 59.94p, progressive**, BT.709 with the xvYCC transfer; 16-bit PCM audio; record-run timecode; an XML sidecar per clip and a real-time metadata track (gyroscope, lens) | ffmpeg on the server; VideoToolbox can read the MP4s too | xvYCC: values outside 0–1 kept, not clipped; the XML read for timecode and capture rate; the gyroscope data kept for stabilisation later |
 | **Sony ZV-1**, AVCHD (if used) | H.264, 8-bit, **1080 at 60i**; Dolby Digital (AC-3); MTS files inside a card's `PRIVATE/AVCHD/BDMV` folders | ffmpeg on the server only: AVFoundation can't open MTS | **deinterlacing** (§4.3); the card structure read as clips (§4.5); AC-3 decoded on the server. The samples were all XAVC S. |
 | **Nikon D5** | H.264, 8-bit, BT.709, **full range (0–255)**, transfer not stated, in MOV: 4K UHD at 29.97 fps (about 120 Mbit/s) or 1080p up to 59.94; 16-bit PCM | ffmpeg on the server; VideoToolbox can read the MOVs too | full range honoured, not clipped to video range; a long take **split across 4 GB files**, joined (§4.5; checked seamless) |
@@ -178,8 +182,8 @@ The owner's iPhone shoots ProRes RAW (Blackmagic Camera, open gate). Checked on 
   applies) is the next step for real-time decoding on the server.
 - **Upstream:** the patch goes to ffmpeg (with the Vulkan path changed the same way) once a Final Cut Camera file
   confirms it (owner decision O3 in the specification). Until then the server runs its own ffmpeg build with it.
-- **Our own Rust decoder** is specified in [specs/PRORES-RAW.md](specs/PRORES-RAW.md), to be written the clean-room
-  way ([CLEAN-ROOM.md](CLEAN-ROOM.md)) by a session that has never read ffmpeg's decoder. It would decode on the GPU
+- **Our own Rust decoder** is specified in [specs/PRORES-RAW.md](https://github.com/LeoSavard/tonality-nle/blob/main/docs/specs/PRORES-RAW.md), to be written the clean-room
+  way ([CLEAN-ROOM.md](https://github.com/LeoSavard/tonality-nle/blob/main/docs/CLEAN-ROOM.md)) by a session that has never read ffmpeg's decoder. It would decode on the GPU
   in WGSL like the rest of the pipeline, and remove the dependence on a patched ffmpeg.
 
 The table below lists every source beyond the owner's cameras.

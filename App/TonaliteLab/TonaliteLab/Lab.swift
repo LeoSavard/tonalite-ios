@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
-// Part of Tonalité NLE, by LeoSavard on GitHub.
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+// Tonalité Lab, the test app (docs/LAB.md), which began as Tonalité NLE's OpenGateLab.
 //
 // The lab's state: the output folder (kept as a security-scoped bookmark), the log, the tests, and the sweeps that
 // record test 4 under one setting after another.
 
 import AVFoundation
 import Foundation
-import NLECapture
+import Capture
 import UIKit
 
 final class Lab: ObservableObject {
@@ -31,7 +32,7 @@ final class Lab: ObservableObject {
         refreshOutput()
         DevelopQueue.shared.log = { [weak self] in self?.say($0) }
         DevelopQueue.shared.onRunning = { [weak self] in self?.busy = $0 }
-        say("OpenGateLab on \(UIDevice.current.model), iOS \(UIDevice.current.systemVersion)")
+        say("Tonalité Lab on \(UIDevice.current.model), iOS \(UIDevice.current.systemVersion)")
     }
 
     /// The last `lines` lines of the kept log.

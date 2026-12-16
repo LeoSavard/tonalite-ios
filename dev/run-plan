@@ -1,19 +1,24 @@
 #!/usr/bin/env bash
-# Part of Tonalité NLE, by LeoSavard on GitHub.
-# Run a plan of OpenGateLab tests on the paired iPhone, from the Mac (OpenGateLab/Autopilot.swift says what a plan
-# holds; the app's Tests screen runs the same plans, built in from OpenGateLab/Plans/, with no Mac):
-#   BUNDLE=<bundle id> DEVICE=<devicectl identifier> ./run-plan OpenGateLab/Plans/<name>.json [results folder]
-# The phone must be unlocked, with OpenGateLab installed. It can be on the cable or, once paired, on the same network:
-# then it runs on its battery (charging heats it) and can keep the SSD plugged in. The plan is copied into the app's
-# Documents and the app launched with it; this shows each step as it starts and, once the plan is done, copies its
-# results (each run folder's logs, not its movies) into the results folder, by default
-# testdata/cache/autopilot/<plan>-<date>-<time>.
+# SPDX-License-Identifier: Apache-2.0
+# Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+# Run a plan of Tonalité Lab's tests on a phone paired with this Mac (docs/LAB.md; Autopilot.swift says what a plan
+# holds; the app's Tests screen runs the same plans, built in from App/TonaliteLab/TonaliteLab/Plans/, with no Mac):
+#
+#   DEVICE=<devicectl identifier> dev/run-plan App/TonaliteLab/TonaliteLab/Plans/<name>.json [results folder]
+#
+# The phone must be unlocked, with Tonalité Lab installed (dev/install-on-phone). It can be on the cable or, once
+# paired, on the same network: then it runs on its battery and can keep the SSD plugged in. The plan is copied into the
+# app's Documents and the app launched with it; this shows each step as it starts and, once the plan is done, copies
+# its results (each run folder's logs, not its movies) into the results folder, by default
+# ~/.cache/tonalite-lab/autopilot/<plan>-<date>-<time>. BUNDLE= for a build under another bundle id.
+# It began as Tonalité NLE's ios/OpenGateLab/run-plan.
 set -euo pipefail
 plan=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 name=$(basename "$plan" .json)
 id="$name-$(date +%Y%m%d-%H%M%S)"
-here=$(cd "$(dirname "$0")" && pwd)
-out=${2:-$here/../../testdata/cache/autopilot/$id}
+BUNDLE="${BUNDLE:-com.leosavard.tonalite.lab}"
+: "${DEVICE:?set DEVICE to the devicectl identifier of the phone (xcrun devicectl list devices)}"
+out=${2:-$HOME/.cache/tonalite-lab/autopilot/$id}
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
 container=(--device "$DEVICE" --domain-type appDataContainer --domain-identifier "$BUNDLE")

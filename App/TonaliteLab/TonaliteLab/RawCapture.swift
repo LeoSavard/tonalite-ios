@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-// Part of Tonalité NLE, by LeoSavard on GitHub.
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+// Tonalité Lab, the test app (docs/LAB.md), which began as Tonalité NLE's OpenGateLab.
 //
 // Test 2: the main camera in its open-gate Bayer format ('btp2', 12-bit packed), frames received in memory through
 // AVCaptureVideoDataOutput. The same frames are written to a ProRes RAW movie by Apple's own encoder, and a few of
@@ -9,7 +10,7 @@
 import AVFoundation
 import CoreMedia
 import CoreVideo
-import NLECapture
+import Capture
 
 final class RawCapture: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     private let dir: URL
@@ -128,7 +129,7 @@ final class RawCapture: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         try writeStats(format: format, rate: rate, gains: gains)
     }
 
-    private func err(_ s: String) -> NSError { NSError(domain: "OpenGateLab", code: 1, userInfo: [NSLocalizedDescriptionKey: s]) }
+    private func err(_ s: String) -> NSError { NSError(domain: "TonaliteLab", code: 1, userInfo: [NSLocalizedDescriptionKey: s]) }
 
     func captureOutput(_ output: AVCaptureOutput, didOutput sb: CMSampleBuffer, from connection: AVCaptureConnection) {
         guard let w = writer, let i = input, !finished else { return }

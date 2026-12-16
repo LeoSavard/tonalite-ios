@@ -1,10 +1,14 @@
 # The iPhone app: the camera and the editor as one
 
+*Imported 2026-12-16 from Tonalité NLE (archived), with its history: the plan that made OpenGateLab the iPhone app.
+Since then the two iPhone apps became one (docs/ONE-APP.md), and OpenGateLab is Tonalité Lab (docs/LAB.md); read it
+as the record of what the owner decided, which ONE-APP.md carries forward. Paths in it are tonality-nle's.*
+
 *Part of Tonalité NLE, by LeoSavard on GitHub. Planned 2026-12-12 at the owner's word: the capture module and the
 editor become one app, and the app reaches the owner's own computer for its compute, as Tonalité for iPhone does.
 Not built yet. The owner answered its questions the same day ("Decided by the owner", at the end).*
 
-[PLAN.md](PLAN.md) §5 says why the app is native and what it does. [CAPTURE.md](CAPTURE.md) is the capture module.
+[PLAN.md](NLE-PLAN.md) §5 says why the app is native and what it does. [CAPTURE.md](https://github.com/LeoSavard/tonality-editor/blob/video-research/docs/CAPTURE.md) is the capture module.
 This page is how the two become one app, and how that app talks to the owner's server: what is shared, what is new,
 and the steps, in order.
 

@@ -140,6 +140,8 @@ with no server route yet: docs/SERVER-OFFLOAD.md.
 ## Tools
 
 - `web/scripts/crawl.mjs`: `App/TonaliteCrawl` and `dev/crawl` (docs/CRAWL.md), an XCUITest bundle.
+- No web file: `App/TonaliteLab`, `dev/install-on-phone` and `dev/run-plan` (docs/LAB.md), the test app, which was
+  Tonalité NLE's OpenGateLab. It has no web counterpart and translates none.
 
 ## Not ported
 
