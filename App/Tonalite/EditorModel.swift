@@ -520,7 +520,7 @@ final class EditorModel {
     var incomplete: [Need] {
         var out: [Need] = []
         if let photo = serverPhoto, let head = edit?.history.head, let tree = photo.trees[head] {
-            out += tree.missing.map(Need.server)
+            out += tree.missing(raw: !isDeveloped).map(Need.server)
         }
         if let l = recipe.lut, LutLibrary.shared.isMissing(l.id) { out.append(.lut(id: l.id, name: l.name)) }
         return out

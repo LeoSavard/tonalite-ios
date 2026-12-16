@@ -177,6 +177,9 @@ public struct ServerEdit: Codable, Equatable, Sendable {
         for (name, band) in zip(Mixer.bandNames, r.mixer.bands) {
             mixer[name] = .object(["hue": .number(band.hue), "saturation": .number(band.saturation), "luminance": .number(band.luminance)])
         }
+        // The phone's RAW mixer acts on the scene's light, before the tone curve: the server's `scene` mixer. (A
+        // developed file's is in OKLab after the tones on both, whatever `scene` says.) A mask layer's follows it.
+        if !r.mixer.isZero || r.masks.contains(where: { !$0.mixer.isZero }) { mixer["scene"] = .bool(true) }
         t["mixer"] = .object(mixer)
         let g = r.grading
         t["colorGrading"] = .object(Self.set(t["colorGrading"], [
@@ -510,8 +513,9 @@ public struct ServerEdit: Codable, Equatable, Sendable {
             if labels.contains("Halation") { film["halation"] = .number(0) }
             t["film"] = .object(film)
         }
-        if labels.contains("Mixer on the scene's light"), var mixer = t["mixer"]?.object {
-            mixer["scene"] = .bool(false)
+        // Without the mixer after the tones, its bands go on the scene's light, where the phone has them.
+        if labels.contains("Mixer after the tone curve"), var mixer = t["mixer"]?.object {
+            mixer["scene"] = .bool(true)
             t["mixer"] = .object(mixer)
         }
         if var layers = t["masks"]?.array {
@@ -539,7 +543,11 @@ public struct ServerEdit: Codable, Equatable, Sendable {
         return out
     }
 
-    public var missing: [String] {
+    /// What the phone can't render of this edit, for a RAW.
+    public var missing: [String] { missing(raw: true) }
+
+    /// What the phone can't render of this edit, on a RAW (`raw`) or a developed file.
+    public func missing(raw: Bool) -> [String] {
         var out: [String] = []
         let t = tree
         func on(_ key: String, _ label: String) { if let v = t[key], !v.isNull { out.append(label) } }
@@ -562,7 +570,16 @@ public struct ServerEdit: Codable, Equatable, Sendable {
         if any({ set($0["edge"]) }) { out.append("Mask edge") }
         if let f = t["film"]?.object, let stock = f["stock"]?.string, !stock.isEmpty { out.append("Film stock") }
         if let f = t["film"]?.object, nonZero(f["halation"]) { out.append("Halation") }
-        if t["mixer"]?["scene"]?.bool == true { out.append("Mixer on the scene's light") }
+        // A RAW's mixer from before the server's `scene` (2026-11): in OKLab after the tone curve, which the phone's
+        // RAW develop doesn't do (it has the bands on the scene's light). A developed file's is the same on both.
+        func moves(_ v: JSONValue?) -> Bool {
+            switch v {
+            case .number(let n)?: n != 0
+            case .object(let o)?: o.values.contains { moves($0) }
+            default: false
+            }
+        }
+        if raw, t["mixer"]?["scene"]?.bool != true, moves(t["mixer"]) { out.append("Mixer after the tone curve") }
         return out
     }
 }

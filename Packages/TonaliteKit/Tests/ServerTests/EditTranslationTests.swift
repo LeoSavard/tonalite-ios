@@ -16,7 +16,7 @@ private let serversEdit = """
  "mixer":{"red":{"hue":0,"saturation":0,"luminance":0},"orange":{"hue":5,"saturation":-10,"luminance":0},
           "yellow":{"hue":0,"saturation":0,"luminance":0},"green":{"hue":0,"saturation":0,"luminance":0},
           "aqua":{"hue":0,"saturation":0,"luminance":0},"blue":{"hue":0,"saturation":0,"luminance":8},
-          "purple":{"hue":0,"saturation":0,"luminance":0},"magenta":{"hue":0,"saturation":0,"luminance":0}},
+          "purple":{"hue":0,"saturation":0,"luminance":0},"magenta":{"hue":0,"saturation":0,"luminance":0},"scene":true},
  "saturation":10,"vibrance":20,
  "colorGrading":{"shadows":{"hue":220,"saturation":15,"luminance":0},"midtones":{"hue":0,"saturation":0,"luminance":0},
                  "highlights":{"hue":40,"saturation":10,"luminance":5},"global":{"hue":0,"saturation":0,"luminance":0},
@@ -266,4 +266,26 @@ private let serversEdit = """
     #expect(layers[1]["color"]?["hue"] == .number(200) && layers[1]["color"]?["within"] == nil)
     // Only what is named goes.
     #expect(e.without(["Haze"]).missing == ["Lens blur", "Masks from models", "Mask edge", "Film stock", "Halation"])
+}
+
+/// The server's `mixer.scene`: the phone's RAW mixer acts on the scene's light, so it writes `scene`, and a RAW's mixer
+/// from before it (in OKLab after the tones) is one the phone can't show; a developed file's is the same on both.
+@Test func theMixerActsWhereThePhoneHasIt() throws {
+    var r = EditRecipe()
+    r.mixer.bands[1].hue = 12
+    let out = ServerEdit(r)
+    #expect(out.tree["mixer"]?["scene"] == .bool(true))
+    #expect(out.missing.isEmpty)
+    #expect(ServerEdit(EditRecipe()).tree["mixer"]?["scene"] == nil)
+    var layered = EditRecipe()
+    layered.masks = [MaskLayer.new(.brush)]
+    layered.masks[0].mixer.bands[3].saturation = 20
+    #expect(ServerEdit(layered).tree["mixer"]?["scene"] == .bool(true))
+    let old = try ServerEdit.decoded(Data("""
+    {"processVersion":12,"mixer":{"orange":{"hue":12,"saturation":0,"luminance":0}}}
+    """.utf8))
+    #expect(old.missing == ["Mixer after the tone curve"])
+    #expect(old.missing(raw: false).isEmpty)
+    let without = old.without(["Mixer after the tone curve"])
+    #expect(without.missing.isEmpty && without.recipe.mixer.bands[1].hue == 12)
 }
