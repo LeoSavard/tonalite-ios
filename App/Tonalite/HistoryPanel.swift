@@ -5,7 +5,8 @@
 // version edited again) gets a lane of its own, and a line joins each version to the one it was made from. Tap a
 // version to open it; press and hold to see it in place of the edit; its menu compares the edit with it (hold the
 // photo, or the split in View), names it, takes a section of it into the edit, or deletes what came after it. Above
-// the versions, the look taken elsewhere (LookTools.swift), as the web's History tool has it.
+// the versions, the look taken elsewhere (LookTools.swift) and the snapshots (SnapshotsBar.swift), as the web's
+// History tool has them.
 
 import Develop
 import History
@@ -30,6 +31,8 @@ struct HistoryPanel: View {
             VStack(alignment: .leading, spacing: 4) {
                 // The look taken elsewhere: copied, pasted, kept as presets.
                 LookTools(model: model)
+                    .padding(.bottom, 8)
+                SnapshotsBar(model: model, history: history)
                     .padding(.bottom, 8)
                 HStack {
                     Text("\(history.nodes.count) \(history.nodes.count == 1 ? "version" : "versions")")

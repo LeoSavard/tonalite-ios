@@ -2,7 +2,8 @@
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
 // The look taken elsewhere, as a person uses it (tonality-editor, web/src/lib/ui/LookTools.svelte): in History, the
 // look copied with the section chooser and offered to paste, then kept as a preset, listed, and deleted with the
-// second tap. TONALITE_CRAWL_PHOTOS: the first photo is used.
+// second tap; and a snapshot taken, named, listed and set beside the edit (SnapshotsBar.svelte).
+// TONALITE_CRAWL_PHOTOS: the first photo is used.
 
 import XCTest
 
@@ -60,5 +61,40 @@ final class LookToolsCrawl: XCTestCase {
         XCTAssertTrue(confirm.waitForExistence(timeout: 3), "Delete didn't ask again")
         confirm.tap()
         XCTAssertFalse(kept.waitForExistence(timeout: 2), "the preset stayed after Delete?")
+    }
+
+    @MainActor
+    func testSnapshot() throws {
+        let photos = (ProcessInfo.processInfo.environment["TONALITE_CRAWL_PHOTOS"] ?? "").split(separator: ":").map(String.init)
+        guard let photo = photos.first else { throw XCTSkip("no photo given") }
+        let app = XCUIApplication()
+        app.launchArguments = ["-TonaliteOpenFile", photo, "-TonaliteRecipe", #"{"process":2,"exposure":0.4}"#]
+        app.launch()
+        if !app.buttons["group.light"].waitForExistence(timeout: 180) {
+            throw XCTSkip("the photo didn't open in 3 minutes: this simulator is too slow for it")
+        }
+        let group = app.buttons["group.history"]
+        XCTAssertTrue(app.reachGroup(group), "History could not be scrolled into the strip")
+        if !group.isSelected { group.tap() }
+        let take = app.buttons["snapshot.take"]
+        XCTAssertTrue(take.waitForExistence(timeout: 5), "no Take snapshot in History")
+        take.tap()
+        let name = app.textFields["snapshot.name"]
+        XCTAssertTrue(name.waitForExistence(timeout: 3), "no snapshot name field")
+        let given = (name.value as? String) ?? ""
+        XCTAssertTrue(given.hasPrefix("Snapshot "), "the name isn't offered as the web offers it: \(given)")
+        app.buttons["snapshot.keep"].tap()
+        let open = app.buttons["Open \(given)"].firstMatch
+        XCTAssertTrue(open.waitForExistence(timeout: 5), "the snapshot is not listed")
+        XCTAssertTrue(app.staticTexts["\(given) · current"].exists, "the snapshot isn't the current version")
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = "History, a snapshot taken"
+        shot.lifetime = .keepAlways
+        add(shot)
+        app.buttons["\(given) beside the edit"].firstMatch.tap()
+        let shot2 = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot2.name = "A snapshot beside the edit"
+        shot2.lifetime = .keepAlways
+        add(shot2)
     }
 }

@@ -1100,6 +1100,16 @@ final class EditorModel {
         }
     }
 
+    /// A snapshot (Tonalité's SnapshotsBar): the edit saved now as a version, and named, so it is never folded into a
+    /// later step.
+    func takeSnapshot(_ name: String) async {
+        guard edit != nil else { return }
+        record(checkpoint: false)
+        if serverPhoto != nil { await serverSaves?.value }
+        guard let head = edit?.history.head else { return }
+        setLabel(head, name)
+    }
+
     func setLabel(_ id: String, _ label: String?) {
         edit?.history.setLabel(id, label)
         persist()
