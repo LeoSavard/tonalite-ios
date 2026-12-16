@@ -158,6 +158,10 @@ public struct ServerEdit: Codable, Equatable, Sendable {
         t["masks"] = r.masks.isEmpty ? nil : .array(r.masks.enumerated().map { i, m in
             .object(Self.maskLayer(m, over: stored[i].map { wereLayers[$0] }))
         })
+        // The LUT, as the server's `LookLut`; left out when there is none.
+        t["lut"] = r.lut.map { l in
+            .object(["id": .string(l.id), "name": .string(l.name), "amount": .number(l.amount), "space": .string(l.space.rawValue)])
+        }
         if let w = r.whiteBalance {
             t["whiteBalance"] = .object(Self.set(t["whiteBalance"], ["mode": .string("custom"), "temperatureK": .number(w.temperature), "tint": .number(w.tint)]))
         } else {
@@ -391,6 +395,13 @@ public struct ServerEdit: Codable, Equatable, Sendable {
             }
         }
         r.masks = (t["masks"]?.array ?? []).compactMap(Self.maskLayer)
+        r.lut = t["lut"].flatMap { l in
+            l["id"]?.string.map { id in
+                LookLut(
+                    id: id, name: l["name"]?.string ?? "", amount: l["amount"]?.number ?? 100,
+                    space: l["space"]?.string.flatMap(LutSpace.init(rawValue:)) ?? .srgb)
+            }
+        }
         r.saturation = t["saturation"]?.number ?? 0
         r.vibrance = t["vibrance"]?.number ?? 0
         if let mixer = t["mixer"]?.object {
@@ -454,7 +465,6 @@ public struct ServerEdit: Codable, Equatable, Sendable {
         // The phone reads a DNG's own profile; the server's tables (Sony's, Fujifilm's, lensfun) it has not.
         if let l = t["lens"], !l.isNull, l["profile"]?.string != "dng" { out.append("Lens") }
         on("lensBlur", "Lens blur")
-        on("lut", "LUT")
         on("negative", "Negative")
         on("cameraProfile", "Camera profile")
         if nonZero(t["haze"]) { out.append("Haze") }

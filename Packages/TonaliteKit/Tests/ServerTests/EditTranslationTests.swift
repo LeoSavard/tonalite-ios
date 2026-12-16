@@ -197,3 +197,18 @@ private let serversEdit = """
     #expect(fromServer.recipe.presence == Presence(clarity: 20))
     #expect(ServerEdit(EditRecipe(), over: fromServer).tree["presence"] == nil)
 }
+
+@Test func theLutGoesBothWays() throws {
+    let e = try ServerEdit.decoded(Data("""
+    {"processVersion":12,"lut":{"id":"0123456789abcdef","name":"Teal","amount":60,"space":"rec709"}}
+    """.utf8))
+    #expect(e.recipe.lut == LookLut(id: "0123456789abcdef", name: "Teal", amount: 60, space: .rec709))
+    #expect(!e.missing.contains("LUT"))
+    var r = e.recipe
+    r.lut?.space = .displayP3
+    let out = ServerEdit(r, over: e)
+    #expect(out.tree["lut"]?["space"] == .string("display-p3"))
+    #expect(out.recipe == r)
+    r.lut = nil
+    #expect(ServerEdit(r, over: e).tree["lut"] == nil)
+}

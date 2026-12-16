@@ -346,6 +346,11 @@ public enum Setting {
             out.append(Difference(setting: "spots", text: "Spots adjusted"))
         }
         out += maskDifferences(from: a.masks, to: b.masks)
+        if a.lut?.id != b.lut?.id {
+            out.append(Difference(setting: "lut", text: b.lut.map { "LUT \($0.name)" } ?? "No LUT"))
+        } else if let lut = b.lut, a.lut != lut {
+            out.append(Difference(setting: "lut", text: "LUT \(lut.name) adjusted"))
+        }
         if a.whiteBalance != b.whiteBalance {
             let text = b.whiteBalance.map { "White balance \(Int($0.temperature.rounded())) K, tint \(signed($0.tint, decimals: 0))" }
                 ?? "White balance as shot"

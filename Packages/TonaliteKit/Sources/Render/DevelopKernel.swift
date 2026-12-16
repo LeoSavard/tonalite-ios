@@ -21,6 +21,8 @@ public final class DevelopKernel {
     private let noMap: MTLTexture
     /// Bound in the masks' place when there are no layers: one slice, 1 × 1.
     private let noMasks: MTLTexture
+    /// Bound in the LUT's place when the edit has none.
+    private let noLook: MTLTexture
 
     public init(gpu: GPU) throws {
         pipeline = try gpu.pipeline("develop_image")
@@ -38,6 +40,7 @@ public final class DevelopKernel {
         m.storageMode = .private
         guard let noMasks = device.makeTexture(descriptor: m) else { throw RenderError.commandFailed("texture") }
         self.noMasks = noMasks
+        noLook = try LookTable.none(device: device)
     }
 
     private func lut(for curve: [Double]) -> MTLBuffer? {
@@ -68,11 +71,13 @@ public final class DevelopKernel {
     /// frame (grain, the density map); by default the image is the whole frame. `density`: the frame's density map
     /// (`DensityMapKernel`), which a developer's adjacency reads (`parameters.needsDensityMap`); without one there is
     /// no adjacency. `masks`: the mask layers (`MaskKernel`), covering a frame `size` pixels big in which the image's
-    /// first pixel sits at `origin`; nil is none.
+    /// first pixel sits at `origin`; nil is none. `look`: the edit's LUT (`EditRecipe.lut`) and its file's table,
+    /// applied after everything else; nil is none.
     public func encode(
         into commands: MTLCommandBuffer, source: MTLTexture, destination: MTLTexture, parameters: DevelopParameters,
         region: RegionMap? = nil, haze: HazeTexture? = nil, frame: (origin: SIMD2<Float>, longEdge: Float)? = nil,
-        density: DensityTexture? = nil, masks: (textures: MaskTextures, origin: SIMD2<Float>, size: SIMD2<Float>)? = nil
+        density: DensityTexture? = nil, masks: (textures: MaskTextures, origin: SIMD2<Float>, size: SIMD2<Float>)? = nil,
+        look: (lut: LookLut, table: LookTable)? = nil
     ) {
         guard let lut = lut(for: parameters.curve), let mono = mono(for: parameters.monoTable),
               let encoder = commands.makeComputeCommandEncoder()
@@ -112,6 +117,9 @@ public final class DevelopKernel {
         encoder.setTexture(masks?.textures.texture ?? noMasks, index: 6)
         encoder.setBytes(&maskUniforms, length: maskUniforms.count * 4, index: 3)
         encoder.setBytes(&layerUniforms, length: layerUniforms.count * 16, index: 4)
+        var lookUniforms = look.map { LookUniforms($0.lut, $0.table.lut) } ?? LookUniforms()
+        encoder.setTexture(look?.table.texture ?? noLook, index: 7)
+        encoder.setBytes(&lookUniforms, length: MemoryLayout<LookUniforms>.stride, index: 5)
         let w = pipeline.threadExecutionWidth
         let h = max(1, pipeline.maxTotalThreadsPerThreadgroup / w)
         encoder.dispatchThreads(

@@ -105,12 +105,16 @@ public final class Exporter: @unchecked Sendable {
     /// Renders `recipe` applied to the photo at `source` (its original file) into a HEIC at `destination`, a ProRAW
     /// with its own tone map as the recipe says (`EditRecipe.cameraToneMap`).
     /// `models`: the photo's masks from models, by name, which layers on them read (`PhotoRenderer.modelMasks`).
-    public func renderHEIC(source: URL, recipe: EditRecipe, to destination: URL, models: [String: ModelMask] = [:]) throws {
+    /// `lut`: the table of the `.cube` file the recipe's LUT names (`EditRecipe.lut`); without it there is no look.
+    public func renderHEIC(
+        source: URL, recipe: EditRecipe, to destination: URL, models: [String: ModelMask] = [:], lut: CubeLut? = nil
+    ) throws {
         let decoded = try decoder.decode(source, maxDimension: .max, toneMap: recipe.cameraToneMap)
         let profile = recipe.lens == nil ? nil : ImageDecoder.lensProfile(url: source)
         let models = textures(models, for: recipe)
-        let sdr = try developed(decoded, recipe, headroom: 1, profile: profile, models: models)
-        let hdr = try developed(decoded, recipe, headroom: Self.hdrHeadroom, profile: profile, models: models)
+        let look = try look(recipe, lut)
+        let sdr = try developed(decoded, recipe, headroom: 1, profile: profile, models: models, look: look)
+        let hdr = try developed(decoded, recipe, headroom: Self.hdrHeadroom, profile: profile, models: models, look: look)
 
         let properties = Self.carriedProperties(from: source)
         let options: [CIImageRepresentationOption: Any] = [.hdrImage: hdr]
@@ -122,13 +126,15 @@ public final class Exporter: @unchecked Sendable {
 
     /// Renders `recipe` applied to the photo at `source` into a file at `destination`, as Tonalité's Export sheet
     /// makes one: JPEG or 16-bit TIFF, at full size or a long edge, in sRGB, Display P3 or Rec.2020, developed for
-    /// an SDR screen, with the original's capture metadata. `models`: as `renderHEIC`'s.
+    /// an SDR screen, with the original's capture metadata. `models` and `lut`: as `renderHEIC`'s.
     public func render(
-        source: URL, recipe: EditRecipe, settings: ExportSettings, to destination: URL, models: [String: ModelMask] = [:]
+        source: URL, recipe: EditRecipe, settings: ExportSettings, to destination: URL, models: [String: ModelMask] = [:],
+        lut: CubeLut? = nil
     ) throws {
         let decoded = try decoder.decode(source, maxDimension: settings.longEdge ?? .max, toneMap: recipe.cameraToneMap)
         let profile = recipe.lens == nil ? nil : ImageDecoder.lensProfile(url: source)
-        let image = try developed(decoded, recipe, headroom: 1, profile: profile, models: textures(models, for: recipe))
+        let image = try developed(
+            decoded, recipe, headroom: 1, profile: profile, models: textures(models, for: recipe), look: try look(recipe, lut))
             .settingProperties(Self.carriedProperties(from: source))
         guard let space = CGColorSpace(name: settings.colorSpace.cgName) else { throw ExportError.encodeFailed }
         switch settings.format {
@@ -153,8 +159,15 @@ public final class Exporter: @unchecked Sendable {
         return out
     }
 
+    /// The recipe's LUT with its file's table on the GPU, when it has one and the table was given.
+    private func look(_ recipe: EditRecipe, _ lut: CubeLut?) throws -> (lut: LookLut, table: LookTable)? {
+        guard let look = recipe.lut, let lut else { return nil }
+        return (look, try LookTable(lut, id: look.id, gpu: gpu))
+    }
+
     private func developed(
-        _ decoded: DecodedImage, _ recipe: EditRecipe, headroom: Double, profile: LensProfile? = nil, models: [String: MTLTexture] = [:]
+        _ decoded: DecodedImage, _ recipe: EditRecipe, headroom: Double, profile: LensProfile? = nil, models: [String: MTLTexture] = [:],
+        look: (lut: LookLut, table: LookTable)? = nil
     ) throws -> CIImage {
         var source = decoded.texture
         let d = MTLTextureDescriptor.texture2DDescriptor(
@@ -218,7 +231,7 @@ public final class Exporter: @unchecked Sendable {
         }
         develop.encode(
             into: commands, source: source, destination: texture, parameters: parameters, region: region, haze: haze,
-            density: density, masks: maskReading)
+            density: density, masks: maskReading, look: look)
         var output = texture
         if let geometry = recipe.geometry, !geometry.isIdentity {
             guard let warped = WarpKernel.output(for: texture, geometry: geometry, on: gpu.device) else {

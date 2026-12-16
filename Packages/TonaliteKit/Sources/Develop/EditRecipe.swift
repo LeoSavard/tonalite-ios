@@ -53,6 +53,9 @@ public struct EditRecipe: Codable, Sendable, Hashable {
     /// Mask layers (Tonalité's `masks`, Masks.swift): local light and colour on top of the global edit, at most
     /// `MaskLayer.maxLayers`; empty for none.
     public var masks: [MaskLayer] = []
+    /// A 3D LUT applied as a look after everything else (Tonalité's `lut`, LookLut.swift), by the id its `.cube` file
+    /// is stored under; nil for none.
+    public var lut: LookLut?
 
     // MARK: Rendering (a RAW only)
 
@@ -133,6 +136,7 @@ public struct EditRecipe: Codable, Sendable, Hashable {
         defringe = try c.decodeIfPresent(Defringe.self, forKey: .defringe)
         spots = try c.decodeIfPresent([Spot].self, forKey: .spots) ?? []
         masks = try c.decodeIfPresent([MaskLayer].self, forKey: .masks) ?? []
+        lut = try c.decodeIfPresent(LookLut.self, forKey: .lut)
         perChannel = try c.decodeIfPresent(Double.self, forKey: .perChannel) ?? d.perChannel
         toWhite = try c.decodeIfPresent(Double.self, forKey: .toWhite) ?? d.toWhite
         // Every recipe stored so far names it; one that doesn't was made when a new photo started at 100.

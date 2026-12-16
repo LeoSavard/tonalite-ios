@@ -130,6 +130,25 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
             view?.requestDraw()
         }
     }
+    /// The `.cube` tables the edits' LUTs name (`EditRecipe.lut`), by id, on the GPU: a LUT renders while its table is
+    /// here (`setLookTable`). A loupe's tile reads its whole photo's.
+    public private(set) var lookTables: [String: LookTable] = [:] {
+        didSet {
+            developedFor = nil
+            view?.requestDraw()
+        }
+    }
+
+    /// Loads a `.cube` file's table for the LUT `id` names, or forgets it (nil).
+    public func setLookTable(_ lut: CubeLut?, id: String) throws {
+        if let lut {
+            if lookTables[id]?.lut == lut { return }
+            lookTables[id] = try LookTable(lut, id: id, gpu: gpu)
+        } else if lookTables[id] != nil {
+            lookTables[id] = nil
+        }
+    }
+
     /// Called with the developed photo's histogram after draws, at most one being counted at a time. Set, it asks
     /// for a draw: a histogram shown again is counted now, not at the next change (an empty one, on the iPhone).
     public var onHistogram: (@MainActor (HistogramData) -> Void)? {
@@ -509,7 +528,14 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
         developKernel.encode(
             into: commands, source: source, destination: target, parameters: parameters,
             region: parameters.needsLocalMap ? regionMap() : nil, haze: parameters.needsHazeMap ? hazeMap(parameters) : nil, frame: frame, density: density,
-            masks: maskReading(recipe, parameters, headroom: headroom, size: SIMD2(target.width, target.height), commands: commands))
+            masks: maskReading(recipe, parameters, headroom: headroom, size: SIMD2(target.width, target.height), commands: commands),
+            look: look(for: recipe))
+    }
+
+    /// The recipe's LUT and its table, when the table is loaded (`lookTables`); a loupe's are its whole's.
+    private func look(for recipe: EditRecipe) -> (lut: LookLut, table: LookTable)? {
+        guard let lut = recipe.lut, let table = (partOf?.whole.lookTables ?? lookTables)[lut.id] else { return nil }
+        return (lut, table)
     }
 
     /// The mask layers as the develop step reads them for an image `size` pixels big: the whole frame's masks, placed
@@ -604,7 +630,8 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
         developKernel.encode(
             into: commands, source: image, destination: target, parameters: parameters,
             region: parameters.needsLocalMap ? regionMap() : nil, haze: parameters.needsHazeMap ? hazeMap(parameters) : nil,
-            masks: maskReading(recipe, parameters, headroom: 1, size: SIMD2(target.width, target.height), commands: commands))
+            masks: maskReading(recipe, parameters, headroom: 1, size: SIMD2(target.width, target.height), commands: commands),
+            look: look(for: recipe))
         // Through the edit's crop, as the export goes (Tonalité's thumbnails show the crop).
         var cropped = target
         if let geometry = recipe.geometry, !geometry.isIdentity,

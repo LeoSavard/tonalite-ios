@@ -728,6 +728,73 @@ kernel void density_blur(
     dst.write(float4(acc / total), gid);
 }
 
+// MARK: The look (a 3D LUT, after everything else)
+
+// The LUT's uniforms (`LookUniforms`; Tonalité's `LookParams`): linear Rec. 2020 into the LUT's own primaries and
+// back, its domain, the amount, its curve and its size.
+struct LookUniforms {
+    float4 toLut[3];   // columns
+    float4 fromLut[3]; // columns
+    float4 domainMin;  // xyz; w: the amount, 0…1
+    float4 domainMax;  // xyz; w: 1 for γ 2.4 (Rec. 709), 0 for the sRGB curve
+    float4 size;       // x: the table's size on a side; y: 1 when there is a LUT at all
+};
+
+static float3 lookEncode(float3 c, bool gamma24) {
+    c = clamp(c, 0.0f, 1.0f);
+    if (gamma24) { return pow(c, float3(1.0f / 2.4f)); }
+    return float3(encode1(c.r), encode1(c.g), encode1(c.b));
+}
+
+static float3 lookDecode(float3 e, bool gamma24) {
+    e = clamp(e, 0.0f, 1.0f);
+    if (gamma24) { return pow(e, float3(2.4f)); }
+    return float3(decode1(e.r), decode1(e.g), decode1(e.b));
+}
+
+// The table at `t` (its domain normalised to 0…1), by tetrahedral interpolation (Kasson, Nin, Plouffe and Hafner,
+// 1995): the cube around the point is split along its grey diagonal into six tetrahedra, and the point is weighted
+// over the four corners of the one it is in, so a grey stays on the table's greys (`CubeLut.sample`; tonality-editor,
+// shaders/common/lut3d.wgsl).
+static float3 lut3dTetrahedral(texture3d<float, access::read> table, uint n, float3 t) {
+    const float3 p = clamp(t, 0.0f, 1.0f) * float(n - 1);
+    const uint3 base = min(uint3(floor(p)), uint3(n - 2));
+    const float3 f = p - float3(base);
+    uint3 a, ab;
+    float3 w; // fₐ, f_b, f_c
+    if (f.r >= f.g && f.g >= f.b) {
+        a = uint3(1, 0, 0); ab = uint3(1, 1, 0); w = f.rgb;
+    } else if (f.r >= f.b && f.b >= f.g) {
+        a = uint3(1, 0, 0); ab = uint3(1, 0, 1); w = f.rbg;
+    } else if (f.g >= f.r && f.r >= f.b) {
+        a = uint3(0, 1, 0); ab = uint3(1, 1, 0); w = f.grb;
+    } else if (f.g >= f.b && f.b >= f.r) {
+        a = uint3(0, 1, 0); ab = uint3(0, 1, 1); w = f.gbr;
+    } else if (f.b >= f.r && f.r >= f.g) {
+        a = uint3(0, 0, 1); ab = uint3(1, 0, 1); w = f.brg;
+    } else {
+        a = uint3(0, 0, 1); ab = uint3(0, 1, 1); w = f.bgr;
+    }
+    const float3 c0 = table.read(base).rgb, c1 = table.read(base + 1).rgb;
+    const float3 ca = table.read(base + a).rgb, cab = table.read(base + ab).rgb;
+    return (1.0f - w.x) * c0 + (w.x - w.y) * ca + (w.y - w.z) * cab + w.z * c1;
+}
+
+// The look on the develop's output (`LookLut.apply`; tonality-editor, shaders/client/look.wgsl): into the LUT's space
+// and encoding, held to its gamut, through the table, mixed by the amount in that encoding, and back; what the gamut
+// held back returns in proportion to what the LUT left, so an amount of 0 changes nothing.
+static float3 applyLook(float3 c, constant LookUniforms &l, texture3d<float, access::read> table) {
+    const bool gamma24 = l.domainMax.w > 0.5f;
+    const float amount = l.domainMin.w;
+    const float3x3 fromLut = mat(l.fromLut);
+    const float3 inside = clamp(mat(l.toLut) * c, 0.0f, 1.0f);
+    const float3 e = lookEncode(inside, gamma24);
+    const float3 t = (e - l.domainMin.xyz) / (l.domainMax.xyz - l.domainMin.xyz);
+    const float3 graded = lut3dTetrahedral(table, uint(l.size.x), t);
+    const float3 held = c - fromLut * inside;
+    return fromLut * lookDecode(mix(e, graded, amount), gamma24) + (1.0f - amount) * held;
+}
+
 kernel void develop_image(
     texture2d<float, access::read> src [[texture(0)]],
     texture2d<float, access::write> dst [[texture(1)]],
@@ -741,6 +808,8 @@ kernel void develop_image(
     constant float *monoTable [[buffer(2)]],
     constant MaskUniforms &mu [[buffer(3)]],
     constant MaskLayerUniforms *layers [[buffer(4)]],
+    texture3d<float, access::read> lookTable [[texture(7)]],
+    constant LookUniforms &look [[buffer(5)]],
     uint2 gid [[thread_position_in_grid]])
 {
     if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) {
@@ -796,5 +865,7 @@ kernel void develop_image(
             }
         }
     }
-    dst.write(float4(develop(source, u, lut, monoTable, detail, model, hazeModel, air, at, around, m, mu), 1.0f), gid);
+    float3 out = develop(source, u, lut, monoTable, detail, model, hazeModel, air, at, around, m, mu);
+    if (look.size.y > 0.5f) { out = applyLook(out, look, lookTable); }
+    dst.write(float4(out, 1.0f), gid);
 }
