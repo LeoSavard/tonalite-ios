@@ -352,6 +352,54 @@ with a colour range among the layers the masks are made once more for them, the 
 passes. Without one the develop's masks are used and nothing is made twice. The strengths cost one more texture of a
 tile's size (two 32-bit channels, 9 MB at the largest margin), made only when a layer asks.
 
+## Depth effects
+
+Lens blur and haze by distance (2026-12-15; tonality-editor DESIGN.md §15, "Depth effects"). The same passes as the
+web's, in the same place: after the lens correction and the defringe and before the develop, on linear light, so a
+blurred highlight spreads as the light it is. The math is the web's (`Develop/Depth.swift`, `Depth.metal`): haze as
+transmittance `exp(−τ·(1 − nearness))` with τ up to 3, removal floored at 0.2; the circle of confusion linear in the
+difference in nearness from the focus, up to 2.5 % of the long edge; the 160-sample gather at a scale where the
+largest disc is 16 texels at most; the map refined against the photo by joint bilateral upsampling. What differs:
+
+- **The map is the photo's own, not a model's.** The web's depth model gives a 518² map of inverse depth for any
+  photo. The phone takes a map from the caller (`DepthMap`: nearness 0…1, larger nearer, over the photo before the
+  lens): a portrait's disparity or the LiDAR's depth, read by `ImageDecoder.photoDepth`. Disparity is inverse depth,
+  so Focus distance and the blur's growth mean what they mean on the web; the scale's ends are the map's 1st and 99th
+  percentiles. `DepthMap(width:height:disparity:)` also fills pixels without a reading from their neighbours (a
+  LiDAR map has holes; left at 0 they would read as the farthest point, take the haze and smear in the blur). A photo
+  without a map has no depth effects: the edit renders without them and `ServerEdit.missing(depth: false)` names
+  them, so the incomplete-edit panel can hold the edit back as the web does without its `depth` module.
+- **The refinement's taps are a texel of the map's own apart**, not of a 518-texel map: the long edge of the refined
+  map over the map's long edge. A portrait's 768-texel map refined to 2,048 has its taps 2.7 pixels apart; a LiDAR
+  map's 256 texels, 8 pixels.
+- **The map goes through the lens correction where it is refined**, read where the lens reads the picture (the green
+  channel's geometry, as the masks; "Masks and the lens correction"), not by a lens pass of its own before the
+  refinement as the worker does: one resampling less and no intermediate texture. With nothing to repair and a
+  correction that moves the picture, the map is remade at its own size in the corrected frame.
+- **The map is kept as 16 bits a texel** (`r16Unorm` as given, `r16Float` refined), where the web's mask is 8 bits and
+  its refined map four half-float channels: a LiDAR's metres have more than 256 steps, and a 2,048-pixel map is 6 MB
+  rather than 25.
+- **The airlight is in the phone's working space**: the mean of the decoded photo (linear Rec. 2020, balanced as
+  shot) over the farthest 3 % of the map, where the web's is camera RGB before the white balance. The haze is added
+  before the edit's own white balance in both. The screen reads it from its preview once a photo
+  (`PhotoRenderer.depthAirlight`); an export given that value hazes toward the same light, as the web's exports use
+  the proxy's.
+- **A loupe's tile gathers its blur from the tile alone.** The web cuts a tile with the blur's reach around it
+  (`DepthParams::reach`, up to 2.5 % of the long edge plus two low-resolution texels); the loupe's tile here is
+  decoded with the lens correction's margin only, so within that reach of the loupe's border a blurred area can differ
+  a little from the export (what is in focus does not). `DepthParams.reach` is there for the tile to be decoded wider.
+- **The thumbnail and the split's other side** develop the photo as decoded, as they do without the lens correction:
+  no depth effects there yet.
+
+The evidence: `depth.refine-haze-blur-128x96` (the airlight read on the GPU, the map refined through the lens cases'
+correction, haze added, a blur focused on the nearest), `depth.blur-tile-128x96` (a part of a larger frame, a blur
+gathered at half size focused behind the subject, haze taken away down to its floor) and `depth.focus-tile-128x96`
+(the same part focused on the subject, the blurred ground kept off it). Between them they fail when the Metal side is
+changed in any of these ways, each tried: the lens ignored, the refinement's luminance term dropped, a farther
+sample reaching with its own disc, the gather's weights, the low-resolution texel's place, the foreground's spread,
+the haze's floor, the haze's depth. `DepthRenderTests` runs the renderer's chain (the whole photo, a loupe's tile)
+and an export against the reference.
+
 ## The decode, as the server's
 
 The phone decodes with Core Image (`CIRAWFilter`), the server with its own decoder (LibRaw's demosaic and the cameras'

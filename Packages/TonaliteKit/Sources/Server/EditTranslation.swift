@@ -143,6 +143,15 @@ public struct ServerEdit: Codable, Equatable, Sendable {
         } else {
             t["defringe"] = nil
         }
+        // Lens blur and haze by distance: left out when none, as the web leaves them.
+        if let b = r.lensBlur {
+            t["lensBlur"] = .object(Self.set(t["lensBlur"], [
+                "amount": .number(b.amount), "focus": .number(b.focus), "range": .number(b.range),
+            ]))
+        } else {
+            t["lensBlur"] = nil
+        }
+        t["haze"] = r.haze == 0 ? nil : .number(r.haze)
         // The spots, as the server's `Spot`; left out when there are none.
         t["spots"] = r.spots.isEmpty ? nil : .array(r.spots.map { s in
             .object([
@@ -437,6 +446,12 @@ public struct ServerEdit: Codable, Equatable, Sendable {
             if let h = d["greenHue"]?.array?.compactMap(\.number), h.count == 2 { defringe.greenHue = h }
             r.defringe = defringe.isZero ? nil : defringe
         }
+        // The server's `LensBlur` defaults (serde's, for a field left out): 50, 100, 10.
+        if let b = t["lensBlur"], !b.isNull {
+            r.lensBlur = LensBlur(
+                amount: b["amount"]?.number ?? 50, focus: b["focus"]?.number ?? 100, range: b["range"]?.number ?? 10)
+        }
+        r.haze = t["haze"]?.number ?? 0
         if let spots = t["spots"]?.array {
             r.spots = spots.compactMap { s in
                 guard let at = s["at"]?.array?.compactMap(\.number), at.count == 2 else { return nil }
@@ -574,7 +589,9 @@ public struct ServerEdit: Codable, Equatable, Sendable {
 
     /// What the phone can't render of this edit, by the server's names (`tonality_color::needs`), for a RAW: a field
     /// set to something other than its default. Empty: the recipe renders the whole edit, given the files it names (a
-    /// LUT's table, and a black-and-white stock's model: `missing(raw:stocks:)` judges that one).
+    /// LUT's table, and a black-and-white stock's model: `missing(raw:stocks:)` judges that one), and for a photo
+    /// without a depth map, so lens blur and haze by distance are named: `missing(raw:stocks:depth:)` with the
+    /// photo's.
     public var missing: [String] { missing(raw: true, stocks: nil) }
 
     /// What the phone can't render of this edit, on a RAW (`raw`) or a developed file (the phone renders the same of
@@ -583,18 +600,21 @@ public struct ServerEdit: Codable, Equatable, Sendable {
     /// file, so the edit's stock is missing ("Film stock") exactly when its file is: the web doesn't show an edit
     /// whose stock the install lacks until the file is imported or the edit goes on without it (`needs.rs`,
     /// `stocks.ts`'s `isMissing`). A colour stock (`film.stock`) is always missing: the phone doesn't render one yet.
-    public func missing(raw: Bool = true, stocks: Set<String>? = nil) -> [String] {
+    /// `depth`: whether the photo has a depth map (a portrait's, photo mode's LiDAR). Lens blur and haze by distance
+    /// render from it, so they are missing ("Lens blur", "Haze") exactly when the photo has none, as the web holds
+    /// such an edit back without its `depth` module.
+    public func missing(raw: Bool = true, stocks: Set<String>? = nil, depth: Bool = false) -> [String] {
         var out: [String] = []
         let t = tree
         func on(_ key: String, _ label: String) { if let v = t[key], !v.isNull { out.append(label) } }
         func nonZero(_ v: JSONValue?) -> Bool { (v?.number ?? 0) != 0 }
         // The phone reads a DNG's own profile; the server's tables (Sony's, Fujifilm's, lensfun) it has not.
         if let l = t["lens"], !l.isNull, l["profile"]?.string != "dng" { out.append("Lens") }
-        on("lensBlur", "Lens blur")
+        if !depth { on("lensBlur", "Lens blur") }
         on("cameraProfile", "Camera profile")
-        if nonZero(t["haze"]) { out.append("Haze") }
+        if !depth, nonZero(t["haze"]) { out.append("Haze") }
         // Masks: the brush, gradients, colour ranges and the subject (`phoneMasks`) render here, with a layer's curve,
-        // mixer and detail; the server's other models' masks, a layer's range and its edge, not yet.
+        // mixer, detail and edge; the server's other models' masks and a layer's range, not yet.
         let layers = t["masks"]?.array ?? []
         func any(_ test: (JSONValue) -> Bool) -> Bool { layers.contains(where: test) }
         func set(_ v: JSONValue?) -> Bool { v.map { !$0.isNull } ?? false }

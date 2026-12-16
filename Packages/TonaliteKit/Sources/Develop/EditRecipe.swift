@@ -50,6 +50,11 @@ public struct EditRecipe: Codable, Sendable, Hashable {
     public var defringe: Defringe?
     /// Heal, clone and red-eye spots (Tonalité's `spots`), applied first of all, in order; empty for none.
     public var spots: [Spot] = []
+    /// A lens blur by distance, from the photo's depth map (Tonalité's `lensBlur`, Depth.swift); nil is none, as the
+    /// web leaves it out. Renders where the photo has a depth map.
+    public var lensBlur: LensBlur?
+    /// Haze by distance, from the photo's depth map (Tonalité's `haze`): −100 takes it away, 100 adds it, 0 is none.
+    public var haze: Double = 0
     /// Mask layers (Tonalité's `masks`, Masks.swift): local light and colour on top of the global edit, at most
     /// `MaskLayer.maxLayers`; empty for none.
     public var masks: [MaskLayer] = []
@@ -143,6 +148,8 @@ public struct EditRecipe: Codable, Sendable, Hashable {
         lens = try c.decodeIfPresent(Lens.self, forKey: .lens)
         defringe = try c.decodeIfPresent(Defringe.self, forKey: .defringe)
         spots = try c.decodeIfPresent([Spot].self, forKey: .spots) ?? []
+        lensBlur = try c.decodeIfPresent(LensBlur.self, forKey: .lensBlur)
+        haze = try c.decodeIfPresent(Double.self, forKey: .haze) ?? 0
         masks = try c.decodeIfPresent([MaskLayer].self, forKey: .masks) ?? []
         lut = try c.decodeIfPresent(LookLut.self, forKey: .lut)
         negative = try c.decodeIfPresent(Negative.self, forKey: .negative)

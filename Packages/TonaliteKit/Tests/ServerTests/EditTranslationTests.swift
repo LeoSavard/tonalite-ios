@@ -341,3 +341,39 @@ private let serversEdit = """
     let still = try ServerEdit.decoded(Data(#"{"processVersion":12,"mixer":{"orange":{"hue":0}}}"#.utf8))
     #expect(still.recipe.mixerScene)
 }
+
+/// Lens blur and haze by distance (the server's `lensBlur` and `haze`) go both ways; the phone renders them from the
+/// photo's depth map, so they are missing exactly when the photo has none.
+@Test func lensBlurAndHazeGoBothWaysAndAreMissingWithoutADepthMap() throws {
+    let e = try ServerEdit.decoded(Data(#"{"processVersion":12,"lensBlur":{"amount":40,"focus":70,"range":25,"shape":"hex"},"haze":-20}"#.utf8))
+    let r = e.recipe
+    #expect(r.lensBlur == LensBlur(amount: 40, focus: 70, range: 25) && r.haze == -20)
+    // A photo with no depth map can't show either; one with a map shows both.
+    #expect(e.missing == ["Lens blur", "Haze"])
+    #expect(e.missing(depth: false) == ["Lens blur", "Haze"])
+    #expect(e.missing(depth: true).isEmpty)
+    let plain = try ServerEdit.decoded(Data(#"{"processVersion":12}"#.utf8))
+    #expect(e.without(["Lens blur", "Haze"]).recipe == plain.recipe)
+    // Back: the fields the phone knows written, a field it doesn't kept.
+    var changed = r
+    changed.lensBlur?.focus = 55
+    changed.haze = 35
+    let back = ServerEdit(changed, over: e)
+    #expect(back.tree["lensBlur"] == .object(["amount": .number(40), "focus": .number(55), "range": .number(25), "shape": .string("hex")]))
+    #expect(back.tree["haze"] == .number(35))
+    #expect(back.recipe.lensBlur == changed.lensBlur && back.recipe.haze == 35)
+    // None is no field, as the web leaves them out.
+    changed.lensBlur = nil
+    changed.haze = 0
+    let none = ServerEdit(changed, over: e)
+    #expect(none.tree["lensBlur"] == nil && none.tree["haze"] == nil && none.missing.isEmpty)
+    // Fields the server left out take its defaults (serde's: 50, 100, 10), and a new recipe writes them all.
+    let partial = try ServerEdit.decoded(Data(#"{"processVersion":12,"lensBlur":{}}"#.utf8))
+    #expect(partial.recipe.lensBlur == LensBlur(amount: 50, focus: 100, range: 10) && partial.recipe.haze == 0)
+    var fresh = EditRecipe()
+    fresh.lensBlur = LensBlur(amount: 30, focus: 80, range: 10)
+    fresh.haze = 12
+    let json = String(decoding: try ServerEdit(fresh).json(), as: UTF8.self)
+    #expect(json.contains(#""lensBlur":{"amount":30,"focus":80,"range":10}"#) && json.contains(#""haze":12"#))
+    #expect(ServerEdit(fresh).recipe.lensBlur == fresh.lensBlur)
+}
