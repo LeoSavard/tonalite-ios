@@ -332,6 +332,9 @@ struct VideoEditorView: View {
     @State private var pickingClips = false
     @State private var settings = false
     @State private var showingExports = false
+    @State private var exportingOnServer = false
+    @State private var server = YourServer.shared
+    @State private var jobs = ServerJobs.shared
     @State private var library = VideoLibrary.shared
     @State private var navigation = HomeNavigation.shared
     @Environment(\.dismiss) private var dismiss
@@ -345,6 +348,12 @@ struct VideoEditorView: View {
         VStack(spacing: 10) {
             viewer
             transport
+            // An export on your server, while it runs and when it ends.
+            if let job = jobs.job(for: .timeline(project: model.project.id)), job.isActive || job.state == .failed {
+                Text(job.line).font(.footnote).foregroundStyle(job.state == .failed ? Color.warning : Color.fg2)
+                    .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityIdentifier("video.serverJob")
+            }
             tools
             TimelineTracks(model: model)
         }
@@ -392,6 +401,9 @@ struct VideoEditorView: View {
         .sheet(isPresented: $settings) {
             TimelineSettingsView(model: model)
         }
+        .sheet(isPresented: $exportingOnServer) {
+            ServerExportSheet(model: model)
+        }
         .sheet(isPresented: $showingExports) {
             ExportsSheet(model: model)
         }
@@ -438,10 +450,23 @@ struct VideoEditorView: View {
                 ProgressView(value: e).frame(width: 90).tint(Color.pick)
                     .accessibilityLabel("Exporting, \(Int(e * 100)) percent")
             } else {
-                Button { Task { await model.export() } } label: { Text("Export").fixedSize().padding(.horizontal, 8) }
-                    .buttonStyle(ControlButtonStyle())
-                    .disabled(model.project.items.isEmpty)
-                    .accessibilityIdentifier("video.export")
+                if server.exportsTimelines {
+                    // On this iPhone, or on your server from its own full-size copies (TimelineOnServer.swift).
+                    Menu {
+                        Button("On this iPhone", systemImage: "iphone") { Task { await model.export() } }
+                            .accessibilityIdentifier("video.export.phone")
+                        Button("On your server", systemImage: "server.rack") { exportingOnServer = true }
+                            .accessibilityIdentifier("video.export.server")
+                    } label: { Text("Export").fixedSize().padding(.horizontal, 8) }
+                        .buttonStyle(ControlButtonStyle())
+                        .disabled(model.project.items.isEmpty)
+                        .accessibilityIdentifier("video.export")
+                } else {
+                    Button { Task { await model.export() } } label: { Text("Export").fixedSize().padding(.horizontal, 8) }
+                        .buttonStyle(ControlButtonStyle())
+                        .disabled(model.project.items.isEmpty)
+                        .accessibilityIdentifier("video.export")
+                }
             }
         }
     }

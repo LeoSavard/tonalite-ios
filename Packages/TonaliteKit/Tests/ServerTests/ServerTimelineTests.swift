@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: Apache-2.0
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+// A phone timeline in the server's terms (ServerTimeline.swift): keys swapped, grades translated, the phone's own
+// still left out, the sounds apart mapped; and the export's request.
+
+import Cut
+import Develop
+import Foundation
+@testable import Server
+import Testing
+
+private func timeline() -> Project {
+    var p = Project(id: "p1", name: "Walk")
+    p.add(key: "Takes/run-1/take-01/developed.mov", duration: 10)
+    p.add(key: "Videos/IMG_1.mov", duration: 4)
+    var grade = EditRecipe()
+    grade.exposure = 0.5
+    p.items[0].grade = grade
+    p.items[0].gradeFrom = "shared:abc"
+    p.separateSound(1)
+    return p
+}
+
+private let keys = [
+    "Takes/run-1/take-01/developed.mov": String(repeating: "a", count: 40),
+    "Videos/IMG_1.mov": String(repeating: "b", count: 40),
+]
+
+@Test func aTimelineInTheServersTermsHasItsKeysAndGrades() throws {
+    guard case .object(let top) = try ServerTimeline.project(timeline(), keys: keys),
+          case .array(let items) = top["items"], case .object(let first) = items[0], case .object(let second) = items[1],
+          case .array(let audio) = top["audio"], case .object(let sound) = audio[0]
+    else { Issue.record("not the timeline's shape"); return }
+    #expect(first["key"] == .string(keys["Takes/run-1/take-01/developed.mov"]!))
+    #expect(first["grade_from"] == nil, "the phone's own still went to the server")
+    guard case .object(let grade) = first["grade"] else { Issue.record("no grade"); return }
+    #expect(grade["processVersion"] == .number(Double(ServerEdit.processVersion)), "the grade isn't the server's EditParams")
+    #expect(second["grade"] == nil && second["sound_apart"] == .bool(true))
+    #expect(sound["key"] == .string(keys["Videos/IMG_1.mov"]!) && sound["at_s"] == .number(10))
+    #expect(top["name"] == .string("Walk") && top["fps_num"] == .number(60))
+}
+
+@Test func aClipWithNoKeyIsSaid() {
+    #expect(throws: ServerTimeline.Problem.noKey("Videos/IMG_1.mov")) {
+        try ServerTimeline.project(timeline(), keys: ["Takes/run-1/take-01/developed.mov": String(repeating: "a", count: 40)])
+    }
+}
+
+extension Requests {
+    @Test func aTimelineIsExportedWithItsEdits() async throws {
+        let server = URL(string: "https://photos.example.com")!
+        let session = Stub.session(202, #"{"jobId":"j1","file":"Walk.mov"}"#)
+        let project = try ServerTimeline.project(timeline(), keys: keys)
+        var edit = ClipEdit()
+        edit.volumeDB = -3
+        let started = try await ServerClient(session: session).exportTimeline(
+            server: server, token: "t", project: project, edits: [keys["Videos/IMG_1.mov"]!: ServerClipEdit(edit)], codec: "hevc")
+        #expect(started == JobStarted(jobId: "j1", file: "Walk.mov"))
+        let sent = try #require(Stub.lock.withLock { Stub.seen.first })
+        #expect(sent.url?.absoluteString == "https://photos.example.com/api/device/video/timelines/export")
+        let body = try JSONDecoder().decode(JSONValue.self, from: try #require(sent.httpBody))
+        guard case .object(let o) = body, case .object(let edits) = o["edits"] else { Issue.record("no edits"); return }
+        #expect(o["codec"] == .string("hevc") && edits.count == 1)
+    }
+}

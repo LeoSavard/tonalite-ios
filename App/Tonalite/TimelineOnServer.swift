@@ -1,0 +1,260 @@
+// SPDX-License-Identifier: Apache-2.0
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+// A timeline exported on your server (docs/TIMELINES-ON-SERVER.md, "Export on your server", steps 2 and 4; the owner,
+// 2026-12-16). No web counterpart: the web exports the server's own timelines.
+//
+// Each clip of the timeline is found on the server first:
+// - a take's film by its take: the server's film of the same take at the same size (`GET …/clips?day&take`), the
+//   phone's own develop never being sent (the server develops its own from the mosaic, Takes' Send having sent it);
+// - a video from Photos or Files by its content, the key the server's video library gives it (`ClipKey`);
+// - your server's clip opened here by its key.
+// What isn't there says why and what to do: send the take, develop it there, or (for now) that videos brought in from
+// Photos or Files can't go to your server yet. With every clip there, the timeline goes in the server's terms
+// (`ServerTimeline`), each clip with its own edit, and the film comes back into the timeline's Exports (ServerJobs).
+
+import Cut
+import Foundation
+import Server
+import SwiftUI
+
+@MainActor
+@Observable
+final class TimelineOnServer {
+    /// A clip of the timeline, as the server has it or not.
+    struct Clip: Identifiable, Equatable {
+        /// The phone's key.
+        let key: String
+        let name: String
+        var serverKey: String?
+        var problem: Problem?
+        var id: String { key }
+    }
+
+    enum Problem: Equatable {
+        /// Its take isn't on the server yet: Takes' Send.
+        case takeNotSent(take: String)
+        /// Its take is there, but not developed there at this size.
+        case notDeveloped(take: String, size: DevelopSizeOnServer)
+        /// A video from Photos or Files, which can't go to the server yet.
+        case video
+        /// The file isn't on this iPhone (removed, or a timeline from elsewhere).
+        case notHere
+        case failed(String)
+
+        var sentence: String {
+            switch self {
+            case .takeNotSent: "Its take isn’t on your server yet: send it from Takes."
+            case .notDeveloped(_, let size): "Your server has its take but hasn’t developed it at \(size.rawValue) size yet."
+            case .video: "Videos brought in from Photos or Files can’t go to your server yet (docs/TIMELINES-ON-SERVER.md, step 3)."
+            case .notHere: "Its file isn’t on this iPhone."
+            case .failed(let why): why
+            }
+        }
+    }
+
+    enum Phase: Equatable {
+        case idle
+        case checking
+        case checked
+        case failed(String)
+    }
+
+    private(set) var phase = Phase.idle
+    private(set) var clips: [Clip] = []
+    private let client = ServerClient()
+    private let library = VideoLibrary.shared
+
+    /// Every clip is on the server.
+    var ready: Bool { phase == .checked && !clips.isEmpty && clips.allSatisfy { $0.serverKey != nil } }
+
+    /// Each clip of `project` (its items and sounds apart, each once) looked for on the server.
+    func check(_ project: Project) async {
+        guard let (server, token) = YourServer.shared.credentials else {
+            phase = .failed("Pair a server first (Settings → Your server).")
+            return
+        }
+        phase = .checking
+        var seen = Set<String>()
+        let keys = (project.items.map(\.key) + project.sounds.map(\.key)).filter { seen.insert($0).inserted }
+        clips = keys.map { Clip(key: $0, name: library.clip($0)?.name ?? ($0 as NSString).lastPathComponent) }
+        // A take's films listed once per take.
+        var takeFilms: [String: [ClipOnServer]] = [:]
+        for i in clips.indices {
+            let key = clips[i].key
+            if ServerClips.isServer(key) {
+                clips[i].serverKey = ServerClips.serverKey(key)
+                continue
+            }
+            guard let file = library.clip(key)?.url ?? library.clips[key] else {
+                clips[i].problem = .notHere
+                continue
+            }
+            if let take = Self.take(of: file) {
+                let takes = TakesModel.shared
+                guard takes.onServer(take) else {
+                    clips[i].problem = .takeNotSent(take: take.id)
+                    continue
+                }
+                do {
+                    if takeFilms[take.id] == nil {
+                        takeFilms[take.id] = try await client.takeClips(server: server, token: token, day: take.footage.day, take: take.footage.take).clips
+                    }
+                    if let found = Self.serverFilm(for: file.lastPathComponent, in: takeFilms[take.id] ?? []) {
+                        clips[i].serverKey = found
+                    } else {
+                        clips[i].problem = .notDeveloped(take: take.id, size: file.lastPathComponent.contains("-half") ? .half : .full)
+                    }
+                } catch {
+                    clips[i].problem = .failed(ServerError.librarySentence(error))
+                }
+            } else {
+                // A video brought in: the server's video library knows it by its content, or not at all.
+                do {
+                    let k = try await Task.detached(priority: .userInitiated) { try ClipKey.of(file: file) }.value
+                    _ = try await client.clip(server: server, token: token, key: k)
+                    clips[i].serverKey = k
+                } catch ServerError.refused(404, _) {
+                    clips[i].problem = .video
+                } catch {
+                    clips[i].problem = .failed(ServerError.librarySentence(error))
+                }
+            }
+        }
+        phase = .checked
+    }
+
+    /// The take a film of the phone's belongs to: the take whose folder holds it.
+    static func take(of file: URL) -> TakesModel.Take? {
+        let folder = file.deletingLastPathComponent().standardizedFileURL
+        return TakesModel.shared.takes.first { $0.folder.standardizedFileURL == folder }
+    }
+
+    /// The server's film of a take standing for the phone's `local` film: the same file where the take sent it (a
+    /// film recorded developed, `opengate.mov`) or the phone brought the server's back (`developed-server.mov`), else
+    /// the server's own develop at the same size (`developed` or `developed-half`, whatever its codec's extension).
+    nonisolated static func serverFilm(for local: String, in films: [ClipOnServer]) -> String? {
+        let exact = TakesModel.serverFile(local)
+        if let f = films.first(where: { $0.file == exact }) { return f.key }
+        let stem = (exact as NSString).deletingPathExtension
+        guard stem == "developed" || stem == "developed-half" else { return nil }
+        return films.first { (($0.file ?? "") as NSString).deletingPathExtension == stem }?.key
+    }
+
+    /// The takes to develop on the server for the clips that need it, each once.
+    var toDevelop: [(take: TakesModel.Take, size: DevelopSizeOnServer)] {
+        var seen = Set<String>()
+        return clips.compactMap { c in
+            guard case .notDeveloped(let id, let size)? = c.problem, seen.insert(id + size.rawValue).inserted,
+                  let take = TakesModel.shared.takes.first(where: { $0.id == id }) else { return nil }
+            return (take, size)
+        }
+    }
+
+    /// Develops on the server what the export needs; the check runs again when they are back. Nil, or why not.
+    func developMissing() async -> String? {
+        for (take, size) in toDevelop {
+            if let why = await ServerJobs.shared.develop(take: take, size: size) { return why }
+        }
+        return nil
+    }
+
+    /// The timeline exported on the server, each clip with its own edit; nil, or why it couldn't start.
+    func export(_ project: Project, into folder: URL) async -> String? {
+        guard ready else { return "Not every clip of the timeline is on your server yet." }
+        let keys = Dictionary(uniqueKeysWithValues: clips.compactMap { c in c.serverKey.map { (c.key, $0) } })
+        var edits: [String: ServerClipEdit] = [:]
+        for c in clips {
+            guard let k = c.serverKey else { continue }
+            // A clip the timeline uses twice has one edit: the clip's own, as on the phone.
+            edits[k] = ServerClipEdit(library.edit(c.key))
+        }
+        do {
+            let body = try ServerTimeline.project(project, keys: keys)
+            return await ServerJobs.shared.exportTimeline(project: project, body: body, edits: edits, into: folder)
+        } catch {
+            return "\(error)"
+        }
+    }
+}
+
+/// Export on your server: the timeline's clips looked for there, what is missing and why, the takes to develop there,
+/// and the export once every clip is there.
+struct ServerExportSheet: View {
+    let model: VideoModel
+    @State private var onServer = TimelineOnServer()
+    @State private var problem: String?
+    @State private var developing = false
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    switch onServer.phase {
+                    case .idle, .checking:
+                        HStack(spacing: 8) {
+                            ProgressView()
+                            Text("Looking for the timeline’s clips on your server…").foregroundStyle(Color.fg2)
+                        }
+                    case .failed(let why):
+                        Text(why).foregroundStyle(Color.warning)
+                    case .checked:
+                        ForEach(onServer.clips) { c in
+                            VStack(alignment: .leading, spacing: 2) {
+                                Label(c.name, systemImage: c.serverKey == nil ? "exclamationmark.circle" : "checkmark.circle")
+                                    .foregroundStyle(c.serverKey == nil ? Color.warning : Color.fg)
+                                Text(c.problem?.sentence ?? "On your server.")
+                                    .font(.caption).foregroundStyle(Color.fg2)
+                            }
+                            .accessibilityElement(children: .combine)
+                            .accessibilityIdentifier("serverExport.clip")
+                        }
+                    }
+                } footer: {
+                    Text("Your server exports the timeline from its own copies at full size: a take’s film is the server’s develop of it, from the take’s mosaic. The film comes back into the timeline’s Exports.")
+                }
+                if let problem {
+                    Text(problem).foregroundStyle(Color.warning)
+                }
+                if onServer.phase == .checked {
+                    Section {
+                        if !onServer.toDevelop.isEmpty {
+                            Button(developing ? "Developing on your server…" : "Develop \(onServer.toDevelop.count) \(onServer.toDevelop.count == 1 ? "take" : "takes") on your server") {
+                                developing = true
+                                Task {
+                                    problem = await onServer.developMissing()
+                                    if problem != nil { developing = false }
+                                }
+                            }
+                            .disabled(developing)
+                            .accessibilityIdentifier("serverExport.develop")
+                        }
+                        Button("Look again") { Task { await onServer.check(model.project) } }
+                            .accessibilityIdentifier("serverExport.check")
+                        Button("Export on your server") {
+                            Task {
+                                let exports = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+                                    .appendingPathComponent("Exports", isDirectory: true)
+                                if let why = await onServer.export(model.project, into: exports) {
+                                    problem = why
+                                } else {
+                                    dismiss()
+                                }
+                            }
+                        }
+                        .disabled(!onServer.ready)
+                        .fontWeight(.semibold)
+                        .accessibilityIdentifier("serverExport.start")
+                    }
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background(Color.ground)
+            .navigationTitle("Export on your server")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+            .task { await onServer.check(model.project) }
+        }
+        .presentationDetents([.medium, .large])
+    }
+}

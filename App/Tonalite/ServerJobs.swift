@@ -22,6 +22,8 @@ final class ServerJobs {
         case develop(take: String)
         /// A clip, by its key.
         case render(clip: String)
+        /// A timeline, by its id (TimelineOnServer.swift).
+        case timeline(project: String)
     }
 
     enum State: Equatable { case queued, running, downloading, done, failed }
@@ -110,6 +112,26 @@ final class ServerJobs {
             try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             add(Job(id: started.jobId, kind: .render(clip: key), label: name,
                     destination: folder.appendingPathComponent("\(base)-server-\(stamp).\(ext.isEmpty ? "mp4" : ext)"), state: .queued))
+            return nil
+        } catch {
+            return "\(error)"
+        }
+    }
+
+    /// A timeline exported on the server (`body` as `ServerTimeline.project` makes it, `edits` by the server's keys),
+    /// into `folder` (the timelines' Exports) under its name, `-server` and the time. Nil, or why it couldn't start.
+    func exportTimeline(project: Project, body: JSONValue, edits: [String: ServerClipEdit], into folder: URL) async -> String? {
+        guard let (server, token) = paired else { return "Pair a server first (Settings → Your server)." }
+        do {
+            let codec = await codec(server, token)
+            let started = try await client.exportTimeline(server: server, token: token, project: body, edits: edits, codec: codec)
+            let ext = (started.file as NSString?)?.pathExtension ?? ""
+            let f = DateFormatter()
+            f.dateFormat = "yyyyMMdd-HHmmss"
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let name = FootagePathName.cleaned(project.name) + "-server-" + f.string(from: Date()) + "." + (ext.isEmpty ? "mp4" : ext)
+            add(Job(id: started.jobId, kind: .timeline(project: project.id), label: project.name,
+                    destination: folder.appendingPathComponent(name), state: .queued))
             return nil
         } catch {
             return "\(error)"
