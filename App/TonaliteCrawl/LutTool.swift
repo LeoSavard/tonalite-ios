@@ -58,4 +58,29 @@ final class LutTool: XCTestCase {
         XCTAssertEqual(choice.value as? String, "None", "None did not take the LUT off")
         XCTAssertFalse(app.buttons["lut.space.srgb"].exists, "Built for stayed without a LUT")
     }
+
+    /// An edit naming a LUT this iPhone hasn't is not shown: the panel says so, and Edit without it takes it out.
+    @MainActor
+    func testMissingLutIsNotShown() throws {
+        let photos = (ProcessInfo.processInfo.environment["TONALITE_CRAWL_PHOTOS"] ?? "").split(separator: ":").map(String.init)
+        guard let photo = photos.first else { throw XCTSkip("no photo given") }
+        let app = XCUIApplication()
+        let recipe = #"{"process":2,"lut":{"id":"00000000000000ff","name":"Gone","amount":100,"space":"srgb"}}"#
+        app.launchArguments = ["-TonaliteOpenFile", photo, "-TonaliteRecipe", recipe]
+        app.launch()
+        if !app.buttons["group.light"].waitForExistence(timeout: 180) {
+            throw XCTSkip("the photo didn't open in 3 minutes: this simulator is too slow for it")
+        }
+        let without = app.buttons["incomplete.without"]
+        XCTAssertTrue(without.waitForExistence(timeout: 10), "no incomplete-edit panel for a missing LUT")
+        XCTAssertTrue(app.staticTexts["This edit can’t be shown here"].exists, "the panel doesn't say why")
+        XCTAssertTrue(app.buttons["incomplete.lut"].exists, "no way to bring in the LUT's file")
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = "An edit with a missing LUT"
+        shot.lifetime = .keepAlways
+        add(shot)
+        without.tap()
+        XCTAssertFalse(without.waitForExistence(timeout: 3), "Edit without it left the panel up")
+    }
 }
+

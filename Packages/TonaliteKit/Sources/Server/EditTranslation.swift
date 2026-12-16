@@ -465,6 +465,55 @@ public struct ServerEdit: Codable, Equatable, Sendable {
 
     /// What the phone can't render of this edit, by the server's names (`tonality_color::needs`): a field set to
     /// something other than its default. Empty: the recipe renders the whole edit.
+    /// The masks a layer can be on that the phone renders on a server's photo: drawn, picked, or the subject, which
+    /// Vision finds in any picture. The phone's sky, skin and hair come from the iPhone's own mattes, which a proxy
+    /// from the server doesn't carry.
+    static let phoneMasks: Set<String> = ["brush", "gradient", "color", "subject"]
+
+    /// This edit with what `missing` names taken out (the web's `EditParams::without`): what "Edit without" saves, as
+    /// a new version, so the photo shows as it then is. Everything else is kept as it was.
+    public func without(_ labels: Set<String>) -> ServerEdit {
+        var t = tree
+        func drop(_ key: String) { t[key] = nil }
+        if labels.contains("Primaries") { drop("primaries") }
+        if labels.contains("Lens") { drop("lens") }
+        if labels.contains("Lens blur") { drop("lensBlur") }
+        if labels.contains("Camera profile") { drop("cameraProfile") }
+        if labels.contains("Haze") { drop("haze") }
+        if var film = t["film"]?.object {
+            if labels.contains("Film stock") { film["stock"] = .string("") }
+            if labels.contains("Halation") { film["halation"] = .number(0) }
+            t["film"] = .object(film)
+        }
+        if labels.contains("Mixer on the scene's light"), var mixer = t["mixer"]?.object {
+            mixer["scene"] = .bool(false)
+            t["mixer"] = .object(mixer)
+        }
+        if var layers = t["masks"]?.array {
+            if labels.contains("Masks from models") {
+                layers = layers.filter { Self.phoneMasks.contains($0["mask"]?.string ?? "") }.map { l in
+                    guard var o = l.object, var c = o["color"]?.object, c["within"] != nil else { return l }
+                    c["within"] = nil
+                    o["color"] = .object(c)
+                    return .object(o)
+                }
+            }
+            layers = layers.map { l in
+                guard var o = l.object else { return l }
+                if labels.contains("Mask curve") { o["curve"] = nil }
+                if labels.contains("Mask colour mixer") { o["mixer"] = nil }
+                if labels.contains("Mask range") { o["range"] = nil }
+                if labels.contains("Mask edge") { o["edge"] = nil }
+                if labels.contains("Mask detail") { o["sharpness"] = nil; o["noise"] = nil }
+                return .object(o)
+            }
+            t["masks"] = layers.isEmpty ? nil : .array(layers)
+        }
+        var out = self
+        out.tree = t
+        return out
+    }
+
     public var missing: [String] {
         var out: [String] = []
         let t = tree
@@ -476,12 +525,11 @@ public struct ServerEdit: Codable, Equatable, Sendable {
         on("lensBlur", "Lens blur")
         on("cameraProfile", "Camera profile")
         if nonZero(t["haze"]) { out.append("Haze") }
-        // Masks: the brush, gradients and colour ranges render here; the models' masks, and a layer's curve, mixer,
-        // range, edge and detail, not yet.
+        // Masks: the brush, gradients, colour ranges and the subject (`phoneMasks`) render here; the server's other models' masks, and a layer's curve, mixer, range, edge and detail, not yet.
         let layers = t["masks"]?.array ?? []
         func any(_ test: (JSONValue) -> Bool) -> Bool { layers.contains(where: test) }
         func set(_ v: JSONValue?) -> Bool { v.map { !$0.isNull } ?? false }
-        if any({ l in !["brush", "gradient", "color"].contains(l["mask"]?.string ?? "") || set(l["color"]?["within"]) }) {
+        if any({ l in !Self.phoneMasks.contains(l["mask"]?.string ?? "") || set(l["color"]?["within"]) }) {
             out.append("Masks from models")
         }
         if any({ l in (l["curve"]?.array?.count ?? 0) > 0 && l["curve"] != .array([.array([.number(0), .number(0)]), .array([.number(1), .number(1)])]) }) {

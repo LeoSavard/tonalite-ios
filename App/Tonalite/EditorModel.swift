@@ -506,6 +506,42 @@ final class EditorModel {
         commit()
     }
 
+    // MARK: The incomplete edit (the web's `IncompleteEdit.svelte`, `EditParams::needs`)
+
+    /// One thing the edit needs that the phone doesn't have: a part of a server's edit the phone can't render
+    /// (`ServerEdit.missing`'s words), or a LUT whose file isn't on this iPhone.
+    enum Need: Hashable {
+        case server(String)
+        case lut(id: String, name: String)
+    }
+
+    /// What the edit shown needs and the phone lacks: the photo isn't shown until it is loaded, or the edit goes on
+    /// without it (the web's rule: a photo is never shown as something it isn't).
+    var incomplete: [Need] {
+        var out: [Need] = []
+        if let photo = serverPhoto, let head = edit?.history.head, let tree = photo.trees[head] {
+            out += tree.missing.map(Need.server)
+        }
+        if let l = recipe.lut, LutLibrary.shared.isMissing(l.id) { out.append(.lut(id: l.id, name: l.name)) }
+        return out
+    }
+
+    /// "Edit without them": the parts taken out and the rest kept, as a new version; the one with them stays in
+    /// History (`EditParams::without`).
+    func editWithout() {
+        let needs = incomplete
+        if needs.contains(where: { if case .lut = $0 { true } else { false } }) { recipe.lut = nil }
+        let labels = Set(needs.compactMap { if case .server(let l) = $0 { l } else { nil } })
+        if !labels.isEmpty, var photo = serverPhoto, let head = edit?.history.head, let tree = photo.trees[head] {
+            photo.trees[head] = tree.without(labels)
+            serverPhoto = photo
+            commit()
+            saveToServer(checkpoint: false)
+        } else {
+            commit()
+        }
+    }
+
     // MARK: LUTs (the web's `luts` module)
 
     /// The table of the LUT the edit names, on the renderer, when this iPhone has its file: after the edit names

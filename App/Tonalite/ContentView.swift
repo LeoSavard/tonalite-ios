@@ -312,6 +312,8 @@ struct ContentView: View {
             if editing && !clean && model.split { SplitLine(model: model) }
             if editing && !clean && model.holding { holdingLabel }
             if editing && !clean { zoomReadout }
+            // An edit needing what the phone lacks isn't shown: what is missing, and how to go on.
+            if editing && !model.incomplete.isEmpty { IncompleteEdit(model: model) }
         }
         .clipped()
     }

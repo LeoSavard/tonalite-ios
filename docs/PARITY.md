@@ -42,7 +42,7 @@ ported"), and the phone's own camera, photo mode and guided panorama, which the 
 | History | History | Done | Virtual copies (module `copies`); the snapshots bar (`SnapshotsBar.svelte`), to check against the web. |
 | — | Presets (`/api/presets`) | — | A preset made from an edit, applied to another; kept on the phone, and on the server when paired. |
 | — | Soft proofing (module `proof`) | — | A printer profile's proof and gamut warning. The server does it with LittleCMS; on the phone, ColorSync or the server. A view only. |
-| — | The incomplete edit (`IncompleteEdit.svelte`) | — | An edit with a field the phone can't render is not rendered at all, and a panel says what is missing (DESIGN.md §4 of the server, "What an edit needs"; `tonality_color::needs`). Needed before library mode, when the phone meets the server's edits. |
+| — | The incomplete edit (`IncompleteEdit.svelte`) | An edit needing what the phone lacks (a server's edit with a part the phone can't render, `ServerEdit.missing`; a LUT whose file isn't on the iPhone) isn't shown: the panel names each, offers Import its .cube file…, and Edit without it/them, a new version without those parts (`ServerEdit.without`); 2026-12-15 | A missing stock, once stocks are files; a server's LUT fetched from it. |
 | — | The readout (`Readout.svelte`), the selection bar | — | To check against the web's phone surface. |
 
 ### The server for the phone (`/api/device/…`)

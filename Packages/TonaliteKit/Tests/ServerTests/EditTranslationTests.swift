@@ -227,3 +227,23 @@ private let serversEdit = """
     r.negative = nil
     #expect(ServerEdit(r, over: e).tree["negative"] == nil)
 }
+
+@Test func editingWithoutTakesOutOnlyWhatIsMissing() throws {
+    let e = try ServerEdit.decoded(Data("""
+    {"processVersion":12,"exposure":{"ev":0.5},"lensBlur":{"amount":40},"haze":20,
+     "film":{"amount":80,"stock":"portra-400","halation":30},
+     "masks":[{"mask":"clothes","exposure":-1},{"mask":"subject","exposure":1,"edge":{"refine":true}},
+              {"mask":"color","color":{"hue":200,"within":"skin"},"sharpness":20}]}
+    """.utf8))
+    // The phone renders a subject's layer now: only the server's own models are missing.
+    #expect(e.missing == ["Lens blur", "Haze", "Masks from models", "Mask edge", "Mask detail", "Film stock", "Halation"])
+    let out = e.without(Set(e.missing))
+    #expect(out.missing.isEmpty)
+    #expect(out.tree["exposure"] == e.tree["exposure"])
+    #expect(out.tree["film"]?["amount"] == .number(80))
+    let layers = out.tree["masks"]?.array ?? []
+    #expect(layers.map { $0["mask"]?.string } == ["subject", "color"])
+    #expect(layers[1]["color"]?["hue"] == .number(200) && layers[1]["color"]?["within"] == nil)
+    // Only what is named goes.
+    #expect(e.without(["Haze"]).missing == ["Lens blur", "Masks from models", "Mask edge", "Mask detail", "Film stock", "Halation"])
+}
