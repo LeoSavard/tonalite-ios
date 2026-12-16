@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Part of Tonalité NLE, by LeoSavard on GitHub.
+# Build OpenGateLab and install it on the paired iPhone, run on the Mac:
+#   TEAM=<team id> BUNDLE=<unique bundle id> DEVICE=<devicectl identifier> ./build-and-install
+# The team, bundle id and device are this owner's; they stay out of the repository. Built through the target's
+# scheme, so that the NLEKit package (../NLEKit) is built with it.
+# BACKGROUND_GPU=1 signs in the GPU's use in the background (OpenGateLab.entitlements), for the develop stage's
+# continued processing tasks: a paid team only; a free Personal Team refuses it.
+set -euo pipefail
+cd "$(dirname "$0")"
+extra=()
+if [[ "${BACKGROUND_GPU:-0}" == 1 ]]; then extra+=(CODE_SIGN_ENTITLEMENTS=OpenGateLab.entitlements); fi
+xcodebuild -project OpenGateLab.xcodeproj -scheme OpenGateLab -configuration Release -destination 'generic/platform=iOS' \
+  -derivedDataPath build/dd -allowProvisioningUpdates DEVELOPMENT_TEAM="$TEAM" PRODUCT_BUNDLE_IDENTIFIER="$BUNDLE" ${extra[@]+"${extra[@]}"} build \
+  | tail -n 25
+xcrun devicectl device install app --device "$DEVICE" build/dd/Build/Products/Release-iphoneos/OpenGateLab.app

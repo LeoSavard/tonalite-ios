@@ -1,0 +1,17 @@
+{
+  "name": "anywhere",
+  "where": "anywhere",
+  "comment": "About 25 minutes and 25 GB, wherever the phone is, on its battery or not, no SSD needed: the capture and develop stages as they would be used. What the mosaic loses at three rates (20-second takes with reference frames, each compared on the phone; the scenes differ a little from take to take), whether 5 minutes hold 30 fps with the screen on, how fast the phone develops, and what becomes of a develop when you leave the app. Hold the phone or set it down; aim at detail, light and shade, and some movement.",
+  "settings": {"fps": 30, "capture": "mosaic", "movie": {"codec": "hevc422", "bitsPerSecond": 150000000}},
+  "steps": [
+    {"do": "check", "label": "space and battery", "freeGB": 30, "battery": 40},
+    {"do": "prompt", "label": "aim", "text": "Aim at something with detail, light and shade, and some movement if you can. The takes start in 15 seconds, or tap Continue.", "seconds": 15},
+    {"do": "camera", "label": "quality, 400 Mbit/s", "standby": 5, "seconds": 20, "settings": {"mosaicBitsPerSecond": 400000000, "referenceEvery": 60}},
+    {"do": "camera", "label": "quality, 250 Mbit/s", "standby": 5, "seconds": 20, "settings": {"mosaicBitsPerSecond": 250000000, "referenceEvery": 60}},
+    {"do": "camera", "label": "quality, 150 Mbit/s", "standby": 5, "seconds": 20, "settings": {"mosaicBitsPerSecond": 150000000, "referenceEvery": 60}},
+    {"do": "quality", "label": "what the mosaic loses at each rate"},
+    {"do": "develop", "label": "develop the three takes"},
+    {"do": "camera", "label": "5 minutes, the screen on", "standby": 5, "seconds": 300},
+    {"do": "develop", "label": "develop it; leave the app if you like", "prompt": "Developing the 5-minute take. To see what iOS allows, leave the app for a few minutes (lock the phone or switch apps), then come back: Results says how much was developed in the background."}
+  ]
+}

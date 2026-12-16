@@ -1,0 +1,13 @@
+{
+  "name": "worst case, the mosaic",
+  "where": "desk",
+  "comment": "The chosen recorder in the worst case (the owner, 2026-12-10): on the charger, the screen on, long takes, with the SSD. 20 minutes of the mosaic (does 30 fps hold?), then that take developed (how fast, as the phone heats), then 10 minutes more recorded straight after on the hot phone, and developed in turn. About 2 to 3 hours and 125 GB; leave it overnight if you like. Aim at anything; the plan keeps the screen on.",
+  "settings": {"fps": 30, "capture": "mosaic", "movie": {"codec": "hevc422", "bitsPerSecond": 150000000}},
+  "steps": [
+    {"do": "check", "label": "space and the charger", "freeGB": 150, "battery": 90},
+    {"do": "camera", "label": "the mosaic, 20 min", "standby": 10, "seconds": 1200},
+    {"do": "develop", "label": "develop it, the phone heating"},
+    {"do": "camera", "label": "the mosaic, 10 min, hot from the develop", "standby": 5, "seconds": 600},
+    {"do": "develop", "label": "develop it, hot"}
+  ]
+}

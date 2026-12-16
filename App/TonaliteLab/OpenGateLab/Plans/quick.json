@@ -1,0 +1,12 @@
+{
+  "name": "quick check",
+  "where": "anywhere",
+  "comment": "About 4 minutes and 3 GB, anywhere: does everything work? A 30-second take of the mosaic with a reference frame every 2 seconds, the quality check of those frames on the phone, then the take developed. Aim at anything.",
+  "settings": {"fps": 30, "capture": "mosaic", "referenceEvery": 60, "movie": {"codec": "hevc422", "bitsPerSecond": 150000000}},
+  "steps": [
+    {"do": "check", "label": "space and battery", "freeGB": 5, "battery": 15},
+    {"do": "camera", "label": "the mosaic, 30 s", "standby": 5, "seconds": 30},
+    {"do": "quality", "label": "what the mosaic loses"},
+    {"do": "develop", "label": "develop the take"}
+  ]
+}

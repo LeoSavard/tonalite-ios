@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Part of Tonalité NLE, by LeoSavard on GitHub. The keys the build settings cannot give (INFOPLIST_KEY_*), merged
+     with the generated ones: the develop stage's continued processing tasks (OpenGateLab/Develop.swift), each
+     submitted under this wildcard; the app's Documents shared, so that the Files app shows it (On My iPhone,
+     OpenGateLab) with LSSupportsOpeningDocumentsInPlace, a build setting (INFOPLIST_KEY_UIFileSharingEnabled is not
+     one: Xcode leaves it out); and why the share sheet may save a movie to Photos. -->
+<plist version="1.0">
+<dict>
+	<key>UIFileSharingEnabled</key>
+	<true/>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>OpenGateLab saves the movies you share to Photos.</string>
+	<key>BGTaskSchedulerPermittedIdentifiers</key>
+	<array>
+		<string>$(PRODUCT_BUNDLE_IDENTIFIER).develop.*</string>
+	</array>
+</dict>
+</plist>

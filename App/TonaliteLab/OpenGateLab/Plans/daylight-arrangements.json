@@ -1,0 +1,26 @@
+{
+  "name": "daylight: planes, picture, both tracks",
+  "where": "anywhere",
+  "comment": "About 10 minutes and 10 GB, anywhere, by day (9 minutes and 9.2 GB on 2026-12-12). The three ways to record the mosaic, in daylight, on one scene: two planes (HEVC 4:2:2, the default), the mosaic as a grey picture (HEVC 4:2:0 at the sensor's size, which any player shows), and both tracks (the two planes with the half size beside them, a colour movie any player shows). The planes and the picture at 400, 120 and 50 Mbit/s each, since by day the encoder may use less than asked: how many bits each uses and what each loses (20-second takes with a reference frame every second, compared on the phone). Then both tracks at 30 and at 60 frames a second: does the phone keep both by day, and does the second encoder cost the mosaic anything? Then every take developed at full size in colour, to compare by eye with the grey picture and the half size. At night (2026-12-12) the picture lost a third more than the planes at 400 and a tenth more at 150 (docs/research/OPEN-GATE.md, \"The plans of 2026-12-12\"). Set the phone down on something steady and keep it still for the whole plan; aim at strong colours, fine detail, light and shade. Movement in the scene is fine.",
+  "settings": {
+    "fps": 30,
+    "capture": "mosaic",
+    "referenceEvery": 30,
+    "develop": { "size": "combined" },
+    "movie": { "codec": "hevc422", "bitsPerSecond": 150000000 }
+  },
+  "steps": [
+    { "do": "check", "label": "space and battery", "freeGB": 14, "battery": 30 },
+    { "do": "prompt", "label": "aim, by day", "text": "By day: set the phone down on something steady, aimed at strong colours, fine detail, light and shade (a garden, a street, a shelf of books). Keep it still until the plan ends; movement in the scene is fine. The takes start in 20 seconds, or tap Continue.", "seconds": 20 },
+    { "do": "camera", "label": "two planes, 400 Mbit/s", "standby": 5, "seconds": 20, "settings": { "mosaicArrangement": "planes", "mosaicBitsPerSecond": 400000000 } },
+    { "do": "camera", "label": "a picture, 400 Mbit/s", "standby": 5, "seconds": 20, "settings": { "mosaicArrangement": "picture", "mosaicBitsPerSecond": 400000000 } },
+    { "do": "camera", "label": "two planes, 120 Mbit/s", "standby": 5, "seconds": 20, "settings": { "mosaicArrangement": "planes", "mosaicBitsPerSecond": 120000000 } },
+    { "do": "camera", "label": "a picture, 120 Mbit/s", "standby": 5, "seconds": 20, "settings": { "mosaicArrangement": "picture", "mosaicBitsPerSecond": 120000000 } },
+    { "do": "camera", "label": "two planes, 50 Mbit/s", "standby": 5, "seconds": 20, "settings": { "mosaicArrangement": "planes", "mosaicBitsPerSecond": 50000000 } },
+    { "do": "camera", "label": "a picture, 50 Mbit/s", "standby": 5, "seconds": 20, "settings": { "mosaicArrangement": "picture", "mosaicBitsPerSecond": 50000000 } },
+    { "do": "camera", "label": "both tracks, 30 fps: two planes at 400 and the half size", "standby": 5, "seconds": 20, "settings": { "mosaicArrangement": "planes", "mosaicBitsPerSecond": 400000000, "halfBesideMosaic": true, "movie": { "codec": "hevc", "bitsPerSecond": 35000000 } } },
+    { "do": "camera", "label": "both tracks, 60 fps: two planes at 400 and the half size", "standby": 5, "seconds": 20, "settings": { "fps": 60, "mosaicArrangement": "planes", "mosaicBitsPerSecond": 400000000, "halfBesideMosaic": true, "movie": { "codec": "hevc", "bitsPerSecond": 50000000 } } },
+    { "do": "quality", "label": "what each loses" },
+    { "do": "develop", "label": "every take in colour, at full size" }
+  ]
+}

@@ -1,0 +1,26 @@
+{
+  "name": "two tracks: for the workstation",
+  "where": "anywhere",
+  "comment": "About 13 minutes and 3 GB, anywhere: the mosaic kept small for a workstation to develop (nle-develop), at a low frame rate. First the survey, which says whether this phone records the open gate with the LiDAR's depth beside it, and from which camera; then five seconds of the LiDAR's depth on its own, which shows what the scanner sees at this distance whatever the survey said. Then five frames a second at four sizes of frame (4, 2, 1 and half a megabyte: a frame as the camera gives it is 19), each take checked against its reference frames; one megabyte a frame at 2 and at 10 frames a second, and at 5 with key frames ten seconds apart; one and half a megabyte with red and blue kept as differences from their greens (Lab settings, The mosaic), to set against the same sizes kept as values, the grey map's measure among them; and the same with the LiDAR's depth beside it, from the main camera and from the telephoto (where the phone cannot record depth beside the frames, two seconds of it are recorded before the camera opens, and the log says why). Exposure is capped at 1/125 s, since a slow frame rate would otherwise blur what moves. Aim at what you mean to measure, from the distance you will work at, and keep the same view for every take.",
+  "settings": {"capture": "mosaic", "fps": 5, "longestExposure": 125, "referenceEvery": 25, "preview": "camera", "movie": {"codec": "hevc", "bitsPerSecond": 35000000}},
+  "steps": [
+    {"do": "check", "label": "space and battery", "freeGB": 6, "battery": 20},
+    {"do": "survey", "label": "which cameras run with the LiDAR"},
+    {"do": "depth", "label": "the LiDAR's depth on its own", "seconds": 5},
+    {"do": "prompt", "label": "aim", "text": "Aim at what you mean to measure, from the distance you will work at, and keep the same view for every take. The takes start in 20 seconds, or tap Continue.", "seconds": 20},
+    {"do": "camera", "label": "5 fps, 4 MB a frame", "standby": 5, "seconds": 20, "settings": {"mosaicBitsPerSecond": 160000000}},
+    {"do": "camera", "label": "5 fps, 2 MB a frame", "standby": 5, "seconds": 20, "settings": {"mosaicBitsPerSecond": 80000000}},
+    {"do": "camera", "label": "5 fps, 1 MB a frame", "standby": 5, "seconds": 20, "settings": {"mosaicBitsPerSecond": 40000000}},
+    {"do": "camera", "label": "5 fps, 0.5 MB a frame", "standby": 5, "seconds": 20, "settings": {"mosaicBitsPerSecond": 20000000}},
+    {"do": "camera", "label": "2 fps, 1 MB a frame", "standby": 5, "seconds": 30, "settings": {"fps": 2, "mosaicBitsPerSecond": 16000000, "referenceEvery": 10}},
+    {"do": "camera", "label": "10 fps, 1 MB a frame", "standby": 5, "seconds": 20, "settings": {"fps": 10, "mosaicBitsPerSecond": 80000000, "referenceEvery": 50}},
+    {"do": "camera", "label": "5 fps, 1 MB a frame, key frames 10 s apart", "standby": 5, "seconds": 20, "settings": {"mosaicBitsPerSecond": 40000000, "mosaicKeyFrameSeconds": 10}},
+    {"do": "camera", "label": "5 fps, 1 MB a frame, red and blue as differences", "standby": 5, "seconds": 20, "settings": {"mosaicBitsPerSecond": 40000000, "mosaicChroma": "differences"}},
+    {"do": "camera", "label": "5 fps, 0.5 MB a frame, red and blue as differences", "standby": 5, "seconds": 20, "settings": {"mosaicBitsPerSecond": 20000000, "mosaicChroma": "differences"}},
+    {"do": "quality", "label": "what each size of frame loses"},
+    {"do": "camera", "label": "main camera, LiDAR depth", "standby": 5, "seconds": 20, "settings": {"mosaicBitsPerSecond": 40000000, "referenceEvery": 0, "camera": "main", "depth": "lidar"}},
+    {"do": "camera", "label": "telephoto, LiDAR depth", "standby": 5, "seconds": 20, "settings": {"mosaicBitsPerSecond": 40000000, "referenceEvery": 0, "camera": "telephoto", "depth": "lidar"}},
+    {"do": "camera", "label": "telephoto, no depth", "standby": 5, "seconds": 20, "settings": {"mosaicBitsPerSecond": 40000000, "referenceEvery": 0, "camera": "telephoto"}},
+    {"do": "camera", "label": "main camera, LiDAR depth, 30 fps", "standby": 5, "seconds": 20, "settings": {"fps": 30, "mosaicBitsPerSecond": 250000000, "referenceEvery": 0, "camera": "main", "depth": "lidar", "depthFps": 10}}
+  ]
+}
