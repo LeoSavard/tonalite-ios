@@ -193,7 +193,7 @@ struct DevelopUniforms {
         shoulder = F4(Float(p.headroomStops), Float(p.shoulderWhite), Float(p.headroom), Float(p.encodedTop))
         levels = F4(Float(p.levelsBlack), Float(p.levelsWhite), Float(p.knee), p.isRAW ? 1 : 0)
         look = F4(Float(p.perChannel), Float(p.toWhite), Float(p.gamutMap), Float(p.saturation))
-        flags = F4(Float(p.vibrance), p.mixerOn ? 1 : 0, p.gradeOn ? 1 : 0, 0)
+        flags = F4(Float(p.vibrance), p.mixerOn ? 1 : 0, p.gradeOn ? 1 : 0, p.mixerScene ? 1 : 0)
         gradeSplit = F4(Float(p.gradeMid), Float(p.gradeExponent), 0, 0)
         negative = F4(Float(p.negative.x), Float(p.negative.y), Float(p.negative.z), Float(p.negative.w))
         if let c = p.stockCurve {

@@ -16,7 +16,7 @@ struct DevelopUniforms {
     float4 shoulder;      // headroom over grey (stops), shoulder's white, headroom, encoded top
     float4 levels;        // developed: black, white (−1…1), knee; w: 1 for a RAW
     float4 look;          // per channel, to white, gamut map, saturation
-    float4 flags;         // vibrance, mixer on, grading on, unused
+    float4 flags;         // vibrance, mixer on, grading on, 1 when a RAW's mixer acts on the scene's light
     float4 gradeSplit;    // crossover, exponent
     float4 mixer[8];      // hue (radians), chroma − 1, lightness
     float4 grade[4];      // a, b, lightness: shadows, midtones, highlights, global
@@ -673,7 +673,10 @@ static float3 develop(
         const float e = monoExposure(c, monoTable, u.mono.y);
         c = float3(developerApply(e, around, u.density.z > 0.5f ? u.developer.x : 0.0f, u.developer));
     }
-    if (raw && !mono && (mixerOn || vibrance != 0.0f)) { c = sceneLook(c, bands, mixerOn, vibrance); }
+    const bool mixerScene = u.flags.w > 0.5f;
+    if (raw && !mono && ((mixerOn && mixerScene) || vibrance != 0.0f)) {
+        c = sceneLook(c, bands, mixerOn && mixerScene, vibrance);
+    }
     if (u.grain.x > 0.0f && u.frame.z > 0.0f) {
         c = grainApply(c, grainNoise(at, u.grain.y * u.frame.z), u.grain.x, u.grain.z, u.toe.x, u.toe.y, !raw);
     }
@@ -702,7 +705,7 @@ static float3 develop(
     c = toWhite(c, u.look.y);
     if (raw && u.film.x > 0.0f) { c = mix(c, film(before, u, shape, lut, layerCurves, m.curves), u.film.x); }
     c = saturate(maskContrast(c, m.contrast, u.shoulder.z), u.look.w + m.saturation);
-    if (!raw && mixerOn) { c = mixerOKLab(c, bands); }
+    if (!mixerScene && mixerOn) { c = mixerOKLab(c, bands); }
     if (!raw && vibrance != 0.0f) { c = sceneLook(c, bands, false, vibrance); }
     if (u.flags.z > 0.5f) { c = colorGrade(c, u); }
     c = maskUniformity(c, m);

@@ -79,6 +79,9 @@ public struct EditRecipe: Codable, Sendable, Hashable {
     /// −100 to 100: the muted colours more than the strong ones.
     public var vibrance: Double = 0
     public var mixer = Mixer()
+    /// Where a RAW's mixer acts (the server's `Mixer::scene`): on the scene's light (true, the phone's own), or in
+    /// OKLab after the tones, as an edit from before the web's look stage keeps it.
+    public var mixerScene = true
     /// The working space's red, green and blue turned and scaled (Tonalité's `primaries`): `nil` leaves them.
     public var primaries: Primaries?
     public var grading = ColorGrading()
@@ -159,6 +162,7 @@ public struct EditRecipe: Codable, Sendable, Hashable {
         saturation = try c.decodeIfPresent(Double.self, forKey: .saturation) ?? d.saturation
         vibrance = try c.decodeIfPresent(Double.self, forKey: .vibrance) ?? d.vibrance
         mixer = try c.decodeIfPresent(Mixer.self, forKey: .mixer) ?? d.mixer
+        mixerScene = try c.decodeIfPresent(Bool.self, forKey: .mixerScene) ?? true
         primaries = try c.decodeIfPresent(Primaries.self, forKey: .primaries)
         grading = try c.decodeIfPresent(ColorGrading.self, forKey: .grading) ?? d.grading
         film = try c.decodeIfPresent(Film.self, forKey: .film)

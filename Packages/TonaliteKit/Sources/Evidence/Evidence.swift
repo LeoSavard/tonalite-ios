@@ -149,6 +149,18 @@ public enum EvidenceCatalog {
         reference: { Develop.apply($0, developDeveloped) },
         outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1)
 
+    /// An older edit's RAW mixer, after the tones in OKLab (`mixerScene` false, the web's `Mixer::scene` unset).
+    public static let developMixerAfterRAW: DevelopParameters = {
+        var r = developRecipe
+        r.mixerScene = false
+        return DevelopParameters(r, asShot: WhitePoint.d50, headroom: 1, isRAW: true)
+    }()
+    public static let developMixerAfter = EvidenceCase(
+        name: "develop.raw-mixer-after-tones",
+        count: 4096, seed: 0xDE7E_1013, inputScale: 8,
+        reference: { Develop.apply($0, developMixerAfterRAW) },
+        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1)
+
     /// Highlights by region (LocalMap.metal, then the develop kernel reading its map): the develop recipe with
     /// Highlights at −80, on an image. 64 × 64 reads the map texel for texel; 2048 × 2 averages two pixels into each
     /// texel, so it reads between them, and its window is cut at every edge.
@@ -881,7 +893,7 @@ public enum EvidenceCatalog {
         width: 4096, imageReference: adjacency(width: 4096, count: 4096))
 
     public static let all: [EvidenceCase] = [
-        rec2020ToDisplayP3, present, decodeSRGB, develop, developHDR, developFile, developRegion, developRegionWide,
+        rec2020ToDisplayP3, present, decodeSRGB, develop, developHDR, developFile, developMixerAfter, developRegion, developRegionWide,
         skyEdge, skyEdgeWide, developFilm, developMono, developMonoDeveloped, developStock, developAdjacency,
         developAdjacencyWide,
         detailDenoise, detailSharpen, detailBoth, lensRemap, lensDefringe, retouch, masks, masksModel, masksLens,

@@ -177,9 +177,13 @@ public struct ServerEdit: Codable, Equatable, Sendable {
         for (name, band) in zip(Mixer.bandNames, r.mixer.bands) {
             mixer[name] = .object(["hue": .number(band.hue), "saturation": .number(band.saturation), "luminance": .number(band.luminance)])
         }
-        // The phone's RAW mixer acts on the scene's light, before the tone curve: the server's `scene` mixer. (A
-        // developed file's is in OKLab after the tones on both, whatever `scene` says.) A mask layer's follows it.
-        if !r.mixer.isZero || r.masks.contains(where: { !$0.mixer.isZero }) { mixer["scene"] = .bool(true) }
+        // Where a RAW's bands act (`Mixer::scene`, `EditRecipe.mixerScene`): the scene's light, the phone's own and
+        // what the web sets when a mixer is first moved, or after the tones, an older edit's. (A developed file's is
+        // in OKLab after the tones on both, whatever `scene` says.) A mask layer's follows it. Left as it was while
+        // nothing moves, and absent when false, as the server writes it.
+        if !r.mixer.isZero || r.masks.contains(where: { !$0.mixer.isZero }) {
+            mixer["scene"] = r.mixerScene ? .bool(true) : nil
+        }
         t["mixer"] = .object(mixer)
         // All six back at 0 leaves `primaries` out, as the web's Mixer does.
         if let p = r.primaries, !p.isZero {
@@ -456,6 +460,9 @@ public struct ServerEdit: Codable, Equatable, Sendable {
                 let b = mixer[name]
                 return MixerBand(hue: b?["hue"]?.number ?? 0, saturation: b?["saturation"]?.number ?? 0, luminance: b?["luminance"]?.number ?? 0)
             }
+            // An edit whose mixer moves without `scene` keeps its bands after the tones; one that moves nothing yet
+            // goes on the scene's light when first moved, as the web's editor does.
+            r.mixerScene = mixer["scene"]?.bool == true || r.mixer.isZero
         }
         if let p = t["primaries"], !p.isNull {
             let read = Primaries(
@@ -534,11 +541,6 @@ public struct ServerEdit: Codable, Equatable, Sendable {
             if labels.contains("Halation") { film["halation"] = .number(0) }
             t["film"] = .object(film)
         }
-        // Without the mixer after the tones, its bands go on the scene's light, where the phone has them.
-        if labels.contains("Mixer after the tone curve"), var mixer = t["mixer"]?.object {
-            mixer["scene"] = .bool(true)
-            t["mixer"] = .object(mixer)
-        }
         if var layers = t["masks"]?.array {
             if labels.contains("Masks from models") {
                 layers = layers.filter { Self.phoneMasks.contains($0["mask"]?.string ?? "") }.map { l in
@@ -569,7 +571,8 @@ public struct ServerEdit: Codable, Equatable, Sendable {
     /// LUT's table, and a black-and-white stock's model: `missing(raw:stocks:)` judges that one).
     public var missing: [String] { missing(raw: true, stocks: nil) }
 
-    /// What the phone can't render of this edit, on a RAW (`raw`) or a developed file, with the files at hand:
+    /// What the phone can't render of this edit, on a RAW (`raw`) or a developed file (the phone renders the same of
+    /// both since a RAW's mixer after the tones, 2026-12-15; `raw` stays for the callers), with the files at hand:
     /// `stocks` holds the ids of the black-and-white stocks this iPhone has (`StockLibrary`). A stock renders from its
     /// file, so the edit's stock is missing ("Film stock") exactly when its file is: the web doesn't show an edit
     /// whose stock the install lacks until the file is imported or the edit goes on without it (`needs.rs`,
@@ -598,16 +601,6 @@ public struct ServerEdit: Codable, Equatable, Sendable {
         let stockAbsent = stock.map { id in stocks.map { !$0.contains(id) } ?? false } ?? false
         if colourStock || stockAbsent { out.append("Film stock") }
         if let f = t["film"]?.object, nonZero(f["halation"]) { out.append("Halation") }
-        // A RAW's mixer from before the server's `scene` (2026-11): in OKLab after the tone curve, which the phone's
-        // RAW develop doesn't do (it has the bands on the scene's light). A developed file's is the same on both.
-        func moves(_ v: JSONValue?) -> Bool {
-            switch v {
-            case .number(let n)?: n != 0
-            case .object(let o)?: o.values.contains { moves($0) }
-            default: false
-            }
-        }
-        if raw, t["mixer"]?["scene"]?.bool != true, moves(t["mixer"]) { out.append("Mixer after the tone curve") }
         return out
     }
 }

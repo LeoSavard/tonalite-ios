@@ -72,6 +72,7 @@ public enum EditSection: String, CaseIterable, Codable, Sendable {
             target.process = source.process
         case .color:
             target.mixer = source.mixer
+            target.mixerScene = source.mixerScene
             target.saturation = source.saturation
             target.vibrance = source.vibrance
             target.primaries = source.primaries

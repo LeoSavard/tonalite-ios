@@ -323,11 +323,15 @@ private let serversEdit = """
     layered.masks = [MaskLayer.new(.brush)]
     layered.masks[0].mixer.bands[3].saturation = 20
     #expect(ServerEdit(layered).tree["mixer"]?["scene"] == .bool(true))
+    // An older edit's RAW mixer, after the tones: rendered there, and written back as it was.
     let old = try ServerEdit.decoded(Data("""
     {"processVersion":12,"mixer":{"orange":{"hue":12,"saturation":0,"luminance":0}}}
     """.utf8))
-    #expect(old.missing == ["Mixer after the tone curve"])
-    #expect(old.missing(raw: false).isEmpty)
-    let without = old.without(["Mixer after the tone curve"])
-    #expect(without.missing.isEmpty && without.recipe.mixer.bands[1].hue == 12)
+    #expect(old.missing.isEmpty && !old.recipe.mixerScene && old.recipe.mixer.bands[1].hue == 12)
+    var moved = old.recipe
+    moved.mixer.bands[1].hue = 20
+    #expect(ServerEdit(moved, over: old).tree["mixer"]?["scene"] == nil)
+    // One that moved nothing yet goes on the scene's light when first moved, as the web's editor does.
+    let still = try ServerEdit.decoded(Data(#"{"processVersion":12,"mixer":{"orange":{"hue":0}}}"#.utf8))
+    #expect(still.recipe.mixerScene)
 }

@@ -55,7 +55,7 @@ SwiftUI.*
 | `lib/ui/CurveEditor.svelte` | `CurveEditor` (`ToolPanels.swift`) | Done (the web has one curve, no channel curves). |
 | `lib/ui/TonePad.svelte` | `TonePad` (`ToolPanels.swift`) | Done, with X and Y to type on the keyboard `type="number"` gives on an iPhone (numbers and punctuation). Fine (a fifth of the pad, a line per step) is the phone's for now (the owner, 2026-12-08): not on the web yet. |
 | `lib/ui/ColorWheel.svelte` | `ColorWheel` (`ToolPanels.swift`) | Done. |
-| `lib/ui/ColorMixer.svelte` | `MixerPanel` (`ToolPanels.swift`) | Done: Saturation and Vibrance, the eight bands (hue, saturation, luminance), Primaries (folded, as the web's `More`: Red, Green and Blue hue and strength, term `primaries`; all six at 0 leave `primaries` out). A RAW's mixer is the scene's (`Mixer::scene`); one from before `scene` the translation names. |
+| `lib/ui/ColorMixer.svelte` | `MixerPanel` (`ToolPanels.swift`) | Done: Saturation and Vibrance, the eight bands (hue, saturation, luminance), Primaries (folded, as the web's `More`: Red, Green and Blue hue and strength, term `primaries`; all six at 0 leave `primaries` out). A RAW's mixer is the scene's (`Mixer::scene`, `EditRecipe.mixerScene`); one from before `scene` stays after the tones, as the web keeps it. |
 | `lib/ui/sections/LightSection.svelte` | `.light` and `CameraToneMapRow` (`ToolPanels.swift`) | Done: the ProRAW tone map switch where the photo carries one, then the six sliders. |
 | `lib/editor/catalog.ts` | `Tool.swift` | The groups and tools the engine can do yet. |
 | `lib/editor/match-camera.ts` | `Match` (TonaliteKit) | Done. |

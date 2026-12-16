@@ -97,6 +97,9 @@ public struct DevelopParameters: Sendable {
     /// The mixer's bands: hue (radians), chroma factor less one, lightness.
     public var mixer: [RGB]
     public var mixerOn: Bool
+    /// Where the bands act (the server's `Mixer::scene`): a RAW's on the scene's light, before the tone curve; false,
+    /// in OKLab after the tones, as a developed file's always and an older edit's RAW.
+    public var mixerScene: Bool
     /// The grading wheels' (a, b, lightness) shifts, shadows, midtones, highlights, global; their split.
     public var grade: [RGB]
     public var gradeOn: Bool
@@ -195,6 +198,7 @@ public struct DevelopParameters: Sendable {
                 clamp($0.luminance, -100, 100) / 100 * 0.15)
         }
         mixerOn = !r.mixer.isZero
+        mixerScene = isRAW && r.mixerScene
         let g = r.grading
         grade = [g.shadows, g.midtones, g.highlights, g.global].map { w in
             let c = clamp(w.saturation, 0, 100) / 100 * 0.06
@@ -277,8 +281,8 @@ public enum Develop {
                 e, local: around ?? 0, adjacency: around == nil ? 0 : p.developerAdjacency, gamma: p.developerGamma,
                 compensation: p.developerCompensation))
         }
-        if p.isRAW, !p.mono, p.mixerOn || p.vibrance != 0 {
-            c = ColourSteps.sceneLook(c, p.mixer, bandsOn: p.mixerOn, vibrance: p.vibrance)
+        if p.isRAW, !p.mono, (p.mixerOn && p.mixerScene) || p.vibrance != 0 {
+            c = ColourSteps.sceneLook(c, p.mixer, bandsOn: p.mixerOn && p.mixerScene, vibrance: p.vibrance)
         }
         // Grain, in the exposure the tone map is about to take, placed on the whole frame (none without one).
         if p.grainStops > 0, place.longEdge > 0 {
@@ -313,7 +317,7 @@ public enum Develop {
         if p.filmAmount > 0 { c = mix(c, film(before, p, curves: curves), p.filmAmount) }
         if let masks, masks.contrast != 0 { c = MaskMix.contrast(c, masks.contrast, headroom: p.headroom) }
         c = ColourSteps.saturate(c, p.saturation)
-        if !p.isRAW, p.mixerOn { c = ColourSteps.mixerOKLab(c, p.mixer) }
+        if !p.mixerScene, p.mixerOn { c = ColourSteps.mixerOKLab(c, p.mixer) }
         if !p.isRAW, p.vibrance != 0 { c = ColourSteps.sceneLook(c, p.mixer, bandsOn: false, vibrance: p.vibrance) }
         if p.gradeOn { c = ColourSteps.grade(c, p.grade, mid: p.gradeMid, exponent: p.gradeExponent) }
         if let masks { c = MaskMix.uniformity(c, masks.pulls) }

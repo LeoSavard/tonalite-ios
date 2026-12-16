@@ -232,7 +232,9 @@ final class Crawler {
     private var arguments: [String] = []
     /// Never tapped: they lose work or write outside the app (as crawl.mjs's DANGER).
     /// "Version" is History's menu of a version, whose items include deleting.
-    private let danger = /(?i)delete|revert|remove|reset|discard|forget|add to photos|save the edit|share|^version$|panel height|free up|save to photos|send anyway/
+    // Import and Export open the Files picker or the share sheet, which the walk can't leave (their own tests, LutTool,
+    // StockTool and LookToolsCrawl, cover them).
+    private let danger = /(?i)delete|revert|remove|reset|discard|forget|add to photos|save the edit|share|^version$|panel height|free up|save to photos|send anyway|import|export the|^export$/
 
     init() {
         let env = ProcessInfo.processInfo.environment
