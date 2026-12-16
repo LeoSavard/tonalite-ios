@@ -10,12 +10,19 @@ calls are under "The owner's calls" (decided the same day); the server's answers
 | Piece | Server (tonality-editor, `video-prores-raw`) | Phone (this app) |
 |---|---|---|
 | A clip's key | SHA-1 of its size and its first and last 4 MiB (`crates/video/src/media.rs` `key`): content, not path; a moved file keeps its key | A path under Documents (`Takes/<run>/<take>/developed.mov`, `Videos/<name>.mov`), or `Server/<key>.mp4` for a server clip opened on its preview |
-| Full-size footage | The videos folder ("Videos"); a take arrives by resumable footage uploads (`/api/device/footage/uploads`) | Takes' Send: the take's mosaic and the films developed of it, in the background, by the person's network rules (Wi-Fi, charger), with the space left shown |
+| Full-size footage | The videos folder ("Videos"); a take arrives by resumable footage uploads (`/api/device/footage/uploads`); the server develops its own film of a take from its mosaic (`…/video/takes/develop`, full or half size, AV1 or HEVC) | Takes' Send: the take's mosaic and its sidecars, in the background, by the person's network rules (Wi-Fi, charger), with the space left shown. **Never the phone's own develop** (`developed.mov`): the mosaic is the full-resolution original, and the server makes its film from it |
 | Videos from Photos or Files | — | Copied into `Documents/Videos`; never sent |
 | Timelines | Versioned documents with merging: `PUT` with `If-Match` (a save from a version since moved past is merged, or kept apart with its conflict), history, restore, named versions; under the device prefix with the library grant (`/api/device/library/video/timelines…`) | `Documents/Projects`, one JSON each, the same format (Cut's `Project`, with the phone's `grade`, `grade_from`, and the sounds apart agreed today) |
 | Export | `POST /api/device/video/timelines/export` `{project, edits, codec}`: the whole project, each clip's edit, AV1 or HEVC, sounds apart rendered; `404` for a clip it hasn't got | `StorylineComposition` on the phone; the server's route never called |
 | A clip's edit | `GET/PUT …/library/video/clips/{key}/edit` | `ClipEditStore`, by the phone's key; translated both ways for your server's clips (`ServerClipDocument`) |
 | Opening a clip the device hasn't got | Proxies, `POST …/clips/{key}/proxy` then `proxy.mp4` | Built for your server's clips (ServerVideos.swift): downloaded into Caches and edited there |
+
+**A take's clip is matched by its take, not its content.** The phone's `developed.mov` and the server's film of the
+same take are two develops of one mosaic (the same kernels since the phone's come from tonality-editor, within the
+parity bounds), with different bytes and different keys. A timeline item on a take's film means "this take, at this
+size": on the server, the server's film of it (`GET …/clips?day&take` gives its key; a develop there first where it
+has none); on the phone, its own film of the take, or the server's brought back (`developed-server.mov`). Videos
+from Photos and Files are matched by content (their key), since they are the same file on both.
 
 The two pieces that make the rest simple:
 
@@ -29,13 +36,15 @@ The two pieces that make the rest simple:
 
 ### 1. Export on your server
 
-1. **Keys.** For each clip of the timeline: its server key, computed on the phone (`ClipKey`, plain Swift, its cases
-   checked against the server's own function on files both sides read).
-2. **Is it there?** `GET …/library/video/clips/{key}` for each: 200, there; 404, to send.
-3. **Send what's missing, full size.** A take's film goes as Takes' Send already sends it. A video from Photos or
-   Files needs a place on the server (the owner's call below) and goes by the same resumable uploads. The page says
-   what will be sent and how much (`3 clips, 2.4 GB; 1.1 GB left on your server`), and the send follows the
-   person's network rules; Export on your server waits for it.
+1. **Keys.** For each clip of the timeline: a video from Photos or Files, its key computed on the phone (`ClipKey`);
+   a take's film, the server's film of that take at that size (`GET …/clips?day&take`).
+2. **Is it there?** A video: `GET …/library/video/clips/{key}`, 200 there, 404 to send. A take: its mosaic sent
+   (Takes' marks) and the server's film of it at the item's size; a take sent but not developed there is developed
+   there first (a job, as the clip page's "develop it there first").
+3. **Send what's missing.** A take's mosaic as Takes' Send already sends it; a video from Photos or Files by the same
+   resumable uploads, to its place (the owner's call 2). The page says what will be sent and how much (`2 takes,
+   3.1 GB; 1.1 GB left on your server`), the send follows the person's network rules, and Export on your server waits
+   for it.
 4. **The project, in the server's terms.** Items and sounds keyed by server keys; each item's `grade` translated
    into `EditParams` (the phone's `EditRecipe` translation, as a render's); each clip's `ClipEdit` as a render's
    `edit`; a steadying only where the server has `video-steady`; `grade_from` left out (the phone's still).
@@ -170,13 +179,18 @@ recognised, either way round.
 | What | With Immich (the owner's server) | Without Immich |
 |---|---|---|
 | A take's mosaic, sidecars, logs | The server's footage path into the videos folder, as now | The same |
-| A take's films (developed on the phone) | The server's footage path, then **handed to Immich's upload library by the server** (`POST /api/assets` with the person's key) instead of written into the take's folder; the take records each film by its key, and the video library reads Immich's upload library as a folder of films. One copy on disk, known to Immich by its content: the Immich app skips it if it is in Photos, and if the Immich app sent it first, the server finds it there by SHA-1 and doesn't upload it again | Into the take's folder, as now |
+| A take's films | **Never sent from the phone**: the server develops its own from the mosaic. With Immich, the server's films of a take are **handed to Immich's upload library by the server** (`POST /api/assets` with the person's key) instead of written into the take's folder; the take records each film by its key, and the video library reads Immich's upload library as a folder of films. One copy on disk, known to Immich by its content | Into the take's folder, as now |
+| A take's film the person saves to Photos | The phone saves the server's film of the take when it has it back (`developed-server.mov`): the Immich app then finds it by its SHA-1 and doesn't send it. A phone develop saved before the server's is a different film (other bytes), which Immich keeps as its own | The phone's own, as now |
 | A video brought in from Photos or Files | The phone sends its SHA-1 first; if Immich has it (its iPhone backup), nothing is sent and the server reads Immich's copy; else it goes by the server's path into Immich's upload library, as a film | The videos folder, under its day, in `imported/` |
 | Films the server develops or renders | The take's folder, or the server's cache, as now (they never pass through the iPhone's Photos) | The same |
 
-The phone computes both keys of a film it sends: the video library's sampled key (step 1) and the whole file's SHA-1
-for Immich (a second read of the file, about a second a gigabyte on an iPhone 17 Pro, in the background before the
-send). A take's films sent before Immich was set up stay where they are.
+So a take never reaches Immich through its iPhone app unless the person saves one of its films to Photos, and then
+the film saved is the one the server already handed to Immich. The take's mosaic, sidecars and logs go only by the
+server's path, which Immich's app never sees (they are in the app's own files, not in Photos).
+
+For a video from Photos or Files the phone computes both keys: the video library's sampled key (step 1) and the whole
+file's SHA-1 for Immich (a second read, about a second a gigabyte on an iPhone 17 Pro, in the background before the
+send). Films the server developed before Immich was set up stay where they are.
 
 **Server work:** films handed to Immich's upload library from the footage path; a check of a SHA-1 against Immich for
 the phone (`bulk-upload-check` with the person's key, behind the device prefix); Immich's upload library read as a
