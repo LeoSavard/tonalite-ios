@@ -390,3 +390,10 @@ rendering, as planned above, replaces this if the iPhone's memory limit is reach
 - Depth for a photo without its own map (2026-12-15): the phone uses a portrait's or photo mode's LiDAR map; for any
   other photo the server's model makes one. Depth Anything V2 Small's weights are Apache-2.0 (its larger models' are
   not) and could run on the phone through Core ML, at the cost of some 50 MB in the app.
+- Soft proofing on the phone (2026-12-15): the web's proof (a printer profile, the intent into it, black point
+  compensation, paper and ink, the gamut warning) is LittleCMS on the server. Apple's frameworks can't do it from
+  Swift: a `CGContext` in the printer's space ignores the rendering intent, and the per-step intents are a variadic C
+  call Swift doesn't import. Ways: LittleCMS itself (MIT) as a C target in TonaliteKit, the same CMM as the server,
+  so the same proof and gamut check; or the server makes the table (a device route for `/api/proofs/{id}/table`),
+  which needs a paired server; or the phone's own proof with ColorSync's default intent only and a gamut warning by
+  round trip, which wouldn't be the web's.
