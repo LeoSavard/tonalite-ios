@@ -6,7 +6,9 @@
 // white, up to the screen's headroom. With clipping shown (Tonalité's view.wgsl), a pixel at the screen's white is
 // red and one at black blue. Only the columns in `span` are written: the split draws the compared version left of its
 // line and the edit right of it, in two passes. With a mask shown (Tonalité's view.wgsl, the masks panel's Show), what
-// the mask leaves out goes grey and dim. Reference: Evidence "present.*".
+// the mask leaves out goes grey and dim. With focus peaking (Tonalité's view.wgsl, `PEAKING`), a pixel whose focus mask
+// is at the threshold or above is drawn in the peaking colour, after the clipping marks, so clipping wins. Reference:
+// Evidence "present.*".
 
 #include <metal_stdlib>
 using namespace metal;
@@ -21,6 +23,7 @@ struct PresentParams {
     float4 span;       // the destination's columns this pass writes: x from, x to (exclusive)
     float4 mask;       // show a mask (0/1), inverted (0/1), its slice
     float4 maskPlace;  // the mask's uv from the source's: offset xy, scale zw (a loupe's tile is part of the frame)
+    float4 peak;       // focus peaking: the peaking colour (linear, the display's), and the threshold (0: off)
 };
 
 kernel void present_linear(
@@ -30,6 +33,7 @@ kernel void present_linear(
     constant PresentParams &p [[buffer(1)]],
     constant float3x3 &geometry [[buffer(2)]],
     texture2d_array<float, access::sample> masks [[texture(2)]],
+    texture2d<float, access::sample> focus [[texture(3)]],
     uint2 gid [[thread_position_in_grid]])
 {
     if (gid.x >= dst.get_width() || gid.y >= dst.get_height() || float(gid.x) < p.span.x || float(gid.x) >= p.span.y) {
@@ -56,6 +60,8 @@ kernel void present_linear(
             colour = float3(1.0f, 0.0f, 0.0f);
         } else if (p.clip.y > 0.5f && m <= p.clip.w) {
             colour = float3(0.0f, 0.0f, 1.0f);
+        } else if (p.peak.w > 0.0f && focus.sample(bilinear, uv).r >= p.peak.w) {
+            colour = p.peak.rgb;
         }
     }
     dst.write(float4(colour, 1.0f), gid);

@@ -2,7 +2,8 @@
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
 // The owner's notes from the iPhone, 2026-12-08, each as the owner met it: a swipe over the controls scrolls them;
 // fine mode ends when something else is touched; the tone pad's numbers take typing and the pad has a fine mode; View
-// splits the edit against another version and shows the camera's rendering beside it; History is a tree; Home opens
+// splits the edit against another version and shows the camera's rendering beside it (and, 2026-12-16, marks what is
+// in focus); History is a tree; Home opens
 // from Photos and from Files; the left hand puts the tools on the left on its side; colour film is in Effects; and
 // (2026-12-09) upright, the tool strip's row sits against the hand's edge; (2026-12-10) a curve point double-tapped
 // is removed without a crash, and the keyboard moves neither the photo nor the strip but lifts the field typed in.
@@ -151,6 +152,73 @@ final class OwnerNotes: XCTestCase {
         XCTAssertFalse(line.exists, "the camera's pane takes the split's place")
         RunLoop.current.run(until: Date().addingTimeInterval(3))
         shot("camera's rendering")
+    }
+
+    /// View's focus peaking (2026-12-16, from the web's View): on, the focus measured from the file at full resolution
+    /// and marked over the photo; tapped again, off; on again without measuring anew. Then, where Vision gives this
+    /// photo a subject, Subject beside it: peaking on the subject alone, on and off.
+    @MainActor
+    func testFocusPeaking() throws {
+        let app = try open()
+        XCTAssertTrue(app.descendants(matching: .any)["photo"].waitForExistence(timeout: 5))
+        app.buttons["View"].tap()
+        let peaking = app.buttons["view.peaking"]
+        XCTAssertTrue(peaking.waitForExistence(timeout: 3), "View has no focus peaking")
+        XCTAssertFalse(peaking.isSelected, "peaking starts off")
+        peaking.tap()
+        XCTAssertTrue(peaking.isSelected, "a tap turns peaking on")
+        // The measure reads the whole file, a tile at a time: a large RAW takes a while on a simulator.
+        let measuring = app.staticTexts["view.peaking.measuring"]
+        let deadline = Date().addingTimeInterval(180)
+        while Date() < deadline, measuring.exists { RunLoop.current.run(until: Date().addingTimeInterval(0.5)) }
+        XCTAssertFalse(measuring.exists, "the focus was not measured in three minutes")
+        XCTAssertFalse(app.buttons["view.peaking.subject"].exists, "Subject waits for the subject's mask")
+        closeSheet(app)
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        shot("focus peaking")
+        app.buttons["View"].tap()
+        XCTAssertTrue(peaking.waitForExistence(timeout: 3))
+        XCTAssertTrue(peaking.isSelected, "peaking stays on while the sheet is away")
+        peaking.tap()
+        XCTAssertFalse(peaking.isSelected, "the same chip tapped again turns peaking off")
+        peaking.tap()
+        XCTAssertTrue(peaking.isSelected)
+        XCTAssertFalse(measuring.exists, "the photo's focus is measured once")
+        peaking.tap()
+        closeSheet(app)
+        shot("focus peaking, off")
+
+        // The subject's mask, where Vision makes one on this simulator for this photo.
+        show("masks", in: app)
+        let ask = app.buttons["mask.models"]
+        guard ask.waitForExistence(timeout: 5) else { return }
+        ask.tap()
+        let subject = app.buttons["mask.add.subject"], retry = app.buttons["mask.models.retry"]
+        let made = Date().addingTimeInterval(60)
+        while Date() < made, !subject.exists, !retry.exists { RunLoop.current.run(until: Date().addingTimeInterval(0.5)) }
+        guard subject.exists else {
+            XCTContext.runActivity(named: "No subject's mask for this photo on this simulator: Subject not walked") { _ in }
+            return
+        }
+        closeSheet(app)
+        app.buttons["View"].tap()
+        XCTAssertTrue(peaking.waitForExistence(timeout: 3))
+        let onSubject = app.buttons["view.peaking.subject"]
+        XCTAssertFalse(onSubject.exists, "Subject is offered with peaking on")
+        peaking.tap()
+        XCTAssertTrue(onSubject.waitForExistence(timeout: 3), "with the subject's mask made, peaking offers Subject")
+        onSubject.tap()
+        XCTAssertTrue(onSubject.isSelected)
+        closeSheet(app)
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        shot("focus peaking, on the subject")
+        app.buttons["View"].tap()
+        XCTAssertTrue(onSubject.waitForExistence(timeout: 3))
+        onSubject.tap()
+        XCTAssertFalse(onSubject.isSelected, "Subject tapped again is off")
+        peaking.tap()
+        XCTAssertFalse(peaking.isSelected)
+        closeSheet(app)
     }
 
     /// "Long press on the photo does not bring back the as shot view": a three-second hold, on an edit far from as

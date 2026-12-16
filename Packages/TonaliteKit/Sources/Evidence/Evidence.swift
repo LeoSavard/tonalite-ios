@@ -1219,12 +1219,62 @@ public enum EvidenceCatalog {
         return out
     }
 
+    /// Focus peaking's measure (Focus.metal, FocusKernel): a 128 × 96 scene with a soft ramp, a hard edge, fine
+    /// texture, a blurred disc and a little noise, measured in tiles of 32 pixels with their reach, against
+    /// FocusMeasure.energy over the whole scene; then the same pooled to 50 × 37, where each of the mask's pixels
+    /// covers about two and a half of the scene's, against FocusMeasure.maxPooled. Greys: the measure on each channel.
+    public static let focusEnergy = EvidenceCase(
+        name: "focus.energy-128x96",
+        count: 12288, seed: 0xF0C5_1216, inputScale: 1,
+        reference: { $0 },
+        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
+        width: 128, imageReference: { input in
+            FocusMeasure.energy(rgb: focusScene(input), width: 128, height: 96).map { SIMD3(repeating: Double($0)) }
+        })
+    public static let focusPooled = EvidenceCase(
+        name: "focus.pooled-50x37",
+        count: 1850, seed: 0xF0C5_1217, inputScale: 1,
+        reference: { $0 },
+        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
+        width: 50, imageReference: { input in
+            let energy = FocusMeasure.energy(rgb: focusScene(input), width: 128, height: 96)
+            return FocusMeasure.maxPooled(energy, width: 128, height: 96, toWidth: 50, toHeight: 37).map { SIMD3(repeating: Double($0)) }
+        })
+
+    /// The focus cases' picture, 128 × 96 whatever the number of inputs (they come round again): a ramp across the
+    /// left third, a hard edge and a two-pixel texture in the middle, a blurred disc on the right, and the random
+    /// inputs as a faint grain. What the GPU receives and what the reference reads.
+    public static func focusScene(_ input: [Float]) -> [Float] {
+        let (width, height) = (128, 96)
+        var out = [Float](repeating: 0, count: width * height * 3)
+        for y in 0..<height {
+            for x in 0..<width {
+                var level: Double
+                if x < 42 {
+                    level = 0.1 + 0.6 * Double(x) / 42
+                } else if x < 86 {
+                    level = x < 60 ? 0.15 : 0.75
+                    if y >= 48, (x / 2 + y / 2) % 2 == 0 { level *= 0.7 }
+                } else {
+                    let d = (Double(x) - 107) * (Double(x) - 107) + (Double(y) - 48) * (Double(y) - 48)
+                    level = 0.2 + 0.6 * exp(-d / 200)
+                }
+                let i = 3 * (y * width + x)
+                for c in 0..<3 {
+                    let grain = (Double(input[(i + c) % input.count]) - 0.5) * 0.01
+                    out[i + c] = Float(max(level * [1.0, 0.95, 0.85][c] + grain, 0))
+                }
+            }
+        }
+        return out
+    }
+
     public static let all: [EvidenceCase] = [
         rec2020ToDisplayP3, present, decodeSRGB, develop, developHDR, developFile, developMixerAfter, developRegion, developRegionWide,
         skyEdge, skyEdgeWide, developFilm, developMono, developMonoDeveloped, developStock, developStockMask, developAdjacency,
         developAdjacencyWide, developHalation, developHalationWide, developFilmGrain,
         detailDenoise, detailSharpen, detailBoth, lensRemap, lensDefringe, retouch, masks, masksEdge, masksModel, masksDepth, masksSkin, masksLens,
-        masksTone, masksToneFile, depthWhole, depthTile, depthFocus,
+        masksTone, masksToneFile, depthWhole, depthTile, depthFocus, focusEnergy, focusPooled,
     ]
 
     public static func named(_ name: String) -> EvidenceCase? { all.first { $0.name == name } }

@@ -461,6 +461,8 @@ final class EditorModel {
                 }
                 renderer?.modelMasks = textures
                 modelMaskState = .made(names: Array(set.masks.keys), madeBy: set.madeBy)
+                // Peaking on the subject alone waited for the subject's mask.
+                if peakSubject { applyPeaking() }
                 // The loupe's tile reads the whole photo's masks: developed again with them.
                 if loupeOn { refreshLoupe() }
             case .failure(let error):
@@ -476,6 +478,78 @@ final class EditorModel {
         modelMasks = [:]
         renderer?.modelMasks = [:]
         modelMaskState = .notAsked
+        if peakSubject { applyPeaking() }
+    }
+
+    // MARK: Focus peaking (the web's View: `peaking`, `peakSubject`, `applyPeaking`; the mask is the worker's `focus`)
+
+    /// What is in focus drawn over the photo in the peaking colour. The focus mask is the photo's own, whatever the
+    /// edit: measured at full resolution the first time this is turned on, off the main thread, and kept while the
+    /// photo is open, so turning it off and on again measures nothing.
+    var peaking = false {
+        didSet {
+            guard peaking != oldValue else { return }
+            renderer?.showPeaking = peaking
+            if peaking { measureFocus() }
+        }
+    }
+    /// Peak only on the subject (the web's Subject: "is the subject sharp?"), where the subject's mask has been made.
+    var peakSubject = false { didSet { if peakSubject != oldValue { applyPeaking() } } }
+    /// The subject's mask has been made: View offers Subject beside Focus peaking.
+    var hasSubjectMask: Bool { modelMasks["subject"] != nil }
+    /// The focus is being measured: peaking shows once it is.
+    private(set) var focusMeasuring = false
+    /// The measure reads the photo's file at full resolution, as the loupe does: a photo on the server has none here.
+    var hasPeaking: Bool { sourceURL != nil }
+    /// The photo's focus mask, at the size of the screen's picture.
+    private var focusMask: ModelMask?
+    private var focusTask: Task<Void, Never>?
+    private var focusKernel: FocusKernel?
+
+    /// Measures the open photo's focus, once: tile by tile at full resolution (`ImageDecoder.focusMask`), pooled to
+    /// the size of the screen's picture.
+    private func measureFocus() {
+        guard focusMask == nil, focusTask == nil, let decoder, let gpu = renderer?.gpu, let url = sourceURL,
+              let size = renderer?.imageSize
+        else { return }
+        if focusKernel == nil { focusKernel = try? FocusKernel(gpu: gpu) }
+        guard let kernel = focusKernel else { return }
+        let (width, height) = (Int(size.width), Int(size.height))
+        focusMeasuring = true
+        focusTask = Task {
+            let work = Task.detached(priority: .userInitiated) {
+                try? decoder.focusMask(url, kernel: kernel, width: width, height: height) { Task.isCancelled }
+            }
+            let mask = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
+            guard !Task.isCancelled, url == sourceURL else { return }
+            focusTask = nil
+            focusMeasuring = false
+            focusMask = mask
+            applyPeaking()
+        }
+    }
+
+    /// The mask the view peaks with: the photo's, weighted by the subject's mask when Subject is on and there is one
+    /// (the web's `applyPeaking`).
+    private func applyPeaking() {
+        guard let focusMask, let device = renderer?.gpu.device else {
+            renderer?.focusMask = nil
+            return
+        }
+        var shown = focusMask
+        if peakSubject, let subject = modelMasks["subject"] { shown = FocusMeasure.weighByMask(focusMask, subject: subject) }
+        renderer?.focusMask = shown.texture(on: device, label: "focus mask")
+    }
+
+    /// A new photo: its focus is its own, and peaking starts off.
+    private func forgetFocus() {
+        focusTask?.cancel()
+        focusTask = nil
+        focusMeasuring = false
+        focusMask = nil
+        peaking = false
+        peakSubject = false
+        renderer?.focusMask = nil
     }
 
     // MARK: Depth (the web's `depth` module: DepthSection.svelte, the editor's `pickFocus`)
@@ -1584,6 +1658,7 @@ final class EditorModel {
         sourceURL = source
         forgetModelMasks()
         forgetDepth()
+        forgetFocus()
         readLensProfile(source)
         asShot = WhiteBalance(decoded.asShot)
         savedRecipe = photos
@@ -1752,7 +1827,7 @@ final class EditorModel {
 
     #if DEBUG
     /// For checking the app without the picker or Photos access (simulator screenshots): `-TonaliteOpenFile <path>`
-    /// shows that file, `-TonaliteRecipe '<json>'` applies a recipe to it, and `-TonaliteClip` marks clipping, `-TonaliteLoupe` opens the loupe and `-TonaliteMatch` matches the camera. Its history is kept in the app; nothing
+    /// shows that file, `-TonaliteRecipe '<json>'` applies a recipe to it, and `-TonaliteClip` marks clipping, `-TonaliteLoupe` opens the loupe, `-TonalitePeaking` turns focus peaking on and `-TonaliteMatch` matches the camera. Its history is kept in the app; nothing
     /// can be saved to Photos.
     func openForTesting(longEdge: Int) async {
         // Read raw: UserDefaults would parse the JSON as a property list.
@@ -1786,6 +1861,7 @@ final class EditorModel {
                 commit()
             }
             if arguments.contains("-TonaliteLoupe") { loupeOn = true }
+            if arguments.contains("-TonalitePeaking") { peaking = true }
             if arguments.contains("-TonaliteMatch") { matchCamera() }
         } catch {
             phase = .failed("\(error)")
@@ -1996,6 +2072,7 @@ final class EditorModel {
         cameraRenderer?.image = nil
         loupeTask?.cancel()
         redecoding?.cancel()
+        forgetFocus()
         sourceURL = nil
         serverPhoto = nil
         pendingServerHistory = nil

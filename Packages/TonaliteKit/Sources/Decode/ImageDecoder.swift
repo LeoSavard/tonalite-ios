@@ -346,7 +346,9 @@ public final class ImageDecoder: @unchecked Sendable {
         return (tiff[kCGImagePropertyTIFFMake] as? String)?.trimmingCharacters(in: .whitespaces) == "Apple"
     }
 
-    private static func load(_ url: URL, maxDimension: CGFloat, toneMap: Bool) throws -> (CIImage, Bool, CGSize, Chromaticity, Bool) {
+    /// The file as a Core Image picture, upright, linear in the light, reduced to `maxDimension` on its long edge;
+    /// with whether it is a RAW, its own size, the white made neutral, and whether it carries its own tone map.
+    static func load(_ url: URL, maxDimension: CGFloat, toneMap: Bool) throws -> (CIImage, Bool, CGSize, Chromaticity, Bool) {
         if Self.isRAW(url), let raw = CIRAWFilter(imageURL: url) {
             let native = raw.nativeSize
             let longEdge = max(native.width, native.height)

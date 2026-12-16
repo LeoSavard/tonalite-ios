@@ -119,6 +119,21 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
     public var pixelated = false { didSet { view?.requestDraw() } }
     /// Mark pixels at the screen's white (red) and at black (blue).
     public var showClipping = (high: false, low: false) { didSet { view?.requestDraw() } }
+    /// Focus peaking (Tonalité's View): what is in focus drawn in the peaking colour, where `focusMask` says, after
+    /// the clipping marks. Nothing is drawn until the mask is here.
+    public var showPeaking = false { didSet { if showPeaking != oldValue { view?.requestDraw() } } }
+    /// The photo's focus mask (`FocusKernel`, `ImageDecoder.focusMask`: one channel, 0…1, over the whole photo as
+    /// decoded, before the lens correction). It is the photo's own, whatever the edit, and stays when the photo is
+    /// decoded again; whoever opens another photo forgets it. Drawn through the edit's lens correction, as the
+    /// picture goes (the web's `correctLens`: the mask moves with the picture, without the vignetting's gain).
+    public var focusMask: MTLTexture? {
+        didSet {
+            focusLensed = nil
+            view?.requestDraw()
+        }
+    }
+    /// `focusMask` through a lens correction, kept while the mask, the edit's lens and the profile hold.
+    private var focusLensed: (texture: MTLTexture, lens: Lens, profile: LensProfile)?
     /// The mask layer shown over the picture (the masks panel's Show), by its place in the recipe's layers: what it
     /// leaves out goes grey and dim. Nil shows none.
     public var shownMask: Int? { didSet { if shownMask != oldValue { view?.requestDraw() } } }
@@ -428,19 +443,22 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
             let levels = HistogramKernel.thresholds(headroom: headroom)
             let clip = Clipping(
                 high: showClipping.high, low: showClipping.low, highLevel: levels.high, lowLevel: levels.low)
+            // Focus peaking, over the whole photo's picture (the loupe is the detail itself, and has none).
+            let peaking = develops && showPeaking && partOf == nil && output == nil ? focusMask : nil
             var columns: Range<Float>?
             if develops, output == nil, let split, let other = comparedTexture() {
                 develop(split.recipe, from: image, into: other, headroom: headroom, lensed: false, commands: commands)
                 let line = Float((Double(target.width) * min(max(split.at, 0), 1)).rounded())
                 present.encode(
                     into: commands, source: other, destination: target, placement: placement, geometry: map,
-                    background: background, clip: clip, nearest: pixelated, columns: 0..<line)
+                    background: background, clip: clip, nearest: pixelated, columns: 0..<line, focus: peaking)
                 columns = line..<Float(target.width)
             }
             present.encode(
                 into: commands, source: developed, destination: target, placement: placement, geometry: map,
                 background: background, clip: clip, nearest: pixelated, columns: columns,
-                mask: develops ? maskShown(headroom: headroom, size: SIMD2(developed.width, developed.height), commands: commands) : nil)
+                mask: develops ? maskShown(headroom: headroom, size: SIMD2(developed.width, developed.height), commands: commands) : nil,
+                focus: peaking.map { focusThroughLens($0, for: recipe, commands: commands) })
             if develops, histogramDue { countTones(developed, headroom: headroom, into: commands) }
             if Self.diary {
                 commands.addCompletedHandler { b in
@@ -900,6 +918,33 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
         let params = MaskRaster.lens(effective, center: lensProfile.center, frameWidth: frame.x, frameHeight: frame.y)
         maskLensFor = (lens, lensProfile, frame, params)
         return params
+    }
+
+    /// The focus mask as the picture developed with `recipe` shows it: through the edit's lens correction when it
+    /// moves the picture (the web's `correctLens`), every channel by the green's geometry and without the
+    /// vignetting's gain, as the mask layers go (`MaskRaster.lens`); else the mask itself. Encoded into `commands`
+    /// when the lens, the profile or the mask changed.
+    private func focusThroughLens(_ mask: MTLTexture, for recipe: EditRecipe, commands: MTLCommandBuffer) -> MTLTexture {
+        guard let image, let lens = recipe.lens, let lensProfile else { return mask }
+        if let kept = focusLensed, kept.lens == lens, kept.profile == lensProfile { return kept.texture }
+        var moving = lens
+        moving.vignetting = 0
+        var effective = LensModel.effective(lensProfile, moving, aspect: Double(image.width) / Double(max(image.height, 1)))
+        guard effective.moves else { return mask }
+        effective.flags &= ~LensModel.chromaticFlag
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r8Unorm, width: mask.width, height: mask.height, mipmapped: false)
+        d.usage = [.shaderRead, .shaderWrite]
+        d.storageMode = .private
+        guard let texture = gpu.device.makeTexture(descriptor: d) else { return mask }
+        texture.label = "focus mask, through the lens"
+        lensKernel.encodeRemap(
+            into: commands, source: mask, destination: texture,
+            params: LensModel.Params(effective, center: lensProfile.center, frame: SIMD2(mask.width, mask.height)))
+        focusLensed = (texture, lens, lensProfile)
+        commands.addCompletedHandler { [weak self] b in
+            if b.status != .completed { Task { @MainActor in self?.focusLensed = nil } }
+        }
+        return texture
     }
 
     /// The photo's density map for an edit (`DensityMapKernel`), made from the decoded image: what the loupe's tile

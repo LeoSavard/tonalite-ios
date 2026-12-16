@@ -4,8 +4,10 @@
 // looked at, not what is done to it — the split against the version compared, the camera's own rendering beside the
 // edit — and Match the camera, offered where the camera's own rendering is (a RAW). The version compared is chosen
 // here as well as in History (the owner, 2026-12-08: the comparison with another point of the edit belongs in View).
-// The web sheet's other aids (focus peaking, soft proofing, the AF point) come with their features (docs/PORT.md). The
-// sheet is as tall as what it holds.
+// Focus peaking first, as on the web, with Subject beside it once it is on and the subject's mask has been made; a
+// chosen chip tapped again turns it off. The measure is made on the phone the first time (the web's comes from the
+// server with the proxy), so a line says so while it runs. The web sheet's other aids (soft proofing, the AF point)
+// come with their features (docs/PORT.md). The sheet is as tall as what it holds.
 
 import Export
 import History
@@ -22,6 +24,20 @@ struct ViewSheet: View {
                 .frame(maxWidth: .infinity).padding(.bottom, 6)
             @Bindable var model = model
             Wrap {
+                if model.hasPeaking {
+                    Button("Focus peaking") { model.peaking.toggle() }
+                        .chip(pressed: model.peaking)
+                        .accessibilityHint("What is in focus, marked in yellow over the photo")
+                        .accessibilityAddTraits(model.peaking ? .isSelected : [])
+                        .accessibilityIdentifier("view.peaking")
+                    if model.peaking && model.hasSubjectMask {
+                        Button("Subject") { model.peakSubject.toggle() }
+                            .chip(pressed: model.peakSubject)
+                            .accessibilityHint("Peak only on the subject: is the subject sharp?")
+                            .accessibilityAddTraits(model.peakSubject ? .isSelected : [])
+                            .accessibilityIdentifier("view.peaking.subject")
+                    }
+                }
                 Button("Split") { model.split.toggle() }
                     .chip(pressed: model.split)
                     .accessibilityHint("The compared version left of a line you can drag, the edit right of it")
@@ -37,6 +53,10 @@ struct ViewSheet: View {
             }
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Viewing aids")
+            if model.peaking && model.focusMeasuring {
+                Text("Measuring the focus…").font(.caption).foregroundStyle(Color.fg2)
+                    .accessibilityIdentifier("view.peaking.measuring")
+            }
             Wrap {
                 Text("Compared with").font(.subheadline).foregroundStyle(Color.fg2)
                 Menu {

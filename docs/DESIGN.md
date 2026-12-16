@@ -400,6 +400,56 @@ sample reaching with its own disc, the gather's weights, the low-resolution texe
 the haze's floor, the haze's depth. `DepthRenderTests` runs the renderer's chain (the whole photo, a loupe's tile)
 and an export against the reference.
 
+## Focus peaking
+
+*Added 2026-12-16.* View's Focus peaking marks what is sharp, in yellow over the photo. It is Tonalité's
+(tonality-editor, `crates/engine/src/focus.rs`, docs/history/ROADMAP.md "Focus peaking measures the wrong thing"): on
+the luminance of the file at full resolution, the Laplacian of a box blur two pixels in radius over the standard
+deviation of the unblurred luminance in a 4 × 4 window, then raw / (raw + 1); max-pooled to the size of the screen's
+picture, so a single sharp pixel survives; a byte a pixel; in focus at 0.5 and above. `FocusMeasure` is the reference,
+`Focus.metal` the same arithmetic.
+
+- **Before the edit.** The measure reads the photo as decoded, without its own tone map and before any develop
+  setting, so it is the photo's, not the edit's: made once, the first time peaking is turned on, off the main thread,
+  and kept while the photo is open (`EditorModel`, "Focus peaking"). Off and on again measures nothing. The server
+  makes it with the proxy and keeps it on disk; the phone makes it when asked, because it costs a full-resolution
+  read of the file.
+- **A tile at a time.** The server measures the whole decode in one piece. A 48-megapixel ProRAW whole in half floats
+  is 390 MB before the measure's own work, and what a long task makes and doesn't let go has ended the app before
+  (docs/VIDEO-EDITOR.md, "The crash of 2026-12-15"). So the mask is cut into blocks, each about 2,048 of the photo's pixels a side (`FocusKernel.Plan`); for each, the photo's pixels
+  under it are decoded with the measure's reach around them (3 pixels: the blur's 2 and the Laplacian's 1; the
+  window's 2 is inside that), measured, pooled into the block, and let go before the next (`FocusKernel.measure`,
+  `ImageDecoder.focusMask`). At a time: one tile's picture (34 MB) and three work textures the same size in 32-bit
+  floats (50 MB), whatever the photo's size, each tile in an autorelease pool of its own; the work textures are let go
+  when the mask is done. The windows are cut at the
+  photo's edges, never at a tile's, and a block's edges are the pooled pixels' own, so the mask is the one the whole
+  picture would give (`FocusTests`: tile by tile against the whole, to the byte).
+- **On the screen.** The present pass draws the peaking colour (the web's `PEAK_COLOUR`, decoded to the display's
+  linear light) where the mask is at the threshold, after the clipping marks, so clipping wins, as on the web. The
+  mask goes where the picture went: through the edit's lens correction (`LensKernel`'s remap at the mask's size,
+  no vignetting; every channel by the green's geometry, as the mask layers go), then through the crop's map with the
+  picture. The split's other side, which is the photo before the lens, reads the mask as measured. The loupe has
+  none: it is the detail itself.
+- **Subject.** With the subject's mask made (Masks → ML-assisted masks), Subject weighs the mask by it
+  (`FocusMeasure.weighByMask`, the web's: the product in bytes, the subject's mask read at its nearest pixel), so
+  peaking answers whether the subject is sharp.
+
+The evidence: `focus.energy-128x96` (a scene with a soft ramp, a hard edge, fine texture and a blurred disc, measured
+in twelve tiles against the reference over the whole scene) and `focus.pooled-50x37` (the same pooled where a mask
+pixel covers about two and a half of the scene's).
+
+On this Mac (an Intel MacBook Pro's Radeon Pro 5500M), a 48-megapixel ProRAW (8064 × 6048) to a 1536 × 2048 mask:
+2.8 s in 12 tiles of 2,048 pixels, 3.2 s in 48 tiles of 1,024, 2.8 s in 4 tiles of 4,096; the same mask each way
+(`FocusTests.focusRAW`, with `TONALITE_RAW_SAMPLE`).
+
+Not verified on a phone yet: the time there, and the memory while it runs.
+
+Seen on the simulator (2026-12-16), and open: on an 8-bit JPEG with a bright, smooth sky, the sky's steps from one
+level to the next are marked as sharp (each is a hard edge on a flat surround, which is what the measure looks for); a
+48-megapixel ProRAW's sky stays clean. The arithmetic is the web's, so the web's mask for the same JPEG is to be
+looked at before anything is changed here. And a texture of exactly four pixels' period averages out under the blur
+and scores nothing, on the web as here.
+
 ## The decode, as the server's
 
 The phone decodes with Core Image (`CIRAWFilter`), the server with its own decoder (LibRaw's demosaic and the cameras'

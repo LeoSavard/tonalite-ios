@@ -5,12 +5,15 @@
 #if canImport(Metal)
 import ColorScience
 import CoreGraphics
+import Develop
 import Metal
 
 public final class PresentKernel {
     private let pipeline: MTLComputePipelineState
     /// Bound when no mask is shown: Metal wants every texture the kernel names.
     private let noMask: MTLTexture?
+    /// Bound without focus peaking.
+    private let noFocus: MTLTexture?
 
     public init(gpu: GPU) throws {
         pipeline = try gpu.pipeline("present_linear")
@@ -19,7 +22,16 @@ public final class PresentKernel {
         d.arrayLength = 1
         d.usage = .shaderRead
         noMask = gpu.device.makeTexture(descriptor: d)
+        d.textureType = .type2D
+        noFocus = gpu.device.makeTexture(descriptor: d)
     }
+
+    /// Focus peaking's colour as the kernel writes it: view.wgsl's `PEAK_COLOUR` (`FocusMeasure.colour`), which the
+    /// web writes encoded, here in the display's linear light.
+    static let peakColour: SIMD3<Float> = {
+        let c = SRGB.decode(FocusMeasure.colour)
+        return SIMD3(Float(c.x), Float(c.y), Float(c.z))
+    }()
 
     /// A mask to show over the picture (the masks panel's Show): what it leaves out goes grey and dim. `place` takes
     /// the source's uv to the mask's: offset in xy, scale in zw (the identity, (0, 0, 1, 1), for the whole photo).
@@ -49,12 +61,14 @@ public final class PresentKernel {
 
     /// Encodes the draw. `placement` is where the output goes, in destination pixels; `geometry` takes the output
     /// (0…1) to the source's uv (the crop's map, `Geometry.Frame.toPicture`; the identity shows the whole source);
-    /// `stops` is an exposure gain; `columns`, the destination's columns written (all by default).
+    /// `stops` is an exposure gain; `columns`, the destination's columns written (all by default); `focus`, the focus
+    /// mask over the source (one channel, 0…1) for focus peaking: where it is `FocusMeasure.inFocus` or above the
+    /// peaking colour is drawn, unless a clipping mark is.
     public func encode(
         into commands: MTLCommandBuffer, source: MTLTexture, destination: MTLTexture, placement: CGRect,
         geometry: Matrix3 = .identity, stops: Float = 0, displaySpace: RGBColorSpace = .displayP3,
         background: SIMD3<Float> = SIMD3(0.02, 0.02, 0.02), clip: Clipping = Clipping(), nearest: Bool = false,
-        columns: Range<Float>? = nil, mask: ShownMask? = nil
+        columns: Range<Float>? = nil, mask: ShownMask? = nil, focus: MTLTexture? = nil
     ) {
         guard let encoder = commands.makeComputeCommandEncoder() else { return }
         var matrix = RGBColorSpace.rec2020.conversion(to: displaySpace).metalFloat3x3
@@ -66,12 +80,14 @@ public final class PresentKernel {
             clip: SIMD4(clip.high ? 1 : 0, clip.low ? 1 : 0, clip.highLevel, clip.lowLevel),
             span: SIMD4(columns?.lowerBound ?? 0, columns?.upperBound ?? Float(destination.width), 0, 0),
             mask: mask.map { SIMD4(1, $0.invert ? 1 : 0, Float($0.slice), 0) } ?? .zero,
-            maskPlace: mask?.place ?? SIMD4(0, 0, 1, 1))
+            maskPlace: mask?.place ?? SIMD4(0, 0, 1, 1),
+            peak: SIMD4(Self.peakColour, focus != nil ? Float(FocusMeasure.inFocus) : 0))
         encoder.label = "present"
         encoder.setComputePipelineState(pipeline)
         encoder.setTexture(source, index: 0)
         encoder.setTexture(destination, index: 1)
         encoder.setTexture(mask?.texture ?? noMask, index: 2)
+        encoder.setTexture(focus ?? noFocus, index: 3)
         encoder.setBytes(&matrix, length: matrix.count * MemoryLayout<Float>.stride, index: 0)
         encoder.setBytes(&params, length: MemoryLayout<PresentParams>.stride, index: 1)
         encoder.setBytes(&map, length: map.count * MemoryLayout<Float>.stride, index: 2)
@@ -99,7 +115,7 @@ public struct Clipping: Sendable, Equatable {
     }
 }
 
-/// Mirrors `PresentParams` in Present.metal: float2, float2, float, float, float4 ×5 (16-byte aligned).
+/// Mirrors `PresentParams` in Present.metal: float2, float2, float, float, float4 ×6 (16-byte aligned).
 struct PresentParams {
     var origin: SIMD2<Float>
     var size: SIMD2<Float>
@@ -110,5 +126,6 @@ struct PresentParams {
     var span: SIMD4<Float>
     var mask: SIMD4<Float>
     var maskPlace: SIMD4<Float>
+    var peak: SIMD4<Float>
 }
 #endif
