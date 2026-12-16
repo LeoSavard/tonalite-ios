@@ -42,7 +42,7 @@ public struct MaskTextures {
             out += [
                 SIMD4(Float(l.cone.x), Float(l.cone.y), Float(l.cone.z), Float(l.ev)),
                 SIMD4(Float(l.contrast), Float(l.saturation), Float(l.amount), l.invert ? 1 : 0),
-                SIMD4(Float(l.black), Float(l.white), 0, Float(l.toePivot)),
+                SIMD4(Float(l.black), Float(l.white), Float(l.toeK), Float(l.toePivot)),
                 SIMD4(0, Float(l.shoulderWhite), 0, 0),
                 SIMD4(Float(l.levelsBlack), Float(l.levelsWhite), Float(l.knee), 0),
                 SIMD4(l.uniformity),

@@ -325,6 +325,56 @@ struct StockTests {
         #expect(abs((layers.layers.first??.black ?? 0) - -1.2) < 1e-12)
     }
 
+    /// With a stock, a mask layer has its own steepness (the web's `tone_params(&layer_edit(edit, m), …, stock)` in
+    /// crates/color/src/params/pack.rs, summed by `mask_add` in shaders/develop/masks.wgsl as
+    /// `tone += w * (layer.tone_map - tone)`): the range between the print's black and the white the layer's Whites
+    /// moved, over the range without a stock. Without a stock the steepness is the rendering's own, and no layer's.
+    @Test func aLayersWhitesWithAStockChangesTheSteepness() throws {
+        let model = try #require(try StockFile.parsed(StockFixture.synthetic).model)
+        var r = EditRecipe()
+        r.blacks = -20
+        r.monochrome = Monochrome(film: model.id)
+        var layer = MaskLayer(mask: "brush")
+        layer.whites = 30
+        r.masks = [layer]
+        let global = DevelopParameters(r, asShot: WhitePoint.d65, headroom: 1, isRAW: true, stock: model)
+        let masks = MaskParameters(r, global: global, asShot: WhitePoint.d65, headroom: 1, isRAW: true)
+        let l = try #require(masks.layers.first ?? nil)
+        // The web's arithmetic, written out: Whites +30 is −0.6 EV of white; the black is the stock's, unmoved.
+        let white = global.white - 0.6
+        let pointsBlack = Tone.cameraBlackEV + 0.6
+        let k = Tone.contrastScale * (white - global.black) / (white - pointsBlack)
+        #expect(abs(l.white - -0.6) < 1e-12 && l.black == 0)
+        #expect(abs(l.toeK - (k - global.toeK)) < 1e-12)
+        #expect(l.toeK < -0.01, "a narrower range from white to the stock's black, less steep: \(l.toeK)")
+        #expect(abs(l.toePivot - (Tone.pivot(black: global.black, white: white, k: k) - global.toePivot)) < 1e-12)
+        // Under the mask the steepness is summed by the weight, as the points and the pivot are.
+        let half = masks.mix([0.5]).shape(global)
+        #expect(abs(half.toeK - (global.toeK + 0.5 * l.toeK)) < 1e-12)
+        // At full weight the layer is the edit with its Whites there: the same picture in the shadows, where the
+        // toe is, which the global steepness would not give.
+        var whole = r
+        whole.whites = 30
+        whole.masks = []
+        let edit = DevelopParameters(whole, asShot: WhitePoint.d65, headroom: 1, isRAW: true, stock: model)
+        var kept = masks
+        kept.layers[0]?.toeK = 0
+        for stops in [-6.0, -4, -2.5, -1, -0.25] {
+            let c = RGB(repeating: 0.18 * exp2(stops))
+            let want = Develop.apply(c, edit).x
+            #expect(abs(Develop.apply(c, global, masks: masks.mix([1])).x - want) < 1e-9, "\(stops) stops")
+            // Deeper down the stock's fog holds both to the same black.
+            if stops >= -2.5 {
+                #expect(abs(Develop.apply(c, global, masks: kept.mix([1])).x - want) > 1e-4, "\(stops) stops")
+            }
+        }
+
+        // Without the stock's model nothing moves the steepness.
+        let plain = DevelopParameters(r, asShot: WhitePoint.d65, headroom: 1, isRAW: true)
+        let none = MaskParameters(r, global: plain, asShot: WhitePoint.d65, headroom: 1, isRAW: true)
+        #expect(none.layers.first??.toeK == 0)
+    }
+
     /// The model goes to JSON as the web's `StockModel` does (its `GET /api/stocks/{id}`'s `model`).
     @Test func theModelReadsTheWebsJSON() throws {
         let json = """
