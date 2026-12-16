@@ -144,6 +144,25 @@ sent. The phone (`Capabilities.footageLeft`; `TakesModel.noRoom`) shows the room
 or Send all, larger than it before sending (the message says what is needed and what is left), and asks the
 capabilities again after each send. The owner, 2026-12-15: the space shown somewhere obvious.
 
+**Videos brought in from Photos or Files** (2026-12-16; tonality-editor docs/DEVICES.md, "Footage in Immich";
+docs/TIMELINES-ON-SERVER.md, step 3). `footage` gains `inImmich`, missing from an older server: the server hands a
+video sent as take `imported` (or `imported/…`) to the person's Immich (`POST /api/assets` with their key) rather
+than filing it. The phone (`Server/ImportedFootage.swift`'s `ImportedQueue`, `App/Tonalite/ImportedFootage.swift`):
+
+| Method | Path | What the phone does |
+|---|---|---|
+| POST | `/api/device/footage/immich/check` | `{ sha1: [...] }` → `{ results: [{ sha1, asset }] }`, `asset` null where Immich hasn't it; `404` where the mode is off (`immichHolds` answers nil). Asked first with the whole file's SHA-1 (`SHA1Hasher.hex(file:)`): a video Immich's own app backed up is found and nothing is sent |
+| POST, PATCH | `/api/device/footage/uploads…` | The same resumable uploads as a take's files (`ServerClient.sendFootage`, which `FootageQueue` uses too): take `imported`, the day the movie was made (its own creation date, else its file's), its file name cleaned to `FootagePath`'s rules (`IMG 1234.MOV` → `IMG-1234.MOV`; a name another file of that day has on the server becomes `<name>-<first 8 of its key>`). With the mode on, the last `PATCH` answers `immich: { state, asset, key, message }`, `state` `sending`, `sent` or `failed` |
+| GET | `/api/device/footage/uploads/{id}` | While `sending` (or `failed`, which the server tries again when asked): asked every two seconds for up to a minute, then on the next send |
+| GET | `/api/device/footage/take?day&take=imported` | Without Immich: the video filed at `<day's folders>/imported/<name>`, checked by its size in the day's listing |
+
+Its key on the server is its content's (`ClipKey`), the key a timeline names it by. Free up space for it only once
+the server holds it (`sent` in Immich, found there by its SHA-1, or filed and checked), and only where the server's
+video library opens it (the `library` grant): its preview is brought in first (`ServerClips.open`), every timeline that
+uses it moves to the preview, the phone's edit goes to the server's clip, then the phone's copy is removed.
+Checked against the owner's server 2026-12-16 (read only): `footage.inImmich` false there and the check answering
+`404` ("This server doesn't send footage to Immich"), so a video brought in is filed in `imported/`; nothing was sent.
+
 `GET /api/device/capabilities` gains `video`, missing from a server older than #46 and `null` on a server built
 without module `video`:
 
@@ -210,7 +229,8 @@ For a clip of a take the server has (every file of it checked, `TakesModel.onSer
    them, and the job's destination is kept in the defaults so a relaunched app still files it. A notification says it
    is back. It lands in the timelines' Exports as `<clip>-server-<time>.mp4`, listed with the phone's own exports.
 
-A film brought in from Photos or Files isn't on the server: it stays on the phone, or is sent first as footage.
+A film brought in from Photos or Files isn't on the server until it is sent, as footage (`ImportedFootage`, under
+"Capabilities" above); a render then names it by its key.
 
 **The translation** (`Server/EditTranslation.swift`): `ServerEdit` keeps the server's edit as a JSON tree, reads
 the phone's recipe out of it as the web's sliders read it (`edit-view.ts`: Whites from `tone.whiteEv` about 3.63,
@@ -263,7 +283,8 @@ When `video.timelines` is true and every clip of the project is on the server (e
 lists), `VideoEditor`'s Export can offer *Export on your server*:
 
 1. Find each clip's key on the server (`GET …/clips?day&take`, as for a render), and write the project with those
-   keys. A clip only on the phone (from Photos or Files) has to be sent first, as footage.
+   keys. A clip only on the phone (from Photos or Files) is sent first, as footage (`ImportedFootage`; Export on your
+   server's "Send it to your server").
 2. `POST …/timelines/export` with the project and each clip's edit (`ClipEdit`, translated as for a render). The
    server fits each clip into the project's frame at its rate with black around it, as `StorylineComposition` does,
    and keeps each clip's sound with its frames; a clip without sound, or muted, is silence.

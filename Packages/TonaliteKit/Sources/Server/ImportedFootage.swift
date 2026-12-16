@@ -105,12 +105,14 @@ public actor ImportedQueue {
         FootagePath.cleaned((key as NSString).lastPathComponent)
     }
 
-    /// Adds the video at `key`, made on `day`, unless it is queued already or isn't there. True when added.
+    /// Adds the video at `key`, made on `day`, unless it is queued already or isn't there. True when added. A video
+    /// freed from the phone whose name is taken again by another brought in since is queued afresh.
     @discardableResult
     public func add(key: String, day: String) -> Bool {
-        guard !entries.contains(where: { $0.key == key }), FootagePath.isDay(day) else { return false }
         let url = root.appendingPathComponent(key)
-        guard FileManager.default.fileExists(atPath: url.path) else { return false }
+        guard FootagePath.isDay(day), FileManager.default.fileExists(atPath: url.path) else { return false }
+        if entries.contains(where: { $0.key == key && $0.freed }) { entries.removeAll { $0.key == key } }
+        guard !entries.contains(where: { $0.key == key }) else { return false }
         entries.append(Entry(key: key, day: day, name: Self.name(forKey: key), size: Self.size(of: url)))
         save()
         return true

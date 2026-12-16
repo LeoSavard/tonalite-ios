@@ -8,8 +8,8 @@
 //   phone's own develop never being sent (the server develops its own from the mosaic, Takes' Send having sent it);
 // - a video from Photos or Files by its content, the key the server's video library gives it (`ClipKey`);
 // - your server's clip opened here by its key.
-// What isn't there says why and what to do: send the take, develop it there, or (for now) that videos brought in from
-// Photos or Files can't go to your server yet. With every clip there, the timeline goes in the server's terms
+// What isn't there says why and what to do: send the take, develop it there, or send a video brought in from Photos
+// or Files (ImportedFootage.swift). With every clip there, the timeline goes in the server's terms
 // (`ServerTimeline`), each clip with its own edit, and the film comes back into the timeline's Exports (ServerJobs).
 
 import Cut
@@ -35,17 +35,20 @@ final class TimelineOnServer {
         case takeNotSent(take: String)
         /// Its take is there, but not developed there at this size.
         case notDeveloped(take: String, size: DevelopSizeOnServer)
-        /// A video from Photos or Files, which can't go to the server yet.
-        case video
+        /// A video from Photos or Files the server hasn't got: sent from here (ImportedFootage), by its phone's key.
+        case video(key: String)
         /// The file isn't on this iPhone (removed, or a timeline from elsewhere).
         case notHere
         case failed(String)
 
-        var sentence: String {
+        @MainActor var sentence: String {
             switch self {
             case .takeNotSent: "Its take isn’t on your server yet: send it from Takes."
             case .notDeveloped(_, let size): "Your server has its take but hasn’t developed it at \(size.rawValue) size yet."
-            case .video: "Videos brought in from Photos or Files can’t go to your server yet (docs/TIMELINES-ON-SERVER.md, step 3)."
+            case .video(let key):
+                ImportedFootage.shared.onServer(key)
+                    ? "Sent to your server, which hasn’t read it into its video library yet: Look again in a moment."
+                    : ImportedFootage.shared.line(for: key)
             case .notHere: "Its file isn’t on this iPhone."
             case .failed(let why): why
             }
@@ -114,7 +117,7 @@ final class TimelineOnServer {
                     _ = try await client.clip(server: server, token: token, key: k)
                     clips[i].serverKey = k
                 } catch ServerError.refused(404, _) {
-                    clips[i].problem = .video
+                    clips[i].problem = .video(key: key)
                 } catch {
                     clips[i].problem = .failed(ServerError.librarySentence(error))
                 }
@@ -200,14 +203,28 @@ struct ServerExportSheet: View {
                         Text(why).foregroundStyle(Color.warning)
                     case .checked:
                         ForEach(onServer.clips) { c in
-                            VStack(alignment: .leading, spacing: 2) {
-                                Label(c.name, systemImage: c.serverKey == nil ? "exclamationmark.circle" : "checkmark.circle")
-                                    .foregroundStyle(c.serverKey == nil ? Color.warning : Color.fg)
-                                Text(c.problem?.sentence ?? "On your server.")
-                                    .font(.caption).foregroundStyle(Color.fg2)
+                            VStack(alignment: .leading, spacing: 6) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Label(c.name, systemImage: c.serverKey == nil ? "exclamationmark.circle" : "checkmark.circle")
+                                        .foregroundStyle(c.serverKey == nil ? Color.warning : Color.fg)
+                                    Text(c.problem?.sentence ?? "On your server.")
+                                        .font(.caption).foregroundStyle(Color.fg2)
+                                }
+                                .accessibilityElement(children: .combine)
+                                .accessibilityIdentifier("serverExport.clip")
+                                if case .video(let key)? = c.problem, !ImportedFootage.shared.onServer(key) {
+                                    let busy = ImportedFootage.shared.standing(key) != .phone
+                                    Button(busy ? "Being sent…" : "Send it to your server") {
+                                        Task {
+                                            await ImportedFootage.shared.send([key], asked: true)
+                                            await onServer.check(model.project)
+                                        }
+                                    }
+                                    .disabled(busy || ImportedFootage.shared.sending)
+                                    .font(.caption.weight(.semibold))
+                                    .accessibilityIdentifier("serverExport.sendVideo")
+                                }
                             }
-                            .accessibilityElement(children: .combine)
-                            .accessibilityIdentifier("serverExport.clip")
                         }
                     }
                 } footer: {

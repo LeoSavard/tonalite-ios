@@ -62,7 +62,11 @@ final class Conditions {
             Task { @MainActor in
                 let became = wifi && !Conditions.shared.onWiFi
                 (Conditions.shared.onWiFi, Conditions.shared.online) = (wifi, online)
-                if became { await TakesModel.shared.sendIfAllowed() }
+                if became {
+                    await TakesModel.shared.sendIfAllowed()
+                    // A shared timeline's videos from Photos or Files waiting to go (ImportedFootage.swift).
+                    await ImportedFootage.shared.sendIfAllowed()
+                }
             }
         }
         monitor.start(queue: DispatchQueue(label: "com.leosavard.tonalite.network"))

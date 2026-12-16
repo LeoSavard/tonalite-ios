@@ -421,6 +421,11 @@ extension Requests {
         // Nothing more to send.
         try await queue.run(client: ServerClient(session: session), server: server, token: token, inImmich: false)
         #expect(FootageServer.lock.withLock { FootageServer.requests.count } == requests.count)
+        // Another video brought in later under the freed one's name is queued afresh.
+        try Data("another video".utf8).write(to: v.url)
+        #expect(await queue.add(key: v.key, day: "2026-12-15"))
+        #expect(await queue.entry(v.key)?.held == nil)
+        #expect(await queue.marks()[v.key] == .phone)
     }
 
     @Test func anImportedVideoIsNeverFreedBeforeTheServerHasIt() async throws {
