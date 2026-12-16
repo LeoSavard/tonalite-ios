@@ -417,4 +417,18 @@ struct MasksTests {
         let fileLayers = MaskParameters(r, global: file, asShot: WhitePoint.d50, headroom: 1, isRAW: false)
         #expect(file.levelsWhite + (fileLayers.layers[0]?.levelsWhite ?? 0) == 1)
     }
+
+    @Test("A colour range kept to skin selects only where the skin mask is, and nothing without it")
+    func colourRangeOnSkin() {
+        var layer = MaskLayer.new(.color)
+        layer.color?.within = "skin"
+        // A skin tone everywhere; the skin mask is the left half.
+        let skin = SIMD3(0.40, 0.25, 0.17)
+        let mask = ModelMask(width: 2, height: 1, values: [255, 0])
+        let on = MaskRaster.render(layer, width: 8, height: 1, colour: { _, _ in skin }, model: mask)
+        let anywhere = MaskRaster.render(MaskLayer.new(.color), width: 8, height: 1, colour: { _, _ in skin })
+        #expect(anywhere[0] > 0.5 && on[0] == anywhere[0] && on[7] == 0)
+        #expect(MaskRaster.render(layer, width: 8, height: 1, colour: { _, _ in skin }).allSatisfy { $0 == 0 })
+    }
 }
+

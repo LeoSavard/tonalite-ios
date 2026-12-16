@@ -615,6 +615,50 @@ public enum EvidenceCatalog {
     public static let masksModelLayers = MaskParameters(
         masksModelRecipe, global: masksModelRAW, asShot: WhitePoint.d50, headroom: 1, isRAW: true, models: ["subject"])
 
+    /// A colour range kept to skin ("On skin", `ColorRange.within`; Masks.metal's kind 3 times the model's mask),
+    /// the skin mask at another size, with a stroke painted over it, against MaskRaster and Develop.apply.
+    public static let masksSkin = EvidenceCase(
+        name: "masks.color-skin-128x96",
+        count: 12288, seed: 0x3A5C_1218, inputScale: 1,
+        reference: { $0 },
+        outputSpace: .rec2020, maxMeanDeltaE: 0.05, maxP99DeltaE: 0.3,
+        width: 128, imageReference: { input in
+            let scene = masksScene(input, width: 128)
+            let (w, h) = (128, 96)
+            let colour = { (x: Int, y: Int) -> RGB in
+                let i = 3 * (y * w + x)
+                return masksSkinRAW.whiteBalance * SIMD3(Double(scene[i]), Double(scene[i + 1]), Double(scene[i + 2]))
+            }
+            let raster = MaskRaster.render(masksSkinRecipe.masks[0], width: w, height: h, colour: colour, model: masksModelMask)
+            var out = [SIMD3<Double>](repeating: .zero, count: w * h)
+            for y in 0..<h {
+                for x in 0..<w {
+                    let uv = SIMD2((Double(x) + 0.5) / Double(w), (Double(y) + 0.5) / Double(h))
+                    let i = 3 * (y * w + x)
+                    out[y * w + x] = Develop.apply(
+                        SIMD3(Double(scene[i]), Double(scene[i + 1]), Double(scene[i + 2])), masksSkinRAW,
+                        masks: masksSkinLayers.mix([MaskRaster.sample(raster, width: w, height: h, at: uv)]))
+                }
+            }
+            return out
+        })
+
+    public static let masksSkinRecipe: EditRecipe = {
+        var r = EditRecipe()
+        var c = MaskLayer.new(.color)
+        c.exposure = 0.6
+        c.tint = -30
+        c.color?.within = "skin"
+        c.color?.uniformityHue = 40
+        c.strokes = [Stroke(erase: false, radius: 0.05, feather: 0.3, flow: 0.7, points: [[0.1, 0.2], [0.25, 0.3]])]
+        r.masks = [c]
+        return r
+    }()
+
+    public static let masksSkinRAW = DevelopParameters(masksSkinRecipe, asShot: WhitePoint.d50, headroom: 1, isRAW: true)
+    public static let masksSkinLayers = MaskParameters(
+        masksSkinRecipe, global: masksSkinRAW, asShot: WhitePoint.d50, headroom: 1, isRAW: true, models: ["skin"])
+
     /// A depth layer's band of distance (Masks.metal's kind 4 with a band, `MaskRange`): the photo's depth map as
     /// its mask (`ModelMask(depth:)`, from a map of another size), the band given far end first, with a stroke erased
     /// from it, against MaskRaster and Develop.apply.
@@ -1127,7 +1171,7 @@ public enum EvidenceCatalog {
         rec2020ToDisplayP3, present, decodeSRGB, develop, developHDR, developFile, developMixerAfter, developRegion, developRegionWide,
         skyEdge, skyEdgeWide, developFilm, developMono, developMonoDeveloped, developStock, developStockMask, developAdjacency,
         developAdjacencyWide,
-        detailDenoise, detailSharpen, detailBoth, lensRemap, lensDefringe, retouch, masks, masksEdge, masksModel, masksDepth, masksLens,
+        detailDenoise, detailSharpen, detailBoth, lensRemap, lensDefringe, retouch, masks, masksEdge, masksModel, masksDepth, masksSkin, masksLens,
         masksTone, masksToneFile, depthWhole, depthTile, depthFocus,
     ]
 

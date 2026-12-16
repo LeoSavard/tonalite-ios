@@ -401,3 +401,17 @@ private let serversEdit = """
     #expect(back.tree["masks"]?.array?[1]["range"] == nil)
     #expect(try ServerEdit.decoded(back.json()).recipe.masks == r.masks)
 }
+
+/// A colour range kept to skin: the server's `within`, both ways.
+@Test func aColourRangeOnSkinGoesBothWays() throws {
+    let e = try ServerEdit.decoded(Data("""
+    {"processVersion":12,"masks":[{"mask":"color","invert":false,"amount":100,"exposure":0.4,"contrast":0,"saturation":0,
+     "temperature":0,"tint":0,"color":{"hue":50,"width":40,"saturation":[8,60],"feather":10,"within":"skin"}}]}
+    """.utf8))
+    #expect(e.recipe.masks[0].color?.within == "skin")
+    var r = e.recipe
+    r.masks[0].color?.within = nil
+    #expect(ServerEdit(r, over: e).tree["masks"]?.array?[0]["color"]?["within"] == nil)
+    r.masks[0].color?.within = "skin"
+    #expect(try ServerEdit.decoded(ServerEdit(r).json()).recipe.masks == r.masks)
+}

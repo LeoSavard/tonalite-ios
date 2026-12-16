@@ -358,6 +358,21 @@ struct MasksPanel: View {
             ToneSlider(
                 label: "Softness", accessibilityName: "Range softness", value: Binding(get: { c.feather }, set: set { $0.feather = $1 }),
                 range: 1...40, defaultValue: 10, format: { "\(Int($0.rounded()))" }, onCommit: model.commit)
+            // The web's "Where: Anywhere / On skin", as one chip: tapped again it is Anywhere (the phone's rule).
+            if model.modelMaskNames.contains("skin") {
+                let on = c.within == "skin"
+                Wrap {
+                    Button("On skin") {
+                        model.setMask(i) { $0.color?.within = on ? nil : "skin" }
+                        model.commit()
+                    }
+                    .chip(pressed: on)
+                    .accessibilityAddTraits(on ? .isSelected : [])
+                    .accessibilityIdentifier("mask.onSkin")
+                }
+                .padding(.top, 4)
+                Caption(text: "On skin keeps the range to people.")
+            }
             SectionLabel(text: "Uniformity")
             ToneSlider(
                 label: "Hue", accessibilityName: "Uniformity hue",

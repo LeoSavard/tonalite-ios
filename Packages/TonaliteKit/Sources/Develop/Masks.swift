@@ -119,6 +119,13 @@ public struct MaskLayer: Codable, Sendable, Hashable {
         renders || (Self.modelNames.contains(mask) && models.contains(mask))
     }
 
+    /// The model's mask this layer needs from the photo, apart from depth (the photo's own map): a layer on one, or a
+    /// colour range kept to one (`ColorRange.within`).
+    public var modelMask: String? {
+        if mask == Self.colorKind { return color?.within }
+        return mask != "depth" && Self.modelNames.contains(mask) ? mask : nil
+    }
+
     /// "Brush", "Not linear gradient", … as the web names a layer (`MasksPanel`'s `label`), less the number.
     public var kindLabel: String {
         switch mask {
@@ -557,6 +564,9 @@ public struct ColorRange: Codable, Sendable, Hashable {
     /// 0…100: how far the hue, and the saturation, of what the range selects are pulled toward its centre.
     public var uniformityHue = 0.0
     public var uniformitySaturation = 0.0
+    /// Only within this model's mask (`skin`: "On skin", for people); nil is anywhere. The selection is multiplied by
+    /// that mask; without it the layer selects nothing, as a layer on a model's mask weighs nothing without it.
+    public var within: String?
 
     /// Below this OKLab lightness (about 0.8 % linear) a pixel's hue is mostly noise: it is not selected.
     static let dark = 0.2
@@ -571,6 +581,7 @@ public struct ColorRange: Codable, Sendable, Hashable {
         feather = try c.decodeIfPresent(Double.self, forKey: .feather) ?? 10
         uniformityHue = try c.decodeIfPresent(Double.self, forKey: .uniformityHue) ?? 0
         uniformitySaturation = try c.decodeIfPresent(Double.self, forKey: .uniformitySaturation) ?? 0
+        within = try c.decodeIfPresent(String.self, forKey: .within)
     }
 
     /// OKLab lightness, chroma and hue (degrees, 0…360) of linear Rec. 2020 light, through linear sRGB clipped at 0 as
@@ -662,6 +673,10 @@ public enum MaskRaster {
                     b = MaskGradient.weight(shape, at: q)
                 } else if layer.mask == MaskLayer.colorKind, let range = layer.color, let colour {
                     b = range.weight(ColorRange.lch(colour(x, y)))
+                    // Kept to a model's mask (skin), read where it was made, before the lens.
+                    if range.within != nil {
+                        b *= model.map { min(max($0.sample(at: SIMD2(q.x / Double(width), q.y / Double(height))), 0), 1) } ?? 0
+                    }
                 } else if onModel, let model {
                     b = min(max(model.sample(at: SIMD2(q.x / Double(width), q.y / Double(height))), 0), 1)
                     if let range = layer.range { b = range.weight(b) }

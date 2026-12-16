@@ -291,6 +291,7 @@ public struct ServerEdit: Codable, Equatable, Sendable {
             ])
             range["uniformityHue"] = c.uniformityHue == 0 ? nil : .number(c.uniformityHue)
             range["uniformitySaturation"] = c.uniformitySaturation == 0 ? nil : .number(c.uniformitySaturation)
+            range["within"] = c.within.map { .string($0) }
             o["color"] = .object(range)
         } else {
             o["color"] = nil
@@ -376,6 +377,7 @@ public struct ServerEdit: Codable, Equatable, Sendable {
             range.feather = c["feather"]?.number ?? 10
             range.uniformityHue = c["uniformityHue"]?.number ?? 0
             range.uniformitySaturation = c["uniformitySaturation"]?.number ?? 0
+            range.within = c["within"]?.string
             m.color = range
         }
         m.strokes = (v["strokes"]?.array ?? []).map { s in

@@ -12,7 +12,7 @@ struct MaskRasterParams {
     uint kind;          // 0 none (a brush), 1 a linear gradient, 2 a radial one, 3 a colour range, 4 a model's mask
     uint slice;         // the layer, in the array
     uint strokes;
-    uint unused;
+    uint within;        // colour: 1 when kept to the model's mask bound (skin), 2 when kept to one the photo hasn't
     float4 a;           // linear: from, to; radial: the centre (target pixels)
     float4 b;           // radial: the two semi-axes as vectors
     float4 shape;       // radial: inner; colour: hue (degrees), half width, feather, unused; a model's: its band
@@ -121,6 +121,13 @@ kernel void mask_layer(
                 }
             }
             b = colourWeight(p, columns(p.toSRGB) * (sum / float(k * k)));
+        }
+        // Kept to a model's mask (`ColorRange.within`): multiplied by it, read where it was made, before the lens.
+        if (p.within == 1) {
+            constexpr sampler bilinear(filter::linear, address::clamp_to_edge, coord::normalized);
+            b *= saturate(model.sample(bilinear, q / float2(size)).r);
+        } else if (p.within == 2) {
+            b = 0.0f;  // kept to a mask the photo hasn't
         }
     } else if (p.kind == 4) {
         // `ModelMask.sample`: bilinear between its texels' centres, clamped to the edge.

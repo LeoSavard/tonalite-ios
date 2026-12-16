@@ -105,7 +105,7 @@ public final class MaskKernel {
         var kind: UInt32 = 0
         var slice: UInt32 = 0
         var strokes: UInt32 = 0
-        var unused: UInt32 = 0
+        var within: UInt32 = 0
         var a = SIMD4<Float>.zero
         var b = SIMD4<Float>.zero
         var shape = SIMD4<Float>.zero
@@ -172,7 +172,10 @@ public final class MaskKernel {
                 p.lens = SIMD4(Float(lens.rScale), 1, 0, 0)
             }
             let model = layer.renders(models: named) && !layer.renders ? models[layer.mask] : nil
-            encoder.setTexture(model ?? noModel, index: 2)
+            // A colour range kept to a model's mask (skin) reads that one; without it, nothing is selected.
+            let within = layer.mask == MaskLayer.colorKind ? layer.color?.within : nil
+            encoder.setTexture(model ?? within.flatMap { models[$0] } ?? noModel, index: 2)
+            if let within { p.within = models[within] != nil ? 1 : 2 }
             if model != nil {
                 p.kind = 4
                 // A band of the model's mask (a depth layer's distance): low, high, feather, and 1 for "applied".

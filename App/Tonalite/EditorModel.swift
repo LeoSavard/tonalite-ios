@@ -427,8 +427,8 @@ final class EditorModel {
     private var modelMasks: [String: ModelMask] = [:]
     private var modelMaskTask: Task<Void, Never>?
 
-    /// The edit has a layer on a model's mask (depth is the photo's own map: `usesDepth`).
-    var usesModelMasks: Bool { recipe.masks.contains { $0.mask != "depth" && MaskLayer.modelNames.contains($0.mask) } }
+    /// The edit has a layer on a model's mask, or a colour range kept to one (depth is the photo's own map: `usesDepth`).
+    var usesModelMasks: Bool { recipe.masks.contains { $0.modelMask != nil } }
 
     /// The names the Add row offers, in the web's order.
     var modelMaskNames: [String] {
