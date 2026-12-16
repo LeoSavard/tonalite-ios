@@ -43,6 +43,19 @@ final class YourServer {
         if case .ready(let capabilities) = state { return capabilities.device.grants.contains(libraryGrant) }
         return false
     }
+
+    /// The server has clips, and lets this device browse and edit them (ServerVideos.swift).
+    var hasVideoLibrary: Bool {
+        if case .ready(let capabilities) = state { return capabilities.hasVideoLibrary }
+        return false
+    }
+
+    /// The server has clips, but this device hasn't the `library` grant: its Settings → Devices gives it.
+    var videoLibraryNeedsGrant: Bool {
+        if case .ready(let capabilities) = state { return capabilities.video != nil && !capabilities.hasVideoLibrary }
+        return false
+    }
+
     /// A link opened from the editor's QR code, waiting for the person to say yes: a link never pairs on its own.
     var offered: PairLink?
 

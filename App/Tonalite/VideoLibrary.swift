@@ -3,7 +3,8 @@
 // The phone's videos (docs/VIDEO-EDITOR.md): the timelines (the web NLE's projects, Cut's Project), the clips they
 // can use (what the phone developed of its takes, and videos brought in from Photos or Files), and each clip's own
 // edit (Cut's ClipEdit, made in the clip editor and applied in every timeline). One for the app, shared by the
-// Videos page, the timeline and the clip editor. The web editor keeps its footage on the server; this is the phone's.
+// Videos page, the timeline and the clip editor. The web editor keeps its footage on the server; this is the phone's,
+// with the clips of your server opened here on their previews (ServerVideos.swift), whose edits are the server's.
 
 import AVFoundation
 import CoreTransferable
@@ -14,6 +15,7 @@ import Export
 import History
 import PhotosUI
 import Render
+import Server
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -28,6 +30,8 @@ struct Footage: Identifiable, Equatable {
     let date: Date
     /// Brought in from Photos or Files, rather than developed from a take.
     var imported: Bool { key.hasPrefix(VideoLibrary.importedFolder + "/") }
+    /// A clip of your server, here as its preview (ServerVideos.swift): its edit is kept there.
+    var onServer: Bool { ServerClips.isServer(key) }
     var id: String { key }
 }
 
@@ -89,6 +93,8 @@ final class VideoLibrary {
     func clip(_ key: String) -> Footage? { footage.first { $0.key == key } }
     func project(_ id: String) -> Project? { projects.first { $0.id == id } }
     func edit(_ key: String) -> ClipEdit { readEdits(); return edits[key] ?? ClipEdit() }
+    /// Quarter turns clockwise for the clips whose files don't say their own (your server's previews).
+    var turns: [String: Int] { ServerClips.shared.turns }
 
     /// The timelines that use a clip.
     func uses(_ key: String) -> [Project] { projects.filter { $0.items.contains { $0.key == key } } }
@@ -147,16 +153,18 @@ final class VideoLibrary {
     /// Each graded clip takes its still's edit as it now is (made in the photo editor since).
     func refreshGrades() {
         guard let photoEdits = try? EditStore.standard() else { return }
-        var changed = false
+        var changed: [String] = []
         for (key, e) in edits {
-            guard let from = e.gradeFrom, let edit = try? photoEdits.load(from) else { continue }
+            // A grade your server holds (`server:`, `server-grade:`) has no still on the phone to follow.
+            guard let from = e.gradeFrom, !from.hasPrefix("server"), let edit = try? photoEdits.load(from) else { continue }
             let grade: EditRecipe? = edit.current == EditRecipe() ? nil : edit.current
             if e.grade != grade {
                 edits[key]?.grade = grade
-                changed = true
+                changed.append(key)
             }
         }
-        if changed { try? editStore.save(edits) }
+        if !changed.isEmpty { try? editStore.save(edits) }
+        for key in changed where ServerClips.isServer(key) { ServerClips.shared.changed(key) }
     }
 
     /// The clips: what the phone developed of its takes, and the videos brought in, the newest first.
@@ -192,7 +200,8 @@ final class VideoLibrary {
             guard let d = try? await AVURLAsset(url: url).load(.duration).seconds, d > 0 else { continue }
             list.append(Footage(key: key, url: url, name: Self.name(key: key), duration: d, date: date))
         }
-        footage = list
+        // Your server's clips opened here, among the phone's own by when they were opened.
+        footage = (list + ServerClips.shared.footage).sorted { $0.date > $1.date }
     }
 
     /// A clip's name: a take's, and when its run began (`run-20261213-105028-camera` → 13 Dec, 10:50:28); a video
@@ -240,7 +249,16 @@ final class VideoLibrary {
     // MARK: Clips
 
     func setEdit(_ key: String, _ edit: ClipEdit) {
+        adopt(key, edit)
+        // A clip of your server: its edit goes back there (ServerVideos.swift).
+        if ServerClips.isServer(key) { ServerClips.shared.changed(key) }
+    }
+
+    /// An edit kept on the phone as it is: a change made here goes through `setEdit`; your server's own edit of its
+    /// clip, read from it, comes here.
+    func adopt(_ key: String, _ edit: ClipEdit) {
         readEdits()
+        guard edits[key] != edit, !(edits[key] == nil && edit.isEmpty) else { return }
         edits[key] = edit
         do { try editStore.save(edits) } catch { problem = "The clip's edit could not be saved." }
     }
@@ -300,6 +318,12 @@ final class VideoLibrary {
     func deleteImported(_ key: String) {
         guard let clip = clip(key), clip.imported else { return }
         try? FileManager.default.removeItem(at: clip.url)
+        forget(key)
+    }
+
+    /// A clip no longer on the phone: out of the list, its edit here, and the timelines that use it.
+    func forget(_ key: String) {
+        readEdits()
         footage.removeAll { $0.key == key }
         edits[key] = nil
         try? editStore.save(edits)
@@ -324,10 +348,22 @@ final class VideoLibrary {
             generator.requestedTimeToleranceAfter = .zero
             let (frame, _) = try await generator.image(at: CMTime(seconds: time, preferredTimescale: 600))
             let hlg = CGColorSpace(name: CGColorSpace.itur_2100_HLG)!
-            try CIContext().writeHEIF10Representation(of: CIImage(cgImage: frame), to: still, colorSpace: hlg)
+            // Turned as the clip is shown, where its file doesn't say (the grade's crop is of the turned picture).
+            var picture = CIImage(cgImage: frame)
+            switch (turns[key] ?? 0) % 4 {
+            case 1: picture = picture.oriented(.right)
+            case 2: picture = picture.oriented(.down)
+            case 3: picture = picture.oriented(.left)
+            default: break
+            }
+            try CIContext().writeHEIF10Representation(of: picture, to: still, colorSpace: hlg)
             guard let shared = RecentStore.shared.sharedDirectory else { return nil }
             let received = try ReceivedFiles.receive(still, into: shared)
             var e = edit(key)
+            // A grade your server holds without a still: the phone's still starts from it, so the grade goes on.
+            if e.gradeFrom == ServerClipDocument.ownGrade, let grade = e.grade {
+                try? EditStore.standard().save(PhotoEdit(history: History(current: grade)), for: received.key)
+            }
             e.gradeFrom = received.key
             setEdit(key, e)
             return still
@@ -347,7 +383,8 @@ final class VideoLibrary {
         generator.maximumSize = CGSize(width: 360, height: 360)
         guard let (frame, _) = try? await generator.image(at: CMTime(seconds: min(1, clip.duration / 2), preferredTimescale: 600))
         else { return nil }
-        let image = UIImage(cgImage: frame)
+        let turned: [UIImage.Orientation] = [.up, .right, .down, .left]
+        let image = UIImage(cgImage: frame, scale: 1, orientation: turned[(turns[clip.key] ?? 0) % 4])
         thumbnails[clip.key] = image
         return image
     }

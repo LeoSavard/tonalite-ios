@@ -3,8 +3,9 @@
 // A clip on its own (docs/VIDEO-EDITOR.md, "A clip's own edit"; the owner, 2026-12-13: "a way to go into a video and
 // edit it separately from the timeline, audio levels, stabilisation, colour grading, etc. and the changes must be
 // applied in the timeline"): its grade (a still of it edited in the photo editor), its sound's level, and its
-// steadying. Kept as Cut's ClipEdit by the clip's key, and applied wherever the clip is used. The web editor has no
-// such page yet: this is the phone's.
+// steadying. Kept as Cut's ClipEdit by the clip's key, and applied wherever the clip is used. For a clip of your
+// server, opened on its preview (ServerVideos.swift), this is the web's clip page
+// (tonality-editor, web/src/routes/videos/[key]/+page.svelte): the edit is read from the server and saved back there.
 
 import AVFoundation
 import AVKit
@@ -38,6 +39,8 @@ final class ClipModel {
 
     func load() async {
         await library.load()
+        // A clip of your server: its edit as the server now holds it.
+        if ServerClips.isServer(key) { await ServerClips.shared.refresh(key) }
         level = edit.volumeDB
         await show()
     }
@@ -50,7 +53,7 @@ final class ClipModel {
         p.add(key: key, duration: clip.duration)
         do {
             await library.provideGradeFiles(p)
-            let s = try await StorylineComposition.make(p, clips: library.clips, edits: library.edits, scale: 0.5)
+            let s = try await StorylineComposition.make(p, clips: library.clips, edits: library.edits, turns: library.turns, scale: 0.5)
             player.replaceCurrentItem(with: s.playerItem())
             await player.seek(to: CMTime(seconds: at, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
             // `-steady.play YES` (the test on the phone): the clip plays as soon as it is shown.
@@ -146,6 +149,14 @@ final class ClipModel {
         }
     }
 
+    /// The clip's edit read again from your server (its still was edited there in the photo editor), then shown.
+    func refreshFromServer() async {
+        guard ServerClips.isServer(key) else { return }
+        await ServerClips.shared.refresh(key)
+        level = edit.volumeDB
+        await show()
+    }
+
     func gradeStill() async -> URL? {
         player.pause()
         return await library.gradeStill(key, at: playhead)
@@ -156,15 +167,20 @@ struct ClipEditorView: View {
     let key: String
     /// Opens a still in the photo editor (Home's `openFile`).
     let edit: (URL) -> Void
+    /// Opens a photo of your server in the photo editor (Home's `openServer`): a server clip's still.
+    let openServer: (String, String) -> Void
     @State private var model: ClipModel
     @State private var library = VideoLibrary.shared
     @State private var jobs = ServerJobs.shared
+    @State private var serverClips = ServerClips.shared
     @State private var deleting = false
+    @State private var removing = false
     @Environment(\.dismiss) private var dismiss
 
-    init(key: String, edit: @escaping (URL) -> Void) {
+    init(key: String, edit: @escaping (URL) -> Void, openServer: @escaping (String, String) -> Void) {
         self.key = key
         self.edit = edit
+        self.openServer = openServer
         _model = State(initialValue: ClipModel(key: key))
     }
 
@@ -190,7 +206,7 @@ struct ClipEditorView: View {
                 grade
                 sound
                 steady
-                server
+                if ServerClips.isServer(key) { onYourServer } else { server }
             }
             .padding(16)
         }
@@ -205,6 +221,23 @@ struct ClipEditorView: View {
                     } label: { Label("Clip", systemImage: "ellipsis.circle") }
                 }
             }
+            if model.clip?.onServer == true {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Button("Remove from this iPhone", systemImage: "minus.circle", role: .destructive) { removing = true }
+                    } label: { Label("Clip", systemImage: "ellipsis.circle") }
+                    .accessibilityIdentifier("clip.menu")
+                }
+            }
+        }
+        .confirmationDialog("Remove this clip’s preview from this iPhone?", isPresented: $removing, titleVisibility: .visible) {
+            Button("Remove from this iPhone", role: .destructive) {
+                model.player.pause()
+                serverClips.remove(key)
+                dismiss()
+            }
+        } message: {
+            Text("It is taken out of every timeline here that uses it. The clip and its edit stay on your server.")
         }
         .confirmationDialog("Delete this video from the phone?", isPresented: $deleting, titleVisibility: .visible) {
             Button("Delete the video", role: .destructive) {
@@ -219,7 +252,11 @@ struct ClipEditorView: View {
             Button("OK", role: .cancel) {}
         } message: { Text(library.problem ?? "") }
         .task { await model.load() }
-        .onAppear { library.refreshGrades(); Task { await model.show() } }
+        .onAppear {
+            library.refreshGrades()
+            // Back from the photo editor: a server's still was edited there, a phone's here.
+            Task { if serverClips.still(key) != nil { await model.refreshFromServer() } else { await model.show() } }
+        }
         .onDisappear { model.player.pause() }
     }
 
@@ -232,10 +269,18 @@ struct ClipEditorView: View {
             heading("Grade")
             HStack {
                 Button {
-                    Task { if let still = await model.gradeStill() { edit(still) } }
+                    // Graded on a still your server keeps: that photo, in the photo editor (library mode).
+                    if let still = serverClips.still(key) {
+                        model.player.pause()
+                        openServer(still.key, still.name)
+                    } else {
+                        Task { if let still = await model.gradeStill() { edit(still) } }
+                    }
                 } label: { Text("Grade").fixedSize().padding(.horizontal, 12) }
                 .buttonStyle(ControlButtonStyle(tone: .primary))
-                .accessibilityHint("Opens the frame under the playhead in the photo editor; the clip takes its edit")
+                .accessibilityHint(serverClips.still(key) != nil
+                                   ? "Opens the still your server keeps of this clip in the photo editor; the clip takes its edit"
+                                   : "Opens the frame under the playhead in the photo editor; the clip takes its edit")
                 .accessibilityIdentifier("clip.grade")
                 Spacer()
                 let e = model.edit
@@ -246,8 +291,41 @@ struct ClipEditorView: View {
                         .accessibilityIdentifier("clip.clearGrade")
                 }
             }
-            Text("The frame under the playhead opens in the photo editor: whatever is done to it there grades every frame of the clip.")
+            Text(serverClips.still(key) != nil
+                 ? "Graded on a still your server keeps of this clip: Grade opens that still in the photo editor, and whatever is done to it there grades every frame of the clip."
+                 : model.edit.gradeFrom == ServerClipDocument.ownGrade
+                 ? "Graded on your server. Grade opens the frame under the playhead in the photo editor with that grade, to go on from."
+                 : "The frame under the playhead opens in the photo editor: whatever is done to it there grades every frame of the clip.")
                 .font(.footnote).foregroundStyle(Color.fg2)
+        }
+    }
+
+    /// A clip of your server (ServerVideos.swift): where its edit's save stands, and what of its edit there the
+    /// phone keeps without showing a control for.
+    private var onYourServer: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            heading("Your server")
+            switch serverClips.saving[key] {
+            case .saving:
+                Text("Saving to your server…").font(.footnote).foregroundStyle(Color.fg2).accessibilityIdentifier("clip.server.saving")
+            case .failed(let why):
+                Text("Not saved on your server yet: \(why)").font(.footnote).foregroundStyle(Color.danger)
+                    .accessibilityIdentifier("clip.server.unsaved")
+                Button("Try again") { Task { await serverClips.refresh(key); await model.show() } }
+                    .buttonStyle(ControlButtonStyle(tone: .quiet))
+                    .accessibilityIdentifier("clip.server.retry")
+            case nil:
+                Text("This edit is kept on your server.").font(.footnote).foregroundStyle(Color.fg2).accessibilityIdentifier("clip.server.saved")
+            }
+            Text("This is your server’s clip, shown by a preview of it. A timeline on this iPhone cuts and exports the preview, not the original.")
+                .font(.footnote).foregroundStyle(Color.fg2)
+            let kept = serverClips.kept(key)
+            if !kept.isEmpty {
+                Text("Kept as your server has them:").font(.footnote.weight(.medium)).foregroundStyle(Color.fg2)
+                ForEach(kept, id: \.self) { line in
+                    Text("• " + line).font(.footnote).foregroundStyle(Color.fg2)
+                }
+            }
         }
     }
 

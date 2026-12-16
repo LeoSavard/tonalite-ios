@@ -4,7 +4,8 @@
 // the latest first, each opening the editor (VideoEditor.swift), new or deleted here; and the clips, the latest first,
 // each opening its own edit (ClipEditor.swift): the takes' films and videos brought in from Photos or Files. The
 // camera in video mode at the bottom right. Tonalité NLE's web editor keeps its projects and footage on the server;
-// these are the phone's.
+// these are the phone's. From your server (ServerVideos.swift, library mode) opens one of the server's clips on its
+// preview: it joins the clips here, its edit kept there.
 
 import Cut
 import SwiftUI
@@ -15,6 +16,8 @@ struct VideosPage: View {
     @State private var naming = false
     @State private var newName = "New timeline"
     @State private var deleting: Project?
+    @State private var server = YourServer.shared
+    @State private var browsingServer = false
 
     var body: some View {
         ScrollView {
@@ -32,6 +35,21 @@ struct VideosPage: View {
                     .accessibilityIdentifier("videos.newTimeline")
                 }
                 .padding(.top, 16)
+                // Your server's clips, when it lets this phone in (ServerVideos.swift: library mode).
+                if server.hasVideoLibrary {
+                    Button { browsingServer = true } label: {
+                        buttonLabel("From your server", systemImage: "externaldrive", filled: true)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Your server’s videos, to open and edit on their previews")
+                    .accessibilityIdentifier("videos.server")
+                    .padding(.top, 8)
+                } else if server.videoLibraryNeedsGrant {
+                    Text("Your server has videos to edit from here: turn Library on for this iPhone in the server’s Settings → Devices.")
+                        .font(.footnote).foregroundStyle(Color.fg2)
+                        .padding(.top, 8)
+                        .accessibilityIdentifier("videos.server.grant")
+                }
                 timelines
                 clips
             }
@@ -61,6 +79,9 @@ struct VideosPage: View {
         .alert("Can’t do that", isPresented: Binding(get: { library.problem != nil }, set: { if !$0 { library.problem = nil } })) {
             Button("OK", role: .cancel) {}
         } message: { Text(library.problem ?? "") }
+        .sheet(isPresented: $browsingServer) {
+            ServerVideoBrowser { key in navigation.path.append(.clip(key)) }
+        }
         .task { await library.load() }
     }
 
@@ -165,7 +186,8 @@ struct VideosPage: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(clip.name).font(.subheadline).foregroundStyle(Color.fg).lineLimit(1)
                 let e = library.edit(clip.key)
-                Text(VideoModel.time(clip.duration) + (e.isEmpty ? "" : " · " + ClipEditorView.summary(e).lowercased()))
+                Text((clip.onServer ? "Your server · " : "") + VideoModel.time(clip.duration)
+                     + (e.isEmpty ? "" : " · " + ClipEditorView.summary(e).lowercased()))
                     .font(.caption.monospacedDigit()).foregroundStyle(Color.fg2).lineLimit(1)
             }
             .padding(8)
