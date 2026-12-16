@@ -48,7 +48,7 @@ enum ToolGroup: String, CaseIterable, Identifiable {
         case .crop: [.crop]
         case .rendering: [.rendering]
         case .light: [.light, .presence, .curve]
-        case .colour: [.whiteBalance, .mixer, .grading]
+        case .colour: [.whiteBalance, .mixer, .grading, .lut]
         case .effects: [.film]
         case .detail: [.detail, .retouch]
         case .lens: [.lens]
@@ -60,7 +60,7 @@ enum ToolGroup: String, CaseIterable, Identifiable {
 
 /// One tool: a tab of its group.
 enum Tool: String, CaseIterable, Identifiable {
-    case crop, rendering, light, presence, curve, whiteBalance, mixer, grading, film, detail, retouch, lens, masks, history
+    case crop, rendering, light, presence, curve, whiteBalance, mixer, grading, lut, film, detail, retouch, lens, masks, history
 
     var id: Self { self }
 
@@ -76,6 +76,7 @@ enum Tool: String, CaseIterable, Identifiable {
         case .whiteBalance: "White balance"
         case .mixer: "Mixer"
         case .grading: "Grading"
+        case .lut: "LUT"
         case .film: "B&W and film"
         case .detail: "Sharpening and noise"
         case .retouch: "Retouch"

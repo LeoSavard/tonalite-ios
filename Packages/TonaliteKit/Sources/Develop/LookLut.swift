@@ -115,6 +115,7 @@ public struct CubeLut: Sendable, Equatable {
     /// Why a file is refused, in the web's words.
     public struct ParseError: Error, Equatable, CustomStringConvertible {
         public let description: String
+        public init(description: String) { self.description = description }
     }
 
     /// Parses a `.cube` file (`parse_cube`). Keywords other than the specification's are skipped, as it asks; a 1D

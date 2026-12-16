@@ -1,0 +1,98 @@
+// SPDX-License-Identifier: Apache-2.0
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+// The LUT tool (tonality-editor, web/src/lib/modules/luts/LutControls.svelte, and LutLoader.svelte's other file): a 3D
+// LUT as a look, one of those kept on this iPhone or a .cube file brought in from Files now; how much of it; and the
+// space it was built in, which the file itself doesn't say. Files stands in for the web's upload.
+
+import Develop
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct LutPanel: View {
+    let model: EditorModel
+    private var library: LutLibrary { LutLibrary.shared }
+
+    @State private var importing = false
+    @State private var error = ""
+
+    private static let cubeTypes: [UTType] = [UTType(filenameExtension: "cube") ?? .data]
+
+    var body: some View {
+        let lut = model.recipe.lut
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Menu {
+                    Button("None") { choose(nil) }
+                    ForEach(library.luts) { l in Button(l.name) { choose(l) } }
+                } label: {
+                    HStack {
+                        Text(lut.map { library.isMissing($0.id) ? "\($0.name) (not on this iPhone)" : $0.name } ?? "None")
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        Image(systemName: "chevron.up.chevron.down").font(.footnote)
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .chip()
+                .accessibilityLabel("LUT")
+                .accessibilityValue(lut?.name ?? "None")
+                .accessibilityIdentifier("lut.choice")
+                Button("Import .cube") { importing = true }
+                    .chip()
+                    .accessibilityLabel("Import a .cube LUT")
+                    .accessibilityIdentifier("lut.import")
+            }
+            .padding(.top, 6)
+            if !error.isEmpty {
+                Text(error).font(.footnote).foregroundStyle(Color.warning).fixedSize(horizontal: false, vertical: true)
+            }
+            if let lut {
+                if library.isMissing(lut.id) {
+                    Text("This iPhone doesn’t have “\(lut.name)”: the look isn’t shown until its .cube file is imported again, or the edit goes on without it.")
+                        .font(.footnote).foregroundStyle(Color.warning).fixedSize(horizontal: false, vertical: true)
+                }
+                ToneSlider(
+                    label: "Amount", accessibilityName: "LUT amount",
+                    value: Binding(get: { model.recipe.lut?.amount ?? 100 }, set: { model.recipe.lut?.amount = $0 }),
+                    range: 0...100, defaultValue: 100, format: { "\(Int($0.rounded())) %" }, onCommit: model.commit)
+                Wrap {
+                    ForEach(LutSpace.allCases, id: \.self) { space in
+                        let on = lut.space == space
+                        Button(space.label) {
+                            model.recipe.lut?.space = space
+                            model.commit()
+                        }
+                        .chip(pressed: on)
+                        .accessibilityAddTraits(on ? .isSelected : [])
+                        .accessibilityIdentifier("lut.space.\(space.rawValue)")
+                    }
+                }
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("Built for")
+                Caption(text: "\(lut.space.note) A LUT applies after everything else, to the picture as displayed; pick the space it was built in, which the file doesn’t say.")
+            }
+        }
+        .fileImporter(isPresented: $importing, allowedContentTypes: Self.cubeTypes) { result in
+            error = ""
+            do {
+                let info = try library.add(fileAt: result.get())
+                choose(info)
+            } catch {
+                self.error = "\(error)"
+            }
+        }
+    }
+
+    /// The web's `choose`: a LUT keeps the amount and space the edit had for the one before.
+    private func choose(_ info: LutLibrary.Info?) {
+        if let info {
+            model.recipe.lut = LookLut(
+                id: info.id, name: info.name, amount: model.recipe.lut?.amount ?? 100, space: model.recipe.lut?.space ?? .srgb)
+        } else {
+            model.recipe.lut = nil
+        }
+        // The same LUT, its file brought in again: the recipe is as it was, the table is new.
+        model.loadLookTable()
+        model.commit()
+    }
+}

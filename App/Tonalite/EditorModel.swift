@@ -58,6 +58,7 @@ final class EditorModel {
             if let i = maskSelected, i >= recipe.masks.count { maskSelected = nil }
             // An edit with a layer on a model's mask (opened, undone to, a version) asks for the photo's.
             if modelMaskState == .notAsked, usesModelMasks { askModelMasks() }
+            if recipe.lut?.id != oldValue.lut?.id { loadLookTable() }
             showRecipes()
             // The tone map is part of the decode: turned over by its switch, Undo or a version, the photo is decoded again.
             if carriesToneMap, recipe.cameraToneMap != decodedToneMap { redecode() }
@@ -459,6 +460,19 @@ final class EditorModel {
         renderer?.modelMasks = [:]
         modelMaskState = .notAsked
     }
+
+    // MARK: LUTs (the web's `luts` module)
+
+    /// The table of the LUT the edit names, on the renderer, when this iPhone has its file: after the edit names
+    /// another, or the file was brought in (`LutPanel`). The loupe's tile reads its whole photo's.
+    func loadLookTable() {
+        guard let id = recipe.lut?.id, renderer?.lookTables[id] == nil, let table = LutLibrary.shared.table(id) else { return }
+        try? renderer?.setLookTable(table, id: id)
+        if loupeOn { refreshLoupe() }
+    }
+
+    /// The table of the LUT `recipe` names, for an export; nil when there is none or this iPhone hasn't its file.
+    func lookTable(for recipe: EditRecipe) -> CubeLut? { recipe.lut.flatMap { LutLibrary.shared.table($0.id) } }
 
     /// A layer on the model's mask `name`, as `addMask` adds one.
     func addModelMask(_ name: String) {
@@ -1458,6 +1472,7 @@ final class EditorModel {
         record(checkpoint: false)
         let recipe = recipe
         let models = modelMasks
+        let lut = lookTable(for: recipe)
         phase = .saving
         Task {
             do {
@@ -1469,7 +1484,7 @@ final class EditorModel {
                     let source = original.url
                     try await PhotoLibrary.save(session, edit: edit) { destination in
                         try await Task.detached(priority: .userInitiated) {
-                            try exporter.renderHEIC(source: source, recipe: recipe, to: destination, models: models)
+                            try exporter.renderHEIC(source: source, recipe: recipe, to: destination, models: models, lut: lut)
                         }.value
                     }
                 }
@@ -1575,8 +1590,9 @@ final class EditorModel {
             .appendingPathComponent("\(stem)-edit\(size)\(space).\(settings.fileExtension)")
         try? FileManager.default.removeItem(at: destination)
         let models = modelMasks
+        let lut = lookTable(for: recipe)
         try await Task.detached(priority: .userInitiated) {
-            try exporter.render(source: source, recipe: recipe, settings: settings, to: destination, models: models)
+            try exporter.render(source: source, recipe: recipe, settings: settings, to: destination, models: models, lut: lut)
         }.value
         if edit?.history.headNode.recipe == recipe {
             edit?.history.markExported()

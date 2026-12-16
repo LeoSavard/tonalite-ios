@@ -24,6 +24,7 @@ struct ToolPanel: View {
             case .lens: LensPanel(model: model)
             case .retouch: RetouchPanel(model: model)
             case .masks: MasksPanel(model: model)
+            case .lut: LutPanel(model: model)
             case .light, .presence, .whiteBalance, .detail:
                 if tool == .light, model.carriesToneMap { CameraToneMapRow(model: model) }
                 ForEach(tool.sliders(developed: model.isDeveloped)) { SliderRow(model: model, adjustment: $0) }
