@@ -123,3 +123,36 @@ struct LibraryTests {
         #expect(p.url?.absoluteString == "https://sidecar.example/api/device/library/assets/abc/proxy?long_edge=2560")
     }
 }
+
+/// In the Requests suite: the stub's answer is shared, one test at a time.
+extension Requests {
+    @Test func aPhotosMasksAreAskedOfTheLibraryAndRead() async throws {
+        let server = URL(string: "https://photos.example.com")!
+        let session = Stub.session(200, """
+        {"available":true,"names":["subject","sky","hair"],"faces":[{"score":0.98,"bounds":[0.4,0.2,0.1,0.15],
+         "landmarks":[[0.42,0.25],[0.47,0.25],[0.45,0.28],[0.43,0.31],[0.47,0.31]]}],"airlight":null,
+         "madeBy":{"subject":"birefnet","sky":"skyseg","hair":"mediapipe"},"refined":false,"refinable":true}
+        """)
+        let set = try await ServerClient(session: session).masks(server: server, token: "t", key: "abc")
+        #expect(set.available && set.names == ["subject", "sky", "hair"])
+        #expect(set.madeBy["sky"] == "skyseg" && set.faces.first?.landmarks.count == 5 && set.airlight == nil)
+        let sent = try #require(Stub.lock.withLock { Stub.seen.first })
+        #expect(sent.url?.absoluteString == "https://photos.example.com/api/device/library/assets/abc/masks")
+        #expect(sent.value(forHTTPHeaderField: "Authorization") == "Bearer t")
+
+        let none = try JSONDecoder().decode(ServerMaskSet.self, from: Data(#"{"available":false}"#.utf8))
+        #expect(!none.available && none.names.isEmpty && none.madeBy.isEmpty)
+
+        _ = try await ServerClient(session: Stub.session(200, "png")).mask(server: server, token: "t", key: "abc", name: "face-skin")
+        let one = try #require(Stub.lock.withLock { Stub.seen.first })
+        #expect(one.url?.absoluteString == "https://photos.example.com/api/device/library/assets/abc/masks/face-skin")
+    }
+
+    @Test func aServerWithoutTheGrantSaysSo() async {
+        let server = URL(string: "https://photos.example.com")!
+        let session = Stub.session(403, "This device may not browse the library.")
+        await #expect(throws: ServerError.refused(status: 403, message: "This device may not browse the library.")) {
+            try await ServerClient(session: session).masks(server: server, token: "t", key: "abc")
+        }
+    }
+}

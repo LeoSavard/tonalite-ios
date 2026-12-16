@@ -78,7 +78,10 @@ struct MasksPanel: View {
     private struct ModelMaskNotice: View {
         let model: EditorModel
         /// The web's order, and its words for each mask.
-        private static let words = ["subject": "subject", "skin": "skin", "hair": "hair", "sky": "sky"]
+        private static let words = [
+            "subject": "subject", "skin": "skin", "face-skin": "face", "body-skin": "body", "hair": "hair",
+            "clothes": "clothes", "depth": "depth", "sky": "sky",
+        ]
 
         var body: some View {
             VStack(alignment: .leading, spacing: 4) {
@@ -87,9 +90,13 @@ struct MasksPanel: View {
                     Button("ML-assisted masks") { model.askModelMasks() }
                         .chip()
                         .accessibilityIdentifier("mask.models")
-                    Caption(text: "Finds the subject in this photo with Apple's Vision, and the sky, skin and hair the iPhone marked when it took it. Brush, gradients and colour ranges don't need them.")
+                    Caption(text: model.isServerPhoto
+                        ? "Your server finds the subject, sky, skin, hair and clothes in this photo with its models, as its editor does. Brush, gradients and colour ranges don't need them."
+                        : "Finds the subject in this photo with Apple's Vision, and the sky, skin and hair the iPhone marked when it took it. Brush, gradients and colour ranges don't need them.")
                 case .making:
-                    Caption(text: "Finding the subject, sky, skin and hair in this photo…")
+                    Caption(text: model.isServerPhoto
+                        ? "Your server is finding the subject, sky, skin, hair and clothes in this photo…"
+                        : "Finding the subject, sky, skin and hair in this photo…")
                 case .failed(let why):
                     Text("The masks couldn't be made: \(why)").font(.footnote).foregroundStyle(Color.danger)
                         .fixedSize(horizontal: false, vertical: true)
@@ -99,7 +106,7 @@ struct MasksPanel: View {
                 case .made(let names, let madeBy):
                     let credits = Self.credits(names: names, madeBy: madeBy)
                     if credits.isEmpty {
-                        Caption(text: "No subject, sky, skin or hair found in this photo.")
+                        Caption(text: "No subject, sky, skin, hair or clothes found in this photo.")
                     }
                     ForEach(credits, id: \.model) { c in
                         (Text(c.model).foregroundStyle(Color.fg) + Text(": \(c.masks)").foregroundStyle(Color.fg2))

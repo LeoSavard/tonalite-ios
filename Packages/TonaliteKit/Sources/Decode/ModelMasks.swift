@@ -10,6 +10,7 @@
 #if canImport(Vision) && canImport(Metal)
 import CoreImage
 import Develop
+import ImageIO
 import Metal
 import Render
 import Vision
@@ -125,3 +126,37 @@ extension ImageDecoder {
     }
 }
 #endif
+
+extension ModelMask {
+    /// A server's mask, a greyscale PNG (any bit depth or colour type the server writes), read as eight-bit values at
+    /// its own size.
+    public init?(png: Data) {
+        guard let source = CGImageSourceCreateWithData(png as CFData, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
+        let (w, h) = (image.width, image.height)
+        guard w > 0, h > 0 else { return nil }
+        // Eight-bit grey, as the server writes its masks: the bytes as they are, with no colour conversion.
+        if image.bitsPerComponent == 8, image.bitsPerPixel == 8, image.colorSpace?.model == .monochrome,
+           let data = image.dataProvider?.data, let bytes = CFDataGetBytePtr(data) {
+            let row = image.bytesPerRow
+            guard CFDataGetLength(data) >= row * h else { return nil }
+            var values = [UInt8](repeating: 0, count: w * h)
+            for y in 0..<h {
+                for x in 0..<w { values[y * w + x] = bytes[y * row + x] }
+            }
+            self.init(width: w, height: h, values: values)
+            return
+        }
+        var values = [UInt8](repeating: 0, count: w * h)
+        let drawn = values.withUnsafeMutableBytes { buffer -> Bool in
+            guard let context = CGContext(
+                data: buffer.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w,
+                space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return false }
+            context.interpolationQuality = .none
+            context.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+            return true
+        }
+        guard drawn else { return nil }
+        self.init(width: w, height: h, values: values)
+    }
+}

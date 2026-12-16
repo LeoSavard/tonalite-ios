@@ -437,8 +437,10 @@ final class EditorModel {
         return MaskLayer.modelNames.filter { names.contains($0) }
     }
 
-    /// "ML-assisted masks": Vision's subject, and the sky, skin and hair the iPhone marked (`ImageDecoder.modelMasks`).
+    /// "ML-assisted masks": Vision's subject, and the sky, skin and hair the iPhone marked (`ImageDecoder.modelMasks`);
+    /// for a photo on your server, the server's own (`askServerMasks`).
     func askModelMasks() {
+        if serverPhoto != nil { return askServerMasks() }
         guard let decoder, let url = sourceURL, modelMaskState != .making else { return }
         // The photo's own depth map is one of its masks too (a depth layer's).
         readDepth()
@@ -466,6 +468,62 @@ final class EditorModel {
                 // The loupe's tile reads the whole photo's masks: developed again with them.
                 if loupeOn { refreshLoupe() }
             case .failure(let error):
+                modelMaskState = .failed(error.localizedDescription)
+            }
+        }
+    }
+
+    /// A photo on your server: its masks made by the server's models, as the web editor shows them for the same photo
+    /// (library mode's `…/assets/{key}/masks`, the owner's ask of 2026-12-16), each read at its own model's size. The
+    /// phone has no file of the photo to give Vision, so a server without models says so.
+    private func askServerMasks() {
+        guard let photo = serverPhoto, modelMaskState != .making else { return }
+        guard let (server, token) = YourServer.shared.credentials else {
+            modelMaskState = .failed("This iPhone is no longer paired with the server.")
+            return
+        }
+        modelMaskState = .making
+        let key = photo.key
+        let client = client
+        modelMaskTask = Task {
+            do {
+                let set = try await client.masks(server: server, token: token, key: key)
+                guard set.available else {
+                    throw ServerMaskError("Your server has no models to make masks with. Its Settings → Models installs them.")
+                }
+                let wanted = set.names.filter { MaskLayer.modelNames.contains($0) }
+                var made: [String: ModelMask] = [:]
+                try await withThrowingTaskGroup(of: (String, ModelMask?).self) { group in
+                    for name in wanted {
+                        group.addTask {
+                            let png = try await client.mask(server: server, token: token, key: key, name: name)
+                            return (name, ModelMask(png: png))
+                        }
+                    }
+                    for try await (name, mask) in group { made[name] = mask }
+                }
+                guard !Task.isCancelled, serverPhoto?.key == key else { return }
+                modelMasks = made
+                var textures: [String: MTLTexture] = [:]
+                if let device = renderer?.gpu.device {
+                    for (name, mask) in made { textures[name] = mask.texture(on: device, label: "model mask, \(name)") }
+                }
+                renderer?.modelMasks = textures
+                // The credits as the web gives them: the model that made each, by the name the server gives it.
+                let madeBy = Dictionary(uniqueKeysWithValues: made.keys.map { ($0, set.madeBy[$0] ?? "Your server") })
+                modelMaskState = .made(names: Array(made.keys), madeBy: madeBy)
+                if peakSubject { applyPeaking() }
+                if loupeOn { refreshLoupe() }
+            } catch is CancellationError {
+            } catch let error as ServerError {
+                guard serverPhoto?.key == key else { return }
+                if case .refused(403, _) = error {
+                    modelMaskState = .failed("Your server doesn’t let this iPhone have its masks. Turn on Library for it in the server’s Settings → Devices.")
+                } else {
+                    modelMaskState = .failed(error.description)
+                }
+            } catch {
+                guard serverPhoto?.key == key else { return }
                 modelMaskState = .failed(error.localizedDescription)
             }
         }
@@ -2086,4 +2144,10 @@ final class EditorModel {
         photoID = nil
         recentKey = nil
     }
+}
+
+/// Why a server's masks couldn't be had, in a sentence.
+struct ServerMaskError: LocalizedError {
+    let errorDescription: String?
+    init(_ why: String) { errorDescription = why }
 }

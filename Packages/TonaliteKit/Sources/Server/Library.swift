@@ -300,6 +300,43 @@ struct ServerSave: Encodable {
     var resolves: String?
 }
 
+/// A photo's masks from the server's models (`GET /api/device/library/assets/{key}/masks`, the web's
+/// `/api/assets/{key}/masks`, tonality-editor crates/api/src/masks.rs `list`): which there are, which model made each,
+/// and the faces. Each mask is a greyscale PNG in the proxy's frame (the whole upright picture, before any crop) at its
+/// own model's size, so it is read by its own width and height and sampled in fractions of the frame.
+public struct ServerMaskSet: Codable, Equatable, Sendable {
+    public struct Face: Codable, Equatable, Sendable {
+        public var score: Double
+        /// x, y, width, height, in the proxy's frame.
+        public var bounds: [Double]
+        /// Right eye, left eye, nose tip, right and left mouth corners.
+        public var landmarks: [[Double]]
+    }
+
+    /// False where the server has no models: the phone makes its own then.
+    public var available: Bool
+    public var names: [String]
+    public var faces: [Face]
+    public var airlight: [Double]?
+    /// Mask name → the model's id.
+    public var madeBy: [String: String]
+    public var refined: Bool
+    public var refinable: Bool
+
+    enum CodingKeys: String, CodingKey { case available, names, faces, airlight, madeBy, refined, refinable }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        available = try c.decodeIfPresent(Bool.self, forKey: .available) ?? false
+        names = try c.decodeIfPresent([String].self, forKey: .names) ?? []
+        faces = try c.decodeIfPresent([Face].self, forKey: .faces) ?? []
+        airlight = try c.decodeIfPresent([Double].self, forKey: .airlight)
+        madeBy = try c.decodeIfPresent([String: String].self, forKey: .madeBy) ?? [:]
+        refined = try c.decodeIfPresent(Bool.self, forKey: .refined) ?? false
+        refinable = try c.decodeIfPresent(Bool.self, forKey: .refinable) ?? false
+    }
+}
+
 extension ServerClient {
     static let library = "library/"
 
@@ -363,6 +400,22 @@ extension ServerClient {
 
     public func history(server: URL, token: String, key: String) async throws -> ServerHistory {
         try await decode(send(libraryRequest(server, "assets/\(key)/history", token: token)))
+    }
+
+    /// The photo's masks from the server's models, made on first asking: that can take the models a while, so it is
+    /// given two minutes.
+    public func masks(server: URL, token: String, key: String) async throws -> ServerMaskSet {
+        let (http, data) = try await exchange(libraryRequest(server, "assets/\(key)/masks", token: token), timeout: 120)
+        guard (200..<300).contains(http.statusCode) else { throw Self.refusal(http, data) }
+        return try decode(data)
+    }
+
+    /// One of them, as a greyscale PNG at its model's size.
+    public func mask(server: URL, token: String, key: String, name: String) async throws -> Data {
+        let path = name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? name
+        let (http, data) = try await exchange(libraryRequest(server, "assets/\(key)/masks/\(path)", token: token), timeout: 60)
+        guard (200..<300).contains(http.statusCode) else { throw Self.refusal(http, data) }
+        return data
     }
 
     /// Saves `edit` as a version after `base`. A base that is no longer the head forks (`forked` in the answer)
