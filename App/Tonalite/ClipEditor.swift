@@ -49,6 +49,7 @@ final class ClipModel {
         var p = Project.create(name: clip.name)
         p.add(key: key, duration: clip.duration)
         do {
+            await library.provideGradeFiles(p)
             let s = try await StorylineComposition.make(p, clips: library.clips, edits: library.edits, scale: 0.5)
             player.replaceCurrentItem(with: s.playerItem())
             await player.seek(to: CMTime(seconds: at, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)

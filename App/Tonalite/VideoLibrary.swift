@@ -52,6 +52,18 @@ final class VideoLibrary {
     private(set) var projects: [Project] = []
     private(set) var footage: [Footage] = []
     private(set) var edits: [String: ClipEdit] = [:]
+
+    /// Hands the clip grader the files the grades of `project` name (each LUT's table, each black-and-white stock's
+    /// model), as the photo editor loads a photo's: before a storyline is played or exported. A file not on this
+    /// iPhone leaves that grade without it, as a photo's edit renders without its files.
+    func provideGradeFiles(_ project: Project) async {
+        guard let grader = GradeCompositor.grader else { return }
+        let grades = project.items.compactMap { edits[$0.key]?.grade ?? $0.grade }
+        for recipe in grades where !grader.has(filesFor: recipe) {
+            if let l = recipe.lut { grader.provide(lut: l.id, LutLibrary.shared.table(l.id)) }
+            if let id = recipe.monochrome?.stock { grader.provide(stock: id, await StockShelf.shared.model(id)) }
+        }
+    }
     private(set) var scanning = false
     private(set) var loaded = false
     /// Videos being brought in.

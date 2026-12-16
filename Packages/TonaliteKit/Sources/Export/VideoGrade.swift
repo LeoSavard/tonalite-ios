@@ -5,7 +5,9 @@
 // the clip's recipe, as an exported photo does (Exporter.swift, `developed`). A frame arrives in its own colour (HLG
 // from the phone's develop, or SDR), Core Image turns it into the editor's working space, linear Rec. 2020 with 1 the
 // reference white, the develop renders it for an HLG screen's headroom (1000 cd/m² over 203, ITU-R BT.2408), and Core
-// Image writes it back as HLG. A clip with no grade passes through untouched.
+// Image writes it back as HLG. A clip with no grade passes through untouched. A grade's LUT and black-and-white stock
+// render from their files, which the app hands the grader (`provide`), as a photo's do through the renderer; without
+// them the grade renders as a photo's edit does without its files (no look; the stock as panchromatic film).
 
 #if canImport(Metal) && canImport(AVFoundation)
 import AVFoundation
@@ -94,6 +96,35 @@ public final class FrameGrader: @unchecked Sendable {
         ])
     }
 
+    /// The stocks and LUTs the grades name, by id: a stock's model, a LUT's table on the GPU.
+    private var stocks: [String: StockModel] = [:]
+    private var looks: [String: LookTable] = [:]
+
+    /// Takes the model of the stock `id` names, or forgets it (nil).
+    public func provide(stock id: String, _ model: StockModel?) {
+        lock.lock()
+        defer { lock.unlock() }
+        stocks[id] = model
+    }
+
+    /// Takes the table of the LUT `id` names (made once on the GPU), or forgets it (nil).
+    public func provide(lut id: String, _ table: CubeLut?) {
+        lock.lock()
+        defer { lock.unlock() }
+        if let table {
+            if looks[id] == nil { looks[id] = try? LookTable(table, id: id, gpu: gpu) }
+        } else {
+            looks[id] = nil
+        }
+    }
+
+    /// Whether the grader has the files `recipe` names (its LUT's table, its stock's model).
+    public func has(filesFor recipe: EditRecipe) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return (recipe.lut.map { looks[$0.id] != nil } ?? true) && (recipe.monochrome?.stock.map { stocks[$0] != nil } ?? true)
+    }
+
     /// The frame's textures, kept from frame to frame while the size holds: made anew for each frame, a 3840-wide
     /// export grew the app by 170 MB a frame until the system killed it at 3.4 GB, a frame's two textures not yet
     /// returned when the next frame's were made (2026-12-15, the owner's graded take; at playback speed they were).
@@ -153,10 +184,14 @@ public final class FrameGrader: @unchecked Sendable {
             .oriented(.downMirrored)
         context.render(upright, to: source, commandBuffer: commands, bounds: CGRect(x: 0, y: 0, width: w, height: h),
                        colorSpace: linear)
-        let parameters = DevelopParameters(recipe, asShot: WhitePoint.d65, headroom: headroom, isRAW: false)
+        let stock = recipe.monochrome?.stock.flatMap { stocks[$0] }
+        let parameters = DevelopParameters(recipe, asShot: WhitePoint.d65, headroom: headroom, isRAW: false, stock: stock)
+        let look = recipe.lut.flatMap { l in looks[l.id].map { (lut: l, table: $0) } }
         let region = parameters.regional > 0 ? localMap.encode(into: commands, source: source) : nil
         let density = densityMap.encode(into: commands, source: source, parameters: parameters)
-        develop.encode(into: commands, source: source, destination: out, parameters: parameters, region: region, density: density)
+        develop.encode(
+            into: commands, source: source, destination: out, parameters: parameters, region: region, density: density,
+            look: look)
         commands.commit()
         commands.waitUntilCompleted()
         if let error = commands.error { throw RenderError.commandFailed("develop: \(error)") }

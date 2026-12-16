@@ -86,6 +86,7 @@ final class VideoModel {
 
     private func show(_ p: Project, at time: Double) async {
         do {
+            await library.provideGradeFiles(p)
             let s = try await StorylineComposition.make(p, clips: library.clips, edits: library.edits, scale: 0.5)
             player.replaceCurrentItem(with: s.playerItem())
             await player.seek(to: CMTime(seconds: time, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
@@ -157,6 +158,7 @@ final class VideoModel {
     func export() async {
         do {
             try project.validate(durations: library.durations)
+            await library.provideGradeFiles(project)
             let s = try await StorylineComposition.make(project, clips: library.clips, edits: library.edits)
             let f = DateFormatter()
             f.dateFormat = "yyyyMMdd-HHmmss"
