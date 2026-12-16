@@ -99,7 +99,13 @@ final class MaskTool: XCTestCase {
         // A layer's edge: Feather and Shift appear once the edge has a width.
         let width = app.descendants(matching: .any)["slider.Mask edge width"].firstMatch
         XCTAssertTrue(width.waitForExistence(timeout: 3), "no Edge width slider in the layer's controls")
-        if !width.isHittable { app.swipeDown() }
+        // Scrolled in the tool's sheet toward it (Edge sits under Amount, above the layer's shape): a drag in the
+        // sheet's lower part, down when the slider is above the sheet's view, up when below.
+        for _ in 0..<6 where !width.isHittable {
+            let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.78))
+            let down = width.frame.midY < app.frame.height * 0.7
+            from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: down ? 150 : -150)))
+        }
         XCTAssertFalse(app.descendants(matching: .any)["slider.Mask edge feather"].exists, "Feather showed without an edge")
         let track = width.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75))
         track.press(forDuration: 0.02, thenDragTo: track.withOffset(CGVector(dx: width.frame.width * 0.3, dy: 0)))

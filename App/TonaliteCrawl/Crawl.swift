@@ -727,14 +727,23 @@ final class Crawler {
         shot(at)
         guard audit else { return }
         var issues: [String] = []
-        do {
-            try app.performAccessibilityAudit(for: [.contrast, .hitRegion, .sufficientElementDescription, .textClipped, .trait, .elementDetection]) { issue in
-                let element = issue.element.map { "“\($0.label.prefix(40))” (\($0.elementType.rawValue))" } ?? "a screen element"
-                issues.append("\(issue.compactDescription): \(element)")
-                return true  // noted here, not a test failure
+        // XCTest's audit gives up past its own time limit (code -56) on a screen still busy, such as a row of video
+        // thumbnails being made: tried once more, then noted with the screen's issues rather than as a problem.
+        for attempt in 1...2 {
+            issues = []
+            do {
+                try app.performAccessibilityAudit(for: [.contrast, .hitRegion, .sufficientElementDescription, .textClipped, .trait, .elementDetection]) { issue in
+                    let element = issue.element.map { "“\($0.label.prefix(40))” (\($0.elementType.rawValue))" } ?? "a screen element"
+                    issues.append("\(issue.compactDescription): \(element)")
+                    return true  // noted here, not a test failure
+                }
+                break
+            } catch let error as NSError where error.code == -56 {
+                if attempt == 2 { issues.append("The audit didn't finish in XCTest's time, twice") } else { sleep(3) }
+            } catch {
+                problem(at, "audit failed", "\(error)")
+                break
             }
-        } catch {
-            problem(at, "audit failed", "\(error)")
         }
         if !issues.isEmpty { report.audits.append(Audit(at: at, issues: issues)) }
     }
