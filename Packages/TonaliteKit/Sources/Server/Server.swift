@@ -90,6 +90,9 @@ public struct Capabilities: Codable, Equatable, Sendable {
         /// The room left for footage (tonality-editor's video-prores-raw e35d8cc, 2026-12-15); missing from an
         /// older server.
         public let space: Space?
+        /// The server hands videos brought in from Photos or Files (take `imported`) to the person's Immich rather
+        /// than filing them (tonality-editor docs/DEVICES.md, "Footage in Immich"); missing from an older server.
+        public let inImmich: Bool?
 
         /// Bytes. `free`: the disk's room less the server's reserve. `quota`: the server's allowance for every
         /// phone's footage (its administrator sets it in the web's Settings → Devices, over `[devices] videos_quota`
@@ -114,6 +117,8 @@ public struct Capabilities: Codable, Equatable, Sendable {
     public func has(_ module: String) -> Bool { modules.contains(module) }
     /// The server takes footage.
     public var takesFootage: Bool { footage?.videos == true }
+    /// Videos brought in go to the person's Immich (`footage.inImmich`): their SHA-1 is checked there first.
+    public var footageInImmich: Bool { takesFootage && footage?.inImmich == true }
     /// The room left for footage on the server, in bytes; nil where the server doesn't say.
     public var footageLeft: Int64? { footage?.space?.left }
 }

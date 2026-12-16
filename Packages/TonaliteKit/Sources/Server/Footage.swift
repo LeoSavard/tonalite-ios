@@ -79,6 +79,16 @@ public struct FootageTake: Codable, Equatable, Sendable {
     /// The files that go, in the order they go.
     public let files: [String]
 
+    /// A take as given: an imported video's (`imported`, its day, its name), where there is no take folder.
+    public init(take: String, day: String, files: [String]) {
+        (self.take, self.day, self.files) = (take, day, files)
+    }
+
+    /// The take a video brought in from Photos or Files goes as (the server's `imported/…`; docs/DEVICES.md, "Footage
+    /// in Immich"): with Immich, the server hands it to the person's Immich; without, it is filed in the videos folder
+    /// under its day, in `imported/`.
+    public static let imported = "imported"
+
     /// The capture stage's files, in the order they are sent: the layout first, so the server can tell what is coming,
     /// then the mosaic, then what the editor needs beside it. The phone's own develop (`developed*.mov`), the reference
     /// frames (`ref/`) and the logs stay on the phone (tonality-nle docs/APP.md, "What goes").
@@ -139,6 +149,45 @@ public struct FootageStanding: Codable, Equatable, Sendable {
     public let piece: Int64?
     /// Where it was filed, relative to the videos folder, once done.
     public let path: String?
+    /// Sent on to the person's Immich rather than filed (footage in Immich: an imported video, a take's film).
+    public let immich: ImmichStanding?
+
+    public init(id: String, offset: Int64, size: Int64, done: Bool, piece: Int64? = nil, path: String? = nil,
+                immich: ImmichStanding? = nil) {
+        (self.id, self.offset, self.size, self.done, self.piece, self.path, self.immich) = (id, offset, size, done, piece, path, immich)
+    }
+}
+
+/// A file the server sends on to the person's Immich once it has it whole (tonality-editor docs/DEVICES.md, "Footage
+/// in Immich"): `immich { state, asset, key, message }` in the last `PATCH`'s answer and in `GET` of the upload. A
+/// failed one is tried again by the server when the phone asks about it.
+public struct ImmichStanding: Codable, Equatable, Sendable {
+    public enum State: String, Codable, Sendable {
+        case sending, sent, failed
+
+        /// A state this phone doesn't know yet reads as still on its way.
+        public init(from decoder: Decoder) throws {
+            self = State(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .sending
+        }
+    }
+    public let state: State
+    /// Its asset in Immich, once sent.
+    public let asset: String?
+    /// Its key in the server's video library (`ClipKey`), once sent.
+    public let key: String?
+    /// Why it failed.
+    public let message: String?
+
+    public init(state: State, asset: String? = nil, key: String? = nil, message: String? = nil) {
+        (self.state, self.asset, self.key, self.message) = (state, asset, key, message)
+    }
+}
+
+/// Whether the person's Immich holds a whole file already, by its SHA-1: `POST /api/device/footage/immich/check`.
+public struct ImmichHeld: Codable, Equatable, Sendable {
+    public let sha1: String
+    /// Its asset there; nil where Immich hasn't it.
+    public let asset: String?
 }
 
 /// A take's files as filed on the server: `GET /api/device/footage/take`.
@@ -234,6 +283,72 @@ extension ServerClient {
         let (http, data) = try await exchange(request)
         guard (200..<300).contains(http.statusCode) else { throw Self.refusal(http, data) }
         return try decode(data)
+    }
+
+    /// `POST /api/device/footage/immich/check { sha1: [...] }`: which of these whole files the person's Immich holds
+    /// already (its iPhone app's backup), so a video brought in from Photos needn't be sent. Nil where the server
+    /// doesn't send footage to Immich (its `404`). At most 1000 at a time, as the server takes them.
+    public func immichHolds(server: URL, token: String, sha1: [String]) async throws -> [ImmichHeld]? {
+        struct Answer: Decodable { let results: [ImmichHeld] }
+        var request = authorized(server, "footage/immich/check", token: token)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: ["sha1": sha1.map { $0.lowercased() }])
+        let (http, data) = try await exchange(request, timeout: 60)
+        if http.statusCode == 404 { return nil }
+        guard (200..<300).contains(http.statusCode) else { throw Self.refusal(http, data) }
+        let answer: Answer = try decode(data)
+        return answer.results
+    }
+
+    /// What happens to one file on its way: its upload's id, how far it stands before each piece, a damaged arrival
+    /// sent again from the start.
+    public enum FootageEvent: Sendable {
+        case started(id: String)
+        case at(offset: Int64)
+        case resent
+    }
+
+    /// Sends one file of `take`, piece after piece, from where the server says it stands, until it is whole: the
+    /// resumable upload Takes' queue (`FootageQueue`) and an imported video's (`ImportedQueue`) share. A file the
+    /// server threw away as damaged is sent again from the start once (`resent`: times already sent again); an upload
+    /// the server swept (left too long) is started again from what it still has, up to three times. `event` is told
+    /// on the caller's isolation. Answers the last standing: `done`, with where it was filed (`path`) or how it stands
+    /// on its way to Immich (`immich`).
+    public func sendFootage(file url: URL, take: FootageTake, name: String, size: Int64, sha256: String,
+                            server: URL, token: String, resent: Int = 0,
+                            isolation: isolated (any Actor)? = #isolation,
+                            _ event: (FootageEvent) -> Void) async throws -> FootageStanding {
+        var standing = try await startFootage(server: server, token: token, take: take, name: name, size: size, sha256: sha256)
+        event(.started(id: standing.id))
+        let piece = max(1 << 20, Int(standing.piece ?? 64 << 20))
+        var resent = resent, restarts = 0
+        while !standing.done {
+            try Task.checkCancellation()
+            event(.at(offset: standing.offset))
+            let data = try Self.read(url, at: standing.offset, count: piece)
+            guard !data.isEmpty else { throw ServerError.refused(status: 0, message: "\(name) is shorter than when it was queued.") }
+            do {
+                standing = try await sendPiece(server: server, token: token, id: standing.id, offset: standing.offset, data: data)
+            } catch FootageError.damaged where resent == 0 {
+                // Thrown away by the server: sent again from the start, once.
+                resent += 1
+                event(.resent)
+                standing = try await startFootage(server: server, token: token, take: take, name: name, size: size, sha256: sha256)
+            } catch ServerError.notTonalite where restarts < 3 {
+                // The upload was swept on the server (left too long): started again, from what it still has.
+                restarts += 1
+                standing = try await startFootage(server: server, token: token, take: take, name: name, size: size, sha256: sha256)
+            }
+        }
+        return standing
+    }
+
+    static func read(_ url: URL, at offset: Int64, count: Int) throws -> Data {
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        try handle.seek(toOffset: UInt64(offset))
+        return try handle.read(upToCount: count) ?? Data()
     }
 
     private static func sentence(_ data: Data) -> String? {
@@ -384,31 +499,17 @@ public actor FootageQueue {
                 save()
             }
             guard size > 0, let sha256 = entries[i].files[j].sha256 else { continue }
-            var standing = try await client.startFootage(server: server, token: token, take: take, name: name,
-                                                         size: size, sha256: sha256)
-            entries[i].files[j].upload = standing.id
-            let piece = max(1 << 20, Int(standing.piece ?? 64 << 20))
-            var restarts = 0
-            while !standing.done {
-                try Task.checkCancellation()
-                entries[i].files[j].sent = standing.offset
-                save()
-                progress?(Progress(take: take.take, file: name, sent: standing.offset, size: size, doing: "sending"))
-                let data = try Self.read(url, at: standing.offset, count: piece)
-                guard !data.isEmpty else { throw ServerError.refused(status: 0, message: "\(name) is shorter than when it was queued.") }
-                do {
-                    standing = try await client.sendPiece(server: server, token: token, id: standing.id,
-                                                          offset: standing.offset, data: data)
-                } catch FootageError.damaged where entries[i].files[j].resent == 0 {
-                    // Thrown away by the server: sent again from the start, once.
+            let standing = try await client.sendFootage(file: url, take: take, name: name, size: size, sha256: sha256,
+                                                        server: server, token: token, resent: entries[i].files[j].resent) { event in
+                switch event {
+                case .started(let id):
+                    entries[i].files[j].upload = id
+                case .at(let offset):
+                    entries[i].files[j].sent = offset
+                    save()
+                    progress?(Progress(take: take.take, file: name, sent: offset, size: size, doing: "sending"))
+                case .resent:
                     entries[i].files[j].resent += 1
-                    standing = try await client.startFootage(server: server, token: token, take: take, name: name,
-                                                             size: size, sha256: sha256)
-                } catch ServerError.notTonalite where restarts < 3 {
-                    // The upload was swept on the server (left too long): started again, from what it still has.
-                    restarts += 1
-                    standing = try await client.startFootage(server: server, token: token, take: take, name: name,
-                                                             size: size, sha256: sha256)
                 }
             }
             entries[i].files[j].sent = size
@@ -462,10 +563,4 @@ public actor FootageQueue {
         try await Task.detached(priority: .utility) { try SHA256Hasher.hex(file: url) }.value
     }
 
-    private static func read(_ url: URL, at offset: Int64, count: Int) throws -> Data {
-        let handle = try FileHandle(forReadingFrom: url)
-        defer { try? handle.close() }
-        try handle.seek(toOffset: UInt64(offset))
-        return try handle.read(upToCount: count) ?? Data()
-    }
 }
