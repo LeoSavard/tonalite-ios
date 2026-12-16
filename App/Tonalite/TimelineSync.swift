@@ -302,17 +302,21 @@ final class TimelineSync {
         await sendMissing(id)
     }
 
-    /// The takes of this iPhone's that a timeline needs and the server hasn't got, queued to send by the person's
-    /// network rules (Takes' automatic send): the device that holds a missing clip sends it.
+    /// The takes and the videos brought in from Photos or Files of this iPhone's that a timeline needs and the server
+    /// hasn't got, queued to send by the person's network rules (Takes' automatic send; ImportedFootage): the device
+    /// that holds a missing clip sends it.
     private func sendMissing(_ id: String) async {
-        let library = VideoLibrary.shared, takes = TakesModel.shared
+        let library = VideoLibrary.shared, takes = TakesModel.shared, imported = ImportedFootage.shared
         var queued = Set<String>()
-        let toSend: [TakesModel.Take] = missing(in: id).compactMap { key in
+        let missingHere = missing(in: id)
+        let toSend: [TakesModel.Take] = missingHere.compactMap { key in
             guard let url = library.clips[key], let take = TimelineOnServer.take(of: url), !takes.onServer(take),
                   queued.insert(take.id).inserted else { return nil }
             return take
         }
         if !toSend.isEmpty { await takes.send(toSend, asked: false) }
+        let videos = missingHere.filter { ImportedFootage.isImported($0) && library.clips[$0] != nil && !imported.onServer($0) }
+        if !videos.isEmpty { await imported.send(videos.sorted(), asked: false) }
     }
 
     /// What is missing from timeline `id` on the server, each with where it is and what gets it there.
@@ -331,7 +335,7 @@ final class TimelineSync {
                 if TimelineOnServer.take(of: url) != nil {
                     out.append((name, "On this iPhone: it sends the take on its own when your network rules allow (Takes, Send, to send it now)."))
                 } else {
-                    out.append((name, "On this iPhone, from Photos or Files: such videos can’t go to your server yet."))
+                    out.append((name, "On this iPhone, from Photos or Files: it sends it on its own when your network rules allow."))
                 }
             } else if let from {
                 out.append((from.name, "On \(from.device): open Tonalité there. It sends the clip on its own when its network rules allow (Takes, Send, to send it now)."))

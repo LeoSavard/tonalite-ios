@@ -5,9 +5,11 @@
 // each opening its own edit (ClipEditor.swift): the takes' films and videos brought in from Photos or Files. The
 // camera in video mode at the bottom right. Tonalité NLE's web editor keeps its projects and footage on the server;
 // these are the phone's. From your server (ServerVideos.swift, library mode) opens one of the server's clips on its
-// preview: it joins the clips here, its edit kept there.
+// preview: it joins the clips here, its edit kept there. A video brought in is sent to your server, and freed from the
+// phone once there, from its card's menu (ImportedFootage.swift).
 
 import Cut
+import Server
 import SwiftUI
 
 struct VideosPage: View {
@@ -18,6 +20,7 @@ struct VideosPage: View {
     @State private var deleting: Project?
     @State private var server = YourServer.shared
     @State private var browsingServer = false
+    @State private var imported = ImportedFootage.shared
 
     var body: some View {
         ScrollView {
@@ -79,6 +82,9 @@ struct VideosPage: View {
         .alert("Can’t do that", isPresented: Binding(get: { library.problem != nil }, set: { if !$0 { library.problem = nil } })) {
             Button("OK", role: .cancel) {}
         } message: { Text(library.problem ?? "") }
+        .alert("Your server", isPresented: Binding(get: { imported.notice != nil }, set: { if !$0 { imported.notice = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: { Text(imported.notice ?? "") }
         .sheet(isPresented: $browsingServer) {
             ServerVideoBrowser { key in navigation.path.append(.clip(key)) }
         }
@@ -174,11 +180,30 @@ struct VideosPage: View {
                         ForEach(Array(library.footage.enumerated()), id: \.element.id) { i, clip in
                             NavigationLink(value: HomePage.clip(clip.key)) { clipCard(clip) }
                                 .buttonStyle(.plain)
+                                .contextMenu { importedMenu(clip) }
                                 .accessibilityIdentifier("videos.clip.\(i)")
                         }
                     }
                 }
                 .scrollIndicators(.hidden)
+            }
+        }
+    }
+
+    /// A video brought in: sent to your server, or its space freed once there (ImportedFootage.swift).
+    @ViewBuilder
+    private func importedMenu(_ clip: Footage) -> some View {
+        if clip.imported, server.credentials != nil {
+            if imported.canFree(clip.key) {
+                Button("Free up space", systemImage: "externaldrive.badge.checkmark") {
+                    Task { await imported.freeUpSpace(clip.key) }
+                }
+            } else if !imported.onServer(clip.key) {
+                Button(imported.standing(clip.key) == .phone ? "Send it to your server" : imported.line(for: clip.key),
+                       systemImage: "arrow.up.circle") {
+                    Task { await imported.send([clip.key], asked: true) }
+                }
+                .disabled(imported.standing(clip.key) != .phone || imported.sending)
             }
         }
     }
