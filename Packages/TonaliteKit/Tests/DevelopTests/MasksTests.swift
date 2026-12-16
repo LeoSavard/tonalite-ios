@@ -400,4 +400,21 @@ struct MasksTests {
         let big = barrel(width: 8000, height: 6000)
         #expect(big?.halfDiag == 1280)  // 2048 × 1536
     }
+
+    @Test("A layer's Whites add to the global ones past ±100 on a RAW, as the server's layer_edit adds stops")
+    func layerWhitesPastTheGlobalRange() {
+        var r = EditRecipe()
+        r.whites = 80
+        var layer = MaskLayer.new(.brush)
+        layer.whites = 30
+        r.masks = [layer]
+        let global = DevelopParameters(r, asShot: WhitePoint.d50, headroom: 1, isRAW: true)
+        let layers = MaskParameters(r, global: global, asShot: WhitePoint.d50, headroom: 1, isRAW: true)
+        let white = global.white + (layers.layers[0]?.white ?? 0)
+        #expect(abs(white - (Tone.cameraWhiteEV - 2.2)) < 1e-12)
+        // A developed file's levels stay within ±1.
+        let file = DevelopParameters(r, asShot: WhitePoint.d50, headroom: 1, isRAW: false)
+        let fileLayers = MaskParameters(r, global: file, asShot: WhitePoint.d50, headroom: 1, isRAW: false)
+        #expect(file.levelsWhite + (fileLayers.layers[0]?.levelsWhite ?? 0) == 1)
+    }
 }

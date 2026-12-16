@@ -786,8 +786,8 @@ public struct MaskParameters: Sendable, Equatable {
             // The layer's own edit: its whites, blacks and exposure added to the global ones (`layer_edit`), and its
             // white moved from the global one (`mask_gains`): temperature ±100 is ±40 mired, tint ±100 is ±30.
             var e = r
-            e.whites = clamp(r.whites + m.whites, -100, 100)
-            e.blacks = clamp(r.blacks + m.blacks, -100, 100)
+            e.whites = r.whites + clamp(m.whites, -100, 100)
+            e.blacks = r.blacks + clamp(m.blacks, -100, 100)
             e.exposure = r.exposure + clamp(m.exposure, -5, 5)
             var cone = RGB(1, 1, 1)
             if m.temperature != 0 || m.tint != 0 {

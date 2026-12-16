@@ -135,8 +135,10 @@ public struct DevelopParameters: Sendable {
 
         self.headroom = max(1, headroom)
         negative = r.negative?.uniform ?? SIMD4(repeating: 0)
-        black = Tone.cameraBlackEV - clamp(r.blacks, -100, 100) / 100 * 3
-        white = Tone.cameraWhiteEV - clamp(r.whites, -100, 100) / 100 * 2
+        // A RAW's points in stops, unclamped as the server keeps `black_ev` and `white_ev`: a mask layer's Whites and
+        // Blacks add to the global ones past ±100 (`layer_edit`); a developed file's levels stay within ±1.
+        black = Tone.cameraBlackEV - r.blacks / 100 * 3
+        white = Tone.cameraWhiteEV - r.whites / 100 * 2
         toeK = Tone.contrastScale
         toePivot = Tone.pivot(black: black, white: white, k: toeK)
         headroomStops = Tone.headroomStops + log2(self.headroom)
