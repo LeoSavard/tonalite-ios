@@ -101,7 +101,7 @@ struct HomeView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.ground)
             }
         case .clip(let key):
-            ClipEditorView(key: key, edit: openFile)
+            ClipEditorView(key: key, edit: openFile, openServer: openServer)
         }
     }
 

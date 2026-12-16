@@ -192,7 +192,34 @@ to the project's rate) into AAC or PCM. An export session's preset would fix bot
 Documents/Exports. The Mac's `StorylineTests` export a square frame from a 16:9 grey clip in Rec. 709 H.264, PQ HEVC
 and HLG ProRes 422 with PCM at 96 kHz, filled and fitted, and check the file's size, tags, codec and grey.
 
+## Your server's videos
+
+The owner (2026-12-16): "The video editor cannot yet pull videos from the server and edit on the proxies." Built
+that day (`App/Tonalite/ServerVideos.swift`; the routes and the edit's translation, docs/SERVER-OFFLOAD.md, "In the
+app: your server's videos"):
+
+- **Videos → From your server**, when the paired server has videos and lets this iPhone into its library: its
+  folders and its clips, the latest first, with a search field.
+- **A clip opens on its preview**: the server makes a proxy when first asked, the phone waits, downloads it into its
+  cache and opens it in the clip editor. The clip then sits among the phone's clips ("Your server · …"), under the
+  key `Server/<key>.mp4`.
+- **The same clip editor**: Grade, Sound, Steadying. The edit is the server's, saved back a moment after each
+  change; the page's **Your server** section says where the save stands, and names what of the server's edit the
+  phone keeps without a control for it (its in and out, its turn, parts of a grade the phone can't show).
+- **The grade**: where the server keeps a still for the clip, Grade opens that still (a photo on the server) in the
+  photo editor; otherwise the phone makes its own still from the preview, as for any clip, starting from the
+  server's grade when there is one.
+- **In a timeline**: a server clip is added like any clip. The timeline is the phone's, and it cuts and exports the
+  preview (1080p or less), not the original. For the original, the cut belongs to the server's own timelines, which
+  the phone doesn't use yet.
+- **Remove from this iPhone** (the clip's menu) deletes the preview here, and takes the clip out of the phone's
+  timelines; the clip and its edit stay on the server.
+
 ## Open questions for the owner
+
+- **A server clip in a phone's timeline.** Today it is the preview that is exported. Either the phone's timelines
+  go to the server (its `…/video/timelines` routes, so the export is made there from the originals), or a timeline
+  with server clips is marked as a draft. To decide.
 
 - **An SDR clip in the HLG storyline.** AVFoundation converts a clip that isn't HLG into the storyline's HLG before
   the grade sees it: an SDR clip's white stays where it was and its mid-grey comes out darker (about its level to the

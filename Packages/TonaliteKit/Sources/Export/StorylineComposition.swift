@@ -35,9 +35,10 @@ public struct StorylineComposition {
     }
 
     /// The storyline of `project`, its clips found by key in `clips` and edited as `edits` says; `scale` shrinks the
-    /// frame (for the screen).
+    /// frame (for the screen). `turns`: quarter turns clockwise for a clip whose file doesn't say them itself (your
+    /// server's proxy of a clip, stored on its side, and the turn its edit there gives it), on top of the file's own.
     public static func make(_ project: Project, clips: [String: URL], edits: [String: ClipEdit] = [:],
-                            scale: Double = 1) async throws -> StorylineComposition {
+                            turns: [String: Int] = [:], scale: Double = 1) async throws -> StorylineComposition {
         guard !project.items.isEmpty else { throw Failure.empty }
         let composition = AVMutableComposition()
         guard let video = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid),
@@ -62,7 +63,10 @@ public struct StorylineComposition {
             } else {
                 audio.insertEmptyTimeRange(CMTimeRange(start: cursor, duration: range.duration))
             }
-            let turn = try await source.load(.preferredTransform)
+            var turn = try await source.load(.preferredTransform)
+            if let quarters = turns[item.key], quarters % 4 != 0 {
+                turn = Self.turned(turn, of: try await source.load(.naturalSize), clockwise: quarters)
+            }
             levels.append((cursor, edit.volume))
             // The clip's own grade; a storyline item's own (before clips had edits) where the clip has none.
             instructions.append(GradeInstruction(timeRange: CMTimeRange(start: cursor, duration: range.duration),
@@ -97,6 +101,18 @@ public struct StorylineComposition {
         vc.colorTransferFunction = colour[AVVideoTransferFunctionKey]
         vc.colorYCbCrMatrix = colour[AVVideoYCbCrMatrixKey]
         return StorylineComposition(composition: composition, videoComposition: vc, audioMix: mix)
+    }
+
+    /// `transform` (a track's, of a picture of `size`) followed by `quarters` quarter turns clockwise of what it
+    /// shows, the picture kept at the origin (y down, as a track's transform is).
+    public static func turned(_ transform: CGAffineTransform, of size: CGSize, clockwise quarters: Int) -> CGAffineTransform {
+        var out = transform
+        var shown = CGRect(origin: .zero, size: size).applying(transform).size
+        for _ in 0..<(((quarters % 4) + 4) % 4) {
+            out = out.concatenating(CGAffineTransform(a: 0, b: 1, c: -1, d: 0, tx: shown.height, ty: 0))
+            shown = CGSize(width: shown.height, height: shown.width)
+        }
+        return out
     }
 
     /// AVFoundation's colour properties for a colour space.

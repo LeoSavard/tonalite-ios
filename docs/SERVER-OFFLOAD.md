@@ -65,19 +65,72 @@ device's person. The server's table: its docs/DEVICES.md, "Library mode's routes
 | GET | `/api/device/library/assets/{key}/masks` | The photo's masks from the server's models, made on first asking (about 10 s on the owner's server): `{available, names, faces[{score, bounds, landmarks}], airlight, madeBy, refined, refinable}`; `available: false` where the server has no models. Live 2026-12-16 (`video-prores-raw` 3e4033c, #54). **The phone uses it** for a photo opened from the server (`ServerClient.masks`, `EditorModel.askServerMasks`) |
 | GET | `/api/device/library/assets/{key}/masks/{name}` | One mask: a greyscale PNG in the proxy's frame (the whole upright picture, before any crop) at **its model's own size**, not the proxy's: read it by its own width and height and sample it in fractions of the frame (`ModelMask(png:)`). Also `POST …/masks/refine` (Refine edges, not used: the owner's call) and `GET /api/device/library/models` |
 
-The clips (module `video`), live on the server, the phone's half to build:
+The clips (module `video`), live on the server. The phone's half is built (2026-12-16, branch `server-videos`;
+"In the app: your server's videos", below); the last column says what the phone uses:
 
-| Method | Route | What it is |
-|---|---|---|
-| GET | `/api/device/library/video/library` | `{scan, known, scanning, folders[{index, name}]}`; read only, the scan's choice stays the browser's |
-| GET | `/api/device/library/video/folders/{root}/list?dir=…` | `{folders[{name, take}], films[{name, size, clip \| null, unreadable}], pending, truncated}`; poll while `pending` > 0 |
-| GET | `/api/device/library/video/clips?offset=&limit=&q=&make=&model=&orientation=&resolution=&rate=&length=&colour=&year=` | A page: `{clips, total, facets{tag: [[value, count]]}, known, scanning}` |
-| GET | `/api/device/library/video/clips/{key}` | `{clip, edit, grade}` |
-| PUT | `/api/device/library/video/clips/{key}/edit` | The clip's edit |
-| GET | `/api/device/library/video/clips/{key}/poster` | Its poster |
-| POST, GET | `/api/device/library/video/clips/{key}/proxy`, then `…/proxy.mp4` | The proxy made when first asked, then served by ranges with the bearer header. Today AV1 10-bit HLG at 1080p or less: **AVFoundation decodes AV1 only in hardware, iPhone 15 Pro and later**; an older phone needs an HEVC proxy, or Immich's HEVC encode (8-bit SDR, mostly 720p), which the server may adopt for some clips. Live 2026-12-15: clips Immich has play Immich's 720p encode, `POST …/proxy` answering `{state: "ready", upright: true}` at once; **`upright: true` means the stream is already upright: apply only the edit's own turns, not the clip's `upright` field**. Unedited clips' posters are Immich's thumbnails |
+| Method | Route | What it is | The phone |
+|---|---|---|---|
+| GET | `/api/device/library/video/library` | `{scan, known, scanning, folders[{index, name}]}`; read only, the scan's choice stays the browser's | Used: the folders, by name (`ServerClient.videoLibrary`) |
+| GET | `/api/device/library/video/folders/{root}/list?dir=…` | `{folders[{name, take}], films[{name, size, clip \| null, unreadable}], pending, truncated}`; poll while `pending` > 0 | Used: a folder's page, asked again every 2 s while `pending` > 0 (`videoList`) |
+| GET | `/api/device/library/video/clips?offset=&limit=&q=&make=&model=&orientation=&resolution=&rate=&length=&colour=&year=` | A page: `{clips, total, facets{tag: [[value, count]]}, known, scanning}` | Used: pages of 60, the search field as `q` (`clips`). Not yet: the tags' filters and `facets` (read, not shown) |
+| GET | `/api/device/library/video/clips/{key}` | `{clip, edit, grade}` | Used: when a clip is opened and each time its page loads (`clip`) |
+| PUT | `/api/device/library/video/clips/{key}/edit` | The clip's edit | Used: 0.8 s after a change, the phone's edit written over the server's (`saveClip`) |
+| GET | `/api/device/library/video/clips/{key}/poster` | Its poster | Used: the rows' pictures, `longEdge=320` (`poster`) |
+| POST, GET | `/api/device/library/video/clips/{key}/proxy`, then `…/proxy.mp4` | The proxy made when first asked, then served by ranges with the bearer header. Today AV1 10-bit HLG at 1080p or less: **AVFoundation decodes AV1 only in hardware, iPhone 15 Pro and later**; an older phone needs an HEVC proxy, or Immich's HEVC encode (8-bit SDR, mostly 720p), which the server may adopt for some clips. Live 2026-12-15: clips Immich has play Immich's 720p encode, `POST …/proxy` answering `{state: "ready", upright: true}` at once; **`upright: true` means the stream is already upright: apply only the edit's own turns, not the clip's `upright` field**. Unedited clips' posters are Immich's thumbnails | Used: asked every second while `queued` or `making`, then `proxy.mp4` downloaded whole into the cache (`askProxy`, `proxyFileRequest`) |
 
 Later: `POST …/loupe` for the phone's loupe at 1:1, and exports (DEVICES.md step 3).
+
+The timelines (`…/video/timelines`, `…/{id}`, `…/history`; module `video-editor`) are live on the server and not
+used by the phone yet: a timeline on the phone is the phone's own (Documents/Projects), and a server clip in it is
+its preview. The still a grade is made on (`POST /api/video/clips/{key}/still`) is not among the device's routes:
+the phone edits a still the server already keeps (a photo, in library mode) but can't have the server make one.
+
+### In the app: your server's videos (built 2026-12-16)
+
+`App/Tonalite/ServerVideos.swift`, over TonaliteKit's `Server/LibraryVideo.swift`.
+
+1. **Videos → From your server**, shown when the capabilities have `video` and the device's grants have `library`
+   (`Capabilities.hasVideoLibrary`). A server with videos and no grant for this phone shows a line instead, saying
+   where to turn it on (the server's Settings → Devices). The sheet lists the folders, then the clips, the latest
+   first, each with its poster, name, length, size, rate and colour; a search field; more pages as the list scrolls.
+2. **A tap opens a clip**: `POST …/proxy`, asked again every second while it is queued or made (the row says so,
+   with the share done); then `proxy.mp4` is **downloaded whole into the cache** (Caches/Server clips/`<key>`.mp4),
+   not streamed. Why: the clip editor's player, the steadying's measure and a timeline's export all read a film from
+   a file (`StorylineComposition` builds an `AVMutableComposition`, `SteadyAnalysis` and the export an
+   `AVAssetReader`, which reads no film over the network), and an `AVURLAsset` takes request headers only through
+   an option AVFoundation doesn't declare. A proxy is 1080p or less, so the download is short; iOS may clear the
+   cache, and the clip is then opened again from the server. A proxy in AV1 on a phone without an AV1 decoder
+   (before iPhone 15 Pro) is refused with a sentence saying so; Immich's encode plays everywhere.
+3. **The clip joins the phone's clips** under the key `Server/<key>.mp4` and opens in the same clip editor
+   (`ClipEditor.swift`): Grade, Sound, Steadying. It can go into a timeline like any clip (From your clips): the
+   timeline cuts and exports **the preview**, not the original, and the clip's page says so.
+4. **Its angle**: `upright: true` (Immich's encode) is shown with the edit's own `turns` only; the server's own
+   proxy, as stored, with the clip's `upright` and the edit's `turns` (`ServerClipDocument.shownTurns`, the web's
+   `previewTurns`; `StorylineComposition.make(turns:)`). The grade's still and the thumbnail are turned the same.
+5. **Its edit is the server's**: read with `GET …/clips/{key}` when the clip's page loads, written back with
+   `PUT …/edit` 0.8 s after the last change. The server's edit is kept whole (`ServerClipDocument`), the phone's
+   `ClipEdit` read out of it and written over it:
+
+| The server's | The phone's `ClipEdit` | How |
+|---|---|---|
+| `volumeDb`, `muted` | `volume_db`, `muted` | The same |
+| `steady` | `steady` | The same shifts. Measured here on the proxy; where the proxy is upright and the stored picture isn't, turned between the two (`Steadying.turned`). The server's `budget` and `moved` stay while the steadying is the one read, and go when the phone measures its own. One by the phone's motion can't be shown on a turned proxy: kept, named |
+| `grade` | `grade` | `ServerEdit` ↔ `EditRecipe`, written over the server's grade, so its fields the phone doesn't know stay. What the phone can't render of it is named |
+| `still` (a photo's key) | `grade_from` = `server:<key>` | The server's still: Grade opens that photo in the photo editor in library mode, and its edit there is the grade (the answer's `grade`). The phone never writes `grade` or `still` while it is set; Clear the grade takes both away |
+| `grade` without `still` | `grade_from` = `server-grade:` | Shown, untouched. Grade makes a still on the phone from the proxy, starting from that grade; from then on the phone's still is the grade's source and `grade` is written |
+| `gradeFrom` (seconds) | — | Kept |
+| `inS`, `outS` | — (a storyline item's) | Kept, named on the clip's page; the whole clip plays here |
+| `turns` | — | Kept, named; shown |
+| anything else | — | Kept, named by its key |
+
+   The save has no version: the last one written wins, as on the web's clip page. A save that fails says why on the
+   clip's page, with Try again, and is sent when the page next loads.
+6. **Errors** are sentences: `403` says to turn Library on for this iPhone in the server's Settings → Devices
+   (`ServerError.librarySentence`); a clip that can have no proxy gives the server's reason.
+
+Not checked against a live server (2026-12-16): the tests are canned answers shaped as `crates/api/src/video.rs`
+(`video-research` at fa64635) writes them. To check on the owner's server: a proxy of each kind played (Immich's, the
+server's AV1), a clip stored on its side, a save read back in the browser, a server's still edited from the phone.
 
 ### Capabilities
 
