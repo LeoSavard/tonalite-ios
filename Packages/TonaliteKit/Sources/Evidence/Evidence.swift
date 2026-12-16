@@ -477,6 +477,68 @@ public enum EvidenceCatalog {
     public static let masksModelLayers = MaskParameters(
         masksModelRecipe, global: masksModelRAW, asShot: WhitePoint.d50, headroom: 1, isRAW: true, models: ["subject"])
 
+    /// Mask layers through the lens correction (Masks.metal's lens part, after Lens.metal's remap): the scene
+    /// corrected by the lens cases' profile, then developed under a steep gradient and a brush stroke at the frame's
+    /// edges, a layer on a model's mask, and a colour range with a stroke painted on it. The gradient, the strokes
+    /// and the model's mask are placed on the picture before the lens and must land where the lens takes it; the
+    /// colour range is judged on the corrected frame. Against LensModel.remap, MaskRaster (with the lens) and
+    /// Develop.apply. Masks left where they were drawn are off by several pixels at the corners here, and fail.
+    public static let masksLens = EvidenceCase(
+        name: "masks.lens-128x96",
+        count: 12288, seed: 0x3A5C_1217, inputScale: 1,
+        reference: { $0 },
+        outputSpace: .rec2020, maxMeanDeltaE: 0.05, maxP99DeltaE: 0.3,
+        width: 128, imageReference: { input in
+            let (w, h) = (128, 96)
+            let corrected = LensModel.remap(
+                rgb: masksScene(input, width: w), inWidth: w, inHeight: h, params: lensParams(width: w, height: h),
+                outWidth: w, outHeight: h)
+            let lens = masksLensParams(width: w, height: h)
+            let rasters = masksLensRecipe.masks.map { layer in
+                MaskRaster.render(
+                    layer, width: w, height: h, colour: { x, y in masksLensRAW.whiteBalance * corrected[y * w + x] },
+                    model: layer.mask == "subject" ? masksModelMask : nil, lens: lens)
+            }
+            var out = [SIMD3<Double>](repeating: .zero, count: w * h)
+            for y in 0..<h {
+                for x in 0..<w {
+                    let uv = SIMD2((Double(x) + 0.5) / Double(w), (Double(y) + 0.5) / Double(h))
+                    let weights = rasters.map { MaskRaster.sample($0, width: w, height: h, at: uv) }
+                    out[y * w + x] = Develop.apply(corrected[y * w + x], masksLensRAW, masks: masksLensLayers.mix(weights))
+                }
+            }
+            return out
+        })
+
+    public static let masksLensRecipe: EditRecipe = {
+        var r = EditRecipe()
+        var edge = MaskLayer.new(.linear)
+        edge.gradient = .linear(from: [0.08, 0.5], to: [0.2, 0.4])
+        edge.exposure = -1.5
+        edge.strokes = [Stroke(erase: false, radius: 0.04, feather: 0.4, flow: 1, points: [[0.7, 0.06], [0.95, 0.1], [0.93, 0.4]])]
+        var subject = MaskLayer(mask: "subject")
+        subject.exposure = 0.7
+        subject.saturation = 30
+        subject.strokes = [Stroke(erase: true, radius: 0.05, feather: 0.3, flow: 1, points: [[0.5, 0.3], [0.7, 0.5]])]
+        var colour = MaskLayer.new(.color)
+        colour.exposure = 0.5
+        colour.tint = -40
+        colour.strokes = [Stroke(erase: false, radius: 0.05, feather: 0.5, flow: 0.8, points: [[0.05, 0.92], [0.3, 0.95]])]
+        r.masks = [edge, subject, colour]
+        return r
+    }()
+
+    public static let masksLensRAW = DevelopParameters(masksLensRecipe, asShot: WhitePoint.d50, headroom: 1, isRAW: true)
+    public static let masksLensLayers = MaskParameters(
+        masksLensRecipe, global: masksLensRAW, asShot: WhitePoint.d50, headroom: 1, isRAW: true, models: ["subject"])
+
+    /// The lens cases' correction as a frame's masks take it.
+    public static func masksLensParams(width: Int, height: Int) -> LensModel.Params? {
+        MaskRaster.lens(
+            LensModel.effective(lensProfile, Lens(), aspect: Double(width) / Double(height)), center: lensProfile.center,
+            frameWidth: width, frameHeight: height)
+    }
+
     /// The masks case's picture: light falling from top to bottom over bands of grey and skin tones (some a little
     /// red, for the uniformity), and the random inputs as a faint grain.
     public static func masksScene(_ input: [Float], width: Int) -> [Float] {
@@ -661,7 +723,7 @@ public enum EvidenceCatalog {
     public static let all: [EvidenceCase] = [
         rec2020ToDisplayP3, present, decodeSRGB, develop, developHDR, developFile, developRegion, developRegionWide,
         skyEdge, skyEdgeWide, developFilm, developMono, developMonoDeveloped, developAdjacency, developAdjacencyWide,
-        detailDenoise, detailSharpen, detailBoth, lensRemap, lensDefringe, retouch, masks, masksModel,
+        detailDenoise, detailSharpen, detailBoth, lensRemap, lensDefringe, retouch, masks, masksModel, masksLens,
     ]
 
     public static func named(_ name: String) -> EvidenceCase? { all.first { $0.name == name } }

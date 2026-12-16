@@ -228,4 +228,75 @@ struct MasksTests {
         #expect(MaskParameters(r, global: global, asShot: WhitePoint.d65, headroom: 1, isRAW: true).isEmpty)
         #expect(!MaskParameters(r, global: global, asShot: WhitePoint.d65, headroom: 1, isRAW: true, models: ["subject"]).isEmpty)
     }
+
+    /// A barrel correction that pulls the corners in by a tenth, as the evidence's.
+    private func barrel(width: Int, height: Int, lens: Lens = Lens()) -> LensModel.Params? {
+        let profile = LensProfile(
+            id: "test", label: "test", center: SIMD2(0.48, 0.52),
+            distortion: LensCurve([SIMD2(0, 1), SIMD2(0.5, 0.97), SIMD2(1, 0.9)]),
+            vignetting: LensCurve([SIMD2(0, 1), SIMD2(1, 4)]))
+        let e = LensModel.effective(profile, lens, aspect: Double(width) / Double(height))
+        return MaskRaster.lens(e, center: profile.center, frameWidth: width, frameHeight: height)
+    }
+
+    @Test("Through the lens correction a mask stays on what it was drawn over")
+    func lensMovesTheMask() throws {
+        let (w, h) = (160, 120)
+        let lens = try #require(barrel(width: w, height: h))
+        // A dab near a corner, a steep gradient at an edge, and a model's mask with an edge near the right side.
+        var brush = MaskLayer.new(.brush)
+        brush.strokes = [Stroke(erase: false, radius: 0.08, feather: 1, flow: 1, points: [[0.9, 0.1], [0.92, 0.12]])]
+        var gradient = MaskLayer.new(.linear)
+        gradient.gradient = .linear(from: [0.05, 0.5], to: [0.15, 0.5])
+        let subject = MaskLayer(mask: "subject")
+        let model = ModelMask(width: 16, height: 1, values: (0..<16).map { $0 < 14 ? 0 : 255 })
+        for layer in [brush, gradient, subject] {
+            let m = layer.mask == "subject" ? model : nil
+            let drawn = MaskRaster.render(layer, width: w, height: h, model: m)
+            let moved = MaskRaster.render(layer, width: w, height: h, model: m, lens: lens)
+            // Each pixel of the corrected frame holds the mask where the lens reads the picture (bilinear here,
+            // exact there: a fraction of a step of the steepest of them apart).
+            var worst = 0.0, unmoved = 0.0
+            for y in 0..<h {
+                for x in 0..<w {
+                    let q = lens.sources(SIMD2(Double(x) + 0.5, Double(y) + 0.5)).green
+                    let there = MaskRaster.sample(drawn, width: w, height: h, at: SIMD2(q.x / Double(w), q.y / Double(h)))
+                    worst = max(worst, abs(moved[y * w + x] - there))
+                    unmoved = max(unmoved, abs(moved[y * w + x] - drawn[y * w + x]))
+                }
+            }
+            #expect(worst < 0.05, "\(layer.mask): \(worst)")
+            // And it did move: left where it was drawn, it would be far off.
+            #expect(unmoved > 0.2, "\(layer.mask): \(unmoved)")
+        }
+    }
+
+    @Test("A colour range is judged on the frame developed and not moved; strokes on it are")
+    func lensLeavesTheColourRange() throws {
+        let (w, h) = (160, 120)
+        let lens = try #require(barrel(width: w, height: h))
+        let skin = RGB(0.5, 0.3, 0.2)
+        let frame = { (x: Int, _: Int) in x < w / 4 ? skin : RGB(0.05, 0.15, 0.6) }
+        var layer = MaskLayer.new(.color)
+        let judged = MaskRaster.render(layer, width: w, height: h, colour: frame)
+        #expect(judged[0] == 1 && judged[w - 1] == 0)
+        #expect(MaskRaster.render(layer, width: w, height: h, colour: frame, lens: lens) == judged)
+        layer.strokes = [Stroke(erase: false, radius: 0.03, feather: 0.5, flow: 1, points: [[0.9, 0.1], [0.92, 0.12]])]
+        let moved = MaskRaster.render(layer, width: w, height: h, colour: frame, lens: lens)
+        var brush = MaskLayer.new(.brush)
+        brush.strokes = layer.strokes
+        let dab = MaskRaster.render(brush, width: w, height: h, lens: lens)
+        // Right of the skin the range selects nothing: the layer is its stroke, moved.
+        for y in 0..<h { for x in (w / 2)..<w { #expect(moved[y * w + x] == dab[y * w + x]) } }
+    }
+
+    @Test("A correction that leaves the picture in place leaves the masks: none, or vignetting alone")
+    func lensThatMovesNothing() {
+        #expect(barrel(width: 160, height: 120, lens: Lens(distortion: 0, lateralCa: 0, vignetting: 100)) == nil)
+        #expect(MaskRaster.lens(nil, center: SIMD2(0.5, 0.5), frameWidth: 160, frameHeight: 120) == nil)
+        #expect(MaskRaster.lens(.identity, center: SIMD2(0.5, 0.5), frameWidth: 160, frameHeight: 120) == nil)
+        // The parameters are in the masks' pixels, not the frame's.
+        let big = barrel(width: 8000, height: 6000)
+        #expect(big?.halfDiag == 1280)  // 2048 × 1536
+    }
 }
