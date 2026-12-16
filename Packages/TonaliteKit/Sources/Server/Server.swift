@@ -9,9 +9,6 @@ import Foundation
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
-#if canImport(FoundationNetworking)
-import FoundationNetworking
-#endif
 
 /// A pairing code and the server it is for: what the editor's QR code holds (`tonalite://pair?server=…&code=…`), or
 /// what the person typed.

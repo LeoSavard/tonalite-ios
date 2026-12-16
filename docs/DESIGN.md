@@ -2,6 +2,9 @@
 
 *Tonalité for iPhone. Decisions are dated; change them here first, then in code.*
 
+*Planned and decided 2026-12-12: this app and Tonalité NLE's iPhone app become one app, Tonalité, with one server
+([ONE-APP.md](ONE-APP.md)). The decisions below change as its steps land.*
+
 ## Goals
 
 1. A RAW editor for iPhone, released to the public on the App Store.
@@ -152,6 +155,12 @@ offers what only the server can do, as the web editor is already a client of tha
 Then lens blur and haze by depth, full-resolution exports, batches ("this look on 200 frames, exported"), and
 later merges (HDR, panorama, focus stack). The live preview, histogram, loupe, Vision masks and Match the camera
 stay on the phone.
+
+**Depth the phone records.** With Depth: LiDAR on, the camera records the scanner's maps beside each take
+(`Capture/Depth.swift`: metres, with their times and the scanner's calibration), and Send carries them with the take
+(`Server/Footage.swift`). The server reads them (tonality-editor's `tonality_video::depth`) and makes of a map the
+nearness its depth module takes, so lens blur and haze by distance on a take can run there from the sensor's depth
+rather than a model's, once the server's per-frame step exists (its docs/VIDEO.md).
 
 **Helper mode, first.** The photo stays in the phone's library.
 - **Uploads.** The app sends a photo's original once, named by the server's own key for a file (its SHA-1). If the
@@ -495,3 +504,5 @@ rendering, as planned above, replaces this if the iPhone's memory limit is reach
   so the same proof and gamut check; or the server makes the table (a device route for `/api/proofs/{id}/table`),
   which needs a paired server; or the phone's own proof with ColorSync's default intent only and a gamut warning by
   round trip, which wouldn't be the web's.
+- The photo develop's kernels: hand-written, or generated from Tonalité's WGSL, once the test of their reliability
+  and speed on the iPhone is done (ONE-APP.md, "Generated against hand-written").
