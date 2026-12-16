@@ -58,6 +58,8 @@ final class EditorModel {
             if let i = maskSelected, i >= recipe.masks.count { maskSelected = nil }
             // An edit with a layer on a model's mask (opened, undone to, a version) asks for the photo's.
             if modelMaskState == .notAsked, usesModelMasks { askModelMasks() }
+            // An edit with lens blur or haze by distance reads the photo's depth map.
+            if depthState == .notRead, usesDepth { readDepth() }
             if recipe.lut?.id != oldValue.lut?.id { loadLookTable() }
             if recipe.monochrome?.stock != oldValue.monochrome?.stock { Task { await loadStock() } }
             showRecipes()
@@ -462,6 +464,90 @@ final class EditorModel {
         modelMaskState = .notAsked
     }
 
+    // MARK: Depth (the web's `depth` module: DepthSection.svelte, the editor's `pickFocus`)
+
+    /// The photo's own depth map (a Portrait's, or the LiDAR's that Tonalité's camera puts in its DNG): not read yet
+    /// (it is read when the Depth tool opens or the edit asks for it), being read, none, or read (where it came from:
+    /// "portrait" or "lidar"). The web's comes from the server's model; a phone's photo has its own or none.
+    enum DepthState: Equatable {
+        case notRead
+        case reading
+        case none
+        case read(source: String)
+    }
+
+    private(set) var depthState = DepthState.notRead
+    /// The map itself, for tap to focus and the exports (the renderer holds it too).
+    private var depthMap: DepthMap?
+    private var depthTask: Task<Void, Never>?
+    /// Tap to focus is waiting for a tap on the photo.
+    var pickingFocus = false
+
+    /// The edit has a lens blur or haze by distance.
+    var usesDepth: Bool { recipe.lensBlur != nil || recipe.haze != 0 }
+
+    var hasDepth: Bool { if case .read = depthState { true } else { false } }
+
+    /// Reads the photo's depth map off the main thread, once a photo.
+    func readDepth() {
+        guard depthState == .notRead, let url = sourceURL else { return }
+        depthState = .reading
+        depthTask = Task {
+            let read = await Task.detached(priority: .userInitiated) { () -> (DepthMap, String)? in
+                guard let d = ImageDecoder.photoDepth(url),
+                      let map = DepthMap(width: d.width, height: d.height, disparity: d.disparity)
+                else { return nil }
+                return (map, d.source)
+            }.value
+            guard !Task.isCancelled, url == sourceURL else { return }
+            if let read {
+                depthMap = read.0
+                renderer?.depth = read.0
+                depthState = .read(source: read.1)
+                if loupeOn { refreshLoupe() }
+            } else {
+                depthState = .none
+            }
+        }
+    }
+
+    /// A new photo: its depth is its own.
+    private func forgetDepth() {
+        depthTask?.cancel()
+        depthTask = nil
+        depthMap = nil
+        renderer?.depth = nil
+        depthState = .notRead
+        pickingFocus = false
+    }
+
+    /// What an export reads for the edit's depth effects: the map, and the light the haze tends to as the screen
+    /// read it, so both haze toward the same; nil when the edit has none or the photo no map.
+    private func depthForExport(_ recipe: EditRecipe) -> (map: DepthMap, airlight: SIMD3<Double>?)? {
+        guard recipe.lensBlur != nil || recipe.haze != 0, let depthMap else { return nil }
+        return (depthMap, recipe.haze != 0 ? renderer?.depthAirlight() : nil)
+    }
+
+    /// Tap to focus (the web's `pickFocus`): the depth around `point` (0…1 of the picture, upright, before the lens
+    /// correction, as the map is) becomes the lens blur's focus distance; a blur starts at 50 if there was none.
+    func pickFocus(at point: CGPoint) {
+        pickingFocus = false
+        guard let map = depthMap, (0...1).contains(point.x), (0...1).contains(point.y) else { return }
+        let cx = Int((point.x * Double(map.width - 1)).rounded()), cy = Int((point.y * Double(map.height - 1)).rounded())
+        var sum = 0.0, n = 0.0
+        for y in max(0, cy - 2)...min(map.height - 1, cy + 2) {
+            for x in max(0, cx - 2)...min(map.width - 1, cx + 2) {
+                sum += Double(map.nearness[y * map.width + x])
+                n += 1
+            }
+        }
+        let focus = (sum / max(n, 1) * 100).rounded()
+        var blur = recipe.lensBlur ?? LensBlur(amount: 50, focus: focus, range: 10)
+        blur.focus = focus
+        recipe.lensBlur = blur
+        commit()
+    }
+
     // MARK: A film negative (the web's film module: `setNegative`, `pickBase`)
 
     /// The film-base eyedropper is waiting for a tap on the photo.
@@ -523,7 +609,7 @@ final class EditorModel {
         var out: [Need] = []
         if let photo = serverPhoto, let head = edit?.history.head, let tree = photo.trees[head] {
             // A black-and-white stock is judged by its file below, as a LUT is.
-            out += tree.missing(raw: !isDeveloped, stocks: tree.stock.map { [$0] }).map(Need.server)
+            out += tree.missing(raw: !isDeveloped, stocks: tree.stock.map { [$0] }, depth: hasDepth).map(Need.server)
         }
         if let l = recipe.lut, LutLibrary.shared.isMissing(l.id) { out.append(.lut(id: l.id, name: l.name)) }
         if let id = recipe.monochrome?.stock, StockShelf.shared.isMissing(id) { out.append(.stock(id: id)) }
@@ -1460,6 +1546,7 @@ final class EditorModel {
         // Before the edit is set: should it differ from the decode after all, the photo is decoded again from here.
         sourceURL = source
         forgetModelMasks()
+        forgetDepth()
         readLensProfile(source)
         asShot = WhiteBalance(decoded.asShot)
         savedRecipe = photos
@@ -1677,6 +1764,7 @@ final class EditorModel {
         let recipe = recipe
         let models = modelMasks
         let lut = lookTable(for: recipe)
+        let depth = depthForExport(recipe)
         phase = .saving
         Task {
             do {
@@ -1690,7 +1778,8 @@ final class EditorModel {
                     try await PhotoLibrary.save(session, edit: edit) { destination in
                         try await Task.detached(priority: .userInitiated) {
                             try exporter.renderHEIC(
-                                source: source, recipe: recipe, to: destination, models: models, lut: lut, stock: stock)
+                                source: source, recipe: recipe, to: destination, models: models, lut: lut, stock: stock,
+                                depth: depth?.map, airlight: depth?.airlight)
                         }.value
                     }
                 }
@@ -1797,10 +1886,12 @@ final class EditorModel {
         try? FileManager.default.removeItem(at: destination)
         let models = modelMasks
         let lut = lookTable(for: recipe)
+        let depth = depthForExport(recipe)
         let stock = await stockModel(for: recipe)
         try await Task.detached(priority: .userInitiated) {
             try exporter.render(
-                source: source, recipe: recipe, settings: settings, to: destination, models: models, lut: lut, stock: stock)
+                source: source, recipe: recipe, settings: settings, to: destination, models: models, lut: lut, stock: stock,
+                depth: depth?.map, airlight: depth?.airlight)
         }.value
         if edit?.history.headNode.recipe == recipe {
             edit?.history.markExported()

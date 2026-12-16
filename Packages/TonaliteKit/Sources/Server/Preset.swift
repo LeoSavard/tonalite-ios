@@ -93,6 +93,7 @@ public struct Preset: Codable, Identifiable, Equatable, Sendable {
         }
         let server = ServerEdit(tree: edit)
         let preset = Preset(name: name, sections: sections, from: server.recipe, created: now)
-        return (preset, server.missing)
+        // Lens blur and haze by distance render on a photo with a depth map: a preset carries them as the web's does.
+        return (preset, server.missing(raw: true, stocks: nil, depth: true))
     }
 }

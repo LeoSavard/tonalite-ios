@@ -229,6 +229,8 @@ struct HistoryTests {
         source.process = 1
         source.masks = [MaskLayer.new(.brush)]
         source.spots = [Spot()]
+        source.lensBlur = LensBlur(amount: 40, focus: 70, range: 20)
+        source.haze = -15
         EditSection.take(EditSection.allCases, from: source, into: &target)
         // Everything but the retouch's spots, which belong to the photo they were made on.
         target.spots = source.spots
@@ -239,6 +241,7 @@ struct HistoryTests {
         var look = EditRecipe()
         EditSection.take(EditSection.look, from: source, into: &look)
         #expect(look.geometry == nil && look.masks.isEmpty && look.lut == nil && look.negative == source.negative)
+        #expect(look.lensBlur == nil && look.haze == 0)
     }
 
     @Test("The store keeps a history and a draft, and opens the draft only on its own version")

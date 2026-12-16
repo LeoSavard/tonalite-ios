@@ -20,6 +20,7 @@ struct ToolPanel: View {
             case .mixer: MixerPanel(model: model)
             case .grading: GradingPanel(model: model)
             case .film: MonoPanel(model: model)
+            case .depth: DepthPanel(model: model)
             case .history: HistoryPanel(model: model)
             case .lens: LensPanel(model: model)
             case .retouch: RetouchPanel(model: model)

@@ -55,9 +55,9 @@ struct PresetTests {
          "edit":{"exposure":{"ev":1},"saturation":25,"primaries":{"redHue":4},"haze":10}}
         """
         let (p, leftOut) = try Preset.read(Data(file.utf8), fileName: "Punchy.sidecar-preset.json")
-        #expect(p.name == "Punchy" && p.sections == [.light, .color])
-        #expect(p.edit.exposure == 1 && p.edit.saturation == 25 && p.edit.primaries?.redHue == 4)
-        #expect(leftOut == ["Haze"])
+        #expect(p.name == "Punchy" && p.sections == [.light, .depth, .color])
+        #expect(p.edit.exposure == 1 && p.edit.saturation == 25 && p.edit.primaries?.redHue == 4 && p.edit.haze == 10)
+        #expect(leftOut.isEmpty)
     }
 
     @Test("Files that aren't presets are refused in the web's words")
@@ -68,6 +68,6 @@ struct PresetTests {
         #expect(error("not json") == "x.json isn't a preset file.")
         #expect(error(#"{"format":"other","version":1,"edit":{},"sections":[]}"#) == "x.json isn't a Tonalité preset.")
         #expect(error(#"{"format":"tonality-preset","version":2,"edit":{},"sections":["light"]}"#) == "x.json was written by a newer Tonalité.")
-        #expect(error(#"{"format":"tonality-preset","version":1,"edit":{},"sections":["depth"]}"#) == "x.json carries no section this Tonalité knows.")
+        #expect(error(#"{"format":"tonality-preset","version":1,"edit":{},"sections":["sound"]}"#) == "x.json carries no section this Tonalité knows.")
     }
 }

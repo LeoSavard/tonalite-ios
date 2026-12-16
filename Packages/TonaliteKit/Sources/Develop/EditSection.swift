@@ -3,13 +3,12 @@
 // The sections of an edit, as the editor names them (tonality-editor, web/src/lib/state/edit-view.ts `PICKS` and
 // web/src/lib/state/look-clipboard.ts): what History's "use a section of it" takes from another version, what a
 // copied look carries to another photo, and what a preset keeps. The ids are the web's, so a preset file moves
-// between the two. Depth is the web's too but the phone has no depth yet, so it isn't listed; the retouch's spots
-// belong to the photo they were made on and are in no section, as on the web.
+// between the two. The retouch's spots belong to the photo they were made on and are in no section, as on the web.
 
 import Foundation
 
 public enum EditSection: String, CaseIterable, Codable, Sendable {
-    case lens, geometry, wb, grading, light, film, curve, rendering, color, detail, masks
+    case lens, geometry, wb, grading, light, film, curve, rendering, depth, color, detail, masks
 
     public var label: String {
         switch self {
@@ -21,6 +20,7 @@ public enum EditSection: String, CaseIterable, Codable, Sendable {
         case .film: "Black & white, film, grain"
         case .curve: "Curve"
         case .rendering: "Tone rendering"
+        case .depth: "Depth"
         case .color: "Color mixer"
         case .detail: "Detail"
         case .masks: "Masks"
@@ -70,6 +70,9 @@ public enum EditSection: String, CaseIterable, Codable, Sendable {
             // The process goes with the rendering: it decides where Blacks and Whites at 0 sit, so the tones come
             // across as they look.
             target.process = source.process
+        case .depth:
+            target.lensBlur = source.lensBlur
+            target.haze = source.haze
         case .color:
             target.mixer = source.mixer
             target.mixerScene = source.mixerScene

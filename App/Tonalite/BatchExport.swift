@@ -122,8 +122,14 @@ enum BatchExport {
             let models = recipe.masks.contains { MaskLayer.modelNames.contains($0.mask) }
                 ? (try? decoder.modelMasks(source, toneMap: recipe.cameraToneMap))?.masks ?? [:]
                 : [:]
+            // Lens blur and haze by distance read the photo's own depth map; without one they don't render, as in
+            // the editor.
+            let depth = recipe.lensBlur != nil || recipe.haze != 0
+                ? ImageDecoder.photoDepth(source).flatMap { DepthMap(width: $0.width, height: $0.height, disparity: $0.disparity) }
+                : nil
             try exporter.render(
-                source: source, recipe: recipe, settings: settings, to: destination, models: models, lut: lut, stock: stock)
+                source: source, recipe: recipe, settings: settings, to: destination, models: models, lut: lut, stock: stock,
+                depth: depth)
         }.value
         return destination
     }

@@ -54,6 +54,8 @@ struct PhotoGestures: View {
                     // With a retouch tool armed, a tap adds a spot there (the web's `addSpot`); else it moves the loupe.
                     if model.pickingBase {
                         model.pickBase(at: model.picturePoint(at))
+                    } else if model.pickingFocus {
+                        model.pickFocus(at: model.picturePoint(at))
                     } else if model.retouchTool != nil {
                         model.addSpot(at: model.picturePoint(at))
                     } else if model.painting {
