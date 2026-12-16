@@ -666,6 +666,7 @@ struct MonoPanel: View {
         Caption(text: "Film has no white balance: under a tungsten bulb it gets plenty of red and little blue, so reds and skin print lighter and blues darker than in daylight. From white balance takes the light the white balance names.")
         Caption(text: "Each colour's spectrum is estimated from the photo, then seen as the film type would: the types are their classes' sensitivities, not any one stock.")
             .padding(.top, 6)
+        StockSection(model: model, mono: mono)
         SectionLabel(text: "Developer")
         options(Self.developers, chosen: mono.developer, name: "Developer", id: "developer") { id in
             model.setMonochrome { $0.developer = id }

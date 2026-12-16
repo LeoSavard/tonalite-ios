@@ -59,6 +59,7 @@ final class EditorModel {
             // An edit with a layer on a model's mask (opened, undone to, a version) asks for the photo's.
             if modelMaskState == .notAsked, usesModelMasks { askModelMasks() }
             if recipe.lut?.id != oldValue.lut?.id { loadLookTable() }
+            if recipe.monochrome?.stock != oldValue.monochrome?.stock { Task { await loadStock() } }
             showRecipes()
             // The tone map is part of the decode: turned over by its switch, Undo or a version, the photo is decoded again.
             if carriesToneMap, recipe.cameraToneMap != decodedToneMap { redecode() }
@@ -513,6 +514,7 @@ final class EditorModel {
     enum Need: Hashable {
         case server(String)
         case lut(id: String, name: String)
+        case stock(id: String)
     }
 
     /// What the edit shown needs and the phone lacks: the photo isn't shown until it is loaded, or the edit goes on
@@ -520,9 +522,11 @@ final class EditorModel {
     var incomplete: [Need] {
         var out: [Need] = []
         if let photo = serverPhoto, let head = edit?.history.head, let tree = photo.trees[head] {
-            out += tree.missing(raw: !isDeveloped).map(Need.server)
+            // A black-and-white stock is judged by its file below, as a LUT is.
+            out += tree.missing(raw: !isDeveloped, stocks: tree.stock.map { [$0] }).map(Need.server)
         }
         if let l = recipe.lut, LutLibrary.shared.isMissing(l.id) { out.append(.lut(id: l.id, name: l.name)) }
+        if let id = recipe.monochrome?.stock, StockShelf.shared.isMissing(id) { out.append(.stock(id: id)) }
         return out
     }
 
@@ -531,6 +535,8 @@ final class EditorModel {
     func editWithout() {
         let needs = incomplete
         if needs.contains(where: { if case .lut = $0 { true } else { false } }) { recipe.lut = nil }
+        // Without its stock, black and white goes back to the class the film type section offers first.
+        if needs.contains(where: { if case .stock = $0 { true } else { false } }) { recipe.monochrome?.film = "panchromatic" }
         let labels = Set(needs.compactMap { if case .server(let l) = $0 { l } else { nil } })
         if !labels.isEmpty, var photo = serverPhoto, let head = edit?.history.head, let tree = photo.trees[head] {
             photo.trees[head] = tree.without(labels)
@@ -550,6 +556,22 @@ final class EditorModel {
         guard let id = recipe.lut?.id, renderer?.lookTables[id] == nil, let table = LutLibrary.shared.table(id) else { return }
         try? renderer?.setLookTable(table, id: id)
         if loupeOn { refreshLoupe() }
+    }
+
+    // MARK: Stocks (the web's `film` module's stocks)
+
+    /// The model of the stock the edit's black and white names, on the renderer, when this iPhone has its file:
+    /// after the edit names another, or the file was brought in (`StockSection`).
+    func loadStock() async {
+        guard let id = recipe.monochrome?.stock, renderer?.stocks[id] == nil, let m = await StockShelf.shared.model(id) else { return }
+        renderer?.setStock(m, id: id)
+        if loupeOn { refreshLoupe() }
+    }
+
+    /// The model of the stock `recipe` names, for an export; nil when there is none or this iPhone hasn't its file.
+    func stockModel(for recipe: EditRecipe) async -> StockModel? {
+        guard let id = recipe.monochrome?.stock else { return nil }
+        return await StockShelf.shared.model(id)
     }
 
     /// The table of the LUT `recipe` names, for an export; nil when there is none or this iPhone hasn't its file.
@@ -1529,6 +1551,8 @@ final class EditorModel {
         }
         // `-TonaliteSampleLUT`: a LUT kept, as though brought in from Files (the crawl's LUT tool).
         if arguments.contains("-TonaliteSampleLUT") { _ = try? LutLibrary.shared.add(LutLibrary.sample, name: "Crawl warm") }
+        // `-TonaliteSampleStock <path>`: a stock file kept, as though brought in from Files (the crawl's stock test).
+        if let path = argument("TonaliteSampleStock") { _ = try? await StockShelf.shared.add(fileAt: URL(fileURLWithPath: path)) }
         guard let decoder, let path = argument("TonaliteOpenFile") else { return }
         phase = .loading
         do {
@@ -1569,6 +1593,7 @@ final class EditorModel {
         phase = .saving
         Task {
             do {
+                let stock = await stockModel(for: recipe)
                 if recipe.isDefault {
                     // Nothing to keep: the original is the edit.
                     try await PhotoLibrary.revert(localIdentifier: photoID)
@@ -1577,7 +1602,8 @@ final class EditorModel {
                     let source = original.url
                     try await PhotoLibrary.save(session, edit: edit) { destination in
                         try await Task.detached(priority: .userInitiated) {
-                            try exporter.renderHEIC(source: source, recipe: recipe, to: destination, models: models, lut: lut)
+                            try exporter.renderHEIC(
+                                source: source, recipe: recipe, to: destination, models: models, lut: lut, stock: stock)
                         }.value
                     }
                 }
@@ -1684,8 +1710,10 @@ final class EditorModel {
         try? FileManager.default.removeItem(at: destination)
         let models = modelMasks
         let lut = lookTable(for: recipe)
+        let stock = await stockModel(for: recipe)
         try await Task.detached(priority: .userInitiated) {
-            try exporter.render(source: source, recipe: recipe, settings: settings, to: destination, models: models, lut: lut)
+            try exporter.render(
+                source: source, recipe: recipe, settings: settings, to: destination, models: models, lut: lut, stock: stock)
         }.value
         if edit?.history.headNode.recipe == recipe {
             edit?.history.markExported()

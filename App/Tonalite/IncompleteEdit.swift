@@ -2,9 +2,10 @@
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
 // Over the photo when the edit needs what the phone doesn't have (tonality-editor, web/src/lib/ui/IncompleteEdit.svelte
 // and web/src/lib/modules/luts/LutLoader.svelte; its DESIGN.md §4, "What an edit needs"): the photo isn't shown as
-// something it isn't. It says what is missing, offers to bring in a missing LUT's file, or to go on editing without
-// it all.
+// something it isn't. It says what is missing, offers to bring in a missing LUT's or stock's file, or to go on editing
+// without it all.
 
+import Develop
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -13,6 +14,7 @@ struct IncompleteEdit: View {
 
     @State private var importing: (id: String, name: String)?
     @State private var error = ""
+    @State private var importingStock: String?
 
     var body: some View {
         let missing = model.incomplete
@@ -31,6 +33,11 @@ struct IncompleteEdit: View {
                             Button("Import its .cube file…") { importing = (id, name) }
                                 .chip()
                                 .accessibilityIdentifier("incomplete.lut")
+                        case .stock(let id):
+                            Text("The film stock \(Text("“\(id)”").bold()): it isn’t on this iPhone.")
+                            Button("Import its stock file…") { importingStock = id }
+                                .chip()
+                                .accessibilityIdentifier("incomplete.stock")
                         }
                     }
                     .font(.footnote)
@@ -53,6 +60,28 @@ struct IncompleteEdit: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Incomplete edit")
+        .background {
+            Color.clear.fileImporter(
+                isPresented: Binding(get: { importingStock != nil }, set: { if !$0 { importingStock = nil } }),
+                allowedContentTypes: [.json]
+            ) { result in
+                guard let need = importingStock else { return }
+                importingStock = nil
+                error = ""
+                Task {
+                    do {
+                        let info = try await StockShelf.shared.add(fileAt: result.get())
+                        if info.id != need {
+                            error = "That file is another stock (“\(info.name)”): this edit was made with “\(need)”. It is kept with your stocks."
+                        } else {
+                            await model.loadStock()
+                        }
+                    } catch {
+                        self.error = error.localizedDescription
+                    }
+                }
+            }
+        }
         .fileImporter(
             isPresented: Binding(get: { importing != nil }, set: { if !$0 { importing = nil } }),
             allowedContentTypes: [UTType(filenameExtension: "cube") ?? .data]
