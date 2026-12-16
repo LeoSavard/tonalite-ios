@@ -128,6 +128,9 @@ struct MasksPanel: View {
         let i: Int
         let layer: MaskLayer
         let name: String
+        @State private var band = 1
+        @State private var mixerOpen = false
+        @State private var curveOpen = false
 
         /// A binding onto one of the layer's numbers.
         private func value(_ path: WritableKeyPath<MaskLayer, Double>) -> Binding<Double> {
@@ -170,6 +173,12 @@ struct MasksPanel: View {
                 label: "Contrast", accessibilityName: "Mask contrast", value: value(\.contrast), range: -100...100,
                 bipolar: true, format: { signed($0, decimals: 0) }, onCommit: model.commit)
             ToneSlider(
+                label: "Highlights", accessibilityName: "Mask highlights", value: value(\.highlights), range: -100...100,
+                bipolar: true, format: { signed($0, decimals: 0) }, onCommit: model.commit)
+            ToneSlider(
+                label: "Shadows", accessibilityName: "Mask shadows", value: value(\.shadows), range: -100...100,
+                bipolar: true, format: { signed($0, decimals: 0) }, onCommit: model.commit)
+            ToneSlider(
                 label: "Whites", accessibilityName: "Mask whites", value: value(\.whites), range: -100...100,
                 bipolar: true, format: { signed($0, decimals: 0) }, onCommit: model.commit)
             ToneSlider(
@@ -184,6 +193,49 @@ struct MasksPanel: View {
                 bipolar: true, gradient: MasksPanel.tintTrack, format: { signed($0, decimals: 0) }, onCommit: model.commit)
             ToneSlider(
                 label: "Saturation", accessibilityName: "Mask saturation", value: value(\.saturation), range: -100...100,
+                bipolar: true, format: { signed($0, decimals: 0) }, onCommit: model.commit)
+            DisclosureGroup(isExpanded: $mixerOpen) {
+                BandSwatches(selected: $band) { !layer.mixer.bands[$0].isZero }
+                let bandName = MixerBands.names[band]
+                ForEach([("hue", \MixerBand.hue), ("saturation", \MixerBand.saturation), ("luminance", \MixerBand.luminance)], id: \.0) { word, field in
+                    ToneSlider(
+                        label: LocalizedStringKey("\(bandName) \(word)"), accessibilityName: "Mask \(bandName) \(word)",
+                        value: value((\MaskLayer.mixer.bands[band]).appending(path: field)), range: -100...100,
+                        bipolar: true, format: { signed($0, decimals: 0) }, onCommit: model.commit)
+                }
+                .id(band)
+            } label: {
+                Text(layer.mixer.isZero ? "Colour mixer" : "Colour mixer · edited").font(.footnote).foregroundStyle(Color.fg2)
+            }
+            .accessibilityIdentifier("mask.mixer")
+            DisclosureGroup(isExpanded: $curveOpen) {
+                CurveEditor(
+                    points: Binding(
+                        get: { layer.curve.isEmpty ? CurvePoint.identity : layer.curve },
+                        set: { pts in model.setMask(i) { $0.curve = pts == CurvePoint.identity ? [] : pts } }),
+                    onCommit: model.commit)
+                    .frame(maxWidth: 320)
+                    .frame(maxWidth: .infinity)
+                HStack {
+                    Spacer()
+                    Button("Reset curve") {
+                        model.setMask(i) { $0.curve = [] }
+                        model.commit()
+                    }
+                    .controlButton(.quiet)
+                    .disabled(!layer.hasCurve)
+                }
+            } label: {
+                Text(layer.hasCurve ? "Curve · edited" : "Curve").font(.footnote).foregroundStyle(Color.fg2)
+            }
+            .accessibilityIdentifier("mask.curve")
+            SectionLabel(text: "Detail")
+            Caption(text: "Added to the Detail section's settings where this mask is; seen in the 1:1 loupe and in exports.")
+            ToneSlider(
+                label: "Sharpness", accessibilityName: "Mask sharpness", value: value(\.sharpness), range: -100...100,
+                bipolar: true, format: { signed($0, decimals: 0) }, onCommit: model.commit)
+            ToneSlider(
+                label: "Noise reduction", accessibilityName: "Mask noise reduction", value: value(\.noise), range: -100...100,
                 bipolar: true, format: { signed($0, decimals: 0) }, onCommit: model.commit)
         }
 

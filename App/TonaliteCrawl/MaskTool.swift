@@ -84,6 +84,17 @@ final class MaskTool: XCTestCase {
 
         app.buttons["mask.remove"].tap()
         XCTAssertFalse(app.buttons["mask.1"].exists, "the brush layer was not removed")
+
+        // The gradient's own Highlights, Shadows, colour mixer, curve and Detail, as the web's panel has them.
+        if !app.buttons["mask.0"].isSelected { app.buttons["mask.0"].tap() }
+        for name in ["Mask highlights", "Mask shadows", "Mask sharpness", "Mask noise reduction"] {
+            let slider = app.descendants(matching: .any)["slider.\(name)"]
+            XCTAssertTrue(slider.waitForExistence(timeout: 3), "no \(name) slider in the layer's controls")
+        }
+        let mixer = app.descendants(matching: .any)["mask.mixer"]
+        XCTAssertTrue(mixer.waitForExistence(timeout: 3), "no Colour mixer in the layer's controls")
+        XCTAssertTrue(app.descendants(matching: .any)["mask.curve"].exists, "no Curve in the layer's controls")
+        shot("Masks, a layer's Detail")
     }
 
     @MainActor

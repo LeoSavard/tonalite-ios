@@ -457,15 +457,26 @@ struct CurvePanel: View {
 }
 
 struct CurveEditor: View {
-    let model: EditorModel
+    /// The curve it edits: the edit's, or a mask layer's.
+    @Binding var points: [CurvePoint]
+    var onCommit: () -> Void
     @State private var dragging: Int?
     @State private var lastTap: (index: Int, at: Date)?
     private let margin: CGFloat = 10
 
+    init(points: Binding<[CurvePoint]>, onCommit: @escaping () -> Void) {
+        _points = points
+        self.onCommit = onCommit
+    }
+
+    /// The edit's own curve.
+    init(model: EditorModel) {
+        self.init(points: Binding(get: { model.recipe.curve }, set: { model.recipe.curve = $0 }), onCommit: model.commit)
+    }
+
     var body: some View {
         GeometryReader { g in
             let w = g.size.width - 2 * margin, h = g.size.height - 2 * margin
-            let points = model.recipe.curve
             let toView = { (p: CurvePoint) in CGPoint(x: margin + p.x * w, y: margin + (1 - p.y) * h) }
             Canvas { context, _ in
                 var grid = Path()
@@ -506,30 +517,29 @@ struct CurveEditor: View {
                         let y = min(max(1 - (v.location.y - margin) / h, 0), 1)
                         if dragging == nil { begin(at: v.startLocation, x: x, y: y, w: w, h: h, toView: toView) }
                         // -1: this touch removed a point and moves nothing (the web's `dragging < 0`).
-                        guard let i = dragging, i >= 0, i < model.recipe.curve.count else { return }
-                        var next = model.recipe.curve
+                        guard let i = dragging, i >= 0, i < points.count else { return }
+                        var next = points
                         let endpoint = i == 0 || i == next.count - 1
                         let lo = i == 0 ? 0 : next[i - 1].x + 0.01
                         let hi = i == next.count - 1 ? 1 : next[i + 1].x - 0.01
                         next[i] = CurvePoint(endpoint ? next[i].x : min(max(x, lo), hi), y)
-                        model.recipe.curve = next
+                        points = next
                     }
                     .onEnded { _ in
                         // A removal was committed when it happened.
-                        if let i = dragging, i >= 0 { model.commit() }
+                        if let i = dragging, i >= 0 { onCommit() }
                         dragging = nil
                     })
         }
         .aspectRatio(1, contentMode: .fit)
         .accessibilityElement()
-        .accessibilityLabel("Tone curve with \(model.recipe.curve.count) points")
+        .accessibilityLabel("Tone curve with \(points.count) points")
     }
 
     /// A touch: on a point, take it (a second tap soon after removes it); elsewhere, add one there.
     private func begin(
         at location: CGPoint, x: Double, y: Double, w: Double, h: Double, toView: (CurvePoint) -> CGPoint
     ) {
-        let points = model.recipe.curve
         let hit = points.indices.first { i in
             let p = toView(points[i])
             return hypot(p.x - location.x, p.y - location.y) < 22
@@ -538,8 +548,8 @@ struct CurveEditor: View {
             if let last = lastTap, last.index == hit, Date().timeIntervalSince(last.at) < 0.32,
                 hit > 0, hit < points.count - 1
             {
-                model.recipe.curve.remove(at: hit)
-                model.commit()
+                points.remove(at: hit)
+                onCommit()
                 lastTap = nil
                 dragging = -1
                 return
@@ -549,7 +559,7 @@ struct CurveEditor: View {
             return
         }
         let next = (points + [CurvePoint(x, y)]).sorted { $0.x < $1.x }
-        model.recipe.curve = next
+        points = next
         dragging = next.firstIndex { $0.x == x && $0.y == y }
     }
 }
@@ -740,29 +750,7 @@ struct MixerPanel: View {
             SliderRow(model: model, adjustment: .saturation)
             SliderRow(model: model, adjustment: .vibrance)
             SectionLabel(text: "Colour band")
-            HStack(spacing: 4) {
-                ForEach(0..<8, id: \.self) { i in
-                    let edited = !model.recipe.mixer.bands[i].isZero
-                    Button {
-                        selected = i
-                    } label: {
-                        Circle()
-                            .fill(MixerBands.swatches[i])
-                            .padding(6)
-                            .overlay(alignment: .topTrailing) {
-                                if edited { Circle().fill(Color.fg).frame(width: 7, height: 7).padding(4) }
-                            }
-                            .overlay { if selected == i { Circle().stroke(Color.fg, lineWidth: 2) } }
-                            .frame(maxWidth: 44)
-                            .aspectRatio(1, contentMode: .fit)
-                    }
-                    .buttonStyle(.plain)
-                    .frame(maxWidth: .infinity)
-                    .accessibilityLabel(MixerBands.names[i])
-                    .accessibilityAddTraits(selected == i ? .isSelected : [])
-                }
-            }
-            .padding(.vertical, 6)
+            BandSwatches(selected: $selected) { !model.recipe.mixer.bands[$0].isZero }
             let name = MixerBands.names[selected]
             Group {
                 SliderRow(model: model, adjustment: .band(selected, \.hue, name: name))
@@ -771,6 +759,38 @@ struct MixerPanel: View {
             }
             .id(selected)
         }
+    }
+}
+
+/// The mixer's eight bands as swatches, one chosen; a dot on each band that is edited.
+struct BandSwatches: View {
+    @Binding var selected: Int
+    let edited: (Int) -> Bool
+
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach(0..<8, id: \.self) { i in
+                let marked = edited(i)
+                Button {
+                    selected = i
+                } label: {
+                    Circle()
+                        .fill(MixerBands.swatches[i])
+                        .padding(6)
+                        .overlay(alignment: .topTrailing) {
+                            if marked { Circle().fill(Color.fg).frame(width: 7, height: 7).padding(4) }
+                        }
+                        .overlay { if selected == i { Circle().stroke(Color.fg, lineWidth: 2) } }
+                        .frame(maxWidth: 44)
+                        .aspectRatio(1, contentMode: .fit)
+                }
+                .buttonStyle(.plain)
+                .frame(maxWidth: .infinity)
+                .accessibilityLabel(MixerBands.names[i])
+                .accessibilityAddTraits(selected == i ? .isSelected : [])
+            }
+        }
+        .padding(.vertical, 6)
     }
 }
 
