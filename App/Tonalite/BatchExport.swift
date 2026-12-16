@@ -48,7 +48,10 @@ enum BatchExport {
         }
         let decoder = ImageDecoder(gpu: gpu)
         let store = try? EditStore.standard()
-        let status = await PhotoLibrary.requestAccess()
+        // Reading the library is asked for only when the batch holds a photo from it: photos shared from another app
+        // are only added, which asks for add-only access (`PhotoLibrary.addPhoto`).
+        let fromLibrary = keys.contains { !$0.hasPrefix(ServerPhoto.recentPrefix) && !$0.hasPrefix(ReceivedFiles.keyPrefix) }
+        let status = fromLibrary ? await PhotoLibrary.requestAccess() : .notDetermined
         for key in keys {
             if key.hasPrefix(ServerPhoto.recentPrefix) {
                 report(key, ExportError.onServer.description)
