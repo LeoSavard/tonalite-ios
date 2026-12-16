@@ -168,7 +168,7 @@ final class OwnerNotes: XCTestCase {
         XCTAssertTrue(app.buttons["group.light"].exists, "a hold is not a tap: the tools stay")
     }
 
-    /// "The film arithmetic needs to be implemented": Effects → Film, Colour film on a RAW, its two sliders.
+    /// "The film arithmetic needs to be implemented": Effects → Film, Colour film on a RAW, its sliders.
     @MainActor
     func testColourFilm() throws {
         let app = try open(raw: true)
@@ -181,6 +181,15 @@ final class OwnerNotes: XCTestCase {
         XCTAssertTrue(amount.waitForExistence(timeout: 3), "Colour film's amount")
         XCTAssertEqual(amount.value as? String, "100 %")
         XCTAssertTrue(app.descendants(matching: .any)["slider.Interlayer effects"].exists)
+        // Halation (2026-12-16): none at first, a glow once moved.
+        let halation = app.descendants(matching: .any)["slider.Halation"].firstMatch
+        XCTAssertTrue(halation.exists, "no Halation in Colour film")
+        XCTAssertEqual(halation.value as? String, "0")
+        if halation.isHittable {
+            let track = halation.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.75))
+            track.press(forDuration: 0.02, thenDragTo: track.withOffset(CGVector(dx: halation.frame.width * 0.5, dy: 0)))
+            XCTAssertNotEqual(halation.value as? String, "0", "Halation didn't move")
+        }
         RunLoop.current.run(until: Date().addingTimeInterval(3))
         shot("colour film")
         app.buttons["look.colour"].tap()

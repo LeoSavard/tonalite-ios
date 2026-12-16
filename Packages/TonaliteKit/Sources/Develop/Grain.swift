@@ -96,4 +96,16 @@ public enum GrainNoise {
         }
         return c * exp2(sigma * n - 0.5 * sigma * sigma * 0.6931471806)
     }
+
+    /// Colour film's grain (`Grain.layered`; Tonalité's `grain_apply_layers`): each channel is its own emulsion, so
+    /// each flickers by its own noise `n` (layers 1–3 of `noise`), by as much as its own density gives it: `apply`'s
+    /// rule for a RAW, on each layer's exposure rather than on the luminance. Each channel keeps its mean.
+    static func applyLayers(_ c: RGB, _ n: RGB, stops: Double, stain: Double, black: Double, white: Double) -> RGB {
+        func one(_ v: Double, _ n: Double) -> Double {
+            let t = clamp((log2(max(v, 1e-10) / 0.18) - black) / (white - black), 0, 1)
+            let sigma = stops * ((0.2 + t) / 1.2).squareRoot() * (1 - stain * t)
+            return v * exp2(sigma * n - 0.5 * sigma * sigma * 0.6931471806)
+        }
+        return RGB(one(c.x, n.x), one(c.y, n.y), one(c.z, n.z))
+    }
 }

@@ -638,7 +638,8 @@ struct MonoPanel: View {
                 } else {
                     SliderRow(model: model, adjustment: .filmAmount)
                     SliderRow(model: model, adjustment: .filmInterlayer)
-                    Caption(text: "Each colour gets its own tone curve, so highlights fade to white and midtones gain colour. Interlayer effects spread colours apart as film's layers hold each other back; greys stay grey.")
+                    SliderRow(model: model, adjustment: .filmHalation)
+                    Caption(text: "Each colour gets its own tone curve, so highlights fade to white and midtones gain colour. Interlayer effects spread colours apart as film's layers hold each other back; greys stay grey. Halation is light that crossed the film, reflected off the back of its base and exposed the red layer again: a red glow just beside bright things. 100 is a film with no anti-halation backing.")
                         .padding(.top, 6)
                 }
             } else if developed {
@@ -649,6 +650,19 @@ struct MonoPanel: View {
             SliderRow(model: model, adjustment: .grainSize)
             Caption(text: "Size is a grain on a 35 mm negative, so it keeps its share of the picture at any size. The picture on screen, smaller than the photo, shows grain softer than the export does; zoom in to see it as exported.")
                 .padding(.top, 6)
+            // The web's LayeredGrain.svelte: shown while the rendering is colour film.
+            if model.recipe.grain != nil, model.recipe.film != nil, model.recipe.monochrome == nil {
+                let on = model.recipe.grain?.layered == true
+                Button("Dye layers") {
+                    model.recipe.grain?.layered = !on
+                    model.commit()
+                }
+                .chip(pressed: on)
+                .accessibilityAddTraits(on ? .isSelected : [])
+                .accessibilityIdentifier("grain.layers")
+                .padding(.top, 6)
+                Caption(text: "Colour film has three emulsions, each grained on its own: with Dye layers each colour flickers by its own layer's density, as on film; off, one grain for all three.")
+            }
         }
     }
 

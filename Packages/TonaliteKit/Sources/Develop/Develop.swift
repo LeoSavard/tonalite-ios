@@ -70,6 +70,9 @@ public struct DevelopParameters: Sendable {
     /// log exposure. A RAW only.
     public var filmAmount: Double
     public var filmSpread: Double
+    /// Halation (`Film.halation`): the share of the red layer's exposure around a pixel that comes back into it
+    /// (0 none), read from the density map, which then holds the red layer's exposure blurred over `developerReach`.
+    public var halation: Double = 0
     /// Black and white (`Monochrome`): the film's exposure over the colour cube (`Spectral.monoTable`:
     /// `Spectral.grid`³ values, red fastest); empty in colour.
     public var monoTable: [Float]
@@ -90,6 +93,9 @@ public struct DevelopParameters: Sendable {
     public var grainStops: Double = 0
     public var grainSize: Double = 0
     public var grainStain: Double = 0
+    /// A grain of its own in each dye layer (`Grain.layered`): only where colour film is rendered from a RAW, as black
+    /// and white has one emulsion and a developed file is a print.
+    public var grainLayers = false
     /// The alternative process black and white is printed as; nil is a silver gelatin print.
     public var process: ProcessTones?
     public var saturation: Double
@@ -178,9 +184,13 @@ public struct DevelopParameters: Sendable {
         // Film rendering gives way to black and white, and to a developed file.
         filmAmount = isRAW && !mono ? r.film.map { clamp($0.amount, 0, 100) / 100 } ?? 0 : 0
         filmSpread = isRAW && !mono ? r.film.map { clamp($0.interlayer, 0, 100) / 100 * Film.interlayerSpread } ?? 0 : 0
+        halation = isRAW && !mono ? r.film.map { clamp($0.halation, 0, 100) / 100 * Film.halationMax } ?? 0 : 0
+        // Halation's reach goes where the map's blur reads it: the developer's, which colour never uses.
+        if halation > 0 { developerReach = Film.halationMM * 1000 / Grain.frameMicrons }
         if let g = r.grain, g.amount > 0 {
             grainStops = min(g.amount, 100) / 100 * Grain.stops
             grainSize = g.microns / Grain.frameMicrons
+            grainLayers = isRAW && !mono && r.film != nil && g.layered
         }
         // Black and white's developer and development, and what they do to the grain.
         if mono, let m = r.monochrome {
@@ -227,8 +237,8 @@ public struct DevelopParameters: Sendable {
     public var needsHazeMap: Bool { dehaze != 0 }
 
     /// Whether the develop step reads the frame's density map (`DensityMap`): black and white with a developer that
-    /// has adjacency.
-    public var needsDensityMap: Bool { mono && developerAdjacency != 0 }
+    /// has adjacency, or colour film's halation.
+    public var needsDensityMap: Bool { mono ? developerAdjacency != 0 : halation > 0 }
 
     /// The display's white, encoded: where a developed file's shoulder lands.
     public var encodedTop: Double { headroom <= 1 ? 1 : Tone.encode(headroom) }
@@ -286,11 +296,24 @@ public enum Develop {
         if p.isRAW, !p.mono, (p.mixerOn && p.mixerScene) || p.vibrance != 0 {
             c = ColourSteps.sceneLook(c, p.mixer, bandsOn: p.mixerOn && p.mixerScene, vibrance: p.vibrance)
         }
+        // Halation, colour film's: the red layer's exposure around this place, from the map, as light before the
+        // grain.
+        if !p.mono, p.halation > 0, let around { c = halation(c, halo: around, share: p.halation) }
         // Grain, in the exposure the tone map is about to take, placed on the whole frame (none without one).
         if p.grainStops > 0, place.longEdge > 0 {
-            let n = GrainNoise.noise(SIMD2(place.x, place.y), size: p.grainSize * place.longEdge)
-            c = GrainNoise.apply(
-                c, n, stops: p.grainStops, stain: p.grainStain, black: global.black, white: global.white, developed: !p.isRAW)
+            let at = SIMD2(place.x, place.y), size = p.grainSize * place.longEdge
+            if p.grainLayers {
+                // Colour film's: a grain of its own in each dye layer.
+                let n = RGB(
+                    GrainNoise.noise(at, size: size, layer: 1), GrainNoise.noise(at, size: size, layer: 2),
+                    GrainNoise.noise(at, size: size, layer: 3))
+                c = GrainNoise.applyLayers(
+                    c, n, stops: p.grainStops, stain: p.grainStain, black: global.black, white: global.white)
+            } else {
+                c = GrainNoise.apply(
+                    c, GrainNoise.noise(at, size: size), stops: p.grainStops, stain: p.grainStain, black: global.black,
+                    white: global.white, developed: !p.isRAW)
+            }
         }
         // A stock's curve: the shadows, grain and all, bent into its fog, the highlights over its shoulder.
         if let curve = p.stockCurve { c = RGB(repeating: curve.print(c.x)) }
@@ -325,6 +348,15 @@ public enum Develop {
         if let masks { c = MaskMix.uniformity(c, masks.pulls) }
         if let process = p.process { c = process.apply(c) }
         return output(c, p)
+    }
+
+    /// Halation (Tonalité's `film_halation`, shaders/develop/film.wgsl): the red layer's exposure around this place
+    /// (`halo`, blurred over the base's reflection) back into the red layer and a little of the green at `share` of
+    /// it. Normalised so a flat field is left as it was, as a print's colour correction takes out the cast a uniform
+    /// reflection gives: what is left is the glow beside bright things.
+    public static func halation(_ c: RGB, halo: Double, share: Double) -> RGB {
+        let into = RGB(1, Film.halationGreen, 0) * share
+        return (c + into * halo) / (RGB(repeating: 1) + into)
     }
 
     /// Film rendering (Tonalité's `film_curve_in`, shaders/develop/film.wgsl): each channel through the base curve

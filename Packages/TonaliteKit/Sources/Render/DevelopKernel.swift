@@ -204,12 +204,12 @@ struct DevelopUniforms {
         mixer = (m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7])
         let g = p.grade.map(f4)
         grade = (g[0], g[1], g[2], g[3])
-        film = F4(Float(p.filmAmount), Float(p.filmSpread), 0, 0)
+        film = F4(Float(p.filmAmount), Float(p.filmSpread), Float(p.halation), 0)
         mono = p.mono ? F4(1, Float(Spectral.grid), 0, 0) : F4(0, 0, 0, 0)
         developer = F4(
             Float(p.developerAdjacency), Float(p.developerReach), Float(p.developerGamma),
             Float(p.developerCompensation))
-        grain = F4(Float(p.grainStops), Float(p.grainSize), Float(p.grainStain), 0)
+        grain = F4(Float(p.grainStops), Float(p.grainSize), Float(p.grainStain), p.grainLayers ? 1 : 0)
         local = F4(Float(p.texture), Float(p.clarity), p.localContrastOn ? 1 : 0, Float(p.dehaze))
         if let t = p.process {
             process = F4(Float(t.kind), 0, Float(t.luminanceAbsorbance), 0)

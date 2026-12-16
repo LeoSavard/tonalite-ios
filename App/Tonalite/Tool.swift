@@ -128,7 +128,7 @@ struct Adjustment: Identifiable {
         "sharpen-amount": "sharpening", "denoise-luminance": "noise-reduction",
         "lens-distortion": "lens-distortion", "lens-ca": "chromatic-aberration", "lens-vignetting": "vignetting",
         "saturation": "hue-chroma-luminance", "vibrance": "vibrance", "grade-blending": "colour-grading",
-        "film-amount": "characteristic-curve", "film-interlayer": "interlayer-effects",
+        "film-amount": "characteristic-curve", "film-interlayer": "interlayer-effects", "film-halation": "halation",
         "mono-development": "developer", "grain-amount": "grain", "temperature": "white-balance",
         "red-hue": "primaries", "red-strength": "primaries", "green-hue": "primaries", "green-strength": "primaries",
         "blue-hue": "primaries", "blue-strength": "primaries",
@@ -325,6 +325,9 @@ struct Adjustment: Identifiable {
     static var filmAmount: Adjustment { film("film-amount", "Amount", \.amount, defaultValue: 100) { "\(Int($0.rounded())) %" } }
     static var filmInterlayer: Adjustment {
         film("film-interlayer", "Interlayer effects", \.interlayer, defaultValue: 45) { "\(Int($0.rounded()))" }
+    }
+    static var filmHalation: Adjustment {
+        film("film-halation", "Halation", \.halation, defaultValue: 0) { "\(Int($0.rounded()))" }
     }
 
     /// One of film rendering's numbers, shown while the edit has it (`EditRecipe.film`).

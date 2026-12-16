@@ -73,10 +73,11 @@ struct RenderTests {
         }
     }
 
-    @Test("Black and white, its developer, grain on the frame and a print: the kernel matches Develop.apply", arguments: [
+    @Test("Black and white, its developer, grain on the frame (colour film's per dye layer) and a print: the kernel matches Develop.apply", arguments: [
         (EvidenceCatalog.developMono, EvidenceCatalog.developMonoRAW),
         (EvidenceCatalog.developMonoDeveloped, EvidenceCatalog.developMonoFile),
         (EvidenceCatalog.developStock, EvidenceCatalog.developStockRAW),
+        (EvidenceCatalog.developFilmGrain, EvidenceCatalog.developFilmGrainRAW),
     ])
     func developMono(evidenceCase: EvidenceCase, parameters: DevelopParameters) throws {
         let gpu = try GPU()
@@ -115,14 +116,16 @@ struct RenderTests {
         }
     }
 
-    @Test("A developer's adjacency: the density map and the develop kernel match DensityMap and Develop.apply", arguments: [
-        EvidenceCatalog.developAdjacency, EvidenceCatalog.developAdjacencyWide,
+    @Test("A developer's adjacency and colour film's halation: the density map and the develop kernel match DensityMap and Develop.apply", arguments: [
+        (EvidenceCatalog.developAdjacency, EvidenceCatalog.developAdjacencyRAW),
+        (EvidenceCatalog.developAdjacencyWide, EvidenceCatalog.developAdjacencyRAW),
+        (EvidenceCatalog.developHalation, EvidenceCatalog.developHalationRAW),
+        (EvidenceCatalog.developHalationWide, EvidenceCatalog.developHalationRAW),
     ])
-    func developAdjacency(evidenceCase: EvidenceCase) throws {
+    func developAdjacency(evidenceCase: EvidenceCase, parameters: DevelopParameters) throws {
         let gpu = try GPU()
         let kernel = try DevelopKernel(gpu: gpu)
         let map = try DensityMapKernel(gpu: gpu)
-        let parameters = EvidenceCatalog.developAdjacencyRAW
         try run(evidenceCase) { rgb in
             try Self.throughTextures(gpu, rgb, width: evidenceCase.width) { commands, source, destination in
                 let density = map.encode(into: commands, source: source, parameters: parameters)

@@ -307,7 +307,7 @@ public struct Grain: Codable, Sendable, Hashable {
     public var amount: Double = 40
     /// 0–100: the grain's size on a 35 mm frame (`microns`), 5 µm to 40 µm.
     public var size: Double = 50
-    /// In colour film rendering, a grain of its own in each dye layer (Tonalité's film module; not drawn here yet).
+    /// In colour film rendering, a grain of its own in each dye layer (Tonalité's film module).
     public var layered = false
 
     /// Amount 100's standard deviation, in stops (`GRAIN_STOPS`).
@@ -346,27 +346,53 @@ public struct Grain: Codable, Sendable, Hashable {
 /// one curve on luminance with the hue held. Highlights fade toward white and midtones gain colour, as on film.
 /// Before the curves, each layer's development holds its neighbours back (interlayer effects, from the inhibitors
 /// couplers release), modelled as a spread in log exposure away from the pixel's mean: more separation, more
-/// colour, greys untouched. A RAW only: a developed file was already rendered by whatever wrote it. Tonalité's
-/// colour stocks (a reversal film's datasheet, rendered spectrally) and halation are not here yet (docs/PORT.md).
+/// colour, greys untouched. And halation: light that crossed the emulsion, reflected off the back of the film base
+/// and exposed the red-sensitive bottom layer again, a red glow around bright things. A RAW only: a developed file
+/// was already rendered by whatever wrote it. Tonalité's colour stocks (a reversal film's datasheet, rendered
+/// spectrally) are not here yet (docs/PORT.md).
 public struct Film: Codable, Sendable, Hashable {
     /// 0–100: how far from the neutral rendering toward film's.
     public var amount: Double = 100
     /// 0–100: interlayer effects, at 100 a spread of `interlayerSpread` in log exposure.
     public var interlayer: Double = 45
+    /// 0–100: halation. 100 is a film with no anti-halation backing (`halationMax`); 0, and absent, is none.
+    public var halation: Double = 0
 
     /// Interlayer 100 → each channel moves this far again from the mean of the three, in log exposure
     /// (`FILM_INTERLAYER`).
     public static let interlayerSpread = 0.6
+    /// Halation 100: the share of the red layer's exposure reflected back into it, as off a film base with no
+    /// anti-halation backing, where a backed film keeps it near 1 % (`HALATION_MAX`).
+    public static let halationMax = 0.15
+    /// How far halation spreads: a Gaussian of this standard deviation in mm on a 36 mm frame, most of its weight
+    /// within the ring about 0.24 mm out that light reflected off a 0.13 mm base at the critical angle lands in
+    /// (`HALATION_MM`).
+    public static let halationMM = 0.12
+    /// The share of the halo that exposes the green layer too: the reflected light is mostly red
+    /// (`HALATION_GREEN`).
+    public static let halationGreen = 0.15
 
-    public init(amount: Double = 100, interlayer: Double = 45) {
+    enum CodingKeys: String, CodingKey { case amount, interlayer, halation }
+
+    public init(amount: Double = 100, interlayer: Double = 45, halation: Double = 0) {
         self.amount = amount
         self.interlayer = interlayer
+        self.halation = halation
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         amount = try c.decodeIfPresent(Double.self, forKey: .amount) ?? 100
         interlayer = try c.decodeIfPresent(Double.self, forKey: .interlayer) ?? 45
+        halation = try c.decodeIfPresent(Double.self, forKey: .halation) ?? 0
+    }
+
+    /// Halation is left out until it is set, as the server leaves it out.
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(amount, forKey: .amount)
+        try c.encode(interlayer, forKey: .interlayer)
+        if halation != 0 { try c.encode(halation, forKey: .halation) }
     }
 }
 

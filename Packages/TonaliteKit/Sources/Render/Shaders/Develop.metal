@@ -22,10 +22,11 @@ struct DevelopUniforms {
     float4 grade[4];      // a, b, lightness: shadows, midtones, highlights, global
     float4 region;        // Highlights by region: how far, 0…1; map texels per pixel (x, y); 1 with a map
     float4 origin;        // where this image's first pixel sits in the map's frame, in pixels; unused ×2
-    float4 film;          // film rendering: amount 0…1 (0 neutral), interlayer spread in log exposure; unused ×2
+    float4 film;          // film rendering: amount 0…1 (0 neutral), interlayer spread in log exposure, halation's share
+                          // of the red layer's exposure (0 none), unused
     float4 mono;          // black and white: 1 when on, the table's side; unused ×2
     float4 developer;     // adjacency (read with a density map), reach, contrast above the speed point, compensation
-    float4 grain;         // stops (0 none), size as a share of the frame's long edge, stain; unused
+    float4 grain;         // stops (0 none), size as a share of the frame's long edge, stain, 1 for a grain per dye layer
     float4 frame;         // where this image's first pixel sits in the whole frame (x, y), the frame's long edge
     float4 process;       // 1 cyanotype, 2 tintype (0 none); unused; a cyanotype's luminance absorbance; unused
     float4 processDark;   // a cyanotype's absorbance per channel, or a tintype's japan; w its luminance
@@ -459,6 +460,13 @@ static float curvesSample(constant float *lut, constant float *layerCurves, thre
     return o;
 }
 
+// Halation (Tonalité's `film_halation`, shaders/develop/film.wgsl; `Develop.halation`): the halo back into the red
+// layer and a little of the green at `share` of it, normalised so a flat field is left as it was.
+static float3 filmHalation(float3 c, float halo, float share) {
+    const float3 into = share * float3(1.0f, 0.15f, 0.0f);  // `Film.halationGreen`
+    return (c + into * halo) / (1.0f + into);
+}
+
 // Film rendering (Tonalité's `film_curve_in`, shaders/develop/film.wgsl; `Develop.film`): each channel through the
 // base curve and the curves on its own, after interlayer effects spread the channels apart in log exposure.
 static float3 film(
@@ -556,11 +564,20 @@ static float grainOctave(int2 p, float spacing, uint octave) {
     return v * rsqrt(w);
 }
 
-static float grainNoise(int2 p, float size) {
+// `layer` 0 is the one grain of black and white and the neutral rendering; 1–3 colour film's red, green and blue
+// emulsions, each grained on its own (`GrainNoise.noise`).
+static float grainNoise(int2 p, float size, uint layer = 0u) {
     const float halfSize = 0.5f * size;
-    const float clumps = grainOctave(p, max(size, 1.0f), 0u) * min(size, 1.0f);
-    const float grains = grainOctave(p, max(halfSize, 1.0f), 1u) * min(halfSize, 1.0f);
+    const float clumps = grainOctave(p, max(size, 1.0f), 2u * layer) * min(size, 1.0f);
+    const float grains = grainOctave(p, max(halfSize, 1.0f), 2u * layer + 1u) * min(halfSize, 1.0f);
     return (clumps + 0.5f * grains) * 0.8944271910f;
+}
+
+// Colour film's grain (`GrainNoise.applyLayers`): each channel flickers by its own noise, by its own density.
+static float3 grainApplyLayers(float3 c, float3 n, float stops, float stain, float black, float white) {
+    const float3 t = clamp((log2(max(c, float3(1e-10f)) / 0.18f) - black) / (white - black), 0.0f, 1.0f);
+    const float3 sigma = stops * sqrt((0.2f + t) / 1.2f) * (1.0f - stain * t);
+    return c * exp2(sigma * n - 0.5f * sigma * sigma * 0.6931471806f);
 }
 
 static float3 grainApply(float3 c, float n, float stops, float stain, float black, float white, bool developed) {
@@ -677,8 +694,17 @@ static float3 develop(
     if (raw && !mono && ((mixerOn && mixerScene) || vibrance != 0.0f)) {
         c = sceneLook(c, bands, mixerOn && mixerScene, vibrance);
     }
+    // Halation, colour film's (`Develop.halation`): the red layer's exposure around this place, from the map, as
+    // light before the grain.
+    if (!mono && u.film.z > 0.0f && u.density.z > 0.5f) { c = filmHalation(c, around, u.film.z); }
     if (u.grain.x > 0.0f && u.frame.z > 0.0f) {
-        c = grainApply(c, grainNoise(at, u.grain.y * u.frame.z), u.grain.x, u.grain.z, u.toe.x, u.toe.y, !raw);
+        const float size = u.grain.y * u.frame.z;
+        if (u.grain.w > 0.5f) {
+            const float3 n = float3(grainNoise(at, size, 1u), grainNoise(at, size, 2u), grainNoise(at, size, 3u));
+            c = grainApplyLayers(c, n, u.grain.x, u.grain.z, u.toe.x, u.toe.y);
+        } else {
+            c = grainApply(c, grainNoise(at, size), u.grain.x, u.grain.z, u.toe.x, u.toe.y, !raw);
+        }
     }
     // A stock's curve: the shadows, grain and all, bent into its fog, the highlights over its shoulder.
     if (u.stock.x > 0.5f) { c = float3(stockPrint(c.r, u.stock, u.stockShoulder)); }
@@ -732,7 +758,7 @@ static float densitySample(texture2d<float, access::read> m, float2 p) {
 }
 
 // Black and white's density map (`DensityMap`): the frame averaged down by `k` each way, developed to the film's log
-// exposure over middle grey, without a pixel's surroundings.
+// exposure over middle grey, without a pixel's surroundings; in colour, for halation, to the red layer's exposure.
 kernel void density_exposure(
     texture2d<float, access::read> src [[texture(0)]],
     texture2d<float, access::write> dst [[texture(1)]],
@@ -756,6 +782,18 @@ kernel void density_exposure(
     }
     float3 c = mat(u.primaries) * (mat(u.wb) * (sum / max(n, 1.0f))) * u.light.w;
     c = lightApply(c, u.light, u.region.x, 0.0f);
+    // Colour film's halation: the red layer's exposure, after the scene's look as the develop step has it there.
+    if (u.mono.x < 0.5f) {
+        const float vibrance = u.flags.x;
+        const bool bandsOn = u.flags.y > 0.5f && u.flags.w > 0.5f;
+        if (u.levels.w > 0.5f && (bandsOn || vibrance != 0.0f)) {
+            float4 bands[8];
+            for (uint b = 0; b < 8; b++) { bands[b] = u.mixer[b]; }
+            c = sceneLook(c, bands, bandsOn, vibrance);
+        }
+        dst.write(float4(max(c.r, 0.0f)), gid);
+        return;
+    }
     const float e = monoExposure(c, monoTable, u.mono.y);
     dst.write(float4(log2(max(e, 1e-6f) / 0.18f)), gid);
 }

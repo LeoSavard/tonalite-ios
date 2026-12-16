@@ -369,7 +369,7 @@ struct MonochromeDevelopTests {
         let flat = [Float](repeating: 0.18, count: w * h * 3)
         let map = DensityMap(rgb: flat, width: w, height: h, parameters: p)
         #expect(map.width == 700 && map.height == 10 && map.scale == 3)
-        let grey = DensityMap.logExposure(RGB(repeating: Double(Float(0.18))), p)
+        let grey = DensityMap.mapValue(RGB(repeating: Double(Float(0.18))), p)
         #expect(map.values.allSatisfy { abs($0 - grey) < 1e-9 })
         // A step from dark to light across the frame: the map ramps over a few reaches around it, and adjacency pushes
         // the two sides apart there (darker on the dark side, lighter on the light side), not far from it.
@@ -383,7 +383,7 @@ struct MonochromeDevelopTests {
         func out(_ c: RGB, _ x: Int) -> Double { Develop.apply(c, p, around: edge.around(x: x, y: h / 2)).x }
         #expect(out(dark, w / 2 - near) < out(dark, far))
         #expect(out(light, w / 2 + near) > out(light, w - far))
-        #expect(abs(out(dark, 0) - Develop.apply(dark, p, around: DensityMap.logExposure(dark, p)).x) < 1e-9)
+        #expect(abs(out(dark, 0) - Develop.apply(dark, p, around: DensityMap.mapValue(dark, p)).x) < 1e-9)
     }
 
     @Test("Stored as Tonalité stores it: defaults left out, and Tonalité's own edits read")

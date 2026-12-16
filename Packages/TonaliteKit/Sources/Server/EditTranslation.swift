@@ -210,7 +210,9 @@ public struct ServerEdit: Codable, Equatable, Sendable {
             "global": Self.wheel(g.global), "blending": .number(g.blending), "balance": .number(g.balance),
         ]))
         if let f = r.film {
-            t["film"] = .object(Self.set(t["film"], ["amount": .number(f.amount), "interlayer": .number(f.interlayer)]))
+            var film = Self.set(t["film"], ["amount": .number(f.amount), "interlayer": .number(f.interlayer)])
+            film["halation"] = f.halation == 0 ? nil : .number(f.halation)
+            t["film"] = .object(film)
         } else {
             t["film"] = nil
         }
@@ -509,7 +511,9 @@ public struct ServerEdit: Codable, Equatable, Sendable {
             r.grading.balance = g["balance"]?.number ?? 0
         }
         if let f = t["film"], !f.isNull {
-            r.film = Film(amount: f["amount"]?.number ?? 100, interlayer: f["interlayer"]?.number ?? 45)
+            r.film = Film(
+                amount: f["amount"]?.number ?? 100, interlayer: f["interlayer"]?.number ?? 45,
+                halation: f["halation"]?.number ?? 0)
         }
         if let m = t["monochrome"], !m.isNull {
             var mono = Monochrome(film: m["film"]?.string ?? "panchromatic", filter: m["filter"]?.string ?? "none")
@@ -570,7 +574,6 @@ public struct ServerEdit: Codable, Equatable, Sendable {
         if labels.contains("Haze") { drop("haze") }
         if var film = t["film"]?.object {
             if labels.contains("Film stock") { film["stock"] = .string("") }
-            if labels.contains("Halation") { film["halation"] = .number(0) }
             t["film"] = .object(film)
         }
         if var layers = t["masks"]?.array {
@@ -635,7 +638,6 @@ public struct ServerEdit: Codable, Equatable, Sendable {
         let colourStock = (t["film"]?.object?["stock"]?.string).map { !$0.isEmpty } ?? false
         let stockAbsent = stock.map { id in stocks.map { !$0.contains(id) } ?? false } ?? false
         if colourStock || stockAbsent { out.append("Film stock") }
-        if let f = t["film"]?.object, nonZero(f["halation"]) { out.append("Halation") }
         return out
     }
 }

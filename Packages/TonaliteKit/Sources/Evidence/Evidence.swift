@@ -921,6 +921,24 @@ public enum EvidenceCatalog {
         reference: { $0 },
         outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
         width: 64, imageReference: mono(developMonoFile, width: 64, count: 4096))
+    /// Colour film with a grain per dye layer (Tonalité's `grain_apply_layers`), placed on the frame as the mono
+    /// cases': each channel flickering by its own noise and its own density.
+    public static let filmGrainRecipe: EditRecipe = {
+        var r = developRecipe
+        r.film = Film(amount: 70, interlayer: 45)
+        var g = Grain(amount: 70, size: 30)
+        g.layered = true
+        r.grain = g
+        return r
+    }()
+    public static let developFilmGrainRAW = DevelopParameters(
+        filmGrainRecipe, asShot: WhitePoint.d50, headroom: 1, isRAW: true)
+    public static let developFilmGrain = EvidenceCase(
+        name: "develop.raw-sdr-film-dye-grain-64x64",
+        count: 4096, seed: 0xDE7E_6A1E, inputScale: 8,
+        reference: { $0 },
+        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
+        width: 64, imageReference: mono(developFilmGrainRAW, width: 64, count: 4096))
 
     /// The synthetic stock Tonalité's tests and parity case use (tonality-editor,
     /// crates/color/testdata/synthetic-stock.json, the same numbers): made for the purpose, named so nobody takes it
@@ -1054,6 +1072,40 @@ public enum EvidenceCatalog {
         outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
         width: 4096, imageReference: adjacency(width: 4096, count: 4096))
 
+    /// Colour film's halation (the density map's kernels holding the red layer's exposure, then the develop kernel
+    /// reading it): film rendering with halation at 100 on an image, at SDR, with Vibrance so the map's scene look
+    /// counts. 64 × 64 is its own map, blurred over the least; 4096 × 1 averages four pixels into each texel, blurred
+    /// over three and a half.
+    public static let halationRecipe: EditRecipe = {
+        var r = developRecipe
+        r.film = Film(amount: 80, interlayer: 45, halation: 100)
+        r.vibrance = 30
+        return r
+    }()
+    public static let developHalationRAW = DevelopParameters(
+        halationRecipe, asShot: WhitePoint.d50, headroom: 1, isRAW: true)
+    static func halation(width: Int, count: Int) -> @Sendable ([Float]) -> [SIMD3<Double>] {
+        { input in
+            let p = developHalationRAW
+            let map = DensityMap(rgb: input, width: width, height: count / width, parameters: p)
+            return (0..<count).map { i in
+                Develop.apply(triple(input, i), p, around: map.around(x: i % width, y: i / width))
+            }
+        }
+    }
+    public static let developHalation = EvidenceCase(
+        name: "develop.raw-sdr-halation-64x64",
+        count: 4096, seed: 0xDE7E_4A10, inputScale: 8,
+        reference: { $0 },
+        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
+        width: 64, imageReference: halation(width: 64, count: 4096))
+    public static let developHalationWide = EvidenceCase(
+        name: "develop.raw-sdr-halation-4096x1",
+        count: 4096, seed: 0xDE7E_4A11, inputScale: 8,
+        reference: { $0 },
+        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
+        width: 4096, imageReference: halation(width: 4096, count: 4096))
+
     // MARK: Depth
 
     /// Lens blur and haze by distance (Depth.metal, DepthKernel) over a whole frame: the airlight read from the
@@ -1170,7 +1222,7 @@ public enum EvidenceCatalog {
     public static let all: [EvidenceCase] = [
         rec2020ToDisplayP3, present, decodeSRGB, develop, developHDR, developFile, developMixerAfter, developRegion, developRegionWide,
         skyEdge, skyEdgeWide, developFilm, developMono, developMonoDeveloped, developStock, developStockMask, developAdjacency,
-        developAdjacencyWide,
+        developAdjacencyWide, developHalation, developHalationWide, developFilmGrain,
         detailDenoise, detailSharpen, detailBoth, lensRemap, lensDefringe, retouch, masks, masksEdge, masksModel, masksDepth, masksSkin, masksLens,
         masksTone, masksToneFile, depthWhole, depthTile, depthFocus,
     ]

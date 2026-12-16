@@ -61,7 +61,8 @@ private let serversEdit = """
     let out = ServerEdit(r, over: e)
     #expect(out.tree["someNewerField"] == .object(["a": .number(1)]))
     #expect(out.tree["detail"] == e.tree["detail"])
-    #expect(out.tree["film"]?["halation"] == .number(0))
+    // Halation is the phone's now: at 0 it is left out, as the server leaves it out.
+    #expect(out.tree["film"]?["halation"] == nil && out.tree["film"]?["amount"] == .number(80))
     #expect(out.tree["exposure"]?["ev"] == .number(-1))
     #expect(out.tree["tone"]?["whiteEv"]?.number.map { abs($0 - 4.63) < 1e-9 } == true)
     #expect(out.tree["tone"]?["highlights"] == nil)
@@ -301,16 +302,18 @@ private let serversEdit = """
               {"mask":"color","color":{"hue":200,"within":"skin"},"sharpness":20}]}
     """.utf8))
     // The phone renders a subject's layer now: only the server's own models are missing; a layer's detail renders too.
-    #expect(e.missing == ["Lens blur", "Haze", "Masks from models", "Film stock", "Halation"])
+    // Halation renders here too (2026-12-16).
+    #expect(e.missing == ["Lens blur", "Haze", "Masks from models", "Film stock"])
     let out = e.without(Set(e.missing))
     #expect(out.missing.isEmpty)
     #expect(out.tree["exposure"] == e.tree["exposure"])
-    #expect(out.tree["film"]?["amount"] == .number(80))
+    #expect(out.tree["film"]?["amount"] == .number(80) && out.tree["film"]?["halation"] == .number(30))
+    #expect(e.recipe.film?.halation == 30)
     let layers = out.tree["masks"]?.array ?? []
     #expect(layers.map { $0["mask"]?.string } == ["subject", "color"])
     #expect(layers[1]["color"]?["hue"] == .number(200) && layers[1]["color"]?["within"] == nil)
     // Only what is named goes.
-    #expect(e.without(["Haze"]).missing == ["Lens blur", "Masks from models", "Film stock", "Halation"])
+    #expect(e.without(["Haze"]).missing == ["Lens blur", "Masks from models", "Film stock"])
     // An edge's fields the phone doesn't know are kept through its write.
     let subject = (ServerEdit(e.recipe, over: e).tree["masks"]?.array ?? []).first { $0["mask"]?.string == "subject" }
     #expect(subject?["edge"]?["refine"] == .bool(true))
@@ -414,4 +417,15 @@ private let serversEdit = """
     #expect(ServerEdit(r, over: e).tree["masks"]?.array?[0]["color"]?["within"] == nil)
     r.masks[0].color?.within = "skin"
     #expect(try ServerEdit.decoded(ServerEdit(r).json()).recipe.masks == r.masks)
+}
+
+/// Halation, both ways: written while set, taken out at 0.
+@Test func halationGoesBothWays() throws {
+    var r = EditRecipe()
+    r.film = Film(amount: 90, interlayer: 45, halation: 40)
+    let out = ServerEdit(r)
+    #expect(out.tree["film"]?["halation"] == .number(40))
+    #expect(try ServerEdit.decoded(out.json()).recipe.film == r.film)
+    r.film?.halation = 0
+    #expect(ServerEdit(r, over: out).tree["film"]?["halation"] == nil)
 }

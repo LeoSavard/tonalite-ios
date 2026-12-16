@@ -391,6 +391,10 @@ public enum Setting {
         } else if let x = a.film, let y = b.film {
             number("film.amount", "Film", x.amount, y.amount) { "\(Int($0.rounded())) %" }
             number("film.interlayer", "Interlayer effects", x.interlayer, y.interlayer) { "\(Int($0.rounded()))" }
+            number("film.halation", "Halation", x.halation, y.halation) { "\(Int($0.rounded()))" }
+        }
+        if (a.grain?.layered ?? false) != (b.grain?.layered ?? false) {
+            out.append(Difference(setting: "grain.layered", text: b.grain?.layered == true ? "Grain per dye layer" : "One grain"))
         }
         return out
     }
