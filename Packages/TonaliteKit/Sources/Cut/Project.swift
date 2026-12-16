@@ -279,6 +279,15 @@ public struct Project: Codable, Equatable, Sendable {
         return sounds.count - 1
     }
 
+    /// Brings item `index`'s sound back under its picture: the sounds apart cut from the same clip over the same part
+    /// of it go (one removed or trimmed away before leaves nothing to remove). Nothing where its sound is its own.
+    public mutating func rejoinSound(_ index: Int) {
+        guard items.indices.contains(index), items[index].soundApart else { return }
+        let it = items[index]
+        sounds.removeAll { $0.key == it.key && $0.inS < it.outS && $0.outS > it.inS }
+        items[index].soundApart = false
+    }
+
     /// Trims sound `index` as its edges are dragged on the timeline: its start (`inS` with `atS`, so its end stays
     /// put) or its end, kept in the clip, at least a frame long, and not before the timeline's start.
     public mutating func trimSound(_ index: Int, start: Double? = nil, end: Double? = nil, clipDuration: Double) {

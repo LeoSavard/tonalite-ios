@@ -206,11 +206,21 @@ final class VideoModel {
         committed()
     }
 
-    /// The chosen clip's sound separated: under the storyline, the picture silent.
+    /// The chosen clip's sound separated (under the storyline, the picture silent), or, where it is apart, brought back.
     func separateSound() {
-        guard case .item(let i) = selection, let j = project.separateSound(i) else { return }
-        selection = .sound(j)
+        guard case .item(let i) = selection, project.items.indices.contains(i) else { return }
+        if project.items[i].soundApart {
+            project.rejoinSound(i)
+        } else if let j = project.separateSound(i) {
+            selection = .sound(j)
+        }
         committed()
+    }
+
+    /// The chosen storyline clip's sound is apart.
+    var selectionSoundApart: Bool {
+        if case .item(let i) = selection { return project.items[safe: i]?.soundApart == true }
+        return false
     }
 
     func removeSelected() {
@@ -474,12 +484,15 @@ struct VideoEditorView: View {
             .accessibilityLabel("Cut the clip at the playhead")
             .accessibilityIdentifier("video.split")
             Button { model.separateSound() } label: {
-                Image(systemName: "waveform.badge.minus").frame(width: Metrics.control, height: Metrics.control)
+                Image(systemName: model.selectionSoundApart ? "waveform.badge.plus" : "waveform.badge.minus")
+                    .frame(width: Metrics.control, height: Metrics.control)
             }
-            .buttonStyle(ControlButtonStyle())
-            .disabled({ if case .item(let i) = model.selection { return model.project.items[safe: i]?.soundApart != false }; return true }())
-            .accessibilityLabel("Separate the clip's sound")
-            .accessibilityHint("It goes under the storyline, to trim and move on its own")
+            .buttonStyle(ControlButtonStyle(pressed: model.selectionSoundApart))
+            .disabled({ if case .item = model.selection { return false }; return true }())
+            .accessibilityLabel(model.selectionSoundApart ? "Bring the clip's sound back" : "Separate the clip's sound")
+            .accessibilityHint(model.selectionSoundApart
+                               ? "Under its picture again; its sound apart goes"
+                               : "It goes under the storyline, to trim and move on its own")
             .accessibilityIdentifier("video.separate")
             Button(role: .destructive) { model.removeSelected() } label: {
                 Image(systemName: "trash").frame(width: Metrics.control, height: Metrics.control)

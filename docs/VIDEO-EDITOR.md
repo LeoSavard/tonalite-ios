@@ -156,7 +156,7 @@ The page never scrolls (`VideoEditor.swift`, `TimelineTracks.swift`). From the t
 
 **Sound apart.** `Project.sounds`, `"audio": [{key, in_s, out_s, at_s}]`, and `Item.soundApart`, `"sound_apart"`,
 agreed with the server, which keeps and renders them (tonality-editor `video-prores-raw` dc83721). A separated clip's
-picture is silent. Each sound plays at its clip's own level and is cut at the storyline's end. The web's timeline page
+picture is silent; the same button on it brings its sound back, and the sound apart goes (`rejoinSound`). Each sound plays at its clip's own level and is cut at the storyline's end. The web's timeline page
 keeps these fields but doesn't show them yet.
 
 ## The grade

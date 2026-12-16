@@ -88,6 +88,13 @@ final class TimelineCrawl: XCTestCase {
         XCTAssertTrue(app.buttons["video.sound.0"].waitForExistence(timeout: 5), "no sound under the storyline")
         XCTAssertTrue(app.buttons["video.item.0"].label.contains("its sound separated"), "the clip doesn't say its sound is apart")
         keep(app, "A sound separated")
+        // Brought back: the sound apart goes.
+        app.buttons["video.item.0"].tap()
+        app.buttons["video.separate"].tap()
+        XCTAssertFalse(app.buttons["video.sound.0"].waitForExistence(timeout: 3), "the sound apart stayed when brought back")
+        app.buttons["video.item.0"].tap()
+        app.buttons["video.separate"].tap()
+        XCTAssertTrue(app.buttons["video.sound.0"].waitForExistence(timeout: 5), "separating again made no sound")
 
         // The settings a tap away, the exports in the menu.
         app.buttons["video.settings"].tap()

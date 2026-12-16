@@ -145,3 +145,17 @@ import Testing
     p.removeSound(0)
     #expect(p.sounds.count == 2)
 }
+
+@Test func aSoundBroughtBackLeavesNoCopyApart() {
+    var p = Project(id: "p1", name: "Walk")
+    p.add(key: "a", duration: 4)
+    p.add(key: "b", duration: 6)
+    p.separateSound(0)
+    p.separateSound(1)
+    p.rejoinSound(0)
+    #expect(!p.items[0].soundApart && p.sounds.map(\.key) == ["b"])
+    // Its sound removed first: brought back all the same.
+    p.removeSound(0)
+    p.rejoinSound(1)
+    #expect(!p.items[1].soundApart && p.sounds.isEmpty)
+}
