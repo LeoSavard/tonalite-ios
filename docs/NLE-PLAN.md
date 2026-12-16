@@ -2,12 +2,13 @@
 
 *Imported 2026-12-16 from Tonalité NLE (archived), with its history, as its docs/PLAN.md: the NLE's whole plan, whose
 §5 is the iPhone app. Where it and docs/ONE-APP.md differ, ONE-APP.md is current. The research it cites (CAPTURE.md,
-research/OPEN-GATE.md and the rest) is in tonality-editor, branch video-research. Paths in it are tonality-nle's.*
+research/OPEN-GATE.md, RESEARCH.md as research/video-editors.md and the rest) is in tonality-editor, branch
+video-research. Paths in it are tonality-nle's.*
 
 *Part of Tonalité NLE, by LeoSavard on GitHub. Written 2026-12-05, revised the same day with the owner's
 direction; nothing is built yet.*
 
-[RESEARCH.md](https://github.com/LeoSavard/tonality-nle/blob/main/docs/RESEARCH.md) found no free editor that edits server-hosted footage through proxies on both a phone and
+[RESEARCH.md](https://github.com/LeoSavard/tonality-editor/blob/video-research/docs/research/video-editors.md) found no free editor that edits server-hosted footage through proxies on both a phone and
 a Linux desktop. This page plans one, built on Tonalité. Audio sync has a page of its own,
 [AUDIO-SYNC.md](https://github.com/LeoSavard/tonality-editor/blob/video-research/docs/AUDIO-SYNC.md).
 
