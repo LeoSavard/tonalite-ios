@@ -1162,6 +1162,9 @@ final class EditorModel {
     /// the history doesn't (made on another device) becomes the current version.
     private func beginEdit(key: String, photos: EditRecipe) -> EditRecipe {
         editKey = key
+        photoKey = key
+        copy = nil
+        defer { copies = edit?.copies ?? [] }
         editSession = UUID().uuidString
         if let pending = pendingServerHistory {
             pendingServerHistory = nil
@@ -1184,6 +1187,84 @@ final class EditorModel {
         edit = stored
         persist()
         return stored.current
+    }
+
+    // MARK: Virtual copies (the web's module `copies`, VirtualCopies.svelte and edit-session's `newCopy`)
+
+    /// The photo's own key, while it or one of its copies is open (`editKey` is the copy's then).
+    private(set) var photoKey: String?
+    /// The copy open, or nil for the photo itself.
+    private(set) var copy: PhotoEdit.VirtualCopy?
+    /// The photo's copies, as its own edit lists them.
+    private(set) var copies: [PhotoEdit.VirtualCopy] = []
+    /// Copies are kept on this iPhone: not for a photo on your server, whose edit is the server's.
+    var offersCopies: Bool { photoKey != nil && serverPhoto == nil && store != nil }
+
+    /// The photo's list of copies changed, in its own edit, whichever is open.
+    private func changeCopies(_ change: (inout [PhotoEdit.VirtualCopy]) -> Void) {
+        guard let photoKey, let store else { return }
+        if copy == nil, var main = edit {
+            change(&main.copies)
+            edit = main
+            persist()
+            copies = main.copies
+        } else if var main = (try? store.load(photoKey)) ?? nil {
+            change(&main.copies)
+            try? store.save(main, for: photoKey)
+            copies = main.copies
+        }
+    }
+
+    /// A new virtual copy named `name`, starting from the edit on screen (saved first, so nothing is left behind),
+    /// and opened.
+    func newCopy(_ name: String) {
+        guard offersCopies, let photoKey, let store else { return }
+        saveNow()
+        let c = PhotoEdit.VirtualCopy(name: name)
+        do {
+            try store.save(PhotoEdit(history: History(current: recipe)), for: PhotoEdit.copyKey(photoKey, c.id))
+        } catch {
+            notice = "Couldn't make the copy: \(error.localizedDescription)"
+            return
+        }
+        changeCopies { $0.append(c) }
+        open(copy: c)
+    }
+
+    /// Opens copy `c`, or the photo's own edit for nil: the same photo, another edit and history.
+    func open(copy c: PhotoEdit.VirtualCopy?) {
+        guard offersCopies, let photoKey, let store, c != copy else { return }
+        saveNow()
+        let key = c.map { PhotoEdit.copyKey(photoKey, $0.id) } ?? photoKey
+        guard let next = (try? store.load(key)) ?? nil else {
+            notice = "That copy's edit couldn't be read."
+            return
+        }
+        checkpointTask?.cancel()
+        draftTask?.cancel()
+        comparedWith = nil
+        split = false
+        editKey = key
+        editSession = UUID().uuidString
+        copy = c
+        edit = next
+        let r = next.current
+        recipe = r
+        startHistory(at: r)
+    }
+
+    func renameCopy(_ id: String, _ name: String) {
+        changeCopies { list in
+            if let i = list.firstIndex(where: { $0.id == id }) { list[i].name = name }
+        }
+        if copy?.id == id { copy = copies.first { $0.id == id } }
+    }
+
+    /// Takes copy `id` away, with its edit; not the copy open.
+    func removeCopy(_ id: String) {
+        guard copy?.id != id, let photoKey else { return }
+        changeCopies { $0.removeAll { $0.id == id } }
+        try? store?.remove(PhotoEdit.copyKey(photoKey, id))
     }
 
     private func startHistory(at recipe: EditRecipe) {
@@ -1766,6 +1847,9 @@ final class EditorModel {
         saveNow()
         edit = nil
         editKey = nil
+        photoKey = nil
+        copy = nil
+        copies = []
         stopComparing()
         holding = false
         comparedWith = nil

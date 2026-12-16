@@ -97,4 +97,46 @@ final class LookToolsCrawl: XCTestCase {
         shot2.lifetime = .keepAlways
         add(shot2)
     }
+
+    /// A virtual copy made from the edit on screen, opened, the photo opened again, and the copy removed with the
+    /// second tap (VirtualCopies.svelte).
+    @MainActor
+    func testVirtualCopy() throws {
+        let photos = (ProcessInfo.processInfo.environment["TONALITE_CRAWL_PHOTOS"] ?? "").split(separator: ":").map(String.init)
+        guard let photo = photos.first else { throw XCTSkip("no photo given") }
+        let app = XCUIApplication()
+        app.launchArguments = ["-TonaliteOpenFile", photo]
+        app.launch()
+        if !app.buttons["group.light"].waitForExistence(timeout: 180) {
+            throw XCTSkip("the photo didn't open in 3 minutes: this simulator is too slow for it")
+        }
+        let group = app.buttons["group.history"]
+        XCTAssertTrue(app.reachGroup(group), "History could not be scrolled into the strip")
+        if !group.isSelected { group.tap() }
+        let new = app.buttons["copy.new"]
+        XCTAssertTrue(new.waitForExistence(timeout: 5), "no New virtual copy in History")
+        new.tap()
+        let name = app.textFields["copy.name"]
+        XCTAssertTrue(name.waitForExistence(timeout: 3), "no name for the copy")
+        name.tap()
+        name.typeText(XCUIKeyboardKey.delete.rawValue + "Crawl copy")
+        app.buttons["copy.submit"].tap()
+        let here = app.buttons.matching(NSPredicate(format: "label ENDSWITH %@", " · this one")).firstMatch
+        XCTAssertTrue(here.waitForExistence(timeout: 5), "the copy is not open")
+        XCTAssertTrue(here.label.hasPrefix("Copy Crawl copy") || here.label.contains("Crawl copy"), "the copy open is \(here.label)")
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = "History, a virtual copy open"
+        shot.lifetime = .keepAlways
+        add(shot)
+        // Back to the photo itself, then the copy removed.
+        let copyName = here.label.replacingOccurrences(of: " · this one", with: "")
+        app.buttons.matching(identifier: "copy.open").firstMatch.tap()
+        let remove = app.buttons.matching(NSPredicate(format: "label == %@", "Remove " + copyName)).firstMatch
+        XCTAssertTrue(remove.waitForExistence(timeout: 5), "the copy can't be removed from the photo")
+        remove.tap()
+        let confirm = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Confirm removing")).firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 3), "Remove didn't ask again")
+        confirm.tap()
+        XCTAssertFalse(confirm.waitForExistence(timeout: 2), "the copy stayed after Remove?")
+    }
 }

@@ -13,6 +13,7 @@
 
 import Export
 import Library
+import History
 import SwiftUI
 
 struct ExportSheet: View {
@@ -146,7 +147,13 @@ struct ExportSheet: View {
     /// The edit saved into the photo itself: what Photos shows, the original kept. A photo shared from another app
     /// isn't in the library: its edit is kept in Tonalité, and the export above is the photo made from it.
     @ViewBuilder private var inPhotos: some View {
-        if model.inLibrary {
+        if let copy = model.copy {
+            group("A virtual copy") {
+                Text("“\(copy.name)” is a virtual copy: Photos keeps one edit in the original, the photo’s own, so a copy leaves through Export above, as a photo of its own.")
+                    .font(.caption).foregroundStyle(Color.fg2)
+            }
+            .padding(.top, 12)
+        } else if model.inLibrary {
             libraryPhoto
         } else {
             group("A shared photo") {

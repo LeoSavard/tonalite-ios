@@ -383,3 +383,10 @@ rendering, as planned above, replaces this if the iPhone's memory limit is reach
 ## Open questions for the owner
 
 - The app's public name and bundle identifier (placeholder: `com.leosavard.tonalite`).
+- Virtual copies and Photos (2026-12-15): Photos holds one edit per photo, so a copy can't be saved into the
+  original beside the photo's own edit. Built: the photo's own edit goes into the original; a copy leaves through
+  Export, as a photo of its own. Another way: Save from a copy duplicates the original in Photos and puts the copy's
+  edit into the duplicate, so it stays revertible.
+- Depth for a photo without its own map (2026-12-15): the phone uses a portrait's or photo mode's LiDAR map; for any
+  other photo the server's model makes one. Depth Anything V2 Small's weights are Apache-2.0 (its larger models' are
+  not) and could run on the phone through Core ML, at the cost of some 50 MB in the app.

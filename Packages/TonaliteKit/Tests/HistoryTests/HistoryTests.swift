@@ -239,4 +239,24 @@ struct HistoryTests {
         try store.remove("ABC/L0/001")
         #expect(try store.load("ABC/L0/001") == nil)
     }
+
+    @Test("A photo's virtual copies are kept with its edit, each copy's edit under its own key")
+    func virtualCopies() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("tonalite-copies-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = EditStore(directory: dir)
+        var main = PhotoEdit(history: History(current: recipe(exposure: 1), now: t0))
+        let copy = PhotoEdit.VirtualCopy(id: "c1", name: "Copy 1")
+        main.copies = [copy]
+        try store.save(main, for: "ABC/L0/001")
+        try store.save(PhotoEdit(history: History(current: recipe(exposure: -1), now: t0)), for: PhotoEdit.copyKey("ABC/L0/001", "c1"))
+        #expect(try store.load("ABC/L0/001")?.copies == [copy])
+        #expect(try store.load(PhotoEdit.copyKey("ABC/L0/001", "c1"))?.current == recipe(exposure: -1))
+        // An edit kept before copies existed reads with none.
+        let old = try JSONEncoder().encode(PhotoEdit(history: History(current: EditRecipe(), now: t0)))
+        var tree = try JSONSerialization.jsonObject(with: old) as! [String: Any]
+        tree["copies"] = nil
+        let back = try JSONDecoder().decode(PhotoEdit.self, from: JSONSerialization.data(withJSONObject: tree))
+        #expect(back.copies.isEmpty)
+    }
 }
