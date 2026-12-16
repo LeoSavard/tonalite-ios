@@ -94,13 +94,33 @@ public struct ServerClip: Codable, Equatable, Sendable, Identifiable {
     }
 }
 
+/// A scan of the server's films under way: films looked at, of how many (the server's `Scanning`; `null` when none).
+public struct ServerScanning: Codable, Equatable, Sendable {
+    public var done: Int
+    public var total: Int
+
+    public init(done: Int, total: Int) { (self.done, self.total) = (done, total) }
+}
+
 /// `GET …/video/library`: how much the server knows of its films, and its folders of footage by name.
-public struct ServerVideoLibrary: Codable, Equatable, Sendable {
+public struct ServerVideoLibrary: Decodable, Equatable, Sendable {
     /// The server reads every film of its folders in the background; else only those of the folders opened.
     public var scan: Bool
     public var known: Int
-    public var scanning: Bool
+    /// How far a scan under way has gone; nil when none runs.
+    public var progress: ServerScanning?
+    public var scanning: Bool { progress != nil }
     public var folders: [ServerFolderRoot]
+
+    enum CodingKeys: String, CodingKey { case scan, known, scanning, folders }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        scan = try c.decodeIfPresent(Bool.self, forKey: .scan) ?? false
+        known = try c.decodeIfPresent(Int.self, forKey: .known) ?? 0
+        progress = try c.decodeIfPresent(ServerScanning.self, forKey: .scanning)
+        folders = try c.decodeIfPresent([ServerFolderRoot].self, forKey: .folders) ?? []
+    }
 }
 
 /// One level of a folder of footage (`GET …/video/folders/{root}/list`).
@@ -150,7 +170,9 @@ public struct ServerClipPage: Decodable, Equatable, Sendable {
     public var total: Int
     public var facets: [String: [Facet]]
     public var known: Int
-    public var scanning: Bool
+    /// How far a scan under way has gone; nil when none runs.
+    public var progress: ServerScanning?
+    public var scanning: Bool { progress != nil }
 
     enum CodingKeys: String, CodingKey { case clips, total, facets, known, scanning }
 
@@ -160,7 +182,7 @@ public struct ServerClipPage: Decodable, Equatable, Sendable {
         total = try c.decodeIfPresent(Int.self, forKey: .total) ?? clips.count
         facets = try c.decodeIfPresent([String: [Facet]].self, forKey: .facets) ?? [:]
         known = try c.decodeIfPresent(Int.self, forKey: .known) ?? 0
-        scanning = try c.decodeIfPresent(Bool.self, forKey: .scanning) ?? false
+        progress = try c.decodeIfPresent(ServerScanning.self, forKey: .scanning)
     }
 }
 

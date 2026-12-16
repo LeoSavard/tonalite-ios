@@ -45,10 +45,10 @@ extension Requests {
 
     @Test func aPageOfClipsIsAskedWithItsSearchAndRead() async throws {
         let session = Stub.session(200, """
-        {"clips":[\(clipJSON)],"total":41,"facets":{"make":[["Apple",30],["SONY",11]]},"known":412,"scanning":true}
+        {"clips":[\(clipJSON)],"total":41,"facets":{"make":[["Apple",30],["SONY",11]]},"known":412,"scanning":{"done":3,"total":10}}
         """)
         let page = try await ServerClient(session: session).clips(server: server, token: "t", offset: 60, limit: 30, search: "trip", tags: ["make": "Apple", "year": ""])
-        #expect(page.total == 41 && page.known == 412 && page.scanning)
+        #expect(page.total == 41 && page.known == 412 && page.scanning && page.progress == ServerScanning(done: 3, total: 10))
         #expect(page.facets["make"] == [.init(value: "Apple", count: 30), .init(value: "SONY", count: 11)])
         let clip = try #require(page.clips.first)
         #expect(clip.key == "0123abcd" && clip.upright == 1 && clip.colour == "apple-log" && clip.hasAudio)
@@ -62,7 +62,7 @@ extension Requests {
     }
 
     @Test func theLibraryAndAFolderRead() async throws {
-        var session = Stub.session(200, #"{"scan":true,"known":12,"scanning":false,"folders":[{"index":0,"name":"Films"},{"index":1,"name":"From the phone"}]}"#)
+        var session = Stub.session(200, #"{"scan":true,"known":12,"scanning":null,"folders":[{"index":0,"name":"Films"},{"index":1,"name":"From the phone"}]}"#)
         let library = try await ServerClient(session: session).videoLibrary(server: server, token: "t")
         #expect(library.folders.map(\.name) == ["Films", "From the phone"] && library.known == 12)
         #expect(Stub.lock.withLock { Stub.seen.first }?.url?.path == "/api/device/library/video/library")
