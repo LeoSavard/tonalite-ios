@@ -122,6 +122,16 @@ struct HistoryTests {
         var primaries = EditRecipe()
         primaries.primaries = Primaries(redHue: 12, blueSaturation: -30)
         #expect(Setting.summary(from: EditRecipe(), to: primaries) == "Red hue +12 · Blue strength −30")
+        // Lens blur and haze by distance, in the web's words (edit-view.ts `describeChanges`).
+        var blurred = EditRecipe()
+        blurred.lensBlur = LensBlur(amount: 40, focus: 100, range: 10)
+        #expect(Setting.summary(from: EditRecipe(), to: blurred) == "Lens blur 40")
+        #expect(Setting.summary(from: blurred, to: EditRecipe()) == "No lens blur")
+        var refocused = blurred
+        refocused.lensBlur = LensBlur(amount: 60, focus: 35, range: 20)
+        refocused.haze = -25
+        #expect(Setting.summary(from: blurred, to: refocused, limit: 4) == "Lens blur 60 · Focus distance 35 · Depth of field 20 · Haze −25")
+        #expect(Setting.changed(from: blurred, to: refocused) == ["lensBlur", "lensBlur.focus", "lensBlur.range", "haze"])
         var off = EditRecipe()
         off.cameraToneMap = false
         #expect(Setting.summary(from: EditRecipe(), to: off) == "ProRAW tone map off")

@@ -28,6 +28,7 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
     private let detailKernel: DetailKernel
     private let lensKernel: LensKernel
     private let retouchKernel: RetouchKernel
+    private let depthKernel: DepthKernel
     private let maskKernel: MaskKernel
     private let present: PresentKernel
     private let warp: WarpKernel
@@ -49,6 +50,7 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
             lensedFor = nil
             retouched = nil
             retouchedFor = nil
+            depthState.forget()
             if measuresNoise { noise = nil }
             region = nil
             haze = nil
@@ -128,6 +130,18 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
         didSet {
             masks = nil
             detailedFor = nil
+            developedFor = nil
+            view?.requestDraw()
+        }
+    }
+    /// The photo's depth map (`DepthMap`: nearness over the whole photo as decoded, before the lens correction), which
+    /// the edit's lens blur and haze by distance read (`EditRecipe.lensBlur`, `haze`): they render while it is here,
+    /// and an edit with either renders without them while it is not. A loupe's tile reads its whole photo's.
+    public var depth: DepthMap? {
+        didSet {
+            guard depth != oldValue else { return }
+            depthState.forget()
+            depthState.coarse = nil
             developedFor = nil
             view?.requestDraw()
         }
@@ -254,6 +268,46 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
         var source: ObjectIdentifier
         var made: Int
     }
+    /// The depth effects' textures (`depthSource`), kept while what each was made from holds.
+    private struct DepthState {
+        /// The map as given, on the GPU.
+        var coarse: MTLTexture?
+        /// The photo's airlight, read once a photo.
+        var airlight: SIMD3<Double>?
+        /// The map in the frame the effects run on (through the lens correction, with the photo's edges), and what
+        /// it was made from; `made` counts the times it was.
+        var inFrame: (texture: MTLTexture, key: FrameKey)?
+        var made = 0
+        /// The times the effects' own picture was counted in `sourceMade`: the rest is the chain before them.
+        var bumps = 0
+        /// The picture with the effects, and what it was made from.
+        var output: MTLTexture?
+        var outputFor: OutputKey?
+
+        struct FrameKey: Equatable {
+            var source: ObjectIdentifier
+            var sourceMade: Int
+            var lens: LensModel.Params?
+        }
+        struct OutputKey: Equatable {
+            var params: DepthParams
+            var source: ObjectIdentifier
+            var sourceMade: Int
+            var depth: ObjectIdentifier
+            var depthMade: Int
+        }
+
+        /// The photo changed: everything but the map itself is to be made again.
+        mutating func forget() {
+            airlight = nil
+            inFrame = nil
+            output = nil
+            outputFor = nil
+        }
+    }
+    private var depthState = DepthState()
+    /// `sourceMade` without the depth effects' own count: the times the chain before them made its picture.
+    private var lensedMade: Int { sourceMade - depthState.bumps }
     /// Counts the times a pass before the develop (spots, sharpening and noise, lens, defringe) made its picture
     /// again: what was made from one of them (a colour range's mask) is as old as the count it was made at.
     private var sourceMade = 0
@@ -273,6 +327,7 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
         detailKernel = try DetailKernel(gpu: gpu)
         lensKernel = try LensKernel(gpu: gpu)
         retouchKernel = try RetouchKernel(gpu: gpu)
+        depthKernel = try DepthKernel(gpu: gpu)
         maskKernel = try MaskKernel(gpu: gpu)
         present = try PresentKernel(gpu: gpu)
         warp = try WarpKernel(gpu: gpu)
@@ -403,9 +458,94 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
     /// orders it: spots, sharpening and noise, lens, defringe; each pass is skipped when the edit asks for nothing of
     /// it, and kept while what it depends on holds. Nil without a photo.
     private func developSource(for recipe: EditRecipe, commands: MTLCommandBuffer) -> MTLTexture? {
+        guard let lensed = lensedSource(for: recipe, commands: commands) else { return nil }
+        return depthSource(for: recipe, from: lensed, commands: commands)
+    }
+
+    /// For the tests: what the develop would read for `recipe`, encoded into `commands`.
+    func sourceForDevelop(_ recipe: EditRecipe, commands: MTLCommandBuffer) -> MTLTexture? {
+        developSource(for: recipe, commands: commands)
+    }
+
+    /// The chain up to the lens correction and the defringe: what the depth effects read, and refine the map against.
+    private func lensedSource(for recipe: EditRecipe, commands: MTLCommandBuffer) -> MTLTexture? {
         guard let image else { return nil }
         let base = retouchSource(for: recipe, commands: commands) ?? image
         return lensSource(for: recipe, from: detailSource(for: recipe, from: base, commands: commands) ?? base, commands: commands)
+    }
+
+    /// The photo's airlight, the light haze by distance tends to (`DepthMap.airlight`): the photo as decoded over the
+    /// farthest part of its depth map, read once a photo (it waits for the GPU). Nil without a photo or a map. An
+    /// export given this one hazes toward the same light as the screen (`Exporter`'s `airlight:`).
+    public func depthAirlight() -> SIMD3<Double>? {
+        if let partOf { return partOf.whole.depthAirlight() }
+        guard let image, let depth else { return nil }
+        if let airlight = depthState.airlight { return airlight }
+        depthState.airlight = depthKernel.airlight(of: image, map: depth)
+        return depthState.airlight
+    }
+
+    /// What the develop reads after `source` (the picture after the lens correction and the defringe): the edit's
+    /// haze and lens blur by distance (`DepthKernel`), last before the develop as Tonalité's engine orders them,
+    /// when the edit asks for either and the photo has a depth map; else `source` itself. A loupe's tile reads its
+    /// whole photo's map and is placed in its frame; its blur gathers from the tile alone, so within the blur's reach
+    /// (`DepthParams.reach`) of the tile's border it can differ a little from the export.
+    private func depthSource(for recipe: EditRecipe, from source: MTLTexture, commands: MTLCommandBuffer) -> MTLTexture {
+        let whole = partOf?.whole ?? self
+        guard DepthParams.wanted(recipe), whole.depth != nil, let size = pictureSize, source.width == size.x, source.height == size.y,
+              let airlight = whole.depthAirlight()
+        else { return source }
+        let frame = partOf.map { SIMD2(Int($0.frame.x.rounded()), Int($0.frame.y.rounded())) } ?? size
+        let offset = partOf.map { SIMD2(Double($0.origin.x), Double($0.origin.y)) } ?? .zero
+        guard let params = DepthParams(recipe, airlight: airlight, frame: frame, offset: offset),
+              let map = whole.depthInFrame(for: recipe, commands: commands)
+        else { return source }
+        if depthState.output.map({ $0.width != size.x || $0.height != size.y }) ?? true {
+            let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: size.x, height: size.y, mipmapped: false)
+            d.usage = [.shaderRead, .shaderWrite]
+            d.storageMode = .private
+            depthState.output = gpu.device.makeTexture(descriptor: d)
+            depthState.output?.label = "depth effects"
+            depthState.outputFor = nil
+        }
+        guard let output = depthState.output else { return source }
+        let key = DepthState.OutputKey(
+            params: params, source: ObjectIdentifier(source), sourceMade: source === image ? 0 : lensedMade,
+            depth: ObjectIdentifier(map), depthMade: whole.depthState.made)
+        if depthState.outputFor == key { return output }
+        guard depthKernel.encode(into: commands, source: source, destination: output, depth: map, params: params) else { return source }
+        // This pass made a picture the develop reads too: counted with the others (a colour range judges it).
+        sourceMade += 1
+        depthState.bumps += 1
+        depthState.outputFor = key
+        commands.addCompletedHandler { [weak self] b in
+            if b.status != .completed { Task { @MainActor in self?.depthState.outputFor = nil } }
+        }
+        return output
+    }
+
+    /// The whole photo's depth map as the effects read it for `recipe` (`DepthKernel.encodeRefine`): through the
+    /// edit's lens correction, with the edges of the frame the effects run on, at up to 2,048 pixels; the map as
+    /// given when there is nothing to repair. Kept while that frame, the correction and the map hold; encoded into
+    /// `commands`, ahead of the effects. Nil without a map.
+    private func depthInFrame(for recipe: EditRecipe, commands: MTLCommandBuffer) -> MTLTexture? {
+        guard let image, let depth, let photo = lensedSource(for: recipe, commands: commands) else { return nil }
+        if depthState.coarse == nil { depthState.coarse = depthKernel.texture(depth) }
+        guard let coarse = depthState.coarse else { return nil }
+        let lens = maskLens(for: recipe)
+        let key = DepthState.FrameKey(source: ObjectIdentifier(photo), sourceMade: photo === image ? 0 : lensedMade, lens: lens)
+        if let kept = depthState.inFrame, kept.key == key { return kept.texture }
+        let masksSize = MaskRaster.size(frameWidth: image.width, frameHeight: image.height)
+        guard let texture = depthKernel.encodeRefine(
+            into: commands, photo: photo, depth: coarse, frame: SIMD2(image.width, image.height), lens: lens,
+            lensFrame: SIMD2(masksSize.width, masksSize.height))
+        else { return nil }
+        depthState.inFrame = (texture, key)
+        depthState.made += 1
+        commands.addCompletedHandler { [weak self] b in
+            if b.status != .completed { Task { @MainActor in self?.depthState.inFrame = nil } }
+        }
+        return texture
     }
 
     /// The photo with the edit's spots healed, cloned and fixed, when it has any (the loupe's tile gets the spots

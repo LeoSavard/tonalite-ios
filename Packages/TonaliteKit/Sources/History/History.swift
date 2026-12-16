@@ -278,6 +278,17 @@ public enum Setting {
         number("detail.sharpenRadius", "Sharpening radius", da.sharpenRadius, db.sharpenRadius) { String(format: "%.1f px", $0) }
         number("detail.denoiseLuminance", "Noise reduction", da.denoiseLuminance, db.denoiseLuminance) { "\(Int($0.rounded()))" }
         number("detail.denoiseChroma", "Colour noise reduction", da.denoiseChroma, db.denoiseChroma) { "\(Int($0.rounded()))" }
+        // Lens blur and haze by distance, as the web's `describeChanges` words them (web/src/lib/state/edit-view.ts).
+        let (ba, bb) = (a.lensBlur?.amount ?? 0, b.lensBlur?.amount ?? 0)
+        let whole = { (v: Double) in "\(Int(v.rounded()))" }
+        if (ba == 0) != (bb == 0) {
+            out.append(Difference(setting: "lensBlur", text: bb != 0 ? "Lens blur \(whole(bb))" : "No lens blur"))
+        } else if let la = a.lensBlur, let lb = b.lensBlur {
+            number("lensBlur", "Lens blur", ba, bb, whole)
+            number("lensBlur.focus", "Focus distance", la.focus, lb.focus, whole)
+            number("lensBlur.range", "Depth of field", la.range, lb.range, whole)
+        }
+        number("haze", "Haze", a.haze, b.haze, plain)
         // As the web's history words them (web/src/lib/state/history-words.ts).
         if (a.lens == nil) != (b.lens == nil) {
             out.append(Difference(setting: "lens", text: "Lens correction \(b.lens == nil ? "off" : "on")"))

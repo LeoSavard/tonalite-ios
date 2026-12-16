@@ -892,12 +892,125 @@ public enum EvidenceCatalog {
         outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
         width: 4096, imageReference: adjacency(width: 4096, count: 4096))
 
+    // MARK: Depth
+
+    /// Lens blur and haze by distance (Depth.metal, DepthKernel) over a whole frame: the airlight read from the
+    /// scene over the farthest of a 32 × 24 depth map, the map refined to the scene's edges through the lens cases'
+    /// correction (taps 4 pixels apart), then haze added and a blur focused on the nearest, against Develop's
+    /// `DepthMap.airlight`, `DepthRefine.refine` and `DepthEffects.apply`.
+    public static let depthWhole = EvidenceCase(
+        name: "depth.refine-haze-blur-128x96",
+        count: 12288, seed: 0xD397_0001, inputScale: 1,
+        reference: { $0 },
+        outputSpace: .rec2020, maxMeanDeltaE: 0.05, maxP99DeltaE: 0.3,
+        width: 128, imageReference: { input in
+            let (w, h) = (128, 96)
+            let scene = depthScene(input, width: w)
+            let map = depthMap(width: 32, height: 24)
+            let refined = DepthRefine.refine(
+                map, photo: scene, photoWidth: w, photoHeight: h, width: w, height: h,
+                lens: masksLensParams(width: w, height: h), lensFrame: SIMD2(Double(w), Double(h)))
+            let params = DepthParams(
+                depthWholeRecipe, airlight: map.airlight(rgb: scene, width: w, height: h), frame: SIMD2(w, h))!
+            return DepthEffects.apply(rgb: scene, width: w, height: h, depth: refined, params)
+        })
+
+    public static let depthWholeRecipe: EditRecipe = {
+        var r = EditRecipe()
+        r.lensBlur = LensBlur(amount: 100, focus: 100, range: 10)
+        r.haze = 60
+        return r
+    }()
+
+    /// The same passes over a part of a larger frame, as the loupe's tile runs them: 128 × 96 at (448, 336) in a
+    /// frame of 1024 × 768, whose 64 × 48 map is read as it is; a blur 25.6 pixels wide gathered at half size,
+    /// focused on the ground behind the subject, which spreads over it, and haze taken away in full, down to the
+    /// floor of its transmittance.
+    public static let depthTile = EvidenceCase(
+        name: "depth.blur-tile-128x96",
+        count: 12288, seed: 0xD397_0002, inputScale: 1,
+        reference: { $0 },
+        outputSpace: .rec2020, maxMeanDeltaE: 0.05, maxP99DeltaE: 0.3,
+        width: 128, imageReference: { input in
+            DepthEffects.apply(
+                rgb: depthScene(input, width: 128), width: 128, height: 96, depth: depthMap(width: 64, height: 48),
+                depthTileParams)
+        })
+
+    public static let depthTileRecipe: EditRecipe = {
+        var r = EditRecipe()
+        r.lensBlur = LensBlur(amount: 100, focus: 30, range: 10)
+        r.haze = -100
+        return r
+    }()
+
+    /// The same part of the frame with the focus on the subject and no haze: the ground behind it is blurred up to
+    /// 17 pixels wide, its bright points into discs, and none of that may come over the sharp subject (a farther
+    /// sample reaches only as far as the texel's own disc).
+    public static let depthFocus = EvidenceCase(
+        name: "depth.focus-tile-128x96",
+        count: 12288, seed: 0xD397_0003, inputScale: 1,
+        reference: { $0 },
+        outputSpace: .rec2020, maxMeanDeltaE: 0.05, maxP99DeltaE: 0.3,
+        width: 128, imageReference: { input in
+            DepthEffects.apply(
+                rgb: depthScene(input, width: 128), width: 128, height: 96, depth: depthMap(width: 64, height: 48),
+                depthFocusParams)
+        })
+    public static let depthFocusParams = DepthParams(
+        lensBlur: LensBlur(amount: 100, focus: 100, range: 10), haze: 0, airlight: .zero, frame: depthTileFrame,
+        offset: depthTileOffset)!
+    public static let depthTileFrame = SIMD2(1024, 768)
+    public static let depthTileOffset = SIMD2(448.0, 336.0)
+    public static let depthTileParams = DepthParams(
+        depthTileRecipe, airlight: SIMD3(0.05, 0.06, 0.08), frame: depthTileFrame, offset: depthTileOffset)!
+
+    /// The depth cases' map: the ground falling from mid-distance at the top, where the scene is lit, to far at the
+    /// bottom; right of the
+    /// scene's edge a wall farther away, its step smeared as a stretched map's is (the refinement puts it back on the
+    /// edge); a near post down the left side, where a lens correction moves the picture by pixels; and a near subject,
+    /// an ellipse a tenth of the frame across at its middle, its edge soft.
+    public static func depthMap(width: Int, height: Int) -> DepthMap {
+        var n = [Float](repeating: 0, count: width * height)
+        for y in 0..<height {
+            for x in 0..<width {
+                let u = (Double(x) + 0.5) / Double(width), v = (Double(y) + 0.5) / Double(height)
+                let d = (((u - 0.5) / 0.05) * ((u - 0.5) / 0.05) + ((v - 0.52) / 0.06) * ((v - 0.52) / 0.06)).squareRoot()
+                let subject = min(max((1 - d) * 4 + 0.5, 0), 1)
+                let wall = min(max((u - 0.5625) / 0.06 + 0.5, 0), 1)
+                let post = min(max((0.1 - u) / 0.03 + 0.5, 0), 1)
+                let ground = 0.6 * (1 - v) * (1 - 0.7 * wall)
+                let far = ground + (0.9 - ground) * post
+                n[y * width + x] = Float(far + (1 - far) * subject)
+            }
+        }
+        return DepthMap(width: width, height: height, nearness: n)
+    }
+
+    /// The depth cases' picture: the masks case's bands under falling light, with an edge down the frame a little
+    /// right of its middle (darker to its right), a bright point every sixteen pixels each way, which a lens blur
+    /// spreads into discs, and a fine checker over the lower right.
+    public static func depthScene(_ input: [Float], width: Int) -> [Float] {
+        let height = input.count / 3 / width
+        var out = masksScene(input, width: width)
+        for y in 0..<height {
+            for x in 0..<width {
+                let i = 3 * (y * width + x)
+                var gain: Float = x > width * 9 / 16 ? 0.35 : 1
+                if x > width * 5 / 8, y > height / 2, (x + y) % 2 == 0 { gain *= 1.3 }
+                if x % 16 == 8, y % 16 == 8 { gain = 12 }
+                for k in 0..<3 { out[i + k] *= gain }
+            }
+        }
+        return out
+    }
+
     public static let all: [EvidenceCase] = [
         rec2020ToDisplayP3, present, decodeSRGB, develop, developHDR, developFile, developMixerAfter, developRegion, developRegionWide,
         skyEdge, skyEdgeWide, developFilm, developMono, developMonoDeveloped, developStock, developAdjacency,
         developAdjacencyWide,
         detailDenoise, detailSharpen, detailBoth, lensRemap, lensDefringe, retouch, masks, masksModel, masksLens,
-        masksTone, masksToneFile,
+        masksTone, masksToneFile, depthWhole, depthTile, depthFocus,
     ]
 
     public static func named(_ name: String) -> EvidenceCase? { all.first { $0.name == name } }

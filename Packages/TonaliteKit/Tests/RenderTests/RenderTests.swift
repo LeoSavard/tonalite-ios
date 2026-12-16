@@ -12,6 +12,7 @@ import Foundation
 import Masks
 import Metal
 import Render
+import simd
 import Testing
 
 @Suite("Metal kernels")
@@ -422,6 +423,56 @@ struct RenderTests {
             worst = max(worst, abs(a.x - b.x), abs(a.y - b.y), abs(a.z - b.z))
         } }
         #expect(worst < 2e-3, "tile against whole: \(worst)")
+    }
+
+    @Test("Depth: the airlight, the map refined through the lens, haze and a blur match Develop's reference")
+    func depthWhole() throws {
+        let gpu = try GPU()
+        let kernel = try DepthKernel(gpu: gpu)
+        let evidenceCase = EvidenceCatalog.depthWhole
+        let width = evidenceCase.width!
+        let map = EvidenceCatalog.depthMap(width: 32, height: 24)
+        let coarse = try #require(kernel.texture(map))
+        try run(evidenceCase) { input in
+            let scene = EvidenceCatalog.depthScene(input, width: width)
+            // The airlight is read from the photo on the GPU, ahead of the passes, as the renderer reads it.
+            var airlight: SIMD3<Double>?
+            _ = try Self.throughTextures(gpu, scene, width: width) { _, source, _ in
+                airlight = kernel.airlight(of: source, map: map)
+            }
+            let air = try #require(airlight)
+            let expected = map.airlight(rgb: scene, width: width, height: scene.count / 3 / width)
+            #expect(simd_length(air - expected) < 1e-5, "airlight \(air), expected \(expected)")
+            return try Self.throughTextures(gpu, scene, width: width) { commands, source, destination in
+                let frame = SIMD2(source.width, source.height)
+                guard let params = DepthParams(EvidenceCatalog.depthWholeRecipe, airlight: air, frame: frame),
+                      let refined = kernel.encodeRefine(
+                        into: commands, photo: source, depth: coarse, frame: frame,
+                        lens: EvidenceCatalog.masksLensParams(width: frame.x, height: frame.y), lensFrame: frame)
+                else { Issue.record("no depth pass"); return }
+                #expect(refined.width == frame.x && refined !== coarse)
+                #expect(kernel.encode(into: commands, source: source, destination: destination, depth: refined, params: params))
+            }
+        }
+    }
+
+    @Test("Depth: a part of a larger frame, blurred at half size, matches the reference", arguments: [
+        (EvidenceCatalog.depthTile, EvidenceCatalog.depthTileParams),
+        (EvidenceCatalog.depthFocus, EvidenceCatalog.depthFocusParams),
+    ])
+    func depthTile(evidenceCase: EvidenceCase, params: DepthParams) throws {
+        let gpu = try GPU()
+        let kernel = try DepthKernel(gpu: gpu)
+        let width = evidenceCase.width!
+        let coarse = try #require(kernel.texture(EvidenceCatalog.depthMap(width: 64, height: 48)))
+        #expect(params.scale == 2)
+        try run(evidenceCase) { input in
+            try Self.throughTextures(gpu, EvidenceCatalog.depthScene(input, width: width), width: width) { commands, source, destination in
+                // The map is read as it is here, by the kernel and by the reference (the renderer would first refine
+                // it for a frame this much larger than the map, which the whole-frame case covers).
+                #expect(kernel.encode(into: commands, source: source, destination: destination, depth: coarse, params: params))
+            }
+        }
     }
 
     /// Puts RGB triples in a texture `width` pixels across (one row by default), runs `encode` from it into another,
