@@ -447,7 +447,11 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
             let peaking = develops && showPeaking && partOf == nil && output == nil ? focusMask : nil
             var columns: Range<Float>?
             if develops, output == nil, let split, let other = comparedTexture() {
-                develop(split.recipe, from: image, into: other, headroom: headroom, lensed: false, commands: commands)
+                // Through its own chain before the develop (spots, detail, lens, depth), as the edit's side goes: the
+                // passes' textures are kept by what they were made for, so the two sides take turns with them only
+                // while one changes.
+                let otherSource = developSource(for: split.recipe, commands: commands) ?? image
+                develop(split.recipe, from: otherSource, into: other, headroom: headroom, lensed: true, commands: commands)
                 let line = Float((Double(target.width) * min(max(split.at, 0), 1)).rounded())
                 present.encode(
                     into: commands, source: other, destination: target, placement: placement, geometry: map,
@@ -993,10 +997,12 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
         d.storageMode = .private
         guard let target = gpu.device.makeTexture(descriptor: d) else { return nil }
         let parameters = DevelopParameters(recipe, asShot: asShot, headroom: 1, isRAW: isRAW, stock: stock(for: recipe))
+        // The photo through the edit's chain before the develop (spots, detail, lens, depth), as the screen shows it.
+        let source = developSource(for: recipe, commands: commands) ?? image
         developKernel.encode(
-            into: commands, source: image, destination: target, parameters: parameters,
+            into: commands, source: source, destination: target, parameters: parameters,
             region: parameters.needsLocalMap ? regionMap() : nil, haze: parameters.needsHazeMap ? hazeMap(parameters) : nil,
-            masks: maskReading(recipe, parameters, headroom: 1, size: SIMD2(target.width, target.height), lensed: false, commands: commands),
+            masks: maskReading(recipe, parameters, headroom: 1, size: SIMD2(target.width, target.height), lensed: true, commands: commands),
             look: look(for: recipe))
         // Through the edit's crop, as the export goes (Tonalité's thumbnails show the crop).
         var cropped = target

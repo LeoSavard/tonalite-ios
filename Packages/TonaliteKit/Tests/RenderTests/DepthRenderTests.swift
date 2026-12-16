@@ -152,6 +152,29 @@ struct DepthRenderTests {
         #expect(Self.worst(tileGot, tileExpected) < 0.01, "the loupe's tile: \(Self.worst(tileGot, tileExpected))")
     }
 
+    @Test("Recent's thumbnail goes through the depth effects, as the screen does")
+    func thumbnail() throws {
+        let gpu = try GPU()
+        let (w, h) = (64, 48)
+        let renderer = try PhotoRenderer(gpu: gpu)
+        renderer.measuresNoise = false
+        renderer.image = try Self.texture(gpu, Self.scene(w, h), w, h)
+        var recipe = EditRecipe()
+        recipe.haze = 70
+        renderer.recipe = recipe
+        func pixels() throws -> [UInt8] {
+            let image = try #require(renderer.thumbnail(longEdge: 64))
+            let data = try #require(image.dataProvider?.data as Data?)
+            return [UInt8](data)
+        }
+        let without = try pixels()
+        renderer.depth = Self.map(128, 96)
+        let with = try pixels()
+        #expect(with.count == without.count)
+        let changed = zip(with, without).filter { abs(Int($0) - Int($1)) > 8 }.count
+        #expect(changed > with.count / 20, "the haze shows in the thumbnail: \(changed) of \(with.count) bytes")
+    }
+
     @Test("An export takes the depth map it is given, and renders as before without it")
     func export() throws {
         let gpu = try GPU()
