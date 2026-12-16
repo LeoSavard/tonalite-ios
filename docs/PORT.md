@@ -32,7 +32,7 @@ SwiftUI.*
 | `routes/settings/+page.svelte`, `lib/settings.ts` | `SettingsView.swift`, `AppSettings.swift` | Output space, clipping warnings, hand (left-handed on the left, right-handed on the right; on its side the tools follow the hand, the owner's note, 2026-12-08, made on the web too), then Your server. Missing: models, Immich (not on a phone). |
 | `lib/modules/devices/Devices.svelte` (the server's Settings → Devices) | `ServerSettings.swift`, `YourServer.swift`, TonaliteKit `Server` | The phone's half: the QR code's `tonalite://pair` link, or the address and code typed; the token in the Keychain; the server's state; unpair. |
 | `routes/help/glossary/` and `lib/glossary/` | `GlossaryView.swift`, `Resources/glossary.json` | All 40 entries with their formulas, from `dev/sync-from-web`. |
-| `lib/ui/kit/Info.svelte` | `InfoButton` (`SettingsView.swift`) | In Settings, View and Match the camera. Missing: on each tool's sliders. |
+| `lib/ui/kit/Info.svelte` | `InfoButton` (`SettingsView.swift`), `ToneSlider`'s `term` | In Settings, View and Match the camera; on each slider the web gives a `term` (`Adjustment.terms`, by the web's slider ids), the ⓘ beside the label and VoiceOver's "What is …?" action opening the entry. |
 | `lib/ui/kit/Chip.svelte` | `.chip()` (`Style.swift`) | Done. |
 | `lib/ui/kit/Button.svelte`, `IconButton.svelte` | `.controlButton()` (`Style.swift`) | Done: quiet, panel (secondary), primary, over the photo. |
 | `lib/surfaces/phone/TopBar.svelte` | `ContentView.swift` (`topBar`) | Back, name and status line, undo, redo, export. |

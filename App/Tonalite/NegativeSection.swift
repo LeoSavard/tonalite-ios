@@ -33,7 +33,7 @@ struct NegativeSection: View {
                 ToneSlider(
                     label: "Film contrast (γ)", accessibilityName: "Film contrast",
                     value: Binding(get: { model.recipe.negative?.gamma ?? 0.6 }, set: { model.recipe.negative?.gamma = $0 }),
-                    range: 0.3...1.5, step: 0.01, defaultValue: 0.6, format: { String(format: "%.2f", $0) }, onCommit: model.commit)
+                    range: 0.3...1.5, step: 0.01, defaultValue: 0.6, format: { String(format: "%.2f", $0) }, term: "negative", onCommit: model.commit)
                 Caption(text: model.pickingBase
                     ? "Tap the film between frames, or its unexposed edge."
                     : "Inverted by density: the base (the clear film, orange mask and all) is divided out and γ, the film's contrast, undone. Colour negative is about 0.6. Set the white balance on something grey afterwards.")

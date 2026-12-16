@@ -139,6 +139,9 @@ struct CropPanel: View {
     }
 
     /// One of the geometry's numbers on a Tonalité slider: each change refits the crop (`EditorModel.setGeometry`).
+    /// The web's `term`s for these sliders (`geo-angle`, `geo-vertical`).
+    private static let terms = ["Straighten": "crop", "Vertical": "keystone"]
+
     private func slider(
         _ label: String, range: ClosedRange<Double>, step: Double, format: @escaping (Double) -> String,
         _ field: WritableKeyPath<Geometry, Double>
@@ -148,6 +151,6 @@ struct CropPanel: View {
             set: { v in model.setGeometry { $0[keyPath: field] = v } })
         return ToneSlider(
             label: LocalizedStringKey(label), accessibilityName: label, value: value, range: range, step: step,
-            defaultValue: 0, bipolar: true, format: format, onCommit: model.commit)
+            defaultValue: 0, bipolar: true, format: format, term: Self.terms[label], onCommit: model.commit)
     }
 }

@@ -117,6 +117,20 @@ struct Adjustment: Identifiable {
     let get: (_ recipe: EditRecipe, _ asShot: WhiteBalance) -> Double
     let set: (_ value: Double, _ recipe: inout EditRecipe, _ asShot: WhiteBalance) -> Void
 
+    /// The glossary entry its ⓘ opens, as the web's slider of the same id names it (`term`).
+    var term: String? { Self.terms[id] }
+
+    /// The web's sliders' `term`s, by the slider's id.
+    static let terms: [String: String] = [
+        "exposure": "exposure", "contrast": "contrast", "highlights": "highlights-shadows", "whites": "whites-blacks",
+        "texture": "texture", "clarity": "clarity", "dehaze": "dehaze", "gamut-map": "gamut-mapping",
+        "sharpen-amount": "sharpening", "denoise-luminance": "noise-reduction",
+        "lens-distortion": "lens-distortion", "lens-ca": "chromatic-aberration", "lens-vignetting": "vignetting",
+        "saturation": "hue-chroma-luminance", "vibrance": "vibrance", "grade-blending": "colour-grading",
+        "film-amount": "characteristic-curve", "film-interlayer": "interlayer-effects",
+        "mono-development": "developer", "grain-amount": "grain", "temperature": "white-balance",
+    ]
+
     /// A slider straight onto one of the recipe's numbers.
     init(
         _ id: String, _ label: String, _ path: WritableKeyPath<EditRecipe, Double>,

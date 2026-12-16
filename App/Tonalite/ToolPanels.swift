@@ -101,7 +101,7 @@ struct RetouchPanel: View {
         let shown = model.shownSpotSettings
         ToneSlider(
             label: "Size", accessibilityName: "Size", value: Binding(get: { Spot.sizeValue(shown.radius) }, set: { model.setSpotSettings(radius: Spot.radius(sizeValue: $0)) }),
-            range: 0...100, step: 0.5, defaultValue: Spot.sizeValue(0.02), format: { String(format: "%.1f %%", Spot.radius(sizeValue: $0) * 100) }, onCommit: model.commit)
+            range: 0...100, step: 0.5, defaultValue: Spot.sizeValue(0.02), format: { String(format: "%.1f %%", Spot.radius(sizeValue: $0) * 100) }, term: "retouch", onCommit: model.commit)
         ToneSlider(
             label: "Feather", accessibilityName: "Feather", value: Binding(get: { shown.feather }, set: { model.setSpotSettings(feather: $0) }),
             range: 0...100, format: { "\(Int($0.rounded()))" }, onCommit: model.commit)
@@ -200,7 +200,7 @@ struct SliderRow: View {
         ToneSlider(
             label: LocalizedStringKey(a.label), accessibilityName: a.spoken ?? a.label, value: value, range: a.range,
             step: a.step, defaultValue: a.defaultValue(model.asShot), bipolar: a.bipolar,
-            gradient: a.gradient, format: a.format, onCommit: model.commit)
+            gradient: a.gradient, format: a.format, term: a.term, onCommit: model.commit)
             .disabled(disabled)
             .opacity(disabled ? 0.45 : 1)
     }

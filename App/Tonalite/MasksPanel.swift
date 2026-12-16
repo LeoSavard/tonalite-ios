@@ -158,7 +158,7 @@ struct MasksPanel: View {
             .padding(.vertical, 6)
             ToneSlider(
                 label: "Amount", accessibilityName: "Mask amount", value: value(\.amount), range: 0...100,
-                defaultValue: 100, format: { "\(Int($0.rounded())) %" }, onCommit: model.commit)
+                defaultValue: 100, format: { "\(Int($0.rounded())) %" }, term: "masks", onCommit: model.commit)
             if let g = layer.gradient, layer.mask == MaskLayer.gradientKind { shape(g) }
             if layer.mask == MaskLayer.colorKind { colours(layer.color ?? ColorRange()) }
             brush

@@ -54,7 +54,7 @@ struct LutPanel: View {
                 ToneSlider(
                     label: "Amount", accessibilityName: "LUT amount",
                     value: Binding(get: { model.recipe.lut?.amount ?? 100 }, set: { model.recipe.lut?.amount = $0 }),
-                    range: 0...100, defaultValue: 100, format: { "\(Int($0.rounded())) %" }, onCommit: model.commit)
+                    range: 0...100, defaultValue: 100, format: { "\(Int($0.rounded())) %" }, term: "lut", onCommit: model.commit)
                 Wrap {
                     ForEach(LutSpace.allCases, id: \.self) { space in
                         let on = lut.space == space
