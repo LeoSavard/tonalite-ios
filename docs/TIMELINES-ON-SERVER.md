@@ -3,7 +3,7 @@
 *Scoped 2026-12-16 at the owner's ask: "the phone does not send a timeline to the server for rendering. That would be
 a very good addition to the project in my opinion, this and sharing timelines across devices. This probably needs the
 phone's full resolution videos to all be synched to the server, so scope it." Nothing here is built. The owner's
-calls are at the end; the server's answers to five questions are under "What the server says".*
+calls are under "The owner's calls" (decided the same day); the server's answers to five questions under "What the server says".*
 
 ## What there is to work with
 
@@ -92,10 +92,10 @@ network a gigabyte is about a minute; through the internet, what the home's uplo
 |---|---|---|
 | 1 | **Keys.** `ClipKey` in `Server`, plain Swift, equal to `media.rs` `key` (SHA-1 written for Linux, CryptoKit on Apple); each clip's key kept beside it | the server's own keys of three films match the phone's, tested on Linux and the Mac |
 | 2 | **What's on the server.** A timeline's clips checked by key, the page saying which are there and what remains to send | a timeline of sent takes reads "on your server"; one with a video from Photos says what to send |
-| 3 | **Sending any clip.** Takes' Send for a single film, and the imported videos' place (the owner's call 2: through Immich needs a server route, a folder or takes doesn't); the server reads a filed film into its library at once | a video from Photos reaches the server and is found there by its key |
+| 3 | **Sending any clip.** Takes' Send for a single film; a video from Photos or Files sent by the server's path; with Immich, its SHA-1 checked first and films handed to Immich's upload library by the server ("Immich, and a server without it") | a video from Photos that Immich backed up is found without sending; one it hasn't is sent once and the Immich app doesn't send it again |
 | 4 | **Export on your server.** The menu, the project translated, the job, the film back in Exports | the owner's timeline exported on the server plays like the phone's export (the grade within the parity bounds), sounds apart in place |
-| 5 | **Shared timelines.** Share, save with `If-Match`, apply merges, conflicts per setting, refresh on open and return; clips by key, previews where the device hasn't the file | a cut made on the phone opens in the browser, trimmed there, and the phone shows the trim when it comes back |
-| 6 | **Versions and clip edits on the server.** The history in the menu; clip edits kept there for shared timelines | a grade made on the phone shows in the browser's export |
+| 5 | **Shared timelines.** Every timeline on the server; saves with `If-Match`, merges applied, conflicts per setting, refresh on open and return; clips by key, previews where the device hasn't the file; a missing clip says which device holds it and what to tap there, and that device sends it | a cut made on the phone opens in the browser, trimmed there, and the phone shows the trim when it comes back; a clip only on the phone reads "On Léo's iPhone" in the browser |
+| 6 | **Versions, clip edits, Free up space.** The history in the menu; clip edits kept on the server; Free up space for clips on both | a grade made on the phone shows in the browser's export; a clip freed on the phone opens from its preview |
 | 7 | **Live** (SYNC.md step 4, both sides) | a trim in the browser shows on the open phone within seconds |
 
 Steps 1–4 are the export, steps 1–3 and 5–6 the sharing; step 7 is later. Each is a pull request here; steps 3 and 7
@@ -142,13 +142,52 @@ kept; and, if the owner chooses it, imported videos through Immich. Each is smal
 
 ## The owner's calls
 
-1. **On demand, or everything?** Send the full-size clips when a timeline is exported on the server or shared
-   (proposed), or send every developed take and imported video as it arrives.
-2. **Where videos from Photos and Files go** on the server. Through Immich (the server's suggestion, following the
-   owner's answer of 2026-12-15: sent with the person's own Immich key, deduplicated by Immich against its iPhone
-   backup, read back as a folder of films); a folder of their own outside Immich's external library; or with the
-   takes (simplest, but on the owner's server each would also become an Immich asset, likely a duplicate).
-3. **Shared by default?** Every timeline shared with the server once paired with the library grant, or a Share per
-   timeline (proposed: per timeline, with a setting to share all).
-4. **After a clip is on both:** keep the phone's full-size copy, or offer Free up space for clips as Takes does for
-   takes (opened again from the server's preview).
+*Decided 2026-12-16.*
+
+1. **On demand.** A timeline's full-size clips are sent when it is exported on the server or shared, not everything
+   as it arrives.
+2. **Through Immich on the owner's server, with a path for a server without it** (below, "Immich, and a server
+   without it"). A take, with its mosaic and sidecars, still goes by the server's own path; Immich should know its
+   films were uploaded, so its iPhone app doesn't send them a second time.
+3. **Every timeline shared.** Where a clip of a shared timeline isn't on the server yet, the device showing it says
+   how to get it there: which device holds it and what to tap there.
+4. **Free up space** for a clip on both, as Takes does for takes.
+
+## Immich, and a server without it
+
+**What Immich checks** (its source, `main`, read 2026-12-16): the iPhone app asks
+`POST /api/assets/bulk-upload-check` with each file's SHA-1, and the server rejects as a duplicate any asset of the
+same person with that checksum (`AssetRepository.getByChecksums`: owner and checksum, any library). But an asset found
+by an **external library**'s scan of a folder stores the SHA-1 of its *path* (`checksum: sha1("path:" + path)`,
+`sha1Path`, in `LibraryService`), not of its content. So a film the server files into the videos folder, which
+Immich's external library scans on the owner's server, is **not** recognised: if the same film is also in the
+iPhone's Photos (saved there from the app), Immich's app uploads it again, and Immich shows it twice. A file sent into
+Immich's *upload* library through its API (`POST /api/assets`, the person's own key) stores its content's SHA-1 and is
+recognised, either way round.
+
+**What goes where:**
+
+| What | With Immich (the owner's server) | Without Immich |
+|---|---|---|
+| A take's mosaic, sidecars, logs | The server's footage path into the videos folder, as now | The same |
+| A take's films (developed on the phone) | The server's footage path, then **handed to Immich's upload library by the server** (`POST /api/assets` with the person's key) instead of written into the take's folder; the take records each film by its key, and the video library reads Immich's upload library as a folder of films. One copy on disk, known to Immich by its content: the Immich app skips it if it is in Photos, and if the Immich app sent it first, the server finds it there by SHA-1 and doesn't upload it again | Into the take's folder, as now |
+| A video brought in from Photos or Files | The phone sends its SHA-1 first; if Immich has it (its iPhone backup), nothing is sent and the server reads Immich's copy; else it goes by the server's path into Immich's upload library, as a film | The videos folder, under its day, in `imported/` |
+| Films the server develops or renders | The take's folder, or the server's cache, as now (they never pass through the iPhone's Photos) | The same |
+
+The phone computes both keys of a film it sends: the video library's sampled key (step 1) and the whole file's SHA-1
+for Immich (a second read of the file, about a second a gigabyte on an iPhone 17 Pro, in the background before the
+send). A take's films sent before Immich was set up stay where they are.
+
+**Server work:** films handed to Immich's upload library from the footage path; a check of a SHA-1 against Immich for
+the phone (`bulk-upload-check` with the person's key, behind the device prefix); Immich's upload library read as a
+folder of films; the take's listing (`footage/take`) counting a film kept in Immich as on the server.
+
+## Shared timelines and clips not on the server yet
+
+Every timeline is shared (call 3). A clip of it a device can't play (not on the server, not on that device) shows on
+the timeline with its name and where it is: each item keeps, as a field the server keeps without reading (the
+server's answer 4), the device that brought it in and its name there (`"from": {"device": "Léo's iPhone",
+"name": "IMG_1234.MOV"}`). The page says, per clip: *On Léo's iPhone: open Tonalité there; it sends it when it's on
+Wi-Fi* (or *tap Send there now*); a clip from Photos that Immich already backed up needs nothing (the server finds it
+by its SHA-1). On the device that holds it, a shared timeline's missing clips join the send queue on their own,
+following the network rules.
