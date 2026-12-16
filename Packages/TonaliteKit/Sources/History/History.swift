@@ -8,17 +8,37 @@
 //
 // Unlike Tonalité's, which lives in an XMP sidecar and stores differences, a node here holds its whole recipe: a recipe
 // is a few hundred bytes, and the history stays in the app (EditStore), never in the photo.
+//
+// The same tree keeps a timeline's versions (the owner, 2026-12-16: "We already have a good and light history tool,
+// reuse as much of that for the video editor side"): `VersionTree` is the tree over any document that says what
+// changed between two of its states (`HistoryDocument`); `History` is it over a photo's recipe, as before, its files
+// unchanged.
 
 import ColorScience
 import Develop
 import Foundation
 
-public struct History: Codable, Sendable, Equatable {
-    public static let original = "original"
+/// What a history can keep: a document, its blank state (the original's), and the settings that differ between two
+/// of its states, by which a step that goes on adjusting what it adjusted folds into one.
+public protocol HistoryDocument: Codable, Sendable, Equatable {
+    static var blank: Self { get }
+    static func changed(from a: Self, to b: Self) -> Set<String>
+}
+
+extension EditRecipe: HistoryDocument {
+    public static var blank: EditRecipe { EditRecipe() }
+    public static func changed(from a: EditRecipe, to b: EditRecipe) -> Set<String> { Setting.changed(from: a, to: b) }
+}
+
+/// A photo's edit history.
+public typealias History = VersionTree<EditRecipe>
+
+public struct VersionTree<Document: HistoryDocument>: Codable, Sendable, Equatable {
+    public static var original: String { "original" }
     /// Past this many nodes, the least interesting are squashed into their children.
-    public static let maxNodes = 300
+    public static var maxNodes: Int { 300 }
     /// How long one checkpoint keeps absorbing later checkpoints of the same session.
-    public static let amendWindow: TimeInterval = 180
+    public static var amendWindow: TimeInterval { 180 }
 
     public enum Kind: String, Codable, Sendable {
         /// The untouched original.
@@ -34,7 +54,8 @@ public struct History: Codable, Sendable, Equatable {
     public struct Node: Codable, Sendable, Equatable, Identifiable {
         public var id: String
         public var parent: String?
-        public var recipe: EditRecipe
+        /// The document as it is at this version (a photo's recipe, a timeline).
+        public var recipe: Document
         /// When the step began: folding a checkpoint in doesn't move it.
         public var created: Date
         /// When it last changed.
@@ -47,7 +68,7 @@ public struct History: Codable, Sendable, Equatable {
         public var exported = false
 
         public init(
-            id: String, parent: String?, recipe: EditRecipe, created: Date, updated: Date, kind: Kind,
+            id: String, parent: String?, recipe: Document, created: Date, updated: Date, kind: Kind,
             label: String? = nil, session: String? = nil, exported: Bool = false
         ) {
             self.id = id
@@ -67,12 +88,12 @@ public struct History: Codable, Sendable, Equatable {
     public private(set) var nodes: [Node]
 
     /// A new history: the original, and, when Photos already holds an edit, that edit as its child.
-    public init(current: EditRecipe = EditRecipe(), now: Date = Date()) {
+    public init(current: Document = .blank, now: Date = Date()) {
         let root = Node(
-            id: Self.original, parent: nil, recipe: EditRecipe(), created: now, updated: now, kind: .original)
+            id: Self.original, parent: nil, recipe: .blank, created: now, updated: now, kind: .original)
         nodes = [root]
         head = Self.original
-        if current != EditRecipe() {
+        if current != .blank {
             let node = Node(
                 id: Self.newID(), parent: Self.original, recipe: current, created: now, updated: now, kind: .imported)
             nodes.append(node)
@@ -103,14 +124,14 @@ public struct History: Codable, Sendable, Equatable {
     /// a root first; `head` one of them, else the last.
     public init(nodes: [Node], head: String) {
         let nodes = nodes.isEmpty
-            ? [Node(id: Self.original, parent: nil, recipe: EditRecipe(), created: Date(), updated: Date(), kind: .original)]
+            ? [Node(id: Self.original, parent: nil, recipe: .blank, created: Date(), updated: Date(), kind: .original)]
             : nodes
         self.nodes = nodes
         self.head = nodes.contains { $0.id == head } ? head : nodes.last!.id
     }
 
     public mutating func commit(
-        _ recipe: EditRecipe, base: String, checkpoint: Bool, session: String?, now: Date = Date()
+        _ recipe: Document, base: String, checkpoint: Bool, session: String?, now: Date = Date()
     ) -> Outcome {
         guard let baseNode = node(base) else { return .unchanged }
         let forked = base != head
@@ -153,16 +174,16 @@ public struct History: Codable, Sendable, Equatable {
 
     /// Does the new recipe go on adjusting a setting the head step already adjusted? Then it belongs to that step, with
     /// whatever else changed in the same pause.
-    private func continues(_ recipe: EditRecipe) -> Bool {
+    private func continues(_ recipe: Document) -> Bool {
         let h = headNode
         guard let parent = h.parent.flatMap(node) else { return false }
-        let before = Setting.changed(from: parent.recipe, to: h.recipe)
-        return !before.isDisjoint(with: Setting.changed(from: h.recipe, to: recipe))
+        let before = Document.changed(from: parent.recipe, to: h.recipe)
+        return !before.isDisjoint(with: Document.changed(from: h.recipe, to: recipe))
     }
 
     /// Makes `id` current (nothing is removed) and returns its recipe.
     @discardableResult
-    public mutating func checkout(_ id: String) -> EditRecipe? {
+    public mutating func checkout(_ id: String) -> Document? {
         guard let n = node(id) else { return nil }
         head = id
         return n.recipe

@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: Apache-2.0
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+// A timeline's versions in the photo's history tree (TimelineHistory.swift): a run of trims of one clip is one step, a
+// trim of another a new one; each version named in a few words.
+
+import Cut
+import Foundation
+@testable import History
+import Testing
+
+@Test func aTimelinesTrimsFoldAndItsStepsAreNamed() {
+    var p = Project(id: "p1", name: "Walk")
+    p.add(key: "a", duration: 10)
+    p.add(key: "b", duration: 6)
+    var tree = VersionTree<Project>(current: p)
+    let now = Date()
+    // Trimming clip 1 three times in one session, then clip 2: two steps.
+    for out in [9.0, 8.0, 7.0] {
+        p.trim(0, outS: out, clipDuration: 10)
+        tree.commit(p, base: tree.head, checkpoint: true, session: "s", now: now)
+    }
+    let afterFirst = tree.nodes.count
+    p.trim(1, inS: 1, clipDuration: 6)
+    tree.commit(p, base: tree.head, checkpoint: true, session: "s", now: now)
+    #expect(tree.nodes.count == afterFirst + 1, "a trim of another clip folded into the first's step")
+    #expect(tree.headNode.recipe == p)
+    let steps = tree.nodes.dropFirst(2).map { n in TimelineStep.summary(from: tree.node(n.parent!)!.recipe, to: n.recipe) }
+    #expect(steps == ["Clip 1 trimmed", "Clip 2 trimmed"])
+
+    var q = p
+    q.add(key: "c", duration: 3)
+    #expect(TimelineStep.summary(from: p, to: q) == "Clip added")
+    var r = q
+    r.move(from: 2, to: 0)
+    #expect(TimelineStep.summary(from: q, to: r) == "Clips moved")
+    var t = q
+    t.split(at: 2)
+    #expect(TimelineStep.summary(from: q, to: t) == "Clip 1 cut in two")
+    var u = q
+    u.separateSound(1)
+    #expect(TimelineStep.summary(from: q, to: u) == "Clip 2's sound separated")
+    u.name = "Walk, cut"
+    #expect(TimelineStep.summary(from: q, to: u) == "Clip 2's sound separated · Renamed “Walk, cut”")
+}

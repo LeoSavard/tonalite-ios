@@ -48,7 +48,7 @@ let package = Package(
         .target(name: "Decode", dependencies: ["Render", "Develop", "ColorScience"]),
         .target(name: "Export", dependencies: ["Decode", "Render", "Develop", "ColorScience", "Match", "Cut"]),
         .target(name: "Library"),
-        .target(name: "History", dependencies: ["Develop", "ColorScience"]),
+        .target(name: "History", dependencies: ["Develop", "ColorScience", "Cut"]),
         .target(name: "Match", dependencies: ["Develop", "ColorScience"]),
         .target(name: "Server", dependencies: ["ColorScience", "Develop", "Cut"]),
         // Photo mode's files: the sensor's mosaic as a DNG with the LiDAR's depth inside, and the shot's description.
@@ -76,7 +76,7 @@ let package = Package(
         // The fixtures are Tonalité's own (tonality-editor, crates/color/testdata): the synthetic stocks, as they are.
         .testTarget(name: "DevelopTests", dependencies: ["Develop", "ColorScience"], resources: [.copy("Fixtures")]),
         .testTarget(name: "MasksTests", dependencies: ["Masks", "Develop", "ColorScience"]),
-        .testTarget(name: "HistoryTests", dependencies: ["History", "Develop", "ColorScience"]),
+        .testTarget(name: "HistoryTests", dependencies: ["History", "Develop", "ColorScience", "Cut"]),
         .testTarget(name: "MatchTests", dependencies: ["Match", "Develop", "ColorScience"]),
         .testTarget(name: "ServerTests", dependencies: ["Server"]),
         .testTarget(name: "StillTests", dependencies: ["Still"]),

@@ -1,0 +1,90 @@
+// SPDX-License-Identifier: Apache-2.0
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+// A timeline's versions in the photo's history tree (History.swift's `VersionTree`; the owner, 2026-12-16: reuse the
+// photo editor's history for the video editor): what changed between two states of a timeline, by which a run of trims
+// of one clip is one step, and a version's name in a few words ("Clip 2 trimmed", "Clip added", "Clips moved"). The
+// web's timeline page keeps its versions on the server (tonality-editor crates/api/src/video/versions.rs) and names
+// them by what they hold; these words are the phone's.
+
+import Cut
+import Foundation
+
+extension Project: HistoryDocument {
+    /// A timeline's original: nothing in it.
+    public static var blank: Project { Project(id: "", name: "") }
+
+    /// The settings that differ: the name, the frame, the rate, the export's settings, the storyline's order, each
+    /// clip's cut (by its place), its sound apart or not, and the sounds apart.
+    public static func changed(from a: Project, to b: Project) -> Set<String> {
+        var out = Set<String>()
+        if a.name != b.name { out.insert("name") }
+        if a.width != b.width || a.height != b.height { out.insert("frame") }
+        if a.fpsNum != b.fpsNum || a.fpsDen != b.fpsDen { out.insert("rate") }
+        if a.encoding != b.encoding { out.insert("encoding") }
+        if a.items.map(\.key) != b.items.map(\.key) {
+            out.insert("storyline")
+        } else {
+            for (i, (x, y)) in zip(a.items, b.items).enumerated() {
+                if x.inS != y.inS || x.outS != y.outS { out.insert("cut.\(i)") }
+                if x.soundApart != y.soundApart { out.insert("apart.\(i)") }
+                if x.grade != y.grade || x.from != y.from { out.insert("item.\(i)") }
+            }
+        }
+        if a.sounds.count != b.sounds.count || a.sounds.map(\.key) != b.sounds.map(\.key) {
+            out.insert("sounds")
+        } else {
+            for (j, (x, y)) in zip(a.sounds, b.sounds).enumerated() {
+                if x.atS != y.atS && x.duration == y.duration { out.insert("soundAt.\(j)") }
+                if x.inS != y.inS || x.outS != y.outS { out.insert("soundCut.\(j)") }
+            }
+        }
+        return out
+    }
+}
+
+public enum TimelineStep {
+    /// What changed from `a` to `b`, as a version's name: the first two things, in the words the page uses.
+    public static func summary(from a: Project, to b: Project) -> String {
+        var parts: [String] = []
+        let (n, m) = (a.items.count, b.items.count)
+        if a.items.map(\.key) != b.items.map(\.key) || n != m {
+            if m == n + 1, let i = cutInTwo(a, b) {
+                parts.append("Clip \(i + 1) cut in two")
+            } else if m > n {
+                parts.append(m - n == 1 ? "Clip added" : "\(m - n) clips added")
+            } else if m < n {
+                parts.append(n - m == 1 ? "Clip removed" : "\(n - m) clips removed")
+            } else {
+                parts.append("Clips moved")
+            }
+        } else {
+            let trimmed = zip(a.items, b.items).enumerated().filter { $1.0.inS != $1.1.inS || $1.0.outS != $1.1.outS }.map(\.offset)
+            if trimmed.count == 1 { parts.append("Clip \(trimmed[0] + 1) trimmed") } else if trimmed.count > 1 { parts.append("Clips trimmed") }
+            for (i, (x, y)) in zip(a.items, b.items).enumerated() where x.soundApart != y.soundApart {
+                parts.append(y.soundApart ? "Clip \(i + 1)'s sound separated" : "Clip \(i + 1)'s sound brought back")
+            }
+        }
+        if a.sounds.count > b.sounds.count, !parts.contains(where: { $0.contains("sound") }) {
+            parts.append("Sound removed")
+        } else if a.sounds.count == b.sounds.count {
+            let pairs = zip(a.sounds, b.sounds)
+            if pairs.contains(where: { $0.atS != $1.atS && $0.duration == $1.duration }) { parts.append("Sound moved") }
+            if pairs.contains(where: { $0.inS != $1.inS || $0.outS != $1.outS }) { parts.append("Sound trimmed") }
+        }
+        if a.name != b.name { parts.append("Renamed “\(b.name)”") }
+        if a.width != b.width || a.height != b.height { parts.append("Frame \(b.width) × \(b.height)") }
+        if a.fpsNum != b.fpsNum || a.fpsDen != b.fpsDen { parts.append("Frame rate \(b.fps.formatted())") }
+        if a.encoding != b.encoding { parts.append("Export settings") }
+        return parts.isEmpty ? "Changed" : parts.prefix(2).joined(separator: " · ")
+    }
+
+    /// The clip of `a` that `b` has in two, back to back, if one is.
+    private static func cutInTwo(_ a: Project, _ b: Project) -> Int? {
+        var i = 0
+        while i < a.items.count, a.items[i] == b.items[i] { i += 1 }
+        guard i < a.items.count, b.items.indices.contains(i + 1) else { return nil }
+        let (first, second, whole) = (b.items[i], b.items[i + 1], a.items[i])
+        let joined = first.key == whole.key && second.key == whole.key && first.inS == whole.inS && second.outS == whole.outS
+        return joined && abs(first.outS - second.inS) < 1e-6 ? i : nil
+    }
+}

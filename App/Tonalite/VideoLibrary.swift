@@ -232,12 +232,83 @@ final class VideoLibrary {
         return p
     }
 
-    /// Kept here, and sent to your server a moment later (TimelineSync.swift), unless it came from there.
+    /// Kept here, recorded in its history, and sent to your server a moment later (TimelineSync.swift), unless it came
+    /// from there.
     func save(_ project: Project, fromServer: Bool = false) {
         guard let saved = try? store.save(project) else { return problem = "The timeline could not be saved." }
         projects.removeAll { $0.id == saved.id }
         projects.insert(saved, at: 0)
+        record(saved, fromServer: fromServer)
         if !fromServer { TimelineSync.shared.changed(saved.id) }
+    }
+
+    // MARK: A timeline's versions (the photo editor's history tree, History's VersionTree; the owner, 2026-12-16)
+
+    /// Each timeline's versions, by its id, read when first asked for (Documents/Projects/History/<id>.json).
+    private var histories: [String: VersionTree<Project>] = [:]
+    private var historyFolder: URL {
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("Projects/History", isDirectory: true)
+    }
+    /// This run's editing session: its saves within minutes, of the same settings, are one step.
+    private let historySession = String(UUID().uuidString.prefix(12))
+    /// The session of the versions that came from your server.
+    static let fromServerSession = "server"
+
+    /// Timeline `id`'s versions: its own, or a new tree from it as it stands.
+    func history(_ id: String) -> VersionTree<Project> {
+        if let h = histories[id] { return h }
+        let url = historyFolder.appendingPathComponent("\(id).json")
+        let h = (try? JSONDecoder().decode(VersionTree<Project>.self, from: Data(contentsOf: url)))
+            ?? VersionTree(current: project(id).map(Self.versioned) ?? .blank)
+        histories[id] = h
+        return h
+    }
+
+    /// A timeline as its history keeps it: without when it was saved, which alone is no step.
+    private static func versioned(_ p: Project) -> Project {
+        var p = p
+        p.updated = 0
+        return p
+    }
+
+    private func record(_ p: Project, fromServer: Bool) {
+        var h = history(p.id)
+        h.commit(Self.versioned(p), base: h.head, checkpoint: !fromServer,
+                 session: fromServer ? Self.fromServerSession : historySession)
+        keepHistory(h, for: p.id)
+    }
+
+    private func keepHistory(_ h: VersionTree<Project>, for id: String) {
+        histories[id] = h
+        try? FileManager.default.createDirectory(at: historyFolder, withIntermediateDirectories: true)
+        try? JSONEncoder().encode(h).write(to: historyFolder.appendingPathComponent("\(id).json"), options: .atomic)
+    }
+
+    /// Version `node` of timeline `id` made current: the timeline as it was then (its id and, for the empty
+    /// original, its name kept), for the page to show and keep.
+    func checkoutVersion(_ id: String, node: String) -> Project? {
+        var h = history(id)
+        guard var p = h.checkout(node) else { return nil }
+        keepHistory(h, for: id)
+        let now = project(id)
+        p.id = id
+        if p.name.isEmpty { p.name = now?.name ?? "Untitled" }
+        p.encoding = node == VersionTree<Project>.original ? now?.encoding ?? p.encoding : p.encoding
+        return p
+    }
+
+    func labelVersion(_ id: String, node: String, _ label: String?) {
+        var h = history(id)
+        h.setLabel(node, label)
+        keepHistory(h, for: id)
+    }
+
+    /// Every version after `node` deleted, and `node` made current: the timeline as it was then.
+    func deleteVersions(after node: String, of id: String) -> Project? {
+        var h = history(id)
+        h.deleteAfter(node)
+        keepHistory(h, for: id)
+        return checkoutVersion(id, node: node)
     }
 
     /// Deleted here, and on your server unless it was deleted there.
@@ -245,6 +316,8 @@ final class VideoLibrary {
         do {
             try store.delete(id)
             projects.removeAll { $0.id == id }
+            histories[id] = nil
+            try? FileManager.default.removeItem(at: historyFolder.appendingPathComponent("\(id).json"))
             if !fromServer { TimelineSync.shared.deleted(id) }
         } catch {
             problem = "The timeline could not be deleted: \(error.localizedDescription)"

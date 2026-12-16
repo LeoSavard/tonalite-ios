@@ -398,6 +398,35 @@ final class TimelineSync {
         return key
     }
 
+    // MARK: Versions
+
+    struct NotShared: Error, CustomStringConvertible { var description: String { "This timeline isn’t on your server yet." } }
+
+    /// Timeline `id`'s versions on the server, oldest first, and the current one.
+    func versions(_ id: String) async throws -> (head: String, versions: [ServerTimelineVersion]) {
+        guard let (server, token) = credentials, let link = links[id] else { throw NotShared() }
+        return try await client.timelineHistory(server: server, token: token, id: link.serverID)
+    }
+
+    /// Version `version` made current again, and brought here.
+    func restore(_ id: String, version: String) async throws {
+        guard let (server, token) = credentials, var link = links[id] else { throw NotShared() }
+        let state = try await client.checkoutTimeline(server: server, token: token, id: link.serverID, node: version)
+        link.head = state.head
+        link.copy = state.timeline
+        link.dirty = false
+        links[id] = link
+        persist()
+        apply(state.timeline, to: id, link: link)
+    }
+
+    /// Version `version` named (empty: unnamed).
+    func label(_ id: String, version: String, _ name: String) async throws {
+        guard let (server, token) = credentials, let link = links[id] else { throw NotShared() }
+        let trimmed = name.trimmingCharacters(in: .whitespaces)
+        try await client.labelTimelineVersion(server: server, token: token, id: link.serverID, node: version, label: trimmed.isEmpty ? nil : trimmed)
+    }
+
     // MARK: For the timeline's page
 
     /// The clips of timeline `id` the server hasn't got, by the phone's key.

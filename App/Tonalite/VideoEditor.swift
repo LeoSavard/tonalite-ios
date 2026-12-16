@@ -39,6 +39,8 @@ final class VideoModel {
     @ObservationIgnored private var rebuild: Task<Void, Never>?
     @ObservationIgnored private var seeking = false
     @ObservationIgnored private var nextSeek: Double?
+    /// A trim's edge in the viewer: the clip whole, the playhead left where it was.
+    @ObservationIgnored private var previewing = false
 
     enum Selection: Equatable {
         case item(Int)
@@ -52,7 +54,7 @@ final class VideoModel {
         clock = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 30), queue: .main) { [weak self] t in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                if !self.seeking, t.seconds.isFinite { self.time = t.seconds }
+                if !self.seeking, !self.previewing, t.seconds.isFinite { self.time = t.seconds }
                 self.playing = self.player.timeControlStatus == .playing
             }
         }
@@ -62,11 +64,50 @@ final class VideoModel {
         try? FileManager.default.createDirectory(at: exportsFolder, withIntermediateDirectories: true)
         await library.load()
         if let p = library.project(project.id) { project = p }
+        kept = project
         loadExports()
         await show()
     }
 
-    private func save() { library.save(project) }
+    /// Each change kept, undoable: the timeline as it was before it, and what undo took back.
+    private(set) var undoStack: [Project] = []
+    private(set) var redoStack: [Project] = []
+    /// The timeline as last kept, the state an undo goes back to.
+    @ObservationIgnored private var kept: Project?
+
+    /// Kept, and the state before it put on the undo stack (a hundred at most); a new change clears redo.
+    private func save() {
+        if let kept, kept != project {
+            undoStack.append(kept)
+            if undoStack.count > 100 { undoStack.removeFirst() }
+            redoStack.removeAll()
+        }
+        kept = project
+        library.save(project)
+    }
+
+    var canUndo: Bool { !undoStack.isEmpty }
+    var canRedo: Bool { !redoStack.isEmpty }
+
+    func undo() {
+        guard let before = undoStack.popLast() else { return }
+        redoStack.append(project)
+        restore(before)
+    }
+
+    func redo() {
+        guard let after = redoStack.popLast() else { return }
+        undoStack.append(project)
+        restore(after)
+    }
+
+    private func restore(_ p: Project) {
+        project = p
+        kept = p
+        selection = nil
+        library.save(p)
+        showSoon()
+    }
 
     func rename(_ name: String) {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -140,6 +181,41 @@ final class VideoModel {
         let t = min(max(0, t), project.duration)
         player.pause()
         time = t
+        seek(t)
+    }
+
+    // MARK: A trim's edge in the viewer (the owner, 2026-12-16: "the read head should seek at the edge")
+
+    /// The clip of item `i` whole in the viewer while its bracket is dragged, the playhead left where it was.
+    func beginTrimPreview(_ i: Int) async {
+        guard project.items.indices.contains(i), let d = library.durations[project.items[i].key] else { return }
+        previewing = true
+        player.pause()
+        var whole = project
+        whole.items = [project.items[i]]
+        (whole.items[0].inS, whole.items[0].outS, whole.items[0].soundApart) = (0, d, false)
+        whole.sounds = []
+        await library.provideGradeFiles(whole)
+        guard previewing, let s = try? await StorylineComposition.make(whole, clips: library.clips, edits: library.edits,
+                                                                        turns: library.turns, scale: 0.5) else { return }
+        player.replaceCurrentItem(with: s.playerItem())
+        previewEdge(project.items[i].inS)
+    }
+
+    /// The frame at `seconds` into the clip being trimmed.
+    func previewEdge(_ seconds: Double) {
+        guard previewing else { return }
+        seek(max(0, seconds))
+    }
+
+    /// The trim kept: the timeline back in the viewer, where the playhead was.
+    func endTrimPreview() {
+        previewing = false
+        committed()
+    }
+
+    /// The player sought, one seek at a time, the last asked winning.
+    private func seek(_ t: Double) {
         guard !seeking else { nextSeek = t; return }
         seeking = true
         let tolerance = CMTime(value: 1, timescale: 120)
@@ -149,7 +225,7 @@ final class VideoModel {
                 self.seeking = false
                 if let next = self.nextSeek {
                     self.nextSeek = nil
-                    self.scrub(to: next)
+                    self.seek(next)
                 }
             }
         }
@@ -198,6 +274,7 @@ final class VideoModel {
     /// still names something.
     func adoptFromServer(_ p: Project) {
         project = p
+        kept = p
         switch selection {
         case .item(let i) where !p.items.indices.contains(i): selection = nil
         case .sound(let j) where !p.sounds.indices.contains(j): selection = nil
@@ -368,6 +445,7 @@ struct VideoEditorView: View {
     @State private var sync = TimelineSync.shared
     @State private var resolving = false
     @State private var showingMissing = false
+    @State private var showingVersions = false
     @State private var library = VideoLibrary.shared
     @State private var navigation = HomeNavigation.shared
     @Environment(\.dismiss) private var dismiss
@@ -412,6 +490,14 @@ struct VideoEditorView: View {
         .navigationTitle(model.project.name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Button { model.undo() } label: { Label("Undo", systemImage: "arrow.uturn.backward") }
+                    .disabled(!model.canUndo)
+                    .accessibilityIdentifier("video.undo")
+                Button { model.redo() } label: { Label("Redo", systemImage: "arrow.uturn.forward") }
+                    .disabled(!model.canRedo)
+                    .accessibilityIdentifier("video.redo")
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 Button { settings = true } label: { Label("Timeline settings", systemImage: "gearshape") }
                     .accessibilityIdentifier("video.settings")
@@ -422,6 +508,10 @@ struct VideoEditorView: View {
                         .accessibilityIdentifier("video.rename")
                     Button("Exports", systemImage: "square.and.arrow.up.on.square") { model.loadExports(); showingExports = true }
                         .accessibilityIdentifier("video.exports")
+                    if sync.links[model.project.id] != nil {
+                        Button("Versions", systemImage: "clock.arrow.circlepath") { showingVersions = true }
+                            .accessibilityIdentifier("video.versions")
+                    }
                     Button("Delete this timeline", systemImage: "trash", role: .destructive) { deleting = true }
                         .accessibilityIdentifier("video.delete")
                 } label: {
@@ -449,6 +539,9 @@ struct VideoEditorView: View {
         } message: { Text(model.problem ?? "") }
         .sheet(isPresented: $settings) {
             TimelineSettingsView(model: model)
+        }
+        .sheet(isPresented: $showingVersions) {
+            TimelineVersionsSheet(id: model.project.id)
         }
         .sheet(isPresented: $showingMissing) {
             NavigationStack {
@@ -787,5 +880,88 @@ struct ConflictTimelineSheet: View {
             }
         }
         .presentationDetents([.medium, .large])
+    }
+}
+
+/// The timeline's versions on your server (its history, as the web's timeline page keeps it): each with when, what it
+/// held and its name; one made current again (nothing is removed), or named so it is never folded away.
+struct TimelineVersionsSheet: View {
+    let id: String
+    @State private var head: String?
+    @State private var versions: [ServerTimelineVersion] = []
+    @State private var failure: String?
+    @State private var naming: ServerTimelineVersion?
+    @State private var name = ""
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if let failure { Text(failure).foregroundStyle(Color.warning) }
+                ForEach(versions.reversed()) { v in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 6) {
+                                Text(v.label ?? Self.when(v.created)).foregroundStyle(Color.fg)
+                                if v.id == head {
+                                    Text("Current").font(.caption).padding(.horizontal, 4)
+                                        .background(Color.fg, in: RoundedRectangle(cornerRadius: 4)).foregroundStyle(Color.ground)
+                                }
+                            }
+                            Text([v.label == nil ? nil : Self.when(v.created), v.items.map { "\($0) \($0 == 1 ? "clip" : "clips")" },
+                                  v.duration.map(VideoModel.time), v.merged == nil ? nil : "merged"].compactMap { $0 }.joined(separator: " · "))
+                                .font(.caption).foregroundStyle(Color.fg2)
+                        }
+                        Spacer()
+                        Menu {
+                            Button("Make current", systemImage: "arrow.uturn.backward") {
+                                Task { await act { try await TimelineSync.shared.restore(id, version: v.id) } }
+                            }
+                            .disabled(v.id == head)
+                            Button(v.label == nil ? "Name…" : "Rename…", systemImage: "tag") { name = v.label ?? ""; naming = v }
+                        } label: { Image(systemName: "ellipsis").frame(width: 32, height: 32) }
+                        .accessibilityLabel("What to do with this version")
+                    }
+                    .accessibilityElement(children: .contain)
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background(Color.ground)
+            .navigationTitle("Versions")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .alert("Name this version", isPresented: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } })) {
+                TextField("Name", text: $name)
+                Button("Save") {
+                    if let v = naming { Task { await act { try await TimelineSync.shared.label(id, version: v.id, name) } } }
+                }
+                Button("Cancel", role: .cancel) {}
+            }
+            .task { await load() }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    private func load() async {
+        do {
+            let h = try await TimelineSync.shared.versions(id)
+            (head, versions, failure) = (h.head, h.versions, nil)
+        } catch {
+            failure = "\(error)"
+        }
+    }
+
+    private func act(_ body: () async throws -> Void) async {
+        do {
+            try await body()
+            await load()
+        } catch {
+            failure = "\(error)"
+        }
+    }
+
+    static func when(_ iso: String?) -> String {
+        guard let iso, let d = ISO8601DateFormatter().date(from: iso) else { return "A version" }
+        return d.formatted(date: .abbreviated, time: .shortened)
     }
 }
