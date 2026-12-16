@@ -96,3 +96,52 @@ import Testing
     #expect(store.list().map(\.id) == ["pa"])
     #expect(throws: (any Error).self) { try store.save(Project(id: "../x", name: "bad")) }
 }
+
+@Test func aSoundSeparatedGoesUnderItsPictureAndReadsBack() throws {
+    var p = Project(id: "p1", name: "Walk")
+    p.add(key: "a", duration: 4)
+    p.add(key: "b", duration: 6)
+    #expect(p.separateSound(1) == 0)
+    #expect(p.separateSound(1) == nil, "a sound separated twice")
+    #expect(p.items[1].soundApart && !p.items[0].soundApart)
+    #expect(p.sounds == [Project.Sound(key: "b", inS: 0, outS: 6, atS: 4)])
+    let data = try JSONEncoder().encode(p)
+    let json = String(decoding: data, as: UTF8.self)
+    #expect(json.contains(#""audio":[{"#) && json.contains(#""at_s":4"#) && json.contains(#""sound_apart":true"#))
+    let back = try JSONDecoder().decode(Project.self, from: data)
+    #expect(back == p)
+    // A timeline without sounds writes no `audio`, and an item without `sound_apart` has its sound.
+    var plain = Project(id: "p2", name: "Plain")
+    plain.add(key: "a", duration: 2)
+    let plainJSON = String(decoding: try JSONEncoder().encode(plain), as: UTF8.self)
+    #expect(!plainJSON.contains("audio\":[") && !plainJSON.contains("sound_apart"))
+    try p.validate(durations: ["a": 4, "b": 6])
+}
+
+@Test func aSoundTrimsByItsEdgesAndStacksWhereItOverlaps() {
+    var p = Project(id: "p1", name: "Walk")
+    p.add(key: "a", duration: 10)
+    p.separateSound(0)
+    // Its start dragged later by 2 s: the in point follows, the end stays.
+    p.trimSound(0, start: 2, clipDuration: 10)
+    #expect(p.sounds[0].atS == 2 && p.sounds[0].inS == 2 && p.sounds[0].endS == 10)
+    // Not before the clip's start, nor the timeline's.
+    p.trimSound(0, start: -5, clipDuration: 10)
+    #expect(p.sounds[0].atS == 0 && p.sounds[0].inS == 0)
+    // Its end: kept in the clip.
+    p.trimSound(0, end: 30, clipDuration: 10)
+    #expect(p.sounds[0].outS == 10)
+    p.trimSound(0, end: 5, clipDuration: 10)
+    #expect(p.sounds[0].endS == 5)
+    // Moved: a second sound overlapping it goes in the next lane, one after it back in the first.
+    p.sounds.append(Project.Sound(key: "a", inS: 0, outS: 3, atS: 4))
+    p.sounds.append(Project.Sound(key: "a", inS: 0, outS: 3, atS: 5))
+    #expect(p.soundLanes == [0, 1, 0])
+    p.moveSound(1, to: -3)
+    #expect(p.sounds[1].atS == 0)
+    #expect(p.length == 10)
+    p.moveSound(2, to: 20)
+    #expect(p.length == 23)
+    p.removeSound(0)
+    #expect(p.sounds.count == 2)
+}

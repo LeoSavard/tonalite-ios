@@ -49,15 +49,25 @@ public struct StorylineComposition {
         var sounded = false
         var levels: [(CMTime, Float)] = []
         let timescale: CMTimeScale = 600
+        // One asset a file for the whole composition: a composition refuses a track of a second asset of a file it
+        // already takes from (-12780), which a clip's sound apart would be.
+        var assets: [URL: AVURLAsset] = [:]
+        func asset(_ url: URL) -> AVURLAsset {
+            if let a = assets[url] { return a }
+            let a = AVURLAsset(url: url)
+            assets[url] = a
+            return a
+        }
         for item in project.items {
             let edit = edits[item.key] ?? ClipEdit()
             guard let url = clips[item.key] else { throw Failure.noClip(item.key) }
-            let asset = AVURLAsset(url: url)
+            let asset = asset(url)
             guard let source = try await asset.loadTracks(withMediaType: .video).first else { throw Failure.noPicture(item.key) }
             let range = CMTimeRange(start: CMTime(seconds: item.inS, preferredTimescale: timescale),
                                     end: CMTime(seconds: item.outS, preferredTimescale: timescale))
             try video.insertTimeRange(range, of: source, at: cursor)
-            if let sound = try await asset.loadTracks(withMediaType: .audio).first {
+            // A sound separated plays from the lanes below (`Project.sounds`); its picture here is silent.
+            if !item.soundApart, let sound = try await asset.loadTracks(withMediaType: .audio).first {
                 try audio.insertTimeRange(range, of: sound, at: cursor)
                 sounded = true
             } else {
@@ -77,12 +87,51 @@ public struct StorylineComposition {
         }
         // No clip with sound: no sound track, rather than one of silence alone (which an export refuses).
         if !sounded { composition.removeTrack(audio) }
-        var mix: AVMutableAudioMix?
+        var inputs: [AVMutableAudioMixInputParameters] = []
         if sounded, levels.contains(where: { $0.1 != 1 }) {
             let parameters = AVMutableAudioMixInputParameters(track: audio)
             for (at, level) in levels { parameters.setVolume(level, at: at) }
+            inputs.append(parameters)
+        }
+        // The sounds apart, a track a lane, each at its clip's level, cut by the storyline's end.
+        let lanes = project.soundLanes
+        let end = cursor
+        for lane in Set(lanes).sorted() {
+            guard let track = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
+            else { continue }
+            var placed = false
+            var trackLevels: [(CMTime, Float)] = []
+            // In the order they start, each after the one before.
+            let order = project.sounds.indices.filter { lanes[$0] == lane }.sorted { project.sounds[$0].atS < project.sounds[$1].atS }
+            for i in order {
+                let sound = project.sounds[i]
+                guard let url = clips[sound.key],
+                      let source = try await asset(url).loadTracks(withMediaType: .audio).first else { continue }
+                let at = CMTime(seconds: sound.atS, preferredTimescale: timescale)
+                guard at < end else { continue }
+                let length = min(CMTime(seconds: sound.duration, preferredTimescale: timescale), end - at)
+                let range = CMTimeRange(start: CMTime(seconds: sound.inS, preferredTimescale: timescale), duration: length)
+                let trackEnd = track.timeRange.end.isValid ? track.timeRange.end : .zero
+                if at > trackEnd { track.insertEmptyTimeRange(CMTimeRange(start: trackEnd, end: at)) }
+                try track.insertTimeRange(range, of: source, at: at)
+                trackLevels.append((at, (edits[sound.key] ?? ClipEdit()).volume))
+                placed = true
+            }
+            guard placed else {
+                composition.removeTrack(track)
+                continue
+            }
+            sounded = true
+            if trackLevels.contains(where: { $0.1 != 1 }) {
+                let parameters = AVMutableAudioMixInputParameters(track: track)
+                for (at, level) in trackLevels { parameters.setVolume(level, at: at) }
+                inputs.append(parameters)
+            }
+        }
+        var mix: AVMutableAudioMix?
+        if !inputs.isEmpty {
             mix = AVMutableAudioMix()
-            mix?.inputParameters = [parameters]
+            mix?.inputParameters = inputs
         }
         let vc = AVMutableVideoComposition()
         vc.customVideoCompositorClass = GradeCompositor.self

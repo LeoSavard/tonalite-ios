@@ -24,6 +24,11 @@ public struct Project: Codable, Equatable, Sendable {
     /// how the export is written, and how a clip of another shape meets the frame. Flat fields the server's reader
     /// ignores; its own export stays HLG HEVC.
     public var encoding = Encoding()
+    /// Sound separated from its picture (the owner, 2026-12-16): a clip's sound placed on the timeline by itself, under
+    /// the storyline, from `atS`; the storyline's item it came from plays silent (`Item.soundApart`). Sounds that
+    /// overlap stack in lanes (`soundLanes`). The key is `audio`, which the server's reader ignores until it places
+    /// them too.
+    public var sounds: [Sound] = []
 
     public struct Item: Codable, Equatable, Sendable, Identifiable {
         /// The clip: a key of the library it came from (the server's, or the phone's own: `Bin`).
@@ -35,6 +40,8 @@ public struct Project: Codable, Equatable, Sendable {
         /// The still of the clip the grade is edited on: its edit's key in the photo editor (`shared:` and the still's
         /// hash). The grade follows that edit's current version.
         public var gradeFrom: String?
+        /// Its sound was separated (`Project.sounds`): the picture plays silent here.
+        public var soundApart = false
         /// The phone's own, not saved: tells two cuts of one clip apart in the storyline.
         public var id = UUID()
 
@@ -44,10 +51,57 @@ public struct Project: Codable, Equatable, Sendable {
 
         public var duration: Double { outS - inS }
 
-        enum CodingKeys: String, CodingKey { case key, inS = "in_s", outS = "out_s", grade, gradeFrom = "grade_from" }
+        enum CodingKeys: String, CodingKey {
+            case key, inS = "in_s", outS = "out_s", grade, gradeFrom = "grade_from", soundApart = "sound_apart"
+        }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            key = try c.decode(String.self, forKey: .key)
+            inS = try c.decode(Double.self, forKey: .inS)
+            outS = try c.decode(Double.self, forKey: .outS)
+            grade = try c.decodeIfPresent(EditRecipe.self, forKey: .grade)
+            gradeFrom = try c.decodeIfPresent(String.self, forKey: .gradeFrom)
+            soundApart = try c.decodeIfPresent(Bool.self, forKey: .soundApart) ?? false
+        }
+
+        public func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(key, forKey: .key)
+            try c.encode(inS, forKey: .inS)
+            try c.encode(outS, forKey: .outS)
+            try c.encodeIfPresent(grade, forKey: .grade)
+            try c.encodeIfPresent(gradeFrom, forKey: .gradeFrom)
+            if soundApart { try c.encode(true, forKey: .soundApart) }
+        }
 
         public static func == (a: Item, b: Item) -> Bool {
             a.key == b.key && a.inS == b.inS && a.outS == b.outS && a.grade == b.grade && a.gradeFrom == b.gradeFrom
+                && a.soundApart == b.soundApart
+        }
+    }
+
+    /// A clip's sound on the timeline by itself: cut by its in and out in seconds of the clip, from `atS` seconds of
+    /// the timeline.
+    public struct Sound: Codable, Equatable, Sendable, Identifiable {
+        public var key: String
+        public var inS: Double
+        public var outS: Double
+        public var atS: Double
+        /// The phone's own, not saved.
+        public var id = UUID()
+
+        public init(key: String, inS: Double, outS: Double, atS: Double) {
+            (self.key, self.inS, self.outS, self.atS) = (key, inS, outS, atS)
+        }
+
+        public var duration: Double { outS - inS }
+        public var endS: Double { atS + duration }
+
+        enum CodingKeys: String, CodingKey { case key, inS = "in_s", outS = "out_s", atS = "at_s" }
+
+        public static func == (a: Sound, b: Sound) -> Bool {
+            a.key == b.key && a.inS == b.inS && a.outS == b.outS && a.atS == b.atS
         }
     }
 
@@ -55,6 +109,7 @@ public struct Project: Codable, Equatable, Sendable {
         case id, name, width, height, fpsNum = "fps_num", fpsDen = "fps_den", items, updated
         case colourSpace = "colour_space", videoCodec = "video_codec", videoMbps = "video_mbps"
         case audioCodec = "audio_codec", audioSampleRate = "audio_sample_rate", audioKbps = "audio_kbps", fill
+        case sounds = "audio"
     }
 
     public init(id: String, name: String) {
@@ -81,6 +136,7 @@ public struct Project: Codable, Equatable, Sendable {
             sampleRate: try c.decodeIfPresent(Int.self, forKey: .audioSampleRate) ?? d.sampleRate,
             audioKbps: try c.decodeIfPresent(Int.self, forKey: .audioKbps) ?? d.audioKbps,
             fill: try c.decodeIfPresent(Bool.self, forKey: .fill) ?? d.fill)
+        sounds = try c.decodeIfPresent([Sound].self, forKey: .sounds) ?? []
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -100,6 +156,7 @@ public struct Project: Codable, Equatable, Sendable {
         try c.encode(encoding.sampleRate, forKey: .audioSampleRate)
         try c.encode(encoding.audioKbps, forKey: .audioKbps)
         try c.encode(encoding.fill, forKey: .fill)
+        if !sounds.isEmpty { try c.encode(sounds, forKey: .sounds) }
     }
 
     /// A new project, named as the web names one: trimmed, at most 80 characters, "Untitled" if empty.
@@ -147,6 +204,7 @@ public struct Project: Codable, Equatable, Sendable {
         case eightBitHDR
         case noClip(item: Int)
         case cut(item: Int, clipDuration: Double)
+        case soundCut(sound: Int, clipDuration: Double)
 
         public var description: String {
             switch self {
@@ -156,6 +214,7 @@ public struct Project: Codable, Equatable, Sendable {
             case .eightBitHDR: "H.264 is 8-bit: with it, choose Rec. 709"
             case .noClip(let i): "item \(i): no such clip"
             case .cut(let i, let d): String(format: "item %d: in and out must lie in the clip (%.3f s)", i, d)
+            case .soundCut(let i, let d): String(format: "sound %d: in and out must lie in the clip (%.3f s), from 0 s of the timeline", i, d)
             }
         }
     }
@@ -169,6 +228,10 @@ public struct Project: Codable, Equatable, Sendable {
         for (i, it) in items.enumerated() {
             guard let d = durations[it.key] else { throw Problem.noClip(item: i) }
             guard it.inS >= 0, it.outS > it.inS, it.outS <= d + 0.05 else { throw Problem.cut(item: i, clipDuration: d) }
+        }
+        for (i, s) in sounds.enumerated() {
+            guard let d = durations[s.key] else { throw Problem.noClip(item: i) }
+            guard s.inS >= 0, s.outS > s.inS, s.outS <= d + 0.05, s.atS >= 0 else { throw Problem.soundCut(sound: i, clipDuration: d) }
         }
     }
 
@@ -202,6 +265,71 @@ public struct Project: Codable, Equatable, Sendable {
         it.outS = min(clipDuration, max(it.outS, it.inS + f))
         items[index] = it
     }
+
+    // MARK: Sound apart (the owner, 2026-12-16)
+
+    /// Separates item `index`'s sound: it goes under the storyline where the picture is, and the picture plays silent.
+    /// Nothing where it was separated already. The sound's index in `sounds`.
+    @discardableResult
+    public mutating func separateSound(_ index: Int) -> Int? {
+        guard items.indices.contains(index), !items[index].soundApart else { return nil }
+        let it = items[index]
+        sounds.append(Sound(key: it.key, inS: it.inS, outS: it.outS, atS: starts[index]))
+        items[index].soundApart = true
+        return sounds.count - 1
+    }
+
+    /// Trims sound `index` as its edges are dragged on the timeline: its start (`inS` with `atS`, so its end stays
+    /// put) or its end, kept in the clip, at least a frame long, and not before the timeline's start.
+    public mutating func trimSound(_ index: Int, start: Double? = nil, end: Double? = nil, clipDuration: Double) {
+        guard sounds.indices.contains(index) else { return }
+        var s = sounds[index]
+        let f = frame
+        if let start {
+            // The timeline's start, the clip's start, and a frame before the end bound it.
+            let lowest = max(s.atS - s.inS, 0)
+            let t = min(max(start, lowest), s.endS - f)
+            s.inS += t - s.atS
+            s.atS = t
+        }
+        if let end {
+            let t = max(min(end, s.atS + clipDuration - s.inS), s.atS + f)
+            s.outS = s.inS + (t - s.atS)
+        }
+        sounds[index] = s
+    }
+
+    /// Moves sound `index` to start at `atS` on the timeline (not before its start).
+    public mutating func moveSound(_ index: Int, to atS: Double) {
+        guard sounds.indices.contains(index) else { return }
+        sounds[index].atS = max(0, atS)
+    }
+
+    public mutating func removeSound(_ index: Int) {
+        guard sounds.indices.contains(index) else { return }
+        sounds.remove(at: index)
+    }
+
+    /// Each sound's lane under the storyline, from 0: a sound goes in the first lane whose sounds it doesn't overlap,
+    /// taken in the order they start.
+    public var soundLanes: [Int] {
+        var ends: [Double] = []
+        var lane = Array(repeating: 0, count: sounds.count)
+        for i in sounds.indices.sorted(by: { (sounds[$0].atS, $0) < (sounds[$1].atS, $1) }) {
+            let s = sounds[i]
+            if let free = ends.firstIndex(where: { $0 <= s.atS + 1e-9 }) {
+                lane[i] = free
+                ends[free] = s.endS
+            } else {
+                lane[i] = ends.count
+                ends.append(s.endS)
+            }
+        }
+        return lane
+    }
+
+    /// The timeline's length: the storyline, or a sound that goes on past it.
+    public var length: Double { max(duration, sounds.map(\.endS).max() ?? 0) }
 
     /// Cuts the item at `time` on the storyline in two there; false where it is within a frame of a cut.
     @discardableResult
