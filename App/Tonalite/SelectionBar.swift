@@ -66,6 +66,9 @@ struct SelectionBar: View {
     @State private var clipboard = LookClipboard.read()
     @State private var presetID = ""
     @State private var results: [BatchResult]?
+    /// What the last run was: the words its results begin with.
+    @State private var ran = "Applied to"
+    @State private var exporting = false
 
     var body: some View {
         let preset = presets.presets.first { $0.id == presetID }
@@ -101,9 +104,18 @@ struct SelectionBar: View {
                     .disabled(preset == nil || keys.isEmpty)
                     .accessibilityHint(preset.map { EditSection.describe($0.sections) } ?? "")
                     .accessibilityIdentifier("selection.apply")
+                Button(exporting ? "Exporting…" : "Export to Photos") { export() }
+                    .chip()
+                    .disabled(exporting || keys.isEmpty)
+                    .accessibilityHint("Each photo through its edit, \(BatchExport.describe(ExportSheet.remembered())), as Export last made")
+                    .accessibilityIdentifier("selection.export")
             }
             if let results {
-                Text("Applied to \(results.count - failed.count) of \(keys.count). Each photo’s Recent picture updates when it is next opened.")
+                Text(exporting
+                    ? "Exporting… \(results.count) of \(keys.count)"
+                    : ran == "Applied to"
+                        ? "Applied to \(results.count - failed.count) of \(keys.count). Each photo’s Recent picture updates when it is next opened."
+                        : "Exported \(results.count - failed.count) of \(keys.count) into Photos (\(BatchExport.describe(ExportSheet.remembered()))).")
                     .font(.footnote).foregroundStyle(Color.fg2)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("selection.result")
@@ -122,6 +134,18 @@ struct SelectionBar: View {
     }
 
     private func run(_ change: (inout EditRecipe) -> Void) {
+        ran = "Applied to"
         results = LookBatch.apply(keys, change: change)
+    }
+
+    private func export() {
+        ran = "Exported"
+        exporting = true
+        results = []
+        let keys = keys
+        Task {
+            results = await BatchExport.run(keys, settings: ExportSheet.remembered()) { results = $0 }
+            exporting = false
+        }
     }
 }

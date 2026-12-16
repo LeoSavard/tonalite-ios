@@ -288,7 +288,7 @@ struct ExportSheet: View {
 
     // MARK: Remembered choices
 
-    private static func remembered() -> ExportSettings {
+    static func remembered() -> ExportSettings {
         var s = UserDefaults.standard.data(forKey: "exportSettings")
             .flatMap { try? JSONDecoder().decode(ExportSettings.self, from: $0) } ?? ExportSettings()
         // As Tonalité's: the colour always starts from the output space; the rest is as last time.

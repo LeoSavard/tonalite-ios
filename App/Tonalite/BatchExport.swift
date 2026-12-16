@@ -1,0 +1,130 @@
+// SPDX-License-Identifier: Apache-2.0
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+// Export a few photos at once (PARITY.md, "Exports and batches": the phone's half; the web's batches run on the
+// server, tonality-editor crates/api/src/export.rs): each photo chosen in Recent rendered through its edit by the same
+// `Exporter` as the Export sheet, with the settings Export last used, and added to Photos. A batch of many photos and
+// whole folders is the server's.
+
+import Decode
+import Develop
+import Export
+import Foundation
+import History
+import Library
+import Photos
+import Render
+
+@MainActor
+enum BatchExport {
+    /// What the batch uses: Export's last settings, said in words.
+    static func describe(_ s: ExportSettings) -> String {
+        let format = s.format == .jpeg ? "JPEG \(s.quality)" : "16-bit TIFF"
+        let size = s.longEdge.map { "\($0) px" } ?? "full size"
+        let space = switch s.colorSpace {
+        case .srgb: "sRGB"
+        case .displayP3: "Display P3"
+        case .rec2020: "Rec. 2020"
+        }
+        return "\(format), \(size), \(space)"
+    }
+
+    /// Renders each photo in turn and adds it to Photos; `progress` hears of each as it is done.
+    static func run(
+        _ keys: [String], settings: ExportSettings, progress: @escaping ([BatchResult]) -> Void
+    ) async -> [BatchResult] {
+        var done: [BatchResult] = []
+        func report(_ key: String, _ reason: String?) {
+            done.append(BatchResult(key: key, ok: reason == nil, reason: reason))
+            progress(done)
+        }
+        let gpu: GPU
+        let exporter: Exporter
+        do {
+            gpu = try GPU()
+            exporter = try Exporter(gpu: gpu)
+        } catch {
+            for key in keys { report(key, "this iPhone’s GPU couldn’t be used: \(error.localizedDescription)") }
+            return done
+        }
+        let decoder = ImageDecoder(gpu: gpu)
+        let store = try? EditStore.standard()
+        let status = await PhotoLibrary.requestAccess()
+        for key in keys {
+            if key.hasPrefix(ServerPhoto.recentPrefix) {
+                report(key, ExportError.onServer.description)
+                continue
+            }
+            if key.hasPrefix(ReceivedFiles.keyPrefix) {
+                // Shared from another app: its file is kept in the app while it is in Recent.
+                guard let directory = RecentStore.shared.sharedDirectory, let url = ReceivedFiles.stored(key, in: directory) else {
+                    report(key, "it was shared from another app and is no longer kept: share it again")
+                    continue
+                }
+                do {
+                    let recipe = (try store?.load(key))?.current ?? EditRecipe()
+                    let name = RecentStore.shared.entries.first { $0.key == key }?.fileName ?? url.lastPathComponent
+                    let file = try await render(
+                        url, name: name, recipe: recipe, settings: settings, exporter: exporter, decoder: decoder)
+                    defer { try? FileManager.default.removeItem(at: file) }
+                    try await PhotoLibrary.addPhoto(file: file)
+                    report(key, nil)
+                } catch {
+                    report(key, error is PhotoLibraryError || error is ExportError ? "\(error)" : error.localizedDescription)
+                }
+                continue
+            }
+            guard status == .authorized || status == .limited else {
+                report(key, PhotoLibraryError.notAuthorized.description)
+                continue
+            }
+            do {
+                let original = try await PhotoLibrary.original(localIdentifier: key)
+                defer { try? FileManager.default.removeItem(at: original.url) }
+                let recipe = try await recipe(for: key, store: store)
+                let file = try await render(
+                    original.url, name: original.filename, recipe: recipe, settings: settings, exporter: exporter,
+                    decoder: decoder)
+                defer { try? FileManager.default.removeItem(at: file) }
+                try await PhotoLibrary.addPhoto(file: file)
+                if var edit = try? store?.load(key), edit.history.headNode.recipe == recipe {
+                    edit.history.markExported()
+                    try? store?.save(edit, for: key)
+                }
+                report(key, nil)
+            } catch {
+                report(key, error is PhotoLibraryError || error is ExportError ? "\(error)" : error.localizedDescription)
+            }
+        }
+        return done
+    }
+
+    /// The photo's edit: the one kept on this iPhone, else the one Photos holds, else none (the photo as it is).
+    private static func recipe(for key: String, store: EditStore?) async throws -> EditRecipe {
+        if let kept = try store?.load(key) { return kept.current }
+        let session = try await PhotoLibrary.beginEditing(localIdentifier: key, format: EditorModel.format)
+        return session.storedEdit.flatMap { try? EditRecipe.decoded($0) } ?? EditRecipe()
+    }
+
+    private static func render(
+        _ source: URL, name: String, recipe: EditRecipe, settings: ExportSettings, exporter: Exporter,
+        decoder: ImageDecoder
+    ) async throws -> URL {
+        let stem = (name as NSString).deletingPathExtension
+        let size = settings.longEdge.map { "-\($0)px" } ?? ""
+        let space = settings.colorSpace == .srgb ? "" : settings.colorSpace == .displayP3 ? "-p3" : "-rec2020"
+        let destination = FileManager.default.temporaryDirectory
+            .appendingPathComponent("\(stem)-edit\(size)\(space).\(settings.fileExtension)")
+        try? FileManager.default.removeItem(at: destination)
+        let lut = recipe.lut.flatMap { LutLibrary.shared.table($0.id) }
+        let stock: StockModel? = if let id = recipe.monochrome?.stock { await StockShelf.shared.model(id) } else { nil }
+        try await Task.detached(priority: .userInitiated) {
+            // A layer on a model's mask needs the masks made from this photo, as the editor makes them.
+            let models = recipe.masks.contains { MaskLayer.modelNames.contains($0.mask) }
+                ? (try? decoder.modelMasks(source, toneMap: recipe.cameraToneMap))?.masks ?? [:]
+                : [:]
+            try exporter.render(
+                source: source, recipe: recipe, settings: settings, to: destination, models: models, lut: lut, stock: stock)
+        }.value
+        return destination
+    }
+}

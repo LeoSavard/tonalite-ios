@@ -86,5 +86,27 @@ final class FromAnotherApp: XCTestCase {
         tile.tap()
         XCTAssertTrue(exposure.waitForExistence(timeout: 60), "it didn't open from Recent")
         XCTAssertEqual(exposure.value as? String, edited, "its edit didn't come back")
+
+        // Selected in Recent and exported through its edit (BatchExport): one photo into Photos.
+        app.buttons["Back to Tonalité"].tap()
+        XCTAssertTrue(photos.waitForExistence(timeout: 10))
+        photos.tap()
+        let select = app.buttons["recent.select"]
+        XCTAssertTrue(select.waitForExistence(timeout: 10), "Recent has no Select")
+        select.tap()
+        let ticked = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", named)).firstMatch
+        XCTAssertTrue(ticked.waitForExistence(timeout: 5))
+        ticked.tap()
+        let export = app.buttons["selection.export"]
+        XCTAssertTrue(export.waitForExistence(timeout: 5), "the selection bar has no Export to Photos")
+        export.tap()
+        // Photos' permission, if iOS asks (adding to the library).
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let allow = springboard.alerts.buttons.matching(
+            NSPredicate(format: "label IN %@", ["Allow Full Access", "Allow", "OK", "Allow Access to All Photos"])).firstMatch
+        if allow.waitForExistence(timeout: 5) { allow.tap() }
+        let result = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Exported 1 of 1'")).firstMatch
+        XCTAssertTrue(result.waitForExistence(timeout: 180), "the batch didn't export it\n\(app.debugDescription)")
+        add(XCTAttachment(screenshot: app.screenshot()))
     }
 }
