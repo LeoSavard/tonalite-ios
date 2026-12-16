@@ -82,16 +82,16 @@ struct IngestParams {
     uint _p2_;
     type_5 pattern;
 };
-struct type_12 {
+struct type_13 {
     float inner[1058];
 };
-struct type_13 {
+struct type_14 {
     float inner[2116];
 };
-struct type_14 {
+struct type_15 {
     float inner[2];
 };
-struct type_15 {
+struct type_16 {
     float inner[8];
 };
 constant bool RCD_PACKED = true;
@@ -350,7 +350,7 @@ float opposite(
     int y_7,
     thread metal::int2& ipos,
     thread metal::uint2& rcd_size,
-    threadgroup type_12& rcd_own,
+    threadgroup type_13& rcd_own,
     thread metal::int2& rcd_corner
 ) {
     metal::int2 _e2 = rcd_at(x_7, y_7, ipos, rcd_size);
@@ -377,7 +377,7 @@ float sg(
     thread metal::int2& ipos,
     thread metal::uint2& rcd_size,
     thread metal::int2& rcd_corner,
-    threadgroup type_13& rcd_g
+    threadgroup type_14& rcd_g
 ) {
     metal::int2 _e3 = rcd_at(x_8, y_8, ipos, rcd_size);
     int _e4 = rcd_index(_e3, rcd_corner);
@@ -390,9 +390,9 @@ float rcd_other(
     constant IngestParams& P,
     metal::texture2d<float, metal::access::sample> pqlp_tex,
     thread metal::uint2& rcd_size,
-    threadgroup type_12& rcd_own,
+    threadgroup type_13& rcd_own,
     thread metal::int2& rcd_corner,
-    threadgroup type_13& rcd_g
+    threadgroup type_14& rcd_g
 ) {
     float _e3 = pq(0, 0, ipos, P, pqlp_tex);
     float _e6 = pq(-1, -1, ipos, P, pqlp_tex);
@@ -453,9 +453,9 @@ float rb(
     int y_9,
     thread metal::int2& ipos,
     thread metal::uint2& rcd_size,
-    threadgroup type_12& rcd_own,
+    threadgroup type_13& rcd_own,
     thread metal::int2& rcd_corner,
-    threadgroup type_12& rcd_lack
+    threadgroup type_13& rcd_lack
 ) {
     metal::int2 _e3 = rcd_at(x_9, y_9, ipos, rcd_size);
     int _e4 = rgGB(_e3);
@@ -473,12 +473,12 @@ metal::float3 rcd_rgb(
     constant IngestParams& P,
     metal::texture2d<float, metal::access::sample> vh_tex,
     thread metal::uint2& rcd_size,
-    threadgroup type_12& rcd_own,
+    threadgroup type_13& rcd_own,
     thread metal::int2& rcd_corner,
-    threadgroup type_13& rcd_g,
-    threadgroup type_12& rcd_lack
+    threadgroup type_14& rcd_g,
+    threadgroup type_13& rcd_lack
 ) {
-    type_14 out = {};
+    type_15 out = {};
     int k_1 = 0;
     metal::int2 _e1 = ipos;
     int _e2 = rgGB(_e1);
@@ -587,12 +587,12 @@ void rcd_tile_fill(
     metal::texture2d<float, metal::access::sample> vh_tex,
     metal::texture2d<float, metal::access::sample> pqlp_tex,
     thread metal::uint2& rcd_size,
-    threadgroup type_12& rcd_own,
+    threadgroup type_13& rcd_own,
     thread metal::int2& rcd_corner,
-    threadgroup type_13& rcd_g,
-    threadgroup type_12& rcd_lack
+    threadgroup type_14& rcd_g,
+    threadgroup type_13& rcd_lack
 ) {
-    type_15 sample = {};
+    type_16 sample = {};
     int r = 0;
     int r_1 = 0;
     int i_1 = {};
@@ -733,9 +733,9 @@ struct rcd_fillInput {
 , metal::texture2d<float, metal::access::sample> cfa_tex [[texture(0)]]
 , metal::texture2d<float, metal::access::sample> vh_tex [[texture(1)]]
 , metal::texture2d<float, metal::access::sample> pqlp_tex [[texture(2)]]
-, threadgroup type_12& rcd_own
-, threadgroup type_13& rcd_g
-, threadgroup type_12& rcd_lack
+, threadgroup type_13& rcd_own
+, threadgroup type_14& rcd_g
+, threadgroup type_13& rcd_lack
 , metal::texture2d<float, metal::access::sample> norm_tex [[texture(3)]]
 , metal::texture2d<float, metal::access::write> rgb_out [[texture(4)]]
 ) {

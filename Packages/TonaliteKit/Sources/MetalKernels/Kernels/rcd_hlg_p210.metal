@@ -112,7 +112,7 @@ struct IngestParams {
 struct type_14 {
     float inner[2];
 };
-struct type_18 {
+struct type_19 {
     float inner[8];
 };
 constant bool RCD_PACKED = true;
@@ -749,7 +749,7 @@ void rcd_tile_fill(
     metal::texture2d<float, metal::access::sample> cfa_tex,
     metal::texture2d<float, metal::access::sample> pqlp_tex
 ) {
-    type_18 sample = {};
+    type_19 sample = {};
     int r = 0;
     int r_1 = 0;
     int i_1 = {};

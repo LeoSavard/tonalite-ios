@@ -60,16 +60,16 @@ struct IngestParams {
     uint _p2_;
     type_5 pattern;
 };
-struct type_10 {
+struct type_11 {
     float inner[960];
 };
-struct type_11 {
+struct type_12 {
     float inner[3];
 };
-struct type_15 {
+struct type_16 {
     metal::float2 inner[612];
 };
-struct type_16 {
+struct type_17 {
     metal::float2 inner[306];
 };
 struct type_18 {
@@ -104,7 +104,7 @@ float cfa(
     int y,
     thread metal::int2& ipos,
     thread metal::int2& conv_corner,
-    threadgroup type_10& conv_cfa
+    threadgroup type_11& conv_cfa
 ) {
     metal::int2 _e3 = ipos;
     metal::int2 _e7 = conv_corner;
@@ -117,7 +117,7 @@ metal::float2 rcd_vh_taps(
     int i_2,
     thread metal::int2& ipos,
     thread metal::int2& conv_corner,
-    threadgroup type_10& conv_cfa
+    threadgroup type_11& conv_cfa
 ) {
     float _e2 = cfa(i_2, -3, ipos, conv_corner, conv_cfa);
     float _e4 = cfa(i_2, -2, ipos, conv_corner, conv_cfa);
@@ -165,7 +165,7 @@ metal::float2 rcd_pq_taps(
     int i_3,
     thread metal::int2& ipos,
     thread metal::int2& conv_corner,
-    threadgroup type_10& conv_cfa
+    threadgroup type_11& conv_cfa
 ) {
     float _e5 = cfa(as_type<int>(as_type<uint>(-3) + as_type<uint>(i_3)), as_type<int>(as_type<uint>(-3) + as_type<uint>(i_3)), ipos, conv_corner, conv_cfa);
     float _e10 = cfa(as_type<int>(as_type<uint>(1) + as_type<uint>(i_3)), as_type<int>(as_type<uint>(-1) + as_type<uint>(i_3)), ipos, conv_corner, conv_cfa);
@@ -208,12 +208,12 @@ float rcd_pq_from(
 float rcd_lp(
     thread metal::int2& ipos,
     thread metal::int2& conv_corner,
-    threadgroup type_10& conv_cfa
+    threadgroup type_11& conv_cfa
 ) {
     float lp = 0.0;
     int j = -1;
     int i_4 = {};
-    type_11 w = type_11 {{0.5, 1.0, 0.5}};
+    type_12 w = type_12 {{0.5, 1.0, 0.5}};
     bool loop_init = true;
     while(true) {
         if (!loop_init) {
@@ -259,7 +259,7 @@ float rcd_lp(
 metal::float2 vh_taps(
     metal::int2 q_2,
     metal::int2 o,
-    threadgroup type_15& conv_vh_taps
+    threadgroup type_16& conv_vh_taps
 ) {
     metal::int2 l_1 = as_type<metal::int2>(as_type<metal::uint2>(as_type<metal::int2>(as_type<metal::uint2>(q_2) - as_type<metal::uint2>(o))) + as_type<metal::uint2>(metal::int2(1)));
     metal::float2 _e13 = conv_vh_taps.inner[metal::min(unsigned(as_type<int>(as_type<uint>(as_type<int>(as_type<uint>(l_1.y) * as_type<uint>(34))) + as_type<uint>(l_1.x))), 611u)];
@@ -269,7 +269,7 @@ metal::float2 vh_taps(
 metal::float2 pq_taps(
     metal::int2 q_3,
     metal::int2 o_1,
-    threadgroup type_16& conv_pq_taps
+    threadgroup type_17& conv_pq_taps
 ) {
     metal::int2 l_2 = as_type<metal::int2>(as_type<metal::uint2>(as_type<metal::int2>(as_type<metal::uint2>(q_3) - as_type<metal::uint2>(o_1))) + as_type<metal::uint2>(metal::int2(1)));
     metal::float2 _e15 = conv_pq_taps.inner[metal::min(unsigned(as_type<int>(as_type<uint>(as_type<int>(as_type<uint>(l_2.y) * as_type<uint>(17))) + as_type<uint>(l_2.x / 2))), 305u)];
@@ -279,7 +279,7 @@ metal::float2 pq_taps(
 float tile_vh(
     metal::int2 q_4,
     metal::int2 o_2,
-    threadgroup type_15& conv_vh_taps
+    threadgroup type_16& conv_vh_taps
 ) {
     metal::float2 _e6 = vh_taps(as_type<metal::int2>(as_type<metal::uint2>(q_4) + as_type<metal::uint2>(metal::int2(-1, 0))), o_2, conv_vh_taps);
     metal::float2 _e12 = vh_taps(as_type<metal::int2>(as_type<metal::uint2>(q_4) + as_type<metal::uint2>(metal::int2(0, -1))), o_2, conv_vh_taps);
@@ -293,7 +293,7 @@ float tile_vh(
 float tile_pq(
     metal::int2 q_5,
     metal::int2 o_3,
-    threadgroup type_16& conv_pq_taps
+    threadgroup type_17& conv_pq_taps
 ) {
     metal::float2 _e6 = pq_taps(as_type<metal::int2>(as_type<metal::uint2>(q_5) + as_type<metal::uint2>(metal::int2(-1, -1))), o_3, conv_pq_taps);
     metal::float2 _e12 = pq_taps(as_type<metal::int2>(as_type<metal::uint2>(q_5) + as_type<metal::uint2>(metal::int2(-1, 1))), o_3, conv_pq_taps);
@@ -310,13 +310,13 @@ struct rcd_conv_tileInput {
   metal::uint3 tile [[threadgroup_position_in_grid]]
 , metal::uint3 lid [[thread_position_in_threadgroup]]
 , uint index [[thread_index_in_threadgroup]]
-, threadgroup type_10& conv_cfa
+, threadgroup type_11& conv_cfa
 , constant IngestParams& P [[buffer(0)]]
 , metal::texture2d<float, metal::access::sample> cfa_tex [[texture(0)]]
 , metal::texture2d<float, metal::access::write> vh_out [[texture(1)]]
 , metal::texture2d<float, metal::access::write> pqlp_out [[texture(2)]]
-, threadgroup type_15& conv_vh_taps
-, threadgroup type_16& conv_pq_taps
+, threadgroup type_16& conv_vh_taps
+, threadgroup type_17& conv_pq_taps
 ) {
     metal::int2 ipos = {};
     metal::int2 conv_corner = {};

@@ -50,10 +50,10 @@ struct IngestParams {
     uint _p2_;
     type_5 pattern;
 };
-struct type_12 {
+struct type_13 {
     float inner[5];
 };
-constant type_12 W = type_12 {{0.0625, 0.25, 0.375, 0.25, 0.0625}};
+constant type_13 W = type_13 {{0.0625, 0.25, 0.375, 0.25, 0.0625}};
 
 metal::uint2 pattern_slot(
     metal::uint2 p
@@ -151,29 +151,30 @@ metal::float3 hilite_fill(
     }
     bool _e75 = local_1;
     if (_e75) {
-        uint _e76 = c;
-        k_1[metal::min(unsigned(_e76), 2u)] = 1.0;
-        metal::float3 _e79 = t_1;
-        metal::float3 _e80 = k_1;
-        metal::float2 _e81 = hilite_solve(uw, _e79, _e80);
-        est = (_e81.x * uw) + metal::float3(_e81.y);
+        metal::float3 _e76 = k_1;
+        uint _e83 = c;
+        k_1 = metal::select(_e76, metal::float3(1.0), metal::uint3(0u, 1u, 2u) == metal::uint3(_e83));
+        metal::float3 _e87 = t_1;
+        metal::float3 _e88 = k_1;
+        metal::float2 _e89 = hilite_solve(uw, _e87, _e88);
+        est = (_e89.x * uw) + metal::float3(_e89.y);
     }
     if (metal::any(got)) {
-        metal::float3 _e88 = est;
-        metal::float3 _e89 = t_1;
-        est = metal::max(_e88, _e89);
+        metal::float3 _e96 = est;
+        metal::float3 _e97 = t_1;
+        est = metal::max(_e96, _e97);
     } else {
-        metal::float3 _e91 = t_1;
-        metal::float3 _e92 = est;
-        short_ = _e91 - _e92;
-        metal::float3 _e94 = est;
-        float _e96 = short_.x;
-        float _e98 = short_.y;
-        float _e100 = short_.z;
-        est = _e94 + metal::float3(metal::max(metal::max(_e96, metal::max(_e98, _e100)), 0.0));
+        metal::float3 _e99 = t_1;
+        metal::float3 _e100 = est;
+        short_ = _e99 - _e100;
+        metal::float3 _e102 = est;
+        float _e104 = short_.x;
+        float _e106 = short_.y;
+        float _e108 = short_.z;
+        est = _e102 + metal::float3(metal::max(metal::max(_e104, metal::max(_e106, _e108)), 0.0));
     }
-    metal::float3 _e107 = est;
-    return metal::min(_e107 / wb, metal::float3(16.0 * clip));
+    metal::float3 _e115 = est;
+    return metal::min(_e115 / wb, metal::float3(16.0 * clip));
 }
 
 metal::float3 hilite_wb(
