@@ -86,6 +86,25 @@ final class VideoModel {
         library.save(project)
     }
 
+    // MARK: The timeline's history (the photo editor's tree, VideoLibrary's versions)
+
+    /// Version `node` made current: shown, kept, undoable.
+    func openVersion(_ node: String) {
+        guard let p = library.checkoutVersion(project.id, node: node) else { return }
+        project = p
+        selection = nil
+        save()
+        showSoon()
+    }
+
+    func deleteVersions(after node: String) {
+        guard let p = library.deleteVersions(after: node, of: project.id) else { return }
+        project = p
+        selection = nil
+        save()
+        showSoon()
+    }
+
     var canUndo: Bool { !undoStack.isEmpty }
     var canRedo: Bool { !redoStack.isEmpty }
 
@@ -490,14 +509,6 @@ struct VideoEditorView: View {
         .navigationTitle(model.project.name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                Button { model.undo() } label: { Label("Undo", systemImage: "arrow.uturn.backward") }
-                    .disabled(!model.canUndo)
-                    .accessibilityIdentifier("video.undo")
-                Button { model.redo() } label: { Label("Redo", systemImage: "arrow.uturn.forward") }
-                    .disabled(!model.canRedo)
-                    .accessibilityIdentifier("video.redo")
-            }
             ToolbarItem(placement: .topBarTrailing) {
                 Button { settings = true } label: { Label("Timeline settings", systemImage: "gearshape") }
                     .accessibilityIdentifier("video.settings")
@@ -508,10 +519,6 @@ struct VideoEditorView: View {
                         .accessibilityIdentifier("video.rename")
                     Button("Exports", systemImage: "square.and.arrow.up.on.square") { model.loadExports(); showingExports = true }
                         .accessibilityIdentifier("video.exports")
-                    if sync.links[model.project.id] != nil {
-                        Button("Versions", systemImage: "clock.arrow.circlepath") { showingVersions = true }
-                            .accessibilityIdentifier("video.versions")
-                    }
                     Button("Delete this timeline", systemImage: "trash", role: .destructive) { deleting = true }
                         .accessibilityIdentifier("video.delete")
                 } label: {
@@ -541,7 +548,7 @@ struct VideoEditorView: View {
             TimelineSettingsView(model: model)
         }
         .sheet(isPresented: $showingVersions) {
-            TimelineVersionsSheet(id: model.project.id)
+            TimelineHistorySheet(model: model)
         }
         .sheet(isPresented: $showingMissing) {
             NavigationStack {
@@ -601,9 +608,25 @@ struct VideoEditorView: View {
 
     /// Where the playhead is, Play, and Export (or how far the export has gone).
     private var transport: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
+            // Undo, redo and the timeline's history, as the photo editor has them (the owner, 2026-12-16).
+            Button { model.undo() } label: {
+                Image(systemName: "arrow.uturn.backward").frame(width: Metrics.control, height: Metrics.control)
+            }
+            .buttonStyle(ControlButtonStyle(tone: .quiet))
+            .disabled(!model.canUndo)
+            .accessibilityLabel("Undo")
+            .accessibilityIdentifier("video.undo")
+            Button { model.redo() } label: {
+                Image(systemName: "arrow.uturn.forward").frame(width: Metrics.control, height: Metrics.control)
+            }
+            .buttonStyle(ControlButtonStyle(tone: .quiet))
+            .disabled(!model.canRedo)
+            .accessibilityLabel("Redo")
+            .accessibilityIdentifier("video.redo")
             Text("\(VideoModel.time(model.time)) / \(VideoModel.time(model.project.duration))")
-                .font(.footnote.monospacedDigit()).foregroundStyle(Color.fg2)
+                .font(.caption.monospacedDigit()).foregroundStyle(Color.fg2)
+                .lineLimit(1).minimumScaleFactor(0.7)
                 .accessibilityLabel("Playhead at \(VideoModel.time(model.time)) of \(VideoModel.time(model.project.duration))")
                 .accessibilityIdentifier("video.time")
             Spacer(minLength: 0)
@@ -615,6 +638,13 @@ struct VideoEditorView: View {
             .accessibilityLabel(model.playing ? "Pause" : "Play")
             .accessibilityIdentifier("video.play")
             Spacer(minLength: 0)
+            Button { showingVersions = true } label: {
+                Image(systemName: "clock.arrow.circlepath").frame(width: Metrics.control, height: Metrics.control)
+            }
+            .buttonStyle(ControlButtonStyle())
+            .accessibilityLabel("History")
+            .accessibilityHint("The timeline's versions")
+            .accessibilityIdentifier("video.history")
             if let e = model.exporting {
                 ProgressView(value: e).frame(width: 90).tint(Color.pick)
                     .accessibilityLabel("Exporting, \(Int(e * 100)) percent")
@@ -833,85 +863,3 @@ struct SharedFile: Identifiable {
     var id: URL { url }
 }
 
-/// The timeline's versions on your server (its history, as the web's timeline page keeps it): each with when, what it
-/// held and its name; one made current again (nothing is removed), or named so it is never folded away.
-struct TimelineVersionsSheet: View {
-    let id: String
-    @State private var head: String?
-    @State private var versions: [ServerTimelineVersion] = []
-    @State private var failure: String?
-    @State private var naming: ServerTimelineVersion?
-    @State private var name = ""
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        NavigationStack {
-            List {
-                if let failure { Text(failure).foregroundStyle(Color.warning) }
-                ForEach(versions.reversed()) { v in
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            HStack(spacing: 6) {
-                                Text(v.label ?? Self.when(v.created)).foregroundStyle(Color.fg)
-                                if v.id == head {
-                                    Text("Current").font(.caption).padding(.horizontal, 4)
-                                        .background(Color.fg, in: RoundedRectangle(cornerRadius: 4)).foregroundStyle(Color.ground)
-                                }
-                            }
-                            Text([v.label == nil ? nil : Self.when(v.created), v.items.map { "\($0) \($0 == 1 ? "clip" : "clips")" },
-                                  v.duration.map(VideoModel.time), v.merged == nil ? nil : "merged"].compactMap { $0 }.joined(separator: " · "))
-                                .font(.caption).foregroundStyle(Color.fg2)
-                        }
-                        Spacer()
-                        Menu {
-                            Button("Make current", systemImage: "arrow.uturn.backward") {
-                                Task { await act { try await TimelineSync.shared.restore(id, version: v.id) } }
-                            }
-                            .disabled(v.id == head)
-                            Button(v.label == nil ? "Name…" : "Rename…", systemImage: "tag") { name = v.label ?? ""; naming = v }
-                        } label: { Image(systemName: "ellipsis").frame(width: 32, height: 32) }
-                        .accessibilityLabel("What to do with this version")
-                    }
-                    .accessibilityElement(children: .contain)
-                }
-            }
-            .scrollContentBackground(.hidden)
-            .background(Color.ground)
-            .navigationTitle("Versions")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
-            .alert("Name this version", isPresented: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } })) {
-                TextField("Name", text: $name)
-                Button("Save") {
-                    if let v = naming { Task { await act { try await TimelineSync.shared.label(id, version: v.id, name) } } }
-                }
-                Button("Cancel", role: .cancel) {}
-            }
-            .task { await load() }
-        }
-        .presentationDetents([.medium, .large])
-    }
-
-    private func load() async {
-        do {
-            let h = try await TimelineSync.shared.versions(id)
-            (head, versions, failure) = (h.head, h.versions, nil)
-        } catch {
-            failure = "\(error)"
-        }
-    }
-
-    private func act(_ body: () async throws -> Void) async {
-        do {
-            try await body()
-            await load()
-        } catch {
-            failure = "\(error)"
-        }
-    }
-
-    static func when(_ iso: String?) -> String {
-        guard let iso, let d = ISO8601DateFormatter().date(from: iso) else { return "A version" }
-        return d.formatted(date: .abbreviated, time: .shortened)
-    }
-}
