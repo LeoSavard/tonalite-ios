@@ -159,3 +159,18 @@ import Testing
     p.rejoinSound(1)
     #expect(!p.items[1].soundApart && p.sounds.isEmpty)
 }
+
+@Test func whereAClipCameFromTravelsWithItAndItsSound() throws {
+    var p = Project(id: "p1", name: "Walk")
+    p.add(key: "Takes/run-1/take-01/developed.mov", duration: 4)
+    p.items[0].from = .init(device: "Léo’s iPhone", name: "take-01", take: .init(day: "2026-12-13", take: "run-1/take-01", size: "full"))
+    p.separateSound(0)
+    #expect(p.sounds[0].from == p.items[0].from)
+    let data = try JSONEncoder().encode(p)
+    #expect(String(decoding: data, as: UTF8.self).contains(#""from":{"#))
+    #expect(try JSONDecoder().decode(Project.self, from: data) == p)
+    // A "from" the phone can't read is no reason to refuse the timeline.
+    let odd = #"{"id":"p2","name":"Odd","items":[{"key":"a","in_s":0,"out_s":1,"from":"somewhere"}]}"#
+    let read = try JSONDecoder().decode(Project.self, from: Data(odd.utf8))
+    #expect(read.items[0].from == nil)
+}

@@ -16,6 +16,7 @@ import AVKit
 import Cut
 import Export
 import PhotosUI
+import Server
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -154,11 +155,12 @@ final class VideoModel {
 
     // MARK: The cut
 
-    /// Clips added whole at the end, in order.
+    /// Clips added whole at the end, in order, each saying where it came from (`Project.Source`).
     func add(_ keys: [String]) {
         for key in keys {
             guard let d = library.durations[key] else { continue }
             project.add(key: key, duration: d)
+            project.items[project.items.count - 1].from = Self.source(of: key)
         }
         if !keys.isEmpty {
             save()
@@ -271,6 +273,20 @@ final class VideoModel {
             exporting = nil
             problem = "\(error)"
         }
+    }
+
+    /// Where the clip `key` came from: this iPhone (by the name it was paired with your server under), its name here,
+    /// and for a take's film the take and the film's size.
+    static func source(of key: String) -> Project.Source? {
+        guard !ServerClips.isServer(key) else { return nil }
+        let library = VideoLibrary.shared
+        guard let clip = library.clip(key) else { return nil }
+        let device = YourServer.shared.pairing?.name ?? UIDevice.current.name
+        var take: Project.Source.TakeRef?
+        if let t = TimelineOnServer.take(of: clip.url) {
+            take = .init(day: t.footage.day, take: t.footage.take, size: clip.url.lastPathComponent.contains("-half") ? "half" : "full")
+        }
+        return Project.Source(device: device, name: clip.name, take: take)
     }
 
     static func time(_ s: Double) -> String {

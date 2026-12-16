@@ -42,6 +42,8 @@ public struct Project: Codable, Equatable, Sendable {
         public var gradeFrom: String?
         /// Its sound was separated (`Project.sounds`): the picture plays silent here.
         public var soundApart = false
+        /// Where its clip came from, so another device can say where a clip it can't play is (a shared timeline).
+        public var from: Source?
         /// The phone's own, not saved: tells two cuts of one clip apart in the storyline.
         public var id = UUID()
 
@@ -52,7 +54,7 @@ public struct Project: Codable, Equatable, Sendable {
         public var duration: Double { outS - inS }
 
         enum CodingKeys: String, CodingKey {
-            case key, inS = "in_s", outS = "out_s", grade, gradeFrom = "grade_from", soundApart = "sound_apart"
+            case key, inS = "in_s", outS = "out_s", grade, gradeFrom = "grade_from", soundApart = "sound_apart", from
         }
 
         public init(from decoder: Decoder) throws {
@@ -63,6 +65,7 @@ public struct Project: Codable, Equatable, Sendable {
             grade = try c.decodeIfPresent(EditRecipe.self, forKey: .grade)
             gradeFrom = try c.decodeIfPresent(String.self, forKey: .gradeFrom)
             soundApart = try c.decodeIfPresent(Bool.self, forKey: .soundApart) ?? false
+            from = try? c.decodeIfPresent(Source.self, forKey: .from)
         }
 
         public func encode(to encoder: Encoder) throws {
@@ -73,12 +76,35 @@ public struct Project: Codable, Equatable, Sendable {
             try c.encodeIfPresent(grade, forKey: .grade)
             try c.encodeIfPresent(gradeFrom, forKey: .gradeFrom)
             if soundApart { try c.encode(true, forKey: .soundApart) }
+            try c.encodeIfPresent(from, forKey: .from)
         }
 
         public static func == (a: Item, b: Item) -> Bool {
             a.key == b.key && a.inS == b.inS && a.outS == b.outS && a.grade == b.grade && a.gradeFrom == b.gradeFrom
-                && a.soundApart == b.soundApart
+                && a.soundApart == b.soundApart && a.from == b.from
         }
+    }
+
+    /// Where a clip came from (`"from"`, a field the server keeps without reading it): the device that brought it in,
+    /// its name there, and for a take's film the take it is of, so a device can name what it can't play and the
+    /// device that holds it knows it as its own.
+    public struct Source: Codable, Equatable, Sendable {
+        public var device: String
+        public var name: String
+        public var take: TakeRef?
+
+        public struct TakeRef: Codable, Equatable, Sendable {
+            /// `yyyy-mm-dd`, as the server files the take.
+            public var day: String
+            /// The take's folder, as the phone names it.
+            public var take: String
+            /// `full` or `half`.
+            public var size: String
+
+            public init(day: String, take: String, size: String) { (self.day, self.take, self.size) = (day, take, size) }
+        }
+
+        public init(device: String, name: String, take: TakeRef? = nil) { (self.device, self.name, self.take) = (device, name, take) }
     }
 
     /// A clip's sound on the timeline by itself: cut by its in and out in seconds of the clip, from `atS` seconds of
@@ -88,6 +114,8 @@ public struct Project: Codable, Equatable, Sendable {
         public var inS: Double
         public var outS: Double
         public var atS: Double
+        /// Where its clip came from (`Source`).
+        public var from: Source?
         /// The phone's own, not saved.
         public var id = UUID()
 
@@ -98,10 +126,28 @@ public struct Project: Codable, Equatable, Sendable {
         public var duration: Double { outS - inS }
         public var endS: Double { atS + duration }
 
-        enum CodingKeys: String, CodingKey { case key, inS = "in_s", outS = "out_s", atS = "at_s" }
+        enum CodingKeys: String, CodingKey { case key, inS = "in_s", outS = "out_s", atS = "at_s", from }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            key = try c.decode(String.self, forKey: .key)
+            inS = try c.decode(Double.self, forKey: .inS)
+            outS = try c.decode(Double.self, forKey: .outS)
+            atS = try c.decode(Double.self, forKey: .atS)
+            from = try? c.decodeIfPresent(Source.self, forKey: .from)
+        }
+
+        public func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(key, forKey: .key)
+            try c.encode(inS, forKey: .inS)
+            try c.encode(outS, forKey: .outS)
+            try c.encode(atS, forKey: .atS)
+            try c.encodeIfPresent(from, forKey: .from)
+        }
 
         public static func == (a: Sound, b: Sound) -> Bool {
-            a.key == b.key && a.inS == b.inS && a.outS == b.outS && a.atS == b.atS
+            a.key == b.key && a.inS == b.inS && a.outS == b.outS && a.atS == b.atS && a.from == b.from
         }
     }
 
@@ -274,7 +320,9 @@ public struct Project: Codable, Equatable, Sendable {
     public mutating func separateSound(_ index: Int) -> Int? {
         guard items.indices.contains(index), !items[index].soundApart else { return nil }
         let it = items[index]
-        sounds.append(Sound(key: it.key, inS: it.inS, outS: it.outS, atS: starts[index]))
+        var sound = Sound(key: it.key, inS: it.inS, outS: it.outS, atS: starts[index])
+        sound.from = it.from
+        sounds.append(sound)
         items[index].soundApart = true
         return sounds.count - 1
     }
