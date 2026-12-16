@@ -144,6 +144,74 @@ struct DetailTests {
             .allSatisfy { abs($0.y - 0.4) < 1e-9 })
     }
 
+    @Test("A mask layer's detail is added to the global amounts where its mask is, and clamped")
+    func strengths() {
+        var a = MaskLayer.new(.brush), b = MaskLayer.new(.brush), c = MaskLayer(mask: "subject")
+        (a.noise, a.sharpness, a.amount) = (50, -40, 50)
+        (b.sharpness, b.invert) = (80, true)
+        c.noise = 30
+        let d = Detail(sharpenAmount: 30, denoiseLuminance: 20)
+        // A layer with neither, and one on a model's mask the photo doesn't have, add nothing.
+        #expect(DetailStrength.layers([a, MaskLayer.new(.linear), c]) == [
+            DetailLayer(noise: 0.5, sharpness: -0.4, amount: 0.5, invert: false), nil, nil])
+        #expect(DetailStrength.layers([c], models: ["subject"]) == [DetailLayer(noise: 0.3, sharpness: 0, amount: 1, invert: false)])
+        let layers = DetailStrength.layers([a, b])
+        func near(_ s: SIMD2<Double>, _ x: Double, _ y: Double) -> Bool { abs(s.x - x) < 1e-12 && abs(s.y - y) < 1e-12 }
+        // Outside the first mask, inside the second (inverted: no weight): the global amounts.
+        #expect(near(DetailStrength.at(d, layers, weights: [0, 1]), 0.2, 0.3))
+        // Inside the first at half its amount; the second, inverted, where its mask is not.
+        #expect(near(DetailStrength.at(d, layers, weights: [1, 1]), 0.45, 0.1))
+        #expect(near(DetailStrength.at(d, layers, weights: [1, 0]), 0.45, 0.9))
+        #expect(near(DetailStrength.at(Detail(sharpenAmount: 90), layers, weights: [0, 0]), 0, 1))
+        #expect(near(DetailStrength.at(Detail(), layers, weights: [1, 1]), 0.25, 0))
+        // The most any pixel may get decides the passes and the margin.
+        let most = DetailStrength.most(Detail(), layers)
+        #expect(most.denoiseLuminance == 25 && most.sharpenAmount == 80 && DetailFilter.margin(most) == 124)
+    }
+
+    @Test("Layered, a pass runs where a layer asks for it, and the picture is as it was where none does")
+    func layered() {
+        let (w, h) = (48, 32)
+        var rng = SystemRandomNumberGenerator()
+        var rgb = [Float](repeating: 0, count: w * h * 3)
+        for i in 0..<(w * h) {
+            let level = 0.2 + 0.5 * Double(i % w) / Double(w)
+            for c in 0..<3 { rgb[3 * i + c] = Float(level + Double.random(in: -0.03...0.03, using: &rng)) }
+        }
+        let noise = DetailNoise(rgb: rgb, width: w, height: h)
+        var layer = MaskLayer.new(.brush)
+        layer.noise = 80
+        layer.sharpness = 50
+        let layers = DetailStrength.layers([layer])
+        // The mask covers the left half.
+        let out = DetailFilter.apply(rgb: rgb, width: w, height: h, Detail(), noise: noise, layers: layers) { [$0 % w < w / 2 ? 1 : 0] }
+        let whole = DetailFilter.apply(
+            rgb: rgb, width: w, height: h, Detail(sharpenAmount: 50, denoiseLuminance: 80), noise: noise)
+        for y in 0..<h {
+            for x in 0..<w {
+                let i = y * w + x
+                let was = SIMD3(Double(rgb[3 * i]), Double(rgb[3 * i + 1]), Double(rgb[3 * i + 2]))
+                let d = out[i] - was
+                if x >= w / 2 {
+                    // No strength: the wavelets' round trip, which is the picture to rounding.
+                    #expect(max(abs(d.x), abs(d.y), abs(d.z)) < 1e-9)
+                }
+            }
+        }
+        // Where the mask is, far from its edge, the luminance is smoothed as the whole picture's would be.
+        func rough(_ p: [SIMD3<Double>], _ xs: Range<Int>) -> Double {
+            var sum = 0.0
+            for y in 4..<(h - 4) { for x in xs { sum += abs(p[y * w + x].y - p[(y + 1) * w + x].y) } }
+            return sum
+        }
+        let before = (0..<(w * h)).map { SIMD3(Double(rgb[3 * $0]), Double(rgb[3 * $0 + 1]), Double(rgb[3 * $0 + 2])) }
+        #expect(rough(out, 2..<8) < rough(before, 2..<8))
+        #expect(abs(rough(out, 2..<8) - rough(whole, 2..<8)) < 0.35 * rough(whole, 2..<8))
+        // No layers and no weights: the plain passes.
+        #expect(DetailFilter.apply(rgb: rgb, width: w, height: h, Detail(denoiseLuminance: 30), noise: noise, layers: [nil]) { _ in [1] }
+            == DetailFilter.apply(rgb: rgb, width: w, height: h, Detail(denoiseLuminance: 30), noise: noise))
+    }
+
     @Test("The margin a tile needs follows the engine's rule")
     func margin() {
         #expect(DetailFilter.margin(Detail()) == 8)

@@ -23,6 +23,10 @@ public final class DevelopKernel {
     private let noMasks: MTLTexture
     /// Bound in the LUT's place when the edit has none.
     private let noLook: MTLTexture
+    /// The mask layers' own curves (`MaskTextures.layerCurves`, 16 KB a layer), kept while they don't change; a
+    /// single zero when no layer has a curve.
+    private var layerCurvesBuffer: MTLBuffer?
+    private var layerCurves: [Float] = []
 
     public init(gpu: GPU) throws {
         pipeline = try gpu.pipeline("develop_image")
@@ -53,6 +57,16 @@ public final class DevelopKernel {
         return lutBuffer
     }
 
+    private func curves(for layers: [Float]?) -> MTLBuffer? {
+        let floats: [Float] = layers ?? [Float(0)]
+        if let layerCurvesBuffer, floats == layerCurves { return layerCurvesBuffer }
+        layerCurvesBuffer = floats.withUnsafeBytes {
+            device.makeBuffer(bytes: $0.baseAddress!, length: $0.count, options: .storageModeShared)
+        }
+        layerCurves = floats
+        return layerCurvesBuffer
+    }
+
     private func mono(for table: [Float]) -> MTLBuffer? {
         let floats = table.isEmpty ? [Float(0)] : table
         if let monoBuffer, floats == monoTable { return monoBuffer }
@@ -80,6 +94,7 @@ public final class DevelopKernel {
         look: (lut: LookLut, table: LookTable)? = nil
     ) {
         guard let lut = lut(for: parameters.curve), let mono = mono(for: parameters.monoTable),
+              let layerCurves = curves(for: masks?.textures.layerCurves),
               let encoder = commands.makeComputeCommandEncoder()
         else { return }
         var uniforms = DevelopUniforms(parameters)
@@ -113,10 +128,11 @@ public final class DevelopKernel {
         encoder.setBuffer(lut, offset: 0, index: 1)
         encoder.setBuffer(mono, offset: 0, index: 2)
         var maskUniforms = masks.map { $0.textures.uniforms(origin: $0.origin, frame: $0.size) } ?? [Float](repeating: 0, count: 32)
-        var layerUniforms = masks?.textures.layerUniforms ?? [SIMD4<Float>](repeating: .zero, count: 6)
+        var layerUniforms = masks?.textures.layerUniforms ?? [SIMD4<Float>](repeating: .zero, count: MaskTextures.layerStride)
         encoder.setTexture(masks?.textures.texture ?? noMasks, index: 6)
         encoder.setBytes(&maskUniforms, length: maskUniforms.count * 4, index: 3)
         encoder.setBytes(&layerUniforms, length: layerUniforms.count * 16, index: 4)
+        encoder.setBuffer(layerCurves, offset: 0, index: 6)
         var lookUniforms = look.map { LookUniforms($0.lut, $0.table.lut) } ?? LookUniforms()
         encoder.setTexture(look?.table.texture ?? noLook, index: 7)
         encoder.setBytes(&lookUniforms, length: MemoryLayout<LookUniforms>.stride, index: 5)

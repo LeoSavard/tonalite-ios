@@ -2,9 +2,10 @@
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
 // Sharpening and noise reduction, on the GPU. Reference: Sources/Develop/Detail.swift (`DetailFilter`), which
 // describes each step; keep the two identical. Ported from Tonalité's WGSL (tonality-editor, shaders/detail/
-// to_opponent.wgsl, atrous_blur.wgsl, shrink.wgsl, from_opponent.wgsl, rl_*.wgsl and sharpen_apply.wgsl, the
-// owner's Apache-2.0 work). Each pass works on one tile of the picture with a margin around it (DetailKernel): the
-// tile's texel (x, y) is the picture's (origin + x − margin, origin + y − margin), clamped to the picture.
+// to_opponent.wgsl, atrous_blur.wgsl, shrink.wgsl, from_opponent.wgsl, rl_*.wgsl, sharpen_apply.wgsl and
+// strength.wgsl, the owner's Apache-2.0 work). Each pass works on one tile of the picture with a margin around it
+// (DetailKernel): the tile's texel (x, y) is the picture's (origin + x − margin, origin + y − margin), clamped to the
+// picture.
 
 #include <metal_stdlib>
 using namespace metal;
@@ -85,20 +86,58 @@ kernel void detail_atrous(
 
 static inline float softThreshold(float v, float t) { return sign(v) * max(abs(v) - t, 0.0f); }
 
+// Detail per layer (`DetailStrength`; Tonalité's shaders/detail/strength.wgsl): each mask layer's noise reduction and
+// sharpening, added to the global amounts where its mask is.
+struct DetailLayers {
+    float4 layers[8];  // per mask layer: noise reduction and sharpening to add (−1…1), its amount (0…1), 1 inverted
+    float4 frame;      // where the picture's first pixel sits in the frame the masks cover (x, y), the frame's size
+    float4 base;       // the global noise reduction and sharpening (0…1), how many layers; unused
+};
+
+// The tile's strengths (`DetailStrength.at`): the luminance's noise reduction in red and the sharpening in green,
+// 0…1, the masks read where the develop reads them. `offset`: the tile's first texel in the picture; `picture`: the
+// picture's size.
+kernel void detail_strength(
+    texture2d_array<float, access::sample> masks [[texture(0)]],
+    texture2d<float, access::write> dst [[texture(1)]],
+    constant DetailLayers &L [[buffer(0)]],
+    constant int2 &offset [[buffer(1)]],
+    constant int2 &picture [[buffer(2)]],
+    uint2 gid [[thread_position_in_grid]])
+{
+    if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) { return; }
+    constexpr sampler maskSampler(filter::linear, address::clamp_to_edge, coord::normalized);
+    const int2 p = clampTo(int2(gid) + offset, picture);
+    const float2 uv = (float2(p) + 0.5f + L.frame.xy) / L.frame.zw;
+    float2 s = L.base.xy;
+    const uint count = min(min(uint(L.base.z), 8u), uint(masks.get_array_size()));
+    for (uint i = 0; i < count; i++) {
+        const float4 l = L.layers[i];
+        if (l.z <= 0.0f) { continue; }
+        float w = clamp(masks.sample(maskSampler, uv, i, level(0)).r, 0.0f, 1.0f);
+        if (l.w > 0.5f) { w = 1.0f - w; }
+        s += w * l.z * l.xy;
+    }
+    dst.write(float4(clamp(s, float2(0.0f), float2(1.0f)), 0.0f, 1.0f), gid);
+}
+
 // One band's details (fine − coarse), soft-thresholded (`thresholds.x` for the luminance, `.y` for the two chroma
-// channels), added to the details kept so far (none yet when `thresholds.z` is 1: the first band).
+// channels), added to the details kept so far (none yet when `thresholds.z` is 1: the first band). With
+// `thresholds.w` at 1 the luminance's threshold is the one at full strength, scaled at each pixel by the strengths'
+// red (`detail_strength`).
 kernel void detail_shrink(
     texture2d<float, access::read> fine [[texture(0)]],
     texture2d<float, access::read> coarse [[texture(1)]],
     texture2d<float, access::read> accIn [[texture(2)]],
     texture2d<float, access::write> accOut [[texture(3)]],
+    texture2d<float, access::read> strength [[texture(4)]],
     constant float4 &thresholds [[buffer(0)]],
     uint2 gid [[thread_position_in_grid]])
 {
     if (gid.x >= accOut.get_width() || gid.y >= accOut.get_height()) { return; }
     const float3 d = fine.read(gid).rgb - coarse.read(gid).rgb;
-    const float3 kept = float3(
-        softThreshold(d.x, thresholds.x), softThreshold(d.y, thresholds.y), softThreshold(d.z, thresholds.y));
+    const float luma = thresholds.w > 0.5f ? thresholds.x * strength.read(gid).r : thresholds.x;
+    const float3 kept = float3(softThreshold(d.x, luma), softThreshold(d.y, thresholds.y), softThreshold(d.z, thresholds.y));
     const float3 before = thresholds.z > 0.5f ? float3(0.0f) : accIn.read(gid).rgb;
     accOut.write(float4(before + kept, 1.0f), gid);
 }
@@ -199,7 +238,8 @@ kernel void detail_update(
 
 // The tile's inner part into the picture: each pixel's colour scaled so its luminance moves `p.amount` of the way
 // from the observed to the sharpened estimate (hue untouched). `origin` is where the tile's inner part starts in the
-// picture, `margin` the tile's border.
+// picture, `margin` the tile's border. An amount below 0: the amount at each pixel is the strengths' green
+// (`detail_strength`).
 struct DetailApply {
     float amount;
     int margin;
@@ -211,6 +251,7 @@ kernel void detail_apply(
     texture2d<float, access::read> observed [[texture(1)]],
     texture2d<float, access::read> estimate [[texture(2)]],
     texture2d<float, access::write> dst [[texture(3)]],
+    texture2d<float, access::read> strength [[texture(4)]],
     constant DetailApply &p [[buffer(0)]],
     uint2 gid [[thread_position_in_grid]])
 {
@@ -219,10 +260,11 @@ kernel void detail_apply(
     const uint2 t = uint2(int2(gid) + p.margin);
     if (t.x >= rgb.get_width() || t.y >= rgb.get_height()) { return; }
     float3 c = rgb.read(t).rgb;
-    if (p.amount > 0.0f) {
+    const float amount = p.amount < 0.0f ? strength.read(t).g : p.amount;
+    if (amount > 0.0f) {
         const float y = observed.read(t).r;
         const float e = max(estimate.read(t).r, 0.0f);
-        const float target = y + (e - y) * p.amount;
+        const float target = y + (e - y) * amount;
         const float k = y > 1e-6f ? target / y : 1.0f;
         c *= k;
     }

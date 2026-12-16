@@ -127,6 +127,7 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
     public var modelMasks: [String: MTLTexture] = [:] {
         didSet {
             masks = nil
+            detailedFor = nil
             developedFor = nil
             view?.requestDraw()
         }
@@ -172,6 +173,13 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
         var detail: Detail
         var noise: DetailNoise?
         var spots: [Spot]
+        /// With mask layers that have a Detail of their own: what each adds, the masks' shapes, the lens correction
+        /// they go through, the white balance a colour range judges under, and where the image sits in the frame.
+        var layers: [DetailLayer?] = []
+        var shapes: [MaskLayer] = []
+        var lens: LensModel.Params?
+        var whiteBalance: Matrix3?
+        var origin = SIMD2<Float>.zero
     }
     /// The photo with the edit's retouch spots (`RetouchKernel`), the image's size: what every pass after reads
     /// when there are spots; kept while they and the tile's place hold.
@@ -188,8 +196,7 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
     private var fringed: MTLTexture?
     private var lensedFor: LensKey?
     private struct LensKey: Equatable {
-        var detail: Detail?
-        var noise: DetailNoise?
+        var detail: DetailKey?
         var spots: [Spot]
         var lens: Lens?
         var defringe: Defringe?
@@ -402,20 +409,62 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
     }
 
     /// What the develop reads for `recipe` after `source` (the photo, with its spots): the photo after Sharpening
-    /// and noise when the edit asks for them (the screen's picture denoised only, the loupe's tile both), else
-    /// `source` itself.
+    /// and noise when the edit, or a mask layer's own Detail, asks for them (the screen's picture denoised only, the
+    /// loupe's tile both), else `source` itself. A layer's sharpness and noise reduction are added to the edit's
+    /// where its mask is (`DetailStrength`): the masks are the develop's, read at the same place in this frame,
+    /// before the lens correction moves it, as on the web.
     private func detailSource(for recipe: EditRecipe, from source: MTLTexture, commands: MTLCommandBuffer) -> MTLTexture? {
-        guard let image, var detail = recipe.detail else { return source }
-        if partOf == nil { detail.sharpenAmount = 0 }
-        if detail.denoises, noise == nil {
+        guard let image else { return source }
+        let whole = partOf?.whole ?? self
+        var layers = DetailStrength.layers(recipe.masks, models: Set(whole.modelMasks.keys))
+        var detail = recipe.detail ?? Detail()
+        func without(_ part: WritableKeyPath<DetailLayer, Double>) {
+            layers = layers.map { layer in
+                guard var l = layer else { return nil }
+                l[keyPath: part] = 0
+                return l.noise == 0 && l.sharpness == 0 ? nil : l
+            }
+        }
+        if partOf == nil {
+            detail.sharpenAmount = 0
+            without(\.sharpness)
+        }
+        if DetailStrength.most(detail, layers).denoises, noise == nil {
             measureNoise(of: image)
             detail.denoiseLuminance = 0
             detail.denoiseChroma = 0
+            without(\.noise)
         }
-        guard !detail.isNoop, let detailed = detailedTexture(like: image) else { return source }
-        let key = DetailKey(detail: detail, noise: noise, spots: recipe.spots)
+        guard !DetailStrength.most(detail, layers).isNoop, let detailed = detailedTexture(like: image) else { return source }
+        var key = DetailKey(detail: detail, noise: noise, spots: recipe.spots)
+        let layered = layers.contains { $0 != nil }
+        if layered {
+            key.layers = layers
+            key.shapes = recipe.masks.map { m in
+                var shape = MaskLayer(mask: m.mask)
+                (shape.gradient, shape.color, shape.strokes) = (m.gradient, m.color, m.strokes)
+                return shape
+            }
+            key.lens = whole.maskLens(for: recipe)
+            if recipe.masks.contains(where: { $0.mask == MaskLayer.colorKind }) {
+                key.whiteBalance = ChromaticAdaptation.rebalance(
+                    in: .rec2020, asShot: asShot, target: recipe.whiteBalance?.chromaticity ?? asShot)
+            }
+            // Where this image's first pixel sits in the frame the masks cover: a loupe's tile, less its margin.
+            if let partOf { key.origin = partOf.origin - SIMD2(Float(output?.origin.x ?? 0), Float(output?.origin.y ?? 0)) }
+        }
         if detailedFor == key { return detailed }
-        guard detailKernel.encode(into: commands, source: source, destination: detailed, detail: detail, noise: noise)
+        var masks: DetailMasks?
+        if layered {
+            // Without the masks (no memory for them) the layers add nothing, and the edit's own amounts stay.
+            masks = whole.detailMaskTexture(for: recipe, whiteBalance: key.whiteBalance, commands: commands).map {
+                DetailMasks(
+                    texture: $0, layers: layers, origin: key.origin,
+                    frame: partOf?.frame ?? SIMD2(Float(image.width), Float(image.height)))
+            }
+        }
+        guard detailKernel.encode(
+            into: commands, source: source, destination: detailed, detail: detail, noise: noise, masks: masks)
         else { return source }
         detailedFor = key
         sourceMade += 1
@@ -442,8 +491,8 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
         guard effective != nil || defringe != nil else { return source }
         guard let lensed = sized(&lensed, size, "lensed") else { return source }
         let key = LensKey(
-            detail: source === detailed ? detailedFor?.detail : nil, noise: source === detailed ? detailedFor?.noise : nil,
-            spots: recipe.spots, lens: recipe.lens, defringe: defringe, profile: lensProfile)
+            detail: source === detailed ? detailedFor : nil, spots: recipe.spots, lens: recipe.lens, defringe: defringe,
+            profile: lensProfile)
         let result: MTLTexture
         if defringe != nil, effective != nil {
             guard let fringed = sized(&fringed, size, "defringed") else { return source }
@@ -642,6 +691,24 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
         commands.addCompletedHandler { [weak self] b in
             if b.status != .completed { Task { @MainActor in self?.masks = nil } }
         }
+        return texture
+    }
+
+    /// The layers' masks as Sharpening and noise read them (`detailSource`), over the whole photo: the develop's own
+    /// (`maskTexture`, through the lens correction), which are in the develop's frame and read at the same place in
+    /// the frame before the lens. With a colour range among the layers the develop's masks can't be had yet (a colour
+    /// range judges the frame after Sharpening and noise): they are made here, the colour range judging the photo
+    /// before them, under `whiteBalance`.
+    func detailMaskTexture(for recipe: EditRecipe, whiteBalance: Matrix3?, commands: MTLCommandBuffer) -> MTLTexture? {
+        guard let image else { return nil }
+        guard let whiteBalance else {
+            return maskTexture(for: recipe, whiteBalance: .identity, lensed: true, commands: commands)
+        }
+        let texture = maskKernel.encode(
+            into: commands, layers: recipe.masks, frame: SIMD2(image.width, image.height),
+            source: retouchSource(for: recipe, commands: commands) ?? image, whiteBalance: whiteBalance, models: modelMasks,
+            lens: maskLens(for: recipe))
+        texture?.label = "masks, for detail"
         return texture
     }
 

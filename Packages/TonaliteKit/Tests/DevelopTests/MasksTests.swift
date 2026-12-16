@@ -167,6 +167,106 @@ struct MasksTests {
         #expect(close(Develop.apply(c, p2, masks: m2.mix([1])), Develop.apply(c, g), 1e-9))
     }
 
+    @Test("A layer's curve comes after the global curve where its mask is, by its weight")
+    func layerCurve() {
+        for raw in [true, false] {
+            var r = EditRecipe()
+            r.curve = [CurvePoint(0, 0), CurvePoint(0.4, 0.5), CurvePoint(1, 1)]
+            var layer = MaskLayer.new(.brush)
+            layer.curve = [CurvePoint(0, 0), CurvePoint(0.5, 0.35), CurvePoint(1, 1)]
+            r.masks = [layer]
+            let (p, masks) = parameters(r, raw: raw)
+            #expect(masks.layers[0]?.curve?.count == Tone.lutSize)
+            let lut = Tone.curveLUT(layer.curve)
+            let c = RGB(0.2, 0.2, 0.2)
+            // The global curve's value, encoded, then the layer's curve on it: a grey shows the composition.
+            let before = Tone.encode(Develop.apply(c, p).y)
+            let full = Tone.encode(Develop.apply(c, p, masks: masks.mix([1])).y)
+            let half = Tone.encode(Develop.apply(c, p, masks: masks.mix([0.5])).y)
+            #expect(abs(full - Tone.sample(lut, before)) < 1e-6, "\(raw ? "RAW" : "developed"): \(full)")
+            #expect(abs(half - (before + 0.5 * (Tone.sample(lut, before) - before))) < 1e-6)
+            #expect(close(Develop.apply(c, p, masks: masks.mix([0])), Develop.apply(c, p)))
+            // The ends alone are no curve.
+            r.masks[0].curve = CurvePoint.identity
+            #expect(!r.masks[0].hasCurve && parameters(r, raw: raw).1.layers[0]?.curve == nil)
+        }
+    }
+
+    @Test("Two layers' curves each add what they move the same value by")
+    func layerCurvesAdd() {
+        var r = EditRecipe()
+        var a = MaskLayer.new(.brush), b = MaskLayer.new(.brush)
+        a.curve = [CurvePoint(0, 0), CurvePoint(0.5, 0.4), CurvePoint(1, 1)]
+        b.curve = [CurvePoint(0, 0.1), CurvePoint(1, 1)]
+        r.masks = [a, b]
+        let (p, masks) = parameters(r, raw: false)
+        let c = RGB(0.2, 0.2, 0.2)
+        let e = Tone.encode(Develop.apply(c, p).y)
+        let moved = (Tone.sample(Tone.curveLUT(a.curve), e) - e) + 0.5 * (Tone.sample(Tone.curveLUT(b.curve), e) - e)
+        #expect(abs(Tone.encode(Develop.apply(c, p, masks: masks.mix([1, 0.5])).y) - (e + moved)) < 1e-6)
+    }
+
+    @Test("Highlights and Shadows are a layer's curve's points at 75 % and 25 %, as the web's sliders")
+    func highlightsAndShadows() {
+        var layer = MaskLayer.new(.brush)
+        #expect(layer.highlights == 0 && layer.shadows == 0 && !layer.adjusts)
+        layer.highlights = -40
+        #expect(layer.curve == [CurvePoint(0, 0), CurvePoint(0.75, 0.69), CurvePoint(1, 1)])
+        layer.shadows = 100
+        #expect(layer.curve == [CurvePoint(0, 0), CurvePoint(0.25, 0.4), CurvePoint(0.75, 0.69), CurvePoint(1, 1)])
+        #expect(layer.highlights == -40 && layer.shadows == 100 && layer.hasCurve && layer.adjusts)
+        // A point of the curve's own stays where it is; the sliders back at 0 leave it alone.
+        layer.curve.insert(CurvePoint(0.5, 0.55), at: 2)
+        layer.highlights = 0
+        layer.shadows = 0
+        #expect(layer.curve == [CurvePoint(0, 0), CurvePoint(0.5, 0.55), CurvePoint(1, 1)])
+        // Back at nothing, the curve is none at all.
+        var plain = MaskLayer.new(.brush)
+        plain.shadows = 30
+        plain.shadows = 0
+        #expect(plain.curve.isEmpty)
+        // Highlights down darkens a bright grey where the mask is.
+        var r = EditRecipe()
+        var down = MaskLayer.new(.brush)
+        down.highlights = -100
+        r.masks = [down]
+        let (p, masks) = parameters(r, raw: false)
+        let bright = RGB(repeating: Tone.decode(0.75))
+        #expect(abs(Tone.encode(Develop.apply(bright, p, masks: masks.mix([1])).y) - 0.6) < 1e-6)
+    }
+
+    @Test("A layer's mixer is added to the global mixer's bands, where the global mixer acts")
+    func layerMixer() {
+        for raw in [true, false] {
+            var r = EditRecipe()
+            r.mixer.bands[1] = MixerBand(hue: 10, saturation: 20, luminance: 0)
+            var layer = MaskLayer.new(.brush)
+            layer.mixer.bands[1] = MixerBand(hue: -30, saturation: 40, luminance: 10)
+            layer.mixer.bands[5] = MixerBand(hue: 0, saturation: -50, luminance: 0)
+            r.masks = [layer]
+            let (p, masks) = parameters(r, raw: raw)
+            var sum = EditRecipe()
+            sum.mixer.bands[1] = MixerBand(hue: -20, saturation: 60, luminance: 10)
+            sum.mixer.bands[5] = MixerBand(hue: 0, saturation: -50, luminance: 0)
+            var half = EditRecipe()
+            half.mixer.bands[1] = MixerBand(hue: -5, saturation: 40, luminance: 5)
+            half.mixer.bands[5] = MixerBand(hue: 0, saturation: -25, luminance: 0)
+            for c in [RGB(0.6, 0.3, 0.1), RGB(0.05, 0.2, 0.4)] {
+                #expect(close(Develop.apply(c, p, masks: masks.mix([1])), Develop.apply(c, parameters(sum, raw: raw).0)))
+                #expect(close(Develop.apply(c, p, masks: masks.mix([0.5])), Develop.apply(c, parameters(half, raw: raw).0)))
+                #expect(close(Develop.apply(c, p, masks: masks.mix([0])), Develop.apply(c, p)))
+            }
+            // Without a global mixer the layer's turns the mixer on where it is.
+            r.mixer = Mixer()
+            let (q, alone) = parameters(r, raw: raw)
+            var only = EditRecipe()
+            only.mixer = layer.mixer
+            let c = RGB(0.6, 0.3, 0.1)
+            #expect(!q.mixerOn && close(Develop.apply(c, q, masks: alone.mix([1])), Develop.apply(c, parameters(only, raw: raw).0)))
+            #expect(!close(Develop.apply(c, q, masks: alone.mix([1])), Develop.apply(c, q), 1e-4))
+        }
+    }
+
     @Test("Uniformity pulls a colour range's hues toward its centre, lightness kept")
     func uniformity() {
         var r = EditRecipe()

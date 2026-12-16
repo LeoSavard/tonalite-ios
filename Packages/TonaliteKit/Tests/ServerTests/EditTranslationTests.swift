@@ -94,35 +94,55 @@ private let serversEdit = """
 }
 
 @Test func maskLayersGoBothWaysAndKeepWhatThePhoneDoesntRender() throws {
-    // The server's: a gradient with a curve the phone doesn't render, a brush with a stroke, a colour range.
+    // The server's: a gradient with a curve and an edge (which the phone doesn't render), a brush with a stroke, a
+    // mixer and its own detail, a colour range.
     let e = try ServerEdit.decoded(Data("""
     {"processVersion":12,"masks":[
      {"mask":"gradient","invert":false,"amount":80,"exposure":-1,"contrast":0,"saturation":0,"temperature":20,"tint":0,
-      "gradient":{"kind":"radial","centre":[0.4,0.6],"axes":[0.3,0.2],"angle":15,"feather":40},"curve":[[0,0],[0.5,0.6],[1,1]]},
+      "gradient":{"kind":"radial","centre":[0.4,0.6],"axes":[0.3,0.2],"angle":15,"feather":40},"curve":[[0,0],[0.5,0.6],[1,1]],
+      "edge":{"width":0,"feather":12,"shift":-5}},
      {"mask":"brush","invert":true,"amount":100,"exposure":0.5,"contrast":10,"saturation":0,"temperature":0,"tint":0,"whites":-20,
+      "sharpness":40,"noise":-25,"mixer":{"red":{"hue":10,"saturation":-20,"luminance":5},"blue":{"hue":0,"saturation":30,"luminance":0}},
       "strokes":[{"erase":false,"radius":0.03,"feather":0.5,"flow":1,"points":[[0.1,0.1],[0.2,0.15]]}]},
      {"mask":"color","invert":false,"amount":100,"exposure":0,"contrast":0,"saturation":-30,"temperature":0,"tint":0,
       "color":{"hue":40,"width":30,"saturation":[10,50],"feather":8,"uniformityHue":50}}]}
     """.utf8))
-    #expect(e.missing == ["Mask curve"])
+    #expect(e.missing == ["Mask edge"])
     let r = e.recipe
     #expect(r.masks.count == 3)
+    // A layer's curve, mixer and detail are read.
+    #expect(r.masks[0].curve == [CurvePoint(0, 0), CurvePoint(0.5, 0.6), CurvePoint(1, 1)])
+    #expect(r.masks[1].sharpness == 40 && r.masks[1].noise == -25)
+    #expect(r.masks[1].mixer.bands[0] == MixerBand(hue: 10, saturation: -20, luminance: 5))
+    #expect(r.masks[1].mixer.bands[5] == MixerBand(hue: 0, saturation: 30, luminance: 0))
     #expect(r.masks[0].gradient == .radial(centre: [0.4, 0.6], axes: [0.3, 0.2], angle: 15, feather: 40))
     #expect(r.masks[0].amount == 80 && r.masks[0].temperature == 20)
     #expect(r.masks[1].invert && r.masks[1].whites == -20 && r.masks[1].strokes.first?.points == [[0.1, 0.1], [0.2, 0.15]])
     #expect(r.masks[2].color?.hue == 40 && r.masks[2].color?.uniformityHue == 50 && r.masks[2].saturation == -30)
-    // Written back over it: the curve is kept, a field at its default left out, and the recipe reads back the same.
+    // Written back over it: the edge is kept, a field at its default left out, and the recipe reads back the same.
     var changed = r
     changed.masks[0].exposure = -0.5
+    changed.masks[0].highlights = -40
     changed.masks[1].whites = 0
+    changed.masks[1].noise = 0
+    changed.masks[2].sharpness = 15
     let back = ServerEdit(changed, over: e)
     let layers = back.tree["masks"]?.array ?? []
-    #expect(layers[0]["curve"] != nil && layers[0]["exposure"] == .number(-0.5))
-    #expect(layers[1]["whites"] == nil)
+    #expect(layers[0]["edge"] != nil && layers[0]["exposure"] == .number(-0.5))
+    #expect(layers[0]["curve"] == .array([[0, 0], [0.5, 0.6], [0.75, 0.69], [1, 1]].map { .array($0.map { .number($0) }) }))
+    #expect(layers[1]["whites"] == nil && layers[1]["noise"] == nil && layers[1]["sharpness"] == .number(40))
+    #expect(layers[1]["mixer"]?["red"]?["saturation"] == .number(-20) && layers[1]["mixer"]?["green"]?["hue"] == .number(0))
+    #expect(layers[2]["sharpness"] == .number(15) && layers[2]["mixer"] == nil && layers[2]["curve"] == nil)
     #expect(try ServerEdit.decoded(back.json()).recipe.masks == changed.masks)
-    // The gradient removed: the brush, now first, doesn't take the gradient's curve, and nothing is missing.
+    // A curve and a mixer back at nothing are left out, as the server leaves them.
+    var cleared = changed
+    cleared.masks[0].curve = []
+    cleared.masks[1].mixer = Mixer()
+    let plain = ServerEdit(cleared, over: back).tree["masks"]?.array ?? []
+    #expect(plain[0]["curve"] == nil && plain[1]["mixer"] == nil)
+    // The gradient removed: the brush, now first, doesn't take the gradient's edge, and nothing is missing.
     changed.masks.removeFirst()
-    #expect(ServerEdit(changed, over: back).tree["masks"]?.array?.first?["curve"] == nil)
+    #expect(ServerEdit(changed, over: back).tree["masks"]?.array?.first?["edge"] == nil)
     #expect(ServerEdit(changed, over: back).missing.isEmpty)
     // Of two gradients, the first removed: the second keeps its own stored fields, not the first's.
     var two = r
@@ -130,12 +150,12 @@ private let serversEdit = """
     two.masks[1].exposure = 1
     var stored = ServerEdit(two).tree
     stored["masks"] = .array([
-        .object((stored["masks"]?.array?[0].object ?? [:]).merging(["curve": .array([.array([.number(0), .number(0)]), .array([.number(1), .number(0.9)])])]) { $1 }),
+        .object((stored["masks"]?.array?[0].object ?? [:]).merging(["edge": .object(["feather": .number(10)])]) { $1 }),
         stored["masks"]?.array?[1] ?? .null,
     ])
     let twoStored = ServerEdit(tree: stored)
     two.masks.removeFirst()
-    #expect(ServerEdit(two, over: twoStored).tree["masks"]?.array?.first?["curve"] == nil)
+    #expect(ServerEdit(two, over: twoStored).tree["masks"]?.array?.first?["edge"] == nil)
     // No layers: no field.
     #expect(ServerEdit(EditRecipe(), over: e).tree["masks"] == nil)
 }
@@ -235,8 +255,8 @@ private let serversEdit = """
      "masks":[{"mask":"clothes","exposure":-1},{"mask":"subject","exposure":1,"edge":{"refine":true}},
               {"mask":"color","color":{"hue":200,"within":"skin"},"sharpness":20}]}
     """.utf8))
-    // The phone renders a subject's layer now: only the server's own models are missing.
-    #expect(e.missing == ["Lens blur", "Haze", "Masks from models", "Mask edge", "Mask detail", "Film stock", "Halation"])
+    // The phone renders a subject's layer now: only the server's own models are missing; a layer's detail renders too.
+    #expect(e.missing == ["Lens blur", "Haze", "Masks from models", "Mask edge", "Film stock", "Halation"])
     let out = e.without(Set(e.missing))
     #expect(out.missing.isEmpty)
     #expect(out.tree["exposure"] == e.tree["exposure"])
@@ -245,5 +265,5 @@ private let serversEdit = """
     #expect(layers.map { $0["mask"]?.string } == ["subject", "color"])
     #expect(layers[1]["color"]?["hue"] == .number(200) && layers[1]["color"]?["within"] == nil)
     // Only what is named goes.
-    #expect(e.without(["Haze"]).missing == ["Lens blur", "Masks from models", "Mask edge", "Mask detail", "Film stock", "Halation"])
+    #expect(e.without(["Haze"]).missing == ["Lens blur", "Masks from models", "Mask edge", "Film stock", "Halation"])
 }

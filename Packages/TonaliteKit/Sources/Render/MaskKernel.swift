@@ -23,14 +23,21 @@ public struct MaskTextures {
         self.parameters = parameters
     }
 
+    /// The float4s of one layer's uniforms (`MaskLayerUniforms` in Develop.metal).
+    static let layerStride = 15
+
     /// The layers' uniforms (`MaskLayerUniforms` in Develop.metal), eight slots.
     var layerUniforms: [SIMD4<Float>] {
         var out: [SIMD4<Float>] = []
         for i in 0..<MaskLayer.maxLayers {
             guard i < parameters.layers.count, let l = parameters.layers[i] else {
                 // A layer this version doesn't render: no amount, so it weighs nothing.
-                out += [SIMD4(1, 1, 1, 0), .zero, .zero, .zero, .zero, .zero]
+                out += [SIMD4(1, 1, 1, 0)] + [SIMD4<Float>](repeating: .zero, count: Self.layerStride - 1)
                 continue
+            }
+            let bands: [SIMD4<Float>] = (0..<8).map { b in
+                guard let m = l.mixer, b < m.count else { return .zero }
+                return SIMD4(Float(m[b].x), Float(m[b].y), Float(m[b].z), 0)
             }
             out += [
                 SIMD4(Float(l.cone.x), Float(l.cone.y), Float(l.cone.z), Float(l.ev)),
@@ -39,7 +46,25 @@ public struct MaskTextures {
                 SIMD4(0, Float(l.shoulderWhite), 0, 0),
                 SIMD4(Float(l.levelsBlack), Float(l.levelsWhite), Float(l.knee), 0),
                 SIMD4(l.uniformity),
-            ]
+                SIMD4(l.curve != nil ? 1 : 0, l.mixer != nil ? 1 : 0, 0, 0),
+            ] + bands
+        }
+        return out
+    }
+
+    /// The layers' own curves (`layerCurves` in Develop.metal): a row of `Tone.lutSize` entries a layer, up to the
+    /// last layer with a curve; nil when none has one.
+    var layerCurves: [Float]? {
+        let layers = parameters.layers.prefix(MaskLayer.maxLayers)
+        guard let last = layers.lastIndex(where: { $0?.curve != nil }) else { return nil }
+        var out: [Float] = []
+        out.reserveCapacity((last + 1) * Tone.lutSize)
+        for layer in layers.prefix(last + 1) {
+            if let curve = layer?.curve, curve.count == Tone.lutSize {
+                out += curve.map { Float($0) }
+            } else {
+                out += [Float](repeating: 0, count: Tone.lutSize)
+            }
         }
         return out
     }

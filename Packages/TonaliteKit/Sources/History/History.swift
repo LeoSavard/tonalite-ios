@@ -421,12 +421,18 @@ func maskDifferences(from: [MaskLayer], to: [MaskLayer]) -> [Setting.Difference]
         ("amount", \.amount, { "\(plain($0)) %" }),
         ("exposure", \.exposure, { "\(signed($0, decimals: 2)) EV" }),
         ("contrast", \.contrast, { signed($0, decimals: 0) }),
+        ("highlights", \.highlights, { signed($0, decimals: 0) }),
+        ("shadows", \.shadows, { signed($0, decimals: 0) }),
         ("whites", \.whites, { signed($0, decimals: 0) }),
         ("blacks", \.blacks, { signed($0, decimals: 0) }),
         ("saturation", \.saturation, { signed($0, decimals: 0) }),
         ("temperature", \.temperature, { signed($0, decimals: 0) }),
         ("tint", \.tint, { signed($0, decimals: 0) }),
+        ("sharpness", \.sharpness, { signed($0, decimals: 0) }),
+        ("noise reduction", \.noise, { signed($0, decimals: 0) }),
     ]
+    // A layer's curve less Highlights' and Shadows' points, which have their own words (the web's `layerCurve`).
+    func ownCurve(_ m: MaskLayer) -> [CurvePoint] { m.curve.filter { !MaskLayer.isAnchor($0.x) } }
     var out: [Setting.Difference] = []
     for (i, m) in to.enumerated() {
         guard i < from.count, from[i].mask == m.mask else {
@@ -438,6 +444,8 @@ func maskDifferences(from: [MaskLayer], to: [MaskLayer]) -> [Setting.Difference]
         for (label, get, show) in controls where abs(get(was) - get(m)) > 1e-9 {
             out.append(Setting.Difference(setting: "masks", text: "\(name(m)) \(label) \(show(get(m)))"))
         }
+        if ownCurve(was) != ownCurve(m) { out.append(Setting.Difference(setting: "masks", text: "\(name(m)) curve edited")) }
+        if was.mixer != m.mixer { out.append(Setting.Difference(setting: "masks", text: "\(name(m)) colour mixer")) }
         if was.gradient != m.gradient { out.append(Setting.Difference(setting: "masks", text: "\(name(m)) shape moved")) }
         if was.color != m.color { out.append(Setting.Difference(setting: "masks", text: "\(name(m)) colours adjusted")) }
         if m.strokes.count > was.strokes.count {

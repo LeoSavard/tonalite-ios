@@ -293,6 +293,45 @@ struct RenderTests {
         }
     }
 
+    @Test("Masks: a layer's curve, colour mixer and Detail match the reference", arguments: [
+        EvidenceCatalog.masksTone, EvidenceCatalog.masksToneFile,
+    ])
+    func masksTone(evidenceCase: EvidenceCase) throws {
+        let gpu = try GPU()
+        let develop = try DevelopKernel(gpu: gpu)
+        let detail = try DetailKernel(gpu: gpu)
+        let maskKernel = try MaskKernel(gpu: gpu)
+        let width = evidenceCase.width!
+        let raw = evidenceCase.name == EvidenceCatalog.masksTone.name
+        let recipe = raw ? EvidenceCatalog.masksToneRecipe : EvidenceCatalog.masksToneFileRecipe
+        let parameters = raw ? EvidenceCatalog.masksToneRAW : EvidenceCatalog.masksToneFileParameters
+        let layers = raw ? EvidenceCatalog.masksToneLayers : EvidenceCatalog.masksToneFileLayers
+        try run(evidenceCase) { input in
+            let scene = EvidenceCatalog.masksToneScene(input, width: width)
+            // The detail pass into a texture of its own, which the develop then reads.
+            let d = MTLTextureDescriptor.texture2DDescriptor(
+                pixelFormat: .rgba32Float, width: width, height: scene.count / 3 / width, mipmapped: false)
+            d.usage = [.shaderRead, .shaderWrite]
+            d.storageMode = .private
+            let detailed = try #require(gpu.device.makeTexture(descriptor: d))
+            return try Self.throughTextures(gpu, scene, width: width) { commands, source, destination in
+                let frame = SIMD2(source.width, source.height)
+                guard let texture = maskKernel.encode(
+                    into: commands, layers: recipe.masks, frame: frame, source: source, whiteBalance: parameters.whiteBalance)
+                else { Issue.record("no masks"); return }
+                let noise = detail.noise(of: source, queue: gpu.queue)
+                #expect(noise != nil)
+                #expect(detail.encode(
+                    into: commands, source: source, destination: detailed, detail: recipe.detail ?? Detail(), noise: noise,
+                    masks: DetailMasks(
+                        texture: texture, layers: DetailStrength.layers(recipe.masks), origin: .zero, frame: SIMD2<Float>(frame))))
+                develop.encode(
+                    into: commands, source: detailed, destination: destination, parameters: parameters,
+                    masks: (MaskTextures(texture: texture, parameters: layers), .zero, SIMD2<Float>(frame)))
+            }
+        }
+    }
+
     @Test("Masks: a layer on a model's mask, read from a mask of another size, matches the reference")
     func masksModel() throws {
         let gpu = try GPU()
