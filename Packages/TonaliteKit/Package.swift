@@ -82,6 +82,8 @@ let package = Package(
         .testTarget(name: "StillTests", dependencies: ["Still"]),
         .testTarget(name: "StitchTests", dependencies: ["Stitch", "Still"]),
         .testTarget(name: "CutTests", dependencies: ["Cut", "Develop"]),
+        // The take develop's kernels on this machine's GPU, on drawn mosaics (optimised: one is the whole sensor).
+        .testTarget(name: "RawIngestTests", dependencies: ["RawIngest", "MetalKernels", "Capture", "Video"], swiftSettings: swift5 + optimised),
         .testTarget(name: "RenderTests", dependencies: ["Render", "Decode", "PhotoMerge", "Stitch", "Export", "Develop", "Masks", "Evidence", "ColorScience", "Cut"]),
     ],
     swiftLanguageModes: [.v6]

@@ -248,6 +248,16 @@ one take differ by up to 44 codes. The packing was ruled out. The server doesn't
 full-size develop is likely to show it; the kernels need fixing (and their MSL regenerating) before the phone's full
 size can be trusted.
 
+**Not reproduced on Metal (2026-12-15).** `Tests/RawIngestTests/FullSizeTests.swift` develops drawn mosaics on a Mac's
+GPU the way `MosaicDevelop` does (`mosaic_pack`, `mosaic_unpack`, `RawDeveloper` with its default tiles), with the
+checked-in MSL as it is: one colour comes out as that colour at full size (0 codes off, 1 on Cb through the mosaic's
+curve; at 4224 × 3024 too), the tiles and their `_wide` and `_direct` kernels are Tonalité's passes within the code
+the passes' 16-bit floats cost, and the full and half size of a smooth scene are 1 code apart at worst (0.27 on
+average). tonality-nle's two tests (`the_full_size_of_one_colour_is_that_colour`,
+`the_full_size_agrees_with_the_half_size`) pass on the same Mac through wgpu's Metal backend. So the kernels' colour
+pattern is right, and what the server saw belongs to its GPU, driver or backend (wgpu on Vulkan, or Mesa's software
+renderer) running the same WGSL; it is to be looked for there. The phone's own GPU has not run this test.
+
 ## The heavy work with no route yet
 
 What the phone computes that the server can't yet take. Each has a planned route, so the app can be ready for it.
