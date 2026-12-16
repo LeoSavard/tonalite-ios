@@ -136,7 +136,7 @@ private let serversEdit = """
 }
 
 @Test func maskLayersGoBothWaysAndKeepWhatThePhoneDoesntRender() throws {
-    // The server's: a gradient with a curve and an edge (which the phone doesn't render), a brush with a stroke, a
+    // The server's: a gradient with a curve and an edge, a brush with a stroke, a
     // mixer and its own detail, a colour range.
     let e = try ServerEdit.decoded(Data("""
     {"processVersion":12,"masks":[
@@ -149,8 +149,9 @@ private let serversEdit = """
      {"mask":"color","invert":false,"amount":100,"exposure":0,"contrast":0,"saturation":-30,"temperature":0,"tint":0,
       "color":{"hue":40,"width":30,"saturation":[10,50],"feather":8,"uniformityHue":50}}]}
     """.utf8))
-    #expect(e.missing == ["Mask edge"])
+    #expect(e.missing.isEmpty)
     let r = e.recipe
+    #expect(r.masks[0].edge == MaskEdge(width: 0, feather: 12, shift: -5) && r.masks[1].edge == nil)
     #expect(r.masks.count == 3)
     // A layer's curve, mixer and detail are read.
     #expect(r.masks[0].curve == [CurvePoint(0, 0), CurvePoint(0.5, 0.6), CurvePoint(1, 1)])
@@ -190,14 +191,16 @@ private let serversEdit = """
     var two = r
     two.masks = [r.masks[0], r.masks[0]]
     two.masks[1].exposure = 1
+    // Neither has an edge of its own: the first's stored one must not pass to the second.
+    (two.masks[0].edge, two.masks[1].edge) = (nil, nil)
     var stored = ServerEdit(two).tree
     stored["masks"] = .array([
-        .object((stored["masks"]?.array?[0].object ?? [:]).merging(["edge": .object(["feather": .number(10)])]) { $1 }),
+        .object((stored["masks"]?.array?[0].object ?? [:]).merging(["future": .object(["feather": .number(10)])]) { $1 }),
         stored["masks"]?.array?[1] ?? .null,
     ])
     let twoStored = ServerEdit(tree: stored)
     two.masks.removeFirst()
-    #expect(ServerEdit(two, over: twoStored).tree["masks"]?.array?.first?["edge"] == nil)
+    #expect(ServerEdit(two, over: twoStored).tree["masks"]?.array?.first?["future"] == nil)
     // No layers: no field.
     #expect(ServerEdit(EditRecipe(), over: e).tree["masks"] == nil)
 }
@@ -298,7 +301,7 @@ private let serversEdit = """
               {"mask":"color","color":{"hue":200,"within":"skin"},"sharpness":20}]}
     """.utf8))
     // The phone renders a subject's layer now: only the server's own models are missing; a layer's detail renders too.
-    #expect(e.missing == ["Lens blur", "Haze", "Masks from models", "Mask edge", "Film stock", "Halation"])
+    #expect(e.missing == ["Lens blur", "Haze", "Masks from models", "Film stock", "Halation"])
     let out = e.without(Set(e.missing))
     #expect(out.missing.isEmpty)
     #expect(out.tree["exposure"] == e.tree["exposure"])
@@ -307,7 +310,10 @@ private let serversEdit = """
     #expect(layers.map { $0["mask"]?.string } == ["subject", "color"])
     #expect(layers[1]["color"]?["hue"] == .number(200) && layers[1]["color"]?["within"] == nil)
     // Only what is named goes.
-    #expect(e.without(["Haze"]).missing == ["Lens blur", "Masks from models", "Mask edge", "Film stock", "Halation"])
+    #expect(e.without(["Haze"]).missing == ["Lens blur", "Masks from models", "Film stock", "Halation"])
+    // An edge's fields the phone doesn't know are kept through its write.
+    let subject = (ServerEdit(e.recipe, over: e).tree["masks"]?.array ?? []).first { $0["mask"]?.string == "subject" }
+    #expect(subject?["edge"]?["refine"] == .bool(true))
 }
 
 /// The server's `mixer.scene`: the phone's RAW mixer acts on the scene's light, so it writes `scene`, and a RAW's mixer

@@ -439,6 +439,10 @@ func maskDifferences(from: [MaskLayer], to: [MaskLayer]) -> [Setting.Difference]
         ("tint", \.tint, { signed($0, decimals: 0) }),
         ("sharpness", \.sharpness, { signed($0, decimals: 0) }),
         ("noise reduction", \.noise, { signed($0, decimals: 0) }),
+        // The web's MASK_CONTROLS has no words for a layer's edge yet; these follow its panel's formats.
+        ("edge width", { $0.edge?.width ?? 0 }, { plain($0) }),
+        ("edge feather", { $0.edge?.feather ?? 100 }, { "\(plain($0)) %" }),
+        ("edge shift", { $0.edge?.shift ?? 0 }, { v in v < 0 ? "\(plain(-v)) in" : v > 0 ? "\(plain(v)) out" : "0" }),
     ]
     // A layer's curve less Highlights' and Shadows' points, which have their own words (the web's `layerCurve`).
     func ownCurve(_ m: MaskLayer) -> [CurvePoint] { m.curve.filter { !MaskLayer.isAnchor($0.x) } }

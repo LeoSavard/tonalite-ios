@@ -145,3 +145,78 @@ kernel void mask_layer(
     }
     out.write(float4(b, 0.0f, 0.0f, 1.0f), gid, p.slice);
 }
+
+// MARK: A layer's edge (`MaskEdge.apply`; tonality-editor, shaders/client/mask_edge.wgsl)
+
+// One edge pass: the layer's slice, the scale averaged down by, the blur's radius; its direction; the threshold and
+// the ramp; the mask's size and the small one's.
+struct MaskEdgeParams {
+    float4 a;   // slice, scale, radius, unused
+    float4 b;   // direction (x, y), threshold, ramp
+    float4 c;   // the mask's width and height, the small one's
+};
+
+kernel void mask_edge_down(
+    texture2d_array<float, access::read> masks [[texture(0)]],
+    texture2d<float, access::write> small [[texture(1)]],
+    constant MaskEdgeParams &e [[buffer(0)]],
+    uint2 gid [[thread_position_in_grid]])
+{
+    if (gid.x >= small.get_width() || gid.y >= small.get_height()) { return; }
+    const uint slice = uint(e.a.x), k = uint(e.a.y);
+    const uint2 full = uint2(masks.get_width(), masks.get_height());
+    float sum = 0.0f, n = 0.0f;
+    for (uint j = 0; j < k; j++) {
+        for (uint i = 0; i < k; i++) {
+            const uint2 p = gid * k + uint2(i, j);
+            if (p.x < full.x && p.y < full.y) {
+                sum += masks.read(p, slice).r;
+                n += 1.0f;
+            }
+        }
+    }
+    small.write(float4(sum / max(n, 1.0f)), gid);
+}
+
+kernel void mask_edge_blur(
+    texture2d<float, access::read> src [[texture(0)]],
+    texture2d<float, access::write> dst [[texture(1)]],
+    constant MaskEdgeParams &e [[buffer(0)]],
+    uint2 gid [[thread_position_in_grid]])
+{
+    if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) { return; }
+    const float radius = e.a.z;
+    const int reach = int(ceil(radius));
+    const float sigma = max(radius * 0.5f, 0.5f);
+    const int2 full = int2(src.get_width(), src.get_height());
+    const int2 dir = int2(e.b.xy);
+    float sum = 0.0f, total = 0.0f;
+    for (int t = -reach; t <= reach; t++) {
+        const float w = exp(-0.5f * float(t * t) / (sigma * sigma));
+        const int2 p = clamp(int2(gid) + dir * t, int2(0), full - 1);
+        sum += src.read(uint2(p)).r * w;
+        total += w;
+    }
+    dst.write(float4(sum / total), gid);
+}
+
+kernel void mask_edge_threshold(
+    texture2d<float, access::read> small [[texture(0)]],
+    texture2d_array<float, access::write> masks [[texture(1)]],
+    constant MaskEdgeParams &e [[buffer(0)]],
+    uint2 gid [[thread_position_in_grid]])
+{
+    const float2 size = e.c.xy, smallSize = e.c.zw;
+    if (float(gid.x) >= size.x || float(gid.y) >= size.y) { return; }
+    // Bilinear between the small texels' centres, clamped to the edge (`MaskRaster.sample`).
+    const float2 uv = (float2(gid) + 0.5f) / size;
+    const float2 f = clamp(uv * smallSize - 0.5f, float2(0.0f), smallSize - 1.0f);
+    const uint2 p0 = uint2(f);
+    const uint2 p1 = min(p0 + 1, uint2(smallSize) - 1);
+    const float2 t = f - float2(p0);
+    const float top = mix(small.read(p0).r, small.read(uint2(p1.x, p0.y)).r, t.x);
+    const float bottom = mix(small.read(uint2(p0.x, p1.y)).r, small.read(p1).r, t.x);
+    const float v = mix(top, bottom, t.y);
+    const float half_ = max(e.b.w * 0.5f, 0.001f);
+    masks.write(float4(smoothstep(e.b.z - half_, e.b.z + half_, v), 0.0f, 0.0f, 1.0f), gid, uint(e.a.x));
+}

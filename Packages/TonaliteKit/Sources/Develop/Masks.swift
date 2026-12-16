@@ -57,6 +57,9 @@ public struct MaskLayer: Codable, Sendable, Hashable {
     public var color: ColorRange?
     /// Brush strokes over the mask, in the order they were painted.
     public var strokes: [Stroke] = []
+    /// The mask's edge blurred and thresholded again (`MaskEdge`), after the shape, the colours and the strokes; nil
+    /// is the edge as made.
+    public var edge: MaskEdge?
 
     public static let brush = "brush"
     public static let gradientKind = "gradient"
@@ -182,7 +185,7 @@ public struct MaskLayer: Codable, Sendable, Hashable {
 
     enum CodingKeys: String, CodingKey {
         case mask, invert, amount, exposure, contrast, saturation, temperature, tint, whites, blacks, sharpness, noise
-        case curve, mixer, gradient, color, strokes
+        case curve, mixer, gradient, color, strokes, edge
     }
 
     public init(from decoder: Decoder) throws {
@@ -204,6 +207,114 @@ public struct MaskLayer: Codable, Sendable, Hashable {
         gradient = try c.decodeIfPresent(MaskGradient.self, forKey: .gradient)
         color = try c.decodeIfPresent(ColorRange.self, forKey: .color)
         strokes = try c.decodeIfPresent([Stroke].self, forKey: .strokes) ?? []
+        edge = try c.decodeIfPresent(MaskEdge.self, forKey: .edge)
+    }
+}
+
+/// A layer's edge (Tonalité's `MaskEdge`, crates/color/src/params.rs, and `shaders/client/mask_edge.wgsl`; its
+/// DESIGN.md §15, "Mask edges"): the mask blurred over `width` and thresholded again, which moves the edge by `shift`
+/// and softens it by `feather`. The blur runs where its radius is at most 16 texels: the mask averaged down, blurred
+/// across then down by a Gaussian, and read back at full size through the threshold's ramp (`plan`, `apply`; the
+/// Metal is `MaskKernel`'s edge passes).
+public struct MaskEdge: Codable, Sendable, Hashable {
+    /// 0–100: how far the edge reaches, up to `maxShare` of the long edge.
+    public var width = 20.0
+    /// 0–100: how soft it is across that width; 0 is a crisp edge, only moved and smoothed.
+    public var feather = 100.0
+    /// −100–100: the edge pushed inward (−) or outward (+), within the width.
+    public var shift = 0.0
+
+    /// The widest an edge reaches, as a fraction of the mask's long edge (`MAX_EDGE`).
+    public static let maxShare = 0.05
+
+    public init(width: Double = 20, feather: Double = 100, shift: Double = 0) {
+        (self.width, self.feather, self.shift) = (width, feather, shift)
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        width = try c.decodeIfPresent(Double.self, forKey: .width) ?? 20
+        feather = try c.decodeIfPresent(Double.self, forKey: .feather) ?? 100
+        shift = try c.decodeIfPresent(Double.self, forKey: .shift) ?? 0
+    }
+
+    /// The passes for a mask of some size (`EdgePlan`): averaged down by `scale` into `small`, blurred over `radius`
+    /// texels of that, then thresholded at `threshold` with a ramp `ramp` wide.
+    public struct Plan: Sendable, Equatable {
+        public var scale: Int
+        public var small: (width: Int, height: Int)
+        public var radius: Double
+        public var threshold: Double
+        public var ramp: Double
+
+        public static func == (a: Plan, b: Plan) -> Bool {
+            a.scale == b.scale && a.small == b.small && a.radius == b.radius && a.threshold == b.threshold && a.ramp == b.ramp
+        }
+    }
+
+    /// The passes for a mask `width` × `height` big; nil when the edge reaches less than half a pixel.
+    public func plan(width w: Int, height h: Int) -> Plan? {
+        let reach = min(max(width, 0), 100) / 100 * Self.maxShare * Double(max(w, h))
+        guard reach >= 0.5 else { return nil }
+        let scale = max(Int((reach / 16).rounded(.up)), 1)
+        return Plan(
+            scale: scale, small: ((w + scale - 1) / scale, (h + scale - 1) / scale), radius: Double(Float(reach / Double(scale))),
+            threshold: Double(Float(0.5 - min(max(shift, -100), 100) / 100 * 0.45)),
+            ramp: Double(Float(max(min(max(feather, 0), 100) / 100, 0.02))))
+    }
+
+    /// `m` (`width` × `height`, row by row) with this edge; `m` itself when the edge is too narrow to show.
+    public func apply(_ m: [Double], width w: Int, height h: Int) -> [Double] {
+        guard let plan = plan(width: w, height: h) else { return m }
+        let (sw, sh) = plan.small
+        let k = plan.scale
+        // Averaged down.
+        var a = [Double](repeating: 0, count: sw * sh)
+        for y in 0..<sh {
+            for x in 0..<sw {
+                var sum = 0.0, n = 0.0
+                for j in 0..<k {
+                    for i in 0..<k {
+                        let px = x * k + i, py = y * k + j
+                        if px < w, py < h { sum += m[py * w + px]; n += 1 }
+                    }
+                }
+                a[y * sw + x] = sum / max(n, 1)
+            }
+        }
+        // A Gaussian across, then down: sigma is half the radius.
+        let reach = Int(plan.radius.rounded(.up))
+        let sigma = max(plan.radius * 0.5, 0.5)
+        let weights = (-reach...reach).map { t in exp(-0.5 * Double(t * t) / (sigma * sigma)) }
+        func blur(_ src: [Double], across: Bool) -> [Double] {
+            var out = src
+            for y in 0..<sh {
+                for x in 0..<sw {
+                    var sum = 0.0, total = 0.0
+                    for t in -reach...reach {
+                        let px = across ? min(max(x + t, 0), sw - 1) : x
+                        let py = across ? y : min(max(y + t, 0), sh - 1)
+                        let wt = weights[t + reach]
+                        sum += src[py * sw + px] * wt
+                        total += wt
+                    }
+                    out[y * sw + x] = sum / total
+                }
+            }
+            return out
+        }
+        a = blur(blur(a, across: true), across: false)
+        // Read back at full size through the ramp around the threshold.
+        let half = max(plan.ramp * 0.5, 0.001)
+        var out = [Double](repeating: 0, count: w * h)
+        for y in 0..<h {
+            for x in 0..<w {
+                let uv = SIMD2((Double(x) + 0.5) / Double(w), (Double(y) + 0.5) / Double(h))
+                let v = MaskRaster.sample(a, width: sw, height: sh, at: uv)
+                out[y * w + x] = smoothstep(plan.threshold - half, plan.threshold + half, v)
+            }
+        }
+        return out
     }
 }
 
@@ -531,7 +642,8 @@ public enum MaskRaster {
                 out[y * width + x] = b
             }
         }
-        return out
+        // The edge last, over the shape, the colours and the strokes.
+        return layer.edge?.apply(out, width: width, height: height) ?? out
     }
 
     /// A mask read at a point of the frame, as fractions of its width and height: bilinear between the texels'

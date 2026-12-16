@@ -251,6 +251,9 @@ public struct ServerEdit: Codable, Equatable, Sendable {
         o["sharpness"] = m.sharpness == 0 ? nil : .number(m.sharpness)
         o["noise"] = m.noise == 0 ? nil : .number(m.noise)
         o["curve"] = m.curve.isEmpty ? nil : .array(m.curve.map { .array([.number($0.x), .number($0.y)]) })
+        o["edge"] = m.edge.map {
+            .object(set(was?["edge"], ["width": .number($0.width), "feather": .number($0.feather), "shift": .number($0.shift)]))
+        }
         // A mixer that moves nothing is left out, as the server leaves it.
         if m.mixer.isZero {
             o["mixer"] = nil
@@ -333,6 +336,9 @@ public struct ServerEdit: Codable, Equatable, Sendable {
                 let b = mixer[name]
                 return MixerBand(hue: b?["hue"]?.number ?? 0, saturation: b?["saturation"]?.number ?? 0, luminance: b?["luminance"]?.number ?? 0)
             }
+        }
+        if let e = v["edge"], !e.isNull {
+            m.edge = MaskEdge(width: e["width"]?.number ?? 20, feather: e["feather"]?.number ?? 100, shift: e["shift"]?.number ?? 0)
         }
         func point(_ p: JSONValue?, _ fallback: [Double]) -> [Double] {
             let a = p?.array?.compactMap(\.number) ?? []
@@ -596,7 +602,6 @@ public struct ServerEdit: Codable, Equatable, Sendable {
             out.append("Masks from models")
         }
         if any({ set($0["range"]) }) { out.append("Mask range") }
-        if any({ set($0["edge"]) }) { out.append("Mask edge") }
         let colourStock = (t["film"]?.object?["stock"]?.string).map { !$0.isEmpty } ?? false
         let stockAbsent = stock.map { id in stocks.map { !$0.contains(id) } ?? false } ?? false
         if colourStock || stockAbsent { out.append("Film stock") }

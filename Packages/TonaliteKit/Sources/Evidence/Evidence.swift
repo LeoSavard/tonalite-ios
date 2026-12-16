@@ -388,28 +388,47 @@ public enum EvidenceCatalog {
         count: 12288, seed: 0x3A5C_1215, inputScale: 1,
         reference: { $0 },
         outputSpace: .rec2020, maxMeanDeltaE: 0.05, maxP99DeltaE: 0.3,
-        width: 128, imageReference: { input in
-            let scene = masksScene(input, width: 128)
-            let (w, h) = (128, 96)
-            let rasters = masksRecipe.masks.map { layer in
-                MaskRaster.render(layer, width: w, height: h) { x, y in
-                    let i = 3 * (y * w + x)
-                    return masksRAW.whiteBalance * SIMD3(Double(scene[i]), Double(scene[i + 1]), Double(scene[i + 2]))
-                }
+        width: 128, imageReference: { masksImage($0, recipe: masksRecipe) })
+
+    /// A layer's edge (Masks.metal's `mask_edge_*`, MaskKernel's edge passes): the mask layers above with an edge
+    /// on each (a wide soft one, a narrow hard one shifted out, one shifted in), against MaskRaster with MaskEdge.
+    public static let masksEdge = EvidenceCase(
+        name: "masks.edge-128x96",
+        count: 12288, seed: 0x3A5C_1216, inputScale: 1,
+        reference: { $0 },
+        outputSpace: .rec2020, maxMeanDeltaE: 0.05, maxP99DeltaE: 0.3,
+        width: 128, imageReference: { masksImage($0, recipe: masksEdgeRecipe) })
+
+    public static let masksEdgeRecipe: EditRecipe = {
+        var r = masksRecipe
+        r.masks[0].edge = MaskEdge(width: 100, feather: 100, shift: 0)
+        r.masks[1].edge = MaskEdge(width: 40, feather: 10, shift: 60)
+        r.masks[2].edge = MaskEdge(width: 70, feather: 50, shift: -40)
+        return r
+    }()
+
+    static func masksImage(_ input: [Float], recipe: EditRecipe) -> [SIMD3<Double>] {
+        let scene = masksScene(input, width: 128)
+        let (w, h) = (128, 96)
+        let rasters = recipe.masks.map { layer in
+            MaskRaster.render(layer, width: w, height: h) { x, y in
+                let i = 3 * (y * w + x)
+                return masksRAW.whiteBalance * SIMD3(Double(scene[i]), Double(scene[i + 1]), Double(scene[i + 2]))
             }
-            var out = [SIMD3<Double>](repeating: .zero, count: w * h)
-            for y in 0..<h {
-                for x in 0..<w {
-                    let uv = SIMD2((Double(x) + 0.5) / Double(w), (Double(y) + 0.5) / Double(h))
-                    let weights = rasters.map { MaskRaster.sample($0, width: w, height: h, at: uv) }
-                    let i = 3 * (y * w + x)
-                    out[y * w + x] = Develop.apply(
-                        SIMD3(Double(scene[i]), Double(scene[i + 1]), Double(scene[i + 2])), masksRAW,
-                        masks: masksLayers.mix(weights))
-                }
+        }
+        var out = [SIMD3<Double>](repeating: .zero, count: w * h)
+        for y in 0..<h {
+            for x in 0..<w {
+                let uv = SIMD2((Double(x) + 0.5) / Double(w), (Double(y) + 0.5) / Double(h))
+                let weights = rasters.map { MaskRaster.sample($0, width: w, height: h, at: uv) }
+                let i = 3 * (y * w + x)
+                out[y * w + x] = Develop.apply(
+                    SIMD3(Double(scene[i]), Double(scene[i + 1]), Double(scene[i + 2])), masksRAW,
+                    masks: masksLayers.mix(weights))
             }
-            return out
-        })
+        }
+        return out
+    }
 
     public static let masksRecipe: EditRecipe = {
         var r = EditRecipe()
@@ -896,7 +915,7 @@ public enum EvidenceCatalog {
         rec2020ToDisplayP3, present, decodeSRGB, develop, developHDR, developFile, developMixerAfter, developRegion, developRegionWide,
         skyEdge, skyEdgeWide, developFilm, developMono, developMonoDeveloped, developStock, developAdjacency,
         developAdjacencyWide,
-        detailDenoise, detailSharpen, detailBoth, lensRemap, lensDefringe, retouch, masks, masksModel, masksLens,
+        detailDenoise, detailSharpen, detailBoth, lensRemap, lensDefringe, retouch, masks, masksEdge, masksModel, masksLens,
         masksTone, masksToneFile,
     ]
 

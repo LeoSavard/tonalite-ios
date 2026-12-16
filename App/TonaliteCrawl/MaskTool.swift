@@ -95,6 +95,18 @@ final class MaskTool: XCTestCase {
         XCTAssertTrue(mixer.waitForExistence(timeout: 3), "no Colour mixer in the layer's controls")
         XCTAssertTrue(app.descendants(matching: .any)["mask.curve"].exists, "no Curve in the layer's controls")
         shot("Masks, a layer's Detail")
+
+        // A layer's edge: Feather and Shift appear once the edge has a width.
+        let width = app.descendants(matching: .any)["slider.Mask edge width"].firstMatch
+        XCTAssertTrue(width.waitForExistence(timeout: 3), "no Edge width slider in the layer's controls")
+        if !width.isHittable { app.swipeDown() }
+        XCTAssertFalse(app.descendants(matching: .any)["slider.Mask edge feather"].exists, "Feather showed without an edge")
+        let track = width.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75))
+        track.press(forDuration: 0.02, thenDragTo: track.withOffset(CGVector(dx: width.frame.width * 0.3, dy: 0)))
+        XCTAssertTrue(app.descendants(matching: .any)["slider.Mask edge feather"].waitForExistence(timeout: 3),
+                      "no Feather once the edge has a width: \(width.value ?? "")")
+        XCTAssertTrue(app.descendants(matching: .any)["slider.Mask edge shift"].exists, "no Shift once the edge has a width")
+        shot("Masks, a layer's edge")
     }
 
     @MainActor

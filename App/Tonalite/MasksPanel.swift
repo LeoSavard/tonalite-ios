@@ -3,8 +3,7 @@
 // The Masks tool (tonality-editor, web/src/lib/ui/MasksPanel.svelte): layers, each a mask (painted with the brush,
 // drawn as a gradient or picked by colour, or made by a model: web/src/lib/modules/masks/Notice.svelte) and the
 // light and colour it adds where it is. Not here yet, from the web: the masks only the server's models make (face and
-// body skin, clothes, depth, any camera's sky), a colour range kept to skin, Refine edges, a layer's edge, Highlights
-// and Shadows (its curve), its colour mixer and curve, and its Detail (docs/PORT.md).
+// body skin, clothes, depth, any camera's sky), a colour range kept to skin and Refine edges (docs/PORT.md).
 
 import Develop
 import SwiftUI
@@ -162,6 +161,7 @@ struct MasksPanel: View {
             ToneSlider(
                 label: "Amount", accessibilityName: "Mask amount", value: value(\.amount), range: 0...100,
                 defaultValue: 100, format: { "\(Int($0.rounded())) %" }, term: "masks", onCommit: model.commit)
+            edge
             if let g = layer.gradient, layer.mask == MaskLayer.gradientKind { shape(g) }
             if layer.mask == MaskLayer.colorKind { colours(layer.color ?? ColorRange()) }
             brush
@@ -237,6 +237,44 @@ struct MasksPanel: View {
             ToneSlider(
                 label: "Noise reduction", accessibilityName: "Mask noise reduction", value: value(\.noise), range: -100...100,
                 bipolar: true, format: { signed($0, decimals: 0) }, onCommit: model.commit)
+        }
+
+        /// Change the layer's edge (the web's `setEdge`): an edge of no width is none; moving any control first gives
+        /// it a width.
+        private func setEdge(_ change: @escaping (inout MaskEdge, Double) -> Void) -> (Double) -> Void {
+            { v in
+                model.setMask(i) {
+                    var next = $0.edge ?? MaskEdge(width: 0, feather: 100, shift: 0)
+                    if next.width == 0 { next.width = 20 }
+                    change(&next, v)
+                    $0.edge = next.width > 0 ? next : nil
+                }
+            }
+        }
+
+        @ViewBuilder private var edge: some View {
+            SectionLabel(text: "Edge")
+            ToneSlider(
+                label: "Edge width", accessibilityName: "Mask edge width",
+                value: Binding(get: { layer.edge?.width ?? 0 }, set: setEdge { $0.width = $1 }),
+                range: 0...100, defaultValue: 0, format: { "\(Int($0.rounded()))" }, onCommit: model.commit)
+            if let e = layer.edge {
+                ToneSlider(
+                    label: "Feather", accessibilityName: "Mask edge feather",
+                    value: Binding(get: { e.feather }, set: setEdge { $0.feather = $1 }),
+                    range: 0...100, defaultValue: 100, format: { "\(Int($0.rounded())) %" }, onCommit: model.commit)
+                ToneSlider(
+                    label: "Shift", accessibilityName: "Mask edge shift",
+                    value: Binding(get: { e.shift }, set: setEdge { $0.shift = $1 }),
+                    range: -100...100, bipolar: true,
+                    format: { v in
+                        let n = Int(abs(v).rounded())
+                        return n == 0 ? "0" : v < 0 ? "\(n) in" : "\(n) out"
+                    },
+                    onCommit: model.commit)
+                Caption(text: "Width is how far the edge reaches; Feather how soft it is across that width; Shift moves it inward or outward.")
+                    .padding(.top, 4)
+            }
         }
 
         @ViewBuilder private func shape(_ g: MaskGradient) -> some View {

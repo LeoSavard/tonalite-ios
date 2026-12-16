@@ -82,6 +82,9 @@ public struct MaskTextures {
 
 public final class MaskKernel {
     private let pipeline: MTLComputePipelineState
+    private let edgeDown: MTLComputePipelineState
+    private let edgeBlur: MTLComputePipelineState
+    private let edgeThreshold: MTLComputePipelineState
     private let device: MTLDevice
 
     /// Bound for a layer on no model's mask: Metal wants every texture the kernel names.
@@ -89,6 +92,9 @@ public final class MaskKernel {
 
     public init(gpu: GPU) throws {
         pipeline = try gpu.pipeline("mask_layer")
+        edgeDown = try gpu.pipeline("mask_edge_down")
+        edgeBlur = try gpu.pipeline("mask_edge_blur")
+        edgeThreshold = try gpu.pipeline("mask_edge_threshold")
         device = gpu.device
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r16Float, width: 1, height: 1, mipmapped: false)
         d.usage = .shaderRead
@@ -211,8 +217,45 @@ public final class MaskKernel {
             encoder.dispatchThreads(
                 MTLSize(width: size.width, height: size.height, depth: 1), threadsPerThreadgroup: MTLSize(width: w, height: h, depth: 1))
         }
+        // The edges last, over each layer's shape, colours and strokes (`MaskEdge`). The encoder runs its
+        // dispatches in order, so each pass reads what the one before wrote.
+        for (i, layer) in layers.enumerated() {
+            guard let edge = layer.edge, let plan = edge.plan(width: size.width, height: size.height) else { continue }
+            let s = MTLTextureDescriptor.texture2DDescriptor(
+                pixelFormat: .r32Float, width: plan.small.width, height: plan.small.height, mipmapped: false)
+            s.usage = [.shaderRead, .shaderWrite]
+            s.storageMode = .private
+            guard let a = device.makeTexture(descriptor: s), let b = device.makeTexture(descriptor: s) else { continue }
+            var e = MaskEdgeParams(
+                a: SIMD4(Float(i), Float(plan.scale), Float(plan.radius), 0),
+                b: SIMD4(0, 0, Float(plan.threshold), Float(plan.ramp)),
+                c: SIMD4(Float(size.width), Float(size.height), Float(plan.small.width), Float(plan.small.height)))
+            func pass(_ p: MTLComputePipelineState, _ src: MTLTexture, _ dst: MTLTexture, _ grid: (Int, Int)) {
+                encoder.setComputePipelineState(p)
+                encoder.setTexture(src, index: 0)
+                encoder.setTexture(dst, index: 1)
+                encoder.setBytes(&e, length: MemoryLayout<MaskEdgeParams>.stride, index: 0)
+                let w = p.threadExecutionWidth
+                let h = max(1, p.maxTotalThreadsPerThreadgroup / w)
+                encoder.dispatchThreads(
+                    MTLSize(width: grid.0, height: grid.1, depth: 1), threadsPerThreadgroup: MTLSize(width: w, height: h, depth: 1))
+            }
+            let small = (plan.small.width, plan.small.height)
+            pass(edgeDown, texture, a, small)
+            e.b.x = 1
+            pass(edgeBlur, a, b, small)
+            (e.b.x, e.b.y) = (0, 1)
+            pass(edgeBlur, b, a, small)
+            pass(edgeThreshold, a, texture, (size.width, size.height))
+        }
         encoder.endEncoding()
         return texture
+    }
+
+    private struct MaskEdgeParams {
+        var a: SIMD4<Float>
+        var b: SIMD4<Float>
+        var c: SIMD4<Float>
     }
 }
 #endif

@@ -167,7 +167,7 @@ struct HistoryTests {
         #expect(Setting.summary(from: turned, to: EditRecipe()) == "Crop and straighten reset")
     }
 
-    @Test("A mask layer's curve, mixer and detail in the web's words")
+    @Test("A mask layer's curve, mixer, detail and edge in the web's words")
     func maskLayerWords() {
         var before = EditRecipe()
         before.masks = [MaskLayer.new(.linear)]
@@ -184,6 +184,11 @@ struct HistoryTests {
         // Highlights and Shadows have their own words: only a point of the curve's own is "curve edited".
         #expect(step { $0.curve.append(CurvePoint(0.5, 0.6)) } == "Gradient curve edited")
         #expect(step { $0.mixer.bands[2].saturation = 40 } == "Gradient colour mixer")
+        // An edge: a first one has a width (and the default softness); none again is width 0.
+        #expect(step { $0.edge = MaskEdge(width: 35) } == "Gradient edge width 35")
+        #expect(step { $0.edge?.feather = 40 } == "Gradient edge feather 40 %")
+        #expect(step { $0.edge?.shift = -25 } == "Gradient edge shift 25 in")
+        #expect(step { $0.edge?.shift = 10 } == "Gradient edge shift 10 out")
         #expect(Setting.changed(from: EditRecipe(), to: before) == ["masks"])
     }
 
