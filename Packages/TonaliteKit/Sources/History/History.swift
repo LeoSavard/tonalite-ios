@@ -225,55 +225,6 @@ public struct History: Codable, Sendable, Equatable {
     }
 }
 
-// MARK: Sections of a version
-
-/// A part of an edit that can be taken from one version into another, as Tonalité's "use a section" does: the light,
-/// the colour, black and white with film and grain, or the tone rendering (Tonalité's `SECTIONS`,
-/// web/src/lib/state/edit-view.ts).
-public enum VersionSection: String, CaseIterable, Sendable {
-    case geometry, light, colour, film, rendering
-
-    public var label: String {
-        switch self {
-        case .geometry: "Crop and straighten"
-        case .light: "Light"
-        case .colour: "Colour"
-        case .film: "Black & white, film, grain"
-        case .rendering: "Tone rendering"
-        }
-    }
-
-    public func copy(from source: EditRecipe, into target: inout EditRecipe) {
-        switch self {
-        case .geometry:
-            target.geometry = source.geometry
-        case .light:
-            target.cameraToneMap = source.cameraToneMap
-            target.exposure = source.exposure
-            target.contrast = source.contrast
-            target.highlights = source.highlights
-            target.shadows = source.shadows
-            target.whites = source.whites
-            target.blacks = source.blacks
-            target.curve = source.curve
-        case .colour:
-            target.whiteBalance = source.whiteBalance
-            target.saturation = source.saturation
-            target.vibrance = source.vibrance
-            target.mixer = source.mixer
-            target.grading = source.grading
-        case .film:
-            target.monochrome = source.monochrome
-            target.film = source.film
-            target.grain = source.grain
-        case .rendering:
-            target.perChannel = source.perChannel
-            target.toWhite = source.toWhite
-            target.gamutMap = source.gamutMap
-        }
-    }
-}
-
 // MARK: Settings, as the editor presents them
 
 /// One control, as a person sees it: what a step adjusted, and how a step is summarised.

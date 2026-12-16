@@ -1120,9 +1120,9 @@ final class EditorModel {
     }
 
     /// Takes one section of another version into the edit: its light, its colour, its tone rendering.
-    func use(_ section: VersionSection, from id: String) {
+    func use(_ section: EditSection, from id: String) {
         guard let other = edit?.history.node(id)?.recipe else { return }
-        section.copy(from: other, into: &recipe)
+        section.take(from: other, into: &recipe)
         commit()
     }
 

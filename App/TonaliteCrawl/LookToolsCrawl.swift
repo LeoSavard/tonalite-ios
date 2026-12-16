@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: Apache-2.0
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+// The look taken elsewhere, as a person uses it (tonality-editor, web/src/lib/ui/LookTools.svelte): in History, the
+// look copied with the section chooser and offered to paste, then kept as a preset, listed, and deleted with the
+// second tap. TONALITE_CRAWL_PHOTOS: the first photo is used.
+
+import XCTest
+
+final class LookToolsCrawl: XCTestCase {
+    @MainActor
+    func testCopyAndPresets() throws {
+        let photos = (ProcessInfo.processInfo.environment["TONALITE_CRAWL_PHOTOS"] ?? "").split(separator: ":").map(String.init)
+        guard let photo = photos.first else { throw XCTSkip("no photo given") }
+        let app = XCUIApplication()
+        app.launchArguments = ["-TonaliteOpenFile", photo, "-TonaliteRecipe", #"{"process":2,"exposure":0.7}"#]
+        app.launch()
+        if !app.buttons["group.light"].waitForExistence(timeout: 180) {
+            throw XCTSkip("the photo didn't open in 3 minutes: this simulator is too slow for it")
+        }
+        let group = app.buttons["group.history"]
+        XCTAssertTrue(app.reachGroup(group), "History could not be scrolled into the strip")
+        if !group.isSelected { group.tap() }
+
+        let copy = app.buttons["look.copy"]
+        XCTAssertTrue(copy.waitForExistence(timeout: 5), "no Copy… in History")
+        copy.tap()
+        let light = app.buttons["look.section.light"]
+        XCTAssertTrue(light.waitForExistence(timeout: 5), "no section chooser")
+        XCTAssertTrue(light.isSelected || app.buttons["look.section.wb"].exists, "the chooser has no sections")
+        // Copy White balance and Light only.
+        for s in ["lens", "geometry", "wb", "grading", "light", "film", "curve", "rendering", "color", "detail", "masks"] {
+            let b = app.buttons["look.section.\(s)"]
+            if b.isSelected != (s == "wb" || s == "light") { b.tap() }
+        }
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = "Look, choosing what to copy"
+        shot.lifetime = .keepAlways
+        add(shot)
+        app.buttons["look.copyThese"].tap()
+        XCTAssertFalse(light.waitForExistence(timeout: 2), "the chooser stayed open after Copy these")
+        let paste = app.buttons["look.paste"]
+        XCTAssertTrue(paste.isEnabled, "nothing to paste after a copy")
+        XCTAssertEqual(paste.label, "Paste White balance and Light", "the paste doesn't say what it takes")
+        paste.tap()
+
+        app.buttons["preset.new"].tap()
+        let name = app.textFields["preset.name"]
+        XCTAssertTrue(name.waitForExistence(timeout: 5), "no preset name field")
+        XCTAssertFalse(app.buttons["preset.save"].isEnabled, "a preset can be saved without a name")
+        name.tap()
+        name.typeText("Crawl preset")
+        app.buttons["preset.save"].tap()
+        let kept = app.buttons["Crawl preset"].firstMatch
+        XCTAssertTrue(kept.waitForExistence(timeout: 5), "the preset is not listed")
+        kept.tap()
+        let delete = app.buttons["Delete Crawl preset"].firstMatch
+        XCTAssertTrue(delete.exists, "no Delete for the preset")
+        delete.tap()
+        let confirm = app.buttons["Confirm deleting Crawl preset"].firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 3), "Delete didn't ask again")
+        confirm.tap()
+        XCTAssertFalse(kept.waitForExistence(timeout: 2), "the preset stayed after Delete?")
+    }
+}

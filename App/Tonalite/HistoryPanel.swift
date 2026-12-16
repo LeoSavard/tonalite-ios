@@ -4,7 +4,8 @@
 // newest first, drawn as a tree — the line through the current version is the first lane, each branch (an older
 // version edited again) gets a lane of its own, and a line joins each version to the one it was made from. Tap a
 // version to open it; press and hold to see it in place of the edit; its menu compares the edit with it (hold the
-// photo, or the split in View), names it, takes a section of it into the edit, or deletes what came after it.
+// photo, or the split in View), names it, takes a section of it into the edit, or deletes what came after it. Above
+// the versions, the look taken elsewhere (LookTools.swift), as the web's History tool has it.
 
 import Develop
 import History
@@ -27,6 +28,9 @@ struct HistoryPanel: View {
             let step = max(2, min(Self.laneStep, (panelWidth * 0.3 - Self.laneStep) / CGFloat(max(graph.lanes - 1, 1))))
             let graphWidth = Self.laneStep / 2 + CGFloat(max(graph.lanes - 1, 0)) * step + Self.laneStep / 2
             VStack(alignment: .leading, spacing: 4) {
+                // The look taken elsewhere: copied, pasted, kept as presets.
+                LookTools(model: model)
+                    .padding(.bottom, 8)
                 HStack {
                     Text("\(history.nodes.count) \(history.nodes.count == 1 ? "version" : "versions")")
                         .font(.caption).foregroundStyle(Color.fg2)
@@ -143,7 +147,7 @@ struct HistoryPanel: View {
                     naming = node
                 }
                 Menu("Use a section of it", systemImage: "square.on.square") {
-                    ForEach(VersionSection.allCases, id: \.self) { section in
+                    ForEach(EditSection.allCases, id: \.self) { section in
                         Button(section.label) { model.use(section, from: node.id) }
                     }
                 }

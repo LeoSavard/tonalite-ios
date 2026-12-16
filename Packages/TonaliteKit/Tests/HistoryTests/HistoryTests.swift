@@ -164,7 +164,14 @@ struct HistoryTests {
         #expect(Setting.summary(from: turned, to: EditRecipe()) == "Crop and straighten reset")
     }
 
-    @Test("Sections between them cover the whole recipe")
+    @Test("Sections are described as the web describes them")
+    func describe() {
+        #expect(EditSection.describe([]) == "nothing")
+        #expect(EditSection.describe([.light]) == "Light")
+        #expect(EditSection.describe([.curve, .wb, .light]) == "White balance, Light and Curve")
+    }
+
+    @Test("Sections between them cover the whole recipe but its spots")
     func sections() {
         var source = recipe(exposure: 1, whites: 3, temperature: 4000)
         source.curve = [CurvePoint(0, 0), CurvePoint(0.5, 0.6), CurvePoint(1, 1)]
@@ -178,11 +185,21 @@ struct HistoryTests {
         source.geometry = Geometry()
         source.geometry?.angle = 3
         var target = EditRecipe()
-        for s in VersionSection.allCases { s.copy(from: source, into: &target) }
+        source.lut = LookLut(id: "0123456789abcdef", name: "Warm", space: .rec709)
+        source.negative = Negative(base: [0.5, 0.3, 0.2], gamma: 1)
+        source.process = 1
+        source.masks = [MaskLayer.new(.brush)]
+        source.spots = [Spot()]
+        EditSection.take(EditSection.allCases, from: source, into: &target)
+        // Everything but the retouch's spots, which belong to the photo they were made on.
+        target.spots = source.spots
         #expect(target == source)
         var light = EditRecipe()
-        VersionSection.light.copy(from: source, into: &light)
-        #expect(light.exposure == 1 && light.whiteBalance == nil && light.perChannel == 50)
+        EditSection.light.take(from: source, into: &light)
+        #expect(light.exposure == 1 && light.whiteBalance == nil && light.perChannel == 50 && light.curve == CurvePoint.identity)
+        var look = EditRecipe()
+        EditSection.take(EditSection.look, from: source, into: &look)
+        #expect(look.geometry == nil && look.masks.isEmpty && look.lut == nil && look.negative == source.negative)
     }
 
     @Test("The store keeps a history and a draft, and opens the draft only on its own version")
