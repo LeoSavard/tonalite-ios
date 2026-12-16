@@ -121,6 +121,8 @@ struct ToneSlider: View {
                         .padding(-12)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("About \(accessibilityName)")
+                .accessibilityIdentifier("info.\(accessibilityName)")
             }
             if fine {
                 Text("FINE")

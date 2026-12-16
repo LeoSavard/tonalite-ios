@@ -108,6 +108,7 @@ struct InfoButton: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("About \(label)")
+        .accessibilityIdentifier("info.\(term)")
         .sheet(isPresented: $open) {
             GlossaryView(start: term)
                 .presentationDetents([.medium, .large])

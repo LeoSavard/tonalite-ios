@@ -687,7 +687,8 @@ final class Crawler {
         var labels: [String] = []
         // The strip's groups first: one scrolled out of the strip has no point to tap, and asking makes XCUITest fail.
         for b in app.buttons.allElementsBoundByIndex where !b.identifier.hasPrefix("group.") && b.exists && b.isHittable && b.isEnabled {
-            guard b.frame.minY > sheetTop, !b.identifier.hasPrefix("tab.") else { continue }
+            // Nor a control's ⓘ: it opens the glossary over the sheet (crawled on its own page, GlossaryPage).
+            guard b.frame.minY > sheetTop, !b.identifier.hasPrefix("tab."), !b.identifier.hasPrefix("info.") else { continue }
             let label = b.label
             if !label.isEmpty, label.firstMatch(of: danger) == nil, !labels.contains(label) { labels.append(label) }
         }
