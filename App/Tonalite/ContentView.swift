@@ -569,6 +569,9 @@ struct ToolSheet: View {
             ZStack(alignment: left ? .leading : .trailing) {
                 ScrollView(.vertical) {
                     ToolPanel(model: model, tool: tool)
+                    // The panel's full width, whatever it holds: a panel of two chips (LUT with none chosen) was
+                    // only as wide as they are, with the gutter drawn beside them in the middle of the sheet.
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(left ? .trailing : .leading, 16)
                     .padding(left ? .leading : .trailing, 40)
                     .padding(.bottom, 12)
@@ -630,6 +633,7 @@ struct ToolSheet: View {
             ScrollView(.horizontal) { tabRow }
                 .scrollIndicators(.hidden)
                 .scrollBounceBehavior(.basedOnSize)
+                .edgeShade(.horizontal, over: Color.panel)
                 .id(tool.group)
         }
     }
@@ -746,6 +750,7 @@ struct ToolStrip: View {
         return Group {
             if vertical {
                 ScrollView(.vertical) { VStack(spacing: 0) { items } }
+                    .edgeShade(.vertical, over: Color.strip)
                     .frame(width: Metrics.stripItem)
                     .background(Color.strip.ignoresSafeArea())
             } else {
@@ -753,11 +758,59 @@ struct ToolStrip: View {
                 // a row that fits moves; a longer one scrolls from its first group, as the web's nine do.
                 ScrollView(.horizontal) { HStack(spacing: 0) { items } }
                     .defaultScrollAnchor(AppSettings.shared.hand == .left ? .leading : .trailing, for: .alignment)
+                    .edgeShade(.horizontal, over: Color.strip)
                     .frame(height: Metrics.strip)
                     .background(Color.strip.ignoresSafeArea(edges: .bottom))
             }
         }
         .scrollIndicators(.hidden)
         .scrollBounceBehavior(.basedOnSize)
+    }
+}
+
+extension View {
+    /// Shades the end of a scrolled row (or column) behind which more of it lies, so a cut-off item reads as "more
+    /// this way": the owner's note, 2026-12-16, on the tool strip. An end with nothing beyond it stays clear.
+    func edgeShade(_ axis: Axis, over ground: Color) -> some View { modifier(EdgeShade(axis: axis, ground: ground)) }
+}
+
+private struct EdgeShade: ViewModifier {
+    let axis: Axis
+    let ground: Color
+    @State private var before = false
+    @State private var after = false
+
+    private static let depth: CGFloat = 44
+
+    func body(content: Content) -> some View {
+        content
+            .onScrollGeometryChange(for: [Bool].self) { g in
+                let seen = g.visibleRect
+                return axis == .horizontal
+                    ? [seen.minX > 1, seen.maxX < g.contentSize.width - 1]
+                    : [seen.minY > 1, seen.maxY < g.contentSize.height - 1]
+            } action: { _, ends in
+                withAnimation(.easeOut(duration: 0.15)) {
+                    before = ends[0]
+                    after = ends[1]
+                }
+            }
+            .overlay(alignment: axis == .horizontal ? .leading : .top) { shade(before, from: axis == .horizontal ? .leading : .top) }
+            .overlay(alignment: axis == .horizontal ? .trailing : .bottom) { shade(after, from: axis == .horizontal ? .trailing : .bottom) }
+    }
+
+    /// A shadow at the edge, darker than the ground, so it shows even where no item is cut: the items beyond fade into
+    /// it, and the ground darkens toward the edge.
+    private func shade(_ on: Bool, from edge: UnitPoint) -> some View {
+        LinearGradient(
+            stops: [.init(color: Color.black.opacity(0.55), location: 0), .init(color: ground.opacity(0.5), location: 0.5),
+                    .init(color: ground.opacity(0), location: 1)],
+            startPoint: edge, endPoint: UnitPoint(x: 1 - edge.x, y: 1 - edge.y))
+            .frame(width: axis == .horizontal ? Self.depth : nil, height: axis == .vertical ? Self.depth : nil)
+            .opacity(on ? 1 : 0)
+            // Down under the home indicator, as the strip's ground goes.
+            .ignoresSafeArea(edges: axis == .horizontal ? .bottom : [])
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }

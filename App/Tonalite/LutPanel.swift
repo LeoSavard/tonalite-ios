@@ -48,6 +48,11 @@ struct LutPanel: View {
             if !error.isEmpty {
                 Text(error).font(.footnote).foregroundStyle(Color.warning).fixedSize(horizontal: false, vertical: true)
             }
+            if lut == nil {
+                Caption(text: library.luts.isEmpty
+                    ? "A LUT is a look kept in a .cube file, from a film emulation or a colourist. It applies after everything else, to the picture as displayed. Import one from Files: it stays on this iPhone, for any photo."
+                    : "A LUT is a look kept in a .cube file. It applies after everything else, to the picture as displayed. Choose one of those on this iPhone, or import another from Files.")
+            }
             if let lut {
                 if library.isMissing(lut.id) {
                     Text("This iPhone doesn’t have “\(lut.name)”: the look isn’t shown until its .cube file is imported again, or the edit goes on without it.")

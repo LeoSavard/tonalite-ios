@@ -3,20 +3,40 @@
 // The photo's versions, as Tonalité's History panel shows them (tonality-editor, web/src/lib/ui/HistoryPanel.svelte):
 // newest first, drawn as a tree — the line through the current version is the first lane, each branch (an older
 // version edited again) gets a lane of its own, and a line joins each version to the one it was made from. Tap a
-// version to open it; press and hold to see it in place of the edit; its menu compares the edit with it (hold the
-// photo, or the split in View), names it, takes a section of it into the edit, or deletes what came after it. Above
-// the versions, the look taken elsewhere (LookTools.swift), the snapshots (SnapshotsBar.swift) and the virtual copies
-// (VirtualCopies.swift), as the web's History tool has them.
+// version to open it.
+//
+// Each version's menu, from its ⋯ or by pressing and holding it, holds what is done with that version: compare the edit
+// with it (hold the photo, or side by side), name it or take a snapshot, copy its look or keep it as a preset
+// (LookTools.swift), make a virtual copy from it (VirtualCopies.swift), take a section of it into the edit, delete what
+// came after it. The header keeps what belongs to no version: Paste, the presets, Back to original. The owner's note,
+// 2026-12-16: the web's rows of buttons (LookTools, SnapshotsBar, VirtualCopies above the versions) took the panel on
+// a phone; a snapshot is a named version, shown in the tree. A press and hold showed a version in place of the edit
+// before; Compare does that now, holding the photo.
 
 import Develop
 import History
+import Server
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct HistoryPanel: View {
     let model: EditorModel
+    private var presets: PresetStore { PresetStore.shared }
+
     @State private var naming: History.Node?
     @State private var name = ""
     @State private var deleting: History.Node?
+    @State private var snapshotting = false
+    @State private var snapshotName = ""
+    @State private var copyingFrom: History.Node?
+    @State private var copyName = ""
+    @State private var look: LookSheet.Request?
+    @State private var clipboard = LookClipboard.read()
+    @State private var importing = false
+    @State private var deletingPreset: Preset?
+    @State private var sharing: ExportSheet.ExportedFile?
+    @State private var error = ""
+    @State private var note = ""
     @State private var panelWidth: CGFloat = 320
 
     private static let row: CGFloat = 52
@@ -29,23 +49,14 @@ struct HistoryPanel: View {
             let step = max(2, min(Self.laneStep, (panelWidth * 0.3 - Self.laneStep) / CGFloat(max(graph.lanes - 1, 1))))
             let graphWidth = Self.laneStep / 2 + CGFloat(max(graph.lanes - 1, 0)) * step + Self.laneStep / 2
             VStack(alignment: .leading, spacing: 4) {
-                // The look taken elsewhere: copied, pasted, kept as presets.
-                LookTools(model: model)
-                    .padding(.bottom, 8)
-                SnapshotsBar(model: model, history: history)
-                    .padding(.bottom, 8)
+                header(history)
+                if !error.isEmpty {
+                    Text(error).font(.footnote).foregroundStyle(Color.warning).fixedSize(horizontal: false, vertical: true)
+                }
+                if !note.isEmpty { Caption(text: note) }
                 if model.offersCopies {
                     VirtualCopies(model: model)
-                        .padding(.bottom, 8)
-                }
-                HStack {
-                    Text("\(history.nodes.count) \(history.nodes.count == 1 ? "version" : "versions")")
-                        .font(.caption).foregroundStyle(Color.fg2)
-                    Spacer()
-                    // As Tonalité's: the way back to the photo as shot, as a version like any other (undoable).
-                    Button("Back to original") { model.open(version: History.original) }
-                        .chip()
-                        .disabled(history.head == History.original)
+                        .padding(.bottom, 4)
                 }
                 ZStack(alignment: .topLeading) {
                     tree(graph, history: history, step: step)
@@ -64,12 +75,37 @@ struct HistoryPanel: View {
                 }
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { panelWidth = $0 }
+            .onAppear { clipboard = LookClipboard.read() }
             .alert("Name this version", isPresented: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } })) {
                 TextField("Name", text: $name)
                 Button("Save") {
                     if let naming { model.setLabel(naming.id, name) }
                 }
                 Button("Cancel", role: .cancel) {}
+            }
+            .alert("Take a snapshot", isPresented: $snapshotting) {
+                TextField("Snapshot name", text: $snapshotName)
+                    .accessibilityIdentifier("snapshot.name")
+                Button("Keep") {
+                    let n = snapshotName.trimmingCharacters(in: .whitespaces)
+                    if !n.isEmpty { Task { await model.takeSnapshot(n) } }
+                }
+                .accessibilityIdentifier("snapshot.keep")
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("The edit as it is now, kept as a named version.")
+            }
+            .alert("New virtual copy", isPresented: Binding(get: { copyingFrom != nil }, set: { if !$0 { copyingFrom = nil } })) {
+                TextField("Name", text: $copyName)
+                    .accessibilityIdentifier("copy.name")
+                Button("Make it") {
+                    let n = copyName.trimmingCharacters(in: .whitespaces)
+                    if let from = copyingFrom, !n.isEmpty { model.newCopy(n, from: from.recipe) }
+                }
+                .accessibilityIdentifier("copy.submit")
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Another edit of this photo, with its own history, starting from “\(copyingFrom.map { Self.title($0, in: history) } ?? "")”.")
             }
             .confirmationDialog(
                 "Delete the later versions?",
@@ -82,6 +118,88 @@ struct HistoryPanel: View {
             } message: {
                 Text("Every version after this one goes, on every branch, and this one opens. It can't be undone.")
             }
+            .confirmationDialog(
+                "Delete “\(deletingPreset?.name ?? "")”?",
+                isPresented: Binding(get: { deletingPreset != nil }, set: { if !$0 { deletingPreset = nil } }),
+                titleVisibility: .visible
+            ) {
+                Button("Delete the preset", role: .destructive) {
+                    if let p = deletingPreset { presets.remove(p.id) }
+                }
+                .accessibilityIdentifier("preset.confirmDelete")
+            } message: {
+                Text("It goes from this iPhone. Photos it was applied to keep their edits.")
+            }
+            .sheet(item: $look) { request in
+                LookSheet(request: request, photo: model.filename ?? "this photo") {
+                    look = nil
+                    clipboard = LookClipboard.read()
+                }
+                .presentationDetents([.medium, .large])
+            }
+            .sheet(item: $sharing) { file in
+                ShareSheet(url: file.url).presentationDetents([.medium, .large])
+            }
+            .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
+                error = ""
+                note = ""
+                do {
+                    let leftOut = try presets.importFile(at: result.get())
+                    if !leftOut.isEmpty {
+                        note = "Left out what this iPhone can’t do yet: \(leftOut.joined(separator: ", "))."
+                    }
+                } catch {
+                    self.error = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    /// The count, Paste when a look is copied, and the rest in one menu: the presets and the way back to the original.
+    private func header(_ history: History) -> some View {
+        HStack(spacing: 6) {
+            Text("\(history.nodes.count) \(history.nodes.count == 1 ? "version" : "versions")")
+                .font(.caption).foregroundStyle(Color.fg2)
+            Spacer(minLength: 0)
+            if let clipboard {
+                Button("Paste") { paste() }
+                    .chip()
+                    .accessibilityLabel("Paste \(EditSection.describe(clipboard.sections))")
+                    .accessibilityHint("Copied from \(clipboard.from)")
+                    .accessibilityIdentifier("look.paste")
+            }
+            Menu {
+                Menu("Apply a preset", systemImage: "wand.and.stars") {
+                    ForEach(presets.presets) { p in
+                        Button(p.name) { apply(p) }
+                            .accessibilityHint("Applies \(EditSection.describe(p.sections))")
+                    }
+                }
+                .disabled(presets.presets.isEmpty)
+                .accessibilityIdentifier("preset.apply")
+                Button("Import a preset…", systemImage: "square.and.arrow.down") { importing = true }
+                    .accessibilityIdentifier("preset.import")
+                Menu("Export a preset", systemImage: "square.and.arrow.up") {
+                    ForEach(presets.presets) { p in Button(p.name) { export(p) } }
+                }
+                .disabled(presets.presets.isEmpty)
+                Menu("Delete a preset", systemImage: "trash") {
+                    ForEach(presets.presets) { p in
+                        Button(p.name, role: .destructive) { deletingPreset = p }
+                    }
+                }
+                .disabled(presets.presets.isEmpty)
+                .accessibilityIdentifier("preset.delete")
+                Divider()
+                // As Tonalité's: the way back to the photo as shot, as a version like any other (undoable).
+                Button("Back to original", systemImage: "arrow.uturn.backward") { model.open(version: History.original) }
+                    .disabled(history.head == History.original)
+            } label: {
+                Label("More", systemImage: "ellipsis")
+            }
+            .controlButton(.quiet)
+            .accessibilityLabel("Presets and more")
+            .accessibilityIdentifier("history.more")
         }
     }
 
@@ -128,55 +246,118 @@ struct HistoryPanel: View {
         let comparedHere = model.comparedWith == node.id
         let title = Self.title(node, in: history)
         return HStack(spacing: 8) {
-            VStack(alignment: .leading, spacing: 1) {
-                HStack(spacing: 6) {
-                    Text(title)
-                        .font(.subheadline.weight(node.label != nil || current ? .medium : .regular))
-                        .foregroundStyle(Color.fg)
-                        .lineLimit(1)
-                    if current { tag("Current", filled: true) }
-                    if comparedHere { tag("Comparing", filled: false) }
-                }
-                Text(detail(node, current: current))
-                    .font(.caption)
-                    .foregroundStyle(Color.muted)
-                    .lineLimit(1)
-            }
-            Spacer(minLength: 0)
-            Menu {
-                Button("Open", systemImage: "arrow.uturn.backward") { model.open(version: node.id) }
-                    .disabled(current)
-                Button(comparedHere ? "Stop comparing" : "Compare", systemImage: "rectangle.split.2x1") {
-                    model.comparedWith = comparedHere ? nil : node.id
-                }
-                Button(node.label == nil ? "Name…" : "Rename…", systemImage: "tag") {
-                    name = node.label ?? ""
-                    naming = node
-                }
-                Menu("Use a section of it", systemImage: "square.on.square") {
-                    ForEach(EditSection.allCases, id: \.self) { section in
-                        Button(section.label) { model.use(section, from: node.id) }
+            // The version itself, one element for VoiceOver; its ⋯ beside it, another.
+            HStack(spacing: 0) {
+                VStack(alignment: .leading, spacing: 1) {
+                    HStack(spacing: 6) {
+                        Text(title)
+                            .font(.subheadline.weight(node.label != nil || current ? .medium : .regular))
+                            .foregroundStyle(Color.fg)
+                            .lineLimit(1)
+                        if current { tag("Current", filled: true) }
+                        if comparedHere { tag("Comparing", filled: false) }
                     }
+                    Text(detail(node, current: current))
+                        .font(.caption)
+                        .foregroundStyle(Color.muted)
+                        .lineLimit(1)
                 }
-                .disabled(current)
-                Button("Delete later versions…", systemImage: "trash", role: .destructive) { deleting = node }
-                    .disabled(history.after(node.id).isEmpty)
+                Spacer(minLength: 0)
+            }
+            .frame(maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .onTapGesture { model.open(version: node.id) }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(current ? [.isSelected, .isButton] : .isButton)
+            .accessibilityHint("Opens this version. Press and hold for what can be done with it.")
+            .accessibilityIdentifier("version.row")
+            Menu {
+                menu(node, history: history)
             } label: {
                 Label("Version", systemImage: "ellipsis")
             }
             .controlButton(.quiet)
+            .accessibilityLabel("What to do with \(title)")
+            .accessibilityIdentifier("version.menu")
         }
         .frame(height: Self.row)
-        .contentShape(Rectangle())
         .background(current ? Color.raised.opacity(0.6) : Color.clear, in: .rect(cornerRadius: 6))
-        .onTapGesture { model.open(version: node.id) }
-        .onLongPressGesture(minimumDuration: 0.25, maximumDistance: 30) {
-        } onPressingChanged: { pressing in
-            model.compare(pressing && !current ? node.id : nil)
+        // Press and hold: the same menu as ⋯ (the owner's note, 2026-12-16).
+        .contextMenu { menu(node, history: history) }
+    }
+
+    /// What is done with one version.
+    @ViewBuilder
+    private func menu(_ node: History.Node, history: History) -> some View {
+        let current = node.id == history.head
+        let comparedHere = model.comparedWith == node.id
+        Button("Open", systemImage: "arrow.uturn.backward") { model.open(version: node.id) }
+            .disabled(current)
+        Button(comparedHere ? "Stop comparing" : "Compare", systemImage: "rectangle.split.2x1") {
+            model.comparedWith = comparedHere ? nil : node.id
         }
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(current ? [.isSelected, .isButton] : .isButton)
-        .accessibilityHint("Opens this version. Press and hold to compare it with the edit.")
+        .disabled(current)
+        Button("Side by side", systemImage: "square.split.2x1") {
+            model.comparedWith = node.id
+            model.split = true
+        }
+        .disabled(current)
+        Divider()
+        if current && node.label == nil {
+            Button("Take snapshot…", systemImage: "camera.viewfinder") {
+                snapshotName = "Snapshot \(history.nodes.filter { $0.label != nil }.count + 1)"
+                snapshotting = true
+            }
+            .accessibilityIdentifier("snapshot.take")
+        } else {
+            Button(node.label == nil ? "Name…" : "Rename…", systemImage: "tag") {
+                name = node.label ?? ""
+                naming = node
+            }
+        }
+        Button("Copy look…", systemImage: "doc.on.doc") {
+            look = LookSheet.Request(purpose: .copy, recipe: node.recipe, version: Self.title(node, in: history))
+        }
+        .accessibilityIdentifier("look.copy")
+        Button("Save as preset…", systemImage: "wand.and.stars") {
+            look = LookSheet.Request(purpose: .preset, recipe: node.recipe, version: Self.title(node, in: history))
+        }
+        .accessibilityIdentifier("preset.new")
+        if model.offersCopies {
+            Button("New virtual copy…", systemImage: "plus.square.on.square") {
+                copyName = "Copy \(model.copies.count + 1)"
+                copyingFrom = node
+            }
+            .accessibilityIdentifier("copy.new")
+        }
+        Divider()
+        Menu("Use a section of it", systemImage: "square.on.square") {
+            ForEach(EditSection.allCases, id: \.self) { section in
+                Button(section.label) { model.use(section, from: node.id) }
+            }
+        }
+        .disabled(current)
+        Button("Delete later versions…", systemImage: "trash", role: .destructive) { deleting = node }
+            .disabled(history.after(node.id).isEmpty)
+    }
+
+    private func paste() {
+        guard let clipboard = LookClipboard.read() else { return }
+        EditSection.take(clipboard.sections, from: clipboard.edit, into: &model.recipe)
+        model.commit()
+    }
+
+    private func apply(_ p: Preset) {
+        p.apply(to: &model.recipe)
+        model.commit()
+    }
+
+    private func export(_ p: Preset) {
+        do {
+            sharing = ExportSheet.ExportedFile(url: try presets.exportFile(p))
+        } catch {
+            self.error = error.localizedDescription
+        }
     }
 
     /// A version's name: its label, else what changed from the version before.
@@ -204,6 +385,8 @@ struct HistoryPanel: View {
         case .auto: parts.append("Checkpoint")
         }
         if node.exported { parts.append("In Photos") }
+        // A named version is a snapshot (SnapshotsBar.svelte's): never folded into a later step.
+        if node.label != nil { parts.append("Snapshot") }
         return parts.joined(separator: " · ")
     }
 

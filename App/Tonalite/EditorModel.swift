@@ -1401,14 +1401,14 @@ final class EditorModel {
         }
     }
 
-    /// A new virtual copy named `name`, starting from the edit on screen (saved first, so nothing is left behind),
-    /// and opened.
-    func newCopy(_ name: String) {
+    /// A new virtual copy named `name`, starting from the edit on screen or from another version's (`from`, History's
+    /// version menu), saved first so nothing is left behind, and opened.
+    func newCopy(_ name: String, from version: EditRecipe? = nil) {
         guard offersCopies, let photoKey, let store else { return }
         saveNow()
         let c = PhotoEdit.VirtualCopy(name: name)
         do {
-            try store.save(PhotoEdit(history: History(current: recipe)), for: PhotoEdit.copyKey(photoKey, c.id))
+            try store.save(PhotoEdit(history: History(current: version ?? recipe)), for: PhotoEdit.copyKey(photoKey, c.id))
         } catch {
             notice = "Couldn't make the copy: \(error.localizedDescription)"
             return

@@ -67,6 +67,11 @@ final class LutTool: XCTestCase {
         choice.tap()
         app.buttons["None"].firstMatch.tap()
         XCTAssertEqual(choice.value as? String, "None", "None did not take the LUT off")
+        // With none chosen, the panel says what a LUT is, across its width (the owner's note, 2026-12-16).
+        let none = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        none.name = "LUT, none chosen"
+        none.lifetime = .keepAlways
+        add(none)
         XCTAssertFalse(app.buttons["lut.space.srgb"].exists, "Built for stayed without a LUT")
     }
 

@@ -317,6 +317,7 @@ final class OwnerNotes: XCTestCase {
         nudge("slider.Exposure")
         nudge("slider.Contrast")
         show("history", in: app)
+        app.buttons["history.more"].tap()
         app.buttons["Back to original"].tap()
         show("light", in: app)
         nudge("slider.Shadows")

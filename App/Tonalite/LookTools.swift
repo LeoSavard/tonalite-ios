@@ -6,6 +6,10 @@
 // from them. The web keeps the clipboard in the browser and presets on the person's server; the phone keeps both on
 // the phone (UserDefaults, and a JSON file in Application Support). Files stands in for the web's upload, and the
 // share sheet for its download.
+//
+// On the phone these are a version's, from History's version menu (HistoryPanel.swift): its look copied, or kept as a
+// preset, in this sheet; Paste, and the presets applied, exported or deleted, from History's header. The owner's note,
+// 2026-12-16: History's rows of buttons took the panel; the web's History still has them as rows.
 
 import Develop
 import Server
@@ -31,6 +35,11 @@ struct LookClipboard: Codable, Equatable {
     static func copy(_ edit: EditRecipe, from: String, sections: [EditSection]) {
         let entry = LookClipboard(edit: edit, from: from, copiedAt: Date(), sections: sections)
         UserDefaults.standard.set(try? JSONEncoder().encode(entry), forKey: key)
+        UserDefaults.standard.set(sections.map(\.rawValue), forKey: choiceKey)
+    }
+
+    /// Remembers `sections` as the choice for the next copy or preset.
+    static func remember(_ sections: [EditSection]) {
         UserDefaults.standard.set(sections.map(\.rawValue), forKey: choiceKey)
     }
 
@@ -93,126 +102,63 @@ final class PresetStore {
     }
 }
 
-struct LookTools: View {
-    let model: EditorModel
-    private var store: PresetStore { PresetStore.shared }
+/// A version's look, copied or kept as a preset: the sections to take, ticked (the web's chooser), and for a preset
+/// its name.
+struct LookSheet: View {
+    enum Purpose { case copy, preset }
 
-    private enum Choosing { case copy, save }
-    @State private var clipboard = LookClipboard.read()
-    /// What the section chooser is open for, if anything, and what it has ticked.
-    @State private var choosing: Choosing?
+    struct Request: Identifiable {
+        let purpose: Purpose
+        let recipe: EditRecipe
+        /// The version's name, as History shows it.
+        let version: String
+        var id: String { "\(purpose)-\(version)" }
+    }
+
+    let request: Request
+    /// The photo the look is taken from, which labels a paste.
+    let photo: String
+    let done: () -> Void
+
     @State private var chosen: [EditSection] = LookClipboard.lastSections()
     @State private var name = ""
     @FocusState private var naming: Bool
-    @State private var error = ""
-    @State private var note = ""
-    @State private var armed: String?
-    @State private var importing = false
-    @State private var sharing: ExportSheet.ExportedFile?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                Text("Look").font(.caption).foregroundStyle(Color.fg2)
-                Button("Copy…") { open(.copy) }
-                    .chip(pressed: choosing == .copy)
-                    .accessibilityLabel("Copy the look")
-                    .accessibilityIdentifier("look.copy")
-                Button("Paste") { paste() }
-                    .chip()
-                    .disabled(clipboard == nil)
-                    .accessibilityLabel(clipboard.map { "Paste \(EditSection.describe($0.sections))" } ?? "Paste")
-                    .accessibilityIdentifier("look.paste")
-                if let clipboard {
-                    Text("from \(clipboard.from)")
-                        .font(.caption).foregroundStyle(Color.fg2).lineLimit(1).truncationMode(.middle)
-                }
+        VStack(alignment: .leading, spacing: 10) {
+            Text(request.purpose == .copy ? "Copy the look" : "Save as preset")
+                .font(.headline).foregroundStyle(Color.fg)
+            Text("From “\(request.version)”. Tick what to take.")
+                .font(.footnote).foregroundStyle(Color.fg2)
+            chooser
+            if request.purpose == .preset {
+                TextField("Name", text: $name)
+                    .textFieldStyle(.roundedBorder)
+                    .submitLabel(.done)
+                    .focused($naming)
+                    .onSubmit { if canSave { save() } }
+                    .accessibilityLabel("Preset name")
+                    .accessibilityIdentifier("preset.name")
             }
-            if choosing == .copy {
-                chooser
-                HStack(spacing: 6) {
+            HStack(spacing: 6) {
+                if request.purpose == .copy {
                     Button("Copy these") { copy() }
                         .chip(.primary)
                         .disabled(chosen.isEmpty)
                         .accessibilityIdentifier("look.copyThese")
-                    Button("Cancel") { choosing = nil }.controlButton(.quiet)
-                }
-            }
-            HStack(spacing: 6) {
-                Text("Presets").font(.caption).foregroundStyle(Color.fg2)
-                Button("Save as preset…") { open(.save) }
-                    .chip(pressed: choosing == .save)
-                    .accessibilityIdentifier("preset.new")
-                Button("Import…") { importing = true }
-                    .chip()
-                    .accessibilityLabel("Import a preset file")
-                    .accessibilityIdentifier("preset.import")
-            }
-            .padding(.top, 2)
-            if choosing == .save {
-                chooser
-                // The name and Save on one row, lifted above the keyboard while typed in (`typingRow`); Return saves.
-                HStack(spacing: 6) {
-                    TextField("Name", text: $name)
-                        .textFieldStyle(.roundedBorder)
-                        .submitLabel(.done)
-                        .focused($naming)
-                        .onSubmit { if canSave { save() } }
-                        .accessibilityLabel("Preset name")
-                        .accessibilityIdentifier("preset.name")
+                } else {
                     Button("Save preset") { save() }
                         .chip(.primary)
                         .disabled(!canSave)
                         .accessibilityIdentifier("preset.save")
-                    Button("Cancel") { choosing = nil }.controlButton(.quiet)
                 }
-                .typingRow(naming)
+                Button("Cancel", action: done).controlButton(.quiet)
             }
-            if !error.isEmpty {
-                Text(error).font(.footnote).foregroundStyle(Color.warning).fixedSize(horizontal: false, vertical: true)
-            }
-            if !note.isEmpty {
-                Caption(text: note)
-            }
-            ForEach(store.presets) { p in
-                HStack(spacing: 6) {
-                    Button {
-                        apply(p)
-                    } label: {
-                        Text(p.name).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .chip()
-                    .accessibilityLabel(p.name)
-                    .accessibilityHint("Applies \(EditSection.describe(p.sections))")
-                    .accessibilityIdentifier("preset.apply")
-                    Button("Export") { export(p) }
-                        .controlButton(.quiet)
-                        .accessibilityLabel("Export \(p.name)")
-                        .accessibilityIdentifier("preset.export")
-                    Button(armed == p.id ? "Delete?" : "Delete") { remove(p) }
-                        .controlButton(.quiet)
-                        .foregroundStyle(armed == p.id ? Color.danger : Color.fg2)
-                        .accessibilityLabel(armed == p.id ? "Confirm deleting \(p.name)" : "Delete \(p.name)")
-                        .accessibilityIdentifier("preset.delete")
-                }
-            }
+            Spacer(minLength: 0)
         }
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
-            error = ""
-            note = ""
-            do {
-                let leftOut = try store.importFile(at: result.get())
-                if !leftOut.isEmpty {
-                    note = "Left out what this iPhone can’t do yet: \(leftOut.joined(separator: ", "))."
-                }
-            } catch {
-                self.error = error.localizedDescription
-            }
-        }
-        .sheet(item: $sharing) { file in
-            ShareSheet(url: file.url).presentationDetents([.medium, .large])
-        }
-        .onAppear { clipboard = LookClipboard.read() }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.panel)
     }
 
     /// The sections, ticked or not, two to a row.
@@ -244,47 +190,14 @@ struct LookTools: View {
 
     private var canSave: Bool { !chosen.isEmpty && !name.trimmingCharacters(in: .whitespaces).isEmpty }
 
-    private func open(_ what: Choosing) {
-        choosing = choosing == what ? nil : what
-        error = ""
-        note = ""
-        chosen = LookClipboard.lastSections()
-    }
-
     private func copy() {
-        LookClipboard.copy(model.recipe, from: model.filename ?? "this photo", sections: chosen)
-        clipboard = LookClipboard.read()
-        choosing = nil
-    }
-
-    private func paste() {
-        guard let clipboard = LookClipboard.read() else { return }
-        EditSection.take(clipboard.sections, from: clipboard.edit, into: &model.recipe)
-        model.commit()
+        LookClipboard.copy(request.recipe, from: photo, sections: chosen)
+        done()
     }
 
     private func save() {
-        store.add(Preset(name: name.trimmingCharacters(in: .whitespaces), sections: chosen, from: model.recipe))
-        choosing = nil
-        name = ""
-    }
-
-    private func apply(_ p: Preset) {
-        p.apply(to: &model.recipe)
-        model.commit()
-    }
-
-    private func remove(_ p: Preset) {
-        guard armed == p.id else { armed = p.id; return }
-        store.remove(p.id)
-        armed = nil
-    }
-
-    private func export(_ p: Preset) {
-        do {
-            sharing = ExportSheet.ExportedFile(url: try store.exportFile(p))
-        } catch {
-            self.error = error.localizedDescription
-        }
+        PresetStore.shared.add(Preset(name: name.trimmingCharacters(in: .whitespaces), sections: chosen, from: request.recipe))
+        LookClipboard.remember(chosen)
+        done()
     }
 }

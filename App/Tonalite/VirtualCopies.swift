@@ -2,7 +2,8 @@
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
 // Virtual copies (tonality-editor, web/src/lib/modules/copies/VirtualCopies.svelte; its DESIGN.md §15, "Virtual
 // copies"): further entries for this photo — two deliverable looks from one file — each with its own edit and history.
-// The photo and its copies are listed here; a new copy starts from the version on screen. The web keeps them in the
+// The photo and its copies are listed here, once there is a copy; a new one is made from a version's menu in History
+// (HistoryPanel.swift: the owner's note, 2026-12-16), from that version. The web keeps them in the
 // photo's sidecar; the phone keeps each copy's edit beside the photo's (`PhotoEdit.copies`), and since Photos holds one
 // edit per photo, the photo's own goes into the original and a copy leaves through Export, as a photo of its own.
 
@@ -12,7 +13,7 @@ import SwiftUI
 struct VirtualCopies: View {
     let model: EditorModel
 
-    /// What the name field is open for: "new", or a copy's id to rename it.
+    /// The copy whose name field is open, to rename it.
     @State private var naming: String?
     @State private var name = ""
     @FocusState private var typing: Bool
@@ -22,16 +23,10 @@ struct VirtualCopies: View {
         let copies = model.copies
         let current = model.copy
         VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
+            if !copies.isEmpty {
                 Text("Virtual copies").font(.caption).foregroundStyle(Color.fg2)
-                Button("New virtual copy") {
-                    naming = naming == "new" ? nil : "new"
-                    name = "Copy \(copies.count + 1)"
-                }
-                .chip(pressed: naming == "new")
-                .accessibilityIdentifier("copy.new")
             }
-            if let naming {
+            if naming != nil {
                 HStack(spacing: 6) {
                     TextField("Name", text: $name)
                         .textFieldStyle(.roundedBorder)
@@ -39,7 +34,7 @@ struct VirtualCopies: View {
                         .focused($typing)
                         .onSubmit(submit)
                         .accessibilityIdentifier("copy.name")
-                    Button(naming == "new" ? "Make it" : "Rename", action: submit)
+                    Button("Rename", action: submit)
                         .chip(.primary)
                         .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
                         .accessibilityIdentifier("copy.submit")
@@ -93,7 +88,7 @@ struct VirtualCopies: View {
     private func submit() {
         let n = name.trimmingCharacters(in: .whitespaces)
         guard !n.isEmpty, let what = naming else { return }
-        if what == "new" { model.newCopy(n) } else { model.renameCopy(what, n) }
+        model.renameCopy(what, n)
         naming = nil
     }
 }
