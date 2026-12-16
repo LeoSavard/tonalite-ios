@@ -79,6 +79,8 @@ public struct EditRecipe: Codable, Sendable, Hashable {
     /// −100 to 100: the muted colours more than the strong ones.
     public var vibrance: Double = 0
     public var mixer = Mixer()
+    /// The working space's red, green and blue turned and scaled (Tonalité's `primaries`): `nil` leaves them.
+    public var primaries: Primaries?
     public var grading = ColorGrading()
 
     // MARK: Effects
@@ -157,6 +159,7 @@ public struct EditRecipe: Codable, Sendable, Hashable {
         saturation = try c.decodeIfPresent(Double.self, forKey: .saturation) ?? d.saturation
         vibrance = try c.decodeIfPresent(Double.self, forKey: .vibrance) ?? d.vibrance
         mixer = try c.decodeIfPresent(Mixer.self, forKey: .mixer) ?? d.mixer
+        primaries = try c.decodeIfPresent(Primaries.self, forKey: .primaries)
         grading = try c.decodeIfPresent(ColorGrading.self, forKey: .grading) ?? d.grading
         film = try c.decodeIfPresent(Film.self, forKey: .film)
         monochrome = try c.decodeIfPresent(Monochrome.self, forKey: .monochrome)
@@ -404,6 +407,42 @@ public struct Mixer: Codable, Sendable, Hashable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let stored = try c.decodeIfPresent([MixerBand].self, forKey: .bands) ?? []
         bands = (0..<8).map { $0 < stored.count ? stored[$0] : MixerBand() }
+    }
+}
+
+/// Primaries, −100…100 each (Tonalité's `Primaries`, crates/color/src/params.rs): a primary's hue turned up to
+/// `hueDegrees` either way, its strength scaled from ×(1 − `strength`) to ×(1 + `strength`). White stays white.
+public struct Primaries: Codable, Sendable, Hashable {
+    public static let hueDegrees = 20.0
+    public static let strength = 0.5
+
+    public var redHue: Double = 0
+    public var redSaturation: Double = 0
+    public var greenHue: Double = 0
+    public var greenSaturation: Double = 0
+    public var blueHue: Double = 0
+    public var blueSaturation: Double = 0
+
+    public init(
+        redHue: Double = 0, redSaturation: Double = 0, greenHue: Double = 0, greenSaturation: Double = 0,
+        blueHue: Double = 0, blueSaturation: Double = 0
+    ) {
+        (self.redHue, self.redSaturation, self.greenHue) = (redHue, redSaturation, greenHue)
+        (self.greenSaturation, self.blueHue, self.blueSaturation) = (greenSaturation, blueHue, blueSaturation)
+    }
+
+    public var isZero: Bool {
+        redHue == 0 && redSaturation == 0 && greenHue == 0 && greenSaturation == 0 && blueHue == 0 && blueSaturation == 0
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        redHue = try c.decodeIfPresent(Double.self, forKey: .redHue) ?? 0
+        redSaturation = try c.decodeIfPresent(Double.self, forKey: .redSaturation) ?? 0
+        greenHue = try c.decodeIfPresent(Double.self, forKey: .greenHue) ?? 0
+        greenSaturation = try c.decodeIfPresent(Double.self, forKey: .greenSaturation) ?? 0
+        blueHue = try c.decodeIfPresent(Double.self, forKey: .blueHue) ?? 0
+        blueSaturation = try c.decodeIfPresent(Double.self, forKey: .blueSaturation) ?? 0
     }
 }
 

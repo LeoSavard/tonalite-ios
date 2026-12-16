@@ -74,6 +74,7 @@ public enum EditSection: String, CaseIterable, Codable, Sendable {
             target.mixer = source.mixer
             target.saturation = source.saturation
             target.vibrance = source.vibrance
+            target.primaries = source.primaries
         case .detail:
             target.detail = source.detail
         case .masks:

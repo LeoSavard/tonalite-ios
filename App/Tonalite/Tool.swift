@@ -129,6 +129,8 @@ struct Adjustment: Identifiable {
         "saturation": "hue-chroma-luminance", "vibrance": "vibrance", "grade-blending": "colour-grading",
         "film-amount": "characteristic-curve", "film-interlayer": "interlayer-effects",
         "mono-development": "developer", "grain-amount": "grain", "temperature": "white-balance",
+        "red-hue": "primaries", "red-strength": "primaries", "green-hue": "primaries", "green-strength": "primaries",
+        "blue-hue": "primaries", "blue-strength": "primaries",
     ]
 
     /// A slider straight onto one of the recipe's numbers.
@@ -285,6 +287,25 @@ struct Adjustment: Identifiable {
         return Adjustment(
             "mix-\(index)-\(fieldName)", "\(name) \(fieldName)", base.appending(path: field))
     }
+
+    /// One of the six Primaries sliders (web/src/lib/ui/sections/ColorSection.svelte); all six back at 0 leaves no
+    /// `primaries` in the recipe, as the web's.
+    static func primary(_ id: String, _ label: String, _ field: WritableKeyPath<Primaries, Double>) -> Adjustment {
+        Adjustment(
+            id: id, label: label, range: -100...100, step: 1, bipolar: true, gradient: nil,
+            format: { signed($0, decimals: 0) }, defaultValue: { _ in 0 },
+            get: { r, _ in (r.primaries ?? Primaries())[keyPath: field] },
+            set: { v, r, _ in
+                var p = r.primaries ?? Primaries()
+                p[keyPath: field] = v
+                r.primaries = p.isZero ? nil : p
+            })
+    }
+    static var primaries: [Adjustment] { [
+        primary("red-hue", "Red hue", \.redHue), primary("red-strength", "Red strength", \.redSaturation),
+        primary("green-hue", "Green hue", \.greenHue), primary("green-strength", "Green strength", \.greenSaturation),
+        primary("blue-hue", "Blue hue", \.blueHue), primary("blue-strength", "Blue strength", \.blueSaturation),
+    ] }
 
     static func gradeLuminance(_ wheel: WritableKeyPath<ColorGrading, GradeWheel>, name: String) -> Adjustment {
         let base: WritableKeyPath<EditRecipe, ColorGrading> = \.grading

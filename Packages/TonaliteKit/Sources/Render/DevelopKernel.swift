@@ -176,6 +176,7 @@ struct DevelopUniforms {
     var negative = F4(0, 0, 0, 0)
     var stock = F4(0, 0, 0, 0)
     var stockShoulder = F4(0, 1, 0, 0)
+    var primaries: (F4, F4, F4)
 
     init(_ p: DevelopParameters) {
         func columns(_ m: Matrix3) -> (F4, F4, F4) {
@@ -184,6 +185,7 @@ struct DevelopUniforms {
         }
         func f4(_ v: SIMD3<Double>) -> F4 { F4(Float(v.x), Float(v.y), Float(v.z), 0) }
         wb = columns(p.whiteBalance)
+        primaries = columns(p.primaries)
         toDisplay = columns(p.toDisplay)
         fromDisplay = columns(p.fromDisplay)
         light = F4(Float(p.lightH), Float(p.lightS), Float(p.lightK), Float(p.gain))

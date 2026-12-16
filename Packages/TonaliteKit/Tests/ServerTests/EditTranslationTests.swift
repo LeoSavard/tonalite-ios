@@ -122,6 +122,19 @@ private let serversEdit = """
     #expect(ServerEdit(colour.recipe, over: colour).tree["film"]?["stock"] == .string("a-slide"))
 }
 
+/// Primaries both ways (the web's Mixer, "Primaries"); all six at 0 leaves them out, as the web does.
+@Test func primariesGoBothWays() throws {
+    let e = try ServerEdit.decoded(Data("""
+    {"processVersion":12,"primaries":{"redHue":12,"redSaturation":0,"greenHue":0,"greenSaturation":-20,"blueHue":0,"blueSaturation":30}}
+    """.utf8))
+    #expect(e.missing.isEmpty)
+    #expect(e.recipe.primaries == Primaries(redHue: 12, greenSaturation: -20, blueSaturation: 30))
+    var r = e.recipe
+    #expect(try ServerEdit.decoded(ServerEdit(r, over: e).json()).recipe == r)
+    r.primaries = Primaries()
+    #expect(ServerEdit(r, over: e).tree["primaries"] == nil)
+}
+
 @Test func maskLayersGoBothWaysAndKeepWhatThePhoneDoesntRender() throws {
     // The server's: a gradient with a curve and an edge (which the phone doesn't render), a brush with a stroke, a
     // mixer and its own detail, a colour range.

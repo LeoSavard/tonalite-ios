@@ -36,6 +36,7 @@ struct DevelopUniforms {
     float4 negative;      // a film negative's base (xyz) and 1/γ (w); all zero for a positive
     float4 stock;         // a stock's curve: 1 when on, the toe in stops from grey, its width, the shoulder's strength
     float4 stockShoulder; // the stock's shoulder in stops from grey, its width; unused ×2
+    float4 primaries[3];  // Primaries, after the white balance and the layers' whites, columns
 };
 
 // The tone map's parameters at one pixel: the uniforms' own, moved by the mask layers there (`MaskMix`).
@@ -657,6 +658,7 @@ static float3 develop(
     const float gain = u.light.w * exp2(m.ev);
     float3 c = mat(u.wb) * input;
     if (mu.count.y > 0.5f) { c = mat(mu.fromCone) * (m.cone * (mat(mu.toCone) * c)); }
+    c = mat(u.primaries) * c;
     c *= gain;
     // Texture and Clarity, on the scene's light: a gain from the source's own detail, so exposure and white balance
     // don't move the bands. Then Dehaze: the airlight scaled into this pixel's exposure, the transmission at this
@@ -749,7 +751,7 @@ kernel void density_exposure(
             }
         }
     }
-    float3 c = mat(u.wb) * (sum / max(n, 1.0f)) * u.light.w;
+    float3 c = mat(u.primaries) * (mat(u.wb) * (sum / max(n, 1.0f))) * u.light.w;
     c = lightApply(c, u.light, u.region.x, 0.0f);
     const float e = monoExposure(c, monoTable, u.mono.y);
     dst.write(float4(log2(max(e, 1e-6f) / 0.18f)), gid);

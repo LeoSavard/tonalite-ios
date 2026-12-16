@@ -36,6 +36,8 @@ public struct DevelopParameters: Sendable {
     /// A RAW (scene-referred) rather than a developed file (JPEG, HEIC: already rendered by the camera).
     public var isRAW: Bool
     public var whiteBalance: Matrix3
+    /// Primaries (`Primaries.matrix`), after the white balance and the mask layers' whites; identity when untouched.
+    public var primaries = Matrix3.identity
     public var gain: Double
     /// Highlights' and Shadows' slope changes, and Contrast's slope less one.
     public var lightH: Double
@@ -118,6 +120,7 @@ public struct DevelopParameters: Sendable {
         self.isRAW = isRAW
         let target = r.whiteBalance?.chromaticity ?? asShot
         whiteBalance = ChromaticAdaptation.rebalance(in: .rec2020, asShot: asShot, target: target)
+        if let pr = r.primaries, !pr.isZero { primaries = pr.matrix }
         gain = exp2(clamp(r.exposure, -5, 5))
         lightH = clamp(r.highlights, -100, 100) / 100 * Tone.lightSlopeRange
         lightS = clamp(r.shadows, -100, 100) / 100 * Tone.lightSlopeRange
@@ -255,7 +258,7 @@ public enum Develop {
             let e = Tone.sample(p.curve, v)
             return masks?.curved(e) ?? e
         }
-        var c = p.whiteBalance * input * p.gain
+        var c = p.primaries * (p.whiteBalance * input) * p.gain
         // Texture and Clarity, on the scene's light: a gain from the source's own detail, so exposure and white
         // balance don't move the bands. Then Dehaze: the airlight scaled into this pixel's exposure, the transmission
         // at this pixel's own luminance.

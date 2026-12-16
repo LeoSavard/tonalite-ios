@@ -744,6 +744,7 @@ struct MonoPanel: View {
 struct MixerPanel: View {
     let model: EditorModel
     @State private var selected = 1
+    @State private var primariesOpen = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -759,6 +760,14 @@ struct MixerPanel: View {
                 SliderRow(model: model, adjustment: .band(selected, \.luminance, name: name))
             }
             .id(selected)
+            // The working space's own red, green and blue, turned and scaled (the web's "Primaries", folded).
+            DisclosureGroup(isExpanded: $primariesOpen) {
+                ForEach(Adjustment.primaries, id: \.id) { SliderRow(model: model, adjustment: $0) }
+            } label: {
+                Text(model.recipe.primaries == nil ? "Primaries" : "Primaries · edited").font(.footnote).foregroundStyle(Color.fg2)
+            }
+            .padding(.top, 8)
+            .accessibilityIdentifier("mixer.primaries")
         }
     }
 }

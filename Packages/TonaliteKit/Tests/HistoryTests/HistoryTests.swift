@@ -119,6 +119,9 @@ struct HistoryTests {
         many.saturation = 10
         #expect(Setting.summary(from: EditRecipe(), to: many) == "Exposure +1.00 EV · Contrast +5 · Whites +1 · 1 more")
         #expect(Setting.summary(from: many, to: many) == "No changes")
+        var primaries = EditRecipe()
+        primaries.primaries = Primaries(redHue: 12, blueSaturation: -30)
+        #expect(Setting.summary(from: EditRecipe(), to: primaries) == "Red hue +12 · Blue strength −30")
         var off = EditRecipe()
         off.cameraToneMap = false
         #expect(Setting.summary(from: EditRecipe(), to: off) == "ProRAW tone map off")
@@ -197,6 +200,7 @@ struct HistoryTests {
         source.curve = [CurvePoint(0, 0), CurvePoint(0.5, 0.6), CurvePoint(1, 1)]
         source.perChannel = 80
         source.mixer.bands[2].hue = 10
+        source.primaries = Primaries(greenHue: -15)
         source.grading.balance = 20
         source.cameraToneMap = false
         source.film = Film(amount: 60, interlayer: 20)

@@ -122,6 +122,7 @@ public enum EvidenceCatalog {
         r.vibrance = 20
         r.mixer.bands[0] = MixerBand(hue: 30, saturation: -20, luminance: 10)
         r.mixer.bands[5] = MixerBand(hue: -15, saturation: 40, luminance: -20)
+        r.primaries = Primaries(redHue: 30, greenSaturation: -40, blueHue: -20, blueSaturation: 25)
         r.grading.shadows = GradeWheel(hue: 220, saturation: 30, luminance: -10)
         r.grading.highlights = GradeWheel(hue: 45, saturation: 25, luminance: 5)
         return r

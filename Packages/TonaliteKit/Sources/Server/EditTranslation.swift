@@ -181,6 +181,16 @@ public struct ServerEdit: Codable, Equatable, Sendable {
         // developed file's is in OKLab after the tones on both, whatever `scene` says.) A mask layer's follows it.
         if !r.mixer.isZero || r.masks.contains(where: { !$0.mixer.isZero }) { mixer["scene"] = .bool(true) }
         t["mixer"] = .object(mixer)
+        // All six back at 0 leaves `primaries` out, as the web's Mixer does.
+        if let p = r.primaries, !p.isZero {
+            t["primaries"] = .object([
+                "redHue": .number(p.redHue), "redSaturation": .number(p.redSaturation),
+                "greenHue": .number(p.greenHue), "greenSaturation": .number(p.greenSaturation),
+                "blueHue": .number(p.blueHue), "blueSaturation": .number(p.blueSaturation),
+            ])
+        } else {
+            t["primaries"] = nil
+        }
         let g = r.grading
         t["colorGrading"] = .object(Self.set(t["colorGrading"], [
             "shadows": Self.wheel(g.shadows), "midtones": Self.wheel(g.midtones), "highlights": Self.wheel(g.highlights),
@@ -447,6 +457,13 @@ public struct ServerEdit: Codable, Equatable, Sendable {
                 return MixerBand(hue: b?["hue"]?.number ?? 0, saturation: b?["saturation"]?.number ?? 0, luminance: b?["luminance"]?.number ?? 0)
             }
         }
+        if let p = t["primaries"], !p.isNull {
+            let read = Primaries(
+                redHue: p["redHue"]?.number ?? 0, redSaturation: p["redSaturation"]?.number ?? 0,
+                greenHue: p["greenHue"]?.number ?? 0, greenSaturation: p["greenSaturation"]?.number ?? 0,
+                blueHue: p["blueHue"]?.number ?? 0, blueSaturation: p["blueSaturation"]?.number ?? 0)
+            r.primaries = read.isZero ? nil : read
+        }
         if let g = t["colorGrading"] {
             r.grading.shadows = Self.wheel(g["shadows"])
             r.grading.midtones = Self.wheel(g["midtones"])
@@ -508,7 +525,6 @@ public struct ServerEdit: Codable, Equatable, Sendable {
     public func without(_ labels: Set<String>) -> ServerEdit {
         var t = tree
         func drop(_ key: String) { t[key] = nil }
-        if labels.contains("Primaries") { drop("primaries") }
         if labels.contains("Lens") { drop("lens") }
         if labels.contains("Lens blur") { drop("lensBlur") }
         if labels.contains("Camera profile") { drop("cameraProfile") }
@@ -563,7 +579,6 @@ public struct ServerEdit: Codable, Equatable, Sendable {
         let t = tree
         func on(_ key: String, _ label: String) { if let v = t[key], !v.isNull { out.append(label) } }
         func nonZero(_ v: JSONValue?) -> Bool { (v?.number ?? 0) != 0 }
-        on("primaries", "Primaries")
         // The phone reads a DNG's own profile; the server's tables (Sony's, Fujifilm's, lensfun) it has not.
         if let l = t["lens"], !l.isNull, l["profile"]?.string != "dng" { out.append("Lens") }
         on("lensBlur", "Lens blur")

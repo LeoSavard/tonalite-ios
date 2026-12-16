@@ -324,6 +324,15 @@ public enum Setting {
             number("mixer.\(i).saturation", "\(name) saturation", x.saturation, y.saturation, plain)
             number("mixer.\(i).luminance", "\(name) luminance", x.luminance, y.luminance, plain)
         }
+        let fromPrimaries = a.primaries ?? Primaries(), toPrimaries = b.primaries ?? Primaries()
+        let primaries: [(String, String, KeyPath<Primaries, Double>)] = [
+            ("redHue", "Red hue", \.redHue), ("redSaturation", "Red strength", \.redSaturation),
+            ("greenHue", "Green hue", \.greenHue), ("greenSaturation", "Green strength", \.greenSaturation),
+            ("blueHue", "Blue hue", \.blueHue), ("blueSaturation", "Blue strength", \.blueSaturation),
+        ]
+        for (key, label, path) in primaries {
+            number("primaries.\(key)", label, fromPrimaries[keyPath: path], toPrimaries[keyPath: path], plain)
+        }
         let wheels: [(String, KeyPath<ColorGrading, GradeWheel>)] = [
             ("Shadows", \.shadows), ("Midtones", \.midtones), ("Highlights", \.highlights), ("Global", \.global),
         ]

@@ -58,7 +58,7 @@ public struct DensityMap: Sendable {
     /// The film's log exposure for a colour as decoded: the develop step's start, without a pixel's surroundings (as
     /// Tonalité's map pass has none).
     static func logExposure(_ input: RGB, _ p: DevelopParameters) -> Double {
-        var c = p.whiteBalance * input * p.gain
+        var c = p.primaries * (p.whiteBalance * input) * p.gain
         c = Develop.light(c, p, detail: 0)
         return log2(max(Spectral.exposure(c, table: p.monoTable), 1e-6) / 0.18)
     }

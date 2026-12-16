@@ -52,12 +52,12 @@ struct PresetTests {
     func readsTheWebs() throws {
         let file = """
         {"format":"sidecar-preset","version":1,"sections":["light","depth","color"],
-         "edit":{"exposure":{"ev":1},"saturation":25,"primaries":{"red":{"hue":4}}}}
+         "edit":{"exposure":{"ev":1},"saturation":25,"primaries":{"redHue":4},"haze":10}}
         """
         let (p, leftOut) = try Preset.read(Data(file.utf8), fileName: "Punchy.sidecar-preset.json")
         #expect(p.name == "Punchy" && p.sections == [.light, .color])
-        #expect(p.edit.exposure == 1 && p.edit.saturation == 25)
-        #expect(leftOut == ["Primaries"])
+        #expect(p.edit.exposure == 1 && p.edit.saturation == 25 && p.edit.primaries?.redHue == 4)
+        #expect(leftOut == ["Haze"])
     }
 
     @Test("Files that aren't presets are refused in the web's words")
