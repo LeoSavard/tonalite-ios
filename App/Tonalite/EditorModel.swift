@@ -1436,6 +1436,8 @@ final class EditorModel {
         func argument(_ name: String) -> String? {
             arguments.firstIndex(of: "-\(name)").flatMap { $0 + 1 < arguments.count ? arguments[$0 + 1] : nil }
         }
+        // `-TonaliteSampleLUT`: a LUT kept, as though brought in from Files (the crawl's LUT tool).
+        if arguments.contains("-TonaliteSampleLUT") { _ = try? LutLibrary.shared.add(LutLibrary.sample, name: "Crawl warm") }
         guard let decoder, let path = argument("TonaliteOpenFile") else { return }
         phase = .loading
         do {

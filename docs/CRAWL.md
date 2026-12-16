@@ -11,7 +11,7 @@ dev/crawl ~/copies/a.dng ~/copies/b.heic    # these photos (copies: the crawl ed
 dev/crawl --server http://127.0.0.1:8092    # and pair with a server, end to end
 ```
 
-The report, screenshots and the result bundle go to `~/.cache/tonalite-crawl/<time>/` (`TONALITE_CRAWL_OUT`).
+The report, screenshots and the result bundle go to `~/.cache/tonalite-crawl/<time>/` (`TONALITE_CRAWL_OUT`). `TONALITE_CRAWL_ONLY="LutTool MaskTool/testModelMasks"` runs those tests alone, without the walk: for checking one tool after a change.
 It prints `report.md` and any crash logs of the app from the run, and exits 1 if there was a problem or a crash.
 
 ## What it is

@@ -51,12 +51,15 @@ final class LutLibrary {
     func add(fileAt url: URL) throws -> Info {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        let data = try Data(contentsOf: url)
+        return try add(Data(contentsOf: url), name: url.deletingPathExtension().lastPathComponent)
+    }
+
+    /// Takes in a `.cube` file's bytes, brought in under `name`.
+    func add(_ data: Data, name: String) throws -> Info {
         guard let text = String(data: data, encoding: .utf8) else {
             throw CubeLut.ParseError(description: "the file is not text")
         }
         let lut = try CubeLut(cube: text)
-        let name = url.deletingPathExtension().lastPathComponent
         let info = Info(id: Self.id(of: data), name: name.isEmpty ? "LUT" : name, title: lut.title, size: lut.size)
         if let directory {
             try data.write(to: directory.appendingPathComponent("\(info.id).cube"), options: .atomic)
@@ -80,6 +83,18 @@ final class LutLibrary {
 
     /// Whether this iPhone has no such LUT: an edit made where it was, opened where it isn't.
     func isMissing(_ id: String) -> Bool { !luts.contains { $0.id == id } }
+
+    #if DEBUG
+    /// A small warm look, for checking the tool without Files (`-TonaliteSampleLUT`).
+    static var sample: Data {
+        var s = "TITLE \"Crawl warm\"\nLUT_3D_SIZE 5\n"
+        for b in 0..<5 { for g in 0..<5 { for r in 0..<5 {
+            let c = SIMD3(Double(r), Double(g), Double(b)) / 4
+            s += String(format: "%.4f %.4f %.4f\n", min(c.x * 1.08 + 0.02, 1), c.y, c.z * 0.85)
+        } } }
+        return Data(s.utf8)
+    }
+    #endif
 
     private func sort() { luts.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending } }
 }
