@@ -1509,6 +1509,23 @@ final class EditorModel {
     /// A photo another app shared (Immich's share menu, Files): kept under its content's hash, read by what it holds
     /// whatever its name says, and opened, continuing its edit if it was shared before. It isn't in the library, so
     /// Export is how its result leaves Tonalité.
+    /// A `.cube` file shared from another app (the web's LUT upload, `luts.ts`): kept with the LUTs, and said where
+    /// to choose it. An open edit that names it, which this iPhone hadn't, shows its look now.
+    func receiveLut(_ url: URL) {
+        defer { SharedInbox.discard(url) }
+        do {
+            let info = try LutLibrary.shared.add(fileAt: url)
+            if recipe.lut?.id == info.id {
+                loadLookTable()
+                notice = "“\(info.name)” is in your LUTs, and this photo’s look shows again."
+            } else {
+                notice = "“\(info.name)” is in your LUTs: choose it in Colour, LUT."
+            }
+        } catch {
+            notice = "That .cube file couldn’t be used: \(error)"
+        }
+    }
+
     func receive(_ url: URL, longEdge: Int) {
         guard decoder != nil, let directory = RecentStore.shared.sharedDirectory else { return }
         loading?.cancel()

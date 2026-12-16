@@ -152,6 +152,8 @@ struct ContentView: View {
     private func receive(_ longEdge: Int) {
         guard let url = inbox.pending else { return }
         inbox.pending = nil
+        // A look's `.cube` file: into the LUTs, the photo left open.
+        if url.pathExtension.lowercased() == "cube" { return model.receiveLut(url) }
         exporting = false
         viewing = false
         setClean(false)
