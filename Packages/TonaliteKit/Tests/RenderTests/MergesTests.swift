@@ -400,6 +400,50 @@ private func centile(_ v: [Double], _ p: Int) -> Double { v.isEmpty ? .nan : v.s
     }
 }
 
+/// What the process holds now (its physical footprint, as the system counts it against an app), in MB, and the most
+/// it has held.
+private func held() -> (now: Double, most: Double) {
+    var info = task_vm_info_data_t()
+    var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+    let result = withUnsafeMutablePointer(to: &info) {
+        $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) }
+    }
+    return result == KERN_SUCCESS ? (Double(info.phys_footprint) / 1e6, Double(info.ledger_phys_footprint_peak) / 1e6) : (.nan, .nan)
+}
+
+/// A bracket or a burst of the test chart at a camera's size, when SERIES_AT says it ("4224x3024", the iPhone 17
+/// Pro's main camera): how long its merge takes and the most memory the process held, the files' making apart.
+/// SERIES_KIND is `bracket` or `burst` (a burst by default), MERGE_BUDGET the budget (120 million by default),
+/// SERIES_IN a folder to make it in and keep (made again only if it has no shot.json).
+///   SERIES_AT=4224x3024 swift test --filter aSeriesOfTheChartAtACamerasSize
+@Test(.enabled(if: ProcessInfo.processInfo.environment["SERIES_AT"] != nil))
+func aSeriesOfTheChartAtACamerasSize() throws {
+    let env = ProcessInfo.processInfo.environment
+    let size = env["SERIES_AT"]!.split(separator: "x").compactMap { Int($0) }
+    try #require(size.count == 2)
+    let kind = Shot.Series(rawValue: env["SERIES_KIND"] ?? "burst") ?? .burst
+    let folder = try env["SERIES_IN"].map { URL(fileURLWithPath: $0) } ?? scratch("chart-\(kind.rawValue)")
+    if !FileManager.default.fileExists(atPath: folder.appendingPathComponent("shot.json").path) {
+        let made = Date()
+        try TestChart.series(kind, into: folder, date: Date(), width: size[0], height: size[1])
+        print(String(format: "made the chart's %@ at %d × %d in %.1f s, holding %.0f MB at most", kind.rawValue, size[0], size[1],
+                     Date().timeIntervalSince(made), held().most))
+    }
+    let budget = Int(env["MERGE_BUDGET"] ?? "") ?? 120_000_000
+    let before = held()
+    let start = Date()
+    var last = ""
+    let outcome = try PhotoMerge.series(folder, budget: budget) { what, _ in
+        if what != last {
+            last = what
+            print(String(format: "%@ from %.1f s, holding %.0f MB (%.0f MB at most so far)", what, Date().timeIntervalSince(start), held().now, held().most))
+        }
+    }
+    print(outcome.notes.joined(separator: "\n"))
+    print(String(format: "merged %@ (%d × %d) in %.1f s; the process's footprint %.0f MB at most (%.0f MB held and %.0f MB at most before the merge)",
+                 outcome.url.path, outcome.result.width, outcome.result.height, Date().timeIntervalSince(start), held().most, before.now, before.most))
+}
+
 /// A bracket or a stack from anywhere, when HDR_PHOTOS or STACK_PHOTOS lists its photos (colon-separated), or a
 /// folder of them: a check by eye on real photos, with how long it took and the most memory the process held.
 /// MERGE_OUT is the DNG written (a temporary file by default), MERGE_BUDGET the budget (120 million by default),
@@ -420,15 +464,6 @@ func aBracketOrAStackFromAnywhere() throws {
     let budget = Int(env["MERGE_BUDGET"] ?? "") ?? 120_000_000
     let start = Date()
     var last = ""
-    // What the process holds now (its physical footprint, as the system counts it against an app), in MB.
-    func held() -> (now: Double, most: Double) {
-        var info = task_vm_info_data_t()
-        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
-        let result = withUnsafeMutablePointer(to: &info) {
-            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) }
-        }
-        return result == KERN_SUCCESS ? (Double(info.phys_footprint) / 1e6, Double(info.ledger_phys_footprint_peak) / 1e6) : (.nan, .nan)
-    }
     let before = held().most
     let progress: (String, Double) -> Void = { what, share in
         if what != last {
