@@ -4,7 +4,8 @@
 // how, and a DNG for each camera that took part, the main camera's with the LiDAR's depth inside it. With three
 // cameras at once, the telephoto's frame is the detailed centre and the ultra wide's the context around it; their
 // times, their lenses' intrinsics and where each camera sits against the main one are kept, so that a later step can
-// place one frame in another.
+// place one frame in another. A bracket or a burst (`series`) is several frames of the main camera, one after
+// another, each a DNG of its own, with each one's exposure and time (docs/PHOTO-MODE.md, "Brackets and bursts").
 
 import Foundation
 
@@ -20,6 +21,14 @@ public struct Shot: Codable, Equatable, Sendable {
         case synchronised
         /// Several cameras, each frame the nearest in time to the main camera's.
         case nearest
+    }
+
+    /// Several frames of the main camera, one after another, to be merged into one picture.
+    public enum Series: String, Codable, Sendable {
+        /// The same view at several exposures: an HDR merge holds every frame's light.
+        case bracket
+        /// Frames of one exposure: merged, their noise is one frame's over the square root of their number.
+        case burst
     }
 
     public struct Camera: Codable, Equatable, Sendable {
@@ -44,6 +53,9 @@ public struct Shot: Codable, Equatable, Sendable {
         /// A long exposure: the frames added into it, each of `frameSeconds`; `exposureSeconds` is their sum.
         public var frames: Int?
         public var frameSeconds: Double?
+        /// A bracket's frame: the stops from the shot's own exposure it was asked for (0, −2, +2). What it got is
+        /// its `exposureSeconds` and `iso`.
+        public var step: Double?
 
         public init(name: String, file: String, width: Int, height: Int, time: Double) {
             (self.name, self.file, self.width, self.height, self.time) = (name, file, width, height, time)
@@ -74,6 +86,11 @@ public struct Shot: Codable, Equatable, Sendable {
     public var together: Together
     public var cameras: [Camera]
     public var depth: Depth?
+    /// A bracket or a burst: which, and its frames in the order taken, each with its DNG, its time and its
+    /// exposure. `cameras` then has the one frame the shot is until it is merged: a bracket's at the shot's own
+    /// exposure, a burst's first.
+    public var series: Series?
+    public var frames: [Camera]?
     /// The phone and what it said about the shot (thermal state, what it couldn't do and why).
     public var notes: [String] = []
 
@@ -98,6 +115,14 @@ public struct Shot: Codable, Equatable, Sendable {
     public static func fileName(_ camera: String, takenAt date: Date, timeZone: TimeZone = .current) -> String {
         stamp(date, timeZone: timeZone) + "-\(camera).dng"
     }
+
+    /// A bracket's or a burst's frame, counted from 1: `20261213-101530-main-3.dng`.
+    public static func fileName(_ camera: String, frame: Int, takenAt date: Date, timeZone: TimeZone = .current) -> String {
+        stamp(date, timeZone: timeZone) + "-\(camera)-\(frame).dng"
+    }
+
+    /// A bracket's or a burst's merge, in the shot's folder (as a panorama's).
+    public static let mergedName = "merged.dng"
 
     /// `yyyyMMdd-HHmmss`, as a take's movie is named.
     public static func stamp(_ date: Date, timeZone: TimeZone = .current) -> String {
