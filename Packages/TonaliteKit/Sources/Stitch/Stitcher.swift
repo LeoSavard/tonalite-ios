@@ -104,6 +104,11 @@ public enum Stitcher {
         public var baselineExposure: Float
         /// The share of the picture no frame saw (black).
         public var empty: Double
+
+        public init(width: Int, height: Int, projection: Projection, baselineExposure: Float, empty: Double) {
+            (self.width, self.height, self.projection) = (width, height, projection)
+            (self.baselineExposure, self.empty) = (baselineExposure, empty)
+        }
     }
 
     /// Renders `frames` through `plan` into a linear DNG at `url`. `baselineExposure` is the reference frame's; the
@@ -149,7 +154,7 @@ public enum Stitcher {
             let near = frames.indices.filter { spans[$0].0 <= y0 + n && spans[$0].1 >= y0 }
             rows.withUnsafeMutableBufferPointer { out in
               emptyRows.withUnsafeMutableBufferPointer { emptyOut in
-                DispatchQueue.concurrentPerform(iterations: n) { r in
+                Parallel.each(n) { r in
                     let y = y0 + r
                     var empty = 0
                     for x in 0..<plan.width {

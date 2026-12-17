@@ -205,6 +205,15 @@ On the Mac: four photos of the made-up world, 30° apart, no order known: placed
 1.6 s of it placing. White balance is not matched between photos: each photo's own is kept, and the gains are
 luminance only; photos taken with one white balance (or a RAW's as shot) merge best.
 
+## HDR merge and focus stacks
+
+Two more merges of photos taken before, each of one view rather than of a turn: a bracket into one picture that
+holds every frame's light (`PhotoMerge.hdr`), and a focus stack into one picture sharp wherever a frame was
+(`PhotoMerge.focusStack`). They are Tonalité's server's, translated (`Packages/TonaliteKit/Sources/MultiFrame`), and
+write the same linear DNG, as bright as their reference frame in the editor. How the phone's decode relates a
+photo's values to its exposure, where it clips, the memory they take and what differs from the server:
+[MERGES.md](MERGES.md).
+
 ## Seams: cut around what moved
 
 The owner (2026-12-13), of the 39 photos of trees overhead merged on the phone: "It has a lot of ghosts of branches

@@ -51,6 +51,22 @@ Published methods implemented from their papers (no code copied):
 - A merge's DNG (Packages/TonaliteKit/Sources/Still/FloatTiles.swift): IEEE 754 half floats; Adobe, Photoshop TIFF
   Technical Note 3 (the floating-point predictor); RFC 1950 (zlib) and RFC 1951 (Deflate), with Apple's Compression
   framework for Deflate itself. Its layout is Tonalité's own (tonality-editor, crates/raw/src/dng_write.rs).
+- The HDR merge and the focus stack (Packages/TonaliteKit/Sources/MultiFrame), translated from Tonalité's own
+  (tonality-editor, crates/merge), which was written from these papers: E. Rosten, T. Drummond, "Machine learning
+  for high-speed corner detection", ECCV 2006 (FAST); M. Calonder, V. Lepetit, C. Strecha, P. Fua, "BRIEF: Binary
+  Robust Independent Elementary Features", ECCV 2010; E. Rublee, V. Rabaud, K. Konolige, G. Bradski, "ORB: an
+  efficient alternative to SIFT or SURF", ICCV 2011 (the orientation by intensity centroid, the steered pattern);
+  D. G. Lowe, "Distinctive Image Features from Scale-Invariant Keypoints", IJCV 60(2), 2004 (the ratio test);
+  M. A. Fischler, R. C. Bolles, "Random Sample Consensus", Communications of the ACM 24(6), 1981; R. Hartley,
+  A. Zisserman, "Multiple View Geometry in Computer Vision", 2nd ed., 2004 (the normalised DLT); M. Brown,
+  D. G. Lowe, "Automatic Panoramic Image Stitching using Invariant Features", IJCV 74(1), 2007 (whether a match is
+  to be believed); B. D. Lucas, T. Kanade, "An Iterative Image Registration Technique with an Application to Stereo
+  Vision", IJCAI 1981; M. Granados, B. Ajdin, M. Wand, C. Theobalt, H.-P. Seidel, H. P. A. Lensch, "Optimal HDR
+  reconstruction with linear digital cameras", CVPR 2010; M. Granados, K. I. Kim, J. Tompkin, C. Theobalt,
+  "Automatic Noise Modeling for Ghost-free HDR Reconstruction", ACM ToG 32(6), 2013; S. K. Nayar, Y. Nakagawa,
+  "Shape from Focus", IEEE PAMI 16(8), 1994; P. J. Burt, E. H. Adelson, "A Multiresolution Spline With Application
+  to Image Mosaics", ACM ToG 2(4), 1983; B. K. P. Horn, "Closed-form solution of absolute orientation using unit
+  quaternions", JOSA A 4(4), 1987.
 - Bradford chromatic adaptation: K. M. Lam, "Metamerism and Colour Constancy", PhD thesis, University of Bradford,
   1985.
 - OKLab: B. Ottosson, "A perceptual color space for image processing", 2020 (bottosson.github.io/posts/oklab).

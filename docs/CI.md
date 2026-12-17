@@ -38,6 +38,10 @@ standard library and Foundation, no Apple-only frameworks, so the Beelink tests 
 its own `Matrix3`, not `simd_double3x3`. Modules that need Metal, Vision, Core ML or PhotoKit sit in their own
 targets, and only a Mac builds them.
 
+A loop over a picture's rows on every core is `Parallel.each` (Still), not `DispatchQueue.concurrentPerform`: the
+closure Dispatch asks for may not capture a pointer, which is a warning on a Mac and an error on Linux (Swift 6.3.3;
+found 2026-12-17, when Still's and Stitch's loops stopped them compiling there).
+
 ## Evidence from Mac-only tests
 
 A test only a Mac can run (Metal, Vision, Core ML, PhotoKit) leaves evidence that any machine can check, so the
