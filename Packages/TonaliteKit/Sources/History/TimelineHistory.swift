@@ -47,6 +47,7 @@ extension Project: HistoryDocument {
                 if x.inS != y.inS || x.outS != y.outS { out.insert("overlayCut.\(k)") }
                 if x.transform != y.transform { out.insert("overlayPlace.\(k)") }
                 if x.opacity != y.opacity { out.insert("overlayOpacity.\(k)") }
+                if x.title != y.title { out.insert("overlayTitle.\(k)") }
             }
         }
         return out
@@ -101,6 +102,7 @@ public enum TimelineStep {
             if pairs.contains(where: { $0.inS != $1.inS || $0.outS != $1.outS }) { parts.append("Overlay trimmed") }
             if pairs.contains(where: { $0.transform != $1.transform }) { parts.append("Overlay placed") }
             if pairs.contains(where: { $0.opacity != $1.opacity }) { parts.append("Overlay’s opacity") }
+            if pairs.contains(where: { $0.title != $1.title }) { parts.append("Title changed") }
         }
         if a.name != b.name { parts.append("Renamed “\(b.name)”") }
         if a.width != b.width || a.height != b.height { parts.append("Frame \(b.width) × \(b.height)") }

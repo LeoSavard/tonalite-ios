@@ -16,6 +16,8 @@ extension Project {
             case video
             /// A still (`key` a picture of the library), shown from `at_s` for `out_s` seconds.
             case picture
+            /// Words (`title`), shown as a picture is; `key` is "title".
+            case title
         }
 
         public var id = Project.newID()
@@ -33,6 +35,8 @@ extension Project {
         public var opacity = 1.0
         /// Where its clip or picture came from (`Source`), for a device that hasn't got it.
         public var from: Source?
+        /// A title's words and look (Title.swift).
+        public var title: Title?
 
         public init(kind: Kind, key: String, inS: Double, outS: Double, atS: Double, lane: Int = 0) {
             (self.kind, self.key, self.inS, self.outS, self.atS, self.lane) = (kind, key, inS, outS, atS, lane)
@@ -42,7 +46,7 @@ extension Project {
         public var endS: Double { atS + duration }
 
         enum CodingKeys: String, CodingKey {
-            case id, kind, key, inS = "in_s", outS = "out_s", atS = "at_s", lane, transform, opacity, from
+            case id, kind, key, inS = "in_s", outS = "out_s", atS = "at_s", lane, transform, opacity, from, title
         }
 
         public init(from decoder: Decoder) throws {
@@ -57,6 +61,7 @@ extension Project {
             transform = (try? c.decodeIfPresent(Transform.self, forKey: .transform)).flatMap { $0.isIdentity ? nil : $0 }
             opacity = min(max(try c.decodeIfPresent(Double.self, forKey: .opacity) ?? 1, 0), 1)
             from = try? c.decodeIfPresent(Source.self, forKey: .from)
+            title = try? c.decodeIfPresent(Title.self, forKey: .title)
         }
 
         public func encode(to encoder: Encoder) throws {
@@ -71,12 +76,13 @@ extension Project {
             if let transform, !transform.isIdentity { try c.encode(transform, forKey: .transform) }
             if opacity != 1 { try c.encode(opacity, forKey: .opacity) }
             try c.encodeIfPresent(from, forKey: .from)
+            try c.encodeIfPresent(title, forKey: .title)
         }
 
         public static func == (a: Overlay, b: Overlay) -> Bool {
             a.id == b.id && a.kind == b.kind && a.key == b.key && a.inS == b.inS && a.outS == b.outS && a.atS == b.atS
                 && a.lane == b.lane && (a.transform ?? Transform()) == (b.transform ?? Transform())
-                && a.opacity == b.opacity && a.from == b.from
+                && a.opacity == b.opacity && a.from == b.from && a.title == b.title
         }
     }
 

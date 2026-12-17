@@ -40,8 +40,10 @@ public final class Layer: @unchecked Sendable {
     public let live: LiveTransforms?
     /// How much it covers what is under it.
     public let opacity: Double
+    /// A title's words and look: drawn in the frame's pixels, placed at its own size.
+    public let title: Project.Title?
 
-    public init(track: CMPersistentTrackID? = nil, picture: URL? = nil, recipe: EditRecipe? = nil,
+    public init(track: CMPersistentTrackID? = nil, picture: URL? = nil, title: Project.Title? = nil, recipe: EditRecipe? = nil,
                 transform: CGAffineTransform? = nil, steady: Steadying? = nil, start: CMTime = .zero, clipStart: Double = 0,
                 item: String? = nil, placement: Project.Transform? = nil, live: LiveTransforms? = nil, opacity: Double = 1) {
         self.track = track
@@ -55,6 +57,7 @@ public final class Layer: @unchecked Sendable {
         self.placement = placement
         self.live = live
         self.opacity = opacity
+        self.title = title
     }
 
     /// Where the picture sits now: the one being dragged, else its own.
@@ -235,9 +238,11 @@ public final class FrameGrader: @unchecked Sendable {
         public let recipe: EditRecipe?
         public let transform: Project.Transform?
         public let opacity: Double
+        /// At its own size, not fitted to the frame (a title).
+        public let natural: Bool
 
-        public init(image: CIImage, recipe: EditRecipe?, transform: Project.Transform?, opacity: Double = 1) {
-            (self.image, self.recipe, self.transform, self.opacity) = (image, recipe, transform, opacity)
+        public init(image: CIImage, recipe: EditRecipe?, transform: Project.Transform?, opacity: Double = 1, natural: Bool = false) {
+            (self.image, self.recipe, self.transform, self.opacity, self.natural) = (image, recipe, transform, opacity, natural)
         }
     }
 
@@ -257,7 +262,7 @@ public final class FrameGrader: @unchecked Sendable {
                     let (source, out) = try textures(Int(extent.width), Int(extent.height), slot: slot)
                     image = try develop(image, recipe: recipe, headroom: colour.headroom, source: source, out: out)
                 }
-                var layer = placed(image, in: size, fill: fill, transform: piece.transform)
+                var layer = placed(image, in: size, fill: fill, transform: piece.transform, natural: piece.natural)
                 if piece.opacity < 1 {
                     layer = layer.applyingFilter("CIColorMatrix", parameters: [
                         "inputAVector": CIVector(x: 0, y: 0, z: 0, w: CGFloat(max(piece.opacity, 0)))])
@@ -324,7 +329,7 @@ public final class FrameGrader: @unchecked Sendable {
     }
 
     /// The image placed in a frame of `size` (fitted or filling it, then as `transform` says), with nothing around.
-    func placed(_ image: CIImage, in size: (Double, Double), fill: Bool, transform: Project.Transform?) -> CIImage {
+    func placed(_ image: CIImage, in size: (Double, Double), fill: Bool, transform: Project.Transform?, natural: Bool = false) -> CIImage {
         let bw = CGFloat(size.0), bh = CGFloat(size.1)
         let e = image.extent
         let frame = CGRect(x: 0, y: 0, width: bw, height: bh)
@@ -334,7 +339,7 @@ public final class FrameGrader: @unchecked Sendable {
             let k = t.kept(source: (Double(e.width), Double(e.height)))
             picture = picture.cropped(to: CGRect(x: e.minX + k.x, y: e.minY + e.height - k.y - k.height, width: k.width, height: k.height))
         }
-        let m = t.matrix(source: (Double(e.width), Double(e.height)), frame: (Double(bw), Double(bh)), fill: fill)
+        let m = t.matrix(source: (Double(e.width), Double(e.height)), frame: (Double(bw), Double(bh)), fill: fill, natural: natural)
         // Core Image's y runs up: from the image's pixels to the picture's from its top left, through the matrix, to
         // the frame's from its bottom left.
         let down = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: -e.minX, ty: e.minY + e.height)
@@ -427,7 +432,12 @@ public final class GradeCompositor: NSObject, AVVideoCompositing, @unchecked Sen
                 var pieces: [FrameGrader.Piece] = []
                 for layer in instruction.layers {
                     var image: CIImage
-                    if let track = layer.track {
+                    if let title = layer.title {
+                        // Drawn in the frame's own pixels: nothing to shrink, turn or steady.
+                        pieces.append(FrameGrader.Piece(image: TitleRenderer.shared.image(title, frame: size), recipe: nil,
+                                                        transform: layer.placementNow, opacity: layer.opacityNow, natural: true))
+                        continue
+                    } else if let track = layer.track {
                         guard let frame = request.sourceFrame(byTrackID: track) else { continue }
                         image = CIImage(cvPixelBuffer: frame)
                     } else if let url = layer.picture, let still = Pictures.shared.image(url) {

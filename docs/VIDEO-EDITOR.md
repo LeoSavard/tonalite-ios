@@ -251,6 +251,27 @@ clips move, as a sound apart does.
   missing pictures go as the imported videos do, take `imported` under the day each was taken, by their own names,
   Immich asked first where footage goes there (the owner, 2026-12-16).
 
+## Titles (the owner, 2026-12-16)
+
+"Ready-made styles first, then plain text too. Make the pre-made styles as objects that can be moved on the canvas."
+
+- **The data.** An overlay of kind `title` (key `"title"`), its words and look in `"title": {text, style, size,
+  colour, box, bold, align}` (Cut/Title.swift): `style` is `lower-third`, `centred`, `caption` or `plain`; `size` the
+  text's height as a fraction of the frame's; `colour` `#rrggbb`; `box` a dark box behind (black at 55 %). Each style
+  comes with its words, size and place (a lower third at the lower left, a caption low in the middle, a centred title
+  and plain text in the middle). These looks are a start: colour and tone are the owner's call by eye.
+- **The picture.** Drawn by Core Text in the frame's own pixels (Export's `TitleRenderer`, once for each look and
+  frame size), at most nine tenths of the frame wide, and placed by its transform at its own size, not fitted to the
+  frame (`Transform.matrix`'s `natural`), so the preview and the export agree. White is reference white in an HDR
+  timeline, as a photo's is.
+- **Adding and moving.** The + menu's Titles: Lower third, Centred title, Caption, Plain text. The title waits, is
+  dragged onto a lane, and lies there chosen with the Transform tool on: an object on the picture, moved, scaled and
+  turned like any overlay.
+- **Editing.** Edit clip, with a title chosen, opens its words and look (`TitleEditor.swift`): the text, the style
+  (another keeps the words), size, colour, box, bold, alignment; each change shows a moment later.
+- **History**: "Title changed". **Your server** draws titles once its capabilities say `video.titles`; until then
+  Export on your server refuses a timeline with one.
+
 ## Shared with your server (2026-12-16)
 
 Every timeline is on your server once paired with a server that keeps them and gives this iPhone its library

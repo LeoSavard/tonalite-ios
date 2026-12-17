@@ -32,9 +32,11 @@ extension Capabilities {
         public let transform: Bool?
         /// A timeline's `overlays` composed over its storyline; missing until the server does.
         public let overlays: Bool?
+        /// Its titles (overlays of kind `title`) drawn; missing until the server does.
+        public let titles: Bool?
 
         public init(render: Bool, develop: Bool, steady: Bool = false, timelines: Bool = false, formats: Bool = false, codecs: [String]? = nil,
-                    transform: Bool? = nil, overlays: Bool? = nil) {
+                    transform: Bool? = nil, overlays: Bool? = nil, titles: Bool? = nil) {
             self.render = render
             self.develop = develop
             self.steady = steady
@@ -43,6 +45,7 @@ extension Capabilities {
             self.codecs = codecs
             self.transform = transform
             self.overlays = overlays
+            self.titles = titles
         }
     }
 

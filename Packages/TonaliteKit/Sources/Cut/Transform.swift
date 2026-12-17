@@ -100,12 +100,13 @@ extension Project {
         }
 
         /// From the picture's pixels (`source` wide and high, from its top left, y down) to the frame's (`frame`,
-        /// from its top left, y down): fitted into the frame or filling it, centred, then scaled and turned about the
-        /// frame's centre and moved.
-        public func matrix(source: (width: Double, height: Double), frame: (width: Double, height: Double), fill: Bool) -> Affine {
+        /// from its top left, y down): fitted into the frame or filling it (at its own size where `natural`, a
+        /// title's, drawn in the frame's pixels), centred, then scaled and turned about the frame's centre and moved.
+        public func matrix(source: (width: Double, height: Double), frame: (width: Double, height: Double), fill: Bool,
+                           natural: Bool = false) -> Affine {
             let (sw, sh) = (max(source.width, 1), max(source.height, 1))
             let (fw, fh) = (frame.width, frame.height)
-            let fit = fill ? max(fw / sw, fh / sh) : min(fw / sw, fh / sh)
+            let fit = natural ? 1 : fill ? max(fw / sw, fh / sh) : min(fw / sw, fh / sh)
             return Affine.translate(-sw / 2, -sh / 2)
                 .then(.scale(fit * scale))
                 .then(.turn(degrees: rotation))
@@ -121,8 +122,9 @@ extension Project {
         }
 
         /// The kept picture's corners in the frame, from its top left, clockwise: the outline the viewer draws.
-        public func corners(source: (width: Double, height: Double), frame: (width: Double, height: Double), fill: Bool) -> [(x: Double, y: Double)] {
-            let m = matrix(source: source, frame: frame, fill: fill)
+        public func corners(source: (width: Double, height: Double), frame: (width: Double, height: Double), fill: Bool,
+                            natural: Bool = false) -> [(x: Double, y: Double)] {
+            let m = matrix(source: source, frame: frame, fill: fill, natural: natural)
             let k = kept(source: source)
             return [(k.x, k.y), (k.x + k.width, k.y), (k.x + k.width, k.y + k.height), (k.x, k.y + k.height)].map(m.apply)
         }

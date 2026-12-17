@@ -307,6 +307,8 @@ final class VideoModel {
         let id = UUID()
         let kind: Project.Overlay.Kind
         let key: String
+        /// A title's style, as it comes (Title.swift).
+        var style: Project.Title.Style?
     }
     private(set) var waiting: [Waiting] = []
 
@@ -324,6 +326,11 @@ final class VideoModel {
 
     func unwait(_ id: UUID) { waiting.removeAll { $0.id == id } }
 
+    /// A title of `style` waiting, to be dragged onto the timeline.
+    func waitTitle(_ style: Project.Title.Style) {
+        waiting.append(Waiting(kind: .title, key: "title", style: style))
+    }
+
     func waiting(_ id: UUID) -> Waiting? { waiting.first { $0.id == id } }
 
     /// A waiting clip put into the storyline at `index`, whole; it leaves the waiting area, chosen. A picture can't be
@@ -331,6 +338,7 @@ final class VideoModel {
     func placeInStoryline(_ id: UUID, at index: Int) {
         guard let w = waiting(id) else { return }
         guard w.kind == .video else {
+            // A picture or a title can't be a storyline clip: it lies over the storyline there.
             let i = min(max(index, 0), project.items.count)
             return placeOver(id, at: i < project.items.count ? project.starts[i] : project.duration, lane: 0)
         }
@@ -347,12 +355,23 @@ final class VideoModel {
     /// leaves the waiting area, chosen.
     func placeOver(_ id: UUID, at time: Double, lane: Int) {
         guard let w = waiting(id) else { return }
+        if w.kind == .title {
+            // A title: placed, chosen, and the Transform tool on it, to move it on the picture (the owner, 2026-12-16).
+            let k = project.addTitle(w.style ?? .plain, at: time, lane: lane)
+            let titleID = project.overlays[k].id
+            unwait(id)
+            if let n = project.overlays.firstIndex(where: { $0.id == titleID }) { selection = .overlay(n) }
+            committed()
+            transforming = false
+            toggleTransform()
+            return
+        }
         let length: Double
         switch w.kind {
         case .video:
             guard let d = library.durations[w.key] else { return }
             length = d
-        case .picture:
+        case .picture, .title:
             length = Project.pictureSeconds
         }
         let k = project.addOverlay(w.kind, key: w.key, outS: length, at: time, lane: lane)
@@ -376,7 +395,7 @@ final class VideoModel {
             case .video:
                 guard let d = library.durations[key] else { continue }
                 length = d
-            case .picture:
+            case .picture, .title:
                 length = Project.pictureSeconds
             }
             let k = project.addOverlay(kind, key: key, outS: length, at: at)
@@ -578,7 +597,30 @@ final class VideoModel {
         }
     }
 
+    /// The picture's size the outline is drawn for: a clip's or a picture's, read; a title's, as it is drawn in the
+    /// timeline's frame.
+    func sourceSize(_ s: Selection) -> CGSize? {
+        if case .overlay(let k) = s, let o = project.overlays[safe: k], o.kind == .title {
+            return TitleRenderer.size(o.title ?? Project.Title.preset(.plain).title, frame: CGSize(width: project.width, height: project.height))
+        }
+        return pictureKey(s).flatMap { pictureSizes[$0] }
+    }
+
+    /// A title sits at its own size, not fitted to the frame.
+    func isNatural(_ s: Selection) -> Bool {
+        if case .overlay(let k) = s { return project.overlays[safe: k]?.kind == .title }
+        return false
+    }
+
+    /// A title's words and look changed (TitleEditor): saved, and the timeline shown again.
+    func setTitle(_ t: Project.Title, overlay k: Int) {
+        guard project.overlays.indices.contains(k), project.overlays[k].title != t else { return }
+        project.overlays[k].title = t
+        committed()
+    }
+
     private func loadPictureSize(_ s: Selection) async {
+        if isNatural(s) { return }
         guard let key = pictureKey(s), pictureSizes[key] == nil else { return }
         if case .overlay(let k) = s, project.overlays[safe: k]?.kind == .picture {
             if let url = library.pictures[key], let size = VideoLibrary.pictureSize(url) { pictureSizes[key] = size }
@@ -665,6 +707,12 @@ final class VideoModel {
         guard let item = player.currentItem, let composition = item.videoComposition?.mutableCopy() as? AVMutableVideoComposition
         else { return }
         item.videoComposition = composition
+    }
+
+    /// The chosen overlay, where it is a title: its index.
+    var selectedTitle: Int? {
+        if case .overlay(let k) = selection, project.overlays[safe: k]?.kind == .title { return k }
+        return nil
     }
 
     var selectedKey: String? {
@@ -790,6 +838,7 @@ struct VideoEditorView: View {
     @State private var resolving = false
     @State private var showingMissing = false
     @State private var showingVersions = false
+    @State private var editingTitle: Int?
     @State private var library = VideoLibrary.shared
     @State private var navigation = HomeNavigation.shared
     @Environment(\.dismiss) private var dismiss
@@ -928,6 +977,10 @@ struct VideoEditorView: View {
             ExportsSheet(model: model)
         }
 
+        .sheet(item: Binding(get: { editingTitle.map(TitleRef.init) }, set: { editingTitle = $0?.index })) { ref in
+            TitleEditor(model: model, index: ref.index)
+                .presentationDetents([.medium, .large])
+        }
         .task { await model.load() }
         .onDisappear { model.player.pause() }
     }
@@ -1022,8 +1075,12 @@ struct VideoEditorView: View {
         HStack(spacing: 8) {
             ImportMenu(model: model)
             Button {
-                guard let key = model.selectedKey else { return }
                 model.player.pause()
+                if let k = model.selectedTitle {
+                    editingTitle = k
+                    return
+                }
+                guard let key = model.selectedKey else { return }
                 navigation.path.append(.clip(key))
             } label: {
                 Label {
@@ -1039,9 +1096,9 @@ struct VideoEditorView: View {
                 .fixedSize().padding(.horizontal, 10)
             }
             .buttonStyle(ControlButtonStyle())
-            .disabled(model.selectedKey == nil)
-            .accessibilityLabel("Edit the chosen clip")
-            .accessibilityHint("Its grade, sound and steadying, wherever it is used")
+            .disabled(model.selectedKey == nil && model.selectedTitle == nil)
+            .accessibilityLabel(model.selectedTitle != nil ? "Edit the title" : "Edit the chosen clip")
+            .accessibilityHint(model.selectedTitle != nil ? "Its words, style, size and colour" : "Its grade, sound and steadying, wherever it is used")
             .accessibilityIdentifier("video.editClip")
             if library.importing > 0 {
                 ProgressView().accessibilityLabel("Bringing in \(library.importing) videos")

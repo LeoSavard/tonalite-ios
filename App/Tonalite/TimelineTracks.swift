@@ -494,8 +494,21 @@ struct TimelineTracks: View {
         let w = max(CGFloat(o.duration) * pps, 6)
         let clip = o.kind == .video ? library.clip(o.key) : nil
         let picture = o.kind == .picture ? library.pictures[o.key] : nil
-        let name = clip?.name ?? (picture != nil ? library.pictureNames[o.key] ?? o.from?.name ?? "A picture" : nil) ?? Self.elsewhere(o.from)
+        let name = o.kind == .title ? o.title?.name ?? "Title"
+            : clip?.name ?? (picture != nil ? library.pictureNames[o.key] ?? o.from?.name ?? "A picture" : nil) ?? Self.elsewhere(o.from)
         let edited = o.kind == .video && !library.edit(o.key).isEmpty
+        let icon: String = switch o.kind {
+        case .video: "square.on.square"
+        case .title: "textformat"
+        case .picture: "photo"
+        }
+        let what: String = switch o.kind {
+        case .video: "Overlay video"
+        case .title: "Title"
+        case .picture: "Overlay picture"
+        }
+        let opaque = o.opacity < 1 ? ", \(Int((o.opacity * 100).rounded())) % opaque" : ""
+        let spoken = "\(what) \(name), lane \(o.lane + 1), from \(VideoModel.time(o.atS)), \(VideoModel.time(o.duration))" + opaque
         return block(target, width: w, height: Self.lane, x: CGFloat(o.atS) * pps) {
             ZStack(alignment: .topLeading) {
                 Color.raised
@@ -508,12 +521,13 @@ struct TimelineTracks: View {
                     PictureThumbnail(url: picture)
                         .frame(width: min(w, Self.lane * 16 / 9), height: Self.lane)
                         .clipped().opacity(0.85)
+                } else if o.kind == .title {
+                    Color.black.opacity(0.6)
                 }
-                title(icon: o.kind == .video ? "square.on.square" : "photo", edited: edited, muted: false, name: name)
+                title(icon: icon, edited: edited, muted: false, name: name)
             }
         }
-        .accessibilityLabel((o.kind == .video ? "Overlay video " : "Overlay picture ") + "\(name), lane \(o.lane + 1), from \(VideoModel.time(o.atS)), \(VideoModel.time(o.duration))"
-                            + (o.opacity < 1 ? ", \(Int((o.opacity * 100).rounded())) % opaque" : ""))
+        .accessibilityLabel(spoken)
         .accessibilityIdentifier("video.overlay.\(k)")
         .accessibilityAction(named: "Start a tenth of a second later") { nudge(target, start: true, by: 0.1) }
         .accessibilityAction(named: "Start a tenth of a second earlier") { nudge(target, start: true, by: -0.1) }
@@ -902,7 +916,7 @@ struct TimelineTracks: View {
         let local = CGPoint(x: point.x - onScreen.minX, y: point.y - onScreen.minY)
         let p = model.project
         let time = min(max(0, Double((local.x + offset - half) / pps)), p.length)
-        let isPicture = model.carrying.flatMap { model.waiting($0.id) }?.kind == .picture
+        let isPicture = model.carrying.flatMap { model.waiting($0.id) }.map { $0.kind != .video } ?? false
         let tops = rowTops
         let y = local.y - Self.ruler + rows
         let lanes = p.overlayLanes

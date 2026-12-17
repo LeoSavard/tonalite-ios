@@ -98,3 +98,13 @@ import Testing
     #expect(TimelineStep.summary(from: r, to: t) == "Overlay’s opacity")
     #expect(TimelineStep.summary(from: t, to: p) == "Overlay removed")
 }
+
+@Test func aTitlesNewWordsAreAStep() {
+    var p = Project(id: "p1", name: "Walk")
+    p.add(key: "a", duration: 10)
+    p.addTitle(.caption, at: 1)
+    var q = p
+    q.overlays[0].title?.text = "At the lake"
+    #expect(TimelineStep.summary(from: p, to: q) == "Title changed")
+    #expect(Project.changed(from: p, to: q) == ["overlayTitle.0"])
+}

@@ -64,3 +64,25 @@ import Testing
     let read = try JSONDecoder().decode(Project.Overlay.self, from: Data(#"{"key":"k","out_s":3}"#.utf8))
     #expect(read.kind == .video && read.atS == 0 && read.lane == 0 && read.opacity == 1)
 }
+
+/// Titles (Cut/Title.swift; the owner, 2026-12-16): a style comes with its words, size and place; saved on the overlay.
+@Test func aTitleComesAsItsStyleAndIsSavedOnItsOverlay() throws {
+    var p = Project(id: "p", name: "T")
+    p.add(key: "a", duration: 10)
+    let k = p.addTitle(.lowerThird, at: 2)
+    #expect(p.overlays[k].kind == .title && p.overlays[k].key == "title" && p.overlays[k].duration == Project.pictureSeconds)
+    #expect(p.overlays[k].title?.box == true && p.overlays[k].title?.align == .leading)
+    #expect(p.overlays[k].transform == Project.Transform(x: -0.22, y: 0.3))
+    #expect(p.overlays[k].title?.name == "Name")
+    p.overlays[k].title?.text = "Léo\nDirector"
+    p.overlays[k].title?.colour = "#ff8800"
+    let back = try JSONDecoder().decode(Project.self, from: JSONEncoder().encode(p))
+    #expect(back.overlays == p.overlays)
+    #expect(back.overlays[k].title?.rgb.0 == 1)
+    // A plain title, as another reader may write it.
+    let read = try JSONDecoder().decode(Project.Overlay.self, from: Data(#"{"kind":"title","key":"title","out_s":3,"title":{"text":"Hi"}}"#.utf8))
+    #expect(read.title?.style == .plain && read.title?.size == 0.06 && read.title?.colour == "#ffffff")
+    // A title's start moves its length, as a picture's does.
+    p.trimOverlay(k, start: 1)
+    #expect(p.overlays[k].inS == 0 && p.overlays[k].duration == 5)
+}

@@ -33,13 +33,14 @@ struct TransformOverlay: View {
             let frame = (width: Double(model.project.width), height: Double(model.project.height))
             let k = g.size.width / frame.width
             let t = model.transform(of: target)
-            if let key = model.pictureKey(target), let size = model.pictureSizes[key] {
+            if let size = model.sourceSize(target) {
                 let source = (width: Double(size.width), height: Double(size.height))
                 let fill = model.project.encoding.fill
-                let m = t.matrix(source: source, frame: frame, fill: fill)
-                let corners = t.corners(source: source, frame: frame, fill: fill).map { CGPoint(x: $0.x * k, y: $0.y * k) }
+                let natural = model.isNatural(target)
+                let m = t.matrix(source: source, frame: frame, fill: fill, natural: natural)
+                let corners = t.corners(source: source, frame: frame, fill: fill, natural: natural).map { CGPoint(x: $0.x * k, y: $0.y * k) }
                 let whole = Project.Transform(x: t.x, y: t.y, scale: t.scale, rotation: t.rotation)
-                    .corners(source: source, frame: frame, fill: fill).map { CGPoint(x: $0.x * k, y: $0.y * k) }
+                    .corners(source: source, frame: frame, fill: fill, natural: natural).map { CGPoint(x: $0.x * k, y: $0.y * k) }
                 ZStack {
                     // The guides: the frame's middle, when the picture's centre is caught on it.
                     Path { p in

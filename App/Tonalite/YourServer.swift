@@ -65,6 +65,10 @@ final class YourServer {
         if case .ready(let capabilities) = state { return capabilities.video?.overlays == true }
         return false
     }
+    var drawsTitles: Bool {
+        if case .ready(let capabilities) = state { return capabilities.video?.titles == true }
+        return false
+    }
 
     /// The server has clips, and lets this device browse and edit them (ServerVideos.swift).
     var hasVideoLibrary: Bool {

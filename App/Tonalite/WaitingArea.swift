@@ -36,6 +36,13 @@ struct ImportMenu: View {
                 Button("Import from your server", systemImage: "server.rack") { browsingServer = true }
                     .accessibilityIdentifier("video.import.server")
             }
+            // Titles, the ready-made styles first, then plain text (the owner, 2026-12-16).
+            Section("Titles") {
+                ForEach(Project.Title.Style.allCases, id: \.self) { style in
+                    Button(style.label, systemImage: style == .plain ? "textformat" : "textformat.size") { model.waitTitle(style) }
+                        .accessibilityIdentifier("video.title.\(style.rawValue)")
+                }
+            }
         } label: {
             Image(systemName: "plus").frame(width: Metrics.control, height: Metrics.control)
         }
@@ -112,16 +119,25 @@ struct WaitingPiece: View {
     var body: some View {
         let clip = piece.kind == .video ? library.clip(piece.key) : nil
         let picture = piece.kind == .picture ? library.pictures[piece.key] : nil
-        let name = clip?.name ?? library.pictureNames[piece.key] ?? (piece.kind == .picture ? "A picture" : "A clip")
+        let name = piece.style?.label ?? clip?.name ?? library.pictureNames[piece.key] ?? (piece.kind == .picture ? "A picture" : "A clip")
         return HStack(spacing: 6) {
             Group {
-                if let clip { ClipThumbnail(clip: clip) } else if let picture { PictureThumbnail(url: picture) } else { Color.raised }
+                if let clip {
+                    ClipThumbnail(clip: clip)
+                } else if let picture {
+                    PictureThumbnail(url: picture)
+                } else if piece.kind == .title {
+                    Color.black.overlay(Image(systemName: "textformat").font(.title3).foregroundStyle(Color.fg))
+                } else {
+                    Color.raised
+                }
             }
             .frame(width: Self.height * 16 / 9, height: Self.height)
             .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
             VStack(alignment: .leading, spacing: 1) {
                 Text(name).font(.caption.weight(.medium)).foregroundStyle(Color.fg).lineLimit(1)
-                Text(clip.map { VideoModel.time($0.duration) } ?? "Picture").font(.caption2.monospacedDigit()).foregroundStyle(Color.fg2)
+                Text(clip.map { VideoModel.time($0.duration) } ?? (piece.kind == .title ? "Title" : "Picture"))
+                    .font(.caption2.monospacedDigit()).foregroundStyle(Color.fg2)
             }
             .frame(maxWidth: 110, alignment: .leading)
             Button { model.unwait(piece.id) } label: {

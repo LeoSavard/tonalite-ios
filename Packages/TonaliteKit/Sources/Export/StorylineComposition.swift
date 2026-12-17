@@ -151,6 +151,9 @@ public struct StorylineComposition {
             let length = min(CMTime(seconds: o.duration, preferredTimescale: timescale), end - at)
             let range = CMTimeRange(start: at, duration: length)
             switch o.kind {
+            case .title:
+                over.append((range, o.lane, Layer(title: o.title ?? Project.Title.preset(.plain).title, start: at, item: o.id,
+                                                  placement: o.transform, live: live, opacity: o.opacity)))
             case .picture:
                 guard let url = pictures[o.key] else {
                     if gaps { continue } else { throw Failure.noClip(o.key) }

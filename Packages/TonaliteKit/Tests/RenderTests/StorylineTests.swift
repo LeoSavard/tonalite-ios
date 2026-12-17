@@ -144,6 +144,30 @@ private func mean(_ asset: AVAsset, at seconds: Double) async throws -> Double {
     #expect(abs(after - grey) / grey < 0.03, "after the overlays: \(after) against \(grey)")
 }
 
+/// A title (Cut/Title.swift) drawn over the storyline while it lasts: big white words make the frame brighter.
+@Test func aTitleIsDrawnOverTheStorylineWhileItLasts() async throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("title-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    let movie = dir.appendingPathComponent("grey.mov")
+    try await greyMovie(movie)
+    GradeCompositor.grader = try FrameGrader(gpu: GPU())
+    var project = Project.create(name: "Title")
+    (project.width, project.height, project.fpsNum) = (256, 144, 30)
+    project.add(key: "grey", duration: 2)
+    let k = project.addTitle(.centred, at: 1)
+    project.overlays[k].title?.text = "████"
+    project.overlays[k].title?.size = 0.4
+    let size = TitleRenderer.size(project.overlays[k].title!, frame: CGSize(width: 256, height: 144))
+    #expect(size.height > 144 * 0.4 && size.width < 256)
+    let storyline = try await StorylineComposition.make(project, clips: ["grey": movie])
+    let out = dir.appendingPathComponent("out.mov")
+    try await storyline.export(to: out)
+    let exported = AVURLAsset(url: out)
+    let before = try await mean(exported, at: 0.5)
+    let during = try await mean(exported, at: 1.5)
+    #expect(during > before * 1.5, "the title: \(during) over \(before)")
+}
+
 /// The tags of a movie's picture: transfer function and codec.
 private func picture(_ url: URL) async throws -> (transfer: String?, codec: FourCharCode, width: Int, height: Int, duration: Double) {
     let asset = AVURLAsset(url: url)
