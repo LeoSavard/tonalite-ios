@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
-// A panorama from photos taken before (docs/PANORAMA.md, "From photos taken before"): photos chosen in Photos or in
-// Files, any camera's, placed by what they show and merged into one linear DNG (PhotoMerge), in a folder of its own
-// under Shots, then opened in the editor. The web editor has no merge: this is the phone's, as its camera is.
+// Photos taken before, merged (docs/PANORAMA.md, "From photos taken before", "HDR merge and focus stacks"): photos
+// chosen in Photos or in Files, any camera's, merged into one linear DNG (PhotoMerge) in a folder of its own under
+// Shots, then opened in the editor. Three kinds: a panorama (photos turned about one place, placed by what they show),
+// HDR (one view at several exposures) and a focus stack (one view focused at several distances). The web editor has no
+// merge yet (the server's are developer tools, tonality-editor `crates/merge`): this is the phone's, as its camera is.
 
 import Library
 import PhotoMerge
@@ -11,8 +13,53 @@ import Stitch
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// What the photos make.
+enum MergeKind: String, CaseIterable, Identifiable {
+    case panorama, hdr, focusStack
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .panorama: "Panorama"
+        case .hdr: "HDR"
+        case .focusStack: "Focus stack"
+        }
+    }
+
+    /// What to choose, and what is done with it.
+    var explanation: String {
+        switch self {
+        case .panorama:
+            "Choose two or more photos that overlap, taken from one place while turning the camera. They are placed by what they show, their light matched, and merged into one DNG in Shots; then it opens here to edit."
+        case .hdr:
+            "Choose two or more photos of one view at different exposures, on a tripod or held steady. They are lined up, each place taken from the photos that measured it best, what moved between them taken from fewer, and merged into one DNG in Shots that keeps the light of all; then it opens here to edit."
+        case .focusStack:
+            "Choose two or more photos of one view focused at different distances. They are lined up, each place taken from the photo sharpest there, and merged into one DNG in Shots, cropped to what every photo saw; then it opens here to edit."
+        }
+    }
+
+    /// What decides the order, and which photo the others are lined up to.
+    var order: String {
+        switch self {
+        case .panorama: "Merged in the order they were taken, where every photo says when; otherwise as chosen."
+        case .hdr: "The others are lined up to the photo of the middle exposure."
+        case .focusStack: "In the order they were taken, where every photo says when, otherwise as chosen; the others are lined up to the middle one."
+        }
+    }
+
+    /// The folder's name under Shots, before its date.
+    var folder: String {
+        switch self {
+        case .panorama: "merge"
+        case .hdr: "hdr"
+        case .focusStack: "stack"
+        }
+    }
+}
+
 @MainActor @Observable
 final class MergePhotosModel {
+    var kind = MergeKind.panorama
     /// The photos chosen, copied into `work`, in the order they will be merged.
     private(set) var sources: [PhotoMerge.Source] = []
     /// What is being done ("Reading the photos", "Placing", …) while a merge runs.
@@ -91,13 +138,14 @@ final class MergePhotosModel {
         sources = await Task.detached(priority: .userInitiated) { PhotoMerge.ordered(all) }.value
     }
 
-    /// Merges the photos into Shots/merge-…/merged.dng; `done` gets the DNG.
+    /// Merges the photos into Shots/<kind>-…/merged.dng; `done` gets the DNG.
     func merge(done: @escaping (URL) -> Void) {
         guard sources.count >= 2, merging == nil else { return }
         merging = "Reading the photos"
         share = 0
         problem = nil
-        let folder = PhotoModel.newFolder(Date(), kind: "merge")
+        let kind = kind
+        let folder = PhotoModel.newFolder(Date(), kind: kind.folder)
         let url = folder.appendingPathComponent("merged.dng")
         let sources = sources
         let (ignoreRotation, smoothTones, cutSeams) = (self.ignoreRotation, self.smoothTones, self.cutSeams)
@@ -106,10 +154,15 @@ final class MergePhotosModel {
             do {
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                 let out = try await Task.detached(priority: .userInitiated) {
-                    try PhotoMerge.merge(sources, to: url, ignoreRotation: ignoreRotation, smoothTones: smoothTones,
-                                         cutSeams: cutSeams, progress: progress)
+                    switch kind {
+                    case .panorama:
+                        try PhotoMerge.merge(sources, to: url, ignoreRotation: ignoreRotation, smoothTones: smoothTones,
+                                             cutSeams: cutSeams, progress: progress)
+                    case .hdr: try PhotoMerge.hdr(sources, to: url, progress: progress)
+                    case .focusStack: try PhotoMerge.focusStack(sources, to: url, progress: progress)
+                    }
                 }.value
-                Takes.shared.say("merge of photos: \(folder.lastPathComponent)/\(out.url.lastPathComponent); "
+                Takes.shared.say("\(kind.title) of photos: \(folder.lastPathComponent)/\(out.url.lastPathComponent); "
                                  + out.notes.joined(separator: "; "))
                 merging = nil
                 done(out.url)
@@ -144,7 +197,13 @@ struct MergePhotosView: View {
         NavigationStack {
             List {
                 Section {
-                    Text("Choose two or more photos that overlap, taken from one place while turning the camera. They are placed by what they show, their light matched, and merged into one DNG in Shots; then it opens here to edit.")
+                    Picker("What to make", selection: $model.kind) {
+                        ForEach(MergeKind.allCases) { Text($0.title).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .accessibilityIdentifier("merge.kind")
+                    .disabled(model.merging != nil)
+                    Text(model.kind.explanation)
                         .font(.subheadline).foregroundStyle(Color.fg2)
                     HStack(spacing: 8) {
                         button("From Photos", systemImage: "photo.on.rectangle") { choosing = true }
@@ -172,17 +231,7 @@ struct MergePhotosView: View {
                         }
                     }
                 }
-                Section {
-                    Toggle("Ignore each photo's rotation", isOn: $model.ignoreRotation)
-                        .accessibilityIdentifier("merge.ignoreRotation")
-                    Toggle("Smooth tones", isOn: $model.smoothTones)
-                        .accessibilityIdentifier("merge.smoothTones")
-                    Toggle("Cut around moving things", isOn: $model.cutSeams)
-                        .accessibilityIdentifier("merge.cutSeams")
-                } footer: {
-                    Text("Ignore rotation when the phone pointed up or down: it can't tell which way it is held there, and may say it turned between photos when it didn't. Smooth tones evens out the light where the photos meet, past what one brightness for each can. Cut around moving things takes each place from one photo, the seams where the photos agree, so that branches or people that moved don't show twice.")
-                }
-                .disabled(model.merging != nil)
+                if model.kind == .panorama { panoramaOptions }
                 Section {
                     if let what = model.merging {
                         VStack(alignment: .leading, spacing: 6) {
@@ -205,7 +254,7 @@ struct MergePhotosView: View {
                         Text(problem).font(.footnote).foregroundStyle(Color.fg2)
                     }
                 } footer: {
-                    Text("Merged in the order they were taken, where every photo says when; otherwise as chosen.")
+                    Text(model.kind.order)
                 }
             }
             .scrollContentBackground(.hidden)
@@ -229,6 +278,21 @@ struct MergePhotosView: View {
         }
         .interactiveDismissDisabled(model.merging != nil)
         .onDisappear { model.discard() }
+    }
+
+    /// A panorama's own choices.
+    private var panoramaOptions: some View {
+        Section {
+            Toggle("Ignore each photo's rotation", isOn: $model.ignoreRotation)
+                .accessibilityIdentifier("merge.ignoreRotation")
+            Toggle("Smooth tones", isOn: $model.smoothTones)
+                .accessibilityIdentifier("merge.smoothTones")
+            Toggle("Cut around moving things", isOn: $model.cutSeams)
+                .accessibilityIdentifier("merge.cutSeams")
+        } footer: {
+            Text("Ignore rotation when the phone pointed up or down: it can't tell which way it is held there, and may say it turned between photos when it didn't. Smooth tones evens out the light where the photos meet, past what one brightness for each can. Cut around moving things takes each place from one photo, the seams where the photos agree, so that branches or people that moved don't show twice.")
+        }
+        .disabled(model.merging != nil)
     }
 
     private func button(_ title: String, systemImage: String, action: @escaping () -> Void) -> some View {

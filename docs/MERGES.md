@@ -1,7 +1,10 @@
 # HDR merge and focus stacks
 
-*Tonalité for iPhone. Built 2026-12-17, in the engine; the screens are apart. The panorama is in
-[PANORAMA.md](PANORAMA.md).*
+*Tonalité for iPhone. Built 2026-12-17. The panorama is in [PANORAMA.md](PANORAMA.md).*
+
+**The screen**: Photos → Merge photos (`MergePhotos.swift`) chooses at the top what the photos make: Panorama, HDR or
+Focus stack. The panorama's options (rotation, smooth tones, seams) show for a panorama alone. The result goes to
+Shots, in a folder named `hdr-…` or `stack-…` (a panorama's `merge-…`), and opens in the editor.
 
 Two merges of photos taken before, each of one view: a **bracket** (the same view at several exposures) into one
 picture that holds every frame's light, and a **focus stack** (the same view focused at several distances) into one

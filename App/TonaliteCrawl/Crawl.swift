@@ -301,6 +301,19 @@ final class Crawler {
             if !app.switches["merge.ignoreRotation"].exists || !app.switches["merge.smoothTones"].exists {
                 problem("Merge photos", "content", "the options are missing")
             }
+            // The kinds: a panorama's options for a panorama alone.
+            let kinds = app.segmentedControls["merge.kind"]
+            if !kinds.exists { problem("Merge photos", "content", "the choice of kind is missing") }
+            for kind in ["HDR", "Focus stack"] where kinds.buttons[kind].exists {
+                kinds.buttons[kind].tap()
+                look("Merge photos, \(kind)")
+                if app.switches["merge.ignoreRotation"].exists { problem("Merge photos", "state", "\(kind) shows the panorama's options") }
+                if app.buttons["merge.go"].isEnabled { problem("Merge photos", "state", "Merge is on with no photos chosen (\(kind))") }
+            }
+            if kinds.buttons["Panorama"].exists { kinds.buttons["Panorama"].tap() }
+            if !app.switches["merge.ignoreRotation"].waitForExistence(timeout: 2) {
+                problem("Merge photos", "state", "Panorama's options did not come back")
+            }
             tap("Close", at: "Merge photos")
             if !app.buttons["open.merge"].waitForExistence(timeout: 5) {
                 problem("Merge photos", "navigation", "Close did not return to Photos")
