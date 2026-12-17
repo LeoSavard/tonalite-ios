@@ -41,7 +41,7 @@ private func distance(_ a: (x: Double, y: Double), _ b: (x: Double, y: Double)) 
         #expect(e < 0.75, "at \(p): off by \(e) px")
     }
     #expect(abs(Align.overlap(found.h, aw: w, ah: h, bw: w, bh: h) - Align.overlap(truth, aw: w, ah: h, bw: w, bh: h)) < 0.02)
-    #expect(Bracket.trusted(found))
+    #expect(Align.trusted(found))
 }
 
 /// Two unrelated frames don't align. (The same card turned half round does, which is right.)
@@ -49,7 +49,7 @@ private func distance(_ a: (x: Double, y: Double), _ b: (x: Double, y: Double)) 
     let a = card(600, 400, seed: 7), b = card(600, 400, seed: 1_234_567)
     let r = Align.align(log(a, 600, 400), log(b, 600, 400))
     #expect(r == nil || r!.inliers < 20, "\(String(describing: r))")
-    #expect(r == nil || !Bracket.trusted(r!))
+    #expect(r == nil || !Align.trusted(r!))
 }
 
 @Test func dltIsExactOnFourPoints() throws {
@@ -112,4 +112,32 @@ private func distance(_ a: (x: Double, y: Double), _ b: (x: Double, y: Double)) 
     let a = u(), b = u()
     let first = Float(min(max((-2 * Foundation.log(a)).squareRoot() * cos(2 * Double.pi * b) * 6.2, -14), 14))
     #expect(Align.pattern[0] == first)
+}
+
+/// Two frames focused far apart (each sharp where the other is blurred by three pixels) show no corner alike at
+/// their own size; on pictures half and a quarter the size they align, to about a pixel at the corners. Two sharp
+/// frames align at their own size, as the server's do.
+@Test func framesFocusedFarApartAlignOnSmallerPictures() throws {
+    let (w, h) = (800, 600)
+    let sharp = card(w, h, seed: 9, count: 1400, radius: (4, 30))
+    let soft = gauss(sharp, w, h, sigma: 3)
+    let near = (0..<(w * h)).map { $0 % w < w / 2 ? sharp[$0] : soft[$0] }
+    // The other frame, moved: a pixel of `near` at (x, y) is at `truth`(x, y) in it.
+    let truth = Homography([1.006, 0, 3.4, 0, 1.006, -2.2, 0, 0, 1])
+    let far = warp((0..<(w * h)).map { $0 % w < w / 2 ? soft[$0] : sharp[$0] }, w, h, truth, gain: 1)
+    let (a, b) = (log(near, w, h), log(far, w, h))
+    let whole = Align.align(a, b)
+    #expect(whole == nil || !Align.trusted(whole!), "at their own size: \(String(describing: whole))")
+    let (found, reduced) = try #require(Align.align(Align.Pyramid(a), Align.Pyramid(b)))
+    print("focused far apart: \(found.inliers) of \(found.matches) matches agree on pictures \(reduced) times smaller, rms \(found.rms) px")
+    #expect(reduced > 1 && Align.trusted(found))
+    for p in [(40.0, 40.0), (760, 40), (400, 300), (40, 560), (760, 560)] {
+        let e = distance(truth.apply(p.0, p.1), found.h.apply(p.0, p.1))
+        #expect(e < 1.5, "at \(p): off by \(e) px")
+    }
+    // Sharp against sharp: their own size.
+    let moved = warp(sharp, w, h, truth, gain: 0.5)
+    let (same, at) = try #require(Align.align(Align.Pyramid(log(sharp, w, h)), Align.Pyramid(log(moved, w, h))))
+    #expect(at == 1 && same.inliers > 100)
+    #expect(distance(truth.apply(760, 560), same.h.apply(760, 560)) < 0.75)
 }

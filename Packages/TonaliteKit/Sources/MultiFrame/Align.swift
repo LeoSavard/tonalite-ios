@@ -40,6 +40,21 @@ public struct Grey: Sendable {
         Grey(w: w, h: h, data: linear.map { log2($0 > floor ? $0 : floor) })
     }
 
+    /// Half the size: each value the mean of four (of log luminance: their geometric mean).
+    public func halved() -> Grey {
+        let (w2, h2) = (w / 2, h / 2)
+        var out = [Float](repeating: 0, count: w2 * h2)
+        for y in 0..<h2 {
+            for x in 0..<w2 {
+                let i = 2 * y * w + 2 * x
+                let top: Float = data[i] + data[i + 1]
+                let bottom: Float = data[i + w] + data[i + w + 1]
+                out[y * w2 + x] = (top + bottom) / 4
+            }
+        }
+        return Grey(w: w2, h: h2, data: out)
+    }
+
     /// A box mean of radius `r` each way, the edges cut short.
     func blurred(_ r: Int) -> Grey {
         var tmp = [Float](repeating: 0, count: w * h)
@@ -99,6 +114,10 @@ public struct Homography: Sendable, Equatable {
 
     public static let identity = Homography([1, 0, 0, 0, 1, 0, 0, 0, 1])
 
+    /// How far beyond a frame's last pixel a point may fall, in pixels, and still be that pixel: what the
+    /// arithmetic of a homography that should land on it can be out by.
+    static let edge = 1e-3
+
     public static func == (a: Homography, b: Homography) -> Bool { a.m == b.m }
 
     public subscript(row: Int, column: Int) -> Double { m[3 * row + column] }
@@ -143,6 +162,9 @@ public struct Homography: Sendable, Equatable {
     /// `from` times finer than its picture's and the second's `to` times (the server's `to_full`, which conjugates
     /// by the scale with pixel centres at +0.5, and takes one scale for both).
     public func carried(from: Double, to: Double) -> Homography {
+        // A frame that did not move against another its size: the same pixels, to the last (the products below
+        // would put its last column a hair outside).
+        if self == .identity, from == to { return .identity }
         let up = Homography([to, 0, 0.5 * to - 0.5, 0, to, 0.5 * to - 0.5, 0, 0, 1])
         let down = Homography([1 / from, 0, (0.5 - 0.5 * from) / from, 0, 1 / from, (0.5 - 0.5 * from) / from, 0, 0, 1])
         return up * self * down
@@ -565,5 +587,52 @@ public enum Align {
     /// a stack each frame to two neighbours: the features are found once).
     public static func align(_ fa: [Feature], aw: Int, ah: Int, _ fb: [Feature]) -> Alignment? {
         homography(fa, fb, matches(fa, fb, ratio: 0.8), threshold: threshold(w: aw, h: ah))
+    }
+
+    /// Whether an alignment is to be believed (Brown and Lowe's test, as the server asks of a stack's neighbours):
+    /// twenty matches agree at least, and more than 8 + 0.3 × the matches.
+    public static func trusted(_ a: Alignment) -> Bool {
+        a.inliers >= 20 && Double(a.inliers) > 8 + 0.3 * Double(a.matches)
+    }
+
+    /// A frame's features at its own size and at a half and a quarter of it, each found when first asked for.
+    public final class Pyramid {
+        public let grey: Grey
+        var levels: [(grey: Grey, features: [Feature])?] = [nil, nil, nil]
+
+        public init(_ grey: Grey) { self.grey = grey }
+
+        /// The picture `1 << k` times smaller, and its features.
+        func level(_ k: Int) -> (grey: Grey, features: [Feature]) {
+            if let l = levels[k] { return l }
+            let g = k == 0 ? grey : level(k - 1).grey.halved()
+            let l = (g, Align.features(g, max: 2000))
+            levels[k] = l
+            return l
+        }
+    }
+
+    /// Align `a` to `b` at their own size, as `align`, and on both at half the size and a quarter, each homography
+    /// carried back to their own pixels. Frames focused far apart show few corners alike at their own size (a blur
+    /// of two pixels is enough to lose them); halved, the blur is half as wide. Of the sizes whose matches are to be
+    /// believed (`trusted`), the largest at which at least half as many agree as at the best is taken (finer is
+    /// more exact, while enough agree), with how many times smaller it was; if none is to be believed, the one most
+    /// matches agreed at. The phone's: the server aligns at one size (docs/MERGES.md).
+    public static func align(_ a: Pyramid, _ b: Pyramid) -> (alignment: Alignment, reduced: Int)? {
+        var found: [(alignment: Alignment, reduced: Int)] = []
+        for k in 0..<3 {
+            let (la, lb) = (a.level(k), b.level(k))
+            guard la.grey.w > 2 * (patch + 4), la.grey.h > 2 * (patch + 4),
+                  var at = align(la.features, aw: la.grey.w, ah: la.grey.h, lb.features) else { continue }
+            let by = Double(1 << k)
+            at.h = at.h.carried(from: by, to: by)
+            at.rms *= by
+            found.append((at, 1 << k))
+        }
+        let believed = found.filter { trusted($0.alignment) }
+        guard let most = believed.map(\.alignment.inliers).max() else {
+            return found.max { $0.alignment.inliers < $1.alignment.inliers }
+        }
+        return believed.first { 2 * $0.alignment.inliers >= most }
     }
 }

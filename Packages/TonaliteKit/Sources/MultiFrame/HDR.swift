@@ -102,7 +102,9 @@ public enum HDR {
         /// outside the frame.
         @inline(__always)
         func sample(_ x: Double, _ y: Double) -> (r: Float, g: Float, b: Float, clipped: Bool)? {
-            guard x >= 0, y >= 0, x <= Double(w - 1), y <= Double(h - 1) else { return nil }
+            let e = Homography.edge
+            guard x >= -e, y >= -e, x <= Double(w - 1) + e, y <= Double(h - 1) + e else { return nil }
+            let (x, y) = (min(max(x, 0), Double(w - 1)), min(max(y, 0), Double(h - 1)))
             let (x0, y0) = (Int(x), Int(y))
             let (x1, y1) = (min(x0 + 1, w - 1), min(y0 + 1, h - 1))
             let (fx, fy) = (Float(x - Double(x0)), Float(y - Double(y0)))

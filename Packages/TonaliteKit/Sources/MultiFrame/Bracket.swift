@@ -12,7 +12,8 @@
 // - The exposure steps are measured on the proxies, which are in memory anyway, where the server reads every frame
 //   at full size once more for it: two full reads of each frame, not three.
 // - The reference is read again in each pass, like the others, not kept: one frame in memory at a time.
-// - An alignment few matches agree on is not taken (the test the server keeps for a stack's neighbours).
+// - An alignment few matches agree on is not taken (the test the server keeps for a stack's neighbours), and a
+//   frame is aligned at a half and a quarter of the proxies' size too, where more matches agree there.
 // - The result is at most `maxPixels(budget:)`: the photos are read smaller, all alike, when they are larger.
 // Plain Swift, tested on Linux.
 
@@ -97,7 +98,7 @@ public enum Bracket {
             (pw, ph) = (referenceProxy.picture.w, referenceProxy.picture.h)
             plan[reference].proxyWidth = pw
             plan[reference].aligned = true
-            let referenceFeatures = Align.features(referenceProxy.grey, max: 2000)
+            let referencePyramid = Align.Pyramid(referenceProxy.grey)
             func proxyFrame(_ i: Int, _ picture: Decoded, _ h: Homography) -> HDR.Frame {
                 HDR.Frame(picture: picture, unit: photos[i].unit, nearWhite: photos[i].nearWhite, clipSpace: photos[i].clipSpace,
                           scale: 1, gain: 0, read: 0, fromRef: h.betweenCentres)
@@ -112,12 +113,13 @@ public enum Bracket {
                     let proxy = try photos[i].proxy()
                     plan[i].proxyWidth = proxy.picture.w
                     var note = photos[i].name + ": "
-                    let found = Align.align(referenceFeatures, aw: pw, ah: ph, Align.features(proxy.grey, max: 2000))
-                    if let a = found, trusted(a) {
+                    let found = Align.align(referencePyramid, Align.Pyramid(proxy.grey))
+                    if let (a, reduced) = found, Align.trusted(a) {
                         plan[i].h = a.h
                         plan[i].aligned = true
-                        note += String(format: "aligned, %d of %d matches agree (rms %.2f px)", a.inliers, a.matches, a.rms)
-                    } else if let a = found {
+                        note += String(format: "aligned, %d of %d matches agree (rms %.2f px%@)", a.inliers, a.matches, a.rms,
+                                       reduced > 1 ? ", on pictures \(reduced) times smaller" : "")
+                    } else if let (a, _) = found {
                         note += "taken as it is (only \(a.inliers) of \(a.matches) matches agree)"
                     } else {
                         note += "no alignment, taken as it is"
@@ -235,9 +237,4 @@ public enum Bracket {
         min(max(1, peak / peakShare), max(1, 256 / white))
     }
 
-    /// Whether an alignment is to be believed (Brown and Lowe's test, as the server asks of a stack's neighbours):
-    /// twenty matches agree at least, and more than 8 + 0.3 × the matches.
-    static func trusted(_ a: Alignment) -> Bool {
-        a.inliers >= 20 && Double(a.inliers) > 8 + 0.3 * Double(a.matches)
-    }
 }

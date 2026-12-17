@@ -11,6 +11,8 @@
 //   every frame the reference's.
 // - Each frame's exposure is measured against its neighbour's, as a bracket's is, and taken out: a phone exposes
 //   each photo of a stack on its own, where the server's stacks come from a camera held at one exposure.
+// - Neighbours are aligned at a half and a quarter of the proxies' size too, where more matches agree there:
+//   two photos focused far apart, as a phone's few are, show no corner alike at the proxies' own size.
 // - A frame is never held as floats beside its warp: its focus is measured from its log luminance alone, and it is
 //   warped straight onto the blend's padded canvas; the blend ends in its own sums' memory (Blend.swift).
 // - The result is at most `maxPixels(budget:)`: the photos are read smaller, all alike, when they are larger.
@@ -71,20 +73,22 @@ public enum FocusStack {
         var referenceProxyWidth = 1
         do {
             let referenceProxy = try photos[reference].proxy()
-            let referenceFeatures = Align.features(referenceProxy.grey, max: 2000)
+            let referencePyramid = Align.Pyramid(referenceProxy.grey)
             referenceProxyWidth = referenceProxy.picture.w
             proxyWidth[reference] = referenceProxyWidth
             var done = 0
             for (range, step) in [(Array((reference + 1)..<n), -1), (Array((0..<reference).reversed()), 1)] {
-                var (neighbour, neighbourFeatures) = (referenceProxy, referenceFeatures)
+                var (neighbour, neighbourPyramid) = (referenceProxy, referencePyramid)
                 for i in range {
                     progress("Aligning", Double(done) / Double(n - 1))
                     done += 1
                     let nb = i + step
                     let proxy = try photos[i].proxy()
-                    let features = Align.features(proxy.grey, max: 2000)
+                    let pyramid = Align.Pyramid(proxy.grey)
                     proxyWidth[i] = proxy.picture.w
-                    guard let a = Align.align(neighbourFeatures, aw: neighbour.grey.w, ah: neighbour.grey.h, features) else {
+                    // At the proxies' size, and at a half and a quarter of it: neighbours focused far apart show no
+                    // corner alike until their blur is small beside the picture.
+                    guard let (a, reduced) = Align.align(neighbourPyramid, pyramid) else {
                         throw MergeFailure.notOneStack(first: photos[nb].name, second: photos[i].name, reason: "they don't align")
                     }
                     // How many times more light the neighbour recorded: 1 unless EXIF says otherwise, then what the
@@ -105,11 +109,12 @@ public enum FocusStack {
                     // leaves alone) the same. Otherwise the subject moved, and no stack can be made of it.
                     let scale = a.h.scale
                     let moved = Focus.coarseDifference(neighbour.grey, proxy.grey, a.h, offset: Float(log2(exposure)))
-                    var note = String(format: "%@ → %@: %d of %d matches agree (rms %.2f px), scale %.4f, coarse difference %.3f stops",
-                                      photos[nb].name, photos[i].name, a.inliers, a.matches, a.rms, scale, moved)
+                    var note = String(format: "%@ → %@: %d of %d matches agree (rms %.2f px%@), scale %.4f, coarse difference %.3f stops",
+                                      photos[nb].name, photos[i].name, a.inliers, a.matches, a.rms,
+                                      reduced > 1 ? ", on pictures \(reduced) times smaller" : "", scale, moved)
                     if abs(log2(exposure)) >= 0.005 { note += String(format: ", exposed %+.2f EV from it", -log2(exposure)) }
                     var reason: String?
-                    if !Bracket.trusted(a) {
+                    if !Align.trusted(a) {
                         reason = "too few matches agree"
                     } else if !(0.9...1.1).contains(scale) {
                         reason = "the scale changes more than focusing can"
@@ -122,7 +127,7 @@ public enum FocusStack {
                     }
                     notes.append(note)
                     fromRef[i] = a.h * fromRef[nb]
-                    (neighbour, neighbourFeatures) = (proxy, features)
+                    (neighbour, neighbourPyramid) = (proxy, pyramid)
                 }
             }
         }
@@ -154,7 +159,9 @@ public enum FocusStack {
                 focus.add(i, measure: Focus.measure(logLuminance: &lum, w: rw, h: rh, step: step), alpha: alpha)
             }
             depth = focus.depth(levels: levels)
-            crop = Focus.largestRectangle(focus.covered, w: rw, h: rh, block: 8)
+            // What every frame saw, in whole blocks of 8 (the server's); all of it when every frame saw all of it
+            // (in blocks, a view not a multiple of 8 wide would lose its last columns for nothing).
+            crop = focus.covered.contains(false) ? Focus.largestRectangle(focus.covered, w: rw, h: rh, block: 8) : (0, 0, rw, rh)
         }
         let (w, h) = (crop.x1 - crop.x0, crop.y1 - crop.y0)
         guard w > 0, h > 0 else {
@@ -216,6 +223,15 @@ public enum FocusStack {
                        scales: scales, baselineExposure: baseline, notes: notes)
     }
 
+    /// The point, if it is in a frame of `w × h` (0 its first pixel's centre): one a hair beyond its last pixel is
+    /// that pixel.
+    @inline(__always)
+    static func inside(_ p: (x: Double, y: Double), _ w: Int, _ h: Int) -> (x: Double, y: Double)? {
+        let e = Homography.edge
+        guard p.x >= -e, p.y >= -e, p.x <= Double(w - 1) + e, p.y <= Double(h - 1) + e else { return nil }
+        return (min(max(p.x, 0), Double(w - 1)), min(max(p.y, 0), Double(h - 1)))
+    }
+
     /// A frame's log₂ luminance in the reference's geometry (the mean of its three channels, its white at 1,
     /// floored at 1e-4 as `Focus.measure` floors it), and where it has data: what the first pass needs of a frame,
     /// without its three channels warped.
@@ -231,8 +247,7 @@ public enum FocusStack {
                     alpha.data.withUnsafeMutableBufferPointer { a in
                         DispatchQueue.concurrentPerform(iterations: oh) { y in
                             for x in 0..<ow {
-                                let p = fromRef.apply(Double(x), Double(y))
-                                guard p.x >= 0, p.y >= 0, p.x <= Double(w - 1), p.y <= Double(h - 1) else { continue }
+                                guard let p = inside(fromRef.apply(Double(x), Double(y)), w, h) else { continue }
                                 let (x0, y0) = (min(Int(p.x), w - 2), min(Int(p.y), h - 2))
                                 let (fx, fy) = (Float(p.x - Double(x0)), Float(p.y - Double(y0)))
                                 let i = (y0 * w + x0) * 3, j = i + w * 3
@@ -273,8 +288,7 @@ public enum FocusStack {
                     alpha.data.withUnsafeMutableBufferPointer { a in
                         DispatchQueue.concurrentPerform(iterations: oh) { y in
                             for x in 0..<ow {
-                                let p = h.apply(Double(x), Double(y))
-                                guard p.x >= 0, p.y >= 0, p.x <= Double(w - 1), p.y <= Double(hh - 1) else { continue }
+                                guard let p = inside(h.apply(Double(x), Double(y)), w, hh) else { continue }
                                 let (x0, y0) = (min(Int(p.x), w - 2), min(Int(p.y), hh - 2))
                                 let (fx, fy) = (Float(p.x - Double(x0)), Float(p.y - Double(y0)))
                                 let i = (y0 * w + x0) * 3, j = i + w * 3

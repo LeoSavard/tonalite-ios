@@ -115,8 +115,7 @@ public struct Focus: Sendable {
                 alpha.data.withUnsafeMutableBufferPointer { a in
                     DispatchQueue.concurrentPerform(iterations: oh) { y in
                         for x in 0..<ow {
-                            let p = fromRef.apply(Double(x), Double(y))
-                            guard p.x >= 0, p.y >= 0, p.x <= Double(w - 1), p.y <= Double(h - 1) else { continue }
+                            guard let p = FocusStack.inside(fromRef.apply(Double(x), Double(y)), w, h) else { continue }
                             let (x0, y0) = (min(Int(p.x), w - 2), min(Int(p.y), h - 2))
                             let (fx, fy) = (Float(p.x - Double(x0)), Float(p.y - Double(y0)))
                             let i = (y0 * w + x0) * 3, j = i + w * 3
