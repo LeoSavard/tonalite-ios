@@ -1,7 +1,7 @@
 // swift-tools-version: 6.2
 // SPDX-License-Identifier: Apache-2.0
 // The engine of Tonalité for iPhone, as packages that build and test without the app.
-// Plain-Swift modules (ColorScience, Develop, Masks, History, Match, Server, Still, Stitch, MultiFrame, Cut, Evidence, evidence-check) build on Linux too. Render (Metal), Decode (Core
+// Plain-Swift modules (ColorScience, Develop, Masks, History, Match, Server, Still, Stitch, MultiFrame, Cut, TimelineFuzz, Evidence, evidence-check) build on Linux too. Render (Metal), Decode (Core
 // Image) and Library (PhotoKit) need Apple platforms; on Linux their sources compile to nothing (docs/CI.md).
 // The camera's libraries (MetalKernels, RawIngest, Video, Capture, take-develop) came from Tonalité NLE's NLEKit with
 // their history (docs/ONE-APP.md). Their kernels are Tonalité's WGSL translated by naga (tonality-editor's
@@ -64,6 +64,9 @@ let package = Package(
         .target(name: "PhotoMerge", dependencies: ["Decode", "Stitch", "Still", "MultiFrame"], swiftSettings: optimised),
         // The video editor's projects: the web NLE's, each clip graded by the photo editor's recipe.
         .target(name: "Cut", dependencies: ["Develop"]),
+        // The fuzz tests' generator of timelines, their changes and the rules they must keep (docs/TESTING.md): a
+        // library of no product, for the test targets alone (FuzzTests on every machine, RenderTests on a Mac).
+        .target(name: "TimelineFuzz", dependencies: ["Cut"]),
         .executableTarget(name: "evidence-check", dependencies: ["Evidence"]),
         // Tonalité's WGSL on Metal: the kernels, compiled once each when first used and dispatched by name. Copied as
         // they are: SwiftPM would otherwise build them into one library, where every translation's helpers collide.
@@ -90,9 +93,11 @@ let package = Package(
         // Optimised: its made-up photos are loops over every pixel.
         .testTarget(name: "MultiFrameTests", dependencies: ["MultiFrame", "Still"], swiftSettings: optimised),
         .testTarget(name: "CutTests", dependencies: ["Cut", "Develop"]),
+        // The timeline's model under random changes, its history and its server form with it (docs/TESTING.md).
+        .testTarget(name: "FuzzTests", dependencies: ["TimelineFuzz", "Cut", "History", "Server"]),
         // The take develop's kernels on this machine's GPU, on drawn mosaics (optimised: one is the whole sensor).
         .testTarget(name: "RawIngestTests", dependencies: ["RawIngest", "MetalKernels", "Capture", "Video"], swiftSettings: swift5 + optimised),
-        .testTarget(name: "RenderTests", dependencies: ["Render", "Decode", "PhotoMerge", "Stitch", "MultiFrame", "Export", "Develop", "Masks", "Evidence", "ColorScience", "Cut"]),
+        .testTarget(name: "RenderTests", dependencies: ["Render", "Decode", "PhotoMerge", "Stitch", "MultiFrame", "Export", "Develop", "Masks", "Evidence", "ColorScience", "Cut", "TimelineFuzz"]),
     ],
     swiftLanguageModes: [.v6]
 )
