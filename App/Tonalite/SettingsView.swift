@@ -5,6 +5,7 @@
 // (ServerSettings.swift), where the web page has Settings → Devices on the server's side.
 
 import Export
+import UniformTypeIdentifiers
 import SwiftUI
 
 struct SettingsView: View {
@@ -46,6 +47,7 @@ struct SettingsView: View {
                         .controlButton()
                         .accessibilityIdentifier("settings.camera")
                 }
+                LibrarySection()
                 YourServerSection()
             }
             .padding(16)
@@ -113,5 +115,51 @@ struct InfoButton: View {
             GlossaryView(start: term)
                 .presentationDetents([.medium, .large])
         }
+    }
+}
+
+/// Where the library is (Storage.swift; the owner, 2026-12-17): this iPhone, or a folder of a drive chosen in Files.
+struct LibrarySection: View {
+    @State private var choosing = false
+    @State private var sentence = Storage.shared.sentence
+    @State private var hasDrive = Storage.shared.hasDrive
+    @State private var problem: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Library").font(.subheadline.weight(.medium)).foregroundStyle(Color.fg)
+            Group {
+                Text("Keep takes, videos, pictures and exports on a drive: an SSD on the iPhone's port, for long takes and large sets. What is on this iPhone stays here; the clips on the drive are there whenever it is plugged in.")
+                Text(sentence).accessibilityIdentifier("settings.library.where")
+                if let problem { Text(problem).foregroundStyle(Color.warning) }
+            }
+            .font(.subheadline).foregroundStyle(Color.fg2)
+            HStack(spacing: 8) {
+                Button { choosing = true } label: {
+                    Text(hasDrive ? "Choose another folder" : "Choose a folder on a drive").padding(.horizontal, 12)
+                }
+                .controlButton()
+                .accessibilityIdentifier("settings.library.choose")
+                if hasDrive {
+                    Button { Storage.shared.forget(); update() } label: { Text("Use this iPhone").padding(.horizontal, 12) }
+                        .controlButton()
+                        .accessibilityIdentifier("settings.library.phone")
+                }
+            }
+        }
+        .fileImporter(isPresented: $choosing, allowedContentTypes: [.folder]) { result in
+            if case .success(let url) = result { problem = Storage.shared.choose(url) }
+            update()
+            Task { await VideoLibrary.shared.rescan() }
+        }
+        .onAppear {
+            Storage.shared.refresh()
+            update()
+        }
+    }
+
+    private func update() {
+        sentence = Storage.shared.sentence
+        hasDrive = Storage.shared.hasDrive
     }
 }

@@ -114,13 +114,14 @@ final class TakesModel {
     private(set) var progress: FootageQueue.Progress?
     var notice: String?
 
-    let queue = FootageQueue(root: Takes.shared.root, stateURL: Takes.queueState)
+    let queue = FootageQueue(roots: { Storage.shared.folders("Takes") }, stateURL: Takes.queueState)
     private var work: Task<Void, Never>?
 
     /// Reads the takes again, newest first, and where each one is.
     func refresh() async {
-        let root = Takes.shared.root
-        takes = await Task.detached(priority: .userInitiated) { Self.scan(root) }.value
+        // The drive's takes and the phone's (Storage.swift).
+        let roots = Takes.shared.roots
+        takes = await Task.detached(priority: .userInitiated) { roots.flatMap(Self.scan) }.value
         await readMarks()
     }
 
@@ -341,7 +342,7 @@ final class TakesModel {
                                             keep: Set([MosaicLayout.fileName] + MosaicDevelop.filmNames))
         notice = freed > 0 ? "\(ByteCountFormatter.string(fromByteCount: freed, countStyle: .file)) freed on this iPhone." : nil
         await refresh()
-        DevelopQueue.shared.refresh(in: Takes.shared.root)
+        DevelopQueue.shared.refresh(in: Takes.shared.root, also: Takes.shared.others)
     }
 
     /// Deletes the take's folder from the phone, and its place in the queue; what the server has stays there.
@@ -353,7 +354,7 @@ final class TakesModel {
         }
         await queue.remove(take: take.footage.take, day: take.footage.day)
         await refresh()
-        DevelopQueue.shared.refresh(in: Takes.shared.root)
+        DevelopQueue.shared.refresh(in: Takes.shared.root, also: Takes.shared.others)
     }
 
     /// A developed movie into the Photos library, as a video of its own.
@@ -456,7 +457,7 @@ struct TakesView: View {
         .navigationTitle("Takes")
         .navigationBarTitleDisplayMode(.inline)
         .task {
-            develop.refresh(in: Takes.shared.root)
+            develop.refresh(in: Takes.shared.root, also: Takes.shared.others)
             await model.refresh()
         }
         .refreshable { await model.refresh() }

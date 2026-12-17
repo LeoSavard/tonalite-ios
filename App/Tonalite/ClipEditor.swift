@@ -175,7 +175,7 @@ final class ClipModel {
         guard let clip, let on = onServer else { return }
         let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         if let why = await ServerJobs.shared.render(clip: key, name: clip.name, day: on.day, take: on.take, file: on.file, edit: edit,
-                                                    into: documents.appendingPathComponent("Exports", isDirectory: true)) {
+                                                    into: Storage.shared.folder("Exports")) {
             library.problem = why
         }
     }

@@ -656,3 +656,20 @@ extension Requests {
     let picture = ImportedQueue.Entry(key: "Pictures/0123456789abcdef0123456789abcdef01234567.heic", day: "2026-12-16", name: "p.heic", size: 1)
     #expect(picture.take.take == "imported")
 }
+
+/// A drive as the library (the app's Storage.swift; the owner, 2026-12-17): the queue looks for a file under each of
+/// its roots, the drive's first, as they stand when it looks; a file on the phone is found while a drive is there.
+@Test func theQueueFindsAFileOnTheDriveOrThePhone() async throws {
+    let base = FileManager.default.temporaryDirectory.appendingPathComponent("roots-\(UUID().uuidString)")
+    let drive = base.appendingPathComponent("drive"), phone = base.appendingPathComponent("phone")
+    for r in [drive, phone] { try FileManager.default.createDirectory(at: r.appendingPathComponent("Videos"), withIntermediateDirectories: true) }
+    try Data(repeating: 1, count: 10).write(to: phone.appendingPathComponent("Videos/a.mov"))
+    try Data(repeating: 2, count: 20).write(to: drive.appendingPathComponent("Videos/b.mov"))
+    let state = base.appendingPathComponent("state.json")
+    let queue = ImportedQueue(roots: { [drive, phone] }, stateURL: state)
+    #expect(await queue.add(key: "Videos/a.mov", day: "2026-12-17"), "the phone's file, while a drive is there")
+    #expect(await queue.add(key: "Videos/b.mov", day: "2026-12-17"), "the drive's file")
+    #expect(await !queue.add(key: "Videos/c.mov", day: "2026-12-17"), "on neither")
+    let sizes = await queue.entries.map(\.size)
+    #expect(sizes == [10, 20])
+}

@@ -409,12 +409,26 @@ public actor FootageQueue {
     }
 
     public private(set) var entries: [Entry] = []
-    private let root: URL
     private let stateURL: URL
+
+    /// Where the files are: the places the app keeps them (a drive's folder, then the phone's, Storage.swift), looked
+    /// at each time (a drive may come and go); a path from them found in the first that has it.
+    private let roots: @Sendable () -> [URL]
+
+    private func place(_ path: String) -> URL {
+        let all = roots()
+        return all.map { $0.appendingPathComponent(path) }.first { FileManager.default.fileExists(atPath: $0.path) }
+            ?? all[0].appendingPathComponent(path)
+    }
 
     /// A queue of the takes recorded under `root`, kept in `stateURL`.
     public init(root: URL, stateURL: URL) {
-        self.root = root
+        self.init(roots: { [root] }, stateURL: stateURL)
+    }
+
+    /// A queue of the files under `roots` (the drive's folder, then the phone's), kept in `stateURL`.
+    public init(roots: @escaping @Sendable () -> [URL], stateURL: URL) {
+        self.roots = roots
         self.stateURL = stateURL
         if let data = try? Data(contentsOf: stateURL), let saved = try? JSONDecoder().decode([Entry].self, from: data) {
             entries = saved
@@ -424,6 +438,8 @@ public actor FootageQueue {
     /// Adds the take in `folder`, unless it is queued already or holds no mosaic. True when added.
     @discardableResult
     public func add(_ folder: URL) -> Bool {
+        let path = folder.standardizedFileURL.path
+        let root = roots().first { path.hasPrefix($0.standardizedFileURL.path + "/") } ?? roots()[0]
         guard let take = FootageTake(folder: folder, root: root) else { return false }
         if entries.contains(where: { $0.take.take == take.take && $0.take.day == take.day }) { return false }
         let files = take.files.map { name in
@@ -444,7 +460,7 @@ public actor FootageQueue {
         guard let e = entries.first(where: { $0.take.take == take && $0.take.day == day }) else { return [:] }
         var out: [String: FootageWhere] = [:]
         for f in e.files {
-            let onPhone = FileManager.default.fileExists(atPath: root.appendingPathComponent(e.folder).appendingPathComponent(f.name).path)
+            let onPhone = FileManager.default.fileExists(atPath: place(e.folder).appendingPathComponent(f.name).path)
             if f.isOnServer {
                 out[f.name] = onPhone ? .phoneAndServer : .server
             } else if f.upload != nil, f.size > 0 {
@@ -485,7 +501,7 @@ public actor FootageQueue {
 
     private func send(_ i: Int, client: ServerClient, server: URL, token: String,
                       progress: (@Sendable (Progress) -> Void)?) async throws {
-        let folder = root.appendingPathComponent(entries[i].folder)
+        let folder = place(entries[i].folder)
         let take = entries[i].take
         for j in entries[i].files.indices where !entries[i].files[j].isOnServer {
             let url = folder.appendingPathComponent(entries[i].files[j].name)
@@ -537,7 +553,7 @@ public actor FootageQueue {
     @discardableResult
     public func freeUpSpace(take: String, day: String, keep: Set<String> = ["mosaic.json"]) -> Int64 {
         guard let e = entries.first(where: { $0.take.take == take && $0.take.day == day }), e.isOnServer else { return 0 }
-        let folder = root.appendingPathComponent(e.folder)
+        let folder = place(e.folder)
         var freed: Int64 = 0
         for f in e.files where f.isOnServer && !keep.contains(f.name) {
             let url = folder.appendingPathComponent(f.name)

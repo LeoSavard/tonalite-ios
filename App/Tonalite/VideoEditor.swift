@@ -40,7 +40,8 @@ final class VideoModel {
     /// Where the playhead is on the timeline, seconds, as the player says (a thirtieth of a second at a time).
     private(set) var time: Double = 0
     private(set) var playing = false
-    private let exportsFolder: URL
+    /// Exports: on the drive while it is there, else on the phone (Storage.swift).
+    private var exportsFolder: URL { Storage.shared.folder("Exports") }
     @ObservationIgnored private var clock: Any?
     @ObservationIgnored private var rebuild: Task<Void, Never>?
     @ObservationIgnored private var seeking = false
@@ -57,7 +58,6 @@ final class VideoModel {
     init(project: Project) {
         self.project = project
         let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        exportsFolder = documents.appendingPathComponent("Exports", isDirectory: true)
         clock = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 30), queue: .main) { [weak self] t in
             MainActor.assumeIsolated {
                 guard let self else { return }
@@ -798,7 +798,10 @@ final class VideoModel {
     // MARK: Exports
 
     func loadExports() {
-        let files = (try? FileManager.default.contentsOfDirectory(at: exportsFolder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        // The drive's exports and the phone's.
+        let files = Storage.shared.folders("Exports").flatMap {
+            (try? FileManager.default.contentsOfDirectory(at: $0, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        }
         // The phone's exports (.mov) and the renders back from your server (.mp4, ServerJobs.swift).
         exports = files.filter { ["mov", "mp4"].contains($0.pathExtension) }.sorted {
             let a = (try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast

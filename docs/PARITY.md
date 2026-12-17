@@ -134,7 +134,13 @@ edits to another machine instead of the network. What it would take, as a step o
   the mosaic's JSONL), and a take recording at 400 Mbit/s onto a drive through the port is the lab's measured case
   (tonality-nle's HANDOFF), not a new one.
 
-Not started: the owner's call on whether it comes before or after the steps above.
+**Built, first part (2026-12-17)** (`Storage.swift`): Settings → Library chooses a folder of a drive in Files (a
+bookmark, as the lab keeps its folder) or goes back to this iPhone; while the drive is there, new takes, videos, pictures,
+shots and exports go to it, in the phone's own layout, so a file's key is the same on either; files are looked for on
+the drive first, then the phone (the library's scan, the takes list, the develop queue, the send queues); the phone's
+files stay where they are; with the drive unplugged its clips are missing and new files go to the phone, the settings
+saying so. Not yet: the edits beside the files in the server's forms (asked of the server: which names it reads from
+a mounted drive), and moving what is on the phone to the drive.
 
 ## Open questions for the owner
 

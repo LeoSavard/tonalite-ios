@@ -137,28 +137,29 @@ final class VideoLibrary {
     /// key, the function a clip's is (Server's `ClipKey`; the server's answer, 2026-12-16), so every device and the
     /// server name a picture alike. Their names as the person knows them in `names.json` beside them.
     nonisolated static let picturesFolder = "Pictures"
-    private(set) var pictureFiles: [String: String] = [:]
+    /// Each picture's file, by key, on the drive or the phone (Storage.swift).
+    private(set) var pictures: [String: URL] = [:]
     private(set) var pictureNames: [String: String] = [:]
-    var pictures: [String: URL] {
-        let folder = documents.appendingPathComponent(Self.picturesFolder, isDirectory: true)
-        return pictureFiles.mapValues { folder.appendingPathComponent($0) }
-    }
+    /// The names stay on the phone, with the library's index.
     private var pictureNamesURL: URL {
-        documents.appendingPathComponent(Self.picturesFolder, isDirectory: true).appendingPathComponent("names.json")
+        let folder = Storage.shared.phone.appendingPathComponent(Self.picturesFolder, isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder.appendingPathComponent("names.json")
     }
 
     /// The pictures on this iPhone, by key; one not yet named by its key (before 2026-12-16) renamed so, and the
     /// overlays that named it by its path given its key.
     func scanPictures() {
-        let folder = documents.appendingPathComponent(Self.picturesFolder, isDirectory: true)
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
         pictureNames = (try? JSONDecoder().decode([String: String].self, from: Data(contentsOf: pictureNamesURL))) ?? [:]
-        var files: [String: String] = [:]
+        var files: [String: URL] = [:]
         var renamed: [String: String] = [:]
+        // The phone's last, so a picture on both is the drive's.
+        for folder in Storage.shared.folders(Self.picturesFolder).reversed() {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
         for name in names where !name.hasPrefix(".") && name != "names.json" {
             let stem = (name as NSString).deletingPathExtension
             if ClipKey.isKey(stem) {
-                files[stem] = name
+                files[stem] = folder.appendingPathComponent(name)
                 continue
             }
             let url = folder.appendingPathComponent(name)
@@ -166,12 +167,13 @@ final class VideoLibrary {
             let to = key + "." + (name as NSString).pathExtension
             if (try? FileManager.default.moveItem(at: url, to: folder.appendingPathComponent(to))) != nil
                 || FileManager.default.fileExists(atPath: folder.appendingPathComponent(to).path) {
-                files[key] = to
+                files[key] = folder.appendingPathComponent(to)
                 renamed[Self.picturesFolder + "/" + name] = key
                 pictureNames[key] = pictureNames[key] ?? stem
             }
         }
-        pictureFiles = files
+        }
+        pictures = files
         if !renamed.isEmpty {
             keepPictureNames()
             for var p in projects where p.overlays.contains(where: { renamed[$0.key] != nil }) {
@@ -190,8 +192,7 @@ final class VideoLibrary {
     func bringInPictures(_ items: [PhotosPickerItem]) async -> [String] {
         importing += items.count
         defer { importing -= items.count }
-        let folder = documents.appendingPathComponent(Self.picturesFolder, isDirectory: true)
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let folder = Storage.shared.folder(Self.picturesFolder)
         let f = DateFormatter()
         f.dateFormat = "yyyyMMdd-HHmmss"
         var keys: [String] = []
@@ -222,8 +223,7 @@ final class VideoLibrary {
 
     /// Pictures chosen in Files, copied in under their keys (Files lends them only for a moment); their keys.
     func bringInPictures(_ urls: [URL]) async -> [String] {
-        let folder = documents.appendingPathComponent(Self.picturesFolder, isDirectory: true)
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let folder = Storage.shared.folder(Self.picturesFolder)
         var keys: [String] = []
         for url in urls {
             let lent = url.startAccessingSecurityScopedResource()
@@ -251,7 +251,7 @@ final class VideoLibrary {
     }
 
     /// A picture's path from Documents (the send queue's key), by its key.
-    func picturePath(_ key: String) -> String? { pictureFiles[key].map { Self.picturesFolder + "/" + $0 } }
+    func picturePath(_ key: String) -> String? { pictures[key].flatMap { Storage.shared.key(of: $0) } }
 
     /// A picture's size, the right way up, read from its file's header.
     nonisolated static func pictureSize(_ url: URL) -> CGSize? {
@@ -304,23 +304,29 @@ final class VideoLibrary {
     func rescan() async {
         scanning = true
         defer { scanning = false }
-        let root = Takes.shared.root, base = documents
-        let imported = documents.appendingPathComponent(Self.importedFolder, isDirectory: true)
+        // The drive's and the phone's (Storage.swift): each file's key from the top of its own root.
+        let roots = Storage.shared.roots
         // The phone's films of a take, and the ones your server developed and sent back (ServerJobs.swift).
         let names = Set(Takes.filmNames)
         let found: [(String, URL, Date)] = await Task.detached(priority: .utility) {
             var out: [(String, URL, Date)] = []
-            func add(_ url: URL) {
-                let date = (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
-                let key = String(url.standardizedFileURL.path.dropFirst(base.standardizedFileURL.path.count + 1))
-                out.append((key, url, date))
+            var seen = Set<String>()
+            for base in roots {
+                func add(_ url: URL) {
+                    let date = (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                    let key = String(url.standardizedFileURL.path.dropFirst(base.standardizedFileURL.path.count + 1))
+                    // A key on both: the drive's, read first.
+                    if seen.insert(key).inserted { out.append((key, url, date)) }
+                }
+                let root = base.appendingPathComponent("Takes", isDirectory: true)
+                let imported = base.appendingPathComponent(VideoLibrary.importedFolder, isDirectory: true)
+                let walk = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.contentModificationDateKey])
+                while let url = walk?.nextObject() as? URL {
+                    if names.contains(url.lastPathComponent) || TakesModel.isServerFilm(url.lastPathComponent) { add(url) }
+                }
+                for url in (try? FileManager.default.contentsOfDirectory(at: imported, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+                where !url.lastPathComponent.hasPrefix(".") { add(url) }
             }
-            let walk = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.contentModificationDateKey])
-            while let url = walk?.nextObject() as? URL {
-                if names.contains(url.lastPathComponent) || TakesModel.isServerFilm(url.lastPathComponent) { add(url) }
-            }
-            for url in (try? FileManager.default.contentsOfDirectory(at: imported, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
-            where !url.lastPathComponent.hasPrefix(".") { add(url) }
             return out.sorted { $0.2 > $1.2 }
         }.value
         var list: [Footage] = []
@@ -531,14 +537,15 @@ final class VideoLibrary {
         return keys
     }
 
+    /// A file's key: its path from the top of the root it is in, the drive's or the phone's (Storage.swift).
     private func key(_ url: URL) -> String {
-        String(url.standardizedFileURL.path.dropFirst(documents.standardizedFileURL.path.count + 1))
+        Storage.shared.key(of: url) ?? String(url.standardizedFileURL.path.dropFirst(documents.standardizedFileURL.path.count + 1))
     }
 
     /// Copies a movie into Documents/Videos under its own name, numbered where the name is taken.
     nonisolated static func keep(_ url: URL) throws -> URL {
-        let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        let folder = documents.appendingPathComponent(importedFolder, isDirectory: true)
+        // On the drive while it is there, else the phone (Storage.swift).
+        let folder = Storage.shared.root.appendingPathComponent(importedFolder, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let ext = url.pathExtension.isEmpty ? "mov" : url.pathExtension
         let stem = FootagePathName.cleaned((url.lastPathComponent as NSString).deletingPathExtension)

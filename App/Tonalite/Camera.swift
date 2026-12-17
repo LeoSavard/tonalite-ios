@@ -27,16 +27,16 @@ enum CameraMode: String, CaseIterable, Identifiable {
 final class Takes: CameraHost, @unchecked Sendable {
     static let shared = Takes()
 
-    /// Documents/Takes: a run folder for each time the camera opens, a take folder for each take in it.
-    let root: URL
+    /// Takes, a run folder for each time the camera opens, a take folder for each take in it: on the drive while it is
+    /// there, else on the phone (Storage.swift).
+    var root: URL { Storage.shared.folder("Takes") }
+    /// Every Takes folder, the drive's first; and those other than the one written to.
+    var roots: [URL] { Storage.shared.folders("Takes") }
+    var others: [URL] { roots.filter { $0.standardizedFileURL != root.standardizedFileURL } }
     private let lock = NSLock()
     private var log = ""
 
-    private init() {
-        let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        root = documents.appendingPathComponent("Takes", isDirectory: true)
-        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-    }
+    private init() {}
 
     /// Where the queue of takes to send keeps its place (FootageQueue): beside the app's other state, not in Files.
     static var queueState: URL {
@@ -72,6 +72,7 @@ final class Takes: CameraHost, @unchecked Sendable {
     @MainActor static func scene(active: Bool) {
         DevelopQueue.shared.scene(active: active)
         guard active else { return }
+        Storage.shared.refresh()
         DevelopQueue.shared.resume(in: shared.root)
         // Takes go by themselves, if the person turned it on (Settings → Camera) and the rule allows.
         _ = Conditions.shared

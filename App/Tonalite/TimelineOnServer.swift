@@ -328,8 +328,7 @@ struct ServerExportSheet: View {
                             .accessibilityIdentifier("serverExport.check")
                         Button("Export on your server") {
                             Task {
-                                let exports = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-                                    .appendingPathComponent("Exports", isDirectory: true)
+                                let exports = Storage.shared.folder("Exports")
                                 if let why = await onServer.export(model.project, into: exports) {
                                     problem = why
                                 } else {

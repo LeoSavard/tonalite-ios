@@ -37,7 +37,7 @@ final class ImportedFootage {
     private init() {
         let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        queue = ImportedQueue(root: documents, stateURL: support.appendingPathComponent("imported-queue.json"))
+        queue = ImportedQueue(roots: { Storage.shared.roots }, stateURL: support.appendingPathComponent("imported-queue.json"))
         Task { await readMarks() }
     }
 
@@ -48,10 +48,7 @@ final class ImportedFootage {
 
     /// The file a queued key names: a video brought in, or a picture laid over a timeline (its path from Documents).
     static func file(_ key: String) -> URL? {
-        if let url = VideoLibrary.shared.clips[key] { return url }
-        guard key.hasPrefix(VideoLibrary.picturesFolder + "/") else { return nil }
-        let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent(key)
-        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+        VideoLibrary.shared.clips[key] ?? Storage.shared.file(key)
     }
 
     /// The day a picture was taken (its own date), else its file's.

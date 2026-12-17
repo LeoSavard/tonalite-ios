@@ -74,13 +74,8 @@ final class PhotoModel {
     private var rotation: AVCaptureDevice.RotationCoordinator?
     private var rotationWatch: NSKeyValueObservation?
 
-    /// Documents/Shots: a folder a shot.
-    static var root: URL {
-        let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        let dir = documents.appendingPathComponent("Shots", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir
-    }
+    /// Shots, a folder a shot: on the drive while it is there, else on the phone (Storage.swift).
+    static var root: URL { Storage.shared.folder("Shots") }
 
     private static let stamp: DateFormatter = {
         let f = DateFormatter()

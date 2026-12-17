@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: Apache-2.0
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+// A drive as the library (the owner, 2026-12-17; Storage.swift): with a folder standing in for a drive (DEBUG's
+// `-TonaliteDrive`), Settings → Library says new files go to it; the phone's clips are still there to edit.
+
+import XCTest
+
+final class DriveCrawl: XCTestCase {
+    @MainActor
+    func testAFolderStandsInForADrive() throws {
+        let drive = NSTemporaryDirectory() + "tonalite-drive-crawl"
+        let app = XCUIApplication()
+        app.launchArguments += ["-TonaliteDrive", drive]
+        app.launch()
+        let settings = app.buttons["Settings"].firstMatch
+        XCTAssertTrue(settings.waitForExistence(timeout: 30), "no Settings")
+        settings.tap()
+        let where_ = app.staticTexts["settings.library.where"].firstMatch
+        for _ in 0..<6 where !where_.exists { app.swipeUp() }
+        XCTAssertTrue(where_.waitForExistence(timeout: 5), "no Library in Settings")
+        XCTAssertTrue(where_.label.contains("tonalite-drive-crawl"), "the library: \(where_.label)")
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "Settings, the library on a drive"
+        shot.lifetime = .keepAlways
+        add(shot)
+        // The phone's own clips are still in the library.
+        app.navigationBars.buttons.firstMatch.tap()
+        app.buttons["home.videos"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["videos.clip.0"].waitForExistence(timeout: 20), "the phone's clips are gone with a drive")
+    }
+}

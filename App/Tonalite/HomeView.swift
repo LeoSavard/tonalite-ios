@@ -73,7 +73,7 @@ struct HomeView: View {
             }
         }
         .fullScreenCover(isPresented: $navigation.camera, onDismiss: {
-            DevelopQueue.shared.refresh(in: Takes.shared.root)
+            DevelopQueue.shared.refresh(in: Takes.shared.root, also: Takes.shared.others)
             Task { await TakesModel.shared.sendIfAllowed() }
             Task { await library.rescan() }
         }) {

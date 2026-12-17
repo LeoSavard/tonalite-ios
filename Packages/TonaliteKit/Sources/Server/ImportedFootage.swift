@@ -90,12 +90,26 @@ public actor ImportedQueue {
     }
 
     public private(set) var entries: [Entry] = []
-    private let root: URL
     private let stateURL: URL
+
+    /// Where the files are: the places the app keeps them (a drive's folder, then the phone's, Storage.swift), looked
+    /// at each time (a drive may come and go); a path from them found in the first that has it.
+    private let roots: @Sendable () -> [URL]
+
+    private func place(_ path: String) -> URL {
+        let all = roots()
+        return all.map { $0.appendingPathComponent(path) }.first { FileManager.default.fileExists(atPath: $0.path) }
+            ?? all[0].appendingPathComponent(path)
+    }
 
     /// A queue of the videos under `root` (the app's Documents), kept in `stateURL`.
     public init(root: URL, stateURL: URL) {
-        self.root = root
+        self.init(roots: { [root] }, stateURL: stateURL)
+    }
+
+    /// A queue of the files under `roots` (the drive's folder, then the phone's), kept in `stateURL`.
+    public init(roots: @escaping @Sendable () -> [URL], stateURL: URL) {
+        self.roots = roots
         self.stateURL = stateURL
         if let data = try? Data(contentsOf: stateURL), let saved = try? JSONDecoder().decode([Entry].self, from: data) {
             entries = saved
@@ -112,7 +126,7 @@ public actor ImportedQueue {
     /// freed from the phone whose name is taken again by another brought in since is queued afresh.
     @discardableResult
     public func add(key: String, day: String, name: String? = nil) -> Bool {
-        let url = root.appendingPathComponent(key)
+        let url = place(key)
         guard FootagePath.isDay(day), FileManager.default.fileExists(atPath: url.path) else { return false }
         if entries.contains(where: { $0.key == key && $0.freed }) { entries.removeAll { $0.key == key } }
         guard !entries.contains(where: { $0.key == key }) else { return false }
@@ -139,7 +153,7 @@ public actor ImportedQueue {
         var out: [String: ImportedWhere] = [:]
         for e in entries {
             if e.isOnServer {
-                out[e.key] = FileManager.default.fileExists(atPath: root.appendingPathComponent(e.key).path) ? .phoneAndServer : .server
+                out[e.key] = FileManager.default.fileExists(atPath: place(e.key).path) ? .phoneAndServer : .server
             } else if e.handing {
                 out[e.key] = .handingToImmich
             } else if e.upload != nil, e.size > 0 {
@@ -186,7 +200,7 @@ public actor ImportedQueue {
     private func send(_ key: String, client: ServerClient, server: URL, token: String, inImmich: Bool,
                       immichWait: Duration, progress: (@Sendable (Progress) -> Void)?) async throws {
         guard var e = entry(key) else { return }
-        let url = root.appendingPathComponent(key)
+        let url = place(key)
         guard FileManager.default.fileExists(atPath: url.path) else { throw NotHere() }
         if e.handing, let id = e.upload {
             // Arrived already: where the server's hand-over to Immich stands (a failed one is tried again on asking).
@@ -339,7 +353,7 @@ public actor ImportedQueue {
     @discardableResult
     public func freeUpSpace(key: String) -> Int64 {
         guard let e = entry(key), e.isOnServer else { return 0 }
-        let url = root.appendingPathComponent(key)
+        let url = place(key)
         let size = Self.size(of: url)
         guard FileManager.default.fileExists(atPath: url.path), size == e.size,
               (try? FileManager.default.removeItem(at: url)) != nil else { return 0 }
