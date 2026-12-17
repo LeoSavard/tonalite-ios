@@ -31,6 +31,7 @@ audit.
 | `SelectionCrawl` | Recent's Select, the first photo ticked, Paste look (the look `LookToolsCrawl` copied): "Applied to 1 of 1.", and within a minute that photo's picture in Recent shows its new look without the photo being opened. Skipped when run alone (nothing in Recent, nothing copied). |
 | `GlossaryPage` | The Glossary's first entry opened while WebKit starts, the screen looked at until its page has drawn: no white before it (the owner's report, 2026-12-08: a short bright flash). Before the fix every frame was white for the 6.6 s the page took; after it, none. |
 | `OwnerNotes` | The owner's notes from the iPhone (2026-12-08), each as the owner met it: a vertical swipe over the sliders scrolls the sheet and a sideways drag still moves one; fine mode ends at a touch elsewhere and at a second hold; the tone pad's X and Y take typing and Fine narrows the pad; View's split (its line drags) and the camera's rendering beside the edit, for a RAW; View's focus peaking on, off and on again, measured once, and Subject where Vision gives the photo a subject (2026-12-16); a version edited again branches in History; Home opens From Photos and From Files; left-handed on its side puts the tools on the left; Effects → B&W and film turns colour film on and off; black and white's film type, filter, developer and print, and grain, on a RAW. |
+| `SeriesCrawl` | Photo mode's HDR and Burst alone (docs/PHOTO-MODE.md, "Brackets and bursts"): the walk's steps for them, two to four minutes, for checking them after a change. It fails on a problem; what the audit found is in the log. |
 | `Pairing` | With `--server`: a code from the server, the `tonalite://pair` link opened, confirmed; Settings → Your server ready; unpaired, and gone from the server's list. |
 
 ## The walk
@@ -38,7 +39,10 @@ audit.
 1. **Pages:** Home and Settings, upright and on their side; every choice in Settings, then back as it was; every
    glossary entry.
 2. **The camera:** Settings → Camera; the camera button held, then Photo (Three cameras on, the shutter, which on the simulator
-   writes a made-up chart, and the shot opened in the editor) and Video; then Videos, the video editor, with
+   writes a made-up chart, and the shot opened in the editor; a panorama of three frames, merged and opened; then
+   HDR and Burst, each lit in the exposure row's third chip, the chart's bracket or burst taken, its merge opened in
+   the editor, and the chip put back to Single; HDR lit and a shutter of 30 s chosen, then Burst lit over it: the one
+   chosen last puts the other out) and Video; then Videos, the video editor, with
    the take developed in Takes added to the storyline, chosen and played. The
    simulator has no camera, so video mode is a **stand-in camera** (`App/Tonalite/Camera.swift`, simulator builds
    only): it plays a recorded take and Record puts a copy of it where the camera puts a take, its movie named by the
