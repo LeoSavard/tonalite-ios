@@ -1,7 +1,7 @@
 // swift-tools-version: 6.2
 // SPDX-License-Identifier: Apache-2.0
 // The engine of Tonalité for iPhone, as packages that build and test without the app.
-// Plain-Swift modules (ColorScience, Develop, Masks, History, Match, Server, Still, Stitch, Cut, Evidence, evidence-check) build on Linux too. Render (Metal), Decode (Core
+// Plain-Swift modules (ColorScience, Develop, Masks, History, Match, Server, Still, Stitch, MultiFrame, Cut, Evidence, evidence-check) build on Linux too. Render (Metal), Decode (Core
 // Image) and Library (PhotoKit) need Apple platforms; on Linux their sources compile to nothing (docs/CI.md).
 // The camera's libraries (MetalKernels, RawIngest, Video, Capture, take-develop) came from Tonalité NLE's NLEKit with
 // their history (docs/ONE-APP.md). Their kernels are Tonalité's WGSL translated by naga (tonality-editor's
@@ -31,6 +31,7 @@ let package = Package(
         .library(name: "Still", targets: ["Still"]),
         .library(name: "Cut", targets: ["Cut"]),
         .library(name: "Stitch", targets: ["Stitch"]),
+        .library(name: "MultiFrame", targets: ["MultiFrame"]),
         .library(name: "PhotoMerge", targets: ["PhotoMerge"]),
         .executable(name: "evidence-check", targets: ["evidence-check"]),
         .library(name: "MetalKernels", targets: ["MetalKernels"]),
@@ -57,7 +58,10 @@ let package = Package(
         .target(name: "Still", swiftSettings: optimised),
         // Merges: a panorama's frames, or a shot's three cameras, into one linear DNG.
         .target(name: "Stitch", dependencies: ["Still"], swiftSettings: optimised),
-        .target(name: "PhotoMerge", dependencies: ["Decode", "Stitch", "Still"], swiftSettings: optimised),
+        // Merges of frames of one view (tonality-editor's crates/merge): a bracket into one radiance picture, a focus
+        // stack into one sharp one; each one linear DNG.
+        .target(name: "MultiFrame", dependencies: ["Develop", "Still"], swiftSettings: optimised),
+        .target(name: "PhotoMerge", dependencies: ["Decode", "Stitch", "Still", "MultiFrame"], swiftSettings: optimised),
         // The video editor's projects: the web NLE's, each clip graded by the photo editor's recipe.
         .target(name: "Cut", dependencies: ["Develop"]),
         .executableTarget(name: "evidence-check", dependencies: ["Evidence"]),
@@ -83,10 +87,12 @@ let package = Package(
         .testTarget(name: "ServerTests", dependencies: ["Server"]),
         .testTarget(name: "StillTests", dependencies: ["Still"]),
         .testTarget(name: "StitchTests", dependencies: ["Stitch", "Still"]),
+        // Optimised: its made-up photos are loops over every pixel.
+        .testTarget(name: "MultiFrameTests", dependencies: ["MultiFrame", "Still"], swiftSettings: optimised),
         .testTarget(name: "CutTests", dependencies: ["Cut", "Develop"]),
         // The take develop's kernels on this machine's GPU, on drawn mosaics (optimised: one is the whole sensor).
         .testTarget(name: "RawIngestTests", dependencies: ["RawIngest", "MetalKernels", "Capture", "Video"], swiftSettings: swift5 + optimised),
-        .testTarget(name: "RenderTests", dependencies: ["Render", "Decode", "PhotoMerge", "Stitch", "Export", "Develop", "Masks", "Evidence", "ColorScience", "Cut"]),
+        .testTarget(name: "RenderTests", dependencies: ["Render", "Decode", "PhotoMerge", "Stitch", "MultiFrame", "Export", "Develop", "Masks", "Evidence", "ColorScience", "Cut"]),
     ],
     swiftLanguageModes: [.v6]
 )
