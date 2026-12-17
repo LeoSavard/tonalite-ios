@@ -36,13 +36,11 @@ struct ImportMenu: View {
                 Button("Import from your server", systemImage: "server.rack") { browsingServer = true }
                     .accessibilityIdentifier("video.import.server")
             }
-            // Titles, the ready-made styles first, then plain text (the owner, 2026-12-16).
-            Section("Titles") {
-                ForEach(Project.Title.Style.allCases, id: \.self) { style in
-                    Button(style.label, systemImage: style == .plain ? "textformat" : "textformat.size") { model.waitTitle(style) }
-                        .accessibilityIdentifier("video.title.\(style.rawValue)")
-                }
-            }
+            // Words: one entry; the style is chosen on the title itself, with Edit clip (the owner, 2026-12-17: "fold all 4
+            // text options into a single Aa icon").
+            Button("Text", systemImage: "textformat") { model.waitTitle(.plain) }
+                .accessibilityHint("A title, to drag onto the timeline; its style is chosen with Edit clip")
+                .accessibilityIdentifier("video.title")
         } label: {
             Image(systemName: "plus").frame(width: Metrics.control, height: Metrics.control)
         }

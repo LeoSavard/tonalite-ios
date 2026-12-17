@@ -299,9 +299,10 @@ timeline, on the viewer and in the export alike (`Encoding.sdrAsOnSDR`, saved as
   frame size), at most nine tenths of the frame wide, and placed by its transform at its own size, not fitted to the
   frame (`Transform.matrix`'s `natural`), so the preview and the export agree. White is reference white in an HDR
   timeline, as a photo's is.
-- **Adding and moving.** The + menu's Titles: Lower third, Centred title, Caption, Plain text. The title waits, is
-  dragged onto a lane, and lies there chosen with the Transform tool on: an object on the picture, moved, scaled and
-  turned like any overlay.
+- **Adding and moving.** The + menu's Text ("Aa"; the owner, 2026-12-17: the four styles folded into one): plain
+  text waits, is dragged onto a lane, and lies there chosen with the Transform tool on: an object on the picture,
+  moved, scaled and turned like any overlay. Its style (Lower third, Centred title, Caption, Plain text) is chosen on
+  it, with Edit clip.
 - **Editing.** Edit clip, with a title chosen, opens its words and look (`TitleEditor.swift`): the text, the style
   (another keeps the words), size, colour, box, bold, alignment; each change shows a moment later.
 - **History**: "Title changed". **Your server** draws titles once its capabilities say `video.titles`; until then

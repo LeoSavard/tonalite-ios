@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
-// Titles (the owner, 2026-12-16; Cut/Title.swift, TitleEditor.swift): a clip in the storyline; a lower third chosen
-// from the + menu waits, is dragged above the storyline and lies over it, chosen, the Transform tool on it, its
-// outline on the picture; dragged on the picture it moves; Edit clip opens its words, which change and name it on
-// the timeline. The timeline is deleted after.
+// Titles (the owner, 2026-12-16 and 17; Cut/Title.swift, TitleEditor.swift): a clip in the storyline; Text from the +
+// menu waits, is dragged above the storyline and lies over it, chosen, the Transform tool on it, its outline on the
+// picture; Edit clip makes it a lower third; dragged on the picture it moves; its words change and name it on the
+// timeline. The timeline is deleted after.
 
 import XCTest
 
@@ -34,17 +34,25 @@ final class TitleCrawl: XCTestCase {
         XCTAssertTrue(TimelineImport.intoStoryline(app, [0]), "the clip couldn't be put in the storyline")
 
         app.buttons["video.addVideo"].firstMatch.tap()
-        let lower = app.buttons["video.title.lower-third"].firstMatch
-        XCTAssertTrue(lower.waitForExistence(timeout: 5), "no Lower third in the + menu")
-        lower.tap()
+        let textEntry = app.buttons["video.title"].firstMatch
+        XCTAssertTrue(textEntry.waitForExistence(timeout: 5), "no Text in the + menu")
+        textEntry.tap()
         XCTAssertTrue(app.descendants(matching: .any)["video.waiting.0"].waitForExistence(timeout: 5), "the title doesn't wait")
         TimelineImport.drag(app, to: CGVector(dx: 0.55, dy: 0.04))
         let title = app.buttons["video.overlay.0"]
         XCTAssertTrue(title.waitForExistence(timeout: 10), "the title isn't on the timeline")
-        XCTAssertTrue(title.label.hasPrefix("Title Name"), "the title: \(title.label)")
+        XCTAssertTrue(title.label.hasPrefix("Title Text"), "the title: \(title.label)")
         let outline = app.descendants(matching: .any)["transform.outline"].firstMatch
         XCTAssertTrue(outline.waitForExistence(timeout: 10), "the title can't be moved on the picture")
+        // Its style chosen on it: a lower third (the owner, 2026-12-17).
+        app.buttons["video.editClip"].tap()
+        let style = app.buttons["title.style"].firstMatch
+        XCTAssertTrue(style.waitForExistence(timeout: 5), "no Style in the title's editor")
+        style.tap()
+        app.buttons["Lower third"].firstMatch.tap()
+        app.buttons["title.done"].tap()
         RunLoop.current.run(until: Date().addingTimeInterval(1.5))
+        XCTAssertTrue(app.buttons["video.overlay.0"].label.hasPrefix("Title Name"), "the style didn't change: \(app.buttons["video.overlay.0"].label)")
         keep(app, "A lower third on the picture")
         outline.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.8))
             .press(forDuration: 0.05, thenDragTo: outline.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
