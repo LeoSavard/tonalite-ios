@@ -132,3 +132,12 @@ import Testing
     let back = try JSONDecoder().decode(Project.self, from: JSONEncoder().encode(p))
     #expect(back.items == p.items)
 }
+
+/// A field another reader wrote that isn't a number or a yes/no falls back to its default, as the server reads it
+/// (its note, 2026-12-17), rather than losing the whole overlay.
+@Test func anUnreadableSpeedOrSoundApartFallsBackToTheDefault() throws {
+    let o = try JSONDecoder().decode(Project.Overlay.self, from: Data(#"{"kind":"video","key":"k","out_s":3,"speed":"fast","sound_apart":"yes","fade_in":"x"}"#.utf8))
+    #expect(o.speed == 1 && !o.soundApart && o.fadeIn == 0)
+    let i = try JSONDecoder().decode(Project.Item.self, from: Data(#"{"key":"k","in_s":0,"out_s":3,"speed":null,"sound_apart":1}"#.utf8))
+    #expect(i.speed == 1 && !i.soundApart)
+}

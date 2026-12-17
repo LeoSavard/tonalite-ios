@@ -87,12 +87,12 @@ public struct Project: Codable, Equatable, Sendable {
             outS = try c.decode(Double.self, forKey: .outS)
             grade = try c.decodeIfPresent(EditRecipe.self, forKey: .grade)
             gradeFrom = try c.decodeIfPresent(String.self, forKey: .gradeFrom)
-            soundApart = try c.decodeIfPresent(Bool.self, forKey: .soundApart) ?? false
+            soundApart = (try? c.decodeIfPresent(Bool.self, forKey: .soundApart)) ?? false
             from = try? c.decodeIfPresent(Source.self, forKey: .from)
             transform = (try? c.decodeIfPresent(Transform.self, forKey: .transform)).flatMap { $0.isIdentity ? nil : $0 }
-            speed = Project.speeds.clamp(try c.decodeIfPresent(Double.self, forKey: .speed) ?? 1)
-            fadeIn = max(0, try c.decodeIfPresent(Double.self, forKey: .fadeIn) ?? 0)
-            fadeOut = max(0, try c.decodeIfPresent(Double.self, forKey: .fadeOut) ?? 0)
+            speed = Project.speeds.clamp((try? c.decodeIfPresent(Double.self, forKey: .speed)) ?? 1)
+            fadeIn = max(0, (try? c.decodeIfPresent(Double.self, forKey: .fadeIn)) ?? 0)
+            fadeOut = max(0, (try? c.decodeIfPresent(Double.self, forKey: .fadeOut)) ?? 0)
         }
 
         public func encode(to encoder: Encoder) throws {
@@ -181,9 +181,9 @@ public struct Project: Codable, Equatable, Sendable {
             outS = try c.decode(Double.self, forKey: .outS)
             atS = try c.decode(Double.self, forKey: .atS)
             from = try? c.decodeIfPresent(Source.self, forKey: .from)
-            speed = Project.speeds.clamp(try c.decodeIfPresent(Double.self, forKey: .speed) ?? 1)
-            fadeIn = max(0, try c.decodeIfPresent(Double.self, forKey: .fadeIn) ?? 0)
-            fadeOut = max(0, try c.decodeIfPresent(Double.self, forKey: .fadeOut) ?? 0)
+            speed = Project.speeds.clamp((try? c.decodeIfPresent(Double.self, forKey: .speed)) ?? 1)
+            fadeIn = max(0, (try? c.decodeIfPresent(Double.self, forKey: .fadeIn)) ?? 0)
+            fadeOut = max(0, (try? c.decodeIfPresent(Double.self, forKey: .fadeOut)) ?? 0)
         }
 
         public func encode(to encoder: Encoder) throws {

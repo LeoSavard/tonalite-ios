@@ -73,10 +73,10 @@ extension Project {
             opacity = min(max(try c.decodeIfPresent(Double.self, forKey: .opacity) ?? 1, 0), 1)
             from = try? c.decodeIfPresent(Source.self, forKey: .from)
             title = try? c.decodeIfPresent(Title.self, forKey: .title)
-            fadeIn = max(0, try c.decodeIfPresent(Double.self, forKey: .fadeIn) ?? 0)
-            fadeOut = max(0, try c.decodeIfPresent(Double.self, forKey: .fadeOut) ?? 0)
-            speed = kind == .video ? Project.speeds.clamp(try c.decodeIfPresent(Double.self, forKey: .speed) ?? 1) : 1
-            soundApart = try c.decodeIfPresent(Bool.self, forKey: .soundApart) ?? false
+            fadeIn = max(0, (try? c.decodeIfPresent(Double.self, forKey: .fadeIn)) ?? 0)
+            fadeOut = max(0, (try? c.decodeIfPresent(Double.self, forKey: .fadeOut)) ?? 0)
+            speed = kind == .video ? Project.speeds.clamp((try? c.decodeIfPresent(Double.self, forKey: .speed)) ?? 1) : 1
+            soundApart = (try? c.decodeIfPresent(Bool.self, forKey: .soundApart)) ?? false
         }
 
         public func encode(to encoder: Encoder) throws {
