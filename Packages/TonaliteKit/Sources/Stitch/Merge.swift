@@ -17,6 +17,11 @@ public enum Merge {
         public var result: Stitcher.Result
         /// What the merge did, for the notes and the log.
         public var notes: [String]
+
+        /// For a merge made elsewhere (PhotoMerge's HDR merge and focus stack).
+        public init(url: URL, result: Stitcher.Result, notes: [String]) {
+            (self.url, self.result, self.notes) = (url, result, notes)
+        }
     }
 
     /// The panorama in `folder` (Panorama.swift) into `merged.dng` beside its frames.

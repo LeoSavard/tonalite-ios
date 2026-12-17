@@ -104,6 +104,11 @@ public enum Stitcher {
         public var baselineExposure: Float
         /// The share of the picture no frame saw (black).
         public var empty: Double
+
+        public init(width: Int, height: Int, projection: Projection, baselineExposure: Float, empty: Double) {
+            (self.width, self.height, self.projection) = (width, height, projection)
+            (self.baselineExposure, self.empty) = (baselineExposure, empty)
+        }
     }
 
     /// Renders `frames` through `plan` into a linear DNG at `url`. `baselineExposure` is the reference frame's; the

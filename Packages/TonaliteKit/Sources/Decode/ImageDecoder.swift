@@ -253,6 +253,10 @@ public final class ImageDecoder: @unchecked Sendable {
     /// 5D Mark IV 0.6, Sony α7 III 0.35, Fujifilm X-T3 0.12).
     public static let standInBaselineEV = 1.15
 
+    /// The stops the decode brightens a RAW's values by: the BaselineExposure it states when it is a linear DNG the
+    /// server decodes itself (ProRAW, a merge), the stand-in for any other. A RAW's white decodes to 2 to this.
+    public static func baselineExposure(_ url: URL) -> Double { LinearDNG.baselineExposure(url) ?? standInBaselineEV }
+
     // MARK: Into memory, for merging
 
     private static let memoryContext = CIContext(options: [
@@ -268,24 +272,39 @@ public final class ImageDecoder: @unchecked Sendable {
     /// floats (`width` × 8 bytes a row), top to bottom.
     public static func decodeRows(_ url: URL, maxDimension: Int, rowsAtATime: Int = 256, begin: (_ width: Int, _ height: Int) -> Void,
                                   band: (_ y: Int, _ rows: Int, _ rgbaHalf: UnsafeRawBufferPointer) -> Void) throws {
-        let (decoded, _, _, _, _) = try load(url, maxDimension: CGFloat(maxDimension), toneMap: false)
-        let extent = decoded.extent.integral
-        guard extent.width > 0, extent.height > 0, extent.width.isFinite, extent.height.isFinite else { throw DecodeError.emptyImage }
-        let image = decoded.transformed(by: CGAffineTransform(translationX: -extent.minX, y: -extent.minY))
-        let w = Int(extent.width), h = Int(extent.height)
-        begin(w, h)
-        let space = CGColorSpace(name: CGColorSpace.extendedLinearITUR_2020)!
-        var buffer = [UInt8](repeating: 0, count: w * 8 * min(rowsAtATime, h))
-        var y = 0
-        while y < h {
-            let rows = min(rowsAtATime, h - y)
-            // Core Image's y runs up from the bottom; the bitmap's rows run down from the band's top.
-            let bounds = CGRect(x: 0, y: h - y - rows, width: w, height: rows)
-            buffer.withUnsafeMutableBytes { b in
-                memoryContext.render(image, toBitmap: b.baseAddress!, rowBytes: w * 8, bounds: bounds, format: .RGBAh, colorSpace: space)
+        // In a pool of its own: what Core Image sets aside for a photo (its filter, its picture and what they hold)
+        // goes when the photo is read. Left to the caller's pool, a merge kept every photo's until it ended: 800 MB
+        // more for two photos of 30 MP read twice each (2026-12-17).
+        try autoreleasepool {
+            let (decoded, _, _, _, _) = try load(url, maxDimension: CGFloat(maxDimension), toneMap: false)
+            let extent = decoded.extent.integral
+            guard extent.width > 0, extent.height > 0, extent.width.isFinite, extent.height.isFinite else { throw DecodeError.emptyImage }
+            let image = decoded.transformed(by: CGAffineTransform(translationX: -extent.minX, y: -extent.minY))
+            let w = Int(extent.width), h = Int(extent.height)
+            begin(w, h)
+            let space = CGColorSpace(name: CGColorSpace.extendedLinearITUR_2020)!
+            var buffer = [UInt8](repeating: 0, count: w * 8 * min(rowsAtATime, h))
+            var y = 0
+            while y < h {
+                let rows = min(rowsAtATime, h - y)
+                // Core Image's y runs up from the bottom; the bitmap's rows run down from the band's top.
+                let bounds = CGRect(x: 0, y: h - y - rows, width: w, height: rows)
+                buffer.withUnsafeMutableBytes { b in
+                    memoryContext.render(image, toBitmap: b.baseAddress!, rowBytes: w * 8, bounds: bounds, format: .RGBAh, colorSpace: space)
+                }
+                buffer.withUnsafeBytes { band(y, rows, UnsafeRawBufferPointer(rebasing: $0[0..<(w * 8 * rows)])) }
+                y += rows
             }
-            buffer.withUnsafeBytes { band(y, rows, UnsafeRawBufferPointer(rebasing: $0[0..<(w * 8 * rows)])) }
-            y += rows
+        }
+    }
+
+    /// The size `decodeRows` gives `url` at `maxDimension`, without decoding it.
+    public static func decodedSize(_ url: URL, maxDimension: Int) throws -> (width: Int, height: Int) {
+        try autoreleasepool {
+            let (decoded, _, _, _, _) = try load(url, maxDimension: CGFloat(maxDimension), toneMap: false)
+            let extent = decoded.extent.integral
+            guard extent.width > 0, extent.height > 0, extent.width.isFinite, extent.height.isFinite else { throw DecodeError.emptyImage }
+            return (Int(extent.width), Int(extent.height))
         }
     }
 
@@ -299,6 +318,10 @@ public final class ImageDecoder: @unchecked Sendable {
         public var model: String?
         public var focalLength: Double?
         public var focalLength35: Double?
+        /// Its exposure: the shutter's seconds, the ISO and the f-number, where the file says (a bracket's steps).
+        public var exposureSeconds: Double?
+        public var iso: Double?
+        public var fNumber: Double?
     }
 
     public static func taken(_ url: URL) -> Taken {
@@ -309,6 +332,9 @@ public final class ImageDecoder: @unchecked Sendable {
         let tiff = p[kCGImagePropertyTIFFDictionary] as? [CFString: Any] ?? [:]
         t.focalLength = (exif[kCGImagePropertyExifFocalLength] as? NSNumber)?.doubleValue
         t.focalLength35 = (exif[kCGImagePropertyExifFocalLenIn35mmFilm] as? NSNumber)?.doubleValue
+        t.exposureSeconds = (exif[kCGImagePropertyExifExposureTime] as? NSNumber)?.doubleValue
+        t.iso = (exif[kCGImagePropertyExifISOSpeedRatings] as? [NSNumber])?.first?.doubleValue
+        t.fNumber = (exif[kCGImagePropertyExifFNumber] as? NSNumber)?.doubleValue
         t.make = (tiff[kCGImagePropertyTIFFMake] as? String)?.trimmingCharacters(in: .whitespaces)
         t.model = (tiff[kCGImagePropertyTIFFModel] as? String)?.trimmingCharacters(in: .whitespaces)
         t.camera = [t.make, t.model].compactMap { $0 }.joined(separator: " ")
@@ -358,7 +384,7 @@ public final class ImageDecoder: @unchecked Sendable {
             // As Tonalité's server decodes (docs/DESIGN.md, "The decode, as the server's"): its baseline exposure,
             // no lift of the shadows (Core Image's shadow bias, 3 on the cameras measured), no lens correction
             // until the edit asks for one (Core Image corrects some cameras' lenses by default).
-            raw.baselineExposure = Float(LinearDNG.baselineExposure(url) ?? Self.standInBaselineEV)
+            raw.baselineExposure = Float(Self.baselineExposure(url))
             raw.shadowBias = 0
             raw.isLensCorrectionEnabled = false
             // No local tone mapping, unless asked for and the file carries its own (ProRAW): then the file's, in the
