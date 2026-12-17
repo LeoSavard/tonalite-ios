@@ -287,10 +287,7 @@ final class VideoModel {
 
     /// Storyline clip `i` laid on `lane` (over the storyline, or under it below 0) from `atS`; chosen there.
     func moveItemToLane(_ i: Int, at atS: Double, lane: Int) {
-        guard let k = project.itemToLane(i, at: atS, lane: lane) else {
-            problem = "A clip at another speed, or with its sound apart, stays in the storyline."
-            return
-        }
+        guard let k = project.itemToLane(i, at: atS, lane: lane) else { return }
         let id = project.overlays[k].id
         selection = project.overlays.firstIndex { $0.id == id }.map(Selection.overlay)
         committed()
@@ -416,10 +413,17 @@ final class VideoModel {
 
     // MARK: Speed and fades (the owner, 2026-12-17)
 
-    /// The chosen storyline clip's speed.
+    /// The chosen storyline clip's or lane clip's speed.
     func setSpeed(_ speed: Double) {
-        guard case .item(let i) = selection else { return }
-        project.setSpeed(i, speed)
+        switch selection {
+        case .item(let i): project.setSpeed(i, speed)
+        case .overlay(let k):
+            let id = project.overlays[safe: k]?.id
+            project.setOverlaySpeed(k, speed)
+            // Its lane may have changed, and its index with the lanes closing up.
+            if let n = project.overlays.firstIndex(where: { $0.id == id }) { selection = .overlay(n) }
+        default: return
+        }
         committed()
     }
 
@@ -439,7 +443,7 @@ final class VideoModel {
         switch selection {
         case .item(let i): project.items[safe: i].map { ($0.speed, $0.fadeIn, $0.fadeOut) }
         case .sound(let j): project.sounds[safe: j].map { (nil, $0.fadeIn, $0.fadeOut) }
-        case .overlay(let k): project.overlays[safe: k].map { (nil, $0.fadeIn, $0.fadeOut) }
+        case .overlay(let k): project.overlays[safe: k].map { ($0.kind == .video ? $0.speed : nil, $0.fadeIn, $0.fadeOut) }
         case nil: nil
         }
     }

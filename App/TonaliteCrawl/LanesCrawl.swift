@@ -34,20 +34,32 @@ final class LanesCrawl: XCTestCase {
         XCTAssertTrue(TimelineImport.intoStoryline(app, [0, 1]), "the two clips couldn't be put in the storyline")
         let timeline = app.descendants(matching: .any)["video.timeline"].firstMatch
         let second = app.buttons["video.item.1"]
+        keep(app, "Two clips")
+        // At twice its speed first: it may still move onto a lane (the owner, 2026-12-17).
+        second.tap()
+        app.buttons["timing.speed"].firstMatch.tap()
+        app.buttons["2×"].firstMatch.tap()
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        keep(app, "The second at 2×")
         // Held, and dragged to the timeline's lower part, under the storyline.
-        second.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            .press(forDuration: 0.6, thenDragTo: timeline.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95)))
+        // Where it is drawn: the second clip, at 2× now, in the timeline's right part, the storyline in its middle.
+        timeline.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.55))
+            .press(forDuration: 0.6, thenDragTo: timeline.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.95)))
         RunLoop.current.run(until: Date().addingTimeInterval(1.5))
+        keep(app, "After dragging it down")
         let under = app.buttons["video.overlay.0"]
         XCTAssertTrue(under.waitForExistence(timeout: 5), "the clip didn't go onto a lane")
         XCTAssertTrue(under.label.contains("under the storyline"), "the lane: \(under.label)")
+        XCTAssertTrue(under.label.contains("at 2×"), "the lane's clip lost its speed: \(under.label)")
         XCTAssertFalse(app.buttons["video.item.1"].exists, "the clip stayed in the storyline")
         keep(app, "A clip under the storyline")
         // Back onto the storyline, at its end.
-        under.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        // From where it is drawn, on the lane under the storyline, to the storyline.
+        timeline.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.8))
             .press(forDuration: 0.6, thenDragTo: timeline.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.36)))
         RunLoop.current.run(until: Date().addingTimeInterval(1.5))
         XCTAssertTrue(app.buttons["video.item.1"].waitForExistence(timeout: 5), "the clip didn't go back into the storyline")
+        XCTAssertTrue(app.buttons["video.item.1"].label.contains("at 2×"), "the clip lost its speed: \(app.buttons["video.item.1"].label)")
         XCTAssertFalse(app.buttons["video.overlay.0"].exists, "the lane's clip stayed")
         keep(app, "Back in the storyline")
     }

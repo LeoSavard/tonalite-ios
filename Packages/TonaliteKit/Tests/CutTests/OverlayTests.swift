@@ -109,3 +109,26 @@ import Testing
     let back = try JSONDecoder().decode(Project.self, from: JSONEncoder().encode(p))
     #expect(back.items.map(\.kind) == [.video, .video, .picture] && back.overlays == p.overlays)
 }
+
+
+/// A clip at another speed, or with its sound apart, moves onto a lane and back keeping both (the owner, 2026-12-17).
+@Test func aSpedClipWithItsSoundApartMovesOntoALaneAndBack() throws {
+    var p = Project(id: "p", name: "S")
+    p.add(key: "a", duration: 8)
+    p.setSpeed(0, 2)
+    let separated = p.separateSound(0)
+    #expect(separated != nil)
+    let moved = p.itemToLane(0, at: 1, lane: 0)
+    let k = try #require(moved)
+    #expect(p.overlays[k].speed == 2 && p.overlays[k].soundApart && p.overlays[k].duration == 4)
+    // Its end a second later on the timeline: two seconds more of its clip.
+    p.trimOverlay(k, end: p.overlays[k].endS - 1, clipDuration: 8)
+    #expect(abs(p.overlays[k].outS - 6) < 1e-9)
+    p.setOverlaySpeed(k, 0.5)
+    #expect(abs(p.overlays[k].duration - 12) < 1e-9)
+    let put = p.laneToStoryline(k, at: 0)
+    let i = try #require(put)
+    #expect(p.items[i].speed == 0.5 && p.items[i].soundApart)
+    let back = try JSONDecoder().decode(Project.self, from: JSONEncoder().encode(p))
+    #expect(back.items == p.items)
+}

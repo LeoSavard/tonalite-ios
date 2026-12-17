@@ -816,21 +816,35 @@ extension Project {
         items.insert(item, at: min(max(0, index ?? items.count), items.count))
     }
 
-    /// Storyline item `index` taken out and laid on `lane` from `atS`, its cut, place in the frame and fades kept.
-    /// Nothing for one at another speed or whose sound is apart (a lane's clip has neither). The overlay's index.
+    /// Storyline item `index` taken out and laid on `lane` from `atS`, its cut, speed, place in the frame and fades
+    /// kept; a clip whose sound is apart stays silent there, its sound playing from its row (the owner, 2026-12-17).
+    /// The overlay's index.
     @discardableResult
     public mutating func itemToLane(_ index: Int, at atS: Double, lane: Int) -> Int? {
-        guard items.indices.contains(index), items[index].speed == 1, !items[index].soundApart else { return nil }
+        guard items.indices.contains(index) else { return nil }
         let it = items.remove(at: index)
-        let k = addOverlay(it.kind, key: it.key, inS: it.inS, outS: it.outS, at: atS, lane: lane)
-        overlays[k].transform = it.transform
-        overlays[k].from = it.from
-        (overlays[k].fadeIn, overlays[k].fadeOut) = (it.fadeIn, it.fadeOut)
-        return k
+        let at = max(0, atS)
+        var o = Overlay(kind: it.kind, key: it.key, inS: it.inS, outS: it.outS, atS: at)
+        (o.speed, o.soundApart, o.transform, o.from) = (it.speed, it.soundApart, it.transform, it.from)
+        (o.fadeIn, o.fadeOut) = (it.fadeIn, it.fadeOut)
+        o.lane = freeLane(from: lane, at, at + o.duration)
+        overlays.append(o)
+        compactLanes()
+        return overlays.count - 1
     }
 
-    /// Overlay `index` (a clip or a picture) put into the storyline at `place`, its cut, place in the frame and fades
-    /// kept. Nothing for a title. The item's index.
+    /// Overlay `index`'s speed (a video's): its cut kept, its length changed, moved off a neighbour it would overlap.
+    public mutating func setOverlaySpeed(_ index: Int, _ speed: Double) {
+        guard overlays.indices.contains(index), overlays[index].kind == .video else { return }
+        overlays[index].speed = Self.speeds.clamp(speed)
+        var e = overlays[index]
+        Self.keepFades(&e.fadeIn, &e.fadeOut, within: e.duration)
+        overlays[index] = e
+        moveOverlay(index, to: e.atS, lane: e.lane)
+    }
+
+    /// Overlay `index` (a clip or a picture) put into the storyline at `place`, its cut, speed, sound apart, place in
+    /// the frame and fades kept. Nothing for a title. The item's index.
     @discardableResult
     public mutating func laneToStoryline(_ index: Int, at place: Int) -> Int? {
         guard overlays.indices.contains(index), overlays[index].kind != .title else { return nil }
@@ -840,6 +854,7 @@ extension Project {
         item.kind = o.kind
         item.transform = o.transform
         item.from = o.from
+        (item.speed, item.soundApart) = (o.speed, o.soundApart)
         (item.fadeIn, item.fadeOut) = (o.fadeIn, o.fadeOut)
         let i = min(max(0, place), items.count)
         items.insert(item, at: i)

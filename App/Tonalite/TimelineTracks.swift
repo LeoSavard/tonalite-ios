@@ -63,6 +63,10 @@ struct TimelineTracks: View {
     @State private var trim: Trim?
     @State private var still: Task<Void, Never>?
     @State private var moving: Move?
+    /// A drag begun on a bracket that went up or down: a move, not a trim; and where one that went sideways began.
+    @State private var bracketMove = false
+    @State private var bracketFrom: CGFloat?
+    @State private var bracketHold: Task<Void, Never>?
     /// The box being drawn, in the rows' own points (the padding included).
     @State private var box: (start: CGPoint, end: CGPoint)?
     /// -1 or 1 while the box's corner is at an end of the timeline, scrolling it; 0 otherwise.
@@ -377,6 +381,9 @@ struct TimelineTracks: View {
             // The overlays' lanes, the highest at the top.
             ForEach((0..<p.overlayLanes).reversed(), id: \.self) { lane in
                 ZStack(alignment: .topLeading) {
+                    // The row's own start: a block placed by its time is placed from it (with nothing else in the row, a
+                    // lone block was drawn at the start, 2026-12-17).
+                    Color.clear.frame(width: width, height: 1).accessibilityHidden(true)
                     ForEach(Array(p.overlays.enumerated()), id: \.element.id) { k, o in
                         if o.lane == lane { overlayBlock(k, o) }
                     }
@@ -384,6 +391,9 @@ struct TimelineTracks: View {
                 .frame(width: width, height: Self.lane, alignment: .topLeading)
             }
             ZStack(alignment: .topLeading) {
+                // The row's own start: a block placed by its time is placed from it (with nothing else in the row, a
+                // lone block was drawn at the start, 2026-12-17).
+                Color.clear.frame(width: width, height: 1).accessibilityHidden(true)
                 let starts = p.starts
                 ForEach(Array(p.items.enumerated()), id: \.element.id) { i, it in
                     itemBlock(i, it, x: CGFloat(starts[i]) * pps)
@@ -394,6 +404,9 @@ struct TimelineTracks: View {
             // The lanes under the storyline, the nearest first.
             ForEach(0..<p.lanesBelow, id: \.self) { n in
                 ZStack(alignment: .topLeading) {
+                    // The row's own start: a block placed by its time is placed from it (with nothing else in the row, a
+                    // lone block was drawn at the start, 2026-12-17).
+                    Color.clear.frame(width: width, height: 1).accessibilityHidden(true)
                     ForEach(Array(p.overlays.enumerated()), id: \.element.id) { k, o in
                         if o.lane == -(n + 1) { overlayBlock(k, o) }
                     }
@@ -402,6 +415,9 @@ struct TimelineTracks: View {
             }
             ForEach(0..<rows, id: \.self) { row in
                 ZStack(alignment: .topLeading) {
+                    // The row's own start: a block placed by its time is placed from it (with nothing else in the row, a
+                    // lone block was drawn at the start, 2026-12-17).
+                    Color.clear.frame(width: width, height: 1).accessibilityHidden(true)
                     ForEach(Array(p.sounds.enumerated()), id: \.element.id) { j, s in
                         if lanes[j] == row { soundBlock(j, s) }
                     }
@@ -548,7 +564,8 @@ struct TimelineTracks: View {
         case .title: "Title"
         case .picture: "Overlay picture"
         }
-        let opaque = o.opacity < 1 ? ", \(Int((o.opacity * 100).rounded())) % opaque" : ""
+        let opaque = (o.opacity < 1 ? ", \(Int((o.opacity * 100).rounded())) % opaque" : "")
+            + (o.speed != 1 ? ", at \(TimingRow.speed(o.speed))" : "") + (o.soundApart ? ", its sound separated" : "")
         let where_ = o.lane >= 0 ? "lane \(o.lane + 1)" : "lane \(-o.lane) under the storyline"
         let spoken = "\(what) \(name), \(where_), from \(VideoModel.time(o.atS)), \(VideoModel.time(o.duration))" + opaque
         return block(target, width: w, height: Self.lane, x: CGFloat(o.atS) * pps) {
@@ -566,7 +583,7 @@ struct TimelineTracks: View {
                 } else if o.kind == .title {
                     Color.black.opacity(0.6)
                 }
-                title(icon: icon, edited: edited, muted: false, name: name)
+                title(icon: icon, edited: edited, muted: o.soundApart, name: name + (o.speed != 1 ? " · " + TimingRow.speed(o.speed) : ""))
             }
         }
         .accessibilityLabel(spoken)
@@ -712,10 +729,61 @@ struct TimelineTracks: View {
         // A little beyond the handle, not far: a drag begun on the clip itself scrubs (with iOS's own slop, ten
         // points beyond took drags a clip's width away, 2026-12-16).
         .contentShape(Rectangle().inset(by: -4))
+        // iOS widens a small control's touch: on a short clip its brackets reach over most of it. A drag begun there
+        // trims only when it goes sideways; up or down, it moves the clip (onto a lane, or back), as holding it does
+        // (the owner, 2026-12-17: a sped-up, short clip couldn't be dragged onto a lane).
         .highPriorityGesture(
             DragGesture(minimumDistance: 0, coordinateSpace: .global)
-                .onChanged { value in dragBracket(target, start: start, dx: value.translation.width) }
-                .onEnded { _ in endBracket() })
+                .onChanged { value in
+                    let d = value.translation
+                    if bracketMove {
+                        moving = Move(target: target, dx: d.width, dy: d.height)
+                        return
+                    }
+                    // Held still on it a moment: a trim (fine soon after), as before.
+                    if trim == nil && bracketFrom == nil && bracketHold == nil {
+                        bracketHold = Task {
+                            try? await Task.sleep(for: .milliseconds(300))
+                            guard !Task.isCancelled, trim == nil, bracketFrom == nil, !bracketMove else { return }
+                            bracketFrom = 0
+                            dragBracket(target, start: start, dx: 0)
+                        }
+                    }
+                    // A trim that turns clearly up or down: the clip moved instead, its edge put back.
+                    if let t = trim, let from = bracketFrom, abs(d.height) > 24, abs(d.height) > 2 * abs(d.width - from) {
+                        set(t.target, start: t.start, to: t.base)
+                        trim = nil
+                        still?.cancel()
+                        if case .item = t.target { model.endTrimPreview() }
+                        bracketMove = true
+                        moving = Move(target: target, dx: d.width, dy: d.height)
+                        return
+                    }
+                    if trim == nil && bracketFrom == nil {
+                        guard hypot(d.width, d.height) > 4 else { return }
+                        bracketHold?.cancel()
+                        if abs(d.height) > abs(d.width) {
+                            bracketMove = true
+                            model.player.pause()
+                            moving = Move(target: target, dx: d.width, dy: d.height)
+                            return
+                        }
+                        bracketFrom = d.width
+                    }
+                    dragBracket(target, start: start, dx: d.width - (bracketFrom ?? 0))
+                }
+                .onEnded { value in
+                    bracketFrom = nil
+                    bracketHold?.cancel()
+                    bracketHold = nil
+                    if bracketMove {
+                        bracketMove = false
+                        drop(target, dx: value.translation.width, dy: value.translation.height, at: value.location)
+                        moving = nil
+                        return
+                    }
+                    if trim != nil { endBracket() }
+                })
         .accessibilityLabel(start ? "Start" : "End")
         .accessibilityIdentifier(start ? "video.handle.start" : "video.handle.end")
     }

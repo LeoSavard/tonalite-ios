@@ -200,8 +200,11 @@ public struct StorylineComposition {
                 guard let track = laneVideo[o.lane] else { continue }
                 let trackEnd = track.timeRange.end.isValid ? track.timeRange.end : .zero
                 if at > trackEnd { track.insertEmptyTimeRange(CMTimeRange(start: trackEnd, end: at)) }
-                let clipRange = CMTimeRange(start: CMTime(seconds: o.inS, preferredTimescale: timescale), duration: length)
+                // At its speed: the clip's seconds that fill its length, stretched or squeezed into it.
+                let cut = o.speed == 1 ? length : CMTimeMultiplyByFloat64(length, multiplier: o.speed)
+                let clipRange = CMTimeRange(start: CMTime(seconds: o.inS, preferredTimescale: timescale), duration: cut)
                 try track.insertTimeRange(clipRange, of: source, at: at)
+                if o.speed != 1 { track.scaleTimeRange(CMTimeRange(start: at, duration: cut), toDuration: length) }
                 let edit = edits[o.key] ?? ClipEdit()
                 var turn = try await source.load(.preferredTransform)
                 if let quarters = turns[o.key], quarters % 4 != 0 {
@@ -209,10 +212,10 @@ public struct StorylineComposition {
                 }
                 over.append((range, o.lane, Layer(track: track.trackID, recipe: edit.grade, transform: turn, steady: edit.steady,
                                                   start: at, clipStart: o.inS, item: o.id, placement: o.transform, live: live,
-                                                  opacity: o.opacity, fadeIn: o.fadeIn, fadeOut: o.fadeOut, end: at + length,
-                                                  sdr: try await Self.isSDR(source))))
-                // Its sound, at its clip's level.
-                if let sound = try await asset.loadTracks(withMediaType: .audio).first {
+                                                  opacity: o.opacity, speed: o.speed, fadeIn: o.fadeIn, fadeOut: o.fadeOut,
+                                                  end: at + length, sdr: try await Self.isSDR(source))))
+                // Its sound, at its clip's level, unless it plays apart (from the sounds' rows).
+                if !o.soundApart, let sound = try await asset.loadTracks(withMediaType: .audio).first {
                     if laneSound[o.lane] == nil,
                        let t = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) {
                         laneSound[o.lane] = (t, [])
@@ -221,6 +224,7 @@ public struct StorylineComposition {
                         let soundEnd = lane.track.timeRange.end.isValid ? lane.track.timeRange.end : .zero
                         if at > soundEnd { lane.track.insertEmptyTimeRange(CMTimeRange(start: soundEnd, end: at)) }
                         try lane.track.insertTimeRange(clipRange, of: sound, at: at)
+                        if o.speed != 1 { lane.track.scaleTimeRange(CMTimeRange(start: at, duration: cut), toDuration: length) }
                         lane.levels.append(Level(at: at, length: length, volume: edit.volume, fadeIn: o.fadeIn, fadeOut: o.fadeOut))
                         laneSound[o.lane] = lane
                         sounded = true

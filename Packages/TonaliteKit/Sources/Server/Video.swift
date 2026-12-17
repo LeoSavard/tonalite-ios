@@ -40,10 +40,12 @@ extension Capabilities {
         /// A picture as a storyline item (`kind: "picture"`), and lanes under the storyline (`lane` below 0).
         public let storylinePictures: Bool?
         public let lanesBelow: Bool?
+        /// A lane's clip at its own `speed`, and silent where its `sound_apart` (its sound playing from the sounds).
+        public let laneSpeeds: Bool?
 
         public init(render: Bool, develop: Bool, steady: Bool = false, timelines: Bool = false, formats: Bool = false, codecs: [String]? = nil,
                     transform: Bool? = nil, overlays: Bool? = nil, titles: Bool? = nil, speed: Bool? = nil, fades: Bool? = nil,
-                    storylinePictures: Bool? = nil, lanesBelow: Bool? = nil) {
+                    storylinePictures: Bool? = nil, lanesBelow: Bool? = nil, laneSpeeds: Bool? = nil) {
             self.render = render
             self.develop = develop
             self.steady = steady
@@ -57,6 +59,7 @@ extension Capabilities {
             self.fades = fades
             self.storylinePictures = storylinePictures
             self.lanesBelow = lanesBelow
+            self.laneSpeeds = laneSpeeds
         }
     }
 

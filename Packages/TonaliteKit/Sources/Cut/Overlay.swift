@@ -41,17 +41,23 @@ extension Project {
         /// `fade_out`, left out at 0.
         public var fadeIn = 0.0
         public var fadeOut = 0.0
+        /// A video's speed, as a storyline clip's (the owner, 2026-12-17: a clip at another speed may move onto a lane),
+        /// and whether its sound plays apart (from `Project.sounds`), it silent here. Saved as `speed` and
+        /// `sound_apart`, left out at 1 and false.
+        public var speed = 1.0
+        public var soundApart = false
 
         public init(kind: Kind, key: String, inS: Double, outS: Double, atS: Double, lane: Int = 0) {
             (self.kind, self.key, self.inS, self.outS, self.atS, self.lane) = (kind, key, inS, outS, atS, lane)
         }
 
-        public var duration: Double { outS - inS }
+        /// Its length on the timeline: its cut at its speed.
+        public var duration: Double { (outS - inS) / speed }
         public var endS: Double { atS + duration }
 
         enum CodingKeys: String, CodingKey {
             case id, kind, key, inS = "in_s", outS = "out_s", atS = "at_s", lane, transform, opacity, from, title
-            case fadeIn = "fade_in", fadeOut = "fade_out"
+            case fadeIn = "fade_in", fadeOut = "fade_out", speed, soundApart = "sound_apart"
         }
 
         public init(from decoder: Decoder) throws {
@@ -69,6 +75,8 @@ extension Project {
             title = try? c.decodeIfPresent(Title.self, forKey: .title)
             fadeIn = max(0, try c.decodeIfPresent(Double.self, forKey: .fadeIn) ?? 0)
             fadeOut = max(0, try c.decodeIfPresent(Double.self, forKey: .fadeOut) ?? 0)
+            speed = kind == .video ? Project.speeds.clamp(try c.decodeIfPresent(Double.self, forKey: .speed) ?? 1) : 1
+            soundApart = try c.decodeIfPresent(Bool.self, forKey: .soundApart) ?? false
         }
 
         public func encode(to encoder: Encoder) throws {
@@ -86,13 +94,15 @@ extension Project {
             try c.encodeIfPresent(title, forKey: .title)
             if fadeIn > 0 { try c.encode(fadeIn, forKey: .fadeIn) }
             if fadeOut > 0 { try c.encode(fadeOut, forKey: .fadeOut) }
+            if speed != 1 { try c.encode(speed, forKey: .speed) }
+            if soundApart { try c.encode(true, forKey: .soundApart) }
         }
 
         public static func == (a: Overlay, b: Overlay) -> Bool {
             a.id == b.id && a.kind == b.kind && a.key == b.key && a.inS == b.inS && a.outS == b.outS && a.atS == b.atS
                 && a.lane == b.lane && (a.transform ?? Transform()) == (b.transform ?? Transform())
                 && a.opacity == b.opacity && a.from == b.from && a.title == b.title
-                && a.fadeIn == b.fadeIn && a.fadeOut == b.fadeOut
+                && a.fadeIn == b.fadeIn && a.fadeOut == b.fadeOut && a.speed == b.speed && a.soundApart == b.soundApart
         }
     }
 
@@ -147,16 +157,17 @@ extension Project {
         let others = overlays.indices.filter { $0 != index && overlays[$0].lane == o.lane }
         let before = others.map { overlays[$0].endS }.filter { $0 <= o.atS + 1e-9 }.max() ?? 0
         let after = others.map { overlays[$0].atS }.filter { $0 >= o.endS - 1e-9 }.min() ?? .infinity
+        // A video's clip seconds go `speed` to a second of the timeline.
         if let start {
-            let lowest = o.kind == .video ? max(o.atS - o.inS, before) : before
+            let lowest = o.kind == .video ? max(o.atS - o.inS / o.speed, before) : before
             let t = min(max(start, lowest), o.endS - f)
-            if o.kind == .video { o.inS += t - o.atS } else { o.outS -= t - o.atS }
+            if o.kind == .video { o.inS += (t - o.atS) * o.speed } else { o.outS -= t - o.atS }
             o.atS = t
         }
         if let end {
-            let longest = o.kind == .video ? o.atS + (clipDuration ?? .infinity) - o.inS : .infinity
+            let longest = o.kind == .video ? o.atS + ((clipDuration ?? .infinity) - o.inS) / o.speed : .infinity
             let t = max(min(end, longest, after), o.atS + f)
-            o.outS = o.inS + (t - o.atS)
+            o.outS = o.inS + (t - o.atS) * o.speed
         }
         overlays[index] = o
     }

@@ -51,6 +51,7 @@ extension Project: HistoryDocument {
                 if x.opacity != y.opacity { out.insert("overlayOpacity.\(k)") }
                 if x.title != y.title { out.insert("overlayTitle.\(k)") }
                 if x.fadeIn != y.fadeIn || x.fadeOut != y.fadeOut { out.insert("overlayFade.\(k)") }
+                if x.speed != y.speed { out.insert("overlaySpeed.\(k)") }
             }
         }
         return out
@@ -115,6 +116,9 @@ public enum TimelineStep {
             if pairs.contains(where: { $0.transform != $1.transform }) { parts.append("Overlay placed") }
             if pairs.contains(where: { $0.opacity != $1.opacity }) { parts.append("Overlay’s opacity") }
             if pairs.contains(where: { $0.title != $1.title }) { parts.append("Title changed") }
+            if let y = pairs.first(where: { $0.speed != $1.speed })?.1 {
+                parts.append("Overlay at " + (y.speed == y.speed.rounded() ? "\(Int(y.speed))" : "\(y.speed)") + "×")
+            }
         }
         if a.name != b.name { parts.append("Renamed “\(b.name)”") }
         if a.width != b.width || a.height != b.height { parts.append("Frame \(b.width) × \(b.height)") }

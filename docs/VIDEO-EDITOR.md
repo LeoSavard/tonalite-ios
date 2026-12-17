@@ -275,6 +275,14 @@ clips around."
   from where it was; a lane's clip or picture let go on the storyline goes in among its clips (a clip at another speed
   or with its sound apart stays in the storyline). VoiceOver: "Move to a lane over the storyline", "… under", "Put in
   the storyline".
+- **Any clip moves** (the owner, 2026-12-17): a lane's clip has its own `speed` and `sound_apart` (silent there, its
+  sound playing from the sounds' rows), kept both ways between the storyline and the lanes; the Speed menu sets a
+  lane clip's too.
+- **A row's start anchors its blocks**: each row draws a full-width, invisible anchor first, so a lone block placed by
+  its time is drawn there (a lone overlay was drawn at the row's start: the owner's picture at 36.8 s showed at 0).
+- **Brackets and short clips**: iOS widens a small control's touch, so a short chosen clip's brackets reach over most
+  of it. A drag from a bracket trims only when it goes sideways, or after it is held still a moment; one that goes up
+  or down moves the clip, its edge put back.
 - **Room to drop**: where the rows don't fill the timeline, the storyline sits in the middle, a space above it for a
   new lane over it and one below for a new lane under it; a waiting piece goes where it is let go by the same rules.
 - **Your server**: Export there waits for its capabilities' `video.storylinePictures` and `video.lanesBelow`.

@@ -227,6 +227,9 @@ final class TimelineOnServer {
         if project.items.contains(where: { $0.kind != .video }) && !YourServer.shared.storylinePictures {
             return "Your server can’t show a picture in the storyline yet: export this timeline on this iPhone."
         }
+        if project.overlays.contains(where: { $0.speed != 1 || $0.soundApart }) && !YourServer.shared.laneSpeeds {
+            return "Your server can’t play a lane’s clip at another speed, or apart from its sound, yet: export this timeline on this iPhone."
+        }
         if project.overlays.contains(where: { $0.lane < 0 }) && !YourServer.shared.lanesBelow {
             return "Your server can’t lay clips under the storyline yet: export this timeline on this iPhone."
         }
