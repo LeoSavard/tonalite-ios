@@ -86,9 +86,10 @@ private func frame(of scene: [Float], fine: Int, w: Int, h: Int, dx: Double = 0,
 /// A camera's RAW of `radiance` (its white at 1, each colour `tint` of it), exposed `k` times: an RGGB mosaic of 14
 /// bits with a sensor's noise, its colours Rec. 2020's and its white balance none, so that the decode's values are
 /// the sensor's times 2 to the baseline exposure; `seconds` at ISO 100 in its EXIF.
-private func raw(_ radiance: [Float], w: Int, h: Int, tint: [Float], k: Double, seconds: Double, rng: inout Random, at date: Date = Date()) -> MosaicDNG {
+private func raw(_ radiance: [Float], w: Int, h: Int, tint: [Float], k: Double, seconds: Double, rng: inout Random, at date: Date = Date(),
+                 noise: (gain: Double, read: Double) = (5e-5, 1e-7)) -> MosaicDNG {
     let (black, white): (Float, Float) = (256, 16383)
-    let (gain, read) = (5e-5, 1e-7)
+    let (gain, read) = noise
     var sensels = [UInt16](repeating: 0, count: w * h)
     let pattern: [UInt8] = [0, 1, 1, 2]
     for y in 0..<h {
@@ -275,6 +276,128 @@ private func centile(_ v: [Double], _ p: Int) -> Double { v.isEmpty ? .nan : v.s
     #expect(highlights.count > 2000 && centile(highlights, 50) < 0.02, "highlights \(centile(highlights, 50)) off")
     // Taken for measurements at the server's 95 %, the middle frame's would pull these down.
     #expect(greens.count > 500 && abs(centile(greens, 50)) < 0.01, "greens \(centile(greens, 50)) off")
+}
+
+/// A burst as photo mode's camera leaves one (docs/PHOTO-MODE.md, "Brackets and bursts"): a folder of eight RAWs of
+/// one exposure, each a pixel or two off the others with a phone sensor's grain, and `shot.json` naming them. Merged
+/// through the editor's decode into `merged.dng` beside them, it opens as bright as one frame does, its grain about
+/// one frame's over the root of eight, and what crossed one frame is left out.
+@Test func aBurstOfRAWsMergesBesideThemWithItsGrainDown() throws {
+    let (w, h, fine, n) = (640, 448, 2, 8)
+    let scene = card(w * fine, h * fine, seed: 9, count: 160, radius: (20, 80)).map { 0.75 * $0 }
+    let tint: [Float] = [0.8, 1, 0.6]
+    let noise = (gain: 4e-4, read: 1e-6)
+    let dir = try scratch("raw-burst")
+    defer { try? FileManager.default.removeItem(at: dir) }
+    var rng = Random(s: 23)
+    let moves: [(Double, Double)] = [(0, 0), (1.3, -0.6), (-0.8, 1.7), (2.1, 0.9), (-1.6, -1.2), (0.4, 2.2), (-2.3, 0.3), (1.1, -1.9)]
+    // Something crosses the sixth frame: a dark disc over a part of the picture.
+    let thing = (x: 400.0, y: 250.0, r: 26.0)
+    var frames: [Shot.Camera] = []
+    for k in 0..<n {
+        var radiance = frame(of: scene, fine: fine, w: w, h: h, dx: moves[k].0, dy: moves[k].1)
+        if k == 5 {
+            for y in 0..<h { for x in 0..<w where pow(Double(x) - thing.x, 2) + pow(Double(y) - thing.y, 2) < thing.r * thing.r { radiance[y * w + x] *= 0.3 } }
+        }
+        var camera = Shot.Camera(name: "main", file: "burst-main-\(k + 1).dng", width: w, height: h, time: Double(k) / 30)
+        (camera.exposureSeconds, camera.iso) = (1.0 / 100, 100)
+        try raw(radiance, w: w, h: h, tint: tint, k: 1, seconds: 1.0 / 100, rng: &rng, noise: noise).write(to: dir.appendingPathComponent(camera.file))
+        frames.append(camera)
+    }
+    var shot = Shot(taken: ISO8601DateFormatter().string(from: Date()), together: .single, cameras: [frames[0]])
+    (shot.series, shot.frames) = (.burst, frames)
+    try shot.write(dir)
+
+    var said: [String] = []
+    let start = Date()
+    let outcome = try PhotoMerge.series(dir) { what, _ in if said.last != what { said.append(what) } }
+    print(String(format: "RAW burst merged in %.1f s", Date().timeIntervalSince(start)))
+    print(outcome.notes.joined(separator: "\n"))
+    #expect(said == ["Reading the photos", "Aligning", "Merging", "Writing"])
+    #expect(outcome.url == dir.appendingPathComponent("merged.dng") && FileManager.default.fileExists(atPath: outcome.url.path))
+    #expect(outcome.notes[0].hasPrefix("Burst merge of 8 photos of one exposure, the reference burst-main-"))
+    #expect(outcome.result.width == w && outcome.result.height == h)
+    // The reference is the sharpest of the first three, alike here: whichever, its view is the merge's.
+    let reference = try #require((0..<3).first { outcome.notes[0].contains("burst-main-\($0 + 1).dng") })
+    let truth = frame(of: scene, fine: fine, w: w, h: h, dx: moves[reference].0, dy: moves[reference].1)
+
+    let white = Float(pow(2, 1.15))
+    let merged = try decoded(outcome.url)
+    let one = try decoded(dir.appendingPathComponent(frames[reference].file))
+    #expect(merged.w == w && merged.h == h)
+    // Flat places: blocks of eight pixels whose surroundings, a dozen pixels each way, are one value of the scene
+    // (a demosaic's reach, and the frames' shifts), and none of the thing's.
+    var grain: [Double] = [], alone: [Double] = [], level: [Double] = [], sensor: [Double] = []
+    for by in stride(from: 16, to: h - 32, by: 16) {
+        for bx in stride(from: 16, to: w - 32, by: 16) {
+            let v = truth[by * w + bx]
+            var flat = v > 0.03 && pow(Double(bx) - thing.x, 2) + pow(Double(by) - thing.y, 2) > pow(thing.r + 30, 2)
+            for y in (by - 12)..<(by + 20) where flat { for x in (bx - 12)..<(bx + 20) where abs(truth[y * w + x] - v) > 1e-6 { flat = false; break } }
+            guard flat else { continue }
+            func spread(_ rgb: [Float]) -> (mean: Double, sigma: Double) {
+                var (sum, squares) = (0.0, 0.0)
+                for y in by..<(by + 8) { for x in bx..<(bx + 8) { let g = Double(rgb[(y * w + x) * 3 + 1] / white); sum += g; squares += g * g } }
+                let mean = sum / 64
+                return (mean, max(squares / 64 - mean * mean, 0).squareRoot())
+            }
+            let (m, o) = (spread(merged.rgb), spread(one.rgb))
+            grain.append(m.sigma)
+            alone.append(o.sigma)
+            level.append(m.mean / o.mean)
+            sensor.append(o.sigma / (noise.gain * Double(v) + noise.read).squareRoot())
+        }
+    }
+    let ratio = centile(zip(grain, alone).map { $0 / max($1, 1e-9) }, 50)
+    print(String(format: "RAW burst: %d flat places; the merge's grain %.3f of one frame's at the median (1/√8 is %.3f); as bright within %.2f %%; one decoded frame's grain %.2f of its sensor's",
+                 grain.count, ratio, 1 / Double(n).squareRoot(), 100 * abs(centile(level, 50) - 1), centile(sensor, 50)))
+    #expect(grain.count > 100, "\(grain.count) flat places")
+    #expect(ratio < 0.5 && ratio > 0.2, "the merge's grain is \(ratio) of one frame's")
+    #expect(abs(centile(level, 50) - 1) < 0.01, "the merge is \(centile(level, 50)) as bright as its reference")
+    // The thing that crossed the sixth frame: the place is as the other frames saw it.
+    var (there, wanted) = (0.0, 0.0)
+    for y in 0..<h { for x in 0..<w where pow(Double(x) - thing.x, 2) + pow(Double(y) - thing.y, 2) < pow(thing.r - 6, 2) {
+        there += Double(merged.rgb[(y * w + x) * 3 + 1] / white)
+        wanted += Double(truth[y * w + x] * tint[1])
+    } }
+    print(String(format: "RAW burst: where something crossed one frame, the merge is %.3f of the scene", there / wanted))
+    #expect(abs(there / wanted - 1) < 0.03, "what crossed one frame is \(there / wanted) of the scene in the merge")
+}
+
+/// Where there is no camera (the simulator, dev/crawl), the shutter's bracket and burst are the test chart's
+/// (`TestChart.series`): each merges beside its frames as the camera's would, the bracket about its own exposure,
+/// the burst as a burst.
+@Test func theTestChartsBracketAndBurstMergeAsTheCamerasWould() throws {
+    let dir = try scratch("chart-series")
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let white = Float(pow(2, 1.15))
+    for kind in [Shot.Series.bracket, .burst] {
+        let folder = dir.appendingPathComponent(kind.rawValue)
+        let shot = try TestChart.series(kind, into: folder, date: Date())
+        let start = Date()
+        let outcome = try PhotoMerge.series(folder)
+        print(String(format: "the chart's %@ merged in %.1f s", kind.rawValue, Date().timeIntervalSince(start)))
+        print(outcome.notes.joined(separator: "\n"))
+        #expect(outcome.url.lastPathComponent == Shot.mergedName && outcome.result.width == 1024 && outcome.result.height == 768)
+        let own = try #require(shot.cameras.first)
+        if kind == .bracket {
+            #expect(outcome.notes[0].hasPrefix("HDR merge of 3 photos") && outcome.notes[0].contains("the reference \(own.file)"), "\(outcome.notes[0])")
+        } else {
+            #expect(outcome.notes[0].hasPrefix("Burst merge of 8 photos of one exposure"), "\(outcome.notes[0])")
+        }
+        #expect(!outcome.notes.contains { $0.contains("could not be aligned") || $0.contains("not aligned") }, "\(outcome.notes)")
+        // As bright as the shot's own frame where that frame is well exposed.
+        let merged = try decoded(outcome.url)
+        let one = try decoded(folder.appendingPathComponent(own.file))
+        var beside: [Double] = []
+        for y in stride(from: 16, to: 752, by: 4) {
+            for x in stride(from: 16, to: 1008, by: 4) {
+                let i = (y * 1024 + x) * 3
+                let most = max(one.rgb[i], one.rgb[i + 1], one.rgb[i + 2]) / white
+                if most > 0.1, most < 0.7, one.rgb[i + 1] > 0.05 { beside.append(abs(Double(merged.rgb[i + 1] / one.rgb[i + 1]) - 1)) }
+            }
+        }
+        #expect(beside.count > 5000 && centile(beside, 50) < 0.03, "the \(kind.rawValue)'s merge is \(centile(beside, 50)) from its own frame over \(beside.count) places")
+    }
 }
 
 /// A bracket or a stack from anywhere, when HDR_PHOTOS or STACK_PHOTOS lists its photos (colon-separated), or a

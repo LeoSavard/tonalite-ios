@@ -32,6 +32,23 @@ extension PhotoMerge {
                              notes: merged.notes)
     }
 
+    /// A bracket's or a burst's frames in `folder` (Shot.swift's `series`, as photo mode's camera takes them) into
+    /// `merged.dng` beside them: the HDR merge, which takes frames of one exposure for a burst and merges them for
+    /// their noise (`Bracket.merge`). The frames are the camera's mosaics; the merge is linear RGB, as every merge
+    /// here is, and the frames stay beside it.
+    ///
+    /// The default `budget` keeps the main camera's frame whole (4224 × 3024, 12.8 million pixels, of the 20
+    /// million it allows): the merge then holds 36 bytes a pixel, 460 MB, whatever the number of frames, each read
+    /// and let go in turn (docs/PHOTO-MODE.md, "Brackets and bursts", has what was measured).
+    public static func series(_ folder: URL, budget: Int = 120_000_000,
+                              progress: @escaping (String, Double) -> Void = { _, _ in }) throws -> Merge.Outcome {
+        let shot = try Shot.read(folder)
+        guard let kind = shot.series, let frames = shot.frames else { throw MosaicDNG.Failure.shape("neither a bracket nor a burst") }
+        guard frames.count >= 2 else { throw MosaicDNG.Failure.shape("a \(kind.rawValue) needs two frames") }
+        let sources = frames.map { Source(url: folder.appendingPathComponent($0.file), name: $0.file) }
+        return try hdr(sources, to: folder.appendingPathComponent(Shot.mergedName), budget: budget, progress: progress)
+    }
+
     /// Joins a focus stack (the same view focused at several distances) into one linear DNG at `url`, sharp
     /// wherever a photo was, cropped to what every photo saw. The photos are taken in the order they were shot
     /// (`ordered`), the middle one the reference; the notes say which, how each neighbour aligned, and the crop.
