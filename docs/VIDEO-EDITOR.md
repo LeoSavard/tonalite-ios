@@ -256,6 +256,21 @@ clips move, as a sound apart does.
   missing pictures go as the imported videos do, take `imported` under the day each was taken, by their own names,
   Immich asked first where footage goes there (the owner, 2026-12-16).
 
+## SDR in an HDR timeline: the owner's A/B (2026-12-17)
+
+"SDR, before external drive with an A/B." Timeline settings → Picture → SDR clips (A/B), shown for an HLG or PQ
+timeline, on the viewer and in the export alike (`Encoding.sdrAsOnSDR`, saved as `sdr_as_on_sdr` while it is an A/B):
+
+- **A, as converted** (the phone until now): AVFoundation converts an SDR clip's frames into the timeline's colour
+  before the compositor sees them; read back in Core Image's linear light, an SDR grey of 0.18 stays 0.18 (measured,
+  `sdrClipsMiddleTonesAreKeptBrighterInBThanInA`), and an HLG screen's system gamma (1.2) then shows its middle tones
+  darker than an SDR screen does. White sits at reference white.
+- **B, as on an SDR screen**: the SDR clip's light raised to the power 1/1.2 first (`GradeCompositor.asOnSDR`), so the
+  system gamma brings its middle tones back where an SDR screen shows them; white and black stay. Closest to the web,
+  which places SDR with libplacebo, white at 203 cd/m². Applied to clips tagged SDR (their track's own tags), photos
+  without an HDR gain map, and titles.
+- The owner chooses by eye on an SDR clip, a photo and a title; the other goes, and the choice goes to the server.
+
 ## Speed and fades (the owner, 2026-12-17)
 
 - **Speed.** A storyline clip's `speed` (0.1 to 16; offered ¼×, ½×, 1×, 1.5×, 2×, 4×): its cut kept, its length on the

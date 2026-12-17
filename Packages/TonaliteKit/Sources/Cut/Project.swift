@@ -204,6 +204,7 @@ public struct Project: Codable, Equatable, Sendable {
         case id, name, width, height, fpsNum = "fps_num", fpsDen = "fps_den", items, updated
         case colourSpace = "colour_space", videoCodec = "video_codec", videoMbps = "video_mbps"
         case audioCodec = "audio_codec", audioSampleRate = "audio_sample_rate", audioKbps = "audio_kbps", fill
+        case sdrAsOnSDR = "sdr_as_on_sdr"
         case sounds = "audio"
         case overlays
     }
@@ -231,7 +232,8 @@ public struct Project: Codable, Equatable, Sendable {
             audio: try c.decodeIfPresent(AudioCodec.self, forKey: .audioCodec) ?? d.audio,
             sampleRate: try c.decodeIfPresent(Int.self, forKey: .audioSampleRate) ?? d.sampleRate,
             audioKbps: try c.decodeIfPresent(Int.self, forKey: .audioKbps) ?? d.audioKbps,
-            fill: try c.decodeIfPresent(Bool.self, forKey: .fill) ?? d.fill)
+            fill: try c.decodeIfPresent(Bool.self, forKey: .fill) ?? d.fill,
+            sdrAsOnSDR: try c.decodeIfPresent(Bool.self, forKey: .sdrAsOnSDR) ?? false)
         sounds = try c.decodeIfPresent([Sound].self, forKey: .sounds) ?? []
         overlays = try c.decodeIfPresent([Overlay].self, forKey: .overlays) ?? []
         // An id its list used before is replaced, as the server does: an id names one entry.
@@ -260,6 +262,7 @@ public struct Project: Codable, Equatable, Sendable {
         try c.encode(encoding.sampleRate, forKey: .audioSampleRate)
         try c.encode(encoding.audioKbps, forKey: .audioKbps)
         try c.encode(encoding.fill, forKey: .fill)
+        if encoding.sdrAsOnSDR { try c.encode(true, forKey: .sdrAsOnSDR) }
         if !sounds.isEmpty { try c.encode(sounds, forKey: .sounds) }
         if !overlays.isEmpty { try c.encode(overlays, forKey: .overlays) }
     }
@@ -632,9 +635,15 @@ public struct Encoding: Codable, Equatable, Sendable {
     /// A clip of another shape fills the frame, cropped about its middle, instead of fitting into it with black
     /// around.
     public var fill = false
+    /// An A/B for the owner's eye (2026-12-17: "SDR, before external drive with an A/B"): how an SDR clip, picture
+    /// or title sits in an HDR timeline. A, false: as the colour conversion gives it, its white at reference white,
+    /// its middle tones darker by HLG's system gamma (1.2). B, true: its middle tones kept as on an SDR screen (its
+    /// light raised to the power 1/1.2 before the conversion), as the web places SDR (libplacebo, white at
+    /// 203 cd/m²). Saved as `sdr_as_on_sdr`; the phone's own until the owner chooses.
+    public var sdrAsOnSDR = false
 
     public init(colour: ColourSpace = .hlg, video: VideoCodec = .hevc, videoMbps: Int = 0, audio: AudioCodec = .aac,
-                sampleRate: Int = 48000, audioKbps: Int = 256, fill: Bool = false) {
+                sampleRate: Int = 48000, audioKbps: Int = 256, fill: Bool = false, sdrAsOnSDR: Bool = false) {
         self.colour = colour
         self.video = video
         self.videoMbps = videoMbps
@@ -642,6 +651,7 @@ public struct Encoding: Codable, Equatable, Sendable {
         self.sampleRate = sampleRate
         self.audioKbps = audioKbps
         self.fill = fill
+        self.sdrAsOnSDR = sdrAsOnSDR
     }
 
     public static let sampleRates = [44100, 48000, 96000]

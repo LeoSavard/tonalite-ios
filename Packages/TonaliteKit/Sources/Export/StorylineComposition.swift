@@ -96,11 +96,12 @@ public struct StorylineComposition {
                 turn = Self.turned(turn, of: try await source.load(.naturalSize), clockwise: quarters)
             }
             levels.append(Level(at: cursor, length: length, volume: edit.volume, fadeIn: item.fadeIn, fadeOut: item.fadeOut))
+            let sdr = try await Self.isSDR(source)
             // The clip's own grade; a storyline item's own (before clips had edits) where the clip has none.
             story.append((CMTimeRange(start: cursor, duration: length),
                           Layer(track: video.trackID, recipe: edit.grade ?? item.grade, transform: turn, steady: edit.steady,
                                 start: cursor, clipStart: item.inS, item: item.id, placement: item.transform, live: live,
-                                speed: item.speed, fadeIn: item.fadeIn, fadeOut: item.fadeOut, end: cursor + length)))
+                                speed: item.speed, fadeIn: item.fadeIn, fadeOut: item.fadeOut, end: cursor + length, sdr: sdr)))
             cursor = cursor + length
         }
         // No clip with sound: no sound track, rather than one of silence alone (which an export refuses).
@@ -183,7 +184,8 @@ public struct StorylineComposition {
                 }
                 over.append((range, o.lane, Layer(track: track.trackID, recipe: edit.grade, transform: turn, steady: edit.steady,
                                                   start: at, clipStart: o.inS, item: o.id, placement: o.transform, live: live,
-                                                  opacity: o.opacity, fadeIn: o.fadeIn, fadeOut: o.fadeOut, end: at + length)))
+                                                  opacity: o.opacity, fadeIn: o.fadeIn, fadeOut: o.fadeOut, end: at + length,
+                                                  sdr: try await Self.isSDR(source))))
                 // Its sound, at its clip's level.
                 if let sound = try await asset.loadTracks(withMediaType: .audio).first {
                     if laneSound[o.lane] == nil,
@@ -214,7 +216,8 @@ public struct StorylineComposition {
             if let s = story.first(where: { $0.range.start <= from && from < $0.range.end }), let layer = s.layer { layers.append(layer) }
             layers += over.filter { $0.range.start <= from && from < $0.range.end }.sorted { $0.lane < $1.lane }.map(\.layer)
             instructions.append(GradeInstruction(timeRange: CMTimeRange(start: from, end: to), layers: layers,
-                                                 colour: project.encoding.colour, fill: project.encoding.fill))
+                                                 colour: project.encoding.colour, fill: project.encoding.fill,
+                                                 sdrAsOnSDR: project.encoding.sdrAsOnSDR))
         }
         var mix: AVMutableAudioMix?
         if !inputs.isEmpty {
@@ -238,6 +241,15 @@ public struct StorylineComposition {
         vc.colorTransferFunction = colour[AVVideoTransferFunctionKey]
         vc.colorYCbCrMatrix = colour[AVVideoYCbCrMatrixKey]
         return StorylineComposition(composition: composition, videoComposition: vc, audioMix: mix)
+    }
+
+    /// A track tagged SDR (BT.709, sRGB, or no transfer at all), not HLG or PQ.
+    static func isSDR(_ track: AVAssetTrack) async throws -> Bool {
+        guard let description = try await track.load(.formatDescriptions).first,
+              let transfer = CMFormatDescriptionGetExtension(description, extensionKey: kCMFormatDescriptionExtension_TransferFunction) as? String
+        else { return true }
+        return transfer != (kCMFormatDescriptionTransferFunction_ITU_R_2100_HLG as String)
+            && transfer != (kCMFormatDescriptionTransferFunction_SMPTE_ST_2084_PQ as String)
     }
 
     /// A stretch of a sound track: from `at` for `length`, at `volume`, coming in and going out over its fades.

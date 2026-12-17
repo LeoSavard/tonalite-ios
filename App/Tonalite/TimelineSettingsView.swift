@@ -146,13 +146,21 @@ struct TimelineSettingsView: View {
                 }
                 .accessibilityIdentifier("timeline.videoMbps")
             }
+            if encoding.wrappedValue.colour.isHDR {
+                // The owner's A/B (2026-12-17): how SDR clips, pictures and titles sit in this HDR timeline.
+                Picker("SDR clips (A/B)", selection: encoding.sdrAsOnSDR) {
+                    Text("A: as converted").tag(false)
+                    Text("B: as on an SDR screen").tag(true)
+                }
+                .accessibilityIdentifier("timeline.sdrAB")
+            }
         } header: {
             Text("Picture")
         } footer: {
             if project.encoding.video.bits == 8 && project.encoding.colour.isHDR {
                 Text("H.264 is 8-bit: with it, choose Rec. 709. The export will refuse until then.").foregroundStyle(.red)
             } else {
-                Text("The storyline is composed and the export tagged in this colour; a grade renders for its headroom (1000 cd/m² in HLG and PQ). The camera's own takes are HLG. ProRes keeps its own rate.")
+                Text("The storyline is composed and the export tagged in this colour; a grade renders for its headroom (1000 cd/m² in HLG and PQ). The camera's own takes are HLG. ProRes keeps its own rate." + (project.encoding.colour.isHDR ? " SDR clips (A/B): A puts an SDR clip's white at reference white and its middle tones a little darker; B keeps its middle tones as an SDR screen shows them. Compare them on an SDR clip, a photo or a title, and say which you keep." : ""))
             }
         }
     }

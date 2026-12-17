@@ -16,11 +16,16 @@ import Testing
 
 /// A grey HLG movie, as the phone's develop writes them: `seconds` at 30 frames a second, HEVC Main 10, the grey
 /// `level` in linear Rec. 2020 (1 the reference white).
-private func greyMovie(_ url: URL, level: Float = 0.145, width: Int = 256, height: Int = 144, seconds: Int = 2) async throws {
+private func greyMovie(_ url: URL, level: Float = 0.145, width: Int = 256, height: Int = 144, seconds: Int = 2,
+                       sdr: Bool = false) async throws {
     let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
     let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
         AVVideoCodecKey: AVVideoCodecType.hevc, AVVideoWidthKey: width, AVVideoHeightKey: height,
-        AVVideoColorPropertiesKey: [
+        AVVideoColorPropertiesKey: sdr ? [
+            AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2,
+            AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
+            AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2,
+        ] : [
             AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_2020,
             AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_2100_HLG,
             AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_2020,
@@ -42,10 +47,17 @@ private func greyMovie(_ url: URL, level: Float = 0.145, width: Int = 256, heigh
         var pb: CVPixelBuffer?
         CVPixelBufferPoolCreatePixelBuffer(nil, adaptor.pixelBufferPool!, &pb)
         let buffer = try #require(pb)
-        CVBufferSetAttachment(buffer, kCVImageBufferColorPrimariesKey, kCVImageBufferColorPrimaries_ITU_R_2020, .shouldPropagate)
-        CVBufferSetAttachment(buffer, kCVImageBufferTransferFunctionKey, kCVImageBufferTransferFunction_ITU_R_2100_HLG, .shouldPropagate)
-        CVBufferSetAttachment(buffer, kCVImageBufferYCbCrMatrixKey, kCVImageBufferYCbCrMatrix_ITU_R_2020, .shouldPropagate)
-        context.render(grey, to: buffer, bounds: grey.extent, colorSpace: CGColorSpace(name: CGColorSpace.itur_2100_HLG)!)
+        if sdr {
+            CVBufferSetAttachment(buffer, kCVImageBufferColorPrimariesKey, kCVImageBufferColorPrimaries_ITU_R_709_2, .shouldPropagate)
+            CVBufferSetAttachment(buffer, kCVImageBufferTransferFunctionKey, kCVImageBufferTransferFunction_ITU_R_709_2, .shouldPropagate)
+            CVBufferSetAttachment(buffer, kCVImageBufferYCbCrMatrixKey, kCVImageBufferYCbCrMatrix_ITU_R_709_2, .shouldPropagate)
+            context.render(grey, to: buffer, bounds: grey.extent, colorSpace: CGColorSpace(name: CGColorSpace.itur_709)!)
+        } else {
+            CVBufferSetAttachment(buffer, kCVImageBufferColorPrimariesKey, kCVImageBufferColorPrimaries_ITU_R_2020, .shouldPropagate)
+            CVBufferSetAttachment(buffer, kCVImageBufferTransferFunctionKey, kCVImageBufferTransferFunction_ITU_R_2100_HLG, .shouldPropagate)
+            CVBufferSetAttachment(buffer, kCVImageBufferYCbCrMatrixKey, kCVImageBufferYCbCrMatrix_ITU_R_2020, .shouldPropagate)
+            context.render(grey, to: buffer, bounds: grey.extent, colorSpace: CGColorSpace(name: CGColorSpace.itur_2100_HLG)!)
+        }
         adaptor.append(buffer, withPresentationTime: CMTime(value: CMTimeValue(n), timescale: 30))
     }
     input.markAsFinished()
@@ -189,6 +201,31 @@ private func mean(_ asset: AVAsset, at seconds: Double) async throws -> Double {
     let start = try await mean(exported, at: 0.05)
     let middle = try await mean(exported, at: 1.5)
     #expect(start < middle * 0.2, "the fade in: \(start) against \(middle)")
+}
+
+/// The owner's A/B for SDR in an HDR timeline (2026-12-17): B keeps an SDR clip's middle tones as on an SDR screen,
+/// brighter in HLG than A's conversion, by about the power 1/1.2 of its light; an HLG clip is the same either way.
+@Test func sdrClipsMiddleTonesAreKeptBrighterInBThanInA() async throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("sdr-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    let sdr = dir.appendingPathComponent("sdr.mov"), hlg = dir.appendingPathComponent("hlg.mov")
+    try await greyMovie(sdr, level: 0.18, sdr: true)
+    try await greyMovie(hlg)
+    GradeCompositor.grader = try FrameGrader(gpu: GPU())
+    func exported(_ key: String, _ b: Bool) async throws -> Double {
+        var project = Project.create(name: "AB")
+        (project.width, project.height, project.fpsNum) = (256, 144, 30)
+        project.encoding.sdrAsOnSDR = b
+        project.add(key: key, duration: 2)
+        let s = try await StorylineComposition.make(project, clips: ["sdr": sdr, "hlg": hlg])
+        let out = dir.appendingPathComponent("\(key)-\(b).mov")
+        try await s.export(to: out)
+        return try await mean(AVURLAsset(url: out), at: 1)
+    }
+    let a = try await exported("sdr", false), b = try await exported("sdr", true)
+    #expect(b > a * 1.1, "B's middle tones: \(b) against A's \(a)")
+    let ha = try await exported("hlg", false), hb = try await exported("hlg", true)
+    #expect(abs(ha - hb) / ha < 0.01, "an HLG clip changed: \(ha) against \(hb)")
 }
 
 /// The tags of a movie's picture: transfer function and codec.

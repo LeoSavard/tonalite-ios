@@ -48,11 +48,13 @@ public final class Layer: @unchecked Sendable {
     public let fadeIn: Double
     public let fadeOut: Double
     public let end: CMTime
+    /// The clip is SDR (its track's own tags; its frames reach the compositor already in the timeline's colour).
+    public let sdr: Bool
 
     public init(track: CMPersistentTrackID? = nil, picture: URL? = nil, title: Project.Title? = nil, recipe: EditRecipe? = nil,
                 transform: CGAffineTransform? = nil, steady: Steadying? = nil, start: CMTime = .zero, clipStart: Double = 0,
                 item: String? = nil, placement: Project.Transform? = nil, live: LiveTransforms? = nil, opacity: Double = 1,
-                speed: Double = 1, fadeIn: Double = 0, fadeOut: Double = 0, end: CMTime = .invalid) {
+                speed: Double = 1, fadeIn: Double = 0, fadeOut: Double = 0, end: CMTime = .invalid, sdr: Bool = false) {
         self.track = track
         self.picture = picture
         self.recipe = recipe
@@ -69,6 +71,7 @@ public final class Layer: @unchecked Sendable {
         self.fadeIn = fadeIn
         self.fadeOut = fadeOut
         self.end = end
+        self.sdr = sdr
     }
 
     /// How much it covers at `time`: its opacity through its fades.
@@ -94,12 +97,15 @@ public final class GradeInstruction: NSObject, AVVideoCompositionInstructionProt
     /// The colour the frame is written in (the project's), and whether a picture of another shape fills the frame.
     public let colour: ColourSpace
     public let fill: Bool
+    /// SDR's middle tones kept as on an SDR screen in an HDR frame (`Encoding.sdrAsOnSDR`, the owner's A/B).
+    public let sdrAsOnSDR: Bool
 
-    public init(timeRange: CMTimeRange, layers: [Layer], colour: ColourSpace = .hlg, fill: Bool = false) {
+    public init(timeRange: CMTimeRange, layers: [Layer], colour: ColourSpace = .hlg, fill: Bool = false, sdrAsOnSDR: Bool = false) {
         self.timeRange = timeRange
         self.layers = layers
         self.colour = colour
         self.fill = fill
+        self.sdrAsOnSDR = sdrAsOnSDR && colour.isHDR
         // Every frame through the compositor, graded or not: it also places each picture in the project's frame.
         let tracks = Array(Set(layers.compactMap(\.track))).sorted()
         requiredSourceTrackIDs = tracks.map { NSNumber(value: $0) }
@@ -497,15 +503,18 @@ public final class GradeCompositor: NSObject, AVVideoCompositing, @unchecked Sen
                     var image: CIImage
                     if let title = layer.title {
                         // Drawn in the frame's own pixels: nothing to shrink, turn or steady.
-                        pieces.append(FrameGrader.Piece(image: TitleRenderer.shared.image(title, frame: size), recipe: nil,
+                        let drawn = TitleRenderer.shared.image(title, frame: size)
+                        pieces.append(FrameGrader.Piece(image: instruction.sdrAsOnSDR ? Self.asOnSDR(drawn) : drawn, recipe: nil,
                                                         transform: layer.placementNow, opacity: layer.covering(at: request.compositionTime),
                                                         natural: true))
                         continue
                     } else if let track = layer.track {
                         guard let frame = request.sourceFrame(byTrackID: track) else { continue }
                         image = CIImage(cvPixelBuffer: frame)
+                        if instruction.sdrAsOnSDR && layer.sdr { image = Self.asOnSDR(image) }
                     } else if let url = layer.picture, let still = Pictures.shared.image(url, headroom: instruction.colour.headroom) {
-                        image = still
+                        // A photo without an HDR gain map is SDR.
+                        image = instruction.sdrAsOnSDR && still.contentHeadroom <= 1 ? Self.asOnSDR(still) : still
                     } else {
                         continue
                     }
@@ -547,6 +556,13 @@ public final class GradeCompositor: NSObject, AVVideoCompositing, @unchecked Sen
                 request.finish(with: error)
             }
         } }
+    }
+
+
+    /// SDR light raised to the power 1/1.2 (in Core Image's linear working space), so HLG's system gamma brings its
+    /// middle tones back where an SDR screen shows them; white and black stay (the owner's A/B, B).
+    static func asOnSDR(_ image: CIImage) -> CIImage {
+        image.applyingFilter("CIGammaAdjust", parameters: ["inputPower": 1 / 1.2])
     }
 
     /// A line on the app's console for each frame, with its memory, when the app runs with `-steady.log YES`
