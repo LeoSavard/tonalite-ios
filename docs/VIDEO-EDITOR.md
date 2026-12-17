@@ -304,7 +304,7 @@ timeline, on the viewer and in the export alike (`Encoding.sdrAsOnSDR`, saved as
 
 ## Speed and fades (the owner, 2026-12-17)
 
-- **Speed.** A storyline clip's `speed` (0.1 to 16; offered ¼×, ½×, 1×, 1.5×, 2×, 4×): its cut kept, its length on the
+- **Speed.** A storyline clip's `speed` (0.1 to 16; offered ¼×, ½×, ¾×, 1×, 1.5×, 2×, 4×, the fractions written as fractions everywhere: the owner, 2026-12-17): its cut kept, its length on the
   timeline the cut divided by it (`Item.duration`); the composition scales its stretch of the picture and sound tracks
   (`scaleTimeRange`), the sound keeping its pitch (the player's and the export's `.spectral`). Its in and out stay in
   the clip's seconds: a bracket dragged a second moves them `speed` seconds, a cut at the playhead falls at the clip's

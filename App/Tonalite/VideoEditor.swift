@@ -1395,9 +1395,7 @@ struct TimingRow: View {
         .accessibilityLabel("Fade \(name.lowercased()), " + (value == 0 ? "none" : Self.seconds(value)))
     }
 
-    static func speed(_ s: Double) -> String {
-        s == s.rounded() ? "\(Int(s))×" : "\(s.formatted(.number.precision(.fractionLength(0...2))))×"
-    }
+    static func speed(_ s: Double) -> String { Project.speedLabel(s) }
 
     static func seconds(_ s: Double) -> String { "\(s.formatted(.number.precision(.fractionLength(0...2)))) s" }
 }

@@ -77,8 +77,7 @@ public enum TimelineStep {
             let trimmed = zip(a.items, b.items).enumerated().filter { $1.0.inS != $1.1.inS || $1.0.outS != $1.1.outS }.map(\.offset)
             if trimmed.count == 1 { parts.append("Clip \(trimmed[0] + 1) trimmed") } else if trimmed.count > 1 { parts.append("Clips trimmed") }
             for (i, (x, y)) in zip(a.items, b.items).enumerated() where x.speed != y.speed {
-                let s = y.speed == y.speed.rounded() ? "\(Int(y.speed))" : "\(y.speed)"
-                parts.append("Clip \(i + 1) at \(s)×")
+                parts.append("Clip \(i + 1) at " + Project.speedLabel(y.speed))
             }
             if zip(a.items, b.items).contains(where: { $0.fadeIn != $1.fadeIn || $0.fadeOut != $1.fadeOut })
                 || zip(a.sounds, b.sounds).contains(where: { $0.fadeIn != $1.fadeIn || $0.fadeOut != $1.fadeOut })
@@ -117,7 +116,7 @@ public enum TimelineStep {
             if pairs.contains(where: { $0.opacity != $1.opacity }) { parts.append("Overlay’s opacity") }
             if pairs.contains(where: { $0.title != $1.title }) { parts.append("Title changed") }
             if let y = pairs.first(where: { $0.speed != $1.speed })?.1 {
-                parts.append("Overlay at " + (y.speed == y.speed.rounded() ? "\(Int(y.speed))" : "\(y.speed)") + "×")
+                parts.append("Overlay at " + Project.speedLabel(y.speed))
             }
         }
         if a.name != b.name { parts.append("Renamed “\(b.name)”") }

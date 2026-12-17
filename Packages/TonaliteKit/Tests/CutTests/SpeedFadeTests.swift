@@ -42,3 +42,9 @@ import Testing
     let back = try JSONDecoder().decode(Project.self, from: Data(json.utf8))
     #expect(back.items == p.items && back.sounds == p.sounds)
 }
+
+/// Speeds in words (the owner, 2026-12-17): fractions for a quarter, a half and three quarters.
+@Test func speedsAreWrittenAsFractionsWherePlain() {
+    #expect(Project.speedChoices.map(Project.speedLabel) == ["¼×", "½×", "¾×", "1×", "1.5×", "2×", "4×"])
+    #expect(Project.speedLabel(1.25) == "1.25×" && Project.speedLabel(16) == "16×")
+}

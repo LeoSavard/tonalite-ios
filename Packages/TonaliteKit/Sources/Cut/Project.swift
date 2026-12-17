@@ -742,7 +742,19 @@ extension Project {
     /// The speeds a clip may play at: a tenth to sixteen times.
     public static let speeds: ClosedRange<Double> = 0.1...16
     /// The speeds offered first.
-    public static let speedChoices = [0.25, 0.5, 1, 1.5, 2, 4]
+    public static let speedChoices = [0.25, 0.5, 0.75, 1, 1.5, 2, 4]
+
+    /// A speed in words (the owner, 2026-12-17): ¼×, ½× and ¾× as fractions, a whole number without decimals, any
+    /// other as it is ("1.5×"). The menu, a clip's title and History's words alike, on the phone, the web and the
+    /// server.
+    public static func speedLabel(_ s: Double) -> String {
+        let fractions: [Double: String] = [0.25: "¼", 0.5: "½", 0.75: "¾"]
+        if let f = fractions[s] { return f + "×" }
+        if s == s.rounded() { return "\(Int(s))×" }
+        var text = String(format: "%.2f", s)
+        while text.hasSuffix("0") { text.removeLast() }
+        return text + "×"
+    }
     /// The fade lengths offered, seconds.
     public static let fadeChoices = [0.0, 0.25, 0.5, 1, 2]
 
