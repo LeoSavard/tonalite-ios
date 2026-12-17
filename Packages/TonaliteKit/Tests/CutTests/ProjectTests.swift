@@ -28,6 +28,9 @@ import Testing
     var p = Project.create(name: "Shapes")
     (p.width, p.height) = Project.frame(.openGate, longEdge: 4216, current: (p.width, p.height))
     #expect(p.width == 4216 && p.height == 3016 && p.shape == .openGate && p.ratioLabel == "1.40:1")
+    // Held upright (the owner, 2026-12-16).
+    (p.width, p.height) = Project.frame(.openGatePortrait, longEdge: 4216, current: (p.width, p.height))
+    #expect(p.width == 3016 && p.height == 4216 && p.shape == .openGatePortrait)
     (p.width, p.height) = Project.frame(.portrait, longEdge: 3840, current: (p.width, p.height))
     #expect(p.width == 2160 && p.height == 3840 && p.shape == .portrait && p.longEdge == 3840)
     (p.width, p.height) = Project.frame(.square, longEdge: 1081, current: (p.width, p.height))

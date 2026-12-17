@@ -804,6 +804,8 @@ struct VideoEditorView: View {
         .padding(.horizontal, 16)
         .padding(.bottom, 8)
         .background(Color.ground)
+        // Back only by the screen's edge: a drag on the timeline is never taken for it.
+        .background(EdgeSwipeOnly().frame(width: 0, height: 0).accessibilityHidden(true))
         .navigationTitle(model.project.name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

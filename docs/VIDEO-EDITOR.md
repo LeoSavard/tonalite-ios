@@ -147,8 +147,12 @@ The page never scrolls (`VideoEditor.swift`, `TimelineTracks.swift`). From the t
   then, for the chosen clip, cut at the playhead, separate its sound, remove.
 - **The timeline:**
   - Time runs left to right under a playhead fixed in the middle. Scrolling scrubs the picture, playing scrolls the
-    timeline, and a pinch zooms. It opens whole and stays whole as clips are added, until a pinch. A drag scrolls
-    across or up and down, never both at once; the ruler stays above the rows (2026-12-16).
+    timeline, and a pinch zooms. It opens whole and stays whole as clips are added, until a pinch. A drag moves it
+    across (scrubbing, gliding on after a flick) or up and down (the rows), never both at once; the ruler stays above
+    the rows (2026-12-16). The timeline's own pan, not nested scroll views, which lost the drag so the playhead
+    wouldn't move (the owner's report, 2026-12-16; `ScrubCrawl`). Going back from the page is by the screen's edge
+    only: iOS 26's swipe anywhere to go back is off there (`EdgeSwipeOnly`), so a drag on the timeline is never taken
+    for it.
   - Held still mid-scrub, or while trimming, the timeline zooms in about the playhead or the edge, a few points a
     frame, and goes back half a second after letting go; while trimming, the picture shows the frame at the edge.
   - The storyline is the first row; where the rows leave room (one row of sounds apart at most), each clip's sound
@@ -288,7 +292,8 @@ ratio, landscape and portrait 16:9, 1:1, or just a custom aspect ratio, and a sp
 both video and audio." **Settings** in the timeline's menu (`App/Tonalite/TimelineSettingsView.swift`; Cut's
 `Project.Shape` and `Encoding`), saved with the project as flat fields the web's reader ignores:
 
-- **Frame**: the shape (Open gate, the camera's own frame, 4216 × 3016; Landscape 16:9; Portrait 9:16; Square 1:1;
+- **Frame**: the shape (Open gate, the camera's own frame, 4216 × 3016; Open gate, portrait, 3016 × 4216, for
+  takes held upright (the owner, 2026-12-16); Landscape 16:9; Portrait 9:16; Square 1:1;
   Custom, a width and a height typed in, made even) and the long edge (the camera's 4216, 4K, 2560, HD, 1280); the
   frame rate (24 to 120); and how a clip of another shape meets the frame: fitted with black around (the web's way)
   or filling it, cropped about its middle (`fill`).

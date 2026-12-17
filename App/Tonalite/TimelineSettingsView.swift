@@ -110,7 +110,7 @@ struct TimelineSettingsView: View {
             return
         }
         let edge = Int(longEdge) ?? project.longEdge
-        setLongEdge(new == .openGate && !Self.longEdges.dropFirst().contains(where: { $0.0 == edge }) ? Project.cameraFrame.width : edge, shape: new)
+        setLongEdge((new == .openGate || new == .openGatePortrait) && !Self.longEdges.dropFirst().contains(where: { $0.0 == edge }) ? Project.cameraFrame.width : edge, shape: new)
     }
 
     private func setLongEdge(_ edge: Int, shape: Project.Shape? = nil) {

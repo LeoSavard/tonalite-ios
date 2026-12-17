@@ -455,11 +455,14 @@ extension Project {
     /// just a custom aspect ratio"). Not stored: read from the width and height, with the camera's frame to tell
     /// the open gate.
     public enum Shape: String, CaseIterable, Sendable {
-        case openGate, landscape, portrait, square, custom
+        /// The camera's frame held level, and held upright (the owner, 2026-12-16: a portrait open gate video was
+        /// cropped by the landscape one).
+        case openGate, openGatePortrait, landscape, portrait, square, custom
 
         public var label: String {
             switch self {
             case .openGate: "Open gate"
+            case .openGatePortrait: "Open gate, portrait"
             case .landscape: "Landscape 16:9"
             case .portrait: "Portrait 9:16"
             case .square: "Square 1:1"
@@ -474,6 +477,7 @@ extension Project {
         let r = Double(width) / Double(height)
         func near(_ x: Double) -> Bool { abs(r - x) < 0.005 }
         if near(Double(openGate.width) / Double(openGate.height)) { return .openGate }
+        if near(Double(openGate.height) / Double(openGate.width)) { return .openGatePortrait }
         if near(16.0 / 9) { return .landscape }
         if near(9.0 / 16) { return .portrait }
         if near(1) { return .square }
@@ -488,6 +492,7 @@ extension Project {
         let long = even(Double(longEdge))
         switch shape {
         case .openGate: return (long, even(Double(long) * Double(openGate.height) / Double(openGate.width)))
+        case .openGatePortrait: return (even(Double(long) * Double(openGate.height) / Double(openGate.width)), long)
         case .landscape: return (long, even(Double(long) * 9 / 16))
         case .portrait: return (even(Double(long) * 9 / 16), long)
         case .square: return (long, long)

@@ -39,16 +39,25 @@ struct TimelineTracks: View {
     /// The zoom while a bracket or a scrub is held still: a few points a frame, gone half a second after letting go.
     @State private var fineZoom: CGFloat?
     @State private var unzoom: Task<Void, Never>?
-    /// The timeline's scroll across, in points.
-    @State private var offset: CGFloat = 0
+    /// The time under the playhead's line: the playhead's own, except while a trim's fine zoom holds an edge in place.
+    @State private var view: Double = 0
+    /// How far the rows are scrolled up, in points.
+    @State private var rows: CGFloat = 0
+    /// A drag across the timeline (it scrubs) or up and down (it scrolls the rows), one or the other.
+    @State private var pan: Pan?
+    /// The timeline gliding on after a flick across.
+    @State private var glide: Task<Void, Never>?
     /// A scrub held still: fine once it has been a moment.
     @State private var scrubStill: Task<Void, Never>?
     @State private var zoomFrom: CGFloat?
-    /// The timeline's width on screen.
+    /// The timeline's width and the rows' height on screen.
     @State private var width: CGFloat = 0
-    @State private var position = ScrollPosition(edge: .leading)
-    /// The person is scrolling the timeline (or it is still gliding): its place sets the playhead.
+    @State private var rowsHeight: CGFloat = 0
+    /// The person is moving the timeline (or it is still gliding): its place sets the playhead.
     @State private var scrolling = false
+
+    /// The rows' points left of what is in view: where the playhead's time is, less half the width.
+    private var offset: CGFloat { CGFloat(view) * pps }
     @State private var trim: Trim?
     @State private var still: Task<Void, Never>?
     @State private var moving: Move?
@@ -90,6 +99,18 @@ struct TimelineTracks: View {
         var lastDX: CGFloat = 0
     }
 
+    /// A drag of the timeline: which way it goes (by its first few points), and where it began.
+    struct Pan {
+        let across: Bool
+        let view: Double
+        let rows: CGFloat
+        /// A clip held, a bracket or a box took this touch: the timeline stays put.
+        var ignored = false
+        /// The drag's distance across when `view` was taken (a fine zoom begun mid-drag), and its latest.
+        var from: CGFloat = 0
+        var last: CGFloat = 0
+    }
+
     /// A clip, an overlay or a sound held and being moved (an overlay up and down too).
     struct Move: Equatable {
         let target: Target
@@ -100,56 +121,45 @@ struct TimelineTracks: View {
     var body: some View {
         GeometryReader { geo in
             let half = geo.size.width / 2
+            let rowsHigh = max(0, geo.size.height - Self.ruler)
             ZStack(alignment: .top) {
-                // Across around up and down: a drag goes one way or the other. The ruler scrolls across with time and
-                // stays above the rows when they scroll up and down.
-                ScrollView(.horizontal) {
-                    VStack(alignment: .leading, spacing: 0) {
+                // The timeline's own pan, not scroll views (the owner, 2026-12-16: nested scroll views lost the drag, so
+                // the playhead wouldn't move): a drag across scrubs, up and down scrolls the rows, never both at once.
+                // The ruler moves across with time and stays above the rows. Placed by alignment, not offset, so each
+                // clip's element is where it is drawn for VoiceOver and the crawl.
+                VStack(alignment: .leading, spacing: 0) {
+                    ZStack(alignment: .topLeading) {
+                        Color.clear.frame(width: geo.size.width, height: Self.ruler)
                         ruler(width: CGFloat(max(model.project.length, 1)) * pps)
                             .padding(.horizontal, half)
-                        ScrollViewReader { rows in
-                            ScrollView(.vertical) {
-                                content
-                                    .padding(.horizontal, half)
-                                    .padding(.vertical, 4)
-                                    .frame(minHeight: max(0, geo.size.height - Self.ruler), alignment: .topLeading)
-                                    // A tap off the clips lets the chosen one go; held and dragged, it draws a box. On a
-                                    // layer behind them, so the clips' own elements keep their frames for VoiceOver and
-                                    // the crawl.
-                                    .background {
-                                        Color.clear.contentShape(Rectangle())
-                                            .onTapGesture {
-                                                model.selection = nil
-                                                model.chosen = []
-                                            }
-                                            .gesture(boxGesture(half: half))
-                                            .accessibilityHidden(true)
+                            .alignmentGuide(.leading) { _ in offset }
+                    }
+                    .frame(width: geo.size.width, height: Self.ruler, alignment: .topLeading)
+                    .clipped()
+                    ZStack(alignment: .topLeading) {
+                        Color.clear.frame(width: geo.size.width, height: rowsHigh)
+                        content
+                            .padding(.horizontal, half)
+                            .padding(.vertical, 4)
+                            .frame(minHeight: rowsHigh + rows, alignment: .topLeading)
+                            // A tap off the clips lets the chosen one go; held and dragged, it draws a box. On a layer
+                            // behind them, so the clips' own elements keep their frames for VoiceOver and the crawl.
+                            .background {
+                                Color.clear.contentShape(Rectangle())
+                                    .onTapGesture {
+                                        model.selection = nil
+                                        model.chosen = []
                                     }
-                                    .overlay(alignment: .topLeading) { boxView }
+                                    .gesture(boxGesture(half: half))
+                                    .accessibilityHidden(true)
                             }
-                            .scrollIndicators(.hidden)
-                            .frame(height: max(0, geo.size.height - Self.ruler))
-                            // The storyline in view, under the overlays' lanes.
-                            .onAppear { rows.scrollTo("storyline", anchor: .center) }
-                            .onChange(of: model.project.overlayLanes) { _, _ in
-                                withAnimation { rows.scrollTo("storyline", anchor: .center) }
-                            }
-                        }
+                            .overlay(alignment: .topLeading) { boxView }
+                            .alignmentGuide(.leading) { _ in offset }
+                            .alignmentGuide(.top) { _ in rows }
                     }
+                    .frame(width: geo.size.width, height: rowsHigh, alignment: .topLeading)
+                    .clipped()
                 }
-                .scrollPosition($position)
-                    .scrollIndicators(.hidden)
-                    .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.x } action: { _, x in
-                        offset = x
-                        // The person's scroll moves the playhead; the playhead's own move (playing) scrolls back here.
-                        guard scrolling, trim == nil, abs(x - CGFloat(model.time) * pps) > 0.5 else { return }
-                        model.scrub(to: Double(x / pps))
-                        waitForScrubStill()
-                    }
-                    .onScrollPhaseChange { _, phase in
-                        scrolling = phase == .interacting || phase == .decelerating
-                        if phase == .interacting { unzoom?.cancel() } else if phase == .idle, fineZoom != nil, trim == nil { zoomBack() }
-                    }
                 // The playhead.
                 Rectangle().fill(Color.fg).frame(width: 2).frame(maxHeight: .infinity)
                     .allowsHitTesting(false)
@@ -162,6 +172,8 @@ struct TimelineTracks: View {
                         .allowsHitTesting(false)
                 }
             }
+            .contentShape(Rectangle())
+            .simultaneousGesture(panGesture)
             .simultaneousGesture(
                 MagnifyGesture()
                     .onChanged { value in
@@ -169,21 +181,124 @@ struct TimelineTracks: View {
                         zoomFrom = from
                         fineZoom = nil
                         zoomed = min(max(from * value.magnification, 4), 400)
-                        position.scrollTo(x: CGFloat(model.time) * pps)
                     }
                     .onEnded { _ in zoomFrom = nil })
+            .onAppear {
+                rowsHeight = rowsHigh
+                view = model.time
+                showStoryline()
+            }
+            .onChange(of: rowsHigh) { _, h in rowsHeight = h }
         }
         .frame(height: Self.height)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .background(Color.strip, in: RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous))
         .clipShape(RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous))
+        // The playhead's own move (playing, a seek from elsewhere) moves the timeline, unless the person is.
         .onChange(of: model.time) { _, t in
-            if !scrolling, trim == nil { position.scrollTo(x: CGFloat(t) * pps) }
+            if !scrolling, trim == nil, fineZoom == nil { view = t }
         }
+        .onChange(of: model.project.overlayLanes) { _, _ in withAnimation { showStoryline() } }
         .sensoryFeedback(.impact(weight: .medium), trigger: fineZoom != nil) { _, now in now }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Timeline")
         .accessibilityIdentifier("video.timeline")
+        .accessibilityScrollAction { edge in
+            switch edge {
+            case .leading: scrubBy(-Double(width / 2 / pps))
+            case .trailing: scrubBy(Double(width / 2 / pps))
+            case .top: rows = max(0, rows - Self.lane)
+            case .bottom: rows = min(maxRows, rows + Self.lane)
+            default: break
+            }
+        }
+    }
+
+    // MARK: Moving the timeline
+
+    /// The rows' whole height, padding included.
+    private var contentHeight: CGFloat {
+        let soundRows = (model.project.soundLanes.max() ?? -1) + 1
+        return 8 + CGFloat(model.project.overlayLanes + soundRows) * (Self.lane + Self.gap) + storyline
+    }
+
+    private var maxRows: CGFloat { max(0, contentHeight - rowsHeight) }
+
+    /// The storyline in view, in the middle where there are rows above and below it.
+    private func showStoryline() {
+        let top = rowTops.storyline
+        rows = min(max(0, top - (rowsHeight - storyline) / 2), maxRows)
+    }
+
+    private func scrubBy(_ seconds: Double) {
+        view = min(max(view + seconds, 0), model.project.duration)
+        model.scrub(to: view)
+    }
+
+    /// Across: the playhead follows the finger, and glides on after a flick; up and down: the rows. A clip held, a
+    /// bracket dragged or a box drawn keeps the touch.
+    private var panGesture: some Gesture {
+        DragGesture(minimumDistance: 8)
+            .onChanged { v in
+                if pan == nil {
+                    glide?.cancel()
+                    unzoom?.cancel()
+                    pan = Pan(across: abs(v.translation.width) >= abs(v.translation.height), view: view, rows: rows,
+                              ignored: moving != nil || trim != nil || box != nil)
+                    if pan?.across == true && pan?.ignored == false {
+                        scrolling = true
+                        model.player.pause()
+                    }
+                }
+                guard var p = pan, !p.ignored else { return }
+                p.last = v.translation.width
+                pan = p
+                if p.across {
+                    let t = min(max(p.view - Double((v.translation.width - p.from) / pps), 0), model.project.duration)
+                    if abs(t - view) * Double(pps) > 0.5 {
+                        view = t
+                        model.scrub(to: t)
+                        waitForScrubStill()
+                    }
+                } else {
+                    rows = min(max(p.rows - v.translation.height, 0), maxRows)
+                }
+            }
+            .onEnded { v in
+                guard let p = pan else { return }
+                pan = nil
+                guard !p.ignored, p.across else { return }
+                // A flick glides on, slowing; a scrub held still at the end doesn't.
+                let speed = -v.velocity.width
+                if abs(speed) > 150 && fineZoom == nil {
+                    glideOn(speed)
+                } else {
+                    endScrub()
+                }
+            }
+    }
+
+    /// The timeline gliding on at `speed` points a second, slowing to a stop, the playhead following.
+    private func glideOn(_ speed: CGFloat) {
+        glide?.cancel()
+        glide = Task {
+            var v = speed
+            while !Task.isCancelled, abs(v) > 30 {
+                let t = min(max(view + Double(v / pps) / 60, 0), model.project.duration)
+                guard t != view else { break }
+                view = t
+                model.scrub(to: t)
+                v *= 0.93
+                try? await Task.sleep(for: .milliseconds(16))
+            }
+            if !Task.isCancelled { endScrub() }
+        }
+    }
+
+    private func endScrub() {
+        scrolling = false
+        scrubStill?.cancel()
+        if fineZoom != nil, trim == nil { zoomBack() }
     }
 
     // MARK: Zooming in when held still
@@ -196,12 +311,11 @@ struct TimelineTracks: View {
 
     /// Zoomed in about the timeline's time `t`, which stays where it is on the screen.
     private func zoomIn(about t: Double) {
-        let half = width / 2
-        let screen = half + CGFloat(t) * pps - offset
+        let screen = CGFloat(t - view) * pps
         let to = fineScale
         unzoom?.cancel()
         fineZoom = to
-        position.scrollTo(x: max(0, half + CGFloat(t) * to - screen))
+        view = max(0, t - Double(screen / to))
     }
 
     /// Back to the zoom before, half a second after letting go, the playhead in the middle again.
@@ -211,7 +325,7 @@ struct TimelineTracks: View {
             try? await Task.sleep(for: .milliseconds(500))
             guard !Task.isCancelled, trim == nil, !scrolling else { return }
             fineZoom = nil
-            position.scrollTo(x: CGFloat(model.time) * pps)
+            view = model.time
         }
     }
 
@@ -221,8 +335,10 @@ struct TimelineTracks: View {
         guard fineZoom == nil else { return }
         scrubStill = Task {
             try? await Task.sleep(for: .milliseconds(450))
-            guard !Task.isCancelled, scrolling, trim == nil, fineZoom == nil else { return }
+            guard !Task.isCancelled, scrolling, pan != nil, trim == nil, fineZoom == nil else { return }
             zoomIn(about: model.time)
+            // The drag goes on from here at the new zoom.
+            if let p = pan { pan = Pan(across: p.across, view: view, rows: p.rows, from: p.last, last: p.last) }
         }
     }
 
@@ -723,8 +839,8 @@ struct TimelineTracks: View {
                 let to = min(max(offset + boxEdge * 8, 0), limit)
                 let moved = to - offset
                 guard abs(moved) > 0.1 else { break }
-                position.scrollTo(x: to)
-                model.scrub(to: Double(to / pps))
+                view = Double(to / pps)
+                model.scrub(to: view)
                 b.end.x += moved
                 box = b
                 chooseInBox(half: half)
