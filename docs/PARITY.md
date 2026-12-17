@@ -141,13 +141,14 @@ the drive first, then the phone (the library's scan, the takes list, the develop
 files stay where they are until moved; with the drive unplugged its clips are missing and new files go to the phone,
 the settings saying so. **Moving the phone's files** (Settings → Library, "Move this iPhone's … to the drive", after a
 confirmation): each file of Takes, Videos, Pictures, Shots and Exports is copied to the same path on the drive, its size
-checked, then removed from the phone; a file already on the drive is left alone. Not yet: the edits beside the files,
-waiting for the owner's go on the server's proposal (2026-12-17): a clip's edit as `<film's full name>.xmp` beside the
-film (`take-01.mov.xmp`), in the server's ClipEdit form (as `PUT /api/video/clips/{key}/edit` takes it), the newer of
-file and store winning; a timeline as `<root>/Timelines/<id>.json` in the routes' project JSON, picked up by the server
-as a new version and never written back; a photo's edit as `<photo's full name>.xmp` (already the server's form in its
-editing roots); and a drive root the server may write to. The phone leaves the server's `developed*.mp4` and `.xmp`
-files alone, except to read them.
+checked, then removed from the phone; a file already on the drive is left alone. The edits beside the files are
+**set aside** (the owner, 2026-12-17): their server is older and has no USB-C, so the drive never goes onto it. The workflow is to shoot on the phone or the cameras, bring the footage to a laptop, push it
+from there to the server, and edit afterwards on the phone or the laptop. So the server's proposal (a clip's edit as
+`<film>.xmp` beside it, timelines picked up from `Timelines/*.json`, a writable drive root) is not needed. The phone
+keeps writing its library to the drive as built (`Takes/run-…/take-NN/…`, `Videos/…`, `Pictures/…`, `Shots/…`,
+`Exports/…`); the server's "Send footage" page (a folder dropped, planned, sent resumably; phone takes keep their folder
+and sidecars) reads it from the laptop. A change to that layout is told to the server, so it still knows a take's
+folder.
 
 ## Open questions for the owner
 
