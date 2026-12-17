@@ -86,6 +86,10 @@ import Testing
     #expect(throws: MergeFailure.notOneStack(first: "b", second: "a", reason: "the scene itself changed, not only its focus")) {
         try FocusStack.merge(photos, to: dir.appendingPathComponent("refused.dng"))
     }
+    // What the app shows of it: a sentence.
+    let refusal = MergeFailure.notOneStack(first: "b", second: "a", reason: "the scene itself changed, not only its focus")
+    #expect((refusal as NSError).localizedDescription == "b and a don't look like one focus stack (the scene itself changed, not only its focus)")
+    #expect("\(refusal)" == refusal.localizedDescription)
     let forced = try FocusStack.merge(photos, to: dir.appendingPathComponent("forced.dng"), force: true)
     #expect(forced.notes.contains { $0.contains("stacked all the same (the scene itself changed") })
     // Nothing alike at all: nothing aligns, and no stack is made, forced or not.

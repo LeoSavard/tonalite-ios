@@ -103,6 +103,7 @@ public enum FocusStack {
                                                      w: neighbour.picture.w, h: neighbour.picture.h)
                     var exposure = guess
                     if let m = measured, abs(log2(m) - log2(guess)) < (photos[i].linear && photos[nb].linear ? 0.5 : 1.5) { exposure = m }
+                    if !(exposure.isFinite && exposure > 0) { exposure = 1 }
                     scales[i] = scales[nb] * exposure
                     // What changes between frames of a stack is focus: the alignment must be trustworthy (Brown and
                     // Lowe's test), the scale no more than focus breathing, and the coarse picture (what defocus
@@ -180,7 +181,7 @@ public enum FocusStack {
             let frame = Float(i)
             depth.withUnsafeBufferPointer { depth in
                 alpha.data.withUnsafeMutableBufferPointer { a in
-                    DispatchQueue.concurrentPerform(iterations: rh) { y in
+                    Parallel.each(rh) { y in
                         for x in 0..<rw { a[y * pw + x] *= max(1 - abs(depth[y * rw + x] - frame), 0) }
                     }
                 }
@@ -245,7 +246,7 @@ public enum FocusStack {
             Half.values.withUnsafeBufferPointer { t in
                 lum.withUnsafeMutableBufferPointer { lum in
                     alpha.data.withUnsafeMutableBufferPointer { a in
-                        DispatchQueue.concurrentPerform(iterations: oh) { y in
+                        Parallel.each(oh) { y in
                             for x in 0..<ow {
                                 guard let p = inside(fromRef.apply(Double(x), Double(y)), w, h) else { continue }
                                 let (x0, y0) = (min(Int(p.x), w - 2), min(Int(p.y), h - 2))
@@ -286,7 +287,7 @@ public enum FocusStack {
             Half.values.withUnsafeBufferPointer { t in
                 val.data.withUnsafeMutableBufferPointer { v in
                     alpha.data.withUnsafeMutableBufferPointer { a in
-                        DispatchQueue.concurrentPerform(iterations: oh) { y in
+                        Parallel.each(oh) { y in
                             for x in 0..<ow {
                                 guard let p = inside(h.apply(Double(x), Double(y)), w, hh) else { continue }
                                 let (x0, y0) = (min(Int(p.x), w - 2), min(Int(p.y), hh - 2))

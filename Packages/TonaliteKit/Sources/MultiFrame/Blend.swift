@@ -11,6 +11,7 @@
 // Plain Swift, tested on Linux.
 
 import Foundation
+import Still
 
 /// An interleaved multi-channel image.
 public struct Plane: Sendable {
@@ -47,7 +48,7 @@ public enum Blend {
     @inline(__always)
     static func runs(_ n: Int, of size: Int = 16, _ body: (Range<Int>) -> Void) {
         guard n > 0 else { return }
-        DispatchQueue.concurrentPerform(iterations: (n + size - 1) / size) { k in body((k * size)..<min(n, (k + 1) * size)) }
+        Parallel.each((n + size - 1) / size) { k in body((k * size)..<min(n, (k + 1) * size)) }
     }
 
     /// Blur and halve (both sizes even). `wrap` joins the left and right edges, for a full turn.

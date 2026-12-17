@@ -14,6 +14,7 @@
 // differences and BRIEF's comparisons ignore by construction. Plain Swift, tested on Linux.
 
 import Foundation
+import Still
 
 /// A single-channel image, row-major.
 public struct Grey: Sendable {
@@ -62,7 +63,7 @@ public struct Grey: Sendable {
         let (w, h) = (w, h)
         data.withUnsafeBufferPointer { s in
             tmp.withUnsafeMutableBufferPointer { t in
-                DispatchQueue.concurrentPerform(iterations: h) { y in
+                Parallel.each(h) { y in
                     for x in 0..<w {
                         let a = max(x - r, 0), b = min(x + r, w - 1)
                         var sum: Float = 0
@@ -74,7 +75,7 @@ public struct Grey: Sendable {
         }
         tmp.withUnsafeBufferPointer { t in
             out.withUnsafeMutableBufferPointer { o in
-                DispatchQueue.concurrentPerform(iterations: h) { y in
+                Parallel.each(h) { y in
                     let a = max(y - r, 0), b = min(y + r, h - 1)
                     for x in 0..<w {
                         var sum: Float = 0
@@ -260,7 +261,7 @@ public enum Align {
         smooth.data.withUnsafeBufferPointer { sm in
             scores.withUnsafeMutableBufferPointer { out in
                 offsets.withUnsafeBufferPointer { offsets in
-                    DispatchQueue.concurrentPerform(iterations: h - 2 * margin) { r in
+                    Parallel.each(h - 2 * margin) { r in
                         let y = r + margin
                         for x in margin..<(w - margin) { out[y * w + x] = fast(sm, w, x, y, t, offsets) }
                     }
@@ -305,7 +306,7 @@ public enum Align {
         smooth.data.withUnsafeBufferPointer { sm in
             out.withUnsafeMutableBufferPointer { out in
                 pat.withUnsafeBufferPointer { pat in
-                    DispatchQueue.concurrentPerform(iterations: chosen.count) { k in
+                    Parallel.each(chosen.count) { k in
                         let (_, x, y) = chosen[k]
                         // Orientation: the intensity centroid of the patch, on the smoothed image.
                         var m10: Float = 0, m01: Float = 0
@@ -360,7 +361,7 @@ public enum Align {
             from.withUnsafeBufferPointer { from in
                 to.withUnsafeBufferPointer { to in
                     out.withUnsafeMutableBufferPointer { out in
-                        DispatchQueue.concurrentPerform(iterations: from.count) { i in
+                        Parallel.each(from.count) { i in
                             var (i0, d0, d1) = (-1, Int.max, Int.max)
                             for j in 0..<to.count {
                                 let d = hamming(from[i], to[j])

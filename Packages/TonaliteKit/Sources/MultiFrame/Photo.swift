@@ -9,6 +9,7 @@
 
 import Develop
 import Foundation
+import Still
 
 /// IEEE half floats as their bits: `Float16` itself is not on every platform this builds for (an Intel Mac).
 public enum Half {
@@ -151,7 +152,7 @@ public struct Photo {
             guard y >= 0, y + rows <= h, bytes.count >= rows * w * 8 else { return }
             let from = bytes.bindMemory(to: UInt16.self)
             rgb.withUnsafeMutableBufferPointer { o in
-                DispatchQueue.concurrentPerform(iterations: rows) { r in
+                Parallel.each(rows) { r in
                     var i = r * w * 4, j = (y + r) * w * 3
                     for _ in 0..<w {
                         o[j] = from[i]; o[j + 1] = from[i + 1]; o[j + 2] = from[i + 2]
@@ -186,7 +187,7 @@ extension Decoded {
         rgb.withUnsafeBufferPointer { s in
             Half.values.withUnsafeBufferPointer { t in
                 out.withUnsafeMutableBufferPointer { o in
-                    DispatchQueue.concurrentPerform(iterations: h) { y in
+                    Parallel.each(h) { y in
                         for x in 0..<w {
                             let i = (y * w + x) * 3
                             let v = (t[Int(s[i])] + t[Int(s[i + 1])] + t[Int(s[i + 2])]) * (unit / 3)
@@ -219,8 +220,9 @@ extension Decoded {
     }
 }
 
-/// Why a merge could not be made.
-public enum MergeFailure: Error, Equatable, CustomStringConvertible {
+/// Why a merge could not be made. Its description is a sentence for the person, and what `localizedDescription`
+/// gives.
+public enum MergeFailure: Error, Equatable, CustomStringConvertible, LocalizedError {
     /// Fewer photos than a merge needs.
     case tooFew(String)
     /// A photo gave no picture.
@@ -236,4 +238,6 @@ public enum MergeFailure: Error, Equatable, CustomStringConvertible {
         case .notOneStack(let first, let second, let reason): "\(first) and \(second) don't look like one focus stack (\(reason))"
         }
     }
+
+    public var errorDescription: String? { description }
 }

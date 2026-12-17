@@ -17,6 +17,7 @@
 // includes the scale, and the result keeps only what every frame saw. Plain Swift, tested on Linux.
 
 import Foundation
+import Still
 
 /// The sharpest frame so far at each pixel, and the mean measure, accumulated one frame at a time.
 public struct Focus: Sendable {
@@ -47,7 +48,7 @@ public struct Focus: Sendable {
                     sum.withUnsafeMutableBufferPointer { sum in
                         index.withUnsafeMutableBufferPointer { index in
                             covered.withUnsafeMutableBufferPointer { covered in
-                                DispatchQueue.concurrentPerform(iterations: h) { y in
+                                Parallel.each(h) { y in
                                     for k in (y * w)..<((y + 1) * w) {
                                         if a[k] < 1 {
                                             covered[k] = false
@@ -113,7 +114,7 @@ public struct Focus: Sendable {
         rgb.withUnsafeBufferPointer { s in
             val.data.withUnsafeMutableBufferPointer { v in
                 alpha.data.withUnsafeMutableBufferPointer { a in
-                    DispatchQueue.concurrentPerform(iterations: oh) { y in
+                    Parallel.each(oh) { y in
                         for x in 0..<ow {
                             guard let p = FocusStack.inside(fromRef.apply(Double(x), Double(y)), w, h) else { continue }
                             let (x0, y0) = (min(Int(p.x), w - 2), min(Int(p.y), h - 2))
@@ -137,7 +138,7 @@ public struct Focus: Sendable {
     static func boxMean(_ src: UnsafeBufferPointer<Float>, _ tmp: UnsafeMutableBufferPointer<Float>,
                         _ out: UnsafeMutableBufferPointer<Float>, w: Int, h: Int, r: Int) {
         let k = 1 / Double(2 * r + 1)
-        DispatchQueue.concurrentPerform(iterations: h) { y in
+        Parallel.each(h) { y in
             let row = y * w
             var acc = 0.0
             for i in -r...r { acc += Double(src[row + min(max(i, 0), w - 1)]) }
@@ -191,7 +192,7 @@ public struct Focus: Sendable {
         var ml = [Float](repeating: 0, count: w * h)
         lum.withUnsafeMutableBufferPointer { lum in
             ml.withUnsafeMutableBufferPointer { ml in
-                DispatchQueue.concurrentPerform(iterations: h) { y in
+                Parallel.each(h) { y in
                     let up = min(max(y - s, 0), h - 1) * w, down = min(max(y + s, 0), h - 1) * w, row = y * w
                     for x in 0..<w {
                         let c = 2 * lum[row + x]
@@ -247,7 +248,7 @@ public struct Focus: Sendable {
         var full = [Bool](repeating: true, count: bw * bh)
         seen.withUnsafeBufferPointer { seen in
             full.withUnsafeMutableBufferPointer { full in
-                DispatchQueue.concurrentPerform(iterations: bh) { by in
+                Parallel.each(bh) { by in
                     for bx in 0..<bw {
                         var all = true
                         scan: for y in 0..<block {

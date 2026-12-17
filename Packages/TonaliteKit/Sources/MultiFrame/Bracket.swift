@@ -134,6 +134,7 @@ public enum Bracket {
                     let tolerance = photos[i].linear && photos[neighbour.i].linear ? 0.5 : 1.5
                     var step = guess
                     if let m = measured, !byExif || abs(log2(m) - log2(guess)) < tolerance { step = m }
+                    if !(step.isFinite && step > 0) { step = 1 }
                     plan[i].scale = neighbour.scale * step
                     note += String(format: "; %+.2f EV from the frame before %@, %@, %+.2f EV from the reference",
                                    -log2(guess), byExif ? "by EXIF" : "by the pictures' brightness",

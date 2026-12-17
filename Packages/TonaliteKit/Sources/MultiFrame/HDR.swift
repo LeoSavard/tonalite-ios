@@ -21,6 +21,7 @@
 // where the server's doubles take 72. Plain Swift, tested on Linux.
 
 import Foundation
+import Still
 
 public enum HDR {
     /// A sample at or above this share of white is treated as saturated: the top of the range is where a sensor
@@ -163,7 +164,7 @@ public enum HDR {
                     sumWX.withUnsafeMutableBufferPointer { swx in
                         sumW.withUnsafeMutableBufferPointer { sw in
                             counts.withUnsafeMutableBufferPointer { counts in
-                                DispatchQueue.concurrentPerform(iterations: h) { y in
+                                Parallel.each(h) { y in
                                     var (seen, ghosts) = (0, 0)
                                     for x in 0..<w {
                                         let q = fromRef.apply(Double(x) + 0.5, Double(y) + 0.5)
@@ -240,7 +241,7 @@ public enum HDR {
             sumWX.withUnsafeBufferPointer { swx in
                 sumW.withUnsafeBufferPointer { sw in
                     out.withUnsafeMutableBufferPointer { o in
-                        DispatchQueue.concurrentPerform(iterations: h) { y in
+                        Parallel.each(h) { y in
                             for i in (y * n)..<((y + 1) * n) { o[i] = Half.bits(Accum.value(swx[i], sw[i])) }
                         }
                     }

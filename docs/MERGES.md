@@ -243,6 +243,12 @@ Not measured on the phone.
 `cd Packages/TonaliteKit && swift test --filter MultiFrameTests` (29 tests, plain Swift) and, on a Mac, the four of
 `RenderTests/MergesTests.swift`.
 
+On Linux (the CI's `swift:6.3-noble`, Swift 6.3.3, 2026-12-17): the merges' tests pass with Still's and Stitch's,
+64 in all, the same numbers as on the Mac. They were built from a manifest cut down to the plain modules they need
+(ColorScience, Develop, Still, Stitch, MultiFrame): the whole package does not build on Linux for now, for reasons
+that are not the merges' (`Decode/ProxyDecode.swift` and `ModelMasks.swift` reach for Core Image and Foundation's
+`Data` there). Still's and Stitch's own loops did not compile there either, until `Parallel.each` (docs/CI.md).
+
 A real bracket or stack, by eye, with how long it took and the most the process held:
 `HDR_PHOTOS=<a folder, or a.dng:b.dng:c.dng> swift test --filter aBracketOrAStackFromAnywhere` (`STACK_PHOTOS` for a
 stack; `MERGE_OUT` the DNG written, `MERGE_BUDGET` the budget, `STACK_FORCE=1` to stack what does not look like one).
