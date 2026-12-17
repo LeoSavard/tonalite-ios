@@ -101,6 +101,37 @@ public struct VersionTree<Document: HistoryDocument>: Codable, Sendable, Equatab
         }
     }
 
+    /// A new history whose original is `original` rather than the blank document (a timeline's: itself as it was
+    /// made, named and framed, with nothing in it), and `current`, when it differs, as its child.
+    public init(original: Document, current: Document? = nil, now: Date = Date()) {
+        self.init(now: now)
+        update(Self.original) { $0.recipe = original }
+        if let current, current != original {
+            let node = Node(
+                id: Self.newID(), parent: Self.original, recipe: current, created: now, updated: now, kind: .imported)
+            nodes.append(node)
+            head = node.id
+        }
+    }
+
+    /// The original's document replaced (a history begun from the blank one, given its real start), and every
+    /// unnamed, unexported version that now holds what its parent holds folded into it: its children moved up, the
+    /// head with it.
+    public mutating func replaceOriginal(_ original: Document) {
+        update(Self.original) { $0.recipe = original }
+        var i = 1
+        while i < nodes.count {
+            let n = nodes[i]
+            if let parent = n.parent.flatMap(node), parent.recipe == n.recipe, n.label == nil, !n.exported {
+                for c in nodes.indices where nodes[c].parent == n.id { nodes[c].parent = parent.id }
+                if head == n.id { head = parent.id }
+                nodes.remove(at: i)
+            } else {
+                i += 1
+            }
+        }
+    }
+
     public func node(_ id: String) -> Node? { nodes.first { $0.id == id } }
     public var headNode: Node { node(head)! }
 

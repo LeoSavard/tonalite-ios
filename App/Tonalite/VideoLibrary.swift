@@ -228,6 +228,7 @@ final class VideoLibrary {
             return nil
         }
         projects.insert(p, at: 0)
+        keepHistory(VersionTree(original: Self.versioned(p)), for: p.id)
         TimelineSync.shared.changed(p.id)
         return p
     }
@@ -254,12 +255,26 @@ final class VideoLibrary {
     /// The session of the versions that came from your server.
     static let fromServerSession = "server"
 
-    /// Timeline `id`'s versions: its own, or a new tree from it as it stands.
+    /// Timeline `id`'s versions: its own, or a new tree from it as it stands. The original is the timeline as it was
+    /// made, empty; a tree begun from the blank timeline (before 2026-12-16) is given that start, since opening the
+    /// blank one brought back the default frame and its name as a new step (the owner, 2026-12-16).
     func history(_ id: String) -> VersionTree<Project> {
         if let h = histories[id] { return h }
         let url = historyFolder.appendingPathComponent("\(id).json")
-        let h = (try? JSONDecoder().decode(VersionTree<Project>.self, from: Data(contentsOf: url)))
-            ?? VersionTree(current: project(id).map(Self.versioned) ?? .blank)
+        var h: VersionTree<Project>
+        if var read = try? JSONDecoder().decode(VersionTree<Project>.self, from: Data(contentsOf: url)) {
+            if read.node(VersionTree<Project>.original)?.recipe == .blank,
+               let first = read.nodes.dropFirst().first?.recipe ?? project(id).map(Self.versioned) {
+                read.replaceOriginal(Self.emptied(first, id: id))
+                histories[id] = read
+                keepHistory(read, for: id)
+            }
+            h = read
+        } else if let now = project(id).map(Self.versioned) {
+            h = VersionTree(original: Self.emptied(now, id: id), current: now)
+        } else {
+            h = VersionTree()
+        }
         histories[id] = h
         return h
     }
@@ -268,6 +283,15 @@ final class VideoLibrary {
     private static func versioned(_ p: Project) -> Project {
         var p = p
         p.updated = 0
+        return p
+    }
+
+    /// The timeline `p` with nothing in it: the start of its history, its name, frame and settings kept.
+    private static func emptied(_ p: Project, id: String) -> Project {
+        var p = versioned(p)
+        p.id = id
+        p.items = []
+        p.sounds = []
         return p
     }
 
@@ -284,16 +308,13 @@ final class VideoLibrary {
         try? JSONEncoder().encode(h).write(to: historyFolder.appendingPathComponent("\(id).json"), options: .atomic)
     }
 
-    /// Version `node` of timeline `id` made current: the timeline as it was then (its id and, for the empty
-    /// original, its name kept), for the page to show and keep.
+    /// Version `node` of timeline `id` made current: the timeline exactly as it was then, for the page to show and
+    /// keep (keeping it records no new version: it is the head's own).
     func checkoutVersion(_ id: String, node: String) -> Project? {
         var h = history(id)
         guard var p = h.checkout(node) else { return nil }
         keepHistory(h, for: id)
-        let now = project(id)
         p.id = id
-        if p.name.isEmpty { p.name = now?.name ?? "Untitled" }
-        p.encoding = node == VersionTree<Project>.original ? now?.encoding ?? p.encoding : p.encoding
         return p
     }
 

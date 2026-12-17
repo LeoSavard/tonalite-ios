@@ -590,13 +590,15 @@ struct VideoEditorView: View {
         .onDisappear { model.player.pause() }
     }
 
-    /// The picture, as large as the screen leaves it: the timeline below plays and scrubs it, so it has no controls of
+    /// The picture, as large as the screen leaves it, in the timeline's own shape (the page around it, so a portrait
+    /// frame reads as portrait: the owner, 2026-12-16): the timeline below plays and scrubs it, so it has no controls of
     /// its own; a tap plays or pauses.
     private var viewer: some View {
         PlayerLayerView(player: model.player)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .aspectRatio(CGFloat(max(model.project.width, 1)) / CGFloat(max(model.project.height, 1)), contentMode: .fit)
             .background(Color.black, in: RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous))
             .clipShape(RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous))
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .contentShape(Rectangle())
             .onTapGesture { if !model.project.items.isEmpty { model.togglePlay() } }
             .accessibilityElement()

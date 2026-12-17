@@ -136,9 +136,12 @@ edited on. The sounds apart (`audio`, `sound_apart`, below) the server reads and
 ## The timeline's page (the owner's layout, 2026-12-16)
 
 The page never scrolls (`VideoEditor.swift`, `TimelineTracks.swift`). From the top:
-- **The picture**, with no controls of its own: a tap plays or pauses.
+- **The picture**, in the timeline's own shape (the page around it, so portrait reads as portrait), with no
+  controls of its own: a tap plays or pauses.
 - **Undo, redo, the time, Play, History and Export.** History is the photo editor's tree (`TimelineHistory.swift` on
-  `VersionTreeList`), each version named by what changed.
+  `VersionTreeList`), each version named by what changed. Its first version is the timeline as it was made (its name,
+  frame and settings, nothing in it), so opening it brings back that frame and adds no step; a tree begun from the
+  blank timeline, before 2026-12-16, is given that start when read (the owner's report, 2026-12-16).
 - **The tools:** + (your clips, Photos, Files), Edit clip (the chosen clip's own edit: its grade, sound, steadying),
   then, for the chosen clip, cut at the playhead, separate its sound, remove.
 - **The timeline:**

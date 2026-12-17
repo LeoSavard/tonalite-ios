@@ -42,3 +42,30 @@ import Testing
     u.name = "Walk, cut"
     #expect(TimelineStep.summary(from: q, to: u) == "Clip 2's sound separated · Renamed “Walk, cut”")
 }
+
+/// The owner, 2026-12-16: opening a timeline's first version added a "Renamed" step and brought back the default
+/// frame, because the tree began from the blank timeline. Its original is now the timeline as it was made.
+@Test func aTimelinesFirstVersionIsItselfEmptyAndOpeningItAddsNoStep() {
+    var made = Project(id: "p1", name: "First edit")
+    (made.width, made.height) = (2160, 3840)
+    var tree = VersionTree<Project>(original: made)
+    var p = made
+    p.add(key: "a", duration: 10)
+    tree.commit(p, base: tree.head, checkpoint: true, session: "s")
+    #expect(TimelineStep.summary(from: tree.node(tree.headNode.parent!)!.recipe, to: p) == "Clip added")
+    // Opening the original gives the portrait timeline back, and keeping it is no new version.
+    let opened = tree.checkout(VersionTree<Project>.original)
+    #expect(opened == made)
+    #expect(tree.commit(made, base: tree.head, checkpoint: true, session: "s") == .unchanged)
+    #expect(tree.nodes.count == 2)
+
+    // A tree begun from the blank timeline is given its start; the step that only named it goes.
+    var old = VersionTree<Project>()
+    old.commit(made, base: old.head, checkpoint: true, session: "s")
+    old.commit(p, base: old.head, checkpoint: true, session: "t")
+    #expect(old.nodes.count == 3)
+    old.replaceOriginal(made)
+    #expect(old.nodes.count == 2)
+    #expect(old.headNode.recipe == p)
+    #expect(old.headNode.parent == VersionTree<Project>.original)
+}
