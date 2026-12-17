@@ -93,22 +93,41 @@ public final class GradeInstruction: NSObject, AVVideoCompositionInstructionProt
     public var gap: Bool { layers.isEmpty }
 }
 
-/// The stills overlays show, read once each (an HDR photo's gain map applied, so it stays HDR), the right way up.
+/// The stills overlays show, read once each for a headroom, the right way up: an HDR photo's gain map applied for the
+/// timeline's headroom (HLG's 4.93 ×), by Apple's own weighting, so its brightest point lands at the timeline's peak
+/// rather than past it, as your server renders it (its answer, 2026-12-17); a gain map Apple's reader doesn't hand
+/// over (Ultra HDR, ISO 21496-1) expanded whole and its tones brought into the headroom.
 final class Pictures: @unchecked Sendable {
     static let shared = Pictures()
     private let lock = NSLock()
-    private var read: [URL: CIImage] = [:]
+    private struct Key: Hashable {
+        let url: URL
+        let headroom: Double
+    }
+    private var read: [Key: CIImage] = [:]
 
-    func image(_ url: URL) -> CIImage? {
+    func image(_ url: URL, headroom: Double) -> CIImage? {
         lock.withLock {
-            if let i = read[url] { return i }
-            var options: [CIImageOption: Any] = [.applyOrientationProperty: true]
-            if #available(iOS 18, macOS 15, *) { options[.expandToHDR] = true }
-            guard let i = CIImage(contentsOf: url, options: options) else { return nil }
+            let key = Key(url: url, headroom: headroom)
+            if let i = read[key] { return i }
+            guard let i = Self.load(url, headroom: headroom) else { return nil }
             if read.count > 16 { read.removeAll() }
-            read[url] = i
+            read[key] = i
             return i
         }
+    }
+
+    private static func load(_ url: URL, headroom: Double) -> CIImage? {
+        let upright: [CIImageOption: Any] = [.applyOrientationProperty: true]
+        guard let base = CIImage(contentsOf: url, options: upright) else { return nil }
+        guard headroom > 1, #available(iOS 18, macOS 15, *) else { return base }
+        if let gain = CIImage(contentsOf: url, options: [.auxiliaryHDRGainMap: true, .applyOrientationProperty: true]) {
+            return base.applyingGainMap(gain, headroom: Float(headroom))
+        }
+        guard let hdr = CIImage(contentsOf: url, options: [.expandToHDR: true, .applyOrientationProperty: true]) else { return base }
+        guard hdr.contentHeadroom > Float(headroom) else { return hdr }
+        return hdr.applyingFilter("CIToneMapHeadroom", parameters: [
+            "inputSourceHeadroom": hdr.contentHeadroom, "inputTargetHeadroom": Float(headroom)])
     }
 }
 
@@ -467,7 +486,7 @@ public final class GradeCompositor: NSObject, AVVideoCompositing, @unchecked Sen
                     } else if let track = layer.track {
                         guard let frame = request.sourceFrame(byTrackID: track) else { continue }
                         image = CIImage(cvPixelBuffer: frame)
-                    } else if let url = layer.picture, let still = Pictures.shared.image(url) {
+                    } else if let url = layer.picture, let still = Pictures.shared.image(url, headroom: instruction.colour.headroom) {
                         image = still
                     } else {
                         continue
