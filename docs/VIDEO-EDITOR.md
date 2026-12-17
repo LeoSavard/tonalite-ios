@@ -234,7 +234,10 @@ clips move, as a sound apart does.
 - **History** names "Overlay added", "Overlay moved", "Overlay trimmed", "Overlay placed", "Overlay's opacity".
 - **Your server** keeps the field (proposed to it 2026-12-16); its export doesn't compose overlays yet, so Export on
   your server refuses a timeline with overlays, saying to export it on this iPhone. A video overlay's clip goes by the
-  server's key where it has one; a picture keeps the phone's key (the server keeps no pictures yet).
+  server's key where it has one. A picture's key is its content key (Server's `ClipKey`, a clip's function; the
+  server's review, 2026-12-16), the file named by it in Documents/Pictures, its place in `from.path`; a timeline's
+  missing pictures go as the imported videos do, take `imported` under the day each was taken, by their own names,
+  Immich asked first where footage goes there (the owner, 2026-12-16).
 
 ## Shared with your server (2026-12-16)
 

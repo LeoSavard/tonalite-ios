@@ -119,8 +119,15 @@ final class ImportedFootage {
         }
         for key in keys where Self.isImported(key) {
             guard let url = Self.file(key), await queue.entry(key) == nil else { continue }
-            let picture = key.hasPrefix(VideoLibrary.picturesFolder + "/")
-            await queue.add(key: key, day: picture ? Self.pictureDay(of: url) : await Self.day(of: url))
+            // A picture goes as an imported video does (the owner, 2026-12-16), under its own name.
+            if key.hasPrefix(VideoLibrary.picturesFolder + "/") {
+                let stem = (key as NSString).lastPathComponent
+                let contentKey = (stem as NSString).deletingPathExtension
+                let name = VideoLibrary.shared.pictureNames[contentKey].map { $0 + "." + (stem as NSString).pathExtension } ?? stem
+                await queue.add(key: key, day: Self.pictureDay(of: url), name: name)
+            } else {
+                await queue.add(key: key, day: await Self.day(of: url))
+            }
         }
         await readMarks()
         if asked { await run(asked: true) } else { await sendIfAllowed() }

@@ -76,8 +76,8 @@ public actor ImportedQueue {
         public var isOnServer: Bool { held != nil }
         /// What the server files it as.
         public var take: FootageTake { FootageTake(take: takeName, day: day, files: [name]) }
-        /// A picture's (kept under `Pictures/`) goes as take `pictures`, a video's as `imported`.
-        public var takeName: String { key.hasPrefix("Pictures/") ? FootageTake.pictures : FootageTake.imported }
+        /// A video's and a picture's alike (the owner, 2026-12-16: pictures filed as the imports are).
+        public var takeName: String { FootageTake.imported }
     }
 
     /// What the queue is doing, for a screen.
@@ -107,15 +107,16 @@ public actor ImportedQueue {
         FootagePath.cleaned((key as NSString).lastPathComponent)
     }
 
-    /// Adds the video at `key`, made on `day`, unless it is queued already or isn't there. True when added. A video
+    /// Adds the video (or picture) at `key`, made on `day`, under `name` on the server (else its file's), unless it is
+    /// queued already or isn't there. True when added. A video
     /// freed from the phone whose name is taken again by another brought in since is queued afresh.
     @discardableResult
-    public func add(key: String, day: String) -> Bool {
+    public func add(key: String, day: String, name: String? = nil) -> Bool {
         let url = root.appendingPathComponent(key)
         guard FootagePath.isDay(day), FileManager.default.fileExists(atPath: url.path) else { return false }
         if entries.contains(where: { $0.key == key && $0.freed }) { entries.removeAll { $0.key == key } }
         guard !entries.contains(where: { $0.key == key }) else { return false }
-        entries.append(Entry(key: key, day: day, name: Self.name(forKey: key), size: Self.size(of: url)))
+        entries.append(Entry(key: key, day: day, name: name.map { FootagePath.cleaned($0) } ?? Self.name(forKey: key), size: Self.size(of: url)))
         save()
         return true
     }

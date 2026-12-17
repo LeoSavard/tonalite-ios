@@ -651,9 +651,8 @@ extension Requests {
     }
 }
 
-/// A picture laid over a timeline goes as take `pictures` (the server's answer, 2026-12-16); a video as `imported`.
-@Test func aPictureGoesAsTakePictures() {
+/// A picture laid over a timeline goes as an imported video does, take `imported` (the owner, 2026-12-16).
+@Test func aPictureGoesAsAnImport() {
     let picture = ImportedQueue.Entry(key: "Pictures/0123456789abcdef0123456789abcdef01234567.heic", day: "2026-12-16", name: "p.heic", size: 1)
-    let video = ImportedQueue.Entry(key: "Videos/IMG_1.mov", day: "2026-12-16", name: "IMG_1.mov", size: 1)
-    #expect(picture.take.take == "pictures" && video.take.take == "imported")
+    #expect(picture.take.take == "imported")
 }
