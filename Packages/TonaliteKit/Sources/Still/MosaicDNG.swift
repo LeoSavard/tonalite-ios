@@ -92,9 +92,17 @@ public struct MosaicDNG: Sendable {
         }
 
         let preview = previewPixels()
-        var raw = Data(capacity: sensels.count * 2)
-        sensels.withUnsafeBufferPointer { p in
-            for v in p { raw.append(UInt8(v & 0xFF)); raw.append(UInt8(v >> 8)) }
+        // The sensels' bytes, the low one first, written in place: appended a byte at a time (Foundation's call for
+        // each), a frame of 12.8 million sensels took seconds, and a burst has eight.
+        var raw = Data(count: sensels.count * 2)
+        raw.withUnsafeMutableBytes { bytes in
+            let out = bytes.bindMemory(to: UInt8.self)
+            sensels.withUnsafeBufferPointer { p in
+                for i in 0..<p.count {
+                    out[2 * i] = UInt8(truncatingIfNeeded: p[i])
+                    out[2 * i + 1] = UInt8(truncatingIfNeeded: p[i] >> 8)
+                }
+            }
         }
         // DNG allows no holes in a depth map: where nothing was measured, an estimate (DepthRegister.swift). 0 is then
         // DepthNear, the nearest depth, and 65535 DepthFar, the farthest.
