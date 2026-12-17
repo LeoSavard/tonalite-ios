@@ -46,7 +46,9 @@ let package = Package(
         .target(name: "Develop", dependencies: ["ColorScience"]),
         .target(name: "Masks", dependencies: ["ColorScience", "Develop"]),
         .target(name: "Decode", dependencies: ["Render", "Develop", "ColorScience"]),
-        .target(name: "Export", dependencies: ["Decode", "Render", "Develop", "ColorScience", "Match", "Cut"]),
+        // Its fonts: Inter Display for titles, under the SIL Open Font License 1.1 (CLAUDE.md's font exception).
+        .target(name: "Export", dependencies: ["Decode", "Render", "Develop", "ColorScience", "Match", "Cut"],
+                resources: [.copy("Fonts")]),
         .target(name: "Library"),
         .target(name: "History", dependencies: ["Develop", "ColorScience", "Cut"]),
         .target(name: "Match", dependencies: ["Develop", "ColorScience"]),

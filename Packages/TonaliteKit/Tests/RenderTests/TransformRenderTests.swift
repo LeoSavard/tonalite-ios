@@ -36,3 +36,15 @@ import Testing
     #expect(green(48, 44) < 20, "below it")
 }
 #endif
+
+#if canImport(CoreText)
+import CoreText
+
+/// Titles are drawn in Inter Display, the package's own files (the owner, 2026-12-17: one open font on every device).
+@Test func titlesAreDrawnInInterDisplay() {
+    let regular = CTFontCopyFamilyName(TitleRenderer.font(bold: false, size: 40)) as String
+    let bold = CTFontCopyPostScriptName(TitleRenderer.font(bold: true, size: 40)) as String
+    #expect(regular == "Inter Display", "the font: \(regular)")
+    #expect(bold == "InterDisplay-Bold", "the bold face: \(bold)")
+}
+#endif

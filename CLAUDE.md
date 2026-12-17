@@ -27,6 +27,8 @@ sheet for a download). The look follows Tonalité's style guide (its docs/STYLE.
 - Third-party code only under MIT, Apache-2.0, BSD (2/3-clause), ISC, Zlib or CC0. Nothing copyleft (GPL, LGPL,
   AGPL, MPL, CDDL, EPL), nothing "non-commercial", nothing with a custom or unclear licence. When in doubt, write it
   ourselves. Every addition goes in NOTICE.
+- Fonts are the one exception: a font file may be under the SIL Open Font License 1.1 (the owner, 2026-12-17), which
+  covers only the font, never the app's code; unchanged, its licence text beside it and a line in NOTICE.
 - Model weights count as dependencies: only weights whose own licence is explicitly permissive (check the weights,
   not just the code), or models we train ourselves on data we may use.
 - Never copy, translate or closely paraphrase code from LibRaw, darktable, RawTherapee, or any copyleft project.

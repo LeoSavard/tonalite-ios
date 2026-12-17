@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
-// A title's picture (Cut/Title.swift; the owner, 2026-12-16): its words drawn by Core Text in the frame's own pixels,
+// A title's picture (Cut/Title.swift; the owner, 2026-12-16): its words drawn by Core Text in the frame's own pixels, in
+// Inter Display (the owner, 2026-12-17: one open font on every device; the server draws with the same files, OFL-1.1),
 // its text as high as its size says of the frame's height, at most nine tenths of the frame wide, a dark box behind
 // where it has one; drawn once for each look and frame size, then laid over the storyline by the compositor at its own
 // size (Transform's `natural`). White is the picture's white, reference white in an HDR timeline, as a photo's is.
@@ -22,11 +23,29 @@ public final class TitleRenderer: @unchecked Sendable {
         let height: Int
     }
 
+    /// Inter Display's two faces, read once from the package's own files. (A font descriptor is immutable, safe to
+    /// share between threads.)
+    nonisolated(unsafe) private static let faces: (regular: CTFontDescriptor?, bold: CTFontDescriptor?) = {
+        func face(_ name: String) -> CTFontDescriptor? {
+            guard let url = Bundle.module.url(forResource: name, withExtension: "ttf", subdirectory: "Fonts"),
+                  let data = try? Data(contentsOf: url) else { return nil }
+            return CTFontManagerCreateFontDescriptorFromData(data as CFData)
+        }
+        return (face("InterDisplay-Regular"), face("InterDisplay-Bold"))
+    }()
+
+    /// Inter Display at `size` points, bold or regular; the system's font where the file can't be read.
+    public static func font(bold: Bool, size: CGFloat) -> CTFont {
+        if let face = bold ? faces.bold : faces.regular { return CTFontCreateWithFontDescriptor(face, size, nil) }
+        let system = CTFontCreateUIFontForLanguage(.system, size, nil) ?? CTFontCreateWithName("Helvetica" as CFString, size, nil)
+        guard bold else { return system }
+        return CTFontCreateCopyWithSymbolicTraits(system, size, nil, .traitBold, .traitBold) ?? system
+    }
+
     /// The words laid out for a frame of `frame`: the text, its size, and the room around it.
     private static func layout(_ t: Project.Title, frame: CGSize) -> (framesetter: CTFramesetter, text: CGSize, pad: CGFloat) {
         let points = max(CGFloat(t.size) * frame.height, 4)
-        var font = CTFontCreateUIFontForLanguage(.system, points, nil) ?? CTFontCreateWithName("Helvetica" as CFString, points, nil)
-        if t.bold, let bold = CTFontCreateCopyWithSymbolicTraits(font, points, nil, .traitBold, .traitBold) { font = bold }
+        let font = font(bold: t.bold, size: points)
         var alignment: CTTextAlignment = switch t.align {
         case .leading: .left
         case .centre: .center

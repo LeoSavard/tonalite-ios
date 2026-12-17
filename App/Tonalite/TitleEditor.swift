@@ -73,8 +73,13 @@ struct TitleEditor: View {
     }
 
     /// Another style: its size, box, weight and alignment, the words kept (a preset's own words replace only its
-    /// placeholder).
+    /// placeholder), and its place where the title wasn't moved.
     private func restyle(_ style: Project.Title.Style) {
+        // Not moved since its style placed it: the new style's place too (a lower third at the lower left).
+        let target = VideoModel.Selection.overlay(index)
+        if model.transform(of: target) == Project.Title.preset(title.style).place {
+            model.setTransform(Project.Title.preset(style).place, for: target)
+        }
         let preset = Project.Title.preset(style).title
         let placeholder = Project.Title.Style.allCases.contains { Project.Title.preset($0).title.text == title.text }
         var t = preset

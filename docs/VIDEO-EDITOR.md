@@ -295,6 +295,8 @@ timeline, on the viewer and in the export alike (`Encoding.sdrAsOnSDR`, saved as
   text's height as a fraction of the frame's; `colour` `#rrggbb`; `box` a dark box behind (black at 55 %). Each style
   comes with its words, size and place (a lower third at the lower left, a caption low in the middle, a centred title
   and plain text in the middle). These looks are a start: colour and tone are the owner's call by eye.
+- **The font.** Inter Display, Regular and Bold (OFL-1.1, the files your server draws with; the owner, 2026-12-17:
+  one open font on every device, the licence rule's font exception), from the package's own resources.
 - **The picture.** Drawn by Core Text in the frame's own pixels (Export's `TitleRenderer`, once for each look and
   frame size), at most nine tenths of the frame wide, and placed by its transform at its own size, not fitted to the
   frame (`Transform.matrix`'s `natural`), so the preview and the export agree. White is reference white in an HDR
