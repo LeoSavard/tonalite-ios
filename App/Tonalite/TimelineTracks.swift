@@ -365,7 +365,7 @@ struct TimelineTracks: View {
         let w = max(CGFloat(o.duration) * pps, 6)
         let clip = o.kind == .video ? library.clip(o.key) : nil
         let picture = o.kind == .picture ? library.pictures[o.key] : nil
-        let name = clip?.name ?? picture.map { $0.deletingPathExtension().lastPathComponent } ?? Self.elsewhere(o.from)
+        let name = clip?.name ?? (picture != nil ? library.pictureNames[o.key] ?? o.from?.name ?? "A picture" : nil) ?? Self.elsewhere(o.from)
         let edited = o.kind == .video && !library.edit(o.key).isEmpty
         return block(target, width: w, height: Self.lane, x: CGFloat(o.atS) * pps) {
             ZStack(alignment: .topLeading) {

@@ -14,6 +14,7 @@
 import AVFoundation
 import Cut
 import Foundation
+import ImageIO
 import Server
 import UIKit
 
@@ -41,7 +42,30 @@ final class ImportedFootage {
     }
 
     /// A video brought in from Photos or Files (VideoLibrary keeps them under Documents/Videos).
-    nonisolated static func isImported(_ key: String) -> Bool { key.hasPrefix(VideoLibrary.importedFolder + "/") }
+    nonisolated static func isImported(_ key: String) -> Bool {
+        key.hasPrefix(VideoLibrary.importedFolder + "/") || key.hasPrefix(VideoLibrary.picturesFolder + "/")
+    }
+
+    /// The file a queued key names: a video brought in, or a picture laid over a timeline (its path from Documents).
+    static func file(_ key: String) -> URL? {
+        if let url = VideoLibrary.shared.clips[key] { return url }
+        guard key.hasPrefix(VideoLibrary.picturesFolder + "/") else { return nil }
+        let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent(key)
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+    }
+
+    /// The day a picture was taken (its own date), else its file's.
+    nonisolated static func pictureDay(of url: URL) -> String {
+        if let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+           let p = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+           let exif = p[kCGImagePropertyExifDictionary] as? [CFString: Any],
+           let taken = exif[kCGImagePropertyExifDateTimeOriginal] as? String, taken.count >= 10 {
+            let day = taken.prefix(10).replacingOccurrences(of: ":", with: "-")
+            if FootagePath.isDay(day) { return day }
+        }
+        let v = try? url.resourceValues(forKeys: [.creationDateKey, .contentModificationDateKey])
+        return FootagePath.day(of: v?.creationDate ?? v?.contentModificationDate ?? Date())
+    }
 
     func readMarks() async {
         marks = await queue.marks()
@@ -93,10 +117,10 @@ final class ImportedFootage {
             if asked { notice = "Pair a server first: Settings → Your server." }
             return
         }
-        let library = VideoLibrary.shared
         for key in keys where Self.isImported(key) {
-            guard let url = library.clips[key], await queue.entry(key) == nil else { continue }
-            await queue.add(key: key, day: await Self.day(of: url))
+            guard let url = Self.file(key), await queue.entry(key) == nil else { continue }
+            let picture = key.hasPrefix(VideoLibrary.picturesFolder + "/")
+            await queue.add(key: key, day: picture ? Self.pictureDay(of: url) : await Self.day(of: url))
         }
         await readMarks()
         if asked { await run(asked: true) } else { await sendIfAllowed() }
@@ -126,8 +150,7 @@ final class ImportedFootage {
             return
         }
         // A video deleted since it was queued, and not on the server: nothing to send.
-        let library = VideoLibrary.shared
-        for e in await queue.entries where !e.isOnServer && library.clips[e.key] == nil {
+        for e in await queue.entries where !e.isOnServer && Self.file(e.key) == nil {
             await queue.remove(key: e.key)
         }
         sending = true

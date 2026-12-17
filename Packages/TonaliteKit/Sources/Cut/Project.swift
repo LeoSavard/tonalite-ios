@@ -107,6 +107,8 @@ public struct Project: Codable, Equatable, Sendable {
         public var device: String
         public var name: String
         public var take: TakeRef?
+        /// Where the device keeps it, for a picture (`Pictures/<key>.heic`; the server's answer, 2026-12-16).
+        public var path: String?
 
         public struct TakeRef: Codable, Equatable, Sendable {
             /// `yyyy-mm-dd`, as the server files the take.
@@ -119,7 +121,9 @@ public struct Project: Codable, Equatable, Sendable {
             public init(day: String, take: String, size: String) { (self.day, self.take, self.size) = (day, take, size) }
         }
 
-        public init(device: String, name: String, take: TakeRef? = nil) { (self.device, self.name, self.take) = (device, name, take) }
+        public init(device: String, name: String, take: TakeRef? = nil, path: String? = nil) {
+            (self.device, self.name, self.take, self.path) = (device, name, take, path)
+        }
     }
 
     /// A clip's sound on the timeline by itself: cut by its in and out in seconds of the clip, from `atS` seconds of

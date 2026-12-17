@@ -366,7 +366,9 @@ final class TimelineSync {
         }
         if !toSend.isEmpty { await takes.send(toSend, asked: false) }
         let videos = missingHere.filter { ImportedFootage.isImported($0) && library.clips[$0] != nil && !imported.onServer($0) }
-        if !videos.isEmpty { await imported.send(videos.sorted(), asked: false) }
+        // The pictures laid over it, by their files (take `pictures`).
+        let pictures = missingHere.compactMap { library.picturePath($0) }.filter { !imported.onServer($0) }
+        if !videos.isEmpty || !pictures.isEmpty { await imported.send((videos + pictures).sorted(), asked: false) }
     }
 
     /// What is missing from timeline `id` on the server, each with where it is and what gets it there.
@@ -376,6 +378,13 @@ final class TimelineSync {
         let library = VideoLibrary.shared
         var seen = Set<String>()
         var out: [(String, String)] = []
+        for o in p.overlays where o.kind == .picture && missing.contains(o.key) && seen.insert(o.key).inserted {
+            if library.pictures[o.key] != nil {
+                out.append((library.pictureNames[o.key] ?? "A picture", "On this iPhone: it sends it on its own when your network rules allow."))
+            } else {
+                out.append((o.from?.name ?? "A picture", "On \(o.from?.device ?? "another device"): open Tonalité there. It sends the picture on its own when its network rules allow."))
+            }
+        }
         for (key, from) in p.items.map({ ($0.key, $0.from) }) + p.sounds.map({ ($0.key, $0.from) })
             + p.overlays.filter({ $0.kind == .video }).map({ ($0.key, $0.from) }) {
             guard seen.insert(key).inserted else { continue }
@@ -485,6 +494,8 @@ final class TimelineSync {
         for key in Set(p.items.map(\.key) + p.sounds.map(\.key) + p.overlays.filter { $0.kind == .video }.map(\.key)) {
             if let k = await serverKey(key) ?? known[key] { out[key] = k }
         }
+        // A picture's key is its content key: the server's own.
+        for o in p.overlays where o.kind == .picture { out[o.key] = o.key }
         return out
     }
 

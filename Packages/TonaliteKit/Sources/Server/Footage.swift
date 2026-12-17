@@ -88,6 +88,9 @@ public struct FootageTake: Codable, Equatable, Sendable {
     /// in Immich"): with Immich, the server hands it to the person's Immich; without, it is filed in the videos folder
     /// under its day, in `imported/`.
     public static let imported = "imported"
+    /// The take a picture laid over a timeline goes as (the server's answer, 2026-12-16): filed under its day in
+    /// `pictures/`, or handed to Immich as an imported video is.
+    public static let pictures = "pictures"
 
     /// The capture stage's files, in the order they are sent: the layout first, so the server can tell what is coming,
     /// then the mosaic, then what the editor needs beside it. The phone's own develop (`developed*.mov`), the reference

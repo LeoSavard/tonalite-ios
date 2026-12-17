@@ -75,7 +75,9 @@ public actor ImportedQueue {
 
         public var isOnServer: Bool { held != nil }
         /// What the server files it as.
-        public var take: FootageTake { FootageTake(take: FootageTake.imported, day: day, files: [name]) }
+        public var take: FootageTake { FootageTake(take: takeName, day: day, files: [name]) }
+        /// A picture's (kept under `Pictures/`) goes as take `pictures`, a video's as `imported`.
+        public var takeName: String { key.hasPrefix("Pictures/") ? FootageTake.pictures : FootageTake.imported }
     }
 
     /// What the queue is doing, for a screen.
@@ -246,9 +248,9 @@ public actor ImportedQueue {
         }
         // Filed in the videos folder: found in the day's listing at its size.
         progress?(Progress(key: key, sent: size, size: size, doing: "checking"))
-        let listed = try await client.footageOnServer(server: server, token: token, day: e.day, take: FootageTake.imported)
+        let listed = try await client.footageOnServer(server: server, token: token, day: e.day, take: e.takeName)
         if listed.size(of: e.name) == size {
-            e.held = .filed(path: standing.path ?? FootagePath.defaultPath(day: e.day, take: FootageTake.imported, name: e.name))
+            e.held = .filed(path: standing.path ?? FootagePath.defaultPath(day: e.day, take: e.takeName, name: e.name))
         } else {
             (e.upload, e.sent) = (nil, 0)
             e.problem = "Your server’s copy differs; it will be sent again."
@@ -296,9 +298,9 @@ public actor ImportedQueue {
             } else if standing.done {
                 // Filed rather than handed over (Immich turned off since): found in the day's listing.
                 e.handing = false
-                let listed = try await client.footageOnServer(server: server, token: token, day: e.day, take: FootageTake.imported)
+                let listed = try await client.footageOnServer(server: server, token: token, day: e.day, take: e.takeName)
                 if listed.size(of: e.name) == e.size {
-                    e.held = .filed(path: standing.path ?? FootagePath.defaultPath(day: e.day, take: FootageTake.imported, name: e.name))
+                    e.held = .filed(path: standing.path ?? FootagePath.defaultPath(day: e.day, take: e.takeName, name: e.name))
                 }
             }
             put(e)

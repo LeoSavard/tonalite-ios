@@ -650,7 +650,9 @@ final class VideoModel {
         guard !ServerClips.isServer(key) else { return nil }
         let library = VideoLibrary.shared
         let device = YourServer.shared.pairing?.name ?? UIDevice.current.name
-        if library.pictures[key] != nil { return Project.Source(device: device, name: (key as NSString).lastPathComponent) }
+        if library.pictures[key] != nil {
+            return Project.Source(device: device, name: library.pictureNames[key] ?? "A picture", path: library.picturePath(key))
+        }
         guard let clip = library.clip(key) else { return nil }
         var take: Project.Source.TakeRef?
         if let t = TimelineOnServer.take(of: clip.url) {

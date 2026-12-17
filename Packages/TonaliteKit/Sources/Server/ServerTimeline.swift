@@ -55,8 +55,8 @@ public enum ServerTimeline {
                 return .object(o)
             })
         }
-        // An overlay's video by the server's key where it has one; a picture (the server keeps no pictures yet) and a
-        // video it hasn't got by the phone's, for the server to list as missing.
+        // An overlay's video by the server's key where it has one, else the phone's, for the server to list as missing;
+        // a picture by its content key, which every device and the server share.
         if case .array(let overlays) = top["overlays"] {
             top["overlays"] = .array(overlays.enumerated().map { k, v in
                 guard case .object(var o) = v, p.overlays.indices.contains(k) else { return v }

@@ -133,22 +133,60 @@ final class VideoLibrary {
 
     // MARK: Pictures, for overlays (the owner, 2026-12-16: "overlaying videos, text, images")
 
-    /// Where the pictures brought in for overlays are kept (Documents/Pictures); a picture's key is its path from
-    /// Documents, as a clip's is.
-    static let picturesFolder = "Pictures"
-    private(set) var pictureKeys: [String] = []
+    /// Where the pictures brought in for overlays are kept (Documents/Pictures), each named by its key: its content
+    /// key, the function a clip's is (Server's `ClipKey`; the server's answer, 2026-12-16), so every device and the
+    /// server name a picture alike. Their names as the person knows them in `names.json` beside them.
+    nonisolated static let picturesFolder = "Pictures"
+    private(set) var pictureFiles: [String: String] = [:]
+    private(set) var pictureNames: [String: String] = [:]
     var pictures: [String: URL] {
-        Dictionary(uniqueKeysWithValues: pictureKeys.map { ($0, documents.appendingPathComponent($0)) })
+        let folder = documents.appendingPathComponent(Self.picturesFolder, isDirectory: true)
+        return pictureFiles.mapValues { folder.appendingPathComponent($0) }
+    }
+    private var pictureNamesURL: URL {
+        documents.appendingPathComponent(Self.picturesFolder, isDirectory: true).appendingPathComponent("names.json")
     }
 
+    /// The pictures on this iPhone, by key; one not yet named by its key (before 2026-12-16) renamed so, and the
+    /// overlays that named it by its path given its key.
     func scanPictures() {
         let folder = documents.appendingPathComponent(Self.picturesFolder, isDirectory: true)
         let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
-        pictureKeys = names.filter { !$0.hasPrefix(".") }.sorted().map { Self.picturesFolder + "/" + $0 }
+        pictureNames = (try? JSONDecoder().decode([String: String].self, from: Data(contentsOf: pictureNamesURL))) ?? [:]
+        var files: [String: String] = [:]
+        var renamed: [String: String] = [:]
+        for name in names where !name.hasPrefix(".") && name != "names.json" {
+            let stem = (name as NSString).deletingPathExtension
+            if ClipKey.isKey(stem) {
+                files[stem] = name
+                continue
+            }
+            let url = folder.appendingPathComponent(name)
+            guard let key = try? ClipKey.of(file: url) else { continue }
+            let to = key + "." + (name as NSString).pathExtension
+            if (try? FileManager.default.moveItem(at: url, to: folder.appendingPathComponent(to))) != nil
+                || FileManager.default.fileExists(atPath: folder.appendingPathComponent(to).path) {
+                files[key] = to
+                renamed[Self.picturesFolder + "/" + name] = key
+                pictureNames[key] = pictureNames[key] ?? stem
+            }
+        }
+        pictureFiles = files
+        if !renamed.isEmpty {
+            keepPictureNames()
+            for var p in projects where p.overlays.contains(where: { renamed[$0.key] != nil }) {
+                for k in p.overlays.indices { if let key = renamed[p.overlays[k].key] { p.overlays[k].key = key } }
+                save(p)
+            }
+        }
     }
 
-    /// Pictures chosen in Photos, as Photos holds them now (with their edits), kept in Documents/Pictures; their
-    /// keys, in order.
+    private func keepPictureNames() {
+        try? JSONEncoder().encode(pictureNames).write(to: pictureNamesURL, options: .atomic)
+    }
+
+    /// Pictures chosen in Photos, as Photos holds them now (with their edits), kept in Documents/Pictures under their
+    /// keys; their keys, in order.
     func bringInPictures(_ items: [PhotosPickerItem]) async -> [String] {
         importing += items.count
         defer { importing -= items.count }
@@ -161,16 +199,29 @@ final class VideoLibrary {
             do {
                 guard let data = try await item.loadTransferable(type: Data.self) else { continue }
                 let ext = item.supportedContentTypes.first?.preferredFilenameExtension ?? "heic"
-                let name = "picture-\(f.string(from: Date()))-\(n + 1).\(ext)"
-                try data.write(to: folder.appendingPathComponent(name), options: .atomic)
-                keys.append(Self.picturesFolder + "/" + name)
+                let name = "picture-\(f.string(from: Date()))-\(n + 1)"
+                let incoming = folder.appendingPathComponent(".\(name).\(ext)")
+                try data.write(to: incoming, options: .atomic)
+                let key = try await Task.detached(priority: .userInitiated) { try ClipKey.of(file: incoming) }.value
+                let target = folder.appendingPathComponent("\(key).\(ext)")
+                if FileManager.default.fileExists(atPath: target.path) {
+                    try? FileManager.default.removeItem(at: incoming)
+                } else {
+                    try FileManager.default.moveItem(at: incoming, to: target)
+                }
+                pictureNames[key] = pictureNames[key] ?? name
+                keys.append(key)
             } catch {
                 problem = "A picture couldn't be brought in: \(error.localizedDescription)"
             }
         }
+        keepPictureNames()
         scanPictures()
         return keys
     }
+
+    /// A picture's path from Documents (the send queue's key), by its key.
+    func picturePath(_ key: String) -> String? { pictureFiles[key].map { Self.picturesFolder + "/" + $0 } }
 
     /// A picture's size, the right way up, read from its file's header.
     nonisolated static func pictureSize(_ url: URL) -> CGSize? {
