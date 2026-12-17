@@ -28,6 +28,7 @@ extension Project: HistoryDocument {
                 if x.inS != y.inS || x.outS != y.outS { out.insert("cut.\(i)") }
                 if x.soundApart != y.soundApart { out.insert("apart.\(i)") }
                 if x.grade != y.grade || x.from != y.from { out.insert("item.\(i)") }
+                if x.transform != y.transform { out.insert("transform.\(i)") }
             }
         }
         if a.sounds.count != b.sounds.count || a.sounds.map(\.key) != b.sounds.map(\.key) {
@@ -60,6 +61,14 @@ public enum TimelineStep {
         } else {
             let trimmed = zip(a.items, b.items).enumerated().filter { $1.0.inS != $1.1.inS || $1.0.outS != $1.1.outS }.map(\.offset)
             if trimmed.count == 1 { parts.append("Clip \(trimmed[0] + 1) trimmed") } else if trimmed.count > 1 { parts.append("Clips trimmed") }
+            let framed = zip(a.items, b.items).enumerated().filter { $1.0.transform != $1.1.transform }.map(\.offset)
+            if framed.count == 1 {
+                let (x, y) = (a.items[framed[0]].transform ?? .init(), b.items[framed[0]].transform ?? .init())
+                let what = y.isIdentity ? "reset in the frame" : x.crop != y.crop && x.scale == y.scale && x.x == y.x && x.y == y.y && x.rotation == y.rotation ? "cropped" : "placed"
+                parts.append("Clip \(framed[0] + 1) \(what)")
+            } else if framed.count > 1 {
+                parts.append("Clips placed")
+            }
             for (i, (x, y)) in zip(a.items, b.items).enumerated() where x.soundApart != y.soundApart {
                 parts.append(y.soundApart ? "Clip \(i + 1)'s sound separated" : "Clip \(i + 1)'s sound brought back")
             }

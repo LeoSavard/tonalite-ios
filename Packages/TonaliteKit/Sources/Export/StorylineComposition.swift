@@ -38,9 +38,11 @@ public struct StorylineComposition {
     /// frame (for the screen). `turns`: quarter turns clockwise for a clip whose file doesn't say them itself (your
     /// server's proxy of a clip, stored on its side, and the turn its edit there gives it), on top of the file's own.
     /// `gaps`: a clip not in `clips` (a shared timeline's, not on this device) is black and silent for its length, for a
-    /// preview; otherwise (an export) it is a failure naming it.
+    /// preview; otherwise (an export) it is a failure naming it. `live`: the viewer's transforms being dragged, read in
+    /// place of the items' own.
     public static func make(_ project: Project, clips: [String: URL], edits: [String: ClipEdit] = [:],
-                            turns: [String: Int] = [:], scale: Double = 1, gaps: Bool = false) async throws -> StorylineComposition {
+                            turns: [String: Int] = [:], scale: Double = 1, gaps: Bool = false,
+                            live: LiveTransforms? = nil) async throws -> StorylineComposition {
         guard !project.items.isEmpty else { throw Failure.empty }
         let composition = AVMutableComposition()
         guard let video = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid),
@@ -94,7 +96,8 @@ public struct StorylineComposition {
             instructions.append(GradeInstruction(timeRange: CMTimeRange(start: cursor, duration: range.duration),
                                                  track: video.trackID, recipe: edit.grade ?? item.grade, transform: turn,
                                                  steady: edit.steady, clipStart: item.inS,
-                                                 colour: project.encoding.colour, fill: project.encoding.fill))
+                                                 colour: project.encoding.colour, fill: project.encoding.fill,
+                                                 item: item.id, placement: item.transform, live: live))
             cursor = cursor + range.duration
         }
         // No clip with sound: no sound track, rather than one of silence alone (which an export refuses).

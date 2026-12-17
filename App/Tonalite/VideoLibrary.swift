@@ -297,6 +297,12 @@ final class VideoLibrary {
 
     private func record(_ p: Project, fromServer: Bool) {
         var h = history(p.id)
+        // Set up before its first clip (its shape, rate, name), the empty timeline is still being made: its original
+        // takes the settings, so opening it never brings back a frame chosen against (the owner, 2026-12-16).
+        if h.head == VersionTree<Project>.original, h.children(of: h.head).isEmpty, p.items.isEmpty, p.sounds.isEmpty {
+            h.replaceOriginal(Self.versioned(p))
+            return keepHistory(h, for: p.id)
+        }
         h.commit(Self.versioned(p), base: h.head, checkpoint: !fromServer,
                  session: fromServer ? Self.fromServerSession : historySession)
         keepHistory(h, for: p.id)

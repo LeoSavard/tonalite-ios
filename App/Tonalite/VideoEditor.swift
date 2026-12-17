@@ -165,8 +165,10 @@ final class VideoModel {
         do {
             await library.provideGradeFiles(project)
             // A shared timeline's clip not on this iPhone plays as black and silence for its length.
+            // The items' own transforms from here on, not those dragged.
+            live.clear()
             let s = try await StorylineComposition.make(project, clips: library.clips, edits: library.edits, turns: library.turns,
-                                                        scale: 0.5, gaps: true)
+                                                        scale: 0.5, gaps: true, live: live)
             player.replaceCurrentItem(with: s.playerItem())
             await player.seek(to: CMTime(seconds: at, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
             if wasPlaying { player.play() }
@@ -346,6 +348,97 @@ final class VideoModel {
     }
 
     /// The clip of the selection, whose own edit (grade, sound, steadying) the clip editor makes.
+    // MARK: Transform (the owner, 2026-12-16: "moving the position of clips in the image")
+
+    /// The Transform tool: the chosen storyline clip's place in the frame, moved, pinched, turned and cropped on the
+    /// viewer (TransformOverlay.swift). `cropping`: its edges' handles crop rather than its corners' scale.
+    var transforming = false
+    var cropping = false
+    /// The transform being dragged, read by the compositor in place of the item's until the timeline is shown again.
+    let live = LiveTransforms()
+    /// Each clip's picture size the right way up (its file's turn and your server's), for the viewer's outline.
+    private(set) var pictureSizes: [String: CGSize] = [:]
+    @ObservationIgnored private var lastRedraw = Date.distantPast
+    @ObservationIgnored private var redrawLater = false
+
+    /// The storyline item the Transform tool is on: the chosen one, while the tool is.
+    var transformedIndex: Int? {
+        guard transforming, case .item(let i) = selection, project.items.indices.contains(i) else { return nil }
+        return i
+    }
+
+    /// The tool on for the chosen clip, the playhead brought into it and paused there; a second tap turns it off.
+    func toggleTransform() {
+        if transforming {
+            transforming = false
+            cropping = false
+            return
+        }
+        guard case .item(let i) = selection, project.items.indices.contains(i) else { return }
+        player.pause()
+        transforming = true
+        let start = project.starts[i], length = project.items[i].duration
+        if time < start || time >= start + length - 0.01 { scrub(to: start + min(0.04, length / 2)) }
+        let key = project.items[i].key
+        Task { await loadPictureSize(key) }
+    }
+
+    private func loadPictureSize(_ key: String) async {
+        guard pictureSizes[key] == nil, let url = library.clips[key],
+              let track = try? await AVURLAsset(url: url).loadTracks(withMediaType: .video).first,
+              let (size, turn) = try? await track.load(.naturalSize, .preferredTransform) else { return }
+        let turned = CGRect(origin: .zero, size: size).applying(turn).size
+        var upright = CGSize(width: abs(turned.width), height: abs(turned.height))
+        if (library.turns[key] ?? 0) % 2 != 0 { upright = CGSize(width: upright.height, height: upright.width) }
+        pictureSizes[key] = upright
+    }
+
+    /// The transform being dragged, for the outline and the readout.
+    private(set) var dragging: Project.Transform?
+
+    func transform(of i: Int) -> Project.Transform {
+        if let dragging, transformedIndex == i { return dragging }
+        return project.items[safe: i].flatMap { live[$0.id] ?? $0.transform } ?? Project.Transform()
+    }
+
+    /// The transform as it is being dragged: the frame drawn again, nothing kept yet.
+    func previewTransform(_ t: Project.Transform, item i: Int) {
+        guard let id = project.items[safe: i]?.id else { return }
+        dragging = t
+        live[id] = t
+        redraw()
+    }
+
+    /// The transform kept: saved, undoable, and drawn.
+    func setTransform(_ t: Project.Transform, item i: Int) {
+        guard project.items.indices.contains(i) else { return }
+        live[project.items[i].id] = t
+        dragging = nil
+        project.items[i].transform = t.isIdentity ? nil : t
+        save()
+        redraw()
+    }
+
+    /// The paused frame composed again with the transforms being dragged, thirty times a second at most: the same
+    /// composition given back to the item, which draws its frame again.
+    private func redraw() {
+        let now = Date()
+        guard now.timeIntervalSince(lastRedraw) >= 1.0 / 30 else {
+            guard !redrawLater else { return }
+            redrawLater = true
+            Task {
+                try? await Task.sleep(for: .milliseconds(34))
+                redrawLater = false
+                redraw()
+            }
+            return
+        }
+        lastRedraw = now
+        guard let item = player.currentItem, let composition = item.videoComposition?.mutableCopy() as? AVMutableVideoComposition
+        else { return }
+        item.videoComposition = composition
+    }
+
     var selectedKey: String? {
         switch selection {
         case .item(let i): project.items.indices.contains(i) ? project.items[i].key : nil
@@ -501,6 +594,7 @@ struct VideoEditorView: View {
                 .accessibilityIdentifier("video.sync")
             }
             tools
+            if let i = model.transformedIndex { TransformRow(model: model, index: i) }
             TimelineTracks(model: model)
         }
         .padding(.horizontal, 16)
@@ -598,7 +692,6 @@ struct VideoEditorView: View {
             .aspectRatio(CGFloat(max(model.project.width, 1)) / CGFloat(max(model.project.height, 1)), contentMode: .fit)
             .background(Color.black, in: RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous))
             .clipShape(RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous))
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .contentShape(Rectangle())
             .onTapGesture { if !model.project.items.isEmpty { model.togglePlay() } }
             .accessibilityElement()
@@ -606,6 +699,10 @@ struct VideoEditorView: View {
             .accessibilityHint("Plays or pauses")
             .accessibilityAddTraits(.isButton)
             .accessibilityIdentifier("video.viewer")
+            .overlay {
+                if let i = model.transformedIndex, !model.playing { TransformOverlay(model: model, index: i) }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     /// Where the playhead is, Play, and Export (or how far the export has gone).
@@ -702,6 +799,14 @@ struct VideoEditorView: View {
                 ProgressView().accessibilityLabel("Bringing in \(library.importing) videos")
             }
             Spacer(minLength: 0)
+            Button { model.toggleTransform() } label: {
+                Image(systemName: "crop.rotate").frame(width: Metrics.control, height: Metrics.control)
+            }
+            .buttonStyle(ControlButtonStyle(pressed: model.transformedIndex != nil))
+            .disabled({ if case .item = model.selection { return false }; return true }())
+            .accessibilityLabel(model.transformedIndex != nil ? "Stop transforming the clip" : "Transform the clip")
+            .accessibilityHint("Move, scale, turn and crop the chosen clip in the frame")
+            .accessibilityIdentifier("video.transform")
             Button { model.split() } label: {
                 Image(systemName: "scissors").frame(width: Metrics.control, height: Metrics.control)
             }

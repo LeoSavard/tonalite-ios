@@ -80,6 +80,8 @@ final class TimelineOnServer {
     private(set) var clips: [Clip] = []
     /// The server's id of the timeline when it is exported by that id (`savedOnServer`), else nil: sent whole.
     private(set) var savedID: String?
+    /// The phone's clips' own edits, by the saved timeline's keys, sent with an export by its id.
+    private var savedEdits: [String: ServerClipEdit] = [:]
     private let client = ServerClient()
     private let library = VideoLibrary.shared
 
@@ -143,19 +145,24 @@ final class TimelineOnServer {
         phase = .checked
     }
 
-    /// Whether `project` goes by the id it is saved under on the server: linked and nothing waiting to be sent, no
-    /// clip of the phone's with an edit made here, and every clip on the server or `pending` there (its take filed,
-    /// developed as the export begins). The pending clips then say so instead of holding the export back.
+    /// Whether `project` goes by the id it is saved under on the server: linked and nothing waiting to be sent, and
+    /// every clip on the server or `pending` there (its take filed, developed as the export begins). The pending clips
+    /// then say so instead of holding the export back. The phone's own clips' edits go with it, by the keys the saved
+    /// timeline names (the server's answer, 2026-12-16: each replaces the server's edit for that key).
     private func savedOnServer(_ project: Project, server: URL, token: String) async {
         savedID = nil
+        savedEdits = [:]
         guard let link = TimelineSync.shared.links[project.id], !link.dirty,
-              clips.allSatisfy({ ServerClips.isServer($0.key) || library.edit($0.key).isEmpty }),
               let read = try? await client.timeline(server: server, token: token, id: link.serverID) else { return }
         let pending = Set(read.pending), missing = Set(read.missing)
         // The keys the saved timeline names, by the phone's.
         let named = clips.map { c in link.keys[c.key] ?? (ServerClips.isServer(c.key) ? ServerClips.serverKey(c.key) : nil) }
         guard named.allSatisfy({ $0 != nil && !missing.contains($0!) }) else { return }
         savedID = link.serverID
+        for (i, c) in clips.enumerated() where !ServerClips.isServer(c.key) {
+            let edit = library.edit(c.key)
+            if !edit.isEmpty, let k = named[i] { savedEdits[k] = ServerClipEdit(edit) }
+        }
         for (i, k) in named.enumerated() where clips[i].serverKey == nil && pending.contains(k!) {
             clips[i].pending = true
             clips[i].problem = nil
@@ -201,11 +208,15 @@ final class TimelineOnServer {
     /// here, else sent whole. Nil, or why it couldn't start.
     func export(_ project: Project, into folder: URL) async -> String? {
         guard ready else { return "Not every clip of the timeline is on your server yet." }
+        // Your server's export doesn't place pictures yet (the owner, 2026-12-16: the phone first).
+        if project.items.contains(where: { $0.transform != nil }) {
+            return "Your server can’t place clips in the frame yet: export this timeline on this iPhone."
+        }
         if let savedID {
             guard let link = TimelineSync.shared.links[project.id], link.serverID == savedID, !link.dirty else {
                 return "The timeline changed since its clips were looked for: Look again."
             }
-            return await ServerJobs.shared.exportSavedTimeline(project: project, serverID: savedID, into: folder)
+            return await ServerJobs.shared.exportSavedTimeline(project: project, serverID: savedID, edits: savedEdits, into: folder)
         }
         let keys = Dictionary(uniqueKeysWithValues: clips.compactMap { c in c.serverKey.map { (c.key, $0) } })
         var edits: [String: ServerClipEdit] = [:]

@@ -141,7 +141,8 @@ The page never scrolls (`VideoEditor.swift`, `TimelineTracks.swift`). From the t
 - **Undo, redo, the time, Play, History and Export.** History is the photo editor's tree (`TimelineHistory.swift` on
   `VersionTreeList`), each version named by what changed. Its first version is the timeline as it was made (its name,
   frame and settings, nothing in it), so opening it brings back that frame and adds no step; a tree begun from the
-  blank timeline, before 2026-12-16, is given that start when read (the owner's report, 2026-12-16).
+  blank timeline, before 2026-12-16, is given that start when read (the owner's report, 2026-12-16). What is set
+  before the first clip (the shape, the rate, the name) is still the making of it: it goes into that first version.
 - **The tools:** + (your clips, Photos, Files), Edit clip (the chosen clip's own edit: its grade, sound, steadying),
   then, for the chosen clip, cut at the playhead, separate its sound, remove.
 - **The timeline:**
@@ -173,6 +174,34 @@ devices' changes item by item, and its answers' ids are the phone's from then on
 agreed with the server, which keeps and renders them (tonality-editor `video-prores-raw` dc83721). A separated clip's
 picture is silent; the same button on it brings its sound back, and the sound apart goes (`rejoinSound`). Each sound plays at its clip's own level and is cut at the storyline's end. The web's timeline page
 keeps these fields but doesn't show them yet.
+
+## Transform (the owner, 2026-12-16)
+
+"The clip geometry tools … moving the position of clips in the image, overlaying videos, text, images." The owner's
+calls (2026-12-16): a clip's place in the frame belongs to **each use** of it in a timeline (an item's, not the clip's
+own edit); overlays go on **free lanes** above the storyline, like the sounds apart, with a box drawn by holding a
+blank space and dragging to choose every clip of a lane it covers; **Transform first**; the **phone first**, the
+server's export and the web after.
+
+- **The data.** `Project.Item.transform`, saved as `"transform": {"x", "y", "scale", "rotation", "crop": {"left",
+  "top", "right", "bottom"}}` (Cut/Transform.swift), left out when it moves nothing; a missing key is its default.
+  `x` and `y` move the picture's centre in fractions of the frame's width and height, right and down; `scale` 1 is as
+  the timeline fits or fills it; `rotation` is clockwise in degrees, about the frame's centre; the crop is what goes
+  from each side, in fractions of the picture, the rest staying where it was. A cut clip's two halves keep it.
+- **The picture.** The compositor (`FrameGrader.write`) fits or fills the picture, then crops, scales, turns and moves
+  it by `Transform.matrix`, the one the viewer's outline is drawn with; a picture scaled up is read at the detail it
+  is shown at. The export is the same path.
+- **The tool.** The crop-and-turn button, for the chosen storyline clip (a second tap turns it off): the playhead goes
+  into the clip, paused; its outline in yellow on the viewer; a drag moves it, a pinch scales it, a twist turns it, a
+  corner's handle scales it about its centre; the frame's middle and the square angles catch it, with a guide and a
+  tick. Crop puts handles on the edges, each cropping its side along the picture's own axes; the whole picture is a
+  dashed line. Under the tools: Crop, the scale and the angle, Reset. While dragging, the frame is composed again
+  thirty times a second with the transform being dragged (`LiveTransforms`), the storyline not made again.
+- **History** names it "Clip 2 placed", "Clip 2 cropped", "Clip 2 reset in the frame"; a clash is "Where clip 2 sits
+  in the frame".
+- **Your server** keeps the field (it keeps an item's fields it doesn't know) but doesn't place pictures yet: Export
+  on your server refuses a timeline with a transform, saying to export it on this iPhone.
+- **Next:** overlays (videos and pictures on lanes above the storyline, with opacity), the box selection, titles.
 
 ## Shared with your server (2026-12-16)
 

@@ -185,11 +185,13 @@ extension ServerClient {
     /// The saved timeline exported on the server, in `codec` (nil: the server's own): the job. Its `pending` clips'
     /// takes are developed there first, in the same job (stage `develop`); a `missing` clip refuses it (`404`, the
     /// server's sentence naming them).
-    public func exportSavedTimeline(server: URL, token: String, id: String, codec: String? = nil) async throws -> JobStarted {
+    public func exportSavedTimeline(server: URL, token: String, id: String, codec: String? = nil,
+                                    edits: [String: ServerClipEdit] = [:]) async throws -> JobStarted {
+        struct Body: Encodable { let codec: String?, edits: [String: ServerClipEdit]? }
         var request = libraryRequest(server, "video/timelines/\(id)/export", token: token)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONEncoder().encode(["codec": codec])
+        request.httpBody = try JSONEncoder().encode(Body(codec: codec, edits: edits.isEmpty ? nil : edits))
         let (http, data) = try await exchange(request, timeout: 60)
         try Self.checkTimeline(http, data, gone: "Your server doesn’t have this timeline, or every clip of it, yet.")
         return try decode(data)

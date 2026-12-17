@@ -134,13 +134,13 @@ final class ServerJobs {
     }
 
     /// The timeline as saved on the server (`serverID`, TimelineSync's link) exported there by its id, each clip with
-    /// the server's edit of it; the takes it names that the server has but hasn't developed are developed first, in
+    /// the server's edit of it unless `edits` gives the phone's (by the saved timeline's keys); the takes it names that the server has but hasn't developed are developed first, in
     /// the same job (stage `develop`). Into `folder` as `exportTimeline`. Nil, or why it couldn't start.
-    func exportSavedTimeline(project: Project, serverID: String, into folder: URL) async -> String? {
+    func exportSavedTimeline(project: Project, serverID: String, edits: [String: ServerClipEdit] = [:], into folder: URL) async -> String? {
         guard let (server, token) = paired else { return "Pair a server first (Settings → Your server)." }
         do {
             let codec = await codec(server, token)
-            let started = try await client.exportSavedTimeline(server: server, token: token, id: serverID, codec: codec)
+            let started = try await client.exportSavedTimeline(server: server, token: token, id: serverID, codec: codec, edits: edits)
             follow(started, project: project, into: folder)
             return nil
         } catch {

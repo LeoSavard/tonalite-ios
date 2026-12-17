@@ -117,7 +117,7 @@ extension ServerTimeline {
 
     /// The fields of an item and a sound the phone writes, or leaves out to say "none": never taken from the server's
     /// last copy.
-    static let itemFields: Set<String> = ["id", "key", "in_s", "out_s", "grade", "grade_from", "sound_apart", "from"]
+    static let itemFields: Set<String> = ["id", "key", "in_s", "out_s", "grade", "grade_from", "sound_apart", "from", "transform"]
     static let soundFields: Set<String> = ["id", "key", "in_s", "out_s", "at_s", "from"]
 }
 

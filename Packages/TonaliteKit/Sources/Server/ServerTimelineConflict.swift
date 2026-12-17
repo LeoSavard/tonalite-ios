@@ -74,6 +74,7 @@ extension ServerTimelineState.Conflict {
                 case "grade_from": return "The still \(clip)’s grade follows"
                 case "key": return "The film \(clip) uses"
                 case "from": return "Where \(clip) came from"
+                case "transform": return "Where \(clip) sits in the frame"
                 default: return "\(owner) “\(field)”"
                 }
             }

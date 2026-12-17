@@ -44,6 +44,10 @@ public struct Project: Codable, Equatable, Sendable {
         public var soundApart = false
         /// Where its clip came from, so another device can say where a clip it can't play is (a shared timeline).
         public var from: Source?
+        /// Where its picture sits in the frame, in this use of the clip only (the owner, 2026-12-16: "moving the
+        /// position of clips in the image"; each use, not the clip's own edit), saved as `transform`; none is as
+        /// the timeline fits or fills it.
+        public var transform: Transform?
         /// The item's own id (tonality-editor docs/VIDEO.md, "Item ids"), saved as `id`: made when the item is
         /// made (`Project.newID`), kept through every edit, never reused, so a server merges two devices' changes
         /// item by item. One read from JSON is kept as it came.
@@ -57,6 +61,7 @@ public struct Project: Codable, Equatable, Sendable {
 
         enum CodingKeys: String, CodingKey {
             case id, key, inS = "in_s", outS = "out_s", grade, gradeFrom = "grade_from", soundApart = "sound_apart", from
+            case transform
         }
 
         public init(from decoder: Decoder) throws {
@@ -69,6 +74,7 @@ public struct Project: Codable, Equatable, Sendable {
             gradeFrom = try c.decodeIfPresent(String.self, forKey: .gradeFrom)
             soundApart = try c.decodeIfPresent(Bool.self, forKey: .soundApart) ?? false
             from = try? c.decodeIfPresent(Source.self, forKey: .from)
+            transform = (try? c.decodeIfPresent(Transform.self, forKey: .transform)).flatMap { $0.isIdentity ? nil : $0 }
         }
 
         public func encode(to encoder: Encoder) throws {
@@ -81,11 +87,13 @@ public struct Project: Codable, Equatable, Sendable {
             try c.encodeIfPresent(gradeFrom, forKey: .gradeFrom)
             if soundApart { try c.encode(true, forKey: .soundApart) }
             try c.encodeIfPresent(from, forKey: .from)
+            if let transform, !transform.isIdentity { try c.encode(transform, forKey: .transform) }
         }
 
         public static func == (a: Item, b: Item) -> Bool {
             a.id == b.id && a.key == b.key && a.inS == b.inS && a.outS == b.outS && a.grade == b.grade
                 && a.gradeFrom == b.gradeFrom && a.soundApart == b.soundApart && a.from == b.from
+                && (a.transform ?? Transform()) == (b.transform ?? Transform())
         }
     }
 

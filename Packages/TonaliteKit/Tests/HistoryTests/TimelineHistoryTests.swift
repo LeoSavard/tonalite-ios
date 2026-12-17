@@ -69,3 +69,16 @@ import Testing
     #expect(old.headNode.recipe == p)
     #expect(old.headNode.parent == VersionTree<Project>.original)
 }
+
+@Test func aClipPlacedOrCroppedInTheFrameIsAStepOfItsOwn() {
+    var p = Project(id: "p1", name: "Walk")
+    p.add(key: "a", duration: 10)
+    var q = p
+    q.items[0].transform = .init(x: 0.2, scale: 0.5)
+    #expect(TimelineStep.summary(from: p, to: q) == "Clip 1 placed")
+    #expect(Project.changed(from: p, to: q) == ["transform.0"])
+    var r = q
+    r.items[0].transform?.crop.left = 0.1
+    #expect(TimelineStep.summary(from: q, to: r) == "Clip 1 cropped")
+    #expect(TimelineStep.summary(from: r, to: p) == "Clip 1 reset in the frame")
+}
