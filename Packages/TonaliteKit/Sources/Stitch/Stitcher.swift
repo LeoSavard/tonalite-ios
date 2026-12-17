@@ -154,7 +154,7 @@ public enum Stitcher {
             let near = frames.indices.filter { spans[$0].0 <= y0 + n && spans[$0].1 >= y0 }
             rows.withUnsafeMutableBufferPointer { out in
               emptyRows.withUnsafeMutableBufferPointer { emptyOut in
-                DispatchQueue.concurrentPerform(iterations: n) { r in
+                Parallel.each(n) { r in
                     let y = y0 + r
                     var empty = 0
                     for x in 0..<plan.width {

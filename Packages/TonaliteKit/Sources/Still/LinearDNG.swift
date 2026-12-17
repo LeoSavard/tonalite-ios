@@ -183,7 +183,7 @@ public final class LinearDNGWriter {
         var tiles = [[UInt8]](repeating: [], count: across)
         band.withUnsafeBufferPointer { b in
             tiles.withUnsafeMutableBufferPointer { out in
-                DispatchQueue.concurrentPerform(iterations: across) { tx in
+                Parallel.each(across) { tx in
                     var raw = [UInt8](repeating: 0, count: edge * edge * 6)
                     var row = [UInt8](repeating: 0, count: edge * 6)
                     for y in 0..<edge {
