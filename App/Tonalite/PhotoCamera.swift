@@ -477,9 +477,26 @@ struct PhotoModeView: View {
     /// A shutter longer than one frame may be: a long exposure, which is neither a bracket nor a burst.
     private var long: Bool { seconds.map { $0 > model.longestFrame * 1.01 } == true }
 
-    /// What the shutter takes in a photo's place: a bracket (HDR lit) or a burst, with neither a panorama nor a long
-    /// exposure.
-    private var series: Shot.Series? { panoramaOn || long ? nil : Shot.Series(rawValue: seriesChoice) }
+    /// What the shutter takes in a photo's place: a bracket (HDR lit) or a burst. Not with a panorama: the choice is
+    /// kept meanwhile, and is as it was after.
+    private var series: Shot.Series? { panoramaOn ? nil : Shot.Series(rawValue: seriesChoice) }
+
+    /// The choice as the exposure row sets it. A long exposure is neither: of the two, the one chosen last stands,
+    /// so lighting a series puts a long shutter back to the camera's own (and a long shutter chosen puts the series
+    /// out: `body`'s `onChange(of: long)`).
+    private var seriesChosen: Binding<Shot.Series?> {
+        Binding(get: { Shot.Series(rawValue: seriesChoice) }, set: { new in
+            if new != nil, long { seconds = nil }
+            seriesChoice = new?.rawValue ?? ""
+        })
+    }
+
+    /// What the camera is opened with: it is opened again when this changes. A panorama's lens alone; for a bracket
+    /// or a burst the main camera alone, without depth (its frames at their full size and rate, whichever way this
+    /// phone gives depth); else as Three cameras and Depth say.
+    private var opened: String {
+        panoramaOn ? "panorama " + panoramaLens : series != nil ? "series" : "\(threeCameras) \(depth)"
+    }
 
     var body: some View {
         VStack(spacing: 12) {
@@ -501,28 +518,18 @@ struct PhotoModeView: View {
                     chip("Auto", on: auto) { auto.toggle() }
                         .accessibilityLabel("Take frames by themselves")
                         .accessibilityIdentifier("photo.panorama.auto")
-                } else {
-                    // A bracket or a burst is the main camera's alone: these two are out while one is lit.
-                    chip("Three cameras", on: threeCameras && series == nil) { threeCameras.toggle() }
+                } else if series == nil {
+                    // A bracket or a burst is the main camera's alone: these two are away while one is lit, as with
+                    // a panorama, and come back as they were.
+                    chip("Three cameras", on: threeCameras) { threeCameras.toggle() }
                         .accessibilityIdentifier("photo.threeCameras")
-                        .disabled(series != nil)
-                    chip("Depth", on: depth && series == nil) { depth.toggle() }
+                    chip("Depth", on: depth) { depth.toggle() }
                         .accessibilityIdentifier("photo.depth")
-                        .disabled(series != nil)
                 }
             }
-            ExposureControls(seconds: $seconds, iso: $iso, longestFrame: model.longestFrame, isoRange: model.isoRange) {
-                if !panoramaOn {
-                    // One of the two at most; the lit one tapped again, a photo as before. Not with a long exposure.
-                    seriesChip("HDR", .bracket)
-                        .accessibilityLabel("HDR, a bracket of \(Bracketing.steps.count) photos")
-                        .accessibilityIdentifier("photo.hdr")
-                    seriesChip("Burst", .burst)
-                        .accessibilityLabel("Burst of \(Bracketing.burstFrames) photos")
-                        .accessibilityIdentifier("photo.burst")
-                }
-            }
-            .disabled(model.state == .exposing || model.state == .taking)
+            ExposureControls(seconds: $seconds, iso: $iso, series: panoramaOn ? nil : seriesChosen,
+                             longestFrame: model.longestFrame, isoRange: model.isoRange)
+                .disabled(model.state == .exposing || model.state == .taking)
             if panoramaOn { lenses }
             picture
             if panoramaOn {
@@ -530,10 +537,6 @@ struct PhotoModeView: View {
             } else {
                 VStack(spacing: 4) {
                     Text(model.summary).font(.footnote).foregroundStyle(Color.fg2)
-                    if let series {
-                        Text(Self.says(series)).font(.caption).foregroundStyle(Color.muted)
-                            .accessibilityIdentifier("photo.series.note")
-                    }
                     ForEach(model.notes, id: \.self) { Text($0).font(.caption).foregroundStyle(Color.muted) }
                     if let problem = model.problem { Text(problem).font(.caption).foregroundStyle(Color.danger) }
                 }
@@ -560,18 +563,12 @@ struct PhotoModeView: View {
         .foregroundStyle(Color.fg)
         .onAppear { start() }
         .onDisappear { model.stop() }
-        .onChange(of: threeCameras) { restart() }
-        .onChange(of: depth) { restart() }
-        .onChange(of: panoramaOn) { restart() }
-        .onChange(of: panoramaLens) { restart() }
+        .onChange(of: opened) { restart() }
+        .onChange(of: long) { if long { seriesChoice = "" } }
         .onChange(of: model.panorama.looking) {
             if panoramaOn, auto, model.state == .ready, model.panorama.shouldTakeByItself { model.panoramaShutter(hold: hold) }
         }
-        .onChange(of: seconds) {
-            // A long exposure chosen: neither a bracket nor a burst any more.
-            if long { seriesChoice = "" }
-            model.expose(seconds: seconds, iso: iso)
-        }
+        .onChange(of: seconds) { model.expose(seconds: seconds, iso: iso) }
         .onChange(of: iso) { model.expose(seconds: seconds, iso: iso) }
         .onChange(of: scenePhase) {
             if scenePhase == .background { model.stop() }
@@ -580,31 +577,13 @@ struct PhotoModeView: View {
     }
 
     private func start() {
-        model.start(threeCameras: threeCameras, depth: depth,
+        model.start(threeCameras: series == nil && threeCameras, depth: series == nil && depth,
                     panoramaLens: panoramaOn ? CaptureCamera(rawValue: panoramaLens) ?? .main : nil)
     }
 
     private func restart() {
         model.stop()
         start()
-    }
-
-    /// HDR or Burst: lit, the shutter takes that series; tapped again, a photo as before.
-    private func seriesChip(_ title: String, _ kind: Shot.Series) -> some View {
-        chip(title, on: series == kind) { seriesChoice = seriesChoice == kind.rawValue ? "" : kind.rawValue }
-            .fixedSize()
-            .disabled(long)
-    }
-
-    /// What a series is, under the picture.
-    private static func says(_ series: Shot.Series) -> String {
-        switch series {
-        case .bracket:
-            let apart = Bracketing.steps.map(abs).max() ?? 0
-            return "HDR: \(Bracketing.steps.count) photos \(String(format: "%g", apart)) stops apart, merged into one. The main camera alone."
-        case .burst:
-            return "Burst: \(Bracketing.burstFrames) photos of one exposure, merged for less grain. The main camera alone."
-        }
     }
 
     /// The panorama's lens: one of the three, the main one unless another is lit (a tap again goes back to it).
