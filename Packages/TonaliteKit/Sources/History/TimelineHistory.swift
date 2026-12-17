@@ -29,6 +29,8 @@ extension Project: HistoryDocument {
                 if x.soundApart != y.soundApart { out.insert("apart.\(i)") }
                 if x.grade != y.grade || x.from != y.from { out.insert("item.\(i)") }
                 if x.transform != y.transform { out.insert("transform.\(i)") }
+                if x.speed != y.speed { out.insert("speed.\(i)") }
+                if x.fadeIn != y.fadeIn || x.fadeOut != y.fadeOut { out.insert("fade.\(i)") }
             }
         }
         if a.sounds.count != b.sounds.count || a.sounds.map(\.key) != b.sounds.map(\.key) {
@@ -48,6 +50,7 @@ extension Project: HistoryDocument {
                 if x.transform != y.transform { out.insert("overlayPlace.\(k)") }
                 if x.opacity != y.opacity { out.insert("overlayOpacity.\(k)") }
                 if x.title != y.title { out.insert("overlayTitle.\(k)") }
+                if x.fadeIn != y.fadeIn || x.fadeOut != y.fadeOut { out.insert("overlayFade.\(k)") }
             }
         }
         return out
@@ -72,6 +75,15 @@ public enum TimelineStep {
         } else {
             let trimmed = zip(a.items, b.items).enumerated().filter { $1.0.inS != $1.1.inS || $1.0.outS != $1.1.outS }.map(\.offset)
             if trimmed.count == 1 { parts.append("Clip \(trimmed[0] + 1) trimmed") } else if trimmed.count > 1 { parts.append("Clips trimmed") }
+            for (i, (x, y)) in zip(a.items, b.items).enumerated() where x.speed != y.speed {
+                let s = y.speed == y.speed.rounded() ? "\(Int(y.speed))" : "\(y.speed)"
+                parts.append("Clip \(i + 1) at \(s)×")
+            }
+            if zip(a.items, b.items).contains(where: { $0.fadeIn != $1.fadeIn || $0.fadeOut != $1.fadeOut })
+                || zip(a.sounds, b.sounds).contains(where: { $0.fadeIn != $1.fadeIn || $0.fadeOut != $1.fadeOut })
+                || zip(a.overlays, b.overlays).contains(where: { $0.fadeIn != $1.fadeIn || $0.fadeOut != $1.fadeOut }) {
+                parts.append("Fades")
+            }
             let framed = zip(a.items, b.items).enumerated().filter { $1.0.transform != $1.1.transform }.map(\.offset)
             if framed.count == 1 {
                 let (x, y) = (a.items[framed[0]].transform ?? .init(), b.items[framed[0]].transform ?? .init())

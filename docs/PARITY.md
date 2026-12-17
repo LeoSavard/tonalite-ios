@@ -78,7 +78,7 @@ never dropped (DESIGN.md, "The edit format").
 | Steadying | Two kinds, on the phone | VIDEO.md step 7 (`video-steady`) |
 | HEVC encoding, Apple Log 2, ProRes RAW | HEVC through AVFoundation; ProRes RAW through Apple's decoder on the device (tonality-nle's spec, decision O4); the clean-room decoder is the server's (`tonality-nle-prores-raw`) | VIDEO.md step 8 (`video-formats`) |
 | Projects shared | Done (2026-12-16, `TimelineSync.swift`): every timeline shared with your server, merged item by item, live by the event stream | The same timelines, with their history |
-| The phone's editor, by itself | Trimming by dragging, sounds apart, Transform, overlays, titles, the waiting area (2026-12-16) | A clip's own speed; fades between clips; rolling shutter by the motion (VIDEO-EDITOR.md, "Next") |
+| The phone's editor, by itself | Trimming by dragging, sounds apart, Transform, overlays, titles, the waiting area (2026-12-16); a clip's speed and fades (2026-12-17) | Dissolves between clips; rolling shutter by the motion (VIDEO-EDITOR.md, "Next") |
 
 ## The steps
 
@@ -151,8 +151,10 @@ Not started: the owner's call on whether it comes before or after the steps abov
   app" is the web's video editor on clip proxies, confirmed 2026-12-15: the server's step.)
 - ~~**Order.**~~ Decided 2026-12-14: features first, one at a time; the server only inside a step that needs it
   (above).
-- **Soft proofing on a phone.** Step 14 is in only if wanted.
-- **Merges.** On the phone, on the server, or both (step 13)? The phone's panorama is built; the server has the
-  math for HDR, focus stacks and HDRIs.
-- **A drive as the library** (above): wanted, and where in the order?
+- ~~**Soft proofing on a phone.**~~ Decided 2026-12-17: not on the phone.
+- **The owner's other calls, 2026-12-17:** merges on both the phone and the server; a drive as the library before
+  merges; SDR in an HDR timeline decided by an A/B before the drive; titles in one open font on every device (which
+  font, against the licence rule, asked).
+- ~~**Merges.**~~ Decided 2026-12-17: both.
+- ~~**A drive as the library**~~ Decided 2026-12-17: wanted, before merges.
 - **Still open from the video plans:** an SDR clip in an HLG render, and the HDR shoulder (VIDEO.md, "Open questions").

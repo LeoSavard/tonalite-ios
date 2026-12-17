@@ -42,10 +42,17 @@ public final class Layer: @unchecked Sendable {
     public let opacity: Double
     /// A title's words and look: drawn in the frame's pixels, placed at its own size.
     public let title: Project.Title?
+    /// How fast the clip plays (its clip time is the time since `start` times this, from `clipStart`), and the fades
+    /// over which it comes from and goes to nothing, ending at `end`.
+    public let speed: Double
+    public let fadeIn: Double
+    public let fadeOut: Double
+    public let end: CMTime
 
     public init(track: CMPersistentTrackID? = nil, picture: URL? = nil, title: Project.Title? = nil, recipe: EditRecipe? = nil,
                 transform: CGAffineTransform? = nil, steady: Steadying? = nil, start: CMTime = .zero, clipStart: Double = 0,
-                item: String? = nil, placement: Project.Transform? = nil, live: LiveTransforms? = nil, opacity: Double = 1) {
+                item: String? = nil, placement: Project.Transform? = nil, live: LiveTransforms? = nil, opacity: Double = 1,
+                speed: Double = 1, fadeIn: Double = 0, fadeOut: Double = 0, end: CMTime = .invalid) {
         self.track = track
         self.picture = picture
         self.recipe = recipe
@@ -58,6 +65,16 @@ public final class Layer: @unchecked Sendable {
         self.live = live
         self.opacity = opacity
         self.title = title
+        self.speed = speed
+        self.fadeIn = fadeIn
+        self.fadeOut = fadeOut
+        self.end = end
+    }
+
+    /// How much it covers at `time`: its opacity through its fades.
+    public func covering(at time: CMTime) -> Double {
+        guard fadeIn > 0 || fadeOut > 0, end.isValid else { return opacityNow }
+        return opacityNow * Project.faded(at: (time - start).seconds, length: (end - start).seconds, fadeIn: fadeIn, fadeOut: fadeOut)
     }
 
     /// Where the picture sits now: the one being dragged, else its own.
@@ -481,7 +498,8 @@ public final class GradeCompositor: NSObject, AVVideoCompositing, @unchecked Sen
                     if let title = layer.title {
                         // Drawn in the frame's own pixels: nothing to shrink, turn or steady.
                         pieces.append(FrameGrader.Piece(image: TitleRenderer.shared.image(title, frame: size), recipe: nil,
-                                                        transform: layer.placementNow, opacity: layer.opacityNow, natural: true))
+                                                        transform: layer.placementNow, opacity: layer.covering(at: request.compositionTime),
+                                                        natural: true))
                         continue
                     } else if let track = layer.track {
                         guard let frame = request.sourceFrame(byTrackID: track) else { continue }
@@ -506,7 +524,7 @@ public final class GradeCompositor: NSObject, AVVideoCompositing, @unchecked Sen
                     }
                     if Self.diary { Self.note("frame \(Int(e.width))×\(Int(e.height)) → ×\(String(format: "%.2f", fit)) at \(String(format: "%.2f", request.compositionTime.seconds)) s") }
                     if let steady = layer.steady {
-                        let t = (request.compositionTime - layer.start).seconds + layer.clipStart
+                        let t = (request.compositionTime - layer.start).seconds * layer.speed + layer.clipStart
                         image = Self.steadied(image, steady, at: t)
                     }
                     if let turn = layer.transform, !turn.isIdentity {
@@ -519,8 +537,8 @@ public final class GradeCompositor: NSObject, AVVideoCompositing, @unchecked Sen
                                               time: request.compositionTime, recipe: $0,
                                               width: Int(image.extent.width), height: Int(image.extent.height))
                     }
-                    pieces.append(FrameGrader.Piece(image: image, recipe: layer.recipe, transform: placement, opacity: layer.opacityNow,
-                                                    developed: developed))
+                    pieces.append(FrameGrader.Piece(image: image, recipe: layer.recipe, transform: placement,
+                                                    opacity: layer.covering(at: request.compositionTime), developed: developed))
                 }
                 try grader.compose(pieces, colour: instruction.colour, fill: instruction.fill, into: out)
                 if Self.diary { Self.note("written") }

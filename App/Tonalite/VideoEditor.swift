@@ -222,6 +222,8 @@ final class VideoModel {
         var whole = project
         whole.items = [project.items[i]]
         (whole.items[0].inS, whole.items[0].outS, whole.items[0].soundApart) = (0, d, false)
+        // The clip as it is, its frames at its own seconds.
+        (whole.items[0].speed, whole.items[0].fadeIn, whole.items[0].fadeOut) = (1, 0, 0)
         whole.sounds = []
         whole.overlays = []
         await library.provideGradeFiles(whole)
@@ -380,6 +382,36 @@ final class VideoModel {
         unwait(id)
         if let n = project.overlays.firstIndex(where: { $0.id == overlayID }) { selection = .overlay(n) }
         committed()
+    }
+
+    // MARK: Speed and fades (the owner, 2026-12-17)
+
+    /// The chosen storyline clip's speed.
+    func setSpeed(_ speed: Double) {
+        guard case .item(let i) = selection else { return }
+        project.setSpeed(i, speed)
+        committed()
+    }
+
+    /// The chosen clip's, overlay's or sound's fades.
+    func setFades(in fadeIn: Double? = nil, out fadeOut: Double? = nil) {
+        switch selection {
+        case .item(let i): project.setFades(i, in: fadeIn, out: fadeOut)
+        case .sound(let j): project.setSoundFades(j, in: fadeIn, out: fadeOut)
+        case .overlay(let k): project.setOverlayFades(k, in: fadeIn, out: fadeOut)
+        case nil: return
+        }
+        committed()
+    }
+
+    /// The chosen one's speed (a storyline clip's; nil for another) and fades.
+    var chosenTiming: (speed: Double?, fadeIn: Double, fadeOut: Double)? {
+        switch selection {
+        case .item(let i): project.items[safe: i].map { ($0.speed, $0.fadeIn, $0.fadeOut) }
+        case .sound(let j): project.sounds[safe: j].map { (nil, $0.fadeIn, $0.fadeOut) }
+        case .overlay(let k): project.overlays[safe: k].map { (nil, $0.fadeIn, $0.fadeOut) }
+        case nil: nil
+        }
     }
 
     // MARK: Overlays (the owner, 2026-12-16: free lanes above the storyline)
@@ -875,7 +907,11 @@ struct VideoEditorView: View {
                 .accessibilityIdentifier("video.sync")
             }
             tools
-            if let t = model.transformed { TransformRow(model: model, target: t) }
+            if let t = model.transformed {
+                TransformRow(model: model, target: t)
+            } else if let timing = model.chosenTiming {
+                TimingRow(model: model, timing: timing)
+            }
             if !model.waiting.isEmpty { WaitingArea(model: model) }
             TimelineTracks(model: model)
         }
@@ -1276,3 +1312,53 @@ struct SharedFile: Identifiable {
     var id: URL { url }
 }
 
+
+/// Under the tools while a clip, an overlay or a sound is chosen (the owner, 2026-12-17): a storyline clip's speed, and
+/// the fades over which it comes in and goes out (its picture from and to black, its sound from and to silence; an
+/// overlay's from and to nothing).
+struct TimingRow: View {
+    let model: VideoModel
+    let timing: (speed: Double?, fadeIn: Double, fadeOut: Double)
+
+    var body: some View {
+        HStack(spacing: 8) {
+            if let speed = timing.speed {
+                Menu {
+                    Picker("Speed", selection: Binding(get: { speed }, set: { model.setSpeed($0) })) {
+                        ForEach(Project.speedChoices, id: \.self) { Text(Self.speed($0)).tag($0) }
+                    }
+                } label: {
+                    Label(Self.speed(speed), systemImage: "gauge.with.dots.needle.67percent")
+                        .labelStyle(.titleAndIcon).fixedSize().padding(.horizontal, 10)
+                }
+                .buttonStyle(ControlButtonStyle(pressed: speed != 1))
+                .accessibilityLabel("Speed, \(Self.speed(speed))")
+                .accessibilityIdentifier("timing.speed")
+            }
+            fade("In", value: timing.fadeIn, icon: "arrow.up.right") { model.setFades(in: $0) }
+                .accessibilityIdentifier("timing.fadeIn")
+            fade("Out", value: timing.fadeOut, icon: "arrow.down.right") { model.setFades(out: $0) }
+                .accessibilityIdentifier("timing.fadeOut")
+            Spacer(minLength: 0)
+        }
+    }
+
+    private func fade(_ name: String, value: Double, icon: String, set: @escaping (Double) -> Void) -> some View {
+        Menu {
+            Picker("Fade \(name.lowercased())", selection: Binding(get: { value }, set: set)) {
+                ForEach(Project.fadeChoices, id: \.self) { Text($0 == 0 ? "None" : Self.seconds($0)).tag($0) }
+            }
+        } label: {
+            Label(value == 0 ? "Fade \(name.lowercased())" : "\(name) \(Self.seconds(value))", systemImage: icon)
+                .labelStyle(.titleAndIcon).fixedSize().padding(.horizontal, 10)
+        }
+        .buttonStyle(ControlButtonStyle(pressed: value > 0))
+        .accessibilityLabel("Fade \(name.lowercased()), " + (value == 0 ? "none" : Self.seconds(value)))
+    }
+
+    static func speed(_ s: Double) -> String {
+        s == s.rounded() ? "\(Int(s))×" : "\(s.formatted(.number.precision(.fractionLength(0...2))))×"
+    }
+
+    static func seconds(_ s: Double) -> String { "\(s.formatted(.number.precision(.fractionLength(0...2)))) s" }
+}

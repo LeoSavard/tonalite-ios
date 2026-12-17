@@ -34,9 +34,12 @@ extension Capabilities {
         public let overlays: Bool?
         /// Its titles (overlays of kind `title`) drawn; missing until the server does.
         public let titles: Bool?
+        /// A clip's `speed` and the `fade_in` and `fade_out` of clips, sounds and overlays; missing until the server.
+        public let speed: Bool?
+        public let fades: Bool?
 
         public init(render: Bool, develop: Bool, steady: Bool = false, timelines: Bool = false, formats: Bool = false, codecs: [String]? = nil,
-                    transform: Bool? = nil, overlays: Bool? = nil, titles: Bool? = nil) {
+                    transform: Bool? = nil, overlays: Bool? = nil, titles: Bool? = nil, speed: Bool? = nil, fades: Bool? = nil) {
             self.render = render
             self.develop = develop
             self.steady = steady
@@ -46,6 +49,8 @@ extension Capabilities {
             self.transform = transform
             self.overlays = overlays
             self.titles = titles
+            self.speed = speed
+            self.fades = fades
         }
     }
 

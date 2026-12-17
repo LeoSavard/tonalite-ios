@@ -47,6 +47,13 @@ public struct Project: Codable, Equatable, Sendable {
         public var soundApart = false
         /// Where its clip came from, so another device can say where a clip it can't play is (a shared timeline).
         public var from: Source?
+        /// How fast it plays (the owner, 2026-12-17: a clip's own speed): 2 is twice as fast, half as long on the
+        /// timeline; its sound keeps its pitch. Saved as `speed`, left out at 1.
+        public var speed = 1.0
+        /// Seconds of the timeline over which its picture comes from black and its sound from silence, and goes to
+        /// them at its end. Saved as `fade_in` and `fade_out`, left out at 0.
+        public var fadeIn = 0.0
+        public var fadeOut = 0.0
         /// Where its picture sits in the frame, in this use of the clip only (the owner, 2026-12-16: "moving the
         /// position of clips in the image"; each use, not the clip's own edit), saved as `transform`; none is as
         /// the timeline fits or fills it.
@@ -60,11 +67,12 @@ public struct Project: Codable, Equatable, Sendable {
             (self.key, self.inS, self.outS, self.grade) = (key, inS, outS, grade)
         }
 
-        public var duration: Double { outS - inS }
+        /// Its length on the timeline: its cut at its speed.
+        public var duration: Double { (outS - inS) / speed }
 
         enum CodingKeys: String, CodingKey {
             case id, key, inS = "in_s", outS = "out_s", grade, gradeFrom = "grade_from", soundApart = "sound_apart", from
-            case transform
+            case transform, speed, fadeIn = "fade_in", fadeOut = "fade_out"
         }
 
         public init(from decoder: Decoder) throws {
@@ -78,6 +86,9 @@ public struct Project: Codable, Equatable, Sendable {
             soundApart = try c.decodeIfPresent(Bool.self, forKey: .soundApart) ?? false
             from = try? c.decodeIfPresent(Source.self, forKey: .from)
             transform = (try? c.decodeIfPresent(Transform.self, forKey: .transform)).flatMap { $0.isIdentity ? nil : $0 }
+            speed = Project.speeds.clamp(try c.decodeIfPresent(Double.self, forKey: .speed) ?? 1)
+            fadeIn = max(0, try c.decodeIfPresent(Double.self, forKey: .fadeIn) ?? 0)
+            fadeOut = max(0, try c.decodeIfPresent(Double.self, forKey: .fadeOut) ?? 0)
         }
 
         public func encode(to encoder: Encoder) throws {
@@ -91,12 +102,16 @@ public struct Project: Codable, Equatable, Sendable {
             if soundApart { try c.encode(true, forKey: .soundApart) }
             try c.encodeIfPresent(from, forKey: .from)
             if let transform, !transform.isIdentity { try c.encode(transform, forKey: .transform) }
+            if speed != 1 { try c.encode(speed, forKey: .speed) }
+            if fadeIn > 0 { try c.encode(fadeIn, forKey: .fadeIn) }
+            if fadeOut > 0 { try c.encode(fadeOut, forKey: .fadeOut) }
         }
 
         public static func == (a: Item, b: Item) -> Bool {
             a.id == b.id && a.key == b.key && a.inS == b.inS && a.outS == b.outS && a.grade == b.grade
                 && a.gradeFrom == b.gradeFrom && a.soundApart == b.soundApart && a.from == b.from
                 && (a.transform ?? Transform()) == (b.transform ?? Transform())
+                && a.speed == b.speed && a.fadeIn == b.fadeIn && a.fadeOut == b.fadeOut
         }
     }
 
@@ -137,15 +152,21 @@ public struct Project: Codable, Equatable, Sendable {
         public var from: Source?
         /// The sound's own id, as an item's (`Item.id`), saved as `id`.
         public var id = Project.newID()
+        /// As an item's: the speed of the clip it came from, and its fades.
+        public var speed = 1.0
+        public var fadeIn = 0.0
+        public var fadeOut = 0.0
 
         public init(key: String, inS: Double, outS: Double, atS: Double) {
             (self.key, self.inS, self.outS, self.atS) = (key, inS, outS, atS)
         }
 
-        public var duration: Double { outS - inS }
+        public var duration: Double { (outS - inS) / speed }
         public var endS: Double { atS + duration }
 
-        enum CodingKeys: String, CodingKey { case id, key, inS = "in_s", outS = "out_s", atS = "at_s", from }
+        enum CodingKeys: String, CodingKey {
+            case id, key, inS = "in_s", outS = "out_s", atS = "at_s", from, speed, fadeIn = "fade_in", fadeOut = "fade_out"
+        }
 
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -155,6 +176,9 @@ public struct Project: Codable, Equatable, Sendable {
             outS = try c.decode(Double.self, forKey: .outS)
             atS = try c.decode(Double.self, forKey: .atS)
             from = try? c.decodeIfPresent(Source.self, forKey: .from)
+            speed = Project.speeds.clamp(try c.decodeIfPresent(Double.self, forKey: .speed) ?? 1)
+            fadeIn = max(0, try c.decodeIfPresent(Double.self, forKey: .fadeIn) ?? 0)
+            fadeOut = max(0, try c.decodeIfPresent(Double.self, forKey: .fadeOut) ?? 0)
         }
 
         public func encode(to encoder: Encoder) throws {
@@ -165,10 +189,14 @@ public struct Project: Codable, Equatable, Sendable {
             try c.encode(outS, forKey: .outS)
             try c.encode(atS, forKey: .atS)
             try c.encodeIfPresent(from, forKey: .from)
+            if speed != 1 { try c.encode(speed, forKey: .speed) }
+            if fadeIn > 0 { try c.encode(fadeIn, forKey: .fadeIn) }
+            if fadeOut > 0 { try c.encode(fadeOut, forKey: .fadeOut) }
         }
 
         public static func == (a: Sound, b: Sound) -> Bool {
             a.id == b.id && a.key == b.key && a.inS == b.inS && a.outS == b.outS && a.atS == b.atS && a.from == b.from
+                && a.speed == b.speed && a.fadeIn == b.fadeIn && a.fadeOut == b.fadeOut
         }
     }
 
@@ -345,7 +373,8 @@ public struct Project: Codable, Equatable, Sendable {
     public mutating func trim(_ index: Int, inS: Double? = nil, outS: Double? = nil, clipDuration: Double) {
         guard items.indices.contains(index) else { return }
         var it = items[index]
-        let f = frame
+        // A frame of the timeline, in the clip's seconds.
+        let f = frame * it.speed
         if let inS { it.inS = min(max(0, inS), it.outS - f) }
         if let outS { it.outS = max(min(clipDuration, outS), it.inS + f) }
         it.inS = max(0, min(it.inS, clipDuration - f))
@@ -363,6 +392,7 @@ public struct Project: Codable, Equatable, Sendable {
         let it = items[index]
         var sound = Sound(key: it.key, inS: it.inS, outS: it.outS, atS: starts[index])
         sound.from = it.from
+        (sound.speed, sound.fadeIn, sound.fadeOut) = (it.speed, it.fadeIn, it.fadeOut)
         sounds.append(sound)
         items[index].soundApart = true
         return sounds.count - 1
@@ -383,16 +413,17 @@ public struct Project: Codable, Equatable, Sendable {
         guard sounds.indices.contains(index) else { return }
         var s = sounds[index]
         let f = frame
+        // Its clip's seconds go `speed` to a second of the timeline.
         if let start {
             // The timeline's start, the clip's start, and a frame before the end bound it.
-            let lowest = max(s.atS - s.inS, 0)
+            let lowest = max(s.atS - s.inS / s.speed, 0)
             let t = min(max(start, lowest), s.endS - f)
-            s.inS += t - s.atS
+            s.inS += (t - s.atS) * s.speed
             s.atS = t
         }
         if let end {
-            let t = max(min(end, s.atS + clipDuration - s.inS), s.atS + f)
-            s.outS = s.inS + (t - s.atS)
+            let t = max(min(end, s.atS + (clipDuration - s.inS) / s.speed), s.atS + f)
+            s.outS = s.inS + (t - s.atS) * s.speed
         }
         sounds[index] = s
     }
@@ -436,7 +467,7 @@ public struct Project: Codable, Equatable, Sendable {
         // The first half keeps the item's id; the second is a new item.
         var second = items[i]
         second.id = Self.newID()
-        second.inS = items[i].inS + offset
+        second.inS = items[i].inS + offset * items[i].speed
         items[i].outS = second.inS
         items.insert(second, at: i + 1)
         return true
@@ -688,4 +719,74 @@ public struct ProjectStore: Sendable {
         guard Project.isID(id) else { return }
         try FileManager.default.removeItem(at: url(id))
     }
+}
+
+// MARK: Speed and fades (the owner, 2026-12-17)
+
+extension Project {
+    /// The speeds a clip may play at: a tenth to sixteen times.
+    public static let speeds: ClosedRange<Double> = 0.1...16
+    /// The speeds offered first.
+    public static let speedChoices = [0.25, 0.5, 1, 1.5, 2, 4]
+    /// The fade lengths offered, seconds.
+    public static let fadeChoices = [0.0, 0.25, 0.5, 1, 2]
+
+    /// Item `index` played at `speed`, its cut kept (its length on the timeline changes), its fades kept within it.
+    public mutating func setSpeed(_ index: Int, _ speed: Double) {
+        guard items.indices.contains(index) else { return }
+        items[index].speed = Self.speeds.clamp(speed)
+        var e = items[index]
+        Self.keepFades(&e.fadeIn, &e.fadeOut, within: e.duration)
+        items[index] = e
+    }
+
+    /// Item `index`'s fades, kept within its length (each at most all of it, both together too).
+    public mutating func setFades(_ index: Int, in fadeIn: Double? = nil, out fadeOut: Double? = nil) {
+        guard items.indices.contains(index) else { return }
+        if let fadeIn { items[index].fadeIn = max(0, fadeIn) }
+        if let fadeOut { items[index].fadeOut = max(0, fadeOut) }
+        var e = items[index]
+        Self.keepFades(&e.fadeIn, &e.fadeOut, within: e.duration)
+        items[index] = e
+    }
+
+    public mutating func setSoundFades(_ index: Int, in fadeIn: Double? = nil, out fadeOut: Double? = nil) {
+        guard sounds.indices.contains(index) else { return }
+        if let fadeIn { sounds[index].fadeIn = max(0, fadeIn) }
+        if let fadeOut { sounds[index].fadeOut = max(0, fadeOut) }
+        var e = sounds[index]
+        Self.keepFades(&e.fadeIn, &e.fadeOut, within: e.duration)
+        sounds[index] = e
+    }
+
+    public mutating func setOverlayFades(_ index: Int, in fadeIn: Double? = nil, out fadeOut: Double? = nil) {
+        guard overlays.indices.contains(index) else { return }
+        if let fadeIn { overlays[index].fadeIn = max(0, fadeIn) }
+        if let fadeOut { overlays[index].fadeOut = max(0, fadeOut) }
+        var e = overlays[index]
+        Self.keepFades(&e.fadeIn, &e.fadeOut, within: e.duration)
+        overlays[index] = e
+    }
+
+    static func keepFades(_ fadeIn: inout Double, _ fadeOut: inout Double, within length: Double) {
+        fadeIn = min(fadeIn, length)
+        fadeOut = min(fadeOut, length)
+        if fadeIn + fadeOut > length {
+            let k = length / (fadeIn + fadeOut)
+            (fadeIn, fadeOut) = (fadeIn * k, fadeOut * k)
+        }
+    }
+
+    /// How much of a picture or a sound shows `t` seconds into a stretch `length` long that fades in and out
+    /// over `fadeIn` and `fadeOut`: 0 to 1.
+    public static func faded(at t: Double, length: Double, fadeIn: Double, fadeOut: Double) -> Double {
+        var k = 1.0
+        if fadeIn > 0 { k = min(k, t / fadeIn) }
+        if fadeOut > 0 { k = min(k, (length - t) / fadeOut) }
+        return min(max(k, 0), 1)
+    }
+}
+
+extension ClosedRange where Bound == Double {
+    func clamp(_ x: Double) -> Double { Swift.min(Swift.max(x, lowerBound), upperBound) }
 }

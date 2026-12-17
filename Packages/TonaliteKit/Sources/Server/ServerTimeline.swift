@@ -134,9 +134,11 @@ extension ServerTimeline {
 
     /// The fields of an item and a sound the phone writes, or leaves out to say "none": never taken from the server's
     /// last copy.
-    static let itemFields: Set<String> = ["id", "key", "in_s", "out_s", "grade", "grade_from", "sound_apart", "from", "transform"]
-    static let soundFields: Set<String> = ["id", "key", "in_s", "out_s", "at_s", "from"]
-    static let overlayFields: Set<String> = ["id", "kind", "key", "in_s", "out_s", "at_s", "lane", "transform", "opacity", "from"]
+    static let itemFields: Set<String> = ["id", "key", "in_s", "out_s", "grade", "grade_from", "sound_apart", "from", "transform",
+                                          "speed", "fade_in", "fade_out"]
+    static let soundFields: Set<String> = ["id", "key", "in_s", "out_s", "at_s", "from", "speed", "fade_in", "fade_out"]
+    static let overlayFields: Set<String> = ["id", "kind", "key", "in_s", "out_s", "at_s", "lane", "transform", "opacity", "from",
+                                             "title", "fade_in", "fade_out"]
 }
 
 extension ServerClient {

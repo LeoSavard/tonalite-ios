@@ -168,6 +168,29 @@ private func mean(_ asset: AVAsset, at seconds: Double) async throws -> Double {
     #expect(during > before * 1.5, "the title: \(during) over \(before)")
 }
 
+/// A clip at twice its speed lasts half as long; a fade in starts from black (the owner, 2026-12-17).
+@Test func aClipAtTwiceItsSpeedIsHalfAsLongAndAFadeStartsFromBlack() async throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("speed-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    let movie = dir.appendingPathComponent("grey.mov")
+    try await greyMovie(movie, seconds: 4)
+    GradeCompositor.grader = try FrameGrader(gpu: GPU())
+    var project = Project.create(name: "Speed")
+    (project.width, project.height, project.fpsNum) = (256, 144, 30)
+    project.add(key: "grey", duration: 4)
+    project.setSpeed(0, 2)
+    project.setFades(0, in: 1)
+    let storyline = try await StorylineComposition.make(project, clips: ["grey": movie])
+    let out = dir.appendingPathComponent("out.mov")
+    try await storyline.export(to: out)
+    let exported = AVURLAsset(url: out)
+    let duration = try await exported.load(.duration).seconds
+    #expect(abs(duration - 2) < 0.1, "at 2×, 4 s last \(duration) s")
+    let start = try await mean(exported, at: 0.05)
+    let middle = try await mean(exported, at: 1.5)
+    #expect(start < middle * 0.2, "the fade in: \(start) against \(middle)")
+}
+
 /// The tags of a movie's picture: transfer function and codec.
 private func picture(_ url: URL) async throws -> (transfer: String?, codec: FourCharCode, width: Int, height: Int, duration: Double) {
     let asset = AVURLAsset(url: url)

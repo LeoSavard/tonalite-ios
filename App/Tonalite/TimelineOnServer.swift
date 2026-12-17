@@ -216,6 +216,14 @@ final class TimelineOnServer {
         if !project.overlays.isEmpty && !YourServer.shared.composesOverlays {
             return "Your server can’t lay videos and pictures over the storyline yet: export this timeline on this iPhone."
         }
+        if (project.items.contains { $0.speed != 1 } || project.sounds.contains { $0.speed != 1 }) && !YourServer.shared.playsSpeeds {
+            return "Your server can’t play a clip at another speed yet: export this timeline on this iPhone."
+        }
+        let faded = project.items.contains { $0.fadeIn > 0 || $0.fadeOut > 0 } || project.sounds.contains { $0.fadeIn > 0 || $0.fadeOut > 0 }
+            || project.overlays.contains { $0.fadeIn > 0 || $0.fadeOut > 0 }
+        if faded && !YourServer.shared.drawsFades {
+            return "Your server can’t fade clips yet: export this timeline on this iPhone."
+        }
         if project.overlays.contains(where: { $0.kind == .title }) && !YourServer.shared.drawsTitles {
             return "Your server can’t draw titles yet: export this timeline on this iPhone."
         }

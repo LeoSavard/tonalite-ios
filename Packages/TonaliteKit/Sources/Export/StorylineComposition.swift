@@ -52,7 +52,7 @@ public struct StorylineComposition {
         var story: [(range: CMTimeRange, layer: Layer?)] = []
         var cursor = CMTime.zero
         var sounded = false
-        var levels: [(CMTime, Float)] = []
+        var levels: [Level] = []
         let timescale: CMTimeScale = 600
         // One asset a file for the whole composition: a composition refuses a track of a second asset of a file it
         // already takes from (-12780), which a clip's sound apart would be.
@@ -71,7 +71,7 @@ public struct StorylineComposition {
                 video.insertEmptyTimeRange(CMTimeRange(start: cursor, duration: length))
                 audio.insertEmptyTimeRange(CMTimeRange(start: cursor, duration: length))
                 story.append((CMTimeRange(start: cursor, duration: length), nil))
-                levels.append((cursor, 1))
+                levels.append(Level(at: cursor, length: length, volume: 1))
                 cursor = cursor + length
                 continue
             }
@@ -80,32 +80,33 @@ public struct StorylineComposition {
             let range = CMTimeRange(start: CMTime(seconds: item.inS, preferredTimescale: timescale),
                                     end: CMTime(seconds: item.outS, preferredTimescale: timescale))
             try video.insertTimeRange(range, of: source, at: cursor)
+            // At its speed: the cut stretched or squeezed into its length on the timeline (the owner, 2026-12-17).
+            let length = item.speed == 1 ? range.duration : CMTimeMultiplyByFloat64(range.duration, multiplier: 1 / item.speed)
+            if item.speed != 1 { video.scaleTimeRange(CMTimeRange(start: cursor, duration: range.duration), toDuration: length) }
             // A sound separated plays from the lanes below (`Project.sounds`); its picture here is silent.
             if !item.soundApart, let sound = try await asset.loadTracks(withMediaType: .audio).first {
                 try audio.insertTimeRange(range, of: sound, at: cursor)
+                if item.speed != 1 { audio.scaleTimeRange(CMTimeRange(start: cursor, duration: range.duration), toDuration: length) }
                 sounded = true
             } else {
-                audio.insertEmptyTimeRange(CMTimeRange(start: cursor, duration: range.duration))
+                audio.insertEmptyTimeRange(CMTimeRange(start: cursor, duration: length))
             }
             var turn = try await source.load(.preferredTransform)
             if let quarters = turns[item.key], quarters % 4 != 0 {
                 turn = Self.turned(turn, of: try await source.load(.naturalSize), clockwise: quarters)
             }
-            levels.append((cursor, edit.volume))
+            levels.append(Level(at: cursor, length: length, volume: edit.volume, fadeIn: item.fadeIn, fadeOut: item.fadeOut))
             // The clip's own grade; a storyline item's own (before clips had edits) where the clip has none.
-            story.append((CMTimeRange(start: cursor, duration: range.duration),
+            story.append((CMTimeRange(start: cursor, duration: length),
                           Layer(track: video.trackID, recipe: edit.grade ?? item.grade, transform: turn, steady: edit.steady,
-                                start: cursor, clipStart: item.inS, item: item.id, placement: item.transform, live: live)))
-            cursor = cursor + range.duration
+                                start: cursor, clipStart: item.inS, item: item.id, placement: item.transform, live: live,
+                                speed: item.speed, fadeIn: item.fadeIn, fadeOut: item.fadeOut, end: cursor + length)))
+            cursor = cursor + length
         }
         // No clip with sound: no sound track, rather than one of silence alone (which an export refuses).
         if !sounded { composition.removeTrack(audio) }
         var inputs: [AVMutableAudioMixInputParameters] = []
-        if sounded, levels.contains(where: { $0.1 != 1 }) {
-            let parameters = AVMutableAudioMixInputParameters(track: audio)
-            for (at, level) in levels { parameters.setVolume(level, at: at) }
-            inputs.append(parameters)
-        }
+        if sounded, let parameters = Self.mix(levels, on: audio) { inputs.append(parameters) }
         // The sounds apart, a track a lane, each at its clip's level, cut by the storyline's end.
         let lanes = project.soundLanes
         let end = cursor
@@ -113,7 +114,7 @@ public struct StorylineComposition {
             guard let track = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
             else { continue }
             var placed = false
-            var trackLevels: [(CMTime, Float)] = []
+            var trackLevels: [Level] = []
             // In the order they start, each after the one before.
             let order = project.sounds.indices.filter { lanes[$0] == lane }.sorted { project.sounds[$0].atS < project.sounds[$1].atS }
             for i in order {
@@ -122,12 +123,16 @@ public struct StorylineComposition {
                       let source = try await asset(url).loadTracks(withMediaType: .audio).first else { continue }
                 let at = CMTime(seconds: sound.atS, preferredTimescale: timescale)
                 guard at < end else { continue }
+                // Its length on the timeline, and the clip's seconds that fill it at its speed.
                 let length = min(CMTime(seconds: sound.duration, preferredTimescale: timescale), end - at)
-                let range = CMTimeRange(start: CMTime(seconds: sound.inS, preferredTimescale: timescale), duration: length)
+                let cut = sound.speed == 1 ? length : CMTimeMultiplyByFloat64(length, multiplier: sound.speed)
+                let range = CMTimeRange(start: CMTime(seconds: sound.inS, preferredTimescale: timescale), duration: cut)
                 let trackEnd = track.timeRange.end.isValid ? track.timeRange.end : .zero
                 if at > trackEnd { track.insertEmptyTimeRange(CMTimeRange(start: trackEnd, end: at)) }
                 try track.insertTimeRange(range, of: source, at: at)
-                trackLevels.append((at, (edits[sound.key] ?? ClipEdit()).volume))
+                if sound.speed != 1 { track.scaleTimeRange(CMTimeRange(start: at, duration: cut), toDuration: length) }
+                trackLevels.append(Level(at: at, length: length, volume: (edits[sound.key] ?? ClipEdit()).volume,
+                                         fadeIn: sound.fadeIn, fadeOut: sound.fadeOut))
                 placed = true
             }
             guard placed else {
@@ -135,16 +140,12 @@ public struct StorylineComposition {
                 continue
             }
             sounded = true
-            if trackLevels.contains(where: { $0.1 != 1 }) {
-                let parameters = AVMutableAudioMixInputParameters(track: track)
-                for (at, level) in trackLevels { parameters.setVolume(level, at: at) }
-                inputs.append(parameters)
-            }
+            if let parameters = Self.mix(trackLevels, on: track) { inputs.append(parameters) }
         }
         // The overlays, a video track and a sound track a lane, each cut by the storyline's end.
         var over: [(range: CMTimeRange, lane: Int, layer: Layer)] = []
         var laneVideo: [Int: AVMutableCompositionTrack] = [:]
-        var laneSound: [Int: (track: AVMutableCompositionTrack, levels: [(CMTime, Float)])] = [:]
+        var laneSound: [Int: (track: AVMutableCompositionTrack, levels: [Level])] = [:]
         for o in project.overlays.sorted(by: { ($0.lane, $0.atS) < ($1.lane, $1.atS) }) {
             let at = CMTime(seconds: o.atS, preferredTimescale: timescale)
             guard at < end else { continue }
@@ -153,13 +154,14 @@ public struct StorylineComposition {
             switch o.kind {
             case .title:
                 over.append((range, o.lane, Layer(title: o.title ?? Project.Title.preset(.plain).title, start: at, item: o.id,
-                                                  placement: o.transform, live: live, opacity: o.opacity)))
+                                                  placement: o.transform, live: live, opacity: o.opacity,
+                                                  fadeIn: o.fadeIn, fadeOut: o.fadeOut, end: at + length)))
             case .picture:
                 guard let url = pictures[o.key] else {
                     if gaps { continue } else { throw Failure.noClip(o.key) }
                 }
                 over.append((range, o.lane, Layer(picture: url, start: at, item: o.id, placement: o.transform, live: live,
-                                                  opacity: o.opacity)))
+                                                  opacity: o.opacity, fadeIn: o.fadeIn, fadeOut: o.fadeOut, end: at + length)))
             case .video:
                 guard let url = clips[o.key] else {
                     if gaps { continue } else { throw Failure.noClip(o.key) }
@@ -181,7 +183,7 @@ public struct StorylineComposition {
                 }
                 over.append((range, o.lane, Layer(track: track.trackID, recipe: edit.grade, transform: turn, steady: edit.steady,
                                                   start: at, clipStart: o.inS, item: o.id, placement: o.transform, live: live,
-                                                  opacity: o.opacity)))
+                                                  opacity: o.opacity, fadeIn: o.fadeIn, fadeOut: o.fadeOut, end: at + length)))
                 // Its sound, at its clip's level.
                 if let sound = try await asset.loadTracks(withMediaType: .audio).first {
                     if laneSound[o.lane] == nil,
@@ -192,18 +194,14 @@ public struct StorylineComposition {
                         let soundEnd = lane.track.timeRange.end.isValid ? lane.track.timeRange.end : .zero
                         if at > soundEnd { lane.track.insertEmptyTimeRange(CMTimeRange(start: soundEnd, end: at)) }
                         try lane.track.insertTimeRange(clipRange, of: sound, at: at)
-                        lane.levels.append((at, edit.volume))
+                        lane.levels.append(Level(at: at, length: length, volume: edit.volume, fadeIn: o.fadeIn, fadeOut: o.fadeOut))
                         laneSound[o.lane] = lane
                         sounded = true
                     }
                 }
             }
         }
-        for (_, lane) in laneSound where lane.levels.contains(where: { $0.1 != 1 }) {
-            let parameters = AVMutableAudioMixInputParameters(track: lane.track)
-            for (at, level) in lane.levels { parameters.setVolume(level, at: at) }
-            inputs.append(parameters)
-        }
+        for (_, lane) in laneSound { if let parameters = Self.mix(lane.levels, on: lane.track) { inputs.append(parameters) } }
         // A stretch between each start and end of a clip or overlay: the storyline's layer under the overlays', lane
         // by lane.
         var cuts = Set<CMTime>([.zero, end])
@@ -242,6 +240,37 @@ public struct StorylineComposition {
         return StorylineComposition(composition: composition, videoComposition: vc, audioMix: mix)
     }
 
+    /// A stretch of a sound track: from `at` for `length`, at `volume`, coming in and going out over its fades.
+    struct Level {
+        let at: CMTime
+        let length: CMTime
+        let volume: Float
+        var fadeIn = 0.0
+        var fadeOut = 0.0
+        var plain: Bool { volume == 1 && fadeIn == 0 && fadeOut == 0 }
+    }
+
+    /// A track's levels as the mix sets them: each stretch's volume from its start, ramped up from silence over its
+    /// fade in and down to it over its fade out (the owner, 2026-12-17); none where every stretch plays as it is.
+    static func mix(_ levels: [Level], on track: AVMutableCompositionTrack) -> AVMutableAudioMixInputParameters? {
+        guard levels.contains(where: { !$0.plain }) else { return nil }
+        let parameters = AVMutableAudioMixInputParameters(track: track)
+        for l in levels.sorted(by: { $0.at < $1.at }) {
+            let fadeIn = CMTime(seconds: min(l.fadeIn, l.length.seconds), preferredTimescale: 600)
+            let fadeOut = CMTime(seconds: min(l.fadeOut, l.length.seconds), preferredTimescale: 600)
+            if l.fadeIn > 0 {
+                parameters.setVolumeRamp(fromStartVolume: 0, toEndVolume: l.volume, timeRange: CMTimeRange(start: l.at, duration: fadeIn))
+            } else {
+                parameters.setVolume(l.volume, at: l.at)
+            }
+            if l.fadeOut > 0 {
+                parameters.setVolumeRamp(fromStartVolume: l.volume, toEndVolume: 0,
+                                         timeRange: CMTimeRange(start: l.at + l.length - fadeOut, duration: fadeOut))
+            }
+        }
+        return parameters
+    }
+
     /// `transform` (a track's, of a picture of `size`) followed by `quarters` quarter turns clockwise of what it
     /// shows, the picture kept at the origin (y down, as a track's transform is).
     public static func turned(_ transform: CGAffineTransform, of size: CGSize, clockwise quarters: Int) -> CGAffineTransform {
@@ -273,6 +302,8 @@ public struct StorylineComposition {
     @MainActor
     public func playerItem() -> AVPlayerItem {
         let item = AVPlayerItem(asset: composition)
+        // A clip sped up or slowed keeps its sound's pitch.
+        item.audioTimePitchAlgorithm = .spectral
         item.videoComposition = videoComposition
         item.audioMix = audioMix
         return item
@@ -304,6 +335,8 @@ public struct StorylineComposition {
                 AVLinearPCMIsBigEndianKey: false,
             ])
             out.audioMix = audioMix
+            // A clip sped up or slowed keeps its sound's pitch.
+            out.audioTimePitchAlgorithm = .spectral
             out.alwaysCopiesSampleData = false
             if reader.canAdd(out) {
                 reader.add(out)

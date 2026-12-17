@@ -37,6 +37,10 @@ extension Project {
         public var from: Source?
         /// A title's words and look (Title.swift).
         public var title: Title?
+        /// Seconds over which it comes in and goes out (its opacity, and a video's sound), saved as `fade_in` and
+        /// `fade_out`, left out at 0.
+        public var fadeIn = 0.0
+        public var fadeOut = 0.0
 
         public init(kind: Kind, key: String, inS: Double, outS: Double, atS: Double, lane: Int = 0) {
             (self.kind, self.key, self.inS, self.outS, self.atS, self.lane) = (kind, key, inS, outS, atS, lane)
@@ -47,6 +51,7 @@ extension Project {
 
         enum CodingKeys: String, CodingKey {
             case id, kind, key, inS = "in_s", outS = "out_s", atS = "at_s", lane, transform, opacity, from, title
+            case fadeIn = "fade_in", fadeOut = "fade_out"
         }
 
         public init(from decoder: Decoder) throws {
@@ -62,6 +67,8 @@ extension Project {
             opacity = min(max(try c.decodeIfPresent(Double.self, forKey: .opacity) ?? 1, 0), 1)
             from = try? c.decodeIfPresent(Source.self, forKey: .from)
             title = try? c.decodeIfPresent(Title.self, forKey: .title)
+            fadeIn = max(0, try c.decodeIfPresent(Double.self, forKey: .fadeIn) ?? 0)
+            fadeOut = max(0, try c.decodeIfPresent(Double.self, forKey: .fadeOut) ?? 0)
         }
 
         public func encode(to encoder: Encoder) throws {
@@ -77,12 +84,15 @@ extension Project {
             if opacity != 1 { try c.encode(opacity, forKey: .opacity) }
             try c.encodeIfPresent(from, forKey: .from)
             try c.encodeIfPresent(title, forKey: .title)
+            if fadeIn > 0 { try c.encode(fadeIn, forKey: .fadeIn) }
+            if fadeOut > 0 { try c.encode(fadeOut, forKey: .fadeOut) }
         }
 
         public static func == (a: Overlay, b: Overlay) -> Bool {
             a.id == b.id && a.kind == b.kind && a.key == b.key && a.inS == b.inS && a.outS == b.outS && a.atS == b.atS
                 && a.lane == b.lane && (a.transform ?? Transform()) == (b.transform ?? Transform())
                 && a.opacity == b.opacity && a.from == b.from && a.title == b.title
+                && a.fadeIn == b.fadeIn && a.fadeOut == b.fadeOut
         }
     }
 

@@ -438,7 +438,8 @@ struct TimelineTracks: View {
                             .opacity(0.85)
                             .accessibilityHidden(true)
                     }
-                    title(icon: "film", edited: edited, muted: it.soundApart, name: clip?.name ?? Self.elsewhere(it.from))
+                    title(icon: "film", edited: edited, muted: it.soundApart,
+                          name: (clip?.name ?? Self.elsewhere(it.from)) + (it.speed != 1 ? " · " + TimingRow.speed(it.speed) : ""))
                     if notOnServer && clip != nil {
                         Image(systemName: "arrow.up.circle")
                             .font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.warning)
@@ -454,9 +455,7 @@ struct TimelineTracks: View {
                 }
             }
         }
-        .accessibilityLabel("Clip \(i + 1), \(clip?.name ?? Self.elsewhere(it.from)), \(VideoModel.time(it.duration))"
-                            + (edited ? ", its own settings changed" : "") + (it.soundApart ? ", its sound separated" : "")
-                            + (notOnServer && clip != nil ? ", not on your server yet" : ""))
+        .accessibilityLabel(itemLabel(i, it, clip: clip, edited: edited, notOnServer: notOnServer && clip != nil))
         .accessibilityIdentifier("video.item.\(i)")
         .accessibilityAction(named: "Start a tenth of a second later") { nudge(target, start: true, by: 0.1) }
         .accessibilityAction(named: "Start a tenth of a second earlier") { nudge(target, start: true, by: -0.1) }
@@ -464,6 +463,17 @@ struct TimelineTracks: View {
         .accessibilityAction(named: "End a tenth of a second earlier") { nudge(target, start: false, by: -0.1) }
         .accessibilityAction(named: "Move earlier") { model.moveItem(i, to: i - 1) }
         .accessibilityAction(named: "Move later") { model.moveItem(i, to: i + 1) }
+    }
+
+    /// What VoiceOver says of a storyline clip.
+    private func itemLabel(_ i: Int, _ it: Project.Item, clip: Footage?, edited: Bool, notOnServer: Bool) -> String {
+        var parts = ["Clip \(i + 1)", clip?.name ?? Self.elsewhere(it.from), VideoModel.time(it.duration)]
+        if it.speed != 1 { parts.append("at " + TimingRow.speed(it.speed)) }
+        if it.fadeIn > 0 || it.fadeOut > 0 { parts.append("faded") }
+        if edited { parts.append("its own settings changed") }
+        if it.soundApart { parts.append("its sound separated") }
+        if notOnServer { parts.append("not on your server yet") }
+        return parts.joined(separator: ", ")
     }
 
     private func soundBlock(_ j: Int, _ s: Project.Sound) -> some View {
@@ -708,8 +718,11 @@ struct TimelineTracks: View {
             t.lastDX = dx
             if t.fineFrom == nil { waitForStill() }
         }
-        // Zoomed in, a point is a fraction of a frame: the drag maps at the zoom it is held at.
-        let v = t.fineFrom.map { $0.value + Double(dx - $0.dx) / Double(pps) } ?? t.base + Double(dx) / Double(pps)
+        // Zoomed in, a point is a fraction of a frame: the drag maps at the zoom it is held at. A storyline clip's in and
+        // out are in its own seconds: its speed of them to a second of the timeline.
+        var rate = 1.0
+        if case .item(let i) = target { rate = model.project.items[safe: i]?.speed ?? 1 }
+        let v = t.fineFrom.map { $0.value + Double(dx - $0.dx) / Double(pps) * rate } ?? t.base + Double(dx) / Double(pps) * rate
         set(target, start: start, to: v)
         trim = t
         showEdge(t)

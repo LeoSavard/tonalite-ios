@@ -256,6 +256,21 @@ clips move, as a sound apart does.
   missing pictures go as the imported videos do, take `imported` under the day each was taken, by their own names,
   Immich asked first where footage goes there (the owner, 2026-12-16).
 
+## Speed and fades (the owner, 2026-12-17)
+
+- **Speed.** A storyline clip's `speed` (0.1 to 16; offered ¼×, ½×, 1×, 1.5×, 2×, 4×): its cut kept, its length on the
+  timeline the cut divided by it (`Item.duration`); the composition scales its stretch of the picture and sound tracks
+  (`scaleTimeRange`), the sound keeping its pitch (the player's and the export's `.spectral`). Its in and out stay in
+  the clip's seconds: a bracket dragged a second moves them `speed` seconds, a cut at the playhead falls at the clip's
+  second under it, and a sound separated keeps the speed. The steadying reads the clip's own time.
+- **Fades.** `fade_in` and `fade_out`, seconds of the timeline, on a storyline clip (its picture from and to black,
+  its sound from and to silence), a sound apart (its level) and an overlay or title (its opacity, a video's sound),
+  kept within its length. The compositor multiplies a layer's opacity (`Layer.covering`), the mix ramps the level.
+- **The row.** Under the tools while a clip, a sound or an overlay is chosen (the Transform row in its place while
+  that tool is on): Speed (a storyline clip's), Fade in, Fade out. The clip's title says its speed ("· 2×").
+- **History**: "Clip 2 at 2×", "Fades". **Your server**: Export there waits for its capabilities' `video.speed` and
+  `video.fades`.
+
 ## Titles (the owner, 2026-12-16)
 
 "Ready-made styles first, then plain text too. Make the pre-made styles as objects that can be moved on the canvas."
