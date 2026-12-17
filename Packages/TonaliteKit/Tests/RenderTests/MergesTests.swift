@@ -124,17 +124,21 @@ private func centile(_ v: [Double], _ p: Int) -> Double { v.isEmpty ? .nan : v.s
     let dir = try scratch("clip")
     defer { try? FileManager.default.removeItem(at: dir) }
     // Patches 64 wide of camera RGB; the decode's values over the decoded white.
-    func patches(_ colours: [(Float, Float, Float)], name: String) throws -> [(Float, Float, Float)] {
+    func patches(_ colours: [(Float, Float, Float)], name: String, neutral: [Float] = [1, 1, 1]) throws -> [(Float, Float, Float)] {
         let (pw, h) = (64, 256), w = 64 * colours.count
         var rng = Random(s: 1)
         var out: [(Float, Float, Float)] = []
         var radiance = [Float](repeating: 1, count: w * h)
         // One mosaic a channel would do; simpler, the three colours of each patch written straight into the mosaic.
         var dng = raw(radiance, w: w, h: h, tint: [0, 0, 0], k: 0, seconds: 0.01, rng: &rng)
+        // `neutral`: what the sensor reads of a white thing (the camera's white balance divides by it); a colour
+        // here is as balanced, the sensel that times the neutral, clipped at the sensor's white.
+        dng.asShotNeutral = neutral
         for y in 0..<h {
             for x in 0..<w {
                 let p = colours[x / pw]
-                let v = [p.0, p.1, p.2][Int(dng.pattern[(y % 2) * 2 + x % 2])]
+                let c = Int(dng.pattern[(y % 2) * 2 + x % 2])
+                let v = [p.0, p.1, p.2][c] * neutral[c]
                 dng.sensels[y * w + x] = UInt16(min(dng.white, dng.black + v * (dng.white - dng.black)).rounded())
             }
         }
@@ -154,6 +158,12 @@ private func centile(_ v: [Double], _ p: Int) -> Double { v.isEmpty ? .nan : v.s
     let greys = try patches([0.1, 0.5, 0.8, 0.95, 1.0, 1.5].map { ($0, $0, $0) }, name: "greys.dng")
     for (want, got) in zip([0.1, 0.5, 0.8, 0.95, 1.0, 1.0] as [Float], greys) {
         #expect(abs(got.0 - want) < 0.01 && abs(got.1 - want) < 0.01 && abs(got.2 - want) < 0.01, "grey \(want): \(got)")
+    }
+    // With a white balance to apply (red × 2, blue × 1.54), a grey over the white runs on, rebuilt from the
+    // colours that did not clip, to where the last one does: twice the white.
+    let balanced = try patches([0.5, 1.0, 1.3, 2.0, 2.6].map { ($0, $0, $0) }, name: "balanced.dng", neutral: [0.5, 1, 0.65])
+    for (want, got) in zip([0.5, 1.0, 1.3, 2.0, 2.0] as [Float], balanced) {
+        #expect(abs(got.0 - want) < 0.03 && abs(got.1 - want) < 0.03 && abs(got.2 - want) < 0.03, "balanced grey \(want): \(got)")
     }
     // A green thing: its green stops at 90 %.
     let greens = try patches([0.5, 0.8, 0.88, 0.92, 1.0, 1.5].map { (0.3 * $0, $0, 0.2 * $0) }, name: "greens.dng")

@@ -1,0 +1,308 @@
+# HDR merge and focus stacks
+
+*Tonalité for iPhone. Built 2026-12-17, in the engine; the screens are apart. The panorama is in
+[PANORAMA.md](PANORAMA.md).*
+
+Two merges of photos taken before, each of one view: a **bracket** (the same view at several exposures) into one
+picture that holds every frame's light, and a **focus stack** (the same view focused at several distances) into one
+picture sharp wherever a frame was. Both are Tonalité's server's, translated: tonality-editor's `crates/merge`
+(`align.rs`, `hdr.rs`, `focus.rs`, `blend.rs`, `linalg.rs`) and the `hdr`, `merge_bracket` and `stack` of
+`crates/devtools/src/merge.rs`. Each writes one linear DNG, as the panorama does, which the editor opens.
+
+Not here: HDRIs (the sphere, EXR and RGBE), the camera taking brackets, and anything on the server.
+
+## What the app calls
+
+`Packages/TonaliteKit/Sources/PhotoMerge/Merges.swift`:
+
+```swift
+PhotoMerge.hdr(_ sources: [Source], to url: URL, budget: Int = 120_000_000, progress:) throws -> Merge.Outcome
+PhotoMerge.focusStack(_ sources: [Source], to url: URL, budget: Int = 120_000_000, progress:) throws -> Merge.Outcome
+PhotoMerge.focusStack(_ sources: [Source], to url: URL, force: Bool, budget:, progress:) throws -> Merge.Outcome
+```
+
+- `Outcome.notes` say what was done: the reference, how each photo aligned and was exposed against it, the samples
+  dropped as ghosts, the pixels no frame measured, the crop, the size. They are the DNG's ImageDescription too.
+- `Outcome.result`: the size, `.flat`, the DNG's BaselineExposure, nothing unseen.
+- `progress` gets "Reading the photos", "Aligning", then "Merging", "Removing ghosts" (a bracket) or "Finding what
+  is sharp", "Blending" (a stack), then "Writing".
+- A bracket's order does not matter: its photos are ordered by what each let in. A stack's photos are taken in the
+  order they were shot (`PhotoMerge.ordered`, by EXIF's time), whatever order they are given in: neighbours in
+  focus align best.
+- Photos that are not one stack are refused: `MergeFailure.notOneStack(first:second:reason:)`, its description a
+  sentence ("a and b don't look like one focus stack (the scene itself changed, not only its focus)"). `force: true`
+  stacks them all the same (the server's `--force`), the notes saying why they did not look like one. Photos that
+  don't align at all are refused either way. Fewer than two photos: `MergeFailure.tooFew`.
+
+## Where it is
+
+| | |
+|---|---|
+| `Sources/MultiFrame/` | The merges, plain Swift, tested on Linux (`Tests/MultiFrameTests`): no Core Image, a photo is a value that can be read (`Photo`). A new module rather than part of Stitch or PhotoMerge: Stitch already has an `Align`, a `Frame` and a `Merge` that mean other things (rotations, a panorama's frame), and the server's names are kept; PhotoMerge needs Core Image, so nothing in it is tested on Linux. |
+| `Align.swift` | `align.rs`: `Grey`, `Feature`, `Homography` (the server's `H`), `Alignment`, `Align.features`, `matches`, `dlt`, `homography`, `refine`, `overlap`, `align`. And the phone's `Align.Pyramid`, `trusted`. |
+| `HDR.swift` | `hdr.rs`: `HDR.Frame`, `HDR.Accum`, `HDR.nearWhite`, `ghostSigma`, `measuredRatio`. |
+| `Focus.swift` | `focus.rs`: `Focus` (`add`, `depth`), `Focus.warp`, `measure`, `coarseDifference`, `moved`, `weights`; and `largestRectangle`, from `pano.rs`. |
+| `Blend.swift` | `blend.rs`: `Plane`, `Blend.reduce`, `expand`, `fill`, `Bands`. |
+| `Linalg.swift` | `linalg.rs`: rotations, Horn's absolute orientation, the Jacobi eigensolver, Gaussian elimination. Nothing of the two merges uses it yet (the server's panorama and HDRI do); translated with the rest. |
+| `Bracket.swift`, `FocusStack.swift` | `merge.rs`'s `hdr` with `merge_bracket`, and `stack`: the merges whole, to a DNG. |
+| `Photo.swift` | A photo as the merges read it, half floats (`Half`, `Decoded`), `MergeFailure`. |
+| `Sources/PhotoMerge/Merges.swift` | The entry points: the phone's decode into `Photo`s. |
+| `Tests/RenderTests/MergesTests.swift` | The merges through Core Image, on the Mac. |
+
+## The photos, as the phone decodes them
+
+The server reads a RAW's own mosaic and demosaics it into camera-native RGB, the sensor's white at 1, with a flag
+where a sensel clipped. The phone has the editor's decode instead (`ImageDecoder.decodeRows`): scene-referred, linear
+Rec. 2020, upright, white balanced as shot; Core Image's `CIRAWFilter` for a RAW, colour management for a HEIC or a
+JPEG. What that does to a photo's values is what the merges need to know, and `Photo` says it.
+
+**A RAW's values and its exposure.** Measured on made-up mosaics (2026-12-17, `MergesTests`'
+`coreImageStopsMeasuringGreenAtNineTenthsOfWhite`): the decode gives the sensor's values, black taken off, white
+at 1, times 2 to a **baseline exposure**. That is the one the editor sets (`ImageDecoder.baselineExposure`): the
+stand-in, 1.15 stops, for every camera's RAW, whatever BaselineExposure the file states (a mosaic stating 0 and one
+stating 0.7 decode alike); the file's own for a linear DNG the server decodes itself (ProRAW, a merge). So:
+
+- `Photo.white` is 2 to that: 2.22 for a camera's RAW. Divided by it, a frame's values are the sensor's own, as the
+  server's are, proportional to what the frame let in: shutter × ISO / f².
+- The baseline exposure is the same for every frame of a camera's bracket and falls out of their ratios. A ProRAW's
+  is its own, a different one each photo: dividing by each photo's white takes it out.
+- A rendered photo (HEIC, JPEG, TIFF) has its white at 1 and went through its camera's tone curve: its values are
+  not proportional to the light (`Photo.linear` is false). Its merge is as good as that allows: right where the
+  frames' tones agree, which the measured step makes them do in the mid-tones.
+
+**The scale of each frame** is measured, as the server's is, EXIF only the starting guess:
+
+1. The reference is the median of what each photo let in by its EXIF (`Photo.light`; the aperture counts only where
+   every photo states one). Where a photo states no exposure, the photos are ordered by how bright their proxies are.
+2. Outward from the reference, each frame against its neighbour a step nearer: the median ratio of their greens
+   over what both expose well (`HDR.measuredRatio`).
+3. A step measured more than half a stop from EXIF's is a failed measurement: EXIF's it is. For rendered photos, a
+   stop and a half: their tone curves move the tones further. With no EXIF, the measurement stands.
+
+A focus stack's frames are scaled the same way: a phone exposes each photo on its own (its exposure follows the
+point tapped to focus), where the server's stacks come from a camera held at one exposure. The step is taken out
+before the test for a scene that moved, too (`Focus.coarseDifference`'s `offset`).
+
+## Clipped samples
+
+What Core Image does to a RAW's highlights, measured (the same test; values over the decoded white):
+
+| The sensor's | Decoded | |
+|---|---|---|
+| Grey, 0.1 to 1.0 | The same | Linear to the white. |
+| Grey, over white | 1.0 | With no white balance to apply. With one (red × 2, blue × 1.54), a grey runs on to 2.0, where the last colour clips: those that clipped before are rebuilt from those that did not. |
+| Green 0.88, red and blue low | Green 0.88 | |
+| Green 0.92, 1.0, 1.5, red and blue low | Green **0.90** | A green at or above 90 % of the RAW's white is taken for clipped, whatever the black level (tried apart from the test: 0, 64, 512 of 12 bits, 2048 of 14). |
+| Red 0.97, green and blue low | Red 0.97 | Red and blue alone run to the sensor's white. |
+| Red 0.95, green 1.2, blue 0.99 | 0.96, 0.98, 0.98 | The clipped green is rebuilt beside red and blue, which are moved a little too: a guess, right for a white wall, and no measurement. |
+| A linear DNG of floats, green 0.95 or 1.0 of its white, red and blue low | Green 0.90 | The same in the merges' own files. |
+
+So a decoded value measured the light only **under 90 % of the decoded white**. The decision:
+
+- **Near the decoded white, per channel**: a sample is taken for saturated when any of its three decoded values is
+  at or above `Photo.nearWhite` of `Photo.white`. For a RAW (and a linear DNG) through Core Image that is **85 %**
+  (`PhotoMerge.rawNearWhite`): the server's 95 %, of the 90 % where Core Image stops measuring. At the server's 95 %
+  a green that reads 0.90, whatever it was, passes for a measurement and pulls the merge down: in the test bracket
+  (`aBracketOfRAWsMergesAsBrightAsItsMiddleFrame`, its greens the first to clip) the greens the middle frame gives at
+  0.90 come out 9.9 % under the scene's at 95 %, and within 0.05 % of it at 85 %.
+- **Not the RAW's white level**: the phone does not read a RAW's mosaic, Core Image does, and what it returns above
+  90 % is already rebuilt. There is no flag to read.
+- Each of the four pixels a bilinear sample is made of is tested (the server flags a sample when any of its four
+  was flagged): a sample that touches a saturated pixel measured nothing.
+- **A rendered photo clips in its own primaries**, not in Rec. 2020's: sRGB's red at its most is 0.63 of Rec. 2020's
+  red, and would pass. `Photo.clipSpace` (from the file's colour space, `PhotoMerge.clipSpace`) takes a decoded value
+  back to the photo's own RGB, where 95 % is looked for. Test: a red sign at 1.5 × the middle frame's white, in
+  sRGB TIFFs, comes out within 0.1 % of the scene's red. A HEIC's gain map is applied by the decode; what it lifts
+  over 1 is taken for saturated and left to a darker frame.
+- Not checked camera by camera: after the camera's matrix, a channel clipped alone could decode under 85 % of white
+  if its own colour weighed little in the Rec. 2020 channel it mostly becomes. On the made-up cameras (colours as
+  Rec. 2020's, and as sRGB's) a lone clipped green decodes at 0.90 and 0.87.
+
+**The merge's own file** keeps its brightest value at 85 % of the file's white (`Bracket.peakShare`), for the same
+reason: the editor opens it through Core Image, which would take the top tenth of its greens for clipped.
+
+## The HDR merge
+
+`Bracket.merge` (`merge_bracket`, then `hdr`'s writing):
+
+1. **Proxies**: each photo read at 1600 pixels on the long side, and its log₂ luminance (the mean of the three
+   channels over its white, floored 12 stops under).
+2. **Aligned to the reference** (`Align`): FAST corners spread over a grid, steered BRIEF, Hamming matches with the
+   ratio test and a cross-check, a homography by RANSAC over the four-point DLT, refitted on its inliers. On log
+   luminance an exposure difference is an offset, which corners and comparisons ignore. A frame whose alignment is
+   not to be believed is taken as it is, and the notes say so.
+3. **Its exposure step** measured (above), on the proxies.
+4. **First pass**: each frame read at full size, one at a time, its noise measured (σ² = gain·v + read, `Develop`'s
+   `NoiseEstimate` on the luminance of its centre, three times that for a channel; the server's stand-in where no
+   line fits), and added to the running sums: every reference pixel's sample of the frame through the homography,
+   scaled into the reference's radiance, weighted by the inverse of its variance (Granados et al. 2010). A saturated
+   sample weighs nothing.
+5. **Second pass**: the same again, each sample further than 4 standard deviations from the first pass's estimate
+   dropped (a ghost: something that moved).
+6. Where no frame measured a channel (or every sample was dropped), the darkest frame's scaled value.
+7. **Written** as a linear DNG, a band at a time from the sums.
+
+## The focus stack
+
+`FocusStack.merge` (`stack`):
+
+1. **Proxies**, as above. The reference is the middle photo.
+2. **Aligned as a chain**: each photo to its neighbour (they differ least in focus), the homographies composed
+   onto the reference. Focusing changes the field of view (focus breathing): a homography includes the scale.
+3. **Is it a stack?** For each pair: the alignment to be believed (Brown and Lowe's test: at least 20 matches agree,
+   and more than 8 + 0.3 × the matches), a scale within 0.9 to 1.1, and the coarse pictures alike (both blurred over
+   a fiftieth of their width: a median difference of at most 0.15 stops, `Focus.moved`). Else refused, unless forced.
+4. **First pass**: each frame's focus measure (the modified Laplacian of log luminance, squared, averaged over a
+   window; Nayar and Nakagawa 1994) into the sharpest frame's index at each pixel and the mean measure.
+5. **The depth map**: that index, trusted by how far the sharpest stands out from the mean, spread by push–pull
+   into what carries no focus information; a fractional frame index.
+6. **Second pass**: each frame warped, filled where it sees nothing, and blended by its share of the depth map (1
+   at its own index, falling to 0 a frame away) over six bands (Burt and Adelson 1983).
+7. **Cropped** to what every frame saw (the largest rectangle, in whole blocks of 8; all of it when every frame
+   saw all of it), and written.
+
+## The merged DNG
+
+As the panorama's (`Still/LinearDNG.swift`): linear Rec. 2020, half floats in Deflate tiles, upright, the camera
+named where every photo came from one, the reference's time, the notes in its ImageDescription.
+
+**As bright as its reference in the editor** (the owner's rule for merges, 2026-12-13). The merge's values are in
+the reference's units, its white at 1. The file holds them over a headroom (1 while the merge's brightest value is
+within 85 % of the reference's white, else what puts it there) and states `BaselineExposure` =
+log₂(the reference's decoded white × the headroom). The editor's decode multiplies by 2 to that: the merge's values
+come back times the reference's own white, as the reference's do. For a camera's RAW that is the stand-in, 1.15,
+plus the headroom's stops, which is `Merge.editorExposure`'s rule; for photos already rendered, the headroom's
+alone. The test bracket, opened through the editor's decode beside its middle frame: 0.08 % apart (median) where
+that frame is well exposed.
+
+A reader keeps a BaselineExposure of at most 8 stops (`Decode/LinearDNG.swift`): a merge brighter than that over its
+reference's white is clipped there, and the notes say so (nine frames two stops apart would be).
+
+## Memory
+
+One frame at full size at a time, as the server streams; never all of them. `budget` is the panorama's: pixels of
+six bytes, 120 million by default (720 MB). The merges' own memory, for each pixel of the result, at its most:
+
+| | Bytes | What | Result at the default budget |
+|---|---|---|---|
+| A bracket (`Bracket.bytesPerPixel`) | 36 | The sums, floats (24); the first pass's estimate, half floats (6); the frame being added, half floats as decoded (6). In the second pass. | 20 million pixels |
+| A stack (`FocusStack.bytesPerPixel`) | 48 | The blend's sums over its bands (21); the depth map (4); the frame as decoded (6), warped (12) and where it has data (4). In the second pass, while a frame is warped. | 15 million pixels |
+
+Photos larger than that are read smaller, all by one factor, and the notes say ("read at 82 % of their size").
+The server's `Accum` takes 72 bytes a pixel in its second pass (doubles, and a plane for what unmeasured pixels fall
+back to) beside its frames as floats, and keeps the reference throughout; its stack holds each frame as floats,
+warped, padded, filled and expanded at once.
+
+How it is kept down:
+
+- A frame stays as Core Image gave it, three half floats a pixel, read through a table of every half's value.
+- The sums are floats. What a pixel no frame measured falls back to lives in the weighted sum's own place while
+  its weight is still zero.
+- The first pass's estimate is kept as half floats: a quarter of the sums it came from.
+- The exposure steps are measured on the proxies: two full reads of each frame, not three.
+- A stack's first pass warps only the frame's luminance; its second warps the frame straight onto the blend's
+  canvas. REDUCE and EXPAND work a row at a time; a frame's bands, its filling and the final collapse are made in
+  place.
+- No allocation a pixel: scratch is a row, for each run of 16 rows.
+- `ImageDecoder.decodeRows` drains a pool of its own. Left to the caller's, what Core Image set aside for each
+  photo stayed until the merge ended: 800 MB more for two photos of 30 MP read twice. The panorama from photos
+  reads through the same call.
+
+Measured on the Mac (an Intel MacBook Pro, a debug build; `aBracketOrAStackFromAnywhere`), a Canon EOS 5D Mark IV's
+RAW of 30 MP given twice, the process's footprint at its most, Core Image's own included:
+
+| | Result | Footprint | Time |
+|---|---|---|---|
+| Bracket | 5477 × 3652 (read at 82 %) | 790 MB | 27 s, 22 of them measuring the two frames' noise (see "Limits") |
+| Stack | 4743 × 3162 (read at 71 %) | 561 MB | 5 s |
+
+Not measured on the phone.
+
+## What differs from the server, and why
+
+| | The server | The phone | Why |
+|---|---|---|---|
+| A frame | The RAW's mosaic, demosaicked: camera-native RGB, the sensor's white at 1, clip flags | The editor's decode: linear Rec. 2020, times 2 to a baseline exposure, no flags; `Photo.white` and `nearWhite` say what its values mean | The phone decodes with Core Image and does not read a camera's mosaic. Any photo the editor opens can be merged, rendered ones too. |
+| Saturated | The flag, or any channel at 95 % of white | Any channel at 85 % of the decoded white (a RAW), or at 95 % in the photo's own primaries (rendered); each of a sample's four pixels | "Clipped samples". |
+| The exposure step | Measured on the full frames, on a grid of 400 | Measured on the proxies | A full read less of every frame. The proxy is an average over each of its pixels, so less noisy; a patch part saturated reads under saturation there, which the median over the well exposed leaves out. |
+| The step's tolerance | Half a stop from EXIF | The same for RAWs; a stop and a half for rendered photos; none without EXIF | A tone curve moves a rendered photo's steps. |
+| The reference | Kept in memory | Read again in each pass | One frame at a time. |
+| Where the darkest frame does not see a pixel no frame measured | Nothing (black) | The next darkest frame that sees it | A frame held by hand does not cover the reference's borders. Found in the bracket test: 1 200 border pixels. |
+| An alignment few matches agree on | Taken (a bracket) | Not taken: the frame as it is | A dark frame's few corners can agree on a wrong homography. The test the server asks of a stack's neighbours. |
+| The size aligned at | The proxy's, 1600 pixels | Also half and a quarter of it; the largest at which half as many matches agree as at the best | Frames focused far apart, as a phone's two or three are, show no corner alike at 1600 pixels: a blur of 2 pixels there loses them (`framesFocusedFarApartAlignOnSmallerPictures`). At a quarter, a blur of 8 pixels still aligns, to 3 pixels at the corners. Sharp frames align at the proxy's size as before. |
+| The homography's pixels | Between pixel indices (`to_full`), applied to pixel centres at +0.5 (`Accum::add`) | Carried between the same convention end to end (`Homography.betweenCentres`) | Half the scale's difference from 1, in pixels: nothing for a bracket, but not what was meant. To bring back to the server. |
+| A stack's exposures | One for all | Each frame scaled to the reference | A phone exposes each photo on its own. |
+| A stack's white balance | The reference's for every frame | Each photo's as shot | The decode balances each photo as shot, and offers no other. A stack shot with the white balance held merges best. |
+| A stack no frame of which moved | Cropped to whole blocks of 8 | Kept whole | A view not a multiple of 8 wide lost its last columns for nothing. A point within a thousandth of a pixel of a frame's edge counts as inside, too. |
+| The file | Camera-native, the reference's matrices, `LinearResponseLimit` where no frame measured | Linear Rec. 2020 with `BaselineExposure`, as the panorama's; the peak at 85 % of its white | The phone's linear DNG writer, and Core Image opening it. |
+| The noise | Measured on the demosaic | On the decode (after white balance and the matrix to Rec. 2020), by the same estimate | The frame the phone has. A channel's is taken as three times the luminance's, as the server takes it; after a matrix the channels' noise is no longer independent, so this is rougher here. |
+| The result's size | The frames' | At most what the budget holds | "Memory". |
+
+## Tests
+
+`cd Packages/TonaliteKit && swift test --filter MultiFrameTests` (29 tests, plain Swift) and, on a Mac, the four of
+`RenderTests/MergesTests.swift`.
+
+A real bracket or stack, by eye, with how long it took and the most the process held:
+`HDR_PHOTOS=<a folder, or a.dng:b.dng:c.dng> swift test --filter aBracketOrAStackFromAnywhere` (`STACK_PHOTOS` for a
+stack; `MERGE_OUT` the DNG written, `MERGE_BUDGET` the budget, `STACK_FORCE=1` to stack what does not look like one).
+
+The server's own tests, translated, pass: a homography recovered across two stops (417 of 444 matches, each corner
+within 0.75 px), unrelated frames not aligned, the DLT exact on four points, Horn's rotation, the eigensolver, a
+single frame through the bands, a bracket of 11.5 stops (highlights within 0.03 %, shadows 2 % under, their noise
+0.89 of the brightest frame's alone), a ghost dropped, a stack of five against its oracle (0.0263 against 0.0249).
+
+The phone's, on made-up photos:
+
+- **A bracket held by hand** (`aBracketHeldByHandMergesBackToItsRadiance`): 640 × 448, a radiance over 11 stops,
+  frames at −2, 0, +2 EV clipped at their white, the outer two 3 to 4 pixels off (one turned 0.2°, one 0.2 %
+  larger), their real steps 0.26 and 3.8 where they state 0.25 and 4. Merged: the steps measured within 1.5 %; the
+  lit part 0.7 % from the radiance (median), 4.7 % at the 90th centile; the highlights the middle frame clipped
+  0.6 %; the shadows 3 % where the middle frame alone is 8 %. Its edges are as hard as a pixel: the brighter frame
+  resampled alone is 23 % off at the 90th centile.
+- **What moved** (`whatMovedBetweenFramesIsLeftOut`): a thing in one frame only, the darkest, the reference or the
+  brightest, is left out each time.
+- **Without EXIF, within a budget** (`aBracketWithoutEXIFAndABudget`).
+- **Two half-focused frames** (`twoHalfFocusedFramesComeOutSharpEverywhere`): each sharp over half the view and
+  blurred (2 pixels) over the other, one 0.8 % larger, 3 pixels off and a third of a stop brighter. Stacked: 0.0126
+  from the sharp scene on the half that came from the other frame, where the reference's blur is 0.0589; 0.0036 on
+  its own half; cropped by a block where the other frame did not see.
+- **Not a stack** (`photosThatAreNotOneStackAreRefused`), **a stack within a budget**.
+- Through Core Image: **what it does to highlights**; **a bracket of RAWs** (14-bit mosaics, its greens the first to
+  clip: as bright as its middle frame within 0.08 %, the highlights within 1 %); **a rendered bracket whose red
+  alone clipped**; **a stack of TIFFs given in the wrong order**.
+
+## Limits
+
+- **Not tried on the phone, nor on a real bracket or stack.** There were none on the Mac: the made-up photos, and
+  one real RAW given twice for time and memory.
+- **A ghost's place is one frame's.** Where a thing moved, the first pass's estimate lies between what the frames
+  saw, and often every sample is further than its noise allows: the pixel is then the darkest frame's value alone
+  (the server's rule), noisier than a mean of the frames that agree. In the test a thing in one frame only is left
+  out whichever frame it is in; a thing in two frames of three was not tried.
+- **Hard edges** of a bracket held by hand: a frame moved by part of a pixel cannot say what the reference's pixel
+  held, and its samples there are dropped as ghosts (4.6 % of the samples in the hand-held test, 18 % through Core
+  Image's demosaic of pixel-hard edges). A real lens leaves fewer.
+- **Rendered photos** merge as far as their tone curves agree.
+- **White balance** is each photo's as shot, in both merges.
+- **One homography a frame**: a camera that moved sideways before a near subject (a stack by hand, close up) shows
+  parallax, which no homography takes out.
+- **Frames focused far apart** align less exactly: within 0.3 to 0.6 pixels of the proxy at its corners where
+  their blurs differ by 2 or 3 pixels there, 1.4 at 5, 2.8 at 8 (a made-up card, each frame sharp over half).
+  `Align.refine` (patches, Lucas and Kanade) is translated and could tighten it; it is not used yet.
+- **A stack's flat places beside a blurred edge**: the blurred frame's edge spreads wider than the sharp one's, and
+  takes a little of the flat beside it (0.004 to 0.006 mean error on the reference's own half in the tests). The
+  server's too.
+- **The noise is slow to measure in a debug build**: `Develop` is not optimised there (the modules with loops over
+  every pixel are, by `optimised` in Package.swift), and its estimate takes 10 s a frame on the Intel Mac, most of a
+  bracket's time. Not timed in a release build. The editor's own measure is the same call.
+- **The largest result** is 20 million pixels for a bracket and 15 million for a stack at the default budget; a
+  phone with room for more can be given a larger one.
+
+## To bring back to the server
+
+- The half pixel between `to_full`'s homography and `Accum::add`'s pixel centres.
+- The fallback where the darkest frame does not see.
+- Alignment at a half and a quarter of the proxy's size, for frames focused far apart.
+- A stack's exposure steps, and the step taken out of `coarse_difference`.
+- The trust test for a bracket's frames.

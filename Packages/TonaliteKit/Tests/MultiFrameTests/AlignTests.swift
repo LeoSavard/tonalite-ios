@@ -20,7 +20,7 @@ private func warp(_ img: [Float], _ w: Int, _ h: Int, _ through: Homography, gai
     return out
 }
 
-private func log(_ img: [Float], _ w: Int, _ h: Int) -> Grey { Grey.logLuminance(w: w, h: h, linear: img) }
+private func grey(_ img: [Float], _ w: Int, _ h: Int) -> Grey { Grey.logLuminance(w: w, h: h, linear: img) }
 
 private func distance(_ a: (x: Double, y: Double), _ b: (x: Double, y: Double)) -> Double {
     ((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y)).squareRoot()
@@ -33,7 +33,7 @@ private func distance(_ a: (x: Double, y: Double), _ b: (x: Double, y: Double)) 
     let a = card(w, h, seed: 7)
     let truth = Homography([0.98, -0.05, 60, 0.04, 0.99, -25, 2e-5, -1e-5, 1])
     let b = warp(a, w, h, truth, gain: 0.25)
-    let found = try #require(Align.align(log(a, w, h), log(b, w, h)))
+    let found = try #require(Align.align(grey(a, w, h), grey(b, w, h)))
     print("homography recovered: \(found.inliers) of \(found.matches) matches agree, rms \(found.rms) px")
     #expect(found.inliers > 100, "\(found.inliers) inliers")
     for p in [(100.0, 100.0), (800, 120), (450, 300), (150, 520)] {
@@ -47,7 +47,7 @@ private func distance(_ a: (x: Double, y: Double), _ b: (x: Double, y: Double)) 
 /// Two unrelated frames don't align. (The same card turned half round does, which is right.)
 @Test func unrelatedFramesDoNotAlign() {
     let a = card(600, 400, seed: 7), b = card(600, 400, seed: 1_234_567)
-    let r = Align.align(log(a, 600, 400), log(b, 600, 400))
+    let r = Align.align(grey(a, 600, 400), grey(b, 600, 400))
     #expect(r == nil || r!.inliers < 20, "\(String(describing: r))")
     #expect(r == nil || !Align.trusted(r!))
 }
@@ -86,7 +86,7 @@ private func distance(_ a: (x: Double, y: Double), _ b: (x: Double, y: Double)) 
     // `b` is `a` moved by (1.3, -0.8) and a stop darker; the homography given says (1, -1).
     let truth = Homography([1, 0, 1.3, 0, 1, -0.8, 0, 0, 1])
     let b = warp(a, w, h, truth, gain: 0.5)
-    let (ga, gb) = (log(a, w, h), log(b, w, h))
+    let (ga, gb) = (grey(a, w, h), grey(b, w, h))
     let guess = Homography([1, 0, 1, 0, 1, -1, 0, 0, 1])
     var errors: [Double] = []
     for f in Align.features(ga, max: 200) {
@@ -110,7 +110,7 @@ private func distance(_ a: (x: Double, y: Double), _ b: (x: Double, y: Double)) 
         return (Double((s &* 0x2545_F491_4F6C_DD1D) >> 11) + 0.5) / 9_007_199_254_740_992
     }
     let a = u(), b = u()
-    let first = Float(min(max((-2 * Foundation.log(a)).squareRoot() * cos(2 * Double.pi * b) * 6.2, -14), 14))
+    let first = Float(min(max((-2 * log(a)).squareRoot() * cos(2 * Double.pi * b) * 6.2, -14), 14))
     #expect(Align.pattern[0] == first)
 }
 
@@ -125,7 +125,7 @@ private func distance(_ a: (x: Double, y: Double), _ b: (x: Double, y: Double)) 
     // The other frame, moved: a pixel of `near` at (x, y) is at `truth`(x, y) in it.
     let truth = Homography([1.006, 0, 3.4, 0, 1.006, -2.2, 0, 0, 1])
     let far = warp((0..<(w * h)).map { $0 % w < w / 2 ? soft[$0] : sharp[$0] }, w, h, truth, gain: 1)
-    let (a, b) = (log(near, w, h), log(far, w, h))
+    let (a, b) = (grey(near, w, h), grey(far, w, h))
     let whole = Align.align(a, b)
     #expect(whole == nil || !Align.trusted(whole!), "at their own size: \(String(describing: whole))")
     let (found, reduced) = try #require(Align.align(Align.Pyramid(a), Align.Pyramid(b)))
@@ -137,7 +137,7 @@ private func distance(_ a: (x: Double, y: Double), _ b: (x: Double, y: Double)) 
     }
     // Sharp against sharp: their own size.
     let moved = warp(sharp, w, h, truth, gain: 0.5)
-    let (same, at) = try #require(Align.align(Align.Pyramid(log(sharp, w, h)), Align.Pyramid(log(moved, w, h))))
+    let (same, at) = try #require(Align.align(Align.Pyramid(grey(sharp, w, h)), Align.Pyramid(grey(moved, w, h))))
     #expect(at == 1 && same.inliers > 100)
     #expect(distance(truth.apply(760, 560), same.h.apply(760, 560)) < 0.75)
 }
