@@ -29,6 +29,9 @@ public struct Project: Codable, Equatable, Sendable {
     /// overlap stack in lanes (`soundLanes`). The key is `audio`, which the server's reader ignores until it places
     /// them too.
     public var sounds: [Sound] = []
+    /// Videos and pictures over the storyline (the owner, 2026-12-16: "overlaying videos, text, images"), each on a
+    /// lane of its own choosing above it, free of the storyline's clips (Overlay.swift). Saved as `overlays`.
+    public var overlays: [Overlay] = []
 
     public struct Item: Codable, Equatable, Sendable, Identifiable {
         /// The clip: a key of the library it came from (the server's, or the phone's own: `Bin`).
@@ -170,6 +173,7 @@ public struct Project: Codable, Equatable, Sendable {
         case colourSpace = "colour_space", videoCodec = "video_codec", videoMbps = "video_mbps"
         case audioCodec = "audio_codec", audioSampleRate = "audio_sample_rate", audioKbps = "audio_kbps", fill
         case sounds = "audio"
+        case overlays
     }
 
     public init(id: String, name: String) {
@@ -197,11 +201,14 @@ public struct Project: Codable, Equatable, Sendable {
             audioKbps: try c.decodeIfPresent(Int.self, forKey: .audioKbps) ?? d.audioKbps,
             fill: try c.decodeIfPresent(Bool.self, forKey: .fill) ?? d.fill)
         sounds = try c.decodeIfPresent([Sound].self, forKey: .sounds) ?? []
+        overlays = try c.decodeIfPresent([Overlay].self, forKey: .overlays) ?? []
         // An id its list used before is replaced, as the server does: an id names one entry.
         var seen = Set<String>()
         for i in items.indices where !seen.insert(items[i].id).inserted { items[i].id = Self.newID() }
         seen = []
         for i in sounds.indices where !seen.insert(sounds[i].id).inserted { sounds[i].id = Self.newID() }
+        seen = []
+        for i in overlays.indices where !seen.insert(overlays[i].id).inserted { overlays[i].id = Self.newID() }
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -222,6 +229,7 @@ public struct Project: Codable, Equatable, Sendable {
         try c.encode(encoding.audioKbps, forKey: .audioKbps)
         try c.encode(encoding.fill, forKey: .fill)
         if !sounds.isEmpty { try c.encode(sounds, forKey: .sounds) }
+        if !overlays.isEmpty { try c.encode(overlays, forKey: .overlays) }
     }
 
     /// A new project, named as the web names one: trimmed, at most 80 characters, "Untitled" if empty.
@@ -415,7 +423,7 @@ public struct Project: Codable, Equatable, Sendable {
     }
 
     /// The timeline's length: the storyline, or a sound that goes on past it.
-    public var length: Double { max(duration, sounds.map(\.endS).max() ?? 0) }
+    public var length: Double { max(duration, sounds.map(\.endS).max() ?? 0, overlays.map(\.endS).max() ?? 0) }
 
     /// Cuts the item at `time` on the storyline in two there; false where it is within a frame of a cut.
     @discardableResult

@@ -304,7 +304,7 @@ final class TimelineSync {
         if let here = VideoLibrary.shared.project(id) { p.encoding = here.encoding }
         VideoLibrary.shared.save(p, fromServer: true)
         let missing = Set(link.missing)
-        let previews = Set(p.items.map(\.key) + p.sounds.map(\.key)).filter {
+        let previews = Set(p.items.map(\.key) + p.sounds.map(\.key) + p.overlays.filter { $0.kind == .video }.map(\.key)).filter {
             ServerClips.isServer($0) && VideoLibrary.shared.clips[$0] == nil && !missing.contains(ServerClips.serverKey($0))
         }
         if !previews.isEmpty { Task { await fetchPreviews(previews) } }
@@ -376,7 +376,8 @@ final class TimelineSync {
         let library = VideoLibrary.shared
         var seen = Set<String>()
         var out: [(String, String)] = []
-        for (key, from) in p.items.map({ ($0.key, $0.from) }) + p.sounds.map({ ($0.key, $0.from) }) {
+        for (key, from) in p.items.map({ ($0.key, $0.from) }) + p.sounds.map({ ($0.key, $0.from) })
+            + p.overlays.filter({ $0.kind == .video }).map({ ($0.key, $0.from) }) {
             guard seen.insert(key).inserted else { continue }
             let server = link.keys[key] ?? (ServerClips.isServer(key) ? ServerClips.serverKey(key) : nil)
             guard let server, missing.contains(server) else { continue }
@@ -481,7 +482,7 @@ final class TimelineSync {
     /// The server's key of each clip of `p`, as it knows it or will.
     private func serverKeys(for p: Project, known: [String: String]) async -> [String: String] {
         var out: [String: String] = [:]
-        for key in Set(p.items.map(\.key) + p.sounds.map(\.key)) {
+        for key in Set(p.items.map(\.key) + p.sounds.map(\.key) + p.overlays.filter { $0.kind == .video }.map(\.key)) {
             if let k = await serverKey(key) ?? known[key] { out[key] = k }
         }
         return out

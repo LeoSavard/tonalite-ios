@@ -20,8 +20,14 @@
 // - Holding a clip lifts it to move: a storyline clip drops into its new place among the others, a sound anywhere in
 //   time (to the playhead when near it).
 // - A clip's title is the film's sign, then a settings sign where its own edit was changed (ClipEdit), then its name.
+// - Overlays (videos and pictures over the storyline, Cut/Overlay.swift) sit on lanes above it, the highest lane at the
+//   top; held, one moves in time and from lane to lane (the owner, 2026-12-16: free lanes).
+// - Holding a blank space and dragging draws a box: it chooses every clip, overlay and sound it covers, the timeline
+//   scrolling when it reaches an end (the owner, 2026-12-16). Those chosen are removed together, and move together
+//   when one of them is held.
 
 import AVFoundation
+import ImageIO
 import Cut
 import SwiftUI
 
@@ -46,6 +52,11 @@ struct TimelineTracks: View {
     @State private var trim: Trim?
     @State private var still: Task<Void, Never>?
     @State private var moving: Move?
+    /// The box being drawn, in the rows' own points (the padding included).
+    @State private var box: (start: CGPoint, end: CGPoint)?
+    /// -1 or 1 while the box's corner is at an end of the timeline, scrolling it; 0 otherwise.
+    @State private var boxEdge: CGFloat = 0
+    @State private var boxScroll: Task<Void, Never>?
 
     /// Points a second: as pinched, else the whole timeline in the half of the width right of the playhead at its
     /// start, so a timeline opens whole and stays whole as clips are added, until a pinch says otherwise.
@@ -79,10 +90,11 @@ struct TimelineTracks: View {
         var lastDX: CGFloat = 0
     }
 
-    /// A clip or a sound held and being moved.
+    /// A clip, an overlay or a sound held and being moved (an overlay up and down too).
     struct Move: Equatable {
         let target: Target
         var dx: CGFloat
+        var dy: CGFloat = 0
     }
 
     var body: some View {
@@ -95,20 +107,34 @@ struct TimelineTracks: View {
                     VStack(alignment: .leading, spacing: 0) {
                         ruler(width: CGFloat(max(model.project.length, 1)) * pps)
                             .padding(.horizontal, half)
-                        ScrollView(.vertical) {
-                            content
-                                .padding(.horizontal, half)
-                                .padding(.vertical, 4)
-                                // A tap off the clips lets the chosen one go: on a layer behind them, so the clips'
-                                // own elements keep their frames for VoiceOver and the crawl.
-                                .background {
-                                    Color.clear.contentShape(Rectangle())
-                                        .onTapGesture { model.selection = nil }
-                                        .accessibilityHidden(true)
-                                }
+                        ScrollViewReader { rows in
+                            ScrollView(.vertical) {
+                                content
+                                    .padding(.horizontal, half)
+                                    .padding(.vertical, 4)
+                                    .frame(minHeight: max(0, geo.size.height - Self.ruler), alignment: .topLeading)
+                                    // A tap off the clips lets the chosen one go; held and dragged, it draws a box. On a
+                                    // layer behind them, so the clips' own elements keep their frames for VoiceOver and
+                                    // the crawl.
+                                    .background {
+                                        Color.clear.contentShape(Rectangle())
+                                            .onTapGesture {
+                                                model.selection = nil
+                                                model.chosen = []
+                                            }
+                                            .gesture(boxGesture(half: half))
+                                            .accessibilityHidden(true)
+                                    }
+                                    .overlay(alignment: .topLeading) { boxView }
+                            }
+                            .scrollIndicators(.hidden)
+                            .frame(height: max(0, geo.size.height - Self.ruler))
+                            // The storyline in view, under the overlays' lanes.
+                            .onAppear { rows.scrollTo("storyline", anchor: .center) }
+                            .onChange(of: model.project.overlayLanes) { _, _ in
+                                withAnimation { rows.scrollTo("storyline", anchor: .center) }
+                            }
                         }
-                        .scrollIndicators(.hidden)
-                        .frame(height: max(0, geo.size.height - Self.ruler))
                     }
                 }
                 .scrollPosition($position)
@@ -212,6 +238,15 @@ struct TimelineTracks: View {
         let rows = (lanes.max() ?? -1) + 1
         let width = CGFloat(max(p.length, 1)) * pps
         return VStack(alignment: .leading, spacing: Self.gap) {
+            // The overlays' lanes, the highest at the top.
+            ForEach((0..<p.overlayLanes).reversed(), id: \.self) { lane in
+                ZStack(alignment: .topLeading) {
+                    ForEach(Array(p.overlays.enumerated()), id: \.element.id) { k, o in
+                        if o.lane == lane { overlayBlock(k, o) }
+                    }
+                }
+                .frame(width: width, height: Self.lane, alignment: .topLeading)
+            }
             ZStack(alignment: .topLeading) {
                 let starts = p.starts
                 ForEach(Array(p.items.enumerated()), id: \.element.id) { i, it in
@@ -219,6 +254,7 @@ struct TimelineTracks: View {
                 }
             }
             .frame(width: width, height: storyline, alignment: .topLeading)
+            .id("storyline")
             ForEach(0..<rows, id: \.self) { row in
                 ZStack(alignment: .topLeading) {
                     ForEach(Array(p.sounds.enumerated()), id: \.element.id) { j, s in
@@ -324,6 +360,42 @@ struct TimelineTracks: View {
         .accessibilityAction(named: "Move a second earlier") { model.moveSound(j, to: s.atS - 1) }
     }
 
+    private func overlayBlock(_ k: Int, _ o: Project.Overlay) -> some View {
+        let target = Target.overlay(k)
+        let w = max(CGFloat(o.duration) * pps, 6)
+        let clip = o.kind == .video ? library.clip(o.key) : nil
+        let picture = o.kind == .picture ? library.pictures[o.key] : nil
+        let name = clip?.name ?? picture.map { $0.deletingPathExtension().lastPathComponent } ?? Self.elsewhere(o.from)
+        let edited = o.kind == .video && !library.edit(o.key).isEmpty
+        return block(target, width: w, height: Self.lane, x: CGFloat(o.atS) * pps) {
+            ZStack(alignment: .topLeading) {
+                Color.raised
+                if let clip {
+                    ClipThumbnail(clip: clip)
+                        .frame(width: min(w, Self.lane * 16 / 9), height: Self.lane)
+                        .clipped().opacity(0.85)
+                        .accessibilityHidden(true)
+                } else if let picture {
+                    PictureThumbnail(url: picture)
+                        .frame(width: min(w, Self.lane * 16 / 9), height: Self.lane)
+                        .clipped().opacity(0.85)
+                }
+                title(icon: o.kind == .video ? "square.on.square" : "photo", edited: edited, muted: false, name: name)
+            }
+        }
+        .accessibilityLabel((o.kind == .video ? "Overlay video " : "Overlay picture ") + "\(name), lane \(o.lane + 1), from \(VideoModel.time(o.atS)), \(VideoModel.time(o.duration))"
+                            + (o.opacity < 1 ? ", \(Int((o.opacity * 100).rounded())) % opaque" : ""))
+        .accessibilityIdentifier("video.overlay.\(k)")
+        .accessibilityAction(named: "Start a tenth of a second later") { nudge(target, start: true, by: 0.1) }
+        .accessibilityAction(named: "Start a tenth of a second earlier") { nudge(target, start: true, by: -0.1) }
+        .accessibilityAction(named: "End a tenth of a second later") { nudge(target, start: false, by: 0.1) }
+        .accessibilityAction(named: "End a tenth of a second earlier") { nudge(target, start: false, by: -0.1) }
+        .accessibilityAction(named: "Move a second later") { model.moveOverlay(k, to: o.atS + 1, lane: o.lane) }
+        .accessibilityAction(named: "Move a second earlier") { model.moveOverlay(k, to: o.atS - 1, lane: o.lane) }
+        .accessibilityAction(named: "Move up a lane") { model.moveOverlay(k, to: o.atS, lane: o.lane + 1) }
+        .accessibilityAction(named: "Move down a lane") { model.moveOverlay(k, to: o.atS, lane: max(0, o.lane - 1)) }
+    }
+
     /// A clip's sound from `start` to `end` seconds of it, as its loudest sample in each fiftieth of a second
     /// (Waveforms), drawn about a middle line; a flat line where it is quiet or not read yet.
     private func waveform(_ clip: Footage?, from start: Double, to end: Double, quiet: Bool) -> some View {
@@ -372,13 +444,16 @@ struct TimelineTracks: View {
     /// A clip or sound on its row: chosen by a tap, moved by holding it, trimmed by its brackets once chosen.
     private func block<Content: View>(_ target: Target, width: CGFloat, height: CGFloat, x: CGFloat, @ViewBuilder _ content: () -> Content) -> some View {
         let chosen = model.selection == target
-        let lifted = moving?.target == target
+        let boxed = model.chosen.contains(target)
+        let group = moving.map { model.chosen.contains($0.target) } == true
+        let lifted = moving?.target == target || (group && boxed)
+        let moves: Bool = if case .overlay = target { true } else { false }
         return content()
             .frame(width: width, height: height)
             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             .overlay {
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .strokeBorder(chosen ? Color.trim : Color.line.opacity(0.6), lineWidth: chosen ? 3 : 1)
+                    .strokeBorder(chosen || boxed ? Color.trim : Color.line.opacity(0.6), lineWidth: chosen ? 3 : boxed ? 2 : 1)
             }
             // Outside its ends, so a short clip stays in view between them.
             .overlay(alignment: .leading) {
@@ -389,7 +464,7 @@ struct TimelineTracks: View {
             }
             .scaleEffect(lifted ? 1.04 : 1)
             .shadow(color: .black.opacity(lifted ? 0.6 : 0), radius: 8, y: 4)
-            .offset(x: lifted ? moving?.dx ?? 0 : 0)
+            .offset(x: lifted ? moving?.dx ?? 0 : 0, y: lifted && moves ? moving?.dy ?? 0 : 0)
             // Chosen, above its neighbours, so its brackets (outside its ends) can be taken over theirs.
             .zIndex(lifted ? 2 : chosen ? 1 : 0)
             .onTapGesture { model.selection = target }
@@ -398,17 +473,37 @@ struct TimelineTracks: View {
                     .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .global))
                     .onChanged { value in
                         guard case .second(true, let drag) = value else { return }
-                        if moving == nil { model.selection = target; model.player.pause() }
-                        moving = Move(target: target, dx: drag?.translation.width ?? 0)
+                        if moving == nil {
+                            // One of those the box chose moves them all; another lets them go.
+                            if !boxed { model.selection = target }
+                            model.player.pause()
+                        }
+                        moving = Move(target: target, dx: drag?.translation.width ?? 0, dy: drag?.translation.height ?? 0)
                     }
                     .onEnded { value in
-                        if case .second(true, let drag) = value { drop(target, dx: drag?.translation.width ?? 0) }
+                        if case .second(true, let drag) = value {
+                            let dx = drag?.translation.width ?? 0, dy = drag?.translation.height ?? 0
+                            if boxed && model.chosen.count > 1 {
+                                model.moveChosen(by: Double(dx / pps), lanes: lanes(dy))
+                            } else {
+                                drop(target, dx: dx, dy: dy)
+                            }
+                        }
                         moving = nil
                     })
             .sensoryFeedback(.selection, trigger: lifted) { _, now in now }
             .accessibilityElement(children: .ignore)
-            .accessibilityAddTraits(chosen ? [.isButton, .isSelected] : .isButton)
+            .accessibilityAddTraits(chosen || boxed ? [.isButton, .isSelected] : .isButton)
             .accessibilityAction { model.selection = target }
+            .accessibilityAction(named: boxed ? "Leave the chosen" : "Choose with the others") {
+                if boxed { model.chosen.remove(target) } else {
+                    var all = model.chosen
+                    if let s = model.selection { all.insert(s) }
+                    all.insert(target)
+                    model.selection = nil
+                    model.chosen = all
+                }
+            }
             // Placed by its row's alignment, not drawn aside: VoiceOver and the crawl find it where it is.
             .alignmentGuide(.leading) { _ in -x }
     }
@@ -442,6 +537,7 @@ struct TimelineTracks: View {
         switch target {
         case .item(let i): return p.items.indices.contains(i) ? (start ? p.items[i].inS : p.items[i].outS) : 0
         case .sound(let j): return p.sounds.indices.contains(j) ? (start ? p.sounds[j].atS : p.sounds[j].endS) : 0
+        case .overlay(let k): return p.overlays.indices.contains(k) ? (start ? p.overlays[k].atS : p.overlays[k].endS) : 0
         }
     }
 
@@ -449,6 +545,7 @@ struct TimelineTracks: View {
         switch target {
         case .item(let i): start ? model.trimItem(i, inS: v) : model.trimItem(i, outS: v)
         case .sound(let j): start ? model.trimSound(j, start: v) : model.trimSound(j, end: v)
+        case .overlay(let k): start ? model.trimOverlay(k, start: v) : model.trimOverlay(k, end: v)
         }
     }
 
@@ -475,6 +572,12 @@ struct TimelineTracks: View {
 
     /// The frame at the edge being trimmed, in the viewer: a clip's first frame for its start, its last for its end.
     private func showEdge(_ t: Trim) {
+        // An overlay's edge: the playhead there, the picture showing it over what is under it.
+        if case .overlay = t.target {
+            let edge = edgeTime(t)
+            model.scrub(to: t.start ? edge : max(0, edge - model.project.frame))
+            return
+        }
         guard case .item(let i) = t.target, model.project.items.indices.contains(i) else { return }
         let it = model.project.items[i]
         model.previewEdge(t.start ? it.inS : max(it.inS, it.outS - model.project.frame))
@@ -490,6 +593,9 @@ struct TimelineTracks: View {
         case .sound(let j):
             guard p.sounds.indices.contains(j) else { return 0 }
             return t.start ? p.sounds[j].atS : p.sounds[j].endS
+        case .overlay(let k):
+            guard p.overlays.indices.contains(k) else { return 0 }
+            return t.start ? p.overlays[k].atS : p.overlays[k].endS
         }
     }
 
@@ -524,7 +630,7 @@ struct TimelineTracks: View {
         let v = value(t.target, start: t.start)
         let what: String = switch t.target {
         case .item: t.start ? "In" : "Out"
-        case .sound: t.start ? "Starts at" : "Ends at"
+        case .sound, .overlay: t.start ? "Starts at" : "Ends at"
         }
         return Text("\(what) \(VideoModel.time(v))" + (fineZoom != nil ? " · fine" : ""))
             .font(.caption.monospacedDigit().weight(.semibold))
@@ -540,7 +646,10 @@ struct TimelineTracks: View {
 
     /// A held block let go: a storyline clip into the place its middle reached among the others; a sound at its new
     /// time, to the playhead when within a few points of it.
-    private func drop(_ target: Target, dx: CGFloat) {
+    /// Lanes up for a drag down the screen of `dy`.
+    private func lanes(_ dy: CGFloat) -> Int { -Int((dy / (Self.lane + Self.gap)).rounded()) }
+
+    private func drop(_ target: Target, dx: CGFloat, dy: CGFloat = 0) {
         let p = model.project
         switch target {
         case .item(let i):
@@ -554,6 +663,136 @@ struct TimelineTracks: View {
             var at = p.sounds[j].atS + Double(dx / pps)
             if abs(at - model.time) * Double(pps) < 10 { at = model.time }
             model.moveSound(j, to: at)
+        case .overlay(let k):
+            guard p.overlays.indices.contains(k) else { return }
+            var at = p.overlays[k].atS + Double(dx / pps)
+            if abs(at - model.time) * Double(pps) < 10 { at = model.time }
+            model.moveOverlay(k, to: at, lane: max(0, p.overlays[k].lane + lanes(dy)))
+        }
+    }
+
+    // MARK: The box (the owner, 2026-12-16: "hold a blank space and drag")
+
+    /// Each row's top in the rows' own points: the overlays' lanes by lane, the storyline, the sounds' rows.
+    private var rowTops: (overlays: [Int: CGFloat], storyline: CGFloat, sounds: [CGFloat]) {
+        var y: CGFloat = 4
+        var overlays: [Int: CGFloat] = [:]
+        for lane in (0..<model.project.overlayLanes).reversed() {
+            overlays[lane] = y
+            y += Self.lane + Self.gap
+        }
+        let story = y
+        y += storyline + Self.gap
+        let rows = (model.project.soundLanes.max() ?? -1) + 1
+        var sounds: [CGFloat] = []
+        for _ in 0..<rows {
+            sounds.append(y)
+            y += Self.lane + Self.gap
+        }
+        return (overlays, story, sounds)
+    }
+
+    private func boxGesture(half: CGFloat) -> some Gesture {
+        LongPressGesture(minimumDuration: 0.35)
+            .sequenced(before: DragGesture(minimumDistance: 0))
+            .onChanged { value in
+                guard case .second(true, let drag) = value, let drag else { return }
+                if box == nil {
+                    model.player.pause()
+                    model.selection = nil
+                }
+                box = (drag.startLocation, drag.location)
+                // At an end of what is in view: the timeline scrolls on, the box with it.
+                let seen = drag.location.x - offset
+                boxEdge = seen < 40 ? -1 : seen > width - 40 ? 1 : 0
+                if boxEdge != 0 && boxScroll == nil { scrollWithBox(half: half) }
+                chooseInBox(half: half)
+            }
+            .onEnded { _ in
+                box = nil
+                boxEdge = 0
+                boxScroll?.cancel()
+                boxScroll = nil
+            }
+    }
+
+    private func scrollWithBox(half: CGFloat) {
+        boxScroll = Task {
+            while !Task.isCancelled, boxEdge != 0, var b = box {
+                let limit = CGFloat(max(model.project.length, 1)) * pps
+                let to = min(max(offset + boxEdge * 8, 0), limit)
+                let moved = to - offset
+                guard abs(moved) > 0.1 else { break }
+                position.scrollTo(x: to)
+                model.scrub(to: Double(to / pps))
+                b.end.x += moved
+                box = b
+                chooseInBox(half: half)
+                try? await Task.sleep(for: .milliseconds(30))
+            }
+            boxScroll = nil
+        }
+    }
+
+    /// Every block the box covers, chosen.
+    private func chooseInBox(half: CGFloat) {
+        guard let b = box else { return }
+        let rect = CGRect(x: min(b.start.x, b.end.x), y: min(b.start.y, b.end.y),
+                          width: abs(b.end.x - b.start.x), height: abs(b.end.y - b.start.y))
+        let p = model.project
+        let tops = rowTops
+        func hit(_ start: Double, _ length: Double, _ top: CGFloat, _ height: CGFloat) -> Bool {
+            rect.intersects(CGRect(x: half + CGFloat(start) * pps, y: top, width: max(CGFloat(length) * pps, 6), height: height))
+        }
+        var found = Set<Target>()
+        let starts = p.starts
+        for (i, it) in p.items.enumerated() where hit(starts[i], it.duration, tops.storyline, storyline) { found.insert(.item(i)) }
+        for (k, o) in p.overlays.enumerated() {
+            if let top = tops.overlays[o.lane], hit(o.atS, o.duration, top, Self.lane) { found.insert(.overlay(k)) }
+        }
+        let lanes = p.soundLanes
+        for (j, s) in p.sounds.enumerated() where tops.sounds.indices.contains(lanes[j]) {
+            if hit(s.atS, s.duration, tops.sounds[lanes[j]], Self.lane) { found.insert(.sound(j)) }
+        }
+        if found != model.chosen { model.chosen = found }
+    }
+
+    @ViewBuilder
+    private var boxView: some View {
+        if let b = box {
+            let x = min(b.start.x, b.end.x), y = min(b.start.y, b.end.y)
+            Rectangle()
+                .fill(Color.trim.opacity(0.15))
+                .overlay(Rectangle().strokeBorder(Color.trim, style: StrokeStyle(lineWidth: 1.5, dash: [5, 3])))
+                .frame(width: abs(b.end.x - b.start.x), height: abs(b.end.y - b.start.y))
+                .offset(x: x, y: y)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+    }
+}
+
+/// A picture's small image for its overlay on the timeline, read once from its file at the size it is drawn.
+struct PictureThumbnail: View {
+    let url: URL
+    @State private var image: UIImage?
+
+    var body: some View {
+        Group {
+            if let image { Image(uiImage: image).resizable().scaledToFill() } else { Color.raised }
+        }
+        .accessibilityHidden(true)
+        .task(id: url) {
+            let url = url
+            image = await Task.detached(priority: .utility) { () -> UIImage? in
+                guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+                      let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                        kCGImageSourceCreateThumbnailFromImageAlways: true,
+                        kCGImageSourceCreateThumbnailWithTransform: true,
+                        kCGImageSourceThumbnailMaxPixelSize: 200,
+                      ] as CFDictionary) else { return nil }
+                return UIImage(cgImage: cg)
+            }.value
         }
     }
 }

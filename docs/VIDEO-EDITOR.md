@@ -201,7 +201,40 @@ server's export and the web after.
   in the frame".
 - **Your server** keeps the field (it keeps an item's fields it doesn't know) but doesn't place pictures yet: Export
   on your server refuses a timeline with a transform, saying to export it on this iPhone.
-- **Next:** overlays (videos and pictures on lanes above the storyline, with opacity), the box selection, titles.
+- **Next:** titles.
+
+## Overlays (the owner, 2026-12-16)
+
+Videos and pictures over the storyline, on free lanes (the owner's call): each keeps its own time when the storyline's
+clips move, as a sound apart does.
+
+- **The data.** `Project.overlays`, saved as `"overlays": [{id, kind, key, in_s, out_s, at_s, lane, transform,
+  opacity, from}]` (Cut/Overlay.swift), left out when there are none. `kind` is `video` (a clip of the library, cut by
+  its in and out, with its sound) or `picture` (a still in Documents/Pictures, `in_s` 0 and `out_s` how long it shows,
+  4 s when added). Lane 0 is just above the storyline; a higher lane is drawn over a lower one. Two overlays never
+  overlap on a lane: one put where another is goes to the nearest free lane above, and an empty lane under a used one
+  closes up. A trim stops at a video's clip and at its lane's neighbours.
+- **The picture.** A stretch of the composition between each start and end of a clip or overlay is a stack of layers
+  (`GradeInstruction.layers`, `Layer`): the storyline's clip, then the overlays lane by lane, each with its own grade,
+  turn, steadying, transform and opacity, laid over the one under it over black (`FrameGrader.compose`, a pair of
+  textures each, sized to how large it is shown). A lane of video overlays is a video track and a sound track; a
+  picture is read once from its file, an HDR photo's gain map applied (`Pictures`). Overlays are cut at the storyline's
+  end. The export is the same path.
+- **Adding.** The + menu's "Over the storyline, at the playhead": a video from your clips, a video from Photos, a
+  picture from Photos (kept as Photos holds it, with its edits). Added one after another from the playhead, the last
+  chosen with the Transform tool on it, to place it.
+- **On the timeline.** The overlays' lanes above the storyline, the highest at the top, the storyline kept in view. A
+  tap chooses one (its brackets trim it, the playhead following its edge); held, it moves in time and from lane to
+  lane, to the playhead when near it. The Transform tool places it as it does a storyline clip, with an Opacity slider
+  in its row. Edit clip edits a video overlay's clip.
+- **The box.** Holding a blank space and dragging draws a box that chooses every clip, overlay and sound it covers
+  (outlined in yellow, without brackets), the timeline scrolling when the box reaches an end. The bin removes all
+  those chosen; holding one of them moves the overlays and sounds among them together (the storyline's clips keep
+  their order). A tap on a block or a blank space lets them go. VoiceOver: "Choose with the others" on each block.
+- **History** names "Overlay added", "Overlay moved", "Overlay trimmed", "Overlay placed", "Overlay's opacity".
+- **Your server** keeps the field (proposed to it 2026-12-16); its export doesn't compose overlays yet, so Export on
+  your server refuses a timeline with overlays, saying to export it on this iPhone. A video overlay's clip goes by the
+  server's key where it has one; a picture keeps the phone's key (the server keeps no pictures yet).
 
 ## Shared with your server (2026-12-16)
 

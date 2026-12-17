@@ -13,7 +13,7 @@ import SwiftUI
 
 struct TransformOverlay: View {
     let model: VideoModel
-    let index: Int
+    let target: VideoModel.Selection
     /// The transform when a handle's drag began.
     @State private var base: Project.Transform?
     /// Each gesture's value when last seen: the plane's gestures apply what changed since, so a pinch, a twist and a
@@ -32,8 +32,8 @@ struct TransformOverlay: View {
         GeometryReader { g in
             let frame = (width: Double(model.project.width), height: Double(model.project.height))
             let k = g.size.width / frame.width
-            let t = model.transform(of: index)
-            if let item = model.project.items[safe: index], let size = model.pictureSizes[item.key] {
+            let t = model.transform(of: target)
+            if let key = model.pictureKey(target), let size = model.pictureSizes[key] {
                 let source = (width: Double(size.width), height: Double(size.height))
                 let fill = model.project.encoding.fill
                 let m = t.matrix(source: source, frame: frame, fill: fill)
@@ -79,7 +79,7 @@ struct TransformOverlay: View {
                     var n = t
                     n.scale = min(max(t.scale * (direction == .increment ? 1.1 : 1 / 1.1), Project.Transform.scales.lowerBound),
                                   Project.Transform.scales.upperBound)
-                    model.setTransform(n, item: index)
+                    model.setTransform(n, for: target)
                 }
                 .accessibilityIdentifier("transform.outline")
             }
@@ -103,10 +103,10 @@ struct TransformOverlay: View {
     @State private var free: Project.Transform?
 
     private func change(_ body: (inout Project.Transform) -> Void) {
-        var n = free ?? model.transform(of: index)
+        var n = free ?? model.transform(of: target)
         body(&n)
         free = n
-        model.previewTransform(caught(n), item: index)
+        model.previewTransform(caught(n), for: target)
         keepSoon()
     }
 
@@ -182,7 +182,7 @@ struct TransformOverlay: View {
                 guard was > 1 else { return }
                 var n = b
                 n.scale = min(max(b.scale * now / was, Project.Transform.scales.lowerBound), Project.Transform.scales.upperBound)
-                model.previewTransform(n, item: index)
+                model.previewTransform(n, for: target)
                 keepSoon()
             }
             .onEnded { _ in finish() }
@@ -221,7 +221,7 @@ struct TransformOverlay: View {
                 }
                 var n = b
                 n.crop = c
-                model.previewTransform(n, item: index)
+                model.previewTransform(n, for: target)
                 keepSoon()
             }
             .onEnded { _ in finish() }
@@ -246,7 +246,7 @@ struct TransformOverlay: View {
     private func finish() {
         keeping?.cancel()
         keeping = nil
-        if let n = model.dragging { model.setTransform(n, item: index) }
+        if let n = model.dragging { model.setTransform(n, for: target) }
         base = nil
         free = nil
         lastMove = nil
@@ -256,13 +256,13 @@ struct TransformOverlay: View {
     }
 }
 
-/// Under the tools while the Transform tool is on: Crop, the reading, Reset.
+/// Under the tools while the Transform tool is on: Crop, the reading, an overlay's opacity, Reset.
 struct TransformRow: View {
     let model: VideoModel
-    let index: Int
+    let target: VideoModel.Selection
 
     var body: some View {
-        let t = model.transform(of: index)
+        let t = model.transform(of: target)
         HStack(spacing: 8) {
             Button { model.cropping.toggle() } label: {
                 Label("Crop", systemImage: "crop").labelStyle(.titleAndIcon).fixedSize().padding(.horizontal, 10)
@@ -273,8 +273,18 @@ struct TransformRow: View {
             .accessibilityIdentifier("transform.crop")
             Text(Self.reading(t)).font(.footnote).monospacedDigit().foregroundStyle(Color.fg2).lineLimit(1)
                 .accessibilityIdentifier("transform.reading")
-            Spacer(minLength: 0)
-            Button { model.setTransform(Project.Transform(), item: index) } label: {
+            if case .overlay(let k) = target, let o = model.project.overlays[safe: k] {
+                // How much the overlay covers what is under it.
+                Slider(value: Binding(get: { o.opacity }, set: { model.setOpacity($0, overlay: k, done: false) }), in: 0...1) { editing in
+                    if !editing { model.setOpacity(model.project.overlays[safe: k]?.opacity ?? 1, overlay: k, done: true) }
+                }
+                .accessibilityLabel("Opacity")
+                .accessibilityValue("\(Int((o.opacity * 100).rounded())) %")
+                .accessibilityIdentifier("transform.opacity")
+            } else {
+                Spacer(minLength: 0)
+            }
+            Button { model.setTransform(Project.Transform(), for: target) } label: {
                 Text("Reset").fixedSize().padding(.horizontal, 12)
             }
                 .buttonStyle(ControlButtonStyle())

@@ -82,3 +82,19 @@ import Testing
     #expect(TimelineStep.summary(from: q, to: r) == "Clip 1 cropped")
     #expect(TimelineStep.summary(from: r, to: p) == "Clip 1 reset in the frame")
 }
+
+@Test func overlaysAddedMovedAndFadedAreNamed() {
+    var p = Project(id: "p1", name: "Walk")
+    p.add(key: "a", duration: 10)
+    var q = p
+    q.addOverlay(.picture, key: "pic", outS: 4, at: 1)
+    #expect(TimelineStep.summary(from: p, to: q) == "Overlay added")
+    var r = q
+    r.moveOverlay(0, to: 3, lane: 0)
+    #expect(TimelineStep.summary(from: q, to: r) == "Overlay moved")
+    #expect(Project.changed(from: q, to: r) == ["overlayAt.0"])
+    var t = r
+    t.overlays[0].opacity = 0.5
+    #expect(TimelineStep.summary(from: r, to: t) == "Overlay’s opacity")
+    #expect(TimelineStep.summary(from: t, to: p) == "Overlay removed")
+}

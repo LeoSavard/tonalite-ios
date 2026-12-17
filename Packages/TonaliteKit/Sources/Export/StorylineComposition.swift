@@ -42,13 +42,14 @@ public struct StorylineComposition {
     /// place of the items' own.
     public static func make(_ project: Project, clips: [String: URL], edits: [String: ClipEdit] = [:],
                             turns: [String: Int] = [:], scale: Double = 1, gaps: Bool = false,
-                            live: LiveTransforms? = nil) async throws -> StorylineComposition {
+                            live: LiveTransforms? = nil, pictures: [String: URL] = [:]) async throws -> StorylineComposition {
         guard !project.items.isEmpty else { throw Failure.empty }
         let composition = AVMutableComposition()
         guard let video = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid),
               let audio = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
         else { throw Failure.empty }
-        var instructions: [GradeInstruction] = []
+        // The storyline's stretches, each its clip's layer (none where a clip this device hasn't got plays black).
+        var story: [(range: CMTimeRange, layer: Layer?)] = []
         var cursor = CMTime.zero
         var sounded = false
         var levels: [(CMTime, Float)] = []
@@ -69,8 +70,7 @@ public struct StorylineComposition {
                 let length = CMTime(seconds: item.duration, preferredTimescale: timescale)
                 video.insertEmptyTimeRange(CMTimeRange(start: cursor, duration: length))
                 audio.insertEmptyTimeRange(CMTimeRange(start: cursor, duration: length))
-                instructions.append(GradeInstruction(timeRange: CMTimeRange(start: cursor, duration: length), track: video.trackID,
-                                                     recipe: nil, colour: project.encoding.colour, gap: true))
+                story.append((CMTimeRange(start: cursor, duration: length), nil))
                 levels.append((cursor, 1))
                 cursor = cursor + length
                 continue
@@ -93,11 +93,9 @@ public struct StorylineComposition {
             }
             levels.append((cursor, edit.volume))
             // The clip's own grade; a storyline item's own (before clips had edits) where the clip has none.
-            instructions.append(GradeInstruction(timeRange: CMTimeRange(start: cursor, duration: range.duration),
-                                                 track: video.trackID, recipe: edit.grade ?? item.grade, transform: turn,
-                                                 steady: edit.steady, clipStart: item.inS,
-                                                 colour: project.encoding.colour, fill: project.encoding.fill,
-                                                 item: item.id, placement: item.transform, live: live))
+            story.append((CMTimeRange(start: cursor, duration: range.duration),
+                          Layer(track: video.trackID, recipe: edit.grade ?? item.grade, transform: turn, steady: edit.steady,
+                                start: cursor, clipStart: item.inS, item: item.id, placement: item.transform, live: live)))
             cursor = cursor + range.duration
         }
         // No clip with sound: no sound track, rather than one of silence alone (which an export refuses).
@@ -142,6 +140,80 @@ public struct StorylineComposition {
                 for (at, level) in trackLevels { parameters.setVolume(level, at: at) }
                 inputs.append(parameters)
             }
+        }
+        // The overlays, a video track and a sound track a lane, each cut by the storyline's end.
+        var over: [(range: CMTimeRange, lane: Int, layer: Layer)] = []
+        var laneVideo: [Int: AVMutableCompositionTrack] = [:]
+        var laneSound: [Int: (track: AVMutableCompositionTrack, levels: [(CMTime, Float)])] = [:]
+        for o in project.overlays.sorted(by: { ($0.lane, $0.atS) < ($1.lane, $1.atS) }) {
+            let at = CMTime(seconds: o.atS, preferredTimescale: timescale)
+            guard at < end else { continue }
+            let length = min(CMTime(seconds: o.duration, preferredTimescale: timescale), end - at)
+            let range = CMTimeRange(start: at, duration: length)
+            switch o.kind {
+            case .picture:
+                guard let url = pictures[o.key] else {
+                    if gaps { continue } else { throw Failure.noClip(o.key) }
+                }
+                over.append((range, o.lane, Layer(picture: url, start: at, item: o.id, placement: o.transform, live: live,
+                                                  opacity: o.opacity)))
+            case .video:
+                guard let url = clips[o.key] else {
+                    if gaps { continue } else { throw Failure.noClip(o.key) }
+                }
+                let asset = asset(url)
+                guard let source = try await asset.loadTracks(withMediaType: .video).first else { throw Failure.noPicture(o.key) }
+                if laneVideo[o.lane] == nil {
+                    laneVideo[o.lane] = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid)
+                }
+                guard let track = laneVideo[o.lane] else { continue }
+                let trackEnd = track.timeRange.end.isValid ? track.timeRange.end : .zero
+                if at > trackEnd { track.insertEmptyTimeRange(CMTimeRange(start: trackEnd, end: at)) }
+                let clipRange = CMTimeRange(start: CMTime(seconds: o.inS, preferredTimescale: timescale), duration: length)
+                try track.insertTimeRange(clipRange, of: source, at: at)
+                let edit = edits[o.key] ?? ClipEdit()
+                var turn = try await source.load(.preferredTransform)
+                if let quarters = turns[o.key], quarters % 4 != 0 {
+                    turn = Self.turned(turn, of: try await source.load(.naturalSize), clockwise: quarters)
+                }
+                over.append((range, o.lane, Layer(track: track.trackID, recipe: edit.grade, transform: turn, steady: edit.steady,
+                                                  start: at, clipStart: o.inS, item: o.id, placement: o.transform, live: live,
+                                                  opacity: o.opacity)))
+                // Its sound, at its clip's level.
+                if let sound = try await asset.loadTracks(withMediaType: .audio).first {
+                    if laneSound[o.lane] == nil,
+                       let t = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) {
+                        laneSound[o.lane] = (t, [])
+                    }
+                    if var lane = laneSound[o.lane] {
+                        let soundEnd = lane.track.timeRange.end.isValid ? lane.track.timeRange.end : .zero
+                        if at > soundEnd { lane.track.insertEmptyTimeRange(CMTimeRange(start: soundEnd, end: at)) }
+                        try lane.track.insertTimeRange(clipRange, of: sound, at: at)
+                        lane.levels.append((at, edit.volume))
+                        laneSound[o.lane] = lane
+                        sounded = true
+                    }
+                }
+            }
+        }
+        for (_, lane) in laneSound where lane.levels.contains(where: { $0.1 != 1 }) {
+            let parameters = AVMutableAudioMixInputParameters(track: lane.track)
+            for (at, level) in lane.levels { parameters.setVolume(level, at: at) }
+            inputs.append(parameters)
+        }
+        // A stretch between each start and end of a clip or overlay: the storyline's layer under the overlays', lane
+        // by lane.
+        var cuts = Set<CMTime>([.zero, end])
+        for s in story { cuts.insert(s.range.start); cuts.insert(s.range.end) }
+        for o in over { cuts.insert(o.range.start); cuts.insert(o.range.end) }
+        let times = cuts.filter { $0 <= end }.sorted()
+        var instructions: [GradeInstruction] = []
+        for (from, to) in zip(times, times.dropFirst()) where to > from {
+            var layers: [Layer] = []
+            if let s = story.first(where: { $0.range.start <= from && from < $0.range.end }), let layer = s.layer { layers.append(layer) }
+            layers += over.filter { $0.range.start <= from && from < $0.range.end }.sorted { $0.lane < $1.lane }.map(\.layer)
+            instructions.append(GradeInstruction(timeRange: CMTimeRange(start: from, end: to), layers: layers,
+                                                 colour: project.encoding.colour, fill: project.encoding.fill))
         }
         var mix: AVMutableAudioMix?
         if !inputs.isEmpty {

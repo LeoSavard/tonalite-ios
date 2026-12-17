@@ -55,6 +55,16 @@ public enum ServerTimeline {
                 return .object(o)
             })
         }
+        // An overlay's video by the server's key where it has one; a picture (the server keeps no pictures yet) and a
+        // video it hasn't got by the phone's, for the server to list as missing.
+        if case .array(let overlays) = top["overlays"] {
+            top["overlays"] = .array(overlays.enumerated().map { k, v in
+                guard case .object(var o) = v, p.overlays.indices.contains(k) else { return v }
+                let key = p.overlays[k].key
+                o["key"] = .string(p.overlays[k].kind == .video ? keys[key] ?? key : key)
+                return .object(o)
+            })
+        }
         return .object(top)
     }
 }
@@ -87,6 +97,13 @@ extension ServerTimeline {
                 return .object(o)
             })
         }
+        if case .array(let overlays) = top["overlays"] {
+            top["overlays"] = .array(overlays.map { v in
+                guard case .object(var o) = v, case .string(let key)? = o["key"], o["kind"] != .string("picture") else { return v }
+                o["key"] = .string(local(key, source(o)))
+                return .object(o)
+            })
+        }
         top["id"] = .string(id)
         var p = try JSONDecoder().decode(Project.self, from: JSONEncoder().encode(JSONValue.object(top)))
         for (i, g) in grades where p.items.indices.contains(i) { p.items[i].grade = g }
@@ -101,7 +118,7 @@ extension ServerTimeline {
         top["id"] = .string(id)
         if case .object(let before)? = previous {
             for (k, v) in before where top[k] == nil && !["head", "forked", "merged", "conflict"].contains(k) { top[k] = v }
-            for (list, known) in [("items", itemFields), ("audio", soundFields)] {
+            for (list, known) in [("items", itemFields), ("audio", soundFields), ("overlays", overlayFields)] {
                 guard case .array(let now)? = top[list], case .array(let then)? = before[list] else { continue }
                 var old: [String: [String: JSONValue]] = [:]
                 for case .object(let o) in then { if case .string(let i)? = o["id"] { old[i] = o } }
@@ -119,6 +136,7 @@ extension ServerTimeline {
     /// last copy.
     static let itemFields: Set<String> = ["id", "key", "in_s", "out_s", "grade", "grade_from", "sound_apart", "from", "transform"]
     static let soundFields: Set<String> = ["id", "key", "in_s", "out_s", "at_s", "from"]
+    static let overlayFields: Set<String> = ["id", "kind", "key", "in_s", "out_s", "at_s", "lane", "transform", "opacity", "from"]
 }
 
 extension ServerClient {

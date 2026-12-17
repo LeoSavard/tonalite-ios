@@ -46,6 +46,7 @@ extension ServerTimelineState.Conflict {
 
     private static let settingNames = [
         "name": "Name", "size": "Frame size", "rate": "Frame rate", "items": "The storyline", "audio": "The sounds apart",
+        "overlays": "The overlays",
     ]
 
     /// What a clash is called on this iPhone: a clip by its place in `project`'s storyline ("The in point of clip 2"),

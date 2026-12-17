@@ -108,6 +108,42 @@ private func mean(_ asset: AVAsset, at seconds: Double) async throws -> Double {
     #expect(tags?[kCVImageBufferTransferFunctionKey as String] as? String == kCVImageBufferTransferFunction_ITU_R_2100_HLG as String)
 }
 
+/// Overlays (Cut/Overlay.swift) laid over the storyline (the owner, 2026-12-16): a white picture over the whole frame,
+/// then a brighter clip at a quarter of the frame on a lane above, each only while it lasts.
+@Test func overlaysLieOverTheStorylineWhileTheyLast() async throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("overlays-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    let movie = dir.appendingPathComponent("grey.mov"), bright = dir.appendingPathComponent("bright.mov")
+    try await greyMovie(movie)
+    try await greyMovie(bright, level: 0.6)
+    let png = dir.appendingPathComponent("white.png")
+    let srgb = CGColorSpace(name: CGColorSpace.sRGB)!
+    try CIContext().writePNGRepresentation(of: CIImage(color: .white).cropped(to: CGRect(x: 0, y: 0, width: 64, height: 36)),
+                                           to: png, format: .RGBA8, colorSpace: srgb)
+    GradeCompositor.grader = try FrameGrader(gpu: GPU())
+    var project = Project.create(name: "Over")
+    (project.width, project.height, project.fpsNum) = (256, 144, 30)
+    project.add(key: "grey", duration: 2)
+    project.addOverlay(.picture, key: "white", outS: 0.5, at: 0.5)
+    let v = project.addOverlay(.video, key: "bright", inS: 0, outS: 0.6, at: 1.2)
+    project.overlays[v].transform = .init(scale: 0.5)
+    // On a lane of its own above, though nothing is under it there.
+    project.moveOverlay(v, to: 1.2, lane: 0)
+    let storyline = try await StorylineComposition.make(project, clips: ["grey": movie, "bright": bright], pictures: ["white": png])
+    let out = dir.appendingPathComponent("out.mov")
+    try await storyline.export(to: out)
+    let exported = AVURLAsset(url: out)
+    let grey = try await mean(exported, at: 0.25)
+    let white = try await mean(exported, at: 0.75)
+    let quarter = try await mean(exported, at: 1.5)
+    let after = try await mean(exported, at: 1.9)
+    let brightLevel = try await mean(AVURLAsset(url: bright), at: 0.5)
+    #expect(white > grey * 2, "the white picture: \(white) over \(grey)")
+    let expected = grey * 0.75 + brightLevel * 0.25
+    #expect(abs(quarter - expected) / expected < 0.08, "a quarter of the frame brighter: \(quarter), \(expected) expected")
+    #expect(abs(after - grey) / grey < 0.03, "after the overlays: \(after) against \(grey)")
+}
+
 /// The tags of a movie's picture: transfer function and codec.
 private func picture(_ url: URL) async throws -> (transfer: String?, codec: FourCharCode, width: Int, height: Int, duration: Double) {
     let asset = AVURLAsset(url: url)

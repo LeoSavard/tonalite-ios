@@ -24,8 +24,14 @@ import UniformTypeIdentifiers
 @Observable
 final class VideoModel {
     var project: Project
-    /// The clip or sound chosen on the timeline: its brackets trim it, the tools act on it.
-    var selection: Selection?
+    /// The clip, overlay or sound chosen on the timeline: its brackets trim it, the tools act on it. Choosing one lets
+    /// a box's choice go.
+    var selection: Selection? {
+        didSet { if selection != nil, !chosen.isEmpty { chosen = [] } }
+    }
+    /// Those a box drawn on the timeline took in (the owner, 2026-12-16: "hold a blank space and drag … selects all
+    /// the clips in a lane that it covers"): removed together, and moved together when one of them is held.
+    var chosen: Set<Selection> = []
     var exports: [URL] = []
     var exporting: Double?
     var problem: String?
@@ -42,9 +48,10 @@ final class VideoModel {
     /// A trim's edge in the viewer: the clip whole, the playhead left where it was.
     @ObservationIgnored private var previewing = false
 
-    enum Selection: Equatable {
+    enum Selection: Hashable {
         case item(Int)
         case sound(Int)
+        case overlay(Int)
     }
 
     init(project: Project) {
@@ -168,7 +175,7 @@ final class VideoModel {
             // The items' own transforms from here on, not those dragged.
             live.clear()
             let s = try await StorylineComposition.make(project, clips: library.clips, edits: library.edits, turns: library.turns,
-                                                        scale: 0.5, gaps: true, live: live)
+                                                        scale: 0.5, gaps: true, live: live, pictures: library.pictures)
             player.replaceCurrentItem(with: s.playerItem())
             await player.seek(to: CMTime(seconds: at, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
             if wasPlaying { player.play() }
@@ -216,6 +223,7 @@ final class VideoModel {
         whole.items = [project.items[i]]
         (whole.items[0].inS, whole.items[0].outS, whole.items[0].soundApart) = (0, d, false)
         whole.sounds = []
+        whole.overlays = []
         await library.provideGradeFiles(whole)
         guard previewing, let s = try? await StorylineComposition.make(whole, clips: library.clips, edits: library.edits,
                                                                         turns: library.turns, scale: 0.5) else { return }
@@ -291,6 +299,73 @@ final class VideoModel {
         committed()
     }
 
+    // MARK: Overlays (the owner, 2026-12-16: free lanes above the storyline)
+
+    /// Clips or pictures laid over the storyline from the playhead, one after another, each on the lowest free lane;
+    /// the last chosen, the Transform tool on it.
+    func addOverlays(_ keys: [String], kind: Project.Overlay.Kind) {
+        var at = time
+        var last: Int?
+        for key in keys {
+            let length: Double
+            switch kind {
+            case .video:
+                guard let d = library.durations[key] else { continue }
+                length = d
+            case .picture:
+                length = Project.pictureSeconds
+            }
+            let k = project.addOverlay(kind, key: key, outS: length, at: at)
+            project.overlays[k].from = Self.source(of: key)
+            at += length
+            last = k
+        }
+        guard let last else { return }
+        selection = .overlay(last)
+        committed()
+        transforming = false
+        toggleTransform()
+    }
+
+    /// An overlay's start or end on the timeline, while its bracket is dragged; kept with `committed`.
+    func trimOverlay(_ k: Int, start: Double? = nil, end: Double? = nil) {
+        guard let o = project.overlays[safe: k] else { return }
+        project.trimOverlay(k, start: start, end: end, clipDuration: o.kind == .video ? library.durations[o.key] : nil)
+    }
+
+    func moveOverlay(_ k: Int, to atS: Double, lane: Int) {
+        guard let id = project.overlays[safe: k]?.id else { return }
+        project.moveOverlay(k, to: atS, lane: lane)
+        // Its index stays; its lane may have closed up.
+        if let n = project.overlays.firstIndex(where: { $0.id == id }) { selection = .overlay(n) }
+        committed()
+    }
+
+    /// Those the box chose moved together: the overlays and sounds by `seconds` (the overlays up or down `lanes`
+    /// too), as far as the earliest can go; the storyline's clips keep their order.
+    func moveChosen(by seconds: Double, lanes: Int) {
+        let earliest = chosen.compactMap { s -> Double? in
+            switch s {
+            case .overlay(let k): project.overlays[safe: k]?.atS
+            case .sound(let j): project.sounds[safe: j]?.atS
+            case .item: nil
+            }
+        }.min() ?? 0
+        let dt = max(seconds, -earliest)
+        let keep = chosen
+        let overlays = keep.compactMap { if case .overlay(let k) = $0 { k } else { nil } }
+            .sorted { lanes > 0 ? project.overlays[$0].lane > project.overlays[$1].lane : project.overlays[$0].lane < project.overlays[$1].lane }
+        let ids = overlays.map { project.overlays[$0].id }
+        for id in ids {
+            guard let k = project.overlays.firstIndex(where: { $0.id == id }) else { continue }
+            project.moveOverlay(k, to: project.overlays[k].atS + dt, lane: max(0, project.overlays[k].lane + lanes))
+        }
+        for case .sound(let j) in keep { project.moveSound(j, to: project.sounds[j].atS + dt) }
+        chosen = Set(ids.compactMap { id in project.overlays.firstIndex { $0.id == id }.map(Selection.overlay) })
+            .union(keep.filter { if case .overlay = $0 { false } else { true } })
+        committed()
+    }
+
     /// The timeline as it came from your server (changed on another device): shown, the selection kept where it
     /// still names something.
     func adoptFromServer(_ p: Project) {
@@ -299,8 +374,10 @@ final class VideoModel {
         switch selection {
         case .item(let i) where !p.items.indices.contains(i): selection = nil
         case .sound(let j) where !p.sounds.indices.contains(j): selection = nil
+        case .overlay(let k) where !p.overlays.indices.contains(k): selection = nil
         default: break
         }
+        chosen = []
         showSoon()
     }
 
@@ -337,54 +414,113 @@ final class VideoModel {
         return false
     }
 
+    /// The chosen clip, overlay or sound removed; or all the box chose.
     func removeSelected() {
+        if !chosen.isEmpty {
+            // From the last of each list, so the indices left stay right.
+            for case .item(let i) in chosen.sorted(by: Self.later) { project.remove(at: i) }
+            for case .overlay(let k) in chosen.sorted(by: Self.later) { project.overlays.remove(at: k) }
+            for case .sound(let j) in chosen.sorted(by: Self.later) { project.removeSound(j) }
+            project.compactLanes()
+            chosen = []
+            committed()
+            return
+        }
         switch selection {
         case .item(let i): project.remove(at: i)
         case .sound(let j): project.removeSound(j)
+        case .overlay(let k): project.removeOverlay(k)
         case nil: return
         }
         selection = nil
+        transforming = false
         committed()
+    }
+
+    private static func later(_ a: Selection, _ b: Selection) -> Bool {
+        func n(_ s: Selection) -> Int { switch s { case .item(let i), .sound(let i), .overlay(let i): i } }
+        return n(a) > n(b)
     }
 
     /// The clip of the selection, whose own edit (grade, sound, steadying) the clip editor makes.
     // MARK: Transform (the owner, 2026-12-16: "moving the position of clips in the image")
 
-    /// The Transform tool: the chosen storyline clip's place in the frame, moved, pinched, turned and cropped on the
-    /// viewer (TransformOverlay.swift). `cropping`: its edges' handles crop rather than its corners' scale.
+    /// The Transform tool: the chosen storyline clip's or overlay's place in the frame, moved, pinched, turned and
+    /// cropped on the viewer (TransformOverlay.swift). `cropping`: its edges' handles crop rather than its corners'
+    /// scale.
     var transforming = false
     var cropping = false
     /// The transform being dragged, read by the compositor in place of the item's until the timeline is shown again.
     let live = LiveTransforms()
-    /// Each clip's picture size the right way up (its file's turn and your server's), for the viewer's outline.
+    /// Each clip's or picture's size the right way up (a clip's file's turn and your server's), for the outline.
     private(set) var pictureSizes: [String: CGSize] = [:]
     @ObservationIgnored private var lastRedraw = Date.distantPast
     @ObservationIgnored private var redrawLater = false
 
-    /// The storyline item the Transform tool is on: the chosen one, while the tool is.
-    var transformedIndex: Int? {
-        guard transforming, case .item(let i) = selection, project.items.indices.contains(i) else { return nil }
-        return i
+    /// What the Transform tool is on: the chosen storyline clip or overlay, while the tool is.
+    var transformed: Selection? {
+        guard transforming, let s = selection else { return nil }
+        switch s {
+        case .item(let i): return project.items.indices.contains(i) ? s : nil
+        case .overlay(let k): return project.overlays.indices.contains(k) ? s : nil
+        case .sound: return nil
+        }
     }
 
-    /// The tool on for the chosen clip, the playhead brought into it and paused there; a second tap turns it off.
+    /// The chosen clip or overlay can be transformed.
+    var canTransform: Bool {
+        switch selection {
+        case .item, .overlay: true
+        default: false
+        }
+    }
+
+    /// Where on the timeline a storyline clip or an overlay is.
+    func span(_ s: Selection) -> (start: Double, end: Double)? {
+        switch s {
+        case .item(let i):
+            guard project.items.indices.contains(i) else { return nil }
+            return (project.starts[i], project.starts[i] + project.items[i].duration)
+        case .overlay(let k):
+            guard let o = project.overlays[safe: k] else { return nil }
+            return (o.atS, o.endS)
+        case .sound(let j):
+            guard let o = project.sounds[safe: j] else { return nil }
+            return (o.atS, o.endS)
+        }
+    }
+
+    /// The tool on for the chosen clip or overlay, the playhead brought into it and paused there; a second tap turns
+    /// it off.
     func toggleTransform() {
         if transforming {
             transforming = false
             cropping = false
             return
         }
-        guard case .item(let i) = selection, project.items.indices.contains(i) else { return }
+        guard let s = selection, canTransform, let span = span(s) else { return }
         player.pause()
         transforming = true
-        let start = project.starts[i], length = project.items[i].duration
-        if time < start || time >= start + length - 0.01 { scrub(to: start + min(0.04, length / 2)) }
-        let key = project.items[i].key
-        Task { await loadPictureSize(key) }
+        if time < span.start || time >= span.end - 0.01 { scrub(to: span.start + min(0.04, (span.end - span.start) / 2)) }
+        Task { await loadPictureSize(s) }
     }
 
-    private func loadPictureSize(_ key: String) async {
-        guard pictureSizes[key] == nil, let url = library.clips[key],
+    /// The key a target's picture size is kept by, and the size read for it.
+    func pictureKey(_ s: Selection) -> String? {
+        switch s {
+        case .item(let i): project.items[safe: i]?.key
+        case .overlay(let k): project.overlays[safe: k]?.key
+        case .sound: nil
+        }
+    }
+
+    private func loadPictureSize(_ s: Selection) async {
+        guard let key = pictureKey(s), pictureSizes[key] == nil else { return }
+        if case .overlay(let k) = s, project.overlays[safe: k]?.kind == .picture {
+            if let url = library.pictures[key], let size = VideoLibrary.pictureSize(url) { pictureSizes[key] = size }
+            return
+        }
+        guard let url = library.clips[key],
               let track = try? await AVURLAsset(url: url).loadTracks(withMediaType: .video).first,
               let (size, turn) = try? await track.load(.naturalSize, .preferredTransform) else { return }
         let turned = CGRect(origin: .zero, size: size).applying(turn).size
@@ -396,26 +532,54 @@ final class VideoModel {
     /// The transform being dragged, for the outline and the readout.
     private(set) var dragging: Project.Transform?
 
-    func transform(of i: Int) -> Project.Transform {
-        if let dragging, transformedIndex == i { return dragging }
-        return project.items[safe: i].flatMap { live[$0.id] ?? $0.transform } ?? Project.Transform()
+    private func entryID(_ s: Selection) -> String? {
+        switch s {
+        case .item(let i): project.items[safe: i]?.id
+        case .overlay(let k): project.overlays[safe: k]?.id
+        case .sound(let j): project.sounds[safe: j]?.id
+        }
+    }
+
+    func transform(of s: Selection) -> Project.Transform {
+        if let dragging, transformed == s { return dragging }
+        guard let id = entryID(s) else { return Project.Transform() }
+        if let t = live[id] { return t }
+        switch s {
+        case .item(let i): return project.items[safe: i]?.transform ?? Project.Transform()
+        case .overlay(let k): return project.overlays[safe: k]?.transform ?? Project.Transform()
+        case .sound: return Project.Transform()
+        }
     }
 
     /// The transform as it is being dragged: the frame drawn again, nothing kept yet.
-    func previewTransform(_ t: Project.Transform, item i: Int) {
-        guard let id = project.items[safe: i]?.id else { return }
+    func previewTransform(_ t: Project.Transform, for s: Selection) {
+        guard let id = entryID(s) else { return }
         dragging = t
         live[id] = t
         redraw()
     }
 
     /// The transform kept: saved, undoable, and drawn.
-    func setTransform(_ t: Project.Transform, item i: Int) {
-        guard project.items.indices.contains(i) else { return }
-        live[project.items[i].id] = t
+    func setTransform(_ t: Project.Transform, for s: Selection) {
+        guard let id = entryID(s) else { return }
+        live[id] = t
         dragging = nil
-        project.items[i].transform = t.isIdentity ? nil : t
+        switch s {
+        case .item(let i): project.items[i].transform = t.isIdentity ? nil : t
+        case .overlay(let k): project.overlays[k].transform = t.isIdentity ? nil : t
+        case .sound: return
+        }
         save()
+        redraw()
+    }
+
+    /// An overlay's opacity as its slider moves (`done`: let go, and kept).
+    func setOpacity(_ value: Double, overlay k: Int, done: Bool) {
+        guard project.overlays.indices.contains(k) else { return }
+        let v = min(max(value, 0), 1)
+        live.setOpacity(project.overlays[k].id, v)
+        project.overlays[k].opacity = v
+        if done { save() }
         redraw()
     }
 
@@ -443,6 +607,7 @@ final class VideoModel {
         switch selection {
         case .item(let i): project.items.indices.contains(i) ? project.items[i].key : nil
         case .sound(let j): project.sounds.indices.contains(j) ? project.sounds[j].key : nil
+        case .overlay(let k): project.overlays[safe: k].flatMap { $0.kind == .video ? $0.key : nil }
         case nil: nil
         }
     }
@@ -463,7 +628,8 @@ final class VideoModel {
         do {
             try project.validate(durations: library.durations)
             await library.provideGradeFiles(project)
-            let s = try await StorylineComposition.make(project, clips: library.clips, edits: library.edits, turns: library.turns)
+            let s = try await StorylineComposition.make(project, clips: library.clips, edits: library.edits, turns: library.turns,
+                                                        pictures: library.pictures)
             let f = DateFormatter()
             f.dateFormat = "yyyyMMdd-HHmmss"
             let name = FootagePathName.cleaned(project.name) + "-" + f.string(from: Date()) + ".mov"
@@ -483,8 +649,9 @@ final class VideoModel {
     static func source(of key: String) -> Project.Source? {
         guard !ServerClips.isServer(key) else { return nil }
         let library = VideoLibrary.shared
-        guard let clip = library.clip(key) else { return nil }
         let device = YourServer.shared.pairing?.name ?? UIDevice.current.name
+        if library.pictures[key] != nil { return Project.Source(device: device, name: (key as NSString).lastPathComponent) }
+        guard let clip = library.clip(key) else { return nil }
         var take: Project.Source.TakeRef?
         if let t = TimelineOnServer.take(of: clip.url) {
             take = .init(day: t.footage.day, take: t.footage.take, size: clip.url.lastPathComponent.contains("-half") ? "half" : "full")
@@ -505,9 +672,21 @@ struct AddVideoMenu: View {
     /// A + alone, as the timeline's tools show it.
     var compact = false
     let added: ([String]) -> Void
+    /// Laying clips or pictures over the storyline at the playhead (the timeline's tools): the phone's own clips to
+    /// choose from, and what was chosen; nil elsewhere.
+    var over: Over?
     @State private var choosing = false
     @State private var picked: [PhotosPickerItem] = []
     @State private var browsing = false
+    @State private var choosingOver = false
+    @State private var pickedOver: [PhotosPickerItem] = []
+    @State private var choosingPictures = false
+    @State private var pickedPictures: [PhotosPickerItem] = []
+
+    struct Over {
+        let fromClips: () -> Void
+        let added: ([String], Project.Overlay.Kind) -> Void
+    }
 
     var body: some View {
         Menu {
@@ -519,6 +698,16 @@ struct AddVideoMenu: View {
                 .accessibilityIdentifier("video.add.photos")
             Button("From Files", systemImage: "folder") { browsing = true }
                 .accessibilityIdentifier("video.add.files")
+            if let over {
+                Section("Over the storyline, at the playhead") {
+                    Button("A video from your clips", systemImage: "square.on.square", action: over.fromClips)
+                        .accessibilityIdentifier("video.over.clips")
+                    Button("A video from Photos", systemImage: "square.on.square.dashed") { choosingOver = true }
+                        .accessibilityIdentifier("video.over.photos")
+                    Button("A picture from Photos", systemImage: "photo") { choosingPictures = true }
+                        .accessibilityIdentifier("video.over.picture")
+                }
+            }
         } label: {
             if compact {
                 Image(systemName: "plus").frame(width: Metrics.control, height: Metrics.control)
@@ -538,6 +727,18 @@ struct AddVideoMenu: View {
         .fileImporter(isPresented: $browsing, allowedContentTypes: [.movie], allowsMultipleSelection: true) { result in
             if case .success(let urls) = result { Task { added(await VideoLibrary.shared.bringIn(urls)) } }
         }
+        .photosPicker(isPresented: $choosingOver, selection: $pickedOver, matching: .videos, photoLibrary: .shared())
+        .onChange(of: pickedOver) { _, items in
+            guard !items.isEmpty, let over else { return }
+            pickedOver = []
+            Task { over.added(await VideoLibrary.shared.bringIn(items), .video) }
+        }
+        .photosPicker(isPresented: $choosingPictures, selection: $pickedPictures, matching: .images, photoLibrary: .shared())
+        .onChange(of: pickedPictures) { _, items in
+            guard !items.isEmpty, let over else { return }
+            pickedPictures = []
+            Task { over.added(await VideoLibrary.shared.bringInPictures(items), .picture) }
+        }
     }
 }
 
@@ -549,6 +750,7 @@ struct VideoEditorView: View {
     @State private var newName = ""
     @State private var deleting = false
     @State private var pickingClips = false
+    @State private var pickingOverlayClips = false
     @State private var settings = false
     @State private var showingExports = false
     @State private var exportingOnServer = false
@@ -594,7 +796,7 @@ struct VideoEditorView: View {
                 .accessibilityIdentifier("video.sync")
             }
             tools
-            if let i = model.transformedIndex { TransformRow(model: model, index: i) }
+            if let t = model.transformed { TransformRow(model: model, target: t) }
             TimelineTracks(model: model)
         }
         .padding(.horizontal, 16)
@@ -680,6 +882,9 @@ struct VideoEditorView: View {
         .sheet(isPresented: $pickingClips) {
             ClipPicker(inStoryline: model.project.items.map(\.key)) { keys in model.add(keys) }
         }
+        .sheet(isPresented: $pickingOverlayClips) {
+            ClipPicker(inStoryline: model.project.overlays.map(\.key)) { keys in model.addOverlays(keys, kind: .video) }
+        }
         .task { await model.load() }
         .onDisappear { model.player.pause() }
     }
@@ -700,7 +905,7 @@ struct VideoEditorView: View {
             .accessibilityAddTraits(.isButton)
             .accessibilityIdentifier("video.viewer")
             .overlay {
-                if let i = model.transformedIndex, !model.playing { TransformOverlay(model: model, index: i) }
+                if let t = model.transformed, !model.playing { TransformOverlay(model: model, target: t) }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -772,7 +977,9 @@ struct VideoEditorView: View {
     /// Above the timeline: add a video, the chosen clip's own edit, and what is done to the chosen clip or sound.
     private var tools: some View {
         HStack(spacing: 8) {
-            AddVideoMenu(fromClips: { pickingClips = true }, compact: true) { keys in model.add(keys) }
+            AddVideoMenu(fromClips: { pickingClips = true }, compact: true, added: { keys in model.add(keys) },
+                         over: .init(fromClips: { pickingOverlayClips = true },
+                                     added: { keys, kind in model.addOverlays(keys, kind: kind) }))
             Button {
                 guard let key = model.selectedKey else { return }
                 model.player.pause()
@@ -802,9 +1009,9 @@ struct VideoEditorView: View {
             Button { model.toggleTransform() } label: {
                 Image(systemName: "crop.rotate").frame(width: Metrics.control, height: Metrics.control)
             }
-            .buttonStyle(ControlButtonStyle(pressed: model.transformedIndex != nil))
-            .disabled({ if case .item = model.selection { return false }; return true }())
-            .accessibilityLabel(model.transformedIndex != nil ? "Stop transforming the clip" : "Transform the clip")
+            .buttonStyle(ControlButtonStyle(pressed: model.transformed != nil))
+            .disabled(!model.canTransform)
+            .accessibilityLabel(model.transformed != nil ? "Stop transforming the clip" : "Transform the clip")
             .accessibilityHint("Move, scale, turn and crop the chosen clip in the frame")
             .accessibilityIdentifier("video.transform")
             Button { model.split() } label: {
@@ -829,8 +1036,9 @@ struct VideoEditorView: View {
                 Image(systemName: "trash").frame(width: Metrics.control, height: Metrics.control)
             }
             .buttonStyle(ControlButtonStyle())
-            .disabled(model.selection == nil)
-            .accessibilityLabel(model.selection.map { if case .sound = $0 { "Remove the sound" } else { "Remove the clip" } } ?? "Remove")
+            .disabled(model.selection == nil && model.chosen.isEmpty)
+            .accessibilityLabel(!model.chosen.isEmpty ? "Remove the \(model.chosen.count) chosen"
+                                : model.selection.map { switch $0 { case .sound: "Remove the sound"; case .overlay: "Remove the overlay"; case .item: "Remove the clip" } } ?? "Remove")
             .accessibilityIdentifier("video.remove")
         }
     }

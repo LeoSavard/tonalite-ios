@@ -212,6 +212,9 @@ final class TimelineOnServer {
         if project.items.contains(where: { $0.transform != nil }) {
             return "Your server can’t place clips in the frame yet: export this timeline on this iPhone."
         }
+        if !project.overlays.isEmpty {
+            return "Your server can’t lay videos and pictures over the storyline yet: export this timeline on this iPhone."
+        }
         if let savedID {
             guard let link = TimelineSync.shared.links[project.id], link.serverID == savedID, !link.dirty else {
                 return "The timeline changed since its clips were looked for: Look again."

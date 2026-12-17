@@ -12,6 +12,7 @@ import Cut
 import Decode
 import Develop
 import Export
+import ImageIO
 import History
 import PhotosUI
 import Render
@@ -126,7 +127,58 @@ final class VideoLibrary {
             loaded = true
         }
         await rescan()
+        scanPictures()
         refreshGrades()
+    }
+
+    // MARK: Pictures, for overlays (the owner, 2026-12-16: "overlaying videos, text, images")
+
+    /// Where the pictures brought in for overlays are kept (Documents/Pictures); a picture's key is its path from
+    /// Documents, as a clip's is.
+    static let picturesFolder = "Pictures"
+    private(set) var pictureKeys: [String] = []
+    var pictures: [String: URL] {
+        Dictionary(uniqueKeysWithValues: pictureKeys.map { ($0, documents.appendingPathComponent($0)) })
+    }
+
+    func scanPictures() {
+        let folder = documents.appendingPathComponent(Self.picturesFolder, isDirectory: true)
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        pictureKeys = names.filter { !$0.hasPrefix(".") }.sorted().map { Self.picturesFolder + "/" + $0 }
+    }
+
+    /// Pictures chosen in Photos, as Photos holds them now (with their edits), kept in Documents/Pictures; their
+    /// keys, in order.
+    func bringInPictures(_ items: [PhotosPickerItem]) async -> [String] {
+        importing += items.count
+        defer { importing -= items.count }
+        let folder = documents.appendingPathComponent(Self.picturesFolder, isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let f = DateFormatter()
+        f.dateFormat = "yyyyMMdd-HHmmss"
+        var keys: [String] = []
+        for (n, item) in items.enumerated() {
+            do {
+                guard let data = try await item.loadTransferable(type: Data.self) else { continue }
+                let ext = item.supportedContentTypes.first?.preferredFilenameExtension ?? "heic"
+                let name = "picture-\(f.string(from: Date()))-\(n + 1).\(ext)"
+                try data.write(to: folder.appendingPathComponent(name), options: .atomic)
+                keys.append(Self.picturesFolder + "/" + name)
+            } catch {
+                problem = "A picture couldn't be brought in: \(error.localizedDescription)"
+            }
+        }
+        scanPictures()
+        return keys
+    }
+
+    /// A picture's size, the right way up, read from its file's header.
+    nonisolated static func pictureSize(_ url: URL) -> CGSize? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let p = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let w = p[kCGImagePropertyPixelWidth] as? Double, let h = p[kCGImagePropertyPixelHeight] as? Double else { return nil }
+        let turned = ((p[kCGImagePropertyOrientation] as? Int) ?? 1) >= 5
+        return turned ? CGSize(width: h, height: w) : CGSize(width: w, height: h)
     }
 
     /// A storyline item graded before clips had edits: its grade moves to its clip, where the clip has none.

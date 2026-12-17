@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: Apache-2.0
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+// Overlays on free lanes above the storyline (Cut/Overlay.swift): a lane each where they would overlap, moved and
+// trimmed without overlapping a neighbour, the empty lanes closed up, and the field as the server keeps it.
+
+import Foundation
+@testable import Cut
+import Testing
+
+@Test func overlaysTakeTheLowestFreeLaneAndNeverOverlapOnOne() {
+    var p = Project(id: "p", name: "O")
+    p.add(key: "a", duration: 20)
+    let first = p.addOverlay(.video, key: "b", inS: 2, outS: 6, at: 1)
+    let second = p.addOverlay(.picture, key: "pic", outS: Project.pictureSeconds, at: 3)
+    let third = p.addOverlay(.video, key: "c", outS: 2, at: 8)
+    #expect(p.overlays[first].lane == 0 && p.overlays[second].lane == 1 && p.overlays[third].lane == 0)
+    #expect(p.overlayLanes == 2)
+    // Moved onto the first's lane where it is: the nearest free lane above, which is its own.
+    p.moveOverlay(third, to: 2, lane: 0)
+    #expect(p.overlays[third].lane == 2 || p.overlays[third].lane == 1 && p.overlays[second].endS <= 2)
+    // Moved clear of everything onto lane 0, the empty lane above closes up.
+    p.moveOverlay(third, to: 15, lane: 0)
+    #expect(p.overlays[third].lane == 0)
+    #expect(p.overlayLanes == 2)
+    // The picture keeps its lane while the one under it is used; emptied, it closes up.
+    p.removeOverlay(first)
+    #expect(p.overlays.map(\.lane) == [1, 0])
+    p.removeOverlay(1)
+    #expect(p.overlays.map(\.lane) == [0], "the picture moved down to the empty lane")
+}
+
+@Test func anOverlaysTrimStopsAtItsClipAndItsNeighbours() {
+    var p = Project(id: "p", name: "O")
+    p.add(key: "a", duration: 20)
+    let v = p.addOverlay(.video, key: "b", inS: 2, outS: 6, at: 4)
+    let w = p.addOverlay(.video, key: "c", inS: 0, outS: 3, at: 10)
+    #expect(p.overlays[w].lane == 0)
+    // The start earlier: the clip's in follows, down to the clip's start (2 s before), the end where it was.
+    p.trimOverlay(v, start: 0, clipDuration: 30)
+    #expect(p.overlays[v].atS == 2 && p.overlays[v].inS == 0 && p.overlays[v].endS == 8)
+    // The end later: stopped by the next overlay on the lane.
+    p.trimOverlay(v, end: 20, clipDuration: 30)
+    #expect(p.overlays[v].endS == 10)
+    // A picture has no clip to run out of; its start moves its length, not an in point.
+    let pic = p.addOverlay(.picture, key: "pic", outS: 4, at: 14)
+    p.trimOverlay(pic, start: 13)
+    #expect(p.overlays[pic].inS == 0 && p.overlays[pic].duration == 5 && p.overlays[pic].atS == 13)
+    #expect(p.overlays[pic].endS == 18 && p.length == 20)
+}
+
+@Test func overlaysAreSavedAsTheServerKeepsThem() throws {
+    var p = Project(id: "p", name: "O")
+    p.add(key: "a", duration: 20)
+    var json = String(decoding: try JSONEncoder().encode(p), as: UTF8.self)
+    #expect(!json.contains("overlays"))
+    let i = p.addOverlay(.picture, key: "pic", outS: 4, at: 1)
+    p.overlays[i].opacity = 0.5
+    p.overlays[i].transform = .init(x: 0.3, scale: 0.4)
+    json = String(decoding: try JSONEncoder().encode(p), as: UTF8.self)
+    #expect(json.contains("\"overlays\"") && json.contains("\"kind\":\"picture\""))
+    let back = try JSONDecoder().decode(Project.self, from: Data(json.utf8))
+    #expect(back.overlays == p.overlays)
+    // As another reader may write one: the defaults.
+    let read = try JSONDecoder().decode(Project.Overlay.self, from: Data(#"{"key":"k","out_s":3}"#.utf8))
+    #expect(read.kind == .video && read.atS == 0 && read.lane == 0 && read.opacity == 1)
+}

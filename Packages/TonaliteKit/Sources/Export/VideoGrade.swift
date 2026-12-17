@@ -18,54 +18,95 @@ import Develop
 import Metal
 import Render
 
-/// Which recipe grades which stretch of the composition.
+/// One picture of a stretch of the composition, the storyline's clip or an overlay (the owner, 2026-12-16): its frames
+/// from a track (a clip) or a file (a still), its own grade, turn and steadying, and where it sits in the frame.
+public final class Layer: @unchecked Sendable {
+    /// The clip's frames; none for a still.
+    public let track: CMPersistentTrackID?
+    /// The still's file; none for a clip.
+    public let picture: URL?
+    public let recipe: EditRecipe?
+    /// The source track's own turn (`preferredTransform`), applied before the grade.
+    public let transform: CGAffineTransform?
+    /// The clip's steadying, and its time in the clip: where this use of it begins in the composition (`start`) and
+    /// the clip's second there (`clipStart`).
+    public let steady: Steadying?
+    public let start: CMTime
+    public let clipStart: Double
+    /// The storyline item or overlay it is, by id, and where its picture sits (`Project.Transform`); `live`, the
+    /// viewer's, holds the one being dragged, read in its place until the timeline is shown again.
+    public let item: String?
+    public let placement: Project.Transform?
+    public let live: LiveTransforms?
+    /// How much it covers what is under it.
+    public let opacity: Double
+
+    public init(track: CMPersistentTrackID? = nil, picture: URL? = nil, recipe: EditRecipe? = nil,
+                transform: CGAffineTransform? = nil, steady: Steadying? = nil, start: CMTime = .zero, clipStart: Double = 0,
+                item: String? = nil, placement: Project.Transform? = nil, live: LiveTransforms? = nil, opacity: Double = 1) {
+        self.track = track
+        self.picture = picture
+        self.recipe = recipe
+        self.transform = transform
+        self.steady = steady
+        self.start = start
+        self.clipStart = clipStart
+        self.item = item
+        self.placement = placement
+        self.live = live
+        self.opacity = opacity
+    }
+
+    /// Where the picture sits now: the one being dragged, else its own.
+    public var placementNow: Project.Transform? { item.flatMap { live?[$0] } ?? placement }
+    /// How much it covers now: the one being set, else its own.
+    public var opacityNow: Double { item.flatMap { live?.opacity($0) } ?? opacity }
+}
+
+/// What a stretch of the composition shows: its layers, bottom first, over black, in the project's colour.
 public final class GradeInstruction: NSObject, AVVideoCompositionInstructionProtocol, @unchecked Sendable {
     public let timeRange: CMTimeRange
     public let enablePostProcessing = false
     public let containsTweening = true
     public let requiredSourceTrackIDs: [NSValue]?
     public let passthroughTrackID: CMPersistentTrackID
-    public let track: CMPersistentTrackID
-    public let recipe: EditRecipe?
-    /// The source track's own turn (`preferredTransform`), applied before the grade.
-    public let transform: CGAffineTransform?
-    /// The clip's steadying, and where in the clip this stretch starts (seconds): a frame's time in the clip is its
-    /// time in the stretch plus that.
-    public let steady: Steadying?
-    public let clipStart: Double
-    /// The colour the frame is written in (the project's), and whether a clip of another shape fills the frame.
+    public let layers: [Layer]
+    /// The colour the frame is written in (the project's), and whether a picture of another shape fills the frame.
     public let colour: ColourSpace
     public let fill: Bool
-    /// A clip this device hasn't got, in a preview: black, with no source to wait for.
-    public let gap: Bool
-    /// The storyline item this stretch is, and where its picture sits in the frame (`Project.Transform`); `live`, the
-    /// viewer's, holds the one being dragged, read in its place until the timeline is shown again.
-    public let item: String?
-    public let placement: Project.Transform?
-    public let live: LiveTransforms?
 
-    public init(timeRange: CMTimeRange, track: CMPersistentTrackID, recipe: EditRecipe?, transform: CGAffineTransform? = nil,
-                steady: Steadying? = nil, clipStart: Double = 0, colour: ColourSpace = .hlg, fill: Bool = false, gap: Bool = false,
-                item: String? = nil, placement: Project.Transform? = nil, live: LiveTransforms? = nil) {
-        self.gap = gap
-        self.item = item
-        self.placement = placement
-        self.live = live
+    public init(timeRange: CMTimeRange, layers: [Layer], colour: ColourSpace = .hlg, fill: Bool = false) {
         self.timeRange = timeRange
-        self.track = track
-        self.recipe = recipe
-        self.transform = transform
-        self.steady = steady
-        self.clipStart = clipStart
+        self.layers = layers
         self.colour = colour
         self.fill = fill
-        // Every frame through the compositor, graded or not: it also fits the clip into the project's frame.
-        requiredSourceTrackIDs = gap ? [] : [NSNumber(value: track)]
+        // Every frame through the compositor, graded or not: it also places each picture in the project's frame.
+        let tracks = Array(Set(layers.compactMap(\.track))).sorted()
+        requiredSourceTrackIDs = tracks.map { NSNumber(value: $0) }
         passthroughTrackID = kCMPersistentTrackID_Invalid
     }
 
-    /// Where the picture sits now: the one being dragged, else the item's.
-    public var placementNow: Project.Transform? { item.flatMap { live?[$0] } ?? placement }
+    /// Nothing to show (a clip this device hasn't got, in a preview): black, with no source to wait for.
+    public var gap: Bool { layers.isEmpty }
+}
+
+/// The stills overlays show, read once each (an HDR photo's gain map applied, so it stays HDR), the right way up.
+final class Pictures: @unchecked Sendable {
+    static let shared = Pictures()
+    private let lock = NSLock()
+    private var read: [URL: CIImage] = [:]
+
+    func image(_ url: URL) -> CIImage? {
+        lock.withLock {
+            if let i = read[url] { return i }
+            var options: [CIImageOption: Any] = [.applyOrientationProperty: true]
+            if #available(iOS 18, macOS 15, *) { options[.expandToHDR] = true }
+            guard let i = CIImage(contentsOf: url, options: options) else { return nil }
+            if read.count > 16 { read.removeAll() }
+            read[url] = i
+            return i
+        }
+    }
 }
 
 /// The transforms being dragged on the viewer, by item id, read by the compositor in place of the items' own: a frame
@@ -73,15 +114,24 @@ public final class GradeInstruction: NSObject, AVVideoCompositionInstructionProt
 public final class LiveTransforms: @unchecked Sendable {
     private let lock = NSLock()
     private var values: [String: Project.Transform] = [:]
+    private var opacities: [String: Double] = [:]
 
     public init() {}
+
+    public func opacity(_ id: String) -> Double? { lock.withLock { opacities[id] } }
+    public func setOpacity(_ id: String, _ value: Double?) { lock.withLock { opacities[id] = value } }
 
     public subscript(id: String) -> Project.Transform? {
         get { lock.withLock { values[id] } }
         set { lock.withLock { values[id] = newValue } }
     }
 
-    public func clear() { lock.withLock { values.removeAll() } }
+    public func clear() {
+        lock.withLock {
+            values.removeAll()
+            opacities.removeAll()
+        }
+    }
 }
 
 /// Develops a frame with a recipe: shared by the compositor and a still of a clip.
@@ -159,11 +209,12 @@ public final class FrameGrader: @unchecked Sendable {
     /// The frame's textures, kept from frame to frame while the size holds: made anew for each frame, a 3840-wide
     /// export grew the app by 170 MB a frame until the system killed it at 3.4 GB, a frame's two textures not yet
     /// returned when the next frame's were made (2026-12-15, the owner's graded take; at playback speed they were).
-    private var kept: (source: MTLTexture, out: MTLTexture)?
+    /// A pair a layer (`slot`: the storyline's 0, each overlay above it the next), at the size it is graded at.
+    private var kept: [Int: (source: MTLTexture, out: MTLTexture)] = [:]
 
-    private func textures(_ w: Int, _ h: Int) throws -> (source: MTLTexture, out: MTLTexture) {
-        if let kept, kept.source.width == w, kept.source.height == h { return kept }
-        kept = nil
+    private func textures(_ w: Int, _ h: Int, slot: Int = 0) throws -> (source: MTLTexture, out: MTLTexture) {
+        if let k = kept[slot], k.source.width == w, k.source.height == h { return k }
+        kept[slot] = nil
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: w, height: h, mipmapped: false)
         // Core Image renders the frame into `source` (a render target, then) and reads the develop's `out`.
         d.usage = [.shaderRead, .shaderWrite, .renderTarget]
@@ -171,24 +222,56 @@ public final class FrameGrader: @unchecked Sendable {
         guard let source = gpu.device.makeTexture(descriptor: d), let out = gpu.device.makeTexture(descriptor: d) else {
             throw RenderError.commandFailed("texture")
         }
-        source.label = "grade, frame"
-        out.label = "grade, developed"
-        kept = (source, out)
+        source.label = "grade, frame \(slot)"
+        out.label = "grade, developed \(slot)"
+        kept[slot] = (source, out)
         return (source, out)
     }
 
-    /// `frame` developed with `recipe` for `headroom` into `buffer`, as HLG: the compositor's frame, through the
-    /// kept textures, under the lock from the first render to the last.
-    public func grade(_ frame: CIImage, recipe: EditRecipe, colour: ColourSpace = .hlg, fill: Bool = false,
-                      transform: Project.Transform? = nil, into buffer: CVPixelBuffer) throws {
+    /// One layer of a frame for `compose`: its picture (turned, steadied, no larger than it is shown), its grade,
+    /// where it sits, how much it covers.
+    public struct Piece {
+        public let image: CIImage
+        public let recipe: EditRecipe?
+        public let transform: Project.Transform?
+        public let opacity: Double
+
+        public init(image: CIImage, recipe: EditRecipe?, transform: Project.Transform?, opacity: Double = 1) {
+            (self.image, self.recipe, self.transform, self.opacity) = (image, recipe, transform, opacity)
+        }
+    }
+
+    /// The layers of a frame, bottom first, each graded with its recipe through its own kept textures, placed and
+    /// laid over the ones under it, over black, written into `buffer` in `colour`: the compositor's frame, under the
+    /// lock from the first render to the last.
+    public func compose(_ pieces: [Piece], colour: ColourSpace = .hlg, fill: Bool = false, into buffer: CVPixelBuffer) throws {
         lock.lock()
         defer { lock.unlock() }
         try autoreleasepool {
-            let extent = frame.extent.integral
-            let (source, out) = try textures(Int(extent.width), Int(extent.height))
-            let image = try develop(frame, recipe: recipe, headroom: colour.headroom, source: source, out: out)
-            write(image, to: buffer, colour: colour, fill: fill, transform: transform)
+            let size = (Double(CVPixelBufferGetWidth(buffer)), Double(CVPixelBufferGetHeight(buffer)))
+            var under: CIImage?
+            for (slot, piece) in pieces.enumerated() {
+                var image = piece.image
+                if let recipe = piece.recipe {
+                    let extent = image.extent.integral
+                    let (source, out) = try textures(Int(extent.width), Int(extent.height), slot: slot)
+                    image = try develop(image, recipe: recipe, headroom: colour.headroom, source: source, out: out)
+                }
+                var layer = placed(image, in: size, fill: fill, transform: piece.transform)
+                if piece.opacity < 1 {
+                    layer = layer.applyingFilter("CIColorMatrix", parameters: [
+                        "inputAVector": CIVector(x: 0, y: 0, z: 0, w: CGFloat(max(piece.opacity, 0)))])
+                }
+                under = under.map { layer.composited(over: $0) } ?? layer
+            }
+            render(under ?? CIImage.empty(), to: buffer, colour: colour)
         }
+    }
+
+    /// `frame` developed with `recipe` into `buffer`, placed as `transform` says: a frame of one layer.
+    public func grade(_ frame: CIImage, recipe: EditRecipe, colour: ColourSpace = .hlg, fill: Bool = false,
+                      transform: Project.Transform? = nil, into buffer: CVPixelBuffer) throws {
+        try compose([Piece(image: frame, recipe: recipe, transform: transform)], colour: colour, fill: fill, into: buffer)
     }
 
     /// `frame` developed with `recipe` for `headroom`, linear Rec. 2020, the right way up, in textures of its own
@@ -236,7 +319,13 @@ public final class FrameGrader: @unchecked Sendable {
     /// the viewer's outline is drawn with), written in `colour`.
     public func write(_ image: CIImage, to buffer: CVPixelBuffer, colour: ColourSpace = .hlg, fill: Bool = false,
                       transform: Project.Transform? = nil) {
-        let bw = CGFloat(CVPixelBufferGetWidth(buffer)), bh = CGFloat(CVPixelBufferGetHeight(buffer))
+        let size = (Double(CVPixelBufferGetWidth(buffer)), Double(CVPixelBufferGetHeight(buffer)))
+        render(placed(image, in: size, fill: fill, transform: transform), to: buffer, colour: colour)
+    }
+
+    /// The image placed in a frame of `size` (fitted or filling it, then as `transform` says), with nothing around.
+    func placed(_ image: CIImage, in size: (Double, Double), fill: Bool, transform: Project.Transform?) -> CIImage {
+        let bw = CGFloat(size.0), bh = CGFloat(size.1)
         let e = image.extent
         let frame = CGRect(x: 0, y: 0, width: bw, height: bh)
         let t = transform ?? Project.Transform()
@@ -252,8 +341,13 @@ public final class FrameGrader: @unchecked Sendable {
         let up = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: bh)
         let fitted = picture.transformed(by: down.concatenating(CGAffineTransform(a: m.a, b: m.b, c: m.c, d: m.d, tx: m.tx, ty: m.ty))
             .concatenating(up))
-            .cropped(to: frame)
-        let framed = fitted.composited(over: CIImage(color: .black).cropped(to: frame))
+        return fitted.cropped(to: frame)
+    }
+
+    /// `image` over black, written into `buffer` in `colour`, tagged with it.
+    func render(_ image: CIImage, to buffer: CVPixelBuffer, colour: ColourSpace) {
+        let frame = CGRect(x: 0, y: 0, width: CVPixelBufferGetWidth(buffer), height: CVPixelBufferGetHeight(buffer))
+        let framed = image.cropped(to: frame).composited(over: CIImage(color: .black).cropped(to: frame))
         let tags = Self.tags(colour)
         CVBufferSetAttachment(buffer, kCVImageBufferColorPrimariesKey, tags.primaries, .shouldPropagate)
         CVBufferSetAttachment(buffer, kCVImageBufferTransferFunctionKey, tags.transfer, .shouldPropagate)
@@ -316,40 +410,54 @@ public final class GradeCompositor: NSObject, AVVideoCompositing, @unchecked Sen
                 request.finish(withComposedVideoFrame: out)
                 return
             }
-            guard let instruction = request.videoCompositionInstruction as? GradeInstruction,
-                  let frame = request.sourceFrame(byTrackID: instruction.track) else {
-                request.finish(with: NSError(domain: "Tonalite.Grade", code: 1, userInfo: [NSLocalizedDescriptionKey: "no frame"]))
+            guard let instruction = request.videoCompositionInstruction as? GradeInstruction else {
+                request.finish(with: NSError(domain: "Tonalite.Grade", code: 1, userInfo: [NSLocalizedDescriptionKey: "no instruction"]))
                 return
             }
             guard let grader = Self.grader, let out = request.renderContext.newPixelBuffer() else {
-                request.finish(withComposedVideoFrame: frame)
+                if let track = instruction.layers.first?.track, let frame = request.sourceFrame(byTrackID: track) {
+                    request.finish(withComposedVideoFrame: frame)
+                } else {
+                    request.finish(with: NSError(domain: "Tonalite.Grade", code: 2, userInfo: [NSLocalizedDescriptionKey: "no buffer"]))
+                }
                 return
             }
             do {
-                // The frame no larger than the output needs (the viewer renders at half size: a 4216 × 3016 take's
-                // frame would otherwise be graded whole, two 102 MB textures a frame, 2026-12-15), then the steadying
-                // (in the stored picture, as it was measured), the source's own rotation, then the grade.
-                var image = CIImage(cvPixelBuffer: frame)
-                let size = request.renderContext.size, e = image.extent
-                // A picture scaled up keeps the detail it is shown at.
-                let placement = instruction.placementNow
-                let zoom = max(placement?.scale ?? 1, 1)
-                let fit = min(max(size.width, size.height) * zoom / max(e.width, e.height), 1)
-                if fit < 1 { image = image.transformed(by: CGAffineTransform(scaleX: fit, y: fit)) }
-                if Self.diary { Self.note("frame \(Int(e.width))×\(Int(e.height)) → ×\(String(format: "%.2f", fit)) at \(String(format: "%.2f", request.compositionTime.seconds)) s") }
-                if let steady = instruction.steady {
-                    let t = (request.compositionTime - instruction.timeRange.start).seconds + instruction.clipStart
-                    image = Self.steadied(image, steady, at: t)
+                let size = request.renderContext.size
+                var pieces: [FrameGrader.Piece] = []
+                for layer in instruction.layers {
+                    var image: CIImage
+                    if let track = layer.track {
+                        guard let frame = request.sourceFrame(byTrackID: track) else { continue }
+                        image = CIImage(cvPixelBuffer: frame)
+                    } else if let url = layer.picture, let still = Pictures.shared.image(url) {
+                        image = still
+                    } else {
+                        continue
+                    }
+                    // The picture no larger than it is shown (the viewer renders at half size: a 4216 × 3016 take's
+                    // frame would otherwise be graded whole, two 102 MB textures a frame, 2026-12-15; an overlay
+                    // scaled down smaller still, one scaled up at the detail it is shown at), then the steadying (in
+                    // the stored picture, as it was measured), the source's own rotation, then the grade.
+                    let placement = layer.placementNow
+                    let e = image.extent
+                    let shown = max(placement?.scale ?? 1, 0.1)
+                    let fit = min(max(size.width, size.height) * shown / max(e.width, e.height), 1)
+                    if fit < 1 {
+                        image = image.transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY)
+                            .concatenating(CGAffineTransform(scaleX: fit, y: fit)))
+                    }
+                    if Self.diary { Self.note("frame \(Int(e.width))×\(Int(e.height)) → ×\(String(format: "%.2f", fit)) at \(String(format: "%.2f", request.compositionTime.seconds)) s") }
+                    if let steady = layer.steady {
+                        let t = (request.compositionTime - layer.start).seconds + layer.clipStart
+                        image = Self.steadied(image, steady, at: t)
+                    }
+                    if let turn = layer.transform, !turn.isIdentity {
+                        image = image.transformed(by: Self.coreImage(turn, height: image.extent.height))
+                    }
+                    pieces.append(FrameGrader.Piece(image: image, recipe: layer.recipe, transform: placement, opacity: layer.opacityNow))
                 }
-                if let turn = instruction.transform, !turn.isIdentity {
-                    image = image.transformed(by: Self.coreImage(turn, height: image.extent.height))
-                }
-                if let recipe = instruction.recipe {
-                    try grader.grade(image, recipe: recipe, colour: instruction.colour, fill: instruction.fill,
-                                     transform: placement, into: out)
-                } else {
-                    grader.write(image, to: out, colour: instruction.colour, fill: instruction.fill, transform: placement)
-                }
+                try grader.compose(pieces, colour: instruction.colour, fill: instruction.fill, into: out)
                 if Self.diary { Self.note("written") }
                 request.finish(withComposedVideoFrame: out)
             } catch {

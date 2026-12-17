@@ -39,6 +39,16 @@ extension Project: HistoryDocument {
                 if x.inS != y.inS || x.outS != y.outS { out.insert("soundCut.\(j)") }
             }
         }
+        if a.overlays.map(\.id) != b.overlays.map(\.id) {
+            out.insert("overlays")
+        } else {
+            for (k, (x, y)) in zip(a.overlays, b.overlays).enumerated() {
+                if x.atS != y.atS && x.duration == y.duration || x.lane != y.lane { out.insert("overlayAt.\(k)") }
+                if x.inS != y.inS || x.outS != y.outS { out.insert("overlayCut.\(k)") }
+                if x.transform != y.transform { out.insert("overlayPlace.\(k)") }
+                if x.opacity != y.opacity { out.insert("overlayOpacity.\(k)") }
+            }
+        }
         return out
     }
 }
@@ -79,6 +89,18 @@ public enum TimelineStep {
             let pairs = zip(a.sounds, b.sounds)
             if pairs.contains(where: { $0.atS != $1.atS && $0.duration == $1.duration }) { parts.append("Sound moved") }
             if pairs.contains(where: { $0.inS != $1.inS || $0.outS != $1.outS }) { parts.append("Sound trimmed") }
+        }
+        let (no, mo) = (a.overlays.count, b.overlays.count)
+        if mo > no {
+            parts.append(mo - no == 1 ? "Overlay added" : "\(mo - no) overlays added")
+        } else if mo < no {
+            parts.append(no - mo == 1 ? "Overlay removed" : "\(no - mo) overlays removed")
+        } else if a.overlays.map(\.id) == b.overlays.map(\.id) {
+            let pairs = zip(a.overlays, b.overlays)
+            if pairs.contains(where: { ($0.atS != $1.atS && $0.duration == $1.duration) || $0.lane != $1.lane }) { parts.append("Overlay moved") }
+            if pairs.contains(where: { $0.inS != $1.inS || $0.outS != $1.outS }) { parts.append("Overlay trimmed") }
+            if pairs.contains(where: { $0.transform != $1.transform }) { parts.append("Overlay placed") }
+            if pairs.contains(where: { $0.opacity != $1.opacity }) { parts.append("Overlay’s opacity") }
         }
         if a.name != b.name { parts.append("Renamed “\(b.name)”") }
         if a.width != b.width || a.height != b.height { parts.append("Frame \(b.width) × \(b.height)") }
