@@ -103,6 +103,8 @@ struct TimelineTracks: View {
 
     /// A drag of the timeline: which way it goes (by its first few points), and where it began.
     struct Pan {
+        /// Where the touch began: another start is another drag, should this one have ended without saying so.
+        var start: CGPoint = .zero
         let across: Bool
         let view: Double
         let rows: CGFloat
@@ -127,20 +129,17 @@ struct TimelineTracks: View {
             ZStack(alignment: .top) {
                 // The timeline's own pan, not scroll views (the owner, 2026-12-16: nested scroll views lost the drag, so
                 // the playhead wouldn't move): a drag across scrubs, up and down scrolls the rows, never both at once.
-                // The ruler moves across with time and stays above the rows. Placed by alignment, not offset, so each
-                // clip's element is where it is drawn for VoiceOver and the crawl.
+                // The ruler moves across with time and stays above the rows. Moved by negative padding, which moves
+                // the layout itself (not offset, which moves only the drawing): each clip's element is where it is
+                // drawn, for VoiceOver and the crawl. (Alignment guides here moved nothing on the screen, 2026-12-16.)
                 VStack(alignment: .leading, spacing: 0) {
-                    ZStack(alignment: .topLeading) {
-                        Color.clear.frame(width: geo.size.width, height: Self.ruler)
-                        ruler(width: CGFloat(max(model.project.length, 1)) * pps)
-                            .padding(.horizontal, half)
-                            .alignmentGuide(.leading) { _ in offset }
-                    }
-                    .frame(width: geo.size.width, height: Self.ruler, alignment: .topLeading)
-                    .clipped()
-                    ZStack(alignment: .topLeading) {
-                        Color.clear.frame(width: geo.size.width, height: rowsHigh)
-                        content
+                    ruler(width: CGFloat(max(model.project.length, 1)) * pps)
+                        .padding(.horizontal, half)
+                        .fixedSize()
+                        .padding(.leading, -offset)
+                        .frame(width: geo.size.width, height: Self.ruler, alignment: .topLeading)
+                        .clipped()
+                    content
                             .padding(.horizontal, half)
                             .padding(.vertical, 4)
                             .frame(minHeight: rowsHigh + rows, alignment: .topLeading)
@@ -157,11 +156,11 @@ struct TimelineTracks: View {
                             }
                             .overlay(alignment: .topLeading) { boxView }
                             .overlay(alignment: .topLeading) { dropMark(half: half) }
-                            .alignmentGuide(.leading) { _ in offset }
-                            .alignmentGuide(.top) { _ in rows }
-                    }
-                    .frame(width: geo.size.width, height: rowsHigh, alignment: .topLeading)
-                    .clipped()
+                            .fixedSize()
+                            .padding(.leading, -offset)
+                            .padding(.top, -rows)
+                            .frame(width: geo.size.width, height: rowsHigh, alignment: .topLeading)
+                            .clipped()
                 }
                 // The playhead.
                 Rectangle().fill(Color.fg).frame(width: 2).frame(maxHeight: .infinity)
@@ -254,11 +253,11 @@ struct TimelineTracks: View {
     private var panGesture: some Gesture {
         DragGesture(minimumDistance: 8)
             .onChanged { v in
-                if pan == nil {
+                if pan == nil || pan?.start != v.startLocation {
                     glide?.cancel()
                     unzoom?.cancel()
-                    pan = Pan(across: abs(v.translation.width) >= abs(v.translation.height), view: view, rows: rows,
-                              ignored: moving != nil || trim != nil || box != nil)
+                    pan = Pan(start: v.startLocation, across: abs(v.translation.width) >= abs(v.translation.height), view: view,
+                              rows: rows, ignored: moving != nil || trim != nil || box != nil)
                     if pan?.across == true && pan?.ignored == false {
                         scrolling = true
                         model.player.pause()
@@ -352,7 +351,7 @@ struct TimelineTracks: View {
             guard !Task.isCancelled, scrolling, pan != nil, trim == nil, fineZoom == nil else { return }
             zoomIn(about: model.time)
             // The drag goes on from here at the new zoom.
-            if let p = pan { pan = Pan(across: p.across, view: view, rows: p.rows, from: p.last, last: p.last) }
+            if let p = pan { pan = Pan(start: p.start, across: p.across, view: view, rows: p.rows, from: p.last, last: p.last) }
         }
     }
 
@@ -650,7 +649,9 @@ struct TimelineTracks: View {
                 .foregroundStyle(Color.black)
         }
         .frame(width: Self.bracket, height: height)
-        .contentShape(Rectangle().inset(by: -10))
+        // A little beyond the handle, not far: a drag begun on the clip itself scrubs (with iOS's own slop, ten
+        // points beyond took drags a clip's width away, 2026-12-16).
+        .contentShape(Rectangle().inset(by: -4))
         .highPriorityGesture(
             DragGesture(minimumDistance: 0, coordinateSpace: .global)
                 .onChanged { value in dragBracket(target, start: start, dx: value.translation.width) }

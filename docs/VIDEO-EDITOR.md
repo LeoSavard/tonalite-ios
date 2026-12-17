@@ -150,7 +150,10 @@ The page never scrolls (`VideoEditor.swift`, `TimelineTracks.swift`). From the t
     timeline, and a pinch zooms. It opens whole and stays whole as clips are added, until a pinch. A drag moves it
     across (scrubbing, gliding on after a flick) or up and down (the rows), never both at once; the ruler stays above
     the rows (2026-12-16). The timeline's own pan, not nested scroll views, which lost the drag so the playhead
-    wouldn't move (the owner's report, 2026-12-16; `ScrubCrawl`). Going back from the page is by the screen's edge
+    wouldn't move (the owner's report, 2026-12-16; `ScrubCrawl`); the rows and the ruler are moved by negative
+    padding, which moves them on the screen (alignment guides there moved nothing: the time changed, the timeline
+    stood still, the owner's second report). A chosen clip's brackets take a drag only a few points beyond them, so a
+    drag begun on the clip itself scrubs. Going back from the page is by the screen's edge
     only: iOS 26's swipe anywhere to go back is off there (`EdgeSwipeOnly`), so a drag on the timeline is never taken
     for it.
   - Held still mid-scrub, or while trimming, the timeline zooms in about the playhead or the edge, a few points a

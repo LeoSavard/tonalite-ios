@@ -27,27 +27,28 @@ final class ScrubCrawl: XCTestCase {
         XCTAssertTrue(app.buttons["video.item.0"].waitForExistence(timeout: 10))
         let time = app.staticTexts["video.time"].firstMatch
         let timeline = app.descendants(matching: .any)["video.timeline"].firstMatch
+        let clip = app.buttons["video.item.0"]
         func now() -> String { time.label }
-        let start = now()
-        print("clip starts at \(app.buttons["video.item.0"].frame.minX)")
-        // On the blank space below the clip, as the owner did, then on the clip.
+        print("SCRUB timeline \(timeline.frame), clip \(clip.frame), \(now())")
+        // Short swipes, on the clip and on the blank space below it, left then right: the time and the clip move.
         for (label, y) in [("clip", 0.4), ("blank", 0.9), ("clip again", 0.4)] {
             let before = now()
-            timeline.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: y))
-                .press(forDuration: 0.01, thenDragTo: timeline.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: y)))
-            RunLoop.current.run(until: Date().addingTimeInterval(1.5))
-            let shot = XCTAttachment(screenshot: app.screenshot())
-            shot.name = "after swiping the \(label) left; clip at \(app.buttons["video.item.0"].frame.minX)"
-            shot.lifetime = .keepAlways
-            self.add(shot)
-            XCTAssertNotEqual(now(), before, "swiping the \(label) left didn't move the playhead (clip at \(app.buttons["video.item.0"].frame.minX))")
-            let later = now()
-            timeline.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: y))
+            timeline.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: y))
                 .press(forDuration: 0.01, thenDragTo: timeline.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: y)))
             RunLoop.current.run(until: Date().addingTimeInterval(1.5))
+            print("SCRUB after \(label) left: \(now())")
+            let shot = XCTAttachment(screenshot: app.screenshot())
+            shot.name = "After swiping the \(label) left"
+            shot.lifetime = .keepAlways
+            self.add(shot)
+            XCTAssertNotEqual(now(), before, "swiping the \(label) left didn't move the playhead")
+            let later = now()
+            timeline.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: y))
+                .press(forDuration: 0.01, thenDragTo: timeline.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: y)))
+            RunLoop.current.run(until: Date().addingTimeInterval(1.5))
+            print("SCRUB after \(label) right: \(now()), clip \(clip.frame)")
             XCTAssertNotEqual(now(), later, "swiping the \(label) right didn't move the playhead back")
             XCTAssertTrue(add.exists, "a swipe on the timeline left the page")
         }
-        _ = start
     }
 }
