@@ -32,26 +32,19 @@ final class OverlayCrawl: XCTestCase {
             app.buttons["video.delete"].firstMatch.tap()
             app.buttons["Delete the timeline"].firstMatch.tap()
         }
-        add.tap()
-        app.buttons["video.add.clips"].firstMatch.tap()
-        let plus = app.buttons.matching(identifier: "video.add")
-        XCTAssertTrue(plus.firstMatch.waitForExistence(timeout: 15), "no clips to add")
-        plus.element(boundBy: 0).tap()
-        app.buttons["Done"].firstMatch.tap()
+        XCTAssertTrue(TimelineImport.intoStoryline(app, [0]), "the clip couldn't be put in the storyline")
         XCTAssertTrue(app.buttons["video.item.0"].waitForExistence(timeout: 10), "the clip is not in the storyline")
 
-        // Over the storyline, from the + menu.
-        add.tap()
-        let over = app.buttons["video.over.clips"].firstMatch
-        XCTAssertTrue(over.waitForExistence(timeout: 5), "no Over the storyline in the + menu")
-        over.tap()
-        XCTAssertTrue(plus.firstMatch.waitForExistence(timeout: 15), "no clips to lay over")
-        plus.element(boundBy: 1).tap()
-        app.buttons["Done"].firstMatch.tap()
+        // Imported, waiting, then dragged above the storyline: over it, on a lane of its own.
+        XCTAssertTrue(TimelineImport.fromTakes(app, [1]), "nothing waits after importing")
+        keep(app, "A clip waiting")
+        TimelineImport.drag(app, to: CGVector(dx: 0.55, dy: 0.04))
         let overlay = app.buttons["video.overlay.0"]
         XCTAssertTrue(overlay.waitForExistence(timeout: 10), "no overlay on the timeline")
         XCTAssertTrue(overlay.label.contains("lane 1"), "the overlay: \(overlay.label)")
         XCTAssertLessThan(overlay.frame.midY, app.buttons["video.item.0"].frame.midY, "the overlay is not above the storyline")
+        XCTAssertTrue(overlay.isSelected, "the overlay laid is not chosen")
+        app.buttons["video.transform"].tap()
         let outline = app.descendants(matching: .any)["transform.outline"].firstMatch
         XCTAssertTrue(outline.waitForExistence(timeout: 10), "the Transform tool is not on the new overlay")
         outline.pinch(withScale: 0.45, velocity: -1)

@@ -42,12 +42,7 @@ final class TimelineSyncCrawl: XCTestCase {
             }
             app.buttons["Create"].firstMatch.tap()
             XCTAssertTrue(app.buttons["video.addVideo"].waitForExistence(timeout: 10))
-            app.buttons["video.addVideo"].tap()
-            app.buttons["video.add.clips"].firstMatch.tap()
-            let plus = app.buttons.matching(identifier: "video.add").firstMatch
-            XCTAssertTrue(plus.waitForExistence(timeout: 15), "no clip to add")
-            plus.tap()
-            app.buttons["Done"].firstMatch.tap()
+            XCTAssertTrue(TimelineImport.intoStoryline(app, [0]), "no clip to add")
             let line = app.buttons["video.sync"]
             let saved = NSPredicate(format: "label BEGINSWITH 'On your server'")
             expectation(for: saved, evaluatedWith: line)

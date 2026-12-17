@@ -496,12 +496,17 @@ final class Crawler {
                 }
             }
             guard standIn else { return }
-            guard tap("video.addVideo", at: "A timeline"), tap("video.add.clips", at: "A timeline") else { return }
+            guard tap("video.addVideo", at: "A timeline"), tap("video.import.takes", at: "A timeline") else { return }
             let add = app.buttons["video.add"].firstMatch
             guard add.waitForExistence(timeout: 15) else { return problem("A timeline", "content", "the developed take is not in the clips") }
             look("Your clips")
             add.tap()
             tap("Done", at: "Your clips")
+            guard app.descendants(matching: .any)["video.waiting.0"].waitForExistence(timeout: 10) else {
+                return problem("A timeline", "waiting", "the clip imported doesn't wait above the timeline")
+            }
+            look("A clip waiting")
+            TimelineImport.drag(app, to: CGVector(dx: 0.97, dy: 0.55))
             let item = app.buttons["video.item.0"]
             guard item.waitForExistence(timeout: 5) else { return problem("A timeline", "storyline", "the clip added is not in the storyline") }
             item.tap()

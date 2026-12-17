@@ -224,9 +224,14 @@ clips move, as a sound apart does.
   textures each, sized to how large it is shown). A lane of video overlays is a video track and a sound track; a
   picture is read once from its file, an HDR photo's gain map applied (`Pictures`). Overlays are cut at the storyline's
   end. The export is the same path.
-- **Adding.** The + menu's "Over the storyline, at the playhead": a video from your clips, a video from Photos, a
-  picture from Photos (kept as Photos holds it, with its edits). Added one after another from the playhead, the last
-  chosen with the Transform tool on it, to place it.
+- **Bringing media in** (the owner, 2026-12-16; `WaitingArea.swift`). The + is one menu: Import from Photos (photos
+  and videos; a picture kept as Photos holds it, with its edits), Import from takes (the takes and videos on this
+  iPhone), Import from Files (movies and pictures), Import from your server (its clips, where it lets this device
+  browse them). What is chosen waits in a row above the timeline. The person moves the timeline to where it should
+  go, then holds a piece and drags it onto the timeline: on the storyline it goes in among the clips (a yellow line
+  where), on a lane over the storyline from where it was let go, above the highest lane on a new one (its length
+  outlined). A picture dropped on the storyline lies over it instead. Placed, it leaves the waiting area, chosen.
+  VoiceOver: each piece's actions put it in the storyline or over it at the playhead.
 - **On the timeline.** The overlays' lanes above the storyline, the highest at the top, the storyline kept in view. A
   tap chooses one (its brackets trim it, the playhead following its edge); held, it moves in time and from lane to
   lane, to the playhead when near it. The Transform tool places it as it does a storyline clip, with an Opacity slider

@@ -95,13 +95,15 @@ extension Project {
         return l
     }
 
-    /// Adds an overlay from `atS`, on the lowest free lane. Its index.
+    /// Adds an overlay from `atS`, on the lowest free lane from `lane` up (the lanes closed up after). Its index.
     @discardableResult
-    public mutating func addOverlay(_ kind: Overlay.Kind, key: String, inS: Double = 0, outS: Double, at atS: Double) -> Int {
+    public mutating func addOverlay(_ kind: Overlay.Kind, key: String, inS: Double = 0, outS: Double, at atS: Double,
+                                    lane: Int = 0) -> Int {
         let at = max(0, atS)
         var o = Overlay(kind: kind, key: key, inS: inS, outS: max(outS, inS + frame), atS: at)
-        o.lane = freeLane(from: 0, at, at + o.duration)
+        o.lane = freeLane(from: lane, at, at + o.duration)
         overlays.append(o)
+        compactLanes()
         return overlays.count - 1
     }
 

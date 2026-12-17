@@ -40,12 +40,7 @@ final class TransformCrawl: XCTestCase {
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Portrait'")).firstMatch.tap()
         app.buttons["timeline.done"].tap()
 
-        add.tap()
-        app.buttons["video.add.clips"].firstMatch.tap()
-        let plus = app.buttons.matching(identifier: "video.add")
-        XCTAssertTrue(plus.firstMatch.waitForExistence(timeout: 15), "no clips to add")
-        plus.element(boundBy: 0).tap()
-        app.buttons["Done"].firstMatch.tap()
+        XCTAssertTrue(TimelineImport.intoStoryline(app, [0]), "the clip couldn't be put in the storyline")
         let item = app.buttons["video.item.0"]
         XCTAssertTrue(item.waitForExistence(timeout: 10), "the clip is not in the storyline")
         let viewer = app.descendants(matching: .any)["video.viewer"].firstMatch

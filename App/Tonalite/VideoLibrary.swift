@@ -220,6 +220,36 @@ final class VideoLibrary {
         return keys
     }
 
+    /// Pictures chosen in Files, copied in under their keys (Files lends them only for a moment); their keys.
+    func bringInPictures(_ urls: [URL]) async -> [String] {
+        let folder = documents.appendingPathComponent(Self.picturesFolder, isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        var keys: [String] = []
+        for url in urls {
+            let lent = url.startAccessingSecurityScopedResource()
+            defer { if lent { url.stopAccessingSecurityScopedResource() } }
+            do {
+                let ext = url.pathExtension.isEmpty ? "jpg" : url.pathExtension.lowercased()
+                let incoming = folder.appendingPathComponent(".incoming-\(UUID().uuidString).\(ext)")
+                try FileManager.default.copyItem(at: url, to: incoming)
+                let key = try await Task.detached(priority: .userInitiated) { try ClipKey.of(file: incoming) }.value
+                let target = folder.appendingPathComponent("\(key).\(ext)")
+                if FileManager.default.fileExists(atPath: target.path) {
+                    try? FileManager.default.removeItem(at: incoming)
+                } else {
+                    try FileManager.default.moveItem(at: incoming, to: target)
+                }
+                pictureNames[key] = pictureNames[key] ?? url.deletingPathExtension().lastPathComponent
+                keys.append(key)
+            } catch {
+                problem = "\(url.lastPathComponent) couldn't be brought in: \(error.localizedDescription)"
+            }
+        }
+        keepPictureNames()
+        scanPictures()
+        return keys
+    }
+
     /// A picture's path from Documents (the send queue's key), by its key.
     func picturePath(_ key: String) -> String? { pictureFiles[key].map { Self.picturesFolder + "/" + $0 } }
 

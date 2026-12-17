@@ -23,12 +23,7 @@ final class ScrubCrawl: XCTestCase {
             app.buttons["video.delete"].firstMatch.tap()
             app.buttons["Delete the timeline"].firstMatch.tap()
         }
-        add.tap()
-        app.buttons["video.add.clips"].firstMatch.tap()
-        let plus = app.buttons.matching(identifier: "video.add")
-        XCTAssertTrue(plus.firstMatch.waitForExistence(timeout: 15), "no clips to add")
-        plus.element(boundBy: 0).tap()
-        app.buttons["Done"].firstMatch.tap()
+        XCTAssertTrue(TimelineImport.intoStoryline(app, [0]), "the clip couldn't be put in the storyline")
         XCTAssertTrue(app.buttons["video.item.0"].waitForExistence(timeout: 10))
         let time = app.staticTexts["video.time"].firstMatch
         let timeline = app.descendants(matching: .any)["video.timeline"].firstMatch

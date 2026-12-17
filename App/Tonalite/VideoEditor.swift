@@ -299,6 +299,70 @@ final class VideoModel {
         committed()
     }
 
+    // MARK: The waiting area (the owner, 2026-12-16)
+
+    /// What was chosen in the import menu and waits to be put on the timeline: held and dragged there, into the
+    /// storyline or onto a lane over it (WaitingArea.swift).
+    struct Waiting: Identifiable, Equatable {
+        let id = UUID()
+        let kind: Project.Overlay.Kind
+        let key: String
+    }
+    private(set) var waiting: [Waiting] = []
+
+    /// A waiting piece being dragged: where the finger is on the screen, and whether it was let go there.
+    struct Carry: Equatable {
+        let id: UUID
+        var point: CGPoint
+        var ended = false
+    }
+    var carrying: Carry?
+
+    func wait(_ keys: [String], kind: Project.Overlay.Kind) {
+        waiting += keys.map { Waiting(kind: kind, key: $0) }
+    }
+
+    func unwait(_ id: UUID) { waiting.removeAll { $0.id == id } }
+
+    func waiting(_ id: UUID) -> Waiting? { waiting.first { $0.id == id } }
+
+    /// A waiting clip put into the storyline at `index`, whole; it leaves the waiting area, chosen. A picture can't be
+    /// a storyline clip: it goes over the storyline there instead.
+    func placeInStoryline(_ id: UUID, at index: Int) {
+        guard let w = waiting(id) else { return }
+        guard w.kind == .video else {
+            let i = min(max(index, 0), project.items.count)
+            return placeOver(id, at: i < project.items.count ? project.starts[i] : project.duration, lane: 0)
+        }
+        guard let d = library.durations[w.key] else { return }
+        let i = min(max(index, 0), project.items.count)
+        project.add(key: w.key, duration: d, at: i)
+        project.items[i].from = Self.source(of: w.key)
+        unwait(id)
+        selection = .item(i)
+        committed()
+    }
+
+    /// A waiting clip or picture laid over the storyline from `time`, on `lane` (or the nearest free lane above); it
+    /// leaves the waiting area, chosen.
+    func placeOver(_ id: UUID, at time: Double, lane: Int) {
+        guard let w = waiting(id) else { return }
+        let length: Double
+        switch w.kind {
+        case .video:
+            guard let d = library.durations[w.key] else { return }
+            length = d
+        case .picture:
+            length = Project.pictureSeconds
+        }
+        let k = project.addOverlay(w.kind, key: w.key, outS: length, at: time, lane: lane)
+        let overlayID = project.overlays[k].id
+        project.overlays[k].from = Self.source(of: w.key)
+        unwait(id)
+        if let n = project.overlays.firstIndex(where: { $0.id == overlayID }) { selection = .overlay(n) }
+        committed()
+    }
+
     // MARK: Overlays (the owner, 2026-12-16: free lanes above the storyline)
 
     /// Clips or pictures laid over the storyline from the playhead, one after another, each on the lowest free lane;
@@ -674,21 +738,9 @@ struct AddVideoMenu: View {
     /// A + alone, as the timeline's tools show it.
     var compact = false
     let added: ([String]) -> Void
-    /// Laying clips or pictures over the storyline at the playhead (the timeline's tools): the phone's own clips to
-    /// choose from, and what was chosen; nil elsewhere.
-    var over: Over?
     @State private var choosing = false
     @State private var picked: [PhotosPickerItem] = []
     @State private var browsing = false
-    @State private var choosingOver = false
-    @State private var pickedOver: [PhotosPickerItem] = []
-    @State private var choosingPictures = false
-    @State private var pickedPictures: [PhotosPickerItem] = []
-
-    struct Over {
-        let fromClips: () -> Void
-        let added: ([String], Project.Overlay.Kind) -> Void
-    }
 
     var body: some View {
         Menu {
@@ -700,16 +752,6 @@ struct AddVideoMenu: View {
                 .accessibilityIdentifier("video.add.photos")
             Button("From Files", systemImage: "folder") { browsing = true }
                 .accessibilityIdentifier("video.add.files")
-            if let over {
-                Section("Over the storyline, at the playhead") {
-                    Button("A video from your clips", systemImage: "square.on.square", action: over.fromClips)
-                        .accessibilityIdentifier("video.over.clips")
-                    Button("A video from Photos", systemImage: "square.on.square.dashed") { choosingOver = true }
-                        .accessibilityIdentifier("video.over.photos")
-                    Button("A picture from Photos", systemImage: "photo") { choosingPictures = true }
-                        .accessibilityIdentifier("video.over.picture")
-                }
-            }
         } label: {
             if compact {
                 Image(systemName: "plus").frame(width: Metrics.control, height: Metrics.control)
@@ -729,18 +771,6 @@ struct AddVideoMenu: View {
         .fileImporter(isPresented: $browsing, allowedContentTypes: [.movie], allowsMultipleSelection: true) { result in
             if case .success(let urls) = result { Task { added(await VideoLibrary.shared.bringIn(urls)) } }
         }
-        .photosPicker(isPresented: $choosingOver, selection: $pickedOver, matching: .videos, photoLibrary: .shared())
-        .onChange(of: pickedOver) { _, items in
-            guard !items.isEmpty, let over else { return }
-            pickedOver = []
-            Task { over.added(await VideoLibrary.shared.bringIn(items), .video) }
-        }
-        .photosPicker(isPresented: $choosingPictures, selection: $pickedPictures, matching: .images, photoLibrary: .shared())
-        .onChange(of: pickedPictures) { _, items in
-            guard !items.isEmpty, let over else { return }
-            pickedPictures = []
-            Task { over.added(await VideoLibrary.shared.bringInPictures(items), .picture) }
-        }
     }
 }
 
@@ -751,8 +781,6 @@ struct VideoEditorView: View {
     @State private var naming = false
     @State private var newName = ""
     @State private var deleting = false
-    @State private var pickingClips = false
-    @State private var pickingOverlayClips = false
     @State private var settings = false
     @State private var showingExports = false
     @State private var exportingOnServer = false
@@ -799,6 +827,7 @@ struct VideoEditorView: View {
             }
             tools
             if let t = model.transformed { TransformRow(model: model, target: t) }
+            if !model.waiting.isEmpty { WaitingArea(model: model) }
             TimelineTracks(model: model)
         }
         .padding(.horizontal, 16)
@@ -806,6 +835,21 @@ struct VideoEditorView: View {
         .background(Color.ground)
         // Back only by the screen's edge: a drag on the timeline is never taken for it.
         .background(EdgeSwipeOnly().frame(width: 0, height: 0).accessibilityHidden(true))
+        // The waiting piece being carried, under the finger.
+        .overlay {
+            GeometryReader { g in
+                if let c = model.carrying, !c.ended, let w = model.waiting(c.id) {
+                    WaitingPiece(model: model, piece: w)
+                        .fixedSize()
+                        .scaleEffect(0.9)
+                        .shadow(color: .black.opacity(0.5), radius: 10, y: 6)
+                        .position(x: c.point.x - g.frame(in: .global).minX, y: c.point.y - g.frame(in: .global).minY - 30)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+            .ignoresSafeArea()
+        }
         .navigationTitle(model.project.name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -883,12 +927,7 @@ struct VideoEditorView: View {
         .sheet(isPresented: $showingExports) {
             ExportsSheet(model: model)
         }
-        .sheet(isPresented: $pickingClips) {
-            ClipPicker(inStoryline: model.project.items.map(\.key)) { keys in model.add(keys) }
-        }
-        .sheet(isPresented: $pickingOverlayClips) {
-            ClipPicker(inStoryline: model.project.overlays.map(\.key)) { keys in model.addOverlays(keys, kind: .video) }
-        }
+
         .task { await model.load() }
         .onDisappear { model.player.pause() }
     }
@@ -981,9 +1020,7 @@ struct VideoEditorView: View {
     /// Above the timeline: add a video, the chosen clip's own edit, and what is done to the chosen clip or sound.
     private var tools: some View {
         HStack(spacing: 8) {
-            AddVideoMenu(fromClips: { pickingClips = true }, compact: true, added: { keys in model.add(keys) },
-                         over: .init(fromClips: { pickingOverlayClips = true },
-                                     added: { keys, kind in model.addOverlays(keys, kind: kind) }))
+            ImportMenu(model: model)
             Button {
                 guard let key = model.selectedKey else { return }
                 model.player.pause()

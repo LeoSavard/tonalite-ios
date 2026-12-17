@@ -55,6 +55,8 @@ struct TimelineTracks: View {
     @State private var rowsHeight: CGFloat = 0
     /// The person is moving the timeline (or it is still gliding): its place sets the playhead.
     @State private var scrolling = false
+    /// Where the timeline is on the screen, for a piece carried from the waiting area.
+    @State private var onScreen: CGRect = .zero
 
     /// The rows' points left of what is in view: where the playhead's time is, less half the width.
     private var offset: CGFloat { CGFloat(view) * pps }
@@ -154,6 +156,7 @@ struct TimelineTracks: View {
                                     .accessibilityHidden(true)
                             }
                             .overlay(alignment: .topLeading) { boxView }
+                            .overlay(alignment: .topLeading) { dropMark(half: half) }
                             .alignmentGuide(.leading) { _ in offset }
                             .alignmentGuide(.top) { _ in rows }
                     }
@@ -192,6 +195,17 @@ struct TimelineTracks: View {
         }
         .frame(height: Self.height)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { onScreen = $0 }
+        // A piece from the waiting area let go: placed where it was let go, if that was on the timeline.
+        .onChange(of: model.carrying) { _, c in
+            guard let c, c.ended else { return }
+            switch spot(for: c.point, half: width / 2) {
+            case .storyline(let index)?: model.placeInStoryline(c.id, at: index)
+            case .lane(let lane, let time)?: model.placeOver(c.id, at: time, lane: lane)
+            case nil: break
+            }
+            model.carrying = nil
+        }
         .background(Color.strip, in: RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous))
         .clipShape(RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous))
         // The playhead's own move (playing, a seek from elsewhere) moves the timeline, unless the person is.
@@ -871,6 +885,65 @@ struct TimelineTracks: View {
             if hit(s.atS, s.duration, tops.sounds[lanes[j]], Self.lane) { found.insert(.sound(j)) }
         }
         if found != model.chosen { model.chosen = found }
+    }
+
+    // MARK: A piece from the waiting area (the owner, 2026-12-16)
+
+    /// Where a carried piece would go: into the storyline before clip `index`, or over it on `lane` from `time` (above
+    /// the highest lane, a new one).
+    enum Spot: Equatable {
+        case storyline(index: Int)
+        case lane(Int, time: Double)
+    }
+
+    private func spot(for point: CGPoint, half: CGFloat) -> Spot? {
+        guard onScreen.contains(point) else { return nil }
+        let local = CGPoint(x: point.x - onScreen.minX, y: point.y - onScreen.minY)
+        let p = model.project
+        let time = min(max(0, Double((local.x + offset - half) / pps)), p.length)
+        let isPicture = model.carrying.flatMap { model.waiting($0.id) }?.kind == .picture
+        let tops = rowTops
+        let y = local.y - Self.ruler + rows
+        let lanes = p.overlayLanes
+        // On the ruler, or above the highest lane: a new lane on top.
+        if local.y < Self.ruler || y < (tops.overlays[lanes - 1] ?? tops.storyline) - Self.gap / 2 {
+            return .lane(lanes, time: time)
+        }
+        for lane in 0..<lanes {
+            if let top = tops.overlays[lane], y >= top - Self.gap / 2, y < top + Self.lane + Self.gap / 2 { return .lane(lane, time: time) }
+        }
+        if isPicture { return .lane(0, time: time) }
+        // The storyline, or below it: among its clips, before the first whose middle is past the finger.
+        let starts = p.starts
+        let index = p.items.indices.filter { starts[$0] + p.items[$0].duration / 2 < time }.count
+        return .storyline(index: index)
+    }
+
+    /// Where the carried piece would go, drawn: a line between the storyline's clips, or its length on a lane.
+    @ViewBuilder
+    private func dropMark(half: CGFloat) -> some View {
+        if let c = model.carrying, !c.ended, let s = spot(for: c.point, half: half), let w = model.waiting(c.id) {
+            let p = model.project
+            switch s {
+            case .storyline(let index):
+                let t = index < p.items.count ? p.starts[index] : p.duration
+                Capsule().fill(Color.trim)
+                    .frame(width: 4, height: storyline + 8)
+                    .offset(x: half + CGFloat(t) * pps - 2, y: rowTops.storyline - 4)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            case .lane(let lane, let time):
+                let length = w.kind == .video ? library.durations[w.key] ?? Project.pictureSeconds : Project.pictureSeconds
+                let top = rowTops.overlays[lane] ?? max(0, (rowTops.overlays[lane - 1] ?? rowTops.storyline) - Self.gap - 4)
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(Color.trim.opacity(0.25))
+                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Color.trim, lineWidth: 2))
+                    .frame(width: max(CGFloat(length) * pps, 6), height: rowTops.overlays[lane] == nil ? 6 : Self.lane)
+                    .offset(x: half + CGFloat(time) * pps, y: top)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
     }
 
     @ViewBuilder
