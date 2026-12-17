@@ -43,7 +43,7 @@ public struct StorylineComposition {
     public static func make(_ project: Project, clips: [String: URL], edits: [String: ClipEdit] = [:],
                             turns: [String: Int] = [:], scale: Double = 1, gaps: Bool = false,
                             live: LiveTransforms? = nil, pictures: [String: URL] = [:]) async throws -> StorylineComposition {
-        guard !project.items.isEmpty else { throw Failure.empty }
+        guard !project.items.isEmpty || !project.overlays.isEmpty || !project.sounds.isEmpty else { throw Failure.empty }
         let composition = AVMutableComposition()
         guard let video = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid),
               let audio = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
@@ -64,6 +64,21 @@ public struct StorylineComposition {
             return a
         }
         for item in project.items {
+            // A picture in the storyline: a stretch of no film, its layer the still.
+            if item.kind != .video {
+                let length = CMTime(seconds: item.duration, preferredTimescale: timescale)
+                video.insertEmptyTimeRange(CMTimeRange(start: cursor, duration: length))
+                audio.insertEmptyTimeRange(CMTimeRange(start: cursor, duration: length))
+                let layer = pictures[item.key].map {
+                    Layer(picture: $0, start: cursor, item: item.id, placement: item.transform, live: live,
+                          fadeIn: item.fadeIn, fadeOut: item.fadeOut, end: cursor + length)
+                }
+                guard layer != nil || gaps else { throw Failure.noClip(item.key) }
+                story.append((CMTimeRange(start: cursor, duration: length), layer))
+                levels.append(Level(at: cursor, length: length, volume: 1))
+                cursor = cursor + length
+                continue
+            }
             let edit = edits[item.key] ?? ClipEdit()
             guard let url = clips[item.key] else {
                 guard gaps else { throw Failure.noClip(item.key) }
@@ -110,7 +125,17 @@ public struct StorylineComposition {
         if sounded, let parameters = Self.mix(levels, on: audio) { inputs.append(parameters) }
         // The sounds apart, a track a lane, each at its clip's level, cut by the storyline's end.
         let lanes = project.soundLanes
-        let end = cursor
+        // The timeline runs from its first frame to its last, whatever holds it (the owner, 2026-12-17: a picture after
+        // the storyline's end was cut away, and the timeline was the storyline's length): past the storyline, black.
+        // A composition is as long as its tracks' media, an empty stretch at the end not counted: a black filler,
+        // stretched over what is past the storyline on a track of its own that no layer draws, holds it open.
+        let end = max(cursor, CMTime(seconds: project.length, preferredTimescale: timescale))
+        if end > .zero, let filler = try await asset(Filler.file()).loadTracks(withMediaType: .video).first,
+           let track = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) {
+            let one = CMTime(seconds: 1, preferredTimescale: timescale)
+            try track.insertTimeRange(CMTimeRange(start: .zero, duration: one), of: filler, at: .zero)
+            track.scaleTimeRange(CMTimeRange(start: .zero, duration: one), toDuration: end)
+        }
         for lane in Set(lanes).sorted() {
             guard let track = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
             else { continue }
@@ -212,9 +237,11 @@ public struct StorylineComposition {
         let times = cuts.filter { $0 <= end }.sorted()
         var instructions: [GradeInstruction] = []
         for (from, to) in zip(times, times.dropFirst()) where to > from {
-            var layers: [Layer] = []
+            // The lanes under the storyline beneath it, the farthest first; the storyline; the lanes over it.
+            let here = over.filter { $0.range.start <= from && from < $0.range.end }.sorted { $0.lane < $1.lane }
+            var layers = here.filter { $0.lane < 0 }.map(\.layer)
             if let s = story.first(where: { $0.range.start <= from && from < $0.range.end }), let layer = s.layer { layers.append(layer) }
-            layers += over.filter { $0.range.start <= from && from < $0.range.end }.sorted { $0.lane < $1.lane }.map(\.layer)
+            layers += here.filter { $0.lane >= 0 }.map(\.layer)
             instructions.append(GradeInstruction(timeRange: CMTimeRange(start: from, end: to), layers: layers,
                                                  colour: project.encoding.colour, fill: project.encoding.fill,
                                                  sdrAsOnSDR: project.encoding.sdrAsOnSDR))
@@ -504,3 +531,41 @@ public struct StorylineComposition {
     }
 }
 #endif
+
+/// A second of black, 16 × 16, written once to the temporary folder: what holds a composition open past its storyline.
+enum Filler {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var written: URL?
+
+    static func file() async throws -> URL {
+        if let url = lock.withLock({ written }), FileManager.default.fileExists(atPath: url.path) { return url }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("tonalite-filler-\(UUID().uuidString).mov")
+        let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
+            AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 16, AVVideoHeightKey: 16,
+        ])
+        input.expectsMediaDataInRealTime = true
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferWidthKey as String: 16, kCVPixelBufferHeightKey as String: 16,
+        ])
+        writer.add(input)
+        writer.startWriting()
+        writer.startSession(atSourceTime: .zero)
+        for n in 0..<31 {
+            while !input.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(2)) }
+            var buffer: CVPixelBuffer?
+            guard let pool = adaptor.pixelBufferPool else { break }
+            CVPixelBufferPoolCreatePixelBuffer(nil, pool, &buffer)
+            guard let buffer else { break }
+            CVPixelBufferLockBaseAddress(buffer, [])
+            if let base = CVPixelBufferGetBaseAddress(buffer) { memset(base, 0, CVPixelBufferGetDataSize(buffer)) }
+            CVPixelBufferUnlockBaseAddress(buffer, [])
+            adaptor.append(buffer, withPresentationTime: CMTime(value: CMTimeValue(n), timescale: 30))
+        }
+        input.markAsFinished()
+        await writer.finishWriting()
+        lock.withLock { written = url }
+        return url
+    }
+}

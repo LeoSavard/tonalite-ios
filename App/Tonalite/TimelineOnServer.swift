@@ -96,7 +96,7 @@ final class TimelineOnServer {
         }
         phase = .checking
         var seen = Set<String>()
-        let keys = (project.items.map(\.key) + project.sounds.map(\.key)).filter { seen.insert($0).inserted }
+        let keys = (project.items.filter { $0.kind == .video }.map(\.key) + project.sounds.map(\.key)).filter { seen.insert($0).inserted }
         clips = keys.map { Clip(key: $0, name: library.clip($0)?.name ?? ($0 as NSString).lastPathComponent) }
         // A take's films listed once per take.
         var takeFilms: [String: [ClipOnServer]] = [:]
@@ -223,6 +223,12 @@ final class TimelineOnServer {
             || project.overlays.contains { $0.fadeIn > 0 || $0.fadeOut > 0 }
         if faded && !YourServer.shared.drawsFades {
             return "Your server can’t fade clips yet: export this timeline on this iPhone."
+        }
+        if project.items.contains(where: { $0.kind != .video }) && !YourServer.shared.storylinePictures {
+            return "Your server can’t show a picture in the storyline yet: export this timeline on this iPhone."
+        }
+        if project.overlays.contains(where: { $0.lane < 0 }) && !YourServer.shared.lanesBelow {
+            return "Your server can’t lay clips under the storyline yet: export this timeline on this iPhone."
         }
         if project.overlays.contains(where: { $0.kind == .title }) && !YourServer.shared.drawsTitles {
             return "Your server can’t draw titles yet: export this timeline on this iPhone."

@@ -37,9 +37,13 @@ extension Capabilities {
         /// A clip's `speed` and the `fade_in` and `fade_out` of clips, sounds and overlays; missing until the server.
         public let speed: Bool?
         public let fades: Bool?
+        /// A picture as a storyline item (`kind: "picture"`), and lanes under the storyline (`lane` below 0).
+        public let storylinePictures: Bool?
+        public let lanesBelow: Bool?
 
         public init(render: Bool, develop: Bool, steady: Bool = false, timelines: Bool = false, formats: Bool = false, codecs: [String]? = nil,
-                    transform: Bool? = nil, overlays: Bool? = nil, titles: Bool? = nil, speed: Bool? = nil, fades: Bool? = nil) {
+                    transform: Bool? = nil, overlays: Bool? = nil, titles: Bool? = nil, speed: Bool? = nil, fades: Bool? = nil,
+                    storylinePictures: Bool? = nil, lanesBelow: Bool? = nil) {
             self.render = render
             self.develop = develop
             self.steady = steady
@@ -51,6 +55,8 @@ extension Capabilities {
             self.titles = titles
             self.speed = speed
             self.fades = fades
+            self.storylinePictures = storylinePictures
+            self.lanesBelow = lanesBelow
         }
     }
 

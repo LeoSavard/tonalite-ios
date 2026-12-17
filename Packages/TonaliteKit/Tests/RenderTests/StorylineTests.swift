@@ -228,6 +228,64 @@ private func mean(_ asset: AVAsset, at seconds: Double) async throws -> Double {
     #expect(abs(ha - hb) / ha < 0.01, "an HLG clip changed: \(ha) against \(hb)")
 }
 
+/// The timeline runs to its last frame (the owner, 2026-12-17: a picture after the storyline's end never showed): a
+/// picture after a 2 s storyline makes the export longer and shows there, black between.
+@Test func aPictureAfterTheStorylinesEndIsPartOfTheTimeline() async throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("past-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    let movie = dir.appendingPathComponent("grey.mov")
+    try await greyMovie(movie)
+    let png = dir.appendingPathComponent("white.png")
+    try CIContext().writePNGRepresentation(of: CIImage(color: .white).cropped(to: CGRect(x: 0, y: 0, width: 64, height: 36)),
+                                           to: png, format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!)
+    GradeCompositor.grader = try FrameGrader(gpu: GPU())
+    var project = Project.create(name: "Past")
+    (project.width, project.height, project.fpsNum) = (256, 144, 30)
+    project.add(key: "grey", duration: 2)
+    project.addOverlay(.picture, key: "white", outS: 1, at: 2.5)
+    #expect(project.length == 3.5)
+    let storyline = try await StorylineComposition.make(project, clips: ["grey": movie], pictures: ["white": png])
+    let out = dir.appendingPathComponent("out.mov")
+    try await storyline.export(to: out)
+    let exported = AVURLAsset(url: out)
+    let duration = try await exported.load(.duration).seconds
+    #expect(abs(duration - 3.5) < 0.1, "the export lasts \(duration) s")
+    let between = try await mean(exported, at: 2.2)
+    let picture = try await mean(exported, at: 3.0)
+    #expect(between < 0.01, "after the storyline, before the picture: \(between)")
+    #expect(picture > 0.5, "the picture: \(picture)")
+}
+
+/// A clip on a lane under the storyline shows around a storyline clip made smaller; a picture in the storyline shows
+/// for its stretch (the owner, 2026-12-17).
+@Test func aLaneUnderTheStorylineAndAPictureInIt() async throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("under-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    let grey = dir.appendingPathComponent("grey.mov"), bright = dir.appendingPathComponent("bright.mov")
+    try await greyMovie(grey)
+    try await greyMovie(bright, level: 0.6)
+    let png = dir.appendingPathComponent("white.png")
+    try CIContext().writePNGRepresentation(of: CIImage(color: .white).cropped(to: CGRect(x: 0, y: 0, width: 64, height: 36)),
+                                           to: png, format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!)
+    GradeCompositor.grader = try FrameGrader(gpu: GPU())
+    var project = Project.create(name: "Under")
+    (project.width, project.height, project.fpsNum) = (256, 144, 30)
+    project.add(key: "grey", duration: 2)
+    project.items[0].transform = .init(scale: 0.5)
+    project.addPicture(key: "white", seconds: 1)
+    project.addOverlay(.video, key: "bright", outS: 2, at: 0, lane: -1)
+    let storyline = try await StorylineComposition.make(project, clips: ["grey": grey, "bright": bright], pictures: ["white": png])
+    let out = dir.appendingPathComponent("out.mov")
+    try await storyline.export(to: out)
+    let exported = AVURLAsset(url: out)
+    let g = try await mean(AVURLAsset(url: grey), at: 1), b = try await mean(AVURLAsset(url: bright), at: 1)
+    let under = try await mean(exported, at: 1)
+    let expected = g * 0.25 + b * 0.75
+    #expect(abs(under - expected) / expected < 0.08, "the lane under, around the smaller clip: \(under), \(expected) expected")
+    let picture = try await mean(exported, at: 2.5)
+    #expect(picture > 0.5, "the picture in the storyline: \(picture)")
+}
+
 /// The tags of a movie's picture: transfer function and codec.
 private func picture(_ url: URL) async throws -> (transfer: String?, codec: FourCharCode, width: Int, height: Int, duration: Double) {
     let asset = AVURLAsset(url: url)

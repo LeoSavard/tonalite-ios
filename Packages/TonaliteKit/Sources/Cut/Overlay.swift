@@ -62,7 +62,7 @@ extension Project {
             inS = try c.decodeIfPresent(Double.self, forKey: .inS) ?? 0
             outS = try c.decode(Double.self, forKey: .outS)
             atS = try c.decodeIfPresent(Double.self, forKey: .atS) ?? 0
-            lane = max(0, try c.decodeIfPresent(Int.self, forKey: .lane) ?? 0)
+            lane = min(max(try c.decodeIfPresent(Int.self, forKey: .lane) ?? 0, -16), 16)
             transform = (try? c.decodeIfPresent(Transform.self, forKey: .transform)).flatMap { $0.isIdentity ? nil : $0 }
             opacity = min(max(try c.decodeIfPresent(Double.self, forKey: .opacity) ?? 1, 0), 1)
             from = try? c.decodeIfPresent(Source.self, forKey: .from)
@@ -99,14 +99,19 @@ extension Project {
     /// How long a picture shows when it is added.
     public static let pictureSeconds = 4.0
 
-    /// How many lanes of overlays there are: one above the highest used.
-    public var overlayLanes: Int { (overlays.map(\.lane).max() ?? -1) + 1 }
+    /// How many lanes of overlays there are over the storyline: one above the highest used.
+    public var overlayLanes: Int { (overlays.map(\.lane).filter { $0 >= 0 }.max() ?? -1) + 1 }
+    /// And under it (the owner, 2026-12-17: "the second video can't go under the first one"): lanes -1, -2, … drawn
+    /// beneath the storyline, lane -1 the nearest.
+    public var lanesBelow: Int { -(overlays.map(\.lane).filter { $0 < 0 }.min() ?? 0) }
 
-    /// The lowest lane from `lane` up where `from`…`to` meets no overlay but `except`.
+    /// The nearest free lane to `lane`, away from the storyline (up for a lane over it, down for one under), where
+    /// `from`…`to` meets no overlay but `except`.
     public func freeLane(from lane: Int, _ from: Double, _ to: Double, except: Int? = nil) -> Int {
-        var l = max(0, lane)
+        var l = lane
+        let step = lane < 0 ? -1 : 1
         while overlays.indices.contains(where: { $0 != except && overlays[$0].lane == l && overlays[$0].atS < to - 1e-9 && overlays[$0].endS > from + 1e-9 }) {
-            l += 1
+            l += step
         }
         return l
     }
@@ -162,10 +167,13 @@ extension Project {
         compactLanes()
     }
 
-    /// No empty lane under a used one: each lane moved down past the empty ones below it, the order kept.
+    /// No empty lane between a used one and the storyline: each lane moved toward the storyline past the empty ones,
+    /// the order kept, over it and under it alike.
     public mutating func compactLanes() {
-        let used = Set(overlays.map(\.lane)).sorted()
-        let to = Dictionary(uniqueKeysWithValues: used.enumerated().map { ($1, $0) })
-        for i in overlays.indices { overlays[i].lane = to[overlays[i].lane] ?? 0 }
+        let above = Set(overlays.map(\.lane).filter { $0 >= 0 }).sorted()
+        let below = Set(overlays.map(\.lane).filter { $0 < 0 }).sorted(by: >)
+        var to = Dictionary(uniqueKeysWithValues: above.enumerated().map { ($1, $0) })
+        for (n, l) in below.enumerated() { to[l] = -(n + 1) }
+        for i in overlays.indices { overlays[i].lane = to[overlays[i].lane] ?? overlays[i].lane }
     }
 }

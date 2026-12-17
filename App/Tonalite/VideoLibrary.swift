@@ -432,7 +432,7 @@ final class VideoLibrary {
         var h = history(p.id)
         // Set up before its first clip (its shape, rate, name), the empty timeline is still being made: its original
         // takes the settings, so opening it never brings back a frame chosen against (the owner, 2026-12-16).
-        if h.head == VersionTree<Project>.original, h.children(of: h.head).isEmpty, p.items.isEmpty, p.sounds.isEmpty {
+        if h.head == VersionTree<Project>.original, h.children(of: h.head).isEmpty, p.items.isEmpty, p.sounds.isEmpty, p.overlays.isEmpty {
             h.replaceOriginal(Self.versioned(p))
             return keepHistory(h, for: p.id)
         }

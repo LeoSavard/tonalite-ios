@@ -155,19 +155,19 @@ final class VideoModel {
     /// What the timeline is: its length, frame, rate, colour and codec.
     var summary: String {
         let p = project
-        return "\(Self.time(p.duration)) · \(p.width)×\(p.height) · \(p.fps.formatted()) fps · \(p.encoding.colour.short) · \(p.encoding.video.short)"
+        return "\(Self.time(p.length)) · \(p.width)×\(p.height) · \(p.fps.formatted()) fps · \(p.encoding.colour.short) · \(p.encoding.video.short)"
     }
 
     // MARK: The viewer
 
     /// The whole timeline in the viewer, where the playhead was.
     func show() async {
-        guard !project.items.isEmpty else {
+        guard project.length > 0 else {
             player.replaceCurrentItem(with: nil)
             time = 0
             return
         }
-        let at = min(time, project.duration)
+        let at = min(time, project.length)
         let wasPlaying = playing
         do {
             await library.provideGradeFiles(project)
@@ -198,7 +198,7 @@ final class VideoModel {
         if playing {
             player.pause()
         } else {
-            if time >= project.duration - 0.05 { scrub(to: 0) }
+            if time >= project.length - 0.05 { scrub(to: 0) }
             player.play()
         }
     }
@@ -206,7 +206,7 @@ final class VideoModel {
     /// The playhead moved by the timeline's scrolling: the player paused and sought there, one seek at a time (the
     /// last asked wins).
     func scrub(to t: Double) {
-        let t = min(max(0, t), project.duration)
+        let t = min(max(0, t), project.length)
         player.pause()
         time = t
         seek(t)
@@ -279,8 +279,28 @@ final class VideoModel {
 
     /// A storyline clip's in or out, while its bracket is dragged; kept with `committed`.
     func trimItem(_ i: Int, inS: Double? = nil, outS: Double? = nil) {
-        guard project.items.indices.contains(i), let d = library.durations[project.items[i].key] else { return }
+        guard let it = project.items[safe: i] else { return }
+        // A picture has no clip to run out of.
+        guard let d = it.kind == .video ? library.durations[it.key] : 24 * 3600 else { return }
         project.trim(i, inS: inS, outS: outS, clipDuration: d)
+    }
+
+    /// Storyline clip `i` laid on `lane` (over the storyline, or under it below 0) from `atS`; chosen there.
+    func moveItemToLane(_ i: Int, at atS: Double, lane: Int) {
+        guard let k = project.itemToLane(i, at: atS, lane: lane) else {
+            problem = "A clip at another speed, or with its sound apart, stays in the storyline."
+            return
+        }
+        let id = project.overlays[k].id
+        selection = project.overlays.firstIndex { $0.id == id }.map(Selection.overlay)
+        committed()
+    }
+
+    /// Overlay `k` put into the storyline before clip `place`; chosen there.
+    func moveOverlayToStoryline(_ k: Int, at place: Int) {
+        guard let i = project.laneToStoryline(k, at: place) else { return }
+        selection = .item(i)
+        committed()
     }
 
     /// A sound's start or end on the timeline, while its bracket is dragged; kept with `committed`.
@@ -339,8 +359,18 @@ final class VideoModel {
     /// a storyline clip: it goes over the storyline there instead.
     func placeInStoryline(_ id: UUID, at index: Int) {
         guard let w = waiting(id) else { return }
+        if w.kind == .picture {
+            // A picture in the storyline, shown for its length (the owner, 2026-12-17).
+            let i = min(max(index, 0), project.items.count)
+            project.addPicture(key: w.key, at: i)
+            project.items[i].from = Self.source(of: w.key)
+            unwait(id)
+            selection = .item(i)
+            committed()
+            return
+        }
         guard w.kind == .video else {
-            // A picture or a title can't be a storyline clip: it lies over the storyline there.
+            // A title lies over the storyline there.
             let i = min(max(index, 0), project.items.count)
             return placeOver(id, at: i < project.items.count ? project.starts[i] : project.duration, lane: 0)
         }
@@ -473,7 +503,7 @@ final class VideoModel {
         let ids = overlays.map { project.overlays[$0].id }
         for id in ids {
             guard let k = project.overlays.firstIndex(where: { $0.id == id }) else { continue }
-            project.moveOverlay(k, to: project.overlays[k].atS + dt, lane: max(0, project.overlays[k].lane + lanes))
+            project.moveOverlay(k, to: project.overlays[k].atS + dt, lane: project.overlays[k].lane + lanes)
         }
         for case .sound(let j) in keep { project.moveSound(j, to: project.sounds[j].atS + dt) }
         chosen = Set(ids.compactMap { id in project.overlays.firstIndex { $0.id == id }.map(Selection.overlay) })
@@ -654,7 +684,12 @@ final class VideoModel {
     private func loadPictureSize(_ s: Selection) async {
         if isNatural(s) { return }
         guard let key = pictureKey(s), pictureSizes[key] == nil else { return }
-        if case .overlay(let k) = s, project.overlays[safe: k]?.kind == .picture {
+        let picture: Bool = switch s {
+        case .overlay(let k): project.overlays[safe: k]?.kind == .picture
+        case .item(let i): project.items[safe: i]?.kind == .picture
+        case .sound: false
+        }
+        if picture {
             if let url = library.pictures[key], let size = VideoLibrary.pictureSize(url) { pictureSizes[key] = size }
             return
         }
@@ -749,7 +784,7 @@ final class VideoModel {
 
     var selectedKey: String? {
         switch selection {
-        case .item(let i): project.items.indices.contains(i) ? project.items[i].key : nil
+        case .item(let i): project.items[safe: i].flatMap { $0.kind == .video ? $0.key : nil }
         case .sound(let j): project.sounds.indices.contains(j) ? project.sounds[j].key : nil
         case .overlay(let k): project.overlays[safe: k].flatMap { $0.kind == .video ? $0.key : nil }
         case nil: nil
@@ -1030,7 +1065,7 @@ struct VideoEditorView: View {
             .background(Color.black, in: RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous))
             .clipShape(RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous))
             .contentShape(Rectangle())
-            .onTapGesture { if !model.project.items.isEmpty { model.togglePlay() } }
+            .onTapGesture { if model.project.length > 0 { model.togglePlay() } }
             .accessibilityElement()
             .accessibilityLabel("The timeline's picture")
             .accessibilityHint("Plays or pauses")
@@ -1060,17 +1095,17 @@ struct VideoEditorView: View {
             .disabled(!model.canRedo)
             .accessibilityLabel("Redo")
             .accessibilityIdentifier("video.redo")
-            Text("\(VideoModel.time(model.time)) / \(VideoModel.time(model.project.duration))")
+            Text("\(VideoModel.time(model.time)) / \(VideoModel.time(model.project.length))")
                 .font(.caption.monospacedDigit()).foregroundStyle(Color.fg2)
                 .lineLimit(1).minimumScaleFactor(0.7)
-                .accessibilityLabel("Playhead at \(VideoModel.time(model.time)) of \(VideoModel.time(model.project.duration))")
+                .accessibilityLabel("Playhead at \(VideoModel.time(model.time)) of \(VideoModel.time(model.project.length))")
                 .accessibilityIdentifier("video.time")
             Spacer(minLength: 0)
             Button { model.togglePlay() } label: {
                 Image(systemName: model.playing ? "pause.fill" : "play.fill").frame(width: Metrics.control, height: Metrics.control)
             }
             .buttonStyle(ControlButtonStyle())
-            .disabled(model.project.items.isEmpty)
+            .disabled(model.project.length == 0)
             .accessibilityLabel(model.playing ? "Pause" : "Play")
             .accessibilityIdentifier("video.play")
             Spacer(minLength: 0)
@@ -1094,12 +1129,12 @@ struct VideoEditorView: View {
                             .accessibilityIdentifier("video.export.server")
                     } label: { Text("Export").fixedSize().padding(.horizontal, 8) }
                         .buttonStyle(ControlButtonStyle())
-                        .disabled(model.project.items.isEmpty)
+                        .disabled(model.project.length == 0)
                         .accessibilityIdentifier("video.export")
                 } else {
                     Button { Task { await model.export() } } label: { Text("Export").fixedSize().padding(.horizontal, 8) }
                         .buttonStyle(ControlButtonStyle())
-                        .disabled(model.project.items.isEmpty)
+                        .disabled(model.project.length == 0)
                         .accessibilityIdentifier("video.export")
                 }
             }

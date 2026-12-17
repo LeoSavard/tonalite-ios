@@ -34,7 +34,10 @@ public struct Project: Codable, Equatable, Sendable {
     public var overlays: [Overlay] = []
 
     public struct Item: Codable, Equatable, Sendable, Identifiable {
-        /// The clip: a key of the library it came from (the server's, or the phone's own: `Bin`).
+        /// What it is: a clip (`video`), or a still shown for its length (`picture`, the owner, 2026-12-17: "I cannot
+        /// place an image on the same timeline as the video"). Saved as `kind`, left out for a clip.
+        public var kind: Overlay.Kind = .video
+        /// The clip: a key of the library it came from (the server's, or the phone's own: `Bin`); a picture's key.
         public var key: String
         public var inS: Double
         public var outS: Double
@@ -72,12 +75,13 @@ public struct Project: Codable, Equatable, Sendable {
 
         enum CodingKeys: String, CodingKey {
             case id, key, inS = "in_s", outS = "out_s", grade, gradeFrom = "grade_from", soundApart = "sound_apart", from
-            case transform, speed, fadeIn = "fade_in", fadeOut = "fade_out"
+            case transform, speed, fadeIn = "fade_in", fadeOut = "fade_out", kind
         }
 
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             id = Project.entryID(try? c.decodeIfPresent(String.self, forKey: .id))
+            kind = (try? c.decodeIfPresent(Overlay.Kind.self, forKey: .kind)).flatMap { $0 == .title ? nil : $0 } ?? .video
             key = try c.decode(String.self, forKey: .key)
             inS = try c.decode(Double.self, forKey: .inS)
             outS = try c.decode(Double.self, forKey: .outS)
@@ -94,6 +98,7 @@ public struct Project: Codable, Equatable, Sendable {
         public func encode(to encoder: Encoder) throws {
             var c = encoder.container(keyedBy: CodingKeys.self)
             try c.encode(id, forKey: .id)
+            if kind != .video { try c.encode(kind, forKey: .kind) }
             try c.encode(key, forKey: .key)
             try c.encode(inS, forKey: .inS)
             try c.encode(outS, forKey: .outS)
@@ -108,7 +113,7 @@ public struct Project: Codable, Equatable, Sendable {
         }
 
         public static func == (a: Item, b: Item) -> Bool {
-            a.id == b.id && a.key == b.key && a.inS == b.inS && a.outS == b.outS && a.grade == b.grade
+            a.id == b.id && a.kind == b.kind && a.key == b.key && a.inS == b.inS && a.outS == b.outS && a.grade == b.grade
                 && a.gradeFrom == b.gradeFrom && a.soundApart == b.soundApart && a.from == b.from
                 && (a.transform ?? Transform()) == (b.transform ?? Transform())
                 && a.speed == b.speed && a.fadeIn == b.fadeIn && a.fadeOut == b.fadeOut
@@ -343,7 +348,7 @@ public struct Project: Codable, Equatable, Sendable {
         guard height % 2 == 0, (16...8192).contains(height) else { throw Problem.height }
         guard fpsNum > 0, fpsDen > 0, fpsNum / fpsDen <= 240 else { throw Problem.frameRate }
         guard !(encoding.video.bits == 8 && encoding.colour.isHDR) else { throw Problem.eightBitHDR }
-        for (i, it) in items.enumerated() {
+        for (i, it) in items.enumerated() where it.kind == .video {
             guard let d = durations[it.key] else { throw Problem.noClip(item: i) }
             guard it.inS >= 0, it.outS > it.inS, it.outS <= d + 0.05 else { throw Problem.cut(item: i, clipDuration: d) }
         }
@@ -799,4 +804,45 @@ extension Project {
 
 extension ClosedRange where Bound == Double {
     func clamp(_ x: Double) -> Double { Swift.min(Swift.max(x, lowerBound), upperBound) }
+}
+
+// MARK: Between the storyline and the lanes (the owner, 2026-12-17: "more flexible in how it allows me to place clips")
+
+extension Project {
+    /// A picture added into the storyline at `index`, shown for `seconds`.
+    public mutating func addPicture(key: String, seconds: Double = Project.pictureSeconds, at index: Int? = nil) {
+        var item = Item(key: key, inS: 0, outS: max(seconds, frame))
+        item.kind = .picture
+        items.insert(item, at: min(max(0, index ?? items.count), items.count))
+    }
+
+    /// Storyline item `index` taken out and laid on `lane` from `atS`, its cut, place in the frame and fades kept.
+    /// Nothing for one at another speed or whose sound is apart (a lane's clip has neither). The overlay's index.
+    @discardableResult
+    public mutating func itemToLane(_ index: Int, at atS: Double, lane: Int) -> Int? {
+        guard items.indices.contains(index), items[index].speed == 1, !items[index].soundApart else { return nil }
+        let it = items.remove(at: index)
+        let k = addOverlay(it.kind, key: it.key, inS: it.inS, outS: it.outS, at: atS, lane: lane)
+        overlays[k].transform = it.transform
+        overlays[k].from = it.from
+        (overlays[k].fadeIn, overlays[k].fadeOut) = (it.fadeIn, it.fadeOut)
+        return k
+    }
+
+    /// Overlay `index` (a clip or a picture) put into the storyline at `place`, its cut, place in the frame and fades
+    /// kept. Nothing for a title. The item's index.
+    @discardableResult
+    public mutating func laneToStoryline(_ index: Int, at place: Int) -> Int? {
+        guard overlays.indices.contains(index), overlays[index].kind != .title else { return nil }
+        let o = overlays.remove(at: index)
+        compactLanes()
+        var item = Item(key: o.key, inS: o.inS, outS: o.outS)
+        item.kind = o.kind
+        item.transform = o.transform
+        item.from = o.from
+        (item.fadeIn, item.fadeOut) = (o.fadeIn, o.fadeOut)
+        let i = min(max(0, place), items.count)
+        items.insert(item, at: i)
+        return i
+    }
 }

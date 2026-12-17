@@ -256,6 +256,29 @@ clips move, as a sound apart does.
   missing pictures go as the imported videos do, take `imported` under the day each was taken, by their own names,
   Immich asked first where footage goes there (the owner, 2026-12-16).
 
+## Placing clips around the storyline (the owner, 2026-12-17)
+
+"The picture on top of the video does not show, the timeline is also set to the length of the clip … I cannot place
+an image on the same timeline as the video or underneath it … it should be more flexible in how it allows me to place
+clips around."
+
+- **The timeline's length** is from its first frame to its last, whatever holds it (`Project.length`): the clock,
+  the scrub, play and the export run to it. A picture after the storyline's end was cut away before. The composition
+  holds itself open with a second of black stretched over the whole timeline on a track no layer draws (`Filler`):
+  AVFoundation drops an empty stretch at a track's end.
+- **Lanes under the storyline**: an overlay's `lane` below 0 (-1 the nearest), drawn beneath the storyline (it shows
+  where the storyline is cut, moved or smaller), listed under the storyline on the timeline. Lanes close up toward
+  the storyline on both sides.
+- **Pictures in the storyline**: an item of `kind: "picture"` (its key a picture's, in 0 and out its length), a
+  stretch of no film whose layer is the still; trimmed with no clip to run out of.
+- **Moving between them**: a storyline clip held and let go over the storyline or under it goes onto a lane there,
+  from where it was; a lane's clip or picture let go on the storyline goes in among its clips (a clip at another speed
+  or with its sound apart stays in the storyline). VoiceOver: "Move to a lane over the storyline", "… under", "Put in
+  the storyline".
+- **Room to drop**: where the rows don't fill the timeline, the storyline sits in the middle, a space above it for a
+  new lane over it and one below for a new lane under it; a waiting piece goes where it is let go by the same rules.
+- **Your server**: Export there waits for its capabilities' `video.storylinePictures` and `video.lanesBelow`.
+
 ## SDR in an HDR timeline: the owner's A/B (2026-12-17)
 
 "SDR, before external drive with an A/B." Timeline settings → Picture → SDR clips (A/B), shown for an HLG or PQ

@@ -167,7 +167,7 @@ struct TimelineTracks: View {
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
                 if let trim { trimLabel(trim) }
-                if model.project.items.isEmpty {
+                if model.project.length == 0 {
                     Text("Add a video with +: from your clips, Photos or Files.")
                         .font(.footnote).foregroundStyle(Color.fg2)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -230,10 +230,17 @@ struct TimelineTracks: View {
     // MARK: Moving the timeline
 
     /// The rows' whole height, padding included.
-    private var contentHeight: CGFloat {
+    /// The rows' height without the room above them.
+    private var rowsOnly: CGFloat {
         let soundRows = (model.project.soundLanes.max() ?? -1) + 1
-        return 8 + CGFloat(model.project.overlayLanes + soundRows) * (Self.lane + Self.gap) + storyline
+        return 8 + CGFloat(model.project.overlayLanes + model.project.lanesBelow + soundRows) * (Self.lane + Self.gap) + storyline
     }
+
+    /// Room above the rows where they don't fill the timeline: the storyline in the middle, a space above it and
+    /// below it to drop a clip on a new lane over it or under it (the owner, 2026-12-17).
+    private var topPad: CGFloat { max(0, ((rowsHeight - rowsOnly) / 2).rounded()) }
+
+    private var contentHeight: CGFloat { rowsOnly + topPad }
 
     private var maxRows: CGFloat { max(0, contentHeight - rowsHeight) }
 
@@ -244,7 +251,7 @@ struct TimelineTracks: View {
     }
 
     private func scrubBy(_ seconds: Double) {
-        view = min(max(view + seconds, 0), model.project.duration)
+        view = min(max(view + seconds, 0), model.project.length)
         model.scrub(to: view)
     }
 
@@ -267,7 +274,7 @@ struct TimelineTracks: View {
                 p.last = v.translation.width
                 pan = p
                 if p.across {
-                    let t = min(max(p.view - Double((v.translation.width - p.from) / pps), 0), model.project.duration)
+                    let t = min(max(p.view - Double((v.translation.width - p.from) / pps), 0), model.project.length)
                     if abs(t - view) * Double(pps) > 0.5 {
                         view = t
                         model.scrub(to: t)
@@ -297,7 +304,7 @@ struct TimelineTracks: View {
         glide = Task {
             var v = speed
             while !Task.isCancelled, abs(v) > 30 {
-                let t = min(max(view + Double(v / pps) / 60, 0), model.project.duration)
+                let t = min(max(view + Double(v / pps) / 60, 0), model.project.length)
                 guard t != view else { break }
                 view = t
                 model.scrub(to: t)
@@ -384,6 +391,15 @@ struct TimelineTracks: View {
             }
             .frame(width: width, height: storyline, alignment: .topLeading)
             .id("storyline")
+            // The lanes under the storyline, the nearest first.
+            ForEach(0..<p.lanesBelow, id: \.self) { n in
+                ZStack(alignment: .topLeading) {
+                    ForEach(Array(p.overlays.enumerated()), id: \.element.id) { k, o in
+                        if o.lane == -(n + 1) { overlayBlock(k, o) }
+                    }
+                }
+                .frame(width: width, height: Self.lane, alignment: .topLeading)
+            }
             ForEach(0..<rows, id: \.self) { row in
                 ZStack(alignment: .topLeading) {
                     ForEach(Array(p.sounds.enumerated()), id: \.element.id) { j, s in
@@ -393,6 +409,7 @@ struct TimelineTracks: View {
                 .frame(width: width, height: Self.lane, alignment: .topLeading)
             }
         }
+        .padding(.top, topPad)
     }
 
     /// Seconds marked along the top, at a step that keeps the marks apart.
@@ -424,9 +441,12 @@ struct TimelineTracks: View {
     private func itemBlock(_ i: Int, _ it: Project.Item, x: CGFloat) -> some View {
         let target = Target.item(i)
         let w = max(CGFloat(it.duration) * pps, 6)
-        let clip = library.clip(it.key)
-        let edited = !library.edit(it.key).isEmpty
+        let clip = it.kind == .video ? library.clip(it.key) : nil
+        let picture = it.kind == .picture ? library.pictures[it.key] : nil
+        let edited = it.kind == .video && !library.edit(it.key).isEmpty
         let notOnServer = TimelineSync.shared.missing(in: model.project.id).contains(it.key)
+        let name = picture != nil ? library.pictureNames[it.key] ?? it.from?.name ?? "A picture"
+            : clip?.name ?? Self.elsewhere(it.from)
         return block(target, width: w, height: storyline, x: x) {
             VStack(spacing: 0) {
                 ZStack(alignment: .topLeading) {
@@ -437,9 +457,13 @@ struct TimelineTracks: View {
                             .clipped()
                             .opacity(0.85)
                             .accessibilityHidden(true)
+                    } else if let picture {
+                        PictureThumbnail(url: picture)
+                            .frame(width: min(w, Self.lane * 16 / 9), height: Self.lane)
+                            .clipped().opacity(0.85)
                     }
-                    title(icon: "film", edited: edited, muted: it.soundApart,
-                          name: (clip?.name ?? Self.elsewhere(it.from)) + (it.speed != 1 ? " · " + TimingRow.speed(it.speed) : ""))
+                    title(icon: it.kind == .picture ? "photo" : "film", edited: edited, muted: it.soundApart,
+                          name: name + (it.speed != 1 ? " · " + TimingRow.speed(it.speed) : ""))
                     if notOnServer && clip != nil {
                         Image(systemName: "arrow.up.circle")
                             .font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.warning)
@@ -461,13 +485,20 @@ struct TimelineTracks: View {
         .accessibilityAction(named: "Start a tenth of a second earlier") { nudge(target, start: true, by: -0.1) }
         .accessibilityAction(named: "End a tenth of a second later") { nudge(target, start: false, by: 0.1) }
         .accessibilityAction(named: "End a tenth of a second earlier") { nudge(target, start: false, by: -0.1) }
+        .accessibilityAction(named: "Move to a lane over the storyline") {
+            model.moveItemToLane(i, at: model.project.starts[i], lane: model.project.overlayLanes)
+        }
+        .accessibilityAction(named: "Move to a lane under the storyline") {
+            model.moveItemToLane(i, at: model.project.starts[i], lane: -(model.project.lanesBelow + 1))
+        }
         .accessibilityAction(named: "Move earlier") { model.moveItem(i, to: i - 1) }
         .accessibilityAction(named: "Move later") { model.moveItem(i, to: i + 1) }
     }
 
     /// What VoiceOver says of a storyline clip.
     private func itemLabel(_ i: Int, _ it: Project.Item, clip: Footage?, edited: Bool, notOnServer: Bool) -> String {
-        var parts = ["Clip \(i + 1)", clip?.name ?? Self.elsewhere(it.from), VideoModel.time(it.duration)]
+        let name = it.kind == .picture ? library.pictureNames[it.key] ?? "A picture" : clip?.name ?? Self.elsewhere(it.from)
+        var parts = [it.kind == .picture ? "Picture \(i + 1)" : "Clip \(i + 1)", name, VideoModel.time(it.duration)]
         if it.speed != 1 { parts.append("at " + TimingRow.speed(it.speed)) }
         if it.fadeIn > 0 || it.fadeOut > 0 { parts.append("faded") }
         if edited { parts.append("its own settings changed") }
@@ -518,7 +549,8 @@ struct TimelineTracks: View {
         case .picture: "Overlay picture"
         }
         let opaque = o.opacity < 1 ? ", \(Int((o.opacity * 100).rounded())) % opaque" : ""
-        let spoken = "\(what) \(name), lane \(o.lane + 1), from \(VideoModel.time(o.atS)), \(VideoModel.time(o.duration))" + opaque
+        let where_ = o.lane >= 0 ? "lane \(o.lane + 1)" : "lane \(-o.lane) under the storyline"
+        let spoken = "\(what) \(name), \(where_), from \(VideoModel.time(o.atS)), \(VideoModel.time(o.duration))" + opaque
         return block(target, width: w, height: Self.lane, x: CGFloat(o.atS) * pps) {
             ZStack(alignment: .topLeading) {
                 Color.raised
@@ -546,7 +578,11 @@ struct TimelineTracks: View {
         .accessibilityAction(named: "Move a second later") { model.moveOverlay(k, to: o.atS + 1, lane: o.lane) }
         .accessibilityAction(named: "Move a second earlier") { model.moveOverlay(k, to: o.atS - 1, lane: o.lane) }
         .accessibilityAction(named: "Move up a lane") { model.moveOverlay(k, to: o.atS, lane: o.lane + 1) }
-        .accessibilityAction(named: "Move down a lane") { model.moveOverlay(k, to: o.atS, lane: max(0, o.lane - 1)) }
+        .accessibilityAction(named: "Move down a lane") { model.moveOverlay(k, to: o.atS, lane: o.lane - 1) }
+        .accessibilityAction(named: "Put in the storyline") {
+            let p = model.project
+            model.moveOverlayToStoryline(k, at: p.items.indices.filter { p.starts[$0] + p.items[$0].duration / 2 < o.atS }.count)
+        }
     }
 
     /// A clip's sound from `start` to `end` seconds of it, as its loudest sample in each fiftieth of a second
@@ -600,7 +636,7 @@ struct TimelineTracks: View {
         let boxed = model.chosen.contains(target)
         let group = moving.map { model.chosen.contains($0.target) } == true
         let lifted = moving?.target == target || (group && boxed)
-        let moves: Bool = if case .overlay = target { true } else { false }
+        let moves: Bool = if case .sound = target { false } else { true }
         return content()
             .frame(width: width, height: height)
             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
@@ -639,7 +675,7 @@ struct TimelineTracks: View {
                             if boxed && model.chosen.count > 1 {
                                 model.moveChosen(by: Double(dx / pps), lanes: lanes(dy))
                             } else {
-                                drop(target, dx: dx, dy: dy)
+                                drop(target, dx: dx, dy: dy, at: drag?.location)
                             }
                         }
                         moving = nil
@@ -807,12 +843,18 @@ struct TimelineTracks: View {
     /// Lanes up for a drag down the screen of `dy`.
     private func lanes(_ dy: CGFloat) -> Int { -Int((dy / (Self.lane + Self.gap)).rounded()) }
 
-    private func drop(_ target: Target, dx: CGFloat, dy: CGFloat = 0) {
+    /// Let go where the finger is (`at`, on the screen): a storyline clip among the others, or onto a lane over or
+    /// under the storyline; an overlay along its lane, onto another, or into the storyline (the owner, 2026-12-17:
+    /// "more flexible in how it allows me to place clips around").
+    private func drop(_ target: Target, dx: CGFloat, dy: CGFloat = 0, at point: CGPoint? = nil) {
         let p = model.project
         switch target {
         case .item(let i):
             guard p.items.indices.contains(i) else { return }
             let starts = p.starts
+            if let point, case .lane(let lane, _)? = spot(for: point, half: width / 2, kind: p.items[i].kind) {
+                return model.moveItemToLane(i, at: max(0, starts[i] + Double(dx / pps)), lane: lane)
+            }
             let middle = starts[i] + p.items[i].duration / 2 + Double(dx / pps)
             let place = p.items.indices.filter { $0 != i && starts[$0] + p.items[$0].duration / 2 < middle }.count
             if place != i { model.moveItem(i, to: place) }
@@ -825,7 +867,11 @@ struct TimelineTracks: View {
             guard p.overlays.indices.contains(k) else { return }
             var at = p.overlays[k].atS + Double(dx / pps)
             if abs(at - model.time) * Double(pps) < 10 { at = model.time }
-            model.moveOverlay(k, to: at, lane: max(0, p.overlays[k].lane + lanes(dy)))
+            switch point.flatMap({ spot(for: $0, half: width / 2, kind: p.overlays[k].kind) }) {
+            case .storyline(let index)?: model.moveOverlayToStoryline(k, at: index)
+            case .lane(let lane, _)?: model.moveOverlay(k, to: at, lane: lane)
+            case nil: model.moveOverlay(k, to: at, lane: p.overlays[k].lane + lanes(dy))
+            }
         }
     }
 
@@ -833,7 +879,7 @@ struct TimelineTracks: View {
 
     /// Each row's top in the rows' own points: the overlays' lanes by lane, the storyline, the sounds' rows.
     private var rowTops: (overlays: [Int: CGFloat], storyline: CGFloat, sounds: [CGFloat]) {
-        var y: CGFloat = 4
+        var y: CGFloat = 4 + topPad
         var overlays: [Int: CGFloat] = [:]
         for lane in (0..<model.project.overlayLanes).reversed() {
             overlays[lane] = y
@@ -841,6 +887,10 @@ struct TimelineTracks: View {
         }
         let story = y
         y += storyline + Self.gap
+        for n in 0..<model.project.lanesBelow {
+            overlays[-(n + 1)] = y
+            y += Self.lane + Self.gap
+        }
         let rows = (model.project.soundLanes.max() ?? -1) + 1
         var sounds: [CGFloat] = []
         for _ in 0..<rows {
@@ -924,27 +974,29 @@ struct TimelineTracks: View {
         case lane(Int, time: Double)
     }
 
-    private func spot(for point: CGPoint, half: CGFloat) -> Spot? {
+    private func spot(for point: CGPoint, half: CGFloat, kind: Project.Overlay.Kind? = nil) -> Spot? {
         guard onScreen.contains(point) else { return nil }
         let local = CGPoint(x: point.x - onScreen.minX, y: point.y - onScreen.minY)
         let p = model.project
         let time = min(max(0, Double((local.x + offset - half) / pps)), p.length)
-        let isPicture = model.carrying.flatMap { model.waiting($0.id) }.map { $0.kind != .video } ?? false
+        let carried = kind ?? model.carrying.flatMap { model.waiting($0.id) }?.kind ?? .video
         let tops = rowTops
         let y = local.y - Self.ruler + rows
-        let lanes = p.overlayLanes
-        // On the ruler, or above the highest lane: a new lane on top.
-        if local.y < Self.ruler || y < (tops.overlays[lanes - 1] ?? tops.storyline) - Self.gap / 2 {
-            return .lane(lanes, time: time)
+        let above = p.overlayLanes, below = p.lanesBelow
+        func within(_ top: CGFloat, _ height: CGFloat) -> Bool { y >= top - Self.gap / 2 && y < top + height + Self.gap / 2 }
+        // Over the storyline: a lane, or above the highest, a new one.
+        for lane in 0..<above { if let top = tops.overlays[lane], within(top, Self.lane) { return .lane(lane, time: time) } }
+        let highest = above > 0 ? tops.overlays[above - 1] ?? tops.storyline : tops.storyline
+        if local.y < Self.ruler || y < highest - Self.gap / 2 { return .lane(above, time: time) }
+        // On the storyline: among its clips (a title lies over it instead).
+        if within(tops.storyline, storyline) {
+            guard carried != .title else { return .lane(0, time: time) }
+            let starts = p.starts
+            return .storyline(index: p.items.indices.filter { starts[$0] + p.items[$0].duration / 2 < time }.count)
         }
-        for lane in 0..<lanes {
-            if let top = tops.overlays[lane], y >= top - Self.gap / 2, y < top + Self.lane + Self.gap / 2 { return .lane(lane, time: time) }
-        }
-        if isPicture { return .lane(0, time: time) }
-        // The storyline, or below it: among its clips, before the first whose middle is past the finger.
-        let starts = p.starts
-        let index = p.items.indices.filter { starts[$0] + p.items[$0].duration / 2 < time }.count
-        return .storyline(index: index)
+        // Under it: a lane, or below the lowest, a new one.
+        for n in 0..<below { if let top = tops.overlays[-(n + 1)], within(top, Self.lane) { return .lane(-(n + 1), time: time) } }
+        return .lane(-(below + 1), time: time)
     }
 
     /// Where the carried piece would go, drawn: a line between the storyline's clips, or its length on a lane.
@@ -962,7 +1014,11 @@ struct TimelineTracks: View {
                     .accessibilityHidden(true)
             case .lane(let lane, let time):
                 let length = w.kind == .video ? library.durations[w.key] ?? Project.pictureSeconds : Project.pictureSeconds
-                let top = rowTops.overlays[lane] ?? max(0, (rowTops.overlays[lane - 1] ?? rowTops.storyline) - Self.gap - 4)
+                let tops = rowTops
+                // A new lane: a line where it would open, above the highest or under the lowest.
+                let top = tops.overlays[lane] ?? (lane >= 0
+                    ? max(0, (lane > 0 ? tops.overlays[lane - 1] ?? tops.storyline : tops.storyline) - Self.gap - 4)
+                    : (tops.overlays[lane + 1] ?? tops.storyline) + (lane + 1 < 0 ? Self.lane : storyline) + 2)
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .fill(Color.trim.opacity(0.25))
                     .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Color.trim, lineWidth: 2))

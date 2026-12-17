@@ -73,6 +73,14 @@ final class YourServer {
         if case .ready(let capabilities) = state { return capabilities.video?.fades == true }
         return false
     }
+    var storylinePictures: Bool {
+        if case .ready(let capabilities) = state { return capabilities.video?.storylinePictures == true }
+        return false
+    }
+    var lanesBelow: Bool {
+        if case .ready(let capabilities) = state { return capabilities.video?.lanesBelow == true }
+        return false
+    }
     var drawsTitles: Bool {
         if case .ready(let capabilities) = state { return capabilities.video?.titles == true }
         return false

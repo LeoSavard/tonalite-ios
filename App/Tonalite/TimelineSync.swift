@@ -304,7 +304,7 @@ final class TimelineSync {
         if let here = VideoLibrary.shared.project(id) { p.encoding = here.encoding }
         VideoLibrary.shared.save(p, fromServer: true)
         let missing = Set(link.missing)
-        let previews = Set(p.items.map(\.key) + p.sounds.map(\.key) + p.overlays.filter { $0.kind == .video }.map(\.key)).filter {
+        let previews = Set(p.items.filter { $0.kind == .video }.map(\.key) + p.sounds.map(\.key) + p.overlays.filter { $0.kind == .video }.map(\.key)).filter {
             ServerClips.isServer($0) && VideoLibrary.shared.clips[$0] == nil && !missing.contains(ServerClips.serverKey($0))
         }
         if !previews.isEmpty { Task { await fetchPreviews(previews) } }
@@ -378,14 +378,15 @@ final class TimelineSync {
         let library = VideoLibrary.shared
         var seen = Set<String>()
         var out: [(String, String)] = []
-        for o in p.overlays where o.kind == .picture && missing.contains(o.key) && seen.insert(o.key).inserted {
+        let pictured = p.overlays.filter { $0.kind == .picture }.map { ($0.key, $0.from) } + p.items.filter { $0.kind == .picture }.map { ($0.key, $0.from) }
+        for o in pictured.map({ (key: $0.0, from: $0.1) }) where missing.contains(o.key) && seen.insert(o.key).inserted {
             if library.pictures[o.key] != nil {
                 out.append((library.pictureNames[o.key] ?? "A picture", "On this iPhone: it sends it on its own when your network rules allow."))
             } else {
                 out.append((o.from?.name ?? "A picture", "On \(o.from?.device ?? "another device"): open Tonalité there. It sends the picture on its own when its network rules allow."))
             }
         }
-        for (key, from) in p.items.map({ ($0.key, $0.from) }) + p.sounds.map({ ($0.key, $0.from) })
+        for (key, from) in p.items.filter({ $0.kind == .video }).map({ ($0.key, $0.from) }) + p.sounds.map({ ($0.key, $0.from) })
             + p.overlays.filter({ $0.kind == .video }).map({ ($0.key, $0.from) }) {
             guard seen.insert(key).inserted else { continue }
             let server = link.keys[key] ?? (ServerClips.isServer(key) ? ServerClips.serverKey(key) : nil)
@@ -491,11 +492,12 @@ final class TimelineSync {
     /// The server's key of each clip of `p`, as it knows it or will.
     private func serverKeys(for p: Project, known: [String: String]) async -> [String: String] {
         var out: [String: String] = [:]
-        for key in Set(p.items.map(\.key) + p.sounds.map(\.key) + p.overlays.filter { $0.kind == .video }.map(\.key)) {
+        for key in Set(p.items.filter { $0.kind == .video }.map(\.key) + p.sounds.map(\.key) + p.overlays.filter { $0.kind == .video }.map(\.key)) {
             if let k = await serverKey(key) ?? known[key] { out[key] = k }
         }
         // A picture's key is its content key: the server's own.
         for o in p.overlays where o.kind == .picture { out[o.key] = o.key }
+        for it in p.items where it.kind == .picture { out[it.key] = it.key }
         return out
     }
 

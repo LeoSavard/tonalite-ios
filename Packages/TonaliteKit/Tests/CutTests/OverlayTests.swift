@@ -86,3 +86,26 @@ import Testing
     p.trimOverlay(k, start: 1)
     #expect(p.overlays[k].inS == 0 && p.overlays[k].duration == 5)
 }
+
+
+/// Lanes under the storyline, pictures in it, and clips moved between the two (the owner, 2026-12-17).
+@Test func clipsMoveBetweenTheStorylineAndLanesOverAndUnderIt() throws {
+    var p = Project(id: "p", name: "L")
+    p.add(key: "a", duration: 6)
+    p.add(key: "b", duration: 4)
+    p.addPicture(key: "pic", at: 1)
+    #expect(p.items[1].kind == .picture && p.duration == 14)
+    // The second clip under the first, on lane -1; then another under it goes to -2.
+    let moved = p.itemToLane(2, at: 0, lane: -1)
+    let k = try #require(moved)
+    #expect(p.overlays[k].lane == -1 && p.items.count == 2 && p.lanesBelow == 1)
+    p.addOverlay(.video, key: "c", outS: 3, at: 1, lane: -1)
+    #expect(p.overlays.map(\.lane).sorted() == [-2, -1] && p.lanesBelow == 2 && p.overlayLanes == 0)
+    // Back into the storyline, first: the lane under it closes up.
+    let put = p.laneToStoryline(k, at: 0)
+    let i = try #require(put)
+    #expect(i == 0 && p.items[0].key == "b" && p.overlays.map(\.lane) == [-1])
+    // A picture item saved with its kind, read back.
+    let back = try JSONDecoder().decode(Project.self, from: JSONEncoder().encode(p))
+    #expect(back.items.map(\.kind) == [.video, .video, .picture] && back.overlays == p.overlays)
+}
