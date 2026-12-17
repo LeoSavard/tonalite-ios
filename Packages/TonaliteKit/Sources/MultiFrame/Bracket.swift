@@ -15,6 +15,10 @@
 // - An alignment few matches agree on is not taken (the test the server keeps for a stack's neighbours), and a
 //   frame is aligned at a half and a quarter of the proxies' size too, where more matches agree there.
 // - The result is at most `maxPixels(budget:)`: the photos are read smaller, all alike, when they are larger.
+// - A burst, frames of one exposure (`burstStops`), is merged by rules of its own, which the server has not: the
+//   reference is the sharpest of its first three frames, each frame's step is measured against the reference itself,
+//   and one pass tests every sample against the reference frame (`HDR.anchor`) in place of a first pass's mean. Its
+//   noise is measured once, on the reference.
 // Plain Swift, tested on Linux.
 
 import Foundation
@@ -29,10 +33,21 @@ public enum Bracket {
     /// pixel): 20 million at the phone's 120 million.
     public static func maxPixels(budget: Int) -> Int { max(1, budget * 6 / bytesPerPixel) }
 
+    /// Photos whose stated exposures are all within this many stops of their median are a burst: frames of one
+    /// exposure, merged for their noise (the camera's own varies a burst's exposure by nothing; a third of a stop
+    /// leaves room for photos taken one by one with the exposure left to the camera).
+    public static let burstStops = 1.0 / 3
+
+    /// Of how many of a burst's first frames the sharpest is the reference: the moment the shutter was pressed, or
+    /// just after (Hasinoff et al. 2016 choose among the first three for the same reason).
+    public static let burstReferenceAmong = 3
+
     /// A bracket merged.
     public struct Merged: Sendable {
         public var width: Int
         public var height: Int
+        /// Whether the photos were of one exposure, and merged as a burst.
+        public var burst = false
         /// Which of the photos is the reference.
         public var reference: Int
         /// What multiplies each photo's values (its white at 1) into the reference's radiance.
@@ -76,9 +91,24 @@ public enum Bracket {
             }
         }
         let order = (0..<n).sorted { light[$0] != light[$1] ? light[$0] < light[$1] : $0 < $1 }
-        let reference = order[n / 2]
-        var notes = ["HDR merge of \(n) photos, the reference \(photos[reference].name) (the median exposure"
-                     + (byExif ? ")" : ", by the pictures: a photo states no exposure)")]
+        var reference = order[n / 2]
+        // One exposure for all, by what they state: a burst.
+        let burst = byExif && light.allSatisfy { abs(log2($0 / light[reference])) <= burstStops }
+        // A burst's reference is the sharpest of its first frames: a hand shakes each frame differently, and every
+        // other frame is merged onto this one. Its proxy is kept; the others' were read to be looked at.
+        var sharpest: Proxy?
+        if burst {
+            var most = -Double.infinity
+            for i in 0..<min(burstReferenceAmong, n) {
+                progress("Reading the photos", Double(i) / Double(n))
+                let proxy = try photos[i].proxy()
+                let detail = Bracket.detail(proxy.grey)
+                if detail > most { (most, reference, sharpest) = (detail, i, proxy) }
+            }
+        }
+        var notes = [burst ? "Burst merge of \(n) photos of one exposure, the reference \(photos[reference].name) (the sharpest of the first \(min(burstReferenceAmong, n)))"
+                     : "HDR merge of \(n) photos, the reference \(photos[reference].name) (the median exposure"
+                       + (byExif ? ")" : ", by the pictures: a photo states no exposure)")]
 
         // Per frame: the homography from the reference on the proxies, the scale into the reference's radiance,
         // and the noise. Scales are measured as a chain, outward from the reference in both directions, each frame
@@ -94,7 +124,8 @@ public enum Bracket {
         var (pw, ph) = (1, 1)
         // The proxies live here only: they go before the frames come.
         do {
-            let referenceProxy = try photos[reference].proxy()
+            let referenceProxy = try sharpest ?? photos[reference].proxy()
+            sharpest = nil
             (pw, ph) = (referenceProxy.picture.w, referenceProxy.picture.h)
             plan[reference].proxyWidth = pw
             plan[reference].aligned = true
@@ -105,7 +136,10 @@ public enum Bracket {
             }
             let rp = order.firstIndex(of: reference)!
             var done = 0
-            for chain in [Array(order[(rp + 1)...]), Array(order[..<rp].reversed())] {
+            // A burst's frames are each measured against the reference itself: of one exposure, every frame
+            // exposes well what the reference does, and a chain would only add its steps' errors up.
+            let chains = burst ? [(0..<n).filter { $0 != reference }] : [Array(order[(rp + 1)...]), Array(order[..<rp].reversed())]
+            for chain in chains {
                 var neighbour = (i: reference, picture: referenceProxy.picture, h: Homography.identity, scale: 1.0)
                 for i in chain {
                     progress("Aligning", Double(done) / Double(n - 1))
@@ -136,12 +170,12 @@ public enum Bracket {
                     if let m = measured, !byExif || abs(log2(m) - log2(guess)) < tolerance { step = m }
                     if !(step.isFinite && step > 0) { step = 1 }
                     plan[i].scale = neighbour.scale * step
-                    note += String(format: "; %+.2f EV from the frame before %@, %@, %+.2f EV from the reference",
-                                   -log2(guess), byExif ? "by EXIF" : "by the pictures' brightness",
+                    note += String(format: "; %+.2f EV from the %@ %@, %@, %+.2f EV from the reference",
+                                   -log2(guess), burst ? "reference" : "frame before", byExif ? "by EXIF" : "by the pictures' brightness",
                                    measured.map { String(format: "%+.2f measured", -log2($0)) } ?? "not measured",
                                    -log2(plan[i].scale))
                     notes.append(note)
-                    neighbour = (i, proxy.picture, plan[i].h, plan[i].scale)
+                    if !burst { neighbour = (i, proxy.picture, plan[i].h, plan[i].scale) }
                 }
             }
         }
@@ -156,11 +190,34 @@ public enum Bracket {
 
         // Two streaming passes, one frame in memory at a time: the reference first (its size is the result's), then
         // from the most light to the least.
-        let sequence = [reference] + order.reversed().filter { $0 != reference }
+        let sequence = [reference] + (burst ? (0..<n).filter { $0 != reference } : order.reversed().filter { $0 != reference })
         var accum: HDR.Accum?
         var first: [UInt16]?
         var unmeasured = 0
-        for pass in 0..<2 {
+        if burst {
+            // A burst: one pass. The reference is added as it is, and is what every other frame's samples are
+            // tested against; one exposure and one ISO, the frames share the noise measured on it.
+            var noise = HDR.standInNoise
+            for (k, i) in sequence.enumerated() {
+                progress("Merging", Double(k) / Double(n))
+                let picture = try photos[i].decoded(longEdge: edges[i])
+                if accum == nil { accum = HDR.Accum(w: picture.w, h: picture.h) }
+                if k == 0 { noise = picture.noise(unit: photos[i].unit) }
+                plan[i].noise = noise
+                let fromRef = plan[i].h.carried(from: Double(accum!.w) / Double(pw), to: Double(picture.w) / Double(plan[i].proxyWidth))
+                let frame = HDR.Frame(picture: picture, unit: photos[i].unit, nearWhite: photos[i].nearWhite,
+                                      clipSpace: photos[i].clipSpace, scale: plan[i].scale, gain: noise.gain,
+                                      read: noise.read, fromRef: fromRef.betweenCentres)
+                if k == 0 {
+                    accum!.add(frame)
+                    first = HDR.anchor(frame)
+                } else {
+                    accum!.add(frame, estimate: first, anchorNoise: noise)
+                }
+            }
+            unmeasured = accum?.fell ?? 0
+        }
+        for pass in 0..<(burst ? 0 : 2) {
             for (k, i) in sequence.enumerated() {
                 progress(pass == 0 ? "Merging" : "Removing ghosts", Double(k) / Double(n))
                 let picture = try photos[i].decoded(longEdge: edges[i])
@@ -197,7 +254,10 @@ public enum Bracket {
         } else {
             notes.append("no sample dropped as a ghost")
         }
-        if unmeasured > 0 { notes.append("\(unmeasured) pixels measured by no frame (every one saturated there): the darkest frame's value, saturated too") }
+        if unmeasured > 0 {
+            notes.append("\(unmeasured) pixels measured by no frame (every one saturated there): "
+                         + (burst ? "a frame's value, saturated too" : "the darkest frame's value, saturated too"))
+        }
         if fell > unmeasured { notes.append("\(fell - unmeasured) pixels where every frame's sample was dropped: the darkest frame's value") }
         notes.append(String(format: "peak %.1f × the reference's white (%+.1f EV)", peak, log2(max(peak, 1e-6))))
         if peak > headroom { notes.append(String(format: "kept up to %.0f × the reference's white", headroom)) }
@@ -220,9 +280,32 @@ public enum Bracket {
         }
         try writer.finish()
         progress("Writing", 1)
-        return Merged(width: w, height: h, reference: reference, scales: plan.map(\.scale), aligned: plan.map(\.aligned),
+        return Merged(width: w, height: h, burst: burst, reference: reference, scales: plan.map(\.scale), aligned: plan.map(\.aligned),
                       fell: fell, unmeasured: unmeasured, darkest: darkest, measured: accum.measured, dropped: accum.dropped, peak: peak,
                       baselineExposure: baseline, notes: notes)
+    }
+
+    /// How much fine detail a proxy holds: the mean square of its log luminance's Laplacian (4I less its four
+    /// neighbours). Of a burst's frames, alike but for the hand's shake and their noise, the sharpest has the most.
+    static func detail(_ g: Grey) -> Double {
+        let (w, h) = (g.w, g.h)
+        guard w > 2, h > 2 else { return 0 }
+        var rows = [Double](repeating: 0, count: h)
+        g.data.withUnsafeBufferPointer { d in
+            rows.withUnsafeMutableBufferPointer { rows in
+                Parallel.each(h - 2) { k in
+                    let y = k + 1
+                    var sum = 0.0
+                    for x in 1..<(w - 1) {
+                        let i = y * w + x
+                        let l: Float = 4 * d[i] - d[i - 1] - d[i + 1] - d[i - w] - d[i + w]
+                        sum += Double(l * l)
+                    }
+                    rows[y] = sum
+                }
+            }
+        }
+        return rows.reduce(0, +) / Double((w - 2) * (h - 2))
     }
 
     /// The share of a merge's file's white its brightest value is put at. The editor's decode (Core Image) takes a
