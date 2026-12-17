@@ -141,8 +141,13 @@ the drive first, then the phone (the library's scan, the takes list, the develop
 files stay where they are until moved; with the drive unplugged its clips are missing and new files go to the phone,
 the settings saying so. **Moving the phone's files** (Settings → Library, "Move this iPhone's … to the drive", after a
 confirmation): each file of Takes, Videos, Pictures, Shots and Exports is copied to the same path on the drive, its size
-checked, then removed from the phone; a file already on the drive is left alone. Not yet: the edits beside the files in
-the server's forms (asked of the server: which names it reads from a mounted drive).
+checked, then removed from the phone; a file already on the drive is left alone. Not yet: the edits beside the files,
+waiting for the owner's go on the server's proposal (2026-12-17): a clip's edit as `<film's full name>.xmp` beside the
+film (`take-01.mov.xmp`), in the server's ClipEdit form (as `PUT /api/video/clips/{key}/edit` takes it), the newer of
+file and store winning; a timeline as `<root>/Timelines/<id>.json` in the routes' project JSON, picked up by the server
+as a new version and never written back; a photo's edit as `<photo's full name>.xmp` (already the server's form in its
+editing roots); and a drive root the server may write to. The phone leaves the server's `developed*.mp4` and `.xmp`
+files alone, except to read them.
 
 ## Open questions for the owner
 
