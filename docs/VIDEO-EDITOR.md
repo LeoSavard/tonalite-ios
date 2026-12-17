@@ -203,7 +203,12 @@ server's export and the web after.
   corner's handle scales it about its centre; the frame's middle and the square angles catch it, with a guide and a
   tick. Crop puts handles on the edges, each cropping its side along the picture's own axes; the whole picture is a
   dashed line. Under the tools: Crop, the scale and the angle, Reset. While dragging, the frame is composed again
-  thirty times a second with the transform being dragged (`LiveTransforms`), the storyline not made again.
+  thirty times a second with the transform being dragged (`LiveTransforms`), the storyline not made again, and each
+  layer's developed picture laid again from its kept texture rather than developed again (`FrameGrader.Developed`:
+  the same layer of the same composition at the same moment), the size it is developed at moving in steps of two
+  during a pinch (the owner, 2026-12-16: the picture stuttered behind the outline, each step a whole develop). A
+  change is kept a moment after the last movement without clearing the gesture, so a pinch held still and moved again
+  goes on from where it was.
 - **History** names it "Clip 2 placed", "Clip 2 cropped", "Clip 2 reset in the frame"; a clash is "Where clip 2 sits
   in the frame".
 - **Your server** keeps the field (it keeps an item's fields it doesn't know) but doesn't place pictures yet: Export

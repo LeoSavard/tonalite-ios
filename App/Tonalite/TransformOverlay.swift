@@ -18,9 +18,10 @@ struct TransformOverlay: View {
     @State private var base: Project.Transform?
     /// Each gesture's value when last seen: the plane's gestures apply what changed since, so a pinch, a twist and a
     /// drag at once add up, and one ending leaves the others going.
-    @State private var lastMove: CGSize?
-    @State private var lastScale: CGFloat?
-    @State private var lastTurn: Angle?
+    /// Each with where its touch began: another start is another gesture, whose first value is from nothing.
+    @State private var lastMove: (start: CGPoint, value: CGSize)?
+    @State private var lastScale: (start: CGPoint, value: CGFloat)?
+    @State private var lastTurn: (start: CGPoint, value: Angle)?
     /// Kept a moment after the last change, should a gesture end without saying so.
     @State private var keeping: Task<Void, Never>?
     /// Caught by the centre across, down, or a square angle: a guide shows it.
@@ -115,8 +116,9 @@ struct TransformOverlay: View {
     private func move(size: CGSize) -> some Gesture {
         DragGesture(minimumDistance: 2)
             .onChanged { v in
-                let last = lastMove ?? .zero
-                lastMove = v.translation
+                if lastMove?.start != v.startLocation { free = nil }
+                let last = lastMove.flatMap { $0.start == v.startLocation ? $0.value : nil } ?? .zero
+                lastMove = (v.startLocation, v.translation)
                 change {
                     $0.x += (v.translation.width - last.width) / size.width
                     $0.y += (v.translation.height - last.height) / size.height
@@ -131,8 +133,9 @@ struct TransformOverlay: View {
     private var pinch: some Gesture {
         MagnifyGesture()
             .onChanged { v in
-                let last = lastScale ?? 1
-                lastScale = v.magnification
+                if lastScale?.start != v.startLocation { free = nil }
+                let last = lastScale.flatMap { $0.start == v.startLocation ? $0.value : nil } ?? 1
+                lastScale = (v.startLocation, v.magnification)
                 guard last > 0 else { return }
                 change {
                     $0.scale = min(max($0.scale * v.magnification / last, Project.Transform.scales.lowerBound),
@@ -148,8 +151,9 @@ struct TransformOverlay: View {
     private var twist: some Gesture {
         RotateGesture()
             .onChanged { v in
-                let last = lastTurn ?? .zero
-                lastTurn = v.rotation
+                if lastTurn?.start != v.startLocation { free = nil }
+                let last = lastTurn.flatMap { $0.start == v.startLocation ? $0.value : nil } ?? .zero
+                lastTurn = (v.startLocation, v.rotation)
                 change { $0.rotation += (v.rotation - last).degrees }
             }
             .onEnded { _ in
@@ -162,12 +166,15 @@ struct TransformOverlay: View {
         if lastMove == nil, lastScale == nil, lastTurn == nil { finish() }
     }
 
+    /// The change kept a moment after the last movement, should the gesture end without saying so; the gesture's
+    /// memory stays, so fingers held still and moved again go on from where they were (clearing it mid-pinch made the
+    /// size jump, 2026-12-16).
     private func keepSoon() {
         keeping?.cancel()
         keeping = Task {
-            try? await Task.sleep(for: .milliseconds(600))
-            guard !Task.isCancelled else { return }
-            finish()
+            try? await Task.sleep(for: .milliseconds(800))
+            guard !Task.isCancelled, let n = model.dragging else { return }
+            model.setTransform(n, for: target)
         }
     }
 

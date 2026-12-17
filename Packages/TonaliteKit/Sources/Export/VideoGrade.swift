@@ -218,6 +218,7 @@ public final class FrameGrader: @unchecked Sendable {
     private func textures(_ w: Int, _ h: Int, slot: Int = 0) throws -> (source: MTLTexture, out: MTLTexture) {
         if let k = kept[slot], k.source.width == w, k.source.height == h { return k }
         kept[slot] = nil
+        developedFor[slot] = nil
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: w, height: h, mipmapped: false)
         // Core Image renders the frame into `source` (a render target, then) and reads the develop's `out`.
         d.usage = [.shaderRead, .shaderWrite, .renderTarget]
@@ -231,6 +232,22 @@ public final class FrameGrader: @unchecked Sendable {
         return (source, out)
     }
 
+    /// What a slot's `out` texture holds, developed: the same layer at the same moment with the same grade and size
+    /// is laid again from it, not developed again. A paused frame redrawn while its picture is dragged on the viewer
+    /// (the owner, 2026-12-16: the geometry editor stuttered, each step developing the whole frame again).
+    public struct Developed: Equatable, Sendable {
+        public let item: String
+        public let time: CMTime
+        public let recipe: EditRecipe
+        public let width: Int
+        public let height: Int
+
+        public init(item: String, time: CMTime, recipe: EditRecipe, width: Int, height: Int) {
+            (self.item, self.time, self.recipe, self.width, self.height) = (item, time, recipe, width, height)
+        }
+    }
+    private var developedFor: [Int: Developed] = [:]
+
     /// One layer of a frame for `compose`: its picture (turned, steadied, no larger than it is shown), its grade,
     /// where it sits, how much it covers.
     public struct Piece {
@@ -240,9 +257,13 @@ public final class FrameGrader: @unchecked Sendable {
         public let opacity: Double
         /// At its own size, not fitted to the frame (a title).
         public let natural: Bool
+        /// What it is, developed, so the same again is laid from what was developed.
+        public let developed: Developed?
 
-        public init(image: CIImage, recipe: EditRecipe?, transform: Project.Transform?, opacity: Double = 1, natural: Bool = false) {
+        public init(image: CIImage, recipe: EditRecipe?, transform: Project.Transform?, opacity: Double = 1, natural: Bool = false,
+                    developed: Developed? = nil) {
             (self.image, self.recipe, self.transform, self.opacity, self.natural) = (image, recipe, transform, opacity, natural)
+            self.developed = developed
         }
     }
 
@@ -260,7 +281,13 @@ public final class FrameGrader: @unchecked Sendable {
                 if let recipe = piece.recipe {
                     let extent = image.extent.integral
                     let (source, out) = try textures(Int(extent.width), Int(extent.height), slot: slot)
-                    image = try develop(image, recipe: recipe, headroom: colour.headroom, source: source, out: out)
+                    if let d = piece.developed, developedFor[slot] == d,
+                       let kept = CIImage(mtlTexture: out, options: [.colorSpace: linear]) {
+                        image = kept.oriented(.downMirrored)
+                    } else {
+                        image = try develop(image, recipe: recipe, headroom: colour.headroom, source: source, out: out)
+                        developedFor[slot] = piece.developed
+                    }
                 }
                 var layer = placed(image, in: size, fill: fill, transform: piece.transform, natural: piece.natural)
                 if piece.opacity < 1 {
@@ -451,7 +478,8 @@ public final class GradeCompositor: NSObject, AVVideoCompositing, @unchecked Sen
                     // the stored picture, as it was measured), the source's own rotation, then the grade.
                     let placement = layer.placementNow
                     let e = image.extent
-                    let shown = max(placement?.scale ?? 1, 0.1)
+                    // In steps of twice the size, so a pinch develops the frame again only now and then.
+                    let shown = pow(2, ceil(log2(max(placement?.scale ?? 1, 0.1))))
                     let fit = min(max(size.width, size.height) * shown / max(e.width, e.height), 1)
                     if fit < 1 {
                         image = image.transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY)
@@ -465,7 +493,15 @@ public final class GradeCompositor: NSObject, AVVideoCompositing, @unchecked Sen
                     if let turn = layer.transform, !turn.isIdentity {
                         image = image.transformed(by: Self.coreImage(turn, height: image.extent.height))
                     }
-                    pieces.append(FrameGrader.Piece(image: image, recipe: layer.recipe, transform: placement, opacity: layer.opacityNow))
+                    let developed = layer.recipe.map {
+                        // This layer of this composition (a storyline made again, with another steadying or turn, is
+                        // another), at this moment.
+                        FrameGrader.Developed(item: "\(ObjectIdentifier(layer).hashValue)-\(layer.item ?? "")",
+                                              time: request.compositionTime, recipe: $0,
+                                              width: Int(image.extent.width), height: Int(image.extent.height))
+                    }
+                    pieces.append(FrameGrader.Piece(image: image, recipe: layer.recipe, transform: placement, opacity: layer.opacityNow,
+                                                    developed: developed))
                 }
                 try grader.compose(pieces, colour: instruction.colour, fill: instruction.fill, into: out)
                 if Self.diary { Self.note("written") }

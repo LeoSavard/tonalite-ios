@@ -53,9 +53,9 @@ ported"), and the phone's own camera, photo mode and guided panorama, which the 
 | Pairing, capabilities, unpairing | #37 | Done (`YourServer`, `Server`) | The `video` capability in `Capabilities` (SERVER-OFFLOAD.md, "Capabilities"). |
 | Footage: a take's files into the videos folder | #38, #41 | Done (`FootageQueue`, Takes) | — |
 | The room left for footage (`footage.space`; a `507` past it) | e35d8cc (2026-12-15) | Done: shown under Send in Takes; a take or Send all larger than it refused before sending | — |
-| A take developed on the server | #47 | — | ONE-APP.md step 8: Settings → Develop (on this phone, on my server, or ask); progress; Save to Photos from the server's movie. |
-| A clip rendered through its edit | #46 | — | SERVER-OFFLOAD.md, "In the app": Render on your server, the edit translated, the job polled, the file brought back in the background. |
-| A timeline exported on the server | planned (`timelines/export`) | — | The project as the phone keeps it, sent; the export brought back. |
+| A take developed on the server | #47 | Done (step 2: Develop on my server, its progress, the film brought back) | — |
+| A clip rendered through its edit | #46 | Done (step 2: Render on your server, the edit translated, the job followed, the file brought back in the background) | — |
+| A timeline exported on the server | #50, #54 | Done (2026-12-16, `TimelineOnServer.swift`): by the saved timeline's id with the phone's clip edits, or sent whole; pending takes developed first; transforms, overlays and titles where the capabilities say so | — |
 | Steadying on the server | VIDEO.md step 7 | — | Waits on the server. |
 | Model masks (helper mode) | DEVICES.md step 2 | — | Waits on the server: claims, uploads, masks by name. |
 | Full-resolution exports and batches | DEVICES.md step 3 | — | Waits on the server. |
@@ -77,8 +77,8 @@ never dropped (DESIGN.md, "The edit format").
 | Timelines, export | Done (`VideoEditor`, `StorylineComposition`) | Done (#50, module `video-editor`); the phone's route planned |
 | Steadying | Two kinds, on the phone | VIDEO.md step 7 (`video-steady`) |
 | HEVC encoding, Apple Log 2, ProRes RAW | HEVC through AVFoundation; ProRes RAW through Apple's decoder on the device (tonality-nle's spec, decision O4); the clean-room decoder is the server's (`tonality-nle-prores-raw`) | VIDEO.md step 8 (`video-formats`) |
-| Projects shared | On the phone only (`Documents/Timelines`) | On the server only |
-| The phone's editor, by itself | — | Trimming by dragging; a clip's own trim and speed; fades between clips; rolling shutter by the motion (VIDEO-EDITOR.md, "Next") |
+| Projects shared | Done (2026-12-16, `TimelineSync.swift`): every timeline shared with your server, merged item by item, live by the event stream | The same timelines, with their history |
+| The phone's editor, by itself | Trimming by dragging, sounds apart, Transform, overlays, titles, the waiting area (2026-12-16) | A clip's own speed; fades between clips; rolling shutter by the motion (VIDEO-EDITOR.md, "Next") |
 
 ## The steps
 
