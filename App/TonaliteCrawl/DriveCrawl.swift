@@ -19,6 +19,10 @@ final class DriveCrawl: XCTestCase {
         for _ in 0..<6 where !where_.exists { app.swipeUp() }
         XCTAssertTrue(where_.waitForExistence(timeout: 5), "no Library in Settings")
         XCTAssertTrue(where_.label.contains("tonalite-drive-crawl"), "the library: \(where_.label)")
+        // What is on the phone can move to it (not pressed here: the simulator's clips are the other tests').
+        let move = app.buttons["settings.library.move"].firstMatch
+        XCTAssertTrue(move.waitForExistence(timeout: 10), "no Move to the drive")
+        XCTAssertTrue(move.label.hasPrefix("Move this iPhone"), "the move: \(move.label)")
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.name = "Settings, the library on a drive"
         shot.lifetime = .keepAlways

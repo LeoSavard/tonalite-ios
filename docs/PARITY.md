@@ -138,9 +138,11 @@ edits to another machine instead of the network. What it would take, as a step o
 bookmark, as the lab keeps its folder) or goes back to this iPhone; while the drive is there, new takes, videos, pictures,
 shots and exports go to it, in the phone's own layout, so a file's key is the same on either; files are looked for on
 the drive first, then the phone (the library's scan, the takes list, the develop queue, the send queues); the phone's
-files stay where they are; with the drive unplugged its clips are missing and new files go to the phone, the settings
-saying so. Not yet: the edits beside the files in the server's forms (asked of the server: which names it reads from
-a mounted drive), and moving what is on the phone to the drive.
+files stay where they are until moved; with the drive unplugged its clips are missing and new files go to the phone,
+the settings saying so. **Moving the phone's files** (Settings → Library, "Move this iPhone's … to the drive", after a
+confirmation): each file of Takes, Videos, Pictures, Shots and Exports is copied to the same path on the drive, its size
+checked, then removed from the phone; a file already on the drive is left alone. Not yet: the edits beside the files in
+the server's forms (asked of the server: which names it reads from a mounted drive).
 
 ## Open questions for the owner
 

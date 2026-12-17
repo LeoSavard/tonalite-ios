@@ -124,6 +124,9 @@ struct LibrarySection: View {
     @State private var sentence = Storage.shared.sentence
     @State private var hasDrive = Storage.shared.hasDrive
     @State private var problem: String?
+    @State private var onPhone: Int64 = 0
+    @State private var moving: Int64?
+    @State private var confirming = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -146,6 +149,21 @@ struct LibrarySection: View {
                         .accessibilityIdentifier("settings.library.phone")
                 }
             }
+            // What is already on the phone, moved to the drive: the same keys, so every timeline finds it there.
+            if Storage.shared.driveFolder != nil, onPhone > 0 {
+                Button { confirming = true } label: {
+                    Text(moving.map { "Moving… \(Self.size($0))" } ?? "Move this iPhone's \(Self.size(onPhone)) to the drive").padding(.horizontal, 12)
+                }
+                .controlButton()
+                .disabled(moving != nil)
+                .accessibilityIdentifier("settings.library.move")
+            }
+        }
+        .confirmationDialog("Move this iPhone's takes, videos, pictures, shots and exports to the drive?", isPresented: $confirming,
+                            titleVisibility: .visible) {
+            Button("Move \(Self.size(onPhone))") { move() }
+        } message: {
+            Text("Each is copied to the drive, then removed from this iPhone. Timelines find them there while the drive is plugged in.")
         }
         .fileImporter(isPresented: $choosing, allowedContentTypes: [.folder]) { result in
             if case .success(let url) = result { problem = Storage.shared.choose(url) }
@@ -161,5 +179,23 @@ struct LibrarySection: View {
     private func update() {
         sentence = Storage.shared.sentence
         hasDrive = Storage.shared.hasDrive
+        Task.detached(priority: .utility) {
+            let bytes = Storage.shared.phoneBytes()
+            await MainActor.run { onPhone = bytes }
+        }
     }
+
+    private func move() {
+        moving = 0
+        Task {
+            let result = await Storage.shared.moveToDrive { bytes in Task { @MainActor in moving = bytes } }
+            moving = nil
+            problem = result.problem
+            update()
+            await VideoLibrary.shared.rescan()
+            VideoLibrary.shared.scanPictures()
+        }
+    }
+
+    static func size(_ bytes: Int64) -> String { ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file) }
 }

@@ -112,6 +112,70 @@ final class Storage: @unchecked Sendable {
         }
     }
 
+    // MARK: Moving the phone's files to the drive
+
+    /// The library's folders that move: what the app makes, not its index.
+    static let movable = ["Takes", "Videos", "Pictures", "Shots", "Exports"]
+
+    /// The bytes of the phone's own library files (those that would move).
+    func phoneBytes() -> Int64 {
+        var total: Int64 = 0
+        for name in Self.movable {
+            let walk = FileManager.default.enumerator(at: phone.appendingPathComponent(name), includingPropertiesForKeys: [.fileSizeKey])
+            while let url = walk?.nextObject() as? URL {
+                if url.lastPathComponent == "names.json" { continue }
+                total += Int64((try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0)
+            }
+        }
+        return total
+    }
+
+    /// The phone's library files moved to the drive, each to the same path, the phone's copy removed once the drive's
+    /// is whole (a file already on the drive at that path is kept and the phone's left). `progress` gets the bytes moved.
+    /// The files moved and why any failed.
+    func moveToDrive(progress: @escaping @Sendable (Int64) -> Void) async -> (moved: Int, problem: String?) {
+        guard let drive = driveFolder else { return (0, "The drive isn't there.") }
+        let phone = phone
+        return await Task.detached(priority: .utility) {
+            let fm = FileManager.default
+            var moved = 0, bytes: Int64 = 0
+            var problem: String?
+            for name in Self.movable {
+                let top = phone.appendingPathComponent(name)
+                let walk = fm.enumerator(at: top, includingPropertiesForKeys: [.isDirectoryKey, .fileSizeKey])
+                var files: [URL] = []
+                while let url = walk?.nextObject() as? URL {
+                    if (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory != true, url.lastPathComponent != "names.json" {
+                        files.append(url)
+                    }
+                }
+                for url in files {
+                    let path = String(url.standardizedFileURL.path.dropFirst(phone.standardizedFileURL.path.count + 1))
+                    let target = drive.appendingPathComponent(path)
+                    let size = Int64((try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0)
+                    if fm.fileExists(atPath: target.path) { continue }
+                    do {
+                        try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+                        try fm.copyItem(at: url, to: target)
+                        let copied = Int64((try? target.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? -1)
+                        guard copied == size else {
+                            try? fm.removeItem(at: target)
+                            problem = "\(url.lastPathComponent) didn't copy whole; it stays on this iPhone."
+                            continue
+                        }
+                        try fm.removeItem(at: url)
+                        moved += 1
+                        bytes += size
+                        progress(bytes)
+                    } catch {
+                        problem = "\(url.lastPathComponent): \(error.localizedDescription)"
+                    }
+                }
+            }
+            return (moved, problem)
+        }.value
+    }
+
     /// Where things go, in a sentence (Settings → Library, Takes).
     var sentence: String {
         if let drive = driveFolder { return "New takes, videos, pictures and exports go to the folder \(drive.lastPathComponent)." }
