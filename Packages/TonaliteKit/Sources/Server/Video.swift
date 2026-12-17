@@ -27,14 +27,22 @@ extension Capabilities {
         /// The codecs a render, a develop or an export may ask for (`av1`, `hevc`; tonality-editor's `video-formats`,
         /// #53). The server's own is AV1; missing on a server without the module.
         public let codecs: [String]?
+        /// A timeline's pictures placed by each item's `transform` (the server's answer, 2026-12-16); missing on an
+        /// older server.
+        public let transform: Bool?
+        /// A timeline's `overlays` composed over its storyline; missing until the server does.
+        public let overlays: Bool?
 
-        public init(render: Bool, develop: Bool, steady: Bool = false, timelines: Bool = false, formats: Bool = false, codecs: [String]? = nil) {
+        public init(render: Bool, develop: Bool, steady: Bool = false, timelines: Bool = false, formats: Bool = false, codecs: [String]? = nil,
+                    transform: Bool? = nil, overlays: Bool? = nil) {
             self.render = render
             self.develop = develop
             self.steady = steady
             self.timelines = timelines
             self.formats = formats
             self.codecs = codecs
+            self.transform = transform
+            self.overlays = overlays
         }
     }
 

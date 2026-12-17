@@ -38,6 +38,13 @@ extension Requests {
          "limits":{"upload":1,"device":1,"keepDays":1},"video":{"render":true,"develop":true,"steady":true,"timelines":true,"formats":true,"codecs":["av1","hevc"]}}
         """.utf8))
         #expect(formats.preferredCodec == "hevc")
+        #expect(formats.video?.transform == nil && formats.video?.overlays == nil)
+        // The server's answer, 2026-12-16: its export places pictures by their transforms.
+        let placing = try JSONDecoder().decode(Capabilities.self, from: Data("""
+        {"server":"s","version":"0.3","modules":[],"device":{"id":"d","name":"n","grants":[]},
+         "limits":{"upload":1,"device":1,"keepDays":1},"video":{"render":true,"develop":true,"steady":true,"timelines":true,"formats":true,"transform":true}}
+        """.utf8))
+        #expect(placing.video?.transform == true && placing.video?.overlays == nil)
         let older = try JSONDecoder().decode(Capabilities.self, from: Data("""
         {"server":"s","version":"0.1","modules":[],"device":{"id":"d","name":"n","grants":[]},"limits":{"upload":1,"device":1,"keepDays":1}}
         """.utf8))

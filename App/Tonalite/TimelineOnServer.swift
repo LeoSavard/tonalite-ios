@@ -208,11 +208,12 @@ final class TimelineOnServer {
     /// here, else sent whole. Nil, or why it couldn't start.
     func export(_ project: Project, into folder: URL) async -> String? {
         guard ready else { return "Not every clip of the timeline is on your server yet." }
-        // Your server's export doesn't place pictures yet (the owner, 2026-12-16: the phone first).
-        if project.items.contains(where: { $0.transform != nil }) {
+        // A server whose export doesn't place pictures or compose overlays yet (the owner, 2026-12-16: the phone first;
+        // its capabilities' `video.transform` and `video.overlays` say when it does).
+        if project.items.contains(where: { $0.transform != nil }) && !YourServer.shared.placesPictures {
             return "Your server can’t place clips in the frame yet: export this timeline on this iPhone."
         }
-        if !project.overlays.isEmpty {
+        if !project.overlays.isEmpty && !YourServer.shared.composesOverlays {
             return "Your server can’t lay videos and pictures over the storyline yet: export this timeline on this iPhone."
         }
         if let savedID {

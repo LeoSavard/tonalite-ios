@@ -56,6 +56,16 @@ final class YourServer {
         return false
     }
 
+    /// The server's export places a timeline's pictures by their transforms, and composes its overlays.
+    var placesPictures: Bool {
+        if case .ready(let capabilities) = state { return capabilities.video?.transform == true }
+        return false
+    }
+    var composesOverlays: Bool {
+        if case .ready(let capabilities) = state { return capabilities.video?.overlays == true }
+        return false
+    }
+
     /// The server has clips, and lets this device browse and edit them (ServerVideos.swift).
     var hasVideoLibrary: Bool {
         if case .ready(let capabilities) = state { return capabilities.hasVideoLibrary }
