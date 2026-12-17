@@ -3,12 +3,15 @@
 // Photo mode (docs/PHOTO-MODE.md). It has no web counterpart. The shutter keeps the sensor's whole mosaic as a DNG
 // (Capture's StillCamera, Still's ShotWriter): with Depth, the LiDAR's map inside it; with Three cameras, the ultra
 // wide's and telephoto's frames of the same moment beside it. A shot is a folder under Documents/Shots, which the
-// Files app shows; the thumbnail opens the main camera's DNG in the editor. The simulator, which has no camera, takes
-// a made-up chart instead (Still's TestChart), so that dev/crawl walks photo mode to the editor.
+// Files app shows; the thumbnail opens the main camera's DNG in the editor. With HDR or Burst lit, the shutter takes
+// a bracket or a burst of the main camera's frames, merged at once into one DNG beside them, which the thumbnail then
+// opens ("Brackets and bursts"). The simulator, which has no camera, takes a made-up chart instead (Still's
+// TestChart), so that dev/crawl walks photo mode to the editor.
 
 import AVFoundation
 import Capture
 import ImageIO
+import PhotoMerge
 import Stitch
 import Still
 import SwiftUI
@@ -17,6 +20,8 @@ import SwiftUI
 enum PhotoOptions {
     static let threeCamerasKey = "photo.threeCameras"
     static let depthKey = "photo.depth"
+    /// The series the shutter takes: `bracket` (HDR), `burst`, or none.
+    static let seriesKey = "photo.series"
 }
 
 @MainActor
@@ -25,19 +30,24 @@ final class PhotoModel {
     enum State: Equatable { case starting, ready, taking, exposing, failed(String) }
 
     struct LastShot {
-        enum Kind { case single, cameras, panorama }
+        enum Kind { case single, cameras, panorama, bracket, burst }
         let folder: URL
-        /// What the thumbnail opens in the editor: the main camera's DNG, a panorama's first frame, or the merge.
+        /// What the thumbnail opens in the editor: the main camera's DNG, a panorama's first frame, a bracket's
+        /// frame at the shot's own exposure, a burst's first, or the merge.
         var edit: URL
         let kind: Kind
         var merged = false
-        /// Frames of several cameras, or a panorama's, not merged yet.
+        /// Frames of several cameras, a panorama's, a bracket's or a burst's, not merged yet.
         var mergeable: Bool { kind != .single && !merged }
 
         init(folder: URL, shot: Shot) {
             self.folder = folder
             edit = folder.appendingPathComponent(shot.cameras.first { $0.name == "main" }?.file ?? shot.cameras[0].file)
-            kind = shot.cameras.count > 1 ? .cameras : .single
+            switch shot.series {
+            case .bracket: kind = .bracket
+            case .burst: kind = .burst
+            case nil: kind = shot.cameras.count > 1 ? .cameras : .single
+            }
         }
 
         init(panorama folder: URL, first: URL, frames: Int) {
@@ -62,6 +72,10 @@ final class PhotoModel {
     var exposingFrames = 0
     var exposingSeconds = 0.0
     var stackPicture: UIImage?
+    /// A bracket or a burst under way: its frames taken and written so far, of how many (0: none under way).
+    var seriesTaken = 0
+    var seriesWritten = 0
+    var seriesOf = 0
     /// The guided panorama, when a lens is open for one.
     let panorama = PanoramaModel()
     /// A merge under way: what it does, and its share done.
@@ -177,9 +191,14 @@ final class PhotoModel {
         Task.detached { cam.expose(seconds: seconds, iso: iso) }
     }
 
-    func shutter(threeCameras: Bool, depth: Bool) {
+    /// The shutter. With `series`, a bracket or a burst of the main camera's frames, merged at once.
+    func shutter(threeCameras: Bool, depth: Bool, series: Shot.Series? = nil) {
         if let s = hand.seconds, s > longestFrame * 1.01 {
             longExposure(seconds: s, iso: hand.iso)
+            return
+        }
+        if let series {
+            takeSeries(series)
             return
         }
         guard state == .ready else { return }
@@ -211,6 +230,58 @@ final class PhotoModel {
         }
     }
 
+    // MARK: Brackets and bursts
+
+    /// A bracket or a burst (Still's Bracketing): the main camera's frames into one folder, then their merge beside
+    /// them, which the thumbnail opens. Should the merge fail, the frames stay, to be merged again.
+    private func takeSeries(_ kind: Shot.Series) {
+        guard state == .ready, merging == nil else { return }
+        state = .taking
+        problem = nil
+        (seriesTaken, seriesWritten, seriesOf) = (0, 0, kind == .bracket ? Bracketing.steps.count : Bracketing.burstFrames)
+        let date = Date()
+        let folder = Self.newFolder(date, kind: kind.rawValue)
+        let progress = Self.seriesProgress(self)
+        #if targetEnvironment(simulator)
+        let work: @Sendable () throws -> Shot = { try TestChart.series(kind, into: folder, date: date, progress: progress) }
+        #else
+        guard let cam = camera else {
+            (state, seriesOf) = (.ready, 0)
+            return
+        }
+        let work: @Sendable () throws -> Shot = { try cam.series(kind, into: folder, date: date, progress: progress) }
+        #endif
+        Task {
+            var taken: LastShot?
+            do {
+                let shot = try await Task.detached(priority: .userInitiated, operation: work).value
+                taken = LastShot(folder: folder, shot: shot)
+                last = taken
+                Takes.shared.say("\(kind.rawValue): \(folder.lastPathComponent), \(shot.frames?.count ?? 0) frames"
+                                 + (shot.notes.isEmpty ? "" : "; " + shot.notes.joined(separator: "; ")))
+            } catch {
+                problem = (error as NSError).localizedDescription
+                try? FileManager.default.removeItem(at: folder)
+            }
+            seriesOf = 0
+            state = .ready
+            guard let taken else { return }
+            thumbnail = await Task.detached(priority: .utility) { Self.thumbnail(taken.edit) }.value
+            if last?.folder == folder { merge() }
+        }
+    }
+
+    /// A series' progress into the model, from the camera's queue (made here for the reason `progress` is).
+    nonisolated private static func seriesProgress(_ model: PhotoModel) -> @Sendable (Int, Int, Int) -> Void {
+        { [weak model] taken, written, of in
+            Task { @MainActor in
+                // Only forward: what the camera says from two queues may come out of order.
+                guard let model, model.seriesOf == of, taken + written >= model.seriesTaken + model.seriesWritten else { return }
+                (model.seriesTaken, model.seriesWritten) = (taken, written)
+            }
+        }
+    }
+
     // MARK: Panoramas and merges
 
     /// A panorama's frame where the camera looks now (the first holds the exposure, if `hold`).
@@ -229,18 +300,23 @@ final class PhotoModel {
         Task { thumbnail = await Task.detached(priority: .utility) { Self.thumbnail(taken.edit) }.value }
     }
 
-    /// Merges the last shot's frames (three cameras', or a panorama's) into one linear DNG beside them (Stitch).
+    /// Merges the last shot's frames (three cameras', a panorama's, a bracket's or a burst's) into one linear DNG
+    /// beside them (Stitch; PhotoMerge for a bracket or a burst).
     func merge() {
         guard let taken = last, taken.mergeable, merging == nil else { return }
         merging = "Merging"
         mergeShare = 0
         problem = nil
         let progress = Self.mergeProgress(self)
-        let folder = taken.folder, panorama = taken.kind == .panorama
+        let folder = taken.folder, kind = taken.kind
         Task {
             do {
                 let out = try await Task.detached(priority: .userInitiated) {
-                    panorama ? try Merge.panorama(folder, progress: progress) : try Merge.shot(folder, progress: progress)
+                    switch kind {
+                    case .panorama: try Merge.panorama(folder, progress: progress)
+                    case .bracket, .burst: try PhotoMerge.series(folder, progress: progress)
+                    case .cameras, .single: try Merge.shot(folder, progress: progress)
+                    }
                 }.value
                 if last?.folder == folder {
                     last?.edit = out.url
@@ -389,6 +465,7 @@ struct PhotoModeView: View {
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage(PhotoOptions.threeCamerasKey) private var threeCameras = false
     @AppStorage(PhotoOptions.depthKey) private var depth = true
+    @AppStorage(PhotoOptions.seriesKey) private var seriesChoice = ""
     @AppStorage(PanoramaOptions.onKey) private var panoramaOn = false
     @AppStorage(PanoramaOptions.lensKey) private var panoramaLens = CaptureCamera.main.rawValue
     @AppStorage(PanoramaOptions.holdKey) private var hold = true
@@ -396,6 +473,13 @@ struct PhotoModeView: View {
     @State private var model = PhotoModel()
     @State private var seconds: Double?
     @State private var iso: Float?
+
+    /// A shutter longer than one frame may be: a long exposure, which is neither a bracket nor a burst.
+    private var long: Bool { seconds.map { $0 > model.longestFrame * 1.01 } == true }
+
+    /// What the shutter takes in a photo's place: a bracket (HDR lit) or a burst, with neither a panorama nor a long
+    /// exposure.
+    private var series: Shot.Series? { panoramaOn || long ? nil : Shot.Series(rawValue: seriesChoice) }
 
     var body: some View {
         VStack(spacing: 12) {
@@ -418,14 +502,27 @@ struct PhotoModeView: View {
                         .accessibilityLabel("Take frames by themselves")
                         .accessibilityIdentifier("photo.panorama.auto")
                 } else {
-                    chip("Three cameras", on: threeCameras) { threeCameras.toggle() }
+                    // A bracket or a burst is the main camera's alone: these two are out while one is lit.
+                    chip("Three cameras", on: threeCameras && series == nil) { threeCameras.toggle() }
                         .accessibilityIdentifier("photo.threeCameras")
-                    chip("Depth", on: depth) { depth.toggle() }
+                        .disabled(series != nil)
+                    chip("Depth", on: depth && series == nil) { depth.toggle() }
                         .accessibilityIdentifier("photo.depth")
+                        .disabled(series != nil)
                 }
             }
-            ExposureControls(seconds: $seconds, iso: $iso, longestFrame: model.longestFrame, isoRange: model.isoRange)
-                .disabled(model.state == .exposing)
+            ExposureControls(seconds: $seconds, iso: $iso, longestFrame: model.longestFrame, isoRange: model.isoRange) {
+                if !panoramaOn {
+                    // One of the two at most; the lit one tapped again, a photo as before. Not with a long exposure.
+                    seriesChip("HDR", .bracket)
+                        .accessibilityLabel("HDR, a bracket of \(Bracketing.steps.count) photos")
+                        .accessibilityIdentifier("photo.hdr")
+                    seriesChip("Burst", .burst)
+                        .accessibilityLabel("Burst of \(Bracketing.burstFrames) photos")
+                        .accessibilityIdentifier("photo.burst")
+                }
+            }
+            .disabled(model.state == .exposing || model.state == .taking)
             if panoramaOn { lenses }
             picture
             if panoramaOn {
@@ -433,6 +530,10 @@ struct PhotoModeView: View {
             } else {
                 VStack(spacing: 4) {
                     Text(model.summary).font(.footnote).foregroundStyle(Color.fg2)
+                    if let series {
+                        Text(Self.says(series)).font(.caption).foregroundStyle(Color.muted)
+                            .accessibilityIdentifier("photo.series.note")
+                    }
                     ForEach(model.notes, id: \.self) { Text($0).font(.caption).foregroundStyle(Color.muted) }
                     if let problem = model.problem { Text(problem).font(.caption).foregroundStyle(Color.danger) }
                 }
@@ -466,7 +567,11 @@ struct PhotoModeView: View {
         .onChange(of: model.panorama.looking) {
             if panoramaOn, auto, model.state == .ready, model.panorama.shouldTakeByItself { model.panoramaShutter(hold: hold) }
         }
-        .onChange(of: seconds) { model.expose(seconds: seconds, iso: iso) }
+        .onChange(of: seconds) {
+            // A long exposure chosen: neither a bracket nor a burst any more.
+            if long { seriesChoice = "" }
+            model.expose(seconds: seconds, iso: iso)
+        }
         .onChange(of: iso) { model.expose(seconds: seconds, iso: iso) }
         .onChange(of: scenePhase) {
             if scenePhase == .background { model.stop() }
@@ -482,6 +587,24 @@ struct PhotoModeView: View {
     private func restart() {
         model.stop()
         start()
+    }
+
+    /// HDR or Burst: lit, the shutter takes that series; tapped again, a photo as before.
+    private func seriesChip(_ title: String, _ kind: Shot.Series) -> some View {
+        chip(title, on: series == kind) { seriesChoice = seriesChoice == kind.rawValue ? "" : kind.rawValue }
+            .fixedSize()
+            .disabled(long)
+    }
+
+    /// What a series is, under the picture.
+    private static func says(_ series: Shot.Series) -> String {
+        switch series {
+        case .bracket:
+            let apart = Bracketing.steps.map(abs).max() ?? 0
+            return "HDR: \(Bracketing.steps.count) photos \(String(format: "%g", apart)) stops apart, merged into one. The main camera alone."
+        case .burst:
+            return "Burst: \(Bracketing.burstFrames) photos of one exposure, merged for less grain. The main camera alone."
+        }
     }
 
     /// The panorama's lens: one of the three, the main one unless another is lit (a tap again goes back to it).
@@ -533,9 +656,18 @@ struct PhotoModeView: View {
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("photo.merging")
         } else if let last = model.last, last.mergeable, model.panorama.isEmpty {
-            Button(last.kind == .panorama ? "Merge the panorama" : "Merge the three cameras") { model.merge() }
+            Button(Self.mergeTitle(last.kind)) { model.merge() }
                 .buttonStyle(ControlButtonStyle(tone: .panel, pressed: false, chip: true))
                 .accessibilityIdentifier("photo.merge")
+        }
+    }
+
+    private static func mergeTitle(_ kind: PhotoModel.LastShot.Kind) -> String {
+        switch kind {
+        case .panorama: "Merge the panorama"
+        case .bracket: "Merge the bracket"
+        case .burst: "Merge the burst"
+        case .cameras, .single: "Merge the three cameras"
         }
     }
 
@@ -578,7 +710,21 @@ struct PhotoModeView: View {
             switch model.state {
             case .starting: ProgressView("Starting the camera…").tint(Color.fg).foregroundStyle(Color.fg)
             case .failed(let why): Text(why).font(.subheadline).foregroundStyle(Color.danger).multilineTextAlignment(.center).padding(16)
-            case .taking: ProgressView().tint(Color.fg)
+            case .taking:
+                if model.seriesOf > 0 {
+                    // A bracket or a burst: the frames so far, then those written.
+                    VStack {
+                        Spacer()
+                        Text("\(model.seriesTaken) of \(model.seriesOf) frames"
+                             + (model.seriesTaken >= model.seriesOf ? ", \(model.seriesWritten) saved" : ""))
+                            .font(.footnote.monospacedDigit()).padding(.horizontal, 10).padding(.vertical, 4)
+                            .background(Color.ground.opacity(0.7), in: Capsule())
+                            .accessibilityIdentifier("photo.frames")
+                    }
+                    .padding(10)
+                } else {
+                    ProgressView().tint(Color.fg)
+                }
             case .exposing:
                 if let sum = model.stackPicture {
                     Image(uiImage: sum).resizable().scaledToFit().accessibilityLabel("The long exposure so far")
@@ -614,15 +760,19 @@ struct PhotoModeView: View {
             .accessibilityIdentifier("camera.shutter")
         } else {
             Button {
-                if panoramaOn { model.panoramaShutter(hold: hold) } else { model.shutter(threeCameras: threeCameras, depth: depth) }
+                if panoramaOn {
+                    model.panoramaShutter(hold: hold)
+                } else {
+                    model.shutter(threeCameras: threeCameras, depth: depth, series: series)
+                }
             } label: {
                 Circle().fill(Color.fg).frame(width: 64, height: 64)
                     .overlay(Circle().stroke(Color.fg, lineWidth: 3).padding(-6))
                     .opacity(model.state == .ready && !model.panorama.taking ? 1 : 0.4)
             }
             .disabled(model.state != .ready || model.panorama.taking || model.merging != nil)
-            .accessibilityLabel(panoramaOn ? "Take a panorama's frame"
-                                : seconds.map { $0 > model.longestFrame * 1.01 } == true ? "Take a long exposure" : "Take a photo")
+            .accessibilityLabel(panoramaOn ? "Take a panorama's frame" : long ? "Take a long exposure"
+                                : series == .bracket ? "Take an HDR bracket" : series == .burst ? "Take a burst" : "Take a photo")
             .accessibilityIdentifier("camera.shutter")
         }
     }

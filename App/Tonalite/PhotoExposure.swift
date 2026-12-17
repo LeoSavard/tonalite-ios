@@ -4,7 +4,8 @@
 // ISO, each opening its row of values, as Final Cut Camera's two-tap menus do; a value tapped again is the camera's
 // own again (no Auto chip). A shutter alone keeps the brightness the camera had by its ISO, an ISO alone by the
 // shutter. A shutter longer than one frame may be is a long exposure: its frames are added while the picture shows the
-// sum growing brighter, and the shutter button stops it short.
+// sum growing brighter, and the shutter button stops it short. The row's far end is the screen's: photo mode puts
+// HDR and Burst there (on a second row where the first has no room).
 
 import SwiftUI
 
@@ -21,29 +22,35 @@ enum HandExposure {
     static func label(iso: Float) -> String { "\(Int(iso))" }
 }
 
-/// The two chips and, when one is open, its values.
-struct ExposureControls: View {
+/// The two chips and, when one is open, its values; `trailing` at the row's far end.
+struct ExposureControls<Trailing: View>: View {
     @Binding var seconds: Double?
     @Binding var iso: Float?
     /// The longest one frame may be: longer shutters are long exposures (marked so).
     let longestFrame: Double
     let isoRange: ClosedRange<Float>
-    @State private var open: Menu?
-
-    enum Menu { case shutter, iso }
+    @ViewBuilder var trailing: () -> Trailing
+    @State private var open: ExposureMenu?
 
     var body: some View {
         VStack(spacing: 8) {
-            HStack(spacing: 8) {
-                chip("Shutter " + (seconds.map { HandExposure.label(seconds: $0) } ?? "auto"), on: open == .shutter || seconds != nil) {
-                    open = open == .shutter ? nil : .shutter
+            // One row where it fits; else the screen's chips on a row of their own.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    own
+                    Spacer(minLength: 0)
+                    trailing()
                 }
-                .accessibilityIdentifier("photo.shutterSpeed")
-                chip("ISO " + (iso.map { HandExposure.label(iso: $0) } ?? "auto"), on: open == .iso || iso != nil) {
-                    open = open == .iso ? nil : .iso
+                VStack(spacing: 8) {
+                    HStack(spacing: 8) {
+                        own
+                        Spacer(minLength: 0)
+                    }
+                    HStack(spacing: 8) {
+                        Spacer(minLength: 0)
+                        trailing()
+                    }
                 }
-                .accessibilityIdentifier("photo.iso")
-                Spacer(minLength: 0)
             }
             switch open {
             case .shutter:
@@ -69,6 +76,18 @@ struct ExposureControls: View {
         }
     }
 
+    /// Shutter and ISO, each opening its values.
+    @ViewBuilder private var own: some View {
+        chip("Shutter " + (seconds.map { HandExposure.label(seconds: $0) } ?? "auto"), on: open == .shutter || seconds != nil) {
+            open = open == .shutter ? nil : .shutter
+        }
+        .accessibilityIdentifier("photo.shutterSpeed")
+        chip("ISO " + (iso.map { HandExposure.label(iso: $0) } ?? "auto"), on: open == .iso || iso != nil) {
+            open = open == .iso ? nil : .iso
+        }
+        .accessibilityIdentifier("photo.iso")
+    }
+
     private func values<V: Equatable & Hashable>(_ all: [V], chosen: V?, label: @escaping (V) -> String, id: @escaping (V) -> String,
                                                  pick: @escaping (V) -> Void) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -87,6 +106,9 @@ struct ExposureControls: View {
             .accessibilityAddTraits(on ? .isSelected : [])
     }
 }
+
+/// Which of the exposure's two menus is open.
+enum ExposureMenu { case shutter, iso }
 
 /// Whether a long exposure should stop: set on the main thread, read on the camera's.
 final class StopFlag: @unchecked Sendable {
