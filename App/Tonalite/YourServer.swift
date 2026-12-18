@@ -123,6 +123,8 @@ final class YourServer {
         // -TonaliteServer <address>` pairs the simulator as the Mac's own device, {"deviceId", "token"} from POST
         // /api/device/pair, with no pairing code to type. Never in a release.
         let defaults = UserDefaults.standard
+        // On a stand-in library (the stress test, Storage.swift): no server, whatever the simulator is paired with.
+        if defaults.string(forKey: "TonaliteLibrary") != nil { return }
         if let path = defaults.string(forKey: "TonaliteDevice"), let address = defaults.string(forKey: "TonaliteServer"),
            let server = URL(string: address), let data = FileManager.default.contents(atPath: path),
            let device = try? JSONDecoder().decode([String: String].self, from: data),

@@ -1,0 +1,156 @@
+// SPDX-License-Identifier: Apache-2.0
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+// The app launched on a stand-in library (StressLibrary.swift) for one test: every setting at its default, no server,
+// and a library the test may change as it likes. The test's teardown puts the app's settings back and removes the
+// library. The stress test (Stress.swift) launches the same way; the tests that walk the screens the walk doesn't reach
+// (ScreensCrawl.swift) and the regression tests (Regress.swift) use this.
+
+import XCTest
+
+@MainActor
+struct StandIn {
+    let app = XCUIApplication()
+    let library: URL
+
+    /// Where a debug build keeps the settings it had before a stand-in launch reset them (Storage.swift).
+    static var settingsKept: String { NSTemporaryDirectory() + "tonalite-stress-settings.plist" }
+
+    /// The app launched on a new library named `name`, with `arguments` after the stand-in's own; `recent` photos in
+    /// Photos' Recent.
+    init(_ test: XCTestCase, _ name: String, arguments: [String] = [], recent: Int = 0, timeline: Bool = true) throws {
+        let library = try StressLibrary.make(name, timeline: timeline, recent: recent)
+        self.library = library
+        let app = app
+        test.addTeardownBlock { @MainActor in
+            XCUIDevice.shared.orientation = .portrait
+            app.terminate()
+            Self.settingsBack(app)
+            try? FileManager.default.removeItem(at: library)
+        }
+        app.launchArguments = ["-TonaliteLibrary", library.path, "-TonaliteSettingsKept", Self.settingsKept] + arguments
+        app.launch()
+    }
+
+    /// The app launched once more to put its settings back, then stopped.
+    static func settingsBack(_ app: XCUIApplication) {
+        app.launchArguments = ["-TonaliteSettingsBack", settingsKept]
+        app.launch()
+        _ = app.wait(for: .runningForeground, timeout: 20)
+        app.terminate()
+    }
+
+    /// Any element by its identifier.
+    func element(_ id: String) -> XCUIElement { app.descendants(matching: .any)[id].firstMatch }
+
+    /// `id` tapped once it is there; false where it never came.
+    @discardableResult
+    func tap(_ id: String, within seconds: Double = 8) -> Bool {
+        let e = element(id)
+        guard e.waitForExistence(timeout: seconds) else { return false }
+        e.tap()
+        return true
+    }
+
+    func pause(_ seconds: Double) { RunLoop.current.run(until: Date().addingTimeInterval(seconds)) }
+
+    /// From Home to the Videos page.
+    func openVideos() -> Bool {
+        tap("home.videos", within: 40) && element("videos.newTimeline").waitForExistence(timeout: 20)
+    }
+
+    /// From Home to the stand-in timeline's page.
+    func openTimeline() -> Bool {
+        openVideos() && tap("videos.timeline.0", within: 10) && element("video.timeline").waitForExistence(timeout: 20)
+    }
+
+    /// The timeline's clips, overlays or sounds on the page: how many of `video.item.`, `video.overlay.` or `video.sound.`.
+    func count(_ prefix: String) -> Int {
+        app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", prefix)).count
+    }
+
+    /// "Playhead at 0:03.20 of 0:14.00" read: where the playhead is and how long the timeline is, in seconds.
+    func clock() -> (at: Double, length: Double)? {
+        let clocks = element("video.time").label.split(separator: " ").compactMap { Monkey.seconds(String($0)) }
+        return clocks.count == 2 ? (clocks[0], clocks[1]) : nil
+    }
+
+    /// A screenshot kept with the test's results.
+    func keep(_ test: XCTestCase, _ name: String) {
+        let a = XCTAttachment(screenshot: app.screenshot())
+        a.name = name
+        a.lifetime = .keepAlways
+        test.add(a)
+    }
+
+    /// `element` scrolled to in a form or a page; false where it isn't there.
+    func reach(_ element: XCUIElement) -> Bool {
+        for _ in 0..<8 where !(element.exists && element.isHittable) { app.swipeUp(velocity: .slow) }
+        return element.exists && element.isHittable
+    }
+
+    /// The choice of the picker `id` whose label begins with `choice`; with nil, the last choice offered.
+    func choose(_ id: String, _ choice: String?) {
+        let picker = app.buttons[id].firstMatch
+        guard reach(picker) else { return XCTFail("no \(id)") }
+        let before = Set(app.buttons.allElementsBoundByIndex.map(\.label))
+        picker.tap()
+        pause(0.6)
+        let offered: XCUIElement?
+        if let choice {
+            offered = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", choice)).allElementsBoundByIndex.last { $0.isHittable }
+        } else {
+            // The menu's own buttons: those that weren't there before.
+            offered = app.buttons.allElementsBoundByIndex.last { !before.contains($0.label) && $0.isHittable }
+        }
+        guard let offered else {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.06)).tap()
+            return XCTFail("\(id) doesn't offer \(choice.map { "“\($0)”" } ?? "anything")")
+        }
+        offered.tap()
+        pause(0.6)
+    }
+
+    /// iOS's own picker (Photos', Files'), left by its Cancel.
+    func cancelPicker() -> Bool {
+        let cancel = app.buttons["Cancel"].firstMatch
+        guard cancel.waitForExistence(timeout: 20) else { return false }
+        pause(1)
+        cancel.tap()
+        return cancel.waitForNonExistence(timeout: 10)
+    }
+
+    /// The open timeline made small and SDR in its settings (1280 on its long edge, Rec. 709, H.264): what a
+    /// simulator can export in a moment.
+    func smallAndSDR() -> Bool {
+        guard tap("video.settings"), element("timeline.done").waitForExistence(timeout: 5) else { return false }
+        choose("timeline.longEdge", "1280")
+        choose("timeline.colour", "Rec. 709")
+        choose("timeline.videoCodec", "H.264")
+        return tap("timeline.done") && element("timeline.done").waitForNonExistence(timeout: 5)
+    }
+
+    /// After Export was pressed: waits until the export is over (five minutes at most). What an alert said, where one
+    /// came (it is closed); nil where the export ended with none.
+    func exportEnds() -> String? {
+        let export = app.buttons["video.export"].firstMatch
+        let end = Date().addingTimeInterval(300)
+        // It begins: Export gives its place to the progress.
+        _ = export.waitForNonExistence(timeout: 15)
+        while Date() < end {
+            if app.alerts.count > 0 {
+                let said = app.alerts.staticTexts.allElementsBoundByIndex.map(\.label).joined(separator: " / ")
+                app.alerts.buttons.firstMatch.tap()
+                pause(0.5)
+                return said.isEmpty ? "an alert" : said
+            }
+            if export.exists { return nil }
+            pause(1)
+        }
+        return "the export didn't end in five minutes"
+    }
+
+    /// The text field with the keyboard's attention emptied, then `text` typed into it.
+    func retype(_ text: String) {
+        app.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 60) + text)
+    }
+}

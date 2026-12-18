@@ -89,8 +89,17 @@ final class VideoModel {
             if undoStack.count > 100 { undoStack.removeFirst() }
             redoStack.removeAll()
         }
-        kept = project
+        keep()
+    }
+
+    /// Kept in the library, and this copy stamped as the library's now is. The page takes a library's timeline that
+    /// differs from its own for a change come in from another device (`adoptFromServer`), and every save differed, by
+    /// its stamp: so each change made here was shown twice and let the box's choice go, which a tap alone should
+    /// (the stress test's reading, 2026-12-17; Regress.testTheBoxStaysAfterAMove).
+    private func keep() {
         library.save(project)
+        if let saved = library.project(project.id) { project.updated = saved.updated }
+        kept = project
     }
 
     // MARK: The timeline's history (the photo editor's tree, VideoLibrary's versions)
@@ -99,7 +108,7 @@ final class VideoModel {
     func openVersion(_ node: String) {
         guard let p = library.checkoutVersion(project.id, node: node) else { return }
         project = p
-        selection = nil
+        chooseNothing()
         save()
         showSoon()
     }
@@ -107,7 +116,7 @@ final class VideoModel {
     func deleteVersions(after node: String) {
         guard let p = library.deleteVersions(after: node, of: project.id) else { return }
         project = p
-        selection = nil
+        chooseNothing()
         save()
         showSoon()
     }
@@ -129,10 +138,18 @@ final class VideoModel {
 
     private func restore(_ p: Project) {
         project = p
-        kept = p
-        selection = nil
-        library.save(p)
+        chooseNothing()
+        keep()
         showSoon()
+    }
+
+    /// Nothing chosen, by a tap or by a box: the timeline has become another (Undo, Redo, a version opened), and what
+    /// was chosen is known by its place in lists that have changed. A box's choice kept through Redo has the bin
+    /// remove clips nobody chose, and stops the app where a place is past its list's end (the stress test's reading,
+    /// 2026-12-17; Regress.testTheBoxAfterRedo).
+    private func chooseNothing() {
+        selection = nil
+        chosen = []
     }
 
     func rename(_ name: String) {
@@ -501,7 +518,8 @@ final class VideoModel {
             }
         }.min() ?? 0
         let dt = max(seconds, -earliest)
-        let keep = chosen
+        // Only what is still there.
+        let keep = chosen.filter { span($0) != nil }
         let overlays = keep.compactMap { if case .overlay(let k) = $0 { k } else { nil } }
             .sorted { lanes > 0 ? project.overlays[$0].lane > project.overlays[$1].lane : project.overlays[$0].lane < project.overlays[$1].lane }
         let ids = overlays.map { project.overlays[$0].id }
@@ -568,7 +586,7 @@ final class VideoModel {
         if !chosen.isEmpty {
             // From the last of each list, so the indices left stay right.
             for case .item(let i) in chosen.sorted(by: Self.later) { project.remove(at: i) }
-            for case .overlay(let k) in chosen.sorted(by: Self.later) { project.overlays.remove(at: k) }
+            for case .overlay(let k) in chosen.sorted(by: Self.later) where project.overlays.indices.contains(k) { project.overlays.remove(at: k) }
             for case .sound(let j) in chosen.sorted(by: Self.later) { project.removeSound(j) }
             project.compactLanes()
             chosen = []
@@ -811,6 +829,10 @@ final class VideoModel {
     }
 
     func export() async {
+        // One at a time: Export pressed twice before the first press showed began two exports of the same film,
+        // each writing over the other's file (the stress test, 2026-12-17; Regress.testExportPressedTwice).
+        guard exporting == nil else { return }
+        exporting = 0
         do {
             try project.validate(durations: library.durations)
             await library.provideGradeFiles(project)
@@ -820,8 +842,8 @@ final class VideoModel {
             f.dateFormat = "yyyyMMdd-HHmmss"
             let name = FootagePathName.cleaned(project.name) + "-" + f.string(from: Date()) + ".mov"
             let out = exportsFolder.appendingPathComponent(name)
-            exporting = 0
-            try await s.export(to: out, project: project) { p in Task { @MainActor in self.exporting = p } }
+            // Progress that comes in after the end is let go: it would leave the page saying it exports still.
+            try await s.export(to: out, project: project) { p in Task { @MainActor in if self.exporting != nil { self.exporting = p } } }
             exporting = nil
             loadExports()
         } catch {

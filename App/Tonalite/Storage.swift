@@ -23,8 +23,23 @@ final class Storage: @unchecked Sendable {
     private var chosen = false
     private static let bookmarkKey = "storage.drive"
 
+    /// The app's Documents. A debug build launched with `-TonaliteLibrary <folder>` keeps its videos' library (the takes,
+    /// videos, pictures, exports, timelines and clips' edits) in that folder of the Mac's instead: a library the stress
+    /// test makes for each run and may do anything to (App/TonaliteCrawl/Stress.swift; docs/TESTING.md). Such a run
+    /// starts from every setting's default and never has a server (`StandInLibrary`). Never in a release.
+    static let documents: URL = {
+        #if DEBUG
+        if let path = UserDefaults.standard.string(forKey: "TonaliteLibrary") {
+            let url = URL(fileURLWithPath: path, isDirectory: true)
+            try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+            return url
+        }
+        #endif
+        return FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+    }()
+
     private init() {
-        phone = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        phone = Self.documents
         refresh()
     }
 
@@ -183,3 +198,33 @@ final class Storage: @unchecked Sendable {
         return "New takes, videos, pictures and exports go to this iPhone."
     }
 }
+
+#if DEBUG
+/// What goes with a stand-in library (`-TonaliteLibrary`, above), so that a stress run is the same whatever the
+/// simulator was set to, and leaves it as it was: every setting starts from its default, the settings as they were kept
+/// in the file `-TonaliteSettingsKept <file>` names (written once, when it isn't there yet); a launch with
+/// `-TonaliteSettingsBack <file>` puts them back and removes the file. With the settings goes the pairing: a stress run
+/// never talks to a server (YourServer.swift reads none).
+enum StandInLibrary {
+    /// The app was launched on a stand-in library.
+    static let on = UserDefaults.standard.string(forKey: "TonaliteLibrary") != nil
+
+    /// Before anything reads a setting (TonaliteApp's first property).
+    static func begin() {
+        let defaults = UserDefaults.standard
+        guard let id = Bundle.main.bundleIdentifier else { return }
+        if let back = defaults.string(forKey: "TonaliteSettingsBack") {
+            guard let kept = NSDictionary(contentsOfFile: back) as? [String: Any] else { return }
+            defaults.setPersistentDomain(kept, forName: id)
+            try? FileManager.default.removeItem(atPath: back)
+            return
+        }
+        guard on, let keep = defaults.string(forKey: "TonaliteSettingsKept") else { return }
+        if !FileManager.default.fileExists(atPath: keep) {
+            let now = (defaults.persistentDomain(forName: id) ?? [:]) as NSDictionary
+            guard now.write(toFile: keep, atomically: true) else { return }
+        }
+        defaults.removePersistentDomain(forName: id)
+    }
+}
+#endif

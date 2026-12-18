@@ -114,6 +114,10 @@ extension PhotoLibrary {
     /// app when Photos runs it on that queue. So the change travels as a value, and its block is written here,
     /// outside any actor.
     private nonisolated static func perform(_ change: Change) async throws {
+        #if DEBUG
+        // A stress run (the app's `-TonaliteLibrary`, Storage.swift) presses anything: it never writes into Photos.
+        if UserDefaults.standard.string(forKey: "TonaliteLibrary") != nil { throw CocoaError(.userCancelled) }
+        #endif
         try await PHPhotoLibrary.shared().performChanges {
             switch change {
             case .edit(let asset, let output): PHAssetChangeRequest(for: asset).contentEditingOutput = output

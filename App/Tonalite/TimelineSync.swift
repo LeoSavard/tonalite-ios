@@ -87,7 +87,7 @@ final class TimelineSync {
     struct CachedKey: Codable { var size: Int64; var modified: Double; var key: String }
 
     private init() {
-        let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let documents = Storage.documents
         file = documents.appendingPathComponent("Projects/sync.json")
         keysFile = documents.appendingPathComponent("Clips/content-keys.json")
         links = (try? JSONDecoder().decode([String: Link].self, from: Data(contentsOf: file))) ?? [:]
