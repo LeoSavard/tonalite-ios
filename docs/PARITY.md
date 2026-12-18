@@ -177,4 +177,11 @@ folder.
   phone." So: Vision's subject (and an iPhone photo's own sky, skin and hair) made without asking, Subject offered
   only where one was found; with a paired server, its masks for the phone's own photos (helper mode's claims, uploads
   and masks, tonality-editor DEVICES.md step 2; asked of the server, docs/PEER.md P-8). Not built yet.
+  The owner, the same day, on how they arrive: the photo is known to the server by its SHA-1 and uploaded only where
+  the server doesn't have it (the claim, as earlier builds did); "the server then provides a mask or depth map over the
+  full picture that the phone then applies to a new history branch that starts at the original photo, then applies the
+  masks, then everything else that has been applied after that when the mask was requested." So History gains a branch
+  from the original: a step for the server's masks, then the steps of the version open when they were asked for, each
+  made again after it; the branch it was asked from stays as it was, with the phone's own masks. A version therefore
+  records whose masks it uses.
 - **Still open from the video plans:** an SDR clip in an HLG render, and the HDR shoulder (VIDEO.md, "Open questions").
