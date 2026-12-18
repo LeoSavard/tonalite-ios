@@ -438,10 +438,10 @@ final class VideoModel {
         committed()
     }
 
-    /// The chosen one's speed (a storyline clip's; nil for another) and fades.
+    /// The chosen one's speed (a clip's, in the storyline or on a lane; nil for another: a picture has none) and fades.
     var chosenTiming: (speed: Double?, fadeIn: Double, fadeOut: Double)? {
         switch selection {
-        case .item(let i): project.items[safe: i].map { ($0.speed, $0.fadeIn, $0.fadeOut) }
+        case .item(let i): project.items[safe: i].map { ($0.kind == .video ? $0.speed : nil, $0.fadeIn, $0.fadeOut) }
         case .sound(let j): project.sounds[safe: j].map { (nil, $0.fadeIn, $0.fadeOut) }
         case .overlay(let k): project.overlays[safe: k].map { ($0.kind == .video ? $0.speed : nil, $0.fadeIn, $0.fadeOut) }
         case nil: nil
@@ -493,25 +493,11 @@ final class VideoModel {
     /// Those the box chose moved together: the overlays and sounds by `seconds` (the overlays up or down `lanes`
     /// too), as far as the earliest can go; the storyline's clips keep their order.
     func moveChosen(by seconds: Double, lanes: Int) {
-        let earliest = chosen.compactMap { s -> Double? in
-            switch s {
-            case .overlay(let k): project.overlays[safe: k]?.atS
-            case .sound(let j): project.sounds[safe: j]?.atS
-            case .item: nil
-            }
-        }.min() ?? 0
-        let dt = max(seconds, -earliest)
-        let keep = chosen
-        let overlays = keep.compactMap { if case .overlay(let k) = $0 { k } else { nil } }
-            .sorted { lanes > 0 ? project.overlays[$0].lane > project.overlays[$1].lane : project.overlays[$0].lane < project.overlays[$1].lane }
-        let ids = overlays.map { project.overlays[$0].id }
-        for id in ids {
-            guard let k = project.overlays.firstIndex(where: { $0.id == id }) else { continue }
-            project.moveOverlay(k, to: project.overlays[k].atS + dt, lane: project.overlays[k].lane + lanes)
-        }
-        for case .sound(let j) in keep { project.moveSound(j, to: project.sounds[j].atS + dt) }
-        chosen = Set(ids.compactMap { id in project.overlays.firstIndex { $0.id == id }.map(Selection.overlay) })
-            .union(keep.filter { if case .overlay = $0 { false } else { true } })
+        // All at once (Cut's `moveTogether`): moved one at a time, the lanes closing up after each, two overlays one
+        // over the other changed places (found by the timeline's fuzz test, 2026-12-17). Each keeps its index.
+        project.moveTogether(overlays: chosen.compactMap { if case .overlay(let k) = $0 { k } else { nil } },
+                             sounds: chosen.compactMap { if case .sound(let j) = $0 { j } else { nil } },
+                             by: seconds, lanes: lanes)
         committed()
     }
 
@@ -560,6 +546,12 @@ final class VideoModel {
     /// The chosen storyline clip's sound is apart.
     var selectionSoundApart: Bool {
         if case .item(let i) = selection { return project.items[safe: i]?.soundApart == true }
+        return false
+    }
+
+    /// The chosen one has a sound to separate or bring back: a storyline clip, not a picture.
+    var selectionHasSound: Bool {
+        if case .item(let i) = selection { return project.items[safe: i]?.kind == .video }
         return false
     }
 
@@ -1202,7 +1194,7 @@ struct VideoEditorView: View {
                     .frame(width: Metrics.control, height: Metrics.control)
             }
             .buttonStyle(ControlButtonStyle(pressed: model.selectionSoundApart))
-            .disabled({ if case .item = model.selection { return false }; return true }())
+            .disabled(!model.selectionHasSound)
             .accessibilityLabel(model.selectionSoundApart ? "Bring the clip's sound back" : "Separate the clip's sound")
             .accessibilityHint(model.selectionSoundApart
                                ? "Under its picture again; its sound apart goes"

@@ -790,9 +790,17 @@ struct TimelineTracks: View {
 
     // MARK: Trimming
 
+    /// A storyline picture's start bracket: a picture is cut from 0 whatever is trimmed (Cut's `Project.trim`), so the
+    /// bracket sets its length, counted back from its end.
+    private func pictureStart(_ target: Target, start: Bool) -> Int? {
+        guard start, case .item(let i) = target, model.project.items[safe: i]?.kind == .picture else { return nil }
+        return i
+    }
+
     /// The value a bracket sets: a storyline clip's in or out, a sound's start or end on the timeline.
     private func value(_ target: Target, start: Bool) -> Double {
         let p = model.project
+        if let i = pictureStart(target, start: start) { return -p.items[i].outS }
         switch target {
         case .item(let i): return p.items.indices.contains(i) ? (start ? p.items[i].inS : p.items[i].outS) : 0
         case .sound(let j): return p.sounds.indices.contains(j) ? (start ? p.sounds[j].atS : p.sounds[j].endS) : 0
@@ -801,6 +809,7 @@ struct TimelineTracks: View {
     }
 
     private func set(_ target: Target, start: Bool, to v: Double) {
+        if let i = pictureStart(target, start: start) { return model.trimItem(i, outS: -v) }
         switch target {
         case .item(let i): start ? model.trimItem(i, inS: v) : model.trimItem(i, outS: v)
         case .sound(let j): start ? model.trimSound(j, start: v) : model.trimSound(j, end: v)
@@ -889,11 +898,13 @@ struct TimelineTracks: View {
 
     /// What the bracket dragged sets, over the timeline.
     private func trimLabel(_ t: Trim) -> some View {
-        let v = value(t.target, start: t.start)
-        let what: String = switch t.target {
+        var v = value(t.target, start: t.start)
+        var what: String = switch t.target {
         case .item: t.start ? "In" : "Out"
         case .sound, .overlay: t.start ? "Starts at" : "Ends at"
         }
+        // A picture's start bracket sets how long it shows.
+        if pictureStart(t.target, start: t.start) != nil { (v, what) = (-v, "Shows for") }
         return Text("\(what) \(VideoModel.time(v))" + (fineZoom != nil ? " · fine" : ""))
             .font(.caption.monospacedDigit().weight(.semibold))
             .foregroundStyle(Color.black)
