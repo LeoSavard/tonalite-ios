@@ -359,6 +359,10 @@ final class TakesModel {
 
     /// A developed movie into the Photos library, as a video of its own.
     func saveToPhotos(_ film: URL) async {
+        #if DEBUG
+        // A stress run (Storage.swift's `StandInLibrary`) presses anything: it never writes into Photos.
+        if StandInLibrary.on { return notice = "Not saved to Photos: this is a stand-in library." }
+        #endif
         guard await PHPhotoLibrary.requestAuthorization(for: .addOnly) == .authorized else {
             notice = "Tonalité may not add to your library: Settings → Privacy → Photos."
             return

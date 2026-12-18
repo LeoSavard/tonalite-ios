@@ -82,7 +82,7 @@ final class VideoLibrary {
     private var thumbnails: [String: UIImage] = [:]
 
     private init() {
-        documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        documents = Storage.documents
         store = ProjectStore(folder: documents.appendingPathComponent("Projects", isDirectory: true))
         editStore = ClipEditStore(folder: documents.appendingPathComponent("Clips", isDirectory: true))
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -387,7 +387,7 @@ final class VideoLibrary {
     /// Each timeline's versions, by its id, read when first asked for (Documents/Projects/History/<id>.json).
     private var histories: [String: VersionTree<Project>] = [:]
     private var historyFolder: URL {
-        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("Projects/History", isDirectory: true)
+        Storage.documents.appendingPathComponent("Projects/History", isDirectory: true)
     }
     /// This run's editing session: its saves within minutes, of the same settings, are one step.
     private let historySession = String(UUID().uuidString.prefix(12))
@@ -657,9 +657,12 @@ struct ClipThumbnail: View {
         Color.raised
             .aspectRatio(16 / 9, contentMode: .fit)
             .overlay {
-                if let image { Image(uiImage: image).resizable().scaledToFill() }
+                // Cut to the box for a touch too, as Recent's tile is (PhotosPage.swift, `tile`): an upright clip's
+                // picture is far taller than its card.
+                if let image { Image(uiImage: image).resizable().scaledToFill().allowsHitTesting(false).accessibilityHidden(true) }
             }
             .clipped()
+            .contentShape(Rectangle())
             .task(id: clip.key) { image = await VideoLibrary.shared.thumbnail(clip) }
     }
 }

@@ -242,13 +242,16 @@ struct ServerTile: View {
             Color.raised
                 .aspectRatio(3 / 2, contentMode: .fit)
                 .overlay {
+                    // Cut to the box for a touch too, as Recent's tile is (PhotosPage.swift, `tile`).
                     if let image {
                         Image(uiImage: image).resizable().scaledToFill()
+                            .allowsHitTesting(false).accessibilityHidden(true)
                     } else {
                         Image(systemName: "photo").font(.title2).foregroundStyle(Color.fg2)
                     }
                 }
                 .clipped()
+                .contentShape(Rectangle())
             Text(name).font(.subheadline).foregroundStyle(Color.fg)
                 .lineLimit(1).truncationMode(.middle)
                 .padding(8)

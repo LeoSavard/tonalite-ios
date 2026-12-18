@@ -13,8 +13,32 @@ dev/crawl ~/copies/a.dng ~/copies/b.heic    # these photos (copies: the crawl ed
 dev/crawl --server http://127.0.0.1:8092    # and pair with a server, end to end
 ```
 
-The report, screenshots and the result bundle go to `~/.cache/tonalite-crawl/<time>/` (`TONALITE_CRAWL_OUT`). `TONALITE_CRAWL_ONLY="LutTool MaskTool/testModelMasks"` runs those tests alone, without the walk: for checking one tool after a change.
-It prints `report.md` and any crash logs of the app from the run, and exits 1 if there was a problem or a crash.
+The report, screenshots and the result bundle go to `~/.cache/tonalite-crawl/<time>-<simulator>/` (`TONALITE_CRAWL_OUT`; the simulator by the first eight characters of its identifier). `TONALITE_CRAWL_ONLY="LutTool MaskTool/testModelMasks"` runs those tests alone, without the walk: for checking one tool after a change.
+It prints `report.md`, the stress test's `stress.md` where there is one, each failed test with its message, and any crash logs of the app from the run, and exits 1 if there was a problem or a crash.
+
+Two crawls can run at once, each on its own simulator (2026-12-17, when two sessions shared the Mac):
+
+- `TONALITE_SIMULATOR` names the simulator. With one booted it is the default; with several, `dev/crawl` stops and
+  lists them rather than choose.
+- One crawl a simulator: a second on the same one stops at once (a lock, `~/.cache/tonalite-crawl/.lock-<simulator>`,
+  holding the first's process; one left by a crawl that was killed is replaced).
+- Each simulator builds in its own folder, `~/.cache/tonalite-ios-crawl-dd-<simulator>` (`TONALITE_DERIVED_DATA`), and
+  reports into its own. Only crash logs that name this simulator are counted.
+- A whole walk with all of a simulator's photos takes over an hour: give it one photo (a copy) for a whole walk.
+
+The stress test, the memory test, the screens' own walk and the regression tests (`Stress`, `Memory`,
+`ScreensCrawl`, `Regress` below; docs/TESTING.md, "The app's screens") are run through `dev/crawl` and are not part
+of the walk. They don't use the simulator's library: each launches the app on a folder made for the launch, every
+setting at its default and no server, and leaves the simulator's photos, settings and pairing as they were. They
+need no photos given to `dev/crawl`. What they measured and what failed is in `stress.md` and the folder `stress/`
+beside the report.
+
+```sh
+TONALITE_CRAWL_ONLY="Regress ScreensCrawl" dev/crawl                             # after a change to the screens
+TONALITE_CRAWL_ONLY=Stress dev/crawl                                             # six places, a seed from the clock
+TONALITE_STRESS_SEED=7 TONALITE_STRESS_ACTIONS=200 TONALITE_CRAWL_ONLY=Stress/testTimeline dev/crawl
+TONALITE_CRAWL_ONLY=Memory dev/crawl
+```
 
 ## What it is
 
@@ -34,6 +58,10 @@ audit.
 | `GlossaryPage` | The Glossary's first entry opened while WebKit starts, the screen looked at until its page has drawn: no white before it (the owner's report, 2026-12-08: a short bright flash). Before the fix every frame was white for the 6.6 s the page took; after it, none. |
 | `OwnerNotes` | The owner's notes from the iPhone (2026-12-08), each as the owner met it: a vertical swipe over the sliders scrolls the sheet and a sideways drag still moves one; fine mode ends at a touch elsewhere and at a second hold; the tone pad's X and Y take typing and Fine narrows the pad; View's split (its line drags) and the camera's rendering beside the edit, for a RAW; View's focus peaking on, off and on again, measured once, and Subject where Vision gives the photo a subject (2026-12-16); a version edited again branches in History; Home opens From Photos and From Files; left-handed on its side puts the tools on the left; Effects → B&W and film turns colour film on and off; black and white's film type, filter, developer and print, and grain, on a RAW. |
 | `SeriesCrawl` | Photo mode's HDR and Burst alone (docs/PHOTO-MODE.md, "Brackets and bursts"): the walk's steps for them, two to four minutes, for checking them after a change. It fails on a problem; what the audit found is in the log. |
+| `Stress` | The stress test (docs/TESTING.md, "The app's screens"): seeded random touches in each place of the app, on a library of its own, with checks every few of them. `TONALITE_STRESS_SEED`, `TONALITE_STRESS_ACTIONS`, `TONALITE_STRESS_HANG` and `TONALITE_STRESS_MEMORY_MB` are passed on to it. Not part of the walk: `TONALITE_CRAWL_ONLY=Stress`. |
+| `Memory` | Each screen opened and closed again and again, the app's footprint read after each closing; growth that doesn't stop fails (`TONALITE_STRESS_ROUNDS`, `TONALITE_STRESS_MB_A_ROUND`). `TONALITE_CRAWL_ONLY=Memory`. |
+| `ScreensCrawl` | The screens, sheets and menus the walk and the tests above don't reach, on a library of its own: the import menu's sources, the waiting area, the timeline's settings and History, an export and the exports list, the Videos page's names and menus, Settings' Library with a drive, the camera's settings, Photos' Recent, a clip's page. `TONALITE_CRAWL_ONLY=ScreensCrawl`. |
+| `Regress` | The bugs found on the screens, each as the fewest steps that show it; each fails on the app before its fix. `TONALITE_CRAWL_ONLY=Regress`. |
 | `Pairing` | With `--server`: a code from the server, the `tonalite://pair` link opened, confirmed; Settings → Your server ready; unpaired, and gone from the server's list. |
 
 ## The walk
@@ -92,7 +120,15 @@ The crawler finds controls by what VoiceOver reads and by accessibility identifi
 - give repeated controls an identifier of the form `kind.name`: `group.light`, `tab.curve`, `slider.Exposure`,
   `glossary.3`, `export.start`, `server.pair`;
 - keep a button's own modifiers on its label: `.opacity` on the button made it ignore taps (found by the crawler,
-  2026-12-07).
+  2026-12-07);
+- a picture that fills its box and is cut to it (`scaledToFill`, then `clipped`) is cut for the eye only: give the
+  picture `.allowsHitTesting(false)` and `.accessibilityHidden(true)`, and the box `.contentShape(Rectangle())`, or
+  it takes the touches of what is beside it and widens the frame VoiceOver draws (a panorama's tile in Recent,
+  found by `ScreensCrawl`, 2026-12-18).
+
+For a test: a lazy row or grid holds only the cards near the screen, so what a library holds is counted from its
+files, not from the row; and a menu held open can be all that the tree shows, the page under it gone until it
+closes.
 
 ## What it found first (2026-12-07)
 

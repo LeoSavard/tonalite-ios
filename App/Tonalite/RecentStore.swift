@@ -37,8 +37,12 @@ final class RecentStore {
     let sharedDirectory: URL?
 
     private init() {
-        let support = try? FileManager.default
+        var support = try? FileManager.default
             .url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+        #if DEBUG
+        // A stand-in library (Storage.swift) has a Recent of its own, in it: the simulator's own list is left alone.
+        if StandInLibrary.on { support = Storage.documents.appendingPathComponent(".support", isDirectory: true) }
+        #endif
         directory = support?.appendingPathComponent("Recent", isDirectory: true)
         sharedDirectory = support?.appendingPathComponent("Shared", isDirectory: true)
         if let directory {
@@ -47,6 +51,16 @@ final class RecentStore {
                 entries = (try? JSONDecoder().decode([Entry].self, from: data)) ?? []
             }
         }
+        #if DEBUG
+        // It begins with the photos of the library's "Recent photos" folder, each as though shared from another app.
+        if StandInLibrary.on, entries.isEmpty, let sharedDirectory {
+            let folder = Storage.documents.appendingPathComponent("Recent photos", isDirectory: true)
+            for name in ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).sorted() {
+                guard let kept = try? ReceivedFiles.receive(folder.appendingPathComponent(name), into: sharedDirectory) else { continue }
+                entries.append(Entry(key: kept.key, fileName: kept.fileName, openedAt: Date()))
+            }
+        }
+        #endif
     }
 
     func opened(_ key: String, fileName: String) {

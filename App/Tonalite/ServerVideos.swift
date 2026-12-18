@@ -644,13 +644,16 @@ struct ServerPoster: View {
     var body: some View {
         Color.raised
             .overlay {
+                // Cut to the box for a touch too, as Recent's tile is (PhotosPage.swift, `tile`).
                 if let image {
                     Image(uiImage: image).resizable().scaledToFill()
+                        .allowsHitTesting(false).accessibilityHidden(true)
                 } else {
                     Image(systemName: "film").foregroundStyle(Color.fg2)
                 }
             }
             .clipped()
+            .contentShape(Rectangle())
             .task(id: clipKey) {
                 if let had = Self.known[clipKey] { image = had; return }
                 guard let (server, token) = YourServer.shared.credentials,

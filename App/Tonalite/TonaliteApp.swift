@@ -17,6 +17,10 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 
 @main
 struct TonaliteApp: App {
+    #if DEBUG
+    // First, before a property below reads a setting: a stand-in library's settings (Storage.swift).
+    private let standIn: Void = StandInLibrary.begin()
+    #endif
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @Bindable private var server = YourServer.shared
     @Environment(\.scenePhase) private var phase
