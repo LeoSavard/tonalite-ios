@@ -383,13 +383,20 @@ final class ScreensCrawl: XCTestCase {
         s.tap("video.split")
         XCTAssertTrue(app.alerts["Can’t do that"].waitForExistence(timeout: 5), "a cut at a clip's first frame says nothing")
         app.alerts.buttons["OK"].firstMatch.tap()
-        // Played into the first clip, then cut: four clips. Undo: three. Redo: four.
+        // Played for a moment, then cut: four clips. Undo: three. Redo: four. The playhead has gone as far as the
+        // time between the two presses and no farther, however long the Mac took over them (3.8 s once, busy with
+        // another build, where 1.5 s was meant: so no fixed place is asked of it).
+        let began = Date()
         s.tap("video.play")
-        s.pause(1.5)
+        s.pause(1)
         s.tap("video.play")
+        let played = Date().timeIntervalSince(began)
         s.pause(0.5)
-        let at = s.clock()?.at ?? 0
-        XCTAssertTrue(at > 0.2 && at < 3.8, "the playhead after a second and a half of play: \(s.element("video.time").label)")
+        let at = s.clock()?.at ?? 0, length = s.clock()?.length ?? 0
+        XCTAssertTrue(at > 0.2 && at <= played + 0.3 && at < length,
+                      "the playhead after at most \(String(format: "%.1f", played)) s of play: \(s.element("video.time").label)")
+        s.pause(0.6)
+        XCTAssertEqual(s.clock()?.at ?? -1, at, accuracy: 0.011, "the playhead moves after Pause")
         s.tap("video.split")
         XCTAssertTrue(app.buttons["video.item.3"].waitForExistence(timeout: 5), "the cut made no fourth clip")
         XCTAssertTrue(undo.isEnabled, "Undo is off after a cut")

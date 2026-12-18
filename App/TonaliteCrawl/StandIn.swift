@@ -124,9 +124,14 @@ struct StandIn {
     func cancelPicker() -> Bool {
         let cancel = app.buttons["Cancel"].firstMatch
         guard cancel.waitForExistence(timeout: 20) else { return false }
-        pause(1)
-        cancel.tap()
-        return cancel.waitForNonExistence(timeout: 10)
+        // A tap while the picker is still coming up is lost (seen once, the Mac busy with another build): tapped
+        // again then, as a person would.
+        for _ in 0..<3 {
+            pause(1)
+            if cancel.exists, cancel.isHittable { cancel.tap() }
+            if cancel.waitForNonExistence(timeout: 6) { return true }
+        }
+        return false
     }
 
     /// The open timeline made small and SDR in its settings (1280 on its long edge, Rec. 709, H.264): what a
