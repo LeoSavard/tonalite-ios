@@ -846,6 +846,9 @@ final class Crawler {
             if e.elementType == .button, e.isEnabled, !e.identifier.hasPrefix("group."),
                // Nor a control's ⓘ: it opens the glossary over the sheet (crawled on its own page, GlossaryPage).
                !e.identifier.hasPrefix("tab."), !e.identifier.hasPrefix("info."),
+               // Nor a version's menu in History: it would stay open over the photo's controls (its choices are
+               // LookToolsCrawl's).
+               e.identifier != "version.menu",
                e.frame.minY > sheetTop, window.intersects(e.frame) {
                 let label = e.label
                 if !label.isEmpty, label.firstMatch(of: danger) == nil, !labels.contains(label) { labels.append(label) }
