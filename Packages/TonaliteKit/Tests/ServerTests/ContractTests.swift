@@ -87,15 +87,58 @@ private func text(_ value: JSONValue) throws -> String {
     #expect(try text(again) == text(sent), "a timeline read back from the server's form and sent again differs")
 }
 
-/// The server's examples of a timeline (`contract/server/timeline-*.json`, copied by `dev/peer --contract`) are read
-/// as the phone reads one from the server. None there yet is no failure: the server's half comes when it does.
-@Test func theServersTimelinesAreRead() throws {
-    let folder = contract.appendingPathComponent("server", isDirectory: true)
-    let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
-    for url in files where url.lastPathComponent.hasPrefix("timeline-") && url.pathExtension == "json" {
-        let value = try JSONDecoder().decode(JSONValue.self, from: Data(contentsOf: url))
-        #expect(throws: Never.self, "\(url.lastPathComponent) isn't read") {
-            _ = try ServerTimeline.local(value, id: "from-the-server") { key, _ in key }
+/// One of the server's examples (`contract/server/`, copied by `dev/peer --contract`); nil before it is there. What
+/// the server marks `"<varies>"` (ids, heads, times, the disk's room, the build's modules) is given a value of the
+/// kind its name takes.
+private func servers(_ name: String) throws -> JSONValue? {
+    let url = contract.appendingPathComponent("server/\(name)")
+    guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+    func filled(_ v: JSONValue, _ key: String) -> JSONValue {
+        switch v {
+        case .string("<varies>"):
+            switch key {
+            case "updated", "created", "free", "left": return .number(1_766_059_200_000)
+            case "modules": return .array([])
+            default: return .string("varies")
+            }
+        case .array(let a): return .array(a.map { filled($0, key) })
+        case .object(let o): return .object(Dictionary(uniqueKeysWithValues: o.map { ($0, filled($1, $0)) }))
+        default: return v
         }
     }
+    return filled(try JSONDecoder().decode(JSONValue.self, from: Data(contentsOf: url)), "")
+}
+
+private func read<T: Decodable>(_ type: T.Type, _ value: JSONValue) throws -> T {
+    try JSONDecoder().decode(type, from: JSONEncoder().encode(value))
+}
+
+/// The server's timelines are read as the phone reads one from the server: the one with every field it writes (the
+/// answer of a GET, the timeline under `timeline`), and a save's answer.
+@Test(arguments: ["timeline-everything.json", "timeline-save.json"])
+func theServersTimelinesAreRead(_ name: String) throws {
+    guard let value = try servers(name) else { return }
+    var timeline = value
+    if case .object(let top) = value, let inner = top["timeline"] { timeline = inner }
+    let p = try ServerTimeline.local(timeline, id: "from-the-server") { key, _ in key }
+    #expect(!p.items.isEmpty, "\(name) came back with no clips")
+}
+
+@Test func theServersMasksAnswerIsRead() throws {
+    guard let value = try servers("device-masks.json") else { return }
+    let set = try read(ServerMaskSet.self, value)
+    #expect(set.available && set.names.contains("subject") && set.names.contains("depth"))
+}
+
+@Test func theServersCapabilitiesAreRead() throws {
+    guard let value = try servers("capabilities.json") else { return }
+    _ = try read(Capabilities.self, value)
+}
+
+/// A grade the server saves leaves out fields whose value is 0 (tonality-editor docs/PEER.md, S-10): the phone reads
+/// an absent field of the server's form as 0, not as a new edit's default (a new edit's gamut mapping is 100).
+@Test func anAbsentFieldOfTheServersGradeIsZero() throws {
+    let edit = try JSONDecoder().decode(ServerEdit.self, from: Data(#"{"processVersion":\#(ServerEdit.processVersion)}"#.utf8))
+    let recipe = edit.recipe
+    #expect(recipe.gamutMap == 0 && recipe.saturation == 0 && recipe.vibrance == 0)
 }
