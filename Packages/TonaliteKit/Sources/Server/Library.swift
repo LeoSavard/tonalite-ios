@@ -8,6 +8,9 @@
 
 import ColorScience
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 /// The grant a device needs for library mode, as `Capabilities.device.grants` lists it.
 public let libraryGrant = "library"

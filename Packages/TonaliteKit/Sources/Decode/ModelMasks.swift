@@ -125,7 +125,6 @@ extension ImageDecoder {
         return ModelMask(width: width, height: height, values: bytes)
     }
 }
-#endif
 
 extension ModelMask {
     /// A server's mask, a greyscale PNG (any bit depth or colour type the server writes), read as eight-bit values at
@@ -160,3 +159,4 @@ extension ModelMask {
         self.init(width: w, height: h, values: values)
     }
 }
+#endif

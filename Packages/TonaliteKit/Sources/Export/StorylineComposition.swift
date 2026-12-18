@@ -123,7 +123,7 @@ public struct StorylineComposition {
         if !sounded { composition.removeTrack(audio) }
         var inputs: [AVMutableAudioMixInputParameters] = []
         if sounded, let parameters = Self.mix(levels, on: audio) { inputs.append(parameters) }
-        // The sounds apart, a track a lane, each at its clip's level, cut by the storyline's end.
+        // The sounds apart, a track a lane, each at its clip's level, whole (the timeline runs to the last of them).
         let lanes = project.soundLanes
         // The timeline runs from its first frame to its last, whatever holds it (the owner, 2026-12-17: a picture after
         // the storyline's end was cut away, and the timeline was the storyline's length): past the storyline, black.
@@ -168,7 +168,7 @@ public struct StorylineComposition {
             sounded = true
             if let parameters = Self.mix(trackLevels, on: track) { inputs.append(parameters) }
         }
-        // The overlays, a video track and a sound track a lane, each cut by the storyline's end.
+        // The overlays, a video track and a sound track a lane, each whole, past the storyline's end too.
         var over: [(range: CMTimeRange, lane: Int, layer: Layer)] = []
         var laneVideo: [Int: AVMutableCompositionTrack] = [:]
         var laneSound: [Int: (track: AVMutableCompositionTrack, levels: [Level])] = [:]
@@ -534,7 +534,6 @@ public struct StorylineComposition {
         progress(1)
     }
 }
-#endif
 
 /// A second of black, 16 × 16, written once to the temporary folder: what holds a composition open past its storyline.
 enum Filler {
@@ -573,3 +572,4 @@ enum Filler {
         return url
     }
 }
+#endif

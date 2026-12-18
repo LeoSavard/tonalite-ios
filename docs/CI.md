@@ -38,6 +38,14 @@ standard library and Foundation, no Apple-only frameworks, so the Beelink tests 
 its own `Matrix3`, not `simd_double3x3`. Modules that need Metal, Vision, Core ML or PhotoKit sit in their own
 targets, and only a Mac builds them.
 
+A file that needs an Apple framework is wrapped whole in `#if canImport(…)`, its last line the `#endif`: what is left
+after it is compiled on Linux, where its imports are not (2026-12-18: `Filler` after `StorylineComposition`'s, a PNG
+reader after `ModelMasks`', and `ProxyDecode` and `TitleRenderer` with no guard at all had kept the whole package
+from building there since 14 December, so the Beelink ran no test). A file that speaks HTTP imports
+`FoundationNetworking` where it can be imported. To run the Linux tests on a Mac as the Beelink does, with Docker
+(or Podman) and the official image: `docker run --rm --network=none -v "$PWD":/src:ro -v <a folder>:/build
+swift:6.3-noble bash -c 'cd /src && ./dev/test --build-path /build'`.
+
 A loop over a picture's rows on every core is `Parallel.each` (Still), not `DispatchQueue.concurrentPerform`: the
 closure Dispatch asks for may not capture a pointer, which is a warning on a Mac and an error on Linux (Swift 6.3.3;
 found 2026-12-17, when Still's and Stitch's loops stopped them compiling there).

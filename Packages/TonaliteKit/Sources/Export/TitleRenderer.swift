@@ -6,6 +6,7 @@
 // where it has one; drawn once for each look and frame size, then laid over the storyline by the compositor at its own
 // size (Transform's `natural`). White is the picture's white, reference white in an HDR timeline, as a photo's is.
 
+#if canImport(CoreText) && canImport(CoreImage)
 import CoreGraphics
 import CoreImage
 import CoreText
@@ -104,3 +105,4 @@ public final class TitleRenderer: @unchecked Sendable {
         return CIImage(cgImage: image)
     }
 }
+#endif
