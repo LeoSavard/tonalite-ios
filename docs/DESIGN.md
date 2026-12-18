@@ -133,7 +133,7 @@ only the files that import Capture see its.
    lens corrections stored in the file (built 2026-12-15: `Develop/Lens.swift`, `Lens.metal`; a DNG's own opcodes,
    not the server's Sony, Fujifilm and lensfun tables); retouch spots (built 2026-12-15: `Develop/Retouch.swift`,
    `Retouch.metal`), first of all the passes.
-7. **TestFlight**: signed builds from CI.
+7. **TestFlight**: signed builds from Xcode Cloud, on a tag alone (docs/TESTFLIGHT.md).
 
 What the server has that the phone has not yet, on all three sides, and the order to build it: docs/PARITY.md.
 

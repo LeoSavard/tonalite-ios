@@ -47,7 +47,9 @@ sheet for a download). The look follows Tonalité's style guide (its docs/STYLE.
 
 ## Releases
 
-- Release and TestFlight builds are built and signed by GitHub Actions on a release tag (`vX.Y.Z`), never on a
-  developer's Mac. GitHub Actions runs nothing else: everyday CI is on the owner's Linux machine (docs/CI.md).
+- Release and TestFlight builds are built and signed by Xcode Cloud on a release tag (`vX.Y.Z`) alone (the owner,
+  2026-12-18; docs/TESTFLIGHT.md), never on a developer's Mac. Each tag spends the owner's 25 hours a month: push
+  one only at the owner's word. GitHub Actions runs the tests on the same tag and nothing else: everyday CI is on
+  the owner's Linux machine (docs/CI.md).
 - Engine reference code stays plain Swift (no Apple-only frameworks) so it tests on Linux; see docs/CI.md.
 - Colour and tone are the owner's call by eye: build an A/B, propose photos, wait for the choice.

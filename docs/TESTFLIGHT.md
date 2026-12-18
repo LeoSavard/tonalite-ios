@@ -1,8 +1,7 @@
 # TestFlight builds
 
-*Tonalité for iPhone. Proposed 2026-12-18, when the owner joined the Apple Developer Program. Which service makes the
-signed build is the owner's choice and still open: this page describes Xcode Cloud, the recommended one; CLAUDE.md's
-rule names GitHub Actions until the owner says otherwise ("The other way", below).*
+*Tonalité for iPhone. Decided by the owner, 2026-12-18, on joining the Apple Developer Program: Xcode Cloud, started
+by tags only.*
 
 A TestFlight build is how the owner tries the app away from the Mac: a tag is pushed, Apple's servers build and sign
 it, and it appears in the TestFlight app on the phone some minutes later. The same build is the one that later goes to
@@ -61,9 +60,9 @@ the owner pastes the error, or keeps an App Store Connect API key on the Mac for
   for the app to come back where iOS gives the background no GPU).
 - **The Metal compiler is missing**: the script downloads it; its log says so.
 
-## The other way: GitHub Actions
+## Why not GitHub Actions
 
-Free without a monthly limit, since the repository is public, and Claude can read its logs and fix a failure alone.
-But the signing then needs an App Store Connect API key with administrator rights kept in the repository's secrets,
-and signing from a machine with no Apple Account signed in is the path Apple's own forums report trouble with. If the
-owner prefers it, the archive and upload steps join `.github/workflows/release.yml` instead, and `ci_scripts` goes.
+It would be free without a monthly limit, the repository being public, and Claude could read its logs. But the signing
+would need an App Store Connect API key with administrator rights kept in the repository's secrets, and signing from a
+machine with no Apple Account signed in is the path Apple's own forums report trouble with. Xcode Cloud keeps no key
+anywhere.
