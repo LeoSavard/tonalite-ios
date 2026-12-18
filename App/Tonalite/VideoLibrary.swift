@@ -431,6 +431,7 @@ final class VideoLibrary {
         p.id = id
         p.items = []
         p.sounds = []
+        p.overlays = []
         return p
     }
 

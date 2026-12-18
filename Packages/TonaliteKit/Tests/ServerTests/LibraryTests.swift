@@ -4,6 +4,9 @@
 // `get_edit`, `get_history`, `meta`; crates/api/src/folders.rs).
 
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 @testable import Server
 import Testing
 

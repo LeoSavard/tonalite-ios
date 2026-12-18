@@ -256,8 +256,17 @@ public final class FrameGrader: @unchecked Sendable {
     /// returned when the next frame's were made (2026-12-15, the owner's graded take; at playback speed they were).
     /// A pair a layer (`slot`: the storyline's 0, each overlay above it the next), at the size it is graded at.
     private var kept: [Int: (source: MTLTexture, out: MTLTexture)] = [:]
+    /// The frames composed so far, and the one each slot's textures were last used for. A slot no frame has used for
+    /// `idleFrames` gives its textures back: a stretch of many graded layers, once played, was paid for until the app
+    /// closed (eight layers' textures still held with one layer showing: the memory check, 2026-12-18). Not at once:
+    /// layers that come and go from one frame to the next would make theirs anew each time, which is what filled the
+    /// memory on 2026-12-15.
+    private var composed = 0
+    private var used: [Int: Int] = [:]
+    static let idleFrames = 30
 
     private func textures(_ w: Int, _ h: Int, slot: Int = 0) throws -> (source: MTLTexture, out: MTLTexture) {
+        used[slot] = composed
         if let k = kept[slot], k.source.width == w, k.source.height == h { return k }
         kept[slot] = nil
         developedFor[slot] = nil
@@ -339,6 +348,12 @@ public final class FrameGrader: @unchecked Sendable {
                 under = under.map { layer.composited(over: $0) } ?? layer
             }
             render(under ?? CIImage.empty(), to: buffer, colour: colour)
+        }
+        composed += 1
+        for (slot, last) in used where composed - last > Self.idleFrames {
+            kept[slot] = nil
+            developedFor[slot] = nil
+            used[slot] = nil
         }
     }
 

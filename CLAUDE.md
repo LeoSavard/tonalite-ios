@@ -21,6 +21,15 @@ sheet for a download). The look follows Tonalité's style guide (its docs/STYLE.
 - After a change to the screens, run `dev/crawl` (docs/CRAWL.md): it walks the app on a simulator and reports what
   fails. Give new controls a name VoiceOver reads and, when repeated, an identifier (`group.light`, `slider.Exposure`).
 
+## The server's side
+
+- Tonalité's server (LeoSavard/tonality-editor) is developed alongside, by other sessions. What it needs to know is
+  written in `docs/PEER.md`, not sent as a message; what it changed is read with `dev/peer` at the start of a session
+  and before work on anything the two share (docs/PEER.md, "The rule"). A message across machines only for what
+  blocks the work now or a decision of the owner's that must be acted on today.
+- What the phone sends the server has an example in `contract/phone/`, made by `ContractTests`: a change to that
+  JSON is written there again and noted in `docs/PEER.md`.
+
 ## Licensing — non-negotiable
 
 - The app is Apache-2.0. Every source file starts with `// SPDX-License-Identifier: Apache-2.0`.

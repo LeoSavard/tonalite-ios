@@ -18,7 +18,9 @@
 // (linear Rec. 2020, half floats) with its white stated, not camera-native RGB with the sensor's white at 1; it has
 // no clip flags, so saturation is read off its values, tap by tap; the sums are floats, the first pass's estimate
 // half floats, and what a pixel no frame measured falls back to is kept in the sums' own memory: 30 bytes a pixel
-// where the server's doubles take 72. Plain Swift, tested on Linux.
+// where the server's doubles take 72. And a burst (frames of one exposure) is tested against its reference frame
+// rather than against a first pass's mean (`anchor`): one pass, and where a thing moved the picture is the
+// reference's. Plain Swift, tested on Linux.
 
 import Foundation
 import Still
@@ -147,8 +149,10 @@ public enum HDR {
         }
 
         /// Add `f`. With `estimate` (a first pass's result, `estimate()`), samples further than `ghostSigma` from
-        /// it are dropped.
-        public mutating func add(_ f: Frame, estimate: [UInt16]? = nil) {
+        /// it are dropped. With `anchorNoise`, the estimate is one frame's own values instead (a burst's reference,
+        /// `HDR.anchor`), as noisy as that frame was (σ² = gain·v + read, in the estimate's units): its noise is
+        /// allowed for beside the sample's, and where it measured nothing (not a finite value) the sample is kept.
+        public mutating func add(_ f: Frame, estimate: [UInt16]? = nil, anchorNoise: (gain: Double, read: Double)? = nil) {
             precondition(estimate == nil || estimate!.count == w * h * 3, "an estimate of this size")
             let (w, h) = (w, h)
             let darkest = f.scale > fallbackScale
@@ -156,6 +160,8 @@ public enum HDR {
             let scale = Float(f.scale), gain = Float(f.gain), read = Float(f.read)
             let scale2 = scale * scale
             let sigma = Float(HDR.ghostSigma)
+            let anchored = anchorNoise != nil
+            let anchorGain = Float(anchorNoise?.gain ?? 0), anchorRead = Float(anchorNoise?.read ?? 0)
             let fromRef = f.fromRef
             var counts = [(Int, Int)](repeating: (0, 0), count: h)
             f.picture.rgb.withUnsafeBufferPointer { rgb in
@@ -187,9 +193,10 @@ public enum HDR {
                                             if let estimate {
                                                 let e = values[Int(estimate[i + c])]
                                                 // The estimate's own noise is small beside a single frame's; the
-                                                // sample's decides.
-                                                let allowed = sigma * max(scale2 * (gain * max(e, 0) / scale + read), 1e-12).squareRoot()
-                                                if abs(xc - e) > allowed {
+                                                // sample's decides. An anchor is a single frame: both count.
+                                                var allowed2 = scale2 * (gain * max(e, 0) / scale + read)
+                                                if anchored { allowed2 += anchorGain * max(e, 0) + anchorRead }
+                                                if abs(xc - e) > sigma * max(allowed2, 1e-12).squareRoot(), !(anchored && !e.isFinite) {
                                                     ghost = true
                                                     continue
                                                 }
@@ -273,6 +280,40 @@ public enum HDR {
                 }
             }
         }
+    }
+
+    /// A burst's reference frame as what the others are tested against (`Accum.add`'s `estimate`, with
+    /// `anchorNoise`): its own values in its radiance, half floats' bits, and infinity where it measured nothing (a
+    /// saturated pixel). The frame is not moved (its `fromRef` is the identity): it is the reference.
+    ///
+    /// Frames of one exposure are each as good a measurement as the others, and their mean, the first pass's
+    /// estimate, lies between what they saw wherever a thing moved: a thing in one frame of eight shifts it by an
+    /// eighth of the thing's contrast, which at a low ISO is already more than a frame's noise allows, and every
+    /// sample is dropped. Tested against one frame, what moved in another is left out whatever its contrast, and
+    /// where it is the reference's own, the reference keeps it: the picture is one moment's. (Hasinoff et al. 2016,
+    /// "Burst photography for high dynamic range and low-light imaging on mobile cameras", merge to a reference
+    /// frame for the same reason.)
+    public static func anchor(_ f: Frame) -> [UInt16] {
+        let (w, h) = (f.picture.w, f.picture.h)
+        var out = [UInt16](repeating: 0, count: w * h * 3)
+        let k = f.unit * Float(f.scale)
+        f.picture.rgb.withUnsafeBufferPointer { rgb in
+            Half.values.withUnsafeBufferPointer { values in
+                let s = Sampler(f, rgb: rgb, values: values)
+                out.withUnsafeMutableBufferPointer { o in
+                    Parallel.each(h) { y in
+                        for i in stride(from: y * w * 3, to: (y + 1) * w * 3, by: 3) {
+                            if s.saturated(i) {
+                                (o[i], o[i + 1], o[i + 2]) = (0x7C00, 0x7C00, 0x7C00)
+                            } else {
+                                for c in 0..<3 { o[i + c] = Half.bits(max(values[Int(rgb[i + c])], 0) * k) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return out
     }
 
     /// How many times more light frame `a` recorded than frame `b`, measured: the median of `a / b` over pixels

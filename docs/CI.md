@@ -6,7 +6,7 @@
 |---|---|---|
 | **GitHub Actions** (macOS) | Only a release: a tag `vX.Y.Z` (`.github/workflows/release.yml`; every release since the owner tagged 0.1.0, 2026-12-09, major ones only before), or by hand | The full test suite, the Metal kernels against their Swift references included, then (from milestone 7) the signed App Store build. |
 | **The owner's Beelink** (Linux, on the tailnet) | Every push to the owner's branches | Every engine module that builds on Linux: `swift test` in a rootless Podman container from the official Swift image. The result goes back to GitHub as a commit status. |
-| **A developer's Mac** (Xcode) | Before pushing | What only Apple platforms can run: Metal kernels against their Swift references, Vision and Core ML, PhotoKit, the app. Never release builds. |
+| **A developer's Mac** (Xcode) | Before pushing | What only Apple platforms can run: Metal kernels against their Swift references, Vision and Core ML, PhotoKit, the app. Never release builds. `dev/regress` is the one command (docs/TESTING.md): the engine's tests, the timeline's fuzz for longer, the memory check; `--linux` adds the Beelink's run in a container. |
 
 ## The Beelink
 
@@ -37,6 +37,14 @@ The engine's reference code (colour science, the develop steps' Swift references
 standard library and Foundation, no Apple-only frameworks, so the Beelink tests it. For example, `ColorScience` uses
 its own `Matrix3`, not `simd_double3x3`. Modules that need Metal, Vision, Core ML or PhotoKit sit in their own
 targets, and only a Mac builds them.
+
+A file that needs an Apple framework is wrapped whole in `#if canImport(…)`, its last line the `#endif`: what is left
+after it is compiled on Linux, where its imports are not (2026-12-18: `Filler` after `StorylineComposition`'s, a PNG
+reader after `ModelMasks`', and `ProxyDecode` and `TitleRenderer` with no guard at all had kept the whole package
+from building there since 14 December, so the Beelink ran no test). A file that speaks HTTP imports
+`FoundationNetworking` where it can be imported. To run the Linux tests on a Mac as the Beelink does, with Docker
+(or Podman) and the official image: `docker run --rm --network=none -v "$PWD":/src:ro -v <a folder>:/build
+swift:6.3-noble bash -c 'cd /src && ./dev/test --build-path /build'`.
 
 A loop over a picture's rows on every core is `Parallel.each` (Still), not `DispatchQueue.concurrentPerform`: the
 closure Dispatch asks for may not capture a pointer, which is a warning on a Mac and an error on Linux (Swift 6.3.3;

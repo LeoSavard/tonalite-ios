@@ -94,6 +94,52 @@ public enum ShotWriter {
         return shot
     }
 
+    /// A bracket's or a burst's frames into `folder`, one at a time: a frame's DNG is written when it is added, so
+    /// the camera may let each frame go once it is written (eight of the main camera's are 150 MB as they came).
+    /// `finish` writes `shot.json`.
+    public struct Series {
+        public let kind: Shot.Series
+        public let folder: URL
+        let date: Date
+        let orientation: UInt16
+        let model: String
+        let timeZone: TimeZone
+        public private(set) var frames: [Shot.Camera] = []
+
+        public init(_ kind: Shot.Series, into folder: URL, date: Date, orientation: UInt16, model: String = "iPhone",
+                    timeZone: TimeZone = .current) throws {
+            (self.kind, self.folder, self.date, self.orientation, self.model, self.timeZone) = (kind, folder, date, orientation, model, timeZone)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
+
+        /// Writes the next frame's DNG. `step` is the stops from the shot's own exposure it was asked for (a
+        /// bracket's).
+        public mutating func add(_ f: Frame, step: Double? = nil) throws {
+            let w = f.camera.width, h = f.camera.height
+            guard f.packed.count >= f.bytesPerRow * h, f.bytesPerRow >= w * 3 / 2 else {
+                throw MosaicDNG.Failure.shape("frame \(frames.count + 1) is \(f.packed.count) bytes, not \(h) rows of \(f.bytesPerRow)")
+            }
+            var camera = f.camera
+            camera.file = Shot.fileName(f.camera.name, frame: frames.count + 1, takenAt: date, timeZone: timeZone)
+            camera.step = step
+            try ShotWriter.dng(f, orientation: orientation, date: date, model: model, timeZone: timeZone)
+                .write(to: folder.appendingPathComponent(camera.file))
+            frames.append(camera)
+        }
+
+        /// Writes `shot.json`: the frames in the order added, and `reference` of them as the shot's own frame, what
+        /// it is until it is merged.
+        public func finish(reference: Int = 0, notes: [String] = []) throws -> Shot {
+            guard frames.indices.contains(reference) else { throw MosaicDNG.Failure.shape("a \(kind.rawValue) needs a frame") }
+            var shot = Shot(taken: ISO8601DateFormatter().string(from: date), together: .single, cameras: [frames[reference]])
+            shot.series = kind
+            shot.frames = frames
+            shot.notes = notes
+            try shot.write(folder)
+            return shot
+        }
+    }
+
     /// One frame as a mosaic DNG (the caller has checked its size against its bytes).
     public static func dng(_ f: Frame, orientation: UInt16, date: Date, model: String = "iPhone",
                            timeZone: TimeZone = .current) -> MosaicDNG {

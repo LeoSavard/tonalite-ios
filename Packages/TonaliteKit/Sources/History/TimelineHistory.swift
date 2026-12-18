@@ -21,7 +21,7 @@ extension Project: HistoryDocument {
         if a.width != b.width || a.height != b.height { out.insert("frame") }
         if a.fpsNum != b.fpsNum || a.fpsDen != b.fpsDen { out.insert("rate") }
         if a.encoding != b.encoding { out.insert("encoding") }
-        if a.items.map(\.key) != b.items.map(\.key) {
+        if a.items.map(\.key) != b.items.map(\.key) || TimelineStep.reordered(a.items.map(\.id), b.items.map(\.id)) {
             out.insert("storyline")
         } else {
             for (i, (x, y)) in zip(a.items, b.items).enumerated() {
@@ -39,6 +39,7 @@ extension Project: HistoryDocument {
             for (j, (x, y)) in zip(a.sounds, b.sounds).enumerated() {
                 if x.atS != y.atS && x.duration == y.duration { out.insert("soundAt.\(j)") }
                 if x.inS != y.inS || x.outS != y.outS { out.insert("soundCut.\(j)") }
+                if x.fadeIn != y.fadeIn || x.fadeOut != y.fadeOut { out.insert("soundFade.\(j)") }
             }
         }
         if a.overlays.map(\.id) != b.overlays.map(\.id) {
@@ -59,19 +60,35 @@ extension Project: HistoryDocument {
 }
 
 public enum TimelineStep {
+    /// The same pieces in another order (by their ids: two uses of one film are told apart by them).
+    static func reordered(_ a: [String], _ b: [String]) -> Bool {
+        a.count == b.count && a != b && Set(a) == Set(b)
+    }
+
     /// What changed from `a` to `b`, as a version's name: the first two things, in the words the page uses.
     public static func summary(from a: Project, to b: Project) -> String {
         var parts: [String] = []
+        var cut = false
         let (n, m) = (a.items.count, b.items.count)
-        if a.items.map(\.key) != b.items.map(\.key) || n != m {
+        let (keysA, keysB) = (a.items.map(\.key), b.items.map(\.key))
+        let (idsA, idsB) = (a.items.map(\.id), b.items.map(\.id))
+        if keysA != keysB || n != m || reordered(idsA, idsB) {
             if m == n + 1, let i = cutInTwo(a, b) {
-                parts.append("Clip \(i + 1) cut in two")
+                // And what the person chose for the cut's two edges (the owner, 2026-12-18), in the bubble's words.
+                let fades = [nil, ", fade left", ", fade right", ", fade left and right"][(fadesLeft(b, i) ? 1 : 0) + (fadesRight(b, i) ? 2 : 0)]
+                parts.append("Clip \(i + 1) cut in two" + (fades ?? ""))
+                cut = true
             } else if m > n {
                 parts.append(m - n == 1 ? "Clip added" : "\(m - n) clips added")
             } else if m < n {
                 parts.append(n - m == 1 ? "Clip removed" : "\(n - m) clips removed")
-            } else {
+            } else if keysA.sorted() == keysB.sorted() {
                 parts.append("Clips moved")
+            } else {
+                // As many as before, of other films: some taken out and others put in, in one step.
+                var left = keysA
+                for key in keysB { if let i = left.firstIndex(of: key) { left.remove(at: i) } }
+                parts.append(left.count == 1 ? "Clip replaced" : "Clips replaced")
             }
         } else {
             let trimmed = zip(a.items, b.items).enumerated().filter { $1.0.inS != $1.1.inS || $1.0.outS != $1.1.outS }.map(\.offset)
@@ -95,9 +112,15 @@ public enum TimelineStep {
             for (i, (x, y)) in zip(a.items, b.items).enumerated() where x.soundApart != y.soundApart {
                 parts.append(y.soundApart ? "Clip \(i + 1)'s sound separated" : "Clip \(i + 1)'s sound brought back")
             }
+            let graded = zip(a.items, b.items).enumerated().filter { $1.0.grade != $1.1.grade || $1.0.gradeFrom != $1.1.gradeFrom }.map(\.offset)
+            if graded.count == 1 { parts.append("Clip \(graded[0] + 1) graded") } else if graded.count > 1 { parts.append("Clips graded") }
         }
         if a.sounds.count > b.sounds.count, !parts.contains(where: { $0.contains("sound") }) {
-            parts.append("Sound removed")
+            parts.append(a.sounds.count - b.sounds.count == 1 ? "Sound removed" : "\(a.sounds.count - b.sounds.count) sounds removed")
+        } else if a.sounds.count < b.sounds.count, cut {
+            // The cut clip's sound apart, cut with it: the cut says it.
+        } else if a.sounds.count < b.sounds.count, !parts.contains(where: { $0.contains("sound") }) {
+            parts.append(b.sounds.count - a.sounds.count == 1 ? "Sound added" : "\(b.sounds.count - a.sounds.count) sounds added")
         } else if a.sounds.count == b.sounds.count {
             let pairs = zip(a.sounds, b.sounds)
             if pairs.contains(where: { $0.atS != $1.atS && $0.duration == $1.duration }) { parts.append("Sound moved") }
@@ -118,12 +141,35 @@ public enum TimelineStep {
             if let y = pairs.first(where: { $0.speed != $1.speed })?.1 {
                 parts.append("Overlay at " + Project.speedLabel(y.speed))
             }
+        } else {
+            // As many as before, but not the same ones: some removed and others added, in one step.
+            let gone = Set(a.overlays.map(\.id)).subtracting(b.overlays.map(\.id)).count
+            if gone > 0 { parts.append(gone == 1 ? "Overlay replaced" : "Overlays replaced") }
         }
         if a.name != b.name { parts.append("Renamed “\(b.name)”") }
         if a.width != b.width || a.height != b.height { parts.append("Frame \(b.width) × \(b.height)") }
         if a.fpsNum != b.fpsNum || a.fpsDen != b.fpsDen { parts.append("Frame rate \(b.fps.formatted())") }
         if a.encoding != b.encoding { parts.append("Export settings") }
+        // Nothing of the above, yet not the same pieces: one taken out and the same film or sound put back in its place.
+        if parts.isEmpty, idsA != idsB { parts.append("Clip replaced") }
+        if parts.isEmpty, a.sounds.map(\.id) != b.sounds.map(\.id) { parts.append("Sound replaced") }
         return parts.isEmpty ? "Changed" : parts.prefix(2).joined(separator: " · ")
+    }
+
+    /// The piece left of the cut after clip `i` of `b` fades out into it: its picture, or its sound apart cut with it.
+    private static func fadesLeft(_ b: Project, _ i: Int) -> Bool {
+        let (first, second) = (b.items[i], b.items[i + 1])
+        return first.fadeOut > 0 || b.sounds.contains { s in
+            s.owner == first.id && s.fadeOut > 0 && b.sounds.contains { $0.owner == second.id && $0.inS == s.outS }
+        }
+    }
+
+    /// The piece right of that cut fades in from it.
+    private static func fadesRight(_ b: Project, _ i: Int) -> Bool {
+        let (first, second) = (b.items[i], b.items[i + 1])
+        return second.fadeIn > 0 || b.sounds.contains { s in
+            s.owner == second.id && s.fadeIn > 0 && b.sounds.contains { $0.owner == first.id && $0.outS == s.inS }
+        }
     }
 
     /// The clip of `a` that `b` has in two, back to back, if one is.
@@ -132,7 +178,9 @@ public enum TimelineStep {
         while i < a.items.count, a.items[i] == b.items[i] { i += 1 }
         guard i < a.items.count, b.items.indices.contains(i + 1) else { return nil }
         let (first, second, whole) = (b.items[i], b.items[i + 1], a.items[i])
-        let joined = first.key == whole.key && second.key == whole.key && first.inS == whole.inS && second.outS == whole.outS
-        return joined && abs(first.outS - second.inS) < 1e-6 ? i : nil
+        guard first.key == whole.key, second.key == whole.key, first.kind == whole.kind, second.kind == whole.kind else { return nil }
+        // A picture's halves each show from 0, for their share of its length.
+        if whole.kind != .video { return abs(first.duration + second.duration - whole.duration) < 1e-6 ? i : nil }
+        return first.inS == whole.inS && second.outS == whole.outS && abs(first.outS - second.inS) < 1e-6 ? i : nil
     }
 }

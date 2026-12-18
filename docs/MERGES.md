@@ -12,7 +12,9 @@ picture sharp wherever a frame was. Both are Tonalité's server's, translated: t
 (`align.rs`, `hdr.rs`, `focus.rs`, `blend.rs`, `linalg.rs`) and the `hdr`, `merge_bracket` and `stack` of
 `crates/devtools/src/merge.rs`. Each writes one linear DNG, as the panorama does, which the editor opens.
 
-Not here: HDRIs (the sphere, EXR and RGBE), the camera taking brackets, and anything on the server.
+Not here: HDRIs (the sphere, EXR and RGBE), and anything on the server. The camera's own brackets and bursts, taken
+and merged in photo mode, are in [PHOTO-MODE.md](PHOTO-MODE.md) ("Brackets and bursts"); their merge is this one,
+and frames of one exposure are a **burst**, merged by rules of its own ("A burst").
 
 ## What the app calls
 
@@ -22,13 +24,17 @@ Not here: HDRIs (the sphere, EXR and RGBE), the camera taking brackets, and anyt
 PhotoMerge.hdr(_ sources: [Source], to url: URL, budget: Int = 120_000_000, progress:) throws -> Merge.Outcome
 PhotoMerge.focusStack(_ sources: [Source], to url: URL, budget: Int = 120_000_000, progress:) throws -> Merge.Outcome
 PhotoMerge.focusStack(_ sources: [Source], to url: URL, force: Bool, budget:, progress:) throws -> Merge.Outcome
+PhotoMerge.series(_ folder: URL, budget: Int = 120_000_000, progress:) throws -> Merge.Outcome
 ```
+
+- `series` is photo mode's: a shot folder's bracket or burst (`shot.json`'s `frames`) through `hdr`, into
+  `merged.dng` beside the frames.
 
 - `Outcome.notes` say what was done: the reference, how each photo aligned and was exposed against it, the samples
   dropped as ghosts, the pixels no frame measured, the crop, the size. They are the DNG's ImageDescription too.
 - `Outcome.result`: the size, `.flat`, the DNG's BaselineExposure, nothing unseen.
-- `progress` gets "Reading the photos", "Aligning", then "Merging", "Removing ghosts" (a bracket) or "Finding what
-  is sharp", "Blending" (a stack), then "Writing".
+- `progress` gets "Reading the photos", "Aligning", then "Merging", "Removing ghosts" (a bracket; a burst has
+  "Merging" alone) or "Finding what is sharp", "Blending" (a stack), then "Writing".
 - A bracket's order does not matter: its photos are ordered by what each let in. A stack's photos are taken in the
   order they were shot (`PhotoMerge.ordered`, by EXIF's time), whatever order they are given in: neighbours in
   focus align best.
@@ -181,6 +187,33 @@ that frame is well exposed.
 A reader keeps a BaselineExposure of at most 8 stops (`Decode/LinearDNG.swift`): a merge brighter than that over its
 reference's white is clipped there, and the notes say so (nine frames two stops apart would be).
 
+## A burst
+
+Photos that all state one exposure (each within a third of a stop of the reference, `Bracket.burstStops`) are a
+burst: the same view several times, merged for its noise, which is one frame's over the square root of their
+number. The server has no such case; the phone's camera takes bursts (docs/PHOTO-MODE.md). The notes begin "Burst
+merge of 8 photos of one exposure".
+
+The bracket's rules fail on equal exposures in one place, the ghost pass. Its first pass averages every frame, so
+where a thing crossed one frame of eight the estimate holds an eighth of it; in the second pass every sample there,
+the seven that saw the scene too, can be further from that estimate than its noise allows, and the pixel falls back
+to one frame's value, which may be the one with the thing in it. In `whatMovedInABurstIsLeftOutWhateverItsContrast`
+that loses 609 of a dark thing's 615 pixels at a low ISO. So a burst has rules of its own:
+
+1. **The reference is the sharpest of the first three frames** (`Bracket.detail`, the mean square Laplacian of the
+   proxy's log luminance): a hand shakes each frame differently, and every other frame is resampled onto the
+   reference, so the reference's sharpness is the merge's. Of the first three, to stay near the moment of the press.
+2. **Every frame is aligned and its step measured against the reference itself**, not its neighbour: all are of
+   one exposure, so none is nearer the reference than another.
+3. **One pass.** The reference is added as it is; each other frame's sample is compared to the reference's, and
+   left out where the two differ by more than 4 standard deviations of their noises together (both are single
+   samples, so both noises count: `HDR.Accum.add`'s `anchorNoise`). Where the reference is saturated, nothing is
+   left out.
+4. **The noise is measured once**, on the reference: one exposure and one ISO.
+
+Each frame is read once, not twice, and the estimate of the first pass is the reference's own values (Hasinoff et
+al. 2016 merge a burst onto a reference frame likewise, by other means).
+
 ## Memory
 
 One frame at full size at a time, as the server streams; never all of them. `budget` is the panorama's: pixels of
@@ -240,17 +273,19 @@ Not measured on the phone.
 | The file | Camera-native, the reference's matrices, `LinearResponseLimit` where no frame measured | Linear Rec. 2020 with `BaselineExposure`, as the panorama's; the peak at 85 % of its white | The phone's linear DNG writer, and Core Image opening it. |
 | The noise | Measured on the demosaic | On the decode (after white balance and the matrix to Rec. 2020), by the same estimate | The frame the phone has. A channel's is taken as three times the luminance's, as the server takes it; after a matrix the channels' noise is no longer independent, so this is rougher here. |
 | The result's size | The frames' | At most what the budget holds | "Memory". |
+| Frames of one exposure | A bracket like any other | A burst: the reference the sharpest of the first three, one pass against it | "A burst". |
 
 ## Tests
 
-`cd Packages/TonaliteKit && swift test --filter MultiFrameTests` (29 tests, plain Swift) and, on a Mac, the four of
+`cd Packages/TonaliteKit && swift test --filter MultiFrameTests` (32 tests, plain Swift) and, on a Mac, the six of
 `RenderTests/MergesTests.swift`.
 
 On Linux (the CI's `swift:6.3-noble`, Swift 6.3.3, 2026-12-17): the merges' tests pass with Still's and Stitch's,
 64 in all, the same numbers as on the Mac. They were built from a manifest cut down to the plain modules they need
-(ColorScience, Develop, Still, Stitch, MultiFrame): the whole package does not build on Linux for now, for reasons
-that are not the merges' (`Decode/ProxyDecode.swift` and `ModelMasks.swift` reach for Core Image and Foundation's
-`Data` there). Still's and Stitch's own loops did not compile there either, until `Parallel.each` (docs/CI.md).
+(ColorScience, Develop, Still, Stitch, MultiFrame): the whole package did not build on Linux then, for reasons
+that are not the merges' (`Decode/ProxyDecode.swift` and `ModelMasks.swift` reached for Core Image and Foundation's
+`Data` there; it builds since 2026-12-18, docs/CI.md). Still's and Stitch's own loops did not compile there either,
+until `Parallel.each` (docs/CI.md).
 
 A real bracket or stack, by eye, with how long it took and the most the process held:
 `HDR_PHOTOS=<a folder, or a.dng:b.dng:c.dng> swift test --filter aBracketOrAStackFromAnywhere` (`STACK_PHOTOS` for a
@@ -277,9 +312,21 @@ The phone's, on made-up photos:
   from the sharp scene on the half that came from the other frame, where the reference's blur is 0.0589; 0.0036 on
   its own half; cropped by a block where the other frame did not see.
 - **Not a stack** (`photosThatAreNotOneStackAreRefused`), **a stack within a budget**.
+- **A burst** (`BurstTests`): eight frames of 640 × 448 with a sensor's noise, two of the first three blurred. On a
+  tripod the merge's noise is 0.348 of one frame's (1/√8 is 0.354); held by hand, each frame a pixel or two off,
+  0.256 (a resampled frame averages its own noise: √((1 + 7 × 0.444) / 64) is 0.253). The reference is the sharp
+  one of the first three. A bright thing in one frame and a dark one in another are left out, 0.8 to 0.9 % of the
+  samples dropped in all. Each frame's step is measured within 0.15 % of none. Frames whose stated exposures drift
+  by a quarter of a stop are still a burst (the limit is a third); two stops apart, a bracket; stating none, a
+  bracket.
 - Through Core Image: **what it does to highlights**; **a bracket of RAWs** (14-bit mosaics, its greens the first to
   clip: as bright as its middle frame within 0.08 %, the highlights within 1 %); **a rendered bracket whose red
-  alone clipped**; **a stack of TIFFs given in the wrong order**.
+  alone clipped**; **a stack of TIFFs given in the wrong order**; **a burst of eight RAWs** in a shot folder, merged
+  by `series` (0.30 of one frame's grain, as bright within 0.13 %, what crossed one frame left out); **the test
+  chart's bracket and burst**, as the simulator takes them.
+
+The main camera's own size, for time and memory: `SERIES_AT=4224x3024 swift test --filter
+aSeriesOfTheChartAtACamerasSize` (`SERIES_KIND=bracket` or `burst`): docs/PHOTO-MODE.md has what it measured.
 
 ## Limits
 
@@ -292,6 +339,12 @@ The phone's, on made-up photos:
 - **Hard edges** of a bracket held by hand: a frame moved by part of a pixel cannot say what the reference's pixel
   held, and its samples there are dropped as ghosts (4.6 % of the samples in the hand-held test, 18 % through Core
   Image's demosaic of pixel-hard edges). A real lens leaves fewer.
+- **A burst's faint ghosts stay.** A thing that moved by less than 4 standard deviations of the noise is averaged
+  in, as noise is: a faint trail in a noisy burst. And where something crossed, fewer frames are averaged, so the
+  place is noisier than the rest.
+- **A burst is as sharp as its reference**, less what resampling takes: each other frame is resampled once
+  (bilinear) onto it, which softens it a little. No finer alignment than one homography a frame, and no
+  alignment before the demosaic.
 - **Rendered photos** merge as far as their tone curves agree.
 - **White balance** is each photo's as shot, in both merges.
 - **One homography a frame**: a camera that moved sideways before a near subject (a stack by hand, close up) shows
@@ -315,3 +368,5 @@ The phone's, on made-up photos:
 - Alignment at a half and a quarter of the proxy's size, for frames focused far apart.
 - A stack's exposure steps, and the step taken out of `coarse_difference`.
 - The trust test for a bracket's frames.
+- A burst's rules: the server merges frames of one exposure as a bracket, whose ghost pass can keep the one frame
+  a thing crossed ("A burst").

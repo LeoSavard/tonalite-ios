@@ -72,8 +72,9 @@ public enum ServerTimeline {
 extension ServerTimeline {
     /// A timeline as the server holds it, as the phone keeps it: each clip's key turned into the phone's by `local`
     /// (given the server's key and where the clip came from), each item's grade from the server's `EditParams`, `id`
-    /// the phone's; each item's and sound's own id as the server gives it. Fields the phone's `Project` doesn't know
-    /// are left to the server's copy.
+    /// the phone's; each item's and sound's own id as the server gives it. A picture's key is its content's, the same
+    /// on every device, and a title has none: both stay as they are, in the storyline and over it. Fields the phone's
+    /// `Project` doesn't know are left to the server's copy.
     public static func local(_ timeline: JSONValue, id: String, local: (String, Project.Source?) -> String) throws -> Project {
         guard case .object(var top) = timeline else { throw ServerError.notTonalite }
         var grades: [Int: EditRecipe] = [:]
@@ -84,7 +85,7 @@ extension ServerTimeline {
         if case .array(let items) = top["items"] {
             top["items"] = .array(items.enumerated().map { i, v in
                 guard case .object(var o) = v, case .string(let key)? = o["key"] else { return v }
-                o["key"] = .string(local(key, source(o)))
+                if o["kind"] != .string("picture") { o["key"] = .string(local(key, source(o))) }
                 if case .object(let tree)? = o["grade"] { grades[i] = ServerEdit(tree: tree).recipe }
                 o["grade"] = nil
                 return .object(o)
@@ -99,7 +100,8 @@ extension ServerTimeline {
         }
         if case .array(let overlays) = top["overlays"] {
             top["overlays"] = .array(overlays.map { v in
-                guard case .object(var o) = v, case .string(let key)? = o["key"], o["kind"] != .string("picture") else { return v }
+                guard case .object(var o) = v, case .string(let key)? = o["key"],
+                      o["kind"] != .string("picture"), o["kind"] != .string("title") else { return v }
                 o["key"] = .string(local(key, source(o)))
                 return .object(o)
             })
@@ -134,9 +136,9 @@ extension ServerTimeline {
 
     /// The fields of an item and a sound the phone writes, or leaves out to say "none": never taken from the server's
     /// last copy.
-    static let itemFields: Set<String> = ["id", "key", "in_s", "out_s", "grade", "grade_from", "sound_apart", "from", "transform",
+    static let itemFields: Set<String> = ["id", "kind", "key", "in_s", "out_s", "grade", "grade_from", "sound_apart", "from", "transform",
                                           "speed", "fade_in", "fade_out"]
-    static let soundFields: Set<String> = ["id", "key", "in_s", "out_s", "at_s", "from", "speed", "fade_in", "fade_out"]
+    static let soundFields: Set<String> = ["id", "key", "in_s", "out_s", "at_s", "from", "speed", "fade_in", "fade_out", "owner"]
     static let overlayFields: Set<String> = ["id", "kind", "key", "in_s", "out_s", "at_s", "lane", "transform", "opacity", "from",
                                              "title", "fade_in", "fade_out", "speed", "sound_apart"]
 }

@@ -298,6 +298,10 @@ public actor ImportedQueue {
         let until = ContinuousClock.now + wait
         while true {
             progress?(Progress(key: e.key, sent: e.size, size: e.size, doing: "handing to Immich"))
+            // Stopped before the ask (the queue keeps its place): said here, since on Linux a request made from a
+            // cancelled task still goes out (Foundation's URLSession there doesn't look), and the test of a hand-over
+            // still going found Immich holding the file already.
+            try Task.checkCancellation()
             let standing: FootageStanding
             do {
                 standing = try await client.footageStatus(server: server, token: token, id: id)

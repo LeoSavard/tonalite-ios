@@ -3,6 +3,7 @@
 // A photo's own depth (Decode/PhotoDepth.swift): a HEIC written with a disparity map, as a portrait carries one, read
 // back.
 
+#if canImport(CoreImage) && canImport(ImageIO)
 import CoreGraphics
 import CoreVideo
 import Decode
@@ -65,3 +66,4 @@ struct PhotoDepthTests {
         #expect(ImageDecoder.photoDepth(url) == nil)
     }
 }
+#endif

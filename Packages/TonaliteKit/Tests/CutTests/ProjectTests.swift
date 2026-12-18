@@ -111,6 +111,8 @@ import Testing
     #expect(p.items[1].soundApart && !p.items[0].soundApart)
     var expected = Project.Sound(key: "b", inS: 0, outS: 6, atS: 4)
     expected.id = p.sounds[0].id
+    // It names the clip it was separated from (2026-12-18).
+    expected.owner = p.items[1].id
     #expect(p.sounds == [expected] && p.sounds[0].id != p.items[1].id)
     let data = try JSONEncoder().encode(p)
     let json = String(decoding: data, as: UTF8.self)

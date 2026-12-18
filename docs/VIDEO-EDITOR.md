@@ -179,8 +179,23 @@ devices' changes item by item, and its answers' ids are the phone's from then on
 
 **Sound apart.** `Project.sounds`, `"audio": [{id, key, in_s, out_s, at_s}]`, and `Item.soundApart`, `"sound_apart"`,
 agreed with the server, which keeps and renders them (tonality-editor `video-prores-raw` dc83721). A separated clip's
-picture is silent; the same button on it brings its sound back, and the sound apart goes (`rejoinSound`). Each sound plays at its clip's own level and is cut at the storyline's end. The web's timeline page
-keeps these fields but doesn't show them yet.
+picture is silent; the same button on it brings its sound back, and the sound apart goes (`rejoinSound`). Each sound plays at its clip's own level, whole: one that
+goes on past the storyline's end holds the timeline open ("Placing clips around the storyline", `Project.length`; cut
+at the storyline's end until 2026-12-17). The web's timeline page keeps these fields but doesn't show them yet.
+
+**Whose sound it is** (the owner, 2026-12-18: "Fix it properly"). A sound separated from a clip says so: `"owner"` on
+its `audio` entry, the `id` of the storyline item or lane clip it came from (`Sound.owner`; left out where there is
+none). Bringing a clip's sound back removes the sounds that name it and no other. A cut of a separated clip cuts its
+sounds at the same moment: the part before stays the first half's, the part after is a new sound that names the
+second half, so bringing one half's sound back leaves the other half's alone. Before, a sound was found again by its
+clip's key and the seconds it played, and bringing one half's sound back took the other's with it. A sound follows
+its clip between the storyline and the lanes (the id changes there, and the sound's `owner` with it), and stays, still
+naming it, when its clip is removed. **A sound saved before owners** has none and is read as it is, not rewritten: it
+is taken for a clip's by the rule of then (the same key, playing seconds within the clip's cut) at the moment the
+clip is cut, moved between the storyline and a lane, or has its sound brought back, and is given its owner then;
+where two separated pieces of one clip share one old sound, each takes the part it plays and the other keeps its
+own. Your server is sent the field and gives it back (`ServerTimeline`'s `soundFields`); a phone from before it
+ignores it, writes its sounds without it, and brings a sound back by the rule of then.
 
 ## Transform (the owner, 2026-12-16)
 
@@ -225,13 +240,17 @@ clips move, as a sound apart does.
   its in and out, with its sound) or `picture` (a still in Documents/Pictures, `in_s` 0 and `out_s` how long it shows,
   4 s when added). Lane 0 is just above the storyline; a higher lane is drawn over a lower one. Two overlays never
   overlap on a lane: one put where another is goes to the nearest free lane above, and an empty lane under a used one
-  closes up. A trim stops at a video's clip and at its lane's neighbours.
+  closes up. A trim stops at a video's clip and at its lane's neighbours. Lanes run from -16 to 16 (`Project.lanes`,
+  what a file's `lane` is read within: 17 over the storyline, 16 under it): where every lane of a side is taken at
+  one moment, a piece added goes on the side's last lane after everything there, and a move or a slower speed that
+  would need another lane is refused (2026-12-17; an eighteenth piece went to lane 17 before, which read back as 16,
+  over another).
 - **The picture.** A stretch of the composition between each start and end of a clip or overlay is a stack of layers
   (`GradeInstruction.layers`, `Layer`): the storyline's clip, then the overlays lane by lane, each with its own grade,
   turn, steadying, transform and opacity, laid over the one under it over black (`FrameGrader.compose`, a pair of
   textures each, sized to how large it is shown). A lane of video overlays is a video track and a sound track; a
-  picture is read once from its file, an HDR photo's gain map applied (`Pictures`). Overlays are cut at the storyline's
-  end. The export is the same path.
+  picture is read once from its file, an HDR photo's gain map applied (`Pictures`). An overlay past the storyline's end
+  plays whole, over black (`Project.length`; cut at the storyline's end until 2026-12-17). The export is the same path.
 - **Bringing media in** (the owner, 2026-12-16; `WaitingArea.swift`). The + is one menu: Import from Photos (photos
   and videos; a picture kept as Photos holds it, with its edits), Import from takes (the takes and videos on this
   iPhone), Import from Files (movies and pictures), Import from your server (its clips, where it lets this device
@@ -270,7 +289,9 @@ clips around."
   where the storyline is cut, moved or smaller), listed under the storyline on the timeline. Lanes close up toward
   the storyline on both sides.
 - **Pictures in the storyline**: an item of `kind: "picture"` (its key a picture's, in 0 and out its length), a
-  stretch of no film whose layer is the still; trimmed with no clip to run out of.
+  stretch of no film whose layer is the still; trimmed with no clip to run out of. Its in stays 0 (a trim at its
+  start comes off its length, and each half of one cut shows from 0), and it has no speed and no sound to separate
+  (2026-12-17; one read with an in point or a speed has them folded into its length).
 - **Moving between them**: a storyline clip held and let go over the storyline or under it goes onto a lane there,
   from where it was; a lane's clip or picture let go on the storyline goes in among its clips (a clip at another speed
   or with its sound apart stays in the storyline). VoiceOver: "Move to a lane over the storyline", "… under", "Put in
@@ -314,6 +335,19 @@ timeline, on the viewer and in the export alike (`Encoding.sdrAsOnSDR`, saved as
   kept within its length. The compositor multiplies a layer's opacity (`Layer.covering`), the mix ramps the level.
 - **The row.** Under the tools while a clip, a sound or an overlay is chosen (the Transform row in its place while
   that tool is on): Speed (a storyline clip's), Fade in, Fade out. The clip's title says its speed ("· 2×").
+- **A cut of a faded clip** (the owner, 2026-12-18: "Cutting a faded clip should open a dialog bubble that points to
+  the cut and asks the user if they want to fade left, fade right, both or none"). The cut is made at once, plain, and
+  a bubble pointing at it (the playhead; `TimelineTracks.swift`'s `CutFadeBubble`) offers **Fade left** (the piece
+  left of the cut fades out into it), **Fade right** (the piece right of it fades in from it), **Both** and **None**
+  (a hard cut; a tap elsewhere is None). The clip's own fade in stays at the first piece's start and its fade out at
+  the second piece's end whatever is chosen. The fade at the cut is as long as the clip's own: its fade out's length
+  on the left of the cut and its fade in's on the right, the one it has for both where it has only one, and never
+  longer than the room its piece's own fade leaves (`Project.split(at:fade:)`, `Project.CutFade`, `cutFades`). A clip
+  whose sound is apart has its sound cut with it, at the same moment, each half's sound its own, faded at the cut by
+  the same choice over the sound's own fades. A clip without a fade (and whose sound apart has none) is cut as it
+  always was, with no bubble. The cut and its answer are one step of History ("Clip 2 cut in two, fade left", "…,
+  fade right", "…, fade left and right") and one undo; the bubble's choices are `cut.fade.left`, `.right`, `.both`,
+  `.none` (`CutFadeCrawl`). Before 2026-12-18 a cut kept each fade at its own end and offered nothing.
 - **History**: "Clip 2 at 2×", "Fades". **Your server**: Export there waits for its capabilities' `video.speed` and
   `video.fades`.
 
@@ -419,6 +453,30 @@ chosen codec with the colour's tags, the sound through `AVAssetReaderAudioMixOut
 to the project's rate) into AAC or PCM. An export session's preset would fix both codecs at once. Exports go to
 Documents/Exports. The Mac's `StorylineTests` export a square frame from a 16:9 grey clip in Rec. 709 H.264, PQ HEVC
 and HLG ProRes 422 with PCM at 96 kHz, filled and fitted, and check the file's size, tags, codec and grey.
+
+**Where each piece is laid** (2026-12-18, found by the stress test, docs/TESTING.md). The composition's clock ticks
+600 times a second. Every clip, picture, overlay and sound goes from the tick nearest its start on the timeline to
+the tick nearest its end (`StorylineComposition.ticks`), so pieces that touch on the timeline touch in the
+composition, and a storyline of any number of clips ends where the timeline says. Before, each in and out was cut
+down to the tick before it and the storyline's clips laid end to end, so each clip's error was added to the next: the
+stress test's two hundred clips ended an eighth of a second before the timeline did, with black after them (two
+hundred clips cut anywhere, about a frame at most), a clip at ¼× came out up to four ticks short, an overlay or a
+sound apart could be a frame off the cut it had been laid on, two pieces that touched could leave a tick with neither,
+and a stretch after a clip at another speed began a billionth of a second after the one before it ended. A clip is
+laid no further than its file has picture or sound (`lay`): a movie's sound may stop before its
+picture, and the rest of the stretch is silent; where its picture stops before its sound (the clip is as long as the
+longer), its last frame holds to the end, where it was black. A fade is in whole ticks, the fade out in what the fade in leaves of
+the piece, and a track's ramps never cross: AVFoundation's mix refuses a ramp over another with an exception, and a
+clip slowed to ¼× whose two fades filled it stopped the app each time its timeline was shown. A piece shorter than
+half a tick (a frame at 120 a second at 16×) is not laid; before, it made the whole timeline fail to compose
+(AVFoundation's -12780), so it neither played nor exported. An export that the reader or the writer refuses says which
+and why ("this device cannot write HEVC (10-bit) at 128 × 72"), where it said "the storyline is empty".
+
+**The grader's textures** (2026-12-18, the memory check). The grader keeps a pair of textures for each graded layer
+of a frame, from frame to frame (`FrameGrader.textures`; made anew each frame they filled the memory, 2026-12-15). A
+layer's pair is given back once thirty frames have been made without it: before, a stretch with many graded layers,
+once played, was paid for until the app closed (eight layers' textures still held with one showing). Not at once, so
+layers that come and go from frame to frame do not make theirs anew each time.
 
 ## Your server's videos
 

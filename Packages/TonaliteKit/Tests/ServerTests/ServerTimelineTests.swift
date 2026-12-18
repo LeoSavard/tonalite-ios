@@ -116,3 +116,59 @@ extension Requests {
     answer["items"] = .array(answered)
     #expect(try ServerTimeline.local(.object(answer), id: "p1") { key, _ in key }.items[0].id == "given-by-the-server")
 }
+
+/// What the timeline's fuzz test broke (Tests/FuzzTests, docs/TESTING.md): a timeline with a picture in its storyline
+/// or a title over it, sent to the server and read back. Their keys went through the clips' mapping and came back as
+/// clips of the server's ("Server/<key>.mp4"): the picture no longer showed, and the title was no longer one.
+@Test func aStorylinePictureAndATitleComeBackFromTheServerAsTheyWent() throws {
+    var p = timeline()
+    p.addPicture(key: "0f3a9c5e7b1d", at: 1)
+    p.addOverlay(.picture, key: "a1b2c3d4e5f6", outS: 4, at: 2)
+    p.addTitle(.lowerThird, at: 3)
+    p.addOverlay(.video, key: "Videos/IMG_1.mov", outS: 4, at: 0, lane: -1)
+    var all = keys
+    all["0f3a9c5e7b1d"] = "0f3a9c5e7b1d"
+    all["a1b2c3d4e5f6"] = "a1b2c3d4e5f6"
+    let sent = try ServerTimeline.shared(p, id: "srv", keys: all, over: nil)
+    // Coming back, a key is the phone's only where the phone holds that clip: a picture is no clip of its library.
+    let reverse = Dictionary(uniqueKeysWithValues: keys.map { ($1, $0) })
+    var asked: [String] = []
+    let back = try ServerTimeline.local(sent, id: "p1") { key, _ in
+        asked.append(key)
+        return reverse[key] ?? "Server/\(key).mp4"
+    }
+    #expect(back.items.map(\.key) == p.items.map(\.key) && back.items[1].kind == .picture)
+    #expect(back.overlays.map(\.key) == p.overlays.map(\.key) && back.overlays[1].key == "title")
+    #expect(!asked.contains("title") && !asked.contains("0f3a9c5e7b1d") && !asked.contains("a1b2c3d4e5f6"))
+    var grade = back
+    grade.items[0].gradeFrom = p.items[0].gradeFrom
+    #expect(grade == p, "the timeline comes back as it went, but for the still its grade is edited on")
+}
+
+/// A sound apart names the piece it is of (`owner`, the owner, 2026-12-18): the field goes to the server and comes
+/// back as it went, through a cut that gives each half its own sound; and it is the phone's to say, so a sound the
+/// phone holds with no owner does not take one from the server's last copy.
+@Test func aSoundsOwnerGoesToTheServerAndComesBack() throws {
+    var p = timeline()
+    p.split(at: 12)
+    #expect(p.sounds.count == 2 && p.sounds.map(\.owner) == [p.items[1].id, p.items[2].id])
+    let sent = try ServerTimeline.shared(p, id: "srv", keys: keys, over: nil)
+    guard case .object(let top) = sent, case .array(let audio)? = top["audio"], case .object(let first)? = audio.first else {
+        Issue.record("no sounds were sent")
+        return
+    }
+    #expect(first["owner"] == .string(p.items[1].id))
+    let reverse = Dictionary(uniqueKeysWithValues: keys.map { ($1, $0) })
+    var back = try ServerTimeline.local(sent, id: "p1") { key, _ in reverse[key] ?? key }
+    back.items[0].gradeFrom = p.items[0].gradeFrom
+    #expect(back == p)
+    // The phone's copy with no owner on a sound, over a server's copy that had one: none is sent.
+    var old = p
+    old.sounds[0].owner = nil
+    guard case .object(let again) = try ServerTimeline.shared(old, id: "srv", keys: keys, over: sent),
+          case .array(let audioAgain)? = again["audio"], case .object(let firstAgain)? = audioAgain.first else {
+        Issue.record("no sounds were sent")
+        return
+    }
+    #expect(firstAgain["owner"] == nil)
+}

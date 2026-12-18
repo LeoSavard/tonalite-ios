@@ -170,6 +170,13 @@ struct TimelineTracks: View {
                 Rectangle().fill(Color.fg).frame(width: 2).frame(maxHeight: .infinity)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
+                    // A faded clip just cut: the bubble points at the cut, which is under the playhead (the owner,
+                    // 2026-12-18). On an iPhone a popover is a sheet unless told to stay a popover.
+                    .popover(isPresented: Binding(get: { model.cutAsked != nil }, set: { if !$0 { model.answerCut(.none) } }),
+                             attachmentAnchor: .point(.top), arrowEdge: .bottom) {
+                        CutFadeBubble { model.answerCut($0) }
+                            .presentationCompactAdaptation(.popover)
+                    }
                 if let trim { trimLabel(trim) }
                 if model.project.length == 0 {
                     Text("Add a video with +: from your clips, Photos or Files.")
@@ -790,9 +797,17 @@ struct TimelineTracks: View {
 
     // MARK: Trimming
 
+    /// A storyline picture's start bracket: a picture is cut from 0 whatever is trimmed (Cut's `Project.trim`), so the
+    /// bracket sets its length, counted back from its end.
+    private func pictureStart(_ target: Target, start: Bool) -> Int? {
+        guard start, case .item(let i) = target, model.project.items[safe: i]?.kind == .picture else { return nil }
+        return i
+    }
+
     /// The value a bracket sets: a storyline clip's in or out, a sound's start or end on the timeline.
     private func value(_ target: Target, start: Bool) -> Double {
         let p = model.project
+        if let i = pictureStart(target, start: start) { return -p.items[i].outS }
         switch target {
         case .item(let i): return p.items.indices.contains(i) ? (start ? p.items[i].inS : p.items[i].outS) : 0
         case .sound(let j): return p.sounds.indices.contains(j) ? (start ? p.sounds[j].atS : p.sounds[j].endS) : 0
@@ -801,6 +816,7 @@ struct TimelineTracks: View {
     }
 
     private func set(_ target: Target, start: Bool, to v: Double) {
+        if let i = pictureStart(target, start: start) { return model.trimItem(i, outS: -v) }
         switch target {
         case .item(let i): start ? model.trimItem(i, inS: v) : model.trimItem(i, outS: v)
         case .sound(let j): start ? model.trimSound(j, start: v) : model.trimSound(j, end: v)
@@ -889,11 +905,13 @@ struct TimelineTracks: View {
 
     /// What the bracket dragged sets, over the timeline.
     private func trimLabel(_ t: Trim) -> some View {
-        let v = value(t.target, start: t.start)
-        let what: String = switch t.target {
+        var v = value(t.target, start: t.start)
+        var what: String = switch t.target {
         case .item: t.start ? "In" : "Out"
         case .sound, .overlay: t.start ? "Starts at" : "Ends at"
         }
+        // A picture's start bracket sets how long it shows.
+        if pictureStart(t.target, start: t.start) != nil { (v, what) = (-v, "Shows for") }
         return Text("\(what) \(VideoModel.time(v))" + (fineZoom != nil ? " · fine" : ""))
             .font(.caption.monospacedDigit().weight(.semibold))
             .foregroundStyle(Color.black)
@@ -1134,6 +1152,54 @@ struct PictureThumbnail: View {
                       ] as CFDictionary) else { return nil }
                 return UIImage(cgImage: cg)
             }.value
+        }
+    }
+}
+
+/// What a cut of a faded clip asks (the owner, 2026-12-18: "a dialog bubble that points to the cut and asks the user if
+/// they want to fade left, fade right, both or none"): the piece left of the cut fading out into it, the piece right of
+/// it fading in from it, both, or neither. A tap elsewhere is "None".
+struct CutFadeBubble: View {
+    let choose: (Project.CutFade) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Fade at the cut?")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(Color.fg)
+                .accessibilityAddTraits(.isHeader)
+            HStack(spacing: 8) {
+                ForEach([Project.CutFade.left, .right, .both, .none], id: \.self) { fade in
+                    Button(fade.label) { choose(fade) }
+                        .buttonStyle(ControlButtonStyle(chip: true))
+                        .accessibilityLabel(Self.name(fade))
+                        .accessibilityHint(Self.hint(fade))
+                        .accessibilityIdentifier("cut.fade.\(fade.rawValue)")
+                }
+            }
+        }
+        .padding(12)
+        .background(Color.panel)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("cut.fade")
+    }
+
+    /// What VoiceOver says of each choice.
+    static func name(_ fade: Project.CutFade) -> String {
+        switch fade {
+        case .left: "Fade left of the cut"
+        case .right: "Fade right of the cut"
+        case .both: "Fade both sides of the cut"
+        case .none: "No fade at the cut"
+        }
+    }
+
+    static func hint(_ fade: Project.CutFade) -> String {
+        switch fade {
+        case .left: "The piece before the cut fades out into it"
+        case .right: "The piece after the cut fades in from it"
+        case .both: "The piece before the cut fades out and the piece after it fades in"
+        case .none: "A plain cut: nothing of what plays changes"
         }
     }
 }

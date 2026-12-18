@@ -103,7 +103,7 @@ week or more.
 | 9 | **History's extras and the edit's rules** (*presets, copy and paste, the snapshots bar, virtual copies, the selection bar, the incomplete-edit panel, Info on the sliders built 2026-12-15; the readout is the web's desktop only*) | Presets, virtual copies, the snapshots bar; the incomplete-edit panel driven by `needs`; Info on every slider; the readout | Presets kept on the server too, when paired | M | an edit from the server with a field the phone lacks shows the panel and renders nothing |
 | 10 | **Exports and batches** | Full-size exports are built; a batch of a few photos (*built 2026-12-15*: Select in Recent, Export to Photos, each through its edit with Export's last settings, `BatchExport.swift`) | Batches of many photos and whole folders, and library mode (the server's folders browsed from the phone, edits saved into each photo's history) as DEVICES.md steps 3 and 4 land | L | a batch comes back; a photo in the server's folder is edited from the phone into its own history |
 | 11 | **Video's rest** | Trim by dragging, a clip's trim and speed, fades; steadying measured on the server used when the phone's would take too long | A timeline exported on the server; projects kept there so a cut started on the phone is finished in the browser (ONE-SERVER.md step 10); AV1 where the phone's AVFoundation has no encoder | L | the same project renders alike on the phone, the server and the browser. The server's half is deployed (tonality-editor `video-prores-raw` b829b0d, 2026-12-15): `/api/device/library/video/timelines` (list, create; `{id}` with ETag, PUT with If-Match and X-Tonality-Session, merged or forked as the photo edit's merge; `history`, `history/checkout`, `history/{node}/label`), and ProRes RAW clips developed once on the first proxy request (422 before) |
-| 12 | **Merges both ways** (*HDR merge and focus stack of photos taken before built 2026-12-17, docs/MERGES.md*) | HDRI from `tonality-merge`'s math, and the camera taking brackets; the guided panorama, HDR merge and focus stack are built | Panoramas of many frames, where the phone's memory runs out: the phone's placing and seams sent, the merge done there | L | `pano-trees` merges alike on both, within the bounds |
+| 12 | **Merges both ways** (*HDR merge and focus stack of photos taken before built 2026-12-17, docs/MERGES.md; the camera's brackets and bursts, merged as they are taken, built 2026-12-17 and not yet run on a phone, docs/PHOTO-MODE.md*) | HDRI from `tonality-merge`'s math; the guided panorama, HDR merge and focus stack are built, and the camera takes brackets and bursts | Panoramas of many frames, where the phone's memory runs out: the phone's placing and seams sent, the merge done there | L | `pano-trees` merges alike on both, within the bounds |
 | 13 | **Soft proofing**, if the owner wants it on a phone | ColorSync's proof | Or the server's table | S | the web's proof case |
 | 14 | **Release** | ONE-APP.md step 12 | — | M | TestFlight from a release tag |
 
@@ -171,4 +171,17 @@ folder.
   font, against the licence rule, asked).
 - ~~**Merges.**~~ Decided 2026-12-17: both.
 - ~~**A drive as the library**~~ Decided 2026-12-17: wanted, before merges.
+- ~~**BiRefNet HR on the phone**~~ Asked 2026-12-17, decided 2026-12-18: not on the phone. The owner: "I would change
+  the ML-assisted mask to server assisted masks (only if a server is connected) the phone would always run its vision
+  algorithm and the subject button would only show if a subject was found. Then the server hands over mattes to the
+  phone." So: Vision's subject (and an iPhone photo's own sky, skin and hair) made without asking, Subject offered
+  only where one was found; with a paired server, its masks for the phone's own photos (helper mode's claims, uploads
+  and masks, tonality-editor DEVICES.md step 2; asked of the server, docs/PEER.md P-8). Not built yet.
+  The owner, the same day, on how they arrive: the photo is known to the server by its SHA-1 and uploaded only where
+  the server doesn't have it (the claim, as earlier builds did); "the server then provides a mask or depth map over the
+  full picture that the phone then applies to a new history branch that starts at the original photo, then applies the
+  masks, then everything else that has been applied after that when the mask was requested." So History gains a branch
+  from the original: a step for the server's masks, then the steps of the version open when they were asked for, each
+  made again after it; the branch it was asked from stays as it was, with the phone's own masks. A version therefore
+  records whose masks it uses.
 - **Still open from the video plans:** an SDR clip in an HLG render, and the HDR shoulder (VIDEO.md, "Open questions").
