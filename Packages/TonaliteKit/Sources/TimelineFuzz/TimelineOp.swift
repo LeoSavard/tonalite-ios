@@ -176,7 +176,7 @@ public enum TimelineOp: Equatable, Sendable {
         case .compactLanes:
             p.compactLanes()
         case .moveChosen(let overlays, let sounds, let seconds, let lanes):
-            p.moveChosen(overlays: overlays, sounds: sounds, by: seconds, lanes: lanes)
+            p.moveTogether(overlays: overlays, sounds: sounds, by: seconds, lanes: lanes)
         case .removeChosen(let items, let overlays, let sounds):
             // From the last of each list, so the indices left stay right.
             for i in Set(items).sorted(by: >) { p.remove(at: i) }
@@ -195,27 +195,5 @@ public enum TimelineOp: Equatable, Sendable {
             let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmed.isEmpty { p.name = String(trimmed.prefix(80)) }
         }
-    }
-}
-
-extension Project {
-    /// Those the box chose moved together, as the page moves them (`VideoModel.moveChosen`): the overlays and sounds
-    /// by `seconds` (the overlays up or down `lanes` too), as far as the earliest can go.
-    mutating func moveChosen(overlays chosen: [Int], sounds chosenSounds: [Int], by seconds: Double, lanes: Int) {
-        let ks = Set(chosen).filter(overlays.indices.contains)
-        let js = Set(chosenSounds).filter(sounds.indices.contains)
-        guard !ks.isEmpty || !js.isEmpty else { return }
-        let earliest = (ks.map { overlays[$0].atS } + js.map { sounds[$0].atS }).min() ?? 0
-        let dt = max(seconds, -earliest)
-        let order = ks.sorted {
-            let (a, b) = (overlays[$0].lane, overlays[$1].lane)
-            return a != b ? (lanes > 0 ? a > b : a < b) : $0 < $1
-        }
-        let ids = order.map { overlays[$0].id }
-        for id in ids {
-            guard let k = overlays.firstIndex(where: { $0.id == id }) else { continue }
-            moveOverlay(k, to: overlays[k].atS + dt, lane: overlays[k].lane + lanes)
-        }
-        for j in js.sorted() { moveSound(j, to: sounds[j].atS + dt) }
     }
 }

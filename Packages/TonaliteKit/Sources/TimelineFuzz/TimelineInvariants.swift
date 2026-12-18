@@ -27,7 +27,8 @@
 // Of a change (`check(step:from:to:world:)`):
 //   shorter    no change but a speed's makes a piece shorter than a frame that wasn't; a new piece is a frame long or
 //              more (`Project.frame`: "the shortest a cut may be"), or as long as the one it was made from.
-//   split      a cut in two keeps the first half's id, the storyline's length, and the cut's two ends.
+//   split      a cut in two keeps the first half's id, the storyline's length, the cut's two ends, and what plays: the
+//              fade in stays with the first half and the fade out with the second, with no dip at the cut.
 //   move       a clip moved along the storyline changes its order only.
 //   speed      a speed keeps the cut ("its cut kept").
 //   trim       a trim moves the edge dragged and leaves the other where it was.
@@ -255,8 +256,22 @@ public enum TimelineInvariants {
             }
             let (whole, first, second) = (before.items[i], after.items[i], after.items[i + 1])
             if first.id != whole.id || second.id == whole.id { broke("split", "the first half's id is not the clip's own") }
-            if first.inS != whole.inS || second.outS != whole.outS || abs(first.outS - second.inS) > e || first.key != whole.key || second.key != whole.key {
+            // A clip's halves meet at the cut; a picture's each show from 0, for their share of its length.
+            let ends = whole.kind == .video ? first.inS == whole.inS && second.outS == whole.outS && abs(first.outS - second.inS) <= e
+                : abs(first.duration + second.duration - whole.duration) <= e
+            if !ends || first.key != whole.key || second.key != whole.key || first.kind != whole.kind || second.kind != whole.kind {
                 broke("split", "\(whole.inS)–\(whole.outS) s became \(first.inS)–\(first.outS) and \(second.inS)–\(second.outS)")
+            }
+            // What plays is what played: the level its fades give, at moments across it.
+            let length = whole.duration
+            for n in 0...16 where length.isFinite && length > 0 {
+                let t = length * Double(n) / 16
+                let was = Project.faded(at: t, length: length, fadeIn: whole.fadeIn, fadeOut: whole.fadeOut)
+                let half = t < first.duration ? first : second
+                let now = Project.faded(at: t < first.duration ? t : t - first.duration, length: half.duration, fadeIn: half.fadeIn, fadeOut: half.fadeOut)
+                // But where a fade ran past the cut, which no half can hold: there it ends at the cut.
+                let across = whole.fadeIn > first.duration + e || whole.fadeOut > second.duration + e
+                if !across, abs(was - now) > 1e-6 { broke("split", "a cut changed how the clip fades: \(was) became \(now) at \(t) s of it") }
             }
             if after.sounds != before.sounds || after.overlays != before.overlays { broke("split", "a cut changed a sound or an overlay") }
         case .move:

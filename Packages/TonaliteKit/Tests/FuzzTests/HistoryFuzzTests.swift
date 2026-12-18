@@ -116,9 +116,13 @@ enum HistoryFuzz {
             case .newSession:
                 session += 1
             }
-            // The whole tree, at each step: a few hundred versions at most.
-            if let v = check(tree, held: held) { return (n + 1, v) }
-            if (n + 1) % 50 == 0 || n == steps.count - 1 {
+            // The head at each step; the whole tree (a few hundred versions at most) every twentieth, after versions
+            // are deleted, and at the end, which is where a sequence being shrunk is judged.
+            var whole = (n + 1) % 20 == 0 || n == steps.count - 1
+            if case .deleteAfter = step.after { whole = true }
+            if let v = check(tree, held: held, headOnly: !whole) { return (n + 1, v) }
+            // Its file, halfway and at the end (a third of a second for three hundred versions).
+            if n + 1 == steps.count / 2 || n == steps.count - 1 {
                 guard let data = try? JSONEncoder().encode(tree), let back = try? JSONDecoder().decode(Tree.self, from: data) else {
                     return broke("file", "the history is not written or not read")
                 }
@@ -128,18 +132,21 @@ enum HistoryFuzz {
         return nil
     }
 
-    static func check(_ tree: Tree, held: [String: Project]) -> Violation? {
+    static func check(_ tree: Tree, held: [String: Project], headOnly: Bool = false) -> Violation? {
         guard let first = tree.nodes.first, first.id == Tree.original, first.parent == nil, first.kind == .original else {
             return Violation("tree", "the first version is not the original")
         }
+        guard let head = tree.node(tree.head) else { return Violation("tree", "the head is no version") }
         var seen = Set<String>()
-        for node in tree.nodes {
-            if let parent = node.parent {
-                guard seen.contains(parent) else { return Violation("tree", "version \(node.id) comes before its parent, or has none") }
-            } else if node.id != Tree.original {
-                return Violation("tree", "version \(node.id) has no parent")
+        for node in headOnly ? [head] : tree.nodes {
+            if !headOnly {
+                if let parent = node.parent {
+                    guard seen.contains(parent) else { return Violation("tree", "version \(node.id) comes before its parent, or has none") }
+                } else if node.id != Tree.original {
+                    return Violation("tree", "version \(node.id) has no parent")
+                }
+                guard seen.insert(node.id).inserted else { return Violation("tree", "two versions share the id \(node.id)") }
             }
-            guard seen.insert(node.id).inserted else { return Violation("tree", "two versions share the id \(node.id)") }
             guard let was = held[node.id] else { return Violation("state", "version \(node.id) was never made") }
             if node.recipe != was { return Violation("state", "version \(node.id) no longer holds the timeline it was given") }
             if let parent = node.parent.flatMap(tree.node) {
@@ -148,7 +155,6 @@ enum HistoryFuzz {
                 if said == "Changed", parent.recipe != node.recipe { return Violation("words", "version \(node.id) is only “Changed”") }
             }
         }
-        guard tree.node(tree.head) != nil else { return Violation("tree", "the head is no version") }
         return nil
     }
 

@@ -116,3 +116,31 @@ extension Requests {
     answer["items"] = .array(answered)
     #expect(try ServerTimeline.local(.object(answer), id: "p1") { key, _ in key }.items[0].id == "given-by-the-server")
 }
+
+/// What the timeline's fuzz test broke (Tests/FuzzTests, docs/TESTING.md): a timeline with a picture in its storyline
+/// or a title over it, sent to the server and read back. Their keys went through the clips' mapping and came back as
+/// clips of the server's ("Server/<key>.mp4"): the picture no longer showed, and the title was no longer one.
+@Test func aStorylinePictureAndATitleComeBackFromTheServerAsTheyWent() throws {
+    var p = timeline()
+    p.addPicture(key: "0f3a9c5e7b1d", at: 1)
+    p.addOverlay(.picture, key: "a1b2c3d4e5f6", outS: 4, at: 2)
+    p.addTitle(.lowerThird, at: 3)
+    p.addOverlay(.video, key: "Videos/IMG_1.mov", outS: 4, at: 0, lane: -1)
+    var all = keys
+    all["0f3a9c5e7b1d"] = "0f3a9c5e7b1d"
+    all["a1b2c3d4e5f6"] = "a1b2c3d4e5f6"
+    let sent = try ServerTimeline.shared(p, id: "srv", keys: all, over: nil)
+    // Coming back, a key is the phone's only where the phone holds that clip: a picture is no clip of its library.
+    let reverse = Dictionary(uniqueKeysWithValues: keys.map { ($1, $0) })
+    var asked: [String] = []
+    let back = try ServerTimeline.local(sent, id: "p1") { key, _ in
+        asked.append(key)
+        return reverse[key] ?? "Server/\(key).mp4"
+    }
+    #expect(back.items.map(\.key) == p.items.map(\.key) && back.items[1].kind == .picture)
+    #expect(back.overlays.map(\.key) == p.overlays.map(\.key) && back.overlays[1].key == "title")
+    #expect(!asked.contains("title") && !asked.contains("0f3a9c5e7b1d") && !asked.contains("a1b2c3d4e5f6"))
+    var grade = back
+    grade.items[0].gradeFrom = p.items[0].gradeFrom
+    #expect(grade == p, "the timeline comes back as it went, but for the still its grade is edited on")
+}

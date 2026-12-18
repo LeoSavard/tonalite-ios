@@ -87,12 +87,14 @@ public struct Project: Codable, Equatable, Sendable {
             outS = try c.decode(Double.self, forKey: .outS)
             grade = try c.decodeIfPresent(EditRecipe.self, forKey: .grade)
             gradeFrom = try c.decodeIfPresent(String.self, forKey: .gradeFrom)
-            soundApart = (try? c.decodeIfPresent(Bool.self, forKey: .soundApart)) ?? false
+            // Only a clip has a sound to separate.
+            soundApart = kind == .video && ((try? c.decodeIfPresent(Bool.self, forKey: .soundApart)) ?? false)
             from = try? c.decodeIfPresent(Source.self, forKey: .from)
             transform = (try? c.decodeIfPresent(Transform.self, forKey: .transform)).flatMap { $0.isIdentity ? nil : $0 }
             speed = Project.speeds.clamp((try? c.decodeIfPresent(Double.self, forKey: .speed)) ?? 1)
             fadeIn = max(0, (try? c.decodeIfPresent(Double.self, forKey: .fadeIn)) ?? 0)
             fadeOut = max(0, (try? c.decodeIfPresent(Double.self, forKey: .fadeOut)) ?? 0)
+            if kind != .video { Project.still(&inS, &outS, &speed) }
         }
 
         public func encode(to encoder: Encoder) throws {
@@ -248,6 +250,11 @@ public struct Project: Codable, Equatable, Sendable {
         for i in sounds.indices where !seen.insert(sounds[i].id).inserted { sounds[i].id = Self.newID() }
         seen = []
         for i in overlays.indices where !seen.insert(overlays[i].id).inserted { overlays[i].id = Self.newID() }
+        // Two overlays read over the same time of one lane (two devices' changes merged, or lanes past the last, which
+        // are read as the last): the later one goes to a free lane, as one placed there does.
+        for k in overlays.indices.dropFirst() where overlays[..<k].contains(where: { $0.lane == overlays[k].lane && $0.meets(overlays[k]) }) {
+            place(k, lane: overlays[k].lane)
+        }
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -377,26 +384,35 @@ public struct Project: Codable, Equatable, Sendable {
         items.remove(at: index)
     }
 
-    /// Sets an item's in and out points, kept in the clip (`clipDuration`) and at least a frame apart.
+    /// Sets an item's in and out points, kept in the clip (`clipDuration`) and at least a frame apart, its fades kept
+    /// within what is left. A picture has no film to start later in: its cut stays from 0 (docs/VIDEO-EDITOR.md, "in 0
+    /// and out its length"), `inS` seconds taken from its start coming off its length, and `clipDuration` is the
+    /// longest it may show.
     public mutating func trim(_ index: Int, inS: Double? = nil, outS: Double? = nil, clipDuration: Double) {
         guard items.indices.contains(index) else { return }
         var it = items[index]
-        // A frame of the timeline, in the clip's seconds.
-        let f = frame * it.speed
-        if let inS { it.inS = min(max(0, inS), it.outS - f) }
-        if let outS { it.outS = max(min(clipDuration, outS), it.inS + f) }
-        it.inS = max(0, min(it.inS, clipDuration - f))
-        it.outS = min(clipDuration, max(it.outS, it.inS + f))
+        if it.kind != .video {
+            let length = (outS ?? it.outS) - max(0, inS ?? 0)
+            (it.inS, it.outS) = (0, max(min(length, clipDuration), frame))
+        } else {
+            // A frame of the timeline, in the clip's seconds.
+            let f = frame * it.speed
+            if let inS { it.inS = min(max(0, inS), it.outS - f) }
+            if let outS { it.outS = max(min(clipDuration, outS), it.inS + f) }
+            it.inS = max(0, min(it.inS, clipDuration - f))
+            it.outS = min(clipDuration, max(it.outS, it.inS + f))
+        }
+        Self.keepFades(&it.fadeIn, &it.fadeOut, within: it.duration)
         items[index] = it
     }
 
     // MARK: Sound apart (the owner, 2026-12-16)
 
     /// Separates item `index`'s sound: it goes under the storyline where the picture is, and the picture plays silent.
-    /// Nothing where it was separated already. The sound's index in `sounds`.
+    /// Nothing where it was separated already, or for a picture, which has none. The sound's index in `sounds`.
     @discardableResult
     public mutating func separateSound(_ index: Int) -> Int? {
-        guard items.indices.contains(index), !items[index].soundApart else { return nil }
+        guard items.indices.contains(index), !items[index].soundApart, items[index].kind == .video else { return nil }
         let it = items[index]
         var sound = Sound(key: it.key, inS: it.inS, outS: it.outS, atS: starts[index])
         sound.from = it.from
@@ -416,23 +432,27 @@ public struct Project: Codable, Equatable, Sendable {
     }
 
     /// Trims sound `index` as its edges are dragged on the timeline: its start (`inS` with `atS`, so its end stays
-    /// put) or its end, kept in the clip, at least a frame long, and not before the timeline's start.
+    /// put) or its end, kept in the clip and not before the timeline's start, at least a frame long where the clip
+    /// has a frame to give; its fades kept within what is left.
     public mutating func trimSound(_ index: Int, start: Double? = nil, end: Double? = nil, clipDuration: Double) {
         guard sounds.indices.contains(index) else { return }
         var s = sounds[index]
         let f = frame
         // Its clip's seconds go `speed` to a second of the timeline.
         if let start {
-            // The timeline's start, the clip's start, and a frame before the end bound it.
+            // A frame before the end bounds it; the timeline's start and the clip's start before all (a sound shorter
+            // than a frame, after its speed or the timeline's rate changed, stops there rather than a frame long).
             let lowest = max(s.atS - s.inS / s.speed, 0)
-            let t = min(max(start, lowest), s.endS - f)
-            s.inS += (t - s.atS) * s.speed
+            let t = max(min(start, s.endS - f), lowest)
+            s.inS = max(0, s.inS + (t - s.atS) * s.speed)
             s.atS = t
         }
         if let end {
-            let t = max(min(end, s.atS + (clipDuration - s.inS) / s.speed), s.atS + f)
-            s.outS = s.inS + (t - s.atS) * s.speed
+            let t = min(max(end, s.atS + f), s.atS + (clipDuration - s.inS) / s.speed)
+            // Where there is nothing of the clip left to take, it stays as it is.
+            if t > s.atS { s.outS = min(s.inS + (t - s.atS) * s.speed, clipDuration) }
         }
+        Self.keepFades(&s.fadeIn, &s.fadeOut, within: s.duration)
         sounds[index] = s
     }
 
@@ -465,7 +485,8 @@ public struct Project: Codable, Equatable, Sendable {
         return lane
     }
 
-    /// The timeline's length: the storyline, or a sound that goes on past it.
+    /// The timeline's length, from its first frame to its last, whatever holds it: the storyline, or a sound or an
+    /// overlay that goes on past it.
     public var length: Double { max(duration, sounds.map(\.endS).max() ?? 0, overlays.map(\.endS).max() ?? 0) }
 
     /// Cuts the item at `time` on the storyline in two there; false where it is within a frame of a cut.
@@ -475,10 +496,29 @@ public struct Project: Codable, Equatable, Sendable {
         // The first half keeps the item's id; the second is a new item.
         var second = items[i]
         second.id = Self.newID()
-        second.inS = items[i].inS + offset * items[i].speed
-        items[i].outS = second.inS
+        if items[i].kind == .video {
+            second.inS = items[i].inS + offset * items[i].speed
+            items[i].outS = second.inS
+        } else {
+            // A picture's halves each show from 0, for their share of its length.
+            (second.inS, second.outS) = (0, items[i].duration - offset)
+            (items[i].inS, items[i].outS) = (0, offset)
+        }
+        // A cut alone changes nothing of what plays: the fade in stays with the first half and the fade out with the
+        // second, each within its half, with no dip to black at the cut.
+        (items[i].fadeOut, second.fadeIn) = (0, 0)
+        items[i].fadeIn = min(items[i].fadeIn, items[i].duration)
+        second.fadeOut = min(second.fadeOut, second.duration)
         items.insert(second, at: i + 1)
         return true
+    }
+
+    /// A picture's or a title's cut as it is kept: from 0, for as long as it shows, at no speed of its own. One read
+    /// with a cut from later or a speed (written before this was held) keeps the length it showed for.
+    static func still(_ inS: inout Double, _ outS: inout Double, _ speed: inout Double) {
+        let length = (outS - inS) / speed
+        if length.isFinite, length > 0 { (inS, outS) = (0, length) }
+        speed = 1
     }
 }
 
@@ -707,10 +747,10 @@ public struct ProjectStore: Sendable {
         return p
     }
 
-    /// Some item or sound of the project's JSON has no `id`.
+    /// Some item, sound or overlay of the project's JSON has no `id`.
     static func lacksIDs(_ data: Data) -> Bool {
         guard let top = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
-        let entries = ((top["items"] as? [Any]) ?? []) + ((top["audio"] as? [Any]) ?? [])
+        let entries = ((top["items"] as? [Any]) ?? []) + ((top["audio"] as? [Any]) ?? []) + ((top["overlays"] as? [Any]) ?? [])
         return entries.contains { (($0 as? [String: Any])?["id"] as? String) == nil }
     }
 
@@ -759,8 +799,9 @@ extension Project {
     public static let fadeChoices = [0.0, 0.25, 0.5, 1, 2]
 
     /// Item `index` played at `speed`, its cut kept (its length on the timeline changes), its fades kept within it.
+    /// Nothing for a picture, which has no film to play faster: its length is its own.
     public mutating func setSpeed(_ index: Int, _ speed: Double) {
-        guard items.indices.contains(index) else { return }
+        guard items.indices.contains(index), items[index].kind == .video, speed.isFinite else { return }
         items[index].speed = Self.speeds.clamp(speed)
         var e = items[index]
         Self.keepFades(&e.fadeIn, &e.fadeOut, within: e.duration)
@@ -835,24 +876,30 @@ extension Project {
     public mutating func itemToLane(_ index: Int, at atS: Double, lane: Int) -> Int? {
         guard items.indices.contains(index) else { return nil }
         let it = items.remove(at: index)
-        let at = max(0, atS)
-        var o = Overlay(kind: it.kind, key: it.key, inS: it.inS, outS: it.outS, atS: at)
+        var o = Overlay(kind: it.kind, key: it.key, inS: it.inS, outS: it.outS, atS: max(0, atS))
         (o.speed, o.soundApart, o.transform, o.from) = (it.speed, it.soundApart, it.transform, it.from)
         (o.fadeIn, o.fadeOut) = (it.fadeIn, it.fadeOut)
-        o.lane = freeLane(from: lane, at, at + o.duration)
+        if o.kind != .video {
+            Self.still(&o.inS, &o.outS, &o.speed)
+            o.soundApart = false
+        }
         overlays.append(o)
+        place(overlays.count - 1, lane: lane)
         compactLanes()
         return overlays.count - 1
     }
 
     /// Overlay `index`'s speed (a video's): its cut kept, its length changed, moved off a neighbour it would overlap.
+    /// Nothing where, slower and longer, it would have no lane left to go to.
     public mutating func setOverlaySpeed(_ index: Int, _ speed: Double) {
-        guard overlays.indices.contains(index), overlays[index].kind == .video else { return }
-        overlays[index].speed = Self.speeds.clamp(speed)
+        guard overlays.indices.contains(index), overlays[index].kind == .video, speed.isFinite else { return }
         var e = overlays[index]
+        e.speed = Self.speeds.clamp(speed)
         Self.keepFades(&e.fadeIn, &e.fadeOut, within: e.duration)
+        guard let lane = freeLane(from: e.lane, e.atS, e.endS, except: index) else { return }
+        e.lane = lane
         overlays[index] = e
-        moveOverlay(index, to: e.atS, lane: e.lane)
+        compactLanes()
     }
 
     /// Overlay `index` (a clip or a picture) put into the storyline at `place`, its cut, speed, sound apart, place in
