@@ -39,6 +39,9 @@ Published methods implemented from their papers (no code copied):
   2005.
 - SplitMix64 pseudo-random generator: G. L. Steele Jr., D. Lea, C. H. Flood, "Fast Splittable Pseudorandom Number
   Generators", OOPSLA 2014.
+- Delta debugging (a failing run of changes cut down to the few that still fail;
+  Packages/TonaliteKit/Sources/TimelineFuzz/TimelineFuzzer.swift): A. Zeller, R. Hildebrandt, "Simplifying and
+  Isolating Failure-Inducing Input", IEEE Transactions on Software Engineering 28(2), 2002.
 - Planckian locus approximation: M. Krystek, "An algorithm to calculate correlated colour temperature", Color
   Research & Application 10(1), 1985; and, to read recipes saved before process 2, B. Kang, O. Moon, C. Hong, H. Lee,
   B. Cho, Y. Kim, "Design of Advanced Color Temperature Control System for HDTV Applications", Journal of the Korean

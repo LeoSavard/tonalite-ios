@@ -33,6 +33,8 @@ private func everything() -> Project {
     p.add(key: "Takes/run-1/take-01/developed.mov", duration: 10)
     p.add(key: "Videos/IMG_1.mov", duration: 4)
     p.addPicture(key: String(repeating: "d", count: 40))
+    // Ids fixed before anything names one (a sound apart names its clip: `owner`).
+    for i in p.items.indices { p.items[i].id = "item-\(i + 1)" }
     var grade = EditRecipe()
     grade.exposure = 0.5
     p.items[0].grade = grade
@@ -51,7 +53,6 @@ private func everything() -> Project {
     p.overlays[picture].lane = -1
     p.addTitle(.lowerThird, at: 0.5, lane: 1)
     p.encoding.fill = true
-    for i in p.items.indices { p.items[i].id = "item-\(i + 1)" }
     for i in p.sounds.indices { p.sounds[i].id = "sound-\(i + 1)" }
     for i in p.overlays.indices { p.overlays[i].id = "overlay-\(i + 1)" }
     return p

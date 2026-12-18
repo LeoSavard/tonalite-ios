@@ -3,7 +3,7 @@
 // Videos and pictures over the storyline (the owner, 2026-12-16: "overlaying videos, text, images"; free lanes, each
 // overlay keeping its own time when the storyline's clips move, like the sounds apart). Lane 0 is just above the
 // storyline; a higher lane is drawn over a lower one. Two overlays never overlap on one lane: one placed where another
-// is goes to the nearest free lane above. Saved as `"overlays": [{id, kind, key, in_s, out_s, at_s, lane, transform,
+// is goes to the nearest free lane above (`Project.lanes`: seventeen over the storyline, sixteen under). Saved as `"overlays": [{id, kind, key, in_s, out_s, at_s, lane, transform,
 // opacity, from}]`, proposed to the server (tonality-editor docs/UI.md), whose reader keeps a field it doesn't know
 // until its export composes them too. The web's timeline page has no overlays yet. Plain Swift, tested on Linux.
 
@@ -68,15 +68,17 @@ extension Project {
             inS = try c.decodeIfPresent(Double.self, forKey: .inS) ?? 0
             outS = try c.decode(Double.self, forKey: .outS)
             atS = try c.decodeIfPresent(Double.self, forKey: .atS) ?? 0
-            lane = min(max(try c.decodeIfPresent(Int.self, forKey: .lane) ?? 0, -16), 16)
+            lane = min(max(try c.decodeIfPresent(Int.self, forKey: .lane) ?? 0, Project.lanes.lowerBound), Project.lanes.upperBound)
             transform = (try? c.decodeIfPresent(Transform.self, forKey: .transform)).flatMap { $0.isIdentity ? nil : $0 }
             opacity = min(max(try c.decodeIfPresent(Double.self, forKey: .opacity) ?? 1, 0), 1)
             from = try? c.decodeIfPresent(Source.self, forKey: .from)
             title = try? c.decodeIfPresent(Title.self, forKey: .title)
             fadeIn = max(0, (try? c.decodeIfPresent(Double.self, forKey: .fadeIn)) ?? 0)
             fadeOut = max(0, (try? c.decodeIfPresent(Double.self, forKey: .fadeOut)) ?? 0)
-            speed = kind == .video ? Project.speeds.clamp((try? c.decodeIfPresent(Double.self, forKey: .speed)) ?? 1) : 1
-            soundApart = (try? c.decodeIfPresent(Bool.self, forKey: .soundApart)) ?? false
+            speed = Project.speeds.clamp((try? c.decodeIfPresent(Double.self, forKey: .speed)) ?? 1)
+            // Only a clip has a speed, a cut from later in it, and a sound to separate.
+            if kind != .video { Project.still(&inS, &outS, &speed) }
+            soundApart = kind == .video && ((try? c.decodeIfPresent(Bool.self, forKey: .soundApart)) ?? false)
         }
 
         public func encode(to encoder: Encoder) throws {
@@ -104,7 +106,14 @@ extension Project {
                 && a.opacity == b.opacity && a.from == b.from && a.title == b.title
                 && a.fadeIn == b.fadeIn && a.fadeOut == b.fadeOut && a.speed == b.speed && a.soundApart == b.soundApart
         }
+
+        /// It and `other` are on the timeline at the same time, whatever their lanes.
+        func meets(_ other: Overlay) -> Bool { atS < other.endS - 1e-9 && other.atS < endS - 1e-9 }
     }
+
+    /// The lanes a timeline has: sixteen under the storyline (-1 the nearest) and seventeen over it (0 the nearest), as
+    /// many as a timeline's file holds (one read with a lane past the last is read on the last).
+    public static let lanes = -16...16
 
     /// How long a picture shows when it is added.
     public static let pictureSeconds = 4.0
@@ -115,41 +124,103 @@ extension Project {
     /// beneath the storyline, lane -1 the nearest.
     public var lanesBelow: Int { -(overlays.map(\.lane).filter { $0 < 0 }.min() ?? 0) }
 
-    /// The nearest free lane to `lane`, away from the storyline (up for a lane over it, down for one under), where
-    /// `from`…`to` meets no overlay but `except`.
-    public func freeLane(from lane: Int, _ from: Double, _ to: Double, except: Int? = nil) -> Int {
-        var l = lane
-        let step = lane < 0 ? -1 : 1
-        while overlays.indices.contains(where: { $0 != except && overlays[$0].lane == l && overlays[$0].atS < to - 1e-9 && overlays[$0].endS > from + 1e-9 }) {
-            l += step
+    /// The nearest free lane to `lane`, where `from`…`to` meets no overlay but `except`: away from the storyline first
+    /// (up for a lane over it, down for one under), then back toward it; none where every lane of that side is taken
+    /// then.
+    public func freeLane(from lane: Int, _ from: Double, _ to: Double, except: Int? = nil) -> Int? {
+        freeLane(from: min(max(lane, Self.lanes.lowerBound), Self.lanes.upperBound), from, to, ignoring: except.map { [$0] } ?? [])
+    }
+
+    /// As `freeLane(from:_:_:except:)`, for a lane there is and passing over the overlays `ignoring`; `back` false
+    /// looks away from the storyline only.
+    func freeLane(from lane: Int, _ from: Double, _ to: Double, ignoring: Set<Int>, back: Bool = true) -> Int? {
+        guard Self.lanes.contains(lane) else { return nil }
+        func free(_ l: Int) -> Bool {
+            !overlays.indices.contains { !ignoring.contains($0) && overlays[$0].lane == l && overlays[$0].atS < to - 1e-9 && overlays[$0].endS > from + 1e-9 }
         }
-        return l
+        let away = lane < 0 ? Array(stride(from: lane, through: Self.lanes.lowerBound, by: -1)) : Array(lane...Self.lanes.upperBound)
+        if let l = away.first(where: free) { return l }
+        guard back else { return nil }
+        let toward = lane < 0 ? Array(stride(from: lane + 1, through: -1, by: 1)) : Array(stride(from: lane - 1, through: 0, by: -1))
+        return toward.first(where: free)
+    }
+
+    /// Overlay `index` given a lane for where it is: the nearest free one to `lane`. Where every lane of that side is
+    /// taken at its time, it goes on the side's last lane after everything there, rather than over another.
+    mutating func place(_ index: Int, lane: Int) {
+        let o = overlays[index]
+        if let free = freeLane(from: lane, o.atS, o.endS, except: index) {
+            overlays[index].lane = free
+            return
+        }
+        let last = lane < 0 ? Self.lanes.lowerBound : Self.lanes.upperBound
+        overlays[index].lane = last
+        overlays[index].atS = overlays.indices.filter { $0 != index && overlays[$0].lane == last }.map { overlays[$0].endS }.max() ?? o.atS
     }
 
     /// Adds an overlay from `atS`, on the lowest free lane from `lane` up (the lanes closed up after). Its index.
     @discardableResult
     public mutating func addOverlay(_ kind: Overlay.Kind, key: String, inS: Double = 0, outS: Double, at atS: Double,
                                     lane: Int = 0) -> Int {
-        let at = max(0, atS)
-        var o = Overlay(kind: kind, key: key, inS: inS, outS: max(outS, inS + frame), atS: at)
-        o.lane = freeLane(from: lane, at, at + o.duration)
-        overlays.append(o)
+        overlays.append(Overlay(kind: kind, key: key, inS: inS, outS: max(outS, inS + frame), atS: max(0, atS)))
+        place(overlays.count - 1, lane: lane)
         compactLanes()
         return overlays.count - 1
     }
 
     /// Moves overlay `index` to start at `atS` (not before the timeline's start) on `lane`, or the nearest free lane
-    /// above it.
+    /// above it. It stays where it is where every lane of that side is taken then.
     public mutating func moveOverlay(_ index: Int, to atS: Double, lane: Int) {
         guard overlays.indices.contains(index) else { return }
         let at = max(0, atS)
-        overlays[index].atS = at
-        overlays[index].lane = freeLane(from: lane, at, at + overlays[index].duration, except: index)
+        guard let free = freeLane(from: lane, at, at + overlays[index].duration, except: index) else { return }
+        (overlays[index].atS, overlays[index].lane) = (at, free)
         compactLanes()
     }
 
+    /// Overlays `chosen` and sounds `chosenSounds` moved together (the box's): all by `seconds`, as far toward the
+    /// timeline's start as the earliest can go, the overlays `lanes` up or down too. Those moved keep their order over
+    /// one another: one that lands where another overlay lies goes to the next free lane away from the storyline, and
+    /// those that were over it stay over it. Where one of them has no lane to go to, none moves.
+    public mutating func moveTogether(overlays chosen: [Int], sounds chosenSounds: [Int] = [], by seconds: Double, lanes: Int) {
+        let ks = Set(chosen).filter(overlays.indices.contains)
+        let js = Set(chosenSounds).filter(sounds.indices.contains)
+        guard !ks.isEmpty || !js.isEmpty, seconds.isFinite else { return }
+        let earliest = (ks.map { overlays[$0].atS } + js.map { sounds[$0].atS }).min() ?? 0
+        let dt = max(seconds, -earliest)
+        // As many lanes as asked, or as far as there are lanes for the outermost of them.
+        let wanted = ks.map { overlays[$0].lane + lanes }
+        var shift = lanes
+        if let highest = wanted.max(), highest > Self.lanes.upperBound { shift -= highest - Self.lanes.upperBound }
+        if let lowest = wanted.min(), lowest < Self.lanes.lowerBound { shift += Self.lanes.lowerBound - lowest }
+        func target(_ k: Int) -> Int { overlays[k].lane + shift }
+        // Those that land over the storyline from the lowest up, those under it from the nearest down: one pushed off
+        // a taken lane goes away from the storyline, and those placed after it keep to its far side.
+        let over = ks.filter { target($0) >= 0 }.sorted { (overlays[$0].lane, $0) < (overlays[$1].lane, $1) }
+        let under = ks.filter { target($0) < 0 }.sorted { (overlays[$0].lane, $0) > (overlays[$1].lane, $1) }
+        var moved = self
+        var waiting = ks
+        var placed: [Int] = []
+        for k in over + under {
+            let o = overlays[k]
+            var want = target(k)
+            for m in placed where (target(m) < 0) == (want < 0) && overlays[m].lane != o.lane && overlays[m].meets(o) {
+                want = want < 0 ? min(want, moved.overlays[m].lane - 1) : max(want, moved.overlays[m].lane + 1)
+            }
+            waiting.remove(k)
+            let at = max(0, o.atS + dt)
+            guard let free = moved.freeLane(from: want, at, at + o.duration, ignoring: waiting.union([k]), back: false) else { return }
+            (moved.overlays[k].atS, moved.overlays[k].lane) = (at, free)
+            placed.append(k)
+        }
+        for j in js { moved.sounds[j].atS = max(0, sounds[j].atS + dt) }
+        moved.compactLanes()
+        self = moved
+    }
+
     /// Trims overlay `index` as its edges are dragged: its start (a video's in with it, its end staying put) or its
-    /// end; a video kept in its clip (`clipDuration`), each at least a frame long, not over its lane's neighbours.
+    /// end; a video kept in its clip (`clipDuration`), not over its lane's neighbours nor before the timeline's start,
+    /// at least a frame long where there is room for one; its fades kept within what is left.
     public mutating func trimOverlay(_ index: Int, start: Double? = nil, end: Double? = nil, clipDuration: Double? = nil) {
         guard overlays.indices.contains(index) else { return }
         var o = overlays[index]
@@ -159,16 +230,23 @@ extension Project {
         let after = others.map { overlays[$0].atS }.filter { $0 >= o.endS - 1e-9 }.min() ?? .infinity
         // A video's clip seconds go `speed` to a second of the timeline.
         if let start {
-            let lowest = o.kind == .video ? max(o.atS - o.inS / o.speed, before) : before
-            let t = min(max(start, lowest), o.endS - f)
-            if o.kind == .video { o.inS += (t - o.atS) * o.speed } else { o.outS -= t - o.atS }
-            o.atS = t
+            // A frame before its end bounds it; its clip's start and the neighbour before it, before all (one shorter
+            // than a frame, after its speed or the timeline's rate changed, stops there).
+            let lowest = min(o.kind == .video ? max(o.atS - o.inS / o.speed, before) : before, o.atS)
+            let t = max(min(start, o.endS - f), lowest)
+            // Where it has nowhere to go, it stays exactly where it is (`Project.noMove`).
+            if abs(t - o.atS) > Self.noMove {
+                if o.kind == .video { o.inS = max(0, o.inS + (t - o.atS) * o.speed) } else { o.outS -= t - o.atS }
+                o.atS = t
+            }
         }
         if let end {
-            let longest = o.kind == .video ? o.atS + ((clipDuration ?? .infinity) - o.inS) / o.speed : .infinity
-            let t = max(min(end, longest, after), o.atS + f)
-            o.outS = o.inS + (t - o.atS) * o.speed
+            let longest = min(o.kind == .video ? o.atS + ((clipDuration ?? .infinity) - o.inS) / o.speed : .infinity, max(after, o.endS))
+            let t = min(max(end, o.atS + f), longest)
+            // Where there is nothing left to take, it stays as it is.
+            if t > o.atS { o.outS = min(o.inS + (t - o.atS) * o.speed, o.kind == .video ? clipDuration ?? .infinity : .infinity) }
         }
+        Self.keepFades(&o.fadeIn, &o.fadeOut, within: o.duration)
         overlays[index] = o
     }
 

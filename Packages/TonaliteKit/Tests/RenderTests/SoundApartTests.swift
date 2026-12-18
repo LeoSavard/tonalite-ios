@@ -114,9 +114,11 @@ private func soundedRanges(_ composition: AVComposition) -> [[ClosedRange<Double
     // At the clip's level, in both tracks.
     #expect(apart.audioMix?.inputParameters.count == 2)
 
-    // A second sound overlapping the first: a track of its own; one past the storyline's end is cut there.
+    // A second sound overlapping the first: a track of its own. It goes on a second past the storyline's end, and
+    // plays whole: the timeline runs to its last piece's end (`Project.length`; the owner, 2026-12-17).
     p.sounds.append(Project.Sound(key: "a", inS: 0, outS: 2, atS: 5))
     let stacked = try await StorylineComposition.make(p, clips: ["a": url])
-    #expect(soundedRanges(stacked.composition) == [[0...3], [4...5.5], [5...6]])
+    #expect(soundedRanges(stacked.composition) == [[0...3], [4...5.5], [5...7]])
+    #expect(abs(stacked.composition.duration.seconds - 7) < 0.01)
 }
 #endif

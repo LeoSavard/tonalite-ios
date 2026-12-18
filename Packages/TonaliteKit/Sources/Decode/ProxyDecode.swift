@@ -6,6 +6,7 @@
 // `ImageDecoder.decode` makes of a file: one matrix does it (`CameraColor.proxyMatrix`), as the web's packer applies
 // `wb_mul` then `cam_to_work` to every frame.
 
+#if canImport(CoreImage) && canImport(Metal)
 import ColorScience
 import CoreImage
 import Foundation
@@ -44,3 +45,4 @@ extension ImageDecoder {
             texture: texture, isRAW: !developed, fullSize: fullSize, asShot: camera.asShot, carriesToneMap: false)
     }
 }
+#endif
