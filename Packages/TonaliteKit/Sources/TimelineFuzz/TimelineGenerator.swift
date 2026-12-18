@@ -75,6 +75,30 @@ public enum TimelineGenerator {
         }
     }
 
+    /// The changes that make a crowded timeline, for a run that begins there rather than from nothing (which seldom
+    /// fills a lane's side in a few hundred changes): a storyline of every clip and a picture, one clip's sound apart;
+    /// every lane over the storyline taken at its start (seventeen) and every lane under it (sixteen), clips, pictures
+    /// and titles in turn, one more asked for on each side, which has no lane left; and a second row of pieces further
+    /// on, so that a move along a lane meets a neighbour.
+    public static func crowded(world: FuzzWorld = .standard) -> [TimelineOp] {
+        var ops: [TimelineOp] = world.clips.map { .addClip(key: $0.key, at: nil) }
+        if let picture = world.pictures.first { ops.append(.addPicture(key: picture, at: 1)) }
+        ops.append(.toggleSound(item: 0))
+        let clips = world.clips.filter { $0.duration >= 1 }.map(\.key)
+        func piece(_ n: Int, at: Double, lane: Int) -> TimelineOp {
+            switch n % 3 {
+            case 0 where !clips.isEmpty: .addOverlay(kind: .video, key: clips[(n / 3) % clips.count], at: at, lane: lane)
+            case 1 where !world.pictures.isEmpty: .addOverlay(kind: .picture, key: world.pictures[(n / 3) % world.pictures.count], at: at, lane: lane)
+            default: .addTitle(style: Project.Title.Style.allCases[n % Project.Title.Style.allCases.count], at: at, lane: lane)
+            }
+        }
+        let over = Project.lanes.upperBound + 1, under = -Project.lanes.lowerBound
+        for n in 0...over { ops.append(piece(n, at: 0.5, lane: 0)) }
+        for n in 0...under { ops.append(piece(n + 1, at: 0.5, lane: -1)) }
+        for n in 0..<6 { ops.append(piece(n + 2, at: 6, lane: n % 2 == 0 ? n / 2 : -(n / 2) - 1)) }
+        return ops
+    }
+
     static func add(_ r: inout FuzzRandom, _ p: Project, _ world: FuzzWorld) -> TimelineOp {
         let at: Int? = r.chance(0.5) ? nil : index(&r, p.items.count + 1)
         if r.chance(0.2) { return .addPicture(key: r.pick(world.pictures), at: at) }

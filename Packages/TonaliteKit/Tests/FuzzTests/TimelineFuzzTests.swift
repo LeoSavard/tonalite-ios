@@ -6,10 +6,12 @@
 // Sources/TimelineFuzz/TimelineInvariants.swift, and History must have words for the change. A failure prints its
 // seed and the fewest changes found that still break the rule.
 //
-// - Every run: `Fuzz.seeds`, `Fuzz.steps` changes each, a few seconds.
+// - Every run: `Fuzz.seeds`, `Fuzz.steps` changes each from an empty timeline, and `Fuzz.crowdedSeeds` from one whose
+//   lanes are all taken (`TimelineGenerator.crowded`); a few seconds.
 // - A soak: TONALITE_FUZZ_STEPS=<changes a seed> and TONALITE_FUZZ_SEED=<the first seed> (the clock's where none is
-//   given, printed), TONALITE_FUZZ_RUNS=<how many seeds, 1>. TONALITE_FUZZ_TRACE=1 prints each change before it is
-//   made, to find the one a crash died on. Through `dev/test`, which hands them to the tests.
+//   given, printed), TONALITE_FUZZ_RUNS=<how many seeds, 1>, TONALITE_FUZZ_START=<empty or crowded; both where none
+//   is given>. TONALITE_FUZZ_TRACE=1 prints each change before it is made, to find the one a crash died on. Through
+//   `dev/test`, which hands them to the tests.
 
 import Cut
 import Foundation
@@ -22,6 +24,8 @@ enum Fuzz {
     /// The seeds of every run, and how many changes each makes.
     static let seeds: [UInt64] = Array(1...24)
     static let steps = 250
+    /// The seeds of every run that begin from a crowded timeline.
+    static let crowdedSeeds: [UInt64] = Array(101...112)
 
     static var askedSeed: UInt64? { environment["TONALITE_FUZZ_SEED"].flatMap { UInt64($0) } }
     static var askedSteps: Int? { environment["TONALITE_FUZZ_STEPS"].flatMap { Int($0) } }
@@ -35,6 +39,14 @@ enum Fuzz {
         return (0..<UInt64(askedRuns)).map { first &+ $0 }
     }
     static var soakSteps: Int { askedSteps ?? 2000 }
+    /// What the soak's runs begin from: an empty timeline, a crowded one, or (none asked) each in turn.
+    static var soakStarts: [Bool] {
+        switch environment["TONALITE_FUZZ_START"] {
+        case "empty": [false]
+        case "crowded": [true]
+        default: [false, true]
+        }
+    }
 
     /// What History calls a change (History's `TimelineStep`), which must say what the change was: the words each
     /// kind of change is known by. A change that left the timeline as it was has none.
@@ -80,8 +92,8 @@ enum Fuzz {
 
     /// One seed's run, its failure recorded with what it takes to find it again.
     @discardableResult
-    static func run(_ seed: UInt64, steps: Int) -> Project? {
-        switch TimelineFuzzer.run(seed: seed, steps: steps, trace: trace, extra: words) {
+    static func run(_ seed: UInt64, steps: Int, crowded: Bool = false) -> Project? {
+        switch TimelineFuzzer.run(seed: seed, steps: steps, start: crowded ? TimelineGenerator.crowded() : [], trace: trace, extra: words) {
         case .success(let p):
             return p
         case .failure(let failure):
@@ -96,14 +108,34 @@ func aTimelineKeepsItsRulesWhateverIsDoneToIt(seed: UInt64) {
     Fuzz.run(seed, steps: Fuzz.steps)
 }
 
+/// From a timeline whose lanes are all taken, over the storyline and under it: what a run from nothing seldom reaches.
+@Test(arguments: Fuzz.crowdedSeeds)
+func aCrowdedTimelineKeepsItsRulesWhateverIsDoneToIt(seed: UInt64) {
+    Fuzz.run(seed, steps: Fuzz.steps, crowded: true)
+}
+
+/// The crowded start is what it says: every lane of both sides taken at one moment, and nothing broken in making it.
+@Test func theCrowdedTimelineFillsEveryLane() {
+    let ops = TimelineGenerator.crowded()
+    #expect(TimelineFuzzer.replay(ops, extra: Fuzz.words) == nil)
+    let p = TimelineFuzzer.build(ops)
+    let at = 0.75
+    let lanes = Set(p.overlays.filter { $0.atS <= at && at < $0.endS }.map(\.lane))
+    #expect(lanes == Set(Project.lanes), "the lanes taken at \(at) s: \(lanes.sorted())")
+    #expect(p.freeLane(from: 0, 0.5, 1) == nil && p.freeLane(from: -1, 0.5, 1) == nil)
+    #expect(!p.sounds.isEmpty && p.items.contains { $0.kind == .picture })
+}
+
 /// The soak, when asked for: longer runs from other seeds, the history and the server's form with them.
 @Test(.enabled(if: Fuzz.soak))
 func aTimelineKeepsItsRulesThroughASoak() throws {
     for seed in Fuzz.soakSeeds {
-        print("timeline fuzz: soak, seed \(seed), \(Fuzz.soakSteps) changes")
-        guard let p = Fuzz.run(seed, steps: Fuzz.soakSteps) else { return }
+        for crowded in Fuzz.soakStarts {
+            print("timeline fuzz: soak, seed \(seed), \(Fuzz.soakSteps) changes from \(crowded ? "a crowded" : "an empty") timeline")
+            guard let p = Fuzz.run(seed, steps: Fuzz.soakSteps, crowded: crowded) else { return }
+            for v in ServerFuzz.roundTrip(p) { Issue.record(Comment(rawValue: "seed \(seed), \(Fuzz.soakSteps) changes: \(v)")) }
+        }
         if let failure = HistoryFuzz.run(seed: seed, steps: Fuzz.soakSteps) { Issue.record(Comment(rawValue: failure)) }
-        for v in ServerFuzz.roundTrip(p) { Issue.record(Comment(rawValue: "seed \(seed), \(Fuzz.soakSteps) changes: \(v)")) }
     }
 }
 
