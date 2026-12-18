@@ -63,7 +63,10 @@ Published methods implemented from their papers (no code copied):
   to be believed); B. D. Lucas, T. Kanade, "An Iterative Image Registration Technique with an Application to Stereo
   Vision", IJCAI 1981; M. Granados, B. Ajdin, M. Wand, C. Theobalt, H.-P. Seidel, H. P. A. Lensch, "Optimal HDR
   reconstruction with linear digital cameras", CVPR 2010; M. Granados, K. I. Kim, J. Tompkin, C. Theobalt,
-  "Automatic Noise Modeling for Ghost-free HDR Reconstruction", ACM ToG 32(6), 2013; S. K. Nayar, Y. Nakagawa,
+  "Automatic Noise Modeling for Ghost-free HDR Reconstruction", ACM ToG 32(6), 2013; S. W. Hasinoff, D. Sharlet,
+  R. Geiss, A. Adams, J. T. Barron, F. Kainz, J. Chen, M. Levoy, "Burst photography for high dynamic range and
+  low-light imaging on mobile cameras", ACM ToG 35(6), 2016 (a burst merged onto a reference frame: the idea, by
+  the HDR merge's own means); S. K. Nayar, Y. Nakagawa,
   "Shape from Focus", IEEE PAMI 16(8), 1994; P. J. Burt, E. H. Adelson, "A Multiresolution Spline With Application
   to Image Mosaics", ACM ToG 2(4), 1983; B. K. P. Horn, "Closed-form solution of absolute orientation using unit
   quaternions", JOSA A 4(4), 1987.

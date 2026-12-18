@@ -3,7 +3,9 @@
 // A made-up shot, for where there is no camera (the simulator's stand-in, dev/crawl, tests): each camera's frame a
 // chart of colour patches over a grey ramp, mosaicked as the phone's sensor is (BGGR, 12-bit, black 256), its camera
 // RGB linear sRGB; the depth a slope from near at the bottom to far at the top. The ultra wide's chart is the main
-// one seen from further away, the telephoto's from closer, so that the three frames hold the same scene.
+// one seen from further away, the telephoto's from closer, so that the three frames hold the same scene. A bracket's
+// frames are the chart at each exposure, clipped at the sensor's white; a burst's, the chart eight times, each frame
+// a pixel or two off the others with its own noise, as a hand and a sensor give them.
 
 import Foundation
 
@@ -35,29 +37,50 @@ public enum TestChart {
         return patches[row * 6 + col]
     }
 
+    /// The made-up sensor's noise, its white at 1: σ² = gain·v + read.
+    public static let noise: (gain: Double, read: Double) = (2e-4, 1e-6)
+
+    /// The chart's own exposure: what `frame` states, and what a bracket is taken about.
+    public static let exposure: (seconds: Double, iso: Double) = (1.0 / 60, 100)
+
     /// One camera's frame: `zoom` 1 is the main camera's view, 0.5 the ultra wide's (twice as wide), 3 the telephoto's.
-    public static func frame(camera: String, width: Int, height: Int, zoom: Double, time: Double) -> ShotWriter.Frame {
+    /// `light` times the chart's own light, clipped at the sensor's white (a bracket's frame); moved by `shift`
+    /// pixels; with `seed`, the sensor's noise, each seed its own.
+    public static func frame(camera: String, width: Int, height: Int, zoom: Double, time: Double, light: Double = 1,
+                             shift: (x: Double, y: Double) = (0, 0), seed: UInt64? = nil) -> ShotWriter.Frame {
         let black: Float = 256, white: Float = 4095, gain: Float = 1
         let pattern: [UInt8] = [2, 1, 1, 0]
         var sensels = [UInt16](repeating: 0, count: width * height)
+        // Xorshift, and Box and Muller's normal deviates.
+        var state = (seed ?? 0) &* 0x9E37_79B9_7F4A_7C15 | 1
+        func uniform() -> Double {
+            state ^= state << 13
+            state ^= state >> 7
+            state ^= state << 17
+            return Double(state % 1_000_000) / 1_000_000 + 5e-7
+        }
         for y in 0..<height {
             for x in 0..<width {
-                let u = 0.5 + (Double(x) / Double(width) - 0.5) / zoom
-                let v = 0.5 + (Double(y) / Double(height) - 0.5) / zoom
+                let u = 0.5 + ((Double(x) + shift.x) / Double(width) - 0.5) / zoom
+                let v = 0.5 + ((Double(y) + shift.y) / Double(height) - 0.5) / zoom
                 let (r, g, b) = scene(u, v)
-                let value: Double
+                var value: Double
                 switch pattern[(y % 2) * 2 + x % 2] {
                 case 0: value = r
                 case 1: value = g
                 default: value = b
                 }
-                sensels[y * width + x] = UInt16(min(Double(white), Double(black) + value * Double(white - black)).rounded())
+                value *= light
+                if seed != nil {
+                    value += (noise.gain * value + noise.read).squareRoot() * (-2 * log(uniform())).squareRoot() * cos(2 * Double.pi * uniform())
+                }
+                sensels[y * width + x] = UInt16(max(0, min(Double(white), Double(black) + value * Double(white - black))).rounded())
             }
         }
         let packed = Btp2.pack(sensels, width: width, height: height)
         var cam = Shot.Camera(name: camera, file: "", width: width, height: height, time: time)
-        cam.exposureSeconds = 1.0 / 60
-        cam.iso = 100
+        cam.exposureSeconds = exposure.seconds
+        cam.iso = exposure.iso
         let f = Double(width) * zoom * 0.8
         cam.intrinsics = [f, 0, Double(width) / 2, 0, f, Double(height) / 2, 0, 0, 1]
         return ShotWriter.Frame(camera: cam, packed: Data(packed), bytesPerRow: width * 3 / 2, pattern: pattern,
@@ -80,6 +103,32 @@ public enum TestChart {
         d.referenceWidth = width
         d.referenceHeight = height
         return d
+    }
+
+    /// A bracket (`Bracketing.steps`) or a burst (`Bracketing.burstFrames`) of the chart, as the camera takes one:
+    /// each frame a DNG, and `shot.json`. A bracket's frames are exposed as the camera would expose them
+    /// (`Bracketing.exposure`, within a made-up camera's limits); a burst's are each a pixel or two off the first.
+    /// `progress` has the frames taken and written so far, and how many there will be.
+    @discardableResult
+    public static func series(_ kind: Shot.Series, into folder: URL, date: Date, width: Int = 1024, height: Int = 768,
+                              timeZone: TimeZone = .current,
+                              progress: (_ taken: Int, _ written: Int, _ of: Int) -> Void = { _, _, _ in }) throws -> Shot {
+        let limits = Bracketing.Limits(iso: 25...6400, shortest: 1.0 / 8000, longest: 1.0 / 15)
+        let moves: [(x: Double, y: Double)] = [(0, 0), (1.3, -0.6), (-0.8, 1.7), (2.1, 0.9), (-1.6, -1.2), (0.4, 2.2), (-2.3, 0.3), (1.1, -1.9)]
+        let steps: [Double?] = kind == .bracket ? Bracketing.steps.map { $0 } : [Double?](repeating: nil, count: Bracketing.burstFrames)
+        var writer = try ShotWriter.Series(kind, into: folder, date: date, orientation: 1, model: "Simulator", timeZone: timeZone)
+        for (k, step) in steps.enumerated() {
+            let asked = Bracketing.exposure(seconds: exposure.seconds, iso: exposure.iso, stops: step ?? 0, limits: limits)
+            // What that exposure lets in, against the chart's own.
+            let light = asked.seconds * asked.iso / (exposure.seconds * exposure.iso)
+            var f = frame(camera: "main", width: width, height: height, zoom: 1, time: Double(k) / 30, light: light,
+                          shift: kind == .burst ? moves[k % moves.count] : (0, 0), seed: UInt64(k + 1))
+            (f.camera.exposureSeconds, f.camera.iso) = (asked.seconds, asked.iso)
+            progress(k + 1, k, steps.count)
+            try writer.add(f, step: step)
+            progress(k + 1, k + 1, steps.count)
+        }
+        return try writer.finish(notes: ["a made-up \(kind.rawValue): no camera here"])
     }
 
     /// A whole shot: the main camera's frame, the depth, and with `threeCameras` the ultra wide's and telephoto's.
