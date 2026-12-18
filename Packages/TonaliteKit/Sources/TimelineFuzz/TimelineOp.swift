@@ -54,7 +54,8 @@ public enum TimelineOp: Equatable, Sendable {
     // The storyline.
     case addClip(key: String, at: Int?)
     case addPicture(key: String, at: Int?)
-    case split(at: Double)
+    /// A cut at the playhead, and what the bubble that follows it was told of its two new edges.
+    case split(at: Double, fade: Project.CutFade)
     case trim(item: Int, inS: Double?, outS: Double?)
     case move(item: Int, to: Int)
     case remove(item: Int)
@@ -108,8 +109,8 @@ public enum TimelineOp: Equatable, Sendable {
             let i = min(max(0, at ?? p.items.count), p.items.count)
             p.addPicture(key: key, at: i)
             p.items[i].from = world.source(key)
-        case .split(let time):
-            p.split(at: time)
+        case .split(let time, let fade):
+            p.split(at: time, fade: fade)
         case .trim(let i, let inS, let outS):
             guard p.items.indices.contains(i) else { return }
             guard let d = p.items[i].kind == .video ? world.duration(p.items[i].key) : Self.pictureLimit else { return }

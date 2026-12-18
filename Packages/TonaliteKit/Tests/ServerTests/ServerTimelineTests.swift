@@ -144,3 +144,31 @@ extension Requests {
     grade.items[0].gradeFrom = p.items[0].gradeFrom
     #expect(grade == p, "the timeline comes back as it went, but for the still its grade is edited on")
 }
+
+/// A sound apart names the piece it is of (`owner`, the owner, 2026-12-18): the field goes to the server and comes
+/// back as it went, through a cut that gives each half its own sound; and it is the phone's to say, so a sound the
+/// phone holds with no owner does not take one from the server's last copy.
+@Test func aSoundsOwnerGoesToTheServerAndComesBack() throws {
+    var p = timeline()
+    p.split(at: 12)
+    #expect(p.sounds.count == 2 && p.sounds.map(\.owner) == [p.items[1].id, p.items[2].id])
+    let sent = try ServerTimeline.shared(p, id: "srv", keys: keys, over: nil)
+    guard case .object(let top) = sent, case .array(let audio)? = top["audio"], case .object(let first)? = audio.first else {
+        Issue.record("no sounds were sent")
+        return
+    }
+    #expect(first["owner"] == .string(p.items[1].id))
+    let reverse = Dictionary(uniqueKeysWithValues: keys.map { ($1, $0) })
+    var back = try ServerTimeline.local(sent, id: "p1") { key, _ in reverse[key] ?? key }
+    back.items[0].gradeFrom = p.items[0].gradeFrom
+    #expect(back == p)
+    // The phone's copy with no owner on a sound, over a server's copy that had one: none is sent.
+    var old = p
+    old.sounds[0].owner = nil
+    guard case .object(let again) = try ServerTimeline.shared(old, id: "srv", keys: keys, over: sent),
+          case .array(let audioAgain)? = again["audio"], case .object(let firstAgain)? = audioAgain.first else {
+        Issue.record("no sounds were sent")
+        return
+    }
+    #expect(firstAgain["owner"] == nil)
+}

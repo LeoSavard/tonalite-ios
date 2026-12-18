@@ -183,6 +183,20 @@ picture is silent; the same button on it brings its sound back, and the sound ap
 goes on past the storyline's end holds the timeline open ("Placing clips around the storyline", `Project.length`; cut
 at the storyline's end until 2026-12-17). The web's timeline page keeps these fields but doesn't show them yet.
 
+**Whose sound it is** (the owner, 2026-12-18: "Fix it properly"). A sound separated from a clip says so: `"owner"` on
+its `audio` entry, the `id` of the storyline item or lane clip it came from (`Sound.owner`; left out where there is
+none). Bringing a clip's sound back removes the sounds that name it and no other. A cut of a separated clip cuts its
+sounds at the same moment: the part before stays the first half's, the part after is a new sound that names the
+second half, so bringing one half's sound back leaves the other half's alone. Before, a sound was found again by its
+clip's key and the seconds it played, and bringing one half's sound back took the other's with it. A sound follows
+its clip between the storyline and the lanes (the id changes there, and the sound's `owner` with it), and stays, still
+naming it, when its clip is removed. **A sound saved before owners** has none and is read as it is, not rewritten: it
+is taken for a clip's by the rule of then (the same key, playing seconds within the clip's cut) at the moment the
+clip is cut, moved between the storyline and a lane, or has its sound brought back, and is given its owner then;
+where two separated pieces of one clip share one old sound, each takes the part it plays and the other keeps its
+own. Your server is sent the field and gives it back (`ServerTimeline`'s `soundFields`); a phone from before it
+ignores it, writes its sounds without it, and brings a sound back by the rule of then.
+
 ## Transform (the owner, 2026-12-16)
 
 "The clip geometry tools … moving the position of clips in the image, overlaying videos, text, images." The owner's
@@ -226,7 +240,11 @@ clips move, as a sound apart does.
   its in and out, with its sound) or `picture` (a still in Documents/Pictures, `in_s` 0 and `out_s` how long it shows,
   4 s when added). Lane 0 is just above the storyline; a higher lane is drawn over a lower one. Two overlays never
   overlap on a lane: one put where another is goes to the nearest free lane above, and an empty lane under a used one
-  closes up. A trim stops at a video's clip and at its lane's neighbours.
+  closes up. A trim stops at a video's clip and at its lane's neighbours. Lanes run from -16 to 16 (`Project.lanes`,
+  what a file's `lane` is read within: 17 over the storyline, 16 under it): where every lane of a side is taken at
+  one moment, a piece added goes on the side's last lane after everything there, and a move or a slower speed that
+  would need another lane is refused (2026-12-17; an eighteenth piece went to lane 17 before, which read back as 16,
+  over another).
 - **The picture.** A stretch of the composition between each start and end of a clip or overlay is a stack of layers
   (`GradeInstruction.layers`, `Layer`): the storyline's clip, then the overlays lane by lane, each with its own grade,
   turn, steadying, transform and opacity, laid over the one under it over black (`FrameGrader.compose`, a pair of
@@ -271,7 +289,9 @@ clips around."
   where the storyline is cut, moved or smaller), listed under the storyline on the timeline. Lanes close up toward
   the storyline on both sides.
 - **Pictures in the storyline**: an item of `kind: "picture"` (its key a picture's, in 0 and out its length), a
-  stretch of no film whose layer is the still; trimmed with no clip to run out of.
+  stretch of no film whose layer is the still; trimmed with no clip to run out of. Its in stays 0 (a trim at its
+  start comes off its length, and each half of one cut shows from 0), and it has no speed and no sound to separate
+  (2026-12-17; one read with an in point or a speed has them folded into its length).
 - **Moving between them**: a storyline clip held and let go over the storyline or under it goes onto a lane there,
   from where it was; a lane's clip or picture let go on the storyline goes in among its clips (a clip at another speed
   or with its sound apart stays in the storyline). VoiceOver: "Move to a lane over the storyline", "… under", "Put in
@@ -315,6 +335,19 @@ timeline, on the viewer and in the export alike (`Encoding.sdrAsOnSDR`, saved as
   kept within its length. The compositor multiplies a layer's opacity (`Layer.covering`), the mix ramps the level.
 - **The row.** Under the tools while a clip, a sound or an overlay is chosen (the Transform row in its place while
   that tool is on): Speed (a storyline clip's), Fade in, Fade out. The clip's title says its speed ("· 2×").
+- **A cut of a faded clip** (the owner, 2026-12-18: "Cutting a faded clip should open a dialog bubble that points to
+  the cut and asks the user if they want to fade left, fade right, both or none"). The cut is made at once, plain, and
+  a bubble pointing at it (the playhead; `TimelineTracks.swift`'s `CutFadeBubble`) offers **Fade left** (the piece
+  left of the cut fades out into it), **Fade right** (the piece right of it fades in from it), **Both** and **None**
+  (a hard cut; a tap elsewhere is None). The clip's own fade in stays at the first piece's start and its fade out at
+  the second piece's end whatever is chosen. The fade at the cut is as long as the clip's own: its fade out's length
+  on the left of the cut and its fade in's on the right, the one it has for both where it has only one, and never
+  longer than the room its piece's own fade leaves (`Project.split(at:fade:)`, `Project.CutFade`, `cutFades`). A clip
+  whose sound is apart has its sound cut with it, at the same moment, each half's sound its own, faded at the cut by
+  the same choice over the sound's own fades. A clip without a fade (and whose sound apart has none) is cut as it
+  always was, with no bubble. The cut and its answer are one step of History ("Clip 2 cut in two, fade left", "…,
+  fade right", "…, fade left and right") and one undo; the bubble's choices are `cut.fade.left`, `.right`, `.both`,
+  `.none` (`CutFadeCrawl`). Before 2026-12-18 a cut kept each fade at its own end and offered nothing.
 - **History**: "Clip 2 at 2×", "Fades". **Your server**: Export there waits for its capabilities' `video.speed` and
   `video.fades`.
 

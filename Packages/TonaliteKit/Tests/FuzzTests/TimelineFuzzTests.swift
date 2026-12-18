@@ -64,13 +64,15 @@ enum Fuzz {
         case .speed: [" at "]
         case .fades, .soundFades, .overlayFades: ["Fades"]
         case .toggleSound: ["sound"]
-        case .trimSound: ["Sound trimmed"]
+        // Both edges asked for at once (the page's brackets move one at a time) can come to a move: the start put
+        // where asked and the end, asked for before it, a frame after.
+        case .trimSound(_, let start, let end): start != nil && end != nil ? ["Sound trimmed", "Sound moved"] : ["Sound trimmed"]
         case .moveSound: ["Sound moved"]
         case .removeSound: ["Sound removed"]
         case .itemToLane, .laneToStoryline: ["Clip", "Overlay"]
         case .addOverlay, .addTitle: ["Overlay added"]
         case .moveOverlay, .moveChosen, .compactLanes: ["moved"]
-        case .trimOverlay: ["Overlay trimmed"]
+        case .trimOverlay(_, let start, let end): start != nil && end != nil ? ["Overlay trimmed", "Overlay moved"] : ["Overlay trimmed"]
         case .removeOverlay: ["Overlay removed"]
         case .overlaySpeed: ["Overlay at "]
         case .opacity: ["opacity"]

@@ -18,6 +18,8 @@
 //   opacity    from 0 to 1.
 //   kinds      a storyline piece is a clip or a picture; a title overlay has its words and the key "title"; only a
 //              clip's sound is apart.
+//   owner      a sound apart that names its piece (`Sound.owner`) names a clip of its own film whose sound is apart,
+//              where that piece is still on the timeline (a sound outlives a piece removed).
 //   length     `length` is the latest end of anything, `duration` the storyline's; `starts` and `locate` agree.
 //   sounds     the sounds' rows (`soundLanes`) hold no two that overlap.
 //   frame      the frame's sides are even and 16 or more; the rate is above 0.
@@ -27,8 +29,16 @@
 // Of a change (`check(step:from:to:world:)`):
 //   shorter    no change but a speed's makes a piece shorter than a frame that wasn't; a new piece is a frame long or
 //              more (`Project.frame`: "the shortest a cut may be"), or as long as the one it was made from.
-//   split      a cut in two keeps the first half's id, the storyline's length, the cut's two ends, and what plays: the
-//              fade in stays with the first half and the fade out with the second, with no dip at the cut.
+//   split      a cut in two keeps the first half's id, the storyline's length, the cut's two ends, and the clip's own
+//              fades: the fade in at the first half's start, the fade out at the second's end. At the cut, each half
+//              fades as the person chose (`Project.CutFade`: left, right, both or none; the owner, 2026-12-18), over the
+//              clip's own fade lengths; with none, a cut changes nothing of what plays. A clip whose sound is apart
+//              has its sounds cut with it and no other's: each half's are its own, and together they play what the
+//              clip's sounds played, when they played it.
+//   sound      separating a clip's sound adds one sound, the clip's own; bringing it back takes away that clip's sounds
+//              and no other's (the other half's of a clip cut in two), and changes nothing else.
+//   carried    a clip moved between the storyline and the lanes keeps its sounds apart: they are owned by what it
+//              became.
 //   move       a clip moved along the storyline changes its order only.
 //   speed      a speed keeps the cut ("its cut kept").
 //   trim       a trim moves the edge dragged and leaves the other where it was.
@@ -116,6 +126,21 @@ public enum TimelineInvariants {
         }
         for s in p.sounds.indices where world.duration(p.sounds[s].key) == nil {
             broke("kinds", "sound \(s) is of \(p.sounds[s].key), which is no clip")
+        }
+        for (j, s) in p.sounds.enumerated() {
+            guard let owner = s.owner else { continue }
+            if !(1...64).contains(owner.utf8.count) { broke("owner", "sound \(j)'s owner is \(owner.utf8.count) bytes") }
+            if let i = p.items.firstIndex(where: { $0.id == owner }) {
+                let it = p.items[i]
+                if it.kind != .video || !it.soundApart || it.key != s.key {
+                    broke("owner", "sound \(j) of \(s.key) is owned by clip \(i), a \(it.kind.rawValue) of \(it.key) whose sound is \(it.soundApart ? "apart" : "its own")")
+                }
+            } else if let k = p.overlays.firstIndex(where: { $0.id == owner }) {
+                let o = p.overlays[k]
+                if o.kind != .video || !o.soundApart || o.key != s.key {
+                    broke("owner", "sound \(j) of \(s.key) is owned by overlay \(k), a \(o.kind.rawValue) of \(o.key) whose sound is \(o.soundApart ? "apart" : "its own")")
+                }
+            }
         }
 
         for (k, o) in p.overlays.enumerated() {
@@ -244,7 +269,7 @@ public enum TimelineInvariants {
         }
 
         switch op {
-        case .split:
+        case .split(_, let fade):
             guard after.items.count == before.items.count + 1 else {
                 if after != before { broke("split", "a cut that cut nothing changed the timeline") }
                 break
@@ -262,9 +287,20 @@ public enum TimelineInvariants {
             if !ends || first.key != whole.key || second.key != whole.key || first.kind != whole.kind || second.kind != whole.kind {
                 broke("split", "\(whole.inS)–\(whole.outS) s became \(first.inS)–\(first.outS) and \(second.inS)–\(second.outS)")
             }
-            // What plays is what played: the level its fades give, at moments across it.
+            // The clip's own fades stay at its two ends, each within its half.
+            if abs(first.fadeIn - min(whole.fadeIn, first.duration)) > e || abs(second.fadeOut - min(whole.fadeOut, second.duration)) > e {
+                broke("split", "the clip faded in over \(whole.fadeIn) s and out over \(whole.fadeOut) s; its halves, over \(first.fadeIn) and \(second.fadeOut) s")
+            }
+            // At the cut, the fades chosen, over the clip's own lengths, in the room each half has.
+            let own = Project.cutFades(fadeIn: whole.fadeIn, fadeOut: whole.fadeOut)
+            let left = fade == .left || fade == .both ? min(own.left, first.duration - first.fadeIn) : 0
+            let right = fade == .right || fade == .both ? min(own.right, second.duration - second.fadeOut) : 0
+            if abs(first.fadeOut - left) > e || abs(second.fadeIn - right) > e {
+                broke("split", "a cut fading \(fade.rawValue) left fades of \(first.fadeOut) and \(second.fadeIn) s at the cut, not \(left) and \(right) s")
+            }
+            // With none, what plays is what played: the level its fades give, at moments across it.
             let length = whole.duration
-            for n in 0...16 where length.isFinite && length > 0 {
+            for n in 0...16 where fade == .none && length.isFinite && length > 0 {
                 let t = length * Double(n) / 16
                 let was = Project.faded(at: t, length: length, fadeIn: whole.fadeIn, fadeOut: whole.fadeOut)
                 let half = t < first.duration ? first : second
@@ -273,7 +309,78 @@ public enum TimelineInvariants {
                 let across = whole.fadeIn > first.duration + e || whole.fadeOut > second.duration + e
                 if !across, abs(was - now) > 1e-6 { broke("split", "a cut changed how the clip fades: \(was) became \(now) at \(t) s of it") }
             }
-            if after.sounds != before.sounds || after.overlays != before.overlays { broke("split", "a cut changed a sound or an overlay") }
+            if after.overlays != before.overlays { broke("split", "a cut changed an overlay") }
+            // The sounds: the cut clip's own are cut with it, each half's its own; no other's change.
+            let its = { (s: Project.Sound) in s.owner == whole.id }
+            if !whole.soundApart || whole.kind != .video {
+                if after.sounds != before.sounds { broke("split", "a cut of a clip whose sound is its own changed a sound") }
+            } else {
+                if after.sounds.filter({ $0.owner != first.id && $0.owner != second.id }) != before.sounds.filter({ !its($0) }) {
+                    broke("split", "a cut changed a sound that is not the clip's")
+                }
+                let cut = second.inS
+                for s in after.sounds where s.owner == first.id && s.inS < cut - e && s.outS > cut + frame * s.speed + e {
+                    broke("split", "the first half's sound plays \(s.inS)–\(s.outS) s of the clip, past the cut at \(cut) s")
+                }
+                for s in after.sounds where s.owner == second.id && s.outS > cut + e && s.inS < cut - frame * s.speed - e {
+                    broke("split", "the second half's sound plays \(s.inS)–\(s.outS) s of the clip, from before the cut at \(cut) s")
+                }
+                // What the clip's sounds played, they play: the same seconds of the clip at the same moments.
+                func played(_ sounds: [Project.Sound]) -> [[Double]] {
+                    var parts = sounds.map { [$0.atS, $0.endS, $0.inS, $0.outS, $0.speed] }.sorted { ($0[0], $0[2]) < ($1[0], $1[2]) }
+                    var n = 0
+                    while n + 1 < parts.count {
+                        let (a, b) = (parts[n], parts[n + 1])
+                        // Two that meet, in time and in the clip, at one speed, play as one.
+                        if abs(a[1] - b[0]) <= e, abs(a[3] - b[2]) <= e, a[4] == b[4] {
+                            parts[n] = [a[0], b[1], a[2], b[3], a[4]]
+                            parts.remove(at: n + 1)
+                        } else {
+                            n += 1
+                        }
+                    }
+                    return parts
+                }
+                let (was, now) = (played(before.sounds.filter(its)), played(after.sounds.filter { $0.owner == first.id || $0.owner == second.id }))
+                if was.count != now.count || zip(was, now).contains(where: { zip($0, $1).contains { abs($0 - $1) > e } }) {
+                    broke("split", "the clip's sounds played \(was) (start, end, in, out, speed) and now play \(now)")
+                }
+            }
+        case .toggleSound(let i):
+            guard before.items.indices.contains(i), after.items.count == before.items.count else { break }
+            let (x, y) = (before.items[i], after.items[i])
+            var same = x
+            same.soundApart = y.soundApart
+            if same != y || after.overlays != before.overlays || zip(before.items, after.items).enumerated().contains(where: { $0.offset != i && $0.element.0 != $0.element.1 }) {
+                broke("sound", "separating a sound or bringing it back changed something else of the timeline")
+            }
+            if !x.soundApart, y.soundApart {
+                let added = after.sounds.filter { s in !before.sounds.contains { $0.id == s.id } }
+                if added.count != 1 || added.first?.owner != x.id || Array(after.sounds.prefix(before.sounds.count)) != before.sounds {
+                    broke("sound", "clip \(i)'s sound separated: \(added.count) sounds added, owned by \(String(describing: added.first?.owner))")
+                }
+            } else if x.soundApart, !y.soundApart {
+                // In a timeline the editor made, every sound names its piece: the clip's go, the others stay.
+                if after.sounds != before.sounds.filter({ $0.owner != x.id }) {
+                    broke("sound", "clip \(i)'s sound brought back: the sounds left are not all the other pieces' and only them")
+                }
+            } else if after.sounds != before.sounds {
+                broke("sound", "the button changed the sounds and not the clip")
+            }
+        case .itemToLane(let i, _, _):
+            guard before.items.indices.contains(i), after.overlays.count == before.overlays.count + 1, let o = after.overlays.last else { break }
+            let x = before.items[i]
+            let carried = before.sounds.filter { $0.owner == x.id }.map(\.id)
+            if after.sounds.count != before.sounds.count || after.sounds.contains(where: { carried.contains($0.id) != ($0.owner == o.id) }) {
+                broke("carried", "clip \(i) went to a lane and its \(carried.count) sounds apart are not the lane clip's")
+            }
+        case .laneToStoryline(let k, _):
+            guard before.overlays.indices.contains(k), after.items.count == before.items.count + 1,
+                  let it = after.items.first(where: { y in !before.items.contains { $0.id == y.id } }) else { break }
+            let carried = before.sounds.filter { $0.owner == before.overlays[k].id }.map(\.id)
+            if after.sounds.count != before.sounds.count || after.sounds.contains(where: { carried.contains($0.id) != ($0.owner == it.id) }) {
+                broke("carried", "overlay \(k) went into the storyline and its \(carried.count) sounds apart are not the clip's")
+            }
         case .move:
             if after.items.map(\.id).sorted() != before.items.map(\.id).sorted() || abs(after.duration - before.duration) > e {
                 broke("move", "the storyline's clips are not the same ones")

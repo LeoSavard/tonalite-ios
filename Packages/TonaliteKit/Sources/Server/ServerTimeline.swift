@@ -138,7 +138,7 @@ extension ServerTimeline {
     /// last copy.
     static let itemFields: Set<String> = ["id", "kind", "key", "in_s", "out_s", "grade", "grade_from", "sound_apart", "from", "transform",
                                           "speed", "fade_in", "fade_out"]
-    static let soundFields: Set<String> = ["id", "key", "in_s", "out_s", "at_s", "from", "speed", "fade_in", "fade_out"]
+    static let soundFields: Set<String> = ["id", "key", "in_s", "out_s", "at_s", "from", "speed", "fade_in", "fade_out", "owner"]
     static let overlayFields: Set<String> = ["id", "kind", "key", "in_s", "out_s", "at_s", "lane", "transform", "opacity", "from",
                                              "title", "fade_in", "fade_out", "speed", "sound_apart"]
 }

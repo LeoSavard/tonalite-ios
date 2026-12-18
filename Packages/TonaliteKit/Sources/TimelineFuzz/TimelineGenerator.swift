@@ -22,7 +22,7 @@ public enum TimelineGenerator {
         ])
         switch kind {
         case 0: return add(&r, p, world)
-        case 1: return .split(at: time(&r, p))
+        case 1: return .split(at: time(&r, p), fade: r.pick([.none, .none, .left, .right, .both]))
         case 2:
             let i = index(&r, p.items.count)
             let d = p.items.indices.contains(i) ? (p.items[i].kind == .video ? world.duration(p.items[i].key) ?? 1 : 30) : 5

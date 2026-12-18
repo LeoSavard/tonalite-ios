@@ -180,3 +180,35 @@ import Testing
     q.split(at: 5)
     #expect(TimelineStep.summary(from: p, to: q) == "Clip 1 cut in two")
 }
+
+/// What the person chose for a cut's two edges (the owner, 2026-12-18: "fade left, fade right, both or none") is in
+/// the step's name; a plain cut is named as before. The sound apart of the clip cut, cut with it, is part of the cut:
+/// no "Sound added".
+@Test func aCutsFadesAreNamedInItsStep() {
+    var p = Project(id: "p1", name: "Walk")
+    p.add(key: "a", duration: 10)
+    p.add(key: "b", duration: 6)
+    p.setFades(1, in: 1, out: 2)
+    func cut(_ fade: Project.CutFade) -> String {
+        var q = p
+        q.split(at: 13, fade: fade)
+        return TimelineStep.summary(from: p, to: q)
+    }
+    #expect(cut(.none) == "Clip 2 cut in two")
+    #expect(cut(.left) == "Clip 2 cut in two, fade left")
+    #expect(cut(.right) == "Clip 2 cut in two, fade right")
+    #expect(cut(.both) == "Clip 2 cut in two, fade left and right")
+    // Its sound apart, cut with it.
+    p.separateSound(1)
+    #expect(cut(.none) == "Clip 2 cut in two")
+    #expect(cut(.both) == "Clip 2 cut in two, fade left and right")
+    // A clip with no fade whose sound apart has one: the sound's fade at the cut is the cut's.
+    p.setFades(1, in: 0, out: 0)
+    #expect(cut(.left) == "Clip 2 cut in two, fade left")
+    // Bringing one half's sound back is named for that half.
+    var q = p
+    q.split(at: 13)
+    var r = q
+    r.rejoinSound(2)
+    #expect(TimelineStep.summary(from: q, to: r) == "Clip 3's sound brought back")
+}

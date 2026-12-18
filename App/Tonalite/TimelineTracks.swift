@@ -170,6 +170,13 @@ struct TimelineTracks: View {
                 Rectangle().fill(Color.fg).frame(width: 2).frame(maxHeight: .infinity)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
+                    // A faded clip just cut: the bubble points at the cut, which is under the playhead (the owner,
+                    // 2026-12-18). On an iPhone a popover is a sheet unless told to stay a popover.
+                    .popover(isPresented: Binding(get: { model.cutAsked != nil }, set: { if !$0 { model.answerCut(.none) } }),
+                             attachmentAnchor: .point(.top), arrowEdge: .bottom) {
+                        CutFadeBubble { model.answerCut($0) }
+                            .presentationCompactAdaptation(.popover)
+                    }
                 if let trim { trimLabel(trim) }
                 if model.project.length == 0 {
                     Text("Add a video with +: from your clips, Photos or Files.")
@@ -1145,6 +1152,54 @@ struct PictureThumbnail: View {
                       ] as CFDictionary) else { return nil }
                 return UIImage(cgImage: cg)
             }.value
+        }
+    }
+}
+
+/// What a cut of a faded clip asks (the owner, 2026-12-18: "a dialog bubble that points to the cut and asks the user if
+/// they want to fade left, fade right, both or none"): the piece left of the cut fading out into it, the piece right of
+/// it fading in from it, both, or neither. A tap elsewhere is "None".
+struct CutFadeBubble: View {
+    let choose: (Project.CutFade) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Fade at the cut?")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(Color.fg)
+                .accessibilityAddTraits(.isHeader)
+            HStack(spacing: 8) {
+                ForEach([Project.CutFade.left, .right, .both, .none], id: \.self) { fade in
+                    Button(fade.label) { choose(fade) }
+                        .buttonStyle(ControlButtonStyle(chip: true))
+                        .accessibilityLabel(Self.name(fade))
+                        .accessibilityHint(Self.hint(fade))
+                        .accessibilityIdentifier("cut.fade.\(fade.rawValue)")
+                }
+            }
+        }
+        .padding(12)
+        .background(Color.panel)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("cut.fade")
+    }
+
+    /// What VoiceOver says of each choice.
+    static func name(_ fade: Project.CutFade) -> String {
+        switch fade {
+        case .left: "Fade left of the cut"
+        case .right: "Fade right of the cut"
+        case .both: "Fade both sides of the cut"
+        case .none: "No fade at the cut"
+        }
+    }
+
+    static func hint(_ fade: Project.CutFade) -> String {
+        switch fade {
+        case .left: "The piece before the cut fades out into it"
+        case .right: "The piece after the cut fades in from it"
+        case .both: "The piece before the cut fades out and the piece after it fades in"
+        case .none: "A plain cut: nothing of what plays changes"
         }
     }
 }

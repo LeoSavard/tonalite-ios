@@ -68,12 +68,16 @@ public enum TimelineStep {
     /// What changed from `a` to `b`, as a version's name: the first two things, in the words the page uses.
     public static func summary(from a: Project, to b: Project) -> String {
         var parts: [String] = []
+        var cut = false
         let (n, m) = (a.items.count, b.items.count)
         let (keysA, keysB) = (a.items.map(\.key), b.items.map(\.key))
         let (idsA, idsB) = (a.items.map(\.id), b.items.map(\.id))
         if keysA != keysB || n != m || reordered(idsA, idsB) {
             if m == n + 1, let i = cutInTwo(a, b) {
-                parts.append("Clip \(i + 1) cut in two")
+                // And what the person chose for the cut's two edges (the owner, 2026-12-18), in the bubble's words.
+                let fades = [nil, ", fade left", ", fade right", ", fade left and right"][(fadesLeft(b, i) ? 1 : 0) + (fadesRight(b, i) ? 2 : 0)]
+                parts.append("Clip \(i + 1) cut in two" + (fades ?? ""))
+                cut = true
             } else if m > n {
                 parts.append(m - n == 1 ? "Clip added" : "\(m - n) clips added")
             } else if m < n {
@@ -113,6 +117,8 @@ public enum TimelineStep {
         }
         if a.sounds.count > b.sounds.count, !parts.contains(where: { $0.contains("sound") }) {
             parts.append(a.sounds.count - b.sounds.count == 1 ? "Sound removed" : "\(a.sounds.count - b.sounds.count) sounds removed")
+        } else if a.sounds.count < b.sounds.count, cut {
+            // The cut clip's sound apart, cut with it: the cut says it.
         } else if a.sounds.count < b.sounds.count, !parts.contains(where: { $0.contains("sound") }) {
             parts.append(b.sounds.count - a.sounds.count == 1 ? "Sound added" : "\(b.sounds.count - a.sounds.count) sounds added")
         } else if a.sounds.count == b.sounds.count {
@@ -148,6 +154,22 @@ public enum TimelineStep {
         if parts.isEmpty, idsA != idsB { parts.append("Clip replaced") }
         if parts.isEmpty, a.sounds.map(\.id) != b.sounds.map(\.id) { parts.append("Sound replaced") }
         return parts.isEmpty ? "Changed" : parts.prefix(2).joined(separator: " · ")
+    }
+
+    /// The piece left of the cut after clip `i` of `b` fades out into it: its picture, or its sound apart cut with it.
+    private static func fadesLeft(_ b: Project, _ i: Int) -> Bool {
+        let (first, second) = (b.items[i], b.items[i + 1])
+        return first.fadeOut > 0 || b.sounds.contains { s in
+            s.owner == first.id && s.fadeOut > 0 && b.sounds.contains { $0.owner == second.id && $0.inS == s.outS }
+        }
+    }
+
+    /// The piece right of that cut fades in from it.
+    private static func fadesRight(_ b: Project, _ i: Int) -> Bool {
+        let (first, second) = (b.items[i], b.items[i + 1])
+        return second.fadeIn > 0 || b.sounds.contains { s in
+            s.owner == second.id && s.fadeIn > 0 && b.sounds.contains { $0.owner == first.id && $0.outS == s.inS }
+        }
     }
 
     /// The clip of `a` that `b` has in two, back to back, if one is.

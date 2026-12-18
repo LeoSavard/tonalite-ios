@@ -234,8 +234,11 @@ extension Project {
             // than a frame, after its speed or the timeline's rate changed, stops there).
             let lowest = min(o.kind == .video ? max(o.atS - o.inS / o.speed, before) : before, o.atS)
             let t = max(min(start, o.endS - f), lowest)
-            if o.kind == .video { o.inS = max(0, o.inS + (t - o.atS) * o.speed) } else { o.outS -= t - o.atS }
-            o.atS = t
+            // Where it has nowhere to go, it stays exactly where it is (`Project.noMove`).
+            if abs(t - o.atS) > Self.noMove {
+                if o.kind == .video { o.inS = max(0, o.inS + (t - o.atS) * o.speed) } else { o.outS -= t - o.atS }
+                o.atS = t
+            }
         }
         if let end {
             let longest = min(o.kind == .video ? o.atS + ((clipDuration ?? .infinity) - o.inS) / o.speed : .infinity, max(after, o.endS))

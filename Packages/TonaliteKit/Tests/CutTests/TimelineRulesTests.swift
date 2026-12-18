@@ -124,6 +124,7 @@ private func read(_ p: Project) throws -> Project {
 
 /// Found by the rule that a cut alone changes nothing of what plays: both halves of a clip that faded in and out kept
 /// both fades, so the picture went to black and came back at the cut, and the sound dipped.
+/// (Since 2026-12-18 the person chooses what the cut's edges do, `Project.CutFade`: this is the plain cut, "None".)
 @Test func aCutLeavesNoDipWhereAFadedClipIsCut() {
     var p = Project(id: "p", name: "T")
     p.add(key: "a", duration: 10)
@@ -300,4 +301,291 @@ private func read(_ p: Project) throws -> Project {
     let first = try store.get("p1"), second = try store.get("p1")
     #expect(first.overlays[0].id == second.overlays[0].id)
     #expect(first.items[0].id == "i")
+}
+
+// MARK: The fades at a cut (the owner, 2026-12-18)
+
+/// The owner, 2026-12-18: "Cutting a faded clip should open a dialog bubble that points to the cut and asks the user
+/// if they want to fade left, fade right, both or none." The clip's own fades stay at its two ends in every case; at
+/// the cut, the left piece fades out into it, the right piece fades in from it, both, or neither.
+@Test("A cut fades left, right, both or not at all, as chosen", arguments: Project.CutFade.allCases)
+func aCutFadesAsChosen(fade: Project.CutFade) {
+    var p = Project(id: "p", name: "T")
+    p.add(key: "a", duration: 10)
+    p.setFades(0, in: 1, out: 2)
+    let cut = p.split(at: 4, fade: fade)
+    #expect(cut)
+    // The clip's own: the fade in at the first piece's start, the fade out at the second's end.
+    #expect(p.items[0].fadeIn == 1 && p.items[1].fadeOut == 2)
+    // At the cut: the fade out's length left of it, the fade in's right of it.
+    let (left, right): (Double, Double) = switch fade {
+    case .none: (0, 0)
+    case .left: (2, 0)
+    case .right: (0, 1)
+    case .both: (2, 1)
+    }
+    #expect(p.items[0].fadeOut == left && p.items[1].fadeIn == right)
+    #expect(p.duration == 10 && p.items[0].outS == 4 && p.items[1].inS == 4)
+}
+
+@Test func aCutWithNoChoiceMadeIsAPlainCut() {
+    var p = Project(id: "p", name: "T"), q = Project(id: "p", name: "T")
+    for i in 0..<2 {
+        var t = i == 0 ? p : q
+        t.add(key: "a", duration: 10)
+        t.setFades(0, in: 1, out: 2)
+        if i == 0 { p = t } else { q = t }
+    }
+    p.split(at: 4)
+    q.split(at: 4, fade: .none)
+    #expect(p.items.map(\.fadeIn) == q.items.map(\.fadeIn) && p.items.map(\.fadeOut) == q.items.map(\.fadeOut))
+    #expect(p.items[0].fadeOut == 0 && p.items[1].fadeIn == 0)
+}
+
+@Test func aClipWithOneFadeLendsItsLengthToBothSidesOfACut() {
+    // Only a fade in: its length for the left edge too.
+    var p = Project(id: "p", name: "T")
+    p.add(key: "a", duration: 10)
+    p.setFades(0, in: 0.5)
+    p.split(at: 4, fade: .both)
+    #expect(p.items[0].fadeIn == 0.5 && p.items[0].fadeOut == 0.5 && p.items[1].fadeIn == 0.5 && p.items[1].fadeOut == 0)
+    // Only a fade out: its length for the right edge too.
+    var q = Project(id: "q", name: "T")
+    q.add(key: "a", duration: 10)
+    q.setFades(0, out: 0.75)
+    q.split(at: 4, fade: .both)
+    #expect(q.items[0].fadeIn == 0 && q.items[0].fadeOut == 0.75 && q.items[1].fadeIn == 0.75 && q.items[1].fadeOut == 0.75)
+    // No fade at all: nothing to fade over, whatever is chosen; and nothing to ask.
+    var r = Project(id: "r", name: "T")
+    r.add(key: "a", duration: 10)
+    #expect(!r.cutOffersFades(at: 4) && p.cutOffersFades(at: 1) && q.cutOffersFades(at: 6))
+    r.split(at: 4, fade: .both)
+    #expect(r.items.allSatisfy { $0.fadeIn == 0 && $0.fadeOut == 0 })
+}
+
+@Test func aCutsFadeIsNeverLongerThanItsPieceNorOverThePiecesOwnFade() {
+    var p = Project(id: "p", name: "T")
+    p.add(key: "a", duration: 10)
+    p.setFades(0, in: 3, out: 4)
+    // The first piece is 3.5 s and fades in over 3: half a second is left for the cut's fade. The second is 6.5 s and
+    // fades out over 4: 2.5 s are left, and the cut's fade in is 3.
+    p.split(at: 3.5, fade: .both)
+    #expect(p.items[0].fadeIn == 3 && p.items[0].fadeOut == 0.5)
+    #expect(p.items[1].fadeIn == 2.5 && p.items[1].fadeOut == 4)
+    for it in p.items { #expect(it.fadeIn + it.fadeOut <= it.duration + 1e-12) }
+    // A piece of one frame holds a frame of fade at most.
+    var q = Project(id: "q", name: "T")
+    q.add(key: "a", duration: 10)
+    q.setFades(0, out: 2)
+    q.split(at: q.frame, fade: .left)
+    #expect(q.items[0].fadeOut == q.frame && q.items[1].fadeOut == 2)
+}
+
+@Test func aPictureAndAClipAtAnotherSpeedFadeAtACutToo() {
+    var p = Project(id: "p", name: "T")
+    p.addPicture(key: "pic", seconds: 4)
+    p.setFades(0, in: 0.5, out: 0.5)
+    p.split(at: 1, fade: .both)
+    #expect(p.items[0].fadeOut == 0.5 && p.items[1].fadeIn == 0.5 && p.items[0].inS == 0 && p.items[1].inS == 0)
+    // At twice the speed, fades are seconds of the timeline: 10 s of clip are 5 s there.
+    var q = Project(id: "q", name: "T")
+    q.add(key: "a", duration: 10)
+    q.setSpeed(0, 2)
+    q.setFades(0, in: 1, out: 1)
+    q.split(at: 2, fade: .right)
+    #expect(q.items[0].outS == 4 && q.items[1].inS == 4 && q.items[1].fadeIn == 1 && q.items[0].fadeOut == 0)
+}
+
+// MARK: Each sound apart is its piece's own (the owner, 2026-12-18: "Fix it properly")
+
+/// What a person saw before: separate a clip's sound, cut the clip in two, bring one half's sound back: the other
+/// half was left silent, with no sound on the timeline (`rejoinSound` took every sound of the same film over the same
+/// part of it). Now a sound names its piece (`owner`), is cut with it, and only a piece's own sounds go.
+@Test func bringingOneHalfsSoundBackLeavesTheOtherHalfsAlone() {
+    var p = Project(id: "p", name: "T")
+    p.add(key: "a", duration: 10)
+    p.separateSound(0)
+    #expect(p.sounds.count == 1 && p.sounds[0].owner == p.items[0].id)
+    let whole = p.sounds[0]
+    let cut = p.split(at: 4)
+    #expect(cut)
+    // The sound was cut with its clip, at the same second of it: two that play as the one did.
+    #expect(p.sounds.count == 2)
+    #expect(p.sounds[0].id == whole.id && p.sounds[0].owner == p.items[0].id && p.sounds[1].owner == p.items[1].id)
+    #expect(p.sounds[0].inS == 0 && p.sounds[0].outS == 4 && p.sounds[0].atS == 0)
+    #expect(p.sounds[1].inS == 4 && p.sounds[1].outS == 10 && p.sounds[1].atS == 4)
+    #expect(p.items[0].soundApart && p.items[1].soundApart)
+    // The first half's sound brought back: the second half's is still there, and its picture still silent over it.
+    let second = p.sounds[1]
+    p.rejoinSound(0)
+    #expect(!p.items[0].soundApart && p.items[1].soundApart)
+    #expect(p.sounds == [second])
+    // And the other way round.
+    p.rejoinSound(1)
+    #expect(p.sounds.isEmpty && !p.items[1].soundApart)
+}
+
+@Test func aSoundMovedOrTrimmedIsCutWhereItsClipIsCut() {
+    // Moved two seconds later and sped up with its clip: cut at the clip's second under the cut, wherever it lies.
+    var p = Project(id: "p", name: "T")
+    p.add(key: "a", duration: 10)
+    p.setSpeed(0, 2)
+    p.separateSound(0)
+    p.moveSound(0, to: 2)
+    p.split(at: 1.5)
+    #expect(p.items[1].inS == 3)
+    #expect(p.sounds.map(\.inS) == [0, 3] && p.sounds.map(\.outS) == [3, 10] && p.sounds.map(\.atS) == [2, 3.5])
+    #expect(p.sounds.map(\.speed) == [2, 2])
+    // Trimmed to what only the second half plays: it goes whole to that half, uncut.
+    var q = Project(id: "q", name: "T")
+    q.add(key: "a", duration: 10)
+    q.separateSound(0)
+    q.trimSound(0, start: 6, clipDuration: 10)
+    q.split(at: 4)
+    #expect(q.sounds.count == 1 && q.sounds[0].owner == q.items[1].id && q.sounds[0].inS == 6)
+    // The first half's sound brought back: it has none, and the second half's stays.
+    q.rejoinSound(0)
+    #expect(q.sounds.count == 1 && !q.items[0].soundApart && q.items[1].soundApart)
+}
+
+@Test func aSoundsOwnFadesStayAtItsEndsAndTheCutFadesItAsItsPicture() {
+    var p = Project(id: "p", name: "T")
+    p.add(key: "a", duration: 10)
+    p.separateSound(0)
+    p.setSoundFades(0, in: 1, out: 2)
+    // The picture has no fade; its sound has: the cut still has a fade to offer, the sound's.
+    #expect(p.cutOffersFades(at: 4))
+    p.split(at: 4, fade: .left)
+    #expect(p.sounds[0].fadeIn == 1 && p.sounds[0].fadeOut == 2 && p.sounds[1].fadeIn == 0 && p.sounds[1].fadeOut == 2)
+    #expect(p.items.allSatisfy { $0.fadeIn == 0 && $0.fadeOut == 0 })
+}
+
+@Test func aSoundFollowsItsClipBetweenTheStorylineAndTheLanes() throws {
+    var p = Project(id: "p", name: "T")
+    p.add(key: "a", duration: 10)
+    p.add(key: "b", duration: 5)
+    p.separateSound(0)
+    let onLane = p.itemToLane(0, at: 1, lane: 0)
+    let k = try #require(onLane)
+    #expect(p.sounds[0].owner == p.overlays[k].id && p.overlays[k].soundApart)
+    let inStoryline = p.laneToStoryline(k, at: 1)
+    let i = try #require(inStoryline)
+    #expect(p.sounds[0].owner == p.items[i].id && p.items[i].soundApart)
+    p.rejoinSound(i)
+    #expect(p.sounds.isEmpty)
+    // Its clip removed, a sound plays on, owned by nothing there.
+    p.separateSound(0)
+    p.remove(at: 0)
+    #expect(p.sounds.count == 1 && !p.items.contains { $0.id == p.sounds[0].owner })
+}
+
+/// A timeline saved before 2026-12-18 has sounds with no `owner`. They read as they were, are their clip's by the rule
+/// of then (the same film, over a part of what the clip plays), and are made its own when the clip is cut or its sound
+/// brought back.
+@Test func aSoundSavedBeforeOwnersIsItsClipsByTheRuleOfThen() throws {
+    let old = """
+    {"id":"p1","name":"Old","items":[{"id":"i1","key":"a","in_s":0,"out_s":10,"sound_apart":true}],
+     "audio":[{"id":"s1","key":"a","in_s":0,"out_s":10,"at_s":0}]}
+    """
+    var p = try JSONDecoder().decode(Project.self, from: Data(old.utf8))
+    #expect(p.sounds[0].owner == nil && p.sounds[0].id == "s1")
+    // Written again as it is, it still has none: reading alone changes nothing.
+    let again = try JSONDecoder().decode(Project.self, from: JSONEncoder().encode(p))
+    #expect(again == p)
+    #expect(!String(decoding: try JSONEncoder().encode(p), as: UTF8.self).contains("owner"))
+    // Brought back: the sound goes, as it did.
+    var back = p
+    back.rejoinSound(0)
+    #expect(back.sounds.isEmpty && !back.items[0].soundApart)
+    // Cut: the sound is cut with its clip, and each part named its half's.
+    p.split(at: 4)
+    #expect(p.sounds.map(\.owner) == [p.items[0].id, p.items[1].id] && p.sounds[0].id == "s1")
+    p.rejoinSound(0)
+    #expect(p.sounds.count == 1 && p.sounds[0].inS == 4 && p.items[1].soundApart)
+}
+
+/// The timeline the earlier rule left behind: a clip cut in two after its sound was separated, one sound under both
+/// halves. Bringing one half's sound back takes that half's part of it, and leaves the other half the rest.
+@Test func anOldSoundUnderTwoHalvesIsSharedOutBetweenThem() throws {
+    let old = """
+    {"id":"p1","name":"Old","items":[{"id":"i1","key":"a","in_s":0,"out_s":4,"sound_apart":true},
+                                     {"id":"i2","key":"a","in_s":4,"out_s":10,"sound_apart":true}],
+     "audio":[{"id":"s1","key":"a","in_s":0,"out_s":10,"at_s":0,"fade_in":1,"fade_out":1}]}
+    """
+    let read = try JSONDecoder().decode(Project.self, from: Data(old.utf8))
+    // The first half's sound brought back: the second half keeps 4 to 10 s of it, where it was, unowned as it came.
+    var p = read
+    p.rejoinSound(0)
+    #expect(p.sounds.count == 1 && p.sounds[0].inS == 4 && p.sounds[0].outS == 10 && p.sounds[0].atS == 4)
+    #expect(p.sounds[0].fadeIn == 0 && p.sounds[0].fadeOut == 1)
+    #expect(!p.items[0].soundApart && p.items[1].soundApart)
+    // Then the second's: nothing is left.
+    p.rejoinSound(1)
+    #expect(p.sounds.isEmpty)
+    // The second half's first: the first keeps 0 to 4 s, with the sound's own id.
+    var q = read
+    q.rejoinSound(1)
+    #expect(q.sounds.count == 1 && q.sounds[0].inS == 0 && q.sounds[0].outS == 4 && q.sounds[0].atS == 0)
+    #expect(q.sounds[0].fadeIn == 1 && q.sounds[0].fadeOut == 0)
+    // An owner that is no id (empty, or longer than an id may be) reads as none.
+    let odd = old.replacingOccurrences(of: "\"at_s\":0,", with: "\"at_s\":0,\"owner\":\"\",")
+    #expect(try JSONDecoder().decode(Project.self, from: Data(odd.utf8)).sounds[0].owner == nil)
+}
+
+@Test func aSoundsOwnerIsWrittenAndReadAgain() throws {
+    var p = Project(id: "p", name: "T")
+    p.add(key: "a", duration: 10)
+    p.separateSound(0)
+    let data = try JSONEncoder().encode(p)
+    let json = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let sound = try #require((json["audio"] as? [[String: Any]])?.first)
+    #expect(sound["owner"] as? String == p.items[0].id)
+    #expect(try JSONDecoder().decode(Project.self, from: data) == p)
+}
+
+// MARK: Found once the fuzz cut with fades (2026-12-18)
+
+/// Seed 15: `.addClip`, `.trim(item: 0, inS: 5.34…)`, `.toggleSound(item: 0)`, `.moveSound(0, to: 1.0)`,
+/// `.trimSound(0, start: 6.98…)`. A sound one frame long has no shorter to go: dragging its start bracket left it
+/// its length but moved it by the last place of a sum (1 s became 1.0000000000000002 s), which the timeline kept as
+/// a change and History named "Sound moved". An overlay the same.
+@Test func aPieceThatCannotBeTrimmedStaysExactlyWhereItIs() {
+    var p = Project(id: "p", name: "T")
+    p.add(key: "b", duration: 7.0 / 3)
+    p.trim(0, inS: 5.341006930644449, clipDuration: 7.0 / 3)
+    p.separateSound(0)
+    p.moveSound(0, to: 1)
+    let before = p
+    p.trimSound(0, start: 6.988444296599912, clipDuration: 7.0 / 3)
+    #expect(p == before, "the sound was at \(before.sounds[0].atS) s and is at \(p.sounds[0].atS) s")
+
+    var q = Project(id: "q", name: "T")
+    q.addOverlay(.video, key: "b", inS: 7.0 / 3 - q.frame, outS: 7.0 / 3, at: 1)
+    let was = q
+    q.trimOverlay(0, start: 6.988444296599912, clipDuration: 7.0 / 3)
+    #expect(q == was, "the overlay was at \(was.overlays[0].atS) s and is at \(q.overlays[0].atS) s")
+}
+
+/// The soak, seed 20261220, step 1505: `.trim(item: 0, inS: nil, outS: 100.05)` on a clip already cut to its clip's end,
+/// whose fades filled it. The trim moved nothing, yet the fades, kept within the clip again, each came out shorter in
+/// their last places (1e-9 s became 9.999999700000008e-10 s): a change to keep, and a step History named "Fades".
+@Test func fadesThatFillTheirPieceStayAsTheyAreWhenNothingMoves() {
+    var p = Project(id: "p", name: "T")
+    p.add(key: "blink", duration: 0.05)
+    p.trim(0, inS: 1.0 / 60, clipDuration: 0.05)
+    p.setFades(0, in: 1e-9, out: 30)
+    #expect(p.items[0].fadeIn + p.items[0].fadeOut <= p.items[0].duration * (1 + 1e-12))
+    let before = p
+    for _ in 0..<5 { p.trim(0, outS: 100.05, clipDuration: 0.05) }
+    #expect(p == before, "the fades were \(before.items[0].fadeIn) and \(before.items[0].fadeOut) s, and are \(p.items[0].fadeIn) and \(p.items[0].fadeOut) s")
+    p.setFades(0, in: 1e-9, out: 30)
+    #expect(p == before)
+    // A sound and an overlay the same.
+    p.separateSound(0)
+    p.addOverlay(.video, key: "blink", inS: 1.0 / 60, outS: 0.05, at: 1)
+    p.setOverlayFades(0, in: 1e-9, out: 30)
+    let again = p
+    p.trimSound(0, end: 100, clipDuration: 0.05)
+    p.trimOverlay(0, end: 100, clipDuration: 0.05)
+    #expect(p == again)
 }

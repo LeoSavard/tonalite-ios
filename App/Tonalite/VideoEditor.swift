@@ -116,6 +116,7 @@ final class VideoModel {
     var canRedo: Bool { !redoStack.isEmpty }
 
     func undo() {
+        answerCut(.none)
         guard let before = undoStack.popLast() else { return }
         redoStack.append(project)
         restore(before)
@@ -504,6 +505,8 @@ final class VideoModel {
     /// The timeline as it came from your server (changed on another device): shown, the selection kept where it
     /// still names something.
     func adoptFromServer(_ p: Project) {
+        // A cut waiting for its bubble's answer is kept as the plain cut it shows, before another device's changes.
+        answerCut(.none)
         project = p
         kept = p
         switch selection {
@@ -522,13 +525,43 @@ final class VideoModel {
         showSoon()
     }
 
-    /// The chosen clip cut in two at the playhead.
+    /// A faded clip just cut (the owner, 2026-12-18: "Cutting a faded clip should open a dialog bubble that points to
+    /// the cut and asks the user if they want to fade left, fade right, both or none"): the timeline before the cut
+    /// and where it was cut. While it is set, the cut shows as a plain one and is not yet kept; the bubble's answer
+    /// keeps it (`answerCut`), so the cut and its fades are one step of History and one undo.
+    struct CutAsked: Equatable {
+        let before: Project
+        let time: Double
+    }
+    var cutAsked: CutAsked?
+
+    /// The chosen clip cut in two at the playhead. A clip with a fade (or whose sound apart has one) is cut plainly
+    /// at once, and the bubble at the cut asks what its two edges do; one without is cut as it always was.
     func split() {
+        answerCut(.none)
+        let before = project
+        let asks = project.cutOffersFades(at: time)
         guard project.split(at: time) else {
             problem = "Put the playhead inside a clip, a frame or more from its ends, to cut it there."
             return
         }
         if let (i, _) = project.locate(time) { selection = .item(i) }
+        guard asks else { return committed() }
+        player.pause()
+        cutAsked = CutAsked(before: before, time: time)
+        showSoon()
+    }
+
+    /// The bubble's answer for the cut just made: its edges fade as chosen (Cut's `Project.CutFade`; none where the
+    /// bubble was closed with a tap elsewhere), and the cut is kept. Nothing where no cut is waiting.
+    func answerCut(_ fade: Project.CutFade) {
+        guard let asked = cutAsked else { return }
+        cutAsked = nil
+        if fade != .none {
+            // The same cut made again with its fades, from the timeline before it.
+            var p = asked.before
+            if p.split(at: asked.time, fade: fade) { project = p }
+        }
         committed()
     }
 
@@ -892,6 +925,7 @@ struct VideoEditorView: View {
     /// Opens a still in the photo editor (Home's `openFile`).
     let edit: (URL) -> Void
     @State private var model: VideoModel
+    @Environment(\.scenePhase) private var scenePhase
     @State private var naming = false
     @State private var newName = ""
     @State private var deleting = false
@@ -1052,7 +1086,15 @@ struct VideoEditorView: View {
                 .presentationDetents([.medium, .large])
         }
         .task { await model.load() }
-        .onDisappear { model.player.pause() }
+        .onDisappear {
+            model.player.pause()
+            // A cut still waiting for its bubble's answer is kept as the plain cut it shows.
+            model.answerCut(.none)
+        }
+        // The same when the app is left with the bubble open: the cut is on the timeline, so it is kept.
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background { model.answerCut(.none) }
+        }
     }
 
     /// The picture, as large as the screen leaves it, in the timeline's own shape (the page around it, so a portrait
