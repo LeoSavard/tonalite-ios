@@ -179,8 +179,9 @@ devices' changes item by item, and its answers' ids are the phone's from then on
 
 **Sound apart.** `Project.sounds`, `"audio": [{id, key, in_s, out_s, at_s}]`, and `Item.soundApart`, `"sound_apart"`,
 agreed with the server, which keeps and renders them (tonality-editor `video-prores-raw` dc83721). A separated clip's
-picture is silent; the same button on it brings its sound back, and the sound apart goes (`rejoinSound`). Each sound plays at its clip's own level and is cut at the storyline's end. The web's timeline page
-keeps these fields but doesn't show them yet.
+picture is silent; the same button on it brings its sound back, and the sound apart goes (`rejoinSound`). Each sound plays at its clip's own level, whole: one that
+goes on past the storyline's end holds the timeline open ("Placing clips around the storyline", `Project.length`; cut
+at the storyline's end until 2026-12-17). The web's timeline page keeps these fields but doesn't show them yet.
 
 ## Transform (the owner, 2026-12-16)
 
@@ -230,8 +231,8 @@ clips move, as a sound apart does.
   (`GradeInstruction.layers`, `Layer`): the storyline's clip, then the overlays lane by lane, each with its own grade,
   turn, steadying, transform and opacity, laid over the one under it over black (`FrameGrader.compose`, a pair of
   textures each, sized to how large it is shown). A lane of video overlays is a video track and a sound track; a
-  picture is read once from its file, an HDR photo's gain map applied (`Pictures`). Overlays are cut at the storyline's
-  end. The export is the same path.
+  picture is read once from its file, an HDR photo's gain map applied (`Pictures`). An overlay past the storyline's end
+  plays whole, over black (`Project.length`; cut at the storyline's end until 2026-12-17). The export is the same path.
 - **Bringing media in** (the owner, 2026-12-16; `WaitingArea.swift`). The + is one menu: Import from Photos (photos
   and videos; a picture kept as Photos holds it, with its edits), Import from takes (the takes and videos on this
   iPhone), Import from Files (movies and pictures), Import from your server (its clips, where it lets this device
