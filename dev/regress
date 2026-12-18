@@ -11,7 +11,8 @@
 # 2. The fuzz's soak at fixed seeds: longer runs of changes than the tests' own, from an empty timeline and from a
 #    crowded one. TONALITE_REGRESS_SOAK="<first seed> <changes a seed> <seeds>" (default "20261218 400 12").
 # 3. On a Mac with Xcode, the memory check, alone (other tests' memory would be counted with its own).
-# --linux also runs the engine's tests as the Beelink does, in the official Swift image with Docker or Podman.
+# --linux also runs the engine's tests as the Beelink does, in the official Swift image with Docker or Podman (its
+# build kept in TONALITE_REGRESS_LINUX_BUILD, default ~/.cache/tonalite-regress/linux-build).
 #
 # It prints PASSED or FAILED with each failing test's name, exits with 1 on any failure, and keeps every step's whole
 # log in TONALITE_REGRESS_OUT (default ~/.cache/tonalite-regress/<time>). Nothing is skipped and no failure is known
@@ -47,12 +48,15 @@ failures() {
   } | awk '!seen[$0]++'
 }
 
-# What a log says ran: Swift Testing's count and XCTest's.
+# What a log says ran: Swift Testing's counts, one for each bundle of tests, added up, and XCTest's.
 counted() {
-  local swift xc
-  swift="$(sed -nE 's/^.*Test run with ([0-9]+ tests?( in [0-9]+ suites?)?) (passed|failed).*$/\1/p' "$1" | tail -1)"
+  local swift bundles xc
+  swift="$(sed -nE 's/^.*Test run with ([0-9]+) tests?.* (passed|failed) after.*$/\1/p' "$1" | awk '{ n += $1 } END { print n + 0 }')"
+  bundles="$(grep -cE 'Test run with [0-9]+ tests?.* (passed|failed) after' "$1")"
   xc="$(sed -nE 's/^.*Executed ([0-9]+) tests?, with.*$/\1/p' "$1" | sort -n | tail -1)"
-  local said="${swift:-no count}"
+  local said="$swift tests"
+  if [[ "$bundles" -gt 1 ]]; then said="$said in $bundles bundles"; fi
+  if [[ "$bundles" -eq 0 ]]; then said="no count"; fi
   if [[ -n "$xc" && "$xc" != 0 ]]; then said="$said, and $xc of XCTest"; fi
   echo "$said"
 }
@@ -91,9 +95,10 @@ if [[ -n "$linux" ]]; then
   if [[ -z "$engine" ]]; then
     failed+=("linux tests: neither docker nor podman is here")
   else
-    mkdir -p "$HOME/.cache/tonalite-regress/linux-build"
+    build="${TONALITE_REGRESS_LINUX_BUILD:-$HOME/.cache/tonalite-regress/linux-build}"
+    mkdir -p "$build"
     step "linux tests" linux.log "$engine" run --rm --network=none -v "$PWD":/src:ro \
-      -v "$HOME/.cache/tonalite-regress/linux-build":/build swift:6.3-noble bash -c 'cd /src && ./dev/test --build-path /build'
+      -v "$build":/build swift:6.3-noble bash -c 'cd /src && ./dev/test --build-path /build'
   fi
 fi
 

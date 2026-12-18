@@ -54,10 +54,10 @@ was wrong, then the fewest changes found that still break that rule (delta debug
 changes out while the rule still breaks), written as Swift to paste into a test, and a line to run it again:
 
 ```
-timeline fuzz, seed 20261220, 2000 changes: words at change 1505 …
-the fewest changes that still break it (4):
-  .addOverlay(kind: .picture, key: "0f3a9c5e7b1d", at: 650.94, lane: -17),
-  …
+timeline fuzz: seed 20261220 broke “words” at step 1505 of 2000
+  <what was wrong, in words>
+the shortest sequence found that breaks it (4 of 1505 changes):
+  <each change, as Swift>
 again: TONALITE_FUZZ_SEED=20261220 TONALITE_FUZZ_STEPS=2000 TONALITE_FUZZ_START=empty dev/test -only-testing:FuzzTests
 ```
 
