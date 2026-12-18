@@ -171,4 +171,10 @@ folder.
   font, against the licence rule, asked).
 - ~~**Merges.**~~ Decided 2026-12-17: both.
 - ~~**A drive as the library**~~ Decided 2026-12-17: wanted, before merges.
+- ~~**BiRefNet HR on the phone**~~ Asked 2026-12-17, decided 2026-12-18: not on the phone. The owner: "I would change
+  the ML-assisted mask to server assisted masks (only if a server is connected) the phone would always run its vision
+  algorithm and the subject button would only show if a subject was found. Then the server hands over mattes to the
+  phone." So: Vision's subject (and an iPhone photo's own sky, skin and hair) made without asking, Subject offered
+  only where one was found; with a paired server, its masks for the phone's own photos (helper mode's claims, uploads
+  and masks, tonality-editor DEVICES.md step 2; asked of the server, docs/PEER.md P-8). Not built yet.
 - **Still open from the video plans:** an SDR clip in an HLG render, and the HDR shoulder (VIDEO.md, "Open questions").
