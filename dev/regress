@@ -1,0 +1,109 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+# The regression run, before every push (docs/TESTING.md, "The engine"): everything that has ever been tested, in one
+# command, with a plain verdict.
+#
+#   dev/regress [--linux]
+#
+# 1. The engine's tests (dev/test: on a Mac with Xcode everything, Metal and the composition's stress test included;
+#    elsewhere the plain-Swift modules). They hold the fuzz of the timeline at its fixed seeds.
+# 2. The fuzz's soak at fixed seeds: longer runs of changes than the tests' own, from an empty timeline and from a
+#    crowded one. TONALITE_REGRESS_SOAK="<first seed> <changes a seed> <seeds>" (default "20261218 400 12").
+# 3. On a Mac with Xcode, the memory check, alone (other tests' memory would be counted with its own).
+# --linux also runs the engine's tests as the Beelink does, in the official Swift image with Docker or Podman.
+#
+# It prints PASSED or FAILED with each failing test's name, exits with 1 on any failure, and keeps every step's whole
+# log in TONALITE_REGRESS_OUT (default ~/.cache/tonalite-regress/<time>). Nothing is skipped and no failure is known
+# in advance: a test that fails is fixed, or the push waits.
+set -uo pipefail
+cd "$(dirname "$0")/.."
+
+linux=""
+for a in "$@"; do
+  case "$a" in
+    --linux) linux=1 ;;
+    *) echo "regress: unknown argument $a" >&2; exit 2 ;;
+  esac
+done
+
+out="${TONALITE_REGRESS_OUT:-$HOME/.cache/tonalite-regress/$(date +%Y%m%d-%H%M%S)}"
+mkdir -p "$out"
+read -r soak_seed soak_steps soak_runs <<<"${TONALITE_REGRESS_SOAK:-20261218 400 12}"
+
+xcode=""
+if [[ "$(uname)" == Darwin && "$(xcode-select -p 2>/dev/null)" == *.app/Contents/Developer ]]; then xcode=1; fi
+
+failed=()   # "step: test's name", one a line of the verdict
+summary=()  # "step: what ran"
+
+# The names of the tests a log says failed: Swift Testing's lines, XCTest's, and a run that stopped before its end.
+failures() {
+  {
+    sed -nE 's/^.*✘ Test "?([^"]*[^" ])"? (with [0-9]+ test cases? )?failed after .*$/\1/p' "$1" | grep -v '^run with '
+    sed -nE "s/^.*Test Case '-\[([^]]+)\]' failed.*$/\1/p" "$1"
+    grep -E "Terminating app due to uncaught exception|Restarting after unexpected exit, crash, or test timeout|Fatal error:|error: Exited with (unexpected )?signal" "$1" \
+      | sed -E 's/^.*(Terminating app due to uncaught exception)/the tests stopped: \1/; s/^.*(Fatal error:)/the tests stopped: \1/; s/^[[:space:]]*//' | cut -c1-220
+  } | awk '!seen[$0]++'
+}
+
+# What a log says ran: Swift Testing's count and XCTest's.
+counted() {
+  local swift xc
+  swift="$(sed -nE 's/^.*Test run with ([0-9]+ tests?( in [0-9]+ suites?)?) (passed|failed).*$/\1/p' "$1" | tail -1)"
+  xc="$(sed -nE 's/^.*Executed ([0-9]+) tests?, with.*$/\1/p' "$1" | sort -n | tail -1)"
+  local said="${swift:-no count}"
+  if [[ -n "$xc" && "$xc" != 0 ]]; then said="$said, and $xc of XCTest"; fi
+  echo "$said"
+}
+
+# step <name> <log> <command…>: run, keep the log, note what failed.
+step() {
+  local name="$1" log="$out/$2"
+  shift 2
+  echo "regress: $name … ($log)"
+  local status=0
+  "$@" >"$log" 2>&1 || status=$?
+  local names
+  names="$(failures "$log")"
+  if [[ -n "$names" ]]; then
+    while IFS= read -r n; do failed+=("$name: $n"); done <<<"$names"
+  elif [[ $status -ne 0 ]]; then
+    # No test named: it did not build, or stopped before any test ran.
+    local why
+    why="$(grep -E "error:" "$log" | head -3 | cut -c1-200)"
+    failed+=("$name: stopped with status $status before naming a failing test${why:+ — $why}")
+  fi
+  summary+=("$name: $(counted "$log")")
+}
+
+step "engine tests" test.log dev/test
+step "fuzz soak ($soak_runs seeds from $soak_seed, $soak_steps changes each, from an empty and a crowded timeline)" soak.log \
+  env TONALITE_FUZZ_SEED="$soak_seed" TONALITE_FUZZ_STEPS="$soak_steps" TONALITE_FUZZ_RUNS="$soak_runs" TONALITE_FUZZ_START=both \
+  dev/test -only-testing:FuzzTests
+if [[ -n "$xcode" ]]; then
+  step "memory check" memory.log env TONALITE_MEMORY=1 dev/test -only-testing:RenderTests/CompositionMemory
+else
+  summary+=("memory check: not run (it needs a Mac with Xcode)")
+fi
+if [[ -n "$linux" ]]; then
+  engine="$(command -v docker || command -v podman || true)"
+  if [[ -z "$engine" ]]; then
+    failed+=("linux tests: neither docker nor podman is here")
+  else
+    mkdir -p "$HOME/.cache/tonalite-regress/linux-build"
+    step "linux tests" linux.log "$engine" run --rm --network=none -v "$PWD":/src:ro \
+      -v "$HOME/.cache/tonalite-regress/linux-build":/build swift:6.3-noble bash -c 'cd /src && ./dev/test --build-path /build'
+  fi
+fi
+
+echo
+printf 'regress: %s\n' "${summary[@]}"
+if [[ ${#failed[@]} -eq 0 ]]; then
+  echo "regress: PASSED. Logs in $out"
+  exit 0
+fi
+echo "regress: FAILED, ${#failed[@]}:"
+printf '  - %s\n' "${failed[@]}"
+echo "regress: logs in $out (a fuzz failure's log says how to run it again from its seed)"
+exit 1

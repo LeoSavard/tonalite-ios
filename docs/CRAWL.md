@@ -4,6 +4,8 @@
 
 `dev/crawl` walks the app on a simulator the way a person would, and writes down what goes wrong. It is Tonalité's
 `web/scripts/crawl.mjs` translated to iOS (docs/PORT.md): the same walk, the same report, with Apple's own tools.
+It tests the screens; the engine under them has its own tests, fuzz and stress test, run by `dev/regress`
+(docs/TESTING.md).
 
 ```sh
 dev/crawl                                   # the simulator's sample photos

@@ -454,6 +454,30 @@ to the project's rate) into AAC or PCM. An export session's preset would fix bot
 Documents/Exports. The Mac's `StorylineTests` export a square frame from a 16:9 grey clip in Rec. 709 H.264, PQ HEVC
 and HLG ProRes 422 with PCM at 96 kHz, filled and fitted, and check the file's size, tags, codec and grey.
 
+**Where each piece is laid** (2026-12-18, found by the stress test, docs/TESTING.md). The composition's clock ticks
+600 times a second. Every clip, picture, overlay and sound goes from the tick nearest its start on the timeline to
+the tick nearest its end (`StorylineComposition.ticks`), so pieces that touch on the timeline touch in the
+composition, and a storyline of any number of clips ends where the timeline says. Before, each in and out was cut
+down to the tick before it and the storyline's clips laid end to end, so each clip's error was added to the next: the
+stress test's two hundred clips ended an eighth of a second before the timeline did, with black after them (two
+hundred clips cut anywhere, about a frame at most), a clip at ¼× came out up to four ticks short, an overlay or a
+sound apart could be a frame off the cut it had been laid on, two pieces that touched could leave a tick with neither,
+and a stretch after a clip at another speed began a billionth of a second after the one before it ended. A clip is
+laid no further than its file has picture or sound (`lay`): a movie's sound may stop before its
+picture, and the rest of the stretch is silent; where its picture stops before its sound (the clip is as long as the
+longer), its last frame holds to the end, where it was black. A fade is in whole ticks, the fade out in what the fade in leaves of
+the piece, and a track's ramps never cross: AVFoundation's mix refuses a ramp over another with an exception, and a
+clip slowed to ¼× whose two fades filled it stopped the app each time its timeline was shown. A piece shorter than
+half a tick (a frame at 120 a second at 16×) is not laid; before, it made the whole timeline fail to compose
+(AVFoundation's -12780), so it neither played nor exported. An export that the reader or the writer refuses says which
+and why ("this device cannot write HEVC (10-bit) at 128 × 72"), where it said "the storyline is empty".
+
+**The grader's textures** (2026-12-18, the memory check). The grader keeps a pair of textures for each graded layer
+of a frame, from frame to frame (`FrameGrader.textures`; made anew each frame they filled the memory, 2026-12-15). A
+layer's pair is given back once thirty frames have been made without it: before, a stretch with many graded layers,
+once played, was paid for until the app closed (eight layers' textures still held with one showing). Not at once, so
+layers that come and go from frame to frame do not make theirs anew each time.
+
 ## Your server's videos
 
 The owner (2026-12-16): "The video editor cannot yet pull videos from the server and edit on the proxies." Built

@@ -17,6 +17,8 @@ public struct StorylineComposition {
     public let videoComposition: AVMutableVideoComposition
     /// Each clip's sound at its level; nil where every clip is as recorded.
     public let audioMix: AVMutableAudioMix?
+    /// Each sound track's stretches and their levels, as the mix was made from them (for the tests).
+    var levels: [CMPersistentTrackID: [Level]] = [:]
 
     public enum Failure: Error, CustomStringConvertible {
         case noClip(String)
@@ -53,7 +55,6 @@ public struct StorylineComposition {
         var cursor = CMTime.zero
         var sounded = false
         var levels: [Level] = []
-        let timescale: CMTimeScale = 600
         // One asset a file for the whole composition: a composition refuses a track of a second asset of a file it
         // already takes from (-12780), which a clip's sound apart would be.
         var assets: [URL: AVURLAsset] = [:]
@@ -63,76 +64,76 @@ public struct StorylineComposition {
             assets[url] = a
             return a
         }
+        // Each piece from the tick nearest where the timeline has it to the tick nearest its end, so the storyline's
+        // clips stay where the timeline says however many there are (each one's in and out cut down to the tick
+        // before, and the clips laid end to end, the stress test's two hundred clips ended an eighth of a second
+        // early: black to the timeline's end, and overlays and sounds off the cuts they were laid on; 2026-12-18).
+        var startS = 0.0
         for item in project.items {
+            let endS = startS + item.duration
+            defer { startS = endS }
+            let length = Self.ticks(endS) - cursor
+            // Shorter than a tick, and none of its own (a frame at 120 a second, sixteen times faster): nothing to lay.
+            guard length > .zero else { continue }
+            let range = CMTimeRange(start: cursor, duration: length)
+            defer { cursor = range.end }
             // A picture in the storyline: a stretch of no film, its layer the still.
             if item.kind != .video {
-                let length = CMTime(seconds: item.duration, preferredTimescale: timescale)
-                video.insertEmptyTimeRange(CMTimeRange(start: cursor, duration: length))
-                audio.insertEmptyTimeRange(CMTimeRange(start: cursor, duration: length))
                 let layer = pictures[item.key].map {
                     Layer(picture: $0, start: cursor, item: item.id, placement: item.transform, live: live,
-                          fadeIn: item.fadeIn, fadeOut: item.fadeOut, end: cursor + length)
+                          fadeIn: item.fadeIn, fadeOut: item.fadeOut, end: range.end)
                 }
                 guard layer != nil || gaps else { throw Failure.noClip(item.key) }
-                story.append((CMTimeRange(start: cursor, duration: length), layer))
-                levels.append(Level(at: cursor, length: length, volume: 1))
-                cursor = cursor + length
+                story.append((range, layer))
                 continue
             }
             let edit = edits[item.key] ?? ClipEdit()
             guard let url = clips[item.key] else {
                 guard gaps else { throw Failure.noClip(item.key) }
-                let length = CMTime(seconds: item.duration, preferredTimescale: timescale)
-                video.insertEmptyTimeRange(CMTimeRange(start: cursor, duration: length))
-                audio.insertEmptyTimeRange(CMTimeRange(start: cursor, duration: length))
-                story.append((CMTimeRange(start: cursor, duration: length), nil))
-                levels.append(Level(at: cursor, length: length, volume: 1))
-                cursor = cursor + length
+                story.append((range, nil))
                 continue
             }
             let asset = asset(url)
             guard let source = try await asset.loadTracks(withMediaType: .video).first else { throw Failure.noPicture(item.key) }
-            let range = CMTimeRange(start: CMTime(seconds: item.inS, preferredTimescale: timescale),
-                                    end: CMTime(seconds: item.outS, preferredTimescale: timescale))
-            try video.insertTimeRange(range, of: source, at: cursor)
             // At its speed: the cut stretched or squeezed into its length on the timeline (the owner, 2026-12-17).
-            let length = item.speed == 1 ? range.duration : CMTimeMultiplyByFloat64(range.duration, multiplier: 1 / item.speed)
-            if item.speed != 1 { video.scaleTimeRange(CMTimeRange(start: cursor, duration: range.duration), toDuration: length) }
+            try await Self.lay(source, from: item.inS, speed: item.speed, on: video, at: cursor, length: length)
             // A sound separated plays from the lanes below (`Project.sounds`); its picture here is silent.
-            if !item.soundApart, let sound = try await asset.loadTracks(withMediaType: .audio).first {
-                try audio.insertTimeRange(range, of: sound, at: cursor)
-                if item.speed != 1 { audio.scaleTimeRange(CMTimeRange(start: cursor, duration: range.duration), toDuration: length) }
+            if !item.soundApart, let sound = try await asset.loadTracks(withMediaType: .audio).first,
+               try await Self.lay(sound, from: item.inS, speed: item.speed, on: audio, at: cursor, length: length) {
                 sounded = true
-            } else {
-                audio.insertEmptyTimeRange(CMTimeRange(start: cursor, duration: length))
+                levels.append(Level(at: cursor, length: length, volume: edit.volume, fadeIn: item.fadeIn, fadeOut: item.fadeOut))
             }
             var turn = try await source.load(.preferredTransform)
             if let quarters = turns[item.key], quarters % 4 != 0 {
                 turn = Self.turned(turn, of: try await source.load(.naturalSize), clockwise: quarters)
             }
-            levels.append(Level(at: cursor, length: length, volume: edit.volume, fadeIn: item.fadeIn, fadeOut: item.fadeOut))
             let sdr = try await Self.isSDR(source)
             // The clip's own grade; a storyline item's own (before clips had edits) where the clip has none.
-            story.append((CMTimeRange(start: cursor, duration: length),
+            story.append((range,
                           Layer(track: video.trackID, recipe: edit.grade ?? item.grade, transform: turn, steady: edit.steady,
                                 start: cursor, clipStart: item.inS, item: item.id, placement: item.transform, live: live,
-                                speed: item.speed, fadeIn: item.fadeIn, fadeOut: item.fadeOut, end: cursor + length, sdr: sdr)))
-            cursor = cursor + length
+                                speed: item.speed, fadeIn: item.fadeIn, fadeOut: item.fadeOut, end: range.end, sdr: sdr)))
         }
         // No clip with sound: no sound track, rather than one of silence alone (which an export refuses).
         if !sounded { composition.removeTrack(audio) }
         var inputs: [AVMutableAudioMixInputParameters] = []
-        if sounded, let parameters = Self.mix(levels, on: audio) { inputs.append(parameters) }
+        var trackLevelsByID: [CMPersistentTrackID: [Level]] = [:]
+        if sounded {
+            trackLevelsByID[audio.trackID] = levels
+            if let parameters = Self.mix(levels, on: audio) { inputs.append(parameters) }
+        }
         // The sounds apart, a track a lane, each at its clip's level, whole (the timeline runs to the last of them).
         let lanes = project.soundLanes
         // The timeline runs from its first frame to its last, whatever holds it (the owner, 2026-12-17: a picture after
         // the storyline's end was cut away, and the timeline was the storyline's length): past the storyline, black.
         // A composition is as long as its tracks' media, an empty stretch at the end not counted: a black filler,
         // stretched over what is past the storyline on a track of its own that no layer draws, holds it open.
-        let end = max(cursor, CMTime(seconds: project.length, preferredTimescale: timescale))
+        // A tick at least: a timeline of a clip shorter than one (a frame at 120 a second, sixteen times faster) is
+        // still something to play.
+        let end = max(cursor, Self.ticks(project.length), Self.tick)
         if end > .zero, let filler = try await asset(Filler.file()).loadTracks(withMediaType: .video).first,
            let track = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) {
-            let one = CMTime(seconds: 1, preferredTimescale: timescale)
+            let one = Self.ticks(1)
             try track.insertTimeRange(CMTimeRange(start: .zero, duration: one), of: filler, at: .zero)
             track.scaleTimeRange(CMTimeRange(start: .zero, duration: one), toDuration: end)
         }
@@ -147,16 +148,11 @@ public struct StorylineComposition {
                 let sound = project.sounds[i]
                 guard let url = clips[sound.key],
                       let source = try await asset(url).loadTracks(withMediaType: .audio).first else { continue }
-                let at = CMTime(seconds: sound.atS, preferredTimescale: timescale)
-                guard at < end else { continue }
-                // Its length on the timeline, and the clip's seconds that fill it at its speed.
-                let length = min(CMTime(seconds: sound.duration, preferredTimescale: timescale), end - at)
-                let cut = sound.speed == 1 ? length : CMTimeMultiplyByFloat64(length, multiplier: sound.speed)
-                let range = CMTimeRange(start: CMTime(seconds: sound.inS, preferredTimescale: timescale), duration: cut)
-                let trackEnd = track.timeRange.end.isValid ? track.timeRange.end : .zero
-                if at > trackEnd { track.insertEmptyTimeRange(CMTimeRange(start: trackEnd, end: at)) }
-                try track.insertTimeRange(range, of: source, at: at)
-                if sound.speed != 1 { track.scaleTimeRange(CMTimeRange(start: at, duration: cut), toDuration: length) }
+                // From the tick nearest its start to the tick nearest its end, as the storyline's clips are.
+                let at = Self.ticks(sound.atS)
+                let length = min(Self.ticks(sound.endS), end) - at
+                guard length > .zero else { continue }
+                guard try await Self.lay(source, from: sound.inS, speed: sound.speed, on: track, at: at, length: length) else { continue }
                 trackLevels.append(Level(at: at, length: length, volume: (edits[sound.key] ?? ClipEdit()).volume,
                                          fadeIn: sound.fadeIn, fadeOut: sound.fadeOut))
                 placed = true
@@ -166,6 +162,7 @@ public struct StorylineComposition {
                 continue
             }
             sounded = true
+            trackLevelsByID[track.trackID] = trackLevels
             if let parameters = Self.mix(trackLevels, on: track) { inputs.append(parameters) }
         }
         // The overlays, a video track and a sound track a lane, each whole, past the storyline's end too.
@@ -173,9 +170,9 @@ public struct StorylineComposition {
         var laneVideo: [Int: AVMutableCompositionTrack] = [:]
         var laneSound: [Int: (track: AVMutableCompositionTrack, levels: [Level])] = [:]
         for o in project.overlays.sorted(by: { ($0.lane, $0.atS) < ($1.lane, $1.atS) }) {
-            let at = CMTime(seconds: o.atS, preferredTimescale: timescale)
-            guard at < end else { continue }
-            let length = min(CMTime(seconds: o.duration, preferredTimescale: timescale), end - at)
+            let at = Self.ticks(o.atS)
+            let length = min(Self.ticks(o.endS), end) - at
+            guard length > .zero else { continue }
             let range = CMTimeRange(start: at, duration: length)
             switch o.kind {
             case .title:
@@ -198,13 +195,8 @@ public struct StorylineComposition {
                     laneVideo[o.lane] = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid)
                 }
                 guard let track = laneVideo[o.lane] else { continue }
-                let trackEnd = track.timeRange.end.isValid ? track.timeRange.end : .zero
-                if at > trackEnd { track.insertEmptyTimeRange(CMTimeRange(start: trackEnd, end: at)) }
                 // At its speed: the clip's seconds that fill its length, stretched or squeezed into it.
-                let cut = o.speed == 1 ? length : CMTimeMultiplyByFloat64(length, multiplier: o.speed)
-                let clipRange = CMTimeRange(start: CMTime(seconds: o.inS, preferredTimescale: timescale), duration: cut)
-                try track.insertTimeRange(clipRange, of: source, at: at)
-                if o.speed != 1 { track.scaleTimeRange(CMTimeRange(start: at, duration: cut), toDuration: length) }
+                try await Self.lay(source, from: o.inS, speed: o.speed, on: track, at: at, length: length)
                 let edit = edits[o.key] ?? ClipEdit()
                 var turn = try await source.load(.preferredTransform)
                 if let quarters = turns[o.key], quarters % 4 != 0 {
@@ -220,11 +212,8 @@ public struct StorylineComposition {
                        let t = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) {
                         laneSound[o.lane] = (t, [])
                     }
-                    if var lane = laneSound[o.lane] {
-                        let soundEnd = lane.track.timeRange.end.isValid ? lane.track.timeRange.end : .zero
-                        if at > soundEnd { lane.track.insertEmptyTimeRange(CMTimeRange(start: soundEnd, end: at)) }
-                        try lane.track.insertTimeRange(clipRange, of: sound, at: at)
-                        if o.speed != 1 { lane.track.scaleTimeRange(CMTimeRange(start: at, duration: cut), toDuration: length) }
+                    if var lane = laneSound[o.lane],
+                       try await Self.lay(sound, from: o.inS, speed: o.speed, on: lane.track, at: at, length: length) {
                         lane.levels.append(Level(at: at, length: length, volume: edit.volume, fadeIn: o.fadeIn, fadeOut: o.fadeOut))
                         laneSound[o.lane] = lane
                         sounded = true
@@ -232,7 +221,10 @@ public struct StorylineComposition {
                 }
             }
         }
-        for (_, lane) in laneSound { if let parameters = Self.mix(lane.levels, on: lane.track) { inputs.append(parameters) } }
+        for (_, lane) in laneSound {
+            trackLevelsByID[lane.track.trackID] = lane.levels
+            if let parameters = Self.mix(lane.levels, on: lane.track) { inputs.append(parameters) }
+        }
         // A stretch between each start and end of a clip or overlay: the storyline's layer under the overlays', lane
         // by lane.
         var cuts = Set<CMTime>([.zero, end])
@@ -271,7 +263,7 @@ public struct StorylineComposition {
         vc.colorPrimaries = colour[AVVideoColorPrimariesKey]
         vc.colorTransferFunction = colour[AVVideoTransferFunctionKey]
         vc.colorYCbCrMatrix = colour[AVVideoYCbCrMatrixKey]
-        return StorylineComposition(composition: composition, videoComposition: vc, audioMix: mix)
+        return StorylineComposition(composition: composition, videoComposition: vc, audioMix: mix, levels: trackLevelsByID)
     }
 
     /// A track tagged SDR (BT.709, sRGB, or no transfer at all), not HLG or PQ.
@@ -293,22 +285,116 @@ public struct StorylineComposition {
         var plain: Bool { volume == 1 && fadeIn == 0 && fadeOut == 0 }
     }
 
-    /// A track's levels as the mix sets them: each stretch's volume from its start, ramped up from silence over its
-    /// fade in and down to it over its fade out (the owner, 2026-12-17); none where every stretch plays as it is.
+    /// The composition's clock: 600 ticks a second.
+    static let timescale: CMTimeScale = 600
+    static let tick = CMTime(value: 1, timescale: timescale)
+
+    /// The tick nearest `seconds` (`CMTime(seconds:preferredTimescale:)` cuts down to the tick before).
+    static func ticks(_ seconds: Double) -> CMTime {
+        CMTime(value: CMTimeValue((max(seconds, 0) * Double(timescale)).rounded()), timescale: timescale)
+    }
+
+    /// `time` times `factor`, in ticks.
+    private static func scaled(_ time: CMTime, by factor: Double) -> CMTime { ticks(time.seconds * factor) }
+
+    /// A clip's picture or sound (`source`) from its second `inS`, at `speed`, laid on `track` from `at` for `length`
+    /// (both in ticks; the track is silent or empty up to `at`). No further than the file has it: a movie's sound may
+    /// stop before its picture or go on after it, and the clip is as long as the longer. Where the sound stops first,
+    /// the rest of the stretch is silent; where the picture does, its last frame holds to the stretch's end (it was
+    /// black: a whole clip whose sound outlasted its picture ended on black frames). Whether anything was laid.
+    @discardableResult
+    static func lay(_ source: AVAssetTrack, from inS: Double, speed: Double, on track: AVMutableCompositionTrack,
+                    at: CMTime, length: CMTime) async throws -> Bool {
+        var (at, length, from) = (at, length, ticks(inS))
+        let trackEnd = track.timeRange.end.isValid ? track.timeRange.end : .zero
+        if at < trackEnd {
+            // Something is there already (two pieces a tick over one another): from where it ends. Laid at `at`, this
+            // one would go inside the other and push its end later.
+            let over = trackEnd - at
+            guard over < length else { return false }
+            (at, length, from) = (trackEnd, length - over, from + scaled(over, by: speed))
+        } else if at > trackEnd {
+            track.insertEmptyTimeRange(CMTimeRange(start: trackEnd, end: at))
+        }
+        // The clip's seconds that fill the stretch at its speed; a tick past the file's end from rounding is taken
+        // from a tick earlier.
+        let wanted = max(scaled(length, by: speed), tick)
+        // What the file has, in whole ticks inside it (a sound's own clock is its samples').
+        let all = try await source.load(.timeRange)
+        let have = CMTimeRange(start: CMTimeConvertScale(all.start, timescale: timescale, method: .roundTowardPositiveInfinity),
+                               end: CMTimeConvertScale(all.end, timescale: timescale, method: .roundTowardNegativeInfinity))
+        let past = from + wanted - have.end
+        if past > .zero, past <= CMTimeMultiply(tick, multiplier: 2) { from = from - past }
+        from = max(from, have.start)
+        let cut = max(min(wanted, have.end - from), .zero)
+        // What the file has fills its share of the stretch, at the speed.
+        var part = CMTime.zero
+        if cut > .zero {
+            part = cut == wanted ? length : min(max(scaled(cut, by: 1 / speed), tick), length)
+            try track.insertTimeRange(CMTimeRange(start: from, duration: cut), of: source, at: at)
+            if cut != part { track.scaleTimeRange(CMTimeRange(start: at, duration: cut), toDuration: part) }
+        }
+        guard part < length else { return true }
+        let rest = CMTimeRange(start: at + part, duration: length - part)
+        // A picture's last frame, stretched over the rest.
+        var frame = CMTime.invalid
+        if source.mediaType == .video, from + cut >= have.end, have.duration > .zero {
+            frame = CMTimeConvertScale(try await source.load(.minFrameDuration), timescale: timescale, method: .roundTowardPositiveInfinity)
+        }
+        if frame.isValid, frame > .zero {
+            frame = min(frame, have.duration)
+            try track.insertTimeRange(CMTimeRange(start: have.end - frame, duration: frame), of: source, at: rest.start)
+            if frame != rest.duration { track.scaleTimeRange(CMTimeRange(start: rest.start, duration: frame), toDuration: rest.duration) }
+        } else {
+            track.insertEmptyTimeRange(rest)
+        }
+        return cut > .zero
+    }
+
+    /// A change of a track's level: held at `to` from the start of `range` (a range of no length, `from` the same),
+    /// or going from `from` to `to` over it.
+    struct Ramp: Equatable {
+        let range: CMTimeRange
+        let from: Float
+        let to: Float
+    }
+
+    /// A track's levels as the mix sets them, in order: each stretch's volume from its start, ramped up from silence
+    /// over its fade in and down to it over its fade out (the owner, 2026-12-17). In whole ticks, the fade out in what
+    /// the fade in leaves of the stretch, and no stretch before the one before it ends: the mix refuses a ramp over
+    /// another with an exception (a clip at a quarter of its speed whose fades filled it stopped the app each time
+    /// its timeline was shown, the two crossing by a tick; 2026-12-18). A fade shorter than a tick is none.
+    static func ramps(_ levels: [Level]) -> [Ramp] {
+        var out: [Ramp] = []
+        var free = CMTime.zero
+        for l in levels.sorted(by: { $0.at < $1.at }) {
+            let start = max(l.at, free), end = l.at + l.length
+            guard end > start else { continue }
+            let length = end - start
+            let fadeIn = min(ticks(l.fadeIn), length)
+            let fadeOut = min(ticks(l.fadeOut), length - fadeIn)
+            if fadeIn > .zero {
+                out.append(Ramp(range: CMTimeRange(start: start, duration: fadeIn), from: 0, to: l.volume))
+            } else {
+                out.append(Ramp(range: CMTimeRange(start: start, duration: .zero), from: l.volume, to: l.volume))
+            }
+            if fadeOut > .zero {
+                out.append(Ramp(range: CMTimeRange(start: end - fadeOut, duration: fadeOut), from: l.volume, to: 0))
+            }
+            free = end
+        }
+        return out
+    }
+
+    /// The mix's parameters for a track's levels; none where every stretch plays as it is.
     static func mix(_ levels: [Level], on track: AVMutableCompositionTrack) -> AVMutableAudioMixInputParameters? {
         guard levels.contains(where: { !$0.plain }) else { return nil }
         let parameters = AVMutableAudioMixInputParameters(track: track)
-        for l in levels.sorted(by: { $0.at < $1.at }) {
-            let fadeIn = CMTime(seconds: min(l.fadeIn, l.length.seconds), preferredTimescale: 600)
-            let fadeOut = CMTime(seconds: min(l.fadeOut, l.length.seconds), preferredTimescale: 600)
-            if l.fadeIn > 0 {
-                parameters.setVolumeRamp(fromStartVolume: 0, toEndVolume: l.volume, timeRange: CMTimeRange(start: l.at, duration: fadeIn))
+        for r in ramps(levels) {
+            if r.from == r.to, r.range.duration == .zero {
+                parameters.setVolume(r.to, at: r.range.start)
             } else {
-                parameters.setVolume(l.volume, at: l.at)
-            }
-            if l.fadeOut > 0 {
-                parameters.setVolumeRamp(fromStartVolume: l.volume, toEndVolume: 0,
-                                         timeRange: CMTimeRange(start: l.at + l.length - fadeOut, duration: fadeOut))
+                parameters.setVolumeRamp(fromStartVolume: r.from, toEndVolume: r.to, timeRange: r.range)
             }
         }
         return parameters
@@ -368,7 +454,7 @@ public struct StorylineComposition {
         ])
         videoOut.videoComposition = videoComposition
         videoOut.alwaysCopiesSampleData = false
-        guard reader.canAdd(videoOut) else { throw Failure.empty }
+        guard reader.canAdd(videoOut) else { throw Failure.write("the timeline's picture cannot be read for an export") }
         reader.add(videoOut)
         var audioOut: AVAssetReaderAudioMixOutput?
         if !audioTracks.isEmpty {
@@ -393,7 +479,9 @@ public struct StorylineComposition {
         let videoIn = AVAssetWriterInput(mediaType: .video, outputSettings: Self.videoSettings(
             encoding, width: Int(size.width), height: Int(size.height), fps: fps))
         videoIn.expectsMediaDataInRealTime = false
-        guard writer.canAdd(videoIn) else { throw Failure.empty }
+        guard writer.canAdd(videoIn) else {
+            throw Failure.write("this device cannot write \(encoding.video.label) at \(Int(size.width)) × \(Int(size.height))")
+        }
         writer.add(videoIn)
         var audioIn: AVAssetWriterInput?
         if audioOut != nil {
@@ -404,8 +492,8 @@ public struct StorylineComposition {
                 audioIn = input
             }
         }
-        guard reader.startReading() else { throw reader.error ?? Failure.empty }
-        guard writer.startWriting() else { throw writer.error ?? Failure.empty }
+        guard reader.startReading() else { throw reader.error ?? Failure.write("the export could not start reading the timeline") }
+        guard writer.startWriting() else { throw writer.error ?? Failure.write("the export could not start writing its movie") }
         writer.startSession(atSourceTime: .zero)
         let duration = try await composition.load(.duration).seconds
         let pump = Pump()
@@ -418,9 +506,9 @@ public struct StorylineComposition {
             }
             if let audioIn, let audioOut { pump.run(audioIn, audioOut, reader: reader, writer: writer) { _ in } }
         }
-        if reader.status == .failed { throw reader.error ?? Failure.empty }
+        if reader.status == .failed { throw reader.error ?? Failure.write("the export stopped reading the timeline") }
         await writer.finishWriting()
-        if writer.status == .failed { throw writer.error ?? Failure.empty }
+        if writer.status == .failed { throw writer.error ?? Failure.write("the export stopped writing its movie") }
         progress(1)
     }
 
