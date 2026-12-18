@@ -19,8 +19,9 @@ enum StressLibrary {
     static let timeline = "Stress"
 
     /// A new library under the tests' temporary folder, named `name`; one of that name before is removed. With
-    /// `timeline`, the stand-in timeline is in it.
-    static func make(_ name: String, timeline: Bool = true, recent: Int = 0) throws -> URL {
+    /// `timeline`, the stand-in timeline is in it; with `crowded`, a timeline of forty short pieces in its place; with
+    /// `panorama`, Photos' Recent has a photo four times as wide as it is high after the others (`stress-wide.png`).
+    static func make(_ name: String, timeline: Bool = true, recent: Int = 0, crowded: Bool = false, panorama: Bool = false) throws -> URL {
         let fm = FileManager.default
         let root = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
             .appendingPathComponent("tonalite-stress", isDirectory: true)
@@ -39,16 +40,21 @@ enum StressLibrary {
             try fm.copyItem(at: kept, to: videos.appendingPathComponent(file))
         }
         try picture(pictures.appendingPathComponent("stress-p.png"), width: 640, height: 480, mark: 0)
-        if timeline { try Data(project.utf8).write(to: projects.appendingPathComponent("stress-standin.json")) }
+        if crowded {
+            try Data(crowdedProject.utf8).write(to: projects.appendingPathComponent("stress-crowded.json"))
+        } else if timeline {
+            try Data(project.utf8).write(to: projects.appendingPathComponent("stress-standin.json"))
+        }
         // Photos' Recent on a stand-in library begins with these (RecentStore.swift): new photos each time (the clock
         // marks them), so each begins without an edit.
-        if recent > 0 {
+        if recent > 0 || panorama {
             let folder = library.appendingPathComponent("Recent photos", isDirectory: true)
             try fm.createDirectory(at: folder, withIntermediateDirectories: true)
             let now = UInt64(Date().timeIntervalSince1970 * 1000)
             for n in 0..<recent {
                 try picture(folder.appendingPathComponent("stress-\(n + 1).png"), width: 800 + 200 * n, height: 600, mark: now &+ UInt64(n))
             }
+            if panorama { try picture(folder.appendingPathComponent("stress-wide.png"), width: 2400, height: 600, mark: now &+ 99) }
         }
         return library
     }
@@ -79,6 +85,17 @@ enum StressLibrary {
         "title": {"text": "Stress", "style": "plain"}},
        {"id": "stress-over-3", "kind": "picture", "key": "Pictures/stress-p.png", "in_s": 0, "out_s": 4, "at_s": 2, "lane": -1}]}
     """
+
+    /// A timeline of forty half-second pieces of the three movies, in place of the stand-in one (`crowded`): its
+    /// composition takes the app a moment to make, as a long timeline's does on a phone.
+    private static var crowdedProject: String {
+        let items = (0..<40).map { n -> String in
+            let from = Double(n % 3) * 0.5
+            return "{\"id\": \"crowd-\(n)\", \"key\": \"Videos/stress-\(["a", "b", "c"][n % 3]).mov\", \"in_s\": \(from), \"out_s\": \(from + 0.5)}"
+        }
+        return "{\"id\": \"stress-crowded\", \"name\": \"Crowded\", \"width\": 1280, \"height\": 720, \"fps_num\": 30, \"fps_den\": 1, \"updated\": 1, "
+            + "\"items\": [\(items.joined(separator: ", "))]}"
+    }
 
     // MARK: Making the files
 

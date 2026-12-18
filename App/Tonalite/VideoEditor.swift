@@ -1293,7 +1293,9 @@ struct ExportsSheet: View {
                         Text(url.lastPathComponent).font(.footnote).foregroundStyle(Color.fg).lineLimit(1).truncationMode(.middle)
                         Spacer()
                         Button("Play") { playing = url }.buttonStyle(ControlButtonStyle(tone: .quiet))
+                            .accessibilityIdentifier("export.play")
                         Button("Share") { sharing = url }.buttonStyle(ControlButtonStyle(tone: .quiet))
+                            .accessibilityIdentifier("export.share")
                     }
                 }
             }

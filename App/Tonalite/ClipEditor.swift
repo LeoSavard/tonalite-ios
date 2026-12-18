@@ -250,6 +250,7 @@ struct ClipEditorView: View {
                     Menu {
                         Button("Delete this video", systemImage: "trash", role: .destructive) { deleting = true }
                     } label: { Label("Clip", systemImage: "ellipsis.circle") }
+                    .accessibilityIdentifier("clip.menu")
                 }
             }
             if model.clip?.onServer == true {

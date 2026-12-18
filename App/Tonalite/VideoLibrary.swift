@@ -657,9 +657,12 @@ struct ClipThumbnail: View {
         Color.raised
             .aspectRatio(16 / 9, contentMode: .fit)
             .overlay {
-                if let image { Image(uiImage: image).resizable().scaledToFill() }
+                // Cut to the box for a touch too, as Recent's tile is (PhotosPage.swift, `tile`): an upright clip's
+                // picture is far taller than its card.
+                if let image { Image(uiImage: image).resizable().scaledToFill().allowsHitTesting(false).accessibilityHidden(true) }
             }
             .clipped()
+            .contentShape(Rectangle())
             .task(id: clip.key) { image = await VideoLibrary.shared.thumbnail(clip) }
     }
 }

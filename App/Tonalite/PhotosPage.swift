@@ -138,11 +138,16 @@ struct PhotosPage: View {
             Color.raised
                 .aspectRatio(3 / 2, contentMode: .fit)
                 .overlay {
+                    // The picture fills the box and is cut to it, but a touch and VoiceOver's frame are not cut with
+                    // it: a panorama's picture lay, unseen, over the tile beside it, whose taps then did nothing, and
+                    // its tile's frame ran off the screen (Regress.testATileBesideAWidePhoto). The box takes the touch.
                     if let url = recent.thumbnailURL(entry.key), let image = thumbnail(url) {
                         Image(uiImage: image).resizable().scaledToFill()
+                            .allowsHitTesting(false).accessibilityHidden(true)
                     }
                 }
                 .clipped()
+                .contentShape(Rectangle())
             Text(entry.fileName).font(.subheadline).foregroundStyle(Color.fg)
                 .lineLimit(1).truncationMode(.middle)
                 .padding(8)

@@ -16,9 +16,10 @@ struct StandIn {
     static var settingsKept: String { NSTemporaryDirectory() + "tonalite-stress-settings.plist" }
 
     /// The app launched on a new library named `name`, with `arguments` after the stand-in's own; `recent` photos in
-    /// Photos' Recent.
-    init(_ test: XCTestCase, _ name: String, arguments: [String] = [], recent: Int = 0, timeline: Bool = true) throws {
-        let library = try StressLibrary.make(name, timeline: timeline, recent: recent)
+    /// Photos' Recent, and a `panorama` after them.
+    init(_ test: XCTestCase, _ name: String, arguments: [String] = [], recent: Int = 0, timeline: Bool = true, crowded: Bool = false,
+         panorama: Bool = false) throws {
+        let library = try StressLibrary.make(name, timeline: timeline, recent: recent, crowded: crowded, panorama: panorama)
         self.library = library
         let app = app
         test.addTeardownBlock { @MainActor in
@@ -103,11 +104,20 @@ struct StandIn {
             offered = app.buttons.allElementsBoundByIndex.last { !before.contains($0.label) && $0.isHittable }
         }
         guard let offered else {
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.06)).tap()
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.14)).tap()
             return XCTFail("\(id) doesn't offer \(choice.map { "“\($0)”" } ?? "anything")")
         }
         offered.tap()
         pause(0.6)
+    }
+
+    /// An open menu let go without a choice, by a tap beside it; `item` is one of its choices, gone when it has closed.
+    func dismissMenu(_ item: XCUIElement) {
+        for spot in [CGVector(dx: 0.5, dy: 0.14), CGVector(dx: 0.08, dy: 0.3), CGVector(dx: 0.5, dy: 0.22)] where item.exists {
+            app.coordinate(withNormalizedOffset: spot).tap()
+            _ = item.waitForNonExistence(timeout: 2)
+        }
+        pause(0.4)
     }
 
     /// iOS's own picker (Photos', Files'), left by its Cancel.
@@ -123,7 +133,7 @@ struct StandIn {
     /// simulator can export in a moment.
     func smallAndSDR() -> Bool {
         guard tap("video.settings"), element("timeline.done").waitForExistence(timeout: 5) else { return false }
-        choose("timeline.longEdge", "1280")
+        if app.buttons["timeline.longEdge"].firstMatch.exists { choose("timeline.longEdge", "1280") }
         choose("timeline.colour", "Rec. 709")
         choose("timeline.videoCodec", "H.264")
         return tap("timeline.done") && element("timeline.done").waitForNonExistence(timeout: 5)

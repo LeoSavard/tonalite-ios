@@ -18,7 +18,7 @@
 # TONALITE_DERIVED_DATA is where it builds (default ~/.cache/tonalite-ios-crawl-dd-<simulator>, one a simulator).
 # TONALITE_CRAWL_ONLY runs those tests alone, space-separated ("LutTool MaskTool/testModelMasks"), not the walk.
 # The stress test (App/TonaliteCrawl/Stress.swift; docs/TESTING.md): TONALITE_STRESS_SEED, TONALITE_STRESS_ACTIONS,
-# TONALITE_STRESS_HANG, TONALITE_STRESS_MEMORY_MB and TONALITE_STRESS_ROUNDS are passed on to it.
+# TONALITE_STRESS_HANG, TONALITE_STRESS_MEMORY_MB, TONALITE_STRESS_ROUNDS and TONALITE_STRESS_MB_A_ROUND are passed on.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -110,7 +110,7 @@ TEST_RUNNER_TONALITE_CRAWL_OUT="$out" TEST_RUNNER_TONALITE_CRAWL_PHOTOS="$joined
   TEST_RUNNER_TONALITE_CRAWL_SHARED="$shared" TEST_RUNNER_TONALITE_CRAWL_SHARED_LUT="$sharedlut" TEST_RUNNER_TONALITE_STAND_IN_TAKE="$standin" \
   TEST_RUNNER_TONALITE_STRESS_SEED="${TONALITE_STRESS_SEED:-}" TEST_RUNNER_TONALITE_STRESS_ACTIONS="${TONALITE_STRESS_ACTIONS:-}" \
   TEST_RUNNER_TONALITE_STRESS_HANG="${TONALITE_STRESS_HANG:-}" TEST_RUNNER_TONALITE_STRESS_MEMORY_MB="${TONALITE_STRESS_MEMORY_MB:-}" \
-  TEST_RUNNER_TONALITE_STRESS_ROUNDS="${TONALITE_STRESS_ROUNDS:-}" \
+  TEST_RUNNER_TONALITE_STRESS_ROUNDS="${TONALITE_STRESS_ROUNDS:-}" TEST_RUNNER_TONALITE_STRESS_MB_A_ROUND="${TONALITE_STRESS_MB_A_ROUND:-}" \
   xcodebuild test -project App/Tonalite.xcodeproj -scheme TonaliteCrawl \
     -destination "platform=iOS Simulator,id=$sim" \
     -derivedDataPath "${TONALITE_DERIVED_DATA:-$HOME/.cache/tonalite-ios-crawl-dd-$short}" \

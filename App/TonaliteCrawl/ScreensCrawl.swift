@@ -4,7 +4,8 @@
 // app's screens", lists every one and what reaches it): the import menu's sources, the waiting area's Clear and its
 // drags into, over and under the storyline, the timeline's settings with the SDR A/B of an HDR timeline, its History
 // page and that page's menus, an export and the exports list, the Videos page's names and long-press menu, Settings'
-// Library with a drive, and the camera's settings. Odd text goes into every text field met on the way. Each test runs
+// Library with a drive, the camera's settings, Photos' Recent and a clip's own page. Odd text goes into every text field
+// met on the way. Each test runs
 // on a stand-in library of its own (StandIn.swift), so it may remove and export what it likes.
 //
 //   TONALITE_CRAWL_ONLY=ScreensCrawl dev/crawl
@@ -216,8 +217,7 @@ final class ScreensCrawl: XCTestCase {
                 open.tap()
                 opened = true
             } else {
-                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.06)).tap()
-                s.pause(0.6)
+                s.dismissMenu(open)
             }
         }
         XCTAssertTrue(opened, "no version but the current one can be opened")
@@ -235,8 +235,7 @@ final class ScreensCrawl: XCTestCase {
                 confirm.tap()
                 deleted = true
             } else {
-                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.06)).tap()
-                s.pause(0.6)
+                s.dismissMenu(later)
             }
         }
         XCTAssertTrue(deleted, "no version has later versions to delete")
@@ -273,19 +272,27 @@ final class ScreensCrawl: XCTestCase {
 
         // The list: the film, played and shared.
         XCTAssertTrue(s.tap("video.project") && s.tap("video.exports"), "no Exports in the ⋯ menu")
-        let play = app.buttons["Play"].firstMatch
-        XCTAssertTrue(play.waitForExistence(timeout: 5), "the export isn't listed")
+        let play = app.buttons["export.play"].firstMatch, share = app.buttons["export.share"].firstMatch
+        XCTAssertTrue(play.waitForExistence(timeout: 5) && share.exists, "the export isn't listed")
         s.keep(self, "The exports list")
         play.tap()
-        s.pause(2)
+        // The player's sheet covers the list.
+        var covered = false
+        for _ in 0..<20 where !covered {
+            s.pause(0.25)
+            covered = !share.isHittable
+        }
+        XCTAssertTrue(covered, "Play opened no player over the exports list")
+        s.pause(1.5)
         XCTAssertEqual(app.state, .runningForeground, "the app stopped playing an export")
         s.keep(self, "An export played")
-        // The player's sheet let go by a swipe down.
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95)))
-        s.pause(1)
-        let share = app.buttons["Share"].firstMatch
-        if !share.isHittable { app.swipeDown(velocity: .fast) }
-        XCTAssertTrue(share.waitForExistence(timeout: 5), "no Share for the export")
+        XCTAssertFalse(app.otherElements["ActivityListView"].exists, "Play opened the share sheet too")
+        // The player's sheet let go by a swipe down; never a swipe once the list is back, which would let the list go.
+        for _ in 0..<3 where !share.isHittable {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12)).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95)))
+            s.pause(1.2)
+        }
+        XCTAssertTrue(share.exists && share.isHittable, "the exports list isn't back after the player")
         share.tap()
         let sheet = app.otherElements["ActivityListView"].firstMatch
         XCTAssertTrue(sheet.waitForExistence(timeout: 15), "the share sheet didn't open")
@@ -303,8 +310,15 @@ final class ScreensCrawl: XCTestCase {
         let s = try StandIn(self, "screens-videos")
         let app = s.app
         XCTAssertTrue(s.openVideos(), "Videos didn't open")
+        // The row of cards is lazy: the cards in the tree are the ones near the screen, so the count of timelines is
+        // the library's own files.
         let cards = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'videos.timeline.'"))
+        let folder = s.library.appendingPathComponent("Projects")
+        func timelines() -> Int {
+            ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).filter { $0.hasSuffix(".json") }.count
+        }
         XCTAssertEqual(cards.count, 1, "the stand-in library's one timeline")
+        XCTAssertEqual(timelines(), 1, "the stand-in library's one timeline, in its folder")
 
         // New timelines under names of every kind: each opens, its page whole, and has a card with a name.
         for (n, name) in Self.oddNames.enumerated() {
@@ -326,13 +340,14 @@ final class ScreensCrawl: XCTestCase {
             XCTAssertTrue(s.element("video.play").isHittable, "the page after a rename")
             app.buttons.matching(identifier: "BackButton").firstMatch.tap()
             XCTAssertTrue(s.element("videos.newTimeline").waitForExistence(timeout: 10), "no way back to Videos")
-            XCTAssertEqual(cards.count, n + 2, "the timelines after \(n + 1) new ones")
+            XCTAssertEqual(timelines(), n + 2, "the library's timelines after \(n + 1) new ones")
+            XCTAssertGreaterThanOrEqual(cards.count, min(n + 2, 2), "the timelines shown after \(n + 1) new ones")
         }
         for card in cards.allElementsBoundByIndex { XCTAssertFalse(card.label.trimmingCharacters(in: .whitespaces).isEmpty, "a timeline's card has no name") }
         s.keep(self, "Timelines with odd names")
 
         // Held: Delete the timeline, asked once more.
-        let before = cards.count
+        let before = timelines()
         cards.element(boundBy: 0).press(forDuration: 1.0)
         let delete = app.buttons["Delete the timeline"].firstMatch
         XCTAssertTrue(delete.waitForExistence(timeout: 5), "holding a timeline's card shows no menu")
@@ -341,7 +356,7 @@ final class ScreensCrawl: XCTestCase {
         XCTAssertTrue(confirm.waitForExistence(timeout: 5), "nothing asks before deleting a timeline")
         confirm.tap()
         s.pause(1)
-        XCTAssertEqual(cards.count, before - 1, "the timeline wasn't deleted")
+        XCTAssertEqual(timelines(), before - 1, "the timeline wasn't deleted")
 
         // The clips: one held (no menu without a server, and no harm), one opened.
         let clip = app.buttons["videos.clip.0"].firstMatch
@@ -349,8 +364,8 @@ final class ScreensCrawl: XCTestCase {
         XCTAssertTrue(clip.waitForExistence(timeout: 5), "the stand-in library's clips are not listed")
         clip.press(forDuration: 1.0)
         s.pause(0.5)
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.06)).tap()
-        s.pause(0.5)
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.14)).tap()
+        s.pause(0.8)
         XCTAssertEqual(app.state, .runningForeground, "the app stopped when a clip was held")
     }
 
@@ -421,10 +436,11 @@ final class ScreensCrawl: XCTestCase {
         let move = app.buttons["settings.library.move"].firstMatch
         XCTAssertTrue(s.reach(move), "no Move to the drive")
         move.tap()
-        let confirm = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Move '")).allElementsBoundByIndex.last
-        XCTAssertNotNil(confirm, "nothing asks before the move")
+        // The question's own button ("Move 333 KB"), not the page's under it.
+        let confirm = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Move ' AND identifier != 'settings.library.move'")).firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5), "nothing asks before the move")
         s.keep(self, "Before the move to the drive")
-        confirm?.tap()
+        confirm.tap()
         XCTAssertTrue(move.waitForNonExistence(timeout: 60), "the move didn't end: \(move.exists ? move.label : "")")
         let moved = (try? FileManager.default.contentsOfDirectory(atPath: drive.appendingPathComponent("Videos").path)) ?? []
         XCTAssertEqual(moved.filter { $0.hasSuffix(".mov") }.count, 3, "the drive's Videos after the move: \(moved)")
@@ -479,6 +495,96 @@ final class ScreensCrawl: XCTestCase {
         XCTAssertEqual(app.state, .runningForeground, "the app stopped on Reset to defaults")
         app.buttons.matching(identifier: "BackButton").firstMatch.tap()
         XCTAssertTrue(camera.waitForExistence(timeout: 5), "no way back to Settings")
+    }
+
+    // MARK: Photos' Recent and a clip's page
+
+    @MainActor
+    func testPhotosRecent() throws {
+        let s = try StandIn(self, "screens-recent", recent: 3)
+        let app = s.app
+        XCTAssertTrue(s.tap("home.photos", within: 40) && s.element("open.photos").waitForExistence(timeout: 10), "Photos didn't open")
+        let tiles = app.buttons.matching(identifier: "recent.photo")
+        XCTAssertTrue(tiles.firstMatch.waitForExistence(timeout: 10), "Recent is empty on a library with three photos")
+        XCTAssertEqual(tiles.count, 3, "Recent's photos")
+        // Held: Remove from Recent.
+        tiles.element(boundBy: 0).press(forDuration: 1.0)
+        let forget = app.buttons["Remove from Recent"].firstMatch
+        XCTAssertTrue(forget.waitForExistence(timeout: 5), "holding a photo of Recent shows no menu")
+        s.keep(self, "A recent photo's menu")
+        forget.tap()
+        s.pause(1)
+        XCTAssertEqual(tiles.count, 2, "Recent after one was removed")
+        // One opened, then closed: it is first in Recent, and there are two still.
+        tiles.element(boundBy: 1).tap()
+        let tools = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'group.'")).firstMatch
+        XCTAssertTrue(tools.waitForExistence(timeout: 60), "a photo of Recent didn't open")
+        let back = app.buttons["Back to Tonalité"].firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: 5), "no way back from the photo")
+        back.tap()
+        XCTAssertTrue(s.element("open.photos").waitForExistence(timeout: 10), "Photos isn't back")
+        XCTAssertEqual(tiles.count, 2, "Recent after a photo was opened and closed")
+        // Select: one ticked, then Cancel.
+        XCTAssertTrue(s.tap("recent.select"), "no Select")
+        tiles.element(boundBy: 0).tap()
+        XCTAssertTrue(tiles.element(boundBy: 0).isSelected, "a photo tapped under Select isn't ticked")
+        s.keep(self, "A photo ticked in Recent")
+        XCTAssertTrue(s.tap("recent.select"), "no Cancel")
+        XCTAssertFalse(tiles.element(boundBy: 0).isSelected, "Cancel left a photo ticked")
+    }
+
+    @MainActor
+    func testAClipsPage() throws {
+        let s = try StandIn(self, "screens-clip")
+        let app = s.app
+        XCTAssertTrue(s.openVideos(), "Videos didn't open")
+        // Add video on the Videos page: Photos' picker and Files', each opened and cancelled.
+        let add = app.buttons["video.addVideo"].firstMatch
+        XCTAssertTrue(s.reach(add), "no Add video on the Videos page")
+        add.tap()
+        XCTAssertTrue(s.tap("video.add.photos"), "Add video has no From Photos")
+        XCTAssertTrue(s.cancelPicker(), "Photos' picker didn't open, or couldn't be cancelled")
+        add.tap()
+        XCTAssertTrue(s.tap("video.add.files"), "Add video has no From Files")
+        XCTAssertTrue(s.cancelPicker(), "Files' picker didn't open, or couldn't be cancelled")
+
+        // A clip's own page: its sound off and on, its menu, the video deleted after a question.
+        let clips = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'videos.clip.'"))
+        let clip = app.buttons["videos.clip.0"].firstMatch
+        XCTAssertTrue(s.reach(clip), "the stand-in library's clips are not listed")
+        XCTAssertEqual(clips.count, 3, "the stand-in library's clips")
+        clip.tap()
+        let mute = s.element("clip.mute")
+        XCTAssertTrue(mute.waitForExistence(timeout: 15), "the clip's page didn't open")
+        mute.tap()
+        mute.tap()
+        s.keep(self, "A clip's page")
+        XCTAssertTrue(s.tap("clip.menu"), "the clip's page has no menu")
+        let delete = app.buttons["Delete this video"].firstMatch
+        XCTAssertTrue(delete.waitForExistence(timeout: 5), "the clip's menu has no Delete this video")
+        delete.tap()
+        let confirm = app.buttons["Delete the video"].firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5), "nothing asks before a video is deleted")
+        confirm.tap()
+        XCTAssertTrue(s.element("videos.newTimeline").waitForExistence(timeout: 10), "the Videos page isn't back after the video was deleted")
+        s.pause(1)
+        XCTAssertEqual(clips.count, 2, "the clips after one was deleted")
+
+        // The timeline that used it (the video is taken out of it) opens still, and the page holds.
+        app.swipeDown()
+        XCTAssertTrue(s.tap("videos.timeline.0") && s.element("video.timeline").waitForExistence(timeout: 20), "the timeline of a deleted clip didn't open")
+        s.pause(1.5)
+        XCTAssertEqual(app.state, .runningForeground, "the app stopped on a timeline whose clip was deleted")
+        XCTAssertNotNil(s.clock(), "the time doesn't read as a time: \(s.element("video.time").label)")
+        s.keep(self, "A timeline whose clip was deleted")
+        let play = app.buttons["video.play"].firstMatch
+        if play.isEnabled {
+            play.tap()
+            s.pause(1.5)
+            XCTAssertEqual(app.state, .runningForeground, "the app stopped playing a timeline whose clip was deleted")
+            if play.exists { play.tap() }
+        }
+        XCTAssertTrue(s.element("video.timeline").exists, "the page is gone")
     }
 
     // MARK: Helpers
