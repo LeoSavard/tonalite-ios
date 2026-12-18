@@ -857,7 +857,11 @@ final class Crawler {
         var tapped = 0
         for label in labels where tapped < 12 {
             // Not the strip's group of the same name (Black and white's "Colour" chip and the Colour group).
-            let b = app.buttons.matching(NSPredicate(format: "label == %@ AND NOT (identifier BEGINSWITH 'group.')", label)).firstMatch
+            // A label that tells a time ("2 seconds ago · Checkpoint") reads otherwise a moment later: found by the rest
+            // of it, so the row isn't lost between the list being read and the tap.
+            let told = label.replacing(/[\\*?]/) { "\\" + $0.output }
+                .replacing(/\d+ (second|minute|hour|day)s? ago|[Jj]ust now/, with: "*")
+            let b = app.buttons.matching(NSPredicate(format: "label LIKE %@ AND NOT (identifier BEGINSWITH 'group.')", told)).firstMatch
             guard b.exists, b.isHittable else { continue }
             tapped += 1
             // Scrolled partly under the strip: brought up first, or the tap lands on the group there (History, at
