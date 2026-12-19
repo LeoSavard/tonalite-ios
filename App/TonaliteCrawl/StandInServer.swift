@@ -26,6 +26,8 @@ final class StandInServer: @unchecked Sendable {
     private var heads: [String: String] = [:]
     /// The next save answers a conflict on the exposure, as the server does when the same setting was set two ways.
     var conflictNext = false
+    /// Saves the server had to merge, made from a version no longer the head.
+    private(set) var mergedSaves = 0
     /// Every request's method and path, in order.
     private(set) var requests: [String] = []
 
@@ -65,6 +67,9 @@ final class StandInServer: @unchecked Sendable {
                 guard let self else { return }
                 if let data { buffer.append(data) }
                 if let request = Self.request(from: buffer) {
+                    // A save takes its time, as a server's over the network does: a second save asked meanwhile
+                    // must name the version the first one made (the owner's merged saves, 2026-12-19).
+                    if request.method == "PUT", request.path.hasSuffix("/edit") { Thread.sleep(forTimeInterval: 1.5) }
                     let response = self.answer(request)
                     connection.send(content: response, completion: .contentProcessed { _ in connection.cancel() })
                 } else if done || error != nil {
@@ -230,6 +235,20 @@ final class StandInServer: @unchecked Sendable {
             return json(200, ["head": head(key), "photoHead": head(key), "nodes": nodes(key), "copies": []])
         case ("PUT", "edit"):
             return json(200, save(key, body))
+        // The photo's versions (docs/PEER.md P-16, the browser's routes for a device).
+        case ("POST", "history") where parts.count == 7 && parts[6] == "checkout":
+            guard let id = body["node"] as? String, node(key, id) != nil else { return text(404, "No such version.") }
+            heads[key] = id
+            return json(200, state(key))
+        case ("PUT", "history") where parts.count == 8 && parts[7] == "label":
+            guard let i = nodes(key).firstIndex(where: { $0["id"] as? String == parts[6] }) else { return text(404, "No such version.") }
+            histories[key]![i]["label"] = body["label"] as? String
+            return json(200, state(key))
+        case ("DELETE", "history") where parts.count == 8 && parts[7] == "after":
+            guard let i = nodes(key).firstIndex(where: { $0["id"] as? String == parts[6] }) else { return text(404, "No such version.") }
+            histories[key]!.removeSubrange((i + 1)...)
+            heads[key] = parts[6]
+            return json(200, state(key))
         default:
             return text(404, "Not here.")
         }
@@ -241,9 +260,21 @@ final class StandInServer: @unchecked Sendable {
         if histories[key] == nil {
             histories[key] = [[
                 "id": "original", "etag": "e0", "created": "2026-12-15T10:00:00Z", "kind": "original", "delta": [:],
-                "edit": ["processVersion": 12], "exports": [],
+                "edit": ["processVersion": 12, "lens": NSNull()], "exports": [],
             ]]
             heads[key] = "original"
+            // A NEF edited on the server: its lens corrected from lensfun's tables, which the phone hasn't
+            // (the owner's _D5N5682.NEF, 2026-12-19).
+            if key == Self.key(for: "DSC_0096.NEF") {
+                histories[key]!.append([
+                    "id": "nef0lensfun0", "parent": "original", "etag": "e1", "created": "2026-12-16T10:00:00Z", "kind": "save",
+                    "delta": [:], "session": "web", "exports": [],
+                    "edit": ["processVersion": 12, "exposure": ["ev": 0.3],
+                             "lens": ["profile": "lensfun:Nikon/Nikon AF-S Nikkor 85mm f/1.8G 179", "distortion": 100,
+                                      "lateralCa": 100, "vignetting": 100]],
+                ])
+                heads[key] = "nef0lensfun0"
+            }
         }
         return histories[key]!
     }
@@ -308,6 +339,13 @@ final class StandInServer: @unchecked Sendable {
                 ],
             ])
         }
+        // A save made from a version that is no longer the head is merged with what came since, as the server does
+        // (here, simply, the save on top), and the answer says so: the phone tells the person.
+        if base != heads[key] {
+            mergedSaves += 1
+            let id = commit(key, edit: edit, parent: heads[key]!, kind: checkpoint ? "auto" : "save", session: session)
+            return state(key, extra: ["merged": ["node": id, "from": [base, id]]])
+        }
         // A checkpoint from the same session folds into the head when the head is its own.
         if checkpoint, let h = node(key, base), h["session"] as? String == session, h["kind"] as? String == "auto", heads[key] == base {
             var folded = h
@@ -321,6 +359,22 @@ final class StandInServer: @unchecked Sendable {
     }
 
     /// The versions a photo has, for the test to check.
+    /// The head version's id, for the test to check.
+    func headID(_ key: String) -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        return head(key)
+    }
+
+    /// The head version's edit, for the test to check.
+    func headEdit(_ key: String) -> [String: Any] {
+        lock.lock()
+        defer { lock.unlock() }
+        return node(key, head(key))?["edit"] as? [String: Any] ?? [:]
+    }
+
+    static func keyOf(_ name: String) -> String { key(for: name) }
+
     func versions(_ key: String) -> Int {
         lock.lock()
         defer { lock.unlock() }

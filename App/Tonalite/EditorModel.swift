@@ -761,7 +761,11 @@ final class EditorModel {
         var out: [Need] = []
         if let photo = serverPhoto, let head = edit?.history.head, let tree = photo.trees[head] {
             // A black-and-white stock is judged by its file below, as a LUT is.
-            out += tree.missing(raw: !isDeveloped, stocks: tree.stock.map { [$0] }, depth: hasDepth).map(Need.server)
+            // The server's masks, once read, render layers on its sky, skin, hair or clothes; its depth, lens blur
+            // and haze (`askServerMasks`, asked by itself where the edit uses them).
+            var loaded: Set<String> = []
+            if case .made(let names, _) = modelMaskState { loaded = Set(names) }
+            out += tree.missing(raw: !isDeveloped, stocks: tree.stock.map { [$0] }, depth: hasDepth, masks: loaded).map(Need.server)
         }
         if let l = recipe.lut, LutLibrary.shared.isMissing(l.id) { out.append(.lut(id: l.id, name: l.name)) }
         if let id = recipe.monochrome?.stock, StockShelf.shared.isMissing(id) { out.append(.stock(id: id)) }
@@ -779,6 +783,8 @@ final class EditorModel {
         if !labels.isEmpty, var photo = serverPhoto, let head = edit?.history.head, let tree = photo.trees[head] {
             photo.trees[head] = tree.without(labels, depth: hasDepth)
             serverPhoto = photo
+            // Out of the recipe too, or the save writes them back (ServerEdit.recipe(_:without:)).
+            recipe = ServerEdit.recipe(recipe, without: labels, depth: hasDepth)
             commit()
             saveToServer(checkpoint: false)
         } else {
@@ -1247,6 +1253,12 @@ final class EditorModel {
     /// Opens a version: it becomes the edit (one undo step), and the next change builds on it, branching if it has
     /// later versions.
     func open(version id: String) {
+        // A photo on your server: the version made current there (a checkout), so that edits from it branch on the
+        // server too. Opened on the phone alone, each save from it was merged into the server's latest as though
+        // another device had made it (the owner, 2026-12-19: "Merged with a save made elsewhere" at each change).
+        if serverPhoto != nil {
+            return onServer("open this version", adopt: true) { c, s, t, k in try await c.checkoutVersion(server: s, token: t, key: k, node: id) }
+        }
         guard var edit, let r = edit.history.checkout(id) else { return }
         checkpointTask?.cancel()
         edit.draft = nil
@@ -1377,6 +1389,8 @@ final class EditorModel {
     }
 
     func setLabel(_ id: String, _ label: String?) {
+        // A photo on your server: named there, where its history is (saved only on the phone, it was lost).
+        if serverPhoto != nil { return onServer("name this version") { c, s, t, k in try await c.labelVersion(server: s, token: t, key: k, node: id, label: label) } }
         edit?.history.setLabel(id, label)
         persist()
     }
@@ -1384,6 +1398,9 @@ final class EditorModel {
     /// Deletes every version after `id` and opens it. It can't be undone.
     func deleteAfter(_ id: String) {
         guard edit != nil else { return }
+        if serverPhoto != nil {
+            return onServer("delete these versions", adopt: true) { c, s, t, k in try await c.deleteVersions(server: s, token: t, key: k, after: id) }
+        }
         checkpointTask?.cancel()
         draftTask?.cancel()
         edit?.history.deleteAfter(id)
@@ -1393,6 +1410,42 @@ final class EditorModel {
         draftTask?.cancel()
         startHistory(at: r)
         persist()
+    }
+
+    /// A change to a server photo's versions, made on the server once the saves under way have come back, then its
+    /// edit and history read again. `adopt`: the edit it leaves current becomes the one shown (one undo step).
+    /// A server without the route for devices (docs/PEER.md P-16) says so, and nothing changes on either side.
+    private func onServer(_ what: String, adopt: Bool = false,
+                          _ change: @escaping @Sendable (ServerClient, URL, String, String) async throws -> Void) {
+        guard let photo = serverPhoto, let (server, token) = YourServer.shared.credentials else { return }
+        checkpointTask?.cancel()
+        let key = photo.key, client = client, previous = serverSaves
+        serverSaves = Task { [weak self] in
+            await previous?.value
+            do {
+                try await change(client, server, token, key)
+                async let state = client.edit(server: server, token: token, key: key)
+                async let history = client.history(server: server, token: token, key: key)
+                let (st, h) = try await (state, history)
+                guard let self, self.serverPhoto?.key == key else { return }
+                self.took(st, history: h)
+                guard adopt, let r = self.edit?.history.headNode.recipe else { return }
+                self.stopComparing()
+                self.recipe = r
+                if self.recipe != self.committed {
+                    self.undoStack.append(self.committed)
+                    self.redoStack.removeAll()
+                    self.committed = self.recipe
+                }
+            } catch {
+                guard let self, self.serverPhoto?.key == key else { return }
+                if case ServerError.notTonalite = error {
+                    self.notice = "Your server doesn’t let this iPhone \(what) yet: nothing was changed. Its browser editor can."
+                } else {
+                    self.notice = "Couldn’t \(what) on your server: \(error)"
+                }
+            }
+        }
     }
 
     /// Takes one section of another version into the edit: its light, its colour, its tone rendering.
@@ -1864,22 +1917,28 @@ final class EditorModel {
     /// it from this opening; a save seals. The server minds the versions: the history comes back as it kept it, and
     /// a base that was no longer the head became a branch (`forked`), nothing lost.
     private func saveToServer(checkpoint: Bool) {
-        guard let photo = serverPhoto, let edit, let (server, token) = YourServer.shared.credentials else { return }
-        let base = edit.history.head
-        if checkpoint, edit.history.node(base)?.recipe == recipe { return }
-        let tree = ServerEdit(recipe, over: photo.trees[base])
+        guard let photo = serverPhoto, edit != nil, let (server, token) = YourServer.shared.credentials else { return }
+        let recipe = recipe
         let (key, session, client) = (photo.key, editSession, client)
         let previous = serverSaves
         serverSaves = Task { [weak self] in
             await previous?.value
+            // The version this save is made from, read once the save before it has come back: read when the save
+            // was asked for, a second save named the version before the first, and the server merged the phone's own
+            // two saves as though another device had saved between them (the owner saw "Merged with a save made
+            // elsewhere" at each change of tab, 2026-12-19).
+            guard let self, let photo = self.serverPhoto, photo.key == key, let edit = self.edit else { return }
+            let base = edit.history.head
+            if checkpoint, edit.history.node(base)?.recipe == recipe { return }
+            let tree = ServerEdit(recipe, over: photo.trees[base])
             do {
                 let state = try await client.save(
                     server: server, token: token, key: key, edit: tree, base: base, checkpoint: checkpoint, session: session)
                 let history = try await client.history(server: server, token: token, key: key)
-                guard let self, self.serverPhoto?.key == key else { return }
+                guard self.serverPhoto?.key == key else { return }
                 self.took(state, history: history)
             } catch {
-                guard let self, self.serverPhoto?.key == key else { return }
+                guard self.serverPhoto?.key == key else { return }
                 self.notice = "Couldn’t save to your server: \(error)"
             }
         }
