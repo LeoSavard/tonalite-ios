@@ -267,9 +267,31 @@ and the slope over the last eight):
 Nothing fails. Two lines climb about a megabyte a round while they are among the first things a new app does (the
 timeline's settings; a timeline played for a second); in a run where the app had been through other screens first,
 the settings went from 91 to 95 and the timeline played stayed at 99 to 100. Twelve rounds don't tell an app still
-warming up from a slow leak: forty would
-(`TONALITE_STRESS_ROUNDS=40 TONALITE_CRAWL_ONLY="Memory/testATimelinesSheets Memory/testVideosAndATimeline"
-dev/crawl`, about fifty minutes), and that run has not been made.
+warming up from a slow leak: forty would.
+
+#### The forty-round run (not made yet)
+
+The test that settles those two lines. It is the same memory test, longer, on the two tests that hold them:
+
+```sh
+TONALITE_SIMULATOR=<a simulator's UDID> TONALITE_STRESS_ROUNDS=40 \
+  TONALITE_CRAWL_ONLY="Memory/testATimelinesSheets Memory/testVideosAndATimeline" dev/crawl
+```
+
+- **How long:** about fifty minutes on the Intel Mac. Nothing else should use the simulator, and a build running
+  beside it slows the screens enough to fail a wait.
+- **Where the figures are:** `stress.md` in the run's folder (`~/.cache/tonalite-crawl/<time>-<simulator>/`), a line
+  a screen: the megabytes after each closing, and the slope over the last two thirds of the rounds.
+- **How to read it:** the lines "The timeline's settings" and "A timeline, played for a second".
+  - *Warming up:* the figures level off (the last ten rounds within a megabyte or two of each other) and the slope
+    falls well under the twelve-round one (+0.93 and +0.60 MB a round). Nothing to fix; note the figures here.
+  - *A leak:* they climb to the end at about the same megabyte a round (some 40 MB over the run). Then find what a
+    round leaves behind (Xcode's memory graph on the simulator after a few rounds by hand), fix it, and keep the
+    forty-round figures here as the test that shows it.
+- **It fails by itself** only above `TONALITE_STRESS_MB_A_ROUND` (3 MB a round): a slow leak passes, so the figures
+  are read, not only the result.
+- **On the phone:** the simulator's figures are not the phone's (docs/CRAWL.md); a leak found here is worth seeing
+  once on the device, where memory is what ends the app.
 
 A timeline's page adds an observer of its player's time that it never takes away (`VideoModel.init`). Read, it
 holds nothing: its block has the page's model weakly, and the player goes with the model. Measured, a timeline
