@@ -6,22 +6,71 @@
 // colour scheme"). No web counterpart.
 //
 // The palette (`Working`): black ground, which an OLED screen leaves dark, so most of the screen draws nothing; text
-// in dim warm greys and the bar in a dim amber, never white or blue, nothing that moves but the bar and the numbers.
-// The owner's call by eye (CLAUDE.md): proposed 2026-12-19.
+// in warm greys that read well on a lit screen and the bar in amber, never white or blue, nothing that moves but the
+// bar and the numbers. The energy is saved by the screen itself: it dims a few seconds after the last touch, and a
+// touch brings it back (`Dimmer`). The owner's choice, 2026-12-19: "having the colours read well on a lit screen and
+// having the screen dim after a few seconds is a good compromise".
 
 import Capture
 import SwiftUI
+import UIKit
 
 /// The low-energy colours.
 enum Working {
     static let ground = Color.black
     /// The one line that matters: what is being done, and how far.
-    static let text = Color(hex: 0x9A9082)
+    static let text = Color(hex: 0xDCD3C5)
     /// Everything else.
-    static let quiet = Color(hex: 0x645D53)
-    static let track = Color(hex: 0x1C1A17)
-    static let bar = Color(hex: 0x7A6440)
-    static let danger = Color(hex: 0x9A5A52)
+    static let quiet = Color(hex: 0xA59C8E)
+    static let track = Color(hex: 0x2A2723)
+    static let bar = Color(hex: 0xC9A25E)
+    static let danger = Color(hex: 0xE39488)
+}
+
+/// The screen's brightness lowered a few seconds after the last touch while the work goes on, and put back as the
+/// person had it at a touch, when the work ends, when the screen goes and when the app leaves the front.
+@MainActor @Observable
+final class Dimmer {
+    static let after: Duration = .seconds(8)
+    /// The share of the person's own brightness the screen dims to.
+    static let dimmed = 0.15
+
+    private var screen: UIScreen?
+    private var own: CGFloat?
+    private var task: Task<Void, Never>?
+    private(set) var dim = false
+
+    /// The work goes on: dim after a while without a touch.
+    func arm(_ screen: UIScreen?) {
+        self.screen = screen
+        wake()
+    }
+
+    /// A touch: as bright as the person had it, and dim again later.
+    func wake() {
+        restore()
+        task?.cancel()
+        task = Task { [weak self] in
+            try? await Task.sleep(for: Self.after)
+            guard !Task.isCancelled, let self, let screen = self.screen else { return }
+            self.own = screen.brightness
+            screen.brightness = max(0.02, screen.brightness * Self.dimmed)
+            self.dim = true
+        }
+    }
+
+    /// Back as the person had it, and no more dimming.
+    func disarm() {
+        task?.cancel()
+        task = nil
+        restore()
+    }
+
+    private func restore() {
+        if let own, let screen { screen.brightness = own }
+        own = nil
+        dim = false
+    }
 }
 
 /// Keeps the screen on while `on` and the view is shown, for `reason` (ScreenAwake).
@@ -59,6 +108,8 @@ struct WorkingScreen<Done: View>: View {
     @ViewBuilder let done: () -> Done
 
     @State private var started = Date()
+    @State private var dimmer = Dimmer()
+    @Environment(\.scenePhase) private var phase
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -114,7 +165,17 @@ struct WorkingScreen<Done: View>: View {
         .statusBarHidden()
         .persistentSystemOverlays(.hidden)
         .keepsScreenOn("working", while: step != nil && failed == nil)
+        // Dimmed a few seconds after the last touch while it works; any touch brings the screen back.
+        .contentShape(Rectangle())
+        .simultaneousGesture(TapGesture().onEnded { if working { dimmer.wake() } })
+        .background(ScreenReader { screen in if working { dimmer.arm(screen) } })
+        .onChange(of: working) { if working { dimmer.wake() } else { dimmer.disarm() } }
+        .onChange(of: phase) { if phase != .active { dimmer.disarm() } else if working { dimmer.wake() } }
+        .onDisappear { dimmer.disarm() }
+        .accessibilityHint(dimmer.dim ? "The screen is dimmed to save energy; touch it to brighten it" : "")
     }
+
+    private var working: Bool { step != nil && failed == nil }
 
     /// "4 min 10 s so far · about 2 min left": the time left from the share done so far, once there is enough of it.
     static func times(since start: Date, now: Date, fraction: Double?) -> String {
@@ -145,5 +206,27 @@ struct WorkingButton: View {
         }
         .foregroundStyle(Working.text)
         .background(Working.track, in: RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous))
+    }
+}
+
+/// The screen the view is on (its window's), for its brightness.
+private struct ScreenReader: UIViewRepresentable {
+    let found: (UIScreen?) -> Void
+
+    func makeUIView(context: Context) -> UIView { Probe(found: found) }
+    func updateUIView(_ view: UIView, context: Context) {}
+
+    private final class Probe: UIView {
+        let found: (UIScreen?) -> Void
+        init(found: @escaping (UIScreen?) -> Void) {
+            self.found = found
+            super.init(frame: .zero)
+            isUserInteractionEnabled = false
+        }
+        required init?(coder: NSCoder) { nil }
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if let screen = window?.windowScene?.screen { found(screen) }
+        }
     }
 }
