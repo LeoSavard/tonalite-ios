@@ -64,6 +64,9 @@ private func greyMovie(_ url: URL, level: Float = 0.145, width: Int = 256, heigh
     await writer.finishWriting()
 }
 
+/// A decoded frame, handed from the thread that read it.
+private struct FrameBox: @unchecked Sendable { let frame: CVPixelBuffer? }
+
 /// The mean of the frame at `seconds`, decoded as it is (no tone mapping, no conversion) and read by Core Image in linear Rec. 2020.
 private func mean(_ asset: AVAsset, at seconds: Double) async throws -> Double {
     let track = try #require(try await asset.loadTracks(withMediaType: .video).first)
@@ -75,13 +78,22 @@ private func mean(_ asset: AVAsset, at seconds: Double) async throws -> Double {
     ])
     reader.add(output)
     reader.startReading()
-    var frame: CVPixelBuffer?
-    while let sample = output.copyNextSampleBuffer() {
-        frame = CMSampleBufferGetImageBuffer(sample)
-        if CMSampleBufferGetPresentationTimeStamp(sample).seconds >= seconds { break }
+    // Read on a thread of its own: `copyNextSampleBuffer` waits, and a wait on one of Swift's own threads holds up
+    // every test once each of them waits there. GitHub's Mac has three: on v0.2.1 three exports read at once, and
+    // the whole run stood still (the workflow's sample of 2026-12-19).
+    nonisolated(unsafe) let (reading, from) = (reader, output)
+    let found: FrameBox = await withCheckedContinuation { done in
+        Thread.detachNewThread {
+            var frame: CVPixelBuffer?
+            while let sample = from.copyNextSampleBuffer() {
+                frame = CMSampleBufferGetImageBuffer(sample)
+                if CMSampleBufferGetPresentationTimeStamp(sample).seconds >= seconds { break }
+            }
+            reading.cancelReading()
+            done.resume(returning: FrameBox(frame: frame))
+        }
     }
-    reader.cancelReading()
-    let ci = CIImage(cvPixelBuffer: try #require(frame))
+    let ci = CIImage(cvPixelBuffer: try #require(found.frame))
     let average = CIFilter(name: "CIAreaAverage", parameters: [kCIInputImageKey: ci, kCIInputExtentKey: CIVector(cgRect: ci.extent)])!
     var px = [Float](repeating: 0, count: 4)
     CIContext().render(average.outputImage!, toBitmap: &px, rowBytes: 16, bounds: CGRect(x: 0, y: 0, width: 1, height: 1),
