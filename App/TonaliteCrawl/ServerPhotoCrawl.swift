@@ -1,0 +1,128 @@
+// SPDX-License-Identifier: Apache-2.0
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+// A photo on your server edited from the phone (library mode), against the stand-in server (StandInServer.swift),
+// which merges a save made from a version no longer the head, as the server does. The owner's reports of 2026-12-19,
+// on a NEF whose edit had the server's lensfun correction: "Edit without it" didn't take the panel away, and each
+// change of tab after an edit said "Merged with a save made elsewhere".
+
+import XCTest
+
+final class ServerPhotoCrawl: XCTestCase {
+    @MainActor
+    func testANefWithTheServersLensCorrection() async throws {
+        let server = StandInServer()
+        let base = try server.start()
+        defer { server.stop() }
+        var request = URLRequest(url: base.appending(path: "api/devices/pairings"))
+        request.httpMethod = "POST"
+        let (data, _) = try await URLSession.shared.data(for: request)
+        let code = try XCTUnwrap((try JSONSerialization.jsonObject(with: data) as? [String: Any])?["code"] as? String)
+        var link = URLComponents(string: "tonalite://pair")!
+        link.queryItems = [URLQueryItem(name: "server", value: base.absoluteString), URLQueryItem(name: "code", value: code)]
+        let app = XCUIApplication()
+        app.launch()
+        app.open(link.url!)
+        let confirm = app.buttons["pair.confirm"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 15), "the link offers to pair")
+        confirm.tap()
+        XCTAssertTrue(confirm.waitForNonExistence(timeout: 15), "paired, the sheet goes")
+        defer { unpair(app) }
+        // Settings shows which build the server runs (its S-17).
+        app.buttons["Settings"].firstMatch.tap()
+        let build = app.staticTexts["server.build"]
+        XCTAssertTrue(build.waitForExistence(timeout: 15) && build.label == "Tonalité 0.0.0 · build standin", "the server's build: \(build.label)")
+        let back = app.navigationBars.buttons.firstMatch
+        if back.exists { back.tap() }
+
+        // Photos → From your server → its folder → the NEF.
+        let photos = app.buttons["home.photos"]
+        XCTAssertTrue(photos.waitForExistence(timeout: 40), "no Photos")
+        photos.tap()
+        let fromServer = app.buttons["open.server"]
+        XCTAssertTrue(fromServer.waitForExistence(timeout: 20), "no From your server")
+        fromServer.tap()
+        // Remove from Recent, held on the server's Recent: off the server's list (its S-16).
+        let tile = app.buttons["server.recent.IMG_0001.JPG"]
+        XCTAssertTrue(tile.waitForExistence(timeout: 15), "the server's Recent isn't listed")
+        tile.press(forDuration: 1.0)
+        let remove = app.buttons["Remove from Recent"].firstMatch
+        XCTAssertTrue(remove.waitForExistence(timeout: 5), "holding a photo of the server's Recent shows no Remove from Recent")
+        remove.tap()
+        let gone = Date().addingTimeInterval(10)
+        while Date() < gone, server.recentNames.contains("IMG_0001.JPG") { try await Task.sleep(for: .seconds(0.5)) }
+        XCTAssertFalse(server.recentNames.contains("IMG_0001.JPG"), "the server's Recent still has it")
+        for id in ["server.root.Editing folder", "server.folder.2026", "server.file.DSC_0096.NEF"] {
+            let e = app.buttons[id]
+            XCTAssertTrue(e.waitForExistence(timeout: 15), "no \(id)")
+            e.tap()
+        }
+        // Held back: the lens correction is the server's.
+        let without = app.buttons["incomplete.without"]
+        XCTAssertTrue(without.waitForExistence(timeout: 60), "the NEF's edit isn't held back for its lens correction")
+        shot("A NEF with the server's lens correction")
+        without.tap()
+        XCTAssertTrue(without.waitForNonExistence(timeout: 15), "Edit without it left the panel up")
+        let key = StandInServer.keyOf("DSC_0096.NEF")
+        let deadline = Date().addingTimeInterval(10)
+        while Date() < deadline, !(server.headEdit(key)["lens"] is NSNull) && server.headEdit(key)["lens"] != nil {
+            try await Task.sleep(for: .seconds(0.5))
+        }
+        let lens = server.headEdit(key)["lens"]
+        XCTAssertTrue(lens == nil || lens is NSNull, "the saved version still has the lens correction: \(String(describing: lens))")
+        try await Task.sleep(for: .seconds(5))
+        XCTAssertFalse(without.exists, "the panel came back after the save")
+
+        // The original opened from History: made current on the server too, so edits from it branch there.
+        let history = app.buttons["group.history"]
+        XCTAssertTrue(app.reachGroup(history), "History could not be scrolled into the strip")
+        history.tap()
+        let original = app.buttons.matching(identifier: "version.row").matching(NSPredicate(format: "label BEGINSWITH 'Original'")).firstMatch
+        XCTAssertTrue(original.waitForExistence(timeout: 10), "History has no original")
+        original.tap()
+        let moved = Date().addingTimeInterval(15)
+        while Date() < moved, server.headID(key) != "original" { try await Task.sleep(for: .seconds(0.5)) }
+        XCTAssertEqual(server.headID(key), "original", "opening the original on the phone didn't make it current on the server")
+        let light = app.buttons["group.light"]
+        XCTAssertTrue(app.reachGroup(light), "Light could not be scrolled into the strip")
+        light.tap()
+
+        // A slider moved, then another tool at once: no save merged with the phone's own.
+        let exposure = app.descendants(matching: .any)["slider.Exposure"]
+        XCTAssertTrue(exposure.waitForExistence(timeout: 10), "no Exposure")
+        let track = exposure.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75))
+        for dx in [0.2, -0.1, 0.15] {
+            track.press(forDuration: 0.02, thenDragTo: track.withOffset(CGVector(dx: exposure.frame.width * dx, dy: 0)))
+            let colour = app.buttons["group.colour"]
+            if app.reachGroup(colour) { colour.tap() }
+            let light = app.buttons["group.light"]
+            if app.reachGroup(light) { light.tap() }
+        }
+        try await Task.sleep(for: .seconds(8))
+        let merged = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Merged with a save made elsewhere'")).firstMatch
+        shot("After edits and changes of tool")
+        XCTAssertFalse(merged.exists, "the phone's own saves were merged as another device's")
+        XCTAssertEqual(server.mergedSaves, 0, "the server merged \(server.mergedSaves) of the phone's own saves")
+    }
+
+    @MainActor
+    private func unpair(_ app: XCUIApplication) {
+        let ok = app.buttons["OK"].firstMatch
+        if ok.exists { ok.tap() }
+        let back = app.buttons["Back to Tonalité"].firstMatch
+        if back.exists { back.tap() }
+        _ = app.buttons["home.photos"].waitForExistence(timeout: 15)
+        let settings = app.buttons["Settings"].firstMatch
+        guard settings.waitForExistence(timeout: 10) else { return }
+        settings.tap()
+        let unpair = app.buttons["server.unpair"]
+        if unpair.waitForExistence(timeout: 10) { unpair.tap() }
+    }
+
+    @MainActor
+    private func shot(_ name: String) {
+        let a = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        a.name = name
+        a.lifetime = .keepAlways
+        add(a)
+    }
+}

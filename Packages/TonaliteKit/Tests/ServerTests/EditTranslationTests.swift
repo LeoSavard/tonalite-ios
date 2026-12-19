@@ -429,3 +429,32 @@ private let serversEdit = """
     r.film?.halation = 0
     #expect(ServerEdit(r, over: out).tree["film"]?["halation"] == nil)
 }
+
+/// "Edit without" holds after the save it makes (the owner's NEF, 2026-12-19): each part the phone can't render, taken
+/// out of the server's form and of the recipe, isn't written back by the recipe, so the saved edit no longer needs it.
+@Test func editWithoutHoldsAfterTheSave() throws {
+    let json = #"""
+    {"processVersion": 12,
+     "lens": {"profile": "lensfun:Nikon/Nikon AF-S Nikkor 85mm f/1.8G 179", "distortion": 100, "lateralCa": 100, "vignetting": 100},
+     "lensBlur": {"amount": 60, "focus": 80, "range": 10},
+     "haze": 30,
+     "cameraProfile": {"name": "Camera Standard"},
+     "film": {"amount": 50, "interlayer": 0, "stock": "portra-400"},
+     "masks": [{"mask": "sky", "exposure": {"ev": -0.5}}, {"mask": "brush", "exposure": {"ev": 0.3}},
+               {"mask": "color", "color": {"within": "skin"}, "exposure": {"ev": 0.2}}]}
+    """#
+    let edit = try JSONDecoder().decode(ServerEdit.self, from: Data(json.utf8))
+    let labels = Set(edit.missing(raw: true, stocks: nil, depth: false))
+    #expect(labels.isSuperset(of: ["Lens", "Lens blur", "Haze", "Camera profile", "Film stock", "Masks from models"]))
+    // Each alone, then all together: the save's form, made from the recipe over the server's form, needs none of them.
+    for taken in labels.map({ Set([$0]) }) + [labels] {
+        let saved = ServerEdit(ServerEdit.recipe(edit.recipe, without: taken), over: edit.without(taken))
+        let still = Set(saved.missing(raw: true, stocks: nil, depth: false)).intersection(taken)
+        #expect(still.isEmpty, "still needed after Edit without \(taken.sorted()): \(still.sorted())")
+        // What wasn't taken out stays.
+        #expect(Set(saved.missing(raw: true, stocks: nil, depth: false)) == labels.subtracting(taken))
+    }
+    // The brush layer stays; the sky goes; the colour range stays, no longer kept to skin.
+    let saved = ServerEdit(ServerEdit.recipe(edit.recipe, without: ["Masks from models"]), over: edit.without(["Masks from models"]))
+    #expect(saved.recipe.masks.map(\.mask) == ["brush", "color"] && saved.recipe.masks[1].color?.within == nil)
+}

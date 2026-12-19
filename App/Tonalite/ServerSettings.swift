@@ -42,6 +42,13 @@ struct YourServerSection: View {
             Text("This iPhone is “\(paired.name)” there.").font(.caption)
             Text(status).font(.caption).foregroundStyle(warning ? Color.warning : Color.fg2)
                 .accessibilityIdentifier("server.status")
+            // Which build the server runs, beside this iPhone's at the top of Settings (the owner, 2026-12-19).
+            if case let .ready(caps) = server.state, let build = caps.build {
+                Text("Tonalité \(build.version) · build \(build.revision)")
+                    .font(.caption.monospacedDigit()).foregroundStyle(Color.fg2)
+                    .textSelection(.enabled)
+                    .accessibilityIdentifier("server.build")
+            }
             if case .ready = server.state {
                 Text(server.hasLibrary
                     ? "It may open and edit the photos on the server (Photos → From your server)."

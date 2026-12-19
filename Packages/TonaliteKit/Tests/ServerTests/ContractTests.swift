@@ -135,6 +135,8 @@ func theServersTimelinesAreRead(_ name: String) throws {
     let capabilities = try read(Capabilities.self, value)
     // Masks for the phone's own photos (DeviceAssets.swift; the server's S-8).
     #expect(capabilities.masksForOwnPhotos)
+    // Which build runs (the server's S-17).
+    #expect(capabilities.build != nil)
 }
 
 /// A grade the server saves leaves out fields whose value is 0 (tonality-editor docs/PEER.md, S-10): the phone reads

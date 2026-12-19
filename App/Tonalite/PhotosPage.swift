@@ -93,7 +93,7 @@ struct PhotosPage: View {
                         .accessibilityHint(selected == nil ? "Opens it" : "Chooses it")
                         .accessibilityIdentifier("recent.photo")
                             .contextMenu {
-                                Button("Remove from Recent", systemImage: "minus.circle") { recent.forget(entry.key) }
+                                Button("Remove from Recent", systemImage: "minus.circle") { YourServer.removeFromRecent(entry.key) }
                             }
                     }
                 }
