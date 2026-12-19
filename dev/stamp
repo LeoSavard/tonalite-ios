@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+# Stamps the next build from this checkout with its commit, for the line at the top of Settings
+# (App/Signing.xcconfig): run it before building on a Mac. Xcode Cloud's builds stamp themselves
+# (App/ci_scripts/ci_post_clone.sh).
+set -euo pipefail
+cd "$(dirname "$0")/.."
+commit="$(git rev-parse --short=7 HEAD)"
+dirty=""
+if ! git diff --quiet HEAD -- App Packages; then dirty="+"; fi
+{
+    echo "// Written by dev/stamp."
+    echo "TONALITE_COMMIT = $commit$dirty"
+    echo "TONALITE_BUILT_BY = a Mac"
+} > App/Build.local.xcconfig
+echo "stamp: $commit$dirty"

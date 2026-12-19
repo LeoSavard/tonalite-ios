@@ -15,6 +15,12 @@ struct SettingsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
+                // Which build is on this phone (the owner, 2026-12-19: "so I know what I'm working with").
+                Text(Self.build)
+                    .font(.footnote.monospacedDigit())
+                    .foregroundStyle(Color.fg2)
+                    .textSelection(.enabled)
+                    .accessibilityIdentifier("settings.build")
                 section("Output space", info: "colour-space") {
                     Text("New exports use this. Editing in the space you export to means the colours you see are the colours you get — pick a wider space and the screen can show reds the file can’t hold.")
                     HStack(spacing: 8) {
@@ -55,6 +61,20 @@ struct SettingsView: View {
         .background(Color.ground)
         .navigationTitle("Settings")
         .navigationBarTitleDisplayMode(.inline)
+    }
+
+    /// "Version 0.2.2 (15) · commit 3f9c2ab · Xcode Cloud": the version, the build number, the commit and what built
+    /// it (App/Signing.xcconfig); "a development build" where nothing stamped it (a build from Xcode).
+    static var build: String {
+        let info = Bundle.main.infoDictionary ?? [:]
+        let version = info["CFBundleShortVersionString"] as? String ?? "?"
+        let number = info["CFBundleVersion"] as? String ?? "?"
+        let commit = (info["TonaliteCommit"] as? String ?? "").trimmingCharacters(in: .whitespaces)
+        let by = (info["TonaliteBuiltBy"] as? String ?? "").trimmingCharacters(in: .whitespaces)
+        var parts = ["Version \(version) (\(number))"]
+        if !commit.isEmpty { parts.append("commit \(commit)") }
+        parts.append(by.isEmpty ? "a development build" : by)
+        return parts.joined(separator: " · ")
     }
 
     private func section(_ title: String, info: String? = nil, @ViewBuilder content: () -> some View) -> some View {

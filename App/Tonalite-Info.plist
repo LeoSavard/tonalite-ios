@@ -10,7 +10,8 @@ in place, which ReceivedFiles reads under its security scope and copies all the 
 so that the Files app shows the camera's takes (On My iPhone, Tonalité, Takes; docs/ONE-APP.md, "Where takes live"):
 UIFileSharingEnabled with LSSupportsOpeningDocumentsInPlace. The develop after a take runs as continued processing
 tasks (Capture's Develop.swift), and so does a send the person starts in Takes (TakesView.swift), each submitted
-under its wildcard below. -->
+under its wildcard below. TonaliteCommit and TonaliteBuiltBy say which build this is, at the top of Settings
+(App/Build.local.xcconfig, written by ci_scripts/ci_post_clone.sh in Xcode Cloud and by dev/stamp on a Mac). -->
 <plist version="1.0">
 <dict>
 	<key>CFBundleDocumentTypes</key>
@@ -61,6 +62,10 @@ under its wildcard below. -->
 			</dict>
 		</dict>
 	</array>
+	<key>TonaliteCommit</key>
+	<string>$(TONALITE_COMMIT)</string>
+	<key>TonaliteBuiltBy</key>
+	<string>$(TONALITE_BUILT_BY)</string>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<true/>
 	<key>UIFileSharingEnabled</key>
