@@ -45,8 +45,9 @@ struct ContentView: View {
     /// Where a finger is taking the loupe, before it lifts (PhotoGestures).
     @State private var loupeMoving: CGPoint?
     @State private var toolsBeforeClean = false
-    /// The sheet's share of the screen's height, upright.
-    @State private var sheetShare = 0.30
+    /// The sheet's share of the screen's height, upright: kept between launches, as the person last left it (the
+    /// owner, 2026-12-19: it went back to its default each time the app was opened anew).
+    @AppStorage("toolSheetShare") private var sheetShare = 0.30
     @State private var exporting = false
     @State private var viewing = false
     /// The keyboard's top edge, in the window's points; the foot of the screen while it is down.
