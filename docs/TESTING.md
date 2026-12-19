@@ -346,6 +346,7 @@ Each is a test in `Regress.swift`, seen to fail with its fix taken out and to pa
 | In Photos' Recent, a tap on the photo beside a panorama did nothing; VoiceOver's frame of the panorama's tile ran over its neighbour and off the screen. | A tile's picture fills its box and is cut to it for the eye, not for a touch: a wide picture lay, unseen, over the next tile. | The picture takes no touch and is not part of the tile's frame; the box does and is. The same where the same picture is drawn: your server's photos and clips, a clip's card (an upright clip's picture is far taller than its card). | `testATileBesideAWidePhoto` |
 | Each time a clip was graded, the frame it was graded on appeared among the photos of Recent (the owner, 2026-12-18). | The frame was opened as a photo shared from another app is, which Recent lists. | A clip's frame is opened without a place in Recent (`EditorModel.receive`, `recent: false`). | `testAGradedClipsFrameIsNotInRecent` |
 | Sideways, the timeline's picture was gone (the owner, 2026-12-19). | The page was one column: a phone's height left the picture none. | Sideways, the picture beside the rest, half and half (`VideoEditorView.body`). | `testThePictureSideways` |
+| The photo editor's panel went back to its first height each time the app was opened anew (the owner, 2026-12-19). | Its height was the page's state only. | Kept in the settings (`toolSheetShare`). | `testThePanelKeepsItsHeight` |
 
 Found and left, for the owner or for another day:
 

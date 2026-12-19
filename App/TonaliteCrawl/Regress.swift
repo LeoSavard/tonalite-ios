@@ -214,6 +214,39 @@ final class Regress: XCTestCase {
         XCTAssertGreaterThan(s.element("video.viewer").frame.height, 120, "the picture upright again: \(s.element("video.viewer").frame)")
     }
 
+    /// The photo editor's panel went back to its first height each time the app was opened anew (the owner,
+    /// 2026-12-19). Here: a photo opened, the panel's height changed, the app quit and opened again on it: the panel is
+    /// as high as it was left. Put back as it was after.
+    @MainActor
+    func testThePanelKeepsItsHeight() throws {
+        let photos = (ProcessInfo.processInfo.environment["TONALITE_CRAWL_PHOTOS"] ?? "").split(separator: ":").map(String.init)
+        guard let photo = photos.first else { throw XCTSkip("no photo given") }
+        func open() throws -> XCUIApplication {
+            let app = XCUIApplication()
+            app.launchArguments = ["-TonaliteOpenFile", photo]
+            app.launch()
+            guard app.buttons["group.light"].waitForExistence(timeout: 180) else { throw XCTSkip("the photo didn't open in 3 minutes") }
+            return app
+        }
+        var app = try open()
+        let handle = { app.buttons["Panel height"].firstMatch }
+        XCTAssertTrue(handle().waitForExistence(timeout: 5), "no Panel height")
+        let first = handle().frame.minY
+        handle().tap()
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        let changed = handle().frame.minY
+        XCTAssertNotEqual(first, changed, accuracy: 4, "a tap didn't change the panel's height")
+        app.terminate()
+        app = try open()
+        XCTAssertTrue(handle().waitForExistence(timeout: 5), "no Panel height")
+        XCTAssertEqual(handle().frame.minY, changed, accuracy: 2, "the panel's height wasn't kept when the app was opened again")
+        // Back as it was: a tap goes to the next height, round the three.
+        for _ in 0..<3 where abs(handle().frame.minY - first) > 2 {
+            handle().tap()
+            RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+        }
+    }
+
     /// A box drawn on the timeline: from a blank space left of the timeline's start, at the height of `down` (or the
     /// timeline's foot), across to its upper right.
     @MainActor
