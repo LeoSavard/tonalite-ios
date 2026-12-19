@@ -964,14 +964,21 @@ struct VideoEditorView: View {
     @State private var navigation = HomeNavigation.shared
     @Environment(\.dismiss) private var dismiss
 
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+
     init(project: Project, edit: @escaping (URL) -> Void) {
         self.edit = edit
         _model = State(initialValue: VideoModel(project: project))
     }
 
     var body: some View {
-        VStack(spacing: 10) {
+        // Sideways, the picture beside the rest, half and half: in one column a phone's height left it none (the
+        // owner, 2026-12-19).
+        let sideways = verticalSizeClass == .compact
+        (sideways ? AnyLayout(HStackLayout(alignment: .top, spacing: 12)) : AnyLayout(VStackLayout(spacing: 10))) {
             viewer
+                .padding(.top, sideways ? 8 : 0)
+            VStack(spacing: 10) {
             transport
             // An export on your server, while it runs and when it ends; else where the timeline stands there.
             if let job = jobs.job(for: .timeline(project: model.project.id)), job.isActive || job.state == .failed {
@@ -1003,6 +1010,8 @@ struct VideoEditorView: View {
             }
             if !model.waiting.isEmpty { WaitingArea(model: model) }
             TimelineTracks(model: model)
+            }
+            .frame(maxWidth: .infinity)
         }
         .padding(.horizontal, 16)
         .padding(.bottom, 8)
