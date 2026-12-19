@@ -203,7 +203,8 @@ public final class CameraModel: ObservableObject {
         previewMode = settings.shownPreview
         waveformsOn = settings.waveforms
         (controls, fps) = (settings.controls, settings.fps)
-        ScreenAwake.set("video camera", true)
+        // Called on the main thread, as the camera's screen opens.
+        MainActor.assumeIsolated { ScreenAwake.set("video camera", true) }
         UIDevice.current.isBatteryMonitoringEnabled = true
         logMark = lab.beginSession()
         work.async { [self] in
