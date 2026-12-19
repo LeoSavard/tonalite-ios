@@ -3,7 +3,11 @@
 *Tonalité for iPhone. Asked for by the owner, 2026-12-17: "Build a crawler, a stress test and a regression test for
 the app. The goal is to break it before a user does and fix the bugs they uncover."*
 
-Before every push:
+Before a release tag `vX.Y.Z` is pushed, and only then (the owner, 2026-12-19: "Run the regression test and
+usability tests on release tags only, they take too much time for incremental updates"). An everyday change runs
+the tests of what it touched: `dev/test -only-testing:<bundle>/<test>` for the engine, one test of the screens by
+`TONALITE_CRAWL_ONLY` where a screen changed. What an everyday change breaks elsewhere is found at the release, and
+fixed before its tag.
 
 ```sh
 dev/regress            # everything below for the engine; PASSED or FAILED with each failing test's name
@@ -11,7 +15,7 @@ dev/regress --linux    # and the engine's tests as the Beelink runs them (Docker
 ```
 
 It exits with 1 on any failure and keeps each step's whole log in `~/.cache/tonalite-regress/<time>/`
-(`TONALITE_REGRESS_OUT`). There is no list of failures known in advance: a test that fails is fixed, or the push
+(`TONALITE_REGRESS_OUT`). There is no list of failures known in advance: a test that fails is fixed, or the tag
 waits. A bug found is cut down to the fewest steps that show it, written as a test that fails, fixed in the engine,
 and the test kept.
 
@@ -126,15 +130,15 @@ are not part of the walk:
 | `Stress` | Touches at random from a seed in each of six places of the app, with checks every few of them. | 4 minutes at 20 actions a place |
 | `Memory` | Each screen opened and closed again and again, the app's memory read after each closing. | 25 minutes |
 
-After a change to the screens, before a push:
+Before a release tag, with the walk itself (`dev/crawl <a copy of one photo>`):
 
 ```sh
 TONALITE_CRAWL_ONLY="Regress ScreensCrawl" dev/crawl
 TONALITE_CRAWL_ONLY=Stress dev/crawl      # a seed from the clock, printed; TONALITE_STRESS_SEED chooses it
 ```
 
-and `TONALITE_CRAWL_ONLY=Memory dev/crawl` after a change to what a screen holds on to (a player, a renderer, a
-cache). As for the engine, a failure is fixed or the push waits, and a bug found goes into `Regress` as a test that
+and `TONALITE_CRAWL_ONLY=Memory dev/crawl`. Give each its own run: all of them in one take over three hours. As for
+the engine, a failure is fixed or the tag waits, and a bug found goes into `Regress` as a test that
 fails before it is fixed. With more than one simulator booted, `TONALITE_SIMULATOR` says which (docs/CRAWL.md).
 
 ### A library of its own
