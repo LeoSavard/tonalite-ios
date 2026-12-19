@@ -176,7 +176,14 @@ folder.
   algorithm and the subject button would only show if a subject was found. Then the server hands over mattes to the
   phone." So: Vision's subject (and an iPhone photo's own sky, skin and hair) made without asking, Subject offered
   only where one was found; with a paired server, its masks for the phone's own photos (helper mode's claims, uploads
-  and masks, tonality-editor DEVICES.md step 2; asked of the server, docs/PEER.md P-8). Not built yet.
+  and masks, tonality-editor DEVICES.md step 2; asked of the server, docs/PEER.md P-8). **Built 2026-12-19:** the
+  masks are made when a photo opens (no button); "Server-assisted masks" shows where the paired server says
+  `masks.assets`, and the press is the person's ask (as a send asked for in Takes is): the photo claimed by its SHA-1,
+  sent only where the server hasn't it (Server's `DeviceAssets.swift`), the masks read, then `History.branch`. A
+  version on the server's masks that can't have them (not paired, not reachable) shows the iPhone's own, says why,
+  and offers to read them again. The server's subject takes the place of Vision's in that branch (my reading, told
+  to the owner). Not yet: the server's depth for Lens blur and haze on a photo without its own (only as a mask
+  layer now), Refine edges (`?refine=1`), and forgetting a photo on the server from the phone.
   The owner, the same day, on how they arrive: the photo is known to the server by its SHA-1 and uploaded only where
   the server doesn't have it (the claim, as earlier builds did); "the server then provides a mask or depth map over the
   full picture that the phone then applies to a new history branch that starts at the original photo, then applies the

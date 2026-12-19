@@ -73,8 +73,11 @@ struct MasksPanel: View {
         }
     }
 
-    /// Under Add (the web's masks module Notice): the button that asks for the photo's model masks, then that they
-    /// are being made, then which made what, or why they couldn't be.
+    /// Under Add (the web's masks module Notice): which models made the photo's masks, or that they are being made, or
+    /// why they couldn't be. The iPhone's own photo has its masks made when it opens (Vision's subject, so that Subject
+    /// is offered only where one was found); with a server that makes masks paired, "Server-assisted masks" asks for
+    /// its, which arrive as a new branch of History (the owner, 2026-12-18). A photo on your server asks for the
+    /// server's with the same button.
     private struct ModelMaskNotice: View {
         let model: EditorModel
         /// The web's order, and its words for each mask.
@@ -87,14 +90,14 @@ struct MasksPanel: View {
             VStack(alignment: .leading, spacing: 4) {
                 switch model.modelMaskState {
                 case .notAsked:
-                    Button("ML-assisted masks") { model.askModelMasks() }
-                        .chip()
-                        .accessibilityIdentifier("mask.models")
-                    Caption(text: model.isServerPhoto
-                        ? "Your server finds the subject, sky, skin, hair and clothes in this photo with its models, as its editor does. Brush, gradients and colour ranges don't need them."
-                        : "Finds the subject in this photo with Apple's Vision, and the sky, skin and hair the iPhone marked when it took it. Brush, gradients and colour ranges don't need them.")
+                    if model.isServerPhoto {
+                        Button("Server-assisted masks") { model.askModelMasks() }
+                            .chip()
+                            .accessibilityIdentifier("mask.models")
+                        Caption(text: "Your server finds the subject, sky, skin, hair and clothes in this photo with its models, as its editor does. Brush, gradients and colour ranges don't need them.")
+                    }
                 case .making:
-                    Caption(text: model.isServerPhoto
+                    Caption(text: model.isServerPhoto || model.usesServerMasks
                         ? "Your server is finding the subject, sky, skin, hair and clothes in this photo…"
                         : "Finding the subject, sky, skin and hair in this photo…")
                 case .failed(let why):
@@ -113,11 +116,51 @@ struct MasksPanel: View {
                             .font(.footnote)
                     }
                 }
+                if model.usesServerMasks, let why = model.serverMasksMissing {
+                    Text("This version uses your server's masks, which couldn't be read: \(why) The iPhone's own are shown meanwhile.")
+                        .font(.footnote).foregroundStyle(Color.danger)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button("Try again") { model.retryServerMasks() }
+                        .chip()
+                        .accessibilityIdentifier("mask.server.reread")
+                } else if model.usesServerMasks, case .made = model.modelMaskState {
+                    Caption(text: "This version uses your server's masks. Versions before \u{201C}Your server's masks\u{201D} in History use the iPhone's own.")
+                }
+                ServerAssist(model: model)
                 if case .read(let source) = model.depthState {
                     Caption(text: source == "lidar" ? "Depth from the LiDAR scanner." : "Depth from the Portrait.")
                 }
             }
             .padding(.bottom, 6)
+        }
+
+        /// "Server-assisted masks" for the iPhone's own photo: the button, then the photo going to the server and its
+        /// masks being made, or why they couldn't be. Pressing it is the person's ask: nothing leaves the phone before.
+        private struct ServerAssist: View {
+            let model: EditorModel
+
+            var body: some View {
+                switch model.serverMaskAsk {
+                case .idle:
+                    if model.offersServerMasks, model.modelMaskState != .making {
+                        Button("Server-assisted masks") { model.askServerAssistedMasks() }
+                            .chip()
+                            .accessibilityIdentifier("mask.server")
+                            .accessibilityHint("Sends this photo to your server, unless it has it already, for the masks its models make")
+                        Caption(text: "Your server finds the subject, sky, skin, hair, clothes and depth with its models, finer than the iPhone can. The photo goes to it only if it hasn't it already, and is kept there a week. The masks arrive as a new branch of History, from the original, with your edit made again on them.")
+                    }
+                case .sending:
+                    Caption(text: "Sending this photo to your server…")
+                case .making:
+                    Caption(text: "Your server is finding the subject, sky, skin, hair and clothes in this photo…")
+                case .failed(let why):
+                    Text("Your server's masks couldn't be made: \(why)").font(.footnote).foregroundStyle(Color.danger)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button("Try again") { model.askServerAssistedMasks() }
+                        .chip()
+                        .accessibilityIdentifier("mask.server.retry")
+                }
+            }
         }
 
         /// Each maker with the masks it made, in the web's order: "Apple's Vision: subject".

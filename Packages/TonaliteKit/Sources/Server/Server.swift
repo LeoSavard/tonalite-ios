@@ -80,6 +80,17 @@ public struct Capabilities: Codable, Equatable, Sendable {
     public let video: Video?
     /// The event stream (ServerEvents.swift): `null` without module `video-editor`, missing on an older server.
     public let events: Events?
+    /// Masks for this device's own photos (DeviceAssets.swift): `{ assets: true }`, `null` without module `masks`,
+    /// missing on a server older than tonality-editor's S-8 (2026-12-18).
+    public let masks: Masks?
+
+    public struct Masks: Codable, Equatable, Sendable {
+        /// The claims, uploads and masks of `/api/device/assets/{key}` are there.
+        public let assets: Bool
+    }
+
+    /// The server makes masks for a photo this device sends or claims.
+    public var masksForOwnPhotos: Bool { masks?.assets == true }
 
     /// What the server takes from the camera: `POST /api/device/footage/uploads` and the routes after it (Footage.swift).
     public struct Footage: Codable, Equatable, Sendable {

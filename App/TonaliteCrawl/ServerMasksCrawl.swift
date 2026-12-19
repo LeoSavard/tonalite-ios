@@ -1,0 +1,107 @@
+// SPDX-License-Identifier: Apache-2.0
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+// Your server's masks for the iPhone's own photo (the owner, 2026-12-18; docs/PARITY.md, row 9), against the stand-in
+// server (StandInServer.swift): paired by its link, a photo opened, its masks made at once with no button to ask,
+// Server-assisted masks pressed, the photo sent to the server (it hadn't it) and its masks read, a new branch of
+// History from the original named for them, and the version saying whose masks it uses. Then a version from before
+// opened: the iPhone's masks again, and the button back. Unpaired at the end.
+
+import XCTest
+
+final class ServerMasksCrawl: XCTestCase {
+    @MainActor
+    func testServerAssistedMasksBranchFromTheOriginal() async throws {
+        let photos = (ProcessInfo.processInfo.environment["TONALITE_CRAWL_PHOTOS"] ?? "").split(separator: ":").map(String.init)
+        guard let given = photos.first else { throw XCTSkip("no photo given") }
+        // A copy of its own, a few bytes longer: another file to the app and the server, with no edit or masks yet.
+        let photo = NSTemporaryDirectory() + "server-masks-\(UUID().uuidString).jpg"
+        var bytes = try Data(contentsOf: URL(fileURLWithPath: given))
+        bytes.append(Data(UUID().uuidString.utf8))
+        try bytes.write(to: URL(fileURLWithPath: photo))
+        defer { try? FileManager.default.removeItem(atPath: photo) }
+        let server = StandInServer()
+        let base = try server.start()
+        defer { server.stop() }
+
+        // Paired by the link the editor's QR code holds.
+        var request = URLRequest(url: base.appending(path: "api/devices/pairings"))
+        request.httpMethod = "POST"
+        let (data, _) = try await URLSession.shared.data(for: request)
+        let code = try XCTUnwrap((try JSONSerialization.jsonObject(with: data) as? [String: Any])?["code"] as? String)
+        var link = URLComponents(string: "tonalite://pair")!
+        link.queryItems = [URLQueryItem(name: "server", value: base.absoluteString), URLQueryItem(name: "code", value: code)]
+        let app = XCUIApplication()
+        app.launchArguments = ["-TonaliteOpenFile", photo]
+        app.launch()
+        app.open(link.url!)
+        let confirm = app.buttons["pair.confirm"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 15), "the link offers to pair")
+        confirm.tap()
+        XCTAssertTrue(confirm.waitForNonExistence(timeout: 15), "paired, the sheet goes")
+        defer { unpair(app) }
+        guard app.buttons["group.light"].waitForExistence(timeout: 180) else {
+            throw XCTSkip("the photo didn't open in 3 minutes: this simulator is too slow for it")
+        }
+
+        // Masks: none to ask for; with a server that makes masks paired, Server-assisted masks.
+        let group = app.buttons["group.masks"]
+        XCTAssertTrue(app.reachGroup(group), "Masks could not be scrolled into the strip")
+        if !group.isSelected { group.tap() }
+        XCTAssertFalse(app.buttons["mask.models"].exists, "the iPhone's own photo still asks for its masks")
+        let ask = app.buttons["mask.server"]
+        XCTAssertTrue(ask.waitForExistence(timeout: 90), "no Server-assisted masks with a server that makes them paired")
+        shot("Masks, Server-assisted masks offered")
+        ask.tap()
+
+        // The masks read, and the version on them.
+        let uses = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'This version uses your server'")).firstMatch
+        XCTAssertTrue(uses.waitForExistence(timeout: 90), "the version doesn't say it uses your server's masks"
+                      + (app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH \"Your server's masks couldn't\"")).firstMatch.label))
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'BiRefNet HR-matting'")).firstMatch.exists,
+                      "the subject's maker isn't credited")
+        XCTAssertTrue(app.buttons["mask.add.subject"].exists && app.buttons["mask.add.sky"].exists, "the server's subject and sky aren't offered")
+        XCTAssertFalse(ask.exists, "Server-assisted masks offered again on a version that uses them")
+        shot("Masks, your server's")
+        let asked = server.requests.filter { $0.contains("/api/device/assets/") }
+        XCTAssertEqual(asked.first?.hasSuffix("/claim"), true, "the photo wasn't claimed first: \(asked)")
+        XCTAssertTrue(asked.contains { $0.hasPrefix("PUT ") }, "the photo the server hadn't wasn't sent: \(asked)")
+        XCTAssertEqual(server.heldSizes.count, 1, "the server holds the photo")
+
+        // History: a branch from the original, named for the masks.
+        let history = app.buttons["group.history"]
+        XCTAssertTrue(app.reachGroup(history), "History could not be scrolled into the strip")
+        history.tap()
+        let rows = app.buttons.matching(identifier: "version.row")
+        let named = rows.matching(NSPredicate(format: "label CONTAINS \"Your server's masks\"")).firstMatch
+        XCTAssertTrue(named.waitForExistence(timeout: 10), "History has no step for your server's masks")
+        shot("History, your server's masks")
+        // The original opened: the iPhone's own masks, and the button back.
+        let original = rows.matching(NSPredicate(format: "label BEGINSWITH 'Original'")).firstMatch
+        XCTAssertTrue(original.exists, "History has no original: \(rows.allElementsBoundByIndex.map(\.label))")
+        original.tap()
+        XCTAssertTrue(app.reachGroup(group), "Masks could not be scrolled into the strip")
+        group.tap()
+        XCTAssertTrue(ask.waitForExistence(timeout: 90), "the original, on the iPhone's masks, doesn't offer your server's")
+        XCTAssertFalse(uses.exists, "the original says it uses your server's masks")
+    }
+
+    @MainActor
+    private func unpair(_ app: XCUIApplication) {
+        let back = app.buttons["Back to Tonalité"].firstMatch
+        if back.exists { back.tap() }
+        _ = app.buttons["home.photos"].waitForExistence(timeout: 15)
+        let settings = app.buttons["Settings"].firstMatch
+        guard settings.waitForExistence(timeout: 10) else { return }
+        settings.tap()
+        let unpair = app.buttons["server.unpair"]
+        if unpair.waitForExistence(timeout: 10) { unpair.tap() }
+    }
+
+    @MainActor
+    private func shot(_ name: String) {
+        let a = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        a.name = name
+        a.lifetime = .keepAlways
+        add(a)
+    }
+}

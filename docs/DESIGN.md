@@ -444,7 +444,7 @@ picture, so a single sharp pixel survives; a byte a pixel; in focus at 0.5 and a
   no vignetting; every channel by the green's geometry, as the mask layers go), then through the crop's map with the
   picture. The split's other side, which is the photo before the lens, reads the mask as measured. The loupe has
   none: it is the detail itself.
-- **Subject.** With the subject's mask made (Masks → ML-assisted masks), Subject weighs the mask by it
+- **Subject.** With the subject's mask made (made when the photo opens; Masks → Server-assisted masks for your server's), Subject weighs the mask by it
   (`FocusMeasure.weighByMask`, the web's: the product in bytes, the subject's mask read at its nearest pixel), so
   peaking answers whether the subject is sharp.
 

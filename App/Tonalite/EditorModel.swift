@@ -56,8 +56,15 @@ final class EditorModel {
             guard recipe != oldValue else { return }
             if let i = spotSelected, i >= recipe.spots.count { spotSelected = nil }
             if let i = maskSelected, i >= recipe.masks.count { maskSelected = nil }
-            // An edit with a layer on a model's mask (opened, undone to, a version) asks for the photo's.
-            if modelMaskState == .notAsked, usesModelMasks { askModelMasks() }
+            // A photo on your server: an edit with a layer on a model's mask (opened, undone to, a version) asks for
+            // the server's. The iPhone's own photo: a version whose masks are another's (the iPhone's or your
+            // server's, `masksFrom`) has its own read.
+            if serverPhoto != nil {
+                if modelMaskState == .notAsked, usesModelMasks { askModelMasks() }
+            } else if recipe.masksFrom != oldValue.masksFrom, !maskSourceLoaded.isEmpty, modelMaskState != .making {
+                serverMasksMissing = nil
+                askModelMasks()
+            }
             // An edit with lens blur or haze by distance reads the photo's depth map.
             if depthState == .notRead, usesDepth { readDepth() }
             if recipe.lut?.id != oldValue.lut?.id { loadLookTable() }
@@ -437,10 +444,12 @@ final class EditorModel {
         return MaskLayer.modelNames.filter { names.contains($0) }
     }
 
-    /// "ML-assisted masks": Vision's subject, and the sky, skin and hair the iPhone marked (`ImageDecoder.modelMasks`);
-    /// for a photo on your server, the server's own (`askServerMasks`).
+    /// The photo's masks from models: for the iPhone's own photo, Vision's subject and the sky, skin and hair the
+    /// iPhone marked (`ImageDecoder.modelMasks`), made when the photo opens, or your server's where the version uses
+    /// them (`masksFrom`, `readOwnPhotoServerMasks`); for a photo on your server, the server's own (`askServerMasks`).
     func askModelMasks() {
         if serverPhoto != nil { return askServerMasks() }
+        if maskSource == "server" { return readOwnPhotoServerMasks(branching: false) }
         guard let decoder, let url = sourceURL, modelMaskState != .making else { return }
         // The photo's own depth map is one of its masks too (a depth layer's).
         readDepth()
@@ -451,26 +460,37 @@ final class EditorModel {
                 Result { try decoder.modelMasks(url, toneMap: toneMap) }
             }.value
             guard !Task.isCancelled, url == sourceURL else { return }
+            // A version on your server's masks was opened meanwhile: those, then.
+            guard maskSource == "phone" else {
+                modelMaskState = .notAsked
+                return askModelMasks()
+            }
             switch made {
             case .success(let set):
-                // The depth map's mask stays: it is read apart from the models (`readDepth`).
-                let depth = modelMasks["depth"]
-                modelMasks = set.masks
-                modelMasks["depth"] = depth
-                var textures: [String: MTLTexture] = renderer?.modelMasks.filter { $0.key == "depth" } ?? [:]
-                if let device = renderer?.gpu.device {
-                    for (name, mask) in set.masks { textures[name] = mask.texture(on: device, label: "model mask, \(name)") }
-                }
-                renderer?.modelMasks = textures
-                modelMaskState = .made(names: Array(set.masks.keys), madeBy: set.madeBy)
-                // Peaking on the subject alone waited for the subject's mask.
-                if peakSubject { applyPeaking() }
-                // The loupe's tile reads the whole photo's masks: developed again with them.
-                if loupeOn { refreshLoupe() }
+                takeOwnMasks(set)
             case .failure(let error):
                 modelMaskState = .failed(error.localizedDescription)
             }
         }
+    }
+
+    /// The iPhone's own masks made: they are the photo's now.
+    private func takeOwnMasks(_ set: PhotoModelMasks) {
+        maskSourceLoaded = "phone"
+        // The depth map's mask stays: it is read apart from the models (`readDepth`).
+        let depth = modelMasks["depth"]
+        modelMasks = set.masks
+        modelMasks["depth"] = depth
+        var textures: [String: MTLTexture] = renderer?.modelMasks.filter { $0.key == "depth" } ?? [:]
+        if let device = renderer?.gpu.device {
+            for (name, mask) in set.masks { textures[name] = mask.texture(on: device, label: "model mask, \(name)") }
+        }
+        renderer?.modelMasks = textures
+        modelMaskState = .made(names: Array(set.masks.keys), madeBy: set.madeBy)
+        // Peaking on the subject alone waited for the subject's mask.
+        if peakSubject { applyPeaking() }
+        // The loupe's tile reads the whole photo's masks: developed again with them.
+        if loupeOn { refreshLoupe() }
     }
 
     /// A photo on your server: its masks made by the server's models, as the web editor shows them for the same photo
@@ -529,6 +549,165 @@ final class EditorModel {
         }
     }
 
+    // MARK: Your server's masks for the iPhone's own photo (the owner, 2026-12-18; docs/PARITY.md, row 9)
+
+    /// Whose masks the open version reads: "phone" or "server".
+    private var maskSource: String { recipe.masksFrom == "server" ? "server" : "phone" }
+    /// Whose masks `modelMasks` holds: "phone", "server", or "" before any.
+    private var maskSourceLoaded = ""
+
+    /// "Server-assisted masks", asked by the person: the photo held by the server (claimed by its SHA-1, sent only
+    /// where the server hasn't it), its masks made there, then a new branch of History from the original.
+    enum ServerMaskAsk: Equatable {
+        case idle
+        case sending
+        case making
+        case failed(String)
+    }
+    private(set) var serverMaskAsk = ServerMaskAsk.idle
+    /// Why a version on your server's masks shows the iPhone's own instead: the server couldn't give them (not paired,
+    /// not reachable, the photo forgotten and the server unable to take it again).
+    private(set) var serverMasksMissing: String?
+
+    /// Reads your server's masks again for a version that uses them, after they couldn't be read.
+    func retryServerMasks() {
+        guard usesServerMasks, modelMaskState != .making else { return }
+        serverMasksMissing = nil
+        readOwnPhotoServerMasks(branching: false)
+    }
+
+    /// The button is offered: the iPhone's own photo, on the iPhone's masks, a server paired that makes masks for it.
+    var offersServerMasks: Bool {
+        serverPhoto == nil && sourceURL != nil && maskSource == "phone" && YourServer.shared.masksForOwnPhotos
+    }
+
+    /// The open version reads your server's masks.
+    var usesServerMasks: Bool { serverPhoto == nil && maskSource == "server" }
+
+    func askServerAssistedMasks() {
+        guard serverMaskAsk != .sending, serverMaskAsk != .making else { return }
+        readOwnPhotoServerMasks(branching: true)
+    }
+
+    /// Your server's masks for the open photo. `branching`: asked by the person, they become a new branch of History
+    /// (`History.branch`) once they are here, and the iPhone's own stay until then; else they are read for a version
+    /// that already uses them.
+    private func readOwnPhotoServerMasks(branching: Bool) {
+        guard let url = sourceURL else { return }
+        guard let (server, token) = YourServer.shared.credentials else {
+            let why = "This iPhone is no longer paired with a server: Settings → Your server."
+            if branching { serverMaskAsk = .failed(why) } else { showOwnMasksInstead(why) }
+            return
+        }
+        if branching { serverMaskAsk = .making } else { modelMaskState = .making }
+        let name = filename ?? url.lastPathComponent
+        let client = client
+        let keepDepth = hasDepth
+        let task = Task {
+            do {
+                let key = try await client.hold(server: server, token: token, file: url, name: name) {
+                    Task { @MainActor [weak self] in if branching { self?.serverMaskAsk = .sending } }
+                }
+                if branching { serverMaskAsk = .making }
+                let set = try await client.deviceMasks(server: server, token: token, key: key)
+                guard set.available else {
+                    throw ServerMaskError("Your server has no models to make masks with. Its Settings → Models installs them.")
+                }
+                // The photo's own depth (LiDAR, Portrait) stays: the server's is a guess from the picture.
+                let wanted = set.names.filter { MaskLayer.modelNames.contains($0) && !(keepDepth && $0 == "depth") }
+                var made: [String: ModelMask] = [:]
+                try await withThrowingTaskGroup(of: (String, ModelMask?).self) { group in
+                    for name in wanted {
+                        group.addTask {
+                            (name, ModelMask(png: try await client.deviceMask(server: server, token: token, key: key, name: name)))
+                        }
+                    }
+                    for try await (name, mask) in group { made[name] = mask }
+                }
+                guard !Task.isCancelled, url == sourceURL else { return }
+                if !branching, maskSource != "server" {
+                    modelMaskState = .notAsked
+                    return askModelMasks()
+                }
+                var madeBy = Dictionary(uniqueKeysWithValues: made.keys.map { ($0, set.madeBy[$0] ?? "Your server") })
+                var textures: [String: MTLTexture] = [:]
+                if let device = renderer?.gpu.device {
+                    for (name, mask) in made { textures[name] = mask.texture(on: device, label: "model mask, \(name)") }
+                }
+                if keepDepth {
+                    if let depth = modelMasks["depth"] { made["depth"] = depth }
+                    textures["depth"] = renderer?.modelMasks["depth"]
+                    madeBy["depth"] = nil
+                }
+                modelMasks = made
+                renderer?.modelMasks = textures
+                modelMaskState = .made(names: Array(made.keys), madeBy: madeBy)
+                maskSourceLoaded = "server"
+                if branching {
+                    serverMaskAsk = .idle
+                    branchOnServerMasks()
+                }
+                if peakSubject { applyPeaking() }
+                if loupeOn { refreshLoupe() }
+            } catch is CancellationError {
+            } catch {
+                guard url == sourceURL else { return }
+                let why: String
+                switch error as? ServerError {
+                case .refused(413, _)?: why = "The photo is larger than your server takes from this iPhone."
+                case .refused(507, _)?: why = "Your server has no room left for this iPhone's photos."
+                case let e?: why = e.description
+                case nil: why = error.localizedDescription
+                }
+                if branching { serverMaskAsk = .failed(why) } else { showOwnMasksInstead(why) }
+            }
+        }
+        if !branching { modelMaskTask = task }
+    }
+
+    /// A version on your server's masks whose masks couldn't be read: the iPhone's own shown meanwhile, and why.
+    private func showOwnMasksInstead(_ why: String) {
+        serverMasksMissing = why
+        guard let decoder, let url = sourceURL else { modelMaskState = .failed(why); return }
+        readDepth()
+        modelMaskState = .making
+        let toneMap = decodedToneMap
+        modelMaskTask = Task {
+            let made = await Task.detached(priority: .userInitiated) { () -> Result<PhotoModelMasks, Error> in
+                Result { try decoder.modelMasks(url, toneMap: toneMap) }
+            }.value
+            guard !Task.isCancelled, url == sourceURL else { return }
+            switch made {
+            case .success(let set): takeOwnMasks(set)
+            case .failure(let error): modelMaskState = .failed(error.localizedDescription)
+            }
+        }
+    }
+
+    /// The edit as it is kept, then a branch from the original: your server's masks, then each step of the version
+    /// open now made again on them. The branch they were asked from stays as it was, on the iPhone's masks.
+    private func branchOnServerMasks() {
+        record(checkpoint: false)
+        guard var edit else { return }
+        let made = edit.history.branch(from: edit.history.head, label: "Your server's masks") {
+            var r = $0
+            r.masksFrom = "server"
+            return r
+        }
+        guard made != nil else { return }
+        edit.draft = nil
+        self.edit = edit
+        stopComparing()
+        recipe = edit.history.headNode.recipe
+        if recipe != committed {
+            undoStack.append(committed)
+            redoStack.removeAll()
+            committed = recipe
+        }
+        persist()
+    }
+
+
     /// A new photo: its masks are its own.
     private func forgetModelMasks() {
         modelMaskTask?.cancel()
@@ -536,6 +715,9 @@ final class EditorModel {
         modelMasks = [:]
         renderer?.modelMasks = [:]
         modelMaskState = .notAsked
+        maskSourceLoaded = ""
+        serverMaskAsk = .idle
+        serverMasksMissing = nil
         if peakSubject { applyPeaking() }
     }
 
@@ -1727,6 +1909,9 @@ final class EditorModel {
         renderer?.recipe = current
         startHistory(at: current)
         filename = fileName
+        // The iPhone's own photo: its masks made at once, Vision's subject among them, so that Subject is offered
+        // only where one was found (the owner, 2026-12-18); a version on your server's masks reads those.
+        if serverPhoto == nil, source != nil { askModelMasks() }
         clipHigh = AppSettings.shared.clipHighlights
         clipLow = AppSettings.shared.clipShadows
         if let source {
