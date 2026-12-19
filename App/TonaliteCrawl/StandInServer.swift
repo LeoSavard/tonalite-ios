@@ -32,6 +32,8 @@ final class StandInServer: @unchecked Sendable {
     private var held: [String: Data] = [:]
     private var proved: Set<String> = []
     private var challenges: [String: String] = [:]
+    /// Photos whose subject's edge was refined ("Refine edges").
+    private var refined: Set<String> = []
     /// Every request's method and path, in order.
     private(set) var requests: [String] = []
 
@@ -271,13 +273,22 @@ final class StandInServer: @unchecked Sendable {
         case ("GET", ["masks"]):
             guard mine else { return text(404, "Not here.") }
             return json(200, ["available": true, "names": ["subject", "sky", "depth"], "faces": [], "airlight": NSNull(),
-                              "madeBy": ["subject": "BiRefNet HR-matting", "sky": "Stand-in sky", "depth": "Depth Anything 3 Metric-Large"],
-                              "refined": false, "refinable": false])
+                              "madeBy": ["subject": refined.contains(key) ? "BiRefNet HR-matting, edges by ViTMatte" : "BiRefNet HR-matting",
+                                         "sky": "Stand-in sky", "depth": "Depth Anything 3 Metric-Large"],
+                              "refined": refined.contains(key), "refinable": !refined.contains(key)])
+        case ("POST", ["masks", "refine"]):
+            guard mine else { return text(404, "Not here.") }
+            refined.insert(key)
+            return json(200, ["available": true, "names": ["subject", "sky", "depth"], "faces": [], "airlight": NSNull(),
+                              "madeBy": ["subject": "BiRefNet HR-matting, edges by ViTMatte", "sky": "Stand-in sky",
+                                         "depth": "Depth Anything 3 Metric-Large"],
+                              "refined": true, "refinable": false])
         case ("GET", let p) where p.count == 2 && p[0] == "masks":
             guard mine, ["subject", "sky", "depth"].contains(p[1]) else { return text(404, "Not here.") }
             return response(200, Self.mask(p[1]), type: "image/png")
         case ("DELETE", []):
             proved.remove(device + key)
+            held[key] = nil
             return response(204, Data())
         default:
             return text(404, "Not here.")

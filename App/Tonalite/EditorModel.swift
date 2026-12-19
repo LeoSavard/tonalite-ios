@@ -516,17 +516,11 @@ final class EditorModel {
                     throw ServerMaskError("Your server has no models to make masks with. Its Settings → Models installs them.")
                 }
                 let wanted = set.names.filter { MaskLayer.modelNames.contains($0) }
-                var made: [String: ModelMask] = [:]
-                try await withThrowingTaskGroup(of: (String, ModelMask?).self) { group in
-                    for name in wanted {
-                        group.addTask {
-                            let png = try await client.mask(server: server, token: token, key: key, name: name)
-                            return (name, ModelMask(png: png))
-                        }
-                    }
-                    for try await (name, mask) in group { made[name] = mask }
+                let made = try await ServerMaskFetch.fetch(wanted) {
+                    try await client.mask(server: server, token: token, key: key, name: $0, refined: set.refined)
                 }
                 guard !Task.isCancelled, serverPhoto?.key == key else { return }
+                serverMaskSet = set
                 modelMasks = made
                 var textures: [String: MTLTexture] = [:]
                 if let device = renderer?.gpu.device {
@@ -579,7 +573,77 @@ final class EditorModel {
     func retryServerMasks() {
         guard usesServerMasks, modelMaskState != .making else { return }
         serverMasksMissing = nil
-        readOwnPhotoServerMasks(branching: false)
+        // Asked again by the person: the photo may go to the server again.
+        readOwnPhotoServerMasks(branching: false, upload: true)
+    }
+
+    /// The server's set for the open photo, as last read (whether its subject's edge can be refined), and its key.
+    private(set) var serverMaskSet: ServerMaskSet?
+    private var serverMaskKey: String?
+    /// Refine edges is under way, or why it failed.
+    private(set) var refining = false
+    private(set) var refineFailed: String?
+
+    /// "Refine edges" is offered: the masks shown are your server's, and it can refine the subject's edge.
+    var offersRefine: Bool {
+        guard let set = serverMaskSet, set.refinable, !set.refined, case .made = modelMaskState else { return false }
+        return serverPhoto != nil || maskSourceLoaded == "server"
+    }
+
+    /// "Refine edges" (the web's Notice): the subject's edge refined by your server's matting model, then the
+    /// subject read again. The server keeps the refined one: every version on its masks reads it from then on.
+    func refineServerMasks() {
+        guard offersRefine, !refining, let (server, token) = YourServer.shared.credentials else { return }
+        let library = serverPhoto?.key
+        guard let key = library ?? serverMaskKey else { return }
+        refining = true
+        refineFailed = nil
+        let client = client, url = sourceURL
+        Task {
+            defer { refining = false }
+            do {
+                let set = library != nil
+                    ? try await client.refineMasks(server: server, token: token, key: key)
+                    : try await client.refineDeviceMasks(server: server, token: token, key: key)
+                let made = try await ServerMaskFetch.fetch(["subject"]) {
+                    library != nil
+                        ? try await client.mask(server: server, token: token, key: key, name: $0, refined: set.refined)
+                        : try await client.deviceMask(server: server, token: token, key: key, name: $0, refined: set.refined)
+                }
+                guard serverPhoto?.key == library, sourceURL == url, let subject = made["subject"] else { return }
+                serverMaskSet = set
+                modelMasks["subject"] = subject
+                if let device = renderer?.gpu.device { renderer?.modelMasks["subject"] = subject.texture(on: device, label: "model mask, subject") }
+                if case .made(let names, var madeBy) = modelMaskState {
+                    madeBy["subject"] = set.madeBy["subject"] ?? madeBy["subject"]
+                    modelMaskState = .made(names: names, madeBy: madeBy)
+                }
+                if peakSubject { applyPeaking() }
+                if loupeOn { refreshLoupe() }
+                showRecipes()
+            } catch {
+                refineFailed = ServerMaskFetch.why(error)
+            }
+        }
+    }
+
+    /// Your server keeps the open photo for its masks (sent or claimed by this iPhone).
+    var heldOnServer: Bool { serverPhoto == nil && serverMaskKey != nil }
+
+    /// The server forgets the open photo now rather than a week after its last use. The masks shown stay until the
+    /// photo is opened again; a version on them then asks to send it again.
+    func forgetOnServer() {
+        guard let key = serverMaskKey, let (server, token) = YourServer.shared.credentials else { return }
+        let client = client
+        Task {
+            do {
+                try await client.forgetAsset(server: server, token: token, key: key)
+                serverMaskKey = nil
+                notice = "Your server no longer keeps this photo. Its masks stay until you open the photo again."
+            } catch {
+                notice = "Your server couldn't forget this photo: \(ServerMaskFetch.why(error))"
+            }
+        }
     }
 
     /// The button is offered: the iPhone's own photo, on the iPhone's masks, a server paired that makes masks for it.
@@ -598,7 +662,10 @@ final class EditorModel {
     /// Your server's masks for the open photo. `branching`: asked by the person, they become a new branch of History
     /// (`History.branch`) once they are here, and the iPhone's own stay until then; else they are read for a version
     /// that already uses them.
-    private func readOwnPhotoServerMasks(branching: Bool) {
+    private func readOwnPhotoServerMasks(branching: Bool, upload: Bool? = nil) {
+        // A version that uses them reads them again without sending the photo: where the server has forgotten it
+        // (a week after its last use), Try again sends it, the person asking again.
+        let upload = upload ?? branching
         guard let url = sourceURL else { return }
         guard let (server, token) = YourServer.shared.credentials else {
             let why = "This iPhone is no longer paired with a server: Settings → Your server."
@@ -616,25 +683,16 @@ final class EditorModel {
                 // the picture.
                 await ownDepth?.value
                 let keepDepth = hasOwnDepth
-                let key = try await client.hold(server: server, token: token, file: url, name: name) {
+                let read = try await ServerMaskFetch.own(
+                    client: client, server: server, token: token, file: url, name: name, upload: upload, keepDepth: keepDepth
+                ) {
                     Task { @MainActor [weak self] in if branching { self?.serverMaskAsk = .sending } }
                 }
-                if branching { serverMaskAsk = .making }
-                let set = try await client.deviceMasks(server: server, token: token, key: key)
-                guard set.available else {
-                    throw ServerMaskError("Your server has no models to make masks with. Its Settings → Models installs them.")
-                }
-                let wanted = set.names.filter { MaskLayer.modelNames.contains($0) && !(keepDepth && $0 == "depth") }
-                var made: [String: ModelMask] = [:]
-                try await withThrowingTaskGroup(of: (String, ModelMask?).self) { group in
-                    for name in wanted {
-                        group.addTask {
-                            (name, ModelMask(png: try await client.deviceMask(server: server, token: token, key: key, name: name)))
-                        }
-                    }
-                    for try await (name, mask) in group { made[name] = mask }
-                }
+                let set = read.set
+                var made = read.masks
                 guard !Task.isCancelled, url == sourceURL else { return }
+                serverMaskSet = set
+                serverMaskKey = read.key
                 if !branching, maskSource != "server" {
                     modelMaskState = .notAsked
                     return askModelMasks()
@@ -664,13 +722,7 @@ final class EditorModel {
             } catch is CancellationError {
             } catch {
                 guard url == sourceURL else { return }
-                let why: String
-                switch error as? ServerError {
-                case .refused(413, _)?: why = "The photo is larger than your server takes from this iPhone."
-                case .refused(507, _)?: why = "Your server has no room left for this iPhone's photos."
-                case let e?: why = e.description
-                case nil: why = error.localizedDescription
-                }
+                let why = ServerMaskFetch.why(error)
                 if branching { serverMaskAsk = .failed(why) } else { showOwnMasksInstead(why) }
             }
         }
@@ -730,6 +782,10 @@ final class EditorModel {
         maskSourceLoaded = ""
         serverMaskAsk = .idle
         serverMasksMissing = nil
+        serverMaskSet = nil
+        serverMaskKey = nil
+        refining = false
+        refineFailed = nil
         if peakSubject { applyPeaking() }
     }
 

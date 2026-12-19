@@ -2,9 +2,9 @@
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
 // The Masks tool (tonality-editor, web/src/lib/ui/MasksPanel.svelte): layers, each a mask (painted with the brush,
 // drawn as a gradient or picked by colour, or made by a model: web/src/lib/modules/masks/Notice.svelte) and the
-// light and colour it adds where it is. Not here yet, from the web: the masks only the server's models make (face and
-// body skin, clothes, any camera's sky; depth is the photo's own map), a colour range kept to skin and Refine edges
-// (docs/PORT.md).
+// light and colour it adds where it is. The masks only the server's models make (face and body skin, clothes, any
+// camera's sky, depth) come with Server-assisted masks, and Refine edges with them. Not here yet, from the web: a colour
+// range kept to skin (docs/PORT.md).
 
 import Develop
 import SwiftUI
@@ -127,6 +127,25 @@ struct MasksPanel: View {
                     Caption(text: "This version uses your server's masks. Versions before \u{201C}Your server's masks\u{201D} in History use the iPhone's own.")
                 }
                 ServerAssistButton(model: model)
+                // The server's own extras: Refine edges (the web's Notice), and forgetting the photo there.
+                if model.refining {
+                    Caption(text: "Your server is refining the subject's edge…")
+                } else if model.offersRefine {
+                    Button("Refine edges") { model.refineServerMasks() }
+                        .chip()
+                        .accessibilityIdentifier("mask.refine")
+                        .accessibilityHint("Your server refines the subject's edge, hair and fur included, with its matting model")
+                }
+                if let why = model.refineFailed {
+                    Text("The edge couldn't be refined: \(why)").font(.footnote).foregroundStyle(Color.danger)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if model.heldOnServer, case .made = model.modelMaskState, model.usesServerMasks {
+                    Button("Forget this photo on your server") { model.forgetOnServer() }
+                        .chip()
+                        .accessibilityIdentifier("mask.server.forget")
+                        .accessibilityHint("Your server keeps a photo for its masks a week after its last use; this removes it now")
+                }
                 // The photo's own depth; your server's is credited with its other masks above.
                 if model.hasOwnDepth, let credit = model.depthCredit {
                     Caption(text: credit)

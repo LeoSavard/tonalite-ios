@@ -62,6 +62,14 @@ final class ServerMasksCrawl: XCTestCase {
         XCTAssertTrue(app.buttons["mask.add.subject"].exists && app.buttons["mask.add.sky"].exists, "the server's subject and sky aren't offered")
         XCTAssertFalse(ask.exists, "Server-assisted masks offered again on a version that uses them")
         shot("Masks, your server's")
+        // Refine edges: the subject read again, credited to the matting model.
+        let refine = app.buttons["mask.refine"]
+        XCTAssertTrue(refine.exists, "no Refine edges where the server can refine")
+        refine.tap()
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'edges by ViTMatte'")).firstMatch.waitForExistence(timeout: 30),
+                      "the refined subject isn't credited")
+        XCTAssertFalse(refine.exists, "Refine edges offered again once refined")
+        XCTAssertTrue(server.requests.contains { $0.hasSuffix("/masks/refine") }, "the server wasn't asked to refine")
         let asked = server.requests.filter { $0.contains("/api/device/assets/") }
         XCTAssertEqual(asked.first?.hasSuffix("/claim"), true, "the photo wasn't claimed first: \(asked)")
         XCTAssertTrue(asked.contains { $0.hasPrefix("PUT ") }, "the photo the server hadn't wasn't sent: \(asked)")
@@ -82,6 +90,16 @@ final class ServerMasksCrawl: XCTestCase {
         track.press(forDuration: 0.02, thenDragTo: track.withOffset(CGVector(dx: amount.frame.width * 0.3, dy: 0)))
         XCTAssertTrue(app.buttons["depth.pick"].waitForExistence(timeout: 3), "no Tap to focus once the photo blurs")
         shot("Depth, your server's, a lens blur")
+
+        // Forgotten on the server: it no longer holds the photo.
+        XCTAssertTrue(app.reachGroup(group), "Masks could not be scrolled into the strip")
+        group.tap()
+        let forget = app.buttons["mask.server.forget"]
+        XCTAssertTrue(forget.waitForExistence(timeout: 5), "no Forget this photo on your server")
+        forget.tap()
+        let deadline = Date().addingTimeInterval(10)
+        while !server.heldSizes.isEmpty, Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.5)) }
+        XCTAssertTrue(server.heldSizes.isEmpty, "the server still holds the photo")
 
         // History: a branch from the original, named for the masks.
         let history = app.buttons["group.history"]

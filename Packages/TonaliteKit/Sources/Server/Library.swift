@@ -413,12 +413,22 @@ extension ServerClient {
         return try decode(data)
     }
 
-    /// One of them, as a greyscale PNG at its model's size.
-    public func mask(server: URL, token: String, key: String, name: String) async throws -> Data {
+    /// One of them, as a greyscale PNG at its model's size; the refined subject under its own address (`refined`).
+    public func mask(server: URL, token: String, key: String, name: String, refined: Bool = false) async throws -> Data {
         let path = name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? name
-        let (http, data) = try await exchange(libraryRequest(server, "assets/\(key)/masks/\(path)", token: token), timeout: 60)
+        let query = refined && name == "subject" ? ["v": "refined"] : [:]
+        let (http, data) = try await exchange(libraryRequest(server, "assets/\(key)/masks/\(path)", token: token, query: query), timeout: 60)
         guard (200..<300).contains(http.statusCode) else { throw Self.refusal(http, data) }
         return data
+    }
+
+    /// "Refine edges" for a photo on your server: the subject's edge refined, the mask set as it then is.
+    public func refineMasks(server: URL, token: String, key: String) async throws -> ServerMaskSet {
+        var request = libraryRequest(server, "assets/\(key)/masks/refine", token: token)
+        request.httpMethod = "POST"
+        let (http, data) = try await exchange(request, timeout: 120)
+        guard (200..<300).contains(http.statusCode) else { throw Self.refusal(http, data) }
+        return try decode(data)
     }
 
     /// Saves `edit` as a version after `base`. A base that is no longer the head forks (`forked` in the answer)

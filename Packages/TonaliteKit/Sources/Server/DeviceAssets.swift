@@ -33,6 +33,13 @@ public struct DeviceClaim: Codable, Equatable, Sendable {
     public let proved: Bool
 }
 
+/// The server hasn't the photo, and this call wasn't to send it (`ServerClient.hold(upload: false)`): a version that
+/// reads the server's masks again, a batch export. The person sends it again by asking.
+public struct DeviceAssetMissing: Error, Equatable, Sendable, CustomStringConvertible {
+    public init() {}
+    public var description: String { "Your server no longer has this photo: it forgets a phone's photos a week after their last use." }
+}
+
 public enum DeviceAssets {
     /// The key the server knows the file by: its whole SHA-1.
     public static func key(of file: URL) throws -> String { try SHA1Hasher.hex(file: file) }
@@ -98,9 +105,11 @@ extension ServerClient {
     }
 
     /// Makes sure the server holds the photo at `file` for this device: claimed and proved where the server has it,
-    /// else uploaded. `sending` is told before an upload starts (the person sees the photo leave). Returns the key.
+    /// else uploaded. `sending` is told before an upload starts (the person sees the photo leave). With `upload` false
+    /// a photo the server hasn't is not sent: `DeviceAssetMissing` (the person asked once; asking again sends it).
+    /// Returns the key.
     @discardableResult
-    public func hold(server: URL, token: String, file: URL, name: String, key known: String? = nil,
+    public func hold(server: URL, token: String, file: URL, name: String, key known: String? = nil, upload: Bool = true,
                      sending: @Sendable () -> Void = {}) async throws -> String {
         let key = try known ?? DeviceAssets.key(of: file)
         if let claim = try await claim(server: server, token: token, key: key) {
@@ -109,8 +118,9 @@ extension ServerClient {
             _ = try await answerClaim(server: server, token: token, key: key, nonce: claim.nonce, answer: answer)
             return key
         }
+        guard upload else { throw DeviceAssetMissing() }
         sending()
-        _ = try await upload(server: server, token: token, key: key, file: file, name: name)
+        _ = try await self.upload(server: server, token: token, key: key, file: file, name: name)
         return key
     }
 
@@ -127,12 +137,29 @@ extension ServerClient {
         return try decode(data)
     }
 
-    /// One of them, as a greyscale PNG at its model's own size, over the whole upright picture.
-    public func deviceMask(server: URL, token: String, key: String, name: String) async throws -> Data {
+    /// One of them, as a greyscale PNG at its model's own size, over the whole upright picture. `refined`: the set says
+    /// the subject's edge was refined, so the subject is asked for under its own address, as the web does (masks are
+    /// cached by address).
+    public func deviceMask(server: URL, token: String, key: String, name: String, refined: Bool = false) async throws -> Data {
         let path = name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? name
-        let (http, data) = try await exchange(authorized(server, "assets/\(key)/masks/\(path)", token: token), timeout: 60)
+        var request = authorized(server, "assets/\(key)/masks/\(path)", token: token)
+        if refined, name == "subject", let url = request.url, var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) {
+            parts.queryItems = [URLQueryItem(name: "v", value: "refined")]
+            request.url = parts.url
+        }
+        let (http, data) = try await exchange(request, timeout: 60)
         guard (200..<300).contains(http.statusCode) else { throw Self.refusal(http, data) }
         return data
+    }
+
+    /// "Refine edges" (where the set says `refinable`): the subject's edge refined by the server's matting model, and
+    /// the mask set as it then is. The models can take a while: two minutes.
+    public func refineDeviceMasks(server: URL, token: String, key: String) async throws -> ServerMaskSet {
+        var request = authorized(server, "assets/\(key)/masks/refine", token: token)
+        request.httpMethod = "POST"
+        let (http, data) = try await exchange(request, timeout: 120)
+        guard (200..<300).contains(http.statusCode) else { throw Self.refusal(http, data) }
+        return try decode(data)
     }
 
     /// The server forgets the photo now rather than in a week.

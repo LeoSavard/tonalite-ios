@@ -14,6 +14,7 @@ import History
 import Library
 import Photos
 import Render
+import Server
 
 @MainActor
 enum BatchExport {
@@ -159,17 +160,40 @@ enum BatchExport {
         try? FileManager.default.removeItem(at: destination)
         let lut = recipe.lut.flatMap { LutLibrary.shared.table($0.id) }
         let stock: StockModel? = if let id = recipe.monochrome?.stock { await StockShelf.shared.model(id) } else { nil }
+        let depthLayer = recipe.masks.contains { $0.mask == "depth" }
+        let wantsDepth = recipe.lensBlur != nil || recipe.haze != 0 || depthLayer
+        let ownDepth = wantsDepth
+            ? ImageDecoder.photoDepth(source).flatMap { DepthMap(width: $0.width, height: $0.height, disparity: $0.disparity) }
+            : nil
+        // A version on your server's masks: those, as the editor reads them, and its depth where the photo has none
+        // (the owner, 2026-12-19). The photo isn't sent again for an export: where the server has forgotten it, the
+        // export says so, and opening the photo asks again.
+        var server: [String: ModelMask] = [:]
+        if recipe.masksFrom == "server", recipe.masks.contains(where: { $0.modelMask != nil }) || (wantsDepth && ownDepth == nil) {
+            guard let (address, token) = YourServer.shared.credentials else {
+                throw ServerMaskError("its edit uses your server's masks, and this iPhone is no longer paired with a server")
+            }
+            do {
+                server = try await ServerMaskFetch.own(
+                    client: ServerClient(), server: address, token: token, file: source, name: name, upload: false,
+                    keepDepth: ownDepth != nil
+                ).masks
+            } catch {
+                throw ServerMaskError("its edit uses your server's masks, which couldn't be read: \(ServerMaskFetch.why(error))")
+            }
+        }
+        let serverMasks = server
         try await Task.detached(priority: .userInitiated) {
-            // A layer on a model's mask needs the masks made from this photo, as the editor makes them.
-            var models = recipe.masks.contains { $0.modelMask != nil }
-                ? (try? decoder.modelMasks(source, toneMap: recipe.cameraToneMap))?.masks ?? [:]
-                : [:]
-            // Lens blur, haze by distance and a depth layer read the photo's own depth map; without one they don't
-            // render, as in the editor.
-            let depthLayer = recipe.masks.contains { $0.mask == "depth" }
-            let depth = recipe.lensBlur != nil || recipe.haze != 0 || depthLayer
-                ? ImageDecoder.photoDepth(source).flatMap { DepthMap(width: $0.width, height: $0.height, disparity: $0.disparity) }
-                : nil
+            // A layer on a model's mask needs the masks made from this photo, as the editor makes them: the iPhone's
+            // own, or your server's for a version on them.
+            var models = recipe.masksFrom == "server"
+                ? serverMasks
+                : recipe.masks.contains { $0.modelMask != nil }
+                    ? (try? decoder.modelMasks(source, toneMap: recipe.cameraToneMap))?.masks ?? [:]
+                    : [:]
+            // Lens blur, haze by distance and a depth layer read the photo's own depth map, else your server's on a
+            // version on its masks; without either they don't render, as in the editor.
+            let depth = ownDepth ?? (wantsDepth ? serverMasks["depth"]?.depth : nil)
             if depthLayer, let depth { models["depth"] = ModelMask(depth: depth) }
             try exporter.render(
                 source: source, recipe: recipe, settings: settings, to: destination, models: models, lut: lut, stock: stock,

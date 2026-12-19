@@ -19,11 +19,13 @@ final class AssetServer: URLProtocol, @unchecked Sendable {
     /// Open challenges: nonce → key.
     nonisolated(unsafe) static var challenges: [String: String] = [:]
     nonisolated(unsafe) static var requests: [String] = []
+    /// Refined subjects, by key.
+    nonisolated(unsafe) static var refined: Set<String> = []
     static let lock = NSLock()
     static let token = "device-token"
 
     static func session() -> URLSession {
-        lock.withLock { (held, proved, challenges, requests) = ([:], [], [:], []) }
+        lock.withLock { (held, proved, challenges, requests, refined) = ([:], [], [:], [], []) }
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [AssetServer.self]
         return URLSession(configuration: config)
@@ -37,9 +39,10 @@ final class AssetServer: URLProtocol, @unchecked Sendable {
         let body = request.httpBody ?? Self.read(request.httpBodyStream)
         let method = request.httpMethod ?? "GET"
         let url = request.url!
-        let name = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "name" }?.value
+        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        let name = items.first { $0.name == "name" }?.value, v = items.first { $0.name == "v" }?.value
         let (status, data): (Int, Data) = Self.lock.withLock {
-            Self.requests.append("\(method) \(url.path)")
+            Self.requests.append("\(method) \(url.path)" + (v.map { "?v=\($0)" } ?? ""))
             guard request.value(forHTTPHeaderField: "Authorization") == "Bearer \(Self.token)" else { return (401, Data("Unknown device.".utf8)) }
             let parts = url.path.split(separator: "/").map(String.init)   // api device assets <key> …
             guard parts.count >= 4, parts[0] == "api", parts[1] == "device", parts[2] == "assets" else { return (404, Data()) }
@@ -72,7 +75,12 @@ final class AssetServer: URLProtocol, @unchecked Sendable {
                 guard Self.proved.contains(key) else { return (404, Data()) }
                 return (200, Self.json(["available": true, "names": ["subject", "depth"], "faces": [], "airlight": NSNull(),
                                         "madeBy": ["subject": "BiRefNet HR-matting", "depth": "Depth Anything 3 Metric-Large"],
-                                        "refined": false, "refinable": false]))
+                                        "refined": Self.refined.contains(key), "refinable": !Self.refined.contains(key)]))
+            case ("POST", ["masks", "refine"]):
+                guard Self.proved.contains(key) else { return (404, Data()) }
+                Self.refined.insert(key)
+                return (200, Self.json(["available": true, "names": ["subject", "depth"], "faces": [], "airlight": NSNull(),
+                                        "madeBy": ["subject": "BiRefNet lite, edges by ViTMatte"], "refined": true, "refinable": false]))
             case ("GET", let rest) where rest.count == 2 && rest[0] == "masks":
                 guard Self.proved.contains(key) else { return (404, Data()) }
                 return (200, Data("png of \(rest[1])".utf8))
@@ -174,6 +182,39 @@ final class AssetServer: URLProtocol, @unchecked Sendable {
         await #expect(throws: ServerError.self) {
             try await client.answerClaim(server: server, token: AssetServer.token, key: key, nonce: claim.nonce, answer: wrong)
         }
+        await #expect(throws: ServerError.self) { try await client.deviceMasks(server: server, token: AssetServer.token, key: key) }
+    }
+
+    @Test func withoutUploadAPhotoTheServerLacksIsNotSent() async throws {
+        let client = ServerClient(session: AssetServer.session())
+        let file = try photo()
+        defer { try? FileManager.default.removeItem(at: file) }
+        nonisolated(unsafe) var sent = 0
+        await #expect(throws: DeviceAssetMissing.self) {
+            try await client.hold(server: server, token: AssetServer.token, file: file, name: "IMG_0001.DNG", upload: false) { sent += 1 }
+        }
+        #expect(sent == 0 && AssetServer.lock.withLock { AssetServer.held.isEmpty && !AssetServer.requests.contains { $0.hasPrefix("PUT") } })
+        // One it has is still proved without an upload.
+        let key = try DeviceAssets.key(of: file)
+        AssetServer.lock.withLock { AssetServer.held[key] = try! Data(contentsOf: file) }
+        _ = try await client.hold(server: server, token: AssetServer.token, file: file, name: "IMG_0001.DNG", upload: false)
+    }
+
+    @Test func refinedEdgesAreAskedForUnderTheirOwnAddress() async throws {
+        let client = ServerClient(session: AssetServer.session())
+        let file = try photo()
+        defer { try? FileManager.default.removeItem(at: file) }
+        let key = try await client.hold(server: server, token: AssetServer.token, file: file, name: "IMG_0001.DNG")
+        let first = try await client.deviceMasks(server: server, token: AssetServer.token, key: key)
+        #expect(first.refinable && !first.refined)
+        let after = try await client.refineDeviceMasks(server: server, token: AssetServer.token, key: key)
+        #expect(after.refined && !after.refinable && after.madeBy["subject"] == "BiRefNet lite, edges by ViTMatte")
+        _ = try await client.deviceMask(server: server, token: AssetServer.token, key: key, name: "subject", refined: after.refined)
+        _ = try await client.deviceMask(server: server, token: AssetServer.token, key: key, name: "depth", refined: after.refined)
+        let asked = AssetServer.lock.withLock { AssetServer.requests.suffix(2) }
+        #expect(Array(asked) == ["GET /api/device/assets/\(key)/masks/subject?v=refined", "GET /api/device/assets/\(key)/masks/depth"])
+        // Forgotten: its masks are no longer this device's.
+        try await client.forgetAsset(server: server, token: AssetServer.token, key: key)
         await #expect(throws: ServerError.self) { try await client.deviceMasks(server: server, token: AssetServer.token, key: key) }
     }
 

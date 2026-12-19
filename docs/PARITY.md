@@ -185,9 +185,12 @@ folder.
   to the owner). **2026-12-19, the owner's ask:** a photo without its own depth takes the server's
   depth mask as its depth map (nearness at eight bits, `ModelMask.depth`): Lens blur, haze by distance, tap to focus
   and the editor's exports read it, in the branch on the server's masks; the Depth panel of a photo without depth
-  offers Server-assisted masks. A Portrait's or the LiDAR's depth is always kept over the server's. Not yet: the
-  server's depth in batch exports (`BatchExport` reads the photo's own only), Refine edges (`?refine=1`), and
-  forgetting a photo on the server from the phone.
+  offers Server-assisted masks. A Portrait's or the LiDAR's depth is always kept over the server's. Also built that day:
+  **Refine edges** where the server can refine (`POST …/masks/refine`, the refined subject read under `?v=refined` as
+  the web does); **Forget this photo on your server** (`DELETE`); a version on the server's masks reads them again
+  without sending the photo, and where the server has forgotten it (a week after its last use) says so and sends it
+  only on Try again; the **batch export** reads the server's masks and depth for such a version, never sending the
+  photo, and says why where it can't.
   The owner, the same day, on how they arrive: the photo is known to the server by its SHA-1 and uploaded only where
   the server doesn't have it (the claim, as earlier builds did); "the server then provides a mask or depth map over the
   full picture that the phone then applies to a new history branch that starts at the original photo, then applies the
