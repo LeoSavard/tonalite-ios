@@ -182,8 +182,12 @@ folder.
   sent only where the server hasn't it (Server's `DeviceAssets.swift`), the masks read, then `History.branch`. A
   version on the server's masks that can't have them (not paired, not reachable) shows the iPhone's own, says why,
   and offers to read them again. The server's subject takes the place of Vision's in that branch (my reading, told
-  to the owner). Not yet: the server's depth for Lens blur and haze on a photo without its own (only as a mask
-  layer now), Refine edges (`?refine=1`), and forgetting a photo on the server from the phone.
+  to the owner). **2026-12-19, the owner's ask:** a photo without its own depth takes the server's
+  depth mask as its depth map (nearness at eight bits, `ModelMask.depth`): Lens blur, haze by distance, tap to focus
+  and the editor's exports read it, in the branch on the server's masks; the Depth panel of a photo without depth
+  offers Server-assisted masks. A Portrait's or the LiDAR's depth is always kept over the server's. Not yet: the
+  server's depth in batch exports (`BatchExport` reads the photo's own only), Refine edges (`?refine=1`), and
+  forgetting a photo on the server from the phone.
   The owner, the same day, on how they arrive: the photo is known to the server by its SHA-1 and uploaded only where
   the server doesn't have it (the claim, as earlier builds did); "the server then provides a mask or depth map over the
   full picture that the phone then applies to a new history branch that starts at the original photo, then applies the

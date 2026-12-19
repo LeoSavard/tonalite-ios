@@ -3,8 +3,8 @@
 // Lens blur and haze by distance (tonality-editor, web/src/lib/modules/depth/DepthSection.svelte and
 // web/src/lib/tools/depth/Panel.svelte; its DESIGN.md §15, "Depth effects"), in Effects. The web's depth comes from the
 // server's model, asked for with the photo's other masks; on the phone it is the photo's own (a Portrait's, or the
-// LiDAR's Tonalité's camera keeps in its DNG), read when this tool opens. A photo without one has no depth effects
-// here: the server's model is its way to one (docs/PARITY.md, step 7).
+// LiDAR's Tonalité's camera keeps in its DNG), read when this tool opens. A photo without one gets your server's, with
+// its other masks (Server-assisted masks, the owner's ask of 2026-12-19), where a server that makes them is paired.
 
 import Develop
 import SwiftUI
@@ -19,9 +19,11 @@ struct DepthPanel: View {
                 Caption(text: "Reading how far everything in this photo is…")
                     .padding(.vertical, 6)
             case .none:
-                Caption(text: "Lens blur and haze by distance need to know how far everything is, and this photo has no depth map: a Portrait has one, and so does a photo from Tonalité's camera with Depth on.")
+                Caption(text: "Lens blur and haze by distance need to know how far everything is, and this photo has no depth map: a Portrait has one, and so does a photo from Tonalité's camera with Depth on."
+                        + (model.offersServerMasks ? " Your server can make one, with its other masks." : ""))
                     .padding(.vertical, 6)
                     .accessibilityIdentifier("depth.none")
+                ServerAssistButton(model: model)
             case .read(let source):
                 controls(source: source)
             }
@@ -32,8 +34,9 @@ struct DepthPanel: View {
 
     @ViewBuilder private func controls(source: String) -> some View {
         let blur = model.recipe.lensBlur ?? LensBlur(amount: 0, focus: 100, range: 10)
-        Caption(text: source == "lidar" ? "Depth from the LiDAR scanner." : "Depth from the Portrait.")
+        Caption(text: model.depthCredit ?? "")
             .padding(.top, 6)
+            .accessibilityIdentifier("depth.source")
         SectionLabel(text: "Lens blur")
         ToneSlider(
             label: "Amount", accessibilityName: "Lens blur amount",

@@ -61,9 +61,11 @@ final class EditorModel {
             // server's, `masksFrom`) has its own read.
             if serverPhoto != nil {
                 if modelMaskState == .notAsked, usesModelMasks { askModelMasks() }
-            } else if recipe.masksFrom != oldValue.masksFrom, !maskSourceLoaded.isEmpty, modelMaskState != .making {
+            } else if recipe.masksFrom != oldValue.masksFrom, !maskSourceLoaded.isEmpty {
+                // The server's depth goes with the server's masks, whatever the iPhone's own masks then make.
+                if maskSource == "phone", case .read(source: "server") = depthState { dropServerDepth() }
                 serverMasksMissing = nil
-                askModelMasks()
+                if modelMaskState != .making { askModelMasks() }
             }
             // An edit with lens blur or haze by distance reads the photo's depth map.
             if depthState == .notRead, usesDepth { readDepth() }
@@ -477,6 +479,8 @@ final class EditorModel {
     /// The iPhone's own masks made: they are the photo's now.
     private func takeOwnMasks(_ set: PhotoModelMasks) {
         maskSourceLoaded = "phone"
+        // Back on the iPhone's masks: the server's depth goes with the server's masks.
+        if case .read(source: "server") = depthState { dropServerDepth() }
         // The depth map's mask stays: it is read apart from the models (`readDepth`).
         let depth = modelMasks["depth"]
         modelMasks = set.masks
@@ -532,6 +536,8 @@ final class EditorModel {
                 // The credits as the web gives them: the model that made each, by the name the server gives it.
                 let madeBy = Dictionary(uniqueKeysWithValues: made.keys.map { ($0, set.madeBy[$0] ?? "Your server") })
                 modelMaskState = .made(names: Array(made.keys), madeBy: madeBy)
+                // The photo's depth is the server's model's, as the web editor's is: Lens blur and haze read it.
+                if let depth = made["depth"] { takeServerDepth(depth, madeBy: set.madeBy["depth"]) }
                 if peakSubject { applyPeaking() }
                 if loupeOn { refreshLoupe() }
             } catch is CancellationError {
@@ -602,9 +608,14 @@ final class EditorModel {
         if branching { serverMaskAsk = .making } else { modelMaskState = .making }
         let name = filename ?? url.lastPathComponent
         let client = client
-        let keepDepth = hasDepth
+        readDepth()
+        let ownDepth = depthTask
         let task = Task {
             do {
+                // The photo's own depth (LiDAR, Portrait), read first: it is kept, the server's being a guess from
+                // the picture.
+                await ownDepth?.value
+                let keepDepth = hasOwnDepth
                 let key = try await client.hold(server: server, token: token, file: url, name: name) {
                     Task { @MainActor [weak self] in if branching { self?.serverMaskAsk = .sending } }
                 }
@@ -613,7 +624,6 @@ final class EditorModel {
                 guard set.available else {
                     throw ServerMaskError("Your server has no models to make masks with. Its Settings → Models installs them.")
                 }
-                // The photo's own depth (LiDAR, Portrait) stays: the server's is a guess from the picture.
                 let wanted = set.names.filter { MaskLayer.modelNames.contains($0) && !(keepDepth && $0 == "depth") }
                 var made: [String: ModelMask] = [:]
                 try await withThrowingTaskGroup(of: (String, ModelMask?).self) { group in
@@ -643,6 +653,8 @@ final class EditorModel {
                 renderer?.modelMasks = textures
                 modelMaskState = .made(names: Array(made.keys), madeBy: madeBy)
                 maskSourceLoaded = "server"
+                // A photo without its own depth: the server's, for Lens blur and haze by distance too.
+                if !keepDepth, let depth = made["depth"] { takeServerDepth(depth, madeBy: set.madeBy["depth"]) }
                 if branching {
                     serverMaskAsk = .idle
                     branchOnServerMasks()
@@ -815,6 +827,44 @@ final class EditorModel {
     var usesDepth: Bool { recipe.lensBlur != nil || recipe.haze != 0 || recipe.masks.contains { $0.mask == "depth" } }
 
     var hasDepth: Bool { if case .read = depthState { true } else { false } }
+    /// The photo's own depth (a Portrait's, the LiDAR's), not your server's.
+    var hasOwnDepth: Bool { if case .read(let source) = depthState { source != "server" } else { false } }
+    /// The model your server made the depth with, where the depth is your server's: its name as the server gives it.
+    private(set) var serverDepthMaker: String?
+
+    /// Where the depth came from, as the Depth and Masks panels say it.
+    var depthCredit: String? {
+        guard case .read(let source) = depthState else { return nil }
+        switch source {
+        case "lidar": return "Depth from the LiDAR scanner."
+        case "portrait": return "Depth from the Portrait."
+        default: return "Depth from your server" + (serverDepthMaker.map { "'s \($0)" } ?? "") + "."
+        }
+    }
+
+    /// Your server's depth mask as the photo's depth map, for a photo without its own (the owner, 2026-12-19): the
+    /// mask is nearness at eight bits, 255 the nearest (`ModelMask(depth:)`), so it is the map the effects read,
+    /// eight bits deep. Lens blur, haze by distance, tap to focus and the exports read it as they read a Portrait's.
+    private func takeServerDepth(_ mask: ModelMask, madeBy: String?) {
+        guard !hasOwnDepth else { return }
+        depthTask?.cancel()
+        let map = mask.depth
+        depthMap = map
+        renderer?.depth = map
+        serverDepthMaker = madeBy
+        depthState = .read(source: "server")
+        if loupeOn { refreshLoupe() }
+    }
+
+    /// The server's depth let go (a version on the iPhone's masks): the photo has no depth of its own.
+    private func dropServerDepth() {
+        depthMap = nil
+        renderer?.depth = nil
+        modelMasks["depth"] = nil
+        renderer?.modelMasks["depth"] = nil
+        serverDepthMaker = nil
+        depthState = .none
+    }
 
     /// Reads the photo's depth map off the main thread, once a photo.
     func readDepth() {
@@ -827,7 +877,7 @@ final class EditorModel {
                 else { return nil }
                 return (map, d.source)
             }.value
-            guard !Task.isCancelled, url == sourceURL else { return }
+            guard !Task.isCancelled, url == sourceURL, depthState == .reading else { return }
             if let read {
                 depthMap = read.0
                 renderer?.depth = read.0
@@ -852,6 +902,7 @@ final class EditorModel {
         modelMasks["depth"] = nil
         renderer?.modelMasks["depth"] = nil
         depthState = .notRead
+        serverDepthMaker = nil
         pickingFocus = false
     }
 

@@ -729,6 +729,12 @@ public struct ModelMask: Sendable, Equatable {
         })
     }
 
+    /// The depth map a depth mask holds: the reverse of `init(depth:)`, nearness from its eight bits. Your server's
+    /// depth mask, as the depth of a photo without its own (Lens blur, haze by distance).
+    public var depth: DepthMap {
+        DepthMap(width: width, height: height, nearness: values.map { Float($0) / 255 })
+    }
+
     /// The mask at a point of the frame, as fractions of its width and height: bilinear between the texels' centres,
     /// clamped to the edge (the mask kernel's linear sampler).
     public func sample(at uv: SIMD2<Double>) -> Double {

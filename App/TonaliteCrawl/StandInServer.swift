@@ -270,11 +270,11 @@ final class StandInServer: @unchecked Sendable {
             return json(201, ["key": key, "uploaded": true, "size": r.body.count, "expiresIn": 604_800])
         case ("GET", ["masks"]):
             guard mine else { return text(404, "Not here.") }
-            return json(200, ["available": true, "names": ["subject", "sky"], "faces": [], "airlight": NSNull(),
-                              "madeBy": ["subject": "BiRefNet HR-matting", "sky": "Stand-in sky"],
+            return json(200, ["available": true, "names": ["subject", "sky", "depth"], "faces": [], "airlight": NSNull(),
+                              "madeBy": ["subject": "BiRefNet HR-matting", "sky": "Stand-in sky", "depth": "Depth Anything 3 Metric-Large"],
                               "refined": false, "refinable": false])
         case ("GET", let p) where p.count == 2 && p[0] == "masks":
-            guard mine, ["subject", "sky"].contains(p[1]) else { return text(404, "Not here.") }
+            guard mine, ["subject", "sky", "depth"].contains(p[1]) else { return text(404, "Not here.") }
             return response(200, Self.mask(p[1]), type: "image/png")
         case ("DELETE", []):
             proved.remove(device + key)
@@ -284,7 +284,7 @@ final class StandInServer: @unchecked Sendable {
         }
     }
 
-    /// A made-up mask, greyscale: the subject an ellipse in the middle, the sky the upper part.
+    /// A made-up mask, greyscale: the subject an ellipse in the middle, the sky the upper part, depth nearest at the foot.
     private static func mask(_ name: String) -> Data {
         let (w, h) = (256, 192)
         guard let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w,
@@ -294,6 +294,10 @@ final class StandInServer: @unchecked Sendable {
         c.setFillColor(gray: 1, alpha: 1)
         if name == "sky" {
             c.fill(CGRect(x: 0, y: h / 2, width: w, height: h / 2))
+        } else if name == "depth" {
+            // Nearness: the foot of the picture nearest, its top farthest.
+            let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceGray(), colors: [CGColor(gray: 1, alpha: 1), CGColor(gray: 0, alpha: 1)] as CFArray, locations: nil)!
+            c.drawLinearGradient(g, start: .zero, end: CGPoint(x: 0, y: h), options: [])
         } else {
             c.fillEllipse(in: CGRect(x: w / 4, y: h / 5, width: w / 2, height: h * 3 / 5))
         }

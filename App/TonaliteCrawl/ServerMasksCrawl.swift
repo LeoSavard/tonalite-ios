@@ -67,6 +67,22 @@ final class ServerMasksCrawl: XCTestCase {
         XCTAssertTrue(asked.contains { $0.hasPrefix("PUT ") }, "the photo the server hadn't wasn't sent: \(asked)")
         XCTAssertEqual(server.heldSizes.count, 1, "the server holds the photo")
 
+        // The photo has no depth of its own: the server's, for Lens blur and haze by distance.
+        let effects = app.buttons["group.effects"]
+        XCTAssertTrue(app.reachGroup(effects), "Effects could not be scrolled into the strip")
+        effects.tap()
+        let depthTab = app.buttons["tab.depth"]
+        XCTAssertTrue(depthTab.waitForExistence(timeout: 5), "no Depth tab in Effects")
+        depthTab.tap()
+        let amount = app.descendants(matching: .any)["slider.Lens blur amount"]
+        XCTAssertTrue(amount.waitForExistence(timeout: 15), "no Lens blur with your server's depth")
+        XCTAssertTrue(app.staticTexts["depth.source"].label.hasPrefix("Depth from your server"),
+                      "the depth isn't credited to your server: \(app.staticTexts["depth.source"].label)")
+        let track = amount.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75))
+        track.press(forDuration: 0.02, thenDragTo: track.withOffset(CGVector(dx: amount.frame.width * 0.3, dy: 0)))
+        XCTAssertTrue(app.buttons["depth.pick"].waitForExistence(timeout: 3), "no Tap to focus once the photo blurs")
+        shot("Depth, your server's, a lens blur")
+
         // History: a branch from the original, named for the masks.
         let history = app.buttons["group.history"]
         XCTAssertTrue(app.reachGroup(history), "History could not be scrolled into the strip")
@@ -83,6 +99,13 @@ final class ServerMasksCrawl: XCTestCase {
         group.tap()
         XCTAssertTrue(ask.waitForExistence(timeout: 90), "the original, on the iPhone's masks, doesn't offer your server's")
         XCTAssertFalse(uses.exists, "the original says it uses your server's masks")
+        // And no depth: the server's went with its masks.
+        XCTAssertTrue(app.reachGroup(effects), "Effects could not be scrolled into the strip")
+        effects.tap()
+        depthTab.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["depth.none"].waitForExistence(timeout: 15),
+                      "the original, on the iPhone's masks, still has your server's depth")
+        XCTAssertTrue(app.buttons["mask.server"].exists, "the Depth panel doesn't offer your server's masks")
     }
 
     @MainActor

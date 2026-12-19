@@ -126,41 +126,13 @@ struct MasksPanel: View {
                 } else if model.usesServerMasks, case .made = model.modelMaskState {
                     Caption(text: "This version uses your server's masks. Versions before \u{201C}Your server's masks\u{201D} in History use the iPhone's own.")
                 }
-                ServerAssist(model: model)
-                if case .read(let source) = model.depthState {
-                    Caption(text: source == "lidar" ? "Depth from the LiDAR scanner." : "Depth from the Portrait.")
+                ServerAssistButton(model: model)
+                // The photo's own depth; your server's is credited with its other masks above.
+                if model.hasOwnDepth, let credit = model.depthCredit {
+                    Caption(text: credit)
                 }
             }
             .padding(.bottom, 6)
-        }
-
-        /// "Server-assisted masks" for the iPhone's own photo: the button, then the photo going to the server and its
-        /// masks being made, or why they couldn't be. Pressing it is the person's ask: nothing leaves the phone before.
-        private struct ServerAssist: View {
-            let model: EditorModel
-
-            var body: some View {
-                switch model.serverMaskAsk {
-                case .idle:
-                    if model.offersServerMasks, model.modelMaskState != .making {
-                        Button("Server-assisted masks") { model.askServerAssistedMasks() }
-                            .chip()
-                            .accessibilityIdentifier("mask.server")
-                            .accessibilityHint("Sends this photo to your server, unless it has it already, for the masks its models make")
-                        Caption(text: "Your server finds the subject, sky, skin, hair, clothes and depth with its models, finer than the iPhone can. The photo goes to it only if it hasn't it already, and is kept there a week. The masks arrive as a new branch of History, from the original, with your edit made again on them.")
-                    }
-                case .sending:
-                    Caption(text: "Sending this photo to your server…")
-                case .making:
-                    Caption(text: "Your server is finding the subject, sky, skin, hair and clothes in this photo…")
-                case .failed(let why):
-                    Text("Your server's masks couldn't be made: \(why)").font(.footnote).foregroundStyle(Color.danger)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Button("Try again") { model.askServerAssistedMasks() }
-                        .chip()
-                        .accessibilityIdentifier("mask.server.retry")
-                }
-            }
         }
 
         /// Each maker with the masks it made, in the web's order: "Apple's Vision: subject".
@@ -492,5 +464,34 @@ extension Color {
         let g = -1.2684380046 * lc + 2.6097574011 * mc - 0.3413193965 * sc
         let bl = -0.0041960863 * lc - 0.7034186147 * mc + 1.7076127010 * sc
         self.init(.sRGBLinear, red: max(r, 0), green: max(g, 0), blue: max(bl, 0))
+    }
+}
+
+/// "Server-assisted masks" for the iPhone's own photo: the button, then the photo going to the server and its
+/// masks being made, or why they couldn't be. Pressing it is the person's ask: nothing leaves the phone before.
+struct ServerAssistButton: View {
+    let model: EditorModel
+
+    var body: some View {
+        switch model.serverMaskAsk {
+        case .idle:
+            if model.offersServerMasks, model.modelMaskState != .making {
+                Button("Server-assisted masks") { model.askServerAssistedMasks() }
+                    .chip()
+                    .accessibilityIdentifier("mask.server")
+                    .accessibilityHint("Sends this photo to your server, unless it has it already, for the masks its models make")
+                Caption(text: "Your server finds the subject, sky, skin, hair, clothes and depth with its models, finer than the iPhone can. The photo goes to it only if it hasn't it already, and is kept there a week. The masks arrive as a new branch of History, from the original, with your edit made again on them.")
+            }
+        case .sending:
+            Caption(text: "Sending this photo to your server…")
+        case .making:
+            Caption(text: "Your server is finding the subject, sky, skin, hair and clothes in this photo…")
+        case .failed(let why):
+            Text("Your server's masks couldn't be made: \(why)").font(.footnote).foregroundStyle(Color.danger)
+                .fixedSize(horizontal: false, vertical: true)
+            Button("Try again") { model.askServerAssistedMasks() }
+                .chip()
+                .accessibilityIdentifier("mask.server.retry")
+        }
     }
 }
