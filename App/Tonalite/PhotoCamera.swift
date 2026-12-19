@@ -572,7 +572,7 @@ struct PhotoModeView: View {
             WorkingScreen(title: Self.workingTitle(model.last?.kind), step: model.merging, fraction: model.mergeShare,
                           failed: model.merging == nil ? model.problem : nil) {
                 if let last = model.last, last.merged {
-                    WorkingButton("Edit the merge") {
+                    WorkingButton("Open the merged photo") {
                         merging = false
                         edit(last.edit)
                     }
@@ -806,7 +806,7 @@ struct PhotoModeView: View {
                 .clipShape(RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous).stroke(Color.line))
             }
-            .accessibilityLabel(last.merged ? "Edit the merge" : "Edit the last photo")
+            .accessibilityLabel(last.merged ? "Open the merged photo" : "Open the last photo")
             .accessibilityIdentifier("photo.last")
         } else {
             Color.clear.frame(width: 60, height: 60)

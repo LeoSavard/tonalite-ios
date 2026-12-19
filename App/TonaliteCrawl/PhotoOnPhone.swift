@@ -231,7 +231,7 @@ final class PhotoOnPhone: XCTestCase {
                      Array(Set(seen)).sorted().joined(separator: " / ")))
         say("\(name), merged")
         keep("\(name), merged")
-        XCTAssertTrue(merged && last.label == "Edit the merge", "\(name): no merge")
+        XCTAssertTrue(merged && last.label == "Open the merged photo", "\(name): no merge")
     }
 
     func testThreeShots() {
