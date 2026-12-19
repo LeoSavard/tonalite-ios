@@ -27,6 +27,12 @@ final class ServerPhotoCrawl: XCTestCase {
         confirm.tap()
         XCTAssertTrue(confirm.waitForNonExistence(timeout: 15), "paired, the sheet goes")
         defer { unpair(app) }
+        // Settings shows which build the server runs (its S-17).
+        app.buttons["Settings"].firstMatch.tap()
+        let build = app.staticTexts["server.build"]
+        XCTAssertTrue(build.waitForExistence(timeout: 15) && build.label == "Tonalité 0.0.0 · build standin", "the server's build: \(build.label)")
+        let back = app.navigationBars.buttons.firstMatch
+        if back.exists { back.tap() }
 
         // Photos → From your server → its folder → the NEF.
         let photos = app.buttons["home.photos"]

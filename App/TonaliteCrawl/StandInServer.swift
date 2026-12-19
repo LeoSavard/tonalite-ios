@@ -170,6 +170,7 @@ final class StandInServer: @unchecked Sendable {
                 "device": ["id": device.key, "name": device.value.name, "grants": ["helper", "library"]],
                 "limits": ["upload": 2_000_000_000, "device": 20_000_000_000, "keepDays": 7],
                 "footage": ["videos": false],
+                "build": ["version": "0.0.0", "revision": "standin"],
             ])
         case ("DELETE", "/api/device/self"):
             devices[device.key] = nil

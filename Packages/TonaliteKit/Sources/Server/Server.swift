@@ -80,6 +80,16 @@ public struct Capabilities: Codable, Equatable, Sendable {
     public let video: Video?
     /// The event stream (ServerEvents.swift): `null` without module `video-editor`, missing on an older server.
     public let events: Events?
+    /// Which build of the server runs (its S-17, 2026-12-19): missing on a server older than that.
+    public let build: Build?
+
+    public struct Build: Codable, Equatable, Sendable {
+        /// The release version, "0.1.1".
+        public let version: String
+        /// The commit it was built from: a short hash, `-modified` with changes not committed, `unknown` outside its
+        /// installer.
+        public let revision: String
+    }
 
     /// What the server takes from the camera: `POST /api/device/footage/uploads` and the routes after it (Footage.swift).
     public struct Footage: Codable, Equatable, Sendable {
