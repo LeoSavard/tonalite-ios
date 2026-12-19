@@ -55,7 +55,8 @@ final class TimelineCrawl: XCTestCase {
         grab.press(forDuration: 0.05, thenDragTo: grab.withOffset(CGVector(dx: -40, dy: 0)))
         RunLoop.current.run(until: Date().addingTimeInterval(1))
         let after = length(app.buttons["video.item.0"])
-        XCTAssertLessThan(after, before - 1, "dragging the end's bracket did not shorten the clip (\(before) s → \(after) s)")
+        // 40 points are two seconds at the widest; a short clip (the simulator may hold only 2 s ones) gives less.
+        XCTAssertLessThan(after, before - min(1, before / 4), "dragging the end's bracket did not shorten the clip (\(before) s → \(after) s)")
         keep(app, "The first clip, trimmed")
 
         // Held still first, then dragged: fine, a tenth as far.
