@@ -416,6 +416,7 @@ struct TakesView: View {
     @ObservedObject private var settings = CameraSettings.store
     @State private var deleting: TakesModel.Take?
     @State private var mobileData: Int64?
+    @State private var watching = false
 
     var body: some View {
         List {
@@ -434,6 +435,9 @@ struct TakesView: View {
                     if develop.running {
                         Text(develop.line).font(.footnote.monospacedDigit())
                         ProgressView(value: develop.fraction)
+                        // A long develop watched on the low-energy screen (WorkingScreen.swift; the owner, 2026-12-19).
+                        Button("Watch on a dark screen") { watching = true }
+                            .accessibilityIdentifier("takes.develop.watch")
                     }
                 } footer: {
                     Text("Develop makes each take's movie on the phone, beside its mosaic: Settings → Camera says how.")
@@ -459,6 +463,14 @@ struct TakesView: View {
         .scrollContentBackground(.hidden)
         .background(Color.ground)
         .navigationTitle("Takes")
+        .fullScreenCover(isPresented: $watching) {
+            WorkingScreen(title: "Developing", step: develop.running ? (develop.line.isEmpty ? "Developing" : develop.line) : nil,
+                          fraction: develop.running ? develop.fraction : nil,
+                          note: "The screen stays on while the develop runs; keep Tonalité open.") {
+                WorkingButton("Back to Takes") { watching = false }
+                    .accessibilityIdentifier("working.back")
+            }
+        }
         .navigationBarTitleDisplayMode(.inline)
         .task {
             develop.refresh(in: Takes.shared.root, also: Takes.shared.others)

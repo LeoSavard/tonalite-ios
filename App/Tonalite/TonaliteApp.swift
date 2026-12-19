@@ -36,6 +36,8 @@ struct TonaliteApp: App {
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
         // What the develop after a take says goes with what the camera says (Camera.swift).
         DevelopQueue.shared.log = { Takes.shared.say($0) }
+        // A develop under way keeps the screen on while the app is in front (the owner, 2026-12-19).
+        DevelopQueue.shared.onRunning = { running in Task { @MainActor in ScreenAwake.set("develop", running) } }
     }
 
     var body: some Scene {

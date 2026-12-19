@@ -548,13 +548,16 @@ final class Crawler {
             }
             look("Camera, panorama, three frames")
             guard tap("panorama.done", at: "Camera, panorama"), tap("photo.merge", at: "Camera, panorama") else { return }
-            let last = app.buttons["photo.last"]
-            if !waitUntil(120, { last.exists && last.label == "Edit the merge" }) {
-                return problem("Camera, panorama", "merge", "no merge within 120 s" + (app.staticTexts.matching(
-                    NSPredicate(format: "label BEGINSWITH 'The merge failed'")).firstMatch.exists ? ": it failed" : ""))
+            // The merge on its own screen, the camera off (WorkingScreen.swift), then Edit the merge there.
+            let progress = app.descendants(matching: .any)["working.progress"]
+            let edit = app.buttons["working.edit"], failed = app.descendants(matching: .any)["working.failed"]
+            if progress.waitForExistence(timeout: 10) { look("Merging, the camera off", audit: false) }
+            if !waitUntil(120, { edit.exists || failed.exists }) {
+                return problem("Camera, panorama", "merge", "no merge within 120 s")
             }
-            look("Camera, panorama, merged")
-            last.tap()
+            if failed.exists { return problem("Camera, panorama", "merge", "it failed: \(failed.label)") }
+            look("Camera, panorama, merged", audit: false)
+            edit.tap()
             guard app.buttons["Back to Tonalité"].waitForExistence(timeout: 20) else {
                 return problem("Camera, panorama", "edit", "the merge did not open in the editor")
             }

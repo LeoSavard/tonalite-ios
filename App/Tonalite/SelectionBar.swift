@@ -76,6 +76,8 @@ struct SelectionBar: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 Text("\(keys.count) selected").font(.subheadline).foregroundStyle(Color.fg2)
+                    // A batch export keeps the screen on (the owner, 2026-12-19).
+                    .keepsScreenOn("batch export", while: exporting)
                 Spacer()
                 Button("Done", action: onDone)
                     .controlButton(.quiet)
