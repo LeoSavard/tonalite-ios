@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- SPDX-License-Identifier: Apache-2.0. Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+The app's privacy manifest, which the App Store asks of every upload. Tonalité collects nothing and tracks no one:
+what leaves the phone goes to the person's own server, once they pair it (docs/DESIGN.md, "Your own server"). The
+system calls Apple wants a reason for, and why the app makes them:
+- settings kept in UserDefaults (CA92.1: the app's own);
+- a file's dates, to sort and name takes, footage and versions, in the app's folders (C617.1), in a folder or a drive the
+  person chose (3B52.1), and to show them (DDA9.1);
+- the space left, shown on the camera as recording time and held against a reserve before a take (85F4.1, E174.1);
+- the time since the phone started, in a take's log beside its temperature and battery, to place its events in time
+  (35F9.1).
+A new call of one of these kinds (docs/TESTFLIGHT.md names where Apple lists them) gets its reason here. -->
+<plist version="1.0">
+<dict>
+	<key>NSPrivacyTracking</key>
+	<false/>
+	<key>NSPrivacyTrackingDomains</key>
+	<array/>
+	<key>NSPrivacyCollectedDataTypes</key>
+	<array/>
+	<key>NSPrivacyAccessedAPITypes</key>
+	<array>
+		<dict>
+			<key>NSPrivacyAccessedAPIType</key>
+			<string>NSPrivacyAccessedAPICategoryUserDefaults</string>
+			<key>NSPrivacyAccessedAPITypeReasons</key>
+			<array>
+				<string>CA92.1</string>
+			</array>
+		</dict>
+		<dict>
+			<key>NSPrivacyAccessedAPIType</key>
+			<string>NSPrivacyAccessedAPICategoryFileTimestamp</string>
+			<key>NSPrivacyAccessedAPITypeReasons</key>
+			<array>
+				<string>C617.1</string>
+				<string>3B52.1</string>
+				<string>DDA9.1</string>
+			</array>
+		</dict>
+		<dict>
+			<key>NSPrivacyAccessedAPIType</key>
+			<string>NSPrivacyAccessedAPICategoryDiskSpace</string>
+			<key>NSPrivacyAccessedAPITypeReasons</key>
+			<array>
+				<string>85F4.1</string>
+				<string>E174.1</string>
+			</array>
+		</dict>
+		<dict>
+			<key>NSPrivacyAccessedAPIType</key>
+			<string>NSPrivacyAccessedAPICategorySystemBootTime</string>
+			<key>NSPrivacyAccessedAPITypeReasons</key>
+			<array>
+				<string>35F9.1</string>
+			</array>
+		</dict>
+	</array>
+</dict>
+</plist>

@@ -16,12 +16,16 @@
 
 ## Decisions (2026-12-07)
 
+*The interface the web and the phone share (the owner, 2026-12-16: one doc in tonality-editor, linked from here, not
+copied): tonality-editor's docs/UI.md, with its sources and the points still open for the owner. What is the phone's
+alone (the camera, its gestures) stays in this repository's docs, pointing back to it.*
+
 | Topic | Decision | Why |
 |---|---|---|
 | Minimum OS | iOS 26 | Newest SwiftUI and design language with no fallback code; iPhone 11 (A13) and newer. |
 | Language and UI | Swift 6, strict concurrency; SwiftUI | The platform's current idiom. Data races are compile errors. |
 | Look | Tonalité's style guide (tonality-editor, docs/STYLE.md), in SwiftUI | The owner's choice (2026-12-07): the two editors look and behave alike. The same layout on a phone (top bar, photo on mid-grey, the open group's sheet, the tool strip), the same neutral greys and one blue, the same thumb-first slider (no jump, detent, finer as the finger rises, hold for fine mode, double tap resets). Native where the platform does better: haptics at the detent, Photos' own permission and pickers. The system typeface, since IBM Plex's licence (OFL) is not one this app takes. |
-| The port | A translation of Tonalité's web editor, file by file (docs/PORT.md) | The owner's choice (2026-12-07): "a translation to iOS rather than a different project to maintain". The same screens, words, defaults and rules as the web editor on a phone: Home with Recent, Settings, the Glossary, the top bar, the column on the photo, the tool sheet and strip, the View and Export sheets. The platform only where the web has a stand-in for it. |
+| The port | A translation of Tonalité's web editor, file by file (docs/PORT.md) | The owner's choice (2026-12-07): "a translation to iOS rather than a different project to maintain". The same screens, words, defaults and rules as the web editor on a phone: Home (since 2026-12-13 two zones, Photos with Recent and Videos with the timelines and clips), Settings, the Glossary, the top bar, the column on the photo, the tool sheet and strip, the View and Export sheets. The platform only where the web has a stand-in for it. |
 | Licence | Apache-2.0, public repository | Same as Tonalité; patent grant; compatible with the App Store. |
 | RAW decode | Core Image `CIRAWFilter` | Apple's decoder, shipped with the OS: Apple ProRAW and the camera list Apple maintains, no licence obligations. It returns linear, scene-referred data when its look is turned off (`boostAmount = 0`, no default tone curve). A decoder of our own (DNG first, from the public spec) only if we need control `CIRAWFilter` doesn't give. LibRaw is out: LGPL/CDDL. |
 | ProRAW's own tone map | On or off, saved with each photo (`EditRecipe.cameraToneMap`), on for a new one; the switch heads Light | The owner's choices: "I would say on" after the A/B (2026-12-08), then "an On/Off setting saved by photo, with the default being On" (2026-12-08), as the web editor's Light offers it (`EditParams::camera_tone_map`). Apple's ProRAW carries a local tone map (DNG's ProfileGainTableMap) that Photos applies: without it a backlit ProRAW is far darker than in Photos (the owner's report, 2026-12-07: median 0.04 against Photos' 0.25). It is applied in the linear light before the develop (`CIRAWFilter`'s `localToneMapAmount`); saving, exporting, the loupe and Match the camera follow the photo's switch. A photo opens decoded as its edit says (read before the file is decoded); turning the switch, Undo or a version over it decodes the photo again. An edit stored before the switch has none and opens On, as the phone's single setting showed it (on by default). With it, Tonalité's default rendering comes within ΔE 2.6 of the camera's (1.6 after Match the camera), against 19.0 and 9.2 without. The web editor reads the same map from the DNG, from the DNG 1.6 specification (tonality-editor, branch `profile-gain-table-map`, not merged), and both apply it as the specification says ("The decode, as the server's", below); there an edit made before its process version 13 stays Off, as the server showed it then. |
@@ -29,7 +33,7 @@
 | Rendering | Metal compute, written in Metal Shading Language | No translation layer. Half-float (`rgba16Float`) textures in linear Rec. 2020; an `MTKView` with extended dynamic range, so highlights use the iPhone's HDR screen. |
 | Neural | Vision first, Core ML second | Vision's subject and person masks, faces and saliency run on the Neural Engine with no model to ship. Vision has no sky (or any scene) segmentation: an iPhone photo's own mattes (sky, skin, hair, teeth, glasses, Portrait), which Core Image reads from the file, come first; other cameras' sky comes from the user's server, or later a permissive model. Core ML for anything else, with permissively licensed weights only. Depth from the photo's own depth data (Portrait mode) before any model. |
 | Edits | PhotoKit adjustment data | Edits are saved in the Photos library as our recipe (`PHAdjustmentData`) plus a rendered image. Apple Photos shows the result and can revert it; reopening in our app restores the full recipe. The Files app is a second source of photos. |
-| Photos from other apps | The share sheet: Tonalité is an editor for images and RAW files; a shared file is kept by its content's hash | The owner's ask (2026-12-08): "edit images from the share menu in Immich", which may give the outgoing file the wrong extension but usually delivers the RAW. The app declares itself an `Alternate` editor for `public.image` and `public.camera-raw-image`, so it is offered in Immich's share menu, Files and Mail; iOS copies the file into the app (`ReceivedFiles`). Its type is read from its content (ImageIO), never its name: Apple's decoders read a ProRAW named `.JPG`, or with no extension, as the RAW it is. It is kept in Application Support under a hash of its content (`shared:<hash>`), so the same photo shared again continues its edit and its history; its name gets the extension that matches. It is listed in Recent, and the twelve most recent shared files are kept (a RAW can be 100 MB): older ones leave Recent and their files go, their edits stay. It isn't in the library, so Save into Photos doesn't apply: Export makes the photo of it. The web editor's stand-in is opening a file from a folder or from Immich. A share extension was not chosen: it can't open the app, and its memory limit is too small for a RAW. |
+| Photos from other apps | The share sheet: Tonalité is an editor for images and RAW files; a shared file is kept by its content's hash | The owner's ask (2026-12-08): "edit images from the share menu in Immich", which may give the outgoing file the wrong extension but usually delivers the RAW. The app declares itself an `Alternate` editor for `public.image` and `public.camera-raw-image`, so it is offered in Immich's share menu, Files and Mail; iOS copies the file into the app (`ReceivedFiles`). Its type is read from its content (ImageIO), never its name: Apple's decoders read a ProRAW named `.JPG`, or with no extension, as the RAW it is. It is kept in Application Support under a hash of its content (`shared:<hash>`), so the same photo shared again continues its edit and its history; its name gets the extension that matches. It is listed in Recent, and the twelve most recent shared files are kept (a RAW can be 100 MB): older ones leave Recent and their files go, their edits stay. It isn't in the library, so Save into Photos doesn't apply: Export makes the photo of it. The web editor's stand-in is opening a file from a folder or from Immich. A share extension was not chosen: it can't open the app, and its memory limit is too small for a RAW. A look's `.cube` file comes the same way (2026-12-16): the app declares a type for the extension, which no system type names, as a viewer of it; it goes into the LUTs and the photo open stays open, with a word on where to choose it. |
 | Inspecting | Tonalité's histogram, clipping marks and loupe, on the device | The histogram counts the developed photo as the screen shows it, on the GPU, after each draw. The loupe decodes only a square of the file at full resolution (Core Image), developed with the same recipe. |
 | Match the camera | Ported from Tonalité, compared at 240 pixels on the GPU | The camera's rendering is the JPEG embedded in the RAW when it has the RAW's proportions, else Apple's default rendering. Two additions to Tonalité's search: it also tries the photo's own spot on the tone pad (a new photo's 50, 25 is off its grid), and a fit that ends further away than it began changes nothing. A DNG saved by Lightroom embeds Lightroom's rendering, not the camera's. |
 | Saving | In the app, at Tonalité's pace; Photos on export | The owner's choice (2026-12-07): edits live in the app and save themselves as the web editor does: a draft 500 ms after a change, a checkpoint 4 s after a gesture ends, a save when the app leaves the screen. Each photo's history is a tree with Tonalité's rules (`History`): a checkpoint folds into the current step while it is under three minutes old and adjusts a setting the step already did; editing from an older version branches; past 300 versions the plainest are squashed. Save to Photos renders and stores the current version in the library (as above), and that version is kept for good. An edit Photos holds that the history lacks (another device's) becomes the current version on opening. When the app comes back to the screen and Photos' edit has changed (reverted in Photos, or edited elsewhere), that becomes the current version, with a notice. |
@@ -70,9 +74,44 @@ flowchart LR
 | `Library` | PhotoKit: access, a photo's original (its RAW first), saving an edit (adjustment data and render), reverting | Started |
 | `Match` | Match the camera (Tonalité's): a RAW's look fitted to the camera's rendering with the editor's own controls; plain arithmetic, the renders handed in | Started |
 | `History` | Each photo's edit history (a tree of versions, Tonalité's folding rules, summaries) and the app's store of it (a JSON file per photo in Application Support) | Started |
-| `Masks` | The Swift reference of each mask step: the sky's edge (`SkyMatte`, on the GPU `SkyMatteKernel`) | Started: the sky's edge |
-| `Neural` | Vision requests and Core ML models, producing masks as textures | Not started |
-| `Server` | The user's own Tonalité server: the pairing link, pairing, capabilities, unpairing (plain Foundation, tested on Linux with a stand-in `URLProtocol`) | Started: pairing |
+| `Masks` | The Swift reference of each mask step: the sky's edge (`SkyMatte`, on the GPU `SkyMatteKernel`). The mask layers themselves (brush, gradients, colour range, and what a layer adds) are in `Develop` (`Masks.swift`), which the develop step takes | Started: the sky's edge |
+| `Neural` | Vision requests and Core ML models, producing masks as textures | Not started (Vision's subject mask is in `Decode` for now) |
+| `Server` | The user's own Tonalité server: the pairing link, pairing, capabilities, unpairing, and footage (a take's files into the server's videos folder, piece by piece, checked by SHA-256; `FootageQueue`) (plain Foundation, tested on Linux with a stand-in `URLProtocol`) | Started: pairing, footage |
+| `Still` | Photo mode's files: the sensor's mosaic as a DNG with the LiDAR's depth inside (`MosaicDNG`, `TIFF`), a shot's description (`Shot`), the frames into a shot's folder (`ShotWriter`), and a made-up chart for where there is no camera (`TestChart`) (plain Swift, tested on Linux; Core Image reads the DNG in the tests on the Mac) | Started: docs/PHOTO-MODE.md |
+| `Cut` | The video editor's projects, as Tonalité NLE's web editor keeps them (`project.rs`'s JSON and checks); each clip's own edit (`ClipEdit`: its grade, a recipe of the photo editor; its sound's level; its steadying, by shifts measured on the picture or by the phone's motion beside a take, `MotionSteadying`) (plain Swift, tested on Linux) | Started: docs/VIDEO-EDITOR.md |
+| `Stitch` | Panoramas and merges: placing frames by the phone's motion or by their pictures alone (`Align`), exposures, fall-off and smoothed tones (`Photometric`), seams cut where frames agree (`Seams`, `MaxFlow`), the render into a linear DNG (`Stitcher`, `Merge`) (plain Swift, tested on Linux) | Started: docs/PANORAMA.md |
+| `MultiFrame` | Merges of frames of one view, Tonalité's `crates/merge` translated: homography alignment (`Align`), the HDR merge of a bracket (`HDR`, `Bracket`), the focus stack (`Focus`, `Blend`, `FocusStack`), each one linear DNG; a photo is a value that can be read (`Photo`) (plain Swift, tested on Linux) | Started: docs/MERGES.md |
+| `PhotoMerge` | Photos taken before, from any camera, read as the editor decodes them and merged: a panorama by `Stitch`, a bracket or a focus stack by `MultiFrame` | Started: docs/PANORAMA.md, "From photos taken before"; docs/MERGES.md |
+| `Capture`, `Video`, `MetalKernels`, `RawIngest` | The camera, from Tonalité NLE's NLEKit: the recorder (the sensor's mosaic during a take, in a `.mosaic` file named by when the take began), photo mode's camera (`StillCamera`), its screen and controls, the develop after a take; movies; the kernels translated from Tonalité's WGSL; the RAW frame's develop | Imported (docs/ONE-APP.md); in the app since step 6 ("The camera", below) |
+
+## The camera
+
+The phone's own: the web editor has no camera (docs/ONE-APP.md). The button at the bottom right of Recent opens it in
+the mode last used; holding it chooses Photo or Video (`Camera.swift`). Video mode is Capture's camera screen, as
+OpenGateLab had it: each time it opens, a run folder under the app's Documents (`Takes/run-<time>-camera-…`), a take
+folder in it for each take, which the Files app shows (On My iPhone, Tonalité). Photo mode (`PhotoCamera.swift`;
+docs/PHOTO-MODE.md) keeps one moment of the sensor's mosaic as a DNG with the LiDAR's depth inside, and with Three
+cameras the ultra wide's and telephoto's frames beside it, in `Shots/shot-<time>/`; the last shot opens in the editor.
+A guided panorama keeps each frame's mosaic in `Shots/pano-<time>/`, and Merge (Stitch) makes one linear DNG of a
+panorama's frames or of three cameras' (docs/PANORAMA.md). Takes
+(`TakesView.swift`) develops the takes on the phone (Capture's `DevelopView`, a continued processing task; the GPU in
+the background only for a paid developer team, whose entitlement a personal team can't sign: `App/Signing.xcconfig`) and
+sends them to the paired server, only when asked, into its videos folder by the path the server defines
+(tonality-editor's `crates/api/src/footage.rs`), each take marked Phone; Sending, 40 %; Phone and server; Server. Each
+take has a page: its files and where each is, Develop this take, Share and Save to Photos for what was developed, Send,
+Free up space and Delete. Videos (`VideoEditor.swift`; docs/VIDEO-EDITOR.md) cuts what the phone developed into a
+storyline, as Tonalité NLE's web editor does, and grades each clip with the photo editor: a still of the clip is edited
+there, and the clip's frames go through the same develop (Export's `VideoGrade.swift`). Free up space is offered only once the server has checked the whole take, file by file, and
+never happens by itself: it frees the phone's copies of what the server has, keeping the take's description (so it stays
+listed) and what the phone developed. A send the person starts goes on when the app leaves the screen, as a continued
+processing task whose progress iOS shows; a send the app starts by itself runs while the app is open. Sending by itself
+is off until the person turns it on in Settings → Camera, and then follows its rule: on Wi-Fi (the default, the owner's
+answer in tonality-nle's APP.md), on Wi-Fi with the phone on its charger, or on any network. Off Wi-Fi, a send the
+person starts asks first. The queue keeps its place in Application Support, and the server says how much of each file it
+has. Settings → Camera holds what a person sets (`CameraSettingsView.swift`); the lab's settings stay with the test app.
+The simulator has no camera: there, video mode is a stand-in camera that plays a recorded take (docs/CRAWL.md). The app
+target turns on Swift's member import visibility: Capture's style has the same names as the app's (`Style.swift`), and
+only the files that import Capture see its.
 
 ## Milestones
 
@@ -85,14 +124,29 @@ flowchart LR
    2026-12-08): an iPhone photo's own matte, brought from a third of the photo's size to all of it by a colour guided
    filter with the photo as its guide, no steepening (the owner's choice by eye; built: "The sky's edge", below);
    other cameras' sky from the server's sky mask; a matte of professional quality (BiRefNet-HR) from a paired server.
-6. **Detail and lens**: sharpening, noise reduction, the lens corrections stored in the file.
-7. **TestFlight**: signed builds from CI.
+   Built 2026-12-15: the layers, brush, gradients and a colour range, with the light and colour a layer adds
+   (`Develop/Masks.swift`, `Masks.metal`, the Masks tool); Vision's subject and the photo's sky, skin and hair
+   mattes as masks a layer can be on (`Decode/ModelMasks.swift`: Vision is called from the decoder, which holds the
+   photo and the Core Image context, until the `Neural` module has more to hold); a layer's mask is in the picture
+   before the lens correction and not yet moved through it.
+6. **Detail and lens**: sharpening, noise reduction (built 2026-12-15: `Develop/Detail.swift`, `Detail.metal`), the
+   lens corrections stored in the file (built 2026-12-15: `Develop/Lens.swift`, `Lens.metal`; a DNG's own opcodes,
+   not the server's Sony, Fujifilm and lensfun tables); retouch spots (built 2026-12-15: `Develop/Retouch.swift`,
+   `Retouch.metal`), first of all the passes.
+7. **TestFlight**: signed builds from Xcode Cloud, on a tag alone (docs/TESTFLIGHT.md).
+
+What the server has that the phone has not yet, on all three sides, and the order to build it: docs/PARITY.md.
 
 ## Your own server
 
 *Decided 2026-12-07: optional, helper mode first, paired with device tokens. Built so far: pairing, on both sides
-(2026-12-07). Next: masks from the server (claims, uploads, masks), then exports. The server's side: tonality-editor's
-docs/DEVICES.md.*
+(2026-12-07); footage, a take's files into the server's videos folder (2026-12-13); a take developed on the server
+and a clip rendered there through its edit, with the recipe's translation to the server's edit (2026-12-14,
+`Server/EditTranslation.swift`); library mode's phone half, the server's photos browsed and edited from the phone
+on their proxies (2026-12-14, the owner's ask; `ServerPhotos.swift`, `Decode/ProxyDecode.swift`). Next: the
+server's routes for library mode, then masks from the server (claims, uploads, masks), then exports. The server's
+side: tonality-editor's docs/DEVICES.md. Video work on the server, and the phone's heavy work with no route yet:
+docs/SERVER-OFFLOAD.md; the whole of what is left: docs/PARITY.md.*
 
 The app is complete on its own. A user who runs Tonalité (LeoSavard/tonality-editor) can pair it, and the app then
 offers what only the server can do, as the web editor is already a client of that server.
@@ -126,8 +180,14 @@ rather than a model's, once the server's per-frame step exists (its docs/VIDEO.m
 - **The edit format.** The edit the server receives is Tonalité's own (`EditParams`), translated from the recipe.
   Process 2 is Tonalité's develop math, so what the phone has maps field for field. Fields the phone doesn't know
   are never dropped.
-- **Library mode, later.** The app browses the server's folders and edits a photo there, developed on the phone from
-  the server's proxy and saved into the photo's own history (`If-Match`; a conflict becomes a branch).
+- **Library mode** (*the phone's half built 2026-12-14*). With the server's `library` grant, Photos → From your
+  server browses the server's roots and folders and its recent photos. A photo opened there is developed on the
+  phone from the server's proxy — camera-native linear RGB, which `CameraColor` resolves to the working space as the
+  server's packer does, so the phone's develop sees what the web's sees — and its history is the server's: read when
+  opened, every checkpoint a versioned `PUT` (a stale base becomes a branch, never a lost edit), the history read
+  back after each save so the server's folding and pruning show as they are. Nothing of it is kept on the phone but
+  Recent's thumbnail. What a server photo lacks on the phone until the server offers it: the loupe (no file here),
+  Export (made on the server), the half-second draft, and History's labels and deletions sent up.
 
 **Pairing and device tokens.** Tonalité has no sign-in of its own; today something in front of it (a login proxy,
 Tailscale) decides who reaches it. A native app can't pass a browser login, and a phone shouldn't need Tailscale to
@@ -222,7 +282,7 @@ process 2. The rest of process 1 is process 2's.
 What is not Tonalité's: on an HDR screen (headroom H over SDR white) the shoulder reaches H, its white point moves up
 log2(H) stops, the user's curve continues past 1 at slope 1, and a developed file keeps what it holds above white.
 At H = 1 it is exactly Tonalité's rendering. This, and the export's HDR headroom (two stops), are **placeholders**
-until the owner chooses by eye from an A/B on real photos. Not yet ported: Texture, Clarity, Dehaze, masks, film stocks and halation, grain per dye layer, negatives, lens corrections. A changed curve is a new process number: saved edits keep rendering with the process they
+until the owner chooses by eye from an A/B on real photos. Not yet ported: the model masks, colour film stocks and halation, grain per dye layer. A changed curve is a new process number: saved edits keep rendering with the process they
 name.
 
 **Highlights by region** (the owner's decision, 2026-12-08: "apply the same process on the phone as the server";
@@ -239,6 +299,18 @@ Rec. 2020; detail is a ratio within a region, so the two barely differ. Measured
 (2026-12-08), in the regions Highlights acts on (L* > 70), mean ΔE2000 phone to server: the owner's ProRAW 0.87 at
 Highlights 0, 0.91 at −70 and 0.96 at −100 (1.10 and 1.65 with each pixel toned on its own); a Canon EOS 5D Mark IV
 RAW 1.24, 1.12 and 1.09 (1.49 and 2.27). What remains is the decode's difference, not this step's.
+
+**Texture, Clarity and Dehaze** (2026-12-14; tonality-editor DESIGN.md §7, "Local contrast" and "Dehaze"). The same
+map carries a second, finer band (radius 0.3 % of the long edge, ε 0.04): Texture is the detail finer than that base,
+Clarity what lies between the fine base and the clarity band's, each raised or lowered as a gain on the colour, bounded
+at 1.5 stops, on the scene's light before the light stage (`LocalMap.localContrast`). Dehaze is the dark channel prior
+on the same averaged-down frame (`HazeMap`, `Haze.metal`): the airlight is the colour where the patch-minimum dark
+channel is greatest, found by one threadgroup on the GPU; the coarse transmission 1 − 0.95·(normalised dark channel) is
+refined by the guided filter against the frame's log luminance, and develop reads it at each pixel's own luminance,
+bounded below by the pixel's own constraint (Meng et al., 2013) and by 0.1. The amount is a power on the transmission:
++100 removes what the prior found, −100 doubles it. The haze map depends on the white balance, so it is remade when
+that changes and kept otherwise. The density map's own pass (a developer's adjacency) takes the exposure without these
+three; the web's takes them through its develop shader. Both maps have plain-Swift references and Mac evidence cases.
 
 ## The sky's edge
 
@@ -267,6 +339,130 @@ of the owner's skyline) the matte is about 0.8 to 0.9 over the sky and 0.1 to 0.
 from the edge. The halo goes; a mask there acts a little under full strength over the sky, and a little over the ground.
 The evidence: `masks.sky-edge-64x64` and `masks.sky-edge-4096x1` (the models read between grid points), and on the Mac a
 2,100-pixel frame within 10⁻³ of the reference.
+
+## Masks and the lens correction
+
+A mask layer's gradient, its strokes and a model's mask are stored and made over the picture before the lens
+correction, as Tonalité stores them; the develop reads the picture after it. Tonalité's editor paints each mask at the
+proxy's size and then runs it through the lens pass's geometry (`shaders/client/lens_mask.wgsl`: the green channel, no
+vignetting, bilinear). The phone makes each mask in the corrected frame instead (`MaskRaster.render(lens:)`,
+`Masks.metal`): for a pixel of the frame, where the lens reads the picture (`LensModel.Params.sources`, green), and the
+gradient, the strokes and the model's mask there. The result is the web's less one resampling, and no second set of
+mask textures is kept: eight layers at 2048 px are already 50 MB, and the phone has been killed for memory before. A
+colour range is the exception, as on the web: it is judged on the frame being developed and is not moved (strokes
+painted on it are). The masks are made again when the correction changes, which costs what making them costs (about
+11 ms for eight layers on the test Mac). A correction that only brightens (vignetting alone) leaves them as they are.
+The evidence: `masks.lens-128x96`, which masks left where they were drawn fail by a wide margin.
+
+## A mask layer's Detail
+
+A layer's sharpness and noise reduction are added to the edit's amounts where its mask is, as Tonalité's engine adds
+them (`shaders/detail/strength.wgsl`): the strengths at each pixel are drawn from the layers' masks for each tile, and
+the luminance's threshold and the sharpening's blend read them (`DetailStrength`, `detail_strength`). Sharpening and
+noise run before the lens correction and the masks are in the develop's frame, after it: they are read at the same
+place in the frame, a few pixels off near the corners of a distorting lens, as on the web. One thing differs from the
+develop's masks: a colour range judges the frame after Sharpening and noise, which these passes are about to make, so
+with a colour range among the layers the masks are made once more for them, the range judging the photo before the
+passes. Without one the develop's masks are used and nothing is made twice. The strengths cost one more texture of a
+tile's size (two 32-bit channels, 9 MB at the largest margin), made only when a layer asks.
+
+## Depth effects
+
+Lens blur and haze by distance (2026-12-15; tonality-editor DESIGN.md §15, "Depth effects"). The same passes as the
+web's, in the same place: after the lens correction and the defringe and before the develop, on linear light, so a
+blurred highlight spreads as the light it is. The math is the web's (`Develop/Depth.swift`, `Depth.metal`): haze as
+transmittance `exp(−τ·(1 − nearness))` with τ up to 3, removal floored at 0.2; the circle of confusion linear in the
+difference in nearness from the focus, up to 2.5 % of the long edge; the 160-sample gather at a scale where the
+largest disc is 16 texels at most; the map refined against the photo by joint bilateral upsampling. What differs:
+
+- **The map is the photo's own, not a model's.** The web's depth model gives a 518² map of inverse depth for any
+  photo. The phone takes a map from the caller (`DepthMap`: nearness 0…1, larger nearer, over the photo before the
+  lens): a portrait's disparity or the LiDAR's depth, read by `ImageDecoder.photoDepth`. Disparity is inverse depth,
+  so Focus distance and the blur's growth mean what they mean on the web; the scale's ends are the map's 1st and 99th
+  percentiles. `DepthMap(width:height:disparity:)` also fills pixels without a reading from their neighbours (a
+  LiDAR map has holes; left at 0 they would read as the farthest point, take the haze and smear in the blur). A photo
+  without a map has no depth effects: the edit renders without them and `ServerEdit.missing(depth: false)` names
+  them, so the incomplete-edit panel can hold the edit back as the web does without its `depth` module.
+- **The refinement's taps are a texel of the map's own apart**, not of a 518-texel map: the long edge of the refined
+  map over the map's long edge. A portrait's 768-texel map refined to 2,048 has its taps 2.7 pixels apart; a LiDAR
+  map's 256 texels, 8 pixels.
+- **The map goes through the lens correction where it is refined**, read where the lens reads the picture (the green
+  channel's geometry, as the masks; "Masks and the lens correction"), not by a lens pass of its own before the
+  refinement as the worker does: one resampling less and no intermediate texture. With nothing to repair and a
+  correction that moves the picture, the map is remade at its own size in the corrected frame.
+- **The map is kept as 16 bits a texel** (`r16Unorm` as given, `r16Float` refined), where the web's mask is 8 bits and
+  its refined map four half-float channels: a LiDAR's metres have more than 256 steps, and a 2,048-pixel map is 6 MB
+  rather than 25.
+- **The airlight is in the phone's working space**: the mean of the decoded photo (linear Rec. 2020, balanced as
+  shot) over the farthest 3 % of the map, where the web's is camera RGB before the white balance. The haze is added
+  before the edit's own white balance in both. The screen reads it from its preview once a photo
+  (`PhotoRenderer.depthAirlight`); an export given that value hazes toward the same light, as the web's exports use
+  the proxy's.
+- **A loupe's tile gathers its blur from the tile alone.** The web cuts a tile with the blur's reach around it
+  (`DepthParams::reach`, up to 2.5 % of the long edge plus two low-resolution texels); the loupe's tile here is
+  decoded with the lens correction's margin only, so within that reach of the loupe's border a blurred area can differ
+  a little from the export (what is in focus does not). `DepthParams.reach` is there for the tile to be decoded wider.
+- **The thumbnail and the split's other side** develop the photo as decoded, as they do without the lens correction:
+  no depth effects there yet.
+
+The evidence: `depth.refine-haze-blur-128x96` (the airlight read on the GPU, the map refined through the lens cases'
+correction, haze added, a blur focused on the nearest), `depth.blur-tile-128x96` (a part of a larger frame, a blur
+gathered at half size focused behind the subject, haze taken away down to its floor) and `depth.focus-tile-128x96`
+(the same part focused on the subject, the blurred ground kept off it). Between them they fail when the Metal side is
+changed in any of these ways, each tried: the lens ignored, the refinement's luminance term dropped, a farther
+sample reaching with its own disc, the gather's weights, the low-resolution texel's place, the foreground's spread,
+the haze's floor, the haze's depth. `DepthRenderTests` runs the renderer's chain (the whole photo, a loupe's tile)
+and an export against the reference.
+
+## Focus peaking
+
+*Added 2026-12-16.* View's Focus peaking marks what is sharp, in yellow over the photo. It is Tonalité's
+(tonality-editor, `crates/engine/src/focus.rs`, docs/history/ROADMAP.md "Focus peaking measures the wrong thing"): on
+the luminance of the file at full resolution, the Laplacian of a box blur two pixels in radius over the standard
+deviation of the unblurred luminance in a 4 × 4 window, then raw / (raw + 1); max-pooled to the size of the screen's
+picture, so a single sharp pixel survives; a byte a pixel; in focus at 0.5 and above. `FocusMeasure` is the reference,
+`Focus.metal` the same arithmetic.
+
+- **Before the edit.** The measure reads the photo as decoded, without its own tone map and before any develop
+  setting, so it is the photo's, not the edit's: made once, the first time peaking is turned on, off the main thread,
+  and kept while the photo is open (`EditorModel`, "Focus peaking"). Off and on again measures nothing. The server
+  makes it with the proxy and keeps it on disk; the phone makes it when asked, because it costs a full-resolution
+  read of the file.
+- **A tile at a time.** The server measures the whole decode in one piece. A 48-megapixel ProRAW whole in half floats
+  is 390 MB before the measure's own work, and what a long task makes and doesn't let go has ended the app before
+  (docs/VIDEO-EDITOR.md, "The crash of 2026-12-15"). So the mask is cut into blocks, each about 2,048 of the photo's pixels a side (`FocusKernel.Plan`); for each, the photo's pixels
+  under it are decoded with the measure's reach around them (3 pixels: the blur's 2 and the Laplacian's 1; the
+  window's 2 is inside that), measured, pooled into the block, and let go before the next (`FocusKernel.measure`,
+  `ImageDecoder.focusMask`). At a time: one tile's picture (34 MB) and three work textures the same size in 32-bit
+  floats (50 MB), whatever the photo's size, each tile in an autorelease pool of its own; the work textures are let go
+  when the mask is done. The windows are cut at the
+  photo's edges, never at a tile's, and a block's edges are the pooled pixels' own, so the mask is the one the whole
+  picture would give (`FocusTests`: tile by tile against the whole, to the byte).
+- **On the screen.** The present pass draws the peaking colour (the web's `PEAK_COLOUR`, decoded to the display's
+  linear light) where the mask is at the threshold, after the clipping marks, so clipping wins, as on the web. The
+  mask goes where the picture went: through the edit's lens correction (`LensKernel`'s remap at the mask's size,
+  no vignetting; every channel by the green's geometry, as the mask layers go), then through the crop's map with the
+  picture. The split's other side, which is the photo before the lens, reads the mask as measured. The loupe has
+  none: it is the detail itself.
+- **Subject.** With the subject's mask made (Masks → ML-assisted masks), Subject weighs the mask by it
+  (`FocusMeasure.weighByMask`, the web's: the product in bytes, the subject's mask read at its nearest pixel), so
+  peaking answers whether the subject is sharp.
+
+The evidence: `focus.energy-128x96` (a scene with a soft ramp, a hard edge, fine texture and a blurred disc, measured
+in twelve tiles against the reference over the whole scene) and `focus.pooled-50x37` (the same pooled where a mask
+pixel covers about two and a half of the scene's).
+
+On this Mac (an Intel MacBook Pro's Radeon Pro 5500M), a 48-megapixel ProRAW (8064 × 6048) to a 1536 × 2048 mask:
+2.8 s in 12 tiles of 2,048 pixels, 3.2 s in 48 tiles of 1,024, 2.8 s in 4 tiles of 4,096; the same mask each way
+(`FocusTests.focusRAW`, with `TONALITE_RAW_SAMPLE`).
+
+Not verified on a phone yet: the time there, and the memory while it runs.
+
+Seen on the simulator (2026-12-16), and open: on an 8-bit JPEG with a bright, smooth sky, the sky's steps from one
+level to the next are marked as sharp (each is a hard edge on a flat surround, which is what the measure looks for); a
+48-megapixel ProRAW's sky stays clean. The arithmetic is the web's, so the web's mask for the same JPEG is to be
+looked at before anything is changed here. And a texture of exactly four pixels' period averages out under the blur
+and scores nothing, on the web as here.
 
 ## The decode, as the server's
 
@@ -299,5 +495,19 @@ rendering, as planned above, replaces this if the iPhone's memory limit is reach
 ## Open questions for the owner
 
 - The app's public name and bundle identifier (placeholder: `com.leosavard.tonalite`).
+- Virtual copies and Photos (2026-12-15): Photos holds one edit per photo, so a copy can't be saved into the
+  original beside the photo's own edit. Built: the photo's own edit goes into the original; a copy leaves through
+  Export, as a photo of its own. Another way: Save from a copy duplicates the original in Photos and puts the copy's
+  edit into the duplicate, so it stays revertible.
+- Depth for a photo without its own map (2026-12-15): the phone uses a portrait's or photo mode's LiDAR map; for any
+  other photo the server's model makes one. Depth Anything V2 Small's weights are Apache-2.0 (its larger models' are
+  not) and could run on the phone through Core ML, at the cost of some 50 MB in the app.
+- Soft proofing on the phone (2026-12-15): the web's proof (a printer profile, the intent into it, black point
+  compensation, paper and ink, the gamut warning) is LittleCMS on the server. Apple's frameworks can't do it from
+  Swift: a `CGContext` in the printer's space ignores the rendering intent, and the per-step intents are a variadic C
+  call Swift doesn't import. Ways: LittleCMS itself (MIT) as a C target in TonaliteKit, the same CMM as the server,
+  so the same proof and gamut check; or the server makes the table (a device route for `/api/proofs/{id}/table`),
+  which needs a paired server; or the phone's own proof with ColorSync's default intent only and a gamut warning by
+  round trip, which wouldn't be the web's.
 - The photo develop's kernels: hand-written, or generated from Tonalité's WGSL, once the test of their reliability
   and speed on the iPhone is done (ONE-APP.md, "Generated against hand-written").

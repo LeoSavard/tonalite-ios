@@ -1,0 +1,93 @@
+{
+  "name": "the mosaic as a picture",
+  "where": "anywhere",
+  "comment": "About 12 minutes and 4 GB, anywhere. The mosaic recorded as it is now (two planes, HEVC 4:2:2) against the mosaic as a picture (every sensel where the sensor has it, grey, HEVC 4:2:0 at the sensor's full size): does the phone's encoder take 4224 x 3024 4:2:0 at 30 frames a second, how many bits each uses, and what each loses (20-second takes with a reference frame every second, compared on the phone; the scenes differ a little from take to take). Then the takes developed at full size in colour (combined) on the phone. On the Mac the picture's encoder used a quarter of the bits of the phone's planes and lost about a third more, but the Mac's encoder ignores the rate asked for (docs/research/OPEN-GATE.md, \"The mosaic as a picture\"). Hold the phone still or set it down; aim at detail, colour, light and shade.",
+  "settings": {
+    "fps": 30,
+    "capture": "mosaic",
+    "develop": {
+      "size": "combined"
+    },
+    "movie": {
+      "codec": "hevc422",
+      "bitsPerSecond": 150000000
+    }
+  },
+  "steps": [
+    {
+      "do": "check",
+      "label": "space and battery",
+      "freeGB": 5,
+      "battery": 20
+    },
+    {
+      "do": "prompt",
+      "label": "aim",
+      "text": "Aim at something with detail, colour, light and shade. The takes start in 15 seconds, or tap Continue; stay in the app until the plan ends.",
+      "seconds": 15
+    },
+    {
+      "do": "camera",
+      "label": "two planes, 400 Mbit/s",
+      "standby": 5,
+      "seconds": 20,
+      "settings": {
+        "mosaicArrangement": "planes",
+        "mosaicBitsPerSecond": 400000000,
+        "referenceEvery": 30
+      }
+    },
+    {
+      "do": "camera",
+      "label": "a picture, 400 Mbit/s",
+      "standby": 5,
+      "seconds": 20,
+      "settings": {
+        "mosaicArrangement": "picture",
+        "mosaicBitsPerSecond": 400000000,
+        "referenceEvery": 30
+      }
+    },
+    {
+      "do": "camera",
+      "label": "two planes, 150 Mbit/s",
+      "standby": 5,
+      "seconds": 20,
+      "settings": {
+        "mosaicArrangement": "planes",
+        "mosaicBitsPerSecond": 150000000,
+        "referenceEvery": 30
+      }
+    },
+    {
+      "do": "camera",
+      "label": "a picture, 150 Mbit/s",
+      "standby": 5,
+      "seconds": 20,
+      "settings": {
+        "mosaicArrangement": "picture",
+        "mosaicBitsPerSecond": 150000000,
+        "referenceEvery": 30
+      }
+    },
+    {
+      "do": "camera",
+      "label": "a picture, 60 Mbit/s",
+      "standby": 5,
+      "seconds": 20,
+      "settings": {
+        "mosaicArrangement": "picture",
+        "mosaicBitsPerSecond": 60000000,
+        "referenceEvery": 30
+      }
+    },
+    {
+      "do": "quality",
+      "label": "what each loses"
+    },
+    {
+      "do": "develop",
+      "label": "the five takes, combined"
+    }
+  ]
+}

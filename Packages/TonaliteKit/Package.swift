@@ -1,16 +1,18 @@
 // swift-tools-version: 6.2
 // SPDX-License-Identifier: Apache-2.0
 // The engine of Tonalité for iPhone, as packages that build and test without the app.
-// Plain-Swift modules (ColorScience, Develop, Masks, History, Match, Server, Evidence, evidence-check) build on Linux too. Render (Metal), Decode (Core
+// Plain-Swift modules (ColorScience, Develop, Masks, History, Match, Server, Still, Stitch, MultiFrame, Cut, TimelineFuzz, Evidence, evidence-check) build on Linux too. Render (Metal), Decode (Core
 // Image) and Library (PhotoKit) need Apple platforms; on Linux their sources compile to nothing (docs/CI.md).
 // The camera's libraries (MetalKernels, RawIngest, Video, Capture, take-develop) came from Tonalité NLE's NLEKit with
-// their history (docs/ONE-APP.md). Their kernels are Tonalité's WGSL translated by naga (tonality-nle's `nle-msl`, to
-// be tonality-editor's `tonality-msl`): Swift never writes their pixel operations. They build in the Swift 5 language
+// their history (docs/ONE-APP.md). Their kernels are Tonalité's WGSL translated by naga (tonality-editor's
+// `tonality-capture-msl`, run by dev/sync-kernels): Swift never writes their pixel operations. They build in the Swift 5 language
 // mode until they are moved to Swift 6, one by one.
 
 import PackageDescription
 
 let swift5: [SwiftSetting] = [.swiftLanguageMode(.v5)]
+/// Optimised in Debug builds too: loops over a whole sensor (Still's stacking and DNGs) are many times slower without.
+let optimised: [SwiftSetting] = [.unsafeFlags(["-O"], .when(configuration: .debug))]
 
 let package = Package(
     name: "TonaliteKit",
@@ -26,6 +28,11 @@ let package = Package(
         .library(name: "History", targets: ["History"]),
         .library(name: "Match", targets: ["Match"]),
         .library(name: "Server", targets: ["Server"]),
+        .library(name: "Still", targets: ["Still"]),
+        .library(name: "Cut", targets: ["Cut"]),
+        .library(name: "Stitch", targets: ["Stitch"]),
+        .library(name: "MultiFrame", targets: ["MultiFrame"]),
+        .library(name: "PhotoMerge", targets: ["PhotoMerge"]),
         .executable(name: "evidence-check", targets: ["evidence-check"]),
         .library(name: "MetalKernels", targets: ["MetalKernels"]),
         .library(name: "RawIngest", targets: ["RawIngest"]),
@@ -40,11 +47,26 @@ let package = Package(
         .target(name: "Develop", dependencies: ["ColorScience"]),
         .target(name: "Masks", dependencies: ["ColorScience", "Develop"]),
         .target(name: "Decode", dependencies: ["Render", "Develop", "ColorScience"]),
-        .target(name: "Export", dependencies: ["Decode", "Render", "Develop", "ColorScience", "Match"]),
+        // Its fonts: Inter Display for titles, under the SIL Open Font License 1.1 (CLAUDE.md's font exception).
+        .target(name: "Export", dependencies: ["Decode", "Render", "Develop", "ColorScience", "Match", "Cut"],
+                resources: [.copy("Fonts")]),
         .target(name: "Library"),
-        .target(name: "History", dependencies: ["Develop", "ColorScience"]),
+        .target(name: "History", dependencies: ["Develop", "ColorScience", "Cut"]),
         .target(name: "Match", dependencies: ["Develop", "ColorScience"]),
-        .target(name: "Server"),
+        .target(name: "Server", dependencies: ["ColorScience", "Develop", "Cut"]),
+        // Photo mode's files: the sensor's mosaic as a DNG with the LiDAR's depth inside, and the shot's description.
+        .target(name: "Still", swiftSettings: optimised),
+        // Merges: a panorama's frames, or a shot's three cameras, into one linear DNG.
+        .target(name: "Stitch", dependencies: ["Still"], swiftSettings: optimised),
+        // Merges of frames of one view (tonality-editor's crates/merge): a bracket into one radiance picture, a focus
+        // stack into one sharp one; each one linear DNG.
+        .target(name: "MultiFrame", dependencies: ["Develop", "Still"], swiftSettings: optimised),
+        .target(name: "PhotoMerge", dependencies: ["Decode", "Stitch", "Still", "MultiFrame"], swiftSettings: optimised),
+        // The video editor's projects: the web NLE's, each clip graded by the photo editor's recipe.
+        .target(name: "Cut", dependencies: ["Develop"]),
+        // The fuzz tests' generator of timelines, their changes and the rules they must keep (docs/TESTING.md): a
+        // library of no product, for the test targets alone (FuzzTests on every machine, RenderTests on a Mac).
+        .target(name: "TimelineFuzz", dependencies: ["Cut"]),
         .executableTarget(name: "evidence-check", dependencies: ["Evidence"]),
         // Tonalité's WGSL on Metal: the kernels, compiled once each when first used and dispatched by name. Copied as
         // they are: SwiftPM would otherwise build them into one library, where every translation's helpers collide.
@@ -54,18 +76,28 @@ let package = Package(
         // HLG frames, movies, and what a screen shows of them.
         .target(name: "Video", dependencies: ["MetalKernels"], swiftSettings: swift5),
         // The capture module: the sensor's mosaic recorded during a take, and developed later.
-        .target(name: "Capture", dependencies: ["MetalKernels", "RawIngest", "Video"], swiftSettings: swift5),
+        .target(name: "Capture", dependencies: ["MetalKernels", "RawIngest", "Video", "Still"], swiftSettings: swift5),
         // The develop as a Mac command (a take, or 'btp2' frames, to a movie).
         .executableTarget(name: "take-develop", dependencies: ["MetalKernels", "RawIngest", "Video", "Capture"],
                           swiftSettings: swift5),
         .testTarget(name: "ColorScienceTests", dependencies: ["ColorScience"]),
         .testTarget(name: "EvidenceTests", dependencies: ["Evidence"]),
-        .testTarget(name: "DevelopTests", dependencies: ["Develop", "ColorScience"]),
+        // The fixtures are Tonalité's own (tonality-editor, crates/color/testdata): the synthetic stocks, as they are.
+        .testTarget(name: "DevelopTests", dependencies: ["Develop", "ColorScience"], resources: [.copy("Fixtures")]),
         .testTarget(name: "MasksTests", dependencies: ["Masks", "Develop", "ColorScience"]),
-        .testTarget(name: "HistoryTests", dependencies: ["History", "Develop", "ColorScience"]),
+        .testTarget(name: "HistoryTests", dependencies: ["History", "Develop", "ColorScience", "Cut"]),
         .testTarget(name: "MatchTests", dependencies: ["Match", "Develop", "ColorScience"]),
         .testTarget(name: "ServerTests", dependencies: ["Server"]),
-        .testTarget(name: "RenderTests", dependencies: ["Render", "Decode", "Export", "Develop", "Masks", "Evidence", "ColorScience"]),
+        .testTarget(name: "StillTests", dependencies: ["Still"]),
+        .testTarget(name: "StitchTests", dependencies: ["Stitch", "Still"]),
+        // Optimised: its made-up photos are loops over every pixel.
+        .testTarget(name: "MultiFrameTests", dependencies: ["MultiFrame", "Still"], swiftSettings: optimised),
+        .testTarget(name: "CutTests", dependencies: ["Cut", "Develop"]),
+        // The timeline's model under random changes, its history and its server form with it (docs/TESTING.md).
+        .testTarget(name: "FuzzTests", dependencies: ["TimelineFuzz", "Cut", "History", "Server"]),
+        // The take develop's kernels on this machine's GPU, on drawn mosaics (optimised: one is the whole sensor).
+        .testTarget(name: "RawIngestTests", dependencies: ["RawIngest", "MetalKernels", "Capture", "Video"], swiftSettings: swift5 + optimised),
+        .testTarget(name: "RenderTests", dependencies: ["Render", "Decode", "PhotoMerge", "Stitch", "MultiFrame", "Export", "Develop", "Masks", "Evidence", "ColorScience", "Cut", "TimelineFuzz"]),
     ],
     swiftLanguageModes: [.v6]
 )

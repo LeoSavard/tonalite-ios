@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
 # GitHub Actions runs for releases only: a tag vX.Y.Z (the owner, 2026-12-09, tagging 0.1.0), and by hand. Everyday
-# CI runs on the owner's own machine (docs/CI.md). The release build and signing steps join this workflow at
-# milestone 7 (docs/DESIGN.md).
+# CI runs on the owner's own machine (docs/CI.md). The tests alone: the same tag has Xcode Cloud build and sign the
+# app for TestFlight (the owner, 2026-12-18; docs/TESTFLIGHT.md).
 name: release
 on:
   push:

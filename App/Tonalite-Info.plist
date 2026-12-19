@@ -3,8 +3,14 @@
 <!-- SPDX-License-Identifier: Apache-2.0. Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
 The keys build settings can't carry; Xcode adds the rest (GENERATE_INFOPLIST_FILE). `tonalite://pair` opens the app
 from the server editor's pairing QR code (ServerSettings.swift). The document types put Tonalité in other apps' share
-sheets for photos and RAW files (Immich's share menu, Files): iOS hands the app a copy (not in place), which
-EditorModel.receive keeps and opens (docs/DESIGN.md, "Photos from other apps"). -->
+sheets for photos and RAW files (Immich's share menu, Files), and for a look's `.cube` file (declared here, as no system
+type names it; ContentView's receive keeps it with the LUTs): iOS hands the app a copy (not in place), which
+EditorModel.receive keeps and opens (docs/DESIGN.md, "Photos from other apps"); a file shared from Files may now arrive
+in place, which ReceivedFiles reads under its security scope and copies all the same. The app's Documents are shared,
+so that the Files app shows the camera's takes (On My iPhone, Tonalité, Takes; docs/ONE-APP.md, "Where takes live"):
+UIFileSharingEnabled with LSSupportsOpeningDocumentsInPlace. The develop after a take runs as continued processing
+tasks (Capture's Develop.swift), and so does a send the person starts in Takes (TakesView.swift), each submitted
+under its wildcard below. -->
 <plist version="1.0">
 <dict>
 	<key>CFBundleDocumentTypes</key>
@@ -22,9 +28,48 @@ EditorModel.receive keeps and opens (docs/DESIGN.md, "Photos from other apps"). 
 				<string>public.image</string>
 			</array>
 		</dict>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>LUT</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>com.leosavard.tonalite.cube</string>
+			</array>
+		</dict>
+	</array>
+	<key>UTImportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>com.leosavard.tonalite.cube</string>
+			<key>UTTypeDescription</key>
+			<string>3D LUT</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.plain-text</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>cube</string>
+				</array>
+			</dict>
+		</dict>
 	</array>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
-	<false/>
+	<true/>
+	<key>UIFileSharingEnabled</key>
+	<true/>
+	<key>BGTaskSchedulerPermittedIdentifiers</key>
+	<array>
+		<string>$(PRODUCT_BUNDLE_IDENTIFIER).develop.*</string>
+		<string>$(PRODUCT_BUNDLE_IDENTIFIER).send.*</string>
+	</array>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>

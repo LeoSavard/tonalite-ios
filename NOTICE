@@ -5,6 +5,11 @@ This product is licensed under the Apache License, Version 2.0 (see LICENSE).
 
 Third-party code: none.
 
+Third-party fonts:
+- Inter — Copyright 2016 The Inter Project Authors (https://github.com/rsms/inter), SIL Open Font License 1.1
+  (Packages/TonaliteKit/Sources/Export/Fonts/OFL.txt): Inter Display Regular and Bold 4.001, unchanged, with which a
+  timeline's titles are drawn (Export/TitleRenderer.swift), as your server draws them.
+
 Third-party data:
 - colour-science — Copyright 2013 Colour Developers (BSD-3-Clause, https://github.com/colour-science/colour): the CIE
   1931 2° colour-matching functions, the D65 illuminant and the CIE daylight basis functions S0, S1, S2 at 380–730 nm
@@ -34,12 +39,40 @@ Published methods implemented from their papers (no code copied):
   2005.
 - SplitMix64 pseudo-random generator: G. L. Steele Jr., D. Lea, C. H. Flood, "Fast Splittable Pseudorandom Number
   Generators", OOPSLA 2014.
+- Delta debugging (a failing run of changes cut down to the few that still fail;
+  Packages/TonaliteKit/Sources/TimelineFuzz/TimelineFuzzer.swift): A. Zeller, R. Hildebrandt, "Simplifying and
+  Isolating Failure-Inducing Input", IEEE Transactions on Software Engineering 28(2), 2002.
 - Planckian locus approximation: M. Krystek, "An algorithm to calculate correlated colour temperature", Color
   Research & Application 10(1), 1985; and, to read recipes saved before process 2, B. Kang, O. Moon, C. Hong, H. Lee,
   B. Cho, Y. Kim, "Design of Advanced Color Temperature Control System for HDTV Applications", Journal of the Korean
   Physical Society 41(6), 2002.
 - The Digital Negative (DNG) Specification 1.6 — Adobe: which DNGs hold linear data (PhotometricInterpretation,
   Compression) and their BaselineExposure (Packages/TonaliteKit/Sources/Decode/LinearDNG.swift).
+- The DNG files written (Packages/TonaliteKit/Sources/Still: MosaicDNG.swift, LinearDNG.swift, TIFF.swift) follow
+  the published specifications: Adobe, Digital Negative (DNG) Specification 1.7.1; Adobe, TIFF Revision 6.0;
+  ISO 12234-2 (TIFF/EP); CIPA DC-008-2019, Exif 2.32.
+- A merge's DNG (Packages/TonaliteKit/Sources/Still/FloatTiles.swift): IEEE 754 half floats; Adobe, Photoshop TIFF
+  Technical Note 3 (the floating-point predictor); RFC 1950 (zlib) and RFC 1951 (Deflate), with Apple's Compression
+  framework for Deflate itself. Its layout is Tonalité's own (tonality-editor, crates/raw/src/dng_write.rs).
+- The HDR merge and the focus stack (Packages/TonaliteKit/Sources/MultiFrame), translated from Tonalité's own
+  (tonality-editor, crates/merge), which was written from these papers: E. Rosten, T. Drummond, "Machine learning
+  for high-speed corner detection", ECCV 2006 (FAST); M. Calonder, V. Lepetit, C. Strecha, P. Fua, "BRIEF: Binary
+  Robust Independent Elementary Features", ECCV 2010; E. Rublee, V. Rabaud, K. Konolige, G. Bradski, "ORB: an
+  efficient alternative to SIFT or SURF", ICCV 2011 (the orientation by intensity centroid, the steered pattern);
+  D. G. Lowe, "Distinctive Image Features from Scale-Invariant Keypoints", IJCV 60(2), 2004 (the ratio test);
+  M. A. Fischler, R. C. Bolles, "Random Sample Consensus", Communications of the ACM 24(6), 1981; R. Hartley,
+  A. Zisserman, "Multiple View Geometry in Computer Vision", 2nd ed., 2004 (the normalised DLT); M. Brown,
+  D. G. Lowe, "Automatic Panoramic Image Stitching using Invariant Features", IJCV 74(1), 2007 (whether a match is
+  to be believed); B. D. Lucas, T. Kanade, "An Iterative Image Registration Technique with an Application to Stereo
+  Vision", IJCAI 1981; M. Granados, B. Ajdin, M. Wand, C. Theobalt, H.-P. Seidel, H. P. A. Lensch, "Optimal HDR
+  reconstruction with linear digital cameras", CVPR 2010; M. Granados, K. I. Kim, J. Tompkin, C. Theobalt,
+  "Automatic Noise Modeling for Ghost-free HDR Reconstruction", ACM ToG 32(6), 2013; S. W. Hasinoff, D. Sharlet,
+  R. Geiss, A. Adams, J. T. Barron, F. Kainz, J. Chen, M. Levoy, "Burst photography for high dynamic range and
+  low-light imaging on mobile cameras", ACM ToG 35(6), 2016 (a burst merged onto a reference frame: the idea, by
+  the HDR merge's own means); S. K. Nayar, Y. Nakagawa,
+  "Shape from Focus", IEEE PAMI 16(8), 1994; P. J. Burt, E. H. Adelson, "A Multiresolution Spline With Application
+  to Image Mosaics", ACM ToG 2(4), 1983; B. K. P. Horn, "Closed-form solution of absolute orientation using unit
+  quaternions", JOSA A 4(4), 1987.
 - Bradford chromatic adaptation: K. M. Lam, "Metamerism and Colour Constancy", PhD thesis, University of Bradford,
   1985.
 - OKLab: B. Ottosson, "A perceptual color space for image processing", 2020 (bottosson.github.io/posts/oklab).
@@ -60,6 +93,13 @@ Published methods implemented from their papers (no code copied):
 - CIE daylight and illuminant A: CIE 15, Colorimetry; Planck's law.
 - PCG hash (grain): M. Jarzynski, M. Olano, "Hash Functions for GPU Rendering", Journal of Computer Graphics Techniques
   9(3), 2020.
+- Maximum flow (a panorama's seams, Packages/TonaliteKit/Sources/Stitch/MaxFlow.swift): Y. Boykov, V. Kolmogorov,
+  "An Experimental Comparison of Min-Cut/Max-Flow Algorithms for Energy Minimization in Vision", IEEE Transactions on
+  Pattern Analysis and Machine Intelligence 26(9), 2004.
+- Seams cut around what differs (Stitch/Seams.swift): V. Kwatra, A. Schödl, I. Essa, G. Turk, A. Bobick, "Graphcut
+  Textures: Image and Video Synthesis Using Graph Cuts", ACM Transactions on Graphics 22(3) (SIGGRAPH), 2003.
+- Spherical linear interpolation of rotations (steadying by the phone's motion, Cut/MotionSteadying.swift):
+  K. Shoemake, "Animating Rotation with Quaternion Curves", SIGGRAPH 1985.
 
 Ported from Tonalité (tonality-editor, the owner's own Apache-2.0 work): its develop math (light and Highlights by
 region, base curve, tone pad, mixer, vibrance, colour grading, output; colour film's curves; black and white's spectral

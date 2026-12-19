@@ -31,6 +31,8 @@ extension Color {
     static let danger = Color(hex: 0xFF9DA2)
     /// Half done, not failed.
     static let warning = Color(hex: 0xF1C21B)
+    /// A clip chosen on the timeline, with the brackets that trim it (the owner, 2026-12-16: "its outline yellow").
+    static let trim = Color(hex: 0xF1C21B)
 
     init(hex: UInt32) {
         self.init(

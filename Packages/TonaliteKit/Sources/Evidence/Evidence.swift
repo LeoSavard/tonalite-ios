@@ -122,6 +122,7 @@ public enum EvidenceCatalog {
         r.vibrance = 20
         r.mixer.bands[0] = MixerBand(hue: 30, saturation: -20, luminance: 10)
         r.mixer.bands[5] = MixerBand(hue: -15, saturation: 40, luminance: -20)
+        r.primaries = Primaries(redHue: 30, greenSaturation: -40, blueHue: -20, blueSaturation: 25)
         r.grading.shadows = GradeWheel(hue: 220, saturation: 30, luminance: -10)
         r.grading.highlights = GradeWheel(hue: 45, saturation: 25, luminance: 5)
         return r
@@ -146,6 +147,18 @@ public enum EvidenceCatalog {
         name: "develop.developed-file-all-controls",
         count: 4096, seed: 0xDE7E_1012, inputScale: 1,
         reference: { Develop.apply($0, developDeveloped) },
+        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1)
+
+    /// An older edit's RAW mixer, after the tones in OKLab (`mixerScene` false, the web's `Mixer::scene` unset).
+    public static let developMixerAfterRAW: DevelopParameters = {
+        var r = developRecipe
+        r.mixerScene = false
+        return DevelopParameters(r, asShot: WhitePoint.d50, headroom: 1, isRAW: true)
+    }()
+    public static let developMixerAfter = EvidenceCase(
+        name: "develop.raw-mixer-after-tones",
+        count: 4096, seed: 0xDE7E_1013, inputScale: 8,
+        reference: { Develop.apply($0, developMixerAfterRAW) },
         outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1)
 
     /// Highlights by region (LocalMap.metal, then the develop kernel reading its map): the develop recipe with
@@ -177,6 +190,634 @@ public enum EvidenceCatalog {
         reference: { $0 },
         outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
         width: 2048, imageReference: region(width: 2048, count: 4096))
+
+    /// Texture and Clarity (LocalMap.metal's two bands, then the develop kernel reading both): the develop recipe
+    /// with Texture at 60 and Clarity at −40, on an image, Highlights below zero reading the same map. 64 × 64 reads
+    /// the map texel for texel; 2048 × 2 averages two pixels into each texel and reads between them.
+    public static let presenceRecipe: EditRecipe = {
+        var r = developRecipe
+        r.presence = Presence(texture: 60, clarity: -40)
+        return r
+    }()
+    public static let presenceRAW = DevelopParameters(presenceRecipe, asShot: WhitePoint.d50, headroom: 1, isRAW: true)
+    static func presence(width: Int, count: Int) -> @Sendable ([Float]) -> [SIMD3<Double>] {
+        { input in
+            let height = count / width
+            let map = LocalMap(rgb: input, width: width, height: height)
+            return (0..<count).map { i in
+                let at = LocalMap.position(x: i % width, y: i / width, width: width, height: height)
+                let model = map.model(at: at)
+                let detail = LocalMap.detail(triple(input, i), a: model.z, b: model.w)
+                return Develop.apply(triple(input, i), presenceRAW, detail: detail, local: model)
+            }
+        }
+    }
+    public static let developPresence = EvidenceCase(
+        name: "develop.texture-clarity-64x64",
+        count: 4096, seed: 0xDE7E_1017, inputScale: 8,
+        reference: { $0 },
+        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
+        width: 64, imageReference: presence(width: 64, count: 4096))
+    public static let developPresenceWide = EvidenceCase(
+        name: "develop.texture-clarity-2048x2",
+        count: 4096, seed: 0xDE7E_1018, inputScale: 8,
+        reference: { $0 },
+        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
+        width: 2048, imageReference: presence(width: 2048, count: 4096))
+
+    /// Dehaze (Haze.metal, with LocalMap.metal's guided passes, then the develop kernel reading the haze map and the
+    /// airlight): the develop recipe with Dehaze at 70 and Clarity at 20, on an image, so both maps are read at once.
+    public static let hazeRecipe: EditRecipe = {
+        var r = developRecipe
+        r.presence = Presence(clarity: 20, dehaze: 70)
+        return r
+    }()
+    public static let hazeRAW = DevelopParameters(hazeRecipe, asShot: WhitePoint.d50, headroom: 1, isRAW: true)
+    static func haze(width: Int, count: Int) -> @Sendable ([Float]) -> [SIMD3<Double>] {
+        { input in
+            let height = count / width
+            let map = LocalMap(rgb: input, width: width, height: height)
+            let haze = HazeMap(rgb: input, width: width, height: height, whiteBalance: hazeRAW.whiteBalance)
+            return (0..<count).map { i in
+                let at = LocalMap.position(x: i % width, y: i / width, width: width, height: height)
+                let model = map.model(at: at)
+                let detail = LocalMap.detail(triple(input, i), a: model.z, b: model.w)
+                return Develop.apply(
+                    triple(input, i), hazeRAW, detail: detail, local: model, haze: (haze.model(at: at), haze.air))
+            }
+        }
+    }
+    public static let developHaze = EvidenceCase(
+        name: "develop.dehaze-64x64",
+        count: 4096, seed: 0xDE7E_1019, inputScale: 8,
+        reference: { $0 },
+        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
+        width: 64, imageReference: haze(width: 64, count: 4096))
+    public static let developHazeWide = EvidenceCase(
+        name: "develop.dehaze-2048x2",
+        count: 4096, seed: 0xDE7E_1020, inputScale: 8,
+        reference: { $0 },
+        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
+        width: 2048, imageReference: haze(width: 2048, count: 4096))
+
+    /// Sharpening and noise (Detail.metal, DetailKernel): a lit scene with the noise of a camera on it, denoised,
+    /// sharpened, and both, against DetailFilter, each measuring the noise on the same picture. 128 × 128, one tile.
+    public static let detailDenoise = EvidenceCase(
+        name: "detail.denoise-128x128",
+        count: 16384, seed: 0xDE7E_1021, inputScale: 1,
+        reference: { $0 },
+        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
+        width: 128, imageReference: detail(Detail(denoiseLuminance: 60, denoiseChroma: 40), width: 128, count: 16384))
+    public static let detailSharpen = EvidenceCase(
+        name: "detail.sharpen-128x128",
+        count: 16384, seed: 0xDE7E_1022, inputScale: 1,
+        reference: { $0 },
+        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
+        width: 128, imageReference: detail(Detail(sharpenAmount: 70, sharpenRadius: 1.2), width: 128, count: 16384))
+    public static let detailBoth = EvidenceCase(
+        name: "detail.both-128x128",
+        count: 16384, seed: 0xDE7E_1023, inputScale: 1,
+        reference: { $0 },
+        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
+        width: 128, imageReference: detail(
+            Detail(sharpenAmount: 50, sharpenRadius: 0.8, denoiseLuminance: 40, denoiseChroma: 60), width: 128, count: 16384))
+
+    /// A detail case's picture from its random inputs: a ramp of light across the frame with a soft shape on it,
+    /// and on each channel the noise a camera would add, σ² = gain·level + read, so the noise model can be measured.
+    /// What the GPU receives and what the reference reads.
+    public static func detailScene(_ input: [Float], width: Int) -> [Float] {
+        let height = input.count / 3 / width
+        let (gain, read) = (0.004, 1e-5)
+        var out = input
+        for y in 0..<height {
+            for x in 0..<width {
+                let u = (Double(x) + 0.5) / Double(width), v = (Double(y) + 0.5) / Double(height)
+                let bump = exp(-((u - 0.5) * (u - 0.5) + (v - 0.5) * (v - 0.5)) / 0.02)
+                let level = 0.01 + 0.8 * u + 0.15 * bump
+                let sigma = (gain * level + read).squareRoot()
+                let i = 3 * (y * width + x)
+                for c in 0..<3 {
+                    // A uniform draw has variance 1/12: scaled by √12 it has the noise's.
+                    let tint = [1.0, 0.9, 0.8][c]
+                    out[i + c] = Float(max(level * tint + (Double(input[i + c]) - 0.5) * 3.4641016 * sigma, 0))
+                }
+            }
+        }
+        return out
+    }
+
+    static func detail(_ d: Detail, width: Int, count: Int) -> @Sendable ([Float]) -> [SIMD3<Double>] {
+        { input in
+            let height = count / width
+            let scene = detailScene(input, width: width)
+            let noise = DetailNoise(rgb: scene, width: width, height: height)
+            return DetailFilter.apply(rgb: scene, width: width, height: height, d, noise: noise)
+        }
+    }
+
+    /// Lens correction (Lens.metal, LensKernel): a 128 × 96 frame of random colour through a profile with barrel
+    /// distortion, lateral chromatic aberration and vignetting, against LensModel's remap; then a scene with a
+    /// purple fringe beside an edge, defringed, against DefringeFilter.
+    public static let lensRemap = EvidenceCase(
+        name: "lens.remap-128x96",
+        count: 12288, seed: 0xDE7E_1024, inputScale: 1,
+        reference: { $0 },
+        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
+        width: 128, imageReference: { input in
+            let p = lensParams(width: 128, height: 96)
+            return LensModel.remap(rgb: input, inWidth: 128, inHeight: 96, params: p, outWidth: 128, outHeight: 96)
+        })
+    public static let lensDefringe = EvidenceCase(
+        name: "lens.defringe-128x96",
+        count: 12288, seed: 0xDE7E_1025, inputScale: 1,
+        reference: { $0 },
+        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
+        width: 128, imageReference: { input in
+            DefringeFilter.apply(rgb: defringeScene(input, width: 128), width: 128, height: 96, lensDefringeSettings, longEdge: 4000)
+        })
+
+    /// The lens cases' profile: a ZV-1-like barrel pulled in by a tenth at the corner, red and blue a little
+    /// outside and inside green, two stops of falloff; its parameters for a frame.
+    public static let lensProfile = LensProfile(
+        id: "test", label: "test", center: SIMD2(0.48, 0.52),
+        distortion: LensCurve([SIMD2(0, 1), SIMD2(0.5, 0.97), SIMD2(1, 0.9)]),
+        caRed: LensCurve([SIMD2(0, 1), SIMD2(1, 1.004)]), caBlue: LensCurve([SIMD2(0, 1), SIMD2(1, 0.996)]),
+        vignetting: LensCurve([SIMD2(0, 1), SIMD2(1, 4)]))
+
+    public static func lensParams(width: Int, height: Int) -> LensModel.Params {
+        let e = LensModel.effective(lensProfile, Lens(), aspect: Double(width) / Double(height))
+        return LensModel.Params(e, center: lensProfile.center, frame: SIMD2(width, height))
+    }
+
+    public static let lensDefringeSettings = Defringe(purple: 80, green: 60)
+
+    /// A defringe case's picture: a bright patch on a dark field with a purple fringe along its left edge and a
+    /// green one along its right, a purple field far from any edge, and the random inputs as a faint grain.
+    public static func defringeScene(_ input: [Float], width: Int) -> [Float] {
+        let height = input.count / 3 / width
+        var out = input
+        for y in 0..<height {
+            for x in 0..<width {
+                var c: SIMD3<Float> = x >= 48 && x < 88 && y >= 20 && y < 76 ? SIMD3(0.6, 0.6, 0.6) : SIMD3(0.02, 0.02, 0.02)
+                if y >= 20 && y < 76 && x >= 45 && x < 48 { c = SIMD3(0.08, 0.02, 0.12) }
+                if y >= 20 && y < 76 && x >= 88 && x < 91 { c = SIMD3(0.03, 0.10, 0.03) }
+                if x < 16 { c = SIMD3(0.08, 0.02, 0.12) }
+                let i = 3 * (y * width + x)
+                for k in 0..<3 { out[i + k] = max(c[k] + (input[i + k] - 0.5) * 0.004, 0) }
+            }
+        }
+        return out
+    }
+
+    /// Retouch (Retouch.metal, RetouchKernel): a textured surface under light falling off across it, with a dark
+    /// blemish healed from a patch lit differently, another cloned, and a red pupil fixed, against RetouchFilter.
+    public static let retouch = EvidenceCase(
+        name: "retouch.spots-128x96",
+        count: 12288, seed: 0xDE7E_1026, inputScale: 1,
+        reference: { $0 },
+        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
+        width: 128, imageReference: { input in
+            RetouchFilter.apply(rgb: retouchScene(input, width: 128), width: 128, height: 96, spots: retouchSpots)
+        })
+
+    /// Mask layers (Masks.metal, MaskKernel, the develop kernel's layers): a linear gradient with a stroke erased
+    /// from it, an inverted radial one, and a colour range with uniformity, over a RAW scene of greys and skin tones,
+    /// against MaskRaster and Develop.apply.
+    public static let masks = EvidenceCase(
+        name: "masks.layers-128x96",
+        count: 12288, seed: 0x3A5C_1215, inputScale: 1,
+        reference: { $0 },
+        outputSpace: .rec2020, maxMeanDeltaE: 0.05, maxP99DeltaE: 0.3,
+        width: 128, imageReference: { masksImage($0, recipe: masksRecipe) })
+
+    /// A layer's edge (Masks.metal's `mask_edge_*`, MaskKernel's edge passes): the mask layers above with an edge
+    /// on each (a wide soft one, a narrow hard one shifted out, one shifted in), against MaskRaster with MaskEdge.
+    public static let masksEdge = EvidenceCase(
+        name: "masks.edge-128x96",
+        count: 12288, seed: 0x3A5C_1216, inputScale: 1,
+        reference: { $0 },
+        outputSpace: .rec2020, maxMeanDeltaE: 0.05, maxP99DeltaE: 0.3,
+        width: 128, imageReference: { masksImage($0, recipe: masksEdgeRecipe) })
+
+    public static let masksEdgeRecipe: EditRecipe = {
+        var r = masksRecipe
+        r.masks[0].edge = MaskEdge(width: 100, feather: 100, shift: 0)
+        r.masks[1].edge = MaskEdge(width: 40, feather: 10, shift: 60)
+        r.masks[2].edge = MaskEdge(width: 70, feather: 50, shift: -40)
+        return r
+    }()
+
+    static func masksImage(_ input: [Float], recipe: EditRecipe) -> [SIMD3<Double>] {
+        let scene = masksScene(input, width: 128)
+        let (w, h) = (128, 96)
+        let rasters = recipe.masks.map { layer in
+            MaskRaster.render(layer, width: w, height: h) { x, y in
+                let i = 3 * (y * w + x)
+                return masksRAW.whiteBalance * SIMD3(Double(scene[i]), Double(scene[i + 1]), Double(scene[i + 2]))
+            }
+        }
+        var out = [SIMD3<Double>](repeating: .zero, count: w * h)
+        for y in 0..<h {
+            for x in 0..<w {
+                let uv = SIMD2((Double(x) + 0.5) / Double(w), (Double(y) + 0.5) / Double(h))
+                let weights = rasters.map { MaskRaster.sample($0, width: w, height: h, at: uv) }
+                let i = 3 * (y * w + x)
+                out[y * w + x] = Develop.apply(
+                    SIMD3(Double(scene[i]), Double(scene[i + 1]), Double(scene[i + 2])), masksRAW,
+                    masks: masksLayers.mix(weights))
+            }
+        }
+        return out
+    }
+
+    public static let masksRecipe: EditRecipe = {
+        var r = EditRecipe()
+        r.exposure = 0.3
+        var a = MaskLayer.new(.linear)
+        a.exposure = -1
+        a.temperature = 30
+        a.strokes = [Stroke(erase: true, radius: 0.08, feather: 0.5, flow: 1, points: [[0.2, 0.25], [0.6, 0.3]])]
+        var b = MaskLayer.new(.radial)
+        b.invert = true
+        b.amount = 70
+        b.contrast = 40
+        b.saturation = -50
+        b.whites = -30
+        b.blacks = 25
+        var c = MaskLayer.new(.color)
+        c.exposure = 0.5
+        c.tint = -40
+        c.color?.uniformityHue = 60
+        c.color?.uniformitySaturation = 30
+        r.masks = [a, b, c]
+        return r
+    }()
+
+    public static let masksRAW = DevelopParameters(masksRecipe, asShot: WhitePoint.d50, headroom: 1, isRAW: true)
+    public static let masksLayers = MaskParameters(masksRecipe, global: masksRAW, asShot: WhitePoint.d50, headroom: 1, isRAW: true)
+
+    /// A layer's curve, colour mixer and Detail (Develop.metal's `curvesSample` and the bands a layer adds;
+    /// Detail.metal's `detail_strength`): a linear gradient with a curve (Highlights down, Shadows up, a point of its
+    /// own) and sharpness, and an inverted radial one with a mixer and noise reduction, over a global curve, mixer and
+    /// Detail; the scene with a camera's noise through the detail kernel with the layers' masks, then the develop,
+    /// against DetailFilter with `DetailStrength` and Develop.apply. A RAW, with the per-channel curves and the film
+    /// rendering on, so each place the curves are read is covered.
+    public static let masksTone = EvidenceCase(
+        name: "masks.tone-detail-128x96",
+        count: 12288, seed: 0x3A5C_1216, inputScale: 1,
+        reference: { $0 },
+        outputSpace: .rec2020, maxMeanDeltaE: 0.05, maxP99DeltaE: 0.3,
+        width: 128, imageReference: { input in
+            masksTone(input, recipe: masksToneRecipe, parameters: masksToneRAW, layers: masksToneLayers)
+        })
+    /// The same layers on a developed file: the mixer in OKLab after the tones, the curves on its own tones.
+    public static let masksToneFile = EvidenceCase(
+        name: "masks.tone-detail-file-128x96",
+        count: 12288, seed: 0x3A5C_1217, inputScale: 1,
+        reference: { $0 },
+        outputSpace: .rec2020, maxMeanDeltaE: 0.05, maxP99DeltaE: 0.3,
+        width: 128, imageReference: { input in
+            masksTone(input, recipe: masksToneFileRecipe, parameters: masksToneFileParameters, layers: masksToneFileLayers)
+        })
+
+    static func masksTone(_ input: [Float], recipe: EditRecipe, parameters: DevelopParameters, layers: MaskParameters) -> [SIMD3<Double>] {
+        let (w, h) = (128, 96)
+        let scene = masksToneScene(input, width: w)
+        let rasters = recipe.masks.map { MaskRaster.render($0, width: w, height: h) }
+        func weights(_ i: Int) -> [Double] {
+            let uv = SIMD2((Double(i % w) + 0.5) / Double(w), (Double(i / w) + 0.5) / Double(h))
+            return rasters.map { MaskRaster.sample($0, width: w, height: h, at: uv) }
+        }
+        let detailed = DetailFilter.apply(
+            rgb: scene, width: w, height: h, recipe.detail ?? Detail(), noise: DetailNoise(rgb: scene, width: w, height: h),
+            layers: DetailStrength.layers(recipe.masks), weights: weights)
+        return (0..<(w * h)).map { Develop.apply(detailed[$0], parameters, masks: layers.mix(weights($0))) }
+    }
+
+    public static let masksToneRecipe: EditRecipe = {
+        var r = EditRecipe()
+        r.exposure = 0.2
+        r.curve = [CurvePoint(0, 0), CurvePoint(0.4, 0.45), CurvePoint(1, 1)]
+        r.mixer.bands[1] = MixerBand(hue: 10, saturation: 20, luminance: 0)
+        r.perChannel = 30
+        r.film = Film(amount: 40, interlayer: 45)
+        r.detail = Detail(sharpenAmount: 30, sharpenRadius: 0.8, denoiseLuminance: 30, denoiseChroma: 40)
+        var a = MaskLayer.new(.linear)
+        a.gradient = .linear(from: [0.3, 0.2], to: [0.7, 0.8])
+        a.highlights = -60
+        a.shadows = 40
+        a.curve.append(CurvePoint(0.5, 0.56))
+        a.curve.sort { $0.x < $1.x }
+        a.sharpness = 60
+        a.noise = -80
+        var b = MaskLayer.new(.radial)
+        b.invert = true
+        b.amount = 80
+        b.mixer.bands[0] = MixerBand(hue: 40, saturation: -30, luminance: 20)
+        b.mixer.bands[1] = MixerBand(hue: -60, saturation: 50, luminance: -30)
+        b.mixer.bands[5] = MixerBand(hue: 30, saturation: 60, luminance: 10)
+        b.curve = [CurvePoint(0, 0.05), CurvePoint(1, 0.9)]
+        b.noise = 70
+        b.sharpness = -50
+        r.masks = [a, b]
+        return r
+    }()
+
+    public static let masksToneRAW = DevelopParameters(masksToneRecipe, asShot: WhitePoint.d50, headroom: 1, isRAW: true)
+    public static let masksToneLayers = MaskParameters(masksToneRecipe, global: masksToneRAW, asShot: WhitePoint.d50, headroom: 1, isRAW: true)
+
+    /// On a developed file: no global mixer and no global Detail, so the layers alone turn both on.
+    public static let masksToneFileRecipe: EditRecipe = {
+        var r = masksToneRecipe
+        r.mixer = Mixer()
+        r.film = nil
+        r.perChannel = 0
+        r.detail = nil
+        return r
+    }()
+
+    public static let masksToneFileParameters = DevelopParameters(masksToneFileRecipe, asShot: WhitePoint.d50, headroom: 1, isRAW: false)
+    public static let masksToneFileLayers = MaskParameters(
+        masksToneFileRecipe, global: masksToneFileParameters, asShot: WhitePoint.d50, headroom: 1, isRAW: false)
+
+    /// The tone case's picture: the masks case's bands of grey and colour under light falling from top to bottom, with
+    /// a camera's noise on each channel (σ² = gain·level + read), so the noise model can be measured.
+    public static func masksToneScene(_ input: [Float], width: Int) -> [Float] {
+        let height = input.count / 3 / width
+        let tones: [SIMD3<Double>] = [SIMD3(0.5, 0.5, 0.5), SIMD3(0.62, 0.38, 0.27), SIMD3(0.7, 0.33, 0.3),
+                                      SIMD3(0.45, 0.3, 0.22), SIMD3(0.2, 0.35, 0.6), SIMD3(0.3, 0.55, 0.25)]
+        let (gain, read) = (0.004, 1e-5)
+        var out = input
+        for y in 0..<height {
+            for x in 0..<width {
+                let light = 0.9 * exp2(-3 * Double(y) / Double(height))
+                let c = tones[x * tones.count / width] * light
+                let i = 3 * (y * width + x)
+                for k in 0..<3 {
+                    let sigma = (gain * c[k] + read).squareRoot()
+                    out[i + k] = Float(max(c[k] + (Double(input[i + k]) - 0.5) * 3.4641016 * sigma, 0))
+                }
+            }
+        }
+        return out
+    }
+
+    /// A layer on a model's mask (Masks.metal's kind 4, read through a linear filter from a mask of another size)
+    /// with a stroke painted over it, against MaskRaster and Develop.apply.
+    public static let masksModel = EvidenceCase(
+        name: "masks.model-128x96",
+        count: 12288, seed: 0x3A5C_1216, inputScale: 1,
+        reference: { $0 },
+        outputSpace: .rec2020, maxMeanDeltaE: 0.05, maxP99DeltaE: 0.3,
+        width: 128, imageReference: { input in
+            let scene = masksScene(input, width: 128)
+            let (w, h) = (128, 96)
+            let raster = MaskRaster.render(masksModelRecipe.masks[0], width: w, height: h, model: masksModelMask)
+            var out = [SIMD3<Double>](repeating: .zero, count: w * h)
+            for y in 0..<h {
+                for x in 0..<w {
+                    let uv = SIMD2((Double(x) + 0.5) / Double(w), (Double(y) + 0.5) / Double(h))
+                    let i = 3 * (y * w + x)
+                    out[y * w + x] = Develop.apply(
+                        SIMD3(Double(scene[i]), Double(scene[i + 1]), Double(scene[i + 2])), masksModelRAW,
+                        masks: masksModelLayers.mix([MaskRaster.sample(raster, width: w, height: h, at: uv)]))
+                }
+            }
+            return out
+        })
+
+    public static let masksModelRecipe: EditRecipe = {
+        var r = EditRecipe()
+        var subject = MaskLayer(mask: "subject")
+        subject.exposure = 0.7
+        subject.saturation = 30
+        subject.temperature = -20
+        subject.strokes = [Stroke(erase: false, radius: 0.05, feather: 0.3, flow: 0.6, points: [[0.1, 0.8], [0.4, 0.9]])]
+        r.masks = [subject]
+        return r
+    }()
+
+    /// The subject's mask: a soft blob, at 50 × 40 (the frame's masks are 128 × 96).
+    public static let masksModelMask: ModelMask = {
+        let (w, h) = (50, 40)
+        var v = [UInt8](repeating: 0, count: w * h)
+        for y in 0..<h {
+            for x in 0..<w {
+                let dx = (Double(x) + 0.5) / Double(w) - 0.55, dy = (Double(y) + 0.5) / Double(h) - 0.45
+                let r = (dx * dx / 0.06 + dy * dy / 0.1).squareRoot()
+                v[y * w + x] = UInt8((255 * min(max(1.6 - 1.5 * r, 0), 1)).rounded())
+            }
+        }
+        return ModelMask(width: w, height: h, values: v)
+    }()
+
+    public static let masksModelRAW = DevelopParameters(masksModelRecipe, asShot: WhitePoint.d50, headroom: 1, isRAW: true)
+    public static let masksModelLayers = MaskParameters(
+        masksModelRecipe, global: masksModelRAW, asShot: WhitePoint.d50, headroom: 1, isRAW: true, models: ["subject"])
+
+    /// A colour range kept to skin ("On skin", `ColorRange.within`; Masks.metal's kind 3 times the model's mask),
+    /// the skin mask at another size, with a stroke painted over it, against MaskRaster and Develop.apply.
+    public static let masksSkin = EvidenceCase(
+        name: "masks.color-skin-128x96",
+        count: 12288, seed: 0x3A5C_1218, inputScale: 1,
+        reference: { $0 },
+        outputSpace: .rec2020, maxMeanDeltaE: 0.05, maxP99DeltaE: 0.3,
+        width: 128, imageReference: { input in
+            let scene = masksScene(input, width: 128)
+            let (w, h) = (128, 96)
+            let colour = { (x: Int, y: Int) -> RGB in
+                let i = 3 * (y * w + x)
+                return masksSkinRAW.whiteBalance * SIMD3(Double(scene[i]), Double(scene[i + 1]), Double(scene[i + 2]))
+            }
+            let raster = MaskRaster.render(masksSkinRecipe.masks[0], width: w, height: h, colour: colour, model: masksModelMask)
+            var out = [SIMD3<Double>](repeating: .zero, count: w * h)
+            for y in 0..<h {
+                for x in 0..<w {
+                    let uv = SIMD2((Double(x) + 0.5) / Double(w), (Double(y) + 0.5) / Double(h))
+                    let i = 3 * (y * w + x)
+                    out[y * w + x] = Develop.apply(
+                        SIMD3(Double(scene[i]), Double(scene[i + 1]), Double(scene[i + 2])), masksSkinRAW,
+                        masks: masksSkinLayers.mix([MaskRaster.sample(raster, width: w, height: h, at: uv)]))
+                }
+            }
+            return out
+        })
+
+    public static let masksSkinRecipe: EditRecipe = {
+        var r = EditRecipe()
+        var c = MaskLayer.new(.color)
+        c.exposure = 0.6
+        c.tint = -30
+        c.color?.within = "skin"
+        c.color?.uniformityHue = 40
+        c.strokes = [Stroke(erase: false, radius: 0.05, feather: 0.3, flow: 0.7, points: [[0.1, 0.2], [0.25, 0.3]])]
+        r.masks = [c]
+        return r
+    }()
+
+    public static let masksSkinRAW = DevelopParameters(masksSkinRecipe, asShot: WhitePoint.d50, headroom: 1, isRAW: true)
+    public static let masksSkinLayers = MaskParameters(
+        masksSkinRecipe, global: masksSkinRAW, asShot: WhitePoint.d50, headroom: 1, isRAW: true, models: ["skin"])
+
+    /// A depth layer's band of distance (Masks.metal's kind 4 with a band, `MaskRange`): the photo's depth map as
+    /// its mask (`ModelMask(depth:)`, from a map of another size), the band given far end first, with a stroke erased
+    /// from it, against MaskRaster and Develop.apply.
+    public static let masksDepth = EvidenceCase(
+        name: "masks.depth-band-128x96",
+        count: 12288, seed: 0x3A5C_1217, inputScale: 1,
+        reference: { $0 },
+        outputSpace: .rec2020, maxMeanDeltaE: 0.05, maxP99DeltaE: 0.3,
+        width: 128, imageReference: { input in
+            let scene = masksScene(input, width: 128)
+            let (w, h) = (128, 96)
+            let raster = MaskRaster.render(masksDepthRecipe.masks[0], width: w, height: h, model: masksDepthMask)
+            var out = [SIMD3<Double>](repeating: .zero, count: w * h)
+            for y in 0..<h {
+                for x in 0..<w {
+                    let uv = SIMD2((Double(x) + 0.5) / Double(w), (Double(y) + 0.5) / Double(h))
+                    let i = 3 * (y * w + x)
+                    out[y * w + x] = Develop.apply(
+                        SIMD3(Double(scene[i]), Double(scene[i + 1]), Double(scene[i + 2])), masksDepthRAW,
+                        masks: masksDepthLayers.mix([MaskRaster.sample(raster, width: w, height: h, at: uv)]))
+                }
+            }
+            return out
+        })
+
+    public static let masksDepthRecipe: EditRecipe = {
+        var r = EditRecipe()
+        var depth = MaskLayer(mask: "depth")
+        depth.exposure = -0.8
+        depth.saturation = -40
+        depth.range = MaskRange(from: 70, to: 30, feather: 12)
+        depth.strokes = [Stroke(erase: true, radius: 0.06, feather: 0.4, flow: 1, points: [[0.3, 0.5], [0.6, 0.55]])]
+        r.masks = [depth]
+        return r
+    }()
+
+    /// Nearness rising down the frame with a near blob on the right, at 40 × 30.
+    public static let masksDepthMask: ModelMask = {
+        let (w, h) = (40, 30)
+        var v = [Float](repeating: 0, count: w * h)
+        for y in 0..<h {
+            for x in 0..<w {
+                let (u, t) = ((Double(x) + 0.5) / Double(w), (Double(y) + 0.5) / Double(h))
+                let blob = max(0, 1 - ((u - 0.75) * (u - 0.75) + (t - 0.4) * (t - 0.4)) / 0.03)
+                v[y * w + x] = Float(min(1, t * 0.8 + blob * 0.6))
+            }
+        }
+        return ModelMask(depth: DepthMap(width: w, height: h, nearness: v))
+    }()
+
+    public static let masksDepthRAW = DevelopParameters(masksDepthRecipe, asShot: WhitePoint.d50, headroom: 1, isRAW: true)
+    public static let masksDepthLayers = MaskParameters(
+        masksDepthRecipe, global: masksDepthRAW, asShot: WhitePoint.d50, headroom: 1, isRAW: true, models: ["depth"])
+
+    /// Mask layers through the lens correction (Masks.metal's lens part, after Lens.metal's remap): the scene
+    /// corrected by the lens cases' profile, then developed under a steep gradient and a brush stroke at the frame's
+    /// edges, a layer on a model's mask, and a colour range with a stroke painted on it. The gradient, the strokes
+    /// and the model's mask are placed on the picture before the lens and must land where the lens takes it; the
+    /// colour range is judged on the corrected frame. Against LensModel.remap, MaskRaster (with the lens) and
+    /// Develop.apply. Masks left where they were drawn are off by several pixels at the corners here, and fail.
+    public static let masksLens = EvidenceCase(
+        name: "masks.lens-128x96",
+        count: 12288, seed: 0x3A5C_1217, inputScale: 1,
+        reference: { $0 },
+        outputSpace: .rec2020, maxMeanDeltaE: 0.05, maxP99DeltaE: 0.3,
+        width: 128, imageReference: { input in
+            let (w, h) = (128, 96)
+            let corrected = LensModel.remap(
+                rgb: masksScene(input, width: w), inWidth: w, inHeight: h, params: lensParams(width: w, height: h),
+                outWidth: w, outHeight: h)
+            let lens = masksLensParams(width: w, height: h)
+            let rasters = masksLensRecipe.masks.map { layer in
+                MaskRaster.render(
+                    layer, width: w, height: h, colour: { x, y in masksLensRAW.whiteBalance * corrected[y * w + x] },
+                    model: layer.mask == "subject" ? masksModelMask : nil, lens: lens)
+            }
+            var out = [SIMD3<Double>](repeating: .zero, count: w * h)
+            for y in 0..<h {
+                for x in 0..<w {
+                    let uv = SIMD2((Double(x) + 0.5) / Double(w), (Double(y) + 0.5) / Double(h))
+                    let weights = rasters.map { MaskRaster.sample($0, width: w, height: h, at: uv) }
+                    out[y * w + x] = Develop.apply(corrected[y * w + x], masksLensRAW, masks: masksLensLayers.mix(weights))
+                }
+            }
+            return out
+        })
+
+    public static let masksLensRecipe: EditRecipe = {
+        var r = EditRecipe()
+        var edge = MaskLayer.new(.linear)
+        edge.gradient = .linear(from: [0.08, 0.5], to: [0.2, 0.4])
+        edge.exposure = -1.5
+        edge.strokes = [Stroke(erase: false, radius: 0.04, feather: 0.4, flow: 1, points: [[0.7, 0.06], [0.95, 0.1], [0.93, 0.4]])]
+        var subject = MaskLayer(mask: "subject")
+        subject.exposure = 0.7
+        subject.saturation = 30
+        subject.strokes = [Stroke(erase: true, radius: 0.05, feather: 0.3, flow: 1, points: [[0.5, 0.3], [0.7, 0.5]])]
+        var colour = MaskLayer.new(.color)
+        colour.exposure = 0.5
+        colour.tint = -40
+        colour.strokes = [Stroke(erase: false, radius: 0.05, feather: 0.5, flow: 0.8, points: [[0.05, 0.92], [0.3, 0.95]])]
+        r.masks = [edge, subject, colour]
+        return r
+    }()
+
+    public static let masksLensRAW = DevelopParameters(masksLensRecipe, asShot: WhitePoint.d50, headroom: 1, isRAW: true)
+    public static let masksLensLayers = MaskParameters(
+        masksLensRecipe, global: masksLensRAW, asShot: WhitePoint.d50, headroom: 1, isRAW: true, models: ["subject"])
+
+    /// The lens cases' correction as a frame's masks take it.
+    public static func masksLensParams(width: Int, height: Int) -> LensModel.Params? {
+        MaskRaster.lens(
+            LensModel.effective(lensProfile, Lens(), aspect: Double(width) / Double(height)), center: lensProfile.center,
+            frameWidth: width, frameHeight: height)
+    }
+
+    /// The masks case's picture: light falling from top to bottom over bands of grey and skin tones (some a little
+    /// red, for the uniformity), and the random inputs as a faint grain.
+    public static func masksScene(_ input: [Float], width: Int) -> [Float] {
+        let height = input.count / 3 / width
+        let tones: [SIMD3<Double>] = [SIMD3(0.5, 0.5, 0.5), SIMD3(0.62, 0.38, 0.27), SIMD3(0.7, 0.33, 0.3),
+                                      SIMD3(0.45, 0.3, 0.22), SIMD3(0.2, 0.35, 0.6), SIMD3(0.55, 0.42, 0.33)]
+        var out = input
+        for y in 0..<height {
+            for x in 0..<width {
+                let light = 0.6 * exp2(-3 * Double(y) / Double(height))
+                let c = tones[x * tones.count / width] * light
+                let i = 3 * (y * width + x)
+                for k in 0..<3 { out[i + k] = Float(max(c[k] + (Double(input[i + k]) - 0.5) * 0.004, 0)) }
+            }
+        }
+        return out
+    }
+
+    public static let retouchSpots = [
+        PixelSpot(kind: .heal, at: SIMD2(40, 48), from: SIMD2(88, 48), radius: 10, feather: 0, opacity: 1),
+        PixelSpot(kind: .clone, at: SIMD2(40, 80), from: SIMD2(70, 80), radius: 6, feather: 0.5, opacity: 0.8),
+        PixelSpot(kind: .redEye, at: SIMD2(110, 20), from: SIMD2(110, 20), radius: 6, feather: 0, opacity: 1),
+    ]
+
+    /// The retouch case's picture: a texture under light falling off to the right, a dark blemish where the heal
+    /// and the clone sit, a red pupil top right, and the random inputs as a faint grain.
+    public static func retouchScene(_ input: [Float], width: Int) -> [Float] {
+        let height = input.count / 3 / width
+        var out = input
+        for y in 0..<height {
+            for x in 0..<width {
+                let texture = 1 + 0.15 * (Double((x * 7 + y * 13) % 11) / 11 - 0.5)
+                let light = 0.4 * exp2(-Double(x) / 120)
+                var v = light * texture
+                if hypot(Double(x) - 40, Double(y) - 48) < 6 || hypot(Double(x) - 40, Double(y) - 80) < 4 { v *= 0.2 }
+                var c = SIMD3(v * 1.1, v, v * 0.9)
+                if hypot(Double(x) - 110, Double(y) - 20) < 5 { c = SIMD3(0.5, 0.12, 0.1) }
+                let i = 3 * (y * width + x)
+                for k in 0..<3 { out[i + k] = Float(max(c[k] + (Double(input[i + k]) - 0.5) * 0.004, 0)) }
+            }
+        }
+        return out
+    }
 
     /// The sky's edge (SkyMatte.metal, with LocalMap.metal's window means): a matte for the image refined against
     /// it, then the image darkened by two stops where the matte says sky, as the owner judged it, so that what is
@@ -280,6 +921,122 @@ public enum EvidenceCatalog {
         reference: { $0 },
         outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
         width: 64, imageReference: mono(developMonoFile, width: 64, count: 4096))
+    /// Colour film with a grain per dye layer (Tonalité's `grain_apply_layers`), placed on the frame as the mono
+    /// cases': each channel flickering by its own noise and its own density.
+    public static let filmGrainRecipe: EditRecipe = {
+        var r = developRecipe
+        r.film = Film(amount: 70, interlayer: 45)
+        var g = Grain(amount: 70, size: 30)
+        g.layered = true
+        r.grain = g
+        return r
+    }()
+    public static let developFilmGrainRAW = DevelopParameters(
+        filmGrainRecipe, asShot: WhitePoint.d50, headroom: 1, isRAW: true)
+    public static let developFilmGrain = EvidenceCase(
+        name: "develop.raw-sdr-film-dye-grain-64x64",
+        count: 4096, seed: 0xDE7E_6A1E, inputScale: 8,
+        reference: { $0 },
+        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
+        width: 64, imageReference: mono(developFilmGrainRAW, width: 64, count: 4096))
+
+    /// The synthetic stock Tonalité's tests and parity case use (tonality-editor,
+    /// crates/color/testdata/synthetic-stock.json, the same numbers): made for the purpose, named so nobody takes it
+    /// for a product.
+    public static let syntheticStock = Data(#"""
+    {
+     "format": "tonality-stock",
+     "version": 1,
+     "id": "tonality-synthetic",
+     "name": "Synthetic test stock (not a product)",
+     "maker": "Tonalité's tests",
+     "sheet": {"title": "Made for Tonalité's tests: no datasheet, no product", "date": "2026-11"},
+     "blackAndWhite": {
+      "sensitivity": {"graph": "made up", "unit": "relative", "covers": [350, 750], "values": [
+       0.5443, 0.6495, 0.7629, 0.873, 0.9659, 1.0281, 1.05, 1.0282, 0.9662, 0.8741, 0.7658, 0.6566,
+       0.5608, 0.4903, 0.4548, 0.4611, 0.513, 0.6088, 0.7392, 0.8852, 1.0204, 1.1163, 1.1507, 1.115,
+       1.017, 0.8779, 0.7246, 0.5811, 0.3474, 0.1884, 0.0799, 0.0, 0.0, 0.0, 0.0, 0.0]},
+      "curve": {"graph": "made up", "developer": "none", "development": "none", "exposure": "lux-seconds", "points": [
+       [-4.0, 0.2013], [-3.9, 0.2018], [-3.8, 0.2025], [-3.7, 0.2035], [-3.6, 0.2049], [-3.5, 0.2068],
+       [-3.4, 0.2095], [-3.3, 0.2131], [-3.2, 0.218], [-3.1, 0.2248], [-3.0, 0.2337], [-2.9, 0.2456],
+       [-2.8, 0.2611], [-2.7, 0.2808], [-2.6, 0.3054], [-2.5, 0.3352], [-2.4, 0.3704], [-2.3, 0.4108],
+       [-2.2, 0.4561], [-2.1, 0.5056], [-2.0, 0.5587], [-1.9, 0.6147], [-1.8, 0.673], [-1.7, 0.7331],
+       [-1.6, 0.7945], [-1.5, 0.8568], [-1.4, 0.9199], [-1.3, 0.9835], [-1.2, 1.0475], [-1.1, 1.1118],
+       [-1.0, 1.1762], [-0.9, 1.2408], [-0.8, 1.3054], [-0.7, 1.3701], [-0.6, 1.4346], [-0.5, 1.4991],
+       [-0.4, 1.5633], [-0.3, 1.6271], [-0.2, 1.6901], [-0.1, 1.7522], [0.0, 1.8128], [0.1, 1.8715],
+       [0.2, 1.928], [0.3, 1.982], [0.4, 2.0338], [0.5, 2.0837], [0.6, 2.1321], [0.7, 2.1794],
+       [0.8, 2.2261], [0.9, 2.2723], [1.0, 2.3183], [1.1, 2.3641], [1.2, 2.4097]]},
+      "iso": 400},
+     "notes": "Made from D = fog + G·(w·sp((E − e0)/w) − c·v·sp((E − e1)/v)) with fog 0.2, G 0.65, e0 −2.5, w 0.3, e1 0.2, v 0.2, c 0.3, sampled every 0.1 log E; the sensitivity is two Gaussian bumps on a floor, gone past 690 nm. It describes no film."
+    }
+    """#.utf8)
+    /// What the renderer takes from it (`StockFile.model`): its sensitivity, and the curve fitted to its points.
+    public static let stockModel: StockModel = {
+        guard let model = try? StockFile.parsed(syntheticStock).model else { fatalError("the synthetic stock reads") }
+        return model
+    }()
+    /// A stock from its file, on the develop recipe, at SDR, as the mono cases' tile: the synthetic stock's
+    /// sensitivity behind a yellow filter, grain, then its curve, and the print's black on its fog (Tonalité's parity
+    /// case `stock-synthetic`).
+    public static let stockRecipe: EditRecipe = {
+        var r = developRecipe
+        r.monochrome = Monochrome(film: stockModel.id, filter: "yellow")
+        r.grain = Grain(amount: 60, size: 30)
+        return r
+    }()
+    public static let developStockRAW = DevelopParameters(
+        stockRecipe, asShot: WhitePoint.d50, headroom: 1, isRAW: true, stock: stockModel)
+    public static let developStock = EvidenceCase(
+        name: "develop.raw-sdr-stock-64x64",
+        count: 4096, seed: 0xDE7E_105B, inputScale: 8,
+        reference: { $0 },
+        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
+        width: 64, imageReference: mono(developStockRAW, width: 64, count: 4096))
+
+    /// A stock under mask layers that move Blacks and Whites (`tone_params` on `layer_edit` in Tonalité's
+    /// crates/color/src/params/pack.rs; `mask_add` in shaders/develop/masks.wgsl): with a stock the toe's steepness
+    /// follows the range the print's black leaves, so a layer has its own, summed under its mask with its points and
+    /// pivot. A linear gradient with Blacks −40 and Whites +30, and an inverted radial one the other way, on the
+    /// stock's recipe; the scene is mostly below middle grey, where the toe is.
+    public static let stockMaskRecipe: EditRecipe = {
+        var r = stockRecipe
+        var a = MaskLayer.new(.linear)
+        a.gradient = .linear(from: [0.2, 0.1], to: [0.8, 0.9])
+        a.blacks = -40
+        a.whites = 30
+        var b = MaskLayer.new(.radial)
+        b.invert = true
+        b.amount = 70
+        b.blacks = 25
+        b.whites = -50
+        r.masks = [a, b]
+        return r
+    }()
+    public static let stockMaskRAW = DevelopParameters(
+        stockMaskRecipe, asShot: WhitePoint.d50, headroom: 1, isRAW: true, stock: stockModel)
+    public static let stockMaskLayers = MaskParameters(
+        stockMaskRecipe, global: stockMaskRAW, asShot: WhitePoint.d50, headroom: 1, isRAW: true)
+    /// The case's picture: each channel from eight stops under middle grey to two over, evenly in stops.
+    public static func stockMaskScene(_ input: [Float]) -> [Float] {
+        input.map { Float(0.18 * exp2(-8 + 10 * Double($0))) }
+    }
+    public static let developStockMask = EvidenceCase(
+        name: "develop.stock-mask-tones-64x64",
+        count: 4096, seed: 0xDE7E_105C, inputScale: 1,
+        reference: { $0 },
+        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
+        width: 64, imageReference: { input in
+            let (w, h) = (64, 64)
+            let scene = stockMaskScene(input)
+            let rasters = stockMaskRecipe.masks.map { MaskRaster.render($0, width: w, height: h) }
+            return (0..<(w * h)).map { i in
+                let uv = SIMD2((Double(i % w) + 0.5) / Double(w), (Double(i / w) + 0.5) / Double(h))
+                let weights = rasters.map { MaskRaster.sample($0, width: w, height: h, at: uv) }
+                let place = FramePlace(
+                    x: monoOrigin.x + Int32(i % w), y: monoOrigin.y + Int32(i / w), longEdge: monoFrame)
+                return Develop.apply(triple(scene, i), stockMaskRAW, at: place, masks: stockMaskLayers.mix(weights))
+            }
+        })
 
     /// A developer's adjacency (the density map's kernels, then the develop kernel reading the map): black and white
     /// with the compensating developer, on an image, at SDR. 64 × 64 is its own map, blurred over half a texel;
@@ -315,9 +1072,209 @@ public enum EvidenceCatalog {
         outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
         width: 4096, imageReference: adjacency(width: 4096, count: 4096))
 
+    /// Colour film's halation (the density map's kernels holding the red layer's exposure, then the develop kernel
+    /// reading it): film rendering with halation at 100 on an image, at SDR, with Vibrance so the map's scene look
+    /// counts. 64 × 64 is its own map, blurred over the least; 4096 × 1 averages four pixels into each texel, blurred
+    /// over three and a half.
+    public static let halationRecipe: EditRecipe = {
+        var r = developRecipe
+        r.film = Film(amount: 80, interlayer: 45, halation: 100)
+        r.vibrance = 30
+        return r
+    }()
+    public static let developHalationRAW = DevelopParameters(
+        halationRecipe, asShot: WhitePoint.d50, headroom: 1, isRAW: true)
+    static func halation(width: Int, count: Int) -> @Sendable ([Float]) -> [SIMD3<Double>] {
+        { input in
+            let p = developHalationRAW
+            let map = DensityMap(rgb: input, width: width, height: count / width, parameters: p)
+            return (0..<count).map { i in
+                Develop.apply(triple(input, i), p, around: map.around(x: i % width, y: i / width))
+            }
+        }
+    }
+    public static let developHalation = EvidenceCase(
+        name: "develop.raw-sdr-halation-64x64",
+        count: 4096, seed: 0xDE7E_4A10, inputScale: 8,
+        reference: { $0 },
+        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
+        width: 64, imageReference: halation(width: 64, count: 4096))
+    public static let developHalationWide = EvidenceCase(
+        name: "develop.raw-sdr-halation-4096x1",
+        count: 4096, seed: 0xDE7E_4A11, inputScale: 8,
+        reference: { $0 },
+        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
+        width: 4096, imageReference: halation(width: 4096, count: 4096))
+
+    // MARK: Depth
+
+    /// Lens blur and haze by distance (Depth.metal, DepthKernel) over a whole frame: the airlight read from the
+    /// scene over the farthest of a 32 × 24 depth map, the map refined to the scene's edges through the lens cases'
+    /// correction (taps 4 pixels apart), then haze added and a blur focused on the nearest, against Develop's
+    /// `DepthMap.airlight`, `DepthRefine.refine` and `DepthEffects.apply`.
+    public static let depthWhole = EvidenceCase(
+        name: "depth.refine-haze-blur-128x96",
+        count: 12288, seed: 0xD397_0001, inputScale: 1,
+        reference: { $0 },
+        outputSpace: .rec2020, maxMeanDeltaE: 0.05, maxP99DeltaE: 0.3,
+        width: 128, imageReference: { input in
+            let (w, h) = (128, 96)
+            let scene = depthScene(input, width: w)
+            let map = depthMap(width: 32, height: 24)
+            let refined = DepthRefine.refine(
+                map, photo: scene, photoWidth: w, photoHeight: h, width: w, height: h,
+                lens: masksLensParams(width: w, height: h), lensFrame: SIMD2(Double(w), Double(h)))
+            let params = DepthParams(
+                depthWholeRecipe, airlight: map.airlight(rgb: scene, width: w, height: h), frame: SIMD2(w, h))!
+            return DepthEffects.apply(rgb: scene, width: w, height: h, depth: refined, params)
+        })
+
+    public static let depthWholeRecipe: EditRecipe = {
+        var r = EditRecipe()
+        r.lensBlur = LensBlur(amount: 100, focus: 100, range: 10)
+        r.haze = 60
+        return r
+    }()
+
+    /// The same passes over a part of a larger frame, as the loupe's tile runs them: 128 × 96 at (448, 336) in a
+    /// frame of 1024 × 768, whose 64 × 48 map is read as it is; a blur 25.6 pixels wide gathered at half size,
+    /// focused on the ground behind the subject, which spreads over it, and haze taken away in full, down to the
+    /// floor of its transmittance.
+    public static let depthTile = EvidenceCase(
+        name: "depth.blur-tile-128x96",
+        count: 12288, seed: 0xD397_0002, inputScale: 1,
+        reference: { $0 },
+        outputSpace: .rec2020, maxMeanDeltaE: 0.05, maxP99DeltaE: 0.3,
+        width: 128, imageReference: { input in
+            DepthEffects.apply(
+                rgb: depthScene(input, width: 128), width: 128, height: 96, depth: depthMap(width: 64, height: 48),
+                depthTileParams)
+        })
+
+    public static let depthTileRecipe: EditRecipe = {
+        var r = EditRecipe()
+        r.lensBlur = LensBlur(amount: 100, focus: 30, range: 10)
+        r.haze = -100
+        return r
+    }()
+
+    /// The same part of the frame with the focus on the subject and no haze: the ground behind it is blurred up to
+    /// 17 pixels wide, its bright points into discs, and none of that may come over the sharp subject (a farther
+    /// sample reaches only as far as the texel's own disc).
+    public static let depthFocus = EvidenceCase(
+        name: "depth.focus-tile-128x96",
+        count: 12288, seed: 0xD397_0003, inputScale: 1,
+        reference: { $0 },
+        outputSpace: .rec2020, maxMeanDeltaE: 0.05, maxP99DeltaE: 0.3,
+        width: 128, imageReference: { input in
+            DepthEffects.apply(
+                rgb: depthScene(input, width: 128), width: 128, height: 96, depth: depthMap(width: 64, height: 48),
+                depthFocusParams)
+        })
+    public static let depthFocusParams = DepthParams(
+        lensBlur: LensBlur(amount: 100, focus: 100, range: 10), haze: 0, airlight: .zero, frame: depthTileFrame,
+        offset: depthTileOffset)!
+    public static let depthTileFrame = SIMD2(1024, 768)
+    public static let depthTileOffset = SIMD2(448.0, 336.0)
+    public static let depthTileParams = DepthParams(
+        depthTileRecipe, airlight: SIMD3(0.05, 0.06, 0.08), frame: depthTileFrame, offset: depthTileOffset)!
+
+    /// The depth cases' map: the ground falling from mid-distance at the top, where the scene is lit, to far at the
+    /// bottom; right of the
+    /// scene's edge a wall farther away, its step smeared as a stretched map's is (the refinement puts it back on the
+    /// edge); a near post down the left side, where a lens correction moves the picture by pixels; and a near subject,
+    /// an ellipse a tenth of the frame across at its middle, its edge soft.
+    public static func depthMap(width: Int, height: Int) -> DepthMap {
+        var n = [Float](repeating: 0, count: width * height)
+        for y in 0..<height {
+            for x in 0..<width {
+                let u = (Double(x) + 0.5) / Double(width), v = (Double(y) + 0.5) / Double(height)
+                let d = (((u - 0.5) / 0.05) * ((u - 0.5) / 0.05) + ((v - 0.52) / 0.06) * ((v - 0.52) / 0.06)).squareRoot()
+                let subject = min(max((1 - d) * 4 + 0.5, 0), 1)
+                let wall = min(max((u - 0.5625) / 0.06 + 0.5, 0), 1)
+                let post = min(max((0.1 - u) / 0.03 + 0.5, 0), 1)
+                let ground = 0.6 * (1 - v) * (1 - 0.7 * wall)
+                let far = ground + (0.9 - ground) * post
+                n[y * width + x] = Float(far + (1 - far) * subject)
+            }
+        }
+        return DepthMap(width: width, height: height, nearness: n)
+    }
+
+    /// The depth cases' picture: the masks case's bands under falling light, with an edge down the frame a little
+    /// right of its middle (darker to its right), a bright point every sixteen pixels each way, which a lens blur
+    /// spreads into discs, and a fine checker over the lower right.
+    public static func depthScene(_ input: [Float], width: Int) -> [Float] {
+        let height = input.count / 3 / width
+        var out = masksScene(input, width: width)
+        for y in 0..<height {
+            for x in 0..<width {
+                let i = 3 * (y * width + x)
+                var gain: Float = x > width * 9 / 16 ? 0.35 : 1
+                if x > width * 5 / 8, y > height / 2, (x + y) % 2 == 0 { gain *= 1.3 }
+                if x % 16 == 8, y % 16 == 8 { gain = 12 }
+                for k in 0..<3 { out[i + k] *= gain }
+            }
+        }
+        return out
+    }
+
+    /// Focus peaking's measure (Focus.metal, FocusKernel): a 128 × 96 scene with a soft ramp, a hard edge, fine
+    /// texture, a blurred disc and a little noise, measured in tiles of 32 pixels with their reach, against
+    /// FocusMeasure.energy over the whole scene; then the same pooled to 50 × 37, where each of the mask's pixels
+    /// covers about two and a half of the scene's, against FocusMeasure.maxPooled. Greys: the measure on each channel.
+    public static let focusEnergy = EvidenceCase(
+        name: "focus.energy-128x96",
+        count: 12288, seed: 0xF0C5_1216, inputScale: 1,
+        reference: { $0 },
+        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
+        width: 128, imageReference: { input in
+            FocusMeasure.energy(rgb: focusScene(input), width: 128, height: 96).map { SIMD3(repeating: Double($0)) }
+        })
+    public static let focusPooled = EvidenceCase(
+        name: "focus.pooled-50x37",
+        count: 1850, seed: 0xF0C5_1217, inputScale: 1,
+        reference: { $0 },
+        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
+        width: 50, imageReference: { input in
+            let energy = FocusMeasure.energy(rgb: focusScene(input), width: 128, height: 96)
+            return FocusMeasure.maxPooled(energy, width: 128, height: 96, toWidth: 50, toHeight: 37).map { SIMD3(repeating: Double($0)) }
+        })
+
+    /// The focus cases' picture, 128 × 96 whatever the number of inputs (they come round again): a ramp across the
+    /// left third, a hard edge and a two-pixel texture in the middle, a blurred disc on the right, and the random
+    /// inputs as a faint grain. What the GPU receives and what the reference reads.
+    public static func focusScene(_ input: [Float]) -> [Float] {
+        let (width, height) = (128, 96)
+        var out = [Float](repeating: 0, count: width * height * 3)
+        for y in 0..<height {
+            for x in 0..<width {
+                var level: Double
+                if x < 42 {
+                    level = 0.1 + 0.6 * Double(x) / 42
+                } else if x < 86 {
+                    level = x < 60 ? 0.15 : 0.75
+                    if y >= 48, (x / 2 + y / 2) % 2 == 0 { level *= 0.7 }
+                } else {
+                    let d = (Double(x) - 107) * (Double(x) - 107) + (Double(y) - 48) * (Double(y) - 48)
+                    level = 0.2 + 0.6 * exp(-d / 200)
+                }
+                let i = 3 * (y * width + x)
+                for c in 0..<3 {
+                    let grain = (Double(input[(i + c) % input.count]) - 0.5) * 0.01
+                    out[i + c] = Float(max(level * [1.0, 0.95, 0.85][c] + grain, 0))
+                }
+            }
+        }
+        return out
+    }
+
     public static let all: [EvidenceCase] = [
-        rec2020ToDisplayP3, present, decodeSRGB, develop, developHDR, developFile, developRegion, developRegionWide,
-        skyEdge, skyEdgeWide, developFilm, developMono, developMonoDeveloped, developAdjacency, developAdjacencyWide,
+        rec2020ToDisplayP3, present, decodeSRGB, develop, developHDR, developFile, developMixerAfter, developRegion, developRegionWide,
+        skyEdge, skyEdgeWide, developFilm, developMono, developMonoDeveloped, developStock, developStockMask, developAdjacency,
+        developAdjacencyWide, developHalation, developHalationWide, developFilmGrain,
+        detailDenoise, detailSharpen, detailBoth, lensRemap, lensDefringe, retouch, masks, masksEdge, masksModel, masksDepth, masksSkin, masksLens,
+        masksTone, masksToneFile, depthWhole, depthTile, depthFocus, focusEnergy, focusPooled,
     ]
 
     public static func named(_ name: String) -> EvidenceCase? { all.first { $0.name == name } }

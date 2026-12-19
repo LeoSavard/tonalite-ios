@@ -164,7 +164,7 @@ extension RenderTests {
 }
 
 /// Writes 8-bit sRGB RGBA pixels as a PNG in the temporary directory.
-private func writePNG(_ bytes: [UInt8], width: Int, height: Int) throws -> URL {
+func writePNG(_ bytes: [UInt8], width: Int, height: Int) throws -> URL {
     let url = FileManager.default.temporaryDirectory.appendingPathComponent("decode-\(UUID()).png")
     guard let provider = CGDataProvider(data: Data(bytes) as CFData),
           let image = CGImage(

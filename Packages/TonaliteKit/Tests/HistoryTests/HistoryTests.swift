@@ -111,11 +111,27 @@ struct HistoryTests {
     @Test("Summaries name what a step changed")
     func summary() {
         #expect(Setting.summary(from: EditRecipe(), to: recipe(exposure: 0.3, whites: -12)) == "Exposure +0.30 EV · Whites −12")
+        var presence = EditRecipe()
+        presence.presence = Presence(clarity: 25, dehaze: -5)
+        #expect(Setting.summary(from: EditRecipe(), to: presence) == "Clarity +25 · Dehaze −5")
         var many = recipe(exposure: 1, whites: 1)
         many.contrast = 5
         many.saturation = 10
         #expect(Setting.summary(from: EditRecipe(), to: many) == "Exposure +1.00 EV · Contrast +5 · Whites +1 · 1 more")
         #expect(Setting.summary(from: many, to: many) == "No changes")
+        var primaries = EditRecipe()
+        primaries.primaries = Primaries(redHue: 12, blueSaturation: -30)
+        #expect(Setting.summary(from: EditRecipe(), to: primaries) == "Red hue +12 · Blue strength −30")
+        // Lens blur and haze by distance, in the web's words (edit-view.ts `describeChanges`).
+        var blurred = EditRecipe()
+        blurred.lensBlur = LensBlur(amount: 40, focus: 100, range: 10)
+        #expect(Setting.summary(from: EditRecipe(), to: blurred) == "Lens blur 40")
+        #expect(Setting.summary(from: blurred, to: EditRecipe()) == "No lens blur")
+        var refocused = blurred
+        refocused.lensBlur = LensBlur(amount: 60, focus: 35, range: 20)
+        refocused.haze = -25
+        #expect(Setting.summary(from: blurred, to: refocused, limit: 4) == "Lens blur 60 · Focus distance 35 · Depth of field 20 · Haze −25")
+        #expect(Setting.changed(from: blurred, to: refocused) == ["lensBlur", "lensBlur.focus", "lensBlur.range", "haze"])
         var off = EditRecipe()
         off.cameraToneMap = false
         #expect(Setting.summary(from: EditRecipe(), to: off) == "ProRAW tone map off")
@@ -142,25 +158,96 @@ struct HistoryTests {
         var grain = EditRecipe()
         grain.grain = Grain(amount: 40, size: 0)
         #expect(Setting.summary(from: EditRecipe(), to: grain) == "Grain 40 · Grain size 5 µm")
+        // Crop and straighten, in the crop tool's words (the web's `describeGeometry`): one setting.
+        var straight = EditRecipe()
+        straight.geometry = Geometry()
+        straight.geometry?.angle = 2.5
+        straight.geometry?.crop = Crop(left: 0.05, top: 0.05, right: 0.95, bottom: 0.95)
+        #expect(Setting.summary(from: EditRecipe(), to: straight) == "Straightened +2.5°")
+        var cropped = EditRecipe()
+        cropped.geometry = Geometry()
+        cropped.geometry?.crop = Crop(left: 0.2, top: 0, right: 1, bottom: 1)
+        #expect(Setting.summary(from: EditRecipe(), to: cropped) == "Cropped")
+        var turned = cropped
+        turned.geometry?.rotate = 1
+        turned.geometry?.flip = true
+        turned.geometry?.vertical = -10
+        #expect(Setting.summary(from: cropped, to: turned, limit: 4) == "Turned")
+        #expect(Setting.changed(from: cropped, to: turned) == ["geometry"])
+        #expect(Setting.summary(from: turned, to: EditRecipe()) == "Crop and straighten reset")
     }
 
-    @Test("Sections between them cover the whole recipe")
+    @Test("A mask layer's curve, mixer, detail and edge in the web's words")
+    func maskLayerWords() {
+        var before = EditRecipe()
+        before.masks = [MaskLayer.new(.linear)]
+        // One step is one control: the summary names a setting once.
+        func step(_ change: (inout MaskLayer) -> Void) -> String {
+            let from = before
+            change(&before.masks[0])
+            return Setting.summary(from: from, to: before)
+        }
+        #expect(step { $0.highlights = -40 } == "Gradient highlights −40")
+        #expect(step { $0.shadows = 25 } == "Gradient shadows +25")
+        #expect(step { $0.sharpness = 30 } == "Gradient sharpness +30")
+        #expect(step { $0.noise = -20 } == "Gradient noise reduction −20")
+        // Highlights and Shadows have their own words: only a point of the curve's own is "curve edited".
+        #expect(step { $0.curve.append(CurvePoint(0.5, 0.6)) } == "Gradient curve edited")
+        #expect(step { $0.mixer.bands[2].saturation = 40 } == "Gradient colour mixer")
+        // An edge: a first one has a width (and the default softness); none again is width 0.
+        #expect(step { $0.edge = MaskEdge(width: 35) } == "Gradient edge width 35")
+        #expect(step { $0.edge?.feather = 40 } == "Gradient edge feather 40 %")
+        #expect(step { $0.edge?.shift = -25 } == "Gradient edge shift 25 in")
+        #expect(step { $0.edge?.shift = 10 } == "Gradient edge shift 10 out")
+        // A depth layer's band, by its sliders' names.
+        var depth = EditRecipe()
+        depth.masks = [MaskLayer(mask: "depth")]
+        var banded = depth
+        banded.masks[0].range = MaskRange(from: 50, to: 100, feather: 15)
+        #expect(Setting.summary(from: depth, to: banded) == "Depth far edge 50")
+        #expect(Setting.changed(from: EditRecipe(), to: before) == ["masks"])
+    }
+
+    @Test("Sections are described as the web describes them")
+    func describe() {
+        #expect(EditSection.describe([]) == "nothing")
+        #expect(EditSection.describe([.light]) == "Light")
+        #expect(EditSection.describe([.curve, .wb, .light]) == "White balance, Light and Curve")
+    }
+
+    @Test("Sections between them cover the whole recipe but its spots")
     func sections() {
         var source = recipe(exposure: 1, whites: 3, temperature: 4000)
         source.curve = [CurvePoint(0, 0), CurvePoint(0.5, 0.6), CurvePoint(1, 1)]
         source.perChannel = 80
         source.mixer.bands[2].hue = 10
+        source.primaries = Primaries(greenHue: -15)
         source.grading.balance = 20
         source.cameraToneMap = false
         source.film = Film(amount: 60, interlayer: 20)
         source.monochrome = Monochrome(film: "orthochromatic", filter: "green")
         source.grain = Grain(amount: 30, size: 70)
+        source.geometry = Geometry()
+        source.geometry?.angle = 3
         var target = EditRecipe()
-        for s in VersionSection.allCases { s.copy(from: source, into: &target) }
+        source.lut = LookLut(id: "0123456789abcdef", name: "Warm", space: .rec709)
+        source.negative = Negative(base: [0.5, 0.3, 0.2], gamma: 1)
+        source.process = 1
+        source.masks = [MaskLayer.new(.brush)]
+        source.spots = [Spot()]
+        source.lensBlur = LensBlur(amount: 40, focus: 70, range: 20)
+        source.haze = -15
+        EditSection.take(EditSection.allCases, from: source, into: &target)
+        // Everything but the retouch's spots, which belong to the photo they were made on.
+        target.spots = source.spots
         #expect(target == source)
         var light = EditRecipe()
-        VersionSection.light.copy(from: source, into: &light)
-        #expect(light.exposure == 1 && light.whiteBalance == nil && light.perChannel == 50)
+        EditSection.light.take(from: source, into: &light)
+        #expect(light.exposure == 1 && light.whiteBalance == nil && light.perChannel == 50 && light.curve == CurvePoint.identity)
+        var look = EditRecipe()
+        EditSection.take(EditSection.look, from: source, into: &look)
+        #expect(look.geometry == nil && look.masks.isEmpty && look.lut == nil && look.negative == source.negative)
+        #expect(look.lensBlur == nil && look.haze == 0)
     }
 
     @Test("The store keeps a history and a draft, and opens the draft only on its own version")
@@ -179,5 +266,25 @@ struct HistoryTests {
         #expect(edit.current == recipe(exposure: 1))
         try store.remove("ABC/L0/001")
         #expect(try store.load("ABC/L0/001") == nil)
+    }
+
+    @Test("A photo's virtual copies are kept with its edit, each copy's edit under its own key")
+    func virtualCopies() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("tonalite-copies-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = EditStore(directory: dir)
+        var main = PhotoEdit(history: History(current: recipe(exposure: 1), now: t0))
+        let copy = PhotoEdit.VirtualCopy(id: "c1", name: "Copy 1")
+        main.copies = [copy]
+        try store.save(main, for: "ABC/L0/001")
+        try store.save(PhotoEdit(history: History(current: recipe(exposure: -1), now: t0)), for: PhotoEdit.copyKey("ABC/L0/001", "c1"))
+        #expect(try store.load("ABC/L0/001")?.copies == [copy])
+        #expect(try store.load(PhotoEdit.copyKey("ABC/L0/001", "c1"))?.current == recipe(exposure: -1))
+        // An edit kept before copies existed reads with none.
+        let old = try JSONEncoder().encode(PhotoEdit(history: History(current: EditRecipe(), now: t0)))
+        var tree = try JSONSerialization.jsonObject(with: old) as! [String: Any]
+        tree["copies"] = nil
+        let back = try JSONDecoder().decode(PhotoEdit.self, from: JSONSerialization.data(withJSONObject: tree))
+        #expect(back.copies.isEmpty)
     }
 }

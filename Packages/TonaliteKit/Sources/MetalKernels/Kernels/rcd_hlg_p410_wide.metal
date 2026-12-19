@@ -1,19 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0 AND BSD-2-Clause
-// Part of Tonalité NLE, by LeoSavard on GitHub: translated by naga from `ios/rcd_hlg_biplanar.wgsl` and the files it requires
-// (crates/nle-shaders, `nle-msl`), with CHROMA = 2, with RCD_PACKED = 0; do not edit. Their notices follow, and hold for this translation.
+// Part of Tonalité, by LeoSavard on GitHub: translated by naga from `ios/rcd_hlg_biplanar.wgsl` and the files it requires
+// (crates/capture-shaders, `tonality-capture-msl`), with CHROMA = 2, with RCD_PACKED = 0; do not edit. Their notices follow, and hold for this translation.
 //
 // ---- uniforms/output_params.wgsl
 // SPDX-License-Identifier: Apache-2.0
-// Part of Tonalité NLE, by LeoSavard on GitHub.
+// Part of Tonalité, by LeoSavard on GitHub: https://github.com/LeoSavard/tonality-editor
 //
 // ---- video/hlg.wgsl
 // SPDX-License-Identifier: Apache-2.0
-// Part of Tonalité NLE, by LeoSavard on GitHub.
+// Part of Tonalité, by LeoSavard on GitHub: https://github.com/LeoSavard/tonality-editor
 // HLG (ITU-R BT.2100) and BT.2020 Y′CbCr in 10 bits, narrow range: the signal an iPhone records and plays.
 //
 // ---- video/hlg_block.wgsl
 // SPDX-License-Identifier: Apache-2.0
-// Part of Tonalité NLE, by LeoSavard on GitHub.
+// Part of Tonalité, by LeoSavard on GitHub: https://github.com/LeoSavard/tonality-editor
 //
 // ---- uniforms/ingest_params.wgsl
 // SPDX-License-Identifier: Apache-2.0
@@ -70,7 +70,7 @@
 //
 // ---- ios/rcd_hlg_biplanar.wgsl
 // SPDX-License-Identifier: Apache-2.0
-// Part of Tonalité NLE, by LeoSavard on GitHub.
+// Part of Tonalité, by LeoSavard on GitHub: https://github.com/LeoSavard/tonality-editor
 // language: metal3.0
 #include <metal_stdlib>
 #include <simd/simd.h>
@@ -109,7 +109,10 @@ struct IngestParams {
     uint _p2_;
     type_12 pattern;
 };
-struct type_17 {
+struct type_14 {
+    float inner[2];
+};
+struct type_19 {
     float inner[8];
 };
 constant bool RCD_PACKED = false;
@@ -301,7 +304,7 @@ metal::float3 rcd_rgb(
     constant IngestParams& P,
     metal::texture2d<float, metal::access::sample> vh_tex
 ) {
-    metal::float2 out = metal::float2(0.0);
+    type_14 out = {};
     int k = 0;
     metal::int2 _e1 = ipos;
     int _e2 = rgGB(_e1);
@@ -333,59 +336,59 @@ metal::float3 rcd_rgb(
     bool loop_init = true;
     while(true) {
         if (!loop_init) {
-            int _e194 = k;
-            k = as_type<int>(as_type<uint>(_e194) + as_type<uint>(1));
+            int _e192 = k;
+            k = as_type<int>(as_type<uint>(_e192) + as_type<uint>(1));
         }
         loop_init = false;
-        int _e80 = k;
-        if (_e80 < 2) {
+        int _e78 = k;
+        if (_e78 < 2) {
         } else {
             break;
         }
         {
-            int _e83 = k;
-            int c_8 = (_e83 == 0) ? 0 : 2;
-            float _e91 = rb(c_8, 0, -1, ipos, rcd_size, rcd_corner, rcd_lack, rcd_own);
-            float _e94 = rb(c_8, 0, 1, ipos, rcd_size, rcd_corner, rcd_lack, rcd_own);
-            float SNabs = metal::abs(_e91 - _e94);
-            float _e99 = rb(c_8, -1, 0, ipos, rcd_size, rcd_corner, rcd_lack, rcd_own);
-            float _e102 = rb(c_8, 1, 0, ipos, rcd_size, rcd_corner, rcd_lack, rcd_own);
-            float EWabs = metal::abs(_e99 - _e102);
-            float _e108 = rb(c_8, 0, -1, ipos, rcd_size, rcd_corner, rcd_lack, rcd_own);
-            float _e111 = rb(c_8, 0, -3, ipos, rcd_size, rcd_corner, rcd_lack, rcd_own);
-            float N_grad = (N1_ + SNabs) + metal::abs(_e108 - _e111);
-            float _e118 = rb(c_8, 0, 1, ipos, rcd_size, rcd_corner, rcd_lack, rcd_own);
-            float _e121 = rb(c_8, 0, 3, ipos, rcd_size, rcd_corner, rcd_lack, rcd_own);
-            float S_grad = (S1_ + SNabs) + metal::abs(_e118 - _e121);
-            float _e128 = rb(c_8, -1, 0, ipos, rcd_size, rcd_corner, rcd_lack, rcd_own);
-            float _e131 = rb(c_8, -3, 0, ipos, rcd_size, rcd_corner, rcd_lack, rcd_own);
-            float W_grad = (W1_ + EWabs) + metal::abs(_e128 - _e131);
-            float _e138 = rb(c_8, 1, 0, ipos, rcd_size, rcd_corner, rcd_lack, rcd_own);
-            float _e141 = rb(c_8, 3, 0, ipos, rcd_size, rcd_corner, rcd_lack, rcd_own);
-            float E_grad = (E1_ + EWabs) + metal::abs(_e138 - _e141);
-            float _e147 = rb(c_8, 0, -1, ipos, rcd_size, rcd_corner, rcd_lack, rcd_own);
-            float _e150 = sg(0, -1, ipos, rcd_size, rcd_corner, rcd_g);
-            float N_est = _e147 - _e150;
-            float _e154 = rb(c_8, 0, 1, ipos, rcd_size, rcd_corner, rcd_lack, rcd_own);
-            float _e157 = sg(0, 1, ipos, rcd_size, rcd_corner, rcd_g);
-            float S_est = _e154 - _e157;
-            float _e161 = rb(c_8, -1, 0, ipos, rcd_size, rcd_corner, rcd_lack, rcd_own);
-            float _e164 = sg(-1, 0, ipos, rcd_size, rcd_corner, rcd_g);
-            float W_est = _e161 - _e164;
-            float _e168 = rb(c_8, 1, 0, ipos, rcd_size, rcd_corner, rcd_lack, rcd_own);
-            float _e171 = sg(1, 0, ipos, rcd_size, rcd_corner, rcd_g);
-            float E_est = _e168 - _e171;
+            int _e81 = k;
+            int c_8 = (_e81 == 0) ? 0 : 2;
+            float _e89 = rb(c_8, 0, -1, ipos, rcd_size, rcd_corner, rcd_lack, rcd_own);
+            float _e92 = rb(c_8, 0, 1, ipos, rcd_size, rcd_corner, rcd_lack, rcd_own);
+            float SNabs = metal::abs(_e89 - _e92);
+            float _e97 = rb(c_8, -1, 0, ipos, rcd_size, rcd_corner, rcd_lack, rcd_own);
+            float _e100 = rb(c_8, 1, 0, ipos, rcd_size, rcd_corner, rcd_lack, rcd_own);
+            float EWabs = metal::abs(_e97 - _e100);
+            float _e106 = rb(c_8, 0, -1, ipos, rcd_size, rcd_corner, rcd_lack, rcd_own);
+            float _e109 = rb(c_8, 0, -3, ipos, rcd_size, rcd_corner, rcd_lack, rcd_own);
+            float N_grad = (N1_ + SNabs) + metal::abs(_e106 - _e109);
+            float _e116 = rb(c_8, 0, 1, ipos, rcd_size, rcd_corner, rcd_lack, rcd_own);
+            float _e119 = rb(c_8, 0, 3, ipos, rcd_size, rcd_corner, rcd_lack, rcd_own);
+            float S_grad = (S1_ + SNabs) + metal::abs(_e116 - _e119);
+            float _e126 = rb(c_8, -1, 0, ipos, rcd_size, rcd_corner, rcd_lack, rcd_own);
+            float _e129 = rb(c_8, -3, 0, ipos, rcd_size, rcd_corner, rcd_lack, rcd_own);
+            float W_grad = (W1_ + EWabs) + metal::abs(_e126 - _e129);
+            float _e136 = rb(c_8, 1, 0, ipos, rcd_size, rcd_corner, rcd_lack, rcd_own);
+            float _e139 = rb(c_8, 3, 0, ipos, rcd_size, rcd_corner, rcd_lack, rcd_own);
+            float E_grad = (E1_ + EWabs) + metal::abs(_e136 - _e139);
+            float _e145 = rb(c_8, 0, -1, ipos, rcd_size, rcd_corner, rcd_lack, rcd_own);
+            float _e148 = sg(0, -1, ipos, rcd_size, rcd_corner, rcd_g);
+            float N_est = _e145 - _e148;
+            float _e152 = rb(c_8, 0, 1, ipos, rcd_size, rcd_corner, rcd_lack, rcd_own);
+            float _e155 = sg(0, 1, ipos, rcd_size, rcd_corner, rcd_g);
+            float S_est = _e152 - _e155;
+            float _e159 = rb(c_8, -1, 0, ipos, rcd_size, rcd_corner, rcd_lack, rcd_own);
+            float _e162 = sg(-1, 0, ipos, rcd_size, rcd_corner, rcd_g);
+            float W_est = _e159 - _e162;
+            float _e166 = rb(c_8, 1, 0, ipos, rcd_size, rcd_corner, rcd_lack, rcd_own);
+            float _e169 = sg(1, 0, ipos, rcd_size, rcd_corner, rcd_g);
+            float E_est = _e166 - _e169;
             float v_est = ((N_grad * S_est) + (S_grad * N_est)) / (N_grad + S_grad);
             float h_est = ((E_grad * W_est) + (W_grad * E_est)) / (E_grad + W_grad);
-            int _e183 = k;
-            float _e187 = sg(0, 0, ipos, rcd_size, rcd_corner, rcd_g);
-            out[metal::min(unsigned(_e183), 1u)] = metal::clamp(_e187 + metal::mix(v_est, h_est, _e38), 0.0, 65535.0);
+            int _e181 = k;
+            float _e185 = sg(0, 0, ipos, rcd_size, rcd_corner, rcd_g);
+            out.inner[metal::min(unsigned(_e181), 1u)] = metal::clamp(_e185 + metal::mix(v_est, h_est, _e38), 0.0, 65535.0);
         }
     }
-    float _e197 = out.x;
-    float _e200 = sg(0, 0, ipos, rcd_size, rcd_corner, rcd_g);
-    float _e202 = out.y;
-    return metal::float3(_e197, _e200, _e202);
+    float _e195 = out.inner[0];
+    float _e198 = sg(0, 0, ipos, rcd_size, rcd_corner, rcd_g);
+    float _e200 = out.inner[1];
+    return metal::float3(_e195, _e198, _e200);
 }
 
 metal::float3 block_rgb(
@@ -746,7 +749,7 @@ void rcd_tile_fill(
     metal::texture2d<float, metal::access::sample> cfa_tex,
     metal::texture2d<float, metal::access::sample> pqlp_tex
 ) {
-    type_17 sample = {};
+    type_19 sample = {};
     int r = 0;
     int r_1 = 0;
     int i_1 = {};

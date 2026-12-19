@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+# Run a plan of Tonalité Lab's tests on a phone paired with this Mac (docs/LAB.md; Autopilot.swift says what a plan
+# holds; the app's Tests screen runs the same plans, built in from App/TonaliteLab/TonaliteLab/Plans/, with no Mac):
+#
+#   DEVICE=<devicectl identifier> dev/run-plan App/TonaliteLab/TonaliteLab/Plans/<name>.json [results folder]
+#
+# The phone must be unlocked, with Tonalité Lab installed (dev/install-on-phone). It can be on the cable or, once
+# paired, on the same network: then it runs on its battery and can keep the SSD plugged in. The plan is copied into the
+# app's Documents and the app launched with it; this shows each step as it starts and, once the plan is done, copies
+# its results (each run folder's logs, not its movies) into the results folder, by default
+# ~/.cache/tonalite-lab/autopilot/<plan>-<date>-<time>. BUNDLE= for a build under another bundle id.
+# It began as Tonalité NLE's ios/OpenGateLab/run-plan.
+set -euo pipefail
+plan=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
+name=$(basename "$plan" .json)
+id="$name-$(date +%Y%m%d-%H%M%S)"
+BUNDLE="${BUNDLE:-com.leosavard.tonalite.lab}"
+: "${DEVICE:?set DEVICE to the devicectl identifier of the phone (xcrun devicectl list devices)}"
+out=${2:-$HOME/.cache/tonalite-lab/autopilot/$id}
+mkdir -p "$out"
+out=$(cd "$out" && pwd)
+container=(--device "$DEVICE" --domain-type appDataContainer --domain-identifier "$BUNDLE")
+
+python3 -c 'import json, sys; json.load(open(sys.argv[1]))' "$plan"
+xcrun devicectl device copy to "${container[@]}" --source "$plan" --destination "Documents/plans/$name.json" --quiet
+xcrun devicectl device process launch --device "$DEVICE" --terminate-existing --quiet "$BUNDLE" \
+  --plan "plans/$name.json" --run "$id"
+echo "running $id on the phone; results to $out"
+
+last=""
+while :; do
+  sleep 20
+  if ! xcrun devicectl device copy from "${container[@]}" --source "Documents/autopilot/$id/status.json" \
+       --destination "$out/status.json" --quiet >/dev/null 2>&1; then
+    continue
+  fi
+  line=$(python3 -c 'import json, sys
+s = json.load(open(sys.argv[1]))
+print(s.get("state"), s.get("step", 0), "of", s.get("steps", 0), s.get("current", ""), s.get("error", ""))' "$out/status.json")
+  if [[ "$line" != "$last" ]]; then
+    echo "$(date +%H:%M:%S) $line"
+    last=$line
+  fi
+  case "$line" in done*|failed*) break ;; esac
+done
+
+xcrun devicectl device copy from "${container[@]}" --source "Documents/autopilot/$id" --destination "$out" --quiet
+echo "results in $out"

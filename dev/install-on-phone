@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+# Build an app in Release and install it on a phone paired with this Mac, by cable or on the same network:
+#
+#   DEVICE=<devicectl identifier> dev/install-on-phone [lab|app]
+#
+# lab (the default) is Tonalité Lab, the test app (docs/LAB.md); app is Tonalité itself. `xcrun devicectl list
+# devices` gives the identifier. The team comes from App/Signing.local.xcconfig, which git ignores (App/Signing.xcconfig
+# says what goes in it); nothing of this Mac's or this phone's goes in the repository. BACKGROUND_GPU=1 signs in the
+# GPU's use in the background, for the develop after a take (Capture's Develop.swift): a paid team only, a personal
+# team refuses it. It began as Tonalité NLE's ios/OpenGateLab/build-and-install.
+set -euo pipefail
+here="$(cd "$(dirname "$0")/.." && pwd)"
+: "${DEVICE:?set DEVICE to the devicectl identifier of the phone (xcrun devicectl list devices)}"
+case "${1:-lab}" in
+  lab) project=App/TonaliteLab/TonaliteLab.xcodeproj; scheme=TonaliteLab; entitlements=TonaliteLab.entitlements ;;
+  app) project=App/Tonalite.xcodeproj; scheme=Tonalite; entitlements=Tonalite.entitlements ;;
+  *) echo "usage: DEVICE=<id> dev/install-on-phone [lab|app]" >&2; exit 2 ;;
+esac
+dd="${TONALITE_DEVICE_DERIVED_DATA:-$HOME/.cache/tonalite-ios-device-dd}"
+extra=()
+if [[ "${BACKGROUND_GPU:-0}" == 1 ]]; then extra+=(CODE_SIGN_ENTITLEMENTS="$entitlements"); fi
+cd "$here"
+xcodebuild -project "$project" -scheme "$scheme" -configuration Release -destination 'generic/platform=iOS' \
+  -derivedDataPath "$dd" -allowProvisioningUpdates ${extra[@]+"${extra[@]}"} build | tail -n 25
+xcrun devicectl device install app --device "$DEVICE" "$dd/Build/Products/Release-iphoneos/$scheme.app"

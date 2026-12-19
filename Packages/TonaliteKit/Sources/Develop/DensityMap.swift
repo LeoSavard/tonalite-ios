@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
-// Black and white's adjacency map: Tonalité's density map (tonality-editor, crates/color/src/maps.rs,
+// Black and white's adjacency map, and colour film's halation: Tonalité's density map (tonality-editor, crates/color/src/maps.rs,
 // shaders/client/map_down.wgsl and density_blur.wgsl, web/src/lib/gpu/develop.ts `buildDensityMap`; DESIGN.md §7,
 // "Developers"), translated. Shaders/Develop.metal makes the same map on the GPU (`density_exposure`, `density_blur`).
 //
@@ -24,11 +24,12 @@ public struct DensityMap: Sendable {
     public let height: Int
     /// The frame's pixels per texel, each way.
     public let scale: Int
-    /// Log₂ exposure over middle grey, row by row.
+    /// Log₂ exposure over middle grey (black and white), or the red layer's exposure (colour film's halation), row by
+    /// row.
     public let values: [Double]
 
     /// The map of a frame `width` × `height` pixels (`rgb`: linear Rec. 2020 triples, as decoded), for the edit
-    /// `parameters` (black and white with a developer that has adjacency).
+    /// `parameters` (black and white with a developer that has adjacency, or colour film's halation).
     public init(rgb: [Float], width: Int, height: Int, parameters p: DevelopParameters) {
         let k = Self.scale(width: width, height: height)
         let w = (width + k - 1) / k, h = (height + k - 1) / k
@@ -47,7 +48,7 @@ public struct DensityMap: Sendable {
                         n += 1
                     }
                 }
-                exposure[ty * w + tx] = Self.logExposure(sum / max(n, 1), p)
+                exposure[ty * w + tx] = Self.mapValue(sum / max(n, 1), p)
             }
         }
         let sigma = Self.sigma(parameters: p, width: width, height: height)
@@ -55,11 +56,18 @@ public struct DensityMap: Sendable {
         values = Self.blur(across, width: w, height: h, sigma: sigma, axis: 1)
     }
 
-    /// The film's log exposure for a colour as decoded: the develop step's start, without a pixel's surroundings (as
-    /// Tonalité's map pass has none).
-    static func logExposure(_ input: RGB, _ p: DevelopParameters) -> Double {
-        var c = p.whiteBalance * input * p.gain
+    /// What the map holds for a colour as decoded: the develop step's start, without a pixel's surroundings (as
+    /// Tonalité's map pass has none). In black and white the film's log exposure; in colour, for halation, the red
+    /// layer's exposure (linear), after the scene's look as the develop step has it there.
+    static func mapValue(_ input: RGB, _ p: DevelopParameters) -> Double {
+        var c = p.primaries * (p.whiteBalance * input) * p.gain
         c = Develop.light(c, p, detail: 0)
+        guard p.mono else {
+            if p.isRAW, (p.mixerOn && p.mixerScene) || p.vibrance != 0 {
+                c = ColourSteps.sceneLook(c, p.mixer, bandsOn: p.mixerOn && p.mixerScene, vibrance: p.vibrance)
+            }
+            return max(c.x, 0)
+        }
         return log2(max(Spectral.exposure(c, table: p.monoTable), 1e-6) / 0.18)
     }
 

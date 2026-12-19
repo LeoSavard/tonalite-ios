@@ -5,6 +5,7 @@
 // (ServerSettings.swift), where the web page has Settings → Devices on the server's side.
 
 import Export
+import UniformTypeIdentifiers
 import SwiftUI
 
 struct SettingsView: View {
@@ -40,6 +41,13 @@ struct SettingsView: View {
                         choice(settings.hand == .right, "Right-handed", "Strip and tools on the right") { settings.hand = .right }
                     }
                 }
+                section("Camera") {
+                    Text("What the camera records, and what Develop makes of it in Takes.")
+                    NavigationLink { CameraSettingsView() } label: { Text("Camera settings").padding(.horizontal, 12) }
+                        .controlButton()
+                        .accessibilityIdentifier("settings.camera")
+                }
+                LibrarySection()
                 YourServerSection()
             }
             .padding(16)
@@ -102,9 +110,92 @@ struct InfoButton: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("About \(label)")
+        .accessibilityIdentifier("info.\(term)")
         .sheet(isPresented: $open) {
             GlossaryView(start: term)
                 .presentationDetents([.medium, .large])
         }
     }
+}
+
+/// Where the library is (Storage.swift; the owner, 2026-12-17): this iPhone, or a folder of a drive chosen in Files.
+struct LibrarySection: View {
+    @State private var choosing = false
+    @State private var sentence = Storage.shared.sentence
+    @State private var hasDrive = Storage.shared.hasDrive
+    @State private var problem: String?
+    @State private var onPhone: Int64 = 0
+    @State private var moving: Int64?
+    @State private var confirming = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Library").font(.subheadline.weight(.medium)).foregroundStyle(Color.fg)
+            Group {
+                Text("Keep takes, videos, pictures and exports on a drive: an SSD on the iPhone's port, for long takes and large sets. What is on this iPhone stays here; the clips on the drive are there whenever it is plugged in.")
+                Text(sentence).accessibilityIdentifier("settings.library.where")
+                if let problem { Text(problem).foregroundStyle(Color.warning) }
+            }
+            .font(.subheadline).foregroundStyle(Color.fg2)
+            HStack(spacing: 8) {
+                Button { choosing = true } label: {
+                    Text(hasDrive ? "Choose another folder" : "Choose a folder on a drive").padding(.horizontal, 12)
+                }
+                .controlButton()
+                .accessibilityIdentifier("settings.library.choose")
+                if hasDrive {
+                    Button { Storage.shared.forget(); update() } label: { Text("Use this iPhone").padding(.horizontal, 12) }
+                        .controlButton()
+                        .accessibilityIdentifier("settings.library.phone")
+                }
+            }
+            // What is already on the phone, moved to the drive: the same keys, so every timeline finds it there.
+            if Storage.shared.driveFolder != nil, onPhone > 0 {
+                Button { confirming = true } label: {
+                    Text(moving.map { "Moving… \(Self.size($0))" } ?? "Move this iPhone's \(Self.size(onPhone)) to the drive").padding(.horizontal, 12)
+                }
+                .controlButton()
+                .disabled(moving != nil)
+                .accessibilityIdentifier("settings.library.move")
+            }
+        }
+        .confirmationDialog("Move this iPhone's takes, videos, pictures, shots and exports to the drive?", isPresented: $confirming,
+                            titleVisibility: .visible) {
+            Button("Move \(Self.size(onPhone))") { move() }
+        } message: {
+            Text("Each is copied to the drive, then removed from this iPhone. Timelines find them there while the drive is plugged in.")
+        }
+        .fileImporter(isPresented: $choosing, allowedContentTypes: [.folder]) { result in
+            if case .success(let url) = result { problem = Storage.shared.choose(url) }
+            update()
+            Task { await VideoLibrary.shared.rescan() }
+        }
+        .onAppear {
+            Storage.shared.refresh()
+            update()
+        }
+    }
+
+    private func update() {
+        sentence = Storage.shared.sentence
+        hasDrive = Storage.shared.hasDrive
+        Task.detached(priority: .utility) {
+            let bytes = Storage.shared.phoneBytes()
+            await MainActor.run { onPhone = bytes }
+        }
+    }
+
+    private func move() {
+        moving = 0
+        Task {
+            let result = await Storage.shared.moveToDrive { bytes in Task { @MainActor in moving = bytes } }
+            moving = nil
+            problem = result.problem
+            update()
+            await VideoLibrary.shared.rescan()
+            VideoLibrary.shared.scanPictures()
+        }
+    }
+
+    static func size(_ bytes: Int64) -> String { ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file) }
 }

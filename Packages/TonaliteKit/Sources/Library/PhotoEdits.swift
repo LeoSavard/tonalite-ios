@@ -31,6 +31,9 @@ public struct PhotoEditSession: @unchecked Sendable {
     public let storedEdit: Data?
     /// The photo has an edit we can't continue (another app's, or a newer Tonalité's): saving replaces it.
     public let hasForeignEdit: Bool
+    /// A Portrait: the Camera filed its depth effect as an edit, so the photo counts as adjusted without anyone
+    /// editing it (the owner, 2026-12-15: "it's only a portrait from Apple's camera").
+    public var isDepthEffect: Bool { asset.mediaSubtypes.contains(.photoDepthEffect) }
     /// The photo has any edit at all (ours or not): reverting is possible.
     public var isEdited: Bool { asset.hasAdjustments }
 }
@@ -111,6 +114,10 @@ extension PhotoLibrary {
     /// app when Photos runs it on that queue. So the change travels as a value, and its block is written here,
     /// outside any actor.
     private nonisolated static func perform(_ change: Change) async throws {
+        #if DEBUG
+        // A stress run (the app's `-TonaliteLibrary`, Storage.swift) presses anything: it never writes into Photos.
+        if UserDefaults.standard.string(forKey: "TonaliteLibrary") != nil { throw CocoaError(.userCancelled) }
+        #endif
         try await PHPhotoLibrary.shared().performChanges {
             switch change {
             case .edit(let asset, let output): PHAssetChangeRequest(for: asset).contentEditingOutput = output

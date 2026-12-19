@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
-// Shows a linear Rec. 2020 image on the screen: scaled to fit, multiplied by a gain, converted to the display's
-// linear space. Values above 1 stay above 1: on an HDR screen (extended dynamic range) they are brighter than SDR
+// Shows a linear Rec. 2020 image on the screen: scaled to fit, through the crop's map (Tonalité's view.wgsl: one
+// projective map from the output, 0…1, to the developed picture's uv; the identity without a crop), multiplied by a
+// gain, converted to the display's linear space. Values above 1 stay above 1: on an HDR screen (extended dynamic range) they are brighter than SDR
 // white, up to the screen's headroom. With clipping shown (Tonalité's view.wgsl), a pixel at the screen's white is
 // red and one at black blue. Only the columns in `span` are written: the split draws the compared version left of its
-// line and the edit right of it, in two passes. Reference: Evidence "present.*".
+// line and the edit right of it, in two passes. With a mask shown (Tonalité's view.wgsl, the masks panel's Show), what
+// the mask leaves out goes grey and dim. With focus peaking (Tonalité's view.wgsl, `PEAKING`), a pixel whose focus mask
+// is at the threshold or above is drawn in the peaking colour, after the clipping marks, so clipping wins. Reference:
+// Evidence "present.*".
 
 #include <metal_stdlib>
 using namespace metal;
@@ -17,6 +21,9 @@ struct PresentParams {
     float4 background; // linear display RGB outside the image
     float4 clip;       // show at white (0/1), show at black (0/1), the at-white and at-black levels
     float4 span;       // the destination's columns this pass writes: x from, x to (exclusive)
+    float4 mask;       // show a mask (0/1), inverted (0/1), its slice
+    float4 maskPlace;  // the mask's uv from the source's: offset xy, scale zw (a loupe's tile is part of the frame)
+    float4 peak;       // focus peaking: the peaking colour (linear, the display's), and the threshold (0: off)
 };
 
 kernel void present_linear(
@@ -24,23 +31,37 @@ kernel void present_linear(
     texture2d<float, access::write> dst [[texture(1)]],
     constant float3x3 &toDisplay [[buffer(0)]],
     constant PresentParams &p [[buffer(1)]],
+    constant float3x3 &geometry [[buffer(2)]],
+    texture2d_array<float, access::sample> masks [[texture(2)]],
+    texture2d<float, access::sample> focus [[texture(3)]],
     uint2 gid [[thread_position_in_grid]])
 {
     if (gid.x >= dst.get_width() || gid.y >= dst.get_height() || float(gid.x) < p.span.x || float(gid.x) >= p.span.y) {
         return;
     }
-    const float2 uv = (float2(gid) + 0.5f - p.origin) / p.size;
+    const float2 o = (float2(gid) + 0.5f - p.origin) / p.size;
+    const float3 h = geometry * float3(o, 1.0f);
+    const float2 uv = h.xy / h.z;
     float3 colour = p.background.rgb;
-    if (all(uv >= 0.0f) && all(uv <= 1.0f)) {
+    if (all(o >= 0.0f) && all(o <= 1.0f) && h.z > 0.0f && all(uv >= 0.0f) && all(uv <= 1.0f)) {
         constexpr sampler bilinear(filter::linear, address::clamp_to_edge, coord::normalized);
         constexpr sampler pixels(filter::nearest, address::clamp_to_edge, coord::normalized);
-        const float3 rgb = p.nearest > 0.5f ? src.sample(pixels, uv).rgb : src.sample(bilinear, uv).rgb;
+        float3 rgb = p.nearest > 0.5f ? src.sample(pixels, uv).rgb : src.sample(bilinear, uv).rgb;
+        if (p.mask.x > 0.5f) {
+            float w = saturate(masks.sample(bilinear, p.maskPlace.xy + uv * p.maskPlace.zw, uint(p.mask.z)).r);
+            if (p.mask.y > 0.5f) {
+                w = 1.0f - w;
+            }
+            rgb = mix(float3(dot(rgb, float3(0.2126f, 0.7152f, 0.0722f)) * 0.35f), rgb, w);
+        }
         colour = toDisplay * (rgb * p.gain);
         const float m = max(colour.r, max(colour.g, colour.b));
         if (p.clip.x > 0.5f && m >= p.clip.z) {
             colour = float3(1.0f, 0.0f, 0.0f);
         } else if (p.clip.y > 0.5f && m <= p.clip.w) {
             colour = float3(0.0f, 0.0f, 1.0f);
+        } else if (p.peak.w > 0.0f && focus.sample(bilinear, uv).r >= p.peak.w) {
+            colour = p.peak.rgb;
         }
     }
     dst.write(float4(colour, 1.0f), gid);

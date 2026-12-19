@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 AND BSD-2-Clause
-// Part of Tonalité NLE, by LeoSavard on GitHub: translated by naga from `ingest/rcd_rb_green.wgsl` and the files it requires
-// (crates/nle-shaders, `nle-msl`); do not edit. Their notices follow, and hold for this translation.
+// Part of Tonalité, by LeoSavard on GitHub: translated by naga from `ingest/rcd_rb_green.wgsl` and the files it requires
+// (crates/capture-shaders, `tonality-capture-msl`); do not edit. Their notices follow, and hold for this translation.
 //
 // ---- uniforms/ingest_params.wgsl
 // SPDX-License-Identifier: Apache-2.0
@@ -64,6 +64,9 @@ struct IngestParams {
     uint _p1_;
     uint _p2_;
     type_5 pattern;
+};
+struct type_13 {
+    float inner[2];
 };
 
 metal::uint2 pattern_slot(
@@ -162,29 +165,30 @@ metal::float3 hilite_fill(
     }
     bool _e75 = local_1;
     if (_e75) {
-        uint _e76 = c;
-        k_1[metal::min(unsigned(_e76), 2u)] = 1.0;
-        metal::float3 _e79 = t_1;
-        metal::float3 _e80 = k_1;
-        metal::float2 _e81 = hilite_solve(uw, _e79, _e80);
-        est = (_e81.x * uw) + metal::float3(_e81.y);
+        metal::float3 _e76 = k_1;
+        uint _e83 = c;
+        k_1 = metal::select(_e76, metal::float3(1.0), metal::uint3(0u, 1u, 2u) == metal::uint3(_e83));
+        metal::float3 _e87 = t_1;
+        metal::float3 _e88 = k_1;
+        metal::float2 _e89 = hilite_solve(uw, _e87, _e88);
+        est = (_e89.x * uw) + metal::float3(_e89.y);
     }
     if (metal::any(got)) {
-        metal::float3 _e88 = est;
-        metal::float3 _e89 = t_1;
-        est = metal::max(_e88, _e89);
+        metal::float3 _e96 = est;
+        metal::float3 _e97 = t_1;
+        est = metal::max(_e96, _e97);
     } else {
-        metal::float3 _e91 = t_1;
-        metal::float3 _e92 = est;
-        short_ = _e91 - _e92;
-        metal::float3 _e94 = est;
-        float _e96 = short_.x;
-        float _e98 = short_.y;
-        float _e100 = short_.z;
-        est = _e94 + metal::float3(metal::max(metal::max(_e96, metal::max(_e98, _e100)), 0.0));
+        metal::float3 _e99 = t_1;
+        metal::float3 _e100 = est;
+        short_ = _e99 - _e100;
+        metal::float3 _e102 = est;
+        float _e104 = short_.x;
+        float _e106 = short_.y;
+        float _e108 = short_.z;
+        est = _e102 + metal::float3(metal::max(metal::max(_e104, metal::max(_e106, _e108)), 0.0));
     }
-    metal::float3 _e107 = est;
-    return metal::min(_e107 / wb, metal::float3(16.0 * clip));
+    metal::float3 _e115 = est;
+    return metal::min(_e115 / wb, metal::float3(16.0 * clip));
 }
 
 metal::float3 hilite_wb(
@@ -319,7 +323,7 @@ metal::float3 rcd_rgb(
     metal::texture2d<float, metal::access::sample> g_tex,
     metal::texture2d<float, metal::access::sample> vh_tex
 ) {
-    metal::float2 out = metal::float2(0.0);
+    type_13 out = {};
     int k_2 = 0;
     metal::int2 _e1 = ipos;
     int _e2 = rgGB(_e1);
@@ -351,59 +355,59 @@ metal::float3 rcd_rgb(
     bool loop_init = true;
     while(true) {
         if (!loop_init) {
-            int _e194 = k_2;
-            k_2 = as_type<int>(as_type<uint>(_e194) + as_type<uint>(1));
+            int _e192 = k_2;
+            k_2 = as_type<int>(as_type<uint>(_e192) + as_type<uint>(1));
         }
         loop_init = false;
-        int _e80 = k_2;
-        if (_e80 < 2) {
+        int _e78 = k_2;
+        if (_e78 < 2) {
         } else {
             break;
         }
         {
-            int _e83 = k_2;
-            int c_4 = (_e83 == 0) ? 0 : 2;
-            float _e91 = rb(c_4, 0, -1, ipos, rb_tex, P);
-            float _e94 = rb(c_4, 0, 1, ipos, rb_tex, P);
-            float SNabs = metal::abs(_e91 - _e94);
-            float _e99 = rb(c_4, -1, 0, ipos, rb_tex, P);
-            float _e102 = rb(c_4, 1, 0, ipos, rb_tex, P);
-            float EWabs = metal::abs(_e99 - _e102);
-            float _e108 = rb(c_4, 0, -1, ipos, rb_tex, P);
-            float _e111 = rb(c_4, 0, -3, ipos, rb_tex, P);
-            float N_grad = (N1_ + SNabs) + metal::abs(_e108 - _e111);
-            float _e118 = rb(c_4, 0, 1, ipos, rb_tex, P);
-            float _e121 = rb(c_4, 0, 3, ipos, rb_tex, P);
-            float S_grad = (S1_ + SNabs) + metal::abs(_e118 - _e121);
-            float _e128 = rb(c_4, -1, 0, ipos, rb_tex, P);
-            float _e131 = rb(c_4, -3, 0, ipos, rb_tex, P);
-            float W_grad = (W1_ + EWabs) + metal::abs(_e128 - _e131);
-            float _e138 = rb(c_4, 1, 0, ipos, rb_tex, P);
-            float _e141 = rb(c_4, 3, 0, ipos, rb_tex, P);
-            float E_grad = (E1_ + EWabs) + metal::abs(_e138 - _e141);
-            float _e147 = rb(c_4, 0, -1, ipos, rb_tex, P);
-            float _e150 = sg(0, -1, ipos, P, g_tex);
-            float N_est = _e147 - _e150;
-            float _e154 = rb(c_4, 0, 1, ipos, rb_tex, P);
-            float _e157 = sg(0, 1, ipos, P, g_tex);
-            float S_est = _e154 - _e157;
-            float _e161 = rb(c_4, -1, 0, ipos, rb_tex, P);
-            float _e164 = sg(-1, 0, ipos, P, g_tex);
-            float W_est = _e161 - _e164;
-            float _e168 = rb(c_4, 1, 0, ipos, rb_tex, P);
-            float _e171 = sg(1, 0, ipos, P, g_tex);
-            float E_est = _e168 - _e171;
+            int _e81 = k_2;
+            int c_4 = (_e81 == 0) ? 0 : 2;
+            float _e89 = rb(c_4, 0, -1, ipos, rb_tex, P);
+            float _e92 = rb(c_4, 0, 1, ipos, rb_tex, P);
+            float SNabs = metal::abs(_e89 - _e92);
+            float _e97 = rb(c_4, -1, 0, ipos, rb_tex, P);
+            float _e100 = rb(c_4, 1, 0, ipos, rb_tex, P);
+            float EWabs = metal::abs(_e97 - _e100);
+            float _e106 = rb(c_4, 0, -1, ipos, rb_tex, P);
+            float _e109 = rb(c_4, 0, -3, ipos, rb_tex, P);
+            float N_grad = (N1_ + SNabs) + metal::abs(_e106 - _e109);
+            float _e116 = rb(c_4, 0, 1, ipos, rb_tex, P);
+            float _e119 = rb(c_4, 0, 3, ipos, rb_tex, P);
+            float S_grad = (S1_ + SNabs) + metal::abs(_e116 - _e119);
+            float _e126 = rb(c_4, -1, 0, ipos, rb_tex, P);
+            float _e129 = rb(c_4, -3, 0, ipos, rb_tex, P);
+            float W_grad = (W1_ + EWabs) + metal::abs(_e126 - _e129);
+            float _e136 = rb(c_4, 1, 0, ipos, rb_tex, P);
+            float _e139 = rb(c_4, 3, 0, ipos, rb_tex, P);
+            float E_grad = (E1_ + EWabs) + metal::abs(_e136 - _e139);
+            float _e145 = rb(c_4, 0, -1, ipos, rb_tex, P);
+            float _e148 = sg(0, -1, ipos, P, g_tex);
+            float N_est = _e145 - _e148;
+            float _e152 = rb(c_4, 0, 1, ipos, rb_tex, P);
+            float _e155 = sg(0, 1, ipos, P, g_tex);
+            float S_est = _e152 - _e155;
+            float _e159 = rb(c_4, -1, 0, ipos, rb_tex, P);
+            float _e162 = sg(-1, 0, ipos, P, g_tex);
+            float W_est = _e159 - _e162;
+            float _e166 = rb(c_4, 1, 0, ipos, rb_tex, P);
+            float _e169 = sg(1, 0, ipos, P, g_tex);
+            float E_est = _e166 - _e169;
             float v_est = ((N_grad * S_est) + (S_grad * N_est)) / (N_grad + S_grad);
             float h_est = ((E_grad * W_est) + (W_grad * E_est)) / (E_grad + W_grad);
-            int _e183 = k_2;
-            float _e187 = sg(0, 0, ipos, P, g_tex);
-            out[metal::min(unsigned(_e183), 1u)] = metal::clamp(_e187 + metal::mix(v_est, h_est, _e38), 0.0, 65535.0);
+            int _e181 = k_2;
+            float _e185 = sg(0, 0, ipos, P, g_tex);
+            out.inner[metal::min(unsigned(_e181), 1u)] = metal::clamp(_e185 + metal::mix(v_est, h_est, _e38), 0.0, 65535.0);
         }
     }
-    float _e197 = out.x;
-    float _e200 = sg(0, 0, ipos, P, g_tex);
-    float _e202 = out.y;
-    return metal::float3(_e197, _e200, _e202);
+    float _e195 = out.inner[0];
+    float _e198 = sg(0, 0, ipos, P, g_tex);
+    float _e200 = out.inner[1];
+    return metal::float3(_e195, _e198, _e200);
 }
 
 struct rcd_rb_greenInput {

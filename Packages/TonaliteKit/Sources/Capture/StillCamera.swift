@@ -1,0 +1,1505 @@
+// SPDX-License-Identifier: Apache-2.0
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+//
+// Photo mode's camera (docs/PHOTO-MODE.md): the same frames as a take, the sensor's whole mosaic as 'btp2', but one
+// of them, kept as a DNG. With "three cameras", the main, ultra wide and telephoto cameras run in one multi-camera
+// session and the shutter keeps the first frame each gives after it is pressed: the telephoto's is the detailed
+// centre, the ultra wide's the context around it. With depth, the LiDAR scanner's map goes inside the main camera's
+// DNG, taken the first way this phone allows (`DepthWay`): through the LiDAR camera itself where it gives 'btp2'
+// frames, beside the cameras where the phone runs them together, or else alone, just after the frames. What could not
+// be done, and why, goes in the shot's notes. The files are written by Still's ShotWriter (plain Swift, tested).
+
+#if canImport(Metal)  // the GPU and the camera: Apple's platforms only; on Linux this compiles to nothing (docs/CI.md)
+#if os(iOS)  // the camera: the iPhone only
+import AVFoundation
+import CoreMedia
+import CoreVideo
+import ImageIO
+import RawIngest
+import Still
+
+public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptureDepthDataOutputDelegate,
+    @unchecked Sendable {
+    public struct Options: Equatable, Sendable {
+        /// The ultra wide and telephoto cameras too, at the same moment.
+        public var threeCameras: Bool
+        /// The LiDAR's depth inside the main camera's DNG.
+        public var depth: Bool
+        /// The one lens to open in the main camera's place (a panorama's): the ultra wide or the telephoto alone,
+        /// with neither depth nor the other cameras.
+        public var lens: CaptureCamera
+
+        public init(threeCameras: Bool = false, depth: Bool = true, lens: CaptureCamera = .main) {
+            (self.threeCameras, self.depth, self.lens) = (lens == .main && threeCameras, lens == .main && depth, lens)
+        }
+    }
+
+    /// How the depth is taken, the first of these the phone allows.
+    public enum DepthWay: String, Sendable {
+        /// The LiDAR camera gives 'btp2' frames itself: frames and depth from one camera, at once.
+        case throughLidarCamera
+        /// The LiDAR camera runs beside the cameras in the same session.
+        case beside
+        /// The LiDAR camera alone, just after the frames (the cameras' session stops for it).
+        case after
+        case none
+    }
+
+    public let options: Options
+    private let say: (String) -> Void
+
+    // Set by `open`, then only read.
+    private var session = AVCaptureSession()
+    public private(set) var cameras: [CaptureCamera] = []
+    public private(set) var depthWay = DepthWay.none
+    public private(set) var notes: [String] = []
+    /// What the camera chose when it opened (formats, rates, the session's cost), for each shot's notes.
+    private var setup: [String] = []
+    private var devices: [CaptureCamera: AVCaptureDevice] = [:]
+    /// Each lens's own camera, for where it sits against the main one.
+    private var physical: [CaptureCamera: AVCaptureDevice] = [:]
+    /// Three cameras through the triple camera: one session, the lens chosen by zoom, one after another.
+    private var triple: AVCaptureDevice?
+    /// Each lens's zoom factor on the triple camera.
+    private var zooms: [CaptureCamera: CGFloat] = [:]
+    private var outputs: [ObjectIdentifier: CaptureCamera] = [:]
+    private var videoOutputs: [AVCaptureVideoDataOutput] = []
+    private let depthOut = AVCaptureDepthDataOutput()
+    private var lidar: AVCaptureDevice?
+    private var rotation: AVCaptureDevice.RotationCoordinator?
+    private let frames = DispatchQueue(label: "still.frames", qos: .userInitiated)
+
+    // Under `lock`.
+    private let lock = NSLock()
+    private var pending: Pending?
+    private var running = false
+    /// Through the triple camera, the lens a shot waits for: its frames, and only its, are kept.
+    private var sequenceLens: CaptureCamera?
+    /// A long exposure being added up.
+    private var stacking: StackRun?
+    /// A bracket's or a burst's frames being taken.
+    private var seriesRun: SeriesRun?
+    /// The camera's own exposure when a hand first took it: what a shutter or an ISO alone keeps the brightness of.
+    /// Its light is what the camera aimed at: in the dark it runs short of it (`exposureTargetOffset`, in stops).
+    private var ownExposure: (seconds: Double, iso: Float, offset: Float)?
+    /// The longest frame time before a hand's exposure lengthened it.
+    private var ownLongestFrame: CMTime?
+
+    /// The cameras shot each alone after the main one, where the phone runs no two 'btp2' cameras together.
+    private var lensesAfter: [CaptureCamera] = []
+
+    private struct Pending {
+        var after: Double
+        var wantsDepth: Bool
+        var frames: [CaptureCamera: ShotWriter.Frame] = [:]
+        var depth: ShotWriter.Depth?
+        var failures: [String] = []
+    }
+
+    public init(options: Options, say: @escaping (String) -> Void = { _ in }) {
+        self.options = options
+        self.say = say
+    }
+
+    private func err(_ s: String) -> NSError { NSError(domain: "Tonalite.StillCamera", code: 1, userInfo: [NSLocalizedDescriptionKey: s]) }
+
+    private static let btp2 = fourccCode("btp2")
+
+    private static func area(_ f: AVCaptureDevice.Format) -> Int32 {
+        let d = CMVideoFormatDescriptionGetDimensions(f.formatDescription)
+        return d.width * d.height
+    }
+
+    /// The slowest frame rate a photo's preview may fall to in the dark, one camera only.
+    private static let slowest = 15
+
+    private static func holds(_ f: AVCaptureDevice.Format, _ rate: Int) -> Bool {
+        f.videoSupportedFrameRateRanges.contains { $0.maxFrameRate >= Double(rate) && $0.minFrameRate <= Double(rate) }
+    }
+
+    /// The 'btp2' formats of `device`, largest first; only those that may run beside another camera with `multi`.
+    private static func rawFormats(_ device: AVCaptureDevice, multi: Bool, depth: Bool = false) -> [AVCaptureDevice.Format] {
+        device.formats
+            .filter { CMFormatDescriptionGetMediaSubType($0.formatDescription) == btp2 }
+            .filter { !multi || $0.isMultiCamSupported }
+            .filter { !depth || !$0.supportedDepthDataFormats.isEmpty }
+            .sorted { area($0) > area($1) }
+    }
+
+    /// The largest depth map of `format`, in 16-bit floats if it has them.
+    private static func largestDepth(_ format: AVCaptureDevice.Format) -> AVCaptureDevice.Format? {
+        let all = format.supportedDepthDataFormats
+        let float16 = all.filter { CMFormatDescriptionGetMediaSubType($0.formatDescription) == kCVPixelFormatType_DepthFloat16 }
+        return (float16.isEmpty ? all : float16).max { area($0) < area($1) }
+    }
+
+    // MARK: Opening
+
+    /// Opens the cameras and starts them. Blocks: call it off the main thread.
+    public func open() throws {
+        let asked = DispatchSemaphore(value: 0)
+        var allowed = false
+        AVCaptureDevice.requestAccess(for: .video) { ok in
+            allowed = ok
+            asked.signal()
+        }
+        asked.wait()
+        guard allowed else { throw err("camera access refused") }
+
+        var wanted: [CaptureCamera] = [.main]
+        if options.threeCameras {
+            if AVCaptureMultiCamSession.isMultiCamSupported {
+                wanted += [.ultraWide, .telephoto]
+            } else {
+                notes.append("three cameras: this phone runs one camera at a time")
+            }
+        }
+        var found: [CaptureCamera: AVCaptureDevice] = [:]
+        for c in wanted {
+            if let d = AVCaptureDevice.default(c == .main ? options.lens.deviceType : c.deviceType, for: .video, position: .back) {
+                found[c] = d
+            } else {
+                notes.append("no \(c.label) camera on this phone")
+            }
+        }
+        guard found[.main] != nil else { throw err("no \(options.lens.label) camera on this phone") }
+        wanted = wanted.filter { found[$0] != nil }
+        physical = found
+        let lidar = options.depth ? AVCaptureDevice.default(.builtInLiDARDepthCamera, for: .video, position: .back) : nil
+        if options.depth, lidar == nil { notes.append("depth: no LiDAR camera on this phone") }
+        self.lidar = lidar
+
+        // The depth's way, the first the phone allows.
+        let others = wanted.filter { $0 != .main }.compactMap { found[$0] }
+        var way = DepthWay.none
+        if let lidar {
+            let multi = !others.isEmpty
+            if !Self.rawFormats(lidar, multi: multi, depth: true).isEmpty, !multi || Self.runTogether([lidar] + others) {
+                way = .throughLidarCamera
+                found[.main] = lidar
+            } else if AVCaptureMultiCamSession.isMultiCamSupported, Self.runTogether(wanted.compactMap { found[$0] } + [lidar]),
+                      lidar.formats.contains(where: { $0.isMultiCamSupported && !$0.supportedDepthDataFormats.isEmpty }) {
+                way = .beside
+            } else {
+                way = .after
+            }
+        }
+        if !others.isEmpty, !Self.runTogether(wanted.compactMap { found[$0] }) {
+            notes.append("three cameras: the phone does not run them together; the main camera alone")
+            wanted = [.main]
+        }
+        devices = found
+        // Three cameras: the triple camera first, if it gives 'btp2' and switches lenses in it.
+        if options.threeCameras, let t = AVCaptureDevice.default(.builtInTripleCamera, for: .video, position: .back) {
+            do {
+                try openTriple(t, depth: lidar == nil ? .none : .after)
+                return
+            } catch {
+                notes.append("three cameras through the triple camera: " + (error as NSError).localizedDescription)
+                reset()
+                triple = nil
+                zooms = [:]
+                devices = found
+            }
+        }
+        // What the phone refuses, step by step: the three cameras, then the depth beside them.
+        var tries: [([CaptureCamera], DepthWay)] = [(wanted, way)]
+        if wanted.count > 1 { tries.append(([.main], way)) }
+        if way == .beside { tries.append(([.main], .after)) }
+        var lastError: Error?
+        for (k, attempt) in tries.enumerated() {
+            (cameras, depthWay) = attempt
+            do {
+                try configure(multi: cameras.count > 1 || depthWay == .beside)
+                lastError = nil
+                break
+            } catch {
+                lastError = error
+                if k + 1 < tries.count {
+                    notes.append("\(cameras.map(\.label).joined(separator: ", ")), depth \(depthWay.rawValue): "
+                                 + (error as NSError).localizedDescription)
+                }
+                reset()
+            }
+        }
+        if let lastError { throw lastError }
+        // Three cameras the phone will not run together: the others each alone, right after the main camera's frame.
+        lensesAfter = []
+        if options.threeCameras, cameras == [.main] {
+            lensesAfter = [CaptureCamera.ultraWide, .telephoto].filter { c in
+                devices[c].map { !Self.rawFormats($0, multi: false).isEmpty } ?? false
+            }
+            for c in lensesAfter {
+                guard let dev = devices[c], let f = Self.rawFormats(dev, multi: false).first(where: { Self.holds($0, 30) }),
+                      (try? dev.lockForConfiguration()) != nil else { continue }
+                dev.activeFormat = f
+                dev.activeVideoMinFrameDuration = CMTime(value: 1, timescale: 30)
+                dev.activeVideoMaxFrameDuration = CMTime(value: 1, timescale: 30)
+                dev.unlockForConfiguration()
+            }
+            if !lensesAfter.isEmpty {
+                notes.append("three cameras: telephoto, main, ultra wide, one after another, each swapped into the session, "
+                             + "at the main camera's exposure and white")
+            }
+        }
+        say("photo: " + cameras.map(\.label).joined(separator: ", ") + "; depth " + way.rawValue)
+        let main = devices[.main]!
+        rotation = AVCaptureDevice.RotationCoordinator(device: main, previewLayer: nil)
+        session.startRunning()
+        lock.withLock { running = true }
+    }
+
+    /// The triple camera in 'btp2': one session, the main lens shown; the shutter switches lens by zoom.
+    private func openTriple(_ t: AVCaptureDevice, depth: DepthWay) throws {
+        guard !Self.rawFormats(t, multi: false).isEmpty else { throw err("no 'btp2' format") }
+        triple = t
+        devices[.main] = t
+        cameras = [.main]
+        depthWay = depth
+        try configure(multi: false)
+        // The lenses by their angle: the ultra wide at 1, then a switch-over factor for each longer lens.
+        let factors = t.virtualDeviceSwitchOverVideoZoomFactors.map { CGFloat($0.doubleValue) }
+        guard factors.count >= 2 else { throw err("no lens switch in 'btp2' (switch-over factors \(factors))") }
+        zooms = [.ultraWide: 1, .main: factors[0], .telephoto: factors[factors.count - 1]]
+        let most = t.activeFormat.videoMaxZoomFactor
+        guard zooms.values.allSatisfy({ $0 <= most }) else { throw err("zoom \(zooms[.telephoto]!) beyond the format's \(most)") }
+        try t.lockForConfiguration()
+        // The lens asked for, even where it is too close or too dark for it: no other lens's frame in its place.
+        t.fallbackPrimaryConstituentDevices = []
+        t.videoZoomFactor = zooms[.main]!
+        t.unlockForConfiguration()
+        lensesAfter = []
+        notes.append(String(format: "three cameras: the triple camera, telephoto (zoom %.1f), main (%.1f), ultra wide (1), one after another",
+                            zooms[.telephoto]!, zooms[.main]!))
+        say("photo: the triple camera; depth " + depth.rawValue)
+        rotation = AVCaptureDevice.RotationCoordinator(device: t, previewLayer: nil)
+        session.startRunning()
+        lock.withLock { running = true }
+    }
+
+    private static func runTogether(_ devices: [AVCaptureDevice]) -> Bool {
+        let types = Array(Set(devices.map(\.deviceType)))
+        return AVCaptureDevice.DiscoverySession(deviceTypes: types, mediaType: .video, position: .back)
+            .supportedMultiCamDeviceSets.contains { set in devices.allSatisfy { set.contains($0) } }
+    }
+
+    /// The session: each camera's largest 'btp2' format at the highest rate up to 30 they all hold; where the phone
+    /// says that costs too much, a lower rate, then smaller formats for the other cameras, then fewer cameras.
+    private func configure(multi: Bool) throws {
+        session = multi ? AVCaptureMultiCamSession() : AVCaptureSession()
+        session.beginConfiguration()
+        var committed = false
+        defer { if !committed { session.commitConfiguration() } }
+        if !multi { session.sessionPreset = .inputPriority }
+        for c in cameras {
+            let dev = devices[c]!
+            let input = try AVCaptureDeviceInput(device: dev)
+            guard session.canAddInput(input) else { throw err("the session refuses the \(c.label) camera") }
+            if multi { session.addInputWithNoConnections(input) } else { session.addInput(input) }
+            let out = AVCaptureVideoDataOutput()
+            guard session.canAddOutput(out) else { throw err("the session refuses the \(c.label) camera's output") }
+            if multi {
+                session.addOutputWithNoConnections(out)
+                guard let port = input.ports(for: .video, sourceDeviceType: dev.deviceType, sourceDevicePosition: dev.position).first else {
+                    throw err("the \(c.label) camera has no video port")
+                }
+                let conn = AVCaptureConnection(inputPorts: [port], output: out)
+                guard session.canAddConnection(conn) else { throw err("cannot connect the \(c.label) camera") }
+                session.addConnection(conn)
+            } else {
+                session.addOutput(out)
+            }
+            // 'btp2' is asked for once the camera's format is set (`rawFrames`): the output offers it only then.
+            out.alwaysDiscardsLateVideoFrames = true
+            out.setSampleBufferDelegate(self, queue: frames)
+            if let conn = out.connection(with: .video) {
+                if conn.isVideoStabilizationSupported { conn.preferredVideoStabilizationMode = .off }
+                if conn.isCameraIntrinsicMatrixDeliverySupported { conn.isCameraIntrinsicMatrixDeliveryEnabled = true }
+            }
+            outputs[ObjectIdentifier(out)] = c
+            videoOutputs.append(out)
+            if c == .main, depthWay == .throughLidarCamera || depthWay == .beside, let lidar {
+                let lidarInput: AVCaptureDeviceInput
+                if depthWay == .throughLidarCamera {
+                    lidarInput = input
+                } else {
+                    lidarInput = try AVCaptureDeviceInput(device: lidar)
+                    guard session.canAddInput(lidarInput) else { throw err("the session refuses the LiDAR camera") }
+                    session.addInputWithNoConnections(lidarInput)
+                }
+                try addDepth(from: lidarInput, multi: multi)
+            }
+        }
+        session.commitConfiguration()
+        committed = true
+        // Formats and rates, the cost read once each is set: the other cameras step down first, then the main one.
+        var tried: [String] = []
+        for rate in [30, 24, 15] {
+            let counts = cameras.map { c in
+                Self.rawFormats(devices[c]!, multi: multi, depth: c == .main && depthWay == .throughLidarCamera)
+                    .filter { Self.holds($0, rate) }.count
+            }
+            if let k = counts.firstIndex(of: 0) {
+                tried.append("\(rate) a second: no 'btp2' format for the \(cameras[k].label) camera"
+                             + (multi ? " beside another" : ""))
+                continue
+            }
+            for mainStep in 0..<counts[0] {
+                var steps = [mainStep] + Array(repeating: 0, count: cameras.count - 1)
+                while true {
+                    guard try setFormats(rate: rate, steps: steps) else {
+                        tried.append("\(rate) a second: no LiDAR format beside")
+                        break
+                    }
+                    if withinCost() {
+                        try rawFrames()
+                        return note(rate: rate)
+                    }
+                    tried.append(attempt(rate: rate))
+                    guard let k = (1..<cameras.count).reversed().first(where: { steps[$0] + 1 < counts[$0] }) else { break }
+                    steps[k] += 1
+                }
+            }
+        }
+        // Too costly at any rate or size: `open` tries fewer cameras. The tries, the first and the last, say why.
+        let shown = tried.count <= 6 ? tried : Array(tried.prefix(3)) + ["…"] + Array(tried.suffix(3))
+        throw err("the phone cannot run " + cameras.map(\.label).joined(separator: ", ") + " together ("
+                  + "\(tried.count) tries: " + shown.joined(separator: "; ") + ")")
+    }
+
+    /// One try's formats and cost, for the notes.
+    private func attempt(rate: Int) -> String {
+        let sizes = cameras.map { c -> String in
+            let d = CMVideoFormatDescriptionGetDimensions(devices[c]!.activeFormat.formatDescription)
+            return "\(d.width)×\(d.height)"
+        }
+        let cost = (session as? AVCaptureMultiCamSession).map {
+            String(format: "hardware %.2f, pressure %.2f", $0.hardwareCost, $0.systemPressureCost)
+        } ?? ""
+        return "\(rate) a second, " + sizes.joined(separator: " + ") + ": " + cost
+    }
+
+    /// Back to no session, for another try.
+    private func reset() {
+        for out in videoOutputs { out.setSampleBufferDelegate(nil, queue: nil) }
+        depthOut.setDelegate(nil, callbackQueue: nil)
+        session = AVCaptureSession()
+        outputs = [:]
+        videoOutputs = []
+    }
+
+    private func note(rate: Int) {
+        setup = ["depth: " + depthWay.rawValue]
+        for c in cameras {
+            let dev = devices[c]!
+            let d = CMVideoFormatDescriptionGetDimensions(dev.activeFormat.formatDescription)
+            let slowest = Int((1 / dev.activeVideoMaxFrameDuration.seconds).rounded())
+            setup.append("\(c.label) (\(dev.localizedName)): \(d.width)×\(d.height) 'btp2' at \(rate) a second"
+                         + (slowest < rate ? ", down to \(slowest) in the dark" : ""))
+        }
+        if depthWay == .beside, let lidar {
+            let d = lidar.activeDepthDataFormat.map { CMVideoFormatDescriptionGetDimensions($0.formatDescription) }
+            setup.append("LiDAR beside: depth \(d?.width ?? 0)×\(d?.height ?? 0)")
+        }
+        if let several = session as? AVCaptureMultiCamSession {
+            setup.append(String(format: "cost: hardware %.2f, system pressure %.2f", several.hardwareCost, several.systemPressureCost))
+        }
+        setup.forEach(say)
+    }
+
+    /// Each output's frames as 'btp2', which it offers once its camera runs a 'btp2' format.
+    private func rawFrames() throws {
+        session.beginConfiguration()
+        defer { session.commitConfiguration() }
+        for out in videoOutputs {
+            let c = outputs[ObjectIdentifier(out)]?.label ?? "a"
+            guard out.availableVideoPixelFormatTypes.contains(Self.btp2) else { throw err("'btp2' not offered for the \(c) camera") }
+            out.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: Self.btp2]
+        }
+    }
+
+    private func withinCost() -> Bool {
+        guard let several = session as? AVCaptureMultiCamSession else { return true }
+        return several.hardwareCost < 1 && several.systemPressureCost < 1
+    }
+
+    /// Sets each camera's format, `steps[i]` down from its largest, at `rate`; false if one has none there.
+    private func setFormats(rate: Int, steps: [Int]) throws -> Bool {
+        let multi = session is AVCaptureMultiCamSession
+        session.beginConfiguration()
+        defer { session.commitConfiguration() }
+        for (i, c) in cameras.enumerated() {
+            let dev = devices[c]!
+            let all = Self.rawFormats(dev, multi: multi, depth: c == .main && depthWay == .throughLidarCamera)
+            let held = all.filter { Self.holds($0, rate) }
+            guard steps[i] < held.count else { return false }
+            let format = held[steps[i]]
+            try dev.lockForConfiguration()
+            dev.activeFormat = format
+            let each = CMTime(value: 1, timescale: CMTimeScale(rate))
+            dev.activeVideoMinFrameDuration = each
+            // One camera: the exposure may stretch to 1/15 s in the dark rather than the ISO climbing. Several
+            // cameras keep one fixed rate, so that their frames stay together.
+            dev.activeVideoMaxFrameDuration = !multi && rate > Self.slowest && Self.holds(format, Self.slowest)
+                ? CMTime(value: 1, timescale: CMTimeScale(Self.slowest)) : each
+            if c == .main, depthWay == .throughLidarCamera, let depth = Self.largestDepth(format) { dev.activeDepthDataFormat = depth }
+            dev.unlockForConfiguration()
+        }
+        if depthWay == .beside, let lidar {
+            let formats = lidar.formats.filter { $0.isMultiCamSupported && !$0.supportedDepthDataFormats.isEmpty && Self.holds($0, rate) }
+            guard let format = formats.min(by: { Self.area($0) < Self.area($1) }), let depth = Self.largestDepth(format) else { return false }
+            try lidar.lockForConfiguration()
+            lidar.activeFormat = format
+            lidar.activeDepthDataFormat = depth
+            let each = CMTime(value: 1, timescale: CMTimeScale(rate))
+            lidar.activeVideoMinFrameDuration = each
+            lidar.activeVideoMaxFrameDuration = each
+            lidar.unlockForConfiguration()
+        }
+        return true
+    }
+
+    private func addDepth(from input: AVCaptureDeviceInput, multi: Bool) throws {
+        guard session.canAddOutput(depthOut) else { throw err("the session refuses the depth output") }
+        if multi {
+            session.addOutputWithNoConnections(depthOut)
+            let dev = input.device
+            guard let port = input.ports(for: .depthData, sourceDeviceType: dev.deviceType, sourceDevicePosition: dev.position).first else {
+                throw err("the LiDAR camera has no depth port")
+            }
+            let conn = AVCaptureConnection(inputPorts: [port], output: depthOut)
+            guard session.canAddConnection(conn) else { throw err("the session refuses the depth connection") }
+            session.addConnection(conn)
+        } else {
+            session.addOutput(depthOut)
+        }
+        depthOut.isFilteringEnabled = false
+        depthOut.alwaysDiscardsLateDepthData = true
+        depthOut.setDelegate(self, callbackQueue: frames)
+    }
+
+    /// The camera the screen shows, for turning its picture upright (`AVCaptureDevice.RotationCoordinator`).
+    public var shownDevice: AVCaptureDevice? { devices[.main] }
+
+    /// What the screen shows: the main camera.
+    public func previewLayer() -> AVCaptureVideoPreviewLayer {
+        guard session is AVCaptureMultiCamSession else { return AVCaptureVideoPreviewLayer(session: session) }
+        let layer = AVCaptureVideoPreviewLayer(sessionWithNoConnection: session)
+        if let cam = devices[.main], let input = session.inputs.compactMap({ $0 as? AVCaptureDeviceInput }).first(where: { $0.device == cam }),
+           let port = input.ports(for: .video, sourceDeviceType: cam.deviceType, sourceDevicePosition: cam.position).first {
+            let c = AVCaptureConnection(inputPort: port, videoPreviewLayer: layer)
+            session.beginConfiguration()
+            if session.canAddConnection(c) { session.addConnection(c) }
+            session.commitConfiguration()
+        }
+        return layer
+    }
+
+    /// Focus and expose the main camera at `point` (0 to 1 across and down the frame as the sensor reads it).
+    public func focus(at point: CGPoint) {
+        guard let dev = devices[.main], (try? dev.lockForConfiguration()) != nil else { return }
+        if dev.isFocusPointOfInterestSupported, dev.isFocusModeSupported(.continuousAutoFocus) {
+            dev.focusPointOfInterest = point
+            dev.focusMode = .continuousAutoFocus
+        }
+        if dev.isExposurePointOfInterestSupported, dev.isExposureModeSupported(.continuousAutoExposure) {
+            dev.exposurePointOfInterest = point
+            dev.exposureMode = .continuousAutoExposure
+        }
+        dev.unlockForConfiguration()
+    }
+
+    public func close() {
+        lock.withLock { running = false; pending = nil }
+        session.stopRunning()
+        for out in videoOutputs { out.setSampleBufferDelegate(nil, queue: nil) }
+        depthOut.setDelegate(nil, callbackQueue: nil)
+    }
+
+    // MARK: Exposure by hand
+
+    /// The longest exposure one frame of the running format may have: longer is a long exposure, frames added.
+    public var longestFrame: Double {
+        guard let f = devices[.main]?.activeFormat else { return 1.0 / 15 }
+        let slowest = f.videoSupportedFrameRateRanges.map(\.minFrameRate).min() ?? 15
+        return min(f.maxExposureDuration.seconds, 1 / max(slowest, 0.01))
+    }
+
+    /// The camera's own exposure now, and how far short of its aim it is (stops, within ±8).
+    private static func own(_ dev: AVCaptureDevice) -> (seconds: Double, iso: Float, offset: Float) {
+        let offset = dev.exposureTargetOffset
+        return (dev.exposureDuration.seconds, dev.iso, offset.isFinite ? min(max(offset, -8), 8) : 0)
+    }
+
+    /// The ISOs the main camera holds.
+    public var isoRange: ClosedRange<Float> {
+        guard let f = devices[.main]?.activeFormat else { return 100...3200 }
+        return f.minISO...f.maxISO
+    }
+
+    /// The exposure a hand asks for: `seconds` and `iso`, with only one the other keeping the brightness the camera's
+    /// own exposure had (a shutter or an ISO priority), seconds over `longestFrame` given to each frame of a long
+    /// exposure at the ISO that keeps it. Nil for both: the camera's own exposure.
+    public func handExposure(seconds: Double?, iso: Float?, total: Double? = nil) -> (seconds: Double, iso: Float)? {
+        guard seconds != nil || iso != nil, let dev = devices[.main] else { return nil }
+        let own = ownExposure ?? Self.own(dev)
+        let range = isoRange
+        let longest = longestFrame
+        let f = dev.activeFormat
+        func clampS(_ s: Double) -> Double { min(max(s, f.minExposureDuration.seconds), longest) }
+        func clampI(_ i: Float) -> Float { min(max(i, range.lowerBound), range.upperBound) }
+        let light = own.seconds * Double(own.iso) * pow(2, -Double(own.offset))
+        switch (seconds, iso) {
+        case let (s?, i?): return (clampS(s), clampI(i))
+        case let (s?, nil):
+            // The whole exposure's light as the camera's own: a long one at a lower ISO.
+            return (clampS(s), clampI(Float(light / s)))
+        case let (nil, i?): return (clampS(light / Double(i)), clampI(i))
+        default: return nil
+        }
+    }
+
+    /// Holds the main camera's exposure as `handExposure` says, so the picture shows it (a long exposure's frames are
+    /// shown one at a time); nil for both gives the camera its own exposure again.
+    public func expose(seconds: Double?, iso: Float?) {
+        guard let dev = devices[.main], (try? dev.lockForConfiguration()) != nil else { return }
+        defer { dev.unlockForConfiguration() }
+        if seconds == nil, iso == nil {
+            ownExposure = nil
+            if let t = ownLongestFrame { dev.activeVideoMaxFrameDuration = t }
+            ownLongestFrame = nil
+            if dev.isExposureModeSupported(.continuousAutoExposure) { dev.exposureMode = .continuousAutoExposure }
+            return
+        }
+        if ownExposure == nil {
+            ownExposure = Self.own(dev)
+            ownLongestFrame = dev.activeVideoMaxFrameDuration
+        }
+        guard let hand = handExposure(seconds: seconds, iso: iso), dev.isExposureModeSupported(.custom) else { return }
+        let frame = CMTime(seconds: max(hand.seconds, 1.0 / 30), preferredTimescale: 1_000_000)
+        if frame > dev.activeVideoMaxFrameDuration { dev.activeVideoMaxFrameDuration = frame }
+        dev.setExposureModeCustom(duration: CMTime(seconds: hand.seconds, preferredTimescale: 1_000_000), iso: hand.iso)
+    }
+
+    /// A long exposure of `seconds` (Still's Stack): the main camera's frames, each as long as a frame may be, at
+    /// `iso` (nil: the ISO that keeps the camera's own brightness), added until their times make `seconds` or
+    /// `stopped` says so. `progress` has the share done, the frames so far and a small picture of the sum (RGB rows,
+    /// as the sensor reads), a few times a second, from the camera's queue. The focus and white are held meanwhile.
+    public func longExposure(seconds: Double, iso: Float?, into folder: URL, date: Date = Date(),
+                             progress: @escaping @Sendable (_ share: Double, _ frames: Int, _ width: Int, _ height: Int, _ rgb: Data) -> Void,
+                             stopped: @escaping @Sendable () -> Bool) throws -> Shot {
+        guard let dev = devices[.main] else { throw err("no main camera") }
+        let angle = rotation.map { Int($0.videoRotationAngleForHorizonLevelCapture.rounded()) } ?? 90
+        let orientation = Self.tiffOrientation(rotation: angle)
+        let started = CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock()))
+        // Each frame as long as it may be. A shutter alone: the ISO that gives the whole exposure the camera's own
+        // light, its frames sharing it.
+        let own = ownExposure ?? Self.own(dev)
+        let perFrame = min(seconds, longestFrame)
+        let light = own.seconds * Double(own.iso) * pow(2, -Double(own.offset))
+        guard let hand = handExposure(seconds: perFrame, iso: iso ?? Float(light / seconds)) else {
+            throw err("no exposure")
+        }
+        let frames = max(1, Int((seconds / hand.seconds - 1e-6).rounded(.up)))
+        let before = (min: dev.activeVideoMinFrameDuration, max: dev.activeVideoMaxFrameDuration, exposure: dev.exposureMode,
+                      duration: dev.exposureDuration, iso: dev.iso, white: dev.whiteBalanceMode, focus: dev.focusMode)
+        let run = StackRun(frames: frames, frameSeconds: hand.seconds, progress: progress, stopped: stopped)
+        try dev.lockForConfiguration()
+        let frameTime = CMTime(seconds: max(hand.seconds, 1.0 / 30), preferredTimescale: 1_000_000)
+        dev.activeVideoMaxFrameDuration = max(frameTime, dev.activeVideoMaxFrameDuration)
+        dev.activeVideoMinFrameDuration = frameTime
+        if dev.isWhiteBalanceModeSupported(.locked) { dev.whiteBalanceMode = .locked }
+        if dev.isFocusModeSupported(.locked) { dev.focusMode = .locked }
+        dev.setExposureModeCustom(duration: CMTime(seconds: hand.seconds, preferredTimescale: 1_000_000), iso: hand.iso) { sync in
+            run.start(after: CMTimeGetSeconds(sync))
+        }
+        dev.unlockForConfiguration()
+        lock.withLock { stacking = run }
+        // The camera says when the exposure is in place, but not when it already was: then from two frames on.
+        let asked = CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock()))
+        DispatchQueue.global().asyncAfter(deadline: .now() + 2 * max(hand.seconds, 1.0 / 30) + 0.2) {
+            run.start(after: asked + max(hand.seconds, 1.0 / 30), unlessStarted: true)
+        }
+        defer {
+            lock.withLock { stacking = nil }
+            // Back as the screen had it: the frame times, the focus and white, the hand's exposure or the camera's own.
+            if (try? dev.lockForConfiguration()) != nil {
+                dev.activeVideoMinFrameDuration = before.min
+                dev.activeVideoMaxFrameDuration = before.max
+                if dev.isWhiteBalanceModeSupported(before.white) { dev.whiteBalanceMode = before.white }
+                if dev.isFocusModeSupported(before.focus) { dev.focusMode = before.focus }
+                if before.exposure == .custom {
+                    dev.setExposureModeCustom(duration: before.duration, iso: before.iso)
+                } else if dev.isExposureModeSupported(before.exposure) {
+                    dev.exposureMode = before.exposure
+                }
+                dev.unlockForConfiguration()
+            }
+        }
+        // As long as the exposure, then some (the frames' own time, and a slow first one), or until stopped.
+        let deadline = Date().addingTimeInterval(seconds * 1.5 + Double(frames) * 0.05 + 3)
+        var ended = false, stoppedShort = false
+        while !ended, Date() < deadline {
+            ended = run.done.wait(timeout: .now() + 0.1) == .success
+            if !ended, stopped() { stoppedShort = true; break }
+        }
+        let result = run.finish()
+        guard let stack = result.stack, let like = result.like, stack.count > 0 else {
+            throw err((stoppedShort ? "the long exposure was stopped before its first frame" : "no frame came for the long exposure")
+                      + " (\(result.early) before its exposure was in place)")
+        }
+        var notes = notes + setup
+        let each = hand.seconds >= 1 ? String(format: "%.1f s", hand.seconds) : String(format: "1/%.0f s", 1 / hand.seconds)
+        notes.append(String(format: "long exposure: %d frames of %@ at ISO %.0f, %.2f s in all, asked %.2f s",
+                            stack.count, each, hand.iso, stack.seconds, seconds))
+        if stack.count < frames { notes.append("stopped short: \(stack.count) frames of \(frames)") }
+        if result.early > 0 { notes.append("\(result.early) frames before the exposure was in place, left out") }
+        if result.dropped > 0 { notes.append("\(result.dropped) frames came while one was being added, and were left out") }
+        let last = CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock()))
+        notes.append(String(format: "%.2f s from the shutter to the last frame", last - started))
+        notes.append("thermal state: \(Phone.thermal)")
+        return try ShotWriter.write(stack: stack, like: like, into: folder, date: date, orientation: orientation,
+                                    notes: notes, model: Self.model)
+    }
+
+    /// A long exposure's frames as they come, on the camera's queue.
+    private final class StackRun: @unchecked Sendable {
+        let frames: Int
+        let frameSeconds: Double
+        let progress: @Sendable (Double, Int, Int, Int, Data) -> Void
+        let stopped: @Sendable () -> Bool
+        let done = DispatchSemaphore(value: 0)
+        private let lock = NSLock()
+        private var after: Double?
+        private var stack: Stack?
+        private var like: ShotWriter.Frame?
+        private var finished = false
+        private var shown = 0.0
+        private(set) var dropped = 0
+        /// Frames before the exposure was in place, left out.
+        private(set) var early = 0
+
+        init(frames: Int, frameSeconds: Double, progress: @escaping @Sendable (Double, Int, Int, Int, Data) -> Void,
+             stopped: @escaping @Sendable () -> Bool) {
+            (self.frames, self.frameSeconds, self.progress, self.stopped) = (frames, frameSeconds, progress, stopped)
+        }
+
+        func start(after t: Double, unlessStarted: Bool = false) {
+            lock.withLock { if !(unlessStarted && after != nil) { after = t } }
+        }
+
+        func take(_ sb: CMSampleBuffer, camera: StillCamera) {
+            let t = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sb))
+            guard let after = lock.withLock({ finished ? nil : self.after }), t >= after else {
+                lock.withLock { early += 1 }
+                return
+            }
+            guard let pb = CMSampleBufferGetImageBuffer(sb) else { return }
+            if stopped() { end(); return }
+            CVPixelBufferLockBaseAddress(pb, .readOnly)
+            defer { CVPixelBufferUnlockBaseAddress(pb, .readOnly) }
+            guard let base = CVPixelBufferGetBaseAddress(pb) else { return }
+            let w = CVPixelBufferGetWidth(pb), h = CVPixelBufferGetHeight(pb), bpr = CVPixelBufferGetBytesPerRow(pb)
+            if like == nil {
+                // The first frame describes them all: levels, matrix, gain, the lens.
+                guard let f = try? camera.copyFrame(pb, sb: sb, camera: .main, time: t) else { end(); return }
+                like = f
+                stack = Stack(width: w, height: h)
+            }
+            guard stack?.width == w, stack?.height == h else { dropped += 1; return }
+            stack!.add(packed: UnsafeRawBufferPointer(start: base, count: bpr * h), bytesPerRow: bpr, exposure: frameSeconds)
+            let n = stack!.count
+            let now = CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock()))
+            if n >= frames || now - shown > 0.25, let like {
+                shown = now
+                let p = stack!.preview(edge: 480, pattern: like.pattern, black: like.black, white: like.white,
+                                       cameraToXYZ: like.cameraToXYZ, gain: like.gain)
+                progress(Double(n) / Double(frames), n, p.width, p.height, p.rgb)
+            }
+            if n >= frames { end() }
+        }
+
+        private func end() {
+            let first = lock.withLock { () -> Bool in
+                defer { finished = true }
+                return !finished
+            }
+            if first { done.signal() }
+        }
+
+        /// What was added; no more after.
+        func finish() -> (stack: Stack?, like: ShotWriter.Frame?, dropped: Int, early: Int) {
+            lock.withLock { finished = true }
+            return (stack, like, dropped, lock.withLock { early })
+        }
+    }
+
+    // MARK: Brackets and bursts
+
+    /// A bracket or a burst (Still's Bracketing; docs/PHOTO-MODE.md, "Brackets and bursts"): the main camera's frames
+    /// one after another, each a DNG in `folder`, and `shot.json` with each one's time and exposure. The focus and
+    /// white are held meanwhile, and the exposure, focus and white are as they were after the last frame.
+    ///
+    /// A bracket: the first frame as the camera has it (its own exposure, or the hand's), then each of
+    /// `Bracketing.steps` from that frame's own time and ISO, set by the camera's custom exposure; a frame is taken
+    /// only once its own metadata shows the exposure asked for (`Bracketing.shows`), and each is written while the
+    /// camera changes to the next. A burst: `Bracketing.burstFrames` frames in a row at the exposure held, as fast
+    /// as the camera gives them, each written as it comes.
+    ///
+    /// `progress` has the frames taken and written so far and how many there will be, from the camera's queue and
+    /// the caller's. Blocks for as long as it takes: call it off the main thread.
+    public func series(_ kind: Shot.Series, into folder: URL, date: Date = Date(),
+                       progress: @escaping @Sendable (_ taken: Int, _ written: Int, _ of: Int) -> Void = { _, _, _ in }) throws -> Shot {
+        guard triple == nil, let dev = devices[.main] else { throw err("a \(kind.rawValue) needs the main camera running by itself") }
+        func clock() -> Double { CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock())) }
+        let started = clock()
+        let angle = rotation.map { Int($0.videoRotationAngleForHorizonLevelCapture.rounded()) } ?? 90
+        let steps: [Double?] = kind == .bracket ? Bracketing.steps.map { $0 } : [Double?](repeating: nil, count: Bracketing.burstFrames)
+        let count = steps.count
+        var shotNotes = notes + setup
+
+        // The exposure, white and focus held, to be as they were after the last frame.
+        let before = (exposure: dev.exposureMode, duration: dev.exposureDuration, iso: dev.iso, white: dev.whiteBalanceMode, focus: dev.focusMode)
+        try dev.lockForConfiguration()
+        if dev.exposureMode != .custom, dev.isExposureModeSupported(.locked) { dev.exposureMode = .locked }
+        if dev.isWhiteBalanceModeSupported(.locked) { dev.whiteBalanceMode = .locked }
+        if dev.isFocusModeSupported(.locked) { dev.focusMode = .locked }
+        dev.unlockForConfiguration()
+        let restored = Once()
+        let restore: @Sendable () -> Void = {
+            guard restored.first(), (try? dev.lockForConfiguration()) != nil else { return }
+            if dev.isWhiteBalanceModeSupported(before.white) { dev.whiteBalanceMode = before.white }
+            if dev.isFocusModeSupported(before.focus) { dev.focusMode = before.focus }
+            if before.exposure == .custom {
+                dev.setExposureModeCustom(duration: before.duration, iso: before.iso)
+            } else if dev.isExposureModeSupported(before.exposure) {
+                dev.exposureMode = before.exposure
+            }
+            dev.unlockForConfiguration()
+        }
+        // The last frame taken: the camera is the screen's again while the files are written.
+        let run = SeriesRun { taken in
+            if taken == count { restore() }
+        }
+        lock.withLock { seriesRun = run }
+        defer {
+            lock.withLock { seriesRun = nil }
+            restore()
+        }
+
+        var writer = try ShotWriter.Series(kind, into: folder, date: date, orientation: Self.tiffOrientation(rotation: angle), model: Self.model)
+        var times: [Double] = []
+        switch kind {
+        case .burst:
+            run.want(count, after: started)
+            for k in 0..<count {
+                progress(min(max(run.count, k), count), k, count)
+                guard let got = run.next(seconds: 3) else {
+                    throw err("frame \(k + 1) of the burst's \(count) did not come" + run.said)
+                }
+                times.append(got.frame.camera.time)
+                progress(max(run.count, k + 1), k, count)
+                try writer.add(got.frame)
+            }
+            let first = writer.frames[0]
+            shotNotes.append(String(format: "burst: %d frames of %@ at ISO %.0f in %.0f ms, the first %.0f ms after the shutter", count,
+                                    Self.shutterLabel(first.exposureSeconds ?? 0), first.iso ?? 0,
+                                    ((times.last ?? started) - (times.first ?? started)) * 1000, ((times.first ?? started) - started) * 1000))
+        case .bracket:
+            // The first frame as the camera has it: the moment the shutter was pressed, and what the others are
+            // exposed from.
+            run.want(1, after: started)
+            guard let own = run.next(seconds: 3) else { throw err("no frame came from the main camera" + run.said) }
+            // Its own metadata's time and ISO, or else what the camera said it held (`copyFrame`).
+            guard let seconds = own.frame.camera.exposureSeconds, let iso = own.frame.camera.iso, seconds > 0, iso > 0 else {
+                throw err("the camera does not say how its frame was exposed")
+            }
+            let format = dev.activeFormat
+            let limits = Bracketing.Limits(
+                iso: Double(format.minISO)...Double(format.maxISO), shortest: format.minExposureDuration.seconds,
+                longest: max(seconds, min(format.maxExposureDuration.seconds, dev.activeVideoMaxFrameDuration.seconds)))
+            var waiting: (frame: ShotWriter.Frame, step: Double?) = (own.frame, steps[0])
+            times.append(own.frame.camera.time)
+            var said = [String(format: "%@ at ISO %.0f", Self.shutterLabel(seconds), iso)]
+            for k in 1..<count {
+                let stops = steps[k] ?? 0
+                let asked = Bracketing.exposure(seconds: seconds, iso: iso, stops: stops, limits: limits)
+                // Within what the camera takes, exactly: it refuses any other.
+                let duration = min(max(CMTime(seconds: asked.seconds, preferredTimescale: 1_000_000_000), format.minExposureDuration), format.maxExposureDuration)
+                let askedISO = min(max(Float(asked.iso), format.minISO), format.maxISO)
+                let at = clock()
+                try dev.lockForConfiguration()
+                dev.setExposureModeCustom(duration: duration, iso: askedISO) { sync in run.inPlace(from: CMTimeGetSeconds(sync)) }
+                dev.unlockForConfiguration()
+                run.want(1, after: at, asked: (duration.seconds, Double(askedISO)), giveUp: at + 1.5)
+                // The frame before, written while the camera changes.
+                progress(k, k - 1, count)
+                try writer.add(waiting.frame, step: waiting.step)
+                progress(k, k, count)
+                guard let got = run.next(seconds: 4) else {
+                    throw err("frame \(k + 1) of the bracket's \(count) did not come" + run.said)
+                }
+                let f = got.frame.camera
+                times.append(f.time)
+                var line = String(format: "%+.0f EV: %@ at ISO %.0f, %.0f ms after it was asked", stops, Self.shutterLabel(f.exposureSeconds ?? 0),
+                                  f.iso ?? 0, (f.time - at) * 1000)
+                if got.passed > 0 { line += ", \(got.passed) frames let go before" }
+                if !got.stated { line += "; the frame does not say its exposure: taken once the camera said it was in place" }
+                if got.stated, !got.shown {
+                    line += String(format: "; asked %@ at ISO %.0f, which no frame showed in time", Self.shutterLabel(duration.seconds), Double(askedISO))
+                }
+                let reached = log2(max(asked.seconds * asked.iso, 1e-12) / (seconds * iso))
+                if abs(reached - stops) > 0.05 { line += String(format: "; the camera's limits allow %+.1f EV", reached) }
+                said.append(line)
+                waiting = (got.frame, steps[k])
+            }
+            restore()
+            progress(count, count - 1, count)
+            try writer.add(waiting.frame, step: waiting.step)
+            shotNotes.append("bracket: " + said.joined(separator: "; "))
+            shotNotes.append(String(format: "%.0f ms from the shutter to the last frame", ((times.last ?? started) - started) * 1000))
+        }
+        progress(count, count, count)
+        if run.failures.count > 0 { shotNotes += run.failures }
+        shotNotes.append("thermal state: \(Phone.thermal)")
+        return try writer.finish(reference: 0, notes: shotNotes)
+    }
+
+    /// A shutter as the screen writes it: `1/60 s`, `2.0 s`.
+    private static func shutterLabel(_ seconds: Double) -> String {
+        seconds >= 1 ? String(format: "%.1f s", seconds) : String(format: "1/%.0f s", 1 / max(seconds, 1e-9))
+    }
+
+    /// Something done once, whichever queue asks first.
+    private final class Once: @unchecked Sendable {
+        private let lock = NSLock()
+        private var done = false
+        func first() -> Bool {
+            lock.withLock {
+                defer { done = true }
+                return !done
+            }
+        }
+    }
+
+    /// A bracket's or a burst's frames as they come, on the camera's queue: those asked for (`want`) are copied and
+    /// kept until the caller takes them (`next`).
+    private final class SeriesRun: @unchecked Sendable {
+        /// A frame, whether its own metadata states its exposure, whether that is the exposure asked for, and how
+        /// many frames were let go before it.
+        typealias Taken = (frame: ShotWriter.Frame, stated: Bool, shown: Bool, passed: Int)
+
+        private let lock = NSLock()
+        private let came = DispatchSemaphore(value: 0)
+        private let onTaken: @Sendable (Int) -> Void
+        private var left = 0
+        private var after = 0.0
+        private var asked: (seconds: Double, iso: Double)?
+        private var giveUp = Double.infinity
+        /// From when the camera says the exposure asked for is in place.
+        private var placed: Double?
+        private var passed = 0
+        private var taken: [Taken] = []
+        private var total = 0
+        private var problems: [String] = []
+
+        init(onTaken: @escaping @Sendable (Int) -> Void) { self.onTaken = onTaken }
+
+        /// How many frames have been taken in all.
+        var count: Int { lock.withLock { total } }
+        var failures: [String] { lock.withLock { problems } }
+        /// What went wrong, for an error's sentence.
+        var said: String { lock.withLock { problems.isEmpty ? "" : ": " + problems.joined(separator: "; ") } }
+
+        /// Asks for the next `n` frames from `after`. With `asked`, only a frame whose metadata shows that exposure;
+        /// from `giveUp`, should none have, the first the camera says has it.
+        func want(_ n: Int, after: Double, asked: (seconds: Double, iso: Double)? = nil, giveUp: Double = .infinity) {
+            lock.withLock {
+                (left, self.after, self.asked, self.giveUp, passed) = (n, after, asked, giveUp, 0)
+                // The camera may have answered before this: what it said then stands if it is of this change.
+                if let t = placed, t < after { placed = nil }
+            }
+        }
+
+        /// The camera's word that the exposure asked for is in place from the frame at `time`.
+        func inPlace(from time: Double) {
+            // A change the next one overtook has no time.
+            if time.isFinite { lock.withLock { placed = time } }
+        }
+
+        func take(_ sb: CMSampleBuffer, camera: StillCamera) {
+            let t = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sb))
+            guard let want = lock.withLock({ left > 0 && t >= after ? (asked: asked, giveUp: giveUp, placed: placed) : nil }) else { return }
+            // How this frame says it was exposed.
+            let exif = CMGetAttachment(sb, key: kCGImagePropertyExifDictionary, attachmentModeOut: nil) as? [String: Any]
+            let seconds = (exif?[kCGImagePropertyExifExposureTime as String] as? NSNumber)?.doubleValue
+            let iso = (exif?[kCGImagePropertyExifISOSpeedRatings as String] as? [NSNumber])?.first?.doubleValue
+            let stated = (seconds ?? 0) > 0 && (iso ?? 0) > 0
+            var shown = true
+            if let asked = want.asked {
+                shown = Bracketing.shows(seconds: seconds, iso: iso, asked: asked)
+                // A frame that states no exposure is taken on the camera's word; one that states another, only when
+                // no frame has shown the one asked for in time, and then on the camera's word too.
+                let onItsWord = want.placed.map { t >= $0 } ?? false
+                guard shown || (onItsWord && (!stated || t >= want.giveUp)) || t >= want.giveUp + 1 else {
+                    lock.withLock { passed += 1 }
+                    return
+                }
+            }
+            guard let pb = CMSampleBufferGetImageBuffer(sb) else { return }
+            do {
+                let frame = try camera.copyFrame(pb, sb: sb, camera: .main, time: t)
+                let n = lock.withLock { () -> Int in
+                    taken.append((frame, stated, shown, passed))
+                    left -= 1
+                    total += 1
+                    return total
+                }
+                onTaken(n)
+                came.signal()
+            } catch {
+                lock.withLock { problems.append("a frame could not be kept: \((error as NSError).localizedDescription)") }
+            }
+        }
+
+        /// The next frame taken, waiting up to `seconds` for it.
+        func next(seconds: Double) -> Taken? {
+            guard came.wait(timeout: .now() + seconds) == .success else {
+                lock.withLock { left = 0 }
+                return nil
+            }
+            return lock.withLock { taken.isEmpty ? nil : taken.removeFirst() }
+        }
+    }
+
+    // MARK: Panoramas
+
+    /// One frame, the first after now, of the lens open (`Options.lens`, by its name), and how it turns upright.
+    /// Blocks for a frame or two: call it off the main thread.
+    public func grab() throws -> (frame: ShotWriter.Frame, orientation: UInt16) {
+        let now = CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock()))
+        let angle = rotation.map { Int($0.videoRotationAngleForHorizonLevelCapture.rounded()) } ?? 90
+        lock.withLock { pending = Pending(after: now, wantsDepth: false) }
+        defer { lock.withLock { pending = nil } }
+        for _ in 0..<100 {
+            if let frame = lock.withLock({ pending?.frames[.main] }) {
+                var f = frame
+                f.camera.name = options.lens.rawValue
+                return (f, Self.tiffOrientation(rotation: angle))
+            }
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        let failures = lock.withLock { pending?.failures ?? [] }
+        throw err("no frame came from the \(options.lens.label) camera" + (failures.isEmpty ? "" : ": " + failures.joined(separator: "; ")))
+    }
+
+    /// Holds the exposure, white and focus as they are now (a panorama's frames alike), or lets the camera choose
+    /// them again (an exposure by hand stays as it was set).
+    public func hold(_ on: Bool) {
+        guard let dev = devices[.main], (try? dev.lockForConfiguration()) != nil else { return }
+        defer { dev.unlockForConfiguration() }
+        if on {
+            if dev.exposureMode != .custom, dev.isExposureModeSupported(.locked) { dev.exposureMode = .locked }
+            if dev.isWhiteBalanceModeSupported(.locked) { dev.whiteBalanceMode = .locked }
+            if dev.isFocusModeSupported(.locked) { dev.focusMode = .locked }
+        } else {
+            if dev.exposureMode == .locked, dev.isExposureModeSupported(.continuousAutoExposure) { dev.exposureMode = .continuousAutoExposure }
+            if dev.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance) { dev.whiteBalanceMode = .continuousAutoWhiteBalance }
+            if dev.isFocusModeSupported(.continuousAutoFocus) { dev.focusMode = .continuousAutoFocus }
+        }
+    }
+
+    /// The frames' size, as the sensor reads them.
+    public var frameSize: (width: Int, height: Int) {
+        guard let f = devices[.main]?.activeFormat else { return (4032, 3024) }
+        let d = CMVideoFormatDescriptionGetDimensions(f.formatDescription)
+        return (Int(d.width), Int(d.height))
+    }
+
+    /// The lens's field of view across its long side, degrees.
+    public var fieldOfView: Double { Double(devices[.main]?.activeFormat.videoFieldOfView ?? 70) }
+
+    // MARK: The shutter
+
+    /// Takes a shot into `folder`: the first frame of each camera after now, the depth, and `shot.json`. Blocks for
+    /// as long as it takes (a frame or two, the depth alone a second more, then the files): call it off the main thread.
+    public func take(into folder: URL, date: Date = Date()) throws -> Shot {
+        if triple != nil { return try takeSequence(into: folder, date: date) }
+        if !lensesAfter.isEmpty { return try takeSwapping(into: folder, date: date) }
+        let now = CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock()))
+        let angle = rotation.map { Int($0.videoRotationAngleForHorizonLevelCapture.rounded()) } ?? 90
+        let orientation = Self.tiffOrientation(rotation: angle)
+        let inSession = depthWay == .throughLidarCamera || depthWay == .beside
+        lock.withLock { pending = Pending(after: now, wantsDepth: inSession) }
+        var got: Pending?
+        for _ in 0..<100 {
+            got = lock.withLock { () -> Pending? in
+                guard let p = pending, p.frames.count == cameras.count, !p.wantsDepth || p.depth != nil else { return nil }
+                pending = nil
+                return p
+            }
+            if got != nil { break }
+            Thread.sleep(forTimeInterval: 0.02)
+        }
+        var shotNotes = notes + setup
+        if got == nil {
+            // Two seconds: what came, and a note of what did not.
+            got = lock.withLock { () -> Pending? in
+                defer { pending = nil }
+                return pending
+            }
+            guard let g = got, g.frames[.main] != nil else { throw err("no frame came from the main camera") }
+            for c in cameras where g.frames[c] == nil { shotNotes.append("no frame came from the \(c.label) camera") }
+            if g.wantsDepth, g.depth == nil { shotNotes.append("depth: no map came") }
+        }
+        var p = got!
+        shotNotes += p.failures
+        if depthWay == .after {
+            do {
+                p.depth = try depthAlone()
+                shotNotes.append("depth: the LiDAR camera alone, just after the frames")
+            } catch {
+                shotNotes.append("depth: \((error as NSError).localizedDescription)")
+            }
+        }
+        var frames = cameras.compactMap { p.frames[$0] }
+        // Where each camera sits against the main one.
+        placeAgainstMain(&frames)
+        let mainTime = frames.first { $0.camera.name == CaptureCamera.main.rawValue }?.camera.time ?? now
+        let spread = frames.map { abs($0.camera.time - mainTime) }.max() ?? 0
+        let together: Shot.Together = spread <= 0.001 ? .synchronised : .nearest
+        shotNotes.append(String(format: "the main camera's frame %.0f ms after the shutter", (mainTime - now) * 1000))
+        if frames.count > 1 { shotNotes.append(String(format: "frames within %.1f ms of the main camera's", spread * 1000)) }
+        if let d = p.depth { shotNotes.append(String(format: "depth %.0f ms from the main camera's frame", (d.time - mainTime) * 1000)) }
+        shotNotes.append("thermal state: \(Phone.thermal)")
+        return try ShotWriter.write(frames, depth: p.depth, into: folder, date: date, orientation: orientation, together: together,
+                                    notes: shotNotes, model: Self.model)
+    }
+
+    /// Where each lens sits against the main one (`AVCaptureDevice.extrinsicMatrix`), into each frame's camera.
+    private func placeAgainstMain(_ frames: inout [ShotWriter.Frame]) {
+        guard let main = physical[.main] else { return }
+        for i in frames.indices where frames[i].camera.name != CaptureCamera.main.rawValue {
+            guard let c = CaptureCamera(rawValue: frames[i].camera.name), let dev = physical[c],
+                  let data = AVCaptureDevice.extrinsicMatrix(from: main, to: dev), data.count >= MemoryLayout<matrix_float4x3>.size else { continue }
+            let m = data.withUnsafeBytes { $0.loadUnaligned(as: matrix_float4x3.self) }
+            let cols = [m.columns.0, m.columns.1, m.columns.2, m.columns.3]
+            frames[i].camera.fromMain = (0..<3).flatMap { r in cols.map { Double($0[r]) } }
+        }
+    }
+
+    /// The lenses one after another in the one session, each one's input swapped in: the telephoto, the main lens,
+    /// the ultra wide, all at the exposure and white the main camera had when the shutter was pressed; then the main
+    /// camera back on its own, and the depth.
+    private func takeSwapping(into folder: URL, date: Date) throws -> Shot {
+        guard let main = devices[.main], let out = videoOutputs.first,
+              let mainInput = session.inputs.compactMap({ $0 as? AVCaptureDeviceInput }).first(where: { $0.device == main }) else {
+            throw err("no main camera in the session")
+        }
+        func clock() -> Double { CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock())) }
+        let now = clock()
+        let angle = rotation.map { Int($0.videoRotationAngleForHorizonLevelCapture.rounded()) } ?? 90
+        let orientation = Self.tiffOrientation(rotation: angle)
+        var shotNotes = notes + setup
+        // What the main camera has now. Its gains are 0 until it has found a white: up to half a second for it.
+        let seconds = main.exposureDuration.seconds, iso = main.iso
+        let most = main.maxWhiteBalanceGain
+        func fits(_ g: AVCaptureDevice.WhiteBalanceGains) -> Bool {
+            [g.redGain, g.greenGain, g.blueGain].allSatisfy { $0 >= 1 && $0 <= most }
+        }
+        var g = main.deviceWhiteBalanceGains
+        for _ in 0..<25 where !fits(g) {
+            Thread.sleep(forTimeInterval: 0.02)
+            g = main.deviceWhiteBalanceGains
+        }
+        // The conversion raises an exception for gains outside 1…the most: checked first.
+        let white = fits(g) ? main.temperatureAndTintValues(for: g) : nil
+        if let white {
+            shotNotes.append(String(format: "white: the main camera's, %.0f K, tint %.0f, for the three", white.temperature, white.tint))
+        } else {
+            shotNotes.append("white: the main camera had none yet; each lens its own")
+        }
+
+        var shown = mainInput
+        func swapIn(_ dev: AVCaptureDevice) throws {
+            guard shown.device != dev else { return }
+            let input = dev == main ? mainInput : try AVCaptureDeviceInput(device: dev)
+            session.beginConfiguration()
+            session.removeInput(shown)
+            guard session.canAddInput(input) else {
+                session.addInput(shown)
+                session.commitConfiguration()
+                throw err("the session refuses it")
+            }
+            session.addInput(input)
+            session.commitConfiguration()
+            shown = input
+            if let conn = out.connection(with: .video) {
+                if conn.isVideoStabilizationSupported { conn.preferredVideoStabilizationMode = .off }
+                if conn.isCameraIntrinsicMatrixDeliverySupported { conn.isCameraIntrinsicMatrixDeliveryEnabled = true }
+            }
+            if (out.videoSettings?[kCVPixelBufferPixelFormatTypeKey as String] as? OSType) != Self.btp2 {
+                guard out.availableVideoPixelFormatTypes.contains(Self.btp2) else { throw err("'btp2' not offered") }
+                out.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: Self.btp2]
+            }
+        }
+        var restored = false
+        func backToMain() {
+            guard !restored else { return }
+            restored = true
+            lock.withLock { sequenceLens = nil; pending = nil }
+            try? swapIn(main)
+            if (try? main.lockForConfiguration()) != nil {
+                if main.isExposureModeSupported(.continuousAutoExposure) { main.exposureMode = .continuousAutoExposure }
+                if main.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance) { main.whiteBalanceMode = .continuousAutoWhiteBalance }
+                main.unlockForConfiguration()
+            }
+        }
+        defer { backToMain() }
+
+        var frames: [ShotWriter.Frame] = []
+        for c in [CaptureCamera.telephoto, .main, .ultraWide] where c == .main || lensesAfter.contains(c) {
+            guard let dev = devices[c] else { continue }
+            let asked = clock()
+            do {
+                try swapIn(dev)
+            } catch {
+                shotNotes.append("\(c.label): \((error as NSError).localizedDescription)")
+                continue
+            }
+            // The main camera's exposure and white, within what this lens holds; kept from the first frame with both.
+            let syncs = Syncs()
+            try dev.lockForConfiguration()
+            if dev.isExposureModeSupported(.custom) {
+                let f = dev.activeFormat
+                let d = CMTime(seconds: min(max(seconds, f.minExposureDuration.seconds), f.maxExposureDuration.seconds), preferredTimescale: 1_000_000)
+                syncs.expect()
+                dev.setExposureModeCustom(duration: d, iso: min(max(iso, f.minISO), f.maxISO)) { syncs.set($0) }
+            }
+            if let white, dev.isLockingWhiteBalanceWithCustomDeviceGainsSupported, dev.maxWhiteBalanceGain >= 1 {
+                var gains = dev.deviceWhiteBalanceGains(for: white)
+                let top = dev.maxWhiteBalanceGain
+                (gains.redGain, gains.greenGain, gains.blueGain) = (min(max(gains.redGain, 1), top), min(max(gains.greenGain, 1), top),
+                                                                    min(max(gains.blueGain, 1), top))
+                syncs.expect()
+                dev.setWhiteBalanceModeLocked(with: gains) { syncs.set($0) }
+            }
+            dev.unlockForConfiguration()
+            let ready = clock()
+            var after = syncs.wait(seconds: 1) ?? ready
+            if !(after > now - 1 && after < ready + 1) { after = ready + 1.0 / 15 }  // another clock: two frames on
+            lock.withLock {
+                sequenceLens = c
+                pending = Pending(after: after, wantsDepth: false)
+            }
+            var frame: ShotWriter.Frame?
+            for _ in 0..<100 {
+                frame = lock.withLock { pending?.frames[c] }
+                if frame != nil { break }
+                Thread.sleep(forTimeInterval: 0.01)
+            }
+            shotNotes += lock.withLock { () -> [String] in
+                defer { pending = nil; sequenceLens = nil }
+                return pending?.failures ?? []
+            }
+            guard let frame else {
+                shotNotes.append("\(c.label): no frame came in a second")
+                continue
+            }
+            frames.append(frame)
+            shotNotes.append(String(format: "%@: in %.0f ms, its frame %.0f ms after the shutter, 1/%.0f s, ISO %.0f",
+                                    c.label, (ready - asked) * 1000, (frame.camera.time - now) * 1000,
+                                    1 / (frame.camera.exposureSeconds ?? 1), frame.camera.iso ?? 0))
+        }
+        backToMain()
+        return try finishSequence(frames, now: now, orientation: orientation, notes: shotNotes, into: folder, date: date)
+    }
+
+    /// Settings a lens is waiting for, and the time from which its frames have them all.
+    private final class Syncs: @unchecked Sendable {
+        private let lock = NSLock()
+        private let done = DispatchSemaphore(value: 0)
+        private var left = 0
+        private var expected = 0
+        private var latest = 0.0
+
+        func expect() { lock.withLock { left += 1; expected += 1 } }
+
+        func set(_ time: CMTime) {
+            lock.withLock {
+                latest = max(latest, time.seconds.isFinite ? time.seconds : 0)
+                left -= 1
+                if left == 0 { done.signal() }
+            }
+        }
+
+        /// The time, or nil if the settings did not all apply in `seconds`; nil at once if none was asked.
+        func wait(seconds: Double) -> Double? {
+            guard lock.withLock({ expected }) > 0, done.wait(timeout: .now() + seconds) == .success else { return nil }
+            return lock.withLock { latest }
+        }
+    }
+
+    /// Through the triple camera: the telephoto, the main lens, the ultra wide, each the first frame it gives once
+    /// the zoom has switched to it; then the depth, the LiDAR camera alone.
+    private func takeSequence(into folder: URL, date: Date) throws -> Shot {
+        guard let t = triple else { throw err("no triple camera") }
+        func clock() -> Double { CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock())) }
+        let now = clock()
+        let angle = rotation.map { Int($0.videoRotationAngleForHorizonLevelCapture.rounded()) } ?? 90
+        let orientation = Self.tiffOrientation(rotation: angle)
+        var shotNotes = notes + setup
+        var frames: [ShotWriter.Frame] = []
+        defer {
+            lock.withLock { sequenceLens = nil; pending = nil }
+            if (try? t.lockForConfiguration()) != nil {
+                t.videoZoomFactor = zooms[.main] ?? 1
+                t.unlockForConfiguration()
+            }
+        }
+        for c in [CaptureCamera.telephoto, .main, .ultraWide] {
+            guard let zoom = zooms[c] else { continue }
+            let asked = clock()
+            try t.lockForConfiguration()
+            t.videoZoomFactor = zoom
+            t.unlockForConfiguration()
+            var switched: Double?
+            for _ in 0..<150 {
+                if t.activePrimaryConstituent?.deviceType == c.deviceType { switched = clock(); break }
+                Thread.sleep(forTimeInterval: 0.005)
+            }
+            guard let switched else {
+                shotNotes.append("\(c.label): the triple camera did not switch to it in 0.75 s (on \(t.activePrimaryConstituent?.localizedName ?? "none"))")
+                continue
+            }
+            // A frame begun before the switch may still come: from the next frame on.
+            lock.withLock {
+                sequenceLens = c
+                pending = Pending(after: switched + 1.0 / 60, wantsDepth: false)
+            }
+            var frame: ShotWriter.Frame?
+            for _ in 0..<50 {
+                frame = lock.withLock { pending?.frames[c] }
+                if frame != nil { break }
+                Thread.sleep(forTimeInterval: 0.01)
+            }
+            let failures = lock.withLock { () -> [String] in
+                defer { pending = nil; sequenceLens = nil }
+                return pending?.failures ?? []
+            }
+            shotNotes += failures
+            guard let frame else {
+                shotNotes.append("\(c.label): no frame came in 0.5 s after the switch")
+                continue
+            }
+            frames.append(frame)
+            shotNotes.append(String(format: "%@: switched %.0f ms after asked, its frame %.0f ms after the shutter, 1/%.0f s, ISO %.0f",
+                                    c.label, (switched - asked) * 1000, (frame.camera.time - now) * 1000,
+                                    1 / (frame.camera.exposureSeconds ?? 1), frame.camera.iso ?? 0))
+        }
+        return try finishSequence(frames, now: now, orientation: orientation, notes: shotNotes, into: folder, date: date)
+    }
+
+    /// One after another's end: the depth, the lenses placed, the files.
+    private func finishSequence(_ frames: [ShotWriter.Frame], now: Double, orientation: UInt16, notes: [String],
+                                into folder: URL, date: Date) throws -> Shot {
+        var frames = frames, shotNotes = notes
+        guard frames.contains(where: { $0.camera.name == CaptureCamera.main.rawValue }) else { throw err("no frame came from the main camera") }
+        var depth: ShotWriter.Depth?
+        if depthWay == .after {
+            do {
+                depth = try depthAlone()
+                shotNotes.append("depth: the LiDAR camera alone, just after the frames")
+            } catch {
+                shotNotes.append("depth: \((error as NSError).localizedDescription)")
+            }
+        }
+        placeAgainstMain(&frames)
+        let times = frames.map(\.camera.time)
+        let spread = (times.max() ?? 0) - (times.min() ?? 0)
+        shotNotes.append(String(format: "the three frames within %.0f ms", spread * 1000))
+        let mainTime = frames.first { $0.camera.name == CaptureCamera.main.rawValue }!.camera.time
+        if let d = depth { shotNotes.append(String(format: "depth %.0f ms from the main camera's frame", (d.time - mainTime) * 1000)) }
+        shotNotes.append("thermal state: \(Phone.thermal)")
+        // The main camera's first: the file names and the depth follow it.
+        let isMain = { (f: ShotWriter.Frame) in f.camera.name == CaptureCamera.main.rawValue }
+        frames = frames.filter(isMain) + frames.filter { !isMain($0) }
+        return try ShotWriter.write(frames, depth: depth, into: folder, date: date, orientation: orientation,
+                                    together: spread <= 0.001 ? .synchronised : .nearest, notes: shotNotes, model: Self.model)
+    }
+
+    /// The phone's model, as the system names it ("iPhone18,1").
+    /// The phone's model (`iPhone18,1`), for the DNGs.
+    public static let model: String = {
+        var u = utsname()
+        uname(&u)
+        return withUnsafeBytes(of: &u.machine) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+    }()
+
+    /// TIFF's orientation for a picture the sensor reads that must turn `rotation` degrees clockwise to stand upright.
+    public static func tiffOrientation(rotation: Int) -> UInt16 {
+        switch ((rotation % 360) + 360) % 360 {
+        case 90: 6
+        case 180: 3
+        case 270: 8
+        default: 1
+        }
+    }
+
+    // MARK: Frames
+
+    public func captureOutput(_ output: AVCaptureOutput, didOutput sb: CMSampleBuffer, from connection: AVCaptureConnection) {
+        guard var camera = outputs[ObjectIdentifier(output)] else { return }
+        if let run = lock.withLock({ stacking }) {
+            run.take(sb, camera: self)
+            return
+        }
+        if let run = lock.withLock({ seriesRun }) {
+            if camera == .main { run.take(sb, camera: self) }
+            return
+        }
+        if let triple {
+            // Through the triple camera: only the lens a shot waits for, and only while it is the one running.
+            guard let lens = lock.withLock({ sequenceLens }), triple.activePrimaryConstituent?.deviceType == lens.deviceType else { return }
+            camera = lens
+        } else if let lens = lock.withLock({ sequenceLens }) {
+            // Lenses swapped in: only a frame from the lens a shot waits for.
+            guard (connection.inputPorts.first?.input as? AVCaptureDeviceInput)?.device == devices[lens] else { return }
+            camera = lens
+        }
+        let t = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sb))
+        let wanted = lock.withLock { pending.map { $0.frames[camera] == nil && t >= $0.after } ?? false }
+        guard wanted, let pb = CMSampleBufferGetImageBuffer(sb) else { return }
+        do {
+            let frame = try copyFrame(pb, sb: sb, camera: camera, time: t)
+            lock.withLock { pending?.frames[camera] = frame }
+        } catch {
+            lock.withLock {
+                pending?.failures.append("\(camera.label): \((error as NSError).localizedDescription)")
+                pending?.frames[camera] = nil
+            }
+        }
+    }
+
+    fileprivate func copyFrame(_ pb: CVPixelBuffer, sb: CMSampleBuffer, camera: CaptureCamera, time: Double) throws -> ShotWriter.Frame {
+        var attachments = (CVBufferCopyAttachments(pb, .shouldPropagate) as? [String: Any]) ?? [:]
+        for (k, v) in (CVBufferCopyAttachments(pb, .shouldNotPropagate) as? [String: Any]) ?? [:] { attachments[k] = v }
+        let w = CVPixelBufferGetWidth(pb), h = CVPixelBufferGetHeight(pb), bpr = CVPixelBufferGetBytesPerRow(pb)
+        let info = try Btp2Frame(width: w, height: h, bytesPerRow: bpr, attachments: attachments, stills: true)
+        guard let pattern = ShotWriter.pattern(bayer: info.pattern) else { throw err("Bayer pattern \(info.pattern)") }
+        CVPixelBufferLockBaseAddress(pb, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(pb, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddress(pb) else { throw err("the frame has no bytes") }
+        let packed = Data(bytes: base, count: bpr * h)
+        var cam = Shot.Camera(name: camera.rawValue, file: "", width: w, height: h, time: time)
+        if let dev = triple ?? devices[camera] {
+            cam.exposureSeconds = CMTimeGetSeconds(dev.exposureDuration)
+            cam.iso = Double(dev.iso)
+            cam.lensPosition = Double(dev.lensPosition)
+        }
+        if let exif = CMGetAttachment(sb, key: kCGImagePropertyExifDictionary, attachmentModeOut: nil) as? [String: Any] {
+            cam.focalLength = (exif[kCGImagePropertyExifFocalLength as String] as? NSNumber)?.doubleValue
+            cam.focalLength35 = (exif[kCGImagePropertyExifFocalLenIn35mmFilm as String] as? NSNumber)?.doubleValue
+            if let e = (exif[kCGImagePropertyExifExposureTime as String] as? NSNumber)?.doubleValue { cam.exposureSeconds = e }
+            if let iso = (exif[kCGImagePropertyExifISOSpeedRatings as String] as? [NSNumber])?.first?.doubleValue { cam.iso = iso }
+        }
+        if let d = CMGetAttachment(sb, key: kCMSampleBufferAttachmentKey_CameraIntrinsicMatrix, attachmentModeOut: nil) as? Data,
+           d.count >= MemoryLayout<matrix_float3x3>.size {
+            let m = d.withUnsafeBytes { $0.loadUnaligned(as: matrix_float3x3.self) }
+            let cols = [m.columns.0, m.columns.1, m.columns.2]
+            cam.intrinsics = (0..<3).flatMap { r in cols.map { Double($0[r]) } }
+        }
+        return ShotWriter.Frame(camera: cam, packed: packed, bytesPerRow: bpr, pattern: pattern, black: info.black, white: info.white,
+                                cameraToXYZ: info.cameraToXYZ, gain: info.gain)
+    }
+
+    public func depthDataOutput(_ output: AVCaptureDepthDataOutput, didOutput depthData: AVDepthData, timestamp: CMTime, connection: AVCaptureConnection) {
+        let t = CMTimeGetSeconds(timestamp)
+        let wanted = lock.withLock { pending.map { $0.wantsDepth && $0.depth == nil && t >= $0.after } ?? false }
+        guard wanted, let depth = Self.depth(depthData, time: t) else { return }
+        lock.withLock { pending?.depth = depth }
+    }
+
+    /// The map in metres, rows from the top as the sensor reads them, and what places it.
+    static func depth(_ data: AVDepthData, time: Double) -> ShotWriter.Depth? {
+        let d = data.depthDataType == kCVPixelFormatType_DepthFloat32 ? data : data.converting(toDepthDataType: kCVPixelFormatType_DepthFloat32)
+        let pb = d.depthDataMap
+        CVPixelBufferLockBaseAddress(pb, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(pb, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddress(pb) else { return nil }
+        let w = CVPixelBufferGetWidth(pb), h = CVPixelBufferGetHeight(pb), bpr = CVPixelBufferGetBytesPerRow(pb)
+        var metres = [Float](repeating: 0, count: w * h)
+        for y in 0..<h {
+            let row = base.advanced(by: y * bpr).assumingMemoryBound(to: Float.self)
+            for x in 0..<w { metres[y * w + x] = row[x].isFinite ? row[x] : 0 }
+        }
+        var out = ShotWriter.Depth(map: DepthMap(width: w, height: h, metres: metres), time: time)
+        if let c = d.cameraCalibrationData {
+            let k = c.intrinsicMatrix
+            let cols = [k.columns.0, k.columns.1, k.columns.2]
+            out.intrinsics = (0..<3).flatMap { r in cols.map { Double($0[r]) } }
+            out.referenceWidth = Int(c.intrinsicMatrixReferenceDimensions.width)
+            out.referenceHeight = Int(c.intrinsicMatrixReferenceDimensions.height)
+        }
+        return out
+    }
+
+    // MARK: Depth alone
+
+    /// One map from the LiDAR camera alone: the cameras' session stops for it and starts again after.
+    private func depthAlone() throws -> ShotWriter.Depth {
+        guard let lidar else { throw err("no LiDAR camera") }
+        session.stopRunning()
+        defer { session.startRunning() }
+        let alone = AVCaptureSession()
+        let out = AVCaptureDepthDataOutput()
+        let catcher = DepthCatcher()
+        alone.beginConfiguration()
+        alone.sessionPreset = .inputPriority
+        let input = try AVCaptureDeviceInput(device: lidar)
+        guard alone.canAddInput(input), alone.canAddOutput(out) else {
+            alone.commitConfiguration()
+            throw err("the LiDAR camera cannot run alone")
+        }
+        alone.addInput(input)
+        alone.addOutput(out)
+        if let best = lidar.formats.filter({ Self.largestDepth($0) != nil }).min(by: { Self.area($0) < Self.area($1) }),
+           let depth = Self.largestDepth(best) {
+            try lidar.lockForConfiguration()
+            lidar.activeFormat = best
+            lidar.activeDepthDataFormat = depth
+            lidar.unlockForConfiguration()
+        }
+        out.isFilteringEnabled = false
+        out.alwaysDiscardsLateDepthData = true
+        out.setDelegate(catcher, callbackQueue: catcher.queue)
+        alone.commitConfiguration()
+        alone.startRunning()
+        defer {
+            alone.stopRunning()
+            out.setDelegate(nil, callbackQueue: nil)
+        }
+        // The scanner's first maps are thin: the fourth is kept.
+        guard catcher.done.wait(timeout: .now() + 3) == .success, let d = catcher.queue.sync(execute: { catcher.kept }) else {
+            throw err("no map came from the LiDAR camera alone")
+        }
+        return d
+    }
+
+    private final class DepthCatcher: NSObject, AVCaptureDepthDataOutputDelegate, @unchecked Sendable {
+        let queue = DispatchQueue(label: "still.depth")
+        let done = DispatchSemaphore(value: 0)
+        var seen = 0
+        var kept: ShotWriter.Depth?
+
+        func depthDataOutput(_ output: AVCaptureDepthDataOutput, didOutput depthData: AVDepthData, timestamp: CMTime,
+                             connection: AVCaptureConnection) {
+            seen += 1
+            guard seen == 4, let d = StillCamera.depth(depthData, time: CMTimeGetSeconds(timestamp)) else { return }
+            kept = d
+            done.signal()
+        }
+    }
+}
+#endif
+#endif

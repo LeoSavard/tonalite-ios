@@ -12,9 +12,12 @@ import Export
 import Foundation
 import History
 import Library
+import Match
+import Metal
 import Observation
 import PhotosUI
 import Render
+import Server
 import SwiftUI
 
 @MainActor
@@ -51,6 +54,14 @@ final class EditorModel {
     var recipe = EditRecipe() {
         didSet {
             guard recipe != oldValue else { return }
+            if let i = spotSelected, i >= recipe.spots.count { spotSelected = nil }
+            if let i = maskSelected, i >= recipe.masks.count { maskSelected = nil }
+            // An edit with a layer on a model's mask (opened, undone to, a version) asks for the photo's.
+            if modelMaskState == .notAsked, usesModelMasks { askModelMasks() }
+            // An edit with lens blur or haze by distance reads the photo's depth map.
+            if depthState == .notRead, usesDepth { readDepth() }
+            if recipe.lut?.id != oldValue.lut?.id { loadLookTable() }
+            if recipe.monochrome?.stock != oldValue.monochrome?.stock { Task { await loadStock() } }
             showRecipes()
             // The tone map is part of the decode: turned over by its switch, Undo or a version, the photo is decoded again.
             if carriesToneMap, recipe.cameraToneMap != decodedToneMap { redecode() }
@@ -115,8 +126,753 @@ final class EditorModel {
             cameraRenderer?.viewport = viewport
         }
     }
-    /// The decoded photo's size, in pixels: what zoom and the loupe's mark are measured against.
-    var shownSize: CGSize? { renderer?.imageSize }
+    /// What is shown, in pixels (the crop's output, or the whole photo): what zoom and the loupe's mark are measured
+    /// against.
+    var shownSize: CGSize? { renderer?.shownSize }
+
+    // MARK: Crop and straighten (Tonalité's editor.svelte.ts, "geometry"; the math is Develop's Geometry)
+
+    /// The crop tool is open: the canvas shows everything the straightened picture covers, with the crop drawn on it
+    /// (`CropOverlay`), at fit.
+    var cropping = false {
+        didSet {
+            guard cropping != oldValue else { return }
+            if cropping { viewport = .fit }
+            showRecipes()
+        }
+    }
+
+    /// The picture's size: the decoded photo's, before any crop.
+    var pictureSize: SIMD2<Int>? {
+        guard let s = renderer?.imageSize else { return nil }
+        return SIMD2(Int(s.width), Int(s.height))
+    }
+
+    /// The picture's outline in crop coordinates. Not `Geometry.frame`, whose auto crop is a search of thousands of
+    /// steps: a crop drag asks for this up to twenty times a touch (the owner, 2026-12-15: a corner stuttered).
+    private func quad(of g: Geometry) -> [SIMD2<Double>]? {
+        pictureSize.map { g.quad(Double($0.x) / Double(max(1, $0.y))) }
+    }
+
+    /// What the crop tool shows: everything the straightened picture covers, and the crop with it.
+    private func cropView(_ g: Geometry) -> Geometry {
+        guard let b = quad(of: g).map(Geometry.bounds) else { return g }
+        var shown = g
+        shown.crop = Crop(
+            left: min(b.left, g.crop.left), top: min(b.top, g.crop.top), right: max(b.right, g.crop.right),
+            bottom: max(b.bottom, g.crop.bottom))
+        return shown
+    }
+
+    /// The geometry the canvas shows for an edit: the edit's, or in the crop tool the whole picture around its crop.
+    private func displayedGeometry(_ recipe: EditRecipe) -> Geometry? {
+        let g = recipe.geometry ?? Geometry()
+        if cropping && !holding && comparing == nil { return cropView(g) }
+        return g.isIdentity ? nil : g
+    }
+
+    /// The crop tool's frame on the screen, in the shown output's coordinates (left, top, right, bottom, 0…1).
+    var cropOnScreen: [Double]? {
+        guard pictureSize != nil else { return nil }
+        let g = recipe.geometry ?? Geometry()
+        let all = cropView(g).crop
+        let c = g.crop
+        func pre(_ x: Double, _ y: Double) -> SIMD2<Double> { SIMD2((x - all.left) / all.width, (y - all.top) / all.height) }
+        let corners = [g.twist(pre(c.left, c.top)), g.twist(pre(c.right, c.bottom))]
+        return [min(corners[0].x, corners[1].x), min(corners[0].y, corners[1].y), max(corners[0].x, corners[1].x), max(corners[0].y, corners[1].y)]
+    }
+
+    /// A crop drawn on the screen (the shown output's coordinates) back in crop coordinates.
+    private func cropFromScreen(_ r: [Double]) -> Crop {
+        let g = recipe.geometry ?? Geometry()
+        let all = cropView(g).crop
+        func back(_ s: Double, _ t: Double) -> SIMD2<Double> {
+            let p = g.untwist(SIMD2(s, t))
+            return SIMD2(all.left + p.x * all.width, all.top + p.y * all.height)
+        }
+        let (a, b) = (back(r[0], r[1]), back(r[2], r[3]))
+        return Crop(left: min(a.x, b.x), top: min(a.y, b.y), right: max(a.x, b.x), bottom: max(a.y, b.y))
+    }
+
+    /// Whether a crop drawn on the screen lies inside the convex outline the picture makes after straightening and
+    /// keystone.
+    func cropFits(_ r: [Double]) -> Bool {
+        guard let quad = quad(of: recipe.geometry ?? Geometry()) else { return false }
+        return cropFromScreen(r).corners.allSatisfy { Geometry.inside(quad, $0) }
+    }
+
+    /// Changes the geometry, fitting the crop to it, and drops it altogether once it does nothing.
+    func setGeometry(_ change: (inout Geometry) -> Void) {
+        guard let size = pictureSize else { return }
+        let was = recipe.geometry ?? Geometry()
+        var next = was
+        change(&next)
+        next = next.fitted(from: was, Double(size.x) / Double(max(1, size.y)))
+        recipe.geometry = next.isIdentity && next.ratio == 0 ? nil : next
+    }
+
+    /// The crop as drawn on the screen.
+    func setCrop(_ r: [Double]) {
+        var g = recipe.geometry ?? Geometry()
+        g.crop = cropFromScreen(r)
+        recipe.geometry = g
+    }
+
+    func turn(by: Int) {
+        let g = recipe.geometry ?? Geometry()
+        setGeometry { $0.rotate = ((g.rotate + by) % 4 + 4) % 4; $0.ratio = g.ratio > 0 ? 1 / g.ratio : 0 }
+        commit()
+    }
+
+    /// The photo's own proportions in the output's orientation.
+    var originalRatio: Double {
+        let size = pictureSize ?? SIMD2(3, 2)
+        return (recipe.geometry?.rotate ?? 0) % 2 != 0 ? Double(size.y) / Double(size.x) : Double(size.x) / Double(size.y)
+    }
+
+    /// Upright: the picture as developed, its lines found and the geometry solved so they stand true (`Upright`).
+    /// The lens's 35 mm focal length, in picture diagonals, sets Aspect when the photo gives it. False when the
+    /// photo hasn't the lines for the mode.
+    func upright(_ mode: Upright.Mode) async -> Bool {
+        guard let renderer, let size = pictureSize, !uprighting else { return false }
+        uprighting = true
+        defer { uprighting = false }
+        let url = sourceURL
+        let was = recipe.geometry ?? Geometry()
+        let aspect = Double(size.x) / Double(max(1, size.y))
+        guard let read = renderer.luminance(edge: 800) else { return false }
+        let next = await Task.detached(priority: .userInitiated) {
+            let f35 = url.map { ImageDecoder.taken($0).focalLength35 } ?? nil
+            let focal = f35.flatMap { $0 > 0 ? $0 / 43.27 : nil }
+            let segments = Upright.segments(read.lum, width: read.width, height: read.height)
+            return Upright.solve(was, aspect: aspect, segments: segments, mode: mode, focal: focal)
+        }.value
+        guard let next, url == sourceURL else { return false }
+        recipe.geometry = next
+        commit()
+        return true
+    }
+    /// Whether Upright is finding lines (the panel shows it and waits).
+    private(set) var uprighting = false
+
+    func resetGeometry() {
+        recipe.geometry = nil
+        commit()
+    }
+
+    /// A point of what is shown (0…1) in the picture's own frame, so the loupe holds through a crop, a turn and the
+    /// mirror (the web keeps its probe in the picture's frame); and, with `lens`, through the edit's lens correction
+    /// to the photo as decoded, where strokes, gradients, spots and the eyedroppers' points are (the web's
+    /// `screenToSource`). The loupe's centre is in the corrected picture: `lens: false`.
+    /// Unclamped, a point off the picture stays off it (a gradient's handle may go past the edge).
+    func picturePoint(_ shown: CGPoint, clamped: Bool = true, lens: Bool = true) -> CGPoint {
+        var p = SIMD2(Double(shown.x), Double(shown.y))
+        if let size = pictureSize, let g = renderer?.geometry, !g.isIdentity {
+            p = Geometry.map(g.toPicture(Double(size.x) / Double(max(1, size.y))), p)
+        }
+        if lens, let renderer { p = renderer.beforeLens(p) }
+        return clamped ? CGPoint(x: min(max(p.x, 0), 1), y: min(max(p.y, 0), 1)) : CGPoint(x: p.x, y: p.y)
+    }
+
+    /// A point of the photo as decoded (0…1) on what is shown (0…1): `picturePoint` the other way, through the lens
+    /// correction (the web's `sourceToScreen`), for marks drawn over the photo (the retouch spots, the gradients'
+    /// handles). A point the correction doesn't reach stays where it is before the crop.
+    func shownPoint(_ picture: CGPoint) -> CGPoint {
+        var p = SIMD2(Double(picture.x), Double(picture.y))
+        if let renderer, let q = renderer.afterLens(p) { p = q }
+        guard let size = pictureSize, let g = renderer?.geometry, !g.isIdentity else { return CGPoint(x: p.x, y: p.y) }
+        p = Geometry.map(g.toPicture(Double(size.x) / Double(max(1, size.y))).inverse, p)
+        return CGPoint(x: p.x, y: p.y)
+    }
+
+    // MARK: Retouch
+
+    /// What a new spot gets: its radius as a share of the long edge, its feather and opacity (the web's
+    /// `SpotSettings`).
+    struct SpotSettings: Equatable {
+        var radius = 0.02
+        var feather = 0.0
+        var opacity = 100.0
+    }
+
+    /// The retouch tool armed: a tap on the photo adds a spot of this kind. Nil, taps move the loupe as usual.
+    var retouchTool: SpotKind?
+    /// The spot selected in the list: the sliders set it, and its marks are drawn stronger.
+    var spotSelected: Int?
+    var spotSettings = SpotSettings()
+    /// The Retouch tool is open: the spots show on the photo. Closed, the tool is disarmed.
+    var retouching = false {
+        didSet { if !retouching { retouchTool = nil; spotSelected = nil } }
+    }
+
+    /// What the Size, Feather and Opacity sliders show: the selected spot's, else the next spot's.
+    var shownSpotSettings: SpotSettings {
+        guard let i = spotSelected, recipe.spots.indices.contains(i) else { return spotSettings }
+        let s = recipe.spots[i]
+        return SpotSettings(radius: s.radius, feather: s.feather, opacity: s.opacity)
+    }
+
+    /// A slider sets the selected spot, and what the next one gets (the web's `set`).
+    func setSpotSettings(radius: Double? = nil, feather: Double? = nil, opacity: Double? = nil) {
+        if let radius { spotSettings.radius = radius }
+        if let feather { spotSettings.feather = feather }
+        if let opacity { spotSettings.opacity = opacity }
+        guard let i = spotSelected, recipe.spots.indices.contains(i) else { return }
+        if let radius { recipe.spots[i].radius = radius }
+        if let feather { recipe.spots[i].feather = feather }
+        if let opacity { recipe.spots[i].opacity = opacity }
+    }
+
+    /// A tap with a retouch tool armed: a spot at `p` (0…1 of the picture), selected. Heal and clone take from
+    /// where the surroundings look most alike (`RetouchFilter.chooseSource`, on the picture's luminance at 512).
+    func addSpot(at p: CGPoint) {
+        guard let kind = retouchTool, p.x >= 0, p.x <= 1, p.y >= 0, p.y <= 1 else { return }
+        let at = [Double(p.x), Double(p.y)]
+        var from = at
+        if kind != .redEye, let lum = renderer?.sourceLuminance(edge: 512) {
+            let q = RetouchFilter.chooseSource(lum: lum.lum, width: lum.width, height: lum.height, at: SIMD2(at[0], at[1]), radius: spotSettings.radius)
+            from = [min(max(q.x, 0), 1), min(max(q.y, 0), 1)]
+        }
+        recipe.spots.append(Spot(kind: kind, at: at, from: from, radius: spotSettings.radius, feather: spotSettings.feather, opacity: spotSettings.opacity))
+        spotSelected = recipe.spots.count - 1
+        commit()
+    }
+
+    /// A drag of a spot's centre, or of its source, to `p` (0…1 of the picture); the overlay commits when it ends.
+    func moveSpot(_ i: Int, source: Bool, to p: CGPoint) {
+        guard recipe.spots.indices.contains(i) else { return }
+        let q = [min(max(Double(p.x), 0), 1), min(max(Double(p.y), 0), 1)]
+        if source { recipe.spots[i].from = q } else { recipe.spots[i].at = q }
+        spotSelected = i
+    }
+
+    func removeSpot(_ i: Int) {
+        guard recipe.spots.indices.contains(i) else { return }
+        recipe.spots.remove(at: i)
+        spotSelected = nil
+        commit()
+    }
+
+    // MARK: Masks (the web's MasksPanel and the editor's mask state: `maskSelected`, `maskShown`, `brush`)
+
+    /// The brush as the panel sets it (the web's `BrushSettings`): what a stroke lays down, sliders 0…100.
+    struct BrushSettings: Equatable {
+        /// Painting or erasing: one finger on the photo lays a stroke down. Nil: the brush is off.
+        var erase: Bool?
+        var size = 50.0
+        var feather = 50.0
+        var flow = 100.0
+    }
+
+    /// The layer whose controls show: the sliders set it, and Show draws its mask.
+    var maskSelected: Int? { didSet { if maskSelected != oldValue { brush.erase = nil; showRecipes() } } }
+    /// The selected layer's mask drawn over the photo: what it leaves out goes grey and dim.
+    var maskShown = false { didSet { showRecipes() } }
+    var brush = BrushSettings()
+    /// The Masks tool is open: a gradient's handles show on the photo, and the brush paints. Closed, the brush is off
+    /// and no mask is drawn.
+    var masking = false {
+        didSet {
+            guard masking != oldValue else { return }
+            if !masking { brush.erase = nil }
+            showRecipes()
+        }
+    }
+
+    /// The brush paints: the Masks tool is open on a layer, with Paint or Erase on. Strokes go over any layer's mask,
+    /// as on the web: a brush layer is its strokes alone.
+    var painting: Bool {
+        guard masking, brush.erase != nil, let i = maskSelected else { return false }
+        return recipe.masks.indices.contains(i)
+    }
+
+    /// A new layer of `kind`, selected and shown (the web's `addMask`); a brush layer starts painting.
+    func addMask(_ kind: MaskLayer.NewKind) {
+        guard recipe.masks.count < MaskLayer.maxLayers else { return }
+        recipe.masks.append(.new(kind))
+        maskSelected = recipe.masks.count - 1
+        maskShown = true
+        brush.erase = kind == .brush ? false : nil
+        commit()
+    }
+
+    func removeMask(_ i: Int) {
+        guard recipe.masks.indices.contains(i) else { return }
+        recipe.masks.remove(at: i)
+        maskSelected = nil
+        brush.erase = nil
+        commit()
+    }
+
+    /// Changes the selected layer; the caller commits when its gesture ends.
+    func setMask(_ i: Int, _ change: (inout MaskLayer) -> Void) {
+        guard recipe.masks.indices.contains(i) else { return }
+        change(&recipe.masks[i])
+    }
+
+    // MARK: Model masks (the web's `masks` module: `MaskSet`, `askMaskSet`, its Notice)
+
+    /// The photo's masks from models: none asked for yet (nothing runs before the person asks, the owner's rule on
+    /// the web, 2026-12-01, unless the edit has a layer on one), being made, made (the names, and which made each),
+    /// or why they couldn't be.
+    enum ModelMaskState: Equatable {
+        case notAsked
+        case making
+        case made(names: [String], madeBy: [String: String])
+        case failed(String)
+    }
+
+    private(set) var modelMaskState = ModelMaskState.notAsked
+    /// The masks themselves, for the exports (the renderers hold them as textures).
+    private var modelMasks: [String: ModelMask] = [:]
+    private var modelMaskTask: Task<Void, Never>?
+
+    /// The edit has a layer on a model's mask, or a colour range kept to one (depth is the photo's own map: `usesDepth`).
+    var usesModelMasks: Bool { recipe.masks.contains { $0.modelMask != nil } }
+
+    /// The names the Add row offers, in the web's order.
+    var modelMaskNames: [String] {
+        var names: Set<String> = hasDepth ? ["depth"] : []
+        if case .made(let made, _) = modelMaskState { names.formUnion(made) }
+        return MaskLayer.modelNames.filter { names.contains($0) }
+    }
+
+    /// "ML-assisted masks": Vision's subject, and the sky, skin and hair the iPhone marked (`ImageDecoder.modelMasks`);
+    /// for a photo on your server, the server's own (`askServerMasks`).
+    func askModelMasks() {
+        if serverPhoto != nil { return askServerMasks() }
+        guard let decoder, let url = sourceURL, modelMaskState != .making else { return }
+        // The photo's own depth map is one of its masks too (a depth layer's).
+        readDepth()
+        modelMaskState = .making
+        let toneMap = decodedToneMap
+        modelMaskTask = Task {
+            let made = await Task.detached(priority: .userInitiated) { () -> Result<PhotoModelMasks, Error> in
+                Result { try decoder.modelMasks(url, toneMap: toneMap) }
+            }.value
+            guard !Task.isCancelled, url == sourceURL else { return }
+            switch made {
+            case .success(let set):
+                // The depth map's mask stays: it is read apart from the models (`readDepth`).
+                let depth = modelMasks["depth"]
+                modelMasks = set.masks
+                modelMasks["depth"] = depth
+                var textures: [String: MTLTexture] = renderer?.modelMasks.filter { $0.key == "depth" } ?? [:]
+                if let device = renderer?.gpu.device {
+                    for (name, mask) in set.masks { textures[name] = mask.texture(on: device, label: "model mask, \(name)") }
+                }
+                renderer?.modelMasks = textures
+                modelMaskState = .made(names: Array(set.masks.keys), madeBy: set.madeBy)
+                // Peaking on the subject alone waited for the subject's mask.
+                if peakSubject { applyPeaking() }
+                // The loupe's tile reads the whole photo's masks: developed again with them.
+                if loupeOn { refreshLoupe() }
+            case .failure(let error):
+                modelMaskState = .failed(error.localizedDescription)
+            }
+        }
+    }
+
+    /// A photo on your server: its masks made by the server's models, as the web editor shows them for the same photo
+    /// (library mode's `…/assets/{key}/masks`, the owner's ask of 2026-12-16), each read at its own model's size. The
+    /// phone has no file of the photo to give Vision, so a server without models says so.
+    private func askServerMasks() {
+        guard let photo = serverPhoto, modelMaskState != .making else { return }
+        guard let (server, token) = YourServer.shared.credentials else {
+            modelMaskState = .failed("This iPhone is no longer paired with the server.")
+            return
+        }
+        modelMaskState = .making
+        let key = photo.key
+        let client = client
+        modelMaskTask = Task {
+            do {
+                let set = try await client.masks(server: server, token: token, key: key)
+                guard set.available else {
+                    throw ServerMaskError("Your server has no models to make masks with. Its Settings → Models installs them.")
+                }
+                let wanted = set.names.filter { MaskLayer.modelNames.contains($0) }
+                var made: [String: ModelMask] = [:]
+                try await withThrowingTaskGroup(of: (String, ModelMask?).self) { group in
+                    for name in wanted {
+                        group.addTask {
+                            let png = try await client.mask(server: server, token: token, key: key, name: name)
+                            return (name, ModelMask(png: png))
+                        }
+                    }
+                    for try await (name, mask) in group { made[name] = mask }
+                }
+                guard !Task.isCancelled, serverPhoto?.key == key else { return }
+                modelMasks = made
+                var textures: [String: MTLTexture] = [:]
+                if let device = renderer?.gpu.device {
+                    for (name, mask) in made { textures[name] = mask.texture(on: device, label: "model mask, \(name)") }
+                }
+                renderer?.modelMasks = textures
+                // The credits as the web gives them: the model that made each, by the name the server gives it.
+                let madeBy = Dictionary(uniqueKeysWithValues: made.keys.map { ($0, set.madeBy[$0] ?? "Your server") })
+                modelMaskState = .made(names: Array(made.keys), madeBy: madeBy)
+                if peakSubject { applyPeaking() }
+                if loupeOn { refreshLoupe() }
+            } catch is CancellationError {
+            } catch let error as ServerError {
+                guard serverPhoto?.key == key else { return }
+                if case .refused(403, _) = error {
+                    modelMaskState = .failed("Your server doesn’t let this iPhone have its masks. Turn on Library for it in the server’s Settings → Devices.")
+                } else {
+                    modelMaskState = .failed(error.description)
+                }
+            } catch {
+                guard serverPhoto?.key == key else { return }
+                modelMaskState = .failed(error.localizedDescription)
+            }
+        }
+    }
+
+    /// A new photo: its masks are its own.
+    private func forgetModelMasks() {
+        modelMaskTask?.cancel()
+        modelMaskTask = nil
+        modelMasks = [:]
+        renderer?.modelMasks = [:]
+        modelMaskState = .notAsked
+        if peakSubject { applyPeaking() }
+    }
+
+    // MARK: Focus peaking (the web's View: `peaking`, `peakSubject`, `applyPeaking`; the mask is the worker's `focus`)
+
+    /// What is in focus drawn over the photo in the peaking colour. The focus mask is the photo's own, whatever the
+    /// edit: measured at full resolution the first time this is turned on, off the main thread, and kept while the
+    /// photo is open, so turning it off and on again measures nothing.
+    var peaking = false {
+        didSet {
+            guard peaking != oldValue else { return }
+            renderer?.showPeaking = peaking
+            if peaking { measureFocus() }
+        }
+    }
+    /// Peak only on the subject (the web's Subject: "is the subject sharp?"), where the subject's mask has been made.
+    var peakSubject = false { didSet { if peakSubject != oldValue { applyPeaking() } } }
+    /// The subject's mask has been made: View offers Subject beside Focus peaking.
+    var hasSubjectMask: Bool { modelMasks["subject"] != nil }
+    /// The focus is being measured: peaking shows once it is.
+    private(set) var focusMeasuring = false
+    /// The measure reads the photo's file at full resolution, as the loupe does: a photo on the server has none here.
+    var hasPeaking: Bool { sourceURL != nil }
+    /// The photo's focus mask, at the size of the screen's picture.
+    private var focusMask: ModelMask?
+    private var focusTask: Task<Void, Never>?
+    private var focusKernel: FocusKernel?
+
+    /// Measures the open photo's focus, once: tile by tile at full resolution (`ImageDecoder.focusMask`), pooled to
+    /// the size of the screen's picture.
+    private func measureFocus() {
+        guard focusMask == nil, focusTask == nil, let decoder, let gpu = renderer?.gpu, let url = sourceURL,
+              let size = renderer?.imageSize
+        else { return }
+        if focusKernel == nil { focusKernel = try? FocusKernel(gpu: gpu) }
+        guard let kernel = focusKernel else { return }
+        let (width, height) = (Int(size.width), Int(size.height))
+        focusMeasuring = true
+        focusTask = Task {
+            let work = Task.detached(priority: .userInitiated) {
+                try? decoder.focusMask(url, kernel: kernel, width: width, height: height) { Task.isCancelled }
+            }
+            let mask = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
+            guard !Task.isCancelled, url == sourceURL else { return }
+            focusTask = nil
+            focusMeasuring = false
+            focusMask = mask
+            applyPeaking()
+        }
+    }
+
+    /// The mask the view peaks with: the photo's, weighted by the subject's mask when Subject is on and there is one
+    /// (the web's `applyPeaking`).
+    private func applyPeaking() {
+        guard let focusMask, let device = renderer?.gpu.device else {
+            renderer?.focusMask = nil
+            return
+        }
+        var shown = focusMask
+        if peakSubject, let subject = modelMasks["subject"] { shown = FocusMeasure.weighByMask(focusMask, subject: subject) }
+        renderer?.focusMask = shown.texture(on: device, label: "focus mask")
+    }
+
+    /// A new photo: its focus is its own, and peaking starts off.
+    private func forgetFocus() {
+        focusTask?.cancel()
+        focusTask = nil
+        focusMeasuring = false
+        focusMask = nil
+        peaking = false
+        peakSubject = false
+        renderer?.focusMask = nil
+    }
+
+    // MARK: Depth (the web's `depth` module: DepthSection.svelte, the editor's `pickFocus`)
+
+    /// The photo's own depth map (a Portrait's, or the LiDAR's that Tonalité's camera puts in its DNG): not read yet
+    /// (it is read when the Depth tool opens or the edit asks for it), being read, none, or read (where it came from:
+    /// "portrait" or "lidar"). The web's comes from the server's model; a phone's photo has its own or none.
+    enum DepthState: Equatable {
+        case notRead
+        case reading
+        case none
+        case read(source: String)
+    }
+
+    private(set) var depthState = DepthState.notRead
+    /// The map itself, for tap to focus and the exports (the renderer holds it too).
+    private var depthMap: DepthMap?
+    private var depthTask: Task<Void, Never>?
+    /// Tap to focus is waiting for a tap on the photo.
+    var pickingFocus = false
+
+    /// The edit has a lens blur or haze by distance, or a depth layer among its masks.
+    var usesDepth: Bool { recipe.lensBlur != nil || recipe.haze != 0 || recipe.masks.contains { $0.mask == "depth" } }
+
+    var hasDepth: Bool { if case .read = depthState { true } else { false } }
+
+    /// Reads the photo's depth map off the main thread, once a photo.
+    func readDepth() {
+        guard depthState == .notRead, let url = sourceURL else { return }
+        depthState = .reading
+        depthTask = Task {
+            let read = await Task.detached(priority: .userInitiated) { () -> (DepthMap, String)? in
+                guard let d = ImageDecoder.photoDepth(url),
+                      let map = DepthMap(width: d.width, height: d.height, disparity: d.disparity)
+                else { return nil }
+                return (map, d.source)
+            }.value
+            guard !Task.isCancelled, url == sourceURL else { return }
+            if let read {
+                depthMap = read.0
+                renderer?.depth = read.0
+                // A depth layer's mask: the map at eight bits, as the server's depth mask.
+                let mask = ModelMask(depth: read.0)
+                modelMasks["depth"] = mask
+                if let device = renderer?.gpu.device { renderer?.modelMasks["depth"] = mask.texture(on: device, label: "model mask, depth") }
+                depthState = .read(source: read.1)
+                if loupeOn { refreshLoupe() }
+            } else {
+                depthState = .none
+            }
+        }
+    }
+
+    /// A new photo: its depth is its own.
+    private func forgetDepth() {
+        depthTask?.cancel()
+        depthTask = nil
+        depthMap = nil
+        renderer?.depth = nil
+        modelMasks["depth"] = nil
+        renderer?.modelMasks["depth"] = nil
+        depthState = .notRead
+        pickingFocus = false
+    }
+
+    /// What an export reads for the edit's depth effects: the map, and the light the haze tends to as the screen
+    /// read it, so both haze toward the same; nil when the edit has none or the photo no map.
+    private func depthForExport(_ recipe: EditRecipe) -> (map: DepthMap, airlight: SIMD3<Double>?)? {
+        guard recipe.lensBlur != nil || recipe.haze != 0, let depthMap else { return nil }
+        return (depthMap, recipe.haze != 0 ? renderer?.depthAirlight() : nil)
+    }
+
+    /// Tap to focus (the web's `pickFocus`): the depth around `point` (0…1 of the picture, upright, before the lens
+    /// correction, as the map is) becomes the lens blur's focus distance; a blur starts at 50 if there was none.
+    func pickFocus(at point: CGPoint) {
+        pickingFocus = false
+        guard let map = depthMap, (0...1).contains(point.x), (0...1).contains(point.y) else { return }
+        let cx = Int((point.x * Double(map.width - 1)).rounded()), cy = Int((point.y * Double(map.height - 1)).rounded())
+        var sum = 0.0, n = 0.0
+        for y in max(0, cy - 2)...min(map.height - 1, cy + 2) {
+            for x in max(0, cx - 2)...min(map.width - 1, cx + 2) {
+                sum += Double(map.nearness[y * map.width + x])
+                n += 1
+            }
+        }
+        let focus = (sum / max(n, 1) * 100).rounded()
+        var blur = recipe.lensBlur ?? LensBlur(amount: 50, focus: focus, range: 10)
+        blur.focus = focus
+        recipe.lensBlur = blur
+        commit()
+    }
+
+    // MARK: A film negative (the web's film module: `setNegative`, `pickBase`)
+
+    /// The film-base eyedropper is waiting for a tap on the photo.
+    var pickingBase = false
+
+    /// Turns a film negative on or off. On, it starts from the clearest film in the frame as its base and a white
+    /// balance that makes the inverted picture's mean grey (`Negative.start`); off, the white balance goes back to
+    /// as shot, as the web's.
+    func setNegative(_ on: Bool) {
+        pickingBase = false
+        guard on else {
+            recipe.negative = nil
+            recipe.whiteBalance = nil
+            commit()
+            return
+        }
+        guard let pixels = renderer?.sourcePixels(edge: 256), let shot = renderer?.asShot else { return }
+        let (negative, mean) = Negative.start(pixels.rgb)
+        let white = WhiteBalance(ChromaticAdaptation.white(neutralising: mean, in: .rec2020, asShot: shot))
+        recipe.negative = negative
+        recipe.whiteBalance = WhiteBalance(
+            temperature: min(max(white.temperature.rounded(), 2000), 12000), tint: min(max(white.tint.rounded(), -150), 150))
+        commit()
+    }
+
+    /// The film-base eyedropper: the photo's colour around `point` (0…1 of the picture) becomes the negative's base.
+    func pickBase(at point: CGPoint) {
+        pickingBase = false
+        guard recipe.negative != nil, (0...1).contains(point.x), (0...1).contains(point.y),
+              let pixels = renderer?.sourcePixels(edge: 1024)
+        else { return }
+        let cx = Int(point.x * Double(pixels.width)), cy = Int(point.y * Double(pixels.height))
+        var sum = SIMD3<Double>(repeating: 0), n = 0.0
+        for y in max(cy - 1, 0)...min(cy + 1, pixels.height - 1) {
+            for x in max(cx - 1, 0)...min(cx + 1, pixels.width - 1) {
+                sum += pixels.rgb[y * pixels.width + x]
+                n += 1
+            }
+        }
+        let rgb = sum / max(n, 1)
+        guard rgb.x > 0, rgb.y > 0, rgb.z > 0 else { return }
+        recipe.negative?.base = [rgb.x, rgb.y, rgb.z]
+        commit()
+    }
+
+    // MARK: The incomplete edit (the web's `IncompleteEdit.svelte`, `EditParams::needs`)
+
+    /// One thing the edit needs that the phone doesn't have: a part of a server's edit the phone can't render
+    /// (`ServerEdit.missing`'s words), or a LUT whose file isn't on this iPhone.
+    enum Need: Hashable {
+        case server(String)
+        case lut(id: String, name: String)
+        case stock(id: String)
+    }
+
+    /// What the edit shown needs and the phone lacks: the photo isn't shown until it is loaded, or the edit goes on
+    /// without it (the web's rule: a photo is never shown as something it isn't).
+    var incomplete: [Need] {
+        var out: [Need] = []
+        if let photo = serverPhoto, let head = edit?.history.head, let tree = photo.trees[head] {
+            // A black-and-white stock is judged by its file below, as a LUT is.
+            out += tree.missing(raw: !isDeveloped, stocks: tree.stock.map { [$0] }, depth: hasDepth).map(Need.server)
+        }
+        if let l = recipe.lut, LutLibrary.shared.isMissing(l.id) { out.append(.lut(id: l.id, name: l.name)) }
+        if let id = recipe.monochrome?.stock, StockShelf.shared.isMissing(id) { out.append(.stock(id: id)) }
+        return out
+    }
+
+    /// "Edit without them": the parts taken out and the rest kept, as a new version; the one with them stays in
+    /// History (`EditParams::without`).
+    func editWithout() {
+        let needs = incomplete
+        if needs.contains(where: { if case .lut = $0 { true } else { false } }) { recipe.lut = nil }
+        // Without its stock, black and white goes back to the class the film type section offers first.
+        if needs.contains(where: { if case .stock = $0 { true } else { false } }) { recipe.monochrome?.film = "panchromatic" }
+        let labels = Set(needs.compactMap { if case .server(let l) = $0 { l } else { nil } })
+        if !labels.isEmpty, var photo = serverPhoto, let head = edit?.history.head, let tree = photo.trees[head] {
+            photo.trees[head] = tree.without(labels, depth: hasDepth)
+            serverPhoto = photo
+            commit()
+            saveToServer(checkpoint: false)
+        } else {
+            commit()
+        }
+    }
+
+    // MARK: LUTs (the web's `luts` module)
+
+    /// The table of the LUT the edit names, on the renderer, when this iPhone has its file: after the edit names
+    /// another, or the file was brought in (`LutPanel`). The loupe's tile reads its whole photo's.
+    func loadLookTable() {
+        guard let id = recipe.lut?.id, renderer?.lookTables[id] == nil, let table = LutLibrary.shared.table(id) else { return }
+        try? renderer?.setLookTable(table, id: id)
+        if loupeOn { refreshLoupe() }
+    }
+
+    /// Drops a removed LUT's table from the renderer, so the photo shows what this iPhone can now render.
+    func forgetLookTable(_ id: String) {
+        try? renderer?.setLookTable(nil, id: id)
+        if loupeOn { refreshLoupe() }
+    }
+
+    // MARK: Stocks (the web's `film` module's stocks)
+
+    /// The model of the stock the edit's black and white names, on the renderer, when this iPhone has its file:
+    /// after the edit names another, or the file was brought in (`StockSection`).
+    func loadStock() async {
+        guard let id = recipe.monochrome?.stock, renderer?.stocks[id] == nil, let m = await StockShelf.shared.model(id) else { return }
+        renderer?.setStock(m, id: id)
+        if loupeOn { refreshLoupe() }
+    }
+
+    /// The model of the stock `recipe` names, for an export; nil when there is none or this iPhone hasn't its file.
+    func stockModel(for recipe: EditRecipe) async -> StockModel? {
+        guard let id = recipe.monochrome?.stock else { return nil }
+        return await StockShelf.shared.model(id)
+    }
+
+    /// The table of the LUT `recipe` names, for an export; nil when there is none or this iPhone hasn't its file.
+    func lookTable(for recipe: EditRecipe) -> CubeLut? { recipe.lut.flatMap { LutLibrary.shared.table($0.id) } }
+
+    /// A layer on the model's mask `name`, as `addMask` adds one.
+    func addModelMask(_ name: String) {
+        guard recipe.masks.count < MaskLayer.maxLayers else { return }
+        recipe.masks.append(MaskLayer(mask: name))
+        maskSelected = recipe.masks.count - 1
+        maskShown = true
+        brush.erase = nil
+        commit()
+    }
+
+    /// The stroke being painted, live in the recipe as its layer's last; `startStroke` adds it, `endStroke` keeps it
+    /// simplified (the web's `startStroke`, `extendStroke`, `endStroke`).
+    private var stroking: (layer: Int, points: [SIMD2<Double>])?
+
+    /// A finger down on the photo with the brush on, at `p` (0…1 of the picture).
+    func startStroke(at p: CGPoint) {
+        guard painting, let i = maskSelected, let erase = brush.erase else { return }
+        let q = SIMD2(Double(p.x), Double(p.y))
+        var stroke = Stroke(erase: erase, size: brush.size, feather: brush.feather, flow: brush.flow)
+        stroke.points = [[q.x, q.y]]
+        recipe.masks[i].strokes.append(stroke)
+        stroking = (i, [q])
+    }
+
+    /// The finger moved: a point when it has gone a fraction of the radius (smooth curves without a point a pixel).
+    func extendStroke(to p: CGPoint) {
+        guard var s = stroking, recipe.masks.indices.contains(s.layer), let size = pictureSize,
+              let stroke = recipe.masks[s.layer].strokes.last, let last = s.points.last else { return }
+        let (w, h) = (Double(size.x), Double(size.y))
+        let q = SIMD2(Double(p.x), Double(p.y))
+        let spacing = max(1, 0.15 * stroke.radius * max(w, h))
+        guard ((q.x - last.x) * w * (q.x - last.x) * w + (q.y - last.y) * h * (q.y - last.y) * h).squareRoot() >= spacing else { return }
+        s.points.append(q)
+        stroking = s
+        recipe.masks[s.layer].strokes[recipe.masks[s.layer].strokes.count - 1].points.append([q.x, q.y])
+    }
+
+    /// The finger lifted: the stroke kept, simplified and rounded, as one step to undo.
+    func endStroke() {
+        guard let s = stroking else { return }
+        stroking = nil
+        guard recipe.masks.indices.contains(s.layer), let stroke = recipe.masks[s.layer].strokes.last, let size = pictureSize else { return }
+        recipe.masks[s.layer].strokes[recipe.masks[s.layer].strokes.count - 1] = stroke.saved(width: size.x, height: size.y)
+        commit()
+    }
+
+    /// A second finger came: that was a pinch, not a stroke.
+    func cancelStroke() {
+        guard let s = stroking else { return }
+        stroking = nil
+        if recipe.masks.indices.contains(s.layer), !recipe.masks[s.layer].strokes.isEmpty { recipe.masks[s.layer].strokes.removeLast() }
+    }
 
     // MARK: Loupe
 
@@ -139,6 +895,15 @@ final class EditorModel {
     /// The open photo's file, for the loupe's full-resolution tiles.
     private var sourceURL: URL?
     private var loupeTask: Task<Void, Never>?
+    /// The photo's noise at full size, measured once per photo on its centre when noise reduction first asks for it
+    /// while the loupe is open: what the loupe's tile is denoised with (the screen's picture measures its own proxy,
+    /// as the web does).
+    private var fullNoise: DetailNoise?
+    private var fullNoiseTask: Task<Void, Never>?
+    /// The lens correction the loupe's tile was decoded for: a change re-decodes it, with the margin the new one reads.
+    private var loupeLens: Lens?
+    /// The loupe decodes from the photo's file: a photo on the server has none here.
+    var hasLoupe: Bool { sourceURL != nil }
 
     func nextLoupeScale() {
         let i = Self.loupeScales.firstIndex(of: loupeScale) ?? 0
@@ -152,23 +917,104 @@ final class EditorModel {
         let center = loupeCenter
         let size = min(2048, Int((Double(loupePixels) / loupeScale).rounded()))
         let toneMap = cameraToneMap
+        // A lens correction reads around the tile: the tile is decoded with that margin (`LensModel.sourceBounds`).
+        let lens = loupeRenderer?.recipe.lens ?? recipe.lens
+        loupeLens = lens
+        let reading = Self.lensReading(profile: lensProfile, lens: lens)
         loupeTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(250))
             guard !Task.isCancelled else { return }
             self?.loupeLoading = true
             let tile = try? await Task.detached(priority: .userInitiated) {
-                try decoder.decodeRegion(url, center: center, size: size, toneMap: toneMap)
+                try decoder.decodeRegion(url, center: center, size: size, toneMap: toneMap, reading: reading)
             }.value
             guard let self, !Task.isCancelled else { return }
             self.loupeLoading = false
             if let tile {
                 // Highlights by region reads the whole photo's map, the one the screen's picture was made with.
+                // The tile sits at its own origin in the frame; with a margin, the texture starts before it.
+                let shown = tile.shown?.origin ?? .zero
                 if let renderer = self.renderer, let (origin, frame) = tile.placement {
                     self.loupeRenderer?.partOf = (
-                        renderer, SIMD2(Float(origin.x), Float(origin.y)),
+                        renderer, SIMD2(Float(origin.x + shown.x), Float(origin.y + shown.y)),
                         SIMD2(Float(frame.width), Float(frame.height)))
                 }
+                self.loupeRenderer?.output = tile.shown.map {
+                    (SIMD2(Int($0.origin.x.rounded()), Int($0.origin.y.rounded())), SIMD2(Int($0.size.width.rounded()), Int($0.size.height.rounded())))
+                }
                 self.loupeRenderer?.image = tile.texture
+                self.measureFullNoise()
+            }
+        }
+    }
+
+    /// The rectangle of the photo (upright, pixels) a lens correction of `tile` reads from, with the remap's taps
+    /// around it: what the loupe decodes for the tile.
+    nonisolated static func lensReadRect(_ tile: CGRect, frame: CGSize, profile: LensProfile, lens: Lens) -> CGRect {
+        let e = LensModel.effective(profile, lens, aspect: frame.width / max(frame.height, 1))
+        guard e.flags != 0 else { return tile }
+        let p = LensModel.Params(e, center: profile.center, frame: SIMD2(Int(frame.width), Int(frame.height)))
+        let b = p.sourceBounds(x: tile.minX, y: tile.minY, width: tile.width, height: tile.height)
+        return CGRect(x: b.x0 - 3, y: b.y0 - 3, width: b.x1 - b.x0 + 6, height: b.y1 - b.y0 + 6).integral
+    }
+
+    /// What the loupe's decode reads for a tile: `lensReadRect`, while the edit corrects the lens of a file with a
+    /// profile; nil otherwise, and the tile itself is decoded.
+    nonisolated static func lensReading(profile: LensProfile?, lens: Lens?) -> (@Sendable (CGRect, CGSize) -> CGRect)? {
+        guard let profile, let lens else { return nil }
+        return { tile, frame in lensReadRect(tile, frame: frame, profile: profile, lens: lens) }
+    }
+
+    // MARK: The file's lens profile
+
+    /// The lens corrections the open photo's file carries (a DNG's own opcodes), read once per photo off the main
+    /// thread; nil for a file without them, or until read.
+    private(set) var lensProfile: LensProfile?
+    private var lensProfileTask: Task<Void, Never>?
+
+    private func readLensProfile(_ url: URL?) {
+        lensProfileTask?.cancel()
+        lensProfileTask = nil
+        lensProfile = nil
+        renderer?.lensProfile = nil
+        loupeRenderer?.lensProfile = nil
+        guard let url else { return }
+        lensProfileTask = Task { [weak self] in
+            let profile = await Task.detached(priority: .userInitiated) { ImageDecoder.lensProfile(url: url) }.value
+            guard let self, !Task.isCancelled, self.sourceURL == url else { return }
+            self.lensProfileTask = nil
+            self.lensProfile = profile
+            self.renderer?.lensProfile = profile
+            self.loupeRenderer?.lensProfile = profile
+            if profile != nil, self.recipe.lens != nil { self.refreshLoupe() }
+        }
+    }
+
+    /// Lens correction on (from the file's profile) or off, as the Lens tool's chips ask.
+    func setLens(_ on: Bool) {
+        guard (recipe.lens != nil) != on else { return }
+        recipe.lens = on ? Lens(profile: lensProfile?.id ?? "dng") : nil
+        commit()
+    }
+
+    /// Measures the whole photo's noise at full size, once, for the loupe's tile; nothing until the edit asks for
+    /// noise reduction.
+    private func measureFullNoise() {
+        guard recipe.detail?.denoises == true, fullNoise == nil, fullNoiseTask == nil, loupeOn,
+              let decoder, let url = sourceURL, let loupe = loupeRenderer
+        else { return }
+        let toneMap = cameraToneMap
+        fullNoiseTask = Task { [weak self] in
+            let centre = try? await Task.detached(priority: .userInitiated) {
+                try decoder.decodeRegion(url, center: CGPoint(x: 0.5, y: 0.5), size: DetailFilter.measureSide, toneMap: toneMap)
+            }.value
+            var noise: DetailNoise?
+            if let centre { noise = await loupe.measureNoise(from: centre.texture) }
+            guard let self else { return }
+            self.fullNoiseTask = nil
+            if let noise, self.sourceURL == url {
+                self.fullNoise = noise
+                self.loupeRenderer?.noise = noise
             }
         }
     }
@@ -176,6 +1022,10 @@ final class EditorModel {
     /// The loupe develops as the photo does.
     private func prepareLoupe(isRAW: Bool, asShot: Chromaticity, url: URL) {
         loupeRenderer?.image = nil
+        fullNoiseTask?.cancel()
+        fullNoiseTask = nil
+        fullNoise = nil
+        loupeRenderer?.noise = nil
         loupeRenderer?.isRAW = isRAW
         loupeRenderer?.asShot = asShot
         loupeRenderer?.recipe = recipe
@@ -343,7 +1193,7 @@ final class EditorModel {
     private func changed() {
         checkpointTask?.cancel()
         draftTask?.cancel()
-        guard edit != nil else { return }
+        guard edit != nil, serverPhoto == nil else { return }
         draftTask = Task { [weak self] in
             try? await Task.sleep(for: Self.draftDelay)
             guard !Task.isCancelled, let self, var edit = self.edit else { return }
@@ -368,6 +1218,10 @@ final class EditorModel {
     private func record(checkpoint: Bool) {
         checkpointTask?.cancel()
         draftTask?.cancel()
+        if serverPhoto != nil {
+            saveToServer(checkpoint: checkpoint)
+            return
+        }
         guard var edit else { return }
         edit.history.commit(recipe, base: edit.history.head, checkpoint: checkpoint, session: editSession)
         edit.draft = nil
@@ -382,7 +1236,7 @@ final class EditorModel {
     }
 
     private func persist() {
-        guard let store, let edit, let editKey else { return }
+        guard let store, let edit, let editKey, serverPhoto == nil else { return }
         do {
             try store.save(edit, for: editKey)
         } catch {
@@ -457,8 +1311,15 @@ final class EditorModel {
     private func showRecipes() {
         let shown = comparing.flatMap { history?.node($0)?.recipe } ?? (holding ? comparedRecipe : recipe)
         renderer?.recipe = shown
+        renderer?.geometry = displayedGeometry(shown)
         loupeRenderer?.recipe = shown
+        measureFullNoise()
+        // The lens correction sets what the loupe's tile reads around itself: changed, the tile is decoded again.
+        if shown.lens != loupeLens, lensProfile != nil { refreshLoupe() }
         renderer?.split = split && comparing == nil && !holding ? (comparedRecipe, splitAt) : nil
+        let mask = masking && maskShown && comparing == nil && !holding ? maskSelected : nil
+        renderer?.shownMask = mask
+        loupeRenderer?.shownMask = mask
     }
 
     /// The camera's own rendering beside the edit, at its zoom: a RAW's embedded JPEG, or Apple's rendering.
@@ -505,6 +1366,16 @@ final class EditorModel {
         }
     }
 
+    /// A snapshot (Tonalité's SnapshotsBar): the edit saved now as a version, and named, so it is never folded into a
+    /// later step.
+    func takeSnapshot(_ name: String) async {
+        guard edit != nil else { return }
+        record(checkpoint: false)
+        if serverPhoto != nil { await serverSaves?.value }
+        guard let head = edit?.history.head else { return }
+        setLabel(head, name)
+    }
+
     func setLabel(_ id: String, _ label: String?) {
         edit?.history.setLabel(id, label)
         persist()
@@ -525,9 +1396,9 @@ final class EditorModel {
     }
 
     /// Takes one section of another version into the edit: its light, its colour, its tone rendering.
-    func use(_ section: VersionSection, from id: String) {
+    func use(_ section: EditSection, from id: String) {
         guard let other = edit?.history.node(id)?.recipe else { return }
-        section.copy(from: other, into: &recipe)
+        section.take(from: other, into: &recipe)
         commit()
     }
 
@@ -535,7 +1406,16 @@ final class EditorModel {
     /// the history doesn't (made on another device) becomes the current version.
     private func beginEdit(key: String, photos: EditRecipe) -> EditRecipe {
         editKey = key
+        photoKey = key
+        copy = nil
+        defer { copies = edit?.copies ?? [] }
         editSession = UUID().uuidString
+        if let pending = pendingServerHistory {
+            pendingServerHistory = nil
+            let stored = PhotoEdit(history: History(server: pending))
+            edit = stored
+            return stored.current
+        }
         var stored: PhotoEdit
         do {
             stored = try store?.load(key) ?? PhotoEdit(history: History(current: photos))
@@ -551,6 +1431,84 @@ final class EditorModel {
         edit = stored
         persist()
         return stored.current
+    }
+
+    // MARK: Virtual copies (the web's module `copies`, VirtualCopies.svelte and edit-session's `newCopy`)
+
+    /// The photo's own key, while it or one of its copies is open (`editKey` is the copy's then).
+    private(set) var photoKey: String?
+    /// The copy open, or nil for the photo itself.
+    private(set) var copy: PhotoEdit.VirtualCopy?
+    /// The photo's copies, as its own edit lists them.
+    private(set) var copies: [PhotoEdit.VirtualCopy] = []
+    /// Copies are kept on this iPhone: not for a photo on your server, whose edit is the server's.
+    var offersCopies: Bool { photoKey != nil && serverPhoto == nil && store != nil }
+
+    /// The photo's list of copies changed, in its own edit, whichever is open.
+    private func changeCopies(_ change: (inout [PhotoEdit.VirtualCopy]) -> Void) {
+        guard let photoKey, let store else { return }
+        if copy == nil, var main = edit {
+            change(&main.copies)
+            edit = main
+            persist()
+            copies = main.copies
+        } else if var main = (try? store.load(photoKey)) ?? nil {
+            change(&main.copies)
+            try? store.save(main, for: photoKey)
+            copies = main.copies
+        }
+    }
+
+    /// A new virtual copy named `name`, starting from the edit on screen or from another version's (`from`, History's
+    /// version menu), saved first so nothing is left behind, and opened.
+    func newCopy(_ name: String, from version: EditRecipe? = nil) {
+        guard offersCopies, let photoKey, let store else { return }
+        saveNow()
+        let c = PhotoEdit.VirtualCopy(name: name)
+        do {
+            try store.save(PhotoEdit(history: History(current: version ?? recipe)), for: PhotoEdit.copyKey(photoKey, c.id))
+        } catch {
+            notice = "Couldn't make the copy: \(error.localizedDescription)"
+            return
+        }
+        changeCopies { $0.append(c) }
+        open(copy: c)
+    }
+
+    /// Opens copy `c`, or the photo's own edit for nil: the same photo, another edit and history.
+    func open(copy c: PhotoEdit.VirtualCopy?) {
+        guard offersCopies, let photoKey, let store, c != copy else { return }
+        saveNow()
+        let key = c.map { PhotoEdit.copyKey(photoKey, $0.id) } ?? photoKey
+        guard let next = (try? store.load(key)) ?? nil else {
+            notice = "That copy's edit couldn't be read."
+            return
+        }
+        checkpointTask?.cancel()
+        draftTask?.cancel()
+        comparedWith = nil
+        split = false
+        editKey = key
+        editSession = UUID().uuidString
+        copy = c
+        edit = next
+        let r = next.current
+        recipe = r
+        startHistory(at: r)
+    }
+
+    func renameCopy(_ id: String, _ name: String) {
+        changeCopies { list in
+            if let i = list.firstIndex(where: { $0.id == id }) { list[i].name = name }
+        }
+        if copy?.id == id { copy = copies.first { $0.id == id } }
+    }
+
+    /// Takes copy `id` away, with its edit; not the copy open.
+    func removeCopy(_ id: String) {
+        guard copy?.id != id, let photoKey else { return }
+        changeCopies { $0.removeAll { $0.id == id } }
+        try? store?.remove(PhotoEdit.copyKey(photoKey, id))
     }
 
     private func startHistory(at recipe: EditRecipe) {
@@ -582,6 +1540,7 @@ final class EditorModel {
             let exporter = try Exporter(gpu: gpu)
             let loupe = try PhotoRenderer(gpu: gpu)
             loupe.pixelated = true
+            loupe.measuresNoise = false
             let camera = try PhotoRenderer(gpu: gpu)
             camera.develops = false
             loupeRenderer = loupe
@@ -623,7 +1582,7 @@ final class EditorModel {
             do {
                 let session = try await PhotoLibrary.beginEditing(localIdentifier: id, format: Self.format)
                 let original = try await PhotoLibrary.original(localIdentifier: id)
-                let photos = storedRecipe(session)
+                let photos = storedRecipe(session, key: id)
                 let toneMap = toneMapToOpen(key: id, photos: photos)
                 let decoded = try await Task.detached(priority: .userInitiated) {
                     try decoder.decode(original.url, maxDimension: longEdge, toneMap: toneMap)
@@ -650,6 +1609,11 @@ final class EditorModel {
 
     /// Opens what Home lists: a photo in the library, or one shared from another app (while it is kept).
     func openRecent(_ key: String, longEdge: Int) {
+        if key.hasPrefix(ServerPhoto.recentPrefix) {
+            let name = RecentStore.shared.entries.first { $0.key == key }?.fileName
+            openServer(key: String(key.dropFirst(ServerPhoto.recentPrefix.count)), fileName: name, longEdge: longEdge)
+            return
+        }
         guard key.hasPrefix(ReceivedFiles.keyPrefix) else {
             open(localIdentifier: key, longEdge: longEdge)
             return
@@ -677,7 +1641,26 @@ final class EditorModel {
     /// A photo another app shared (Immich's share menu, Files): kept under its content's hash, read by what it holds
     /// whatever its name says, and opened, continuing its edit if it was shared before. It isn't in the library, so
     /// Export is how its result leaves Tonalité.
-    func receive(_ url: URL, longEdge: Int) {
+    /// A `.cube` file shared from another app (the web's LUT upload, `luts.ts`): kept with the LUTs, and said where
+    /// to choose it. An open edit that names it, which this iPhone hadn't, shows its look now.
+    func receiveLut(_ url: URL) {
+        defer { SharedInbox.discard(url) }
+        do {
+            let info = try LutLibrary.shared.add(fileAt: url)
+            if recipe.lut?.id == info.id {
+                loadLookTable()
+                notice = "“\(info.name)” is in your LUTs, and this photo’s look shows again."
+            } else {
+                notice = "“\(info.name)” is in your LUTs: choose it in Colour, LUT."
+            }
+        } catch {
+            notice = "That .cube file couldn’t be used: \(error)"
+        }
+    }
+
+    /// `recent` is false for a clip's frame opened for its grade (VideoLibrary's `gradeStill`): it is the video's, and
+    /// has no place among the photos of Recent (the owner, 2026-12-18).
+    func receive(_ url: URL, longEdge: Int, recent: Bool = true) {
         guard decoder != nil, let directory = RecentStore.shared.sharedDirectory else { return }
         loading?.cancel()
         phase = .loading
@@ -687,7 +1670,7 @@ final class EditorModel {
                     defer { SharedInbox.discard(url) }
                     return try ReceivedFiles.receive(url, into: directory)
                 }.value
-                try await openFile(received.url, key: received.key, fileName: received.fileName, longEdge: longEdge)
+                try await openFile(received.url, key: received.key, fileName: received.fileName, longEdge: longEdge, recent: recent)
             } catch is CancellationError {
             } catch {
                 phase = .failed("\(error)")
@@ -696,7 +1679,7 @@ final class EditorModel {
     }
 
     /// Opens a file kept in the app, and continues the edit kept under `key`.
-    private func openFile(_ url: URL, key: String, fileName: String, longEdge: Int) async throws {
+    private func openFile(_ url: URL, key: String, fileName: String, longEdge: Int, recent: Bool = true) async throws {
         guard let decoder else { return }
         let toneMap = toneMapToOpen(key: key, photos: EditRecipe())
         let decoded = try await Task.detached(priority: .userInitiated) {
@@ -704,9 +1687,9 @@ final class EditorModel {
         }.value
         try Task.checkCancellation()
         close()
-        recentKey = key
+        recentKey = recent ? key : nil
         show(decoded, key: key, photos: EditRecipe(), fileName: fileName, source: url, longEdge: longEdge, toneMap: toneMap)
-        RecentStore.shared.opened(key, fileName: fileName)
+        if recent { RecentStore.shared.opened(key, fileName: fileName) }
     }
 
     /// Whether to decode `key`'s photo with its own tone map: as the edit `beginEdit` will continue says, read
@@ -721,7 +1704,7 @@ final class EditorModel {
     /// Shows a decoded photo and continues the edit kept under `key`; `photos` is the edit Photos holds (none for a
     /// file). `toneMap`: whether it was decoded with its own tone map.
     private func show(
-        _ decoded: DecodedImage, key: String, photos: EditRecipe, fileName: String, source: URL, longEdge: Int,
+        _ decoded: DecodedImage, key: String, photos: EditRecipe, fileName: String, source: URL?, longEdge: Int,
         toneMap: Bool
     ) {
         renderer?.asShot = decoded.asShot
@@ -733,6 +1716,10 @@ final class EditorModel {
         decodedToneMap = toneMap
         // Before the edit is set: should it differ from the decode after all, the photo is decoded again from here.
         sourceURL = source
+        forgetModelMasks()
+        forgetDepth()
+        forgetFocus()
+        readLensProfile(source)
         asShot = WhiteBalance(decoded.asShot)
         savedRecipe = photos
         let current = beginEdit(key: key, photos: photos)
@@ -742,7 +1729,12 @@ final class EditorModel {
         filename = fileName
         clipHigh = AppSettings.shared.clipHighlights
         clipLow = AppSettings.shared.clipShadows
-        prepareLoupe(isRAW: decoded.isRAW, asShot: decoded.asShot, url: source)
+        if let source {
+            prepareLoupe(isRAW: decoded.isRAW, asShot: decoded.asShot, url: source)
+        } else {
+            loupeRenderer?.image = nil
+            loupeOn = false
+        }
         info = PhotoInfo(
             isRAW: decoded.isRAW, pixelWidth: Int(decoded.fullSize.width),
             pixelHeight: Int(decoded.fullSize.height),
@@ -750,9 +1742,152 @@ final class EditorModel {
         phase = .showing
     }
 
+    // MARK: A photo on the server (library mode)
+
+    /// The open photo, when it lives on the server (ServerPhotos.swift): its history is kept there.
+    private var serverPhoto: ServerPhoto?
+    /// Its history as read when opening, for `beginEdit`.
+    private var pendingServerHistory: ServerHistory?
+    /// Saves to the server go one after another, in order.
+    private var serverSaves: Task<Void, Never>?
+    private let client = ServerClient()
+
+    var isServerPhoto: Bool { serverPhoto != nil }
+    /// A save the server could not merge: the same settings set two ways, for the person to resolve
+    /// (`ConflictSheet`). Until then the edit is the fork the save made; nothing is lost.
+    private(set) var conflict: ServerEditState.Conflict?
+    /// Theirs, as the server holds it, for the resolution.
+    private var conflictTheirs: ServerEdit?
+
+    /// Resolves the conflict: theirs, with the settings in `yours` taken from this phone's side, saved on top of
+    /// theirs; the edit then is the resolution.
+    func resolveConflict(yours: Set<String>) {
+        guard let conflict, let theirs = conflictTheirs, let photo = serverPhoto,
+              let (server, token) = YourServer.shared.credentials
+        else { return }
+        self.conflict = nil
+        conflictTheirs = nil
+        let resolved = ServerEdit.resolved(theirs: theirs, conflict: conflict, yours: yours)
+        let (key, session, client) = (photo.key, editSession, client)
+        let previous = serverSaves
+        serverSaves = Task { [weak self] in
+            await previous?.value
+            do {
+                let state = try await client.save(
+                    server: server, token: token, key: key, edit: resolved, base: conflict.theirs, checkpoint: false,
+                    session: session, resolves: conflict.yours)
+                let history = try await client.history(server: server, token: token, key: key)
+                guard let self, self.serverPhoto?.key == key else { return }
+                self.took(state, history: history)
+                self.recipe = state.edit.recipe
+                self.committed = self.recipe
+            } catch {
+                guard let self, self.serverPhoto?.key == key else { return }
+                self.notice = "Couldn’t save the resolution to your server: \(error)"
+            }
+        }
+    }
+
+    /// Keeps the fork instead: the conflict is put away, the edit stays as it is, and the next save goes on it.
+    func keepConflictLater() {
+        conflict = nil
+        conflictTheirs = nil
+    }
+
+    /// A save's answer taken in: the server's head and history, and what it says of the save.
+    private func took(_ state: ServerEditState, history: ServerHistory) {
+        serverPhoto?.update(with: history)
+        serverPhoto?.head = state.head
+        serverPhoto?.etag = state.etag
+        if var edit {
+            edit.history = History(nodes: History(server: history).nodes, head: state.head)
+            edit.draft = nil
+            self.edit = edit
+        }
+        if let conflict = state.conflict {
+            self.conflict = conflict
+            conflictTheirs = serverPhoto?.trees[conflict.theirs]
+            if conflictTheirs == nil {
+                // The server's head as the history has it.
+                conflictTheirs = history.nodes.first { $0.id == conflict.theirs }?.edit
+            }
+        } else if state.merged != nil {
+            notice = "Merged with a save made elsewhere since you opened the photo: the settings each side changed are both kept."
+        } else if state.forked {
+            notice = "Saved as a new branch: the photo had been edited elsewhere since you opened it."
+        }
+    }
+
+    /// Opens a photo on the server (library mode): developed here from the server's proxy, its history the server's.
+    /// `fileName` when known (Recent); else the server's.
+    func openServer(key: String, fileName: String?, longEdge: Int) {
+        guard let decoder else { return }
+        guard let (server, token) = YourServer.shared.credentials else {
+            phase = .failed("Pair a server first (Settings → Your server).")
+            return
+        }
+        loading?.cancel()
+        phase = .loading
+        let client = client
+        loading = Task {
+            do {
+                async let meta = client.meta(server: server, token: token, key: key)
+                async let history = client.history(server: server, token: token, key: key)
+                async let proxy = client.proxy(server: server, token: token, key: key, longEdge: longEdge)
+                let (m, h, p) = try await (meta, history, proxy)
+                let camera = m.info.color
+                let developed = !m.info.isRAW
+                let full = CGSize(width: m.info.width, height: m.info.height)
+                let name = fileName ?? m.fileName
+                let decoded = try await Task.detached(priority: .userInitiated) {
+                    try decoder.decode(
+                        proxyPixels: p.pixels, width: p.width, height: p.height, camera: camera, developed: developed,
+                        fullSize: full, label: name)
+                }.value
+                try Task.checkCancellation()
+                close()
+                let photo = ServerPhoto(key: key, fileName: name, history: h)
+                serverPhoto = photo
+                pendingServerHistory = h
+                recentKey = photo.recentKey
+                show(decoded, key: photo.recentKey, photos: EditRecipe(), fileName: name, source: nil, longEdge: longEdge,
+                     toneMap: false)
+                RecentStore.shared.opened(photo.recentKey, fileName: name)
+            } catch is CancellationError {
+            } catch {
+                phase = .failed("\(error)")
+            }
+        }
+    }
+
+    /// The edit as it is now, saved into the photo's history on the server: a checkpoint folds into the one before
+    /// it from this opening; a save seals. The server minds the versions: the history comes back as it kept it, and
+    /// a base that was no longer the head became a branch (`forked`), nothing lost.
+    private func saveToServer(checkpoint: Bool) {
+        guard let photo = serverPhoto, let edit, let (server, token) = YourServer.shared.credentials else { return }
+        let base = edit.history.head
+        if checkpoint, edit.history.node(base)?.recipe == recipe { return }
+        let tree = ServerEdit(recipe, over: photo.trees[base])
+        let (key, session, client) = (photo.key, editSession, client)
+        let previous = serverSaves
+        serverSaves = Task { [weak self] in
+            await previous?.value
+            do {
+                let state = try await client.save(
+                    server: server, token: token, key: key, edit: tree, base: base, checkpoint: checkpoint, session: session)
+                let history = try await client.history(server: server, token: token, key: key)
+                guard let self, self.serverPhoto?.key == key else { return }
+                self.took(state, history: history)
+            } catch {
+                guard let self, self.serverPhoto?.key == key else { return }
+                self.notice = "Couldn’t save to your server: \(error)"
+            }
+        }
+    }
+
     #if DEBUG
     /// For checking the app without the picker or Photos access (simulator screenshots): `-TonaliteOpenFile <path>`
-    /// shows that file, `-TonaliteRecipe '<json>'` applies a recipe to it, and `-TonaliteClip` marks clipping, `-TonaliteLoupe` opens the loupe and `-TonaliteMatch` matches the camera. Its history is kept in the app; nothing
+    /// shows that file, `-TonaliteRecipe '<json>'` applies a recipe to it, and `-TonaliteClip` marks clipping, `-TonaliteLoupe` opens the loupe, `-TonalitePeaking` turns focus peaking on and `-TonaliteMatch` matches the camera. Its history is kept in the app; nothing
     /// can be saved to Photos.
     func openForTesting(longEdge: Int) async {
         // Read raw: UserDefaults would parse the JSON as a property list.
@@ -760,6 +1895,10 @@ final class EditorModel {
         func argument(_ name: String) -> String? {
             arguments.firstIndex(of: "-\(name)").flatMap { $0 + 1 < arguments.count ? arguments[$0 + 1] : nil }
         }
+        // `-TonaliteSampleLUT`: a LUT kept, as though brought in from Files (the crawl's LUT tool).
+        if arguments.contains("-TonaliteSampleLUT") { _ = try? LutLibrary.shared.add(LutLibrary.sample, name: "Crawl warm") }
+        // `-TonaliteSampleStock <path>`: a stock file kept, as though brought in from Files (the crawl's stock test).
+        if let path = argument("TonaliteSampleStock") { _ = try? await StockShelf.shared.add(fileAt: URL(fileURLWithPath: path)) }
         guard let decoder, let path = argument("TonaliteOpenFile") else { return }
         phase = .loading
         do {
@@ -782,6 +1921,7 @@ final class EditorModel {
                 commit()
             }
             if arguments.contains("-TonaliteLoupe") { loupeOn = true }
+            if arguments.contains("-TonalitePeaking") { peaking = true }
             if arguments.contains("-TonaliteMatch") { matchCamera() }
         } catch {
             phase = .failed("\(error)")
@@ -795,9 +1935,13 @@ final class EditorModel {
         guard let exporter, let session, let original, let photoID, phase == .showing else { return }
         record(checkpoint: false)
         let recipe = recipe
+        let models = modelMasks
+        let lut = lookTable(for: recipe)
+        let depth = depthForExport(recipe)
         phase = .saving
         Task {
             do {
+                let stock = await stockModel(for: recipe)
                 if recipe.isDefault {
                     // Nothing to keep: the original is the edit.
                     try await PhotoLibrary.revert(localIdentifier: photoID)
@@ -806,7 +1950,9 @@ final class EditorModel {
                     let source = original.url
                     try await PhotoLibrary.save(session, edit: edit) { destination in
                         try await Task.detached(priority: .userInitiated) {
-                            try exporter.renderHEIC(source: source, recipe: recipe, to: destination)
+                            try exporter.renderHEIC(
+                                source: source, recipe: recipe, to: destination, models: models, lut: lut, stock: stock,
+                                depth: depth?.map, airlight: depth?.airlight)
                         }.value
                     }
                 }
@@ -900,6 +2046,7 @@ final class EditorModel {
     /// Renders the edit into a file, as the Export sheet asks (Tonalité's Export: JPEG or 16-bit TIFF, a size, a
     /// colour space). The file is in the temporary directory, named after the photo.
     func exportFile(_ settings: ExportSettings) async throws -> URL {
+        if serverPhoto != nil { throw ExportError.onServer }
         // The file the photo was opened from: the library's original, or (testing) a file.
         guard let exporter, let source = sourceURL else { throw ExportError.encodeFailed }
         record(checkpoint: false)
@@ -910,8 +2057,14 @@ final class EditorModel {
         let destination = FileManager.default.temporaryDirectory
             .appendingPathComponent("\(stem)-edit\(size)\(space).\(settings.fileExtension)")
         try? FileManager.default.removeItem(at: destination)
+        let models = modelMasks
+        let lut = lookTable(for: recipe)
+        let depth = depthForExport(recipe)
+        let stock = await stockModel(for: recipe)
         try await Task.detached(priority: .userInitiated) {
-            try exporter.render(source: source, recipe: recipe, settings: settings, to: destination)
+            try exporter.render(
+                source: source, recipe: recipe, settings: settings, to: destination, models: models, lut: lut, stock: stock,
+                depth: depth?.map, airlight: depth?.airlight)
         }.value
         if edit?.history.headNode.recipe == recipe {
             edit?.history.markExported()
@@ -932,23 +2085,41 @@ final class EditorModel {
         session = try? await PhotoLibrary.beginEditing(localIdentifier: photoID, format: Self.format)
     }
 
-    private func storedRecipe(_ session: PhotoEditSession) -> EditRecipe {
+    private func storedRecipe(_ session: PhotoEditSession, key: String) -> EditRecipe {
         if let data = session.storedEdit {
             do {
                 return try EditRecipe.decoded(data)
             } catch {
                 notice = "\(error) Saving will replace it."
             }
-        } else if session.hasForeignEdit {
-            notice = "This photo was edited in another app. Tonalité starts from the original; saving replaces that edit."
+        } else if session.hasForeignEdit, !Self.noticedForeign(key) {
+            // Said once a photo: it opened ten times with the same words (the owner, 2026-12-15). A Portrait's
+            // only edit is the Camera's depth effect, which Tonalité's original is without.
+            notice = session.isDepthEffect
+                ? "This is a Portrait: Tonalité starts from the picture before the Camera’s depth effect, and saving replaces that effect."
+                : "This photo was edited in another app. Tonalité starts from the original; saving replaces that edit."
+            Self.setNoticedForeign(key)
         }
         return EditRecipe()
+    }
+
+    private static let noticedForeignKey = "noticedForeignEdit"
+    private static func noticedForeign(_ key: String) -> Bool {
+        (UserDefaults.standard.stringArray(forKey: noticedForeignKey) ?? []).contains(key)
+    }
+    private static func setNoticedForeign(_ key: String) {
+        var keys = UserDefaults.standard.stringArray(forKey: noticedForeignKey) ?? []
+        keys.append(key)
+        UserDefaults.standard.set(Array(keys.suffix(500)), forKey: noticedForeignKey)
     }
 
     private func close() {
         saveNow()
         edit = nil
         editKey = nil
+        photoKey = nil
+        copy = nil
+        copies = []
         stopComparing()
         holding = false
         comparedWith = nil
@@ -961,7 +2132,12 @@ final class EditorModel {
         cameraRenderer?.image = nil
         loupeTask?.cancel()
         redecoding?.cancel()
+        forgetFocus()
         sourceURL = nil
+        serverPhoto = nil
+        pendingServerHistory = nil
+        conflict = nil
+        conflictTheirs = nil
         carriesToneMap = false
         shownLongEdge = 0
         if let original { try? FileManager.default.removeItem(at: original.url) }
@@ -970,4 +2146,10 @@ final class EditorModel {
         photoID = nil
         recentKey = nil
     }
+}
+
+/// Why a server's masks couldn't be had, in a sentence.
+struct ServerMaskError: LocalizedError {
+    let errorDescription: String?
+    init(_ why: String) { errorDescription = why }
 }

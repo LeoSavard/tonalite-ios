@@ -25,6 +25,7 @@
 // The keyboard moves nothing: it comes up over the strip and the sheet, and the sheet lifts only the row being typed in
 // to just above it, over the foot of the photo, its top cut off (the owner's note, 2026-12-10; `ToolSheet`).
 
+import Decode
 import History
 import PhotosUI
 import Render
@@ -53,6 +54,12 @@ struct ContentView: View {
     @Environment(\.displayScale) private var displayScale
 
     private var editing: Bool { model.phase == .showing || model.phase == .saving }
+    /// The crop tool is open on the photo (Tonalité's `cropping`): the crop is drawn on it, at fit.
+    private var cropping: Bool { editing && !toolsHidden && !clean && tool == .crop }
+    /// The Retouch tool is open: its spots show on the photo, and a tap with a kind armed adds one.
+    private var retouching: Bool { editing && !toolsHidden && !clean && tool == .retouch }
+    /// The Masks tool is open: a gradient's handles show on the photo, the brush paints, Show draws the mask.
+    private var masking: Bool { editing && !toolsHidden && !clean && tool == .masks }
 
     var body: some View {
         ZStack {
@@ -69,6 +76,11 @@ struct ContentView: View {
         } message: {
             Text(model.notice ?? "")
         }
+        .sheet(isPresented: Binding(get: { model.conflict != nil }, set: { if !$0 { model.keepConflictLater() } })) {
+            if let conflict = model.conflict {
+                ConflictSheet(conflict: conflict, model: model).presentationDetents([.medium, .large])
+            }
+        }
         .sheet(isPresented: $exporting) {
             ExportSheet(model: model).presentationDetents([.large])
         }
@@ -76,6 +88,9 @@ struct ContentView: View {
             ViewSheet(model: model)
         }
         .onChange(of: scenePhase) { _, phase in
+            // A develop stopped in the background, or by the app being closed, goes on from its checkpoint when the app
+            // comes back (Capture's Develop.swift).
+            Takes.scene(active: phase == .active)
             switch phase {
             case .active:
                 model.returnedToScreen()
@@ -100,7 +115,9 @@ struct ContentView: View {
                 if model.phase == .empty {
                     HomeView(
                         choose: { choosing = true }, open: { model.openRecent($0, longEdge: longEdge) },
-                        openFile: { model.receive($0, longEdge: longEdge) })
+                        openFile: { model.receive($0, longEdge: longEdge) },
+                        grade: { model.receive($0, longEdge: longEdge, recent: false) },
+                        openServer: { model.openServer(key: $0, fileName: $1, longEdge: longEdge) })
                 } else {
                     editor(geometry)
                 }
@@ -136,6 +153,8 @@ struct ContentView: View {
     private func receive(_ longEdge: Int) {
         guard let url = inbox.pending else { return }
         inbox.pending = nil
+        // A look's `.cube` file: into the LUTs, the photo left open.
+        if url.pathExtension.lowercased() == "cube" { return model.receiveLut(url) }
         exporting = false
         viewing = false
         setClean(false)
@@ -276,6 +295,9 @@ struct ContentView: View {
             activity
         }
         .clipped()
+        .onChange(of: cropping, initial: true) { _, on in model.cropping = on }
+        .onChange(of: retouching, initial: true) { _, on in model.retouching = on }
+        .onChange(of: masking, initial: true) { _, on in model.masking = on }
     }
 
     /// The edit: the photo, its gestures, the loupe, the split's line and the zoom.
@@ -286,10 +308,15 @@ struct ContentView: View {
                 PhotoCanvas(renderer: renderer)
             }
             if editing { PhotoGestures(model: model, loupeMoving: $loupeMoving) }
+            if cropping && !model.holding { CropOverlay(model: model) }
+            if retouching && !model.holding { RetouchOverlay(model: model) }
+            if masking && !model.holding, !model.painting, let i = model.maskSelected { MaskOverlay(model: model, index: i) }
             if editing && !clean { LoupeOverlay(model: model, moving: loupeMoving) }
             if editing && !clean && model.split { SplitLine(model: model) }
             if editing && !clean && model.holding { holdingLabel }
             if editing && !clean { zoomReadout }
+            // An edit needing what the phone lacks isn't shown: what is missing, and how to go on.
+            if editing && !model.incomplete.isEmpty { IncompleteEdit(model: model) }
         }
         .clipped()
     }
@@ -356,6 +383,7 @@ struct ContentView: View {
                         Button("Loupe", systemImage: "magnifyingglass") { model.loupeOn.toggle() }
                             .controlButton(.overPhoto, pressed: model.loupeOn)
                             .accessibilityAddTraits(model.loupeOn ? .isSelected : [])
+                            .disabled(!model.hasLoupe)
                             .accessibilityHint("The detail at full resolution; tap or drag on the photo to move it")
                         Button("View", systemImage: "eye") { viewing = true }
                             .controlButton(.overPhoto, pressed: viewing)
@@ -542,6 +570,9 @@ struct ToolSheet: View {
             ZStack(alignment: left ? .leading : .trailing) {
                 ScrollView(.vertical) {
                     ToolPanel(model: model, tool: tool)
+                    // The panel's full width, whatever it holds: a panel of two chips (LUT with none chosen) was
+                    // only as wide as they are, with the gutter drawn beside them in the middle of the sheet.
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(left ? .trailing : .leading, 16)
                     .padding(left ? .leading : .trailing, 40)
                     .padding(.bottom, 12)
@@ -603,6 +634,7 @@ struct ToolSheet: View {
             ScrollView(.horizontal) { tabRow }
                 .scrollIndicators(.hidden)
                 .scrollBounceBehavior(.basedOnSize)
+                .edgeShade(.horizontal, over: Color.panel)
                 .id(tool.group)
         }
     }
@@ -719,6 +751,7 @@ struct ToolStrip: View {
         return Group {
             if vertical {
                 ScrollView(.vertical) { VStack(spacing: 0) { items } }
+                    .edgeShade(.vertical, over: Color.strip)
                     .frame(width: Metrics.stripItem)
                     .background(Color.strip.ignoresSafeArea())
             } else {
@@ -726,11 +759,59 @@ struct ToolStrip: View {
                 // a row that fits moves; a longer one scrolls from its first group, as the web's nine do.
                 ScrollView(.horizontal) { HStack(spacing: 0) { items } }
                     .defaultScrollAnchor(AppSettings.shared.hand == .left ? .leading : .trailing, for: .alignment)
+                    .edgeShade(.horizontal, over: Color.strip)
                     .frame(height: Metrics.strip)
                     .background(Color.strip.ignoresSafeArea(edges: .bottom))
             }
         }
         .scrollIndicators(.hidden)
         .scrollBounceBehavior(.basedOnSize)
+    }
+}
+
+extension View {
+    /// Shades the end of a scrolled row (or column) behind which more of it lies, so a cut-off item reads as "more
+    /// this way": the owner's note, 2026-12-16, on the tool strip. An end with nothing beyond it stays clear.
+    func edgeShade(_ axis: Axis, over ground: Color) -> some View { modifier(EdgeShade(axis: axis, ground: ground)) }
+}
+
+private struct EdgeShade: ViewModifier {
+    let axis: Axis
+    let ground: Color
+    @State private var before = false
+    @State private var after = false
+
+    private static let depth: CGFloat = 44
+
+    func body(content: Content) -> some View {
+        content
+            .onScrollGeometryChange(for: [Bool].self) { g in
+                let seen = g.visibleRect
+                return axis == .horizontal
+                    ? [seen.minX > 1, seen.maxX < g.contentSize.width - 1]
+                    : [seen.minY > 1, seen.maxY < g.contentSize.height - 1]
+            } action: { _, ends in
+                withAnimation(.easeOut(duration: 0.15)) {
+                    before = ends[0]
+                    after = ends[1]
+                }
+            }
+            .overlay(alignment: axis == .horizontal ? .leading : .top) { shade(before, from: axis == .horizontal ? .leading : .top) }
+            .overlay(alignment: axis == .horizontal ? .trailing : .bottom) { shade(after, from: axis == .horizontal ? .trailing : .bottom) }
+    }
+
+    /// A shadow at the edge, darker than the ground, so it shows even where no item is cut: the items beyond fade into
+    /// it, and the ground darkens toward the edge.
+    private func shade(_ on: Bool, from edge: UnitPoint) -> some View {
+        LinearGradient(
+            stops: [.init(color: Color.black.opacity(0.55), location: 0), .init(color: ground.opacity(0.5), location: 0.5),
+                    .init(color: ground.opacity(0), location: 1)],
+            startPoint: edge, endPoint: UnitPoint(x: 1 - edge.x, y: 1 - edge.y))
+            .frame(width: axis == .horizontal ? Self.depth : nil, height: axis == .vertical ? Self.depth : nil)
+            .opacity(on ? 1 : 0)
+            // Down under the home indicator, as the strip's ground goes.
+            .ignoresSafeArea(edges: axis == .horizontal ? .bottom : [])
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }

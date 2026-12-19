@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 AND BSD-2-Clause
-// Part of Tonalité NLE, by LeoSavard on GitHub: translated by naga from `ingest/rcd_conv_tile.wgsl` and the files it requires
-// (crates/nle-shaders, `nle-msl`), with RCD_PACKED = 0, with RCD_SHARED_TAPS = 0; do not edit. Their notices follow, and hold for this translation.
+// Part of Tonalité, by LeoSavard on GitHub: translated by naga from `ingest/rcd_conv_tile.wgsl` and the files it requires
+// (crates/capture-shaders, `tonality-capture-msl`), with RCD_PACKED = 0, with RCD_SHARED_TAPS = 0; do not edit. Their notices follow, and hold for this translation.
 //
 // ---- uniforms/ingest_params.wgsl
 // SPDX-License-Identifier: Apache-2.0
@@ -60,10 +60,10 @@ struct IngestParams {
     uint _p2_;
     type_5 pattern;
 };
-struct type_10 {
+struct type_11 {
     float inner[960];
 };
-struct type_11 {
+struct type_12 {
     float inner[3];
 };
 struct type_16 {
@@ -98,7 +98,7 @@ float cfa(
     int y,
     thread metal::int2& ipos,
     thread metal::int2& conv_corner,
-    threadgroup type_10& conv_cfa
+    threadgroup type_11& conv_cfa
 ) {
     metal::int2 _e3 = ipos;
     metal::int2 _e7 = conv_corner;
@@ -111,7 +111,7 @@ metal::float2 rcd_vh_taps(
     int i_2,
     thread metal::int2& ipos,
     thread metal::int2& conv_corner,
-    threadgroup type_10& conv_cfa
+    threadgroup type_11& conv_cfa
 ) {
     float _e2 = cfa(i_2, -3, ipos, conv_corner, conv_cfa);
     float _e4 = cfa(i_2, -2, ipos, conv_corner, conv_cfa);
@@ -154,7 +154,7 @@ float rcd_vh_from(
 float rcd_vh(
     thread metal::int2& ipos,
     thread metal::int2& conv_corner,
-    threadgroup type_10& conv_cfa
+    threadgroup type_11& conv_cfa
 ) {
     metal::float2 _e1 = rcd_vh_taps(-1, ipos, conv_corner, conv_cfa);
     metal::float2 _e3 = rcd_vh_taps(0, ipos, conv_corner, conv_cfa);
@@ -171,7 +171,7 @@ metal::float2 rcd_pq_taps(
     int i_3,
     thread metal::int2& ipos,
     thread metal::int2& conv_corner,
-    threadgroup type_10& conv_cfa
+    threadgroup type_11& conv_cfa
 ) {
     float _e5 = cfa(as_type<int>(as_type<uint>(-3) + as_type<uint>(i_3)), as_type<int>(as_type<uint>(-3) + as_type<uint>(i_3)), ipos, conv_corner, conv_cfa);
     float _e10 = cfa(as_type<int>(as_type<uint>(1) + as_type<uint>(i_3)), as_type<int>(as_type<uint>(-1) + as_type<uint>(i_3)), ipos, conv_corner, conv_cfa);
@@ -214,7 +214,7 @@ float rcd_pq_from(
 float rcd_pq(
     thread metal::int2& ipos,
     thread metal::int2& conv_corner,
-    threadgroup type_10& conv_cfa
+    threadgroup type_11& conv_cfa
 ) {
     metal::float2 _e1 = rcd_pq_taps(-1, ipos, conv_corner, conv_cfa);
     metal::float2 _e3 = rcd_pq_taps(0, ipos, conv_corner, conv_cfa);
@@ -226,12 +226,12 @@ float rcd_pq(
 float rcd_lp(
     thread metal::int2& ipos,
     thread metal::int2& conv_corner,
-    threadgroup type_10& conv_cfa
+    threadgroup type_11& conv_cfa
 ) {
     float lp = 0.0;
     int j = -1;
     int i_4 = {};
-    type_11 w = type_11 {{0.5, 1.0, 0.5}};
+    type_12 w = type_12 {{0.5, 1.0, 0.5}};
     bool loop_init = true;
     while(true) {
         if (!loop_init) {
@@ -280,7 +280,7 @@ struct rcd_conv_tile_wide_directInput {
   metal::uint3 tile [[threadgroup_position_in_grid]]
 , metal::uint3 lid [[thread_position_in_threadgroup]]
 , uint index [[thread_index_in_threadgroup]]
-, threadgroup type_10& conv_cfa
+, threadgroup type_11& conv_cfa
 , constant IngestParams& P [[buffer(0)]]
 , metal::texture2d<float, metal::access::sample> cfa_tex [[texture(0)]]
 , metal::texture2d<float, metal::access::write> vh_out [[texture(1)]]

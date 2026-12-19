@@ -90,9 +90,28 @@ enum LinearDNG {
 
         /// The full-resolution image (NewSubfileType 0): IFD0 itself when it holds tiles, else the first such SubIFD.
         func main(_ ifd0: [UInt16: [Double]]) -> [UInt16: [Double]]? {
+            mainOffset(ifd0).flatMap { ifd(at: $0) }
+        }
+
+        /// Where the full-resolution image's IFD sits (`main`), given IFD0 and its own offset.
+        func mainOffset(_ ifd0: [UInt16: [Double]], ifd0At: Int? = nil) -> Int? {
             func full(_ t: [UInt16: [Double]]) -> Bool { (t[254]?.first ?? 0) == 0 }
-            if full(ifd0), ifd0[324] != nil { return ifd0 }
-            return (ifd0[330] ?? []).lazy.compactMap { ifd(at: Int($0)) }.first(where: full)
+            if full(ifd0), ifd0[324] != nil || ifd0[273] != nil { return ifd0At ?? u32(4) }
+            return (ifd0[330] ?? []).lazy.map { Int($0) }.first { ifd(at: $0).map(full) ?? false }
+        }
+
+        /// One tag's bytes in the IFD at `at`, for a BYTE or UNDEFINED entry (an opcode list): where they are in
+        /// the file and how many, so a caller can read past what it holds of the file.
+        func bytesEntry(_ tag: Int, at: Int?) -> (offset: Int, count: Int)? {
+            guard let at, let n = u16(at) else { return nil }
+            for i in 0..<n {
+                let e = at + 2 + 12 * i
+                guard let t = u16(e), let type = u16(e + 2), let count = u32(e + 4) else { return nil }
+                guard t == tag else { continue }
+                guard type == 1 || type == 7, count > 0 else { return nil }
+                return (count <= 4 ? e + 8 : (u32(e + 8) ?? -1), count)
+            }
+            return nil
         }
     }
 }

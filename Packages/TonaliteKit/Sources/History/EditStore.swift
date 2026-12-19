@@ -11,6 +11,32 @@ public struct PhotoEdit: Codable, Sendable, Equatable {
     public var history: History
     /// The edit in progress since the last checkpoint, and the version it was edited from.
     public var draft: Draft?
+    /// The photo's virtual copies (tonality-editor's module `copies`): further entries for the photo, each with an
+    /// edit and history of its own, kept under `copyKey`. Only the photo's own edit lists them.
+    public var copies: [VirtualCopy] = []
+
+    /// A virtual copy: its id and the name it is listed under.
+    public struct VirtualCopy: Codable, Sendable, Equatable, Identifiable, Hashable {
+        public var id: String
+        public var name: String
+
+        public init(id: String = String(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(8)).lowercased(), name: String) {
+            self.id = id
+            self.name = name
+        }
+    }
+
+    /// Where copy `id` of `photo` keeps its edit: the web's `<photo key>~<id>`.
+    public static func copyKey(_ photo: String, _ id: String) -> String { "\(photo)~\(id)" }
+
+    enum CodingKeys: String, CodingKey { case history, draft, copies }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        history = try c.decode(History.self, forKey: .history)
+        draft = try c.decodeIfPresent(Draft.self, forKey: .draft)
+        copies = try c.decodeIfPresent([VirtualCopy].self, forKey: .copies) ?? []
+    }
 
     public struct Draft: Codable, Sendable, Equatable {
         public var recipe: EditRecipe

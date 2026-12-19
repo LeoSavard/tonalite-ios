@@ -76,6 +76,10 @@ public struct Capabilities: Codable, Equatable, Sendable {
     /// Whether the server takes footage into its videos folder (`[devices] videos`; tonality-editor's pull request
     /// #38). Missing from a server older than that. From Tonalité NLE's copy of this file (its NLEServer).
     public let footage: Footage?
+    /// The video work the server takes (Video.swift). Missing from a server older than tonality-editor's #46.
+    public let video: Video?
+    /// The event stream (ServerEvents.swift): `null` without module `video-editor`, missing on an older server.
+    public let events: Events?
 
     /// What the server takes from the camera: `POST /api/device/footage/uploads` and the routes after it (Footage.swift).
     public struct Footage: Codable, Equatable, Sendable {
@@ -85,11 +89,40 @@ public struct Capabilities: Codable, Equatable, Sendable {
         public let limit: Int64?
         /// The size of the pieces a file is sent in, in bytes.
         public let piece: Int64?
+        /// The room left for footage (tonality-editor's video-prores-raw e35d8cc, 2026-12-15); missing from an
+        /// older server.
+        public let space: Space?
+        /// The server hands videos brought in from Photos or Files (take `imported`) to the person's Immich rather
+        /// than filing them (tonality-editor docs/DEVICES.md, "Footage in Immich"); missing from an older server.
+        public let inImmich: Bool?
+
+        /// Bytes. `free`: the disk's room less the server's reserve. `quota`: the server's allowance for every
+        /// phone's footage (its administrator sets it in the web's Settings → Devices, over `[devices] videos_quota`
+        /// in the configuration file; 0 means none but the disk's).
+        /// `used`: what the phones' takes hold there, with uploads still arriving. `left`: what can still be sent,
+        /// the lesser of the two.
+        public struct Space: Codable, Equatable, Sendable {
+            public let free: Int64
+            public let quota: Int64
+            public let used: Int64
+            public let left: Int64
+
+            public init(free: Int64, quota: Int64, used: Int64, left: Int64) {
+                self.free = free
+                self.quota = quota
+                self.used = used
+                self.left = left
+            }
+        }
     }
 
     public func has(_ module: String) -> Bool { modules.contains(module) }
     /// The server takes footage.
     public var takesFootage: Bool { footage?.videos == true }
+    /// Videos brought in go to the person's Immich (`footage.inImmich`): their SHA-1 is checked there first.
+    public var footageInImmich: Bool { takesFootage && footage?.inImmich == true }
+    /// The room left for footage on the server, in bytes; nil where the server doesn't say.
+    public var footageLeft: Int64? { footage?.space?.left }
 }
 
 /// A paired device's token and who it is, as `POST /api/device/pair` answers.
@@ -127,7 +160,7 @@ public enum ServerError: Error, Equatable, Sendable, CustomStringConvertible {
 /// Requests to a paired server. Stateless: the app keeps the address and the token.
 public struct ServerClient: Sendable {
     public static let prefix = "/api/device/"
-    private let session: URLSession
+    let session: URLSession
 
     public init(session: URLSession = .shared) {
         self.session = session
@@ -182,7 +215,7 @@ public struct ServerClient: Sendable {
         return .refused(status: http.statusCode, message: isSentence ? text : "Your server answered \(http.statusCode).")
     }
 
-    private func send(_ request: URLRequest) async throws -> Data {
+    func send(_ request: URLRequest) async throws -> Data {
         let (http, data) = try await exchange(request)
         guard (200..<300).contains(http.statusCode) else { throw Self.refusal(http, data) }
         return data

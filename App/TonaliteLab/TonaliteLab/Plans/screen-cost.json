@@ -1,0 +1,18 @@
+{
+  "name": "screen-cost",
+  "where": "desk",
+  "comment": "Does the phone keep up at 30 fps with the camera screen, and what does the screen cost? Five takes of five minutes, from as cool as the phone gets: the developed preview with waveforms, without them, the camera's own preview, none, and test 4 with no camera screen. About an hour; the phone still, on its charger (the owner records on power).",
+  "settings": {"fps": 30, "capture": "developed", "movie": {"codec": "hevc422", "bitsPerSecond": 150000000}},
+  "steps": [
+    {"do": "cooldown", "label": "start cool", "seconds": 30, "thermal": "nominal"},
+    {"do": "camera", "label": "developed preview, waveforms", "standby": 10, "seconds": 300},
+    {"do": "cooldown", "seconds": 300, "thermal": "nominal"},
+    {"do": "camera", "label": "developed preview, no waveforms", "settings": {"waveforms": false}, "standby": 10, "seconds": 300},
+    {"do": "cooldown", "seconds": 300, "thermal": "nominal"},
+    {"do": "camera", "label": "the camera's preview", "settings": {"preview": "camera"}, "standby": 10, "seconds": 300},
+    {"do": "cooldown", "seconds": 300, "thermal": "nominal"},
+    {"do": "camera", "label": "no preview", "settings": {"preview": "none"}, "standby": 10, "seconds": 300},
+    {"do": "cooldown", "seconds": 300, "thermal": "nominal"},
+    {"do": "record", "label": "test 4, no camera screen", "settings": {"seconds": 300}}
+  ]
+}

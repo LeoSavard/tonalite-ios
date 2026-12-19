@@ -19,6 +19,14 @@ public final class DevelopKernel {
     private var monoTable: [Float] = []
     /// Bound in the map's place when the develop step reads none.
     private let noMap: MTLTexture
+    /// Bound in the masks' place when there are no layers: one slice, 1 × 1.
+    private let noMasks: MTLTexture
+    /// Bound in the LUT's place when the edit has none.
+    private let noLook: MTLTexture
+    /// The mask layers' own curves (`MaskTextures.layerCurves`, 16 KB a layer), kept while they don't change; a
+    /// single zero when no layer has a curve.
+    private var layerCurvesBuffer: MTLBuffer?
+    private var layerCurves: [Float] = []
 
     public init(gpu: GPU) throws {
         pipeline = try gpu.pipeline("develop_image")
@@ -28,6 +36,15 @@ public final class DevelopKernel {
         d.storageMode = .private
         guard let noMap = device.makeTexture(descriptor: d) else { throw RenderError.commandFailed("texture") }
         self.noMap = noMap
+        let m = MTLTextureDescriptor()
+        m.textureType = .type2DArray
+        m.pixelFormat = .r16Float
+        (m.width, m.height, m.arrayLength) = (1, 1, 1)
+        m.usage = .shaderRead
+        m.storageMode = .private
+        guard let noMasks = device.makeTexture(descriptor: m) else { throw RenderError.commandFailed("texture") }
+        self.noMasks = noMasks
+        noLook = try LookTable.none(device: device)
     }
 
     private func lut(for curve: [Double]) -> MTLBuffer? {
@@ -40,6 +57,16 @@ public final class DevelopKernel {
         return lutBuffer
     }
 
+    private func curves(for layers: [Float]?) -> MTLBuffer? {
+        let floats: [Float] = layers ?? [Float(0)]
+        if let layerCurvesBuffer, floats == layerCurves { return layerCurvesBuffer }
+        layerCurvesBuffer = floats.withUnsafeBytes {
+            device.makeBuffer(bytes: $0.baseAddress!, length: $0.count, options: .storageModeShared)
+        }
+        layerCurves = floats
+        return layerCurvesBuffer
+    }
+
     private func mono(for table: [Float]) -> MTLBuffer? {
         let floats = table.isEmpty ? [Float(0)] : table
         if let monoBuffer, floats == monoTable { return monoBuffer }
@@ -50,17 +77,24 @@ public final class DevelopKernel {
         return monoBuffer
     }
 
-    /// Develops `source` into `destination` (the same size). `region`: the frame's map, which Highlights below zero
-    /// reads (`parameters.regional`); without one each pixel is toned on its own. `frame`: where the image's first
+    /// Develops `source` into `destination` (the same size). `region`: the frame's local-contrast map, which Texture,
+    /// Clarity and Highlights below zero read (`parameters.needsLocalMap`); without one each pixel is toned on its own.
+    /// `haze`: the frame's haze map, which Dehaze reads (`parameters.needsHazeMap`); without one Dehaze does nothing.
+    /// `frame`: where the image's first
     /// pixel sits in the whole frame and the frame's long edge, in the image's pixels, for what is laid over the
     /// frame (grain, the density map); by default the image is the whole frame. `density`: the frame's density map
     /// (`DensityMapKernel`), which a developer's adjacency reads (`parameters.needsDensityMap`); without one there is
-    /// no adjacency.
+    /// no adjacency. `masks`: the mask layers (`MaskKernel`), covering a frame `size` pixels big in which the image's
+    /// first pixel sits at `origin`; nil is none. `look`: the edit's LUT (`EditRecipe.lut`) and its file's table,
+    /// applied after everything else; nil is none.
     public func encode(
         into commands: MTLCommandBuffer, source: MTLTexture, destination: MTLTexture, parameters: DevelopParameters,
-        region: RegionMap? = nil, frame: (origin: SIMD2<Float>, longEdge: Float)? = nil, density: DensityTexture? = nil
+        region: RegionMap? = nil, haze: HazeTexture? = nil, frame: (origin: SIMD2<Float>, longEdge: Float)? = nil,
+        density: DensityTexture? = nil, masks: (textures: MaskTextures, origin: SIMD2<Float>, size: SIMD2<Float>)? = nil,
+        look: (lut: LookLut, table: LookTable)? = nil
     ) {
         guard let lut = lut(for: parameters.curve), let mono = mono(for: parameters.monoTable),
+              let layerCurves = curves(for: masks?.textures.layerCurves),
               let encoder = commands.makeComputeCommandEncoder()
         else { return }
         var uniforms = DevelopUniforms(parameters)
@@ -68,10 +102,19 @@ public final class DevelopKernel {
         uniforms.frame = .init(place.origin.x, place.origin.y, place.longEdge, 0)
         let density = parameters.needsDensityMap ? density : nil
         if let density { uniforms.density = .init(density.scale.x, density.scale.y, 1, 0) }
-        let map = parameters.regional > 0 ? region : nil
+        let map = parameters.needsLocalMap ? region : nil
         if let map {
             uniforms.region = .init(Float(parameters.regional), map.scale.x, map.scale.y, 1)
             uniforms.origin = .init(map.origin.x, map.origin.y, 0, 0)
+        }
+        // The haze map is on the region map's grid, placed the same way.
+        let hazeMap = parameters.needsHazeMap ? haze : nil
+        if let hazeMap {
+            uniforms.haze = .init(1, 0, 0, 0)
+            if map == nil {
+                uniforms.region = .init(0, hazeMap.scale.x, hazeMap.scale.y, 0)
+                uniforms.origin = .init(hazeMap.origin.x, hazeMap.origin.y, 0, 0)
+            }
         }
         encoder.label = "develop"
         encoder.setComputePipelineState(pipeline)
@@ -79,9 +122,20 @@ public final class DevelopKernel {
         encoder.setTexture(destination, index: 1)
         encoder.setTexture(map?.texture ?? noMap, index: 2)
         encoder.setTexture(density?.texture ?? noMap, index: 3)
+        encoder.setTexture(hazeMap?.texture ?? noMap, index: 4)
+        encoder.setTexture(hazeMap?.air ?? noMap, index: 5)
         encoder.setBytes(&uniforms, length: MemoryLayout<DevelopUniforms>.stride, index: 0)
         encoder.setBuffer(lut, offset: 0, index: 1)
         encoder.setBuffer(mono, offset: 0, index: 2)
+        var maskUniforms = masks.map { $0.textures.uniforms(origin: $0.origin, frame: $0.size) } ?? [Float](repeating: 0, count: 32)
+        var layerUniforms = masks?.textures.layerUniforms ?? [SIMD4<Float>](repeating: .zero, count: MaskTextures.layerStride)
+        encoder.setTexture(masks?.textures.texture ?? noMasks, index: 6)
+        encoder.setBytes(&maskUniforms, length: maskUniforms.count * 4, index: 3)
+        encoder.setBytes(&layerUniforms, length: layerUniforms.count * 16, index: 4)
+        encoder.setBuffer(layerCurves, offset: 0, index: 6)
+        var lookUniforms = look.map { LookUniforms($0.lut, $0.table.lut) } ?? LookUniforms()
+        encoder.setTexture(look?.table.texture ?? noLook, index: 7)
+        encoder.setBytes(&lookUniforms, length: MemoryLayout<LookUniforms>.stride, index: 5)
         let w = pipeline.threadExecutionWidth
         let h = max(1, pipeline.maxTotalThreadsPerThreadgroup / w)
         encoder.dispatchThreads(
@@ -117,6 +171,12 @@ struct DevelopUniforms {
     var processDark: F4
     var processLight: F4
     var density = F4(0, 0, 0, 0)
+    var local = F4(0, 0, 0, 0)
+    var haze = F4(0, 0, 0, 0)
+    var negative = F4(0, 0, 0, 0)
+    var stock = F4(0, 0, 0, 0)
+    var stockShoulder = F4(0, 1, 0, 0)
+    var primaries: (F4, F4, F4)
 
     init(_ p: DevelopParameters) {
         func columns(_ m: Matrix3) -> (F4, F4, F4) {
@@ -125,6 +185,7 @@ struct DevelopUniforms {
         }
         func f4(_ v: SIMD3<Double>) -> F4 { F4(Float(v.x), Float(v.y), Float(v.z), 0) }
         wb = columns(p.whiteBalance)
+        primaries = columns(p.primaries)
         toDisplay = columns(p.toDisplay)
         fromDisplay = columns(p.fromDisplay)
         light = F4(Float(p.lightH), Float(p.lightS), Float(p.lightK), Float(p.gain))
@@ -132,18 +193,24 @@ struct DevelopUniforms {
         shoulder = F4(Float(p.headroomStops), Float(p.shoulderWhite), Float(p.headroom), Float(p.encodedTop))
         levels = F4(Float(p.levelsBlack), Float(p.levelsWhite), Float(p.knee), p.isRAW ? 1 : 0)
         look = F4(Float(p.perChannel), Float(p.toWhite), Float(p.gamutMap), Float(p.saturation))
-        flags = F4(Float(p.vibrance), p.mixerOn ? 1 : 0, p.gradeOn ? 1 : 0, 0)
+        flags = F4(Float(p.vibrance), p.mixerOn ? 1 : 0, p.gradeOn ? 1 : 0, p.mixerScene ? 1 : 0)
         gradeSplit = F4(Float(p.gradeMid), Float(p.gradeExponent), 0, 0)
+        negative = F4(Float(p.negative.x), Float(p.negative.y), Float(p.negative.z), Float(p.negative.w))
+        if let c = p.stockCurve {
+            stock = F4(1, Float(c.toeAt), Float(c.toeWidth), Float(c.shoulder))
+            stockShoulder = F4(Float(c.shoulderAt), Float(c.shoulderWidth), 0, 0)
+        }
         let m = p.mixer.map(f4)
         mixer = (m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7])
         let g = p.grade.map(f4)
         grade = (g[0], g[1], g[2], g[3])
-        film = F4(Float(p.filmAmount), Float(p.filmSpread), 0, 0)
+        film = F4(Float(p.filmAmount), Float(p.filmSpread), Float(p.halation), 0)
         mono = p.mono ? F4(1, Float(Spectral.grid), 0, 0) : F4(0, 0, 0, 0)
         developer = F4(
             Float(p.developerAdjacency), Float(p.developerReach), Float(p.developerGamma),
             Float(p.developerCompensation))
-        grain = F4(Float(p.grainStops), Float(p.grainSize), Float(p.grainStain), 0)
+        grain = F4(Float(p.grainStops), Float(p.grainSize), Float(p.grainStain), p.grainLayers ? 1 : 0)
+        local = F4(Float(p.texture), Float(p.clarity), p.localContrastOn ? 1 : 0, Float(p.dehaze))
         if let t = p.process {
             process = F4(Float(t.kind), 0, Float(t.luminanceAbsorbance), 0)
             processDark = F4(Float(t.dark.x), Float(t.dark.y), Float(t.dark.z), Float(t.dark.w))

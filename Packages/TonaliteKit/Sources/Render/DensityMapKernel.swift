@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
 // Black and white's density map on the GPU (Shaders/Develop.metal: `density_exposure`, `density_blur`), from the same
-// parameters as its reference (Develop.DensityMap): made for each edit that has a developer with adjacency, and read
-// by the develop step.
+// parameters as its reference (Develop.DensityMap): made for each edit that has a developer with adjacency, or colour
+// film's halation, and read by the develop step.
 
 #if canImport(Metal)
 import Develop
@@ -59,7 +59,8 @@ public final class DensityMapKernel {
 
     private func mono(for table: [Float]) -> MTLBuffer? {
         if let monoBuffer, table == monoTable { return monoBuffer }
-        monoBuffer = table.withUnsafeBytes {
+        // In colour (halation's map) there is no table: a buffer still has to be bound.
+        monoBuffer = (table.isEmpty ? [0] : table).withUnsafeBytes {
             device.makeBuffer(bytes: $0.baseAddress!, length: $0.count, options: .storageModeShared)
         }
         monoTable = table

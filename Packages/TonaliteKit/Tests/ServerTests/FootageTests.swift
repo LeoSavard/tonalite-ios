@@ -30,11 +30,18 @@ final class FootageServer: URLProtocol, @unchecked Sendable {
     nonisolated(unsafe) static var damageNext = false
     nonisolated(unsafe) static var requests: [String] = []
     nonisolated(unsafe) static var bytesReceived = 0
+    /// Footage in Immich: an imported video arrived whole is handed to the person's Immich rather than filed.
+    nonisolated(unsafe) static var immichOn = false
+    /// What the person's Immich holds, by whole SHA-1: its asset.
+    nonisolated(unsafe) static var immichHeld: [String: String] = [:]
+    /// Uploads handed to Immich, by id: the file, and whether Immich has it yet (it has once asked about).
+    nonisolated(unsafe) static var handed: [String: (data: Data, sent: Bool)] = [:]
     static let lock = NSLock()
 
     static func session() -> URLSession {
         lock.withLock {
             (uploads, filed, piece, dropPieces, damageNext, requests, bytesReceived) = ([:], [:], 1 << 20, [], false, [], 0)
+            (immichOn, immichHeld, handed) = (false, [:], [:])
         }
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [FootageServer.self]
@@ -58,6 +65,13 @@ final class FootageServer: URLProtocol, @unchecked Sendable {
                 return Self.start(body)
             case ("PATCH", let p) where p.hasPrefix("/api/device/footage/uploads/"):
                 return Self.append(String(p.dropFirst("/api/device/footage/uploads/".count)), offset, body)
+            case ("GET", let p) where p.hasPrefix("/api/device/footage/uploads/"):
+                return Self.status(String(p.dropFirst("/api/device/footage/uploads/".count)))
+            case ("POST", "/api/device/footage/immich/check"):
+                guard Self.immichOn else { return (404, [:], Data("This server doesn't send footage to Immich (Settings → Devices).".utf8)) }
+                let sha1 = (try! JSONSerialization.jsonObject(with: body) as! [String: Any])["sha1"] as! [String]
+                let results = sha1.map { ["sha1": $0, "asset": Self.immichHeld[$0] as Any? ?? NSNull()] as [String: Any] }
+                return Self.json(200, ["results": results])
             case ("GET", "/api/device/footage/take"):
                 let q = URLComponents(url: url, resolvingAgainstBaseURL: false)!.queryItems!
                 let day = q.first { $0.name == "day" }!.value!, take = q.first { $0.name == "take" }!.value!
@@ -103,6 +117,7 @@ final class FootageServer: URLProtocol, @unchecked Sendable {
             u.data = have
             return json(200, standing(u, id: id, extra: ["path": u.path]))
         }
+        if let h = handed[id] { return json(200, ["id": id, "offset": size, "size": size, "done": true, "immich": immich(h)]) }
         if let existing = uploads[id] { return json(200, standing(existing, id: id, extra: ["piece": piece])) }
         uploads[id] = u
         return json(201, standing(u, id: id, extra: ["piece": piece]))
@@ -131,8 +146,31 @@ final class FootageServer: URLProtocol, @unchecked Sendable {
             damageNext = false
             return (422, [:], Data("The file did not match its SHA-256 and was thrown away: send it again.".utf8))
         }
+        if immichOn, u.take == "imported" || u.take.hasPrefix("imported/") {
+            handed[id] = (u.data, false)
+            return json(200, standing(u, id: id, extra: ["immich": immich(handed[id]!)]))
+        }
         filed[u.path] = u.data
         return json(200, standing(u, id: id, extra: ["path": u.path]))
+    }
+
+    /// `GET /api/device/footage/uploads/{id}`: an upload handed to Immich is there once asked about.
+    private static func status(_ id: String) -> (Int, [String: String], Data) {
+        if var h = handed[id] {
+            h.sent = true
+            handed[id] = h
+            return json(200, ["id": id, "offset": h.data.count, "size": h.data.count, "done": true, "immich": immich(h)])
+        }
+        guard let u = uploads[id] else { return (404, [:], Data("No such upload.".utf8)) }
+        return json(200, standing(u, id: id))
+    }
+
+    private static func immich(_ h: (data: Data, sent: Bool)) -> [String: Any] {
+        guard h.sent else { return ["state": "sending", "asset": NSNull(), "key": NSNull(), "message": NSNull()] }
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("handed-\(UUID().uuidString)")
+        try! h.data.write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        return ["state": "sent", "asset": "asset-1", "key": try! ClipKey.of(file: file), "message": NSNull()]
     }
 
     private static func read(_ stream: InputStream?) -> Data {
@@ -174,6 +212,27 @@ private struct TakeOnDisk {
     }
 
     var state: URL { root.appendingPathComponent("footage-queue.json") }
+}
+
+/// A video brought in from Photos or Files, kept as the app keeps it: `Videos/<name>` under its Documents.
+private struct ImportedOnDisk {
+    let root: URL
+    let key: String
+    let movie: Data
+
+    init(name: String = "My vidéo.mov", bytes: Int = 2_621_440 + 77, seed: UInt32 = 88172645) throws {
+        root = FileManager.default.temporaryDirectory.appendingPathComponent("imported-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("Videos"), withIntermediateDirectories: true)
+        key = "Videos/\(name)"
+        var b = [UInt8](repeating: 0, count: bytes)
+        var x = seed
+        for i in b.indices { x ^= x << 13; x ^= x >> 17; x ^= x << 5; b[i] = UInt8(truncatingIfNeeded: x) }
+        movie = Data(b)
+        try movie.write(to: url)
+    }
+
+    var url: URL { root.appendingPathComponent(key) }
+    var state: URL { root.appendingPathComponent("imported-queue.json") }
 }
 
 // MARK: - Tests
@@ -237,17 +296,19 @@ private struct TakeOnDisk {
     {"server":"tonality","version":"0.1.3","modules":["devices"],
      "device":{"id":"d1","name":"iPhone","grants":["helper"]},
      "limits":{"upload":536870912,"device":8589934592,"keepDays":7},
-     "footage":{"videos":true,"limit":274877906944,"piece":67108864}}
+     "footage":{"videos":true,"limit":274877906944,"piece":67108864,
+                "space":{"free":500000000000,"quota":100000000000,"used":25000000000,"left":75000000000}}}
     """#.utf8))
     #expect(with.takesFootage)
     #expect(with.footage?.limit == 256 << 30 && with.footage?.piece == 64 << 20)
+    #expect(with.footageLeft == 75_000_000_000 && with.footage?.space?.quota == 100_000_000_000)
     let without = try JSONDecoder().decode(Capabilities.self, from: Data(#"""
     {"server":"tonality","version":"0.1.3","modules":["devices"],
      "device":{"id":"d1","name":"iPhone","grants":["helper"]},
      "limits":{"upload":536870912,"device":8589934592,"keepDays":7},
      "footage":{"videos":false}}
     """#.utf8))
-    #expect(!without.takesFootage && without.footage?.limit == nil)
+    #expect(!without.takesFootage && without.footage?.limit == nil && without.footageLeft == nil)
     let older = try JSONDecoder().decode(Capabilities.self, from: Data(#"""
     {"server":"tonality","version":"0.1.2","modules":[],"device":{"id":"d1","name":"iPhone","grants":["helper"]},
      "limits":{"upload":536870912,"device":8589934592,"keepDays":7}}
@@ -255,8 +316,208 @@ private struct TakeOnDisk {
     #expect(older.footage == nil && !older.takesFootage)
 }
 
+@Test func capabilitiesSayWhetherImportedVideosGoToImmich() throws {
+    let caps = { (footage: String) in
+        try JSONDecoder().decode(Capabilities.self, from: Data(#"""
+        {"server":"tonality","version":"0.1.3","modules":["devices","immich","video"],
+         "device":{"id":"d1","name":"iPhone","grants":["helper","library"]},
+         "limits":{"upload":536870912,"device":8589934592,"keepDays":7},"footage":\#(footage)}
+        """#.utf8))
+    }
+    #expect(try caps(#"{"videos":true,"limit":274877906944,"piece":67108864,"inImmich":true}"#).footageInImmich)
+    #expect(try !caps(#"{"videos":true,"limit":274877906944,"piece":67108864,"inImmich":false}"#).footageInImmich)
+    #expect(try !caps(#"{"videos":true,"limit":274877906944,"piece":67108864}"#).footageInImmich, "an older server")
+    #expect(try !caps(#"{"videos":false}"#).footageInImmich)
+}
+
+@Test func anUploadsAnswerSaysWhereItsHandOverToImmichStands() throws {
+    let sending = try JSONDecoder().decode(FootageStanding.self, from: Data(#"""
+    {"id":"u1","offset":10,"size":10,"done":true,"immich":{"state":"sending","asset":null,"key":null,"message":null}}
+    """#.utf8))
+    #expect(sending.done && sending.path == nil && sending.immich == ImmichStanding(state: .sending))
+    let sent = try JSONDecoder().decode(FootageStanding.self, from: Data(#"""
+    {"id":"u1","offset":10,"size":10,"done":true,"immich":{"state":"sent","asset":"a-1","key":"0123456789abcdef0123456789abcdef01234567","message":null}}
+    """#.utf8))
+    #expect(sent.immich == ImmichStanding(state: .sent, asset: "a-1", key: "0123456789abcdef0123456789abcdef01234567"))
+    let failed = try JSONDecoder().decode(FootageStanding.self, from: Data(#"""
+    {"id":"u1","offset":10,"size":10,"done":true,"immich":{"state":"failed","asset":null,"key":null,"message":"Immich answered 500"}}
+    """#.utf8))
+    #expect(failed.immich?.state == .failed && failed.immich?.message == "Immich answered 500")
+    let unknown = try JSONDecoder().decode(ImmichStanding.self, from: Data(#"{"state":"queued"}"#.utf8))
+    #expect(unknown.state == .sending, "a state this phone doesn't know reads as on its way")
+    let filed = try JSONDecoder().decode(FootageStanding.self, from: Data(#"{"id":"u1","offset":10,"size":10,"done":true,"path":"2026/2026-12-14/imported/a.mov"}"#.utf8))
+    #expect(filed.immich == nil && filed.path == "2026/2026-12-14/imported/a.mov")
+}
+
+@Test func anImportedVideoGoesAsTakeImportedUnderItsDayAndACleanName() {
+    #expect(ImportedQueue.name(forKey: "Videos/My vidéo.mov") == "My-vid-o.mov")
+    #expect(ImportedQueue.name(forKey: "Videos/IMG_1234.MOV") == "IMG_1234.MOV")
+    #expect(ImportedQueue.renamed("IMG_1234.MOV", key: "0123456789abcdef") == "IMG_1234-01234567.MOV")
+    let e = ImportedQueue.Entry(key: "Videos/IMG_1234.MOV", day: "2026-12-14", name: "IMG_1234.MOV", size: 1)
+    #expect(e.take == FootageTake(take: "imported", day: "2026-12-14", files: ["IMG_1234.MOV"]))
+    #expect(FootagePath.isTake(FootageTake.imported))
+}
+
+/// The Immich check against canned answers (the stub's, shared with the other requests' suite).
+extension Requests {
+    @Test func theImmichCheckAsksBySHA1AndReadsWhichAreHeld() async throws {
+        let session = Stub.session(200, #"""
+        {"results":[{"sha1":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","asset":"asset-9"},{"sha1":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","asset":null}]}
+        """#)
+        let held = try await ServerClient(session: session).immichHolds(
+            server: server, token: token, sha1: ["AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", String(repeating: "b", count: 40)])
+        #expect(held == [ImmichHeld(sha1: String(repeating: "a", count: 40), asset: "asset-9"),
+                         ImmichHeld(sha1: String(repeating: "b", count: 40), asset: nil)])
+        let sent = try #require(Stub.lock.withLock { Stub.seen.first })
+        #expect(sent.httpMethod == "POST" && sent.url?.path == "/api/device/footage/immich/check")
+        #expect(sent.value(forHTTPHeaderField: "Authorization") == "Bearer \(token)")
+        let body = try #require(sent.httpBody.flatMap { try JSONSerialization.jsonObject(with: $0) as? [String: [String]] })
+        #expect(body["sha1"] == [String(repeating: "a", count: 40), String(repeating: "b", count: 40)], "lowercase, as Immich keys them")
+    }
+
+    @Test func aServerWithoutImmichAnswersNilToTheCheck() async throws {
+        let session = Stub.session(404, "This server doesn't send footage to Immich (Settings → Devices).")
+        let held = try await ServerClient(session: session).immichHolds(server: server, token: token, sha1: [String(repeating: "a", count: 40)])
+        #expect(held == nil)
+    }
+
+    @Test func anImmichThatCantBeReachedIsTheChecksRefusal() async throws {
+        let session = Stub.session(502, "Immich didn't answer.")
+        await #expect(throws: ServerError.refused(status: 502, message: "Immich didn't answer.")) {
+            _ = try await ServerClient(session: session).immichHolds(server: server, token: token, sha1: [String(repeating: "a", count: 40)])
+        }
+    }
+}
+
 /// One at a time: the stand-in's state is shared.
 @Suite(.serialized) struct Uploads {
+    @Test func anImportedVideoWithoutImmichIsFiledInImportedAndChecked() async throws {
+        let session = FootageServer.session()
+        let v = try ImportedOnDisk()
+        let queue = ImportedQueue(root: v.root, stateURL: v.state)
+        #expect(await queue.add(key: v.key, day: "2026-12-14"))
+        #expect(await !queue.add(key: v.key, day: "2026-12-14"), "queued once")
+        #expect(await !queue.add(key: "Videos/gone.mov", day: "2026-12-14"), "not on the phone")
+        #expect(await queue.marks()[v.key] == .phone)
+        // Without Immich the check isn't asked.
+        try await queue.run(client: ServerClient(session: session), server: server, token: token, inImmich: false)
+        let e = try #require(await queue.entry(v.key))
+        let path = "2026/2026-12-14/imported/My-vid-o.mov"
+        #expect(e.held == .filed(path: path) && e.problem == nil)
+        #expect(FootageServer.lock.withLock { FootageServer.filed[path] } == v.movie)
+        #expect(e.contentKey == (try ClipKey.of(file: v.url)))
+        #expect(await queue.serverKey(v.key) == e.contentKey)
+        let requests = FootageServer.lock.withLock { FootageServer.requests }
+        #expect(!requests.contains { $0.contains("immich") })
+        #expect(requests.filter { $0.hasPrefix("PATCH") }.count == 3)
+        #expect(await queue.marks()[v.key] == .phoneAndServer)
+        // The queue survives the app.
+        #expect(await ImportedQueue(root: v.root, stateURL: v.state).entries == [e])
+        // Free up space: the phone's copy goes, the server's stays.
+        #expect(await queue.freeUpSpace(key: v.key) == Int64(v.movie.count))
+        #expect(!FileManager.default.fileExists(atPath: v.url.path))
+        #expect(await queue.marks()[v.key] == .server)
+        #expect(await queue.entry(v.key)?.freed == true)
+        // Nothing more to send.
+        try await queue.run(client: ServerClient(session: session), server: server, token: token, inImmich: false)
+        #expect(FootageServer.lock.withLock { FootageServer.requests.count } == requests.count)
+        // Another video brought in later under the freed one's name is queued afresh.
+        try Data("another video".utf8).write(to: v.url)
+        #expect(await queue.add(key: v.key, day: "2026-12-15"))
+        #expect(await queue.entry(v.key)?.held == nil)
+        #expect(await queue.marks()[v.key] == .phone)
+    }
+
+    @Test func anImportedVideoIsNeverFreedBeforeTheServerHasIt() async throws {
+        _ = FootageServer.session()
+        let v = try ImportedOnDisk(bytes: 1000)
+        let queue = ImportedQueue(root: v.root, stateURL: v.state)
+        await queue.add(key: v.key, day: "2026-12-14")
+        #expect(await queue.freeUpSpace(key: v.key) == 0)
+        #expect(FileManager.default.fileExists(atPath: v.url.path))
+    }
+
+    @Test func aVideoImmichBackedUpIsFoundBySHA1AndNotSent() async throws {
+        let session = FootageServer.session()
+        let v = try ImportedOnDisk()
+        let sha1 = try SHA1Hasher.hex(file: v.url)
+        FootageServer.lock.withLock { (FootageServer.immichOn, FootageServer.immichHeld) = (true, [sha1: "asset-backup"]) }
+        let queue = ImportedQueue(root: v.root, stateURL: v.state)
+        await queue.add(key: v.key, day: "2026-12-14")
+        try await queue.run(client: ServerClient(session: session), server: server, token: token, inImmich: true)
+        let e = try #require(await queue.entry(v.key))
+        #expect(e.held == .inImmich(asset: "asset-backup") && e.sha1 == sha1)
+        #expect(e.sha256 == nil, "never hashed for a send")
+        #expect(await queue.serverKey(v.key) == (try ClipKey.of(file: v.url)), "its key on the server is its content's")
+        let requests = FootageServer.lock.withLock { FootageServer.requests }
+        #expect(requests == ["POST /api/device/footage/immich/check"], "nothing sent")
+        #expect(await queue.marks()[v.key] == .phoneAndServer)
+    }
+
+    @Test func aVideoImmichHasntIsSentOnceAndHandedToImmich() async throws {
+        let session = FootageServer.session()
+        FootageServer.lock.withLock { FootageServer.immichOn = true }
+        let v = try ImportedOnDisk()
+        let queue = ImportedQueue(root: v.root, stateURL: v.state)
+        await queue.add(key: v.key, day: "2026-12-14")
+        // Followed for no time: the hand-over is asked about once, and Immich has it by then.
+        try await queue.run(client: ServerClient(session: session), server: server, token: token, inImmich: true, immichWait: .zero)
+        let e = try #require(await queue.entry(v.key))
+        #expect(e.held == .sentToImmich(asset: "asset-1") && !e.handing && e.problem == nil)
+        #expect(e.contentKey == (try ClipKey.of(file: v.url)))
+        #expect(FootageServer.lock.withLock { FootageServer.filed.isEmpty }, "the videos folder keeps none")
+        let requests = FootageServer.lock.withLock { FootageServer.requests }
+        #expect(requests.first == "POST /api/device/footage/immich/check")
+        #expect(requests.filter { $0.hasPrefix("PATCH") }.count == 3)
+        #expect(requests.last?.hasPrefix("GET /api/device/footage/uploads/") == true)
+        #expect(!requests.contains { $0.hasPrefix("GET /api/device/footage/take") }, "Immich's word, not the folder's")
+        // Sent again from another queue (this one's state lost): the server says it is in Immich; nothing is sent.
+        let again = ImportedQueue(root: v.root, stateURL: v.root.appendingPathComponent("other.json"))
+        await again.add(key: v.key, day: "2026-12-14")
+        try await again.run(client: ServerClient(session: session), server: server, token: token, inImmich: true, immichWait: .zero)
+        #expect(FootageServer.lock.withLock { FootageServer.requests.filter { $0.hasPrefix("PATCH") }.count } == 3)
+        #expect(await again.entry(v.key)?.held == .sentToImmich(asset: "asset-1"))
+    }
+
+    @Test func aHandOverStillGoingIsAskedAboutOnTheNextRun() async throws {
+        let session = FootageServer.session()
+        FootageServer.lock.withLock { FootageServer.immichOn = true }
+        let v = try ImportedOnDisk(bytes: 5000)
+        let queue = ImportedQueue(root: v.root, stateURL: v.state)
+        await queue.add(key: v.key, day: "2026-12-14")
+        // The stand-in's Immich has it only once asked about: stopped before the first ask, it is still going.
+        let task = Task {
+            try await queue.run(client: ServerClient(session: session), server: server, token: token, inImmich: true) { p in
+                if p.doing == "handing to Immich" { withUnsafeCurrentTask { $0?.cancel() } }
+            }
+        }
+        try await task.value
+        let going = try #require(await queue.entry(v.key))
+        #expect(going.handing && going.held == nil)
+        #expect(await queue.marks()[v.key] == .handingToImmich)
+        #expect(await queue.freeUpSpace(key: v.key) == 0, "not freed while Immich hasn't it")
+        try await queue.run(client: ServerClient(session: session), server: server, token: token, inImmich: true, immichWait: .zero)
+        #expect(await queue.entry(v.key)?.held == .sentToImmich(asset: "asset-1"))
+        #expect(FootageServer.lock.withLock { FootageServer.requests.filter { $0.hasPrefix("PATCH") }.count } == 1, "sent once")
+    }
+
+    @Test func aNameTakenThatDayGoesUnderOneOfItsOwn() async throws {
+        let session = FootageServer.session()
+        let other = try ImportedOnDisk(name: "IMG_1.MOV", bytes: 3000, seed: 1)
+        let v = try ImportedOnDisk(name: "IMG_1.MOV", bytes: 4000, seed: 2)
+        let first = ImportedQueue(root: other.root, stateURL: other.state)
+        await first.add(key: other.key, day: "2026-12-14")
+        try await first.run(client: ServerClient(session: session), server: server, token: token, inImmich: false)
+        let queue = ImportedQueue(root: v.root, stateURL: v.state)
+        await queue.add(key: v.key, day: "2026-12-14")
+        try await queue.run(client: ServerClient(session: session), server: server, token: token, inImmich: false)
+        let e = try #require(await queue.entry(v.key))
+        let key = try ClipKey.of(file: v.url)
+        #expect(e.renamed && e.name == "IMG_1-\(key.prefix(8)).MOV")
+        #expect(e.held == .filed(path: "2026/2026-12-14/imported/\(e.name)"))
+        #expect(FootageServer.lock.withLock { FootageServer.filed["2026/2026-12-14/imported/IMG_1.MOV"] } == other.movie)
+    }
+
     @Test func aTakeGoesInPiecesIsFiledByDayAndTakeAndIsChecked() async throws {
         let session = FootageServer.session()
         let t = try TakeOnDisk()
@@ -337,6 +598,48 @@ private struct TakeOnDisk {
         #expect(await again.entries.first?.isOnServer == true)
     }
 
+    @Test func freeingSpaceKeepsTheDescriptionAndOnlyWhatTheServerHas() async throws {
+        let session = FootageServer.session()
+        let t = try TakeOnDisk(movieBytes: 5000)
+        let queue = FootageQueue(root: t.root, stateURL: t.state)
+        await queue.add(t.folder)
+        let take = try #require(await queue.entries.first).take
+        // Not sent yet: nothing is freed.
+        #expect(await queue.freeUpSpace(take: take.take, day: take.day) == 0)
+        try await queue.run(client: ServerClient(session: session), server: server, token: token)
+        let freed = await queue.freeUpSpace(take: take.take, day: take.day)
+        let fm = FileManager.default
+        #expect(freed == 5000 + 13 + 10, "the movie, stats.json and settings.json")
+        #expect(!fm.fileExists(atPath: t.folder.appendingPathComponent("20261213-101530.mosaic").path))
+        #expect(fm.fileExists(atPath: t.folder.appendingPathComponent("mosaic.json").path), "the take is still listed")
+        #expect(fm.fileExists(atPath: t.folder.appendingPathComponent("developed.mov").path), "never sent, never freed")
+        let marks = await queue.marks(take: take.take, day: take.day)
+        #expect(marks["20261213-101530.mosaic"] == .server && marks["mosaic.json"] == .phoneAndServer)
+        // A second run sends nothing and finds nothing missing.
+        try await queue.run(client: ServerClient(session: session), server: server, token: token)
+        #expect(await queue.entries.first?.isOnServer == true)
+    }
+
+    @Test func aCancelledSendKeepsItsPlace() async throws {
+        let session = FootageServer.session()
+        let t = try TakeOnDisk()
+        let queue = FootageQueue(root: t.root, stateURL: t.state)
+        await queue.add(t.folder)
+        let client = ServerClient(session: session)
+        // Cancelled once the movie's first piece is on its way: as the system ends a send in the background.
+        let task = Task {
+            try await queue.run(client: client, server: server, token: token) { p in
+                if p.doing == "sending", p.sent > 0 { withUnsafeCurrentTask { $0?.cancel() } }
+            }
+        }
+        try await task.value
+        let stopped = try #require(await queue.entries.first)
+        #expect(!stopped.isOnServer)
+        #expect(stopped.problem == nil, "a cancelled send is not a problem")
+        try await queue.run(client: client, server: server, token: token)
+        #expect(await queue.entries.first?.isOnServer == true)
+    }
+
     @Test func anUnpairedPhoneStops() async throws {
         let session = FootageServer.session()
         let t = try TakeOnDisk(movieBytes: 10)
@@ -346,4 +649,27 @@ private struct TakeOnDisk {
             try await queue.run(client: ServerClient(session: session), server: server, token: "removed")
         }
     }
+}
+
+/// A picture laid over a timeline goes as an imported video does, take `imported` (the owner, 2026-12-16).
+@Test func aPictureGoesAsAnImport() {
+    let picture = ImportedQueue.Entry(key: "Pictures/0123456789abcdef0123456789abcdef01234567.heic", day: "2026-12-16", name: "p.heic", size: 1)
+    #expect(picture.take.take == "imported")
+}
+
+/// A drive as the library (the app's Storage.swift; the owner, 2026-12-17): the queue looks for a file under each of
+/// its roots, the drive's first, as they stand when it looks; a file on the phone is found while a drive is there.
+@Test func theQueueFindsAFileOnTheDriveOrThePhone() async throws {
+    let base = FileManager.default.temporaryDirectory.appendingPathComponent("roots-\(UUID().uuidString)")
+    let drive = base.appendingPathComponent("drive"), phone = base.appendingPathComponent("phone")
+    for r in [drive, phone] { try FileManager.default.createDirectory(at: r.appendingPathComponent("Videos"), withIntermediateDirectories: true) }
+    try Data(repeating: 1, count: 10).write(to: phone.appendingPathComponent("Videos/a.mov"))
+    try Data(repeating: 2, count: 20).write(to: drive.appendingPathComponent("Videos/b.mov"))
+    let state = base.appendingPathComponent("state.json")
+    let queue = ImportedQueue(roots: { [drive, phone] }, stateURL: state)
+    #expect(await queue.add(key: "Videos/a.mov", day: "2026-12-17"), "the phone's file, while a drive is there")
+    #expect(await queue.add(key: "Videos/b.mov", day: "2026-12-17"), "the drive's file")
+    #expect(await !queue.add(key: "Videos/c.mov", day: "2026-12-17"), "on neither")
+    let sizes = await queue.entries.map(\.size)
+    #expect(sizes == [10, 20])
 }

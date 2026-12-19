@@ -8,17 +8,37 @@
 //
 // Unlike Tonalité's, which lives in an XMP sidecar and stores differences, a node here holds its whole recipe: a recipe
 // is a few hundred bytes, and the history stays in the app (EditStore), never in the photo.
+//
+// The same tree keeps a timeline's versions (the owner, 2026-12-16: "We already have a good and light history tool,
+// reuse as much of that for the video editor side"): `VersionTree` is the tree over any document that says what
+// changed between two of its states (`HistoryDocument`); `History` is it over a photo's recipe, as before, its files
+// unchanged.
 
 import ColorScience
 import Develop
 import Foundation
 
-public struct History: Codable, Sendable, Equatable {
-    public static let original = "original"
+/// What a history can keep: a document, its blank state (the original's), and the settings that differ between two
+/// of its states, by which a step that goes on adjusting what it adjusted folds into one.
+public protocol HistoryDocument: Codable, Sendable, Equatable {
+    static var blank: Self { get }
+    static func changed(from a: Self, to b: Self) -> Set<String>
+}
+
+extension EditRecipe: HistoryDocument {
+    public static var blank: EditRecipe { EditRecipe() }
+    public static func changed(from a: EditRecipe, to b: EditRecipe) -> Set<String> { Setting.changed(from: a, to: b) }
+}
+
+/// A photo's edit history.
+public typealias History = VersionTree<EditRecipe>
+
+public struct VersionTree<Document: HistoryDocument>: Codable, Sendable, Equatable {
+    public static var original: String { "original" }
     /// Past this many nodes, the least interesting are squashed into their children.
-    public static let maxNodes = 300
+    public static var maxNodes: Int { 300 }
     /// How long one checkpoint keeps absorbing later checkpoints of the same session.
-    public static let amendWindow: TimeInterval = 180
+    public static var amendWindow: TimeInterval { 180 }
 
     public enum Kind: String, Codable, Sendable {
         /// The untouched original.
@@ -34,7 +54,8 @@ public struct History: Codable, Sendable, Equatable {
     public struct Node: Codable, Sendable, Equatable, Identifiable {
         public var id: String
         public var parent: String?
-        public var recipe: EditRecipe
+        /// The document as it is at this version (a photo's recipe, a timeline).
+        public var recipe: Document
         /// When the step began: folding a checkpoint in doesn't move it.
         public var created: Date
         /// When it last changed.
@@ -45,6 +66,21 @@ public struct History: Codable, Sendable, Equatable {
         public var session: String?
         /// Saved to Photos from this version: it is never rewritten or squashed.
         public var exported = false
+
+        public init(
+            id: String, parent: String?, recipe: Document, created: Date, updated: Date, kind: Kind,
+            label: String? = nil, session: String? = nil, exported: Bool = false
+        ) {
+            self.id = id
+            self.parent = parent
+            self.recipe = recipe
+            self.created = created
+            self.updated = updated
+            self.kind = kind
+            self.label = label
+            self.session = session
+            self.exported = exported
+        }
     }
 
     public private(set) var head: String
@@ -52,16 +88,47 @@ public struct History: Codable, Sendable, Equatable {
     public private(set) var nodes: [Node]
 
     /// A new history: the original, and, when Photos already holds an edit, that edit as its child.
-    public init(current: EditRecipe = EditRecipe(), now: Date = Date()) {
+    public init(current: Document = .blank, now: Date = Date()) {
         let root = Node(
-            id: Self.original, parent: nil, recipe: EditRecipe(), created: now, updated: now, kind: .original)
+            id: Self.original, parent: nil, recipe: .blank, created: now, updated: now, kind: .original)
         nodes = [root]
         head = Self.original
-        if current != EditRecipe() {
+        if current != .blank {
             let node = Node(
                 id: Self.newID(), parent: Self.original, recipe: current, created: now, updated: now, kind: .imported)
             nodes.append(node)
             head = node.id
+        }
+    }
+
+    /// A new history whose original is `original` rather than the blank document (a timeline's: itself as it was
+    /// made, named and framed, with nothing in it), and `current`, when it differs, as its child.
+    public init(original: Document, current: Document? = nil, now: Date = Date()) {
+        self.init(now: now)
+        update(Self.original) { $0.recipe = original }
+        if let current, current != original {
+            let node = Node(
+                id: Self.newID(), parent: Self.original, recipe: current, created: now, updated: now, kind: .imported)
+            nodes.append(node)
+            head = node.id
+        }
+    }
+
+    /// The original's document replaced (a history begun from the blank one, given its real start), and every
+    /// unnamed, unexported version that now holds what its parent holds folded into it: its children moved up, the
+    /// head with it.
+    public mutating func replaceOriginal(_ original: Document) {
+        update(Self.original) { $0.recipe = original }
+        var i = 1
+        while i < nodes.count {
+            let n = nodes[i]
+            if let parent = n.parent.flatMap(node), parent.recipe == n.recipe, n.label == nil, !n.exported {
+                for c in nodes.indices where nodes[c].parent == n.id { nodes[c].parent = parent.id }
+                if head == n.id { head = parent.id }
+                nodes.remove(at: i)
+            } else {
+                i += 1
+            }
         }
     }
 
@@ -84,8 +151,18 @@ public struct History: Codable, Sendable, Equatable {
 
     /// Records `recipe`, edited from `base`, as the new head.
     @discardableResult
+    /// A history kept elsewhere (a photo on the server, docs/SYNC.md), as it was read: `nodes` in creation order,
+    /// a root first; `head` one of them, else the last.
+    public init(nodes: [Node], head: String) {
+        let nodes = nodes.isEmpty
+            ? [Node(id: Self.original, parent: nil, recipe: .blank, created: Date(), updated: Date(), kind: .original)]
+            : nodes
+        self.nodes = nodes
+        self.head = nodes.contains { $0.id == head } ? head : nodes.last!.id
+    }
+
     public mutating func commit(
-        _ recipe: EditRecipe, base: String, checkpoint: Bool, session: String?, now: Date = Date()
+        _ recipe: Document, base: String, checkpoint: Bool, session: String?, now: Date = Date()
     ) -> Outcome {
         guard let baseNode = node(base) else { return .unchanged }
         let forked = base != head
@@ -128,16 +205,16 @@ public struct History: Codable, Sendable, Equatable {
 
     /// Does the new recipe go on adjusting a setting the head step already adjusted? Then it belongs to that step, with
     /// whatever else changed in the same pause.
-    private func continues(_ recipe: EditRecipe) -> Bool {
+    private func continues(_ recipe: Document) -> Bool {
         let h = headNode
         guard let parent = h.parent.flatMap(node) else { return false }
-        let before = Setting.changed(from: parent.recipe, to: h.recipe)
-        return !before.isDisjoint(with: Setting.changed(from: h.recipe, to: recipe))
+        let before = Document.changed(from: parent.recipe, to: h.recipe)
+        return !before.isDisjoint(with: Document.changed(from: h.recipe, to: recipe))
     }
 
     /// Makes `id` current (nothing is removed) and returns its recipe.
     @discardableResult
-    public mutating func checkout(_ id: String) -> EditRecipe? {
+    public mutating func checkout(_ id: String) -> Document? {
         guard let n = node(id) else { return nil }
         head = id
         return n.recipe
@@ -200,52 +277,6 @@ public struct History: Codable, Sendable, Equatable {
     }
 }
 
-// MARK: Sections of a version
-
-/// A part of an edit that can be taken from one version into another, as Tonalité's "use a section" does: the light,
-/// the colour, black and white with film and grain, or the tone rendering (Tonalité's `SECTIONS`,
-/// web/src/lib/state/edit-view.ts).
-public enum VersionSection: String, CaseIterable, Sendable {
-    case light, colour, film, rendering
-
-    public var label: String {
-        switch self {
-        case .light: "Light"
-        case .colour: "Colour"
-        case .film: "Black & white, film, grain"
-        case .rendering: "Tone rendering"
-        }
-    }
-
-    public func copy(from source: EditRecipe, into target: inout EditRecipe) {
-        switch self {
-        case .light:
-            target.cameraToneMap = source.cameraToneMap
-            target.exposure = source.exposure
-            target.contrast = source.contrast
-            target.highlights = source.highlights
-            target.shadows = source.shadows
-            target.whites = source.whites
-            target.blacks = source.blacks
-            target.curve = source.curve
-        case .colour:
-            target.whiteBalance = source.whiteBalance
-            target.saturation = source.saturation
-            target.vibrance = source.vibrance
-            target.mixer = source.mixer
-            target.grading = source.grading
-        case .film:
-            target.monochrome = source.monochrome
-            target.film = source.film
-            target.grain = source.grain
-        case .rendering:
-            target.perChannel = source.perChannel
-            target.toWhite = source.toWhite
-            target.gamutMap = source.gamutMap
-        }
-    }
-}
-
 // MARK: Settings, as the editor presents them
 
 /// One control, as a person sees it: what a step adjusted, and how a step is summarised.
@@ -278,6 +309,9 @@ public enum Setting {
             if x != y { out.append(Difference(setting: setting, text: "\(label) \(format(y))")) }
         }
         let plain = { (v: Double) in signed(v, decimals: 0) }
+        for text in geometryWords(from: a.geometry ?? Geometry(), to: b.geometry ?? Geometry()) {
+            out.append(Difference(setting: "geometry", text: text))
+        }
         if a.cameraToneMap != b.cameraToneMap {
             out.append(Difference(setting: "cameraToneMap", text: "ProRAW tone map \(b.cameraToneMap ? "on" : "off")"))
         }
@@ -287,6 +321,55 @@ public enum Setting {
         number("shadows", "Shadows", a.shadows, b.shadows, plain)
         number("whites", "Whites", a.whites, b.whites, plain)
         number("blacks", "Blacks", a.blacks, b.blacks, plain)
+        let (pa, pb) = (a.presence ?? Presence(), b.presence ?? Presence())
+        number("texture", "Texture", pa.texture, pb.texture, plain)
+        number("clarity", "Clarity", pa.clarity, pb.clarity, plain)
+        number("dehaze", "Dehaze", pa.dehaze, pb.dehaze, plain)
+        let (da, db) = (a.detail ?? Detail(), b.detail ?? Detail())
+        number("detail.sharpenAmount", "Sharpening", da.sharpenAmount, db.sharpenAmount) { "\(Int($0.rounded()))" }
+        number("detail.sharpenRadius", "Sharpening radius", da.sharpenRadius, db.sharpenRadius) { String(format: "%.1f px", $0) }
+        number("detail.denoiseLuminance", "Noise reduction", da.denoiseLuminance, db.denoiseLuminance) { "\(Int($0.rounded()))" }
+        number("detail.denoiseChroma", "Colour noise reduction", da.denoiseChroma, db.denoiseChroma) { "\(Int($0.rounded()))" }
+        // Lens blur and haze by distance, as the web's `describeChanges` words them (web/src/lib/state/edit-view.ts).
+        let (ba, bb) = (a.lensBlur?.amount ?? 0, b.lensBlur?.amount ?? 0)
+        let whole = { (v: Double) in "\(Int(v.rounded()))" }
+        if (ba == 0) != (bb == 0) {
+            out.append(Difference(setting: "lensBlur", text: bb != 0 ? "Lens blur \(whole(bb))" : "No lens blur"))
+        } else if let la = a.lensBlur, let lb = b.lensBlur {
+            number("lensBlur", "Lens blur", ba, bb, whole)
+            number("lensBlur.focus", "Focus distance", la.focus, lb.focus, whole)
+            number("lensBlur.range", "Depth of field", la.range, lb.range, whole)
+        }
+        number("haze", "Haze", a.haze, b.haze, plain)
+        // As the web's history words them (web/src/lib/state/history-words.ts).
+        if (a.lens == nil) != (b.lens == nil) {
+            out.append(Difference(setting: "lens", text: "Lens correction \(b.lens == nil ? "off" : "on")"))
+        } else if a.lens != b.lens {
+            out.append(Difference(setting: "lens", text: "Lens correction adjusted"))
+        }
+        if a.defringe != b.defringe {
+            out.append(Difference(setting: "defringe", text: b.defringe == nil ? "No defringe" : "Defringe adjusted"))
+        }
+        if b.spots.count > a.spots.count {
+            let n = b.spots.count - a.spots.count
+            out.append(Difference(setting: "spots", text: n == 1 ? "Spot added" : "\(n) spots added"))
+        } else if b.spots.count < a.spots.count {
+            let n = a.spots.count - b.spots.count
+            out.append(Difference(setting: "spots", text: n == 1 ? "Spot removed" : "\(n) spots removed"))
+        } else if a.spots != b.spots {
+            out.append(Difference(setting: "spots", text: "Spots adjusted"))
+        }
+        out += maskDifferences(from: a.masks, to: b.masks)
+        if (a.negative == nil) != (b.negative == nil) {
+            out.append(Difference(setting: "negative", text: b.negative == nil ? "Positive" : "Film negative"))
+        } else if a.negative != b.negative {
+            out.append(Difference(setting: "negative", text: "Negative adjusted"))
+        }
+        if a.lut?.id != b.lut?.id {
+            out.append(Difference(setting: "lut", text: b.lut.map { "LUT \($0.name)" } ?? "No LUT"))
+        } else if let lut = b.lut, a.lut != lut {
+            out.append(Difference(setting: "lut", text: "LUT \(lut.name) adjusted"))
+        }
         if a.whiteBalance != b.whiteBalance {
             let text = b.whiteBalance.map { "White balance \(Int($0.temperature.rounded())) K, tint \(signed($0.tint, decimals: 0))" }
                 ?? "White balance as shot"
@@ -303,6 +386,15 @@ public enum Setting {
             number("mixer.\(i).hue", "\(name) hue", x.hue, y.hue, plain)
             number("mixer.\(i).saturation", "\(name) saturation", x.saturation, y.saturation, plain)
             number("mixer.\(i).luminance", "\(name) luminance", x.luminance, y.luminance, plain)
+        }
+        let fromPrimaries = a.primaries ?? Primaries(), toPrimaries = b.primaries ?? Primaries()
+        let primaries: [(String, String, KeyPath<Primaries, Double>)] = [
+            ("redHue", "Red hue", \.redHue), ("redSaturation", "Red strength", \.redSaturation),
+            ("greenHue", "Green hue", \.greenHue), ("greenSaturation", "Green strength", \.greenSaturation),
+            ("blueHue", "Blue hue", \.blueHue), ("blueSaturation", "Blue strength", \.blueSaturation),
+        ]
+        for (key, label, path) in primaries {
+            number("primaries.\(key)", label, fromPrimaries[keyPath: path], toPrimaries[keyPath: path], plain)
         }
         let wheels: [(String, KeyPath<ColorGrading, GradeWheel>)] = [
             ("Shadows", \.shadows), ("Midtones", \.midtones), ("Highlights", \.highlights), ("Global", \.global),
@@ -351,7 +443,30 @@ public enum Setting {
         } else if let x = a.film, let y = b.film {
             number("film.amount", "Film", x.amount, y.amount) { "\(Int($0.rounded())) %" }
             number("film.interlayer", "Interlayer effects", x.interlayer, y.interlayer) { "\(Int($0.rounded()))" }
+            number("film.halation", "Halation", x.halation, y.halation) { "\(Int($0.rounded()))" }
         }
+        if (a.grain?.layered ?? false) != (b.grain?.layered ?? false) {
+            out.append(Difference(setting: "grain.layered", text: b.grain?.layered == true ? "Grain per dye layer" : "One grain"))
+        }
+        return out
+    }
+
+    /// "Straightened +2.5°", "Cropped", "Turned": what a geometry change did, in the crop tool's words (the web's
+    /// `describeGeometry`, edit-view.ts). Crop, straighten and keystone are one setting, as the server's history
+    /// groups them.
+    static func geometryWords(from a: Geometry, to b: Geometry) -> [String] {
+        var out: [String] = []
+        if b.isIdentity && !a.isIdentity { return ["Crop and straighten reset"] }
+        if a.rotate % 4 != b.rotate % 4 { out.append("Turned") }
+        if a.flip != b.flip { out.append(b.flip ? "Mirrored" : "Mirroring undone") }
+        if a.angle != b.angle { out.append("Straightened \(signed(b.angle, decimals: 1))°") }
+        if a.vertical != b.vertical { out.append("Vertical \(signed(b.vertical, decimals: 0))") }
+        if a.horizontal != b.horizontal { out.append("Horizontal \(signed(b.horizontal, decimals: 0))") }
+        if a.aspect != b.aspect { out.append("Aspect \(signed(b.aspect, decimals: 0))") }
+        let (ca, cb) = (a.crop, b.crop)
+        let moved = abs(ca.left - cb.left) + abs(ca.top - cb.top) + abs(ca.right - cb.right) + abs(ca.bottom - cb.bottom) > 1e-6
+        // Straightening resizes the crop by itself; only a crop nobody else explains is "Cropped".
+        if moved && out.isEmpty { out.append("Cropped") }
         return out
     }
 
@@ -364,6 +479,70 @@ public enum Setting {
     static let lightNames = [
         "daylight": "Daylight", "tungsten": "Tungsten light", "white-balance": "Light from white balance",
     ]
+}
+
+/// "Gradient exposure −1.00 EV", "Brush mask added": a mask layer is named by what its mask covers (the web's
+/// `describeMasks`, web/src/lib/state/edit-view.ts).
+func maskDifferences(from: [MaskLayer], to: [MaskLayer]) -> [Setting.Difference] {
+    let labels = [
+        "subject": "Subject", "skin": "Skin", "face-skin": "Face skin", "body-skin": "Body skin", "hair": "Hair",
+        "clothes": "Clothes", "depth": "Depth", "sky": "Sky", "brush": "Brush", "gradient": "Gradient", "color": "Colour range",
+    ]
+    func name(_ m: MaskLayer) -> String {
+        let n = "\(m.invert ? "not " : "")\((labels[m.mask] ?? m.mask).lowercased())"
+        return n.prefix(1).uppercased() + n.dropFirst()
+    }
+    func plain(_ v: Double) -> String { String(format: "%.0f", v.rounded()) }
+    let controls: [(String, (MaskLayer) -> Double, (Double) -> String)] = [
+        ("amount", \.amount, { "\(plain($0)) %" }),
+        ("exposure", \.exposure, { "\(signed($0, decimals: 2)) EV" }),
+        ("contrast", \.contrast, { signed($0, decimals: 0) }),
+        ("highlights", \.highlights, { signed($0, decimals: 0) }),
+        ("shadows", \.shadows, { signed($0, decimals: 0) }),
+        ("whites", \.whites, { signed($0, decimals: 0) }),
+        ("blacks", \.blacks, { signed($0, decimals: 0) }),
+        ("saturation", \.saturation, { signed($0, decimals: 0) }),
+        ("temperature", \.temperature, { signed($0, decimals: 0) }),
+        ("tint", \.tint, { signed($0, decimals: 0) }),
+        ("sharpness", \.sharpness, { signed($0, decimals: 0) }),
+        ("noise reduction", \.noise, { signed($0, decimals: 0) }),
+        // The web's MASK_CONTROLS has no words for a layer's edge yet; these follow its panel's formats.
+        ("edge width", { $0.edge?.width ?? 0 }, { plain($0) }),
+        ("edge feather", { $0.edge?.feather ?? 100 }, { "\(plain($0)) %" }),
+        ("edge shift", { $0.edge?.shift ?? 0 }, { v in v < 0 ? "\(plain(-v)) in" : v > 0 ? "\(plain(v)) out" : "0" }),
+        // Nor for a depth layer's band; these are its sliders' names.
+        ("near edge", { $0.range?.to ?? 100 }, { plain($0) }),
+        ("far edge", { $0.range?.from ?? 0 }, { plain($0) }),
+        ("distance feather", { $0.range?.feather ?? 0 }, { plain($0) }),
+    ]
+    // A layer's curve less Highlights' and Shadows' points, which have their own words (the web's `layerCurve`).
+    func ownCurve(_ m: MaskLayer) -> [CurvePoint] { m.curve.filter { !MaskLayer.isAnchor($0.x) } }
+    var out: [Setting.Difference] = []
+    for (i, m) in to.enumerated() {
+        guard i < from.count, from[i].mask == m.mask else {
+            out.append(Setting.Difference(setting: "masks", text: "\(name(m)) mask added"))
+            continue
+        }
+        let was = from[i]
+        if was.invert != m.invert { out.append(Setting.Difference(setting: "masks", text: "\(name(m)) mask inverted")) }
+        for (label, get, show) in controls where abs(get(was) - get(m)) > 1e-9 {
+            out.append(Setting.Difference(setting: "masks", text: "\(name(m)) \(label) \(show(get(m)))"))
+        }
+        if ownCurve(was) != ownCurve(m) { out.append(Setting.Difference(setting: "masks", text: "\(name(m)) curve edited")) }
+        if was.mixer != m.mixer { out.append(Setting.Difference(setting: "masks", text: "\(name(m)) colour mixer")) }
+        if was.gradient != m.gradient { out.append(Setting.Difference(setting: "masks", text: "\(name(m)) shape moved")) }
+        if was.color != m.color { out.append(Setting.Difference(setting: "masks", text: "\(name(m)) colours adjusted")) }
+        if m.strokes.count > was.strokes.count {
+            out.append(Setting.Difference(setting: "masks", text: "\(name(m)) mask painted"))
+        } else if m.strokes.count < was.strokes.count {
+            out.append(Setting.Difference(setting: "masks", text: m.strokes.isEmpty ? "\(name(m)) brush strokes cleared" : "\(name(m)) stroke undone"))
+        }
+    }
+    if from.count > to.count {
+        let n = from.count - to.count
+        out.append(Setting.Difference(setting: "masks", text: n == 1 ? "Mask removed" : "\(n) masks removed"))
+    }
+    return out
 }
 
 /// A minus sign, as typeset text has; a plus on positive values; zero bare.

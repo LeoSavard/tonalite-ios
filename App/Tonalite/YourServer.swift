@@ -31,6 +31,77 @@ final class YourServer {
 
     private(set) var pairing: Pairing?
     private(set) var state: State = .notPaired
+
+    /// What a request to the server needs: its address and this device's token; nil until paired.
+    var credentials: (server: URL, token: String)? {
+        guard let pairing, let token = Keychain.token(for: pairing.deviceId) else { return nil }
+        return (pairing.server, token)
+    }
+
+    /// The server lets this device browse and edit its photos (DEVICES.md, "Library mode": the `library` grant).
+    var hasLibrary: Bool {
+        if case .ready(let capabilities) = state { return capabilities.device.grants.contains(libraryGrant) }
+        return false
+    }
+
+    /// The server's event stream (Server's ServerEvents.swift): nil on a server without it.
+    var events: Capabilities.Events? {
+        if case .ready(let capabilities) = state { return capabilities.events }
+        return nil
+    }
+
+    /// The server exports a timeline the phone sends it (TimelineOnServer.swift).
+    var exportsTimelines: Bool {
+        if case .ready(let capabilities) = state { return capabilities.video?.timelines == true }
+        return false
+    }
+
+    /// The server's export places a timeline's pictures by their transforms, and composes its overlays.
+    var placesPictures: Bool {
+        if case .ready(let capabilities) = state { return capabilities.video?.transform == true }
+        return false
+    }
+    var composesOverlays: Bool {
+        if case .ready(let capabilities) = state { return capabilities.video?.overlays == true }
+        return false
+    }
+    var playsSpeeds: Bool {
+        if case .ready(let capabilities) = state { return capabilities.video?.speed == true }
+        return false
+    }
+    var drawsFades: Bool {
+        if case .ready(let capabilities) = state { return capabilities.video?.fades == true }
+        return false
+    }
+    var storylinePictures: Bool {
+        if case .ready(let capabilities) = state { return capabilities.video?.storylinePictures == true }
+        return false
+    }
+    var lanesBelow: Bool {
+        if case .ready(let capabilities) = state { return capabilities.video?.lanesBelow == true }
+        return false
+    }
+    var laneSpeeds: Bool {
+        if case .ready(let capabilities) = state { return capabilities.video?.laneSpeeds == true }
+        return false
+    }
+    var drawsTitles: Bool {
+        if case .ready(let capabilities) = state { return capabilities.video?.titles == true }
+        return false
+    }
+
+    /// The server has clips, and lets this device browse and edit them (ServerVideos.swift).
+    var hasVideoLibrary: Bool {
+        if case .ready(let capabilities) = state { return capabilities.hasVideoLibrary }
+        return false
+    }
+
+    /// The server has clips, but this device hasn't the `library` grant: its Settings → Devices gives it.
+    var videoLibraryNeedsGrant: Bool {
+        if case .ready(let capabilities) = state { return capabilities.video != nil && !capabilities.hasVideoLibrary }
+        return false
+    }
+
     /// A link opened from the editor's QR code, waiting for the person to say yes: a link never pairs on its own.
     var offered: PairLink?
 
@@ -47,6 +118,21 @@ final class YourServer {
     private static let key = "yourServer"
 
     private init() {
+        #if DEBUG
+        // The crawl against a real server (App/TonaliteCrawl/ServerVideosCrawl.swift): `-TonaliteDevice <device.json>
+        // -TonaliteServer <address>` pairs the simulator as the Mac's own device, {"deviceId", "token"} from POST
+        // /api/device/pair, with no pairing code to type. Never in a release.
+        let defaults = UserDefaults.standard
+        // On a stand-in library (the stress test, Storage.swift): no server, whatever the simulator is paired with.
+        if defaults.string(forKey: "TonaliteLibrary") != nil { return }
+        if let path = defaults.string(forKey: "TonaliteDevice"), let address = defaults.string(forKey: "TonaliteServer"),
+           let server = URL(string: address), let data = FileManager.default.contents(atPath: path),
+           let device = try? JSONDecoder().decode([String: String].self, from: data),
+           let id = device["deviceId"], let token = device["token"], (try? Keychain.save(token, for: id)) != nil {
+            pairing = Pairing(server: server, deviceId: id, name: "Crawl", pairedAt: Date())
+            return
+        }
+        #endif
         if let data = UserDefaults.standard.data(forKey: Self.key),
            let saved = try? JSONDecoder().decode(Pairing.self, from: data),
            Keychain.token(for: saved.deviceId) != nil {
@@ -61,6 +147,12 @@ final class YourServer {
         return true
     }
 
+    /// A link read as text (Tonalité Lab's own scanner, which compiles this file too), or nil if it is not one.
+    func link(_ text: String) -> PairLink? {
+        guard let url = URL(string: text.trimmingCharacters(in: .whitespacesAndNewlines)) else { return nil }
+        return PairLink(url: url, allowLoopbackHTTP: Self.allowLoopbackHTTP)
+    }
+
     /// Trades the code for this device's token. A server paired before is unpaired first.
     func pair(_ link: PairLink, name: String) async throws {
         let paired = try await client.pair(link, name: name)
@@ -72,12 +164,26 @@ final class YourServer {
     }
 
     /// Asks the server what it offers this device.
-    func refresh() async {
+    /// When the server last answered `refresh`, or failed to.
+    private var checkedAt: Date?
+
+    /// `refresh`, unless the server was asked less than a minute ago and answered, or is being asked now: for the
+    /// app's opening and its coming back.
+    func refreshIfStale() async {
+        if state == .checking { return }
+        if case .ready = state, let checkedAt, Date().timeIntervalSince(checkedAt) < 60 { return }
+        await refresh(quietly: true)
+    }
+
+    /// Asks the server what it offers now. `quietly`: a server already known keeps what it offers showing until the
+    /// answer comes, rather than "Checking…".
+    func refresh(quietly: Bool = false) async {
         guard let pairing, let token = Keychain.token(for: pairing.deviceId) else {
             state = .notPaired
             return
         }
-        state = .checking
+        defer { checkedAt = Date() }
+        if case .ready = state, quietly {} else { state = .checking }
         do {
             state = .ready(try await client.capabilities(server: pairing.server, token: token))
         } catch let error as ServerError where error.unpaired {

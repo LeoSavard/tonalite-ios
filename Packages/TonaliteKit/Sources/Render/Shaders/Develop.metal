@@ -16,21 +16,61 @@ struct DevelopUniforms {
     float4 shoulder;      // headroom over grey (stops), shoulder's white, headroom, encoded top
     float4 levels;        // developed: black, white (−1…1), knee; w: 1 for a RAW
     float4 look;          // per channel, to white, gamut map, saturation
-    float4 flags;         // vibrance, mixer on, grading on, unused
+    float4 flags;         // vibrance, mixer on, grading on, 1 when a RAW's mixer acts on the scene's light
     float4 gradeSplit;    // crossover, exponent
     float4 mixer[8];      // hue (radians), chroma − 1, lightness
     float4 grade[4];      // a, b, lightness: shadows, midtones, highlights, global
     float4 region;        // Highlights by region: how far, 0…1; map texels per pixel (x, y); 1 with a map
     float4 origin;        // where this image's first pixel sits in the map's frame, in pixels; unused ×2
-    float4 film;          // film rendering: amount 0…1 (0 neutral), interlayer spread in log exposure; unused ×2
+    float4 film;          // film rendering: amount 0…1 (0 neutral), interlayer spread in log exposure, halation's share
+                          // of the red layer's exposure (0 none), unused
     float4 mono;          // black and white: 1 when on, the table's side; unused ×2
     float4 developer;     // adjacency (read with a density map), reach, contrast above the speed point, compensation
-    float4 grain;         // stops (0 none), size as a share of the frame's long edge, stain; unused
+    float4 grain;         // stops (0 none), size as a share of the frame's long edge, stain, 1 for a grain per dye layer
     float4 frame;         // where this image's first pixel sits in the whole frame (x, y), the frame's long edge
     float4 process;       // 1 cyanotype, 2 tintype (0 none); unused; a cyanotype's luminance absorbance; unused
     float4 processDark;   // a cyanotype's absorbance per channel, or a tintype's japan; w its luminance
     float4 processLight;  // the paper or the silver; w its luminance
     float4 density;       // the density map: its texels per pixel (x, y), 1 with a map; unused
+    float4 local;         // Texture, Clarity (each band's change in contrast, −1…1), 1 when either is on, Dehaze (−1…1)
+    float4 haze;          // 1 with a haze map; unused ×3
+    float4 negative;      // a film negative's base (xyz) and 1/γ (w); all zero for a positive
+    float4 stock;         // a stock's curve: 1 when on, the toe in stops from grey, its width, the shoulder's strength
+    float4 stockShoulder; // the stock's shoulder in stops from grey, its width; unused ×2
+    float4 primaries[3];  // Primaries, after the white balance and the layers' whites, columns
+};
+
+// The tone map's parameters at one pixel: the uniforms' own, moved by the mask layers there (`MaskMix`).
+struct ToneShape {
+    float4 toe;       // as DevelopUniforms
+    float4 shoulder;
+    float4 levels;
+};
+
+// One mask layer at full weight (`MaskLayerParameters`), 240 bytes.
+struct MaskLayerUniforms {
+    float4 cone;      // white balance as Bradford cone gains over the global one; w: stops
+    float4 tone;      // contrast, saturation (−1…1), amount (0…1), 1 to invert
+    float4 toe;       // the tone map's parameters less the global ones: black, white, steepness (a stock's), pivot
+    float4 shoulder;  // unused, the shoulder's white, unused ×2
+    float4 levels;    // a developed file's black, white and knee; unused
+    float4 uniformity;// a colour range's pulls toward its centre: hue, saturation, the centre's hue, its saturation
+    float4 flags;     // 1 with a curve of its own (its row of the layers' curves), 1 when it moves the mixer; unused ×2
+    float4 mixer[8];  // added to the global mixer's bands: hue (radians), chroma, lightness
+};
+
+// The layers' uniforms: where this image sits in the frame the masks cover, how many layers, the cone space.
+struct MaskUniforms {
+    float4 frame;     // this image's first pixel in the frame (x, y), the frame's size (z, w)
+    float4 count;     // layers; 1 when any moves the white balance; 1 when any has uniformity; unused
+    float4 toCone[3]; // linear Rec. 2020 → Bradford cone responses, columns
+    float4 fromCone[3];
+};
+
+// Each layer's weight on its own curve at one pixel (0 for a layer without one), and how many layers there are.
+struct MaskCurves {
+    float weight[8];
+    uint count;
 };
 
 constant float3 kLuma = float3(0.2627002120f, 0.6779980715f, 0.0593017165f);
@@ -178,7 +218,7 @@ static float3 gamutCompress(float3 c) {
     return fromAP1 * (float3(ach) - cd * ach);
 }
 
-static float3 bandBlend(float h, constant float *centres, constant float4 *bands) {
+static float3 bandBlend(float h, constant float *centres, thread const float4 *bands) {
     for (int i = 0; i < 8; i++) {
         const int j = (i + 1) % 8;
         const float c0 = centres[i];
@@ -200,7 +240,7 @@ static float3 bandBlend(float h, constant float *centres, constant float4 *bands
 constant float kOKLabCentres[8] = { 0.436f, 0.960f, 1.745f, 2.443f, 3.403f, 4.538f, 5.149f, 5.760f };
 constant float kJMhCentres[8] = { 0.401029f, 0.913919f, 1.745626f, 2.468817f, 3.425141f, 4.601849f, 5.237861f, 5.839686f };
 
-static float3 mixerOKLab(float3 c, constant float4 *bands) {
+static float3 mixerOKLab(float3 c, thread const float4 *bands) {
     const float3 lab = toOKLab(c);
     const float chroma = length(lab.yz);
     if (chroma < 1e-5f) { return c; }
@@ -213,7 +253,7 @@ static float3 mixerOKLab(float3 c, constant float4 *bands) {
     return fromOKLab(float3(lab.x + adj.z * g, nc * cos(hue), nc * sin(hue)));
 }
 
-static float3 sceneLook(float3 c, constant float4 *bands, bool bandsOn, float vibrance) {
+static float3 sceneLook(float3 c, thread const float4 *bands, bool bandsOn, float vibrance) {
     const float3 jmh = toJMh(c);
     if (jmh.y < 1e-4f) { return c; }
     float h = jmh.z;
@@ -312,25 +352,54 @@ static float3 lightApply(float3 c, float4 light, float regional, float detail) {
     return c * exp2(v - u);
 }
 
-// MARK: Highlights by region (LocalMap.swift)
+// MARK: The local-contrast map (LocalMap.swift) and the haze map (Haze.swift)
 
-// The map's linear model at `f` texels (0 the first texel's centre), bilinear, clamped at the edges.
-static float2 mapModel(texture2d<float, access::read> map, float2 f) {
+// A map's linear models at `f` texels (0 the first texel's centre), bilinear, clamped at the edges.
+static float4 mapModel(texture2d<float, access::read> map, float2 f) {
     const int2 last = int2(map.get_width(), map.get_height()) - 1;
     const int2 base = int2(floor(f));
     const float2 t = f - floor(f);
-    const float2 c00 = map.read(uint2(clamp(base, int2(0), last))).xy;
-    const float2 c10 = map.read(uint2(clamp(base + int2(1, 0), int2(0), last))).xy;
-    const float2 c01 = map.read(uint2(clamp(base + int2(0, 1), int2(0), last))).xy;
-    const float2 c11 = map.read(uint2(clamp(base + int2(1, 1), int2(0), last))).xy;
+    const float4 c00 = map.read(uint2(clamp(base, int2(0), last)));
+    const float4 c10 = map.read(uint2(clamp(base + int2(1, 0), int2(0), last)));
+    const float4 c01 = map.read(uint2(clamp(base + int2(0, 1), int2(0), last)));
+    const float4 c11 = map.read(uint2(clamp(base + int2(1, 1), int2(0), last)));
     return mix(mix(c00, c10, t.x), mix(c01, c11, t.x), t.y);
 }
 
-// The pixel's log luminance less its base, bounded: the texture within a region, as the decode holds it.
+// The guide: the pixel's log₂ luminance, as decoded (`LocalMap.guide`).
+static float mapGuide(float3 source) {
+    return log2(max(dot(source, float3(0.2627f, 0.6780f, 0.0593f)), 0.000244140625f));
+}
+
+// The pixel's log luminance less the clarity band's base, bounded: the texture within a region, as the decode holds
+// it (`LocalMap.detail`).
 static float localDetail(float3 source, float2 model) {
-    const float l = log2(max(dot(source, float3(0.2627f, 0.6780f, 0.0593f)), 0.000244140625f));
-    const float delta = l - (model.x * l + model.y);
+    const float delta = mapGuide(source) - (model.x * mapGuide(source) + model.y);
     return 1.5f * tanh(delta / 1.5f);
+}
+
+// Texture and Clarity: the bands between the pixel and its fine base, and between the fine base and the wide one,
+// each raised or lowered, bounded, as a gain on the colour (`LocalMap.localContrast`). `model` is the map at the
+// pixel: the texture band's (a, b), then the clarity band's; `amount` is `local`.
+static float3 localContrast(float3 c, float3 source, float4 model, float4 amount) {
+    const float l = mapGuide(source);
+    const float fineBase = model.x * l + model.y;
+    const float midBase = model.z * l + model.w;
+    const float delta = amount.x * (l - fineBase) + amount.y * (fineBase - midBase);
+    return c * exp2(1.5f * tanh(delta / 1.5f));
+}
+
+// Dehaze (`HazeMap.apply`): I' = A + (I − A)·t^(e − 1), e = 1 − amount, t no lower than the pixel's own bound on its
+// transmission nor than t₀ = 0.1.
+static float hazeBound(float3 c, float3 air) {
+    const float3 n = c / max(air, float3(1e-6f));
+    return 1.0f - min(n.r, min(n.g, n.b));
+}
+
+static float3 hazeApply(float3 c, float3 air, float t, float amount) {
+    const float e = 1.0f - amount;
+    const float gain = pow(max(max(t, hazeBound(c, air)), 0.1f), e - 1.0f);
+    return max(air + (c - air) * gain, float3(0.0f));
 }
 
 static float logistic(float x, float k, float p) { return 1.0f / (1.0f + exp(-k * (x - p))); }
@@ -346,7 +415,7 @@ static float straightStops(float u, float white, float headroom) {
     return k + (headroom - k) * (1.0f - pow(1.0f - t, n));
 }
 
-static float rawCurve(float u, constant DevelopUniforms &u_) {
+static float rawCurve(float u, thread const ToneShape &u_) {
     if (u >= 0.0f) { return encode1(0.18f * exp2(straightStops(u, u_.shoulder.y, u_.shoulder.x))); }
     const float x = clamp((u - u_.toe.x) / (u_.toe.y - u_.toe.x), 0.0f, 1.0f);
     const float s0 = logistic(0.0f, u_.toe.z, u_.toe.w);
@@ -354,7 +423,7 @@ static float rawCurve(float u, constant DevelopUniforms &u_) {
     return (logistic(x, u_.toe.z, u_.toe.w) - s0) / (s1 - s0);
 }
 
-static float displayCurve(float3 c, constant DevelopUniforms &u) {
+static float displayCurve(float3 c, thread const ToneShape &u) {
     const float y = max(dot(c, kLuma), 0.0f);
     float e = encode1(y);
     const float top = u.shoulder.w;
@@ -379,17 +448,39 @@ static float curveSample(constant float *lut, float v) {
     return mix(lut[i0], lut[i1], f - floor(f));
 }
 
+// The user's curve, then the mask layers' own on the value it gives, each by its weight (`MaskMix.curved`; the web's
+// `layer_curves`): every layer's curve reads the same value, and adds what it moves it by. `layerCurves`: a row of
+// `kLutSize` entries a layer.
+static float curvesSample(constant float *lut, constant float *layerCurves, thread const MaskCurves &k, float v) {
+    const float e = curveSample(lut, v);
+    float o = e;
+    for (uint i = 0; i < k.count; i++) {
+        if (k.weight[i] > 0.0f) { o += k.weight[i] * (curveSample(layerCurves + i * kLutSize, e) - e); }
+    }
+    return o;
+}
+
+// Halation (Tonalité's `film_halation`, shaders/develop/film.wgsl; `Develop.halation`): the halo back into the red
+// layer and a little of the green at `share` of it, normalised so a flat field is left as it was.
+static float3 filmHalation(float3 c, float halo, float share) {
+    const float3 into = share * float3(1.0f, 0.15f, 0.0f);  // `Film.halationGreen`
+    return (c + into * halo) / (1.0f + into);
+}
+
 // Film rendering (Tonalité's `film_curve_in`, shaders/develop/film.wgsl; `Develop.film`): each channel through the
-// base curve and the user's curve on its own, after interlayer effects spread the channels apart in log exposure.
-static float3 film(float3 c, constant DevelopUniforms &u, constant float *lut) {
+// base curve and the curves on its own, after interlayer effects spread the channels apart in log exposure.
+static float3 film(
+    float3 c, constant DevelopUniforms &u, thread const ToneShape &t, constant float *lut, constant float *layerCurves,
+    thread const MaskCurves &k)
+{
     // A channel at zero has no log: hold it four stops under the black point, where the curve is flat anyway.
-    const float lowest = 0.18f * exp2(u.toe.x - 4.0f);
+    const float lowest = 0.18f * exp2(t.toe.x - 4.0f);
     const float3 x = log2(max(c, float3(lowest)) / 0.18f);
     const float3 s = x + u.film.y * (x - float3((x.x + x.y + x.z) / 3.0f));
     return float3(
-        decode1(curveSample(lut, rawCurve(s.x, u))),
-        decode1(curveSample(lut, rawCurve(s.y, u))),
-        decode1(curveSample(lut, rawCurve(s.z, u))));
+        decode1(curvesSample(lut, layerCurves, k, rawCurve(s.x, t))),
+        decode1(curvesSample(lut, layerCurves, k, rawCurve(s.y, t))),
+        decode1(curvesSample(lut, layerCurves, k, rawCurve(s.z, t))));
 }
 
 // MARK: Black and white (Sources/Develop: Spectral, Developer, Grain, Process)
@@ -416,6 +507,21 @@ static float monoExposure(float3 c, constant float *table, float side) {
 }
 
 static float devSoftplus(float u) { return u > 0.0f ? u + log(1.0f + exp(-u)) : log(1.0f + exp(u)); }
+
+// A stock's curve (`StockCurve.print`; Tonalité's shaders/develop/stock.wgsl): through middle grey with slope 1, bent
+// below its toe into the fog its deepest shadows flatten into, and over above its shoulder. `s` is the uniforms'
+// `stock`, `h` their `stockShoulder`.
+static float stockSigmoid(float u) { return 1.0f / (1.0f + exp(-u)); }
+
+static float stockShape(float x, float4 s, float4 h) {
+    return s.z * devSoftplus((x - s.y) / s.z) - s.w * h.y * devSoftplus((x - h.x) / h.y);
+}
+
+static float stockPrint(float e, float4 s, float4 h) {
+    const float x = log2(max(e, 1e-10f) / 0.18f);
+    const float slope = stockSigmoid(-s.y / s.z) - s.w * stockSigmoid(-h.x / h.y);
+    return 0.18f * exp2((stockShape(x, s, h) - stockShape(0.0f, s, h)) / slope);
+}
 
 // The film's exposure as the developer leaves it (`Developer.apply`).
 static float developerApply(float e, float local, float adjacency, float4 d) {
@@ -458,11 +564,20 @@ static float grainOctave(int2 p, float spacing, uint octave) {
     return v * rsqrt(w);
 }
 
-static float grainNoise(int2 p, float size) {
+// `layer` 0 is the one grain of black and white and the neutral rendering; 1–3 colour film's red, green and blue
+// emulsions, each grained on its own (`GrainNoise.noise`).
+static float grainNoise(int2 p, float size, uint layer = 0u) {
     const float halfSize = 0.5f * size;
-    const float clumps = grainOctave(p, max(size, 1.0f), 0u) * min(size, 1.0f);
-    const float grains = grainOctave(p, max(halfSize, 1.0f), 1u) * min(halfSize, 1.0f);
+    const float clumps = grainOctave(p, max(size, 1.0f), 2u * layer) * min(size, 1.0f);
+    const float grains = grainOctave(p, max(halfSize, 1.0f), 2u * layer + 1u) * min(halfSize, 1.0f);
     return (clumps + 0.5f * grains) * 0.8944271910f;
+}
+
+// Colour film's grain (`GrainNoise.applyLayers`): each channel flickers by its own noise, by its own density.
+static float3 grainApplyLayers(float3 c, float3 n, float stops, float stain, float black, float white) {
+    const float3 t = clamp((log2(max(c, float3(1e-10f)) / 0.18f) - black) / (white - black), 0.0f, 1.0f);
+    const float3 sigma = stops * sqrt((0.2f + t) / 1.2f) * (1.0f - stain * t);
+    return c * exp2(sigma * n - 0.5f * sigma * sigma * 0.6931471806f);
 }
 
 static float3 grainApply(float3 c, float n, float stops, float stain, float black, float white, bool developed) {
@@ -498,50 +613,128 @@ static float3 toneApply(float3 c, float e, bool developed) {
 
 // MARK: The step
 
+// What the mask layers add up to at one pixel (`MaskMix`).
+struct MaskMix {
+    float3 cone;
+    float ev;
+    float contrast;
+    float saturation;
+    ToneShape tone;
+    uint pulls;
+    float4 pull[8];
+    MaskCurves curves;
+    float4 mixer[8];  // what the layers add to the global mixer's bands
+    bool mixes;       // a layer here moves the mixer
+};
+
+// Mask contrast (`MaskMix.contrast`): a power S-curve through middle grey on encoded luminance, hue kept.
+static float3 maskContrast(float3 c, float amount, float headroom) {
+    if (amount == 0.0f) { return c; }
+    const float y = dot(c, kLuma);
+    if (y <= 1e-10f) { return c; }
+    if (headroom > 1.0f && y >= 1.0f) { return c; }
+    const float e = encode1(y);
+    const float g = exp2(amount);
+    const float grey = 0.4613561295f;
+    const float o = e < grey ? grey * pow(e / grey, g) : 1.0f - (1.0f - grey) * pow((1.0f - e) / (1.0f - grey), g);
+    return c * (decode1(o) / y);
+}
+
+// Colour ranges' uniformity (`MaskMix.uniformity`): hue and saturation pulled toward each range's centre.
+static float3 maskUniformity(float3 c, thread const MaskMix &m) {
+    if (m.pulls == 0) { return c; }
+    float3 lab = toOKLab(c);
+    if (lab.x <= 1e-4f) { return c; }
+    for (uint i = 0; i < m.pulls; i++) {
+        const float4 p = m.pull[i];
+        float chroma = length(lab.yz);
+        float h = atan2(lab.z, lab.y);
+        float d = p.z - h;
+        d = d - kTau * floor((d + kPi) / kTau);
+        h += p.x * d;
+        const float s = chroma / lab.x;
+        chroma = (s + p.y * (p.w - s)) * lab.x;
+        lab = float3(lab.x, chroma * cos(h), chroma * sin(h));
+    }
+    return fromOKLab(lab);
+}
+
 static float3 develop(
-    float3 input, constant DevelopUniforms &u, constant float *lut, constant float *monoTable, float detail, int2 at,
-    float around)
+    float3 input, constant DevelopUniforms &u, constant float *lut, constant float *monoTable, float detail, float4 model,
+    float2 hazeModel, float3 air, int2 at, float around, thread const MaskMix &m, constant MaskUniforms &mu,
+    constant float *layerCurves)
 {
     const bool raw = u.levels.w > 0.5f;
-    const bool mixerOn = u.flags.y > 0.5f;
+    // The mixer's bands at this pixel: the global ones and what the layers add (`MaskMix.shape`).
+    const bool mixerOn = u.flags.y > 0.5f || m.mixes;
+    float4 bands[8];
+    for (uint b = 0; b < 8; b++) { bands[b] = m.mixes ? u.mixer[b] + m.mixer[b] : u.mixer[b]; }
     const float vibrance = u.flags.x;
     const bool mono = u.mono.x > 0.5f;
-    float3 c = mat(u.wb) * input * u.light.w;
+    const ToneShape shape = m.tone;
+    const float gain = u.light.w * exp2(m.ev);
+    float3 c = mat(u.wb) * input;
+    if (mu.count.y > 0.5f) { c = mat(mu.fromCone) * (m.cone * (mat(mu.toCone) * c)); }
+    c = mat(u.primaries) * c;
+    c *= gain;
+    // Texture and Clarity, on the scene's light: a gain from the source's own detail, so exposure and white balance
+    // don't move the bands. Then Dehaze: the airlight scaled into this pixel's exposure, the transmission at this
+    // pixel's own luminance.
+    if (u.local.z > 0.5f && u.region.w > 0.5f) { c = localContrast(c, input, model, u.local); }
+    if (u.local.w != 0.0f && u.haze.x > 0.5f) {
+        const float t = clamp(hazeModel.x * mapGuide(input) + hazeModel.y, 0.0f, 1.0f);
+        c = hazeApply(c, air * gain, t, u.local.w);
+    }
     c = lightApply(c, u.light, u.region.x, detail);
     if (mono) {
         const float e = monoExposure(c, monoTable, u.mono.y);
         c = float3(developerApply(e, around, u.density.z > 0.5f ? u.developer.x : 0.0f, u.developer));
     }
-    if (raw && !mono && (mixerOn || vibrance != 0.0f)) { c = sceneLook(c, u.mixer, mixerOn, vibrance); }
-    if (u.grain.x > 0.0f && u.frame.z > 0.0f) {
-        c = grainApply(c, grainNoise(at, u.grain.y * u.frame.z), u.grain.x, u.grain.z, u.toe.x, u.toe.y, !raw);
+    const bool mixerScene = u.flags.w > 0.5f;
+    if (raw && !mono && ((mixerOn && mixerScene) || vibrance != 0.0f)) {
+        c = sceneLook(c, bands, mixerOn && mixerScene, vibrance);
     }
+    // Halation, colour film's (`Develop.halation`): the red layer's exposure around this place, from the map, as
+    // light before the grain.
+    if (!mono && u.film.z > 0.0f && u.density.z > 0.5f) { c = filmHalation(c, around, u.film.z); }
+    if (u.grain.x > 0.0f && u.frame.z > 0.0f) {
+        const float size = u.grain.y * u.frame.z;
+        if (u.grain.w > 0.5f) {
+            const float3 n = float3(grainNoise(at, size, 1u), grainNoise(at, size, 2u), grainNoise(at, size, 3u));
+            c = grainApplyLayers(c, n, u.grain.x, u.grain.z, u.toe.x, u.toe.y);
+        } else {
+            c = grainApply(c, grainNoise(at, size), u.grain.x, u.grain.z, u.toe.x, u.toe.y, !raw);
+        }
+    }
+    // A stock's curve: the shadows, grain and all, bent into its fog, the highlights over its shoulder.
+    if (u.stock.x > 0.5f) { c = float3(stockPrint(c.r, u.stock, u.stockShoulder)); }
     float e;
     if (raw) {
         c = gamutCompress(c);
         const float y = dot(c, kLuma);
-        e = y <= 1e-10f ? 0.0f : rawCurve(log2(y / 0.18f), u);
+        e = y <= 1e-10f ? 0.0f : rawCurve(log2(y / 0.18f), shape);
     } else {
-        e = displayCurve(c, u);
+        e = displayCurve(c, shape);
     }
-    e = curveSample(lut, e);
+    e = curvesSample(lut, layerCurves, m.curves, e);
     const float3 before = c;
     c = toneApply(c, e, !raw);
     if (u.look.x > 0.0f) {
-        const float lowest = 0.18f * exp2(u.toe.x - 4.0f);
+        const float lowest = 0.18f * exp2(shape.toe.x - 4.0f);
         const float3 x = log2(max(before, float3(lowest)) / 0.18f);
         const float3 o = float3(
-            decode1(curveSample(lut, rawCurve(x.x, u))),
-            decode1(curveSample(lut, rawCurve(x.y, u))),
-            decode1(curveSample(lut, rawCurve(x.z, u))));
+            decode1(curvesSample(lut, layerCurves, m.curves, rawCurve(x.x, shape))),
+            decode1(curvesSample(lut, layerCurves, m.curves, rawCurve(x.y, shape))),
+            decode1(curvesSample(lut, layerCurves, m.curves, rawCurve(x.z, shape))));
         c = mix(c, hueHold(before, o), u.look.x);
     }
     c = toWhite(c, u.look.y);
-    if (raw && u.film.x > 0.0f) { c = mix(c, film(before, u, lut), u.film.x); }
-    c = saturate(c, u.look.w);
-    if (!raw && mixerOn) { c = mixerOKLab(c, u.mixer); }
-    if (!raw && vibrance != 0.0f) { c = sceneLook(c, u.mixer, false, vibrance); }
+    if (raw && u.film.x > 0.0f) { c = mix(c, film(before, u, shape, lut, layerCurves, m.curves), u.film.x); }
+    c = saturate(maskContrast(c, m.contrast, u.shoulder.z), u.look.w + m.saturation);
+    if (!mixerScene && mixerOn) { c = mixerOKLab(c, bands); }
+    if (!raw && vibrance != 0.0f) { c = sceneLook(c, bands, false, vibrance); }
     if (u.flags.z > 0.5f) { c = colorGrade(c, u); }
+    c = maskUniformity(c, m);
     if (u.process.x > 0.5f) { c = processTones(c, u); }
 
     const float3x3 toDisplay = mat(u.toDisplay);
@@ -565,7 +758,7 @@ static float densitySample(texture2d<float, access::read> m, float2 p) {
 }
 
 // Black and white's density map (`DensityMap`): the frame averaged down by `k` each way, developed to the film's log
-// exposure over middle grey, without a pixel's surroundings.
+// exposure over middle grey, without a pixel's surroundings; in colour, for halation, to the red layer's exposure.
 kernel void density_exposure(
     texture2d<float, access::read> src [[texture(0)]],
     texture2d<float, access::write> dst [[texture(1)]],
@@ -587,8 +780,20 @@ kernel void density_exposure(
             }
         }
     }
-    float3 c = mat(u.wb) * (sum / max(n, 1.0f)) * u.light.w;
+    float3 c = mat(u.primaries) * (mat(u.wb) * (sum / max(n, 1.0f))) * u.light.w;
     c = lightApply(c, u.light, u.region.x, 0.0f);
+    // Colour film's halation: the red layer's exposure, after the scene's look as the develop step has it there.
+    if (u.mono.x < 0.5f) {
+        const float vibrance = u.flags.x;
+        const bool bandsOn = u.flags.y > 0.5f && u.flags.w > 0.5f;
+        if (u.levels.w > 0.5f && (bandsOn || vibrance != 0.0f)) {
+            float4 bands[8];
+            for (uint b = 0; b < 8; b++) { bands[b] = u.mixer[b]; }
+            c = sceneLook(c, bands, bandsOn, vibrance);
+        }
+        dst.write(float4(max(c.r, 0.0f)), gid);
+        return;
+    }
     const float e = monoExposure(c, monoTable, u.mono.y);
     dst.write(float4(log2(max(e, 1e-6f) / 0.18f)), gid);
 }
@@ -616,26 +821,162 @@ kernel void density_blur(
     dst.write(float4(acc / total), gid);
 }
 
+// MARK: The look (a 3D LUT, after everything else)
+
+// The LUT's uniforms (`LookUniforms`; Tonalité's `LookParams`): linear Rec. 2020 into the LUT's own primaries and
+// back, its domain, the amount, its curve and its size.
+struct LookUniforms {
+    float4 toLut[3];   // columns
+    float4 fromLut[3]; // columns
+    float4 domainMin;  // xyz; w: the amount, 0…1
+    float4 domainMax;  // xyz; w: 1 for γ 2.4 (Rec. 709), 0 for the sRGB curve
+    float4 size;       // x: the table's size on a side; y: 1 when there is a LUT at all
+};
+
+static float3 lookEncode(float3 c, bool gamma24) {
+    c = clamp(c, 0.0f, 1.0f);
+    if (gamma24) { return pow(c, float3(1.0f / 2.4f)); }
+    return float3(encode1(c.r), encode1(c.g), encode1(c.b));
+}
+
+static float3 lookDecode(float3 e, bool gamma24) {
+    e = clamp(e, 0.0f, 1.0f);
+    if (gamma24) { return pow(e, float3(2.4f)); }
+    return float3(decode1(e.r), decode1(e.g), decode1(e.b));
+}
+
+// The table at `t` (its domain normalised to 0…1), by tetrahedral interpolation (Kasson, Nin, Plouffe and Hafner,
+// 1995): the cube around the point is split along its grey diagonal into six tetrahedra, and the point is weighted
+// over the four corners of the one it is in, so a grey stays on the table's greys (`CubeLut.sample`; tonality-editor,
+// shaders/common/lut3d.wgsl).
+static float3 lut3dTetrahedral(texture3d<float, access::read> table, uint n, float3 t) {
+    const float3 p = clamp(t, 0.0f, 1.0f) * float(n - 1);
+    const uint3 base = min(uint3(floor(p)), uint3(n - 2));
+    const float3 f = p - float3(base);
+    uint3 a, ab;
+    float3 w; // fₐ, f_b, f_c
+    if (f.r >= f.g && f.g >= f.b) {
+        a = uint3(1, 0, 0); ab = uint3(1, 1, 0); w = f.rgb;
+    } else if (f.r >= f.b && f.b >= f.g) {
+        a = uint3(1, 0, 0); ab = uint3(1, 0, 1); w = f.rbg;
+    } else if (f.g >= f.r && f.r >= f.b) {
+        a = uint3(0, 1, 0); ab = uint3(1, 1, 0); w = f.grb;
+    } else if (f.g >= f.b && f.b >= f.r) {
+        a = uint3(0, 1, 0); ab = uint3(0, 1, 1); w = f.gbr;
+    } else if (f.b >= f.r && f.r >= f.g) {
+        a = uint3(0, 0, 1); ab = uint3(1, 0, 1); w = f.brg;
+    } else {
+        a = uint3(0, 0, 1); ab = uint3(0, 1, 1); w = f.bgr;
+    }
+    const float3 c0 = table.read(base).rgb, c1 = table.read(base + 1).rgb;
+    const float3 ca = table.read(base + a).rgb, cab = table.read(base + ab).rgb;
+    return (1.0f - w.x) * c0 + (w.x - w.y) * ca + (w.y - w.z) * cab + w.z * c1;
+}
+
+// The look on the develop's output (`LookLut.apply`; tonality-editor, shaders/client/look.wgsl): into the LUT's space
+// and encoding, held to its gamut, through the table, mixed by the amount in that encoding, and back; what the gamut
+// held back returns in proportion to what the LUT left, so an amount of 0 changes nothing.
+static float3 applyLook(float3 c, constant LookUniforms &l, texture3d<float, access::read> table) {
+    const bool gamma24 = l.domainMax.w > 0.5f;
+    const float amount = l.domainMin.w;
+    const float3x3 fromLut = mat(l.fromLut);
+    const float3 inside = clamp(mat(l.toLut) * c, 0.0f, 1.0f);
+    const float3 e = lookEncode(inside, gamma24);
+    const float3 t = (e - l.domainMin.xyz) / (l.domainMax.xyz - l.domainMin.xyz);
+    const float3 graded = lut3dTetrahedral(table, uint(l.size.x), t);
+    const float3 held = c - fromLut * inside;
+    return fromLut * lookDecode(mix(e, graded, amount), gamma24) + (1.0f - amount) * held;
+}
+
 kernel void develop_image(
     texture2d<float, access::read> src [[texture(0)]],
     texture2d<float, access::write> dst [[texture(1)]],
     texture2d<float, access::read> map [[texture(2)]],
     texture2d<float, access::read> density [[texture(3)]],
+    texture2d<float, access::read> hazeMap [[texture(4)]],
+    texture2d<float, access::read> airlight [[texture(5)]],
+    texture2d_array<float, access::sample> masks [[texture(6)]],
     constant DevelopUniforms &u [[buffer(0)]],
     constant float *lut [[buffer(1)]],
     constant float *monoTable [[buffer(2)]],
+    constant MaskUniforms &mu [[buffer(3)]],
+    constant MaskLayerUniforms *layers [[buffer(4)]],
+    texture3d<float, access::read> lookTable [[texture(7)]],
+    constant LookUniforms &look [[buffer(5)]],
+    constant float *layerCurves [[buffer(6)]],
     uint2 gid [[thread_position_in_grid]])
 {
     if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) {
         return;
     }
-    const float3 source = src.read(gid).rgb;
+    // A film negative is inverted before anything else (`Develop.invert`; the web's negative.wgsl), as the web's
+    // develop reads its source.
+    float3 source = src.read(gid).rgb;
+    if (u.negative.w > 0.0f) {
+        const float3 b = u.negative.xyz;
+        source = max(pow(b / max(source, b * 1e-6f), float3(u.negative.w)) - 1.0f, 0.0f) * 0.0018f;
+    }
+    // Where this pixel is on the maps: its centre over the scale, less half a texel.
+    const float2 onMap = (float2(gid) + u.origin.xy + 0.5f) * u.region.yz - 0.5f;
     float detail = 0.0f;
+    float4 model = float4(0.0f);
     if (u.region.w > 0.5f) {
-        detail = localDetail(source, mapModel(map, (float2(gid) + u.origin.xy + 0.5f) * u.region.yz - 0.5f));
+        model = mapModel(map, onMap);
+        detail = localDetail(source, model.zw);
+    }
+    float2 hazeModel = float2(0.0f);
+    float3 air = float3(0.0f);
+    if (u.haze.x > 0.5f) {
+        hazeModel = mapModel(hazeMap, onMap).xy;
+        air = airlight.read(uint2(0, 0)).rgb;
     }
     const int2 at = int2(gid) + int2(u.frame.xy);
     float around = 0.0f;
     if (u.density.z > 0.5f) { around = densitySample(density, (float2(at) + 0.5f) * u.density.xy - 0.5f); }
-    dst.write(float4(develop(source, u, lut, monoTable, detail, at, around), 1.0f), gid);
+    // The mask layers at this pixel, each weighted by its mask (`MaskParameters.mix`): masks cover the whole frame as
+    // shown, read at this pixel's place in it through a linear filter.
+    MaskMix m;
+    m.cone = float3(1.0f);
+    m.ev = 0.0f;
+    m.contrast = 0.0f;
+    m.saturation = 0.0f;
+    m.tone = ToneShape{u.toe, u.shoulder, u.levels};
+    m.pulls = 0;
+    m.mixes = false;
+    for (uint b = 0; b < 8; b++) {
+        m.curves.weight[b] = 0.0f;
+        m.mixer[b] = float4(0.0f);
+    }
+    const uint count = uint(mu.count.x);
+    m.curves.count = min(count, 8u);
+    if (count > 0) {
+        constexpr sampler maskSampler(filter::linear, address::clamp_to_edge, coord::normalized);
+        const float2 uv = (float2(gid) + mu.frame.xy + 0.5f) / mu.frame.zw;
+        for (uint i = 0; i < min(count, 8u); i++) {
+            constant MaskLayerUniforms &l = layers[i];
+            float w = clamp(masks.sample(maskSampler, uv, i, level(0)).r, 0.0f, 1.0f);
+            if (l.tone.w > 0.5f) { w = 1.0f - w; }
+            w *= l.tone.z;
+            if (w <= 0.0f) { continue; }
+            m.cone *= pow(max(l.cone.xyz, float3(1e-6f)), float3(w));
+            m.ev += w * l.cone.w;
+            m.contrast += w * l.tone.x;
+            m.saturation += w * l.tone.y;
+            m.tone.toe += w * l.toe;
+            m.tone.shoulder += w * l.shoulder;
+            m.tone.levels += w * l.levels;
+            if (l.uniformity.x + l.uniformity.y > 0.0f) {
+                m.pull[m.pulls] = float4(w * l.uniformity.xy, l.uniformity.zw);
+                m.pulls += 1;
+            }
+            if (l.flags.x > 0.5f) { m.curves.weight[i] = w; }
+            if (l.flags.y > 0.5f) {
+                for (uint b = 0; b < 8; b++) { m.mixer[b] += w * l.mixer[b]; }
+                m.mixes = true;
+            }
+        }
+    }
+    float3 out = develop(source, u, lut, monoTable, detail, model, hazeModel, air, at, around, m, mu, layerCurves);
+    if (look.size.y > 0.5f) { out = applyLook(out, look, lookTable); }
+    dst.write(float4(out, 1.0f), gid);
 }

@@ -1,0 +1,187 @@
+# Parity with the server
+
+*The work left for Tonalité for iPhone to do what Tonalité's server (LeoSavard/tonality-editor) does, and to use
+what the server does for a phone. Written 2026-12-14 from PORT.md's map, DESIGN.md ("Your own server"),
+SERVER-OFFLOAD.md, the server's MODULES.md, VIDEO.md and ONE-SERVER.md, and its routes (`crates/api/src/lib.rs`).*
+
+Parity has three sides, and each has its rule:
+
+- **The photo editor.** Every tool of the web editor's phone surface, on the phone, with the same words, order and
+  math (PORT.md, "The rule"). Each tool's render is held to the server's by Tonalité's bounds (mean ΔE2000 ≤ 0.5,
+  p99 ≤ 2) through an evidence case (docs/CI.md).
+- **The server for the phone.** Every route under `/api/device/` the server offers, used by the app where the
+  server's capabilities say it may (DESIGN.md, "Offers follow the server").
+- **Video.** The phone's editor and the server's `video` modules on the same operations, so a cut made on either
+  renders the same on both (ONE-SERVER.md, "One rendering, three places").
+
+What is **not** parity: the desktop surface, sign-in, the folder browser, Immich and intake (PORT.md, "Not
+ported"), and the phone's own camera, photo mode and guided panorama, which the server has no counterpart of
+(SERVER-OFFLOAD.md says which of those the server is to take).
+
+## Where it stands
+
+### The photo editor's tools (the web's `catalog.ts` against `Tool.swift`)
+
+| Group | Tool (web) | On the phone | Missing |
+|---|---|---|---|
+| Crop | Crop and straighten (keystone), Upright | Done (2026-12-14) | — |
+| Rendering | Tone rendering | Done | — |
+| Light | Light | Done (Info on each slider, 2026-12-15) | — |
+| Light | Texture, Clarity, Dehaze (`presence`) | Done (2026-12-14) | — |
+| Light | Curve | Done | — (the web has one curve) |
+| Colour | White balance | Done | — |
+| Colour | Mixer | Done: a RAW's on the scene's light (the server's `Mixer::scene`), a developed file's in OKLab; Primaries (2026-12-15: red, green and blue hue and strength, a white-keeping 3×3 after the white balance, `Primaries.matrix`) | — (a RAW's mixer from before `scene`, in OKLab after the tones, renders there since 2026-12-15: `EditRecipe.mixerScene`, evidence `develop.raw-mixer-after-tones`) |
+| Colour | Colour grading | Done | — |
+| Colour | LUT (module `luts`) | A `.cube` file brought in from Files (kept on the iPhone by its hash, as the server keeps it), None or one of those kept, Amount, Built for (sRGB, Rec.709 video, Display P3); the look after everything else on the screen, in the loupe, the thumbnail and the export (2026-12-15); a `.cube` shared from another app (2026-12-16) | A LUT the edit names fetched from the user's server (`GET /api/luts/{id}`) when this iPhone hasn't it |
+| Effects | Black and white, colour film, grain | The look, the developers, colour film's curves, grain; a scanned film negative (Film negative, Pick the film base, Film contrast γ; its base and balance started from the photo; 2026-12-15). A black-and-white stock from its file (5b, 2026-12-15), read and refused as the web's, rendered by the reference and by Metal, with its screens (Stock: None or one of those kept, Import a stock file…, Export the file, Remove, the missing-stock warning and the incomplete-edit panel's Import its stock file…); under a mask layer, Blacks and Whites give the stock's curve the layer's own steepness, as the web's (2026-12-16); colour film's halation and grain per dye layer (2026-12-16) | A colour (reversal) stock rendered (the web's `slide.rs`: its file is read and checked here, not rendered); a stock fetched from the user's server. (5d, alternative processes: Print's cyanotype and tintype, built with black and white.) |
+| Effects | Depth (module `depth`) | Done (2026-12-15): lens blur and haze by distance from a depth map the caller gives (`DepthMap`; the photo's own is read by `ImageDecoder.photoDepth`: a portrait's disparity, photo mode's LiDAR map), in the reference and in Metal, on the screen, in the loupe and in the export; the translation both ways, `missing(depth:)`, History's words; the Depth tool (Lens blur Amount, Focus distance, Depth of field, Tap to focus, Haze; 2026-12-15), the exports, Depth in History's sections, a copied look and a preset | A depth map from the server's model for a photo without its own. |
+| Detail | Sharpening and noise | Done (2026-12-15), with a mask layer's own sharpness and noise reduction | — |
+| Detail | Retouch (`spots`) | Done (2026-12-15): Heal (Poisson membrane on a disc, in log light), Clone and Red eye, first of all the passes, in order; a tap with a tool armed adds a spot, its source chosen where the surroundings look most alike (`RetouchFilter.chooseSource`); the marks over the photo drag. Red eye judges red on the phone's balanced decode (the server on camera light under the as-shot multipliers: the same ratio). | — |
+| Lens | Lens | Done (2026-12-15): Distortion, chromatic aberration and vignetting from a DNG's own opcodes (`ImageDecoder.lensProfile`), 0…200 % each, the frame zoomed just enough to stay filled; defringe (purple and green, with their hue bands). The decode leaves the lens uncorrected, as the server's does, so the tool is the only correction. | The server's Sony and Fujifilm tables and the lensfun database, so a Sony ARW or a Fujifilm RAF shows "No lens profile in this file"; an edit whose `lens.profile` isn't `dng` counts as missing. |
+| Masks | Masks | Brush, linear and radial gradients, colour range with uniformity; ML-assisted masks: the subject (Vision), the sky (Apple's matte, its edge refined), skin and hair (Apple's mattes); a layer's Amount, Invert, Show, Exposure, Contrast, Whites, Blacks, Temperature, Tint, Saturation (2026-12-15); a layer's Highlights, Shadows, colour mixer, curve, Sharpness and Noise reduction (2026-12-15); a layer's edge: Edge width, Feather, Shift (2026-12-15) ; a depth layer on the photo's own map, with its band of distance (Near edge, Far edge, Feather; 2026-12-16); a colour range kept to skin (On skin, 2026-12-16) | Face and body skin, clothes, any camera's sky and depth for a photo without a map (the server's models, below); Refine edges. |
+| History | History | Done; the snapshots bar and virtual copies (2026-12-15) | A copy of a photo on your server (the server's `copies` routes). |
+| — | Presets (`/api/presets`), copy and paste the look (`LookTools.svelte`) | Done (2026-12-15) | Kept on the phone (`PresetStore`, the web's file through Files and the share sheet); on the server too when paired: waits on the server, whose presets a paired phone can't reach (a device's token opens `/api/device/…` only; it needs `/api/device/presets`). |
+| — | Focus peaking (View) | Done (2026-12-16): the web's measure on the file at full resolution, a tile at a time, pooled to the screen's picture; Focus peaking and Subject in View; evidence `focus.energy-128x96`, `focus.pooled-50x37` | Each face's eyes rated for sharpness (`rateEyes`: needs the faces' landmarks, which the phone's masks don't keep yet). A photo on the server, whose file isn't on the phone: no chip there. |
+| — | Soft proofing (module `proof`) | — | A printer profile's proof and gamut warning; a view only. The server does it with LittleCMS. Apple's frameworks can't follow the web's options from Swift (2026-12-15: `CGContext`'s rendering intent is ignored through a printer profile, perceptual, relative, saturation and absolute alike, and the per-step intents of `CGColorConversionInfoCreateFromList` aren't in Swift), so it waits on the owner's choice (DESIGN.md, "Open questions"). |
+| — | The incomplete edit (`IncompleteEdit.svelte`) | An edit needing what the phone lacks (a server's edit with a part the phone can't render, `ServerEdit.missing`; a LUT or a stock whose file isn't on the iPhone) isn't shown: the panel names each, offers Import its .cube file…, and Edit without it/them, a new version without those parts (`ServerEdit.without`); 2026-12-15 | A missing stock, once stocks are files; a server's LUT fetched from it. |
+| — | The readout (`Readout.svelte`), the selection bar (`SelectionBar.svelte`) | The selection bar done (2026-12-15) | The selection bar: Select in Recent, then Paste look or Apply preset to every photo chosen, each a new version in its history (a photo on the server is left out, with its reason). The readout is the web's desktop surface only (`SidePanel.svelte`): its phone surface has none, so neither has the phone, which keeps the clipping line under the histogram. |
+
+### The server for the phone (`/api/device/…`)
+
+| The server offers | Since | The app | Missing |
+|---|---|---|---|
+| Pairing, capabilities, unpairing | #37 | Done (`YourServer`, `Server`) | The `video` capability in `Capabilities` (SERVER-OFFLOAD.md, "Capabilities"). |
+| Footage: a take's files into the videos folder | #38, #41 | Done (`FootageQueue`, Takes) | — |
+| The room left for footage (`footage.space`; a `507` past it) | e35d8cc (2026-12-15) | Done: shown under Send in Takes; a take or Send all larger than it refused before sending | — |
+| A take developed on the server | #47 | Done (step 2: Develop on my server, its progress, the film brought back) | — |
+| A clip rendered through its edit | #46 | Done (step 2: Render on your server, the edit translated, the job followed, the file brought back in the background) | — |
+| A timeline exported on the server | #50, #54 | Done (2026-12-16, `TimelineOnServer.swift`): by the saved timeline's id with the phone's clip edits, or sent whole; pending takes developed first; transforms, overlays and titles where the capabilities say so | — |
+| Steadying on the server | VIDEO.md step 7 | — | Waits on the server. |
+| Model masks (helper mode) | DEVICES.md step 2 | — | Waits on the server: claims, uploads, masks by name. |
+| Full-resolution exports and batches | DEVICES.md step 3 | — | Waits on the server. |
+| Library mode (*pulled forward 2026-12-14*: the owner asked for the phone to edit on proxies of the server's files) | DEVICES.md step 4 | Built on the phone: `ServerPhotos.swift` (the browser, the server's history as the phone's), `EditorModel.openServer` and `saveToServer`, `Decode/ProxyDecode.swift`, `ColorScience/CameraColor.swift`, `Server/Library.swift` | The server's side is live (2026-12-15, SERVER-OFFLOAD.md); the owner ticks `library` per device in Settings → Devices. Then: the loupe at 1:1 (`POST …/loupe`), exports of a server photo (step 3's), labels, deletions and checkouts in History sent up, the half-second draft, and the server's clips on their proxies (its clip list is now a page with tags, VIDEO.md "The library"). |
+| Merges | DEVICES.md step 5 | The phone merges on its own (Stitch, PhotoMerge) | Waits on the server; `TestSets/pano-trees` checks the two. |
+| Photo mode's shots | none planned | — | The owner's call on where photos go on the server. |
+
+**The keystone:** the translation `EditRecipe` ↔ `EditParams` in `Server` (SERVER-OFFLOAD.md, "The edit the
+server takes"). A clip's render, the masks, the exports and library mode all send an edit; none can start before it.
+Process 2 is the server's develop math, so the fields map one for one, and fields the phone doesn't know are kept,
+never dropped (DESIGN.md, "The edit format").
+
+### Video
+
+| | The phone | The server |
+|---|---|---|
+| Takes developed | On the phone (`MosaicDevelop`); full size: the server saw red and blue swapped at green sensels, which doesn't reproduce on a Mac's GPU (2026-12-15, `RawIngestTests`; SERVER-OFFLOAD.md, "A defect"); the phone's GPU is untested | On the server (#47), the phone's own WGSL on wgpu |
+| Clips, the grade's still, sound | Done | Done (#45, 3c) |
+| Timelines, export | Done (`VideoEditor`, `StorylineComposition`) | Done (#50, module `video-editor`); the phone's route planned |
+| Steadying | Two kinds, on the phone | VIDEO.md step 7 (`video-steady`) |
+| HEVC encoding, Apple Log 2, ProRes RAW | HEVC through AVFoundation; ProRes RAW through Apple's decoder on the device (tonality-nle's spec, decision O4); the clean-room decoder is the server's (`tonality-nle-prores-raw`) | VIDEO.md step 8 (`video-formats`) |
+| Projects shared | Done (2026-12-16, `TimelineSync.swift`): every timeline shared with your server, merged item by item, live by the event stream | The same timelines, with their history |
+| The phone's editor, by itself | Trimming by dragging, sounds apart, Transform, overlays, titles, the waiting area (2026-12-16); a clip's speed and fades (2026-12-17) | Dissolves between clips; rolling shutter by the motion (VIDEO-EDITOR.md, "Next") |
+
+## The steps
+
+**The order is the owner's (2026-12-14):** the server complements the phone, so the features are built out in the
+app, one at a time, in the order of the web editor's strip; the server joins a step only where the phone hasn't the
+compute to do a professional-quality job, and then as that step's own offload, not as a step of its own. Steps 1 and
+2 came before that rule: they are what the server already offered, built first so the keystone (the translation)
+existed. Each step is a pull request, installed on the owner's phone when pushed. Sizes: S a day, M a few days, L a
+week or more.
+
+| # | Feature | On the phone | On the server, where the phone can't | Size | Done when |
+|---|---|---|---|---|---|
+| 0 | **Correctness** | The recorder's deadlock at the end of a take (fixed 2026-12-14); the full-size develop's colour (`rcd_conv_tile`, `rcd_hlg_biplanar`): measured right on Metal (2026-12-15: `RawIngestTests`, and tonality-nle's two tests through wgpu on Metal, full and half size 1 code apart at worst), and on the server's software Vulkan (lavapipe), wrong only on its NVIDIA Vulkan driver, which miscompiled a store by index into a vector; fixed in the WGSL and the phone's kernels regenerated (2026-12-16; SERVER-OFFLOAD.md, "A defect") | — | M | the owner's take at full size on the phone |
+| 1 | **The edit translation** (*built 2026-12-14*) | `Server/EditTranslation.swift`: recipe ↔ `EditParams` JSON, unknown fields kept | The evidence case against `/api/debug/parity` (*to do*: `parity_uploads` on) | M | the case passes for the recipe's every field |
+| 2 | **What the server already takes** (*built 2026-12-14*, live-tested) | Develop on my server; Render on your server; background downloads; HEVC asked for where the server offers it | The routes themselves (#46, #47, #53) | M | tried on the owner's phone |
+| 3 | **Crop and straighten** (*built 2026-12-14*) | `geometry` in the recipe, the map in the present pass, the export's warp, the overlay, History's words, the translation, Upright (Level, Vertical, Full) with the line finder (`Upright.swift`) | None: the phone's GPU does it | M | the web's `geometry.rs` cases pass here (they do); the owner tries it on a photo |
+| 4 | **Texture, Clarity, Dehaze** (*built 2026-12-14*) | The local-contrast map's second band and the haze map in Metal (`LocalMap.metal`, `Haze.metal`), their plain-Swift references, the three sliders in the Light group, History's words, the translation. (The channel curves and the per-hue mixer this step once named: the web has no channel curves, and the bands were already on the phone.) | None: the phone's GPU does it | M | the Mac's evidence cases `develop.texture-clarity-*` and `develop.dehaze-*` (they pass); the owner tries it on a hazy photo |
+| 5 | **Detail, Lens, Retouch** (*Sharpening and noise, Lens, Retouch built 2026-12-15*) | Sharpening and noise: the wavelet denoise in a stabilized opponent space and the Richardson–Lucy sharpening in Metal (`Detail.metal`, `DetailKernel`), their plain-Swift reference (`Develop/Detail.swift`, with the noise model's estimate), the Detail group's four sliders, History's words, the translation. Lens: the radial model, the fill zoom, the bicubic remap and the defringe in Metal (`Lens.metal`, `LensKernel`), their reference (`Develop/Lens.swift`), profiles from a DNG's opcodes, the loupe's tile decoded with the margin the remap reads, the Lens group (On/Off, a strength per curve, Defringe). Retouch: the spots in Metal (`Retouch.metal`, `RetouchKernel`) and their reference (`Develop/Retouch.swift`), first of all the passes; the Retouch tool (Heal, Clone, Red eye; Size, Feather, Opacity; the list) and the marks over the photo (`RetouchOverlay`) | None foreseen: full-size noise reduction is a few passes on the phone's GPU, in tiles | L | the Mac's evidence cases `detail.denoise-128x128`, `detail.sharpen-128x128`, `detail.both-128x128`, `lens.remap-128x96`, `lens.defringe-128x96`, `retouch.spots-128x96`; the lens tool reads a file's own corrections as the server does |
+| 6 | **Masks** (*brush, gradients, colour range and the light and colour a layer adds built 2026-12-15*) | Built: the layers in the recipe (`Develop/Masks.swift`: `MaskLayer`, `MaskGradient`, `Stroke`, `ColorRange`, the reference raster `MaskRaster` and what a layer adds, `MaskParameters`/`MaskMix`, taken by `Develop.apply`), the masks in Metal (`Masks.metal`, `MaskKernel`, one slice of an array a layer) and the develop's sum over them (`Develop.metal`), the screen, the loupe and the export; History's words; the translation (what the phone doesn't render is kept); the Masks tool (`MasksPanel`, `MaskOverlay`'s gradient handles, one finger paints, Show greys what the mask leaves out in the present pass); ML-assisted masks on the phone (`ImageDecoder.modelMasks`: Vision's subject, Apple's sky, skin and hair mattes, 8-bit at the masks' size; a layer on one reads it, `ModelMask`, evidence `masks.model-128x96`), made when asked or when the edit has a layer on one; the layers' masks through the lens correction, as the web's (a gradient, the strokes and a model's mask stay on what they were drawn over; a colour range judges the corrected frame; evidence `masks.lens-128x96`); a layer's curve (Highlights and Shadows are its points at 75 % and 25 %), colour mixer and Detail in the engine, on the screen and in the export, with History's words and the translation (evidence `masks.tone-detail-128x96`, `masks.tone-detail-file-128x96`); a layer's edge (`MaskEdge`: the mask averaged down, blurred, thresholded with a smooth step, as the server's `edge_plan`; Masks.metal's `mask_edge_*`; evidence `masks.edge-128x96`), with its controls, words and translation; the handles and taps through the lens correction (2026-12-16) | The model masks the phone has no model for (hair, skin, clothes, the sky of any camera): helper mode's claims, uploads and masks by name, cached rasters, "Sky (from your server)" — once DEVICES.md step 2 lands | L | a mask layer's adjustment renders as the server's (the Mac's evidence case `masks.layers-128x96` passes); the owner's sky photo as the first case |
+| 7 | **Depth** (*built 2026-12-15*) | Lens blur and haze from photo mode's LiDAR map and a portrait's depth; tap to focus. Built: the recipe's `lensBlur` and `haze`, the map refined to the photo's edges, the gather blur and the haze in plain Swift (`Develop/Depth.swift`) and in Metal (`Depth.metal`, `DepthKernel`), wired into `PhotoRenderer` and `Exporter`, the translation, History's words, the Mac's evidence cases `depth.*`; the Depth tool in Effects (`DepthPanel`: Lens blur, Focus distance, Depth of field, Tap to focus, Haze), the exports, the Depth section of presets and copied looks | A depth map for a photo without one, from the server's `depth` module | M | the web's depth cases on a photo-mode DNG |
+| 8 | **Film's rest, and LUTs** (*LUTs and negatives built 2026-12-15; black-and-white stocks built 2026-12-15; alternative processes built with black and white; halation and grain per dye layer built 2026-12-16; colour stocks wait on the ISO tables*) | Negatives (5a), stocks as files (5b, docs/STOCKS.md), alternative processes (5d); `.cube` files from Files | None | M | the server's film cases; a LUT renders as the server's look pass |
+| 9 | **History's extras and the edit's rules** (*presets, copy and paste, the snapshots bar, virtual copies, the selection bar, the incomplete-edit panel, Info on the sliders built 2026-12-15; the readout is the web's desktop only*) | Presets, virtual copies, the snapshots bar; the incomplete-edit panel driven by `needs`; Info on every slider; the readout | Presets kept on the server too, when paired | M | an edit from the server with a field the phone lacks shows the panel and renders nothing |
+| 10 | **Exports and batches** | Full-size exports are built; a batch of a few photos (*built 2026-12-15*: Select in Recent, Export to Photos, each through its edit with Export's last settings, `BatchExport.swift`) | Batches of many photos and whole folders, and library mode (the server's folders browsed from the phone, edits saved into each photo's history) as DEVICES.md steps 3 and 4 land | L | a batch comes back; a photo in the server's folder is edited from the phone into its own history |
+| 11 | **Video's rest** | Trim by dragging, a clip's trim and speed, fades; steadying measured on the server used when the phone's would take too long | A timeline exported on the server; projects kept there so a cut started on the phone is finished in the browser (ONE-SERVER.md step 10); AV1 where the phone's AVFoundation has no encoder | L | the same project renders alike on the phone, the server and the browser. The server's half is deployed (tonality-editor `video-prores-raw` b829b0d, 2026-12-15): `/api/device/library/video/timelines` (list, create; `{id}` with ETag, PUT with If-Match and X-Tonality-Session, merged or forked as the photo edit's merge; `history`, `history/checkout`, `history/{node}/label`), and ProRes RAW clips developed once on the first proxy request (422 before) |
+| 12 | **Merges both ways** (*HDR merge and focus stack of photos taken before built 2026-12-17, docs/MERGES.md; the camera's brackets and bursts, merged as they are taken, built 2026-12-17 and not yet run on a phone, docs/PHOTO-MODE.md*) | HDRI from `tonality-merge`'s math; the guided panorama, HDR merge and focus stack are built, and the camera takes brackets and bursts | Panoramas of many frames, where the phone's memory runs out: the phone's placing and seams sent, the merge done there | L | `pano-trees` merges alike on both, within the bounds |
+| 13 | **Soft proofing**, if the owner wants it on a phone | ColorSync's proof | Or the server's table | S | the web's proof case |
+| 14 | **Release** | ONE-APP.md step 12 | — | M | TestFlight from a release tag |
+
+Library mode, step 10's server half, came forward on 2026-12-14 at the owner's ask ("edit on proxies for files that
+are on the server; same for the web app"): the phone's half is built (the table above), the server's is asked.
+The owner's "same for the web app" means the web's video editor on clip proxies (ONE-SERVER.md step 10; confirmed
+2026-12-15), since the web already edits its photos on proxies; that is the server side's step.
+
+Steps 3 to 5, 8 and 9 need nothing but the phone and the server's test cases. The server's parts of 6, 7, 10 and 11
+wait on the server's own steps, named in each, and are built when the phone's part of that step is.
+
+## A drive as the library (asked 2026-12-14)
+
+The owner asked whether OpenGateLab's external SSD (its takes written to a folder chosen in Files, kept as a
+security-scoped bookmark) made it into the app. It did not: Tonalité records under `Documents/Takes`, keeps its
+timelines, clips' edits, exports and merges under Documents too, and reads a drive only through the Files picker
+(Merge photos, Add videos). The owner's idea: a drive for the large sets (movies, panoramas), which also carries the
+edits to another machine instead of the network. What it would take, as a step of its own:
+
+- **A chosen folder** (Settings → Storage): a bookmark, as the lab kept it; when the drive is there, takes,
+  developed films, exports and merges are written to it, and read from it; when it isn't, the phone's, with the
+  lab's line ("the drive is not there: takes go to this iPhone").
+- **The edits beside the files**, in the server's own forms: a clip's edit as `ClipEdit` JSON, a timeline as the
+  project JSON, a photo's edit as its sidecar (`ServerEdit`, built today), so the server mounts the drive as a
+  footage root and reads everything without an upload, and the Mac's editor too.
+- **What stays on the phone**: the library's index and thumbnails (rebuilt from the drive), the Keychain.
+- **The costs**: a security-scoped folder is slower than Documents for many small files (a take's `frames.csv`,
+  the mosaic's JSONL), and a take recording at 400 Mbit/s onto a drive through the port is the lab's measured case
+  (tonality-nle's HANDOFF), not a new one.
+
+**Built, first part (2026-12-17)** (`Storage.swift`): Settings → Library chooses a folder of a drive in Files (a
+bookmark, as the lab keeps its folder) or goes back to this iPhone; while the drive is there, new takes, videos, pictures,
+shots and exports go to it, in the phone's own layout, so a file's key is the same on either; files are looked for on
+the drive first, then the phone (the library's scan, the takes list, the develop queue, the send queues); the phone's
+files stay where they are until moved; with the drive unplugged its clips are missing and new files go to the phone,
+the settings saying so. **Moving the phone's files** (Settings → Library, "Move this iPhone's … to the drive", after a
+confirmation): each file of Takes, Videos, Pictures, Shots and Exports is copied to the same path on the drive, its size
+checked, then removed from the phone; a file already on the drive is left alone. The edits beside the files are
+**set aside** (the owner, 2026-12-17): their server is older and has no USB-C, so the drive never goes onto it. The workflow is to shoot on the phone or the cameras, bring the footage to a laptop, push it
+from there to the server, and edit afterwards on the phone or the laptop. So the server's proposal (a clip's edit as
+`<film>.xmp` beside it, timelines picked up from `Timelines/*.json`, a writable drive root) is not needed. The phone
+keeps writing its library to the drive as built (`Takes/run-…/take-NN/…`, `Videos/…`, `Pictures/…`, `Shots/…`,
+`Exports/…`); the server's "Send footage" page (a folder dropped, planned, sent resumably; phone takes keep their folder
+and sidecars) reads it from the laptop. A change to that layout is told to the server, so it still knows a take's
+folder.
+
+## Open questions for the owner
+
+- ~~**Edits and timelines kept in step between the phone and the server**~~ Decided 2026-12-15 (docs/SYNC.md,
+  "The owner's calls"): the server holds the master history, devices pull and push, offline edits merge three-way
+  field by field, conflicts are shown per setting; timelines get the same history as photos.
+- ~~**Photos on the server.**~~ Decided 2026-12-15: the person's Immich library when there is one, else a folder
+  chosen at install, else limited server storage; capabilities report the space left, which the phone's upload
+  screen is to show (SYNC.md step 3).
+- **Library mode's rest** (above; approved 2026-12-15, the server building the routes as proposed): exports of a
+  server photo from the server, a 1:1 loupe, History's labels, deletions and checkouts sent up, the server's clips
+  on proxies; the merge rule's conflict screen is built on the phone (`ConflictSheet`) and waits for the server's
+  merge to be deployed. ("Same for the web
+  app" is the web's video editor on clip proxies, confirmed 2026-12-15: the server's step.)
+- ~~**Order.**~~ Decided 2026-12-14: features first, one at a time; the server only inside a step that needs it
+  (above).
+- ~~**Soft proofing on a phone.**~~ Decided 2026-12-17: not on the phone.
+- **The owner's other calls, 2026-12-17:** merges on both the phone and the server; a drive as the library before
+  merges; SDR in an HDR timeline decided by an A/B before the drive; titles in one open font on every device (which
+  font, against the licence rule, asked).
+- ~~**Merges.**~~ Decided 2026-12-17: both.
+- ~~**A drive as the library**~~ Decided 2026-12-17: wanted, before merges.
+- ~~**BiRefNet HR on the phone**~~ Asked 2026-12-17, decided 2026-12-18: not on the phone. The owner: "I would change
+  the ML-assisted mask to server assisted masks (only if a server is connected) the phone would always run its vision
+  algorithm and the subject button would only show if a subject was found. Then the server hands over mattes to the
+  phone." So: Vision's subject (and an iPhone photo's own sky, skin and hair) made without asking, Subject offered
+  only where one was found; with a paired server, its masks for the phone's own photos (helper mode's claims, uploads
+  and masks, tonality-editor DEVICES.md step 2; asked of the server, docs/PEER.md P-8). Not built yet.
+  The owner, the same day, on how they arrive: the photo is known to the server by its SHA-1 and uploaded only where
+  the server doesn't have it (the claim, as earlier builds did); "the server then provides a mask or depth map over the
+  full picture that the phone then applies to a new history branch that starts at the original photo, then applies the
+  masks, then everything else that has been applied after that when the mask was requested." So History gains a branch
+  from the original: a step for the server's masks, then the steps of the version open when they were asked for, each
+  made again after it; the branch it was asked from stays as it was, with the phone's own masks. A version therefore
+  records whose masks it uses.
+- **Still open from the video plans:** an SDR clip in an HLG render, and the HDR shoulder (VIDEO.md, "Open questions").

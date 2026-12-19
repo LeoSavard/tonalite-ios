@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: Apache-2.0
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+// A server proxy as the phone's working image (tonality-editor, crates/worker: `/v1/assets/{key}/proxy`; the web's
+// proxy.ts). The server sends camera-native linear RGB, the as-shot white balance divided back out after demosaic,
+// half floats, rows top first. The phone's pipeline wants linear Rec. 2020 with the shot's white applied, as
+// `ImageDecoder.decode` makes of a file: one matrix does it (`CameraColor.proxyMatrix`), as the web's packer applies
+// `wb_mul` then `cam_to_work` to every frame.
+
+#if canImport(CoreImage) && canImport(Metal)
+import ColorScience
+import CoreImage
+import Foundation
+import Metal
+
+extension ImageDecoder {
+    /// The working image of a server proxy: `pixels`, `width × height` half-float RGBA, through `camera`'s as-shot
+    /// white and matrix (and, for a RAW, the baseline exposure the server would apply). Alpha, the proxy's clipped
+    /// fraction, is dropped: the picture is opaque.
+    public func decode(
+        proxyPixels pixels: Data, width: Int, height: Int, camera: CameraColor, developed: Bool, fullSize: CGSize,
+        label: String
+    ) throws -> DecodedImage {
+        guard width > 0, height > 0, pixels.count == width * height * 8 else { throw DecodeError.emptyImage }
+        // Core Image reads a bitmap as premultiplied, and would divide the colour by the clipped fraction: the
+        // alpha is set to 1 first.
+        var opaque = pixels
+        opaque.withUnsafeMutableBytes { bytes in
+            let halves = bytes.bindMemory(to: UInt16.self)
+            for i in stride(from: 3, to: halves.count, by: 4) { halves[i] = 0x3C00 }
+        }
+        // No colour space: the values pass through as they are, the matrix below doing the colour management.
+        let image = CIImage(
+            bitmapData: opaque, bytesPerRow: width * 8, size: CGSize(width: width, height: height), format: .RGBAh,
+            colorSpace: nil)
+        let m = camera.proxyMatrix(developed: developed)
+        let converted = image.applyingFilter("CIColorMatrix", parameters: [
+            "inputRVector": CIVector(x: m[0, 0], y: m[0, 1], z: m[0, 2], w: 0),
+            "inputGVector": CIVector(x: m[1, 0], y: m[1, 1], z: m[1, 2], w: 0),
+            "inputBVector": CIVector(x: m[2, 0], y: m[2, 1], z: m[2, 2], w: 0),
+            "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 0),
+            "inputBiasVector": CIVector(x: 0, y: 0, z: 0, w: 1),
+        ]).cropped(to: image.extent)  // the bias makes the extent infinite
+        let texture = try render(converted, label: label, managed: false)
+        return DecodedImage(
+            texture: texture, isRAW: !developed, fullSize: fullSize, asShot: camera.asShot, carriesToneMap: false)
+    }
+}
+#endif

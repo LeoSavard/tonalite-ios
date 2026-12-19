@@ -1,0 +1,107 @@
+{
+  "name": "camera controls",
+  "where": "anywhere",
+  "comment": "About 8 minutes and 3 GB, anywhere: each of the camera's controls in a short take (Settings, Camera; the camera screen's row of controls). The shutter at 180° with the ISO from the meter, then held at 1/50 s and ISO 400, then ISO 200 with the shutter from the meter; the white balance held at 3200 K and at 5600 K; the focus held by hand near and far; a take turned upright as a portrait whatever the phone's hold; then undercranked (6 frames a second, played at 24: four times as fast) and overcranked (60, played at 24: two and a half times as slow). Each take records the mosaic with the half size beside it, to watch on the phone; the last step develops the mosaics at half size, at the rate each plays at. frames.csv beside each take has each frame's ISO, shutter, white balance and lens. Aim at something with colour and some movement, a person walking say, near and far things both in view.",
+  "settings": {
+    "fps": 24,
+    "capture": "mosaic",
+    "mosaicBitsPerSecond": 150000000,
+    "halfBesideMosaic": true,
+    "preview": "camera",
+    "develop": {
+      "size": "half"
+    },
+    "movie": {
+      "codec": "hevc",
+      "bitsPerSecond": 35000000
+    }
+  },
+  "steps": [
+    {
+      "do": "check",
+      "label": "space and battery",
+      "freeGB": 5,
+      "battery": 20
+    },
+    {
+      "do": "prompt",
+      "label": "aim",
+      "text": "Aim at something with colour and some movement, with near and far things both in view. The takes start in 15 seconds, or tap Continue.",
+      "seconds": 15
+    },
+    {
+      "do": "camera",
+      "label": "180°, ISO from the meter",
+      "standby": 5,
+      "seconds": 10,
+      "settings": {"controls": {"shutter": "angle", "shutterAngle": 180}}
+    },
+    {
+      "do": "camera",
+      "label": "1/50 s at ISO 400",
+      "standby": 5,
+      "seconds": 10,
+      "settings": {"controls": {"shutter": "speed", "shutterSpeed": 50, "iso": 400}}
+    },
+    {
+      "do": "camera",
+      "label": "ISO 200, shutter from the meter",
+      "standby": 5,
+      "seconds": 10,
+      "settings": {"controls": {"iso": 200}}
+    },
+    {
+      "do": "camera",
+      "label": "white balance 3200 K",
+      "standby": 5,
+      "seconds": 8,
+      "settings": {"controls": {"whiteBalance": "kelvin", "kelvin": 3200}}
+    },
+    {
+      "do": "camera",
+      "label": "white balance 5600 K",
+      "standby": 5,
+      "seconds": 8,
+      "settings": {"controls": {"whiteBalance": "kelvin", "kelvin": 5600}}
+    },
+    {
+      "do": "camera",
+      "label": "focus held near",
+      "standby": 5,
+      "seconds": 8,
+      "settings": {"controls": {"focus": "manual", "lensPosition": 0}}
+    },
+    {
+      "do": "camera",
+      "label": "focus held far",
+      "standby": 5,
+      "seconds": 8,
+      "settings": {"controls": {"focus": "manual", "lensPosition": 1}}
+    },
+    {
+      "do": "camera",
+      "label": "turned as a portrait",
+      "standby": 5,
+      "seconds": 8,
+      "settings": {"controls": {"orientation": 90}}
+    },
+    {
+      "do": "camera",
+      "label": "undercranked: 6 fps played at 24",
+      "standby": 5,
+      "seconds": 20,
+      "settings": {"fps": 6, "controls": {"shutter": "angle", "shutterAngle": 180, "playbackFps": 24}}
+    },
+    {
+      "do": "camera",
+      "label": "overcranked: 60 fps played at 24",
+      "standby": 5,
+      "seconds": 10,
+      "settings": {"fps": 60, "controls": {"shutter": "angle", "shutterAngle": 180, "playbackFps": 24}, "movie": {"bitsPerSecond": 50000000}}
+    },
+    {
+      "do": "develop",
+      "label": "the mosaics at half size, each at its rate"
+    }
+  ]
+}

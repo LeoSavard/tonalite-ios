@@ -4,7 +4,8 @@
 // §7), in double precision. Shaders/Develop.metal does exactly this per pixel, and the Mac's evidence holds the two
 // together (docs/CI.md). In order, on linear Rec. 2020:
 //
-//  1. white balance (a 3×3 matrix from the decoder's as-shot white to the chosen one) and exposure;
+//  1. white balance (a 3×3 matrix from the decoder's as-shot white to the chosen one) and exposure; Texture and
+//     Clarity (LocalMap), a gain from the source's own detail; Dehaze (HazeMap), the airlight at the pixel's exposure;
 //  2. the light: Highlights, Shadows and Contrast on each pixel's luminance, in stops from grey;
 //     black and white: the film's exposure in place of the colour (Spectral), then what the developer makes of it
 //     (Developer), its adjacency read from the frame's density map (DensityMap); grain (Grain.swift), in colour or
@@ -18,10 +19,14 @@
 //  6. the output: Display P3, colour beyond it met at constant lightness and hue (a RAW) or clipped, limited to the
 //     screen's headroom.
 //
-// Highlights below zero reads its ramp from the pixel's surroundings (LocalMap): `apply` takes the pixel's detail.
+// Highlights below zero reads its ramp from the pixel's surroundings (LocalMap): `apply` takes the pixel's detail,
+// and the maps' models at the pixel for Texture, Clarity and Dehaze.
 //
-// Not yet here, from Tonalité's core: Texture, Clarity, Dehaze, masks, lens corrections; from its film module:
-// stocks, halation, grain per dye layer, negatives (docs/PORT.md).
+// A black-and-white stock (Stock.swift; the web's module `film`, "5b") takes the film type's place when its model is
+// given: its file's sensitivity makes the table, its fitted curve bends the exposure after the grain
+// (shaders/develop/stock.wgsl), and the print's black follows its fog (`tone_params` in crates/color/src/params/pack.rs).
+//
+// Not yet here, from Tonalité's film module: colour stocks, halation, grain per dye layer (docs/PORT.md).
 
 import ColorScience
 import Foundation
@@ -31,6 +36,8 @@ public struct DevelopParameters: Sendable {
     /// A RAW (scene-referred) rather than a developed file (JPEG, HEIC: already rendered by the camera).
     public var isRAW: Bool
     public var whiteBalance: Matrix3
+    /// Primaries (`Primaries.matrix`), after the white balance and the mask layers' whites; identity when untouched.
+    public var primaries = Matrix3.identity
     public var gain: Double
     /// Highlights' and Shadows' slope changes, and Contrast's slope less one.
     public var lightH: Double
@@ -38,6 +45,10 @@ public struct DevelopParameters: Sendable {
     public var lightK: Double
     /// How far Highlights reads the pixel's surroundings (`LocalMap`), 0…1; above 0 the develop step needs the map.
     public var regional: Double
+    /// Texture's and Clarity's change in their band's contrast, −1…1, and Dehaze's amount, −1…1 (`Presence`).
+    public var texture: Double
+    public var clarity: Double
+    public var dehaze: Double
     /// A RAW's base curve: black and white points (stops from grey), the toe's steepness and pivot.
     public var black: Double
     public var white: Double
@@ -59,9 +70,18 @@ public struct DevelopParameters: Sendable {
     /// log exposure. A RAW only.
     public var filmAmount: Double
     public var filmSpread: Double
+    /// Halation (`Film.halation`): the share of the red layer's exposure around a pixel that comes back into it
+    /// (0 none), read from the density map, which then holds the red layer's exposure blurred over `developerReach`.
+    public var halation: Double = 0
     /// Black and white (`Monochrome`): the film's exposure over the colour cube (`Spectral.monoTable`:
     /// `Spectral.grid`³ values, red fastest); empty in colour.
     public var monoTable: [Float]
+    /// The stock the edit's black and white names, when its model was given (`init`'s `stock`): its sensitivity
+    /// made `monoTable`. Nil for a film type, and for a stock that wasn't given.
+    public var stock: StockModel?
+    /// The stock's curve, from a RAW in black and white: on the film's exposure after the grain. A developed file's
+    /// tones were already set by whatever wrote it.
+    public var stockCurve: StockCurve?
     /// The developer's adjacency and its reach (a share of the frame's long edge: the density map's blur), its
     /// contrast factor above the speed point (`Developer.gamma`) and its compensation.
     public var developerAdjacency: Double = 0
@@ -73,6 +93,9 @@ public struct DevelopParameters: Sendable {
     public var grainStops: Double = 0
     public var grainSize: Double = 0
     public var grainStain: Double = 0
+    /// A grain of its own in each dye layer (`Grain.layered`): only where colour film is rendered from a RAW, as black
+    /// and white has one emulsion and a developed file is a print.
+    public var grainLayers = false
     /// The alternative process black and white is printed as; nil is a silver gelatin print.
     public var process: ProcessTones?
     public var saturation: Double
@@ -80,6 +103,9 @@ public struct DevelopParameters: Sendable {
     /// The mixer's bands: hue (radians), chroma factor less one, lightness.
     public var mixer: [RGB]
     public var mixerOn: Bool
+    /// Where the bands act (the server's `Mixer::scene`): a RAW's on the scene's light, before the tone curve; false,
+    /// in OKLab after the tones, as a developed file's always and an older edit's RAW.
+    public var mixerScene: Bool
     /// The grading wheels' (a, b, lightness) shifts, shadows, midtones, highlights, global; their split.
     public var grade: [RGB]
     public var gradeOn: Bool
@@ -87,6 +113,8 @@ public struct DevelopParameters: Sendable {
     public var gradeExponent: Double
     /// The brightest the output may be, relative to SDR white: 1 for SDR, more on an HDR screen.
     public var headroom: Double
+    /// A film negative's base and 1/γ (`Negative.uniform`); all zero for a positive.
+    public var negative = SIMD4<Double>(repeating: 0)
     public var toDisplay: Matrix3
     public var fromDisplay: Matrix3
 
@@ -94,19 +122,29 @@ public struct DevelopParameters: Sendable {
     ///   - asShot: the white the decoder made neutral (CIRAWFilter's neutral chromaticity; D65 for other files).
     ///   - headroom: the brightest the output may be, relative to SDR white.
     ///   - isRAW: whether the source is scene-referred (a RAW through CIRAWFilter with its look off).
-    public init(_ r: EditRecipe, asShot: Chromaticity, headroom: Double, isRAW: Bool) {
+    ///   - stock: the model of the stock the edit's black and white names (`Monochrome.stock`), from its file
+    ///     (`StockLibrary.model`); one of another id is not used. Without it, a stock renders as panchromatic film
+    ///     with no curve of its own, as Tonalité packs a stock it lacks.
+    public init(_ r: EditRecipe, asShot: Chromaticity, headroom: Double, isRAW: Bool, stock: StockModel? = nil) {
         self.isRAW = isRAW
         let target = r.whiteBalance?.chromaticity ?? asShot
         whiteBalance = ChromaticAdaptation.rebalance(in: .rec2020, asShot: asShot, target: target)
+        if let pr = r.primaries, !pr.isZero { primaries = pr.matrix }
         gain = exp2(clamp(r.exposure, -5, 5))
         lightH = clamp(r.highlights, -100, 100) / 100 * Tone.lightSlopeRange
         lightS = clamp(r.shadows, -100, 100) / 100 * Tone.lightSlopeRange
         lightK = max(clamp(r.contrast, -70, 100) / 100 * Tone.lightContrastGain, -0.9)
         regional = Tone.regional(highlights: r.highlights)
+        texture = clamp(r.presence?.texture ?? 0, -100, 100) / 100
+        clarity = clamp(r.presence?.clarity ?? 0, -100, 100) / 100
+        dehaze = clamp(r.presence?.dehaze ?? 0, -100, 100) / 100
 
         self.headroom = max(1, headroom)
-        black = Tone.cameraBlackEV - clamp(r.blacks, -100, 100) / 100 * 3
-        white = Tone.cameraWhiteEV - clamp(r.whites, -100, 100) / 100 * 2
+        negative = r.negative?.uniform ?? SIMD4(repeating: 0)
+        // A RAW's points in stops, unclamped as the server keeps `black_ev` and `white_ev`: a mask layer's Whites and
+        // Blacks add to the global ones past ±100 (`layer_edit`); a developed file's levels stay within ±1.
+        black = Tone.cameraBlackEV - r.blacks / 100 * 3
+        white = Tone.cameraWhiteEV - r.whites / 100 * 2
         toeK = Tone.contrastScale
         toePivot = Tone.pivot(black: black, white: white, k: toeK)
         headroomStops = Tone.headroomStops + log2(self.headroom)
@@ -119,20 +157,40 @@ public struct DevelopParameters: Sendable {
         perChannel = isRAW ? clamp(r.perChannel, 0, 100) / 100 : 0
         toWhite = isRAW ? clamp(r.toWhite, 0, 100) / 100 : 0
         gamutMap = isRAW ? clamp(r.gamutMap, 0, 100) / 100 : 0
-        // Black and white: a film type by its id; a stock this version doesn't have as panchromatic; a filter or
-        // light it doesn't know leaves the photo in colour, as Tonalité does.
+        // Black and white: a film type by its id; a stock by its file's sensitivity; a stock that wasn't given as
+        // panchromatic; a filter or light it doesn't know leaves the photo in colour, as Tonalité does.
+        let stock = stock.flatMap { s in r.monochrome?.stock == s.id ? s : nil }
+        self.stock = stock
         monoTable = r.monochrome.flatMap { m in
             let temperature = m.light == "white-balance" ? (r.whiteBalance ?? WhiteBalance(asShot)).temperature : 6504
+            if let s = stock, s.sensitivity.count == Spectral.samples {
+                return Spectral.monoTable(
+                    stock: s.id, sensitivity: s.sensitivity, filter: m.filter, light: m.light, temperature: temperature)
+            }
             let film = Spectral.filmSensitivity(m.film) != nil ? m.film : "panchromatic"
             return Spectral.monoTable(film: film, filter: m.filter, light: m.light, temperature: temperature)
         } ?? []
         let mono = !monoTable.isEmpty
+        // A stock's print puts its fog just above paper black, half a stop under the floor its toe flattens the
+        // shadows into, as a printer chooses exposure and grade for a negative; Blacks still moves it from there. The
+        // steepness follows the narrower range, so the midtones keep the contrast they have without a stock.
+        if isRAW, mono, let curve = stock?.curve {
+            stockCurve = curve
+            let pointsBlack = black
+            black = min(pointsBlack - Tone.cameraBlackEV + curve.floor - 0.5, white - 1)
+            toeK *= (white - black) / (white - pointsBlack)
+            toePivot = Tone.pivot(black: black, white: white, k: toeK)
+        }
         // Film rendering gives way to black and white, and to a developed file.
         filmAmount = isRAW && !mono ? r.film.map { clamp($0.amount, 0, 100) / 100 } ?? 0 : 0
         filmSpread = isRAW && !mono ? r.film.map { clamp($0.interlayer, 0, 100) / 100 * Film.interlayerSpread } ?? 0 : 0
+        halation = isRAW && !mono ? r.film.map { clamp($0.halation, 0, 100) / 100 * Film.halationMax } ?? 0 : 0
+        // Halation's reach goes where the map's blur reads it: the developer's, which colour never uses.
+        if halation > 0 { developerReach = Film.halationMM * 1000 / Grain.frameMicrons }
         if let g = r.grain, g.amount > 0 {
             grainStops = min(g.amount, 100) / 100 * Grain.stops
             grainSize = g.microns / Grain.frameMicrons
+            grainLayers = isRAW && !mono && r.film != nil && g.layered
         }
         // Black and white's developer and development, and what they do to the grain.
         if mono, let m = r.monochrome {
@@ -152,6 +210,7 @@ public struct DevelopParameters: Sendable {
                 clamp($0.luminance, -100, 100) / 100 * 0.15)
         }
         mixerOn = !r.mixer.isZero
+        mixerScene = isRAW && r.mixerScene
         let g = r.grading
         grade = [g.shadows, g.midtones, g.highlights, g.global].map { w in
             let c = clamp(w.saturation, 0, 100) / 100 * 0.06
@@ -169,23 +228,62 @@ public struct DevelopParameters: Sendable {
     /// Whether the photo is rendered in black and white.
     public var mono: Bool { !monoTable.isEmpty }
 
+    /// Whether Texture or Clarity moves the picture.
+    public var localContrastOn: Bool { texture != 0 || clarity != 0 }
+    /// Whether the develop step reads the frame's local-contrast map (`LocalMap`): Texture, Clarity, or Highlights
+    /// below zero.
+    public var needsLocalMap: Bool { localContrastOn || regional > 0 }
+    /// Whether the develop step reads the frame's haze map (`HazeMap`).
+    public var needsHazeMap: Bool { dehaze != 0 }
+
     /// Whether the develop step reads the frame's density map (`DensityMap`): black and white with a developer that
-    /// has adjacency.
-    public var needsDensityMap: Bool { mono && developerAdjacency != 0 }
+    /// has adjacency, or colour film's halation.
+    public var needsDensityMap: Bool { mono ? developerAdjacency != 0 : halation > 0 }
 
     /// The display's white, encoded: where a developed file's shoulder lands.
     public var encodedTop: Double { headroom <= 1 ? 1 : Tone.encode(headroom) }
 }
 
 public enum Develop {
+    /// A film negative's inversion of the source (`Negative.invert`), from the uniform; a positive passes untouched.
+    public static func invert(_ c: RGB, _ n: SIMD4<Double>) -> RGB {
+        guard n.w > 0 else { return c }
+        func one(_ v: Double, _ b: Double) -> Double { max(pow(b / max(v, b * 1e-6), n.w) - 1, 0) * Negative.scale }
+        return RGB(one(c.x, n.x), one(c.y, n.y), one(c.z, n.z))
+    }
+
     /// One pixel: linear Rec. 2020 in (scene-referred for a RAW), linear Rec. 2020 out (display-referred, 0 to the
     /// headroom, within Display P3). `detail`: the pixel's detail against its surroundings (`LocalMap.detail`), 0
-    /// where there is no map. `place`: where the pixel is in the whole frame, for grain. `around`: the density map at
-    /// the pixel (`DensityMap.around`), for a developer's adjacency; without it, there is none.
+    /// where there is no map; `local`: both bands' models at the pixel (`LocalMap.model`), which Texture and Clarity
+    /// read, nil without a map; `haze`: the transmission's model at the pixel (`HazeMap.model`) and the airlight,
+    /// nil without a map. `place`: where the pixel is in the whole frame, for grain. `around`: the density map at the
+    /// pixel (`DensityMap.around`), for a developer's adjacency; without it, there is none. `masks`: what the mask
+    /// layers add at the pixel (`MaskParameters.mix`); nil is none.
     public static func apply(
-        _ input: RGB, _ p: DevelopParameters, detail: Double = 0, at place: FramePlace = .none, around: Double? = nil
+        _ input: RGB, _ global: DevelopParameters, detail: Double = 0, local: SIMD4<Double>? = nil,
+        haze: (model: SIMD2<Double>, air: RGB)? = nil, at place: FramePlace = .none, around: Double? = nil,
+        masks: MaskMix? = nil
     ) -> RGB {
-        var c = p.whiteBalance * input * p.gain
+        // A negative is inverted before anything else, as the web's develop reads its source.
+        let input = invert(input, global.negative)
+        // The layers move the white balance, the exposure, the tone map's points, the mixer's bands and the
+        // saturation where they are; grain stays on the global tone map, as the web's does.
+        let p = masks.map { $0.shape(global) } ?? global
+        // The user's curve, then each layer's own where its mask is.
+        func curves(_ v: Double) -> Double {
+            let e = Tone.sample(p.curve, v)
+            return masks?.curved(e) ?? e
+        }
+        var c = p.primaries * (p.whiteBalance * input) * p.gain
+        // Texture and Clarity, on the scene's light: a gain from the source's own detail, so exposure and white
+        // balance don't move the bands. Then Dehaze: the airlight scaled into this pixel's exposure, the transmission
+        // at this pixel's own luminance.
+        if p.localContrastOn, let local {
+            c = LocalMap.localContrast(input, c, model: local, texture: p.texture, clarity: p.clarity)
+        }
+        if p.dehaze != 0, let haze {
+            c = HazeMap.apply(c, air: haze.air * p.gain, t: HazeMap.transmission(input, model: haze.model), amount: p.dehaze)
+        }
         c = light(c, p, detail: detail)
         // Black and white: the film's exposure in place of the colour, before the tone map, as film is exposed; then
         // what the developer makes of it, its adjacency from the exposure around the pixel.
@@ -195,15 +293,30 @@ public enum Develop {
                 e, local: around ?? 0, adjacency: around == nil ? 0 : p.developerAdjacency, gamma: p.developerGamma,
                 compensation: p.developerCompensation))
         }
-        if p.isRAW, !p.mono, p.mixerOn || p.vibrance != 0 {
-            c = ColourSteps.sceneLook(c, p.mixer, bandsOn: p.mixerOn, vibrance: p.vibrance)
+        if p.isRAW, !p.mono, (p.mixerOn && p.mixerScene) || p.vibrance != 0 {
+            c = ColourSteps.sceneLook(c, p.mixer, bandsOn: p.mixerOn && p.mixerScene, vibrance: p.vibrance)
         }
+        // Halation, colour film's: the red layer's exposure around this place, from the map, as light before the
+        // grain.
+        if !p.mono, p.halation > 0, let around { c = halation(c, halo: around, share: p.halation) }
         // Grain, in the exposure the tone map is about to take, placed on the whole frame (none without one).
         if p.grainStops > 0, place.longEdge > 0 {
-            let n = GrainNoise.noise(SIMD2(place.x, place.y), size: p.grainSize * place.longEdge)
-            c = GrainNoise.apply(
-                c, n, stops: p.grainStops, stain: p.grainStain, black: p.black, white: p.white, developed: !p.isRAW)
+            let at = SIMD2(place.x, place.y), size = p.grainSize * place.longEdge
+            if p.grainLayers {
+                // Colour film's: a grain of its own in each dye layer.
+                let n = RGB(
+                    GrainNoise.noise(at, size: size, layer: 1), GrainNoise.noise(at, size: size, layer: 2),
+                    GrainNoise.noise(at, size: size, layer: 3))
+                c = GrainNoise.applyLayers(
+                    c, n, stops: p.grainStops, stain: p.grainStain, black: global.black, white: global.white)
+            } else {
+                c = GrainNoise.apply(
+                    c, GrainNoise.noise(at, size: size), stops: p.grainStops, stain: p.grainStain, black: global.black,
+                    white: global.white, developed: !p.isRAW)
+            }
         }
+        // A stock's curve: the shadows, grain and all, bent into its fog, the highlights over its shoulder.
+        if let curve = p.stockCurve { c = RGB(repeating: curve.print(c.x)) }
         var e: Double
         if p.isRAW {
             c = ColourSteps.gamutCompress(c)
@@ -212,7 +325,7 @@ public enum Develop {
         } else {
             e = displayCurve(c, p)
         }
-        e = Tone.sample(p.curve, e)
+        e = curves(e)
         let before = c
         c = toneApply(c, e, developed: !p.isRAW)
         if p.perChannel > 0 {
@@ -221,34 +334,41 @@ public enum Develop {
                 log2(max(before.x, lowest) / 0.18), log2(max(before.y, lowest) / 0.18),
                 log2(max(before.z, lowest) / 0.18))
             let o = RGB(
-                Tone.decode(Tone.sample(p.curve, rawCurve(x.x, p))),
-                Tone.decode(Tone.sample(p.curve, rawCurve(x.y, p))),
-                Tone.decode(Tone.sample(p.curve, rawCurve(x.z, p))))
+                Tone.decode(curves(rawCurve(x.x, p))), Tone.decode(curves(rawCurve(x.y, p))),
+                Tone.decode(curves(rawCurve(x.z, p))))
             c = mix(c, ColourSteps.hueHold(before, o), p.perChannel)
         }
         c = ColourSteps.toWhite(c, p.toWhite)
-        if p.filmAmount > 0 { c = mix(c, film(before, p), p.filmAmount) }
+        if p.filmAmount > 0 { c = mix(c, film(before, p, curves: curves), p.filmAmount) }
+        if let masks, masks.contrast != 0 { c = MaskMix.contrast(c, masks.contrast, headroom: p.headroom) }
         c = ColourSteps.saturate(c, p.saturation)
-        if !p.isRAW, p.mixerOn { c = ColourSteps.mixerOKLab(c, p.mixer) }
+        if !p.mixerScene, p.mixerOn { c = ColourSteps.mixerOKLab(c, p.mixer) }
         if !p.isRAW, p.vibrance != 0 { c = ColourSteps.sceneLook(c, p.mixer, bandsOn: false, vibrance: p.vibrance) }
         if p.gradeOn { c = ColourSteps.grade(c, p.grade, mid: p.gradeMid, exponent: p.gradeExponent) }
+        if let masks { c = MaskMix.uniformity(c, masks.pulls) }
         if let process = p.process { c = process.apply(c) }
         return output(c, p)
     }
 
+    /// Halation (Tonalité's `film_halation`, shaders/develop/film.wgsl): the red layer's exposure around this place
+    /// (`halo`, blurred over the base's reflection) back into the red layer and a little of the green at `share` of
+    /// it. Normalised so a flat field is left as it was, as a print's colour correction takes out the cast a uniform
+    /// reflection gives: what is left is the glow beside bright things.
+    public static func halation(_ c: RGB, halo: Double, share: Double) -> RGB {
+        let into = RGB(1, Film.halationGreen, 0) * share
+        return (c + into * halo) / (RGB(repeating: 1) + into)
+    }
+
     /// Film rendering (Tonalité's `film_curve_in`, shaders/develop/film.wgsl): each channel through the base curve
-    /// and the user's curve on its own, after interlayer effects spread the channels apart in log exposure. `c` is
+    /// and the curves (`curves`: the user's, then the mask layers') on its own, after interlayer effects spread the channels apart in log exposure. `c` is
     /// the light the tone curve takes.
-    static func film(_ c: RGB, _ p: DevelopParameters) -> RGB {
+    static func film(_ c: RGB, _ p: DevelopParameters, curves: (Double) -> Double) -> RGB {
         // A channel at zero has no log: hold it four stops under the black point, where the curve is flat anyway.
         let lowest = 0.18 * exp2(p.black - 4)
         let x = RGB(log2(max(c.x, lowest) / 0.18), log2(max(c.y, lowest) / 0.18), log2(max(c.z, lowest) / 0.18))
         let mean = (x.x + x.y + x.z) / 3
         let s = x + (x - RGB(repeating: mean)) * p.filmSpread
-        return RGB(
-            Tone.decode(Tone.sample(p.curve, rawCurve(s.x, p))),
-            Tone.decode(Tone.sample(p.curve, rawCurve(s.y, p))),
-            Tone.decode(Tone.sample(p.curve, rawCurve(s.z, p))))
+        return RGB(Tone.decode(curves(rawCurve(s.x, p))), Tone.decode(curves(rawCurve(s.y, p))), Tone.decode(curves(rawCurve(s.z, p))))
     }
 
     /// The light stage: a new luminance, the colour's ratios kept. Highlights' ramp is read at the pixel's level

@@ -2,7 +2,8 @@
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
 // The owner's notes from the iPhone, 2026-12-08, each as the owner met it: a swipe over the controls scrolls them;
 // fine mode ends when something else is touched; the tone pad's numbers take typing and the pad has a fine mode; View
-// splits the edit against another version and shows the camera's rendering beside it; History is a tree; Home opens
+// splits the edit against another version and shows the camera's rendering beside it (and, 2026-12-16, marks what is
+// in focus); History is a tree; Home opens
 // from Photos and from Files; the left hand puts the tools on the left on its side; colour film is in Effects; and
 // (2026-12-09) upright, the tool strip's row sits against the hand's edge; (2026-12-10) a curve point double-tapped
 // is removed without a crash, and the keyboard moves neither the photo nor the strip but lifts the field typed in.
@@ -35,6 +36,7 @@ final class OwnerNotes: XCTestCase {
     @MainActor
     private func show(_ group: String, in app: XCUIApplication) {
         let button = app.buttons["group.\(group)"]
+        XCTAssertTrue(app.reachGroup(button), "\(group) could not be scrolled into the strip")
         if !button.isSelected { button.tap() }
     }
 
@@ -152,6 +154,73 @@ final class OwnerNotes: XCTestCase {
         shot("camera's rendering")
     }
 
+    /// View's focus peaking (2026-12-16, from the web's View): on, the focus measured from the file at full resolution
+    /// and marked over the photo; tapped again, off; on again without measuring anew. Then, where Vision gives this
+    /// photo a subject, Subject beside it: peaking on the subject alone, on and off.
+    @MainActor
+    func testFocusPeaking() throws {
+        let app = try open()
+        XCTAssertTrue(app.descendants(matching: .any)["photo"].waitForExistence(timeout: 5))
+        app.buttons["View"].tap()
+        let peaking = app.buttons["view.peaking"]
+        XCTAssertTrue(peaking.waitForExistence(timeout: 3), "View has no focus peaking")
+        XCTAssertFalse(peaking.isSelected, "peaking starts off")
+        peaking.tap()
+        XCTAssertTrue(peaking.isSelected, "a tap turns peaking on")
+        // The measure reads the whole file, a tile at a time: a large RAW takes a while on a simulator.
+        let measuring = app.staticTexts["view.peaking.measuring"]
+        let deadline = Date().addingTimeInterval(180)
+        while Date() < deadline, measuring.exists { RunLoop.current.run(until: Date().addingTimeInterval(0.5)) }
+        XCTAssertFalse(measuring.exists, "the focus was not measured in three minutes")
+        XCTAssertFalse(app.buttons["view.peaking.subject"].exists, "Subject waits for the subject's mask")
+        closeSheet(app)
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        shot("focus peaking")
+        app.buttons["View"].tap()
+        XCTAssertTrue(peaking.waitForExistence(timeout: 3))
+        XCTAssertTrue(peaking.isSelected, "peaking stays on while the sheet is away")
+        peaking.tap()
+        XCTAssertFalse(peaking.isSelected, "the same chip tapped again turns peaking off")
+        peaking.tap()
+        XCTAssertTrue(peaking.isSelected)
+        XCTAssertFalse(measuring.exists, "the photo's focus is measured once")
+        peaking.tap()
+        closeSheet(app)
+        shot("focus peaking, off")
+
+        // The subject's mask, where Vision makes one on this simulator for this photo.
+        show("masks", in: app)
+        let ask = app.buttons["mask.models"]
+        guard ask.waitForExistence(timeout: 5) else { return }
+        ask.tap()
+        let subject = app.buttons["mask.add.subject"], retry = app.buttons["mask.models.retry"]
+        let made = Date().addingTimeInterval(60)
+        while Date() < made, !subject.exists, !retry.exists { RunLoop.current.run(until: Date().addingTimeInterval(0.5)) }
+        guard subject.exists else {
+            XCTContext.runActivity(named: "No subject's mask for this photo on this simulator: Subject not walked") { _ in }
+            return
+        }
+        closeSheet(app)
+        app.buttons["View"].tap()
+        XCTAssertTrue(peaking.waitForExistence(timeout: 3))
+        let onSubject = app.buttons["view.peaking.subject"]
+        XCTAssertFalse(onSubject.exists, "Subject is offered with peaking on")
+        peaking.tap()
+        XCTAssertTrue(onSubject.waitForExistence(timeout: 3), "with the subject's mask made, peaking offers Subject")
+        onSubject.tap()
+        XCTAssertTrue(onSubject.isSelected)
+        closeSheet(app)
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        shot("focus peaking, on the subject")
+        app.buttons["View"].tap()
+        XCTAssertTrue(onSubject.waitForExistence(timeout: 3))
+        onSubject.tap()
+        XCTAssertFalse(onSubject.isSelected, "Subject tapped again is off")
+        peaking.tap()
+        XCTAssertFalse(peaking.isSelected)
+        closeSheet(app)
+    }
+
     /// "Long press on the photo does not bring back the as shot view": a three-second hold, on an edit far from as
     /// shot. XCUITest can't look during a press: the screen recording in the test's results shows it.
     @MainActor
@@ -167,7 +236,7 @@ final class OwnerNotes: XCTestCase {
         XCTAssertTrue(app.buttons["group.light"].exists, "a hold is not a tap: the tools stay")
     }
 
-    /// "The film arithmetic needs to be implemented": Effects → Film, Colour film on a RAW, its two sliders.
+    /// "The film arithmetic needs to be implemented": Effects → Film, Colour film on a RAW, its sliders.
     @MainActor
     func testColourFilm() throws {
         let app = try open(raw: true)
@@ -180,6 +249,15 @@ final class OwnerNotes: XCTestCase {
         XCTAssertTrue(amount.waitForExistence(timeout: 3), "Colour film's amount")
         XCTAssertEqual(amount.value as? String, "100 %")
         XCTAssertTrue(app.descendants(matching: .any)["slider.Interlayer effects"].exists)
+        // Halation (2026-12-16): none at first, a glow once moved.
+        let halation = app.descendants(matching: .any)["slider.Halation"].firstMatch
+        XCTAssertTrue(halation.exists, "no Halation in Colour film")
+        XCTAssertEqual(halation.value as? String, "0")
+        if halation.isHittable {
+            let track = halation.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.75))
+            track.press(forDuration: 0.02, thenDragTo: track.withOffset(CGVector(dx: halation.frame.width * 0.5, dy: 0)))
+            XCTAssertNotEqual(halation.value as? String, "0", "Halation didn't move")
+        }
         RunLoop.current.run(until: Date().addingTimeInterval(3))
         shot("colour film")
         app.buttons["look.colour"].tap()
@@ -239,6 +317,7 @@ final class OwnerNotes: XCTestCase {
         nudge("slider.Exposure")
         nudge("slider.Contrast")
         show("history", in: app)
+        app.buttons["history.more"].tap()
         app.buttons["Back to original"].tap()
         show("light", in: app)
         nudge("slider.Shadows")
@@ -247,12 +326,15 @@ final class OwnerNotes: XCTestCase {
         shot("history, two branches")
     }
 
-    /// "The Open a photo button should really be two buttons": the library, and Files.
+    /// "The Open a photo button should really be two buttons": the library, and Files (on Home's Photos page since
+    /// 13 December).
     @MainActor
     func testHomeOpensFromPhotosAndFiles() throws {
         let app = XCUIApplication()
         app.launch()
-        XCTAssertTrue(app.buttons["open.photos"].waitForExistence(timeout: 30))
+        XCTAssertTrue(app.buttons["home.photos"].waitForExistence(timeout: 30))
+        app.buttons["home.photos"].tap()
+        XCTAssertTrue(app.buttons["open.photos"].waitForExistence(timeout: 10))
         let files = app.buttons["open.files"]
         XCTAssertTrue(files.exists)
         XCTAssertLessThan(app.buttons["open.photos"].frame.minX, files.frame.minX, "side by side")
@@ -308,11 +390,16 @@ final class OwnerNotes: XCTestCase {
             }
         }
         let app2 = try open()
-        // Upright, the tool strip's row sits against the left edge.
-        XCTAssertTrue(app2.buttons["group.rendering"].waitForExistence(timeout: 10))
-        XCTAssertLessThan(app2.buttons["group.rendering"].frame.minX, 1, "left-handed, the row starts at the left edge")
-        XCTAssertLessThan(
-            app2.buttons["group.history"].frame.maxX, app2.windows.firstMatch.frame.maxX - 40, "and leaves the right")
+        // Upright, the tool strip's row sits against the left edge: a row that fits leaves the right, a longer one
+        // (eight groups are wider than a phone held upright) scrolls from its first group.
+        let first = app2.buttons["group.\(ToolGroups.first)"]
+        XCTAssertTrue(first.waitForExistence(timeout: 10))
+        XCTAssertLessThan(first.frame.minX, 1, "left-handed, the row starts at the left edge")
+        let last = app2.buttons["group.\(ToolGroups.last)"]
+        let width = app2.windows.firstMatch.frame.maxX
+        if last.frame.maxX - first.frame.minX < width {
+            XCTAssertLessThan(last.frame.maxX, width - 40, "and leaves the right")
+        }
         shot("left-handed, upright")
         XCUIDevice.shared.orientation = .landscapeLeft
         RunLoop.current.run(until: Date().addingTimeInterval(2))

@@ -1,0 +1,453 @@
+// SPDX-License-Identifier: Apache-2.0
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+// The Masks tool (tonality-editor, web/src/lib/ui/MasksPanel.svelte): layers, each a mask (painted with the brush,
+// drawn as a gradient or picked by colour, or made by a model: web/src/lib/modules/masks/Notice.svelte) and the
+// light and colour it adds where it is. Not here yet, from the web: the masks only the server's models make (face and
+// body skin, clothes, any camera's sky; depth is the photo's own map), a colour range kept to skin and Refine edges
+// (docs/PORT.md).
+
+import Develop
+import SwiftUI
+
+struct MasksPanel: View {
+    let model: EditorModel
+
+    private static let temperatureTrack = [Color(hex: 0x5F7FB6), Color(hex: 0x9AA0A6), Color(hex: 0xC9A15F)]
+    private static let tintTrack = [Color(hex: 0x6F9F6F), Color(hex: 0x9AA0A6), Color(hex: 0xB07AA6)]
+    private static let hueTrack = stride(from: 0.0, through: 360, by: 60).map { Color(oklch: 0.7, 0.13, $0) }
+
+    /// "Brush", "Not Brush", and a number after the first when a kind is used twice (the web's `label`: gradients
+    /// count as one kind, linear or radial).
+    static func label(_ masks: [MaskLayer], _ i: Int) -> String {
+        let m = masks[i]
+        let same = masks[..<i].filter { $0.mask == m.mask }.count
+        return (m.invert ? "Not " : "") + m.kindLabel + (same > 0 ? " \(same + 1)" : "")
+    }
+
+    var body: some View {
+        let masks = model.recipe.masks
+        VStack(alignment: .leading, spacing: 0) {
+            if !masks.isEmpty {
+                Wrap {
+                    ForEach(masks.indices, id: \.self) { i in
+                        let on = model.maskSelected == i
+                        Button(Self.label(masks, i)) { model.maskSelected = on ? nil : i }
+                            .chip(pressed: on)
+                            .accessibilityAddTraits(on ? .isSelected : [])
+                            .accessibilityIdentifier("mask.\(i)")
+                    }
+                }
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("Mask layers")
+                .padding(.vertical, 6)
+            }
+            if masks.count < MaskLayer.maxLayers {
+                Wrap {
+                    Text("Add").font(.subheadline).foregroundStyle(Color.fg2)
+                    ForEach(MaskLayer.NewKind.allCases, id: \.self) { kind in
+                        Button(kind.label) { model.addMask(kind) }
+                            .chip()
+                            .accessibilityLabel("Add \(kind.label.lowercased())")
+                            .accessibilityIdentifier("mask.add.\(kind.rawValue)")
+                    }
+                    ForEach(model.modelMaskNames, id: \.self) { name in
+                        let label = MaskLayer(mask: name).kindLabel
+                        Button(label) { model.addModelMask(name) }
+                            .chip()
+                            .accessibilityLabel("Add \(label.lowercased())")
+                            .accessibilityIdentifier("mask.add.\(name)")
+                    }
+                }
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("Add a mask")
+                .padding(.vertical, 6)
+            }
+            ModelMaskNotice(model: model)
+            if masks.isEmpty {
+                Caption(text: "A mask chooses where an adjustment goes: painted with the brush, drawn as a gradient, or picked by colour. Each layer has its own light and colour, added to the edit's where its mask is.")
+                    .padding(.top, 2)
+            }
+            if let i = model.maskSelected, masks.indices.contains(i) {
+                LayerControls(model: model, i: i, layer: masks[i], name: Self.label(masks, i))
+            }
+        }
+    }
+
+    /// Under Add (the web's masks module Notice): the button that asks for the photo's model masks, then that they
+    /// are being made, then which made what, or why they couldn't be.
+    private struct ModelMaskNotice: View {
+        let model: EditorModel
+        /// The web's order, and its words for each mask.
+        private static let words = [
+            "subject": "subject", "skin": "skin", "face-skin": "face", "body-skin": "body", "hair": "hair",
+            "clothes": "clothes", "depth": "depth", "sky": "sky",
+        ]
+
+        var body: some View {
+            VStack(alignment: .leading, spacing: 4) {
+                switch model.modelMaskState {
+                case .notAsked:
+                    Button("ML-assisted masks") { model.askModelMasks() }
+                        .chip()
+                        .accessibilityIdentifier("mask.models")
+                    Caption(text: model.isServerPhoto
+                        ? "Your server finds the subject, sky, skin, hair and clothes in this photo with its models, as its editor does. Brush, gradients and colour ranges don't need them."
+                        : "Finds the subject in this photo with Apple's Vision, and the sky, skin and hair the iPhone marked when it took it. Brush, gradients and colour ranges don't need them.")
+                case .making:
+                    Caption(text: model.isServerPhoto
+                        ? "Your server is finding the subject, sky, skin, hair and clothes in this photo…"
+                        : "Finding the subject, sky, skin and hair in this photo…")
+                case .failed(let why):
+                    Text("The masks couldn't be made: \(why)").font(.footnote).foregroundStyle(Color.danger)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button("Try again") { model.askModelMasks() }
+                        .chip()
+                        .accessibilityIdentifier("mask.models.retry")
+                case .made(let names, let madeBy):
+                    let credits = Self.credits(names: names, madeBy: madeBy)
+                    if credits.isEmpty {
+                        Caption(text: "No subject, sky, skin, hair or clothes found in this photo.")
+                    }
+                    ForEach(credits, id: \.model) { c in
+                        (Text(c.model).foregroundStyle(Color.fg) + Text(": \(c.masks)").foregroundStyle(Color.fg2))
+                            .font(.footnote)
+                    }
+                }
+                if case .read(let source) = model.depthState {
+                    Caption(text: source == "lidar" ? "Depth from the LiDAR scanner." : "Depth from the Portrait.")
+                }
+            }
+            .padding(.bottom, 6)
+        }
+
+        /// Each maker with the masks it made, in the web's order: "Apple's Vision: subject".
+        static func credits(names: [String], madeBy: [String: String]) -> [(model: String, masks: String)] {
+            var out: [(model: String, masks: [String])] = []
+            for name in MaskLayer.modelNames where names.contains(name) {
+                guard let maker = madeBy[name] else { continue }
+                let word = words[name] ?? name
+                if let i = out.firstIndex(where: { $0.model == maker }) { out[i].masks.append(word) } else { out.append((maker, [word])) }
+            }
+            return out.map { ($0.model, $0.masks.joined(separator: ", ")) }
+        }
+    }
+
+    /// The selected layer's controls.
+    private struct LayerControls: View {
+        let model: EditorModel
+        let i: Int
+        let layer: MaskLayer
+        let name: String
+        @State private var band = 1
+        @State private var mixerOpen = false
+        @State private var curveOpen = false
+
+        /// A binding onto one of the layer's numbers.
+        private func value(_ path: WritableKeyPath<MaskLayer, Double>) -> Binding<Double> {
+            Binding(get: { layer[keyPath: path] }, set: { v in model.setMask(i) { $0[keyPath: path] = v } })
+        }
+
+        var body: some View {
+            HStack(spacing: 6) {
+                Text(name).font(.subheadline.weight(.medium)).foregroundStyle(Color.fg).lineLimit(1)
+                Spacer(minLength: 4)
+                Button("Show") { model.maskShown.toggle() }
+                    .chip(pressed: model.maskShown)
+                    .accessibilityAddTraits(model.maskShown ? .isSelected : [])
+                    .accessibilityLabel("Show mask")
+                    .accessibilityIdentifier("mask.show")
+                Button("Invert") {
+                    model.setMask(i) { $0.invert.toggle() }
+                    model.commit()
+                }
+                .chip(pressed: layer.invert)
+                .accessibilityAddTraits(layer.invert ? .isSelected : [])
+                .accessibilityIdentifier("mask.invert")
+                Button { model.removeMask(i) } label: { Image(systemName: "xmark").font(.footnote.weight(.medium)) }
+                    .chip()
+                    .accessibilityLabel("Remove \(name)")
+                    .accessibilityIdentifier("mask.remove")
+            }
+            .padding(.vertical, 6)
+            ToneSlider(
+                label: "Amount", accessibilityName: "Mask amount", value: value(\.amount), range: 0...100,
+                defaultValue: 100, format: { "\(Int($0.rounded())) %" }, term: "masks", onCommit: model.commit)
+            edge
+            if let g = layer.gradient, layer.mask == MaskLayer.gradientKind { shape(g) }
+            if layer.mask == MaskLayer.colorKind { colours(layer.color ?? ColorRange()) }
+            if layer.mask == "depth" { distance }
+            brush
+            SectionLabel(text: "Light")
+            ToneSlider(
+                label: "Exposure", accessibilityName: "Mask exposure", value: value(\.exposure), range: -4...4, step: 0.01,
+                bipolar: true, format: { signed($0, decimals: 2) + " EV" }, onCommit: model.commit)
+            ToneSlider(
+                label: "Contrast", accessibilityName: "Mask contrast", value: value(\.contrast), range: -100...100,
+                bipolar: true, format: { signed($0, decimals: 0) }, onCommit: model.commit)
+            ToneSlider(
+                label: "Highlights", accessibilityName: "Mask highlights", value: value(\.highlights), range: -100...100,
+                bipolar: true, format: { signed($0, decimals: 0) }, onCommit: model.commit)
+            ToneSlider(
+                label: "Shadows", accessibilityName: "Mask shadows", value: value(\.shadows), range: -100...100,
+                bipolar: true, format: { signed($0, decimals: 0) }, onCommit: model.commit)
+            ToneSlider(
+                label: "Whites", accessibilityName: "Mask whites", value: value(\.whites), range: -100...100,
+                bipolar: true, format: { signed($0, decimals: 0) }, onCommit: model.commit)
+            ToneSlider(
+                label: "Blacks", accessibilityName: "Mask blacks", value: value(\.blacks), range: -100...100,
+                bipolar: true, format: { signed($0, decimals: 0) }, onCommit: model.commit)
+            SectionLabel(text: "Colour")
+            ToneSlider(
+                label: "Temperature", accessibilityName: "Mask temperature", value: value(\.temperature), range: -100...100,
+                bipolar: true, gradient: MasksPanel.temperatureTrack, format: { signed($0, decimals: 0) }, onCommit: model.commit)
+            ToneSlider(
+                label: "Tint", accessibilityName: "Mask tint", value: value(\.tint), range: -100...100,
+                bipolar: true, gradient: MasksPanel.tintTrack, format: { signed($0, decimals: 0) }, onCommit: model.commit)
+            ToneSlider(
+                label: "Saturation", accessibilityName: "Mask saturation", value: value(\.saturation), range: -100...100,
+                bipolar: true, format: { signed($0, decimals: 0) }, onCommit: model.commit)
+            DisclosureGroup(isExpanded: $mixerOpen) {
+                BandSwatches(selected: $band) { !layer.mixer.bands[$0].isZero }
+                let bandName = MixerBands.names[band]
+                ForEach([("hue", \MixerBand.hue), ("saturation", \MixerBand.saturation), ("luminance", \MixerBand.luminance)], id: \.0) { word, field in
+                    ToneSlider(
+                        label: LocalizedStringKey("\(bandName) \(word)"), accessibilityName: "Mask \(bandName) \(word)",
+                        value: value((\MaskLayer.mixer.bands[band]).appending(path: field)), range: -100...100,
+                        bipolar: true, format: { signed($0, decimals: 0) }, onCommit: model.commit)
+                }
+                .id(band)
+            } label: {
+                Text(layer.mixer.isZero ? "Colour mixer" : "Colour mixer · edited").font(.footnote).foregroundStyle(Color.fg2)
+            }
+            .accessibilityIdentifier("mask.mixer")
+            DisclosureGroup(isExpanded: $curveOpen) {
+                CurveEditor(
+                    points: Binding(
+                        get: { layer.curve.isEmpty ? CurvePoint.identity : layer.curve },
+                        set: { pts in model.setMask(i) { $0.curve = pts == CurvePoint.identity ? [] : pts } }),
+                    onCommit: model.commit)
+                    .frame(maxWidth: 320)
+                    .frame(maxWidth: .infinity)
+                HStack {
+                    Spacer()
+                    Button("Reset curve") {
+                        model.setMask(i) { $0.curve = [] }
+                        model.commit()
+                    }
+                    .controlButton(.quiet)
+                    .disabled(!layer.hasCurve)
+                }
+            } label: {
+                Text(layer.hasCurve ? "Curve · edited" : "Curve").font(.footnote).foregroundStyle(Color.fg2)
+            }
+            .accessibilityIdentifier("mask.curve")
+            SectionLabel(text: "Detail")
+            Caption(text: "Added to the Detail section's settings where this mask is; seen in the 1:1 loupe and in exports.")
+            ToneSlider(
+                label: "Sharpness", accessibilityName: "Mask sharpness", value: value(\.sharpness), range: -100...100,
+                bipolar: true, format: { signed($0, decimals: 0) }, onCommit: model.commit)
+            ToneSlider(
+                label: "Noise reduction", accessibilityName: "Mask noise reduction", value: value(\.noise), range: -100...100,
+                bipolar: true, format: { signed($0, decimals: 0) }, onCommit: model.commit)
+        }
+
+        /// Change the layer's edge (the web's `setEdge`): an edge of no width is none; moving any control first gives
+        /// it a width.
+        private func setEdge(_ change: @escaping (inout MaskEdge, Double) -> Void) -> (Double) -> Void {
+            { v in
+                model.setMask(i) {
+                    var next = $0.edge ?? MaskEdge(width: 0, feather: 100, shift: 0)
+                    if next.width == 0 { next.width = 20 }
+                    change(&next, v)
+                    $0.edge = next.width > 0 ? next : nil
+                }
+            }
+        }
+
+        @ViewBuilder private var edge: some View {
+            SectionLabel(text: "Edge")
+            ToneSlider(
+                label: "Edge width", accessibilityName: "Mask edge width",
+                value: Binding(get: { layer.edge?.width ?? 0 }, set: setEdge { $0.width = $1 }),
+                range: 0...100, defaultValue: 0, format: { "\(Int($0.rounded()))" }, onCommit: model.commit)
+            if let e = layer.edge {
+                ToneSlider(
+                    label: "Feather", accessibilityName: "Mask edge feather",
+                    value: Binding(get: { e.feather }, set: setEdge { $0.feather = $1 }),
+                    range: 0...100, defaultValue: 100, format: { "\(Int($0.rounded())) %" }, onCommit: model.commit)
+                ToneSlider(
+                    label: "Shift", accessibilityName: "Mask edge shift",
+                    value: Binding(get: { e.shift }, set: setEdge { $0.shift = $1 }),
+                    range: -100...100, bipolar: true,
+                    format: { v in
+                        let n = Int(abs(v).rounded())
+                        return n == 0 ? "0" : v < 0 ? "\(n) in" : "\(n) out"
+                    },
+                    onCommit: model.commit)
+                Caption(text: "Width is how far the edge reaches; Feather how soft it is across that width; Shift moves it inward or outward.")
+                    .padding(.top, 4)
+            }
+        }
+
+        /// A depth layer's band of distance (the web's masks module LayerControls.svelte): Near edge, Far edge and
+        /// Feather. No band is the map as it is, nearness all through.
+        @ViewBuilder private var distance: some View {
+            let r = layer.range ?? MaskRange(from: 0, to: 100, feather: 0)
+            let set = { (change: @escaping (inout MaskRange, Double) -> Void) in
+                { (v: Double) in model.setMask(i) { var next = $0.range ?? r; change(&next, v); $0.range = next } }
+            }
+            SectionLabel(text: "Distance")
+            Caption(text: "0 is the farthest part of the photo, 100 the nearest. Show the mask to see the band.")
+            ToneSlider(
+                label: "Near edge", accessibilityName: "Depth near edge", value: Binding(get: { r.to }, set: set { $0.to = $1 }),
+                range: 0...100, defaultValue: 100, format: { "\(Int($0.rounded()))" }, onCommit: model.commit)
+            ToneSlider(
+                label: "Far edge", accessibilityName: "Depth far edge", value: Binding(get: { r.from }, set: set { $0.from = $1 }),
+                range: 0...100, defaultValue: 50, format: { "\(Int($0.rounded()))" }, onCommit: model.commit)
+            ToneSlider(
+                label: "Feather", accessibilityName: "Depth feather", value: Binding(get: { r.feather }, set: set { $0.feather = $1 }),
+                range: 0...50, defaultValue: 15, format: { "\(Int($0.rounded()))" }, onCommit: model.commit)
+        }
+
+        @ViewBuilder private func shape(_ g: MaskGradient) -> some View {
+            SectionLabel(text: "Shape")
+            switch g.kind {
+            case .linear:
+                Caption(text: "Full effect at the larger handle, none at the smaller, falling evenly between — as a graduated ND filter's density does. Drag either end, or the line to move both.")
+            case .radial:
+                Caption(text: "Full effect inside, fading to none at the outline. Drag the centre to move it, the handles to size and turn it; Invert puts the effect outside.")
+                let axes = (g.axes.first ?? 0.25, g.axes.count > 1 ? g.axes[1] : 0.18)
+                ToneSlider(
+                    label: "Size", accessibilityName: "Gradient size",
+                    value: Binding(get: { (axes.0 * 100).rounded() }, set: { v in
+                        model.setMask(i) { $0.gradient?.axes = [v / 100, axes.1 * v / 100 / max(axes.0, 0.01)] }
+                    }),
+                    range: 1...100, defaultValue: 25, format: { "\(Int($0.rounded())) %" }, onCommit: model.commit)
+                ToneSlider(
+                    label: "Roundness", accessibilityName: "Gradient roundness",
+                    value: Binding(get: { (axes.1 / max(axes.0, 0.01) * 100).rounded() }, set: { v in
+                        model.setMask(i) { $0.gradient?.axes = [axes.0, axes.0 * v / 100] }
+                    }),
+                    range: 5...100, defaultValue: 72, format: { "\(Int($0.rounded())) %" }, onCommit: model.commit)
+                ToneSlider(
+                    label: "Angle", accessibilityName: "Gradient angle",
+                    value: Binding(get: { g.angle }, set: { v in model.setMask(i) { $0.gradient?.angle = v } }),
+                    range: -90...90, bipolar: true, format: { "\(signed($0, decimals: 0))°" }, onCommit: model.commit)
+                ToneSlider(
+                    label: "Feather", accessibilityName: "Gradient feather",
+                    value: Binding(get: { g.feather }, set: { v in model.setMask(i) { $0.gradient?.feather = v } }),
+                    range: 0...100, defaultValue: 50, format: { "\(Int($0.rounded())) %" }, onCommit: model.commit)
+            }
+        }
+
+        @ViewBuilder private func colours(_ c: ColorRange) -> some View {
+            SectionLabel(text: "Colours")
+            LinearGradient(colors: MasksPanel.hueTrack, startPoint: .leading, endPoint: .trailing)
+                .frame(height: 8).clipShape(Capsule()).accessibilityHidden(true)
+                .padding(.bottom, 4)
+            let set = { (change: @escaping (inout ColorRange, Double) -> Void) in
+                { (v: Double) in model.setMask(i) { var r = $0.color ?? ColorRange(); change(&r, v); $0.color = r } }
+            }
+            ToneSlider(
+                label: "Hue", accessibilityName: "Range hue", value: Binding(get: { c.hue }, set: set { $0.hue = $1 }),
+                range: 0...360, defaultValue: 55, format: { "\(Int($0.rounded()))°" }, onCommit: model.commit)
+            ToneSlider(
+                label: "Width", accessibilityName: "Range width", value: Binding(get: { c.width }, set: set { $0.width = $1 }),
+                range: 5...180, defaultValue: 40, format: { "\(Int($0.rounded()))°" }, onCommit: model.commit)
+            ToneSlider(
+                label: "Saturation from", accessibilityName: "Range saturation from",
+                value: Binding(get: { c.saturation.first ?? 8 }, set: set { $0.saturation = [$1, $0.saturation.count > 1 ? $0.saturation[1] : 60] }),
+                range: 0...100, defaultValue: 8, format: { "\(Int($0.rounded()))" }, onCommit: model.commit)
+            ToneSlider(
+                label: "to", accessibilityName: "Range saturation to",
+                value: Binding(get: { c.saturation.count > 1 ? c.saturation[1] : 60 }, set: set { $0.saturation = [$0.saturation.first ?? 8, $1] }),
+                range: 0...100, defaultValue: 60, format: { "\(Int($0.rounded()))" }, onCommit: model.commit)
+            ToneSlider(
+                label: "Softness", accessibilityName: "Range softness", value: Binding(get: { c.feather }, set: set { $0.feather = $1 }),
+                range: 1...40, defaultValue: 10, format: { "\(Int($0.rounded()))" }, onCommit: model.commit)
+            // The web's "Where: Anywhere / On skin", as one chip: tapped again it is Anywhere (the phone's rule).
+            if model.modelMaskNames.contains("skin") {
+                let on = c.within == "skin"
+                Wrap {
+                    Button("On skin") {
+                        model.setMask(i) { $0.color?.within = on ? nil : "skin" }
+                        model.commit()
+                    }
+                    .chip(pressed: on)
+                    .accessibilityAddTraits(on ? .isSelected : [])
+                    .accessibilityIdentifier("mask.onSkin")
+                }
+                .padding(.top, 4)
+                Caption(text: "On skin keeps the range to people.")
+            }
+            SectionLabel(text: "Uniformity")
+            ToneSlider(
+                label: "Hue", accessibilityName: "Uniformity hue",
+                value: Binding(get: { c.uniformityHue }, set: set { $0.uniformityHue = $1 }),
+                range: 0...100, format: { "\(Int($0.rounded()))" }, onCommit: model.commit)
+            ToneSlider(
+                label: "Saturation", accessibilityName: "Uniformity saturation",
+                value: Binding(get: { c.uniformitySaturation }, set: set { $0.uniformitySaturation = $1 }),
+                range: 0...100, format: { "\(Int($0.rounded()))" }, onCommit: model.commit)
+            Caption(text: "Uniformity pulls the hue and saturation of what the range selects toward its centre, evening out blotches and redness while keeping lightness.")
+                .padding(.top, 4)
+            Caption(text: "Hue and saturation as the eye sees them (OKLab), judged after the white balance. It starts on skin tones. Show the mask to see what it picks.")
+                .padding(.top, 4)
+        }
+
+        /// Paint and Erase; the chosen one tapped again turns the brush off (the phone's rule for a choice that can
+        /// be none, where the web has an Off chip).
+        @ViewBuilder private var brush: some View {
+            SectionLabel(text: "Brush")
+            Wrap {
+                ForEach([false, true], id: \.self) { erase in
+                    let on = model.brush.erase == erase
+                    Button(erase ? "Erase" : "Paint") { model.brush.erase = on ? nil : erase }
+                        .chip(pressed: on)
+                        .accessibilityAddTraits(on ? .isSelected : [])
+                        .accessibilityIdentifier(erase ? "brush.erase" : "brush.paint")
+                }
+                if !layer.strokes.isEmpty {
+                    Button("Clear strokes") {
+                        model.setMask(i) { $0.strokes = [] }
+                        model.commit()
+                    }
+                    .chip()
+                    .accessibilityIdentifier("brush.clear")
+                }
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Brush")
+            if model.brush.erase != nil {
+                Caption(text: "One finger paints; two pinch and pan.").padding(.top, 4)
+                ToneSlider(
+                    label: "Size", accessibilityName: "Brush size",
+                    value: Binding(get: { model.brush.size }, set: { model.brush.size = $0 }),
+                    range: 0...100, defaultValue: 50, format: { "\(Int($0.rounded()))" })
+                ToneSlider(
+                    label: "Feather", accessibilityName: "Brush feather",
+                    value: Binding(get: { model.brush.feather }, set: { model.brush.feather = $0 }),
+                    range: 0...100, defaultValue: 50, format: { "\(Int($0.rounded())) %" })
+                ToneSlider(
+                    label: "Flow", accessibilityName: "Brush flow",
+                    value: Binding(get: { model.brush.flow }, set: { model.brush.flow = $0 }),
+                    range: 1...100, defaultValue: 100, format: { "\(Int($0.rounded())) %" })
+            }
+        }
+    }
+}
+
+extension Color {
+    /// An OKLCh colour (lightness 0…1, chroma, hue in degrees), as CSS's `oklch()`, in sRGB.
+    init(oklch l: Double, _ c: Double, _ h: Double) {
+        let a = c * cos(h * .pi / 180), b = c * sin(h * .pi / 180)
+        let l_ = l + 0.3963377774 * a + 0.2158037573 * b
+        let m_ = l - 0.1055613458 * a - 0.0638541728 * b
+        let s_ = l - 0.0894841775 * a - 1.2914855480 * b
+        let (lc, mc, sc) = (l_ * l_ * l_, m_ * m_ * m_, s_ * s_ * s_)
+        let r = 4.0767416621 * lc - 3.3077115913 * mc + 0.2309699292 * sc
+        let g = -1.2684380046 * lc + 2.6097574011 * mc - 0.3413193965 * sc
+        let bl = -0.0041960863 * lc - 0.7034186147 * mc + 1.7076127010 * sc
+        self.init(.sRGBLinear, red: max(r, 0), green: max(g, 0), blue: max(bl, 0))
+    }
+}

@@ -28,6 +28,8 @@ public let luma2020 = RGB(0.2627002120, 0.6779980715, 0.0593017165)
 // MARK: OKLab on linear Rec. 2020
 
 public enum OKLab {
+    /// Linear Rec. 2020 to OKLab's cone responses, before the cube root.
+    public static var toLMSMatrix: Matrix3 { toLMS }
     static let toLMS = Matrix3(rows:
         RGB(0.6166884418, 0.3601590705, 0.0230432935),
         RGB(0.2651401962, 0.6358564847, 0.0990302336),
@@ -293,5 +295,26 @@ enum ColourSteps {
         var r2 = r
         if r > k { r2 = k + (1 - k) * tanh(min((r - k) / (1 - k), 10)) }
         return at(RGB(jmh.x, r2 * edge, jmh.z))
+    }
+}
+
+// MARK: Primaries
+
+extension Primaries {
+    /// A white-keeping 3×3 on linear Rec. 2020 (`tonality_color::jmh::primaries_matrix`): each of the working space's
+    /// primaries turned in h and scaled in M, the columns then scaled so white maps to white.
+    public var matrix: Matrix3 {
+        func turn(_ i: Int, _ hue: Double, _ strength: Double) -> RGB {
+            var e = RGB(0, 0, 0)
+            e[i] = 1
+            let jmh = JMh.from(e)
+            let dh = clamp(hue, -100, 100) / 100 * Primaries.hueDegrees * .pi / 180
+            let gain = max(1 + clamp(strength, -100, 100) / 100 * Primaries.strength, 0)
+            return JMh.to(RGB(jmh.x, jmh.y * gain, jmh.z + dh))
+        }
+        let a = Matrix3(
+            columns: turn(0, redHue, redSaturation), turn(1, greenHue, greenSaturation), turn(2, blueHue, blueSaturation))
+        let k = a.inverse * RGB(1, 1, 1)
+        return a * Matrix3(diagonal: k)
     }
 }

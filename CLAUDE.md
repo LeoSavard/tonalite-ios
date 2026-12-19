@@ -21,12 +21,23 @@ sheet for a download). The look follows Tonalité's style guide (its docs/STYLE.
 - After a change to the screens, run `dev/crawl` (docs/CRAWL.md): it walks the app on a simulator and reports what
   fails. Give new controls a name VoiceOver reads and, when repeated, an identifier (`group.light`, `slider.Exposure`).
 
+## The server's side
+
+- Tonalité's server (LeoSavard/tonality-editor) is developed alongside, by other sessions. What it needs to know is
+  written in `docs/PEER.md`, not sent as a message; what it changed is read with `dev/peer` at the start of a session
+  and before work on anything the two share (docs/PEER.md, "The rule"). A message across machines only for what
+  blocks the work now or a decision of the owner's that must be acted on today.
+- What the phone sends the server has an example in `contract/phone/`, made by `ContractTests`: a change to that
+  JSON is written there again and noted in `docs/PEER.md`.
+
 ## Licensing — non-negotiable
 
 - The app is Apache-2.0. Every source file starts with `// SPDX-License-Identifier: Apache-2.0`.
 - Third-party code only under MIT, Apache-2.0, BSD (2/3-clause), ISC, Zlib or CC0. Nothing copyleft (GPL, LGPL,
   AGPL, MPL, CDDL, EPL), nothing "non-commercial", nothing with a custom or unclear licence. When in doubt, write it
   ourselves. Every addition goes in NOTICE.
+- Fonts are the one exception: a font file may be under the SIL Open Font License 1.1 (the owner, 2026-12-17), which
+  covers only the font, never the app's code; unchanged, its licence text beside it and a line in NOTICE.
 - Model weights count as dependencies: only weights whose own licence is explicitly permissive (check the weights,
   not just the code), or models we train ourselves on data we may use.
 - Never copy, translate or closely paraphrase code from LibRaw, darktable, RawTherapee, or any copyleft project.
@@ -36,7 +47,9 @@ sheet for a download). The look follows Tonalité's style guide (its docs/STYLE.
 
 ## Releases
 
-- Release and TestFlight builds are built and signed by GitHub Actions on a release tag (`vX.Y.Z`), never on a
-  developer's Mac. GitHub Actions runs nothing else: everyday CI is on the owner's Linux machine (docs/CI.md).
+- Release and TestFlight builds are built and signed by Xcode Cloud on a release tag (`vX.Y.Z`) alone (the owner,
+  2026-12-18; docs/TESTFLIGHT.md), never on a developer's Mac. Each tag spends the owner's 25 hours a month: push
+  one only at the owner's word. GitHub Actions runs the tests on the same tag and nothing else: everyday CI is on
+  the owner's Linux machine (docs/CI.md).
 - Engine reference code stays plain Swift (no Apple-only frameworks) so it tests on Linux; see docs/CI.md.
 - Colour and tone are the owner's call by eye: build an A/B, propose photos, wait for the choice.

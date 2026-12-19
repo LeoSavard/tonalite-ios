@@ -1,23 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
-// Part of Tonalité NLE, by LeoSavard on GitHub: translated by naga from `ios/mosaic_pack.wgsl` and the files it requires
-// (crates/nle-shaders, `nle-msl`); do not edit. Their notices follow, and hold for this translation.
+// Part of Tonalité, by LeoSavard on GitHub: translated by naga from `ios/mosaic_pack.wgsl` and the files it requires
+// (crates/capture-shaders, `tonality-capture-msl`); do not edit. Their notices follow, and hold for this translation.
 //
 // ---- uniforms/mosaic_params.wgsl
 // SPDX-License-Identifier: Apache-2.0
-// Part of Tonalité NLE, by LeoSavard on GitHub.
+// Part of Tonalité, by LeoSavard on GitHub: https://github.com/LeoSavard/tonality-editor
 //
 // ---- raw/btp2.wgsl
 // SPDX-License-Identifier: Apache-2.0
-// Part of Tonalité NLE, by LeoSavard on GitHub.
+// Part of Tonalité, by LeoSavard on GitHub: https://github.com/LeoSavard/tonality-editor
 // The iPhone's 'btp2' Bayer frames (`kCVPixelFormatType_96VersatileBayerPacked12`), as measured on the owner's
-// iPhone 17 Pro and confirmed against Apple's ProRes RAW encoder (docs/research/OPEN-GATE.md, "The frames:
+// iPhone and confirmed against Apple's ProRes RAW encoder (tonality-nle's docs/research/OPEN-GATE.md, "The frames:
 // format"): 12-bit sensels, two in three bytes — the first's bits 11–4, the second's bits 11–4, then their bits
 // 3–0, the first's in the low half — so a group of eight sensels in three little-endian 32-bit words.
 //
 // ---- ios/mosaic_curve.wgsl
 // SPDX-License-Identifier: Apache-2.0
-// Part of Tonalité NLE, by LeoSavard on GitHub.
-// Capture now, develop later (docs/research/OPEN-GATE.md, "The mosaic, recorded"): a linear sensel ↔ a 10-bit code,
+// Part of Tonalité, by LeoSavard on GitHub: https://github.com/LeoSavard/tonality-editor
+// Capture now, develop later (tonality-nle's docs/research/OPEN-GATE.md, "The mosaic, recorded"): a linear sensel ↔ a 10-bit code,
 // 12 bits in 10, through the square root of (sensel − zero). With black − zero = r / a for the sensor's noise
 // (variance r + a × (sensel − black)), it is the noise's generalised Anscombe transform: every code is the same
 // fraction of the noise from black to white, so neither the 10-bit rounding nor the codec's loss falls more on the
@@ -26,7 +26,7 @@
 //
 // ---- ios/mosaic_pack.wgsl
 // SPDX-License-Identifier: Apache-2.0
-// Part of Tonalité NLE, by LeoSavard on GitHub.
+// Part of Tonalité, by LeoSavard on GitHub: https://github.com/LeoSavard/tonality-editor
 // language: metal3.0
 #include <metal_stdlib>
 #include <simd/simd.h>

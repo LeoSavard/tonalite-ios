@@ -8,7 +8,8 @@
 // - press and hold for fine mode: the row spans a fifth of the range around the value, in tenths of a step; hold
 //   again to leave it, or touch anything else (the web's rule: fine mode ends when the person moves on);
 // - only a sideways drag moves it: a swipe up or down scrolls the sheet it is in (Touches.swift);
-// - double-tap resets; tap the value to type one.
+// - double-tap resets; tap the value to type one;
+// - an ⓘ beside the label opens its glossary entry (VoiceOver: the slider's action "What is …?").
 // One row is always `Metrics.slider` tall: a 20-point line (label left, value right) and the track under it.
 
 import SwiftUI
@@ -24,10 +25,13 @@ struct ToneSlider: View {
     /// Drawn on the track instead of its plain fill (white balance).
     var gradient: [Color]?
     let format: (Double) -> String
+    /// The glossary entry its ⓘ opens (Tonalité's `term`): precise terms stay, each explained a tap away.
+    var term: String?
     /// A gesture ended: the value is one to keep (for undo).
     var onCommit: () -> Void = {}
 
     @State private var active = false
+    @State private var explaining = false
     /// This slider, for fine mode, which one slider has at a time (`FineMode`).
     @State private var id = UUID()
     @State private var frame = CGRect.null
@@ -81,6 +85,16 @@ struct ToneSlider: View {
         .accessibilityLabel(Text(accessibilityName))
         .accessibilityValue(fine ? "\(format(value)), fine" : format(value))
         .accessibilityIdentifier("slider.\(accessibilityName)")
+        .accessibilityActions {
+            if term != nil {
+                Button("What is \(accessibilityName)?") { explaining = true }
+            }
+        }
+        .sheet(isPresented: $explaining) {
+            if let term {
+                GlossaryView(start: term).presentationDetents([.medium, .large])
+            }
+        }
         .accessibilityAdjustableAction { direction in
             switch direction {
             case .increment: value = snap(value + step, step)
@@ -96,6 +110,20 @@ struct ToneSlider: View {
     private var header: some View {
         HStack(spacing: 6) {
             Text(label).foregroundStyle(Color.fg2).lineLimit(1).truncationMode(.tail)
+            if term != nil {
+                Button {
+                    explaining = true
+                } label: {
+                    // Drawn small so the line stays 20 points, answering to a 44-point touch around it.
+                    Image(systemName: "info.circle").font(.footnote).foregroundStyle(Color.fg2)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                        .padding(-12)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("About \(accessibilityName)")
+                .accessibilityIdentifier("info.\(accessibilityName)")
+            }
             if fine {
                 Text("FINE")
                     .font(.caption2.weight(.medium)).tracking(0.5)

@@ -1,27 +1,27 @@
 // SPDX-License-Identifier: Apache-2.0
-// Part of Tonalité NLE, by LeoSavard on GitHub: translated by naga from `ios/preview.wgsl` and the files it requires
-// (crates/nle-shaders, `nle-msl`), with CHROMA = 2; do not edit. Their notices follow, and hold for this translation.
+// Part of Tonalité, by LeoSavard on GitHub: translated by naga from `ios/preview.wgsl` and the files it requires
+// (crates/capture-shaders, `tonality-capture-msl`), with CHROMA = 2; do not edit. Their notices follow, and hold for this translation.
 //
 // ---- uniforms/preview_params.wgsl
 // SPDX-License-Identifier: Apache-2.0
-// Part of Tonalité NLE, by LeoSavard on GitHub.
+// Part of Tonalité, by LeoSavard on GitHub: https://github.com/LeoSavard/tonality-editor
 //
 // ---- video/hlg_decode.wgsl
 // SPDX-License-Identifier: Apache-2.0
-// Part of Tonalité NLE, by LeoSavard on GitHub.
+// Part of Tonalité, by LeoSavard on GitHub: https://github.com/LeoSavard/tonality-editor
 // The way back from video/hlg.wgsl's codes, to look at what was recorded: 10-bit narrow-range BT.2020 Y′CbCr →
 // HLG R′G′B′, the signal a screen that shows HLG takes.
 //
 // ---- video/waveform.wgsl
 // SPDX-License-Identifier: Apache-2.0
-// Part of Tonalité NLE, by LeoSavard on GitHub.
+// Part of Tonalité, by LeoSavard on GitHub: https://github.com/LeoSavard/tonality-editor
 // Waveforms: for each column of a picture, how many of its pixels sit at each signal level, in four channels (R′,
 // G′, B′, then Y′). ios/preview.wgsl counts them into an array of `WAVE_BINS` counters, ios/waveform.wgsl draws
 // them; the array is laid out channel by channel, then level by level (0 at the bottom), then column by column.
 //
 // ---- ios/preview.wgsl
 // SPDX-License-Identifier: Apache-2.0
-// Part of Tonalité NLE, by LeoSavard on GitHub.
+// Part of Tonalité, by LeoSavard on GitHub: https://github.com/LeoSavard/tonality-editor
 // language: metal3.0
 #include <metal_stdlib>
 #include <simd/simd.h>

@@ -11,36 +11,48 @@ import SwiftUI
 
 /// One entry of the tool strip, in the order a photo is usually worked on (Tonalité's).
 enum ToolGroup: String, CaseIterable, Identifiable {
-    case rendering, light, colour, effects, history
+    case crop, rendering, light, colour, effects, detail, lens, masks, history
 
     var id: Self { self }
 
     var label: String {
         switch self {
+        case .crop: "Crop"
         case .rendering: "Rendering"
         case .light: "Light"
         case .colour: "Colour"
         case .effects: "Effects"
+        case .detail: "Detail"
+        case .lens: "Lens"
+        case .masks: "Masks"
         case .history: "History"
         }
     }
 
     var symbol: String {
         switch self {
+        case .crop: "crop"
         case .rendering: "square.grid.3x3.topleft.filled"
         case .light: "sun.max"
         case .colour: "circle.hexagongrid"
         case .effects: "sparkle"
+        case .detail: "aqi.medium"
+        case .lens: "camera.aperture"
+        case .masks: "circle.lefthalf.filled"
         case .history: "clock.arrow.circlepath"
         }
     }
 
     var tools: [Tool] {
         switch self {
+        case .crop: [.crop]
         case .rendering: [.rendering]
-        case .light: [.light, .curve]
-        case .colour: [.whiteBalance, .mixer, .grading]
-        case .effects: [.film]
+        case .light: [.light, .presence, .curve]
+        case .colour: [.whiteBalance, .mixer, .grading, .lut]
+        case .effects: [.film, .depth]
+        case .detail: [.detail, .retouch]
+        case .lens: [.lens]
+        case .masks: [.masks]
         case .history: [.history]
         }
     }
@@ -48,7 +60,7 @@ enum ToolGroup: String, CaseIterable, Identifiable {
 
 /// One tool: a tab of its group.
 enum Tool: String, CaseIterable, Identifiable {
-    case rendering, light, curve, whiteBalance, mixer, grading, film, history
+    case crop, rendering, light, presence, curve, whiteBalance, mixer, grading, lut, film, depth, detail, retouch, lens, masks, history
 
     var id: Self { self }
 
@@ -56,13 +68,21 @@ enum Tool: String, CaseIterable, Identifiable {
     /// with its film module (`FILM_LABEL`).
     var label: String {
         switch self {
+        case .crop: "Crop and straighten"
         case .rendering: "Tone rendering"
         case .light: "Light"
+        case .presence: "Texture, Clarity, Dehaze"
         case .curve: "Curve"
         case .whiteBalance: "White balance"
         case .mixer: "Mixer"
         case .grading: "Grading"
+        case .lut: "LUT"
         case .film: "B&W and film"
+        case .depth: "Depth"
+        case .detail: "Sharpening and noise"
+        case .retouch: "Retouch"
+        case .lens: "Lens"
+        case .masks: "Masks"
         case .history: "History"
         }
     }
@@ -73,7 +93,9 @@ enum Tool: String, CaseIterable, Identifiable {
     func sliders(developed: Bool) -> [Adjustment] {
         switch self {
         case .light: [.exposure(developed: developed), .contrast, .highlights, .shadows, .whites, .blacks]
+        case .presence: [.texture, .clarity, .dehaze]
         case .whiteBalance: [.temperature, .tint]
+        case .detail: [.sharpenAmount, .sharpenRadius, .denoiseLuminance, .denoiseChroma]
         default: []
         }
     }
@@ -95,6 +117,22 @@ struct Adjustment: Identifiable {
     var defaultValue: (_ asShot: WhiteBalance) -> Double = { _ in 0 }
     let get: (_ recipe: EditRecipe, _ asShot: WhiteBalance) -> Double
     let set: (_ value: Double, _ recipe: inout EditRecipe, _ asShot: WhiteBalance) -> Void
+
+    /// The glossary entry its ⓘ opens, as the web's slider of the same id names it (`term`).
+    var term: String? { Self.terms[id] }
+
+    /// The web's sliders' `term`s, by the slider's id.
+    static let terms: [String: String] = [
+        "exposure": "exposure", "contrast": "contrast", "highlights": "highlights-shadows", "whites": "whites-blacks",
+        "texture": "texture", "clarity": "clarity", "dehaze": "dehaze", "gamut-map": "gamut-mapping",
+        "sharpen-amount": "sharpening", "denoise-luminance": "noise-reduction",
+        "lens-distortion": "lens-distortion", "lens-ca": "chromatic-aberration", "lens-vignetting": "vignetting",
+        "saturation": "hue-chroma-luminance", "vibrance": "vibrance", "grade-blending": "colour-grading",
+        "film-amount": "characteristic-curve", "film-interlayer": "interlayer-effects", "film-halation": "halation",
+        "mono-development": "developer", "grain-amount": "grain", "temperature": "white-balance",
+        "red-hue": "primaries", "red-strength": "primaries", "green-hue": "primaries", "green-strength": "primaries",
+        "blue-hue": "primaries", "blue-strength": "primaries",
+    ]
 
     /// A slider straight onto one of the recipe's numbers.
     init(
@@ -155,6 +193,90 @@ struct Adjustment: Identifiable {
         "gamut-map", "Out-of-gamut colour", \.gamutMap, range: 0...100, bipolar: false, defaultValue: 0
     ) { $0 < 0.5 ? "Clip" : "\(Int($0.rounded()))" } }
 
+    // MARK: Texture, Clarity, Dehaze
+
+    /// One of Presence's numbers; all three back at 0 leaves no `presence` in the recipe at all, as the web's section
+    /// (web/src/lib/ui/sections/PresenceSection.svelte).
+    static func presence(_ id: String, _ label: String, _ field: WritableKeyPath<Presence, Double>) -> Adjustment {
+        Adjustment(
+            id: id, label: label, range: -100...100, step: 1, bipolar: true, gradient: nil,
+            format: { signed($0, decimals: 0) }, defaultValue: { _ in 0 },
+            get: { r, _ in (r.presence ?? Presence())[keyPath: field] },
+            set: { v, r, _ in
+                var p = r.presence ?? Presence()
+                p[keyPath: field] = v
+                r.presence = p.isZero ? nil : p
+            })
+    }
+    static var texture: Adjustment { presence("texture", "Texture", \.texture) }
+    static var clarity: Adjustment { presence("clarity", "Clarity", \.clarity) }
+    static var dehaze: Adjustment { presence("dehaze", "Dehaze", \.dehaze) }
+
+    // MARK: Sharpening and noise
+
+    /// One of Detail's numbers; nothing asked for leaves no `detail` in the recipe at all, as the web's section
+    /// (web/src/lib/ui/sections/DetailSection.svelte).
+    static func detail(
+        _ id: String, _ label: String, _ field: WritableKeyPath<Detail, Double>, range: ClosedRange<Double> = 0...100,
+        step: Double = 1, defaultValue: Double = 0, format: @escaping (Double) -> String = { "\(Int($0.rounded()))" }
+    ) -> Adjustment {
+        Adjustment(
+            id: id, label: label, range: range, step: step, bipolar: false, gradient: nil,
+            format: format, defaultValue: { _ in defaultValue },
+            get: { r, _ in (r.detail ?? Detail())[keyPath: field] },
+            set: { v, r, _ in
+                var d = r.detail ?? Detail()
+                d[keyPath: field] = v
+                // Dropped only when every value is the default: a radius chosen before any sharpening does nothing
+                // yet (`isNoop`), but it is the person's, and its slider has to move and keep it.
+                r.detail = d == Detail() ? nil : d
+            })
+    }
+    static var sharpenAmount: Adjustment { detail("sharpen-amount", "Sharpening", \.sharpenAmount) }
+    static var sharpenRadius: Adjustment {
+        detail("sharpen-radius", "Sharpening radius", \.sharpenRadius, range: 0.5...2, step: 0.1, defaultValue: 1) {
+            String(format: "%.1f px", $0)
+        }
+    }
+    static var denoiseLuminance: Adjustment { detail("denoise-luminance", "Noise reduction", \.denoiseLuminance) }
+    static var denoiseChroma: Adjustment { detail("denoise-chroma", "Colour noise reduction", \.denoiseChroma) }
+
+    // MARK: Lens
+
+    /// One of the lens correction's strengths, 0…200 % of the profile's correction; shown while the correction is
+    /// on, so the recipe's `lens` is there to write (web/src/lib/ui/sections/LensSection.svelte).
+    static func lens(_ id: String, _ label: String, _ field: WritableKeyPath<Lens, Double>) -> Adjustment {
+        Adjustment(
+            id: id, label: label, range: 0...200, step: 1, bipolar: false, gradient: nil,
+            format: { "\(Int($0.rounded())) %" }, defaultValue: { _ in 100 },
+            get: { r, _ in (r.lens ?? Lens())[keyPath: field] },
+            set: { v, r, _ in r.lens?[keyPath: field] = v })
+    }
+    static var lensDistortion: Adjustment { lens("lens-distortion", "Distortion", \.distortion) }
+    static var lensChromatic: Adjustment { lens("lens-ca", "Chromatic aberration", \.lateralCa) }
+    static var lensVignetting: Adjustment { lens("lens-vignetting", "Vignetting", \.vignetting) }
+
+    /// One of Defringe's numbers; both amounts at 0 leave no `defringe` in the recipe, as the web leaves it.
+    static func defringe(
+        _ id: String, _ label: String, _ field: WritableKeyPath<Defringe, Double>, range: ClosedRange<Double> = 0...100,
+        defaultValue: Double = 0, format: @escaping (Double) -> String = { "\(Int($0.rounded()))" }
+    ) -> Adjustment {
+        Adjustment(
+            id: id, label: label, range: range, step: 1, bipolar: false, gradient: nil,
+            format: format, defaultValue: { _ in defaultValue },
+            get: { r, _ in (r.defringe ?? Defringe())[keyPath: field] },
+            set: { v, r, _ in
+                var d = r.defringe ?? Defringe()
+                d[keyPath: field] = v
+                r.defringe = d.isZero ? nil : d
+            })
+    }
+    static var defringePurple: Adjustment { defringe("defringe-purple", "Purple", \.purple) }
+    static var defringeGreen: Adjustment { defringe("defringe-green", "Green", \.green) }
+    static func defringeHue(_ id: String, _ label: String, _ field: WritableKeyPath<Defringe, Double>, defaultValue: Double) -> Adjustment {
+        defringe(id, label, field, range: 0...360, defaultValue: defaultValue) { "\(Int($0.rounded()))°" }
+    }
+
     // MARK: Colour
 
     static var saturation: Adjustment { Adjustment("saturation", "Saturation", \.saturation) }
@@ -166,6 +288,25 @@ struct Adjustment: Identifiable {
         return Adjustment(
             "mix-\(index)-\(fieldName)", "\(name) \(fieldName)", base.appending(path: field))
     }
+
+    /// One of the six Primaries sliders (web/src/lib/ui/sections/ColorSection.svelte); all six back at 0 leaves no
+    /// `primaries` in the recipe, as the web's.
+    static func primary(_ id: String, _ label: String, _ field: WritableKeyPath<Primaries, Double>) -> Adjustment {
+        Adjustment(
+            id: id, label: label, range: -100...100, step: 1, bipolar: true, gradient: nil,
+            format: { signed($0, decimals: 0) }, defaultValue: { _ in 0 },
+            get: { r, _ in (r.primaries ?? Primaries())[keyPath: field] },
+            set: { v, r, _ in
+                var p = r.primaries ?? Primaries()
+                p[keyPath: field] = v
+                r.primaries = p.isZero ? nil : p
+            })
+    }
+    static var primaries: [Adjustment] { [
+        primary("red-hue", "Red hue", \.redHue), primary("red-strength", "Red strength", \.redSaturation),
+        primary("green-hue", "Green hue", \.greenHue), primary("green-strength", "Green strength", \.greenSaturation),
+        primary("blue-hue", "Blue hue", \.blueHue), primary("blue-strength", "Blue strength", \.blueSaturation),
+    ] }
 
     static func gradeLuminance(_ wheel: WritableKeyPath<ColorGrading, GradeWheel>, name: String) -> Adjustment {
         let base: WritableKeyPath<EditRecipe, ColorGrading> = \.grading
@@ -184,6 +325,9 @@ struct Adjustment: Identifiable {
     static var filmAmount: Adjustment { film("film-amount", "Amount", \.amount, defaultValue: 100) { "\(Int($0.rounded())) %" } }
     static var filmInterlayer: Adjustment {
         film("film-interlayer", "Interlayer effects", \.interlayer, defaultValue: 45) { "\(Int($0.rounded()))" }
+    }
+    static var filmHalation: Adjustment {
+        film("film-halation", "Halation", \.halation, defaultValue: 0) { "\(Int($0.rounded()))" }
     }
 
     /// One of film rendering's numbers, shown while the edit has it (`EditRecipe.film`).

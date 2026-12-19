@@ -1,0 +1,353 @@
+# Testing
+
+*Tonalité for iPhone. Asked for by the owner, 2026-12-17: "Build a crawler, a stress test and a regression test for
+the app. The goal is to break it before a user does and fix the bugs they uncover."*
+
+Before every push:
+
+```sh
+dev/regress            # everything below for the engine; PASSED or FAILED with each failing test's name
+dev/regress --linux    # and the engine's tests as the Beelink runs them (Docker or Podman, the official Swift image)
+```
+
+It exits with 1 on any failure and keeps each step's whole log in `~/.cache/tonalite-regress/<time>/`
+(`TONALITE_REGRESS_OUT`). There is no list of failures known in advance: a test that fails is fixed, or the push
+waits. A bug found is cut down to the fewest steps that show it, written as a test that fails, fixed in the engine,
+and the test kept.
+
+## The engine
+
+What `dev/regress` runs, in order:
+
+| Step | What | Where it is |
+|---|---|---|
+| The engine's tests | `dev/test`: every module's tests. On a Mac with Xcode, all of them; on Linux, the plain-Swift modules (docs/CI.md). | `Packages/TonaliteKit/Tests` |
+| The fuzz's soak | The timeline's fuzz for longer: 12 seeds from 20261218, 400 changes each, once from an empty timeline and once from a crowded one (`TONALITE_REGRESS_SOAK="<first seed> <changes> <seeds>"`). | `Tests/FuzzTests` |
+| The memory check | On a Mac with Xcode, alone in its process. | `Tests/RenderTests/CompositionStressTests.swift`, `CompositionMemory` |
+
+### The fuzz of the timeline
+
+`Sources/TimelineFuzz` is the timeline's page without its screen: every change a person can make to a timeline is a
+value (`TimelineOp`: a clip added, a cut and what its bubble was told, a trim, a move, a speed, a fade, a sound
+separated or brought back, overlays and titles added, moved, trimmed and removed, a clip moved between the storyline
+and the lanes, the box's moves and removals, the settings), applied as the page applies it. A seed gives a sequence
+of them (`TimelineGenerator`, on SplitMix64, the same on every machine), which mostly asks for what a person would
+and sometimes for what the page must refuse (a time before 0, a lane past the last, a speed of 0).
+
+After every change the timeline must keep every rule written at the top of `TimelineInvariants.swift`, each with a
+name: of the timeline as it stands (no piece empty or backwards, cuts inside their clips, fades within their pieces,
+no two overlays over one another on a lane, lanes closed up and within -16 to 16, a sound apart's owner, the length,
+the file read back equal to itself) and of the change (a cut's two ends, its fades as chosen and its sounds cut with
+it; bringing a sound back takes that clip's and no other's; a trim moves only the edge dragged; the box's pieces
+move together). History must have words for the change, the right ones (`Fuzz.words` in the tests), and a timeline
+sent to your server's form and read back must be the timeline.
+
+- Every run (`Tests/FuzzTests/TimelineFuzzTests.swift`): seeds 1 to 24, 250 changes each from an empty timeline, and
+  seeds 101 to 112 from a crowded one (`TimelineGenerator.crowded`: every lane of both sides taken, which a run from
+  nothing seldom reaches). A few seconds. Plain Swift: the Beelink runs it too.
+- A soak: `TONALITE_FUZZ_SEED=<first seed> TONALITE_FUZZ_STEPS=<changes a seed> TONALITE_FUZZ_RUNS=<seeds>
+  TONALITE_FUZZ_START=<empty|crowded|both> dev/test -only-testing:FuzzTests`. Without a seed it takes the clock's and
+  prints it. Thirty seeds of 2000 changes from both starts take about ten minutes on the Intel Mac.
+
+**A failure, and how to see it again.** A failure prints its seed, the change it broke on, the rule's name and what
+was wrong, then the fewest changes found that still break that rule (delta debugging: the run is cut down by taking
+changes out while the rule still breaks), written as Swift to paste into a test, and a line to run it again:
+
+```
+timeline fuzz: seed 20261220 broke “words” at step 1505 of 2000
+  <what was wrong, in words>
+the shortest sequence found that breaks it (4 of 1505 changes):
+  <each change, as Swift>
+again: TONALITE_FUZZ_SEED=20261220 TONALITE_FUZZ_STEPS=2000 TONALITE_FUZZ_START=empty dev/test -only-testing:FuzzTests
+```
+
+The same seed gives the same changes on any machine, until the generator itself is changed (a new kind of change, or
+a new draw in an old one, moves every seed's sequence: the changes printed are what to keep, in a test, not the
+seed). `TONALITE_FUZZ_TRACE=1` prints each change before it is made, for a run that stops the process. The test to
+keep is the few changes applied to a timeline and what must be true after, in `Tests/CutTests/TimelineRulesTests.swift`
+beside the others, with the seed in its comment.
+
+### The stress test of composing and exporting
+
+`Tests/RenderTests/CompositionStressTests.swift`, on Apple platforms: timelines from the same generator, made into
+what AVFoundation plays and exports (`StorylineComposition.make`) from a small library of movies and pictures the
+test writes itself (a clip of two frames, one without sound, one whose sound stops before its picture and one
+whose sound goes on after it), and read back against the timeline:
+
+- the composition is as long as the timeline, to a tick of its clock (1/600 s);
+- its stretches run from the start to the end with nothing between them, and each shows the pieces the timeline has
+  there and no other, in their order (lanes under the storyline, the storyline, lanes over it), each from where the
+  timeline has it to a tick, from the right second of the right file at its speed (its last frame, where its
+  picture has ended and its sound goes on);
+- every sound is where the timeline has it, from the right second of its file, and nothing else is heard; its level
+  through its fades is the timeline's (`Project.faded`);
+- the mix's ramps are in order and none is over another (`MixRamps`: AVFoundation stops the app over one that is);
+- a few frames are drawn through the grading compositor, and a timeline of six seconds or less is exported and the
+  movie's length, frame and sound checked. The frames are small (256 on the long side: the test is of what is laid
+  where, not of pixels), and a frame under 144 on its short side is not exported (HEVC refuses 128 × 72 on the Intel
+  Mac).
+
+Every run composes seeds 1 to 24 (120 changes each, composed every sixth change) and six seeds from a crowded
+timeline, then the worst cases on purpose: one frame (and one a third of a tick long), two hundred clips cut at no
+tick, clips on all thirty-three lanes at once, 4× then ¼×, fades that cover their whole piece, an overlay past the
+storyline's end, a clip whose sound outlasts its picture, pictures only, titles only, a sound apart whose clip was
+removed.
+
+A failure prints the seed, the rule and the fewest changes that still break it, as the fuzz does, and its line:
+`TONALITE_FUZZ_SEED=<seed> TONALITE_FUZZ_STEPS=<changes> dev/test -only-testing:RenderTests/CompositionStress`.
+
+### The memory check
+
+`CompositionMemory`, in the same file, runs only with `TONALITE_MEMORY=1` and alone
+(`TONALITE_MEMORY=1 dev/test -only-testing:RenderTests/CompositionMemory`; `dev/regress` does): the number it reads
+is the whole process's, and the other tests' memory would be counted with its own. It prints what it measured.
+
+- A crowded timeline composed, a frame drawn and all of it let go, 120 times: after the first 20 the process is no
+  larger (less than 0.3 MB a round).
+- The grader's textures: eight graded layers, then one for a while, and the seven no longer shown have given theirs
+  back.
+- A graded timeline of three layers exported at 1280 × 720: the process is no larger at the end than a quarter of
+  the way in.
+
+It says whether memory comes back, on a Mac. It does not say how much an iPhone has, nor how many clips an iPhone
+decodes at once: thirty-three lanes of clips compose and export on a Mac, and that many decoders on a phone are
+untested. Memory is judged on the phone (docs/VIDEO-EDITOR.md).
+
+## The app's screens
+
+`dev/crawl` drives the app on a simulator (docs/CRAWL.md): the walk, and a test for each feature, which show that
+the screens work. Four more are there to break them. They are in `App/TonaliteCrawl`, run through `dev/crawl`, and
+are not part of the walk:
+
+| Tests | What | On the Intel Mac, after the build |
+|---|---|---|
+| `Regress` | Each bug found on the screens, as the fewest steps that show it. Each was seen to fail on the app without its fix. | 5 minutes |
+| `ScreensCrawl` | The screens, sheets and menus nothing else reached: each control used, and what it did checked. | 17 minutes |
+| `Stress` | Touches at random from a seed in each of six places of the app, with checks every few of them. | 4 minutes at 20 actions a place |
+| `Memory` | Each screen opened and closed again and again, the app's memory read after each closing. | 25 minutes |
+
+After a change to the screens, before a push:
+
+```sh
+TONALITE_CRAWL_ONLY="Regress ScreensCrawl" dev/crawl
+TONALITE_CRAWL_ONLY=Stress dev/crawl      # a seed from the clock, printed; TONALITE_STRESS_SEED chooses it
+```
+
+and `TONALITE_CRAWL_ONLY=Memory dev/crawl` after a change to what a screen holds on to (a player, a renderer, a
+cache). As for the engine, a failure is fixed or the push waits, and a bug found goes into `Regress` as a test that
+fails before it is fixed. With more than one simulator booted, `TONALITE_SIMULATOR` says which (docs/CRAWL.md).
+
+### A library of its own
+
+These tests press anything, so they don't run on the simulator's own library and settings. A debug build takes
+three launch arguments for it (`Storage.swift`, under `#if DEBUG`; a release has none of this):
+
+- `-TonaliteLibrary <folder>`: the videos' library (takes, videos, pictures, exports, timelines, clips' edits) is
+  that folder of the Mac's in place of the app's Documents. With it the app reads no pairing (no server, whatever
+  the simulator is paired with), never writes into Photos (Save to Photos and a take's Add to Photos refuse), and
+  Photos' Recent is kept in the folder and begins with the pictures of its `Recent photos`.
+- `-TonaliteSettingsKept <file>`: the app's settings are written to the file and set to their defaults, so a run is
+  the same whatever was chosen on the simulator. `-TonaliteSettingsBack <file>` puts them back; each test's
+  teardown launches the app once more with it. (A test process killed before its teardown leaves the simulator's app
+  on default settings until the next of these tests ends.)
+
+`StressLibrary.swift` makes the folder anew for each launch: three small movies with sound (4, 6 and 2 seconds), a
+picture, and the timeline "Stress", which uses them every way the page offers (three clips in the storyline, one at
+twice its speed; a clip and a title on lanes over it, a picture on a lane under it). Where a test asks, Photos'
+Recent begins with a few photos (one a panorama), or the timeline is forty short pieces. `StandIn.swift` launches
+the app on it and has what the tests share (a control tapped by its identifier, a picker's choice, a menu let go,
+an export waited for).
+
+What still comes from the simulator: Photos' and Files' pickers (opened and cancelled, never chosen from), and the
+camera, which a simulator doesn't have (`dev/crawl` gives it a stand-in take to play).
+
+### The stress test
+
+`Stress.swift`: one test a place (`testPhotos`, `testEditor`, `testVideos`, `testTimeline`, `testCamera`,
+`testSettings`), each a run of `TONALITE_STRESS_ACTIONS` actions (20 by default) drawn from the seed
+(`TONALITE_STRESS_SEED`; the clock's when none is given, and printed) by SplitMix64, one sequence a place. Before
+each action the test reads the whole screen (the accessibility tree, flat: `Look`), names the screen in front by
+what only it has, and draws the action from what is there:
+
+- a tap on a control, a tap anywhere, a double tap, a hold, a drag, a drag from one control to another;
+- a burst of three to eight taps 50 to 140 ms apart; a tap and then a touch 0.1 to 0.45 s later, while the sheet or
+  menu it opened is still opening;
+- two fingers: a pinch, a drag, a twist, and a second finger tapping while the first drags (played through
+  XCTest's own event synthesis, `StressTouches.swift`; checked with Xcode 26.5);
+- the phone turned, and turned in the middle of a drag; the app sent to the Home screen and brought back, also in
+  the middle of a drag;
+- odd text into a text field: nothing, spaces, some 300 characters, emoji, right to left, a right-to-left override,
+  stacked marks, a path, quotes and slashes, 0, −1, a number too large, 1e309, NaN, a decimal comma, ½;
+- for the timeline, three short scripts as well (clips imported from the takes' list, a title added, a waiting
+  piece carried onto the timeline), since random touches seldom fill a timeline.
+
+It stays in its place: a run found on another screen at two checks running is brought back by that screen's own
+way out, and the place's own way out is pressed one action in twelve only. It never presses what leaves the app or
+writes outside the stand-in library (Add or Save to Photos, Share, AirDrop, Send, Pair, Unpair, a link in the
+Glossary's page); iOS's own pickers and the share sheet are only left.
+
+**The checks.** Before every action:
+
+- the app is running, in front (a stop is a crash, or the app was killed);
+- it answers (the screen read) within `TONALITE_STRESS_HANG` seconds (5); three slow answers running fail the run.
+
+Before the first action, after every fifth and at the end:
+
+- its memory (`phys_footprint`, read from the Mac through `proc_pid_rusage`) is under `TONALITE_STRESS_MEMORY_MB`
+  (2500; an iPhone stops an app near 3400);
+- no alert it can't leave, no blank screen. A screen it has no name for is not a failure: it is written into the
+  summary and its tree kept (`stress/<place>-<seed>-unknown-N.txt`), to be given a name in `Look`;
+- on a timeline: the time reads as a time ("Playhead at 0:03.20 of 0:14.00") and the playhead is within the length;
+  Play, the picture and the timeline are on the screen; Play is off only for an empty timeline that says how to fill
+  it, or during an export; the storyline's clips are numbered from 0 without a gap; a chosen block has both trim
+  brackets or neither. In the photo editor: no "Can’t open this photo".
+
+**A failure, and how to see it again.** A failure writes into `stress.md` in the crawl's folder (and `dev/crawl`
+prints it): the place, what failed, the seed, the last thirty actions in words, and the command for the same run;
+beside it a screenshot and the screen's tree (`stress/<place>-<seed>.png`, `-screen.txt`), and the app's crash log
+where there is one.
+
+```
+## <place>: <the screen>: <what was wrong, in words>
+
+Seed <seed>, after <n> actions of a run of <actions>. Again, the same run:
+
+    TONALITE_STRESS_SEED=<seed> TONALITE_STRESS_ACTIONS=<actions> TONALITE_CRAWL_ONLY=Stress/test<Place> dev/crawl
+
+The last actions:
+
+  <n - 1>. drag video.overlay.1 “Title, lane 2, …” by (-64, 12) in 0.4 s
+  <n>. burst of 5 taps on video.split “Cut at the playhead”
+
+The screen then: stress/<place>-<seed>.png; what was on it: stress/<place>-<seed>-screen.txt
+```
+
+The same seed draws the same numbers, and the library and the settings are the same at every launch. What a seed
+does not hold still is time: each action is drawn from what is on the screen when it is drawn, so an animation a
+little slower, a thumbnail not yet made or a film still being composed changes what there is to draw from, and from
+there the run is another run. A failure that doesn't come back from its seed is looked for in its last actions,
+which are written as a person would make them; the test to keep in `Regress` is those few steps, not the seed.
+
+Each place ends with a line in `stress.md`: its actions, its memory at first, at most and at the end, the slowest
+answer, and the screens the test had no name for.
+
+What has been run (2026-12-18, an iPhone simulator on the Intel Mac): seed 1 only, on the six places, at 20 and at
+40 actions a place, and the timeline at 30. No crash, no hang and no rule broken; the app's memory was 113 MB at
+most (the timeline); one answer took 5.1 s while the Mac was busy with another build. The one failure was the
+test's own (it pressed Home while a drag of its own making still played, which XCTest refuses; it brings the Home
+screen forward now). The four bugs below were found by reading the code while the tests were written and by
+`ScreensCrawl`, none by a seed: one seed is a check that the test runs, not a search. Other seeds, and a long run
+(`TONALITE_STRESS_ACTIONS` in the hundreds), are still to make.
+
+### The memory test
+
+`StressMemory.swift`, `Memory`: four tests (Photos and the photo editor; Videos, a timeline and Takes; a
+timeline's sheets; the camera and Settings), each on a library of its own, each opening and closing its screens
+`TONALITE_STRESS_ROUNDS` times (12) and reading the app's memory after each closing. Growth that goes on fails: more
+than `TONALITE_STRESS_MB_A_ROUND` (3 MB) a round, by a line fitted through the last two thirds of the rounds, the
+first third being left to the app's own warming up. Each screen's figures are a line in `stress.md`.
+
+The figures of 2026-12-18 (an iPhone simulator on the Intel Mac; megabytes after the first closing and the twelfth,
+and the slope over the last eight):
+
+| Screen | First | Twelfth | A round |
+|---|---|---|---|
+| Photos | 54 | 59 | +0.41 |
+| The photo editor, a photo from Recent | 65 | 69 | −0.14 |
+| Videos | 64 | 67 | +0.14 |
+| A timeline | 77 | 78 | +0.05 |
+| A timeline, played for a second | 81 | 92 | +0.60 |
+| Takes | 91 | 91 | 0 |
+| The timeline's settings | 85 | 99 | +0.93 |
+| The timeline's history | 99 | 99 | 0 |
+| The import list of the takes | 99 | 100 | +0.01 |
+| The camera (a stand-in take) | 59 | 65 | +0.17 |
+| Settings | 66 | 68 | +0.13 |
+
+Nothing fails. Two lines climb about a megabyte a round while they are among the first things a new app does (the
+timeline's settings; a timeline played for a second); in a run where the app had been through other screens first,
+the settings went from 91 to 95 and the timeline played stayed at 99 to 100. Twelve rounds don't tell an app still
+warming up from a slow leak: forty would.
+
+#### The forty-round run (not made yet)
+
+The test that settles those two lines. It is the same memory test, longer, on the two tests that hold them:
+
+```sh
+TONALITE_SIMULATOR=<a simulator's UDID> TONALITE_STRESS_ROUNDS=40 \
+  TONALITE_CRAWL_ONLY="Memory/testATimelinesSheets Memory/testVideosAndATimeline" dev/crawl
+```
+
+- **How long:** about fifty minutes on the Intel Mac. Nothing else should use the simulator, and a build running
+  beside it slows the screens enough to fail a wait.
+- **Where the figures are:** `stress.md` in the run's folder (`~/.cache/tonalite-crawl/<time>-<simulator>/`), a line
+  a screen: the megabytes after each closing, and the slope over the last two thirds of the rounds.
+- **How to read it:** the lines "The timeline's settings" and "A timeline, played for a second".
+  - *Warming up:* the figures level off (the last ten rounds within a megabyte or two of each other) and the slope
+    falls well under the twelve-round one (+0.93 and +0.60 MB a round). Nothing to fix; note the figures here.
+  - *A leak:* they climb to the end at about the same megabyte a round (some 40 MB over the run). Then find what a
+    round leaves behind (Xcode's memory graph on the simulator after a few rounds by hand), fix it, and keep the
+    forty-round figures here as the test that shows it.
+- **It fails by itself** only above `TONALITE_STRESS_MB_A_ROUND` (3 MB a round): a slow leak passes, so the figures
+  are read, not only the result.
+- **On the phone:** the simulator's figures are not the phone's (docs/CRAWL.md); a leak found here is worth seeing
+  once on the device, where memory is what ends the app.
+
+A timeline's page adds an observer of its player's time that it never takes away (`VideoModel.init`). Read, it
+holds nothing: its block has the page's model weakly, and the player goes with the model. Measured, a timeline
+opened and closed twelve times is one megabyte larger at the end, where a page kept alive with its player and its
+film would be several each time. Left as it is.
+
+This says whether a simulator's memory comes back. What an iPhone has, and where it stops the app, is judged on
+the phone (docs/VIDEO-EDITOR.md).
+
+### The screens nothing else reached
+
+`ScreensCrawl.swift`. Before it, the walk and the features' tests reached: Home; Photos (a photo opened, the kinds
+of merge); the photo editor's groups and tools, View, the Export sheet, the Glossary; Videos (a new timeline); a
+timeline (clips from the takes' list, drags into and over the storyline, the box, Transform, titles, the
+settings' Shape, the empty exports list); the camera's screens; Settings; pairing, with `--server`. What had no
+test, and has one now:
+
+| What | Test |
+|---|---|
+| The + menu's sources: Photos' picker and Files' (opened, cancelled), the takes' list, Text; the waiting area cleared; a title let go on the storyline | `testTheImportMenu` |
+| A waiting piece carried into the storyline, over it (a new lane), under it, and let go off the timeline | `testFromTheWaitingAreaOntoTheTimeline` |
+| The timeline's settings: the SDR A/B shown for HLG and PQ and gone for Rec. 709; H.264 with HDR says so; a custom size with odd text; rate, fill, sound | `testTheTimelineSettings` |
+| History: a version's ⋯ and its held menu, Name… with odd names, Open, Delete later versions… | `testTheTimelineHistory` |
+| An export on this iPhone, the exports list, an export played, shared (the share sheet closed) | `testAnExportAndTheExportsList` |
+| Videos: new timelines under odd names (emoji and right to left, 340 characters, slashes and quotes, spaces only), Rename, a card held and its timeline deleted, a clip held | `testTheVideosPage` |
+| Undo, Redo, Cut at the playhead (refused at a clip's first frame, in words), Undo and Redo pressed fast | `testUndoRedoAndSplit` |
+| Settings → Library with a stand-in drive: Choose a folder (cancelled), Move with its question, Use this iPhone | `testSettingsLibraryWithADrive` |
+| The camera's settings: Develop where, Reset to defaults | `testTheCameraSettings` |
+| Photos' Recent: a photo held and removed from Recent, one opened and closed, Select and Cancel | `testPhotosRecent` |
+| Videos' Add video (Photos' picker and Files', cancelled); a clip's page: its sound off and on, its menu, the video deleted after a question, and the timeline that used it opened and played | `testAClipsPage` |
+
+Still reached only at random, by the stress test: Takes' Develop, Play, Delete and Free up space (the stand-in
+library has no take of the camera's); a clip's Clear the grade; Merge photos' cut seams; in the photo editor, Name
+this version, Copy as new, Export's Revert, the negative, retouch, the film stocks' help. Not reached without a
+server: Open from your server, the + menu's server clips, the sheets for a timeline changed on two devices, Export
+on your server (the tests with `--server` and the stand-in server reach some: docs/CRAWL.md). Not reached on a
+simulator: a real camera, a drive on the port, the phone's own limit on memory, heat.
+
+### The bugs found
+
+Each is a test in `Regress.swift`, seen to fail with its fix taken out and to pass with it in.
+
+| What a person saw | Why | The fix | The test |
+|---|---|---|---|
+| A box's choice on the timeline was let go by the first change made to it: a group moved once had to be boxed again (docs/VIDEO-EDITOR.md, "The box": a tap lets it go, nothing else). And every change was laid out twice. | The page takes a library's timeline that differs from its own for a change come in from another device. A save stamps the timeline with its time, so after each of its own saves the page's copy differed, and the page took its own change in as a stranger's. | `VideoModel.keep()`: the page's copy takes the library's stamp after a save. | `testTheBoxStaysAfterAMove` |
+| After Undo, Redo, a version opened or later versions deleted, the bin removed clips nobody had chosen, and could stop the app. (Hidden until the bug above was fixed: the choice was let go a moment after every change.) | What a box chose is kept as places in the timeline's lists, and those had become another timeline's. | `VideoModel.chooseNothing()` in each of them; the places checked before a removal. | `testTheBoxAfterRedo` |
+| Export pressed twice at once: two exports of one film under one name, and "Can’t do that" with AVFoundation's "Cannot Save … The requested file name is already in use". | `export()` was entered twice before either had said an export was under way. | One export at a time. And, by reading only: progress that comes in after the end is let go (it could leave the page saying "Exporting" for good). | `testExportPressedTwice` |
+| In Photos' Recent, a tap on the photo beside a panorama did nothing; VoiceOver's frame of the panorama's tile ran over its neighbour and off the screen. | A tile's picture fills its box and is cut to it for the eye, not for a touch: a wide picture lay, unseen, over the next tile. | The picture takes no touch and is not part of the tile's frame; the box does and is. The same where the same picture is drawn: your server's photos and clips, a clip's card (an upright clip's picture is far taller than its card). | `testATileBesideAWidePhoto` |
+| Each time a clip was graded, the frame it was graded on appeared among the photos of Recent (the owner, 2026-12-18). | The frame was opened as a photo shared from another app is, which Recent lists. | A clip's frame is opened without a place in Recent (`EditorModel.receive`, `recent: false`). | `testAGradedClipsFrameIsNotInRecent` |
+
+Found and left, for the owner or for another day:
+
+- The page takes a timeline changed on another device "unless a trim is under way here", its comment says; nothing
+  in it waits for the trim to end. A change from your server during a trim would replace the timeline under the
+  finger. It needs a server to show, and what should happen then is a choice.
+- An export that fails shows AVFoundation's whole error, domain and code included, under "Can’t do that".
+- The camera's last shot and a picture on the timeline are drawn the same way as Recent's tiles were (filled, then
+  cut for the eye). Whether a touch beside them goes astray was not looked into, and neither was changed.
+

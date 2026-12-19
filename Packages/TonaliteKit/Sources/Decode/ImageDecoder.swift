@@ -11,6 +11,7 @@
 import ColorScience
 import CoreImage
 import CoreImage.CIFilterBuiltins
+import Develop
 import Metal
 import ImageIO
 import Render
@@ -46,6 +47,9 @@ public struct DecodedImage: @unchecked Sendable {
     /// A loupe's tile (`decodeRegion`): where its first pixel sits in the upright photo at full resolution, and that
     /// photo's size, in pixels.
     public var placement: (origin: CGPoint, frame: CGSize)?
+    /// A loupe's tile decoded with a margin around it for the lens pass's reads (`decodeRegion`'s `reading`): the
+    /// tile itself within `texture`, its origin from the texture's first pixel (may fall outside it).
+    public var shown: (origin: CGPoint, size: CGSize)?
     /// Apple's semantic sky matte, when asked for and the file has one (iPhone photos): one channel, 1 the sky, a
     /// third of the photo's size each way, upright as `texture` is. `SkyMatteKernel` brings it to the texture's size.
     public var skyMatte: MTLTexture?
@@ -53,9 +57,9 @@ public struct DecodedImage: @unchecked Sendable {
 
 /// Decodes files with Core Image on the shared GPU. Core Image contexts are thread-safe (`@unchecked Sendable`).
 public final class ImageDecoder: @unchecked Sendable {
-    private let gpu: GPU
-    private let context: CIContext
-    private let linearRec2020 = CGColorSpace(name: CGColorSpace.extendedLinearITUR_2020)!
+    let gpu: GPU
+    let context: CIContext
+    let linearRec2020 = CGColorSpace(name: CGColorSpace.extendedLinearITUR_2020)!
 
     public init(gpu: GPU) {
         self.gpu = gpu
@@ -71,7 +75,7 @@ public final class ImageDecoder: @unchecked Sendable {
     /// `toneMap`, a file that carries its own local tone map has it applied (`DecodedImage.carriesToneMap`). With
     /// `skyMatte`, Apple's sky matte comes too where the file has one (`DecodedImage.skyMatte`).
     public func decode(_ url: URL, maxDimension: Int, toneMap: Bool = false, skyMatte: Bool = false) throws -> DecodedImage {
-        let (image, isRAW, fullSize, asShot, carries) = try load(url, maxDimension: CGFloat(maxDimension), toneMap: toneMap)
+        let (image, isRAW, fullSize, asShot, carries) = try Self.load(url, maxDimension: CGFloat(maxDimension), toneMap: toneMap)
         let texture = try render(image, label: url.lastPathComponent)
         var decoded = DecodedImage(texture: texture, isRAW: isRAW, fullSize: fullSize, asShot: asShot, carriesToneMap: carries)
         if skyMatte, let matte = Self.appleSkyMatte(url) {
@@ -94,8 +98,13 @@ public final class ImageDecoder: @unchecked Sendable {
     /// Decodes a `size` × `size` square of `url` at full resolution, centred on `center` (0…1 across and down the
     /// upright image), moved inside the image where it would cross an edge: the loupe's tile. Core Image decodes only
     /// what the square needs. Its texture is the tile; the rest describes the whole photo.
-    public func decodeRegion(_ url: URL, center: CGPoint, size: Int, toneMap: Bool = false) throws -> DecodedImage {
-        let (image, isRAW, fullSize, asShot, carries) = try load(url, maxDimension: .greatestFiniteMagnitude, toneMap: toneMap)
+    /// `reading`, given the tile's rectangle and the photo's size (upright, top-left origin, pixels), names the
+    /// rectangle to decode instead: what a lens correction of the tile reads from. The texture is then that
+    /// rectangle (clipped to the photo) and `shown` places the tile within it.
+    public func decodeRegion(
+        _ url: URL, center: CGPoint, size: Int, toneMap: Bool = false, reading: ((CGRect, CGSize) -> CGRect)? = nil
+    ) throws -> DecodedImage {
+        let (image, isRAW, fullSize, asShot, carries) = try Self.load(url, maxDimension: .greatestFiniteMagnitude, toneMap: toneMap)
         let extent = image.extent.integral
         let side = CGFloat(size)
         let w = min(side, extent.width), h = min(side, extent.height)
@@ -104,10 +113,56 @@ public final class ImageDecoder: @unchecked Sendable {
         var y = extent.maxY - center.y * extent.height - h / 2
         x = min(max(x, extent.minX), extent.maxX - w).rounded()
         y = min(max(y, extent.minY), extent.maxY - h).rounded()
-        let tile = try render(image.cropped(to: CGRect(x: x, y: y, width: w, height: h)), label: "loupe")
+        let tileRect = CGRect(x: x - extent.minX, y: extent.maxY - (y + h), width: w, height: h)
+        var read = tileRect
+        var shown: (origin: CGPoint, size: CGSize)?
+        if let reading {
+            let asked = reading(tileRect, extent.size).integral.intersection(CGRect(origin: .zero, size: extent.size))
+            if !asked.isNull, asked.width >= 1, asked.height >= 1, asked != tileRect {
+                read = asked
+                shown = (CGPoint(x: tileRect.minX - asked.minX, y: tileRect.minY - asked.minY), tileRect.size)
+            }
+        }
+        let crop = CGRect(x: extent.minX + read.minX, y: extent.maxY - read.maxY, width: read.width, height: read.height)
+        let tile = try render(image.cropped(to: crop), label: "loupe")
         return DecodedImage(
             texture: tile, isRAW: isRAW, fullSize: fullSize, asShot: asShot, carriesToneMap: carries,
-            placement: (CGPoint(x: x - extent.minX, y: extent.maxY - (y + h)), extent.size))
+            placement: (read.origin, extent.size), shown: shown)
+    }
+
+    // MARK: The file's lens profile
+
+    /// The lens corrections a file carries, as a profile for the photo as the phone shows it (upright): a DNG's
+    /// WarpRectilinear and FixVignetteRadial opcodes (DNG 1.7 §7; the warp from OpcodeList3, the vignette from
+    /// either list), as Tonalité's server reads them. Nil for a file without them: other RAWs' tables (Sony's,
+    /// Fujifilm's, lensfun) are the server's.
+    public static func lensProfile(url: URL) -> LensProfile? {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        guard let head = try? handle.read(upToCount: 1 << 20), let tiff = LinearDNG.Tiff(Array(head)),
+              let ifd0At = tiff.u32(4), let ifd0 = tiff.ifd(at: ifd0At), ifd0[50706] != nil,  // DNGVersion
+              let mainAt = tiff.mainOffset(ifd0, ifd0At: ifd0At), let main = tiff.ifd(at: mainAt)
+        else { return nil }
+        func bytes(_ tag: Int) -> Data? {
+            guard let entry = tiff.bytesEntry(tag, at: mainAt), entry.offset >= 0, entry.count <= 1 << 20 else { return nil }
+            if entry.offset + entry.count <= head.count {
+                return head.subdata(in: entry.offset..<(entry.offset + entry.count))
+            }
+            guard (try? handle.seek(toOffset: UInt64(entry.offset))) != nil,
+                  let data = try? handle.read(upToCount: entry.count), data.count == entry.count
+            else { return nil }
+            return data
+        }
+        let list2 = bytes(51009).flatMap(DNGOpcodes.parse) ?? []
+        let list3 = bytes(51022).flatMap(DNGOpcodes.parse) ?? []
+        guard !list2.isEmpty || !list3.isEmpty else { return nil }
+        // The opcodes are stated over the active area of the sensor (the image before its default crop).
+        var size = SIMD2(Int(main[256]?.first ?? 0), Int(main[257]?.first ?? 0))
+        if let a = main[50829], a.count == 4, a[3] > a[1], a[2] > a[0] { size = SIMD2(Int(a[3] - a[1]), Int(a[2] - a[0])) }
+        guard size.x > 0, size.y > 0, var profile = DNGOpcodes.profile(list2: list2, list3: list3, size: size) else { return nil }
+        let orientation = Int(ifd0[274]?.first ?? 1)
+        profile.center = LensProfile.orientedCenter(profile.center, exifOrientation: orientation)
+        return profile
     }
 
     /// Where the camera's own rendering of a RAW came from.
@@ -167,7 +222,7 @@ public final class ImageDecoder: @unchecked Sendable {
 
     /// Renders `image` (its own extent) into a new texture: linear Rec. 2020 half floats by default; not `managed`,
     /// as it is stored (a matte: no colour space, so no colour management).
-    private func render(
+    func render(
         _ image: CIImage, label: String, format: MTLPixelFormat = .rgba16Float, managed: Bool = true
     ) throws -> MTLTexture {
         let extent = image.extent.integral
@@ -198,6 +253,105 @@ public final class ImageDecoder: @unchecked Sendable {
     /// 5D Mark IV 0.6, Sony α7 III 0.35, Fujifilm X-T3 0.12).
     public static let standInBaselineEV = 1.15
 
+    /// The stops the decode brightens a RAW's values by: the BaselineExposure it states when it is a linear DNG the
+    /// server decodes itself (ProRAW, a merge), the stand-in for any other. A RAW's white decodes to 2 to this.
+    public static func baselineExposure(_ url: URL) -> Double { LinearDNG.baselineExposure(url) ?? standInBaselineEV }
+
+    // MARK: Into memory, for merging
+
+    private static let memoryContext = CIContext(options: [
+        .workingColorSpace: CGColorSpace(name: CGColorSpace.extendedLinearITUR_2020)!,
+        .workingFormat: CIFormat.RGBAh,
+        .cacheIntermediates: false,
+        .name: "Tonalité decode to memory",
+    ])
+
+    /// Decodes `url` as `decode` does (scene-referred, linear Rec. 2020, upright, reduced to `maxDimension` on its
+    /// long edge), into memory rather than a texture, a band of rows at a time, so that a large photo is never held
+    /// whole twice: `begin` is told the size, then `band` gets each band's first row, its rows, and its RGBA half
+    /// floats (`width` × 8 bytes a row), top to bottom.
+    public static func decodeRows(_ url: URL, maxDimension: Int, rowsAtATime: Int = 256, begin: (_ width: Int, _ height: Int) -> Void,
+                                  band: (_ y: Int, _ rows: Int, _ rgbaHalf: UnsafeRawBufferPointer) -> Void) throws {
+        // In a pool of its own: what Core Image sets aside for a photo (its filter, its picture and what they hold)
+        // goes when the photo is read. Left to the caller's pool, a merge kept every photo's until it ended: 800 MB
+        // more for two photos of 30 MP read twice each (2026-12-17).
+        try autoreleasepool {
+            let (decoded, _, _, _, _) = try load(url, maxDimension: CGFloat(maxDimension), toneMap: false)
+            let extent = decoded.extent.integral
+            guard extent.width > 0, extent.height > 0, extent.width.isFinite, extent.height.isFinite else { throw DecodeError.emptyImage }
+            let image = decoded.transformed(by: CGAffineTransform(translationX: -extent.minX, y: -extent.minY))
+            let w = Int(extent.width), h = Int(extent.height)
+            begin(w, h)
+            let space = CGColorSpace(name: CGColorSpace.extendedLinearITUR_2020)!
+            var buffer = [UInt8](repeating: 0, count: w * 8 * min(rowsAtATime, h))
+            var y = 0
+            while y < h {
+                let rows = min(rowsAtATime, h - y)
+                // Core Image's y runs up from the bottom; the bitmap's rows run down from the band's top.
+                let bounds = CGRect(x: 0, y: h - y - rows, width: w, height: rows)
+                buffer.withUnsafeMutableBytes { b in
+                    memoryContext.render(image, toBitmap: b.baseAddress!, rowBytes: w * 8, bounds: bounds, format: .RGBAh, colorSpace: space)
+                }
+                buffer.withUnsafeBytes { band(y, rows, UnsafeRawBufferPointer(rebasing: $0[0..<(w * 8 * rows)])) }
+                y += rows
+            }
+        }
+    }
+
+    /// The size `decodeRows` gives `url` at `maxDimension`, without decoding it.
+    public static func decodedSize(_ url: URL, maxDimension: Int) throws -> (width: Int, height: Int) {
+        try autoreleasepool {
+            let (decoded, _, _, _, _) = try load(url, maxDimension: CGFloat(maxDimension), toneMap: false)
+            let extent = decoded.extent.integral
+            guard extent.width > 0, extent.height > 0, extent.width.isFinite, extent.height.isFinite else { throw DecodeError.emptyImage }
+            return (Int(extent.width), Int(extent.height))
+        }
+    }
+
+    /// What a photo's metadata says of how it was taken: when, with which camera, and its focal length (in 35 mm
+    /// film's terms where the file says, else as is), for ordering and placing photos merged afterwards.
+    public struct Taken: Sendable, Equatable {
+        public var date: Date?
+        /// Make and model together ("Nikon Z 8"), and each.
+        public var camera: String?
+        public var make: String?
+        public var model: String?
+        public var focalLength: Double?
+        public var focalLength35: Double?
+        /// Its exposure: the shutter's seconds, the ISO and the f-number, where the file says (a bracket's steps).
+        public var exposureSeconds: Double?
+        public var iso: Double?
+        public var fNumber: Double?
+    }
+
+    public static func taken(_ url: URL) -> Taken {
+        var t = Taken()
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let p = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] else { return t }
+        let exif = p[kCGImagePropertyExifDictionary] as? [CFString: Any] ?? [:]
+        let tiff = p[kCGImagePropertyTIFFDictionary] as? [CFString: Any] ?? [:]
+        t.focalLength = (exif[kCGImagePropertyExifFocalLength] as? NSNumber)?.doubleValue
+        t.focalLength35 = (exif[kCGImagePropertyExifFocalLenIn35mmFilm] as? NSNumber)?.doubleValue
+        t.exposureSeconds = (exif[kCGImagePropertyExifExposureTime] as? NSNumber)?.doubleValue
+        t.iso = (exif[kCGImagePropertyExifISOSpeedRatings] as? [NSNumber])?.first?.doubleValue
+        t.fNumber = (exif[kCGImagePropertyExifFNumber] as? NSNumber)?.doubleValue
+        t.make = (tiff[kCGImagePropertyTIFFMake] as? String)?.trimmingCharacters(in: .whitespaces)
+        t.model = (tiff[kCGImagePropertyTIFFModel] as? String)?.trimmingCharacters(in: .whitespaces)
+        t.camera = [t.make, t.model].compactMap { $0 }.joined(separator: " ")
+        if let s = exif[kCGImagePropertyExifDateTimeOriginal] as? String {
+            let f = DateFormatter()
+            f.locale = Locale(identifier: "en_US_POSIX")
+            f.dateFormat = "yyyy:MM:dd HH:mm:ss"
+            var date = f.date(from: s)
+            if let digits = (exif[kCGImagePropertyExifSubsecTimeOriginal] as? String)?.trimmingCharacters(in: .whitespaces),
+               let sub = Double(digits), let d = date {
+                date = d.addingTimeInterval(sub / pow(10, Double(digits.count)))
+            }
+            t.date = date
+        }
+        return t
+    }
+
     /// Whether the file is a RAW, by its content (ImageIO reads the header), not its name. CIRAWFilter alone won't
     /// tell: it opens ordinary images too.
     public static func isRAW(_ url: URL) -> Bool {
@@ -218,7 +372,9 @@ public final class ImageDecoder: @unchecked Sendable {
         return (tiff[kCGImagePropertyTIFFMake] as? String)?.trimmingCharacters(in: .whitespaces) == "Apple"
     }
 
-    private func load(_ url: URL, maxDimension: CGFloat, toneMap: Bool) throws -> (CIImage, Bool, CGSize, Chromaticity, Bool) {
+    /// The file as a Core Image picture, upright, linear in the light, reduced to `maxDimension` on its long edge;
+    /// with whether it is a RAW, its own size, the white made neutral, and whether it carries its own tone map.
+    static func load(_ url: URL, maxDimension: CGFloat, toneMap: Bool) throws -> (CIImage, Bool, CGSize, Chromaticity, Bool) {
         if Self.isRAW(url), let raw = CIRAWFilter(imageURL: url) {
             let native = raw.nativeSize
             let longEdge = max(native.width, native.height)
@@ -228,7 +384,7 @@ public final class ImageDecoder: @unchecked Sendable {
             // As Tonalité's server decodes (docs/DESIGN.md, "The decode, as the server's"): its baseline exposure,
             // no lift of the shadows (Core Image's shadow bias, 3 on the cameras measured), no lens correction
             // until the edit asks for one (Core Image corrects some cameras' lenses by default).
-            raw.baselineExposure = Float(LinearDNG.baselineExposure(url) ?? Self.standInBaselineEV)
+            raw.baselineExposure = Float(Self.baselineExposure(url))
             raw.shadowBias = 0
             raw.isLensCorrectionEnabled = false
             // No local tone mapping, unless asked for and the file carries its own (ProRAW): then the file's, in the

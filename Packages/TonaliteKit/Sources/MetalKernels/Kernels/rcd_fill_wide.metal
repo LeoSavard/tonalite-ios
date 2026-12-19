@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 AND BSD-2-Clause
-// Part of Tonalité NLE, by LeoSavard on GitHub: translated by naga from `ingest/rcd_fill.wgsl` and the files it requires
-// (crates/nle-shaders, `nle-msl`), with RCD_PACKED = 0; do not edit. Their notices follow, and hold for this translation.
+// Part of Tonalité, by LeoSavard on GitHub: translated by naga from `ingest/rcd_fill.wgsl` and the files it requires
+// (crates/capture-shaders, `tonality-capture-msl`), with RCD_PACKED = 0; do not edit. Their notices follow, and hold for this translation.
 //
 // ---- uniforms/ingest_params.wgsl
 // SPDX-License-Identifier: Apache-2.0
@@ -82,13 +82,16 @@ struct IngestParams {
     uint _p2_;
     type_5 pattern;
 };
-struct type_12 {
+struct type_13 {
     float inner[1058];
 };
-struct type_13 {
+struct type_14 {
     float inner[2116];
 };
-struct type_14 {
+struct type_15 {
+    float inner[2];
+};
+struct type_16 {
     float inner[8];
 };
 constant bool RCD_PACKED = false;
@@ -347,7 +350,7 @@ float opposite(
     int y_7,
     thread metal::int2& ipos,
     thread metal::uint2& rcd_size,
-    threadgroup type_12& rcd_own,
+    threadgroup type_13& rcd_own,
     thread metal::int2& rcd_corner
 ) {
     metal::int2 _e2 = rcd_at(x_7, y_7, ipos, rcd_size);
@@ -374,7 +377,7 @@ float sg(
     thread metal::int2& ipos,
     thread metal::uint2& rcd_size,
     thread metal::int2& rcd_corner,
-    threadgroup type_13& rcd_g
+    threadgroup type_14& rcd_g
 ) {
     metal::int2 _e3 = rcd_at(x_8, y_8, ipos, rcd_size);
     int _e4 = rcd_index(_e3, rcd_corner);
@@ -387,9 +390,9 @@ float rcd_other(
     constant IngestParams& P,
     metal::texture2d<float, metal::access::sample> pqlp_tex,
     thread metal::uint2& rcd_size,
-    threadgroup type_12& rcd_own,
+    threadgroup type_13& rcd_own,
     thread metal::int2& rcd_corner,
-    threadgroup type_13& rcd_g
+    threadgroup type_14& rcd_g
 ) {
     float _e3 = pq(0, 0, ipos, P, pqlp_tex);
     float _e6 = pq(-1, -1, ipos, P, pqlp_tex);
@@ -450,9 +453,9 @@ float rb(
     int y_9,
     thread metal::int2& ipos,
     thread metal::uint2& rcd_size,
-    threadgroup type_12& rcd_own,
+    threadgroup type_13& rcd_own,
     thread metal::int2& rcd_corner,
-    threadgroup type_12& rcd_lack
+    threadgroup type_13& rcd_lack
 ) {
     metal::int2 _e3 = rcd_at(x_9, y_9, ipos, rcd_size);
     int _e4 = rgGB(_e3);
@@ -470,12 +473,12 @@ metal::float3 rcd_rgb(
     constant IngestParams& P,
     metal::texture2d<float, metal::access::sample> vh_tex,
     thread metal::uint2& rcd_size,
-    threadgroup type_12& rcd_own,
+    threadgroup type_13& rcd_own,
     thread metal::int2& rcd_corner,
-    threadgroup type_13& rcd_g,
-    threadgroup type_12& rcd_lack
+    threadgroup type_14& rcd_g,
+    threadgroup type_13& rcd_lack
 ) {
-    metal::float2 out = metal::float2(0.0);
+    type_15 out = {};
     int k_1 = 0;
     metal::int2 _e1 = ipos;
     int _e2 = rgGB(_e1);
@@ -507,59 +510,59 @@ metal::float3 rcd_rgb(
     bool loop_init = true;
     while(true) {
         if (!loop_init) {
-            int _e194 = k_1;
-            k_1 = as_type<int>(as_type<uint>(_e194) + as_type<uint>(1));
+            int _e192 = k_1;
+            k_1 = as_type<int>(as_type<uint>(_e192) + as_type<uint>(1));
         }
         loop_init = false;
-        int _e80 = k_1;
-        if (_e80 < 2) {
+        int _e78 = k_1;
+        if (_e78 < 2) {
         } else {
             break;
         }
         {
-            int _e83 = k_1;
-            int c_5 = (_e83 == 0) ? 0 : 2;
-            float _e91 = rb(c_5, 0, -1, ipos, rcd_size, rcd_own, rcd_corner, rcd_lack);
-            float _e94 = rb(c_5, 0, 1, ipos, rcd_size, rcd_own, rcd_corner, rcd_lack);
-            float SNabs = metal::abs(_e91 - _e94);
-            float _e99 = rb(c_5, -1, 0, ipos, rcd_size, rcd_own, rcd_corner, rcd_lack);
-            float _e102 = rb(c_5, 1, 0, ipos, rcd_size, rcd_own, rcd_corner, rcd_lack);
-            float EWabs = metal::abs(_e99 - _e102);
-            float _e108 = rb(c_5, 0, -1, ipos, rcd_size, rcd_own, rcd_corner, rcd_lack);
-            float _e111 = rb(c_5, 0, -3, ipos, rcd_size, rcd_own, rcd_corner, rcd_lack);
-            float N_grad_1 = (N1_ + SNabs) + metal::abs(_e108 - _e111);
-            float _e118 = rb(c_5, 0, 1, ipos, rcd_size, rcd_own, rcd_corner, rcd_lack);
-            float _e121 = rb(c_5, 0, 3, ipos, rcd_size, rcd_own, rcd_corner, rcd_lack);
-            float S_grad_1 = (S1_ + SNabs) + metal::abs(_e118 - _e121);
-            float _e128 = rb(c_5, -1, 0, ipos, rcd_size, rcd_own, rcd_corner, rcd_lack);
-            float _e131 = rb(c_5, -3, 0, ipos, rcd_size, rcd_own, rcd_corner, rcd_lack);
-            float W_grad_1 = (W1_ + EWabs) + metal::abs(_e128 - _e131);
-            float _e138 = rb(c_5, 1, 0, ipos, rcd_size, rcd_own, rcd_corner, rcd_lack);
-            float _e141 = rb(c_5, 3, 0, ipos, rcd_size, rcd_own, rcd_corner, rcd_lack);
-            float E_grad_1 = (E1_ + EWabs) + metal::abs(_e138 - _e141);
-            float _e147 = rb(c_5, 0, -1, ipos, rcd_size, rcd_own, rcd_corner, rcd_lack);
-            float _e150 = sg(0, -1, ipos, rcd_size, rcd_corner, rcd_g);
-            float N_est_1 = _e147 - _e150;
-            float _e154 = rb(c_5, 0, 1, ipos, rcd_size, rcd_own, rcd_corner, rcd_lack);
-            float _e157 = sg(0, 1, ipos, rcd_size, rcd_corner, rcd_g);
-            float S_est_1 = _e154 - _e157;
-            float _e161 = rb(c_5, -1, 0, ipos, rcd_size, rcd_own, rcd_corner, rcd_lack);
-            float _e164 = sg(-1, 0, ipos, rcd_size, rcd_corner, rcd_g);
-            float W_est_1 = _e161 - _e164;
-            float _e168 = rb(c_5, 1, 0, ipos, rcd_size, rcd_own, rcd_corner, rcd_lack);
-            float _e171 = sg(1, 0, ipos, rcd_size, rcd_corner, rcd_g);
-            float E_est_1 = _e168 - _e171;
+            int _e81 = k_1;
+            int c_5 = (_e81 == 0) ? 0 : 2;
+            float _e89 = rb(c_5, 0, -1, ipos, rcd_size, rcd_own, rcd_corner, rcd_lack);
+            float _e92 = rb(c_5, 0, 1, ipos, rcd_size, rcd_own, rcd_corner, rcd_lack);
+            float SNabs = metal::abs(_e89 - _e92);
+            float _e97 = rb(c_5, -1, 0, ipos, rcd_size, rcd_own, rcd_corner, rcd_lack);
+            float _e100 = rb(c_5, 1, 0, ipos, rcd_size, rcd_own, rcd_corner, rcd_lack);
+            float EWabs = metal::abs(_e97 - _e100);
+            float _e106 = rb(c_5, 0, -1, ipos, rcd_size, rcd_own, rcd_corner, rcd_lack);
+            float _e109 = rb(c_5, 0, -3, ipos, rcd_size, rcd_own, rcd_corner, rcd_lack);
+            float N_grad_1 = (N1_ + SNabs) + metal::abs(_e106 - _e109);
+            float _e116 = rb(c_5, 0, 1, ipos, rcd_size, rcd_own, rcd_corner, rcd_lack);
+            float _e119 = rb(c_5, 0, 3, ipos, rcd_size, rcd_own, rcd_corner, rcd_lack);
+            float S_grad_1 = (S1_ + SNabs) + metal::abs(_e116 - _e119);
+            float _e126 = rb(c_5, -1, 0, ipos, rcd_size, rcd_own, rcd_corner, rcd_lack);
+            float _e129 = rb(c_5, -3, 0, ipos, rcd_size, rcd_own, rcd_corner, rcd_lack);
+            float W_grad_1 = (W1_ + EWabs) + metal::abs(_e126 - _e129);
+            float _e136 = rb(c_5, 1, 0, ipos, rcd_size, rcd_own, rcd_corner, rcd_lack);
+            float _e139 = rb(c_5, 3, 0, ipos, rcd_size, rcd_own, rcd_corner, rcd_lack);
+            float E_grad_1 = (E1_ + EWabs) + metal::abs(_e136 - _e139);
+            float _e145 = rb(c_5, 0, -1, ipos, rcd_size, rcd_own, rcd_corner, rcd_lack);
+            float _e148 = sg(0, -1, ipos, rcd_size, rcd_corner, rcd_g);
+            float N_est_1 = _e145 - _e148;
+            float _e152 = rb(c_5, 0, 1, ipos, rcd_size, rcd_own, rcd_corner, rcd_lack);
+            float _e155 = sg(0, 1, ipos, rcd_size, rcd_corner, rcd_g);
+            float S_est_1 = _e152 - _e155;
+            float _e159 = rb(c_5, -1, 0, ipos, rcd_size, rcd_own, rcd_corner, rcd_lack);
+            float _e162 = sg(-1, 0, ipos, rcd_size, rcd_corner, rcd_g);
+            float W_est_1 = _e159 - _e162;
+            float _e166 = rb(c_5, 1, 0, ipos, rcd_size, rcd_own, rcd_corner, rcd_lack);
+            float _e169 = sg(1, 0, ipos, rcd_size, rcd_corner, rcd_g);
+            float E_est_1 = _e166 - _e169;
             float v_est_1 = ((N_grad_1 * S_est_1) + (S_grad_1 * N_est_1)) / (N_grad_1 + S_grad_1);
             float h_est_1 = ((E_grad_1 * W_est_1) + (W_grad_1 * E_est_1)) / (E_grad_1 + W_grad_1);
-            int _e183 = k_1;
-            float _e187 = sg(0, 0, ipos, rcd_size, rcd_corner, rcd_g);
-            out[metal::min(unsigned(_e183), 1u)] = metal::clamp(_e187 + metal::mix(v_est_1, h_est_1, _e38), 0.0, 65535.0);
+            int _e181 = k_1;
+            float _e185 = sg(0, 0, ipos, rcd_size, rcd_corner, rcd_g);
+            out.inner[metal::min(unsigned(_e181), 1u)] = metal::clamp(_e185 + metal::mix(v_est_1, h_est_1, _e38), 0.0, 65535.0);
         }
     }
-    float _e197 = out.x;
-    float _e200 = sg(0, 0, ipos, rcd_size, rcd_corner, rcd_g);
-    float _e202 = out.y;
-    return metal::float3(_e197, _e200, _e202);
+    float _e195 = out.inner[0];
+    float _e198 = sg(0, 0, ipos, rcd_size, rcd_corner, rcd_g);
+    float _e200 = out.inner[1];
+    return metal::float3(_e195, _e198, _e200);
 }
 
 metal::int2 rcd_rb_pixel(
@@ -584,12 +587,12 @@ void rcd_tile_fill(
     metal::texture2d<float, metal::access::sample> vh_tex,
     metal::texture2d<float, metal::access::sample> pqlp_tex,
     thread metal::uint2& rcd_size,
-    threadgroup type_12& rcd_own,
+    threadgroup type_13& rcd_own,
     thread metal::int2& rcd_corner,
-    threadgroup type_13& rcd_g,
-    threadgroup type_12& rcd_lack
+    threadgroup type_14& rcd_g,
+    threadgroup type_13& rcd_lack
 ) {
-    type_14 sample = {};
+    type_16 sample = {};
     int r = 0;
     int r_1 = 0;
     int i_1 = {};
@@ -730,9 +733,9 @@ struct rcd_fill_wideInput {
 , metal::texture2d<float, metal::access::sample> cfa_tex [[texture(0)]]
 , metal::texture2d<float, metal::access::sample> vh_tex [[texture(1)]]
 , metal::texture2d<float, metal::access::sample> pqlp_tex [[texture(2)]]
-, threadgroup type_12& rcd_own
-, threadgroup type_13& rcd_g
-, threadgroup type_12& rcd_lack
+, threadgroup type_13& rcd_own
+, threadgroup type_14& rcd_g
+, threadgroup type_13& rcd_lack
 , metal::texture2d<float, metal::access::sample> norm_tex [[texture(3)]]
 , metal::texture2d<float, metal::access::write> rgb_out [[texture(4)]]
 ) {

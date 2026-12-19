@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 AND BSD-2-Clause
-// Part of Tonalité NLE, by LeoSavard on GitHub: translated by naga from `ingest/normalize_half.wgsl` and the files it requires
-// (crates/nle-shaders, `nle-msl`); do not edit. Their notices follow, and hold for this translation.
+// Part of Tonalité, by LeoSavard on GitHub: translated by naga from `ingest/normalize_half.wgsl` and the files it requires
+// (crates/capture-shaders, `tonality-capture-msl`); do not edit. Their notices follow, and hold for this translation.
 //
 // ---- uniforms/ingest_params.wgsl
 // SPDX-License-Identifier: Apache-2.0
@@ -55,14 +55,14 @@ struct IngestParams {
     uint _p2_;
     type_5 pattern;
 };
-struct type_10 {
+struct type_11 {
     float inner[1296];
 };
 struct NormalizeHalf {
     metal::float4 norm;
     metal::float4 half_;
 };
-struct type_12 {
+struct type_13 {
     float inner[6];
 };
 
@@ -162,29 +162,30 @@ metal::float3 hilite_fill(
     }
     bool _e75 = local;
     if (_e75) {
-        uint _e76 = c;
-        k_2[metal::min(unsigned(_e76), 2u)] = 1.0;
-        metal::float3 _e79 = t_1;
-        metal::float3 _e80 = k_2;
-        metal::float2 _e81 = hilite_solve(uw, _e79, _e80);
-        est = (_e81.x * uw) + metal::float3(_e81.y);
+        metal::float3 _e76 = k_2;
+        uint _e83 = c;
+        k_2 = metal::select(_e76, metal::float3(1.0), metal::uint3(0u, 1u, 2u) == metal::uint3(_e83));
+        metal::float3 _e87 = t_1;
+        metal::float3 _e88 = k_2;
+        metal::float2 _e89 = hilite_solve(uw, _e87, _e88);
+        est = (_e89.x * uw) + metal::float3(_e89.y);
     }
     if (metal::any(got)) {
-        metal::float3 _e88 = est;
-        metal::float3 _e89 = t_1;
-        est = metal::max(_e88, _e89);
+        metal::float3 _e96 = est;
+        metal::float3 _e97 = t_1;
+        est = metal::max(_e96, _e97);
     } else {
-        metal::float3 _e91 = t_1;
-        metal::float3 _e92 = est;
-        short_ = _e91 - _e92;
-        metal::float3 _e94 = est;
-        float _e96 = short_.x;
-        float _e98 = short_.y;
-        float _e100 = short_.z;
-        est = _e94 + metal::float3(metal::max(metal::max(_e96, metal::max(_e98, _e100)), 0.0));
+        metal::float3 _e99 = t_1;
+        metal::float3 _e100 = est;
+        short_ = _e99 - _e100;
+        metal::float3 _e102 = est;
+        float _e104 = short_.x;
+        float _e106 = short_.y;
+        float _e108 = short_.z;
+        est = _e102 + metal::float3(metal::max(metal::max(_e104, metal::max(_e106, _e108)), 0.0));
     }
-    metal::float3 _e107 = est;
-    return metal::min(_e107 / wb, metal::float3(16.0 * clip));
+    metal::float3 _e115 = est;
+    return metal::min(_e115 / wb, metal::float3(16.0 * clip));
 }
 
 metal::float3 hilite_wb(
@@ -199,7 +200,7 @@ metal::float3 hilite_wb(
 float norm(
     metal::int2 p_2,
     thread metal::int2& nh_corner,
-    threadgroup type_10& nh_norm
+    threadgroup type_11& nh_norm
 ) {
     metal::int2 _e2 = nh_corner;
     metal::int2 l = as_type<metal::int2>(as_type<metal::uint2>(p_2) - as_type<metal::uint2>(_e2));
@@ -212,7 +213,7 @@ float normalized(
     uint sensor,
     float clip_1,
     thread metal::int2& nh_corner,
-    threadgroup type_10& nh_norm
+    threadgroup type_11& nh_norm
 ) {
     float v = {};
     bool local_1 = {};
@@ -314,11 +315,11 @@ NormalizeHalf normalize_half_block(
     uint index_1,
     float clip_2,
     thread metal::int2& nh_corner,
-    threadgroup type_10& nh_norm,
+    threadgroup type_11& nh_norm,
     constant IngestParams& P,
     metal::texture2d<uint, metal::access::sample> raw
 ) {
-    type_12 sample = {};
+    type_13 sample = {};
     int r = 0;
     int r_1 = 0;
     nh_corner = as_type<metal::int2>(as_type<metal::uint2>(as_type<metal::int2>(as_type<metal::uint2>(static_cast<metal::int2>(tile_1)) * as_type<uint>(32))) - as_type<metal::uint2>(metal::int2(2)));
@@ -382,7 +383,7 @@ struct normalize_halfInput {
   metal::uint3 tile [[threadgroup_position_in_grid]]
 , metal::uint3 lid [[thread_position_in_threadgroup]]
 , uint index [[thread_index_in_threadgroup]]
-, threadgroup type_10& nh_norm
+, threadgroup type_11& nh_norm
 , constant IngestParams& P [[buffer(0)]]
 , metal::texture2d<uint, metal::access::sample> raw [[texture(0)]]
 , metal::texture2d<float, metal::access::write> norm_out [[texture(1)]]

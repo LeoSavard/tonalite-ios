@@ -4,7 +4,8 @@
 // what they meet on the way. Run by `dev/crawl` on the simulator; it writes report.json, report.md and screenshots to
 // the folder in TONALITE_CRAWL_OUT, and opens the photos listed (colon-separated) in TONALITE_CRAWL_PHOTOS.
 //
-// 1. Pages: Home, Settings and every Glossary entry, upright and on its side.
+// 1. Pages: Home, Settings and every Glossary entry, upright and on its side; Settings → Camera, Takes and the camera
+//    button in both modes (the simulator has no camera: video mode only opens and closes).
 // 2. The editor, per photo: time to the first picture; every group, tab and slider; the column on the photo
 //    (histogram, loupe, View, the photo alone and back); undo and redo in bursts; Export to the share sheet; away to the Home
 //    screen and back; on its side.
@@ -189,14 +190,16 @@ final class OnThePhoto: XCTestCase {
         if tab.exists, !tab.isSelected { tab.tap() }
         let on = app.buttons["toneMap.on"], off = app.buttons["toneMap.off"]
         guard on.waitForExistence(timeout: 5) else { throw XCTSkip("this DNG carries no tone map") }
-        off.tap()
-        XCTAssertTrue(wait(10) { off.isSelected }, "Off is chosen")
-        let before = histogram.value as? String
-        on.tap()
-        XCTAssertTrue(wait(10) { histogram.value as? String != before }, "the tone map changes the photo: \(before ?? "")")
+        // From the photo as it opened, the other way and back: each turn decodes the RAW again, so the histogram is
+        // read once it has its answer, not at the tap (which read the photo before the turn, 2026-12-16).
+        let (first, second) = on.isSelected ? (off, on) : (on, off)
+        let start = histogram.value as? String
+        first.tap()
+        XCTAssertTrue(wait(10) { first.isSelected }, "\(first.identifier) is chosen")
+        XCTAssertTrue(wait(30) { histogram.value as? String != start }, "the tone map changes the photo: \(start ?? "")")
         add(XCTAttachment(screenshot: XCUIScreen.main.screenshot()))
-        off.tap()
-        XCTAssertTrue(wait(10) { histogram.value as? String == before }, "and off, it is as it was")
+        second.tap()
+        XCTAssertTrue(wait(30) { histogram.value as? String == start }, "and back, it is as it was: \(start ?? "")")
     }
 
     @MainActor
@@ -231,7 +234,9 @@ final class Crawler {
     private var arguments: [String] = []
     /// Never tapped: they lose work or write outside the app (as crawl.mjs's DANGER).
     /// "Version" is History's menu of a version, whose items include deleting.
-    private let danger = /(?i)delete|revert|remove|reset|discard|forget|add to photos|save the edit|share|^version$|panel height/
+    // Import and Export open the Files picker or the share sheet, which the walk can't leave (their own tests, LutTool,
+    // StockTool and LookToolsCrawl, cover them).
+    private let danger = /(?i)delete|revert|remove|reset|discard|forget|add to photos|save the edit|share|^version$|panel height|free up|save to photos|send anyway|import|export the|^export$/
 
     init() {
         let env = ProcessInfo.processInfo.environment
@@ -239,6 +244,13 @@ final class Crawler {
         photos = (env["TONALITE_CRAWL_PHOTOS"] ?? "").split(separator: ":").map(String.init)
         if let out { try? FileManager.default.createDirectory(at: out.appendingPathComponent("shots"), withIntermediateDirectories: true) }
     }
+
+    /// The app started with nothing open, for a part of the walk run alone.
+    func start() { launch([]) }
+
+    /// What went wrong so far, and what the audits found.
+    var problems: [Problem] { report.problems }
+    var audits: [Audit] { report.audits }
 
     // MARK: 1. Pages
 
@@ -270,6 +282,50 @@ final class Crawler {
             }
         }
         XCUIDevice.shared.orientation = .portrait
+        camera()
+        // Merge photos taken before (MergePhotos.swift): the sheet, its two ways in, Merge waiting for two photos.
+        // Its pickers are iOS's own, out of the app: the merge itself is tested in TonaliteKit (PhotosTests) and on
+        // the phone.
+        // Home's two zones, each a page with its camera button (HomeView.swift).
+        step("Photos") {
+            guard tap("home.photos", at: "Photos") else { return }
+            look("Photos")
+            for id in ["open.photos", "open.files", "open.merge", "photos.camera"] where !app.buttons[id].exists {
+                problem("Photos", "content", "\(id) is missing")
+            }
+        }
+        step("Merge photos") {
+            defer { goBack() }
+            guard tap("open.merge", at: "Merge photos") else { return }
+            guard app.buttons["merge.go"].waitForExistence(timeout: 5) else {
+                return problem("Merge photos", "content", "the sheet did not open")
+            }
+            look("Merge photos")
+            if app.buttons["merge.go"].isEnabled { problem("Merge photos", "state", "Merge is on with no photos chosen") }
+            for id in ["merge.photos", "merge.files"] where !app.buttons[id].exists {
+                problem("Merge photos", "content", "\(id) is missing")
+            }
+            if !app.switches["merge.ignoreRotation"].exists || !app.switches["merge.smoothTones"].exists {
+                problem("Merge photos", "content", "the options are missing")
+            }
+            // The kinds: a panorama's options for a panorama alone.
+            let kinds = app.segmentedControls["merge.kind"]
+            if !kinds.exists { problem("Merge photos", "content", "the choice of kind is missing") }
+            for kind in ["HDR", "Focus stack"] where kinds.buttons[kind].exists {
+                kinds.buttons[kind].tap()
+                look("Merge photos, \(kind)")
+                if app.switches["merge.ignoreRotation"].exists { problem("Merge photos", "state", "\(kind) shows the panorama's options") }
+                if app.buttons["merge.go"].isEnabled { problem("Merge photos", "state", "Merge is on with no photos chosen (\(kind))") }
+            }
+            if kinds.buttons["Panorama"].exists { kinds.buttons["Panorama"].tap() }
+            if !app.switches["merge.ignoreRotation"].waitForExistence(timeout: 2) {
+                problem("Merge photos", "state", "Panorama's options did not come back")
+            }
+            tap("Close", at: "Merge photos")
+            if !app.buttons["open.merge"].waitForExistence(timeout: 5) {
+                problem("Merge photos", "navigation", "Close did not return to Photos")
+            }
+        }
         step("Glossary") {
             tapIfThere(app.buttons["Glossary"])
             look("Glossary")
@@ -302,6 +358,317 @@ final class Crawler {
         }
     }
 
+    /// Photo mode's HDR, then Burst (docs/PHOTO-MODE.md, "Brackets and bursts"), from Home: the exposure row's third
+    /// chip opened, the value lit, the shutter (the simulator's is the made-up chart's bracket, or its burst of
+    /// eight), the merge that follows by itself, and the merge opened in the editor; then the value tapped again, a
+    /// single photo as before. Then a series beside a long exposure: the one chosen last puts the other out. A part
+    /// of the walk, and SeriesCrawl's test alone.
+    func series() {
+        for (at, value, title, what) in [("Camera, HDR", "photo.hdr", "HDR", "bracket"), ("Camera, burst", "photo.burst", "Burst", "burst")] {
+            step(at) {
+                let button = app.buttons["camera.open"]
+                guard button.waitForExistence(timeout: 3) else { return }
+                button.press(forDuration: 1.0)
+                guard tap("camera.mode.photo", at: at) else { return }
+                let chip = app.buttons["photo.series"]
+                defer {
+                    singleAgain(at)
+                    tapIfThere(app.buttons["camera.close"])
+                }
+                guard chip.waitForExistence(timeout: 5) else { return problem(at, "missing", "no “photo.series” chip in photo mode") }
+                guard tap("photo.series", at: at) else { return }
+                look(at + ", its menu")
+                guard app.buttons[value].waitForExistence(timeout: 3) else { return problem(at, "missing", "the menu has no “\(value)”") }
+                if !app.buttons[value].isSelected, !tap(value, at: at) { return }
+                // Lit, the chip says which; the menu is closed; Three cameras and Depth are away.
+                if !waitUntil(3, { chip.isSelected && chip.label.hasPrefix("The shutter takes ") && !app.buttons[value].exists }) {
+                    problem(at, "chip", "“\(title)” chosen: the chip is “\(chip.label)”, \(chip.isSelected ? "lit" : "not lit")"
+                            + (app.buttons[value].exists ? ", its menu still open" : ""))
+                }
+                if app.buttons["photo.threeCameras"].exists || app.buttons["photo.depth"].exists {
+                    problem(at, "chips", "Three cameras or Depth is offered beside a \(what)")
+                }
+                // The camera is opened again as the main one alone: the stand-in's line names neither.
+                if !app.staticTexts["Stand-in camera: a made-up chart"].waitForExistence(timeout: 3) {
+                    problem(at, "camera", "with a \(what) lit, the camera is not the main one alone")
+                }
+                look(at)
+                guard tap("camera.shutter", at: at) else { return }
+                let last = app.buttons["photo.last"]
+                if !waitUntil(180, { last.exists && last.label == "Edit the merge" }) {
+                    return problem(at, "merge", "no merge of the \(what) within 180 s" + (app.staticTexts.matching(
+                        NSPredicate(format: "label BEGINSWITH 'The merge failed'")).firstMatch.exists ? ": it failed"
+                        : last.exists ? ": its frames came, unmerged" : ": no frame came"))
+                }
+                look(at + ", merged")
+                last.tap()
+                guard app.buttons["Back to Tonalité"].waitForExistence(timeout: 20) else {
+                    return problem(at, "edit", "the merge did not open in the editor")
+                }
+                let histogram = app.descendants(matching: .any)["histogram"]
+                if !(histogram.waitForExistence(timeout: 30) && waitUntil(30, { (histogram.value as? String) != "Nothing counted yet" })) {
+                    problem("A \(what) in the editor", "open", app.staticTexts["Can’t open this photo"].exists
+                            ? "Can’t open this photo" : "no picture within 30 s")
+                }
+                look("A \(what) in the editor", audit: false)
+                tap("Back to Tonalité", at: "A \(what) in the editor")
+                // Back on Home: the camera again, for a single photo as before.
+                if button.waitForExistence(timeout: 5) {
+                    button.press(forDuration: 1.0)
+                    tap("camera.mode.photo", at: at)
+                }
+            }
+        }
+        seriesBesideALongExposure()
+    }
+
+    /// A long exposure is neither a bracket nor a burst: of the two, the one chosen last stands. HDR lit and then a
+    /// shutter of 30 s is a single photo exposed long; Burst lit over that shutter is a burst at the camera's own.
+    func seriesBesideALongExposure() {
+        let at = "Camera, a series and a long exposure"
+        step(at) {
+            let button = app.buttons["camera.open"]
+            guard button.waitForExistence(timeout: 3) else { return }
+            button.press(forDuration: 1.0)
+            guard tap("camera.mode.photo", at: at) else { return }
+            let chip = app.buttons["photo.series"], shutter = app.buttons["photo.shutterSpeed"]
+            // The shutter is the screen's own, and goes with the camera; the series is kept, so put back.
+            defer {
+                singleAgain(at)
+                tapIfThere(app.buttons["camera.close"])
+            }
+            // HDR lit, then a shutter of 30 s (the row's last value, whole once the row is at its end): a single
+            // photo, exposed long.
+            guard tap("photo.series", at: at), tap("photo.hdr", at: at), waitUntil(3, { chip.isSelected && !app.buttons["photo.hdr"].exists }),
+                  tap("photo.shutterSpeed", at: at) else { return }
+            let long = app.buttons["photo.shutterSpeed.30 s"]
+            guard long.waitForExistence(timeout: 3) else { return problem(at, "missing", "the Shutter menu has no 30 s") }
+            let row = app.scrollViews.containing(.button, identifier: "photo.shutterSpeed.30 s").firstMatch
+            // Its middle well within the row: of a value half out of it, a sliver is hittable and the tap lands
+            // beside it.
+            func within() -> Bool {
+                let (f, r) = (long.frame, row.frame)
+                return long.isHittable && f.midX > r.minX + 20 && f.midX < r.maxX - 20
+            }
+            var swipes = 0
+            while !within(), row.exists, swipes < 6 { row.swipeLeft(velocity: .slow); swipes += 1 }
+            guard within() else { return problem(at, "missing", "the Shutter menu's 30 s cannot be reached: at \(long.frame) in \(row.frame)") }
+            press(long)
+            if !waitUntil(3, { !chip.isSelected && chip.label == "The shutter takes a single photo" && shutter.label == "Shutter 30 s" }) {
+                problem(at, "long", "HDR lit, then a shutter of 30 s: the chip is “\(chip.label)”, \(chip.isSelected ? "lit" : "not lit"), beside “\(shutter.label)”")
+            }
+            // Burst lit over the long shutter: the shutter is the camera's own again.
+            guard tap("photo.series", at: at), tap("photo.burst", at: at) else { return }
+            if !waitUntil(3, { chip.isSelected && chip.label.hasPrefix("The shutter takes a burst") && shutter.label == "Shutter auto" }) {
+                problem(at, "long", "a shutter of 30 s, then Burst lit: the chip is “\(chip.label)”, \(chip.isSelected ? "lit" : "not lit"), beside “\(shutter.label)”")
+            }
+        }
+    }
+
+    /// Whatever series is lit in photo mode, its value tapped again: a single photo as before.
+    private func singleAgain(_ at: String) {
+        let chip = app.buttons["photo.series"]
+        guard chip.exists, chip.isSelected else { return }
+        if !app.buttons["photo.hdr"].exists, !tap("photo.series", at: at) { return }
+        for id in ["photo.hdr", "photo.burst"] where app.buttons[id].waitForExistence(timeout: 2) && app.buttons[id].isSelected {
+            tap(id, at: at)
+        }
+        // Nothing was lit: the menu is still open.
+        if app.buttons["photo.hdr"].exists { tap("photo.series", at: at) }
+    }
+
+    /// The camera (docs/ONE-APP.md, step 6): Settings → Camera, the camera button in both modes, Takes, and Videos: a
+    /// timeline made, the take developed in Takes added to it, its clip's own edit, then the timeline deleted. The
+    /// simulator has no camera: photo mode's shutter takes a made-up chart (Still's TestChart), opened in the editor,
+    /// and with HDR or Burst lit the chart's bracket or burst, whose merge is opened;
+    /// video mode is the stand-in camera (Camera.swift), which plays the take dev/crawl made
+    /// (TONALITE_STAND_IN_TAKE) and records a copy of it. The take is then opened in Takes and developed on the
+    /// simulator's GPU. Never tapped: Delete, Free up space, Share, Save to Photos.
+    func camera() {
+        step("Settings → Camera") {
+            tapIfThere(app.buttons["Settings"])
+            let link = app.buttons["settings.camera"]
+            var swipes = 0
+            while !(link.exists && link.isHittable) && swipes < 4 { app.swipeUp(velocity: .slow); swipes += 1 }
+            if tap("settings.camera", at: "Settings → Camera") {
+                look("Settings → Camera")
+                goBack()
+            }
+            goBack()
+        }
+        step("Camera, photo") {
+            let button = app.buttons["camera.open"]
+            guard button.waitForExistence(timeout: 3) else { return problem("Camera, photo", "missing", "no camera button on Home") }
+            button.press(forDuration: 1.0)
+            guard tap("camera.mode.photo", at: "Camera, photo") else { return }
+            look("Camera, photo")
+            // Three cameras on, a shot (the simulator's is a made-up chart), then it opens in the editor.
+            let three = app.buttons["photo.threeCameras"]
+            let wasOn = three.exists && three.isSelected
+            if !wasOn { tap("photo.threeCameras", at: "Camera, photo") }
+            guard tap("camera.shutter", at: "Camera, photo") else { return }
+            let last = app.buttons["photo.last"]
+            guard last.waitForExistence(timeout: 20) else {
+                tap("camera.close", at: "Camera, photo")
+                return problem("Camera, photo", "shutter", "no shot came")
+            }
+            look("Camera, photo, taken")
+            if !wasOn { tap("photo.threeCameras", at: "Camera, photo") }
+            last.tap()
+            guard app.buttons["Back to Tonalité"].waitForExistence(timeout: 20) else {
+                return problem("Camera, photo", "edit", "the shot did not open in the editor")
+            }
+            let histogram = app.descendants(matching: .any)["histogram"]
+            if !(histogram.waitForExistence(timeout: 30) && waitUntil(30, { (histogram.value as? String) != "Nothing counted yet" })) {
+                problem("A shot in the editor", "open", app.staticTexts["Can’t open this photo"].exists
+                        ? "Can’t open this photo" : "no picture within 30 s")
+            }
+            look("A shot in the editor", audit: false)
+            tap("Back to Tonalité", at: "A shot in the editor")
+            if !button.waitForExistence(timeout: 5) { problem("Camera, photo", "navigation", "Home did not come back") }
+        }
+        step("Camera, panorama") {
+            // Panorama on, three frames of the made-up world (the stand-in phone turns between them), Done, the merge,
+            // and the merge opened in the editor; then panorama off again.
+            let button = app.buttons["camera.open"]
+            guard button.waitForExistence(timeout: 3) else { return }
+            button.press(forDuration: 1.0)
+            guard tap("camera.mode.photo", at: "Camera, panorama"), tap("photo.panorama", at: "Camera, panorama") else { return }
+            defer {
+                if app.buttons["photo.panorama"].exists, app.buttons["photo.panorama"].isSelected { tap("photo.panorama", at: "Camera, panorama") }
+                tapIfThere(app.buttons["camera.close"])
+            }
+            look("Camera, panorama")
+            let status = app.staticTexts["panorama.status"]
+            for n in 1...3 {
+                guard tap("camera.shutter", at: "Camera, panorama") else { return }
+                if !waitUntil(20, { status.label.hasPrefix("\(n) frame") }) {
+                    return problem("Camera, panorama", "shutter", "frame \(n) did not come (\(status.label))")
+                }
+            }
+            look("Camera, panorama, three frames")
+            guard tap("panorama.done", at: "Camera, panorama"), tap("photo.merge", at: "Camera, panorama") else { return }
+            let last = app.buttons["photo.last"]
+            if !waitUntil(120, { last.exists && last.label == "Edit the merge" }) {
+                return problem("Camera, panorama", "merge", "no merge within 120 s" + (app.staticTexts.matching(
+                    NSPredicate(format: "label BEGINSWITH 'The merge failed'")).firstMatch.exists ? ": it failed" : ""))
+            }
+            look("Camera, panorama, merged")
+            last.tap()
+            guard app.buttons["Back to Tonalité"].waitForExistence(timeout: 20) else {
+                return problem("Camera, panorama", "edit", "the merge did not open in the editor")
+            }
+            let histogram = app.descendants(matching: .any)["histogram"]
+            if !(histogram.waitForExistence(timeout: 30) && waitUntil(30, { (histogram.value as? String) != "Nothing counted yet" })) {
+                problem("A panorama in the editor", "open", app.staticTexts["Can’t open this photo"].exists
+                        ? "Can’t open this photo" : "no picture within 30 s")
+            }
+            look("A panorama in the editor", audit: false)
+            tap("Back to Tonalité", at: "A panorama in the editor")
+            // Back on Home: the camera again, to turn panorama off.
+            if button.waitForExistence(timeout: 5) {
+                button.press(forDuration: 1.0)
+                tap("camera.mode.photo", at: "Camera, panorama")
+            }
+        }
+        series()
+        let standIn = !(ProcessInfo.processInfo.environment["TONALITE_STAND_IN_TAKE"] ?? "").isEmpty
+        step("Camera, video") {
+            let button = app.buttons["camera.open"]
+            guard button.waitForExistence(timeout: 3) else { return }
+            button.press(forDuration: 1.0)
+            guard tap("camera.mode.video", at: "Camera, video") else { return }
+            look("Camera, video")
+            if standIn, tap("camera.record", at: "Camera, video") {
+                if !app.staticTexts["camera.recorded"].waitForExistence(timeout: 10) {
+                    problem("Camera, video", "record", "the stand-in camera recorded nothing")
+                }
+            }
+            tap("Close the camera", at: "Camera, video")
+            if !button.waitForExistence(timeout: 5) {
+                problem("Camera, video", "navigation", "closing the camera did not return to Home")
+            }
+        }
+        step("Takes") {
+            guard tap("home.videos", at: "Takes") else { return }
+            defer { goBack() }
+            guard tap("home.takes", at: "Takes") else { return }
+            look("Takes")
+            defer { goBack() }
+            guard standIn else { return }
+            let row = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'take.'")).firstMatch
+            guard row.waitForExistence(timeout: 10) else { return problem("Takes", "content", "the take just recorded is not listed") }
+            row.tap()
+            look("A take")
+            defer { goBack() }
+            guard tap("take.develop", at: "A take") else { return }
+            // 48 small frames; the simulator's GPU is the Mac's, through Metal's simulator layer.
+            let film = app.descendants(matching: .any)["take.film.developed.mov"]
+            let failed = app.staticTexts["take.develop.failed"]
+            let start = Date()
+            while !film.exists && !failed.exists && Date().timeIntervalSince(start) < 300 {
+                RunLoop.current.run(until: Date().addingTimeInterval(2))
+            }
+            if film.exists {
+                look("A take, developed")
+            } else if failed.exists {
+                problem("A take", "develop", failed.label)
+            } else {
+                problem("A take", "develop", "no developed movie after five minutes")
+            }
+        }
+        step("Videos") {
+            guard tap("home.videos", at: "Videos") else { return }
+            defer { goBack() }
+            look("Videos")
+            if !app.buttons["videos.camera"].exists { problem("Videos", "content", "no camera button") }
+            // A timeline made, the take developed above added from the clips, chosen, edited on its own, played, and
+            // the timeline deleted, as it was.
+            guard tap("videos.newTimeline", at: "Videos") else { return }
+            guard tap("Create", at: "Videos") else { return }
+            guard app.buttons["video.addVideo"].waitForExistence(timeout: 10) else { return problem("Videos", "timeline", "the new timeline did not open") }
+            look("A timeline")
+            defer {
+                if tap("video.project", at: "A timeline"), tap("video.delete", at: "A timeline") {
+                    tap("Delete the timeline", at: "A timeline")
+                    if !app.buttons["videos.newTimeline"].waitForExistence(timeout: 5) {
+                        problem("A timeline", "navigation", "deleting the timeline did not return to Videos")
+                    }
+                }
+            }
+            guard standIn else { return }
+            guard tap("video.addVideo", at: "A timeline"), tap("video.import.takes", at: "A timeline") else { return }
+            let add = app.buttons["video.add"].firstMatch
+            guard add.waitForExistence(timeout: 15) else { return problem("A timeline", "content", "the developed take is not in the clips") }
+            look("Your clips")
+            add.tap()
+            tap("Done", at: "Your clips")
+            guard app.descendants(matching: .any)["video.waiting.0"].waitForExistence(timeout: 10) else {
+                return problem("A timeline", "waiting", "the clip imported doesn't wait above the timeline")
+            }
+            look("A clip waiting")
+            TimelineImport.drag(app, to: CGVector(dx: 0.97, dy: 0.55))
+            let item = app.buttons["video.item.0"]
+            guard item.waitForExistence(timeout: 5) else { return problem("A timeline", "storyline", "the clip added is not in the storyline") }
+            item.tap()
+            if !app.descendants(matching: .any)["video.handle.start"].waitForExistence(timeout: 10) {
+                return problem("A timeline", "storyline", "choosing the clip shows no brackets to trim it")
+            }
+            look("A timeline, a clip")
+            if tap("video.editClip", at: "A timeline") {
+                if app.descendants(matching: .any)["clip.level"].waitForExistence(timeout: 10) {
+                    look("A clip's own edit")
+                } else {
+                    problem("A clip's own edit", "content", "the clip's page did not open")
+                }
+                goBack()
+            }
+            tap("video.play", at: "A timeline")
+            RunLoop.current.run(until: Date().addingTimeInterval(2))
+            look("A timeline, playing", audit: false)
+        }
+    }
+
     // MARK: 2. The editor
 
     func editor(_ photo: String) {
@@ -329,7 +696,11 @@ final class Crawler {
             guard group.exists else { continue }
             let groupName = group.identifier
             step("\(name): \(groupName)") {
-                if !group.isSelected { group.tap() }
+                guard app.reachGroup(group) else {
+                    problem("\(name): \(groupName)", "tap", "\(groupName) could not be scrolled into the strip")
+                    return
+                }
+                if !group.isSelected { press(group) }
                 let tabIDs = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'tab.'"))
                     .allElementsBoundByIndex.map(\.identifier)
                 for tab in tabIDs.isEmpty ? [groupName] : tabIDs {
@@ -419,7 +790,7 @@ final class Crawler {
 
         step("\(name): back to Home") {
             tap("Back to Tonalité", at: name)
-            if !app.buttons["open.photos"].waitForExistence(timeout: 5) { problem(name, "navigation", "Home did not come back") }
+            if !app.buttons["home.photos"].waitForExistence(timeout: 5) { problem(name, "navigation", "Home did not come back") }
         }
     }
 
@@ -432,7 +803,9 @@ final class Crawler {
             let slider = app.descendants(matching: .any)[id]
             // The track, low in the row: its name and value are above it.
             guard reach(slider, down: 0.75) else {
-                problem(at, "slider", "\(id) could not be reached")
+                // Gone is not a problem: a slider shown only while another is set (Focus distance with Lens blur)
+                // goes when the walk sets that one back.
+                if slider.exists { problem(at, "slider", "\(id) could not be reached") }
                 continue
             }
             let before = slider.value as? String
@@ -464,14 +837,36 @@ final class Crawler {
         let sheetTop = app.windows.firstMatch.frame.height * 0.45
         // By name, not by place: a tap can add or remove buttons, and their places with them.
         var labels: [String] = []
-        for b in app.buttons.allElementsBoundByIndex where b.exists && b.isHittable && b.isEnabled {
-            guard b.frame.minY > sheetTop, !b.identifier.hasPrefix("tab."), !b.identifier.hasPrefix("group.") else { continue }
-            let label = b.label
-            if !label.isEmpty, label.firstMatch(of: danger) == nil, !labels.contains(label) { labels.append(label) }
+        // Not the strip's groups: one scrolled out of the strip has no point to tap, and asking makes XCUITest fail.
+        // From one snapshot of the screen: buttons read one by one by index vanish when the sheet redraws between
+        // them, and asking a gone one fails the test ("No matches found for Element at index 40", 2026-12-16). Each
+        // is checked again by its name before the tap.
+        let window = app.windows.firstMatch.frame
+        func walk(_ e: XCUIElementSnapshot) {
+            if e.elementType == .button, e.isEnabled, !e.identifier.hasPrefix("group."),
+               // Nor a control's ⓘ: it opens the glossary over the sheet (crawled on its own page, GlossaryPage).
+               !e.identifier.hasPrefix("tab."), !e.identifier.hasPrefix("info."),
+               // Nor a version's menu in History: it would stay open over the photo's controls (its choices are
+               // LookToolsCrawl's).
+               e.identifier != "version.menu",
+               e.frame.minY > sheetTop, window.intersects(e.frame) {
+                let label = e.label
+                if !label.isEmpty, label.firstMatch(of: danger) == nil, !labels.contains(label) { labels.append(label) }
+            }
+            e.children.forEach(walk)
         }
-        for label in labels.prefix(12) {
-            let b = app.buttons[label].firstMatch
+        if let snapshot = try? app.snapshot() { walk(snapshot) }
+        // Twelve tapped at most, of those a finger can reach now.
+        var tapped = 0
+        for label in labels where tapped < 12 {
+            // Not the strip's group of the same name (Black and white's "Colour" chip and the Colour group).
+            // A label that tells a time ("2 seconds ago · Checkpoint") reads otherwise a moment later: found by the rest
+            // of it, so the row isn't lost between the list being read and the tap.
+            let told = label.replacing(/[\\*?]/) { "\\" + $0.output }
+                .replacing(/\d+ (second|minute|hour|day)s? ago|[Jj]ust now/, with: "*")
+            let b = app.buttons.matching(NSPredicate(format: "label LIKE %@ AND NOT (identifier BEGINSWITH 'group.')", told)).firstMatch
             guard b.exists, b.isHittable else { continue }
+            tapped += 1
             // Scrolled partly under the strip: brought up first, or the tap lands on the group there (History, at
             // the right hand's edge).
             let strip = app.buttons["group.rendering"]
@@ -504,14 +899,23 @@ final class Crawler {
         shot(at)
         guard audit else { return }
         var issues: [String] = []
-        do {
-            try app.performAccessibilityAudit(for: [.contrast, .hitRegion, .sufficientElementDescription, .textClipped, .trait, .elementDetection]) { issue in
-                let element = issue.element.map { "“\($0.label.prefix(40))” (\($0.elementType.rawValue))" } ?? "a screen element"
-                issues.append("\(issue.compactDescription): \(element)")
-                return true  // noted here, not a test failure
+        // XCTest's audit gives up past its own time limit (code -56) on a screen still busy, such as a row of video
+        // thumbnails being made: tried once more, then noted with the screen's issues rather than as a problem.
+        for attempt in 1...2 {
+            issues = []
+            do {
+                try app.performAccessibilityAudit(for: [.contrast, .hitRegion, .sufficientElementDescription, .textClipped, .trait, .elementDetection]) { issue in
+                    let element = issue.element.map { "“\($0.label.prefix(40))” (\($0.elementType.rawValue))" } ?? "a screen element"
+                    issues.append("\(issue.compactDescription): \(element)")
+                    return true  // noted here, not a test failure
+                }
+                break
+            } catch let error as NSError where error.code == -56 {
+                if attempt == 2 { issues.append("The audit didn't finish in XCTest's time, twice") } else { sleep(3) }
+            } catch {
+                problem(at, "audit failed", "\(error)")
+                break
             }
-        } catch {
-            problem(at, "audit failed", "\(error)")
         }
         if !issues.isEmpty { report.audits.append(Audit(at: at, issues: issues)) }
     }
@@ -546,6 +950,11 @@ final class Crawler {
     // MARK: Driving
 
     private func launch(_ args: [String]) {
+        var args = args
+        // The simulator's stand-in camera plays this take, and Record copies it (Camera.swift).
+        if let take = ProcessInfo.processInfo.environment["TONALITE_STAND_IN_TAKE"], !take.isEmpty {
+            args += ["-TonaliteStandInTake", take]
+        }
         arguments = args
         app.terminate()
         app.launchArguments = args
@@ -628,7 +1037,8 @@ final class Crawler {
             scrollSheet(back: true)
             back += 1
         }
-        for _ in 0..<16 {
+        // Up to 40 scrolls (Black and white's long panel in a short sheet is about 25), stopping when one moves nothing.
+        for _ in 0..<40 {
             guard element.exists else { return false }
             if onSheet(element, down: down) { return true }
             let before = element.frame.minY

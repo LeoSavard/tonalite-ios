@@ -330,22 +330,41 @@ public enum Spectral {
         return table
     }
 
-    /// The last table `monoTable(film:filter:light:temperature:)` made, and what it was made for.
+    /// `monoTable` for a stock (`StockModel`: its file's sensitivity, by the id an edit names it by), a filter and a
+    /// light by their ids. The last table is kept, as a film type's is; a stock imported again under its id, its
+    /// sensitivity corrected, gets a new one.
+    public static func monoTable(
+        stock id: String, sensitivity: [Double], filter: String, light: String, temperature: Double
+    ) -> [Float]? {
+        guard sensitivity.count == samples else { return nil }
+        let key = "stock \(id)|\(filter)|\(light)|\(light == "white-balance" ? temperature : 0)"
+        if let table = lastTable.get(key, sensitivity) { return table }
+        guard let spectrum = Spectral.light(light, temperature: temperature),
+              let table = monoTable(sensitivity: sensitivity, filter: filter, light: spectrum)
+        else { return nil }
+        lastTable.set(key, table, sensitivity)
+        return table
+    }
+
+    /// The last table `monoTable(film:filter:light:temperature:)` or `monoTable(stock:…)` made, and what it was made
+    /// for (a stock's sensitivity too; a film type has none here).
     private final class LastTable: @unchecked Sendable {
         private let lock = NSLock()
         private var key = ""
+        private var sensitivity: [Double] = []
         private var table: [Float] = []
 
-        func get(_ key: String) -> [Float]? {
+        func get(_ key: String, _ sensitivity: [Double] = []) -> [Float]? {
             lock.lock()
             defer { lock.unlock() }
-            return key == self.key ? table : nil
+            return key == self.key && sensitivity == self.sensitivity ? table : nil
         }
 
-        func set(_ key: String, _ table: [Float]) {
+        func set(_ key: String, _ table: [Float], _ sensitivity: [Double] = []) {
             lock.lock()
             defer { lock.unlock() }
             self.key = key
+            self.sensitivity = sensitivity
             self.table = table
         }
     }

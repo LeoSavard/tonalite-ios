@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
-// Highlights by region's map, on the GPU. Reference: Sources/Develop/LocalMap.swift, which describes each step; keep
-// the two identical. Ported from Tonalité's WGSL (tonality-editor, shaders/client/map_down.wgsl, guided_stats.wgsl,
-// guided_box.wgsl and guided_coef.wgsl, the owner's Apache-2.0 work): the clarity band's self-guided filter of the
-// frame's log luminance (He, Sun and Tang, "Guided Image Filtering", TPAMI 2013).
+// The local-contrast map, on the GPU: what Texture and Clarity read, and Highlights by region. Reference:
+// Sources/Develop/LocalMap.swift, which describes each step; keep the two identical. Ported from Tonalité's WGSL
+// (tonality-editor, shaders/client/map_down.wgsl, guided_stats.wgsl, guided_box.wgsl, guided_coef.wgsl and
+// local_pack.wgsl, the owner's Apache-2.0 work): two self-guided filters of the frame's log luminance (He, Sun and
+// Tang, "Guided Image Filtering", TPAMI 2013), the texture band's and the clarity band's, packed side by side. The
+// guided passes are general — an input filtered against the guide — so the haze map (Haze.metal) refines its
+// transmission with them.
 
 #include <metal_stdlib>
 using namespace metal;
@@ -11,9 +14,8 @@ using namespace metal;
 constant float3 kGuideLuma = float3(0.2627f, 0.6780f, 0.0593f);
 constant float kLogFloor = 0.000244140625f;
 
-// The frame averaged down by `k` in each direction, then its guide (log₂ luminance) and the guide's square: the
-// self-guided filter's statistics, its input being its guide.
-kernel void localmap_down(
+// The frame averaged down by `k` in each direction: the maps' source (`small`).
+kernel void localmap_small(
     texture2d<float, access::read> src [[texture(0)]],
     texture2d<float, access::write> dst [[texture(1)]],
     constant uint &k [[buffer(0)]],
@@ -32,8 +34,22 @@ kernel void localmap_down(
             }
         }
     }
-    const float g = log2(max(dot(sum / max(n, 1.0f), kGuideLuma), kLogFloor));
-    dst.write(float4(g, g * g, 0.0f, 0.0f), gid);
+    dst.write(float4(sum / max(n, 1.0f), 1.0f), gid);
+}
+
+// The guided filter's statistics per texel: the guide I (the small frame's log₂ luminance), the input p, I·p and
+// I·I. Self-guided (`selfGuided` 1) the input is the guide itself; otherwise `input`'s first channel.
+kernel void localmap_stats(
+    texture2d<float, access::read> small [[texture(0)]],
+    texture2d<float, access::write> dst [[texture(1)]],
+    texture2d<float, access::read> input [[texture(2)]],
+    constant uint &selfGuided [[buffer(0)]],
+    uint2 gid [[thread_position_in_grid]])
+{
+    if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) { return; }
+    const float i = log2(max(dot(small.read(gid).rgb, kGuideLuma), kLogFloor));
+    const float p = selfGuided == 1 ? i : input.read(gid).x;
+    dst.write(float4(i, p, i * p, i * i), gid);
 }
 
 // A box mean of radius `r` along one axis (0 across, 1 down); at the edge the window is cut, and the mean is over
@@ -60,7 +76,7 @@ kernel void localmap_box(
     dst.write(sum / n, gid);
 }
 
-// The window's linear model: a = cov(I, I) / (var(I) + ε), b = mean(I) − a·mean(I).
+// The window's linear model: a = cov(I, p) / (var(I) + ε), b = mean(p) − a·mean(I).
 kernel void localmap_coef(
     texture2d<float, access::read> means [[texture(0)]],
     texture2d<float, access::write> dst [[texture(1)]],
@@ -69,8 +85,19 @@ kernel void localmap_coef(
 {
     if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) { return; }
     const float4 m = means.read(gid);
-    const float variance = max(m.y - m.x * m.x, 0.0f);
-    const float covariance = m.y - m.x * m.x;
+    const float variance = max(m.w - m.x * m.x, 0.0f);
+    const float covariance = m.z - m.x * m.y;
     const float a = covariance / (variance + eps);
-    dst.write(float4(a, m.x - a * m.x, 0.0f, 0.0f), gid);
+    dst.write(float4(a, m.y - a * m.x, 0.0f, 0.0f), gid);
+}
+
+// The texture band's coefficients (a, b) and the clarity band's, side by side in one texel for develop to read.
+kernel void localmap_pack(
+    texture2d<float, access::read> fine [[texture(0)]],
+    texture2d<float, access::write> dst [[texture(1)]],
+    texture2d<float, access::read> mid [[texture(2)]],
+    uint2 gid [[thread_position_in_grid]])
+{
+    if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) { return; }
+    dst.write(float4(fine.read(gid).xy, mid.read(gid).xy), gid);
 }

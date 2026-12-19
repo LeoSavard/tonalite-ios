@@ -1,0 +1,642 @@
+// SPDX-License-Identifier: Apache-2.0
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+// The HDR merge and the focus stack through the editor's own decode (docs/MERGES.md): what Core Image does to a
+// RAW's highlights, which the merges' near-white and their files' white rest on; a bracket of made-up RAWs merged and
+// opened as the editor opens it; a bracket of rendered photos whose red alone clipped; a stack of rendered photos.
+
+#if canImport(CoreImage)
+import CoreGraphics
+import Foundation
+import ImageIO
+import Testing
+import UniformTypeIdentifiers
+@testable import Decode
+@testable import MultiFrame
+@testable import PhotoMerge
+import Still
+import Stitch
+
+/// A half float's value (Float16 is not on every Mac this tests on).
+private func half(_ h: UInt16) -> Float {
+    let e = Int((h >> 10) & 0x1F), m = Float(h & 0x3FF)
+    let v: Float = e == 0 ? m / 16_777_216 : (1 + m / 1024) * Float(sign: .plus, exponent: e - 15, significand: 1)
+    return h & 0x8000 != 0 ? -v : v
+}
+
+/// A photo as the editor decodes it, whole: three floats a pixel.
+private func decoded(_ url: URL) throws -> (w: Int, h: Int, rgb: [Float]) {
+    var (w, h) = (0, 0)
+    var rgb: [Float] = []
+    try ImageDecoder.decodeRows(url, maxDimension: 1 << 20, begin: { (w, h) = ($0, $1); rgb = [Float](repeating: 0, count: $0 * $1 * 3) }) { y, rows, bytes in
+        let halves = bytes.bindMemory(to: UInt16.self)
+        for i in 0..<(rows * w) { for c in 0..<3 { rgb[(y * w + i) * 3 + c] = half(halves[i * 4 + c]) } }
+    }
+    return (w, h, rgb)
+}
+
+private struct Random {
+    var s: UInt64
+    mutating func next() -> UInt64 { s ^= s << 13; s ^= s >> 7; s ^= s << 17; return s }
+    mutating func u() -> Double { Double(next() % 1_000_000) / 1_000_000 + 5e-7 }
+    mutating func n() -> Double { let a = u(); return (-2 * log(a)).squareRoot() * cos(2 * Double.pi * u()) }
+}
+
+/// A test card: random discs and squares of different light on a dark ground, one value a pixel.
+private func card(_ w: Int, _ h: Int, seed: UInt64, count: Int, radius: (Double, Double)) -> [Float] {
+    var rng = Random(s: seed)
+    func r() -> Double { Double(rng.next() % 10_000) / 10_000 }
+    var lin = [Float](repeating: 0.05, count: w * h)
+    for _ in 0..<count {
+        let cx = r() * Double(w), cy = r() * Double(h), rad = radius.0 + r() * radius.1, v = 0.02 + r() * 0.9
+        let square = r() < 0.5
+        let (x0, y0) = (Int(max(cx - rad, 0)), Int(max(cy - rad, 0)))
+        for y in y0..<max(y0, min(Int(cy + rad), h)) {
+            for x in x0..<max(x0, min(Int(cx + rad), w)) {
+                let (dx, dy) = (Double(x) - cx, Double(y) - cy)
+                if square || dx * dx + dy * dy < rad * rad { lin[y * w + x] = Float(v) }
+            }
+        }
+    }
+    return lin
+}
+
+/// A frame of `w × h` of a scene drawn `fine` times finer, moved by (dx, dy) of its own pixels: each pixel the mean
+/// of the scene under it.
+private func frame(of scene: [Float], fine: Int, w: Int, h: Int, dx: Double = 0, dy: Double = 0) -> [Float] {
+    let (sw, sh) = (w * fine, h * fine)
+    func at(_ x: Double, _ y: Double) -> Float {
+        let xc = min(max(x, 0), Double(sw - 1)), yc = min(max(y, 0), Double(sh - 1))
+        let x0 = min(Int(xc), sw - 2), y0 = min(Int(yc), sh - 2)
+        let fx = Float(xc - Double(x0)), fy = Float(yc - Double(y0))
+        let top = scene[y0 * sw + x0] * (1 - fx) + scene[y0 * sw + x0 + 1] * fx
+        let bottom = scene[(y0 + 1) * sw + x0] * (1 - fx) + scene[(y0 + 1) * sw + x0 + 1] * fx
+        return top * (1 - fy) + bottom * fy
+    }
+    var out = [Float](repeating: 0, count: w * h)
+    for y in 0..<h {
+        for x in 0..<w {
+            var sum: Float = 0
+            for j in 0..<fine { for i in 0..<fine { sum += at((Double(x) + dx) * Double(fine) + Double(i), (Double(y) + dy) * Double(fine) + Double(j)) } }
+            out[y * w + x] = sum / Float(fine * fine)
+        }
+    }
+    return out
+}
+
+/// A camera's RAW of `radiance` (its white at 1, each colour `tint` of it), exposed `k` times: an RGGB mosaic of 14
+/// bits with a sensor's noise, its colours Rec. 2020's and its white balance none, so that the decode's values are
+/// the sensor's times 2 to the baseline exposure; `seconds` at ISO 100 in its EXIF.
+private func raw(_ radiance: [Float], w: Int, h: Int, tint: [Float], k: Double, seconds: Double, rng: inout Random, at date: Date = Date(),
+                 noise: (gain: Double, read: Double) = (5e-5, 1e-7)) -> MosaicDNG {
+    let (black, white): (Float, Float) = (256, 16383)
+    let (gain, read) = noise
+    var sensels = [UInt16](repeating: 0, count: w * h)
+    let pattern: [UInt8] = [0, 1, 1, 2]
+    for y in 0..<h {
+        for x in 0..<w {
+            let v = Double(radiance[y * w + x] * tint[Int(pattern[(y % 2) * 2 + x % 2])]) * k
+            let noisy = v + (gain * v + read).squareRoot() * rng.n()
+            sensels[y * w + x] = UInt16(min(white, max(0, black + Float(noisy) * (white - black))).rounded())
+        }
+    }
+    var dng = MosaicDNG(width: w, height: h, sensels: sensels, pattern: pattern, black: black, white: white,
+                        cameraToXYZ: LinearDNGWriter.rec2020ToXYZ)
+    dng.exif.exposureSeconds = seconds
+    dng.exif.iso = 100
+    dng.dateTime = Shot.exifDate(date, timeZone: .current)
+    return dng
+}
+
+private func scratch(_ name: String) throws -> URL {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("\(name)-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    return dir
+}
+
+private func centile(_ v: [Double], _ p: Int) -> Double { v.isEmpty ? .nan : v.sorted()[min(v.count - 1, v.count * p / 100)] }
+
+/// What the merges' near-white for a RAW (`PhotoMerge.rawNearWhite`) and their files' white (`Bracket.peakShare`)
+/// rest on. Core Image's RAW decode, as the editor sets it, gives the sensor's values times 2 to the baseline
+/// exposure; but a green at or above 90 % of the RAW's white it takes for clipped: a green leaf's stays at 90 %
+/// however bright it was, and a pale thing's is rebuilt from its red and blue (about their mean), which is a guess
+/// and no measurement. A red or a blue alone runs to the sensor's white. The same in a linear DNG of floats, as
+/// the merges are written.
+@Test func coreImageStopsMeasuringGreenAtNineTenthsOfWhite() throws {
+    let dir = try scratch("clip")
+    defer { try? FileManager.default.removeItem(at: dir) }
+    // Patches 64 wide of camera RGB; the decode's values over the decoded white.
+    func patches(_ colours: [(Float, Float, Float)], name: String, neutral: [Float] = [1, 1, 1]) throws -> [(Float, Float, Float)] {
+        let (pw, h) = (64, 256), w = 64 * colours.count
+        var rng = Random(s: 1)
+        var out: [(Float, Float, Float)] = []
+        var radiance = [Float](repeating: 1, count: w * h)
+        // One mosaic a channel would do; simpler, the three colours of each patch written straight into the mosaic.
+        var dng = raw(radiance, w: w, h: h, tint: [0, 0, 0], k: 0, seconds: 0.01, rng: &rng)
+        // `neutral`: what the sensor reads of a white thing (the camera's white balance divides by it); a colour
+        // here is as balanced, the sensel that times the neutral, clipped at the sensor's white.
+        dng.asShotNeutral = neutral
+        for y in 0..<h {
+            for x in 0..<w {
+                let p = colours[x / pw]
+                let c = Int(dng.pattern[(y % 2) * 2 + x % 2])
+                let v = [p.0, p.1, p.2][c] * neutral[c]
+                dng.sensels[y * w + x] = UInt16(min(dng.white, dng.black + v * (dng.white - dng.black)).rounded())
+            }
+        }
+        radiance = []
+        let url = dir.appendingPathComponent(name)
+        try dng.write(to: url)
+        let white = Float(pow(2, ImageDecoder.baselineExposure(url)))
+        #expect(white == Float(pow(2, ImageDecoder.standInBaselineEV)), "a camera's RAW is decoded at the stand-in")
+        let picture = try decoded(url)
+        for k in colours.indices {
+            let i = (100 * picture.w + k * pw + pw / 2) * 3
+            out.append((picture.rgb[i] / white, picture.rgb[i + 1] / white, picture.rgb[i + 2] / white))
+        }
+        return out
+    }
+    // Greys: the values themselves, to the white.
+    let greys = try patches([0.1, 0.5, 0.8, 0.95, 1.0, 1.5].map { ($0, $0, $0) }, name: "greys.dng")
+    for (want, got) in zip([0.1, 0.5, 0.8, 0.95, 1.0, 1.0] as [Float], greys) {
+        #expect(abs(got.0 - want) < 0.01 && abs(got.1 - want) < 0.01 && abs(got.2 - want) < 0.01, "grey \(want): \(got)")
+    }
+    // With a white balance to apply (red × 2, blue × 1.54), a grey over the white runs on, rebuilt from the
+    // colours that did not clip, to where the last one does: twice the white.
+    let balanced = try patches([0.5, 1.0, 1.3, 2.0, 2.6].map { ($0, $0, $0) }, name: "balanced.dng", neutral: [0.5, 1, 0.65])
+    for (want, got) in zip([0.5, 1.0, 1.3, 2.0, 2.0] as [Float], balanced) {
+        #expect(abs(got.0 - want) < 0.03 && abs(got.1 - want) < 0.03 && abs(got.2 - want) < 0.03, "balanced grey \(want): \(got)")
+    }
+    // A green thing: its green stops at 90 %.
+    let greens = try patches([0.5, 0.8, 0.88, 0.92, 1.0, 1.5].map { (0.3 * $0, $0, 0.2 * $0) }, name: "greens.dng")
+    for (want, got) in zip([0.5, 0.8, 0.88, 0.9, 0.9, 0.9] as [Float], greens) { #expect(abs(got.1 - want) < 0.01, "green \(want): \(got)") }
+    // A red thing: its red runs to the white.
+    let reds = try patches([0.5, 0.92, 0.97, 1.5].map { ($0, 0.3 * $0, 0.2 * $0) }, name: "reds.dng")
+    for (want, got) in zip([0.5, 0.92, 0.97, 1.0] as [Float], reds) { #expect(abs(got.0 - want) < 0.01, "red \(want): \(got)") }
+    // A pale thing whose green clipped (it was 1.2): rebuilt beside its red and blue, which are moved a little too.
+    // (Four patches: Core Image opens no DNG under about 100 kB.)
+    let pale = try patches([(0.95, 1.2, 0.99), (0.5, 0.5, 0.5), (0.5, 0.5, 0.5), (0.5, 0.5, 0.5)], name: "pale.dng")
+    #expect(pale[0].1 > 0.94 && pale[0].1 < 1.0 && abs(pale[0].0 - 0.95) < 0.03 && abs(pale[0].2 - 0.99) < 0.03, "a clipped green beside red and blue: \(pale[0])")
+    // So a decoded value is a measurement only under 90 % of the decoded white: the merges stop at 85 %.
+    #expect(PhotoMerge.rawNearWhite < 0.89 && PhotoMerge.rawNearWhite >= 0.85)
+
+    // A linear DNG of floats, as the merges write theirs: green stops at 90 % of the file's white too.
+    let url = dir.appendingPathComponent("linear.dng")
+    let (w, h) = (384, 256)
+    let writer = try LinearDNGWriter(url: url, width: w, height: h, baselineExposure: 0.5)
+    var rows = [Float](repeating: 0, count: w * h * 3)
+    let levels: [Float] = [0.5, 0.84, 0.88, 0.95, 1.0, 1.0]
+    for y in 0..<h {
+        for x in 0..<w {
+            let k = levels[x / 64], i = (y * w + x) * 3
+            (rows[i], rows[i + 1], rows[i + 2]) = (0.3 * k, k, 0.2 * k)
+        }
+    }
+    try rows.withUnsafeBufferPointer { try writer.append($0, rows: h) }
+    try writer.finish()
+    #expect(ImageDecoder.baselineExposure(url) == 0.5, "a merge keeps the BaselineExposure it states")
+    let linear = try decoded(url)
+    for (k, want) in zip(levels.indices, [0.5, 0.84, 0.88, 0.9, 0.9, 0.9] as [Float]) {
+        let got = linear.rgb[(100 * w + k * 64 + 32) * 3 + 1] / Float(pow(2, 0.5))
+        #expect(abs(got - want) < 0.01, "a merge's green \(want): \(got)")
+    }
+    // So a merge's brightest value is put at 85 % of its file's white.
+    #expect(Bracket.peakShare < 0.89)
+}
+
+/// A bracket of a camera's RAWs, two stops either side, held a few pixels off, its greens the first to clip:
+/// merged through the editor's decode, it opens as bright as its middle frame does in the editor, and holds the
+/// highlights that frame clipped.
+@Test func aBracketOfRAWsMergesAsBrightAsItsMiddleFrame() throws {
+    let (w, h, fine) = (640, 448, 2)
+    let scene = card(w * fine, h * fine, seed: 5, count: 900, radius: (6, 40)).map { 3.2 * $0 * $0 }
+    let tint: [Float] = [0.8, 1, 0.6]
+    let dir = try scratch("raw-bracket")
+    defer { try? FileManager.default.removeItem(at: dir) }
+    var rng = Random(s: 17)
+    let truth = frame(of: scene, fine: fine, w: w, h: h)
+    var sources: [PhotoMerge.Source] = []
+    for (name, k, seconds, dx, dy) in [("dark.dng", 0.25, 1.0 / 400, 2.6, -1.4), ("middle.dng", 1.0, 1.0 / 100, 0.0, 0.0), ("bright.dng", 4.0, 1.0 / 25, -3.2, 2.3)] {
+        let radiance = name == "middle.dng" ? truth : frame(of: scene, fine: fine, w: w, h: h, dx: dx, dy: dy)
+        let url = dir.appendingPathComponent(name)
+        try raw(radiance, w: w, h: h, tint: tint, k: k, seconds: seconds, rng: &rng).write(to: url)
+        sources.append(PhotoMerge.Source(url: url, name: name))
+    }
+    // What the phone's decode says of them.
+    let (photos, file) = PhotoMerge.describe(sources)
+    #expect(photos.map(\.light) == [0.25, 1, 4])
+    #expect(photos.allSatisfy { $0.linear && $0.clipSpace == nil && $0.nearWhite == PhotoMerge.rawNearWhite })
+    #expect(photos.allSatisfy { abs($0.white - Float(pow(2, 1.15))) < 1e-5 })
+    #expect(file.make == "Apple" && file.model == "iPhone")
+
+    let out = dir.appendingPathComponent("merged.dng")
+    var said: [String] = []
+    let start = Date()
+    let outcome = try PhotoMerge.hdr(sources, to: out) { what, _ in if said.last != what { said.append(what) } }
+    print(String(format: "RAW bracket merged in %.1f s", Date().timeIntervalSince(start)))
+    print(outcome.notes.joined(separator: "\n"))
+    #expect(said == ["Reading the photos", "Aligning", "Merging", "Removing ghosts", "Writing"])
+    #expect(outcome.notes[0].contains("the reference middle.dng"))
+    #expect(outcome.notes.contains { $0.hasPrefix("dark.dng: aligned") } && outcome.notes.contains { $0.hasPrefix("bright.dng: aligned") })
+    #expect(outcome.result.width == w && outcome.result.height == h && outcome.result.projection == .flat && outcome.result.empty == 0)
+    // The stand-in plus the merge's headroom: as the panorama's merges state theirs.
+    #expect(outcome.result.baselineExposure > Merge.editorExposure + 1 && outcome.result.baselineExposure < Merge.editorExposure + 2)
+
+    // Opened as the editor opens them: the merge beside its middle frame, and beside the radiance.
+    let white = Float(pow(2, 1.15))
+    let merged = try decoded(out)
+    let middle = try decoded(sources[1].url)
+    #expect(merged.w == w && merged.h == h)
+    var beside: [Double] = [], lit: [Double] = [], alone: [Double] = [], highlights: [Double] = [], greens: [Double] = []
+    for y in stride(from: 12, to: h - 12, by: 2) {
+        for x in stride(from: 12, to: w - 12, by: 2) {
+            let i = (y * w + x) * 3
+            let most = max(middle.rgb[i], middle.rgb[i + 1], middle.rgb[i + 2]) / white
+            for c in 0..<3 {
+                let want = Double(truth[y * w + x] * tint[c]), got = Double(merged.rgb[i + c] / white)
+                // Where the middle frame is well exposed, the merge is as bright.
+                if most > 0.1, most < 0.7 { beside.append(abs(Double(merged.rgb[i + c] / middle.rgb[i + c]) - 1)) }
+                // Against the radiance, where the middle frame measured it too: the merge, and that frame alone.
+                if want > 0.05, most < 0.8 {
+                    lit.append(abs(got / want - 1))
+                    alone.append(abs(Double(middle.rgb[i + c] / white) / want - 1))
+                }
+                if want > 1.1 { highlights.append(abs(got / want - 1)) }
+                // Greens the middle frame gives at 90 % of its white, whatever they were.
+                if c == 1, want > 0.92, want < 1.2 { greens.append(got / want - 1) }
+            }
+        }
+    }
+    print(String(format: "RAW bracket: beside its middle frame, median %.2f %% apart; against the radiance, median %.2f %%, 90th centile %.1f %% (the middle frame alone %.2f %%, %.1f %%); %d highlights, median %.2f %%; greens clipped in the middle frame %+.2f %%",
+                 100 * centile(beside, 50), 100 * centile(lit, 50), 100 * centile(lit, 90), 100 * centile(alone, 50), 100 * centile(alone, 90),
+                 highlights.count, 100 * centile(highlights, 50), 100 * centile(greens, 50)))
+    #expect(beside.count > 5000 && centile(beside, 50) < 0.02, "the merge is \(centile(beside, 50)) from its middle frame")
+    // The scene's edges are as hard as a pixel: what a demosaic makes of them is most of what either is off by.
+    #expect(centile(lit, 50) < 0.02 && centile(lit, 50) < centile(alone, 50), "the merge is \(centile(lit, 50)) from the radiance")
+    #expect(centile(lit, 90) < 1.25 * centile(alone, 90), "at the 90th centile the merge is \(centile(lit, 90)) off, its middle frame \(centile(alone, 90))")
+    #expect(highlights.count > 2000 && centile(highlights, 50) < 0.02, "highlights \(centile(highlights, 50)) off")
+    // Taken for measurements at the server's 95 %, the middle frame's would pull these down.
+    #expect(greens.count > 500 && abs(centile(greens, 50)) < 0.01, "greens \(centile(greens, 50)) off")
+}
+
+/// A burst as photo mode's camera leaves one (docs/PHOTO-MODE.md, "Brackets and bursts"): a folder of eight RAWs of
+/// one exposure, each a pixel or two off the others with a phone sensor's grain, and `shot.json` naming them. Merged
+/// through the editor's decode into `merged.dng` beside them, it opens as bright as one frame does, its grain about
+/// one frame's over the root of eight, and what crossed one frame is left out.
+@Test func aBurstOfRAWsMergesBesideThemWithItsGrainDown() throws {
+    let (w, h, fine, n) = (640, 448, 2, 8)
+    let scene = card(w * fine, h * fine, seed: 9, count: 160, radius: (20, 80)).map { 0.75 * $0 }
+    let tint: [Float] = [0.8, 1, 0.6]
+    let noise = (gain: 4e-4, read: 1e-6)
+    let dir = try scratch("raw-burst")
+    defer { try? FileManager.default.removeItem(at: dir) }
+    var rng = Random(s: 23)
+    let moves: [(Double, Double)] = [(0, 0), (1.3, -0.6), (-0.8, 1.7), (2.1, 0.9), (-1.6, -1.2), (0.4, 2.2), (-2.3, 0.3), (1.1, -1.9)]
+    // Something crosses the sixth frame: a dark disc over a part of the picture.
+    let thing = (x: 400.0, y: 250.0, r: 26.0)
+    var frames: [Shot.Camera] = []
+    for k in 0..<n {
+        var radiance = frame(of: scene, fine: fine, w: w, h: h, dx: moves[k].0, dy: moves[k].1)
+        if k == 5 {
+            for y in 0..<h { for x in 0..<w where pow(Double(x) - thing.x, 2) + pow(Double(y) - thing.y, 2) < thing.r * thing.r { radiance[y * w + x] *= 0.3 } }
+        }
+        var camera = Shot.Camera(name: "main", file: "burst-main-\(k + 1).dng", width: w, height: h, time: Double(k) / 30)
+        (camera.exposureSeconds, camera.iso) = (1.0 / 100, 100)
+        try raw(radiance, w: w, h: h, tint: tint, k: 1, seconds: 1.0 / 100, rng: &rng, noise: noise).write(to: dir.appendingPathComponent(camera.file))
+        frames.append(camera)
+    }
+    var shot = Shot(taken: ISO8601DateFormatter().string(from: Date()), together: .single, cameras: [frames[0]])
+    (shot.series, shot.frames) = (.burst, frames)
+    try shot.write(dir)
+
+    var said: [String] = []
+    let start = Date()
+    let outcome = try PhotoMerge.series(dir) { what, _ in if said.last != what { said.append(what) } }
+    print(String(format: "RAW burst merged in %.1f s", Date().timeIntervalSince(start)))
+    print(outcome.notes.joined(separator: "\n"))
+    #expect(said == ["Reading the photos", "Aligning", "Merging", "Writing"])
+    #expect(outcome.url == dir.appendingPathComponent(Shot.mergedName(in: dir)) && FileManager.default.fileExists(atPath: outcome.url.path))
+    #expect(outcome.notes[0].hasPrefix("Burst merge of 8 photos of one exposure, the reference burst-main-"))
+    #expect(outcome.result.width == w && outcome.result.height == h)
+    // The reference is the sharpest of the first three, alike here: whichever, its view is the merge's.
+    let reference = try #require((0..<3).first { outcome.notes[0].contains("burst-main-\($0 + 1).dng") })
+    let truth = frame(of: scene, fine: fine, w: w, h: h, dx: moves[reference].0, dy: moves[reference].1)
+
+    let white = Float(pow(2, 1.15))
+    let merged = try decoded(outcome.url)
+    let one = try decoded(dir.appendingPathComponent(frames[reference].file))
+    #expect(merged.w == w && merged.h == h)
+    // Flat places: blocks of eight pixels whose surroundings, a dozen pixels each way, are one value of the scene
+    // (a demosaic's reach, and the frames' shifts), and none of the thing's.
+    var grain: [Double] = [], alone: [Double] = [], level: [Double] = [], sensor: [Double] = []
+    for by in stride(from: 16, to: h - 32, by: 16) {
+        for bx in stride(from: 16, to: w - 32, by: 16) {
+            let v = truth[by * w + bx]
+            var flat = v > 0.03 && pow(Double(bx) - thing.x, 2) + pow(Double(by) - thing.y, 2) > pow(thing.r + 30, 2)
+            for y in (by - 12)..<(by + 20) where flat { for x in (bx - 12)..<(bx + 20) where abs(truth[y * w + x] - v) > 1e-6 { flat = false; break } }
+            guard flat else { continue }
+            func spread(_ rgb: [Float]) -> (mean: Double, sigma: Double) {
+                var (sum, squares) = (0.0, 0.0)
+                for y in by..<(by + 8) { for x in bx..<(bx + 8) { let g = Double(rgb[(y * w + x) * 3 + 1] / white); sum += g; squares += g * g } }
+                let mean = sum / 64
+                return (mean, max(squares / 64 - mean * mean, 0).squareRoot())
+            }
+            let (m, o) = (spread(merged.rgb), spread(one.rgb))
+            grain.append(m.sigma)
+            alone.append(o.sigma)
+            level.append(m.mean / o.mean)
+            sensor.append(o.sigma / (noise.gain * Double(v) + noise.read).squareRoot())
+        }
+    }
+    let ratio = centile(zip(grain, alone).map { $0 / max($1, 1e-9) }, 50)
+    print(String(format: "RAW burst: %d flat places; the merge's grain %.3f of one frame's at the median (1/√8 is %.3f); as bright within %.2f %%; one decoded frame's grain %.2f of its sensor's",
+                 grain.count, ratio, 1 / Double(n).squareRoot(), 100 * abs(centile(level, 50) - 1), centile(sensor, 50)))
+    #expect(grain.count > 100, "\(grain.count) flat places")
+    #expect(ratio < 0.5 && ratio > 0.2, "the merge's grain is \(ratio) of one frame's")
+    #expect(abs(centile(level, 50) - 1) < 0.01, "the merge is \(centile(level, 50)) as bright as its reference")
+    // The thing that crossed the sixth frame: the place is as the other frames saw it.
+    var (there, wanted) = (0.0, 0.0)
+    for y in 0..<h { for x in 0..<w where pow(Double(x) - thing.x, 2) + pow(Double(y) - thing.y, 2) < pow(thing.r - 6, 2) {
+        there += Double(merged.rgb[(y * w + x) * 3 + 1] / white)
+        wanted += Double(truth[y * w + x] * tint[1])
+    } }
+    print(String(format: "RAW burst: where something crossed one frame, the merge is %.3f of the scene", there / wanted))
+    #expect(abs(there / wanted - 1) < 0.03, "what crossed one frame is \(there / wanted) of the scene in the merge")
+}
+
+/// Where there is no camera (the simulator, dev/crawl), the shutter's bracket and burst are the test chart's
+/// (`TestChart.series`): each merges beside its frames as the camera's would, the bracket about its own exposure,
+/// the burst as a burst.
+@Test func theTestChartsBracketAndBurstMergeAsTheCamerasWould() throws {
+    let dir = try scratch("chart-series")
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let white = Float(pow(2, 1.15))
+    for kind in [Shot.Series.bracket, .burst] {
+        let folder = dir.appendingPathComponent(kind.rawValue)
+        let shot = try TestChart.series(kind, into: folder, date: Date())
+        let start = Date()
+        let outcome = try PhotoMerge.series(folder)
+        print(String(format: "the chart's %@ merged in %.1f s", kind.rawValue, Date().timeIntervalSince(start)))
+        print(outcome.notes.joined(separator: "\n"))
+        #expect(outcome.url.lastPathComponent == Shot.mergedName(in: folder) && outcome.result.width == 1024 && outcome.result.height == 768)
+        let own = try #require(shot.cameras.first)
+        if kind == .bracket {
+            #expect(outcome.notes[0].hasPrefix("HDR merge of 3 photos") && outcome.notes[0].contains("the reference \(own.file)"), "\(outcome.notes[0])")
+        } else {
+            #expect(outcome.notes[0].hasPrefix("Burst merge of 8 photos of one exposure"), "\(outcome.notes[0])")
+        }
+        #expect(!outcome.notes.contains { $0.contains("could not be aligned") || $0.contains("not aligned") }, "\(outcome.notes)")
+        // As bright as the shot's own frame where that frame is well exposed.
+        let merged = try decoded(outcome.url)
+        let one = try decoded(folder.appendingPathComponent(own.file))
+        var beside: [Double] = []
+        for y in stride(from: 16, to: 752, by: 4) {
+            for x in stride(from: 16, to: 1008, by: 4) {
+                let i = (y * 1024 + x) * 3
+                let most = max(one.rgb[i], one.rgb[i + 1], one.rgb[i + 2]) / white
+                if most > 0.1, most < 0.7, one.rgb[i + 1] > 0.05 { beside.append(abs(Double(merged.rgb[i + 1] / one.rgb[i + 1]) - 1)) }
+            }
+        }
+        #expect(beside.count > 5000 && centile(beside, 50) < 0.03, "the \(kind.rawValue)'s merge is \(centile(beside, 50)) from its own frame over \(beside.count) places")
+    }
+}
+
+/// What the process holds now (its physical footprint, as the system counts it against an app), in MB, and the most
+/// it has held.
+private func held() -> (now: Double, most: Double) {
+    var info = task_vm_info_data_t()
+    var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+    let result = withUnsafeMutablePointer(to: &info) {
+        $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) }
+    }
+    return result == KERN_SUCCESS ? (Double(info.phys_footprint) / 1e6, Double(info.ledger_phys_footprint_peak) / 1e6) : (.nan, .nan)
+}
+
+/// A bracket or a burst of the test chart at a camera's size, when SERIES_AT says it ("4224x3024", the iPhone 17
+/// Pro's main camera): how long its merge takes and the most memory the process held, the files' making apart.
+/// SERIES_KIND is `bracket` or `burst` (a burst by default), MERGE_BUDGET the budget (120 million by default),
+/// SERIES_IN a folder to make it in and keep (made again only if it has no shot.json).
+///   SERIES_AT=4224x3024 swift test --filter aSeriesOfTheChartAtACamerasSize
+@Test(.enabled(if: ProcessInfo.processInfo.environment["SERIES_AT"] != nil))
+func aSeriesOfTheChartAtACamerasSize() throws {
+    let env = ProcessInfo.processInfo.environment
+    let size = env["SERIES_AT"]!.split(separator: "x").compactMap { Int($0) }
+    try #require(size.count == 2)
+    let kind = Shot.Series(rawValue: env["SERIES_KIND"] ?? "burst") ?? .burst
+    let folder = try env["SERIES_IN"].map { URL(fileURLWithPath: $0) } ?? scratch("chart-\(kind.rawValue)")
+    if !FileManager.default.fileExists(atPath: folder.appendingPathComponent("shot.json").path) {
+        let made = Date()
+        try TestChart.series(kind, into: folder, date: Date(), width: size[0], height: size[1])
+        print(String(format: "made the chart's %@ at %d × %d in %.1f s, holding %.0f MB at most", kind.rawValue, size[0], size[1],
+                     Date().timeIntervalSince(made), held().most))
+    }
+    let budget = Int(env["MERGE_BUDGET"] ?? "") ?? 120_000_000
+    let before = held()
+    let start = Date()
+    var last = ""
+    let outcome = try PhotoMerge.series(folder, budget: budget) { what, _ in
+        if what != last {
+            last = what
+            print(String(format: "%@ from %.1f s, holding %.0f MB (%.0f MB at most so far)", what, Date().timeIntervalSince(start), held().now, held().most))
+        }
+    }
+    print(outcome.notes.joined(separator: "\n"))
+    print(String(format: "merged %@ (%d × %d) in %.1f s; the process's footprint %.0f MB at most (%.0f MB held and %.0f MB at most before the merge)",
+                 outcome.url.path, outcome.result.width, outcome.result.height, Date().timeIntervalSince(start), held().most, before.now, before.most))
+}
+
+/// A bracket or a stack from anywhere, when HDR_PHOTOS or STACK_PHOTOS lists its photos (colon-separated), or a
+/// folder of them: a check by eye on real photos, with how long it took and the most memory the process held.
+/// MERGE_OUT is the DNG written (a temporary file by default), MERGE_BUDGET the budget (120 million by default),
+/// STACK_FORCE=1 stacks photos that don't look like one stack.
+///   HDR_PHOTOS=a.dng:b.dng:c.dng swift test --filter aBracketOrAStackFromAnywhere
+@Test(.enabled(if: ProcessInfo.processInfo.environment["HDR_PHOTOS"] != nil || ProcessInfo.processInfo.environment["STACK_PHOTOS"] != nil))
+func aBracketOrAStackFromAnywhere() throws {
+    let env = ProcessInfo.processInfo.environment
+    let stack = env["HDR_PHOTOS"] == nil
+    var urls = (env["HDR_PHOTOS"] ?? env["STACK_PHOTOS"]!).split(separator: ":").map { URL(fileURLWithPath: String($0)) }
+    if urls.count == 1, (try? urls[0].resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
+        urls = try FileManager.default.contentsOfDirectory(at: urls[0], includingPropertiesForKeys: nil)
+            .filter { !$0.lastPathComponent.hasPrefix(".") }.sorted { $0.lastPathComponent < $1.lastPathComponent }
+    }
+    let sources = urls.map { PhotoMerge.Source(url: $0, name: $0.lastPathComponent) }
+    let out = env["MERGE_OUT"].map { URL(fileURLWithPath: $0) }
+        ?? FileManager.default.temporaryDirectory.appendingPathComponent(stack ? "photos-stacked.dng" : "photos-hdr.dng")
+    let budget = Int(env["MERGE_BUDGET"] ?? "") ?? 120_000_000
+    let start = Date()
+    var last = ""
+    let before = held().most
+    let progress: (String, Double) -> Void = { what, share in
+        if what != last {
+            last = what
+            print(String(format: "%@ from %.1f s, holding %.0f MB (%.0f MB at most so far)", what, Date().timeIntervalSince(start), held().now, held().most))
+        }
+    }
+    let outcome = stack ? try PhotoMerge.focusStack(sources, to: out, force: env["STACK_FORCE"] == "1", budget: budget, progress: progress)
+        : try PhotoMerge.hdr(sources, to: out, budget: budget, progress: progress)
+    print(outcome.notes.joined(separator: "\n"))
+    var usage = rusage()
+    getrusage(RUSAGE_SELF, &usage)
+    print(String(format: "wrote %@ (%d × %d, BaselineExposure %+.2f) in %.1f s; the process's footprint %.0f MB at most (%.0f MB before the merge), %.0f MB resident at most",
+                 out.path, outcome.result.width, outcome.result.height, outcome.result.baselineExposure, Date().timeIntervalSince(start),
+                 held().most, before, Double(usage.ru_maxrss) / 1e6))
+}
+
+/// An image of 16 bits in sRGB (its values linear, encoded here), with how it was exposed in its EXIF.
+private func tiff(_ linear: [Float], w: Int, h: Int, to url: URL, seconds: Double? = nil, fNumber: Double? = nil, taken: String? = nil) throws {
+    var pixels = [UInt16](repeating: 0, count: w * h * 3)
+    for (i, v) in linear.enumerated() {
+        let c = min(max(v, 0), 1)
+        pixels[i] = UInt16((c <= 0.0031308 ? 12.92 * c : 1.055 * pow(c, 1 / 2.4) - 0.055) * 65535 + 0.5)
+    }
+    let data = pixels.withUnsafeBufferPointer { Data(buffer: $0) }
+    let image = CGImage(width: w, height: h, bitsPerComponent: 16, bitsPerPixel: 48, bytesPerRow: w * 6,
+                        space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                        bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue | CGBitmapInfo.byteOrder16Little.rawValue),
+                        provider: CGDataProvider(data: data as CFData)!, decode: nil, shouldInterpolate: false, intent: .defaultIntent)!
+    var exif: [CFString: Any] = [:]
+    if let seconds { exif[kCGImagePropertyExifExposureTime] = seconds; exif[kCGImagePropertyExifISOSpeedRatings] = [200] }
+    if let fNumber { exif[kCGImagePropertyExifFNumber] = fNumber }
+    if let taken { exif[kCGImagePropertyExifDateTimeOriginal] = taken }
+    let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.tiff.identifier as CFString, 1, nil)!
+    CGImageDestinationAddImage(dest, image, [kCGImagePropertyExifDictionary: exif] as CFDictionary)
+    guard CGImageDestinationFinalize(dest) else { throw MosaicDNG.Failure.shape("no TIFF written") }
+}
+
+/// A bracket of rendered photos (sRGB, as a JPEG is) on a tripod, a red thing in it that clips its red alone in
+/// the middle frame: red at its most in sRGB is 0.63 of Rec. 2020's, which would pass for a measurement there; looked
+/// for in the photo's own primaries, it is left to the darker frame.
+@Test func aRenderedPhotosOwnPrimariesSayWhereItClipped() throws {
+    let (w, h) = (480, 320)
+    let pattern = card(w, h, seed: 41, count: 500, radius: (3, 20))
+    // sRGB's primaries in linear Rec. 2020, and back.
+    let toRec2020: [Float] = [0.6274, 0.3293, 0.0433, 0.0691, 0.9195, 0.0114, 0.0164, 0.0880, 0.8956]
+    var scene = [Float](repeating: 0, count: w * h * 3)
+    for y in 0..<h {
+        for x in 0..<w {
+            // A red sign on the left, its red at 1.5 × the middle frame's white; greys elsewhere.
+            let red = x < w / 3 && (60..<260).contains(y)
+            let v = pattern[y * w + x]
+            let colour: (Float, Float, Float) = red ? (1.5 * (0.6 + 0.4 * v), 0.16 * (0.6 + 0.4 * v), 0.08 * (0.6 + 0.4 * v)) : (v, v, v)
+            (scene[(y * w + x) * 3], scene[(y * w + x) * 3 + 1], scene[(y * w + x) * 3 + 2]) = colour
+        }
+    }
+    let dir = try scratch("rendered-bracket")
+    defer { try? FileManager.default.removeItem(at: dir) }
+    var rng = Random(s: 3)
+    var sources: [PhotoMerge.Source] = []
+    for (name, k, seconds) in [("under.tiff", 0.25, 1.0 / 800), ("normal.tiff", 1.0, 1.0 / 200), ("over.tiff", 4.0, 1.0 / 50)] {
+        let exposed = scene.map { v -> Float in
+            let e = Double(v) * k
+            return Float(e + (5e-5 * e + 1e-7).squareRoot() * rng.n())
+        }
+        let url = dir.appendingPathComponent(name)
+        try tiff(exposed, w: w, h: h, to: url, seconds: seconds, fNumber: 2)
+        sources.append(PhotoMerge.Source(url: url, name: name))
+    }
+    // What the phone's decode says of them: rendered, their white at 1, clipped in sRGB's primaries.
+    let (photos, _) = PhotoMerge.describe(sources)
+    #expect(photos.allSatisfy { !$0.linear && $0.white == 1 && $0.nearWhite == HDR.nearWhite })
+    let clip = try #require(photos[1].clipSpace)
+    let fromRec2020: [Float] = [1.6605, -0.5876, -0.0728, -0.1246, 1.1329, -0.0083, -0.0182, -0.1006, 1.1187]
+    for i in 0..<9 { #expect(abs(clip[i] - fromRec2020[i]) < 2e-3, "Rec. 2020 → sRGB: \(clip)") }
+    // Shutter × ISO / f²: 1/200 s at ISO 200, f/2.
+    #expect(abs((photos[1].light ?? 0) - 0.25) < 1e-9 && abs((photos[2].light ?? 0) / (photos[0].light ?? 1) - 16) < 1e-6)
+
+    let out = dir.appendingPathComponent("merged.dng")
+    let outcome = try PhotoMerge.hdr(sources, to: out)
+    print(outcome.notes.joined(separator: "\n"))
+    #expect(outcome.notes[0].contains("the reference normal.tiff"))
+    let merged = try decoded(out)
+    var reds: [Double] = [], greys: [Double] = []
+    for y in stride(from: 70, to: 250, by: 2) {
+        for x in stride(from: 10, to: w - 10, by: 2) where x < w / 3 - 10 || x > w / 3 + 10 {
+            let i = (y * w + x) * 3
+            let s = (scene[i], scene[i + 1], scene[i + 2])
+            // The scene's red, in Rec. 2020 as the merge is.
+            let want = Double(toRec2020[0] * s.0 + toRec2020[1] * s.1 + toRec2020[2] * s.2)
+            if x < w / 3 { reds.append(Double(merged.rgb[i]) / want - 1) } else if want > 0.05 { greys.append(Double(merged.rgb[i]) / want - 1) }
+        }
+    }
+    print(String(format: "rendered bracket: the red sign's red %+.2f %% from the scene's (median), the greys %+.2f %%", 100 * centile(reds, 50), 100 * centile(greys, 50)))
+    // Its red clipped in the middle frame (1.5 × its white) and in the brighter: the darker frame's.
+    #expect(reds.count > 1000 && abs(centile(reds, 50)) < 0.02, "the red sign is \(centile(reds, 50)) off")
+    #expect(abs(centile(greys, 50)) < 0.02, "the greys are \(centile(greys, 50)) off")
+}
+
+/// A stack of two rendered photos, each sharp over half the view, given in the wrong order: taken in the order
+/// they were shot, the later the reference, and sharp everywhere.
+@Test func aStackOfPhotosIsTakenInTheOrderShotAndComesOutSharp() throws {
+    let (w, h) = (512, 384)
+    let sharp = card(w, h, seed: 9, count: 900, radius: (4, 24))
+    // A blur: four passes of a box of three, each way (a Gaussian of 1.6 pixels, near enough).
+    var soft = sharp
+    for _ in 0..<4 {
+        for horizontal in [true, false] {
+            let from = soft
+            for y in 0..<h {
+                for x in 0..<w {
+                    var sum: Float = 0
+                    for d in -1...1 { sum += horizontal ? from[y * w + min(max(x + d, 0), w - 1)] : from[min(max(y + d, 0), h - 1) * w + x] }
+                    soft[y * w + x] = sum / 3
+                }
+            }
+        }
+    }
+    func grey(_ v: [Float]) -> [Float] { v.flatMap { [$0, $0, $0] } }
+    let near = (0..<(w * h)).map { $0 % w < w / 2 ? sharp[$0] : soft[$0] }
+    let far = (0..<(w * h)).map { $0 % w < w / 2 ? soft[$0] : sharp[$0] }
+    let dir = try scratch("stack")
+    defer { try? FileManager.default.removeItem(at: dir) }
+    try tiff(grey(near), w: w, h: h, to: dir.appendingPathComponent("near.tiff"), taken: "2026:12:17 10:00:01")
+    try tiff(grey(far), w: w, h: h, to: dir.appendingPathComponent("far.tiff"), taken: "2026:12:17 10:00:03")
+    // The later one first.
+    let sources = ["far.tiff", "near.tiff"].map { PhotoMerge.Source(url: dir.appendingPathComponent($0), name: $0) }
+    let out = dir.appendingPathComponent("stacked.dng")
+    var said: [String] = []
+    let outcome = try PhotoMerge.focusStack(sources, to: out) { what, _ in if said.last != what { said.append(what) } }
+    print(outcome.notes.joined(separator: "\n"))
+    #expect(said == ["Reading the photos", "Aligning", "Finding what is sharp", "Blending", "Writing"])
+    #expect(outcome.notes[0] == "focus stack of 2 photos, the reference far.tiff (the middle one)")
+    #expect(outcome.notes.contains { $0.hasPrefix("far.tiff → near.tiff") })
+    #expect(outcome.result.width >= w - 16 && outcome.result.height >= h - 16 && outcome.result.projection == .flat)
+    // Photos that are not one stack are refused: a wholly different picture does not align.
+    try tiff(grey(card(w, h, seed: 1234, count: 900, radius: (4, 24))), w: w, h: h, to: dir.appendingPathComponent("other.tiff"), taken: "2026:12:17 10:00:05")
+    #expect(throws: MergeFailure.self) {
+        try PhotoMerge.focusStack(sources + [PhotoMerge.Source(url: dir.appendingPathComponent("other.tiff"), name: "other.tiff")],
+                                  to: dir.appendingPathComponent("refused.dng"))
+    }
+
+    // Opened as the editor opens it: against the sharp picture, on each half. The result may be cropped by a block
+    // along an edge: found where it matches best is not needed, the notes' crop is its top left's place.
+    let stacked = try decoded(out)
+    #expect(stacked.w == outcome.result.width && stacked.h == outcome.result.height)
+    let crop = (x: (w - stacked.w) / 8 * 8, y: (h - stacked.h) / 8 * 8)
+    func error(_ picture: (Int, Int) -> Float, left: Bool, offset: (Int, Int)) -> Double {
+        var (e, n) = (0.0, 0)
+        for y in 16..<(stacked.h - 16) {
+            for x in 16..<(stacked.w - 16) {
+                let (fx, fy) = (x + offset.0, y + offset.1)
+                guard left ? fx < w / 2 - 24 : fx >= w / 2 + 24 else { continue }
+                e += Double(abs(picture(x, y) - sharp[fy * w + fx]))
+                n += 1
+            }
+        }
+        return e / Double(n)
+    }
+    // Where the result lies in the reference: the offset, of those a crop in blocks of 8 allows, that fits best.
+    var best = (error: Double.infinity, offset: (0, 0))
+    for oy in stride(from: 0, through: crop.y, by: 8) {
+        for ox in stride(from: 0, through: crop.x, by: 8) {
+            let e = error({ x, y in stacked.rgb[(y * stacked.w + x) * 3 + 1] }, left: false, offset: (ox, oy))
+            if e < best.error { best = (e, (ox, oy)) }
+        }
+    }
+    let left = error({ x, y in stacked.rgb[(y * stacked.w + x) * 3 + 1] }, left: true, offset: best.offset)
+    let blurred = error({ x, y in far[(y + best.offset.1) * w + x + best.offset.0] }, left: true, offset: best.offset)
+    print(String(format: "stack of photos: mean error %.4f left, %.4f right; the reference's blurred half %.4f", left, best.error, blurred))
+    // The left half came from the other photo; the right is the reference's own, less what the blurred photo's
+    // edges, spread wider than the sharp one's, take of the flat places beside them.
+    #expect(left < 0.35 * blurred, "left: stack \(left), the reference's blur \(blurred)")
+    #expect(best.error < 0.25 * blurred, "right: stack \(best.error)")
+}
+#endif

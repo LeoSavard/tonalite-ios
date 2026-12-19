@@ -14,15 +14,26 @@ struct ToolPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             switch tool {
+            case .crop: CropPanel(model: model)
             case .rendering: RenderingPanel(model: model)
             case .curve: CurvePanel(model: model)
             case .mixer: MixerPanel(model: model)
             case .grading: GradingPanel(model: model)
             case .film: MonoPanel(model: model)
+            case .depth: DepthPanel(model: model)
             case .history: HistoryPanel(model: model)
-            case .light, .whiteBalance:
+            case .lens: LensPanel(model: model)
+            case .retouch: RetouchPanel(model: model)
+            case .masks: MasksPanel(model: model)
+            case .lut: LutPanel(model: model)
+            case .light, .presence, .whiteBalance, .detail:
                 if tool == .light, model.carriesToneMap { CameraToneMapRow(model: model) }
                 ForEach(tool.sliders(developed: model.isDeveloped)) { SliderRow(model: model, adjustment: $0) }
+                if tool == .detail {
+                    // Sharpening shows at full size only, as the web's section says under its sliders.
+                    Caption(text: "Sharpening shows in the loupe and in the export. Tap the photo to move the loupe.")
+                        .padding(.top, 6)
+                }
             }
         }
     }
@@ -50,6 +61,131 @@ private struct CameraToneMapRow: View {
     }
 }
 
+// MARK: Retouch
+
+/// Heal, clone and red-eye spots, as the web's Retouch section offers them (web/src/lib/ui/sections/
+/// RetouchSection.svelte): arm a tool, tap the photo; a spot's source can be dragged elsewhere (RetouchOverlay).
+/// Said in full, as the web says it: what each tool does to the pixels, and the steps.
+struct RetouchPanel: View {
+    let model: EditorModel
+
+    var body: some View {
+        let tool = model.retouchTool
+        let spots = model.recipe.spots
+        Wrap {
+            ForEach(SpotKind.allCases, id: \.self) { kind in
+                Button(kind.label) { model.retouchTool = tool == kind ? nil : kind }
+                    .chip(pressed: tool == kind)
+                    .accessibilityAddTraits(tool == kind ? .isSelected : [])
+                    .accessibilityIdentifier("retouch.\(kind.rawValue)")
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Retouch tool")
+        .padding(.vertical, 6)
+        VStack(alignment: .leading, spacing: 6) {
+            switch tool {
+            case nil:
+                Caption(text: "Removes small things from the photo (dust, a blemish, a stray hair) or red eye. Choose a tool above, then tap the photo where the fix should go; each tap adds a spot.")
+                Caption(text: "Heal covers the spot with texture from nearby and matches its light and colour to the edge, so it blends in. Clone copies nearby pixels exactly, for a hard edge or a pattern that blending would smear. Red eye turns a red pupil dark.")
+            case .redEye:
+                Caption(text: "Tap the middle of each red pupil. Inside the circle, red is brought down to the level of green and blue, so the pupil turns dark and the rest of the eye is left as it is.")
+                Caption(text: "Set Size to about the pupil before tapping; for the selected spot, Size changes it.")
+            case .heal, .clone:
+                Caption(text: "Tap the thing to remove. A solid circle marks it; a dashed circle marks where the replacement comes from, chosen for you two to four times the circle's radius away, where the surroundings look most alike. "
+                    + (tool == .heal ? "The texture is taken from there and its light and colour matched to the solid circle's edge." : "The pixels are copied from there as they are, light and colour included."))
+                Caption(text: "Drag the dashed circle to take from somewhere else, or the solid one to move the spot. Tap the tool again when you are done.")
+            }
+            Caption(text: "Size is the circle, as a share of the photo's long side. Feather is how gradually the fix fades out at its edge. Opacity is how much of it shows. They set the next spot, or the one selected in the list below\(spots.isEmpty ? "." : ", where × removes one.")")
+        }
+        .padding(.bottom, 4)
+        let shown = model.shownSpotSettings
+        ToneSlider(
+            label: "Size", accessibilityName: "Size", value: Binding(get: { Spot.sizeValue(shown.radius) }, set: { model.setSpotSettings(radius: Spot.radius(sizeValue: $0)) }),
+            range: 0...100, step: 0.5, defaultValue: Spot.sizeValue(0.02), format: { String(format: "%.1f %%", Spot.radius(sizeValue: $0) * 100) }, term: "retouch", onCommit: model.commit)
+        ToneSlider(
+            label: "Feather", accessibilityName: "Feather", value: Binding(get: { shown.feather }, set: { model.setSpotSettings(feather: $0) }),
+            range: 0...100, format: { "\(Int($0.rounded()))" }, onCommit: model.commit)
+        ToneSlider(
+            label: "Opacity", accessibilityName: "Opacity", value: Binding(get: { shown.opacity }, set: { model.setSpotSettings(opacity: $0) }),
+            range: 0...100, defaultValue: 100, format: { "\(Int($0.rounded())) %" }, onCommit: model.commit)
+        if !spots.isEmpty {
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(Array(spots.enumerated()), id: \.offset) { i, s in
+                    HStack(spacing: 8) {
+                        Button("\(s.kind.label) \(i + 1)") { model.spotSelected = model.spotSelected == i ? nil : i }
+                            .chip(pressed: model.spotSelected == i)
+                            .accessibilityAddTraits(model.spotSelected == i ? .isSelected : [])
+                            .accessibilityIdentifier("spot.\(i)")
+                        Spacer(minLength: 0)
+                        Button { model.removeSpot(i) } label: { Image(systemName: "xmark").font(.footnote.weight(.medium)) }
+                            .chip()
+                            .accessibilityLabel("Remove \(s.kind.label) \(i + 1)")
+                            .accessibilityIdentifier("spot.\(i).remove")
+                    }
+                }
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Spots")
+            .padding(.top, 6)
+        }
+    }
+}
+
+// MARK: Lens
+
+/// Lens correction from the file's own profile, and the defringe, as the web's Lens section offers them
+/// (web/src/lib/ui/sections/LensSection.svelte): On and Off, then a strength for each curve the profile has.
+struct LensPanel: View {
+    let model: EditorModel
+
+    var body: some View {
+        let on = model.recipe.lens != nil
+        if let profile = model.lensProfile {
+            Wrap {
+                Text("Lens correction").font(.subheadline).foregroundStyle(Color.fg2)
+                ForEach([false, true], id: \.self) { value in
+                    Button(value ? "On" : "Off") { model.setLens(value) }
+                        .chip(pressed: on == value)
+                        .accessibilityAddTraits(on == value ? .isSelected : [])
+                        .accessibilityIdentifier(value ? "lens.on" : "lens.off")
+                }
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Lens correction")
+            .padding(.vertical, 6)
+            Caption(text: profile.label)
+            if on {
+                if profile.distortion != nil { SliderRow(model: model, adjustment: .lensDistortion) }
+                if profile.hasChromatic { SliderRow(model: model, adjustment: .lensChromatic) }
+                if profile.vignetting != nil { SliderRow(model: model, adjustment: .lensVignetting) }
+                Caption(text: "100 % is the profile's correction; the frame is zoomed just enough to keep its edges filled.")
+                    .padding(.top, 6)
+            } else if profile.required {
+                Caption(text: "This lens is made to be corrected in software: uncorrected, the frame shows distortion the camera never let anyone see.")
+            }
+        } else if model.isDeveloped {
+            Caption(text: "A JPEG, HEIC or other developed file was corrected by its camera. Lens correction is for RAW files with their own profile.")
+        } else {
+            Caption(text: "No lens profile in this file. The phone reads a DNG's own corrections; Sony's and Fujifilm's tables and the lensfun database are on the server.")
+        }
+        SectionLabel(text: "Defringe")
+        let d = model.recipe.defringe ?? Defringe()
+        SliderRow(model: model, adjustment: .defringePurple)
+        if d.purple > 0 {
+            SliderRow(model: model, adjustment: .defringeHue("defringe-purple-from", "Purple from", \.purpleHue[0], defaultValue: 280))
+            SliderRow(model: model, adjustment: .defringeHue("defringe-purple-to", "Purple to", \.purpleHue[1], defaultValue: 345))
+        }
+        SliderRow(model: model, adjustment: .defringeGreen)
+        if d.green > 0 {
+            SliderRow(model: model, adjustment: .defringeHue("defringe-green-from", "Green from", \.greenHue[0], defaultValue: 120))
+            SliderRow(model: model, adjustment: .defringeHue("defringe-green-to", "Green to", \.greenHue[1], defaultValue: 165))
+        }
+        Caption(text: "A fringe is a purple or green edge where bright meets dark. Its hues are taken toward grey beside such edges only; a purple or green thing away from an edge keeps its colour.")
+            .padding(.top, 6)
+    }
+}
+
 /// One of the recipe's numbers on a Tonalité slider.
 struct SliderRow: View {
     let model: EditorModel
@@ -65,20 +201,20 @@ struct SliderRow: View {
         ToneSlider(
             label: LocalizedStringKey(a.label), accessibilityName: a.spoken ?? a.label, value: value, range: a.range,
             step: a.step, defaultValue: a.defaultValue(model.asShot), bipolar: a.bipolar,
-            gradient: a.gradient, format: a.format, onCommit: model.commit)
+            gradient: a.gradient, format: a.format, term: a.term, onCommit: model.commit)
             .disabled(disabled)
             .opacity(disabled ? 0.45 : 1)
     }
 }
 
-private struct Caption: View {
+struct Caption: View {
     let text: String
     var body: some View {
         Text(text).font(.footnote).foregroundStyle(Color.fg2).fixedSize(horizontal: false, vertical: true)
     }
 }
 
-private struct SectionLabel: View {
+struct SectionLabel: View {
     let text: String
     var body: some View {
         Text(text.uppercased()).font(.caption.weight(.medium)).tracking(0.6).foregroundStyle(Color.muted)
@@ -322,15 +458,26 @@ struct CurvePanel: View {
 }
 
 struct CurveEditor: View {
-    let model: EditorModel
+    /// The curve it edits: the edit's, or a mask layer's.
+    @Binding var points: [CurvePoint]
+    var onCommit: () -> Void
     @State private var dragging: Int?
     @State private var lastTap: (index: Int, at: Date)?
     private let margin: CGFloat = 10
 
+    init(points: Binding<[CurvePoint]>, onCommit: @escaping () -> Void) {
+        _points = points
+        self.onCommit = onCommit
+    }
+
+    /// The edit's own curve.
+    init(model: EditorModel) {
+        self.init(points: Binding(get: { model.recipe.curve }, set: { model.recipe.curve = $0 }), onCommit: model.commit)
+    }
+
     var body: some View {
         GeometryReader { g in
             let w = g.size.width - 2 * margin, h = g.size.height - 2 * margin
-            let points = model.recipe.curve
             let toView = { (p: CurvePoint) in CGPoint(x: margin + p.x * w, y: margin + (1 - p.y) * h) }
             Canvas { context, _ in
                 var grid = Path()
@@ -371,30 +518,29 @@ struct CurveEditor: View {
                         let y = min(max(1 - (v.location.y - margin) / h, 0), 1)
                         if dragging == nil { begin(at: v.startLocation, x: x, y: y, w: w, h: h, toView: toView) }
                         // -1: this touch removed a point and moves nothing (the web's `dragging < 0`).
-                        guard let i = dragging, i >= 0, i < model.recipe.curve.count else { return }
-                        var next = model.recipe.curve
+                        guard let i = dragging, i >= 0, i < points.count else { return }
+                        var next = points
                         let endpoint = i == 0 || i == next.count - 1
                         let lo = i == 0 ? 0 : next[i - 1].x + 0.01
                         let hi = i == next.count - 1 ? 1 : next[i + 1].x - 0.01
                         next[i] = CurvePoint(endpoint ? next[i].x : min(max(x, lo), hi), y)
-                        model.recipe.curve = next
+                        points = next
                     }
                     .onEnded { _ in
                         // A removal was committed when it happened.
-                        if let i = dragging, i >= 0 { model.commit() }
+                        if let i = dragging, i >= 0 { onCommit() }
                         dragging = nil
                     })
         }
         .aspectRatio(1, contentMode: .fit)
         .accessibilityElement()
-        .accessibilityLabel("Tone curve with \(model.recipe.curve.count) points")
+        .accessibilityLabel("Tone curve with \(points.count) points")
     }
 
     /// A touch: on a point, take it (a second tap soon after removes it); elsewhere, add one there.
     private func begin(
         at location: CGPoint, x: Double, y: Double, w: Double, h: Double, toView: (CurvePoint) -> CGPoint
     ) {
-        let points = model.recipe.curve
         let hit = points.indices.first { i in
             let p = toView(points[i])
             return hypot(p.x - location.x, p.y - location.y) < 22
@@ -403,8 +549,8 @@ struct CurveEditor: View {
             if let last = lastTap, last.index == hit, Date().timeIntervalSince(last.at) < 0.32,
                 hit > 0, hit < points.count - 1
             {
-                model.recipe.curve.remove(at: hit)
-                model.commit()
+                points.remove(at: hit)
+                onCommit()
                 lastTap = nil
                 dragging = -1
                 return
@@ -414,7 +560,7 @@ struct CurveEditor: View {
             return
         }
         let next = (points + [CurvePoint(x, y)]).sorted { $0.x < $1.x }
-        model.recipe.curve = next
+        points = next
         dragging = next.firstIndex { $0.x == x && $0.y == y }
     }
 }
@@ -470,6 +616,8 @@ struct MonoPanel: View {
         let look = model.look
         let developed = model.isDeveloped
         VStack(alignment: .leading, spacing: 0) {
+            // A negative is inverted from the camera's raw light: nothing to offer a developed file.
+            if !developed { NegativeSection(model: model) }
             Wrap {
                 chip("Colour", on: look == .colour, id: "look.colour") { model.setLook(.colour) }
                 if !developed || look == .film {
@@ -490,7 +638,8 @@ struct MonoPanel: View {
                 } else {
                     SliderRow(model: model, adjustment: .filmAmount)
                     SliderRow(model: model, adjustment: .filmInterlayer)
-                    Caption(text: "Each colour gets its own tone curve, so highlights fade to white and midtones gain colour. Interlayer effects spread colours apart as film's layers hold each other back; greys stay grey.")
+                    SliderRow(model: model, adjustment: .filmHalation)
+                    Caption(text: "Each colour gets its own tone curve, so highlights fade to white and midtones gain colour. Interlayer effects spread colours apart as film's layers hold each other back; greys stay grey. Halation is light that crossed the film, reflected off the back of its base and exposed the red layer again: a red glow just beside bright things. 100 is a film with no anti-halation backing.")
                         .padding(.top, 6)
                 }
             } else if developed {
@@ -501,6 +650,19 @@ struct MonoPanel: View {
             SliderRow(model: model, adjustment: .grainSize)
             Caption(text: "Size is a grain on a 35 mm negative, so it keeps its share of the picture at any size. The picture on screen, smaller than the photo, shows grain softer than the export does; zoom in to see it as exported.")
                 .padding(.top, 6)
+            // The web's LayeredGrain.svelte: shown while the rendering is colour film.
+            if model.recipe.grain != nil, model.recipe.film != nil, model.recipe.monochrome == nil {
+                let on = model.recipe.grain?.layered == true
+                Button("Dye layers") {
+                    model.recipe.grain?.layered = !on
+                    model.commit()
+                }
+                .chip(pressed: on)
+                .accessibilityAddTraits(on ? .isSelected : [])
+                .accessibilityIdentifier("grain.layers")
+                .padding(.top, 6)
+                Caption(text: "Colour film has three emulsions, each grained on its own: with Dye layers each colour flickers by its own layer's density, as on film; off, one grain for all three.")
+            }
         }
     }
 
@@ -519,6 +681,7 @@ struct MonoPanel: View {
         Caption(text: "Film has no white balance: under a tungsten bulb it gets plenty of red and little blue, so reds and skin print lighter and blues darker than in daylight. From white balance takes the light the white balance names.")
         Caption(text: "Each colour's spectrum is estimated from the photo, then seen as the film type would: the types are their classes' sensitivities, not any one stock.")
             .padding(.top, 6)
+        StockSection(model: model, mono: mono)
         SectionLabel(text: "Developer")
         options(Self.developers, chosen: mono.developer, name: "Developer", id: "developer") { id in
             model.setMonochrome { $0.developer = id }
@@ -596,6 +759,7 @@ struct MonoPanel: View {
 struct MixerPanel: View {
     let model: EditorModel
     @State private var selected = 1
+    @State private var primariesOpen = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -603,29 +767,7 @@ struct MixerPanel: View {
             SliderRow(model: model, adjustment: .saturation)
             SliderRow(model: model, adjustment: .vibrance)
             SectionLabel(text: "Colour band")
-            HStack(spacing: 4) {
-                ForEach(0..<8, id: \.self) { i in
-                    let edited = !model.recipe.mixer.bands[i].isZero
-                    Button {
-                        selected = i
-                    } label: {
-                        Circle()
-                            .fill(MixerBands.swatches[i])
-                            .padding(6)
-                            .overlay(alignment: .topTrailing) {
-                                if edited { Circle().fill(Color.fg).frame(width: 7, height: 7).padding(4) }
-                            }
-                            .overlay { if selected == i { Circle().stroke(Color.fg, lineWidth: 2) } }
-                            .frame(maxWidth: 44)
-                            .aspectRatio(1, contentMode: .fit)
-                    }
-                    .buttonStyle(.plain)
-                    .frame(maxWidth: .infinity)
-                    .accessibilityLabel(MixerBands.names[i])
-                    .accessibilityAddTraits(selected == i ? .isSelected : [])
-                }
-            }
-            .padding(.vertical, 6)
+            BandSwatches(selected: $selected) { !model.recipe.mixer.bands[$0].isZero }
             let name = MixerBands.names[selected]
             Group {
                 SliderRow(model: model, adjustment: .band(selected, \.hue, name: name))
@@ -633,7 +775,47 @@ struct MixerPanel: View {
                 SliderRow(model: model, adjustment: .band(selected, \.luminance, name: name))
             }
             .id(selected)
+            // The working space's own red, green and blue, turned and scaled (the web's "Primaries", folded).
+            DisclosureGroup(isExpanded: $primariesOpen) {
+                ForEach(Adjustment.primaries, id: \.id) { SliderRow(model: model, adjustment: $0) }
+            } label: {
+                Text(model.recipe.primaries == nil ? "Primaries" : "Primaries · edited").font(.footnote).foregroundStyle(Color.fg2)
+            }
+            .padding(.top, 8)
+            .accessibilityIdentifier("mixer.primaries")
         }
+    }
+}
+
+/// The mixer's eight bands as swatches, one chosen; a dot on each band that is edited.
+struct BandSwatches: View {
+    @Binding var selected: Int
+    let edited: (Int) -> Bool
+
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach(0..<8, id: \.self) { i in
+                let marked = edited(i)
+                Button {
+                    selected = i
+                } label: {
+                    Circle()
+                        .fill(MixerBands.swatches[i])
+                        .padding(6)
+                        .overlay(alignment: .topTrailing) {
+                            if marked { Circle().fill(Color.fg).frame(width: 7, height: 7).padding(4) }
+                        }
+                        .overlay { if selected == i { Circle().stroke(Color.fg, lineWidth: 2) } }
+                        .frame(maxWidth: 44)
+                        .aspectRatio(1, contentMode: .fit)
+                }
+                .buttonStyle(.plain)
+                .frame(maxWidth: .infinity)
+                .accessibilityLabel(MixerBands.names[i])
+                .accessibilityAddTraits(selected == i ? .isSelected : [])
+            }
+        }
+        .padding(.vertical, 6)
     }
 }
 

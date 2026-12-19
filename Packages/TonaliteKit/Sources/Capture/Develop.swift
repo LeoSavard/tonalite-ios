@@ -95,11 +95,18 @@ public final class DevelopQueue: ObservableObject {
 
     private func say(_ s: String) { log("develop: " + s) }
 
-    /// Looks for takes to develop under `folder`, off the main thread.
-    public func refresh(in folder: URL) {
+    /// Other folders of takes looked in as well (the phone's, while the drive's is the one written to; the app's
+    /// Storage.swift): their takes are developed where they are.
+    private var also: [URL] = []
+
+    /// Looks for takes to develop under `folder` (and `also`), off the main thread.
+    public func refresh(in folder: URL, also: [URL] = []) {
         self.folder = folder
+        self.also = also
+        let also = also
         work.async {
-            let found = MosaicDevelop.undeveloped(in: folder), films = MosaicDevelop.films(in: folder)
+            let found = ([folder] + also).flatMap { MosaicDevelop.undeveloped(in: $0) }
+            let films = ([folder] + also).flatMap { MosaicDevelop.films(in: $0) }
             DispatchQueue.main.async { (self.takes, self.films) = (found, films) }
         }
     }
@@ -321,8 +328,9 @@ public final class DevelopQueue: ObservableObject {
             }
         }
         task?.setTaskCompleted(success: ok)
-        let found = folder.map { MosaicDevelop.undeveloped(in: $0) } ?? []
-        let films = folder.map { MosaicDevelop.films(in: $0) } ?? []
+        let searched = (folder.map { [$0] } ?? []) + also
+        let found = searched.flatMap { MosaicDevelop.undeveloped(in: $0) }
+        let films = searched.flatMap { MosaicDevelop.films(in: $0) }
         DispatchQueue.main.async { [self] in
             running = false
             self.films = films

@@ -143,6 +143,16 @@ public struct WhiteBalance: Sendable, Hashable, Codable {
 }
 
 extension ChromaticAdaptation {
+    /// The white that makes `c` neutral: `c` in linear RGB of `space`, balanced to `asShot` as a decoder balances
+    /// (the white `rebalance` starts from). What an eyedropper on `c` sets (the web's `whiteFromNeutral`): with it as
+    /// `rebalance`'s target, `c` comes out grey.
+    public static func white(neutralising c: SIMD3<Double>, in space: RGBColorSpace, asShot: Chromaticity) -> Chromaticity {
+        let xyz = matrix(from: space.white, to: asShot) * (space.toXYZ * c)
+        let s = xyz.x + xyz.y + xyz.z
+        guard s > 0 else { return asShot }
+        return Chromaticity(x: xyz.x / s, y: xyz.y / s)
+    }
+
     /// White balance in linear RGB: an image whose white `asShot` was made neutral (as a RAW decoder does) is
     /// re-balanced so that `target` is neutral instead. The identity when the two are equal.
     ///

@@ -12,6 +12,12 @@ public struct EditRecipe: Codable, Sendable, Hashable {
     /// old recipe keeps rendering with the process it names.
     public var process: Int = EditRecipe.currentProcess
 
+    // MARK: Crop
+
+    /// Crop, straighten, keystone and quarter turns (`Geometry`, the server's `sc:Geometry`): `nil` is none, as every
+    /// photo edited before it existed.
+    public var geometry: Geometry?
+
     // MARK: Light
 
     /// Stops, −5 to 5.
@@ -33,6 +39,32 @@ public struct EditRecipe: Codable, Sendable, Hashable {
     /// without one.
     public var cameraToneMap = true
 
+    /// Texture, Clarity and Dehaze (Tonalité's `Presence`); nil when all three are 0, as the web leaves it out.
+    public var presence: Presence?
+
+    /// Sharpening and noise reduction (Tonalité's `Detail`); nil when neither is asked for, as the web leaves it out.
+    public var detail: Detail?
+    /// Lens correction from the file's own profile (Tonalité's `Lens`); nil is off, as the web's.
+    public var lens: Lens?
+    /// Purple and green fringes taken out (Tonalité's `Defringe`); nil when both amounts are 0.
+    public var defringe: Defringe?
+    /// Heal, clone and red-eye spots (Tonalité's `spots`), applied first of all, in order; empty for none.
+    public var spots: [Spot] = []
+    /// A lens blur by distance, from the photo's depth map (Tonalité's `lensBlur`, Depth.swift); nil is none, as the
+    /// web leaves it out. Renders where the photo has a depth map.
+    public var lensBlur: LensBlur?
+    /// Haze by distance, from the photo's depth map (Tonalité's `haze`): −100 takes it away, 100 adds it, 0 is none.
+    public var haze: Double = 0
+    /// Mask layers (Tonalité's `masks`, Masks.swift): local light and colour on top of the global edit, at most
+    /// `MaskLayer.maxLayers`; empty for none.
+    public var masks: [MaskLayer] = []
+    /// A 3D LUT applied as a look after everything else (Tonalité's `lut`, LookLut.swift), by the id its `.cube` file
+    /// is stored under; nil for none.
+    public var lut: LookLut?
+    /// A scanned film negative, inverted by its density before anything else (Tonalité's `negative`); nil for a
+    /// positive. A RAW only, as the web offers it.
+    public var negative: Negative?
+
     // MARK: Rendering (a RAW only)
 
     /// 0–100, the tone pad's X: how much the curves act on R, G and B apart (hue held) rather than on luminance.
@@ -52,6 +84,11 @@ public struct EditRecipe: Codable, Sendable, Hashable {
     /// −100 to 100: the muted colours more than the strong ones.
     public var vibrance: Double = 0
     public var mixer = Mixer()
+    /// Where a RAW's mixer acts (the server's `Mixer::scene`): on the scene's light (true, the phone's own), or in
+    /// OKLab after the tones, as an edit from before the web's look stage keeps it.
+    public var mixerScene = true
+    /// The working space's red, green and blue turned and scaled (Tonalité's `primaries`): `nil` leaves them.
+    public var primaries: Primaries?
     public var grading = ColorGrading()
 
     // MARK: Effects
@@ -97,6 +134,7 @@ public struct EditRecipe: Codable, Sendable, Hashable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let d = EditRecipe()
         process = try c.decodeIfPresent(Int.self, forKey: .process) ?? 1
+        geometry = try c.decodeIfPresent(Geometry.self, forKey: .geometry)
         exposure = try c.decodeIfPresent(Double.self, forKey: .exposure) ?? d.exposure
         contrast = try c.decodeIfPresent(Double.self, forKey: .contrast) ?? d.contrast
         highlights = try c.decodeIfPresent(Double.self, forKey: .highlights) ?? d.highlights
@@ -105,6 +143,16 @@ public struct EditRecipe: Codable, Sendable, Hashable {
         blacks = try c.decodeIfPresent(Double.self, forKey: .blacks) ?? d.blacks
         curve = try c.decodeIfPresent([CurvePoint].self, forKey: .curve) ?? d.curve
         cameraToneMap = try c.decodeIfPresent(Bool.self, forKey: .cameraToneMap) ?? d.cameraToneMap
+        presence = try c.decodeIfPresent(Presence.self, forKey: .presence)
+        detail = try c.decodeIfPresent(Detail.self, forKey: .detail)
+        lens = try c.decodeIfPresent(Lens.self, forKey: .lens)
+        defringe = try c.decodeIfPresent(Defringe.self, forKey: .defringe)
+        spots = try c.decodeIfPresent([Spot].self, forKey: .spots) ?? []
+        lensBlur = try c.decodeIfPresent(LensBlur.self, forKey: .lensBlur)
+        haze = try c.decodeIfPresent(Double.self, forKey: .haze) ?? 0
+        masks = try c.decodeIfPresent([MaskLayer].self, forKey: .masks) ?? []
+        lut = try c.decodeIfPresent(LookLut.self, forKey: .lut)
+        negative = try c.decodeIfPresent(Negative.self, forKey: .negative)
         perChannel = try c.decodeIfPresent(Double.self, forKey: .perChannel) ?? d.perChannel
         toWhite = try c.decodeIfPresent(Double.self, forKey: .toWhite) ?? d.toWhite
         // Every recipe stored so far names it; one that doesn't was made when a new photo started at 100.
@@ -121,11 +169,78 @@ public struct EditRecipe: Codable, Sendable, Hashable {
         saturation = try c.decodeIfPresent(Double.self, forKey: .saturation) ?? d.saturation
         vibrance = try c.decodeIfPresent(Double.self, forKey: .vibrance) ?? d.vibrance
         mixer = try c.decodeIfPresent(Mixer.self, forKey: .mixer) ?? d.mixer
+        mixerScene = try c.decodeIfPresent(Bool.self, forKey: .mixerScene) ?? true
+        primaries = try c.decodeIfPresent(Primaries.self, forKey: .primaries)
         grading = try c.decodeIfPresent(ColorGrading.self, forKey: .grading) ?? d.grading
         film = try c.decodeIfPresent(Film.self, forKey: .film)
         monochrome = try c.decodeIfPresent(Monochrome.self, forKey: .monochrome)
         grain = try c.decodeIfPresent(Grain.self, forKey: .grain)
     }
+}
+
+/// Local contrast at two scales and haze, each −100…100 (Tonalité's `Presence`, crates/color/src/params.rs;
+/// DESIGN.md §7, "Local contrast" and "Dehaze"). Texture and Clarity: 0 leaves the picture alone, 100 doubles the
+/// band's contrast in stops, −100 removes it. Dehaze: 100 removes the haze the dark channel prior finds, −100
+/// doubles it.
+public struct Presence: Codable, Sendable, Hashable {
+    /// Fine detail: what lies within `LocalMap.textureRadiusShare` of the long edge.
+    public var texture: Double = 0
+    /// Middle detail: between that and `LocalMap.radiusShare`.
+    public var clarity: Double = 0
+    public var dehaze: Double = 0
+
+    public init(texture: Double = 0, clarity: Double = 0, dehaze: Double = 0) {
+        self.texture = texture
+        self.clarity = clarity
+        self.dehaze = dehaze
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        texture = try c.decodeIfPresent(Double.self, forKey: .texture) ?? 0
+        clarity = try c.decodeIfPresent(Double.self, forKey: .clarity) ?? 0
+        dehaze = try c.decodeIfPresent(Double.self, forKey: .dehaze) ?? 0
+    }
+
+    public var isZero: Bool { texture == 0 && clarity == 0 && dehaze == 0 }
+}
+
+/// Sharpening and noise reduction (Tonalité's `Detail`, crates/color/src/params.rs; DESIGN.md "Detail"), on the
+/// linear picture before the develop. Sharpening: 0…100 of Richardson–Lucy deconvolution with a Gaussian of
+/// `sharpenRadius` pixels (0.5…2) over `sharpenIterations`; noise reduction 0…100 for the luminance and for the
+/// colour, each a wavelet shrinkage in a variance-stabilized space (`DetailFilter`).
+public struct Detail: Codable, Sendable, Hashable {
+    public var sharpenAmount: Double = 0
+    public var sharpenRadius: Double = 1
+    public var sharpenIterations: Int = 10
+    public var denoiseLuminance: Double = 0
+    public var denoiseChroma: Double = 0
+
+    public init(
+        sharpenAmount: Double = 0, sharpenRadius: Double = 1, sharpenIterations: Int = 10,
+        denoiseLuminance: Double = 0, denoiseChroma: Double = 0
+    ) {
+        self.sharpenAmount = sharpenAmount
+        self.sharpenRadius = sharpenRadius
+        self.sharpenIterations = sharpenIterations
+        self.denoiseLuminance = denoiseLuminance
+        self.denoiseChroma = denoiseChroma
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        sharpenAmount = try c.decodeIfPresent(Double.self, forKey: .sharpenAmount) ?? 0
+        sharpenRadius = try c.decodeIfPresent(Double.self, forKey: .sharpenRadius) ?? 1
+        sharpenIterations = try c.decodeIfPresent(Int.self, forKey: .sharpenIterations) ?? 10
+        denoiseLuminance = try c.decodeIfPresent(Double.self, forKey: .denoiseLuminance) ?? 0
+        denoiseChroma = try c.decodeIfPresent(Double.self, forKey: .denoiseChroma) ?? 0
+    }
+
+    /// Nothing to do: no sharpening and no noise reduction, whatever the radius and iterations say.
+    public var isNoop: Bool { sharpenAmount == 0 && denoiseLuminance == 0 && denoiseChroma == 0 }
+    /// Whether the picture is denoised, and whether it is sharpened.
+    public var denoises: Bool { denoiseLuminance > 0 || denoiseChroma > 0 }
+    public var sharpens: Bool { sharpenAmount > 0 }
 }
 
 /// Black and white (Tonalité's `Monochrome`, crates/color/src/params.rs; DESIGN.md §7, "Black and white"): the light as
@@ -134,8 +249,9 @@ public struct EditRecipe: Codable, Sendable, Hashable {
 /// gelatin or an alternative process (`ProcessTones`). Ids are Tonalité's, so an edit reads the same in both editors;
 /// defaults are left out of the stored edit, as Tonalité leaves them out.
 public struct Monochrome: Codable, Sendable, Hashable {
-    /// `panchromatic`, `panchromatic-extended`, `orthochromatic` or `blue-sensitive`; a name this version doesn't
-    /// know (a stock from Tonalité's file) is rendered as panchromatic, as Tonalité renders a stock it lacks.
+    /// `panchromatic`, `panchromatic-extended`, `orthochromatic` or `blue-sensitive`, or a stock's id (`stock`): a
+    /// stock renders from its file's model (`StockModel`, given to `DevelopParameters`); without it, as panchromatic
+    /// with no curve of its own, as Tonalité packs a stock it lacks.
     public var film = "panchromatic"
     /// `none`, `yellow`, `orange`, `red` or `green`.
     public var filter = "none"
@@ -147,6 +263,13 @@ public struct Monochrome: Codable, Sendable, Hashable {
     public var development: Double = 0
     /// An alternative process: `cyanotype` or `tintype`; empty is a silver gelatin print.
     public var process = ""
+
+    /// Black and white's film classes (the web's `CLASSES`): built in, never a stock.
+    public static let classes = ["panchromatic", "panchromatic-extended", "orthochromatic", "blue-sensitive"]
+
+    /// The stock the edit names: `film` when it is no class (the web's `Need::Stock`). The photo renders as the edit
+    /// was made only with that stock's file (`StockLibrary`).
+    public var stock: String? { Self.classes.contains(film) ? nil : film }
 
     enum CodingKeys: String, CodingKey { case film, filter, light, developer, development, process }
 
@@ -184,7 +307,7 @@ public struct Grain: Codable, Sendable, Hashable {
     public var amount: Double = 40
     /// 0–100: the grain's size on a 35 mm frame (`microns`), 5 µm to 40 µm.
     public var size: Double = 50
-    /// In colour film rendering, a grain of its own in each dye layer (Tonalité's film module; not drawn here yet).
+    /// In colour film rendering, a grain of its own in each dye layer (Tonalité's film module).
     public var layered = false
 
     /// Amount 100's standard deviation, in stops (`GRAIN_STOPS`).
@@ -223,27 +346,53 @@ public struct Grain: Codable, Sendable, Hashable {
 /// one curve on luminance with the hue held. Highlights fade toward white and midtones gain colour, as on film.
 /// Before the curves, each layer's development holds its neighbours back (interlayer effects, from the inhibitors
 /// couplers release), modelled as a spread in log exposure away from the pixel's mean: more separation, more
-/// colour, greys untouched. A RAW only: a developed file was already rendered by whatever wrote it. Tonalité's
-/// stocks (a film's datasheet, rendered spectrally) and halation are not here yet (docs/PORT.md).
+/// colour, greys untouched. And halation: light that crossed the emulsion, reflected off the back of the film base
+/// and exposed the red-sensitive bottom layer again, a red glow around bright things. A RAW only: a developed file
+/// was already rendered by whatever wrote it. Tonalité's colour stocks (a reversal film's datasheet, rendered
+/// spectrally) are not here yet (docs/PORT.md).
 public struct Film: Codable, Sendable, Hashable {
     /// 0–100: how far from the neutral rendering toward film's.
     public var amount: Double = 100
     /// 0–100: interlayer effects, at 100 a spread of `interlayerSpread` in log exposure.
     public var interlayer: Double = 45
+    /// 0–100: halation. 100 is a film with no anti-halation backing (`halationMax`); 0, and absent, is none.
+    public var halation: Double = 0
 
     /// Interlayer 100 → each channel moves this far again from the mean of the three, in log exposure
     /// (`FILM_INTERLAYER`).
     public static let interlayerSpread = 0.6
+    /// Halation 100: the share of the red layer's exposure reflected back into it, as off a film base with no
+    /// anti-halation backing, where a backed film keeps it near 1 % (`HALATION_MAX`).
+    public static let halationMax = 0.15
+    /// How far halation spreads: a Gaussian of this standard deviation in mm on a 36 mm frame, most of its weight
+    /// within the ring about 0.24 mm out that light reflected off a 0.13 mm base at the critical angle lands in
+    /// (`HALATION_MM`).
+    public static let halationMM = 0.12
+    /// The share of the halo that exposes the green layer too: the reflected light is mostly red
+    /// (`HALATION_GREEN`).
+    public static let halationGreen = 0.15
 
-    public init(amount: Double = 100, interlayer: Double = 45) {
+    enum CodingKeys: String, CodingKey { case amount, interlayer, halation }
+
+    public init(amount: Double = 100, interlayer: Double = 45, halation: Double = 0) {
         self.amount = amount
         self.interlayer = interlayer
+        self.halation = halation
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         amount = try c.decodeIfPresent(Double.self, forKey: .amount) ?? 100
         interlayer = try c.decodeIfPresent(Double.self, forKey: .interlayer) ?? 45
+        halation = try c.decodeIfPresent(Double.self, forKey: .halation) ?? 0
+    }
+
+    /// Halation is left out until it is set, as the server leaves it out.
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(amount, forKey: .amount)
+        try c.encode(interlayer, forKey: .interlayer)
+        if halation != 0 { try c.encode(halation, forKey: .halation) }
     }
 }
 
@@ -295,6 +444,42 @@ public struct Mixer: Codable, Sendable, Hashable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let stored = try c.decodeIfPresent([MixerBand].self, forKey: .bands) ?? []
         bands = (0..<8).map { $0 < stored.count ? stored[$0] : MixerBand() }
+    }
+}
+
+/// Primaries, −100…100 each (Tonalité's `Primaries`, crates/color/src/params.rs): a primary's hue turned up to
+/// `hueDegrees` either way, its strength scaled from ×(1 − `strength`) to ×(1 + `strength`). White stays white.
+public struct Primaries: Codable, Sendable, Hashable {
+    public static let hueDegrees = 20.0
+    public static let strength = 0.5
+
+    public var redHue: Double = 0
+    public var redSaturation: Double = 0
+    public var greenHue: Double = 0
+    public var greenSaturation: Double = 0
+    public var blueHue: Double = 0
+    public var blueSaturation: Double = 0
+
+    public init(
+        redHue: Double = 0, redSaturation: Double = 0, greenHue: Double = 0, greenSaturation: Double = 0,
+        blueHue: Double = 0, blueSaturation: Double = 0
+    ) {
+        (self.redHue, self.redSaturation, self.greenHue) = (redHue, redSaturation, greenHue)
+        (self.greenSaturation, self.blueHue, self.blueSaturation) = (greenSaturation, blueHue, blueSaturation)
+    }
+
+    public var isZero: Bool {
+        redHue == 0 && redSaturation == 0 && greenHue == 0 && greenSaturation == 0 && blueHue == 0 && blueSaturation == 0
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        redHue = try c.decodeIfPresent(Double.self, forKey: .redHue) ?? 0
+        redSaturation = try c.decodeIfPresent(Double.self, forKey: .redSaturation) ?? 0
+        greenHue = try c.decodeIfPresent(Double.self, forKey: .greenHue) ?? 0
+        greenSaturation = try c.decodeIfPresent(Double.self, forKey: .greenSaturation) ?? 0
+        blueHue = try c.decodeIfPresent(Double.self, forKey: .blueHue) ?? 0
+        blueSaturation = try c.decodeIfPresent(Double.self, forKey: .blueSaturation) ?? 0
     }
 }
 

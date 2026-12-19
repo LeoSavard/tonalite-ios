@@ -42,6 +42,13 @@ struct YourServerSection: View {
             Text("This iPhone is “\(paired.name)” there.").font(.caption)
             Text(status).font(.caption).foregroundStyle(warning ? Color.warning : Color.fg2)
                 .accessibilityIdentifier("server.status")
+            if case .ready = server.state {
+                Text(server.hasLibrary
+                    ? "It may open and edit the photos on the server (Photos → From your server)."
+                    : "To open the server’s photos from this iPhone, allow it in the server’s Settings → Devices.")
+                    .font(.caption).foregroundStyle(Color.fg2)
+                    .accessibilityIdentifier("server.library")
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(12)

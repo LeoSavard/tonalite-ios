@@ -1,17 +1,41 @@
 // SPDX-License-Identifier: Apache-2.0
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
 
+import AVFAudio
+import Capture
 import Develop
 import SwiftUI
 
+/// iOS hands over a background download's end here, when it ended while the app was away (ServerJobs.swift).
+final class AppDelegate: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String,
+                     completionHandler: @escaping () -> Void) {
+        guard identifier == ServerJobs.sessionID else { return completionHandler() }
+        ServerJobs.Downloads.backgroundCompletion = completionHandler
+        ServerJobs.shared.wakeSession()
+    }
+}
+
 @main
 struct TonaliteApp: App {
+    #if DEBUG
+    // First, before a property below reads a setting: a stand-in library's settings (Storage.swift).
+    private let standIn: Void = StandInLibrary.begin()
+    #endif
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @Bindable private var server = YourServer.shared
+    @Environment(\.scenePhase) private var phase
 
     init() {
         // Black and white's spectra, fitted once in the background, so the first photo turned black and white
         // doesn't wait for them.
         Task.detached(priority: .utility) { Spectral.prepare() }
+        // A film's sound plays with the ring switch on silent, as in Photos: without a word here iOS takes the app's
+        // sound for a game's and the switch mutes every clip and timeline (the owner heard none, 2026-12-18). Nothing
+        // sounds, and no music stops, until something plays. The camera sets its own while it records.
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
+        // What the develop after a take says goes with what the camera says (Camera.swift).
+        DevelopQueue.shared.log = { Takes.shared.say($0) }
     }
 
     var body: some Scene {
@@ -24,6 +48,30 @@ struct TonaliteApp: App {
                 }
                 .sheet(isPresented: Binding(get: { server.offered != nil }, set: { if !$0 { server.offered = nil } })) {
                     if let link = server.offered { PairSheet(link: link) }
+                }
+                // What the paired server offers, asked as the app opens and as it comes back: the screens that
+                // depend on it (Videos' From your server, the photo library, Takes' Send) waited for Settings →
+                // Your server → Check again before (the owner's report, 2026-12-16).
+                .task {
+                    await server.refreshIfStale()
+                    // Every timeline, both ways, with the server (TimelineSync.swift), then its changes as they
+                    // happen, from the server's event stream while the app is in front.
+                    if phase != .background { TimelineSync.shared.setActive(true) }
+                    await TimelineSync.shared.syncAll()
+                    TimelineSync.shared.listen()
+                }
+                .onChange(of: phase) { _, now in
+                    if now == .active {
+                        TimelineSync.shared.setActive(true)
+                        Task {
+                            await server.refreshIfStale()
+                            await TimelineSync.shared.syncAll()
+                            // Only while still in front (`listen` asks).
+                            TimelineSync.shared.listen()
+                        }
+                    } else if now == .background {
+                        TimelineSync.shared.setActive(false)
+                    }
                 }
         }
     }
