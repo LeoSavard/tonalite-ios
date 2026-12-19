@@ -13,10 +13,39 @@ permissions:
 jobs:
   test:
     runs-on: macos-26
+    # The tests take a quarter of an hour. On v0.2.1 they stood still for two hours and a half on GitHub's Mac, in the
+    # films' tests (a timeline composed and exported), until cancelled: a run that stalls ends itself.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
       - run: xcodebuild -version && swift --version
       # Xcode 26 ships the Metal compiler as a separate download; the engine's kernels need it.
       - run: xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
-      # Everything, the Metal kernels held to their Swift references (the evidence cases) included.
-      - run: ./dev/test
+      # Everything, the Metal kernels held to their Swift references (the evidence cases) included. Watched: tests that
+      # stand still for 25 minutes have every thread of theirs written down (`sample`) before they are stopped, so the
+      # run says where it stood, not only that it did. GitHub shows a job's log to `gh` only once the job has ended.
+      - name: ./dev/test
+        run: |
+          mkdir -p "$RUNNER_TEMP/stall"
+          TONALITE_DERIVED_DATA="$RUNNER_TEMP/dd" ./dev/test -resultBundlePath "$RUNNER_TEMP/stall/tests.xcresult" &
+          tests=$!
+          for minute in $(seq 1 25); do
+            sleep 60
+            kill -0 "$tests" 2>/dev/null || break
+          done
+          if kill -0 "$tests" 2>/dev/null; then
+            echo "::error::The tests stood still for 25 minutes; each test process's threads are in the stall artifact."
+            for pid in $(pgrep -x xctest) $(pgrep -f 'xctest$' || true); do
+              sample "$pid" 5 -file "$RUNNER_TEMP/stall/xctest-$pid.txt" || true
+            done
+            pkill -x xctest || true
+            kill "$tests" 2>/dev/null || true
+            exit 1
+          fi
+          wait "$tests"
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: stall
+          path: ${{ runner.temp }}/stall
+          retention-days: 14

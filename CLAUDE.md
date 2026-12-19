@@ -18,8 +18,11 @@ sheet for a download). The look follows Tonalité's style guide (its docs/STYLE.
   server, and nothing leaves the phone until the user has paired a server and turned the feature on.
 - Engine code lives in `Packages/TonaliteKit` and must build and test with `swift test` without the app or a
   simulator where possible. Keep the app target thin.
-- After a change to the screens, run `dev/crawl` (docs/CRAWL.md): it walks the app on a simulator and reports what
-  fails. Give new controls a name VoiceOver reads and, when repeated, an identifier (`group.light`, `slider.Exposure`).
+- The regression run (`dev/regress`) and the tests of the screens (`dev/crawl`: the walk, `Regress`, `ScreensCrawl`,
+  `Stress`, `Memory`) run for a release tag only, on the Mac before the tag is pushed (the owner, 2026-12-19: they
+  take hours, too long for everyday changes). An everyday change runs the tests of what it touched and no more
+  (`dev/test -only-testing:…`, one crawl test by `TONALITE_CRAWL_ONLY`; docs/TESTING.md).
+- Give new controls a name VoiceOver reads and, when repeated, an identifier (`group.light`, `slider.Exposure`).
 
 ## The server's side
 

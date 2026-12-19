@@ -60,6 +60,10 @@ struct TimelineTracks: View {
 
     /// The rows' points left of what is in view: where the playhead's time is, less half the width.
     private var offset: CGFloat { CGFloat(view) * pps }
+    /// The same, on whole pixels of the screen, for drawing: while the timeline plays it moves a fraction of a pixel a
+    /// frame, and the waveform's bars, smoothed anew at each fraction, shimmered (the owner, 2026-12-19).
+    private var drawnOffset: CGFloat { (offset * displayScale).rounded() / displayScale }
+    @Environment(\.displayScale) private var displayScale
     @State private var trim: Trim?
     @State private var still: Task<Void, Never>?
     @State private var moving: Move?
@@ -140,7 +144,7 @@ struct TimelineTracks: View {
                     ruler(width: CGFloat(max(model.project.length, 1)) * pps)
                         .padding(.horizontal, half)
                         .fixedSize()
-                        .padding(.leading, -offset)
+                        .padding(.leading, -drawnOffset)
                         .frame(width: geo.size.width, height: Self.ruler, alignment: .topLeading)
                         .clipped()
                     content
@@ -161,7 +165,7 @@ struct TimelineTracks: View {
                             .overlay(alignment: .topLeading) { boxView }
                             .overlay(alignment: .topLeading) { dropMark(half: half) }
                             .fixedSize()
-                            .padding(.leading, -offset)
+                            .padding(.leading, -drawnOffset)
                             .padding(.top, -rows)
                             .frame(width: geo.size.width, height: rowsHigh, alignment: .topLeading)
                             .clipped()

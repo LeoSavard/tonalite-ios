@@ -16,3 +16,7 @@
 // for the app to come back, from its last checkpoint; its log says which.
 
 #include? "Signing.local.xcconfig"
+
+// Which build this is, shown at the top of Settings: the commit and what built it (TONALITE_COMMIT, TONALITE_BUILT_BY),
+// written by ci_scripts/ci_post_clone.sh in Xcode Cloud and by dev/stamp on a Mac. Git ignores it.
+#include? "Build.local.xcconfig"

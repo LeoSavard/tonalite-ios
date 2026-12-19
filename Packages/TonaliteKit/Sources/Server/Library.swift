@@ -377,6 +377,16 @@ extension ServerClient {
         try await decode(send(libraryRequest(server, "recent", token: token)))
     }
 
+    /// Takes photos off the person's Recent on the server (its S-16): the files and edits stay. Answers Recent as it
+    /// then is.
+    public func removeFromRecent(server: URL, token: String, keys: [String]) async throws -> [ServerRecent] {
+        var request = libraryRequest(server, "recent/remove", token: token)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(["keys": keys])
+        return try await decode(send(request))
+    }
+
     // MARK: A photo
 
     public func meta(server: URL, token: String, key: String) async throws -> ServerPhotoMeta {
@@ -419,6 +429,42 @@ extension ServerClient {
         let (http, data) = try await exchange(libraryRequest(server, "assets/\(key)/masks/\(path)", token: token), timeout: 60)
         guard (200..<300).contains(http.statusCode) else { throw Self.refusal(http, data) }
         return data
+    }
+
+    // MARK: The photo's versions, on the server (the browser's `/api/assets/{key}/history/…`, asked of the server for
+    // devices, docs/PEER.md P-16). Each answers nothing the phone reads: it reads the edit and the history again.
+
+    /// Makes a version (or `original`) the current edit on the server: edits from it then make a branch there, rather
+    /// than being merged into the latest as a save from another device would be.
+    public func checkoutVersion(server: URL, token: String, key: String, node: String) async throws {
+        var request = libraryRequest(server, "assets/\(key)/history/checkout", token: token)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(["node": node])
+        try await expectOK(request)
+    }
+
+    /// Names a version, or clears its name with nil.
+    public func labelVersion(server: URL, token: String, key: String, node: String, label: String?) async throws {
+        let path = node.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? node
+        var request = libraryRequest(server, "assets/\(key)/history/\(path)/label", token: token)
+        request.httpMethod = "PUT"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: ["label": label as Any? ?? NSNull()])
+        try await expectOK(request)
+    }
+
+    /// Deletes every version after `node`, on every branch, and makes it current. Final.
+    public func deleteVersions(server: URL, token: String, key: String, after node: String) async throws {
+        let path = node.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? node
+        var request = libraryRequest(server, "assets/\(key)/history/\(path)/after", token: token)
+        request.httpMethod = "DELETE"
+        try await expectOK(request)
+    }
+
+    private func expectOK(_ request: URLRequest) async throws {
+        let (http, data) = try await exchange(request)
+        guard (200..<300).contains(http.statusCode) else { throw Self.refusal(http, data) }
     }
 
     /// Saves `edit` as a version after `base`. A base that is no longer the head forks (`forked` in the answer)

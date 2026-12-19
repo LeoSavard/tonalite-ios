@@ -16,3 +16,5 @@ Package.resolved
 CLAUDE.local.md
 # Signing: each developer's own team (App/Signing.xcconfig)
 App/Signing.local.xcconfig
+# Which build this is (App/Signing.xcconfig)
+App/Build.local.xcconfig

@@ -15,6 +15,17 @@ cd "$(dirname "$0")/.."
     if [ -z "${TONALITE_NO_BACKGROUND_GPU:-}" ]; then echo "CODE_SIGN_ENTITLEMENTS = Tonalite.entitlements"; fi
 } > Signing.local.xcconfig
 
+# Which build this is, for the top of Settings (App/Signing.xcconfig).
+{
+    echo "// Written by ci_scripts/ci_post_clone.sh."
+    echo "TONALITE_COMMIT = $(printf %s "${CI_COMMIT:-}" | cut -c1-7)"
+    echo "TONALITE_BUILT_BY = Xcode Cloud"
+} > Build.local.xcconfig
+# Xcode Cloud's own build number, so that each build reads apart in Settings and in TestFlight.
+if [ -n "${CI_BUILD_NUMBER:-}" ]; then
+    sed -i '' "s/CURRENT_PROJECT_VERSION = [^;]*;/CURRENT_PROJECT_VERSION = $CI_BUILD_NUMBER;/" Tonalite.xcodeproj/project.pbxproj
+fi
+
 # A tag vX.Y.Z is version X.Y.Z; any other build keeps the project's.
 case "${CI_TAG:-}" in
     v[0-9]*.[0-9]*.[0-9]*)

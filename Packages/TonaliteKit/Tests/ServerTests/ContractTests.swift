@@ -132,7 +132,9 @@ func theServersTimelinesAreRead(_ name: String) throws {
 
 @Test func theServersCapabilitiesAreRead() throws {
     guard let value = try servers("capabilities.json") else { return }
-    _ = try read(Capabilities.self, value)
+    let capabilities = try read(Capabilities.self, value)
+    // Which build runs (the server's S-17).
+    #expect(capabilities.build != nil)
 }
 
 /// A grade the server saves leaves out fields whose value is 0 (tonality-editor docs/PEER.md, S-10): the phone reads

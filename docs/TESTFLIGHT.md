@@ -20,10 +20,11 @@ the App Store.
 
 | What | Where |
 |---|---|
-| The app's icon: Tonalité's web icon (`web/static/icon.svg`) at 1024, square and opaque | `App/Tonalite/Assets.xcassets` |
+| The app's icon: the owner's Munsell solid in Display P3 (tonality-editor `docs/icon/munsell_solid_p3.png`, the owner's choice of 2026-12-19), at 1024, square and opaque | `App/Tonalite/Assets.xcassets` |
 | The privacy manifest: nothing collected, nobody tracked, and the reason for each system call Apple asks about | `App/Tonalite/PrivacyInfo.xcprivacy` |
 | "No encryption beyond the system's": the app hashes files (SHA-1, SHA-256) and speaks HTTPS, nothing else, so no export paperwork is asked at each build | the project's `ITSAppUsesNonExemptEncryption = NO` |
 | The cloud's stand-in for `Signing.local.xcconfig`, and the version taken from the tag (`v0.2.0` is 0.2.0) | `App/ci_scripts/ci_post_clone.sh` |
+| Which build is on the phone, at the top of Settings: version, build number, commit, and what built it (`TONALITE_COMMIT`, `TONALITE_BUILT_BY` in the git-ignored `App/Build.local.xcconfig`, written by the cloud's script, or by `dev/stamp` before a build on a Mac) | `SettingsView.build` |
 
 Apple's list of the system calls that need a reason: "Describing use of required reason API" in its documentation. A
 new call of one of those kinds gets its reason in the manifest.

@@ -7,7 +7,7 @@
 | **GitHub Actions** (macOS) | Only a release: a tag `vX.Y.Z` (`.github/workflows/release.yml`; every release since the owner tagged 0.1.0, 2026-12-09, major ones only before), or by hand | The full test suite, the Metal kernels against their Swift references included. |
 | **Xcode Cloud** | The same tag `vX.Y.Z`, and nothing else (the owner, 2026-12-18) | The signed build, to TestFlight and then the App Store: one archive, no tests (docs/TESTFLIGHT.md). |
 | **The owner's Beelink** (Linux, on the tailnet) | Every push to the owner's branches | Every engine module that builds on Linux: `swift test` in a rootless Podman container from the official Swift image. The result goes back to GitHub as a commit status. |
-| **A developer's Mac** (Xcode) | Before pushing | What only Apple platforms can run: Metal kernels against their Swift references, Vision and Core ML, PhotoKit, the app. Never release builds. `dev/regress` is the one command (docs/TESTING.md): the engine's tests, the timeline's fuzz for longer, the memory check; `--linux` adds the Beelink's run in a container. |
+| **A developer's Mac** (Xcode) | The tests of what a change touched, before pushing; everything (`dev/regress`, the tests of the screens) before a release tag only (the owner, 2026-12-19) | What only Apple platforms can run: Metal kernels against their Swift references, Vision and Core ML, PhotoKit, the app. Never release builds. `dev/regress` is the one command (docs/TESTING.md): the engine's tests, the timeline's fuzz for longer, the memory check; `--linux` adds the Beelink's run in a container. |
 
 ## The Beelink
 

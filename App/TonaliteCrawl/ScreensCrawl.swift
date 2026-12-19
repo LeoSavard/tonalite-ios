@@ -427,6 +427,10 @@ final class ScreensCrawl: XCTestCase {
         let settings = app.buttons["Settings"].firstMatch
         XCTAssertTrue(settings.waitForExistence(timeout: 40), "no Settings")
         settings.tap()
+        // The build at the top (the owner, 2026-12-19), stamped by dev/stamp or Xcode Cloud.
+        let build = app.staticTexts["settings.build"].firstMatch
+        XCTAssertTrue(build.waitForExistence(timeout: 5), "no build line at the top of Settings")
+        XCTAssertTrue(build.label.hasPrefix("Version "), "the build line: \(build.label)")
         let where_ = app.staticTexts["settings.library.where"].firstMatch
         for _ in 0..<8 where !where_.exists { app.swipeUp() }
         XCTAssertTrue(where_.waitForExistence(timeout: 5), "no Library in Settings")

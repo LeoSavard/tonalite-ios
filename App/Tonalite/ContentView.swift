@@ -45,8 +45,9 @@ struct ContentView: View {
     /// Where a finger is taking the loupe, before it lifts (PhotoGestures).
     @State private var loupeMoving: CGPoint?
     @State private var toolsBeforeClean = false
-    /// The sheet's share of the screen's height, upright.
-    @State private var sheetShare = 0.30
+    /// The sheet's share of the screen's height, upright: kept between launches, as the person last left it (the
+    /// owner, 2026-12-19: it went back to its default each time the app was opened anew).
+    @AppStorage("toolSheetShare") private var sheetShare = 0.30
     @State private var exporting = false
     @State private var viewing = false
     /// The keyboard's top edge, in the window's points; the foot of the screen while it is down.
@@ -809,8 +810,8 @@ private struct EdgeShade: ViewModifier {
             startPoint: edge, endPoint: UnitPoint(x: 1 - edge.x, y: 1 - edge.y))
             .frame(width: axis == .horizontal ? Self.depth : nil, height: axis == .vertical ? Self.depth : nil)
             .opacity(on ? 1 : 0)
-            // Down under the home indicator, as the strip's ground goes.
-            .ignoresSafeArea(edges: axis == .horizontal ? .bottom : [])
+            // The strip's own height: not down under the home indicator, where its ground goes on (the owner,
+            // 2026-12-19: "the shading going to the bottom of the app instead of just the edges of the toolbar").
             .allowsHitTesting(false)
             .accessibilityHidden(true)
     }
