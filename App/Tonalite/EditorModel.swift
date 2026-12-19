@@ -60,7 +60,9 @@ final class EditorModel {
             // the server's. The iPhone's own photo: a version whose masks are another's (the iPhone's or your
             // server's, `masksFrom`) has its own read.
             if serverPhoto != nil {
-                if modelMaskState == .notAsked, usesModelMasks { askModelMasks() }
+                // Your server's masks and its depth, where the edit uses either: lens blur and haze on a photo on
+                // the server read the server's depth (2026-12-19).
+                if modelMaskState == .notAsked, usesModelMasks || usesDepth { askModelMasks() }
             } else if recipe.masksFrom != oldValue.masksFrom, !maskSourceLoaded.isEmpty {
                 // The server's depth goes with the server's masks, whatever the iPhone's own masks then make.
                 if maskSource == "phone", case .read(source: "server") = depthState { dropServerDepth() }
