@@ -41,6 +41,16 @@ final class ServerPhotoCrawl: XCTestCase {
         let fromServer = app.buttons["open.server"]
         XCTAssertTrue(fromServer.waitForExistence(timeout: 20), "no From your server")
         fromServer.tap()
+        // Remove from Recent, held on the server's Recent: off the server's list (its S-16).
+        let tile = app.buttons["server.recent.IMG_0001.JPG"]
+        XCTAssertTrue(tile.waitForExistence(timeout: 15), "the server's Recent isn't listed")
+        tile.press(forDuration: 1.0)
+        let remove = app.buttons["Remove from Recent"].firstMatch
+        XCTAssertTrue(remove.waitForExistence(timeout: 5), "holding a photo of the server's Recent shows no Remove from Recent")
+        remove.tap()
+        let gone = Date().addingTimeInterval(10)
+        while Date() < gone, server.recentNames.contains("IMG_0001.JPG") { try await Task.sleep(for: .seconds(0.5)) }
+        XCTAssertFalse(server.recentNames.contains("IMG_0001.JPG"), "the server's Recent still has it")
         for id in ["server.root.Editing folder", "server.folder.2026", "server.file.DSC_0096.NEF"] {
             let e = app.buttons[id]
             XCTAssertTrue(e.waitForExistence(timeout: 15), "no \(id)")

@@ -44,6 +44,16 @@ final class YourServer {
         return false
     }
 
+    /// "Remove from Recent", asked by the person: off the phone's Recent, and a photo on your server off the server's
+    /// Recent too, which the browser and every device share (its S-16, 2026-12-19). A server without the route, or not
+    /// reached, leaves its own list as it was.
+    static func removeFromRecent(_ key: String) {
+        RecentStore.shared.forget(key)
+        guard key.hasPrefix(ServerPhoto.recentPrefix), let (server, token) = shared.credentials else { return }
+        let asset = String(key.dropFirst(ServerPhoto.recentPrefix.count))
+        Task { _ = try? await ServerClient().removeFromRecent(server: server, token: token, keys: [asset]) }
+    }
+
     /// The server's event stream (Server's ServerEvents.swift): nil on a server without it.
     var events: Capabilities.Events? {
         if case .ready(let capabilities) = state { return capabilities.events }

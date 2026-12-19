@@ -377,6 +377,16 @@ extension ServerClient {
         try await decode(send(libraryRequest(server, "recent", token: token)))
     }
 
+    /// Takes photos off the person's Recent on the server (its S-16): the files and edits stay. Answers Recent as it
+    /// then is.
+    public func removeFromRecent(server: URL, token: String, keys: [String]) async throws -> [ServerRecent] {
+        var request = libraryRequest(server, "recent/remove", token: token)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(["keys": keys])
+        return try await decode(send(request))
+    }
+
     // MARK: A photo
 
     public func meta(server: URL, token: String, key: String) async throws -> ServerPhotoMeta {

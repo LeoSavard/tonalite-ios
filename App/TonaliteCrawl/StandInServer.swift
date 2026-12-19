@@ -197,6 +197,10 @@ final class StandInServer: @unchecked Sendable {
             recent.removeAll { $0.key == key }
             recent.insert((key, name), at: 0)
             return json(200, ["key": key])
+        case ("POST", "/api/device/library/recent/remove"):
+            let keys = Set(body["keys"] as? [String] ?? [])
+            recent.removeAll { keys.contains($0.key) }
+            return json(200, recent.map { ["assetKey": $0.key, "fileName": $0.name, "openedAt": "2026-12-15T12:00:00Z"] })
         case ("GET", "/api/device/library/recent"):
             return json(200, recent.map { ["assetKey": $0.key, "fileName": $0.name, "openedAt": "2026-12-15T12:00:00Z"] })
         default:
@@ -360,6 +364,13 @@ final class StandInServer: @unchecked Sendable {
     }
 
     /// The versions a photo has, for the test to check.
+    /// The names in the person's Recent, for the test to check.
+    var recentNames: [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return recent.map(\.name)
+    }
+
     /// The head version's id, for the test to check.
     func headID(_ key: String) -> String {
         lock.lock()

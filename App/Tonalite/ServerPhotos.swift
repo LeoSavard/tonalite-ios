@@ -84,6 +84,13 @@ struct ServerBrowser: View {
                                 .accessibilityLabel(r.fileName)
                                 .accessibilityHint("Opens it")
                                 .accessibilityIdentifier("server.recent.\(r.fileName)")
+                                .contextMenu {
+                                    // As the phone's Recent offers it (the server's S-16): off the server's Recent too.
+                                    Button("Remove from Recent", systemImage: "minus.circle") {
+                                        recent.removeAll { $0.assetKey == r.assetKey }
+                                        YourServer.removeFromRecent(ServerPhoto.recentPrefix + r.assetKey)
+                                    }
+                                }
                             }
                         }
                         .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
