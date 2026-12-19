@@ -50,6 +50,24 @@ The team's identifier is still in no file of the repository: Xcode Cloud knows t
 
 After that a build is `git tag v0.2.0 && git push origin v0.2.0`, by Claude at the owner's word or by the owner.
 
+## The full suite in Xcode Cloud
+
+*The owner, 2026-12-19: "we'll let Xcode cloud run the full suite at least once to see how that goes".* A second
+workflow, separate from the TestFlight one, runs what a release tag waits for (docs/TESTING.md): `dev/regress`, then
+`dev/crawl` with every test of the screens on a simulator and one photo of `TestSets`. `App/ci_scripts/ci_post_xcodebuild.sh`
+does it in a workflow whose name holds "Full suite", and nothing in any other. It takes hours on the Intel Mac; on
+Xcode Cloud's machines, count one to two hours of the 25 a month for each run.
+
+What only the owner can do, once, in Xcode's Cloud tab (Manage Workflows, "+"):
+- Name: **Full suite** (the script looks for these words).
+- Start Conditions: delete Branch Changes; add **Tag Changes**, custom tags beginning with `suite-`. It then runs on a
+  tag `suite-1`, `suite-2`…, pushed at the owner's word, or by Start Build in Xcode.
+- Environment: the latest released Xcode and macOS, as the TestFlight workflow.
+- Actions: one **Build**, scheme Tonalite, platform iOS. Nothing to TestFlight; no post-actions.
+
+The results are in the build's log, under the post-xcodebuild script: each test's line, the walk's report, and "Full
+suite: PASSED" or "FAILED" at the end.
+
 ## When a build fails
 
 Xcode Cloud's result is in Xcode's Cloud tab and on App Store Connect, not in GitHub: Claude cannot read it unless
