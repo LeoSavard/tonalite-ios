@@ -212,6 +212,41 @@ public struct VersionTree<Document: HistoryDocument>: Codable, Sendable, Equatab
         return !before.isDisjoint(with: Document.changed(from: h.recipe, to: recipe))
     }
 
+    /// A new branch from the original: `change` made to it first, as a step named `label`, then every step on the
+    /// way from the original to `from` made again, each with `change` too; the branch's last step becomes the head.
+    /// The steps `from` was reached by stay as they were. A step that `change` leaves the same as the one before it
+    /// is not repeated. For the server's masks (the owner, 2026-12-18: "a new history branch that starts at the
+    /// original photo, then applies the masks, then everything else that has been applied after that when the mask
+    /// was requested"). Returns the new head, or nil where `from` isn't in the history.
+    @discardableResult
+    public mutating func branch(from: String, label: String, now: Date = Date(), change: (Document) -> Document) -> String? {
+        guard node(from) != nil else { return nil }
+        var path: [Node] = []
+        var at = node(from)
+        while let n = at, n.parent != nil {
+            path.insert(n, at: 0)
+            at = n.parent.flatMap(node)
+        }
+        guard let root = at else { return nil }
+        var parent = root.id, last = root.recipe
+        let first = change(root.recipe)
+        if first != last {
+            let n = Node(id: Self.newID(), parent: parent, recipe: first, created: now, updated: now, kind: .save, label: label)
+            nodes.append(n)
+            (parent, last) = (n.id, first)
+        }
+        for step in path {
+            let recipe = change(step.recipe)
+            guard recipe != last else { continue }
+            let n = Node(id: Self.newID(), parent: parent, recipe: recipe, created: now, updated: now, kind: .save)
+            nodes.append(n)
+            (parent, last) = (n.id, recipe)
+        }
+        head = parent
+        prune()
+        return parent
+    }
+
     /// Makes `id` current (nothing is removed) and returns its recipe.
     @discardableResult
     public mutating func checkout(_ id: String) -> Document? {
@@ -358,6 +393,9 @@ public enum Setting {
             out.append(Difference(setting: "spots", text: n == 1 ? "Spot removed" : "\(n) spots removed"))
         } else if a.spots != b.spots {
             out.append(Difference(setting: "spots", text: "Spots adjusted"))
+        }
+        if a.masksFrom != b.masksFrom {
+            out.append(Difference(setting: "masksFrom", text: b.masksFrom == "server" ? "Your server's masks" : "The iPhone's own masks"))
         }
         out += maskDifferences(from: a.masks, to: b.masks)
         if (a.negative == nil) != (b.negative == nil) {

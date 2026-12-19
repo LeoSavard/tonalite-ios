@@ -58,6 +58,10 @@ public struct EditRecipe: Codable, Sendable, Hashable {
     /// Mask layers (Tonalité's `masks`, Masks.swift): local light and colour on top of the global edit, at most
     /// `MaskLayer.maxLayers`; empty for none.
     public var masks: [MaskLayer] = []
+    /// Whose masks the model layers (subject, sky, skin, …) read: nil for the phone's own (Vision's subject, the
+    /// sky, skin and hair the iPhone marked), `"server"` for the paired server's, made for this photo by its models
+    /// (the owner, 2026-12-18: they arrive as a new branch of History, `History.branch(from:label:change:)`).
+    public var masksFrom: String?
     /// A 3D LUT applied as a look after everything else (Tonalité's `lut`, LookLut.swift), by the id its `.cube` file
     /// is stored under; nil for none.
     public var lut: LookLut?
@@ -151,6 +155,7 @@ public struct EditRecipe: Codable, Sendable, Hashable {
         lensBlur = try c.decodeIfPresent(LensBlur.self, forKey: .lensBlur)
         haze = try c.decodeIfPresent(Double.self, forKey: .haze) ?? 0
         masks = try c.decodeIfPresent([MaskLayer].self, forKey: .masks) ?? []
+        masksFrom = try c.decodeIfPresent(String.self, forKey: .masksFrom)
         lut = try c.decodeIfPresent(LookLut.self, forKey: .lut)
         negative = try c.decodeIfPresent(Negative.self, forKey: .negative)
         perChannel = try c.decodeIfPresent(Double.self, forKey: .perChannel) ?? d.perChannel

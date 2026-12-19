@@ -234,3 +234,15 @@ private func refineStretched(_ stretched: DepthMap, photo: [Float], width: Int, 
     let rows = try #require(DepthMap(width: 2, height: 2, disparity: [1, 2, .nan, .nan]))
     #expect(rows.nearness[2] == rows.nearness[0] && rows.nearness[3] == rows.nearness[1])
 }
+
+/// Your server's depth mask is the depth of a photo without its own (the owner, 2026-12-19): nearness at eight bits,
+/// 255 the nearest, so a map through the mask comes back within half a step of 255.
+@Test func aDepthMaskGivesBackItsMap() {
+    let w = 17, h = 9
+    let nearness = (0..<(w * h)).map { Float(($0 * 37) % 101) / 100 }
+    let map = DepthMap(width: w, height: h, nearness: nearness)
+    let back = ModelMask(depth: map).depth
+    #expect(back.width == w && back.height == h)
+    #expect(zip(back.nearness, nearness).allSatisfy { abs($0 - $1) <= 0.5 / 255 + 1e-6 })
+    #expect(ModelMask(width: 2, height: 1, values: [0, 255]).depth.nearness == [0, 1])
+}

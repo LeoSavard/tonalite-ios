@@ -2,7 +2,7 @@
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
 // The Masks tool as a person uses it (tonality-editor, web/src/lib/ui/MasksPanel.svelte and GradientHandles.svelte):
 // a linear gradient's handles drag on the photo, Show draws the mask, a brush layer paints with one finger, and the
-// chosen brush mode tapped again turns the brush off; ML-assisted masks finds the subject (or says why it couldn't),
+// chosen brush mode tapped again turns the brush off; the masks made when the photo opens offer Subject (or say why they couldn't),
 // and a layer on it is added. TONALITE_CRAWL_PHOTOS: the first photo is used.
 
 import XCTest
@@ -125,14 +125,15 @@ final class MaskTool: XCTestCase {
             if !app.buttons["mask.0"].isSelected { app.buttons["mask.0"].tap() }
             app.buttons["mask.remove"].tap()
         }
-        let ask = app.buttons["mask.models"]
-        XCTAssertTrue(ask.waitForExistence(timeout: 5), "no ML-assisted masks")
-        ask.tap()
+        // No button to ask: the masks are made when the photo opens (the owner, 2026-12-18), and with no server
+        // paired, nothing offers your server's.
+        XCTAssertFalse(app.buttons["mask.models"].exists, "the iPhone's own photo still asks for its masks")
+        XCTAssertFalse(app.buttons["mask.server"].exists, "Server-assisted masks offered with no server paired")
         // Vision on the simulator: the subject, or why not, within a minute.
         let subject = app.buttons["mask.add.subject"], retry = app.buttons["mask.models.retry"]
         let deadline = Date().addingTimeInterval(60)
         while Date() < deadline, !subject.exists, !retry.exists { RunLoop.current.run(until: Date().addingTimeInterval(0.5)) }
-        shot("Masks, ML-assisted")
+        shot("Masks, made when the photo opened")
         if retry.exists {
             XCTContext.runActivity(named: "Vision failed on this simulator") { _ in }
             return

@@ -190,9 +190,7 @@ final class OwnerNotes: XCTestCase {
 
         // The subject's mask, where Vision makes one on this simulator for this photo.
         show("masks", in: app)
-        let ask = app.buttons["mask.models"]
-        guard ask.waitForExistence(timeout: 5) else { return }
-        ask.tap()
+        // Made when the photo opened (the owner, 2026-12-18): nothing to ask.
         let subject = app.buttons["mask.add.subject"], retry = app.buttons["mask.models.retry"]
         let made = Date().addingTimeInterval(60)
         while Date() < made, !subject.exists, !retry.exists { RunLoop.current.run(until: Date().addingTimeInterval(0.5)) }

@@ -44,6 +44,12 @@ final class YourServer {
         return false
     }
 
+    /// The server makes masks for this iPhone's own photos (Server's DeviceAssets.swift).
+    var masksForOwnPhotos: Bool {
+        if case .ready(let capabilities) = state { return capabilities.masksForOwnPhotos }
+        return false
+    }
+
     /// The server's event stream (Server's ServerEvents.swift): nil on a server without it.
     var events: Capabilities.Events? {
         if case .ready(let capabilities) = state { return capabilities.events }

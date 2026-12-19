@@ -4,9 +4,11 @@
 // loopback, which a debug build may pair with. It answers what the app asks of a server in library mode
 // (tonality-editor, docs/DEVICES.md, "Library mode's routes"): pairing and capabilities with the `library` grant,
 // one root with one folder, a recent photo, its metadata, a made-up proxy and thumbnail, its edit and history, and
-// saves — a conflict when the test asks for one (`conflictNext`). Nothing is a real photo; the shapes are the
+// saves — a conflict when the test asks for one (`conflictNext`); and masks for the phone's own photos (DEVICES.md,
+// "Order", step 2): claims and their proof, uploads checked by their SHA-1, a subject and a sky. Nothing is a real photo; the shapes are the
 // server's, so the app's screens are walked as they would be against one.
 
+import CryptoKit
 import Foundation
 import Network
 import UIKit
@@ -26,6 +28,12 @@ final class StandInServer: @unchecked Sendable {
     private var heads: [String: String] = [:]
     /// The next save answers a conflict on the exposure, as the server does when the same setting was set two ways.
     var conflictNext = false
+    /// The phone's photos the server holds, by SHA-1; which device has proved or sent each; open challenges.
+    private var held: [String: Data] = [:]
+    private var proved: Set<String> = []
+    private var challenges: [String: String] = [:]
+    /// Photos whose subject's edge was refined ("Refine edges").
+    private var refined: Set<String> = []
     /// Every request's method and path, in order.
     private(set) var requests: [String] = []
 
@@ -165,6 +173,7 @@ final class StandInServer: @unchecked Sendable {
                 "device": ["id": device.key, "name": device.value.name, "grants": ["helper", "library"]],
                 "limits": ["upload": 2_000_000_000, "device": 20_000_000_000, "keepDays": 7],
                 "footage": ["videos": false],
+                "masks": ["assets": true],
             ])
         case ("DELETE", "/api/device/self"):
             devices[device.key] = nil
@@ -196,8 +205,10 @@ final class StandInServer: @unchecked Sendable {
         default:
             break
         }
-        // A photo's routes.
+        // The phone's own photos (DeviceAssets.swift).
         let parts = r.path.split(separator: "/").map(String.init)
+        if parts.count >= 4, parts[2] == "assets" { return asset(r, Array(parts.dropFirst(3)), body: body, device: device.key) }
+        // A photo's routes.
         guard parts.count >= 6, parts[2] == "library", parts[3] == "assets" else { return text(404, "Not here.") }
         let key = parts[4], what = parts[5]
         let name = recent.first { $0.key == key }?.name ?? "IMG_0001.JPG"
@@ -234,6 +245,79 @@ final class StandInServer: @unchecked Sendable {
             return text(404, "Not here.")
         }
     }
+
+    // MARK: The phone's own photos
+
+    private func asset(_ r: Request, _ parts: [String], body: [String: Any], device: String) -> Data {
+        let key = parts[0], rest = Array(parts.dropFirst())
+        let mine = proved.contains(device + key)
+        switch (r.method, rest) {
+        case ("POST", ["claim"]):
+            guard held[key] != nil else { return text(404, "Not here.") }
+            let nonce = Self.hex(64)
+            challenges[nonce] = device + key
+            return json(200, ["nonce": nonce, "expiresIn": 600, "proved": mine])
+        case ("POST", ["claim", "answer"]):
+            guard let nonce = body["nonce"] as? String, challenges.removeValue(forKey: nonce) == device + key,
+                  let file = held[key] else { return text(409, "No challenge waits for that nonce.") }
+            let answer = SHA256.hash(data: Data(nonce.utf8) + file).map { String(format: "%02x", $0) }.joined()
+            guard answer == body["answer"] as? String else { return text(403, "That answer is not the photo's.") }
+            proved.insert(device + key)
+            return json(200, ["key": key, "uploaded": false, "size": 0, "expiresIn": 604_800])
+        case ("PUT", []):
+            let sha = Insecure.SHA1.hash(data: r.body).map { String(format: "%02x", $0) }.joined()
+            guard sha == key, !(r.query["name"] ?? "").isEmpty else { return text(422, "The file is not the key's.") }
+            held[key] = r.body
+            proved.insert(device + key)
+            return json(201, ["key": key, "uploaded": true, "size": r.body.count, "expiresIn": 604_800])
+        case ("GET", ["masks"]):
+            guard mine else { return text(404, "Not here.") }
+            return json(200, ["available": true, "names": ["subject", "sky", "depth"], "faces": [], "airlight": NSNull(),
+                              "madeBy": ["subject": refined.contains(key) ? "BiRefNet HR-matting, edges by ViTMatte" : "BiRefNet HR-matting",
+                                         "sky": "Stand-in sky", "depth": "Depth Anything 3 Metric-Large"],
+                              "refined": refined.contains(key), "refinable": !refined.contains(key)])
+        case ("POST", ["masks", "refine"]):
+            guard mine else { return text(404, "Not here.") }
+            refined.insert(key)
+            return json(200, ["available": true, "names": ["subject", "sky", "depth"], "faces": [], "airlight": NSNull(),
+                              "madeBy": ["subject": "BiRefNet HR-matting, edges by ViTMatte", "sky": "Stand-in sky",
+                                         "depth": "Depth Anything 3 Metric-Large"],
+                              "refined": true, "refinable": false])
+        case ("GET", let p) where p.count == 2 && p[0] == "masks":
+            guard mine, ["subject", "sky", "depth"].contains(p[1]) else { return text(404, "Not here.") }
+            return response(200, Self.mask(p[1]), type: "image/png")
+        case ("DELETE", []):
+            proved.remove(device + key)
+            held[key] = nil
+            return response(204, Data())
+        default:
+            return text(404, "Not here.")
+        }
+    }
+
+    /// A made-up mask, greyscale: the subject an ellipse in the middle, the sky the upper part, depth nearest at the foot.
+    private static func mask(_ name: String) -> Data {
+        let (w, h) = (256, 192)
+        guard let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w,
+                                space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return Data() }
+        c.setFillColor(gray: 0, alpha: 1)
+        c.fill(CGRect(x: 0, y: 0, width: w, height: h))
+        c.setFillColor(gray: 1, alpha: 1)
+        if name == "sky" {
+            c.fill(CGRect(x: 0, y: h / 2, width: w, height: h / 2))
+        } else if name == "depth" {
+            // Nearness: the foot of the picture nearest, its top farthest.
+            let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceGray(), colors: [CGColor(gray: 1, alpha: 1), CGColor(gray: 0, alpha: 1)] as CFArray, locations: nil)!
+            c.drawLinearGradient(g, start: .zero, end: CGPoint(x: 0, y: h), options: [])
+        } else {
+            c.fillEllipse(in: CGRect(x: w / 4, y: h / 5, width: w / 2, height: h * 3 / 5))
+        }
+        guard let image = c.makeImage() else { return Data() }
+        return UIImage(cgImage: image).pngData() ?? Data()
+    }
+
+    /// What the server holds of the phone's photos, by key, and each one's size.
+    var heldSizes: [String: Int] { lock.withLock { held.mapValues(\.count) } }
 
     // MARK: The history
 
