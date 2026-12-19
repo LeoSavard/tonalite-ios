@@ -13,6 +13,9 @@ permissions:
 jobs:
   test:
     runs-on: macos-26
+    # The tests take a quarter of an hour. On v0.2.1 they stood still for two hours and a half on GitHub's Mac, in the
+    # films' tests (a timeline composed and exported), until cancelled: a run that stalls ends itself.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
       - run: xcodebuild -version && swift --version
