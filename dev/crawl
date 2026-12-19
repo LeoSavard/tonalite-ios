@@ -35,6 +35,10 @@ fi
 if [[ -z "$sim" ]]; then
   sim="$(xcrun simctl list devices available | grep 'iPhone 17 Pro (' | grep -Eo '\([0-9A-F-]{36}\)' | head -1 | tr -d '()')"
 fi
+if [[ -z "$sim" ]]; then
+  # Another Xcode's simulators (Xcode Cloud's): any iPhone.
+  sim="$(xcrun simctl list devices available | grep -E '^ +iPhone' | grep -Eo '\([0-9A-F-]{36}\)' | head -1 | tr -d '()')"
+fi
 [[ -n "$sim" ]] || { echo "crawl: no simulator found; set TONALITE_SIMULATOR" >&2; exit 1; }
 short="$(printf %s "${sim:0:8}" | tr '[:upper:]' '[:lower:]')"
 # One crawl a simulator at a time: a second would install over the first's app and tap on its screens.
