@@ -639,13 +639,16 @@ public struct ServerEdit: Codable, Equatable, Sendable {
     /// such an edit back without its `depth` module.
     /// `masks`: the models' masks this photo has on the phone beyond Vision's subject (your server's, read: sky,
     /// skin, hair, clothes…), so layers on them and a colour range kept to skin render.
-    public func missing(raw: Bool = true, stocks: Set<String>? = nil, depth: Bool = false, masks: Set<String> = []) -> [String] {
+    /// `lenses`: the lens profiles the phone has for this photo beyond a DNG's own (the server's, sent as opcodes:
+    /// `ServerRender.lensProfile`), so a correction set against one of them renders.
+    public func missing(raw: Bool = true, stocks: Set<String>? = nil, depth: Bool = false, masks: Set<String> = [],
+                        lenses: Set<String> = []) -> [String] {
         var out: [String] = []
         let t = tree
         func on(_ key: String, _ label: String) { if let v = t[key], !v.isNull { out.append(label) } }
         func nonZero(_ v: JSONValue?) -> Bool { (v?.number ?? 0) != 0 }
         // The phone reads a DNG's own profile; the server's tables (Sony's, Fujifilm's, lensfun) it has not.
-        if let l = t["lens"], !l.isNull, l["profile"]?.string != "dng" { out.append("Lens") }
+        if let l = t["lens"], !l.isNull, let p = l["profile"]?.string, p != "dng", !lenses.contains(p) { out.append("Lens") }
         if !depth { on("lensBlur", "Lens blur") }
         on("cameraProfile", "Camera profile")
         if !depth, nonZero(t["haze"]) { out.append("Haze") }

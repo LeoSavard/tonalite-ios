@@ -765,7 +765,11 @@ final class EditorModel {
             // and haze (`askServerMasks`, asked by itself where the edit uses them).
             var loaded: Set<String> = []
             if case .made(let names, _) = modelMaskState { loaded = Set(names) }
-            out += tree.missing(raw: !isDeveloped, stocks: tree.stock.map { [$0] }, depth: hasDepth, masks: loaded).map(Need.server)
+            let lenses: Set<String> = lensProfile.map { [$0.id] } ?? []
+            out += tree.missing(raw: !isDeveloped, stocks: tree.stock.map { [$0] }, depth: hasDepth, masks: loaded, lenses: lenses)
+                .map(Need.server)
+            // What the server says the edit uses that this phone doesn't know (an older phone than the server).
+            out += (serverRender?.unknownNeeds ?? []).map(Need.server)
         }
         if let l = recipe.lut, LutLibrary.shared.isMissing(l.id) { out.append(.lut(id: l.id, name: l.name)) }
         if let id = recipe.monochrome?.stock, StockShelf.shared.isMissing(id) { out.append(.stock(id: id)) }
@@ -1887,6 +1891,8 @@ final class EditorModel {
                 async let meta = client.meta(server: server, token: token, key: key)
                 async let history = client.history(server: server, token: token, key: key)
                 async let proxy = client.proxy(server: server, token: token, key: key, longEdge: longEdge)
+                // What the edit needs to render (the server's S-18): nil from an older server.
+                async let render: ServerRender? = (try? await client.render(server: server, token: token, key: key)) ?? nil
                 let (m, h, p) = try await (meta, history, proxy)
                 let camera = m.info.color
                 let developed = !m.info.isRAW
@@ -1906,9 +1912,44 @@ final class EditorModel {
                 show(decoded, key: photo.recentKey, photos: EditRecipe(), fileName: name, source: nil, longEdge: longEdge,
                      toneMap: false)
                 RecentStore.shared.opened(photo.recentKey, fileName: name)
+                take(await render, key: key)
             } catch is CancellationError {
             } catch {
                 phase = .failed("\(error)")
+            }
+        }
+    }
+
+    /// What a server photo's edit needs to render, as the server sent it with the photo (the owner, 2026-12-19: "all
+    /// the information pertinent to editing an image on the phone whenever querying for an image"; the server's
+    /// S-18): its lens profile, as a DNG's own would be; the LUT and the black-and-white stock the edit names, brought
+    /// in from the server where this iPhone hasn't them, as though from Files; and what the server says the edit uses
+    /// that this phone doesn't know, which holds the edit back (`incomplete`).
+    private(set) var serverRender: ServerRender?
+
+    private func take(_ render: ServerRender?, key: String) {
+        guard serverPhoto?.key == key else { return }
+        serverRender = render
+        guard let render else { return }
+        if let profile = render.lensProfile?.lensProfile {
+            lensProfile = profile
+            renderer?.lensProfile = profile
+            loupeRenderer?.lensProfile = profile
+        }
+        guard let (server, token) = YourServer.shared.credentials else { return }
+        let client = client
+        if let lut = render.lut, LutLibrary.shared.isMissing(lut.id) {
+            Task {
+                guard let data = try? await client.file(server: server, token: token, route: lut.file),
+                      (try? LutLibrary.shared.add(data, name: lut.name ?? "LUT")) != nil, serverPhoto?.key == key else { return }
+                loadLookTable()
+            }
+        }
+        if let stock = render.monochromeStock, let id = stock.id, let file = stock.file, StockShelf.shared.isMissing(id) {
+            Task {
+                guard let data = try? await client.file(server: server, token: token, route: file),
+                      (try? await StockShelf.shared.add(data)) != nil, serverPhoto?.key == key else { return }
+                await loadStock()
             }
         }
     }
@@ -2174,6 +2215,7 @@ final class EditorModel {
 
     private func close() {
         saveNow()
+        serverRender = nil
         edit = nil
         editKey = nil
         photoKey = nil

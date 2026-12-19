@@ -7,6 +7,7 @@
 // saves — a conflict when the test asks for one (`conflictNext`). Nothing is a real photo; the shapes are the
 // server's, so the app's screens are walked as they would be against one.
 
+import CryptoKit
 import Foundation
 import Network
 import UIKit
@@ -26,6 +27,14 @@ final class StandInServer: @unchecked Sendable {
     private var heads: [String: String] = [:]
     /// The next save answers a conflict on the exposure, as the server does when the same setting was set two ways.
     var conflictNext = false
+    /// Answers `…/render` (the server's S-18): the NEF's lens profile, as the server's example has it, and its LUT's
+    /// file. Off, the stand-in is a server older than that.
+    var renders = false
+    /// The stand-in LUT the NEF's edit names when `renders`: a 2-point cube, its id the server's (SHA-256's first 16).
+    static let lutFile = Data("TITLE \"Stand-in look\"\nLUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n0.9 0.9 0.8\n".utf8)
+    static var lutID: String { SHA256.hash(data: lutFile).map { String(format: "%02x", $0) }.joined().prefix(16).description }
+    /// The NEF's lens profile at full strength, as opcodes (contract/server/device-render.json).
+    nonisolated(unsafe) static let nefLens: [String: Any] = ["center": [0.5, 0.5], "fixVignetteRadial": ["k": [0.2511673423731902, -0.2437849597746682, 0.29179705027414926, -0.12651849653492542, 0.13128477733513147], "maxError": 0.000392849776132298], "frame": [5584, 3728], "label": "lensfun: Nikon AF-S Nikkor 85mm f/1.8G 179", "profile": "lensfun:Nikon/Nikon AF-S Nikkor 85mm f/1.8G 179", "source": "lensfun", "strength": ["distortion": 100.0, "lateralCa": 100.0, "vignetting": 100.0], "warpRectilinear": ["maxError": 1.9175323999906675e-05, "planes": [[0.9964433634151176, 0.004000925210424603, 0.0006574125789333147, -0.0010450351082013786, 0.0, 0.0], [0.9964652889032932, 0.004025433052967193, 0.0006578170080120252, -0.001045159251893849, 0.0, 0.0], [0.9963871661102152, 0.004025760071770851, 0.000657775697073339, -0.0010450799731803796, 0.0, 0.0]]], "zoom": 0.9977402844351672]
     /// Saves the server had to merge, made from a version no longer the head.
     private(set) var mergedSaves = 0
     /// Every request's method and path, in order.
@@ -201,6 +210,8 @@ final class StandInServer: @unchecked Sendable {
             let keys = Set(body["keys"] as? [String] ?? [])
             recent.removeAll { keys.contains($0.key) }
             return json(200, recent.map { ["assetKey": $0.key, "fileName": $0.name, "openedAt": "2026-12-15T12:00:00Z"] })
+        case ("GET", let p) where renders && p == "/api/device/library/luts/\(Self.lutID)/file":
+            return response(200, Self.lutFile, type: "text/plain")
         case ("GET", "/api/device/library/recent"):
             return json(200, recent.map { ["assetKey": $0.key, "fileName": $0.name, "openedAt": "2026-12-15T12:00:00Z"] })
         default:
@@ -240,6 +251,19 @@ final class StandInServer: @unchecked Sendable {
             return json(200, ["head": head(key), "photoHead": head(key), "nodes": nodes(key), "copies": []])
         case ("PUT", "edit"):
             return json(200, save(key, body))
+        case ("GET", "render") where renders:
+            let edit = node(key, head(key))?["edit"] as? [String: Any] ?? [:]
+            let lens = edit["lens"] as? [String: Any]
+            var lut: Any = NSNull(), needs: [[String: Any]] = []
+            if let l = edit["lut"] as? [String: Any], let id = l["id"] as? String {
+                lut = ["id": id, "name": l["name"] ?? "", "amount": l["amount"] ?? 100, "space": "srgb",
+                       "file": "/api/device/library/luts/\(id)/file"]
+                needs = [["kind": "module", "name": "luts"], ["kind": "lut", "id": id, "name": l["name"] ?? ""]]
+            }
+            let profile: Any = key == Self.key(for: "DSC_0096.NEF") ? Self.nefLens : NSNull()
+            return json(200, ["assetKey": key, "etag": "e", "needs": needs, "lens": lens == nil ? NSNull() : profile,
+                              "lensProfile": profile, "cameraProfile": NSNull(), "filmStock": NSNull(), "lut": lut,
+                              "monochromeStock": NSNull()])
         // The photo's versions (docs/PEER.md P-16, the browser's routes for a device).
         case ("POST", "history") where parts.count == 7 && parts[6] == "checkout":
             guard let id = body["node"] as? String, node(key, id) != nil else { return text(404, "No such version.") }
@@ -276,7 +300,8 @@ final class StandInServer: @unchecked Sendable {
                     "delta": [:], "session": "web", "exports": [],
                     "edit": ["processVersion": 12, "exposure": ["ev": 0.3],
                              "lens": ["profile": "lensfun:Nikon/Nikon AF-S Nikkor 85mm f/1.8G 179", "distortion": 100,
-                                      "lateralCa": 100, "vignetting": 100]],
+                                      "lateralCa": 100, "vignetting": 100]]
+                        .merging(renders ? ["lut": ["id": Self.lutID, "name": "Stand-in look", "amount": 80, "space": "srgb"]] : [:]) { a, _ in a },
                 ])
                 heads[key] = "nef0lensfun0"
             }

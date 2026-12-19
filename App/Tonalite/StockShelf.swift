@@ -42,6 +42,14 @@ final class StockShelf {
         return info
     }
 
+    /// Takes in a stock file's bytes (one your server sent for an edit that names it).
+    func add(_ data: Data) async throws -> StockInfo {
+        let library = library
+        let info = try await Task.detached { try library.store(data) }.value
+        refresh()
+        return info
+    }
+
     /// Stock `id`'s model, fitted off the main thread; nil when this iPhone hasn't its file.
     func model(_ id: String) async -> StockModel? {
         let library = library
