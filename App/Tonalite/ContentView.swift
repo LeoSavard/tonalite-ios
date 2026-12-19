@@ -810,8 +810,8 @@ private struct EdgeShade: ViewModifier {
             startPoint: edge, endPoint: UnitPoint(x: 1 - edge.x, y: 1 - edge.y))
             .frame(width: axis == .horizontal ? Self.depth : nil, height: axis == .vertical ? Self.depth : nil)
             .opacity(on ? 1 : 0)
-            // Down under the home indicator, as the strip's ground goes.
-            .ignoresSafeArea(edges: axis == .horizontal ? .bottom : [])
+            // The strip's own height: not down under the home indicator, where its ground goes on (the owner,
+            // 2026-12-19: "the shading going to the bottom of the app instead of just the edges of the toolbar").
             .allowsHitTesting(false)
             .accessibilityHidden(true)
     }

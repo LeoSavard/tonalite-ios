@@ -601,6 +601,26 @@ public struct ServerEdit: Codable, Equatable, Sendable {
         return out
     }
 
+    /// The phone's recipe of an edit without what `labels` names: what "Edit without" keeps, beside `without` for the
+    /// server's form. The recipe holds the lens correction, lens blur, haze and the mask layers as the server's edit
+    /// had them, and a save writes the recipe over the server's form (`init(_:over:)`): taken out of the server's form
+    /// alone, they came back with the next save, and the edit stayed held back (the owner's NEF, 2026-12-19: its
+    /// lensfun correction). A camera profile and a colour stock live in the server's form only.
+    public static func recipe(_ recipe: EditRecipe, without labels: Set<String>, depth: Bool = false) -> EditRecipe {
+        var r = recipe
+        if labels.contains("Lens"), r.lens?.profile != "dng" { r.lens = nil }
+        if labels.contains("Lens blur") { r.lensBlur = nil }
+        if labels.contains("Haze") { r.haze = 0 }
+        if labels.contains("Masks from models") {
+            r.masks = r.masks.filter { phoneMasks(depth: depth).contains($0.mask) }.map { m in
+                var m = m
+                m.color?.within = nil
+                return m
+            }
+        }
+        return r
+    }
+
     /// What the phone can't render of this edit, by the server's names (`tonality_color::needs`), for a RAW: a field
     /// set to something other than its default. Empty: the recipe renders the whole edit, given the files it names (a
     /// LUT's table, and a black-and-white stock's model: `missing(raw:stocks:)` judges that one), and for a photo
@@ -617,7 +637,9 @@ public struct ServerEdit: Codable, Equatable, Sendable {
     /// `depth`: whether the photo has a depth map (a portrait's, photo mode's LiDAR). Lens blur and haze by distance
     /// render from it, so they are missing ("Lens blur", "Haze") exactly when the photo has none, as the web holds
     /// such an edit back without its `depth` module.
-    public func missing(raw: Bool = true, stocks: Set<String>? = nil, depth: Bool = false) -> [String] {
+    /// `masks`: the models' masks this photo has on the phone beyond Vision's subject (your server's, read: sky,
+    /// skin, hair, clothes…), so layers on them and a colour range kept to skin render.
+    public func missing(raw: Bool = true, stocks: Set<String>? = nil, depth: Bool = false, masks: Set<String> = []) -> [String] {
         var out: [String] = []
         let t = tree
         func on(_ key: String, _ label: String) { if let v = t[key], !v.isNull { out.append(label) } }
@@ -632,7 +654,8 @@ public struct ServerEdit: Codable, Equatable, Sendable {
         let layers = t["masks"]?.array ?? []
         func any(_ test: (JSONValue) -> Bool) -> Bool { layers.contains(where: test) }
         func set(_ v: JSONValue?) -> Bool { v.map { !$0.isNull } ?? false }
-        if any({ l in !Self.phoneMasks(depth: depth).contains(l["mask"]?.string ?? "") || set(l["color"]?["within"]) }) {
+        let renders = Self.phoneMasks(depth: depth).union(masks)
+        if any({ l in !renders.contains(l["mask"]?.string ?? "") || (l["color"]?["within"]?.string).map { !renders.contains($0) } ?? false }) {
             out.append("Masks from models")
         }
         let colourStock = (t["film"]?.object?["stock"]?.string).map { !$0.isEmpty } ?? false
