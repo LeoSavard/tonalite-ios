@@ -24,7 +24,7 @@ public enum Merge {
         }
     }
 
-    /// The panorama in `folder` (Panorama.swift) into `merged.dng` beside its frames.
+    /// The panorama in `folder` (Panorama.swift) into `merged_<the folder>.dng` beside its frames (`Shot.mergedName`).
     public static func panorama(_ folder: URL, smoothTones: Bool = true, cutSeams: Bool = true, maxPixels: Int = 150_000_000,
                                 progress: @escaping (String, Double) -> Void = { _, _ in }) throws -> Outcome {
         let pano = try Panorama.read(folder)
@@ -45,7 +45,7 @@ public enum Merge {
             var plan = Plan.covering(frames, projection: projection, middle: middle, focal: frames[0].camera.focal, maxPixels: maxPixels)
             plan.orientation = 1
             return plan
-        }, root: nil, range: 5 * .pi / 180, url: folder.appendingPathComponent("merged.dng"),
+        }, root: nil, range: 5 * .pi / 180, url: folder.appendingPathComponent(Shot.mergedName(in: folder)),
            date: pano.taken, notes: ["panorama of \(pano.frames.count) frames, \(pano.lens)" + (pano.exposureHeld ? ", exposure held" : "")],
            progress: progress, smoothTones: smoothTones, seamCells: cutSeams ? 2_000_000 : nil)
     }

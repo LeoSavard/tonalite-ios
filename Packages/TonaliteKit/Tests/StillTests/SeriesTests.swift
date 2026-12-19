@@ -124,3 +124,15 @@ import Testing
     #expect(a != b && abs(mean(a) / mean(b) - 1) < 0.05, "\(mean(a) / mean(b))")
     #expect(try Shot.read(dir.appendingPathComponent("burst")) == burst)
 }
+
+@Test func aMergeIsNamedForWhatItWasMadeOf() {
+    // Photos taken before: the first and the last, the last by its number where only numbers differ.
+    #expect(Shot.mergedName(of: ["IMG_0412.DNG", "IMG_0413.DNG", "IMG_0419.DNG"]) == "merged_IMG_0412-0419.dng")
+    #expect(Shot.mergedName(of: ["DSC01234.ARW", "IMG_0419.HEIC"]) == "merged_DSC01234-IMG_0419.dng")
+    #expect(Shot.mergedName(of: ["IMG_0412.DNG", "IMG_0412.DNG"]) == "merged_IMG_0412.dng")
+    #expect(Shot.mergedName(of: ["a/b.jpg", "sunset.jpg"]) == "merged_a_b-sunset.dng")
+    #expect(Shot.mergedName(of: ["12.jpg", "15.jpg"]) == "merged_12-15.dng")
+    #expect(Shot.mergedName(of: []) == "merged.dng")
+    // A shot's own frames: its folder, which says what and when.
+    #expect(Shot.mergedName(in: URL(fileURLWithPath: "/tmp/Shots/panorama-20261218-093015", isDirectory: true)) == "merged_panorama-20261218-093015.dng")
+}

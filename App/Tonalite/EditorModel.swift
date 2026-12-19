@@ -1658,7 +1658,9 @@ final class EditorModel {
         }
     }
 
-    func receive(_ url: URL, longEdge: Int) {
+    /// `recent` is false for a clip's frame opened for its grade (VideoLibrary's `gradeStill`): it is the video's, and
+    /// has no place among the photos of Recent (the owner, 2026-12-18).
+    func receive(_ url: URL, longEdge: Int, recent: Bool = true) {
         guard decoder != nil, let directory = RecentStore.shared.sharedDirectory else { return }
         loading?.cancel()
         phase = .loading
@@ -1668,7 +1670,7 @@ final class EditorModel {
                     defer { SharedInbox.discard(url) }
                     return try ReceivedFiles.receive(url, into: directory)
                 }.value
-                try await openFile(received.url, key: received.key, fileName: received.fileName, longEdge: longEdge)
+                try await openFile(received.url, key: received.key, fileName: received.fileName, longEdge: longEdge, recent: recent)
             } catch is CancellationError {
             } catch {
                 phase = .failed("\(error)")
@@ -1677,7 +1679,7 @@ final class EditorModel {
     }
 
     /// Opens a file kept in the app, and continues the edit kept under `key`.
-    private func openFile(_ url: URL, key: String, fileName: String, longEdge: Int) async throws {
+    private func openFile(_ url: URL, key: String, fileName: String, longEdge: Int, recent: Bool = true) async throws {
         guard let decoder else { return }
         let toneMap = toneMapToOpen(key: key, photos: EditRecipe())
         let decoded = try await Task.detached(priority: .userInitiated) {
@@ -1685,9 +1687,9 @@ final class EditorModel {
         }.value
         try Task.checkCancellation()
         close()
-        recentKey = key
+        recentKey = recent ? key : nil
         show(decoded, key: key, photos: EditRecipe(), fileName: fileName, source: url, longEdge: longEdge, toneMap: toneMap)
-        RecentStore.shared.opened(key, fileName: fileName)
+        if recent { RecentStore.shared.opened(key, fileName: fileName) }
     }
 
     /// Whether to decode `key`'s photo with its own tone map: as the edit `beginEdit` will continue says, read

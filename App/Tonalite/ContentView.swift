@@ -116,6 +116,7 @@ struct ContentView: View {
                     HomeView(
                         choose: { choosing = true }, open: { model.openRecent($0, longEdge: longEdge) },
                         openFile: { model.receive($0, longEdge: longEdge) },
+                        grade: { model.receive($0, longEdge: longEdge, recent: false) },
                         openServer: { model.openServer(key: $0, fileName: $1, longEdge: longEdge) })
                 } else {
                     editor(geometry)

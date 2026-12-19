@@ -196,7 +196,7 @@ A folder `Shots/bracket-<yyyyMMdd-HHmmss>/` or `Shots/burst-…/`:
   exposure time and ISO as its own metadata says, and a bracket's `step`, the stops asked for. `cameras` has the one
   frame the shot is until it is merged: the first. The notes say how each frame came: what it got, how long after it
   was asked, how many frames were let go meanwhile, what the camera's limits allowed.
-- `merged.dng`: the merge. A linear DNG (Rec. 2020, half floats) as every merge here is, not a mosaic: the frames
+- `merged_<the folder's name>.dng`: the merge. A linear DNG (Rec. 2020, half floats) as every merge here is, not a mosaic: the frames
   stay beside it.
 
 ### What is taken, and why

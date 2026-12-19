@@ -44,7 +44,7 @@ private func worldLuminance(_ d: (Double, Double, Double)) -> Double {
     try pano.write(dir)
     let out = try Merge.panorama(dir)
     print(out.notes.joined(separator: "\n"))
-    #expect(FileManager.default.fileExists(atPath: dir.appendingPathComponent("merged.dng").path))
+    #expect(FileManager.default.fileExists(atPath: dir.appendingPathComponent(Shot.mergedName(in: dir)).path))
 
     // Aligned: every frame back where it truly looked, against the middle one, within a twentieth of a degree.
     var frames = try (0..<3).map { i in

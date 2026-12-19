@@ -28,7 +28,7 @@ PhotoMerge.series(_ folder: URL, budget: Int = 120_000_000, progress:) throws ->
 ```
 
 - `series` is photo mode's: a shot folder's bracket or burst (`shot.json`'s `frames`) through `hdr`, into
-  `merged.dng` beside the frames.
+  `merged_<the folder's name>.dng` beside the frames.
 
 - `Outcome.notes` say what was done: the reference, how each photo aligned and was exposed against it, the samples
   dropped as ghosts, the pixels no frame measured, the crop, the size. They are the DNG's ImageDescription too.

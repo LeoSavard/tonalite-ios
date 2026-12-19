@@ -314,7 +314,7 @@ private func centile(_ v: [Double], _ p: Int) -> Double { v.isEmpty ? .nan : v.s
     print(String(format: "RAW burst merged in %.1f s", Date().timeIntervalSince(start)))
     print(outcome.notes.joined(separator: "\n"))
     #expect(said == ["Reading the photos", "Aligning", "Merging", "Writing"])
-    #expect(outcome.url == dir.appendingPathComponent("merged.dng") && FileManager.default.fileExists(atPath: outcome.url.path))
+    #expect(outcome.url == dir.appendingPathComponent(Shot.mergedName(in: dir)) && FileManager.default.fileExists(atPath: outcome.url.path))
     #expect(outcome.notes[0].hasPrefix("Burst merge of 8 photos of one exposure, the reference burst-main-"))
     #expect(outcome.result.width == w && outcome.result.height == h)
     // The reference is the sharpest of the first three, alike here: whichever, its view is the merge's.
@@ -377,7 +377,7 @@ private func centile(_ v: [Double], _ p: Int) -> Double { v.isEmpty ? .nan : v.s
         let outcome = try PhotoMerge.series(folder)
         print(String(format: "the chart's %@ merged in %.1f s", kind.rawValue, Date().timeIntervalSince(start)))
         print(outcome.notes.joined(separator: "\n"))
-        #expect(outcome.url.lastPathComponent == Shot.mergedName && outcome.result.width == 1024 && outcome.result.height == 768)
+        #expect(outcome.url.lastPathComponent == Shot.mergedName(in: folder) && outcome.result.width == 1024 && outcome.result.height == 768)
         let own = try #require(shot.cameras.first)
         if kind == .bracket {
             #expect(outcome.notes[0].hasPrefix("HDR merge of 3 photos") && outcome.notes[0].contains("the reference \(own.file)"), "\(outcome.notes[0])")

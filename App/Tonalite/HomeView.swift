@@ -35,6 +35,8 @@ struct HomeView: View {
     let open: (String) -> Void
     /// A file chosen in Files: kept as a shared photo is (`EditorModel.receive`).
     let openFile: (URL) -> Void
+    /// Opens a clip's frame for its grade: as `openFile`, but never listed in Recent.
+    let grade: (URL) -> Void
     /// A photo on the server: its key and file name.
     let openServer: (String, String) -> Void
     @State private var navigation = HomeNavigation.shared
@@ -95,13 +97,13 @@ struct HomeView: View {
             TakesView()
         case .timeline(let id):
             if let project = library.project(id) {
-                VideoEditorView(project: project, edit: openFile)
+                VideoEditorView(project: project, edit: grade)
             } else {
                 Text("This timeline is gone.").foregroundStyle(Color.fg2)
                     .frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.ground)
             }
         case .clip(let key):
-            ClipEditorView(key: key, edit: openFile, openServer: openServer)
+            ClipEditorView(key: key, edit: grade, openServer: openServer)
         }
     }
 

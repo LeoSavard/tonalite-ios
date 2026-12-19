@@ -9,6 +9,7 @@
 import Library
 import PhotoMerge
 import PhotosUI
+import Still
 import Stitch
 import SwiftUI
 import UniformTypeIdentifiers
@@ -138,7 +139,7 @@ final class MergePhotosModel {
         sources = await Task.detached(priority: .userInitiated) { PhotoMerge.ordered(all) }.value
     }
 
-    /// Merges the photos into Shots/<kind>-…/merged.dng; `done` gets the DNG.
+    /// Merges the photos into Shots/<kind>-…/merged_<first>-<last>.dng (`Shot.mergedName`); `done` gets the DNG.
     func merge(done: @escaping (URL) -> Void) {
         guard sources.count >= 2, merging == nil else { return }
         merging = "Reading the photos"
@@ -146,8 +147,8 @@ final class MergePhotosModel {
         problem = nil
         let kind = kind
         let folder = PhotoModel.newFolder(Date(), kind: kind.folder)
-        let url = folder.appendingPathComponent("merged.dng")
         let sources = sources
+        let url = folder.appendingPathComponent(Shot.mergedName(of: sources.map(\.name)))
         let (ignoreRotation, smoothTones, cutSeams) = (self.ignoreRotation, self.smoothTones, self.cutSeams)
         let progress = Self.progress(self)
         Task {

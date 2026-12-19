@@ -28,7 +28,8 @@ differs (each frame's gain, each lens's fall-off) and cuts its seams where the f
   panorama** under the picture merges it, and the thumbnail then opens the merge in the editor.
 
 The targets (`Still/PanoramaGuide.swift`): rings around the world's vertical, the first at the first frame's height,
-the next a frame's height less 30 % above and below while they stay off the poles; around a ring, a frame's width
+the next a frame's height less 30 % above and below, ring after ring while they stay off the poles (one each way
+until 2026-12-18; the owner wanted more rows); around a ring, a frame's width
 less 30 %, the yaw step widened by 1/cos(pitch). The next target is the nearest to where the camera looks of those not
 taken (no frame within a fifth of a frame's width of it) and beside a frame taken (within a frame and a half).
 
@@ -45,7 +46,7 @@ opens the merge in the editor.
 - `panorama.json` (`Still/Panorama.swift`), rewritten after each frame: when, the lens, whether the exposure was
   held, and for each frame its file, size, time, exposure, ISO, focal length, intrinsic matrix, field of view and
   rotation (below), with its yaw and pitch in degrees for reading.
-- `merged.dng`, once merged.
+- `merged_<the folder's name>.dng`, once merged (`Shot.mergedName`; `merged.dng` until 2026-12-18).
 
 ## Directions
 
@@ -163,7 +164,8 @@ The owner's request (2026-12-13): "Can you make a panorama tool for images that 
 Home's **Merge photos into a panorama** (`App/Tonalite/MergePhotos.swift`): photos chosen in Photos (their originals,
 a RAW where there is one) or in Files (any camera's RAW, ProRAW, HEIC, JPEG), copied into a folder of the merge's
 own, ordered by when they were taken where every one says (EXIF `DateTimeOriginal` and its sub-seconds), and merged
-into `Shots/merge-<time>/merged.dng`, which then opens in the editor. The engine is `PhotoMerge`
+into `Shots/merge-<time>/merged_<first>-<last>.dng` (`merged_IMG_0412-0419.dng`: the first photo's name and the last's
+number; the owner, 2026-12-18), which then opens in the editor. The engine is `PhotoMerge`
 (`Packages/TonaliteKit/Sources/PhotoMerge`), plain of the app:
 
 1. **Read**: each photo decoded as the editor decodes it (Decode's `ImageDecoder`: scene-referred, linear

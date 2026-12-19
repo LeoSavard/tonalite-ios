@@ -33,7 +33,7 @@ extension PhotoMerge {
     }
 
     /// A bracket's or a burst's frames in `folder` (Shot.swift's `series`, as photo mode's camera takes them) into
-    /// `merged.dng` beside them: the HDR merge, which takes frames of one exposure for a burst and merges them for
+    /// `merged_<the folder>.dng` beside them (`Shot.mergedName`): the HDR merge, which takes frames of one exposure for a burst and merges them for
     /// their noise (`Bracket.merge`). The frames are the camera's mosaics; the merge is linear RGB, as every merge
     /// here is, and the frames stay beside it.
     ///
@@ -46,7 +46,7 @@ extension PhotoMerge {
         guard let kind = shot.series, let frames = shot.frames else { throw MosaicDNG.Failure.shape("neither a bracket nor a burst") }
         guard frames.count >= 2 else { throw MosaicDNG.Failure.shape("a \(kind.rawValue) needs two frames") }
         let sources = frames.map { Source(url: folder.appendingPathComponent($0.file), name: $0.file) }
-        return try hdr(sources, to: folder.appendingPathComponent(Shot.mergedName), budget: budget, progress: progress)
+        return try hdr(sources, to: folder.appendingPathComponent(Shot.mergedName(in: folder)), budget: budget, progress: progress)
     }
 
     /// Joins a focus stack (the same view focused at several distances) into one linear DNG at `url`, sharp

@@ -70,10 +70,13 @@ public struct PanoramaGuide: Sendable, Equatable {
         acos(max(-1, min(1, a.0 * b.0 + a.1 * b.1 + a.2 * b.2)))
     }
 
-    /// The rings of targets: the first frame's height, and `rings` more above and below while they stay off the poles;
-    /// each ring all the way around.
-    public func targets(rings: Int = 1) -> [Target] {
+    /// The rings of targets: the first frame's height, and every ring above and below it while they stay off the
+    /// poles (or `rings` of them each way); each ring all the way around. One ring each way was all there was until
+    /// 2026-12-18, when the owner wanted more rows than the guide would give: a panorama is as tall as the person
+    /// turns the phone, as it is as wide.
+    public func targets(rings: Int? = nil) -> [Target] {
         let stepUp = up * (1 - overlap)
+        let rings = rings ?? Int((.pi / stepUp).rounded(.up))
         var out: [Target] = []
         for k in -rings...rings {
             let pitch = start.pitch + Double(k) * stepUp
@@ -96,7 +99,7 @@ public struct PanoramaGuide: Sendable, Equatable {
 
     /// The target to aim for: untaken, beside a frame already taken (within a frame and a half), the nearest to where
     /// the camera looks now.
-    public func next(looking now: Rotation, frames: [Rotation], rings: Int = 1) -> Target? {
+    public func next(looking now: Rotation, frames: [Rotation], rings: Int? = nil) -> Target? {
         let reach = max(across, up) * 1.5
         let f = now.forward
         return targets(rings: rings)

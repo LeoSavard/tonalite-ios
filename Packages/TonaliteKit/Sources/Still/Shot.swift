@@ -121,8 +121,29 @@ public struct Shot: Codable, Equatable, Sendable {
         stamp(date, timeZone: timeZone) + "-\(camera)-\(frame).dng"
     }
 
-    /// A bracket's or a burst's merge, in the shot's folder (as a panorama's).
-    public static let mergedName = "merged.dng"
+    /// A merge of a shot's frames, in the shot's folder: `merged_` and the folder's name, which says what it is and
+    /// when (`merged_panorama-20261218-093015.dng`). Every merge was `merged.dng` before, and two of them shared or
+    /// exported could not be told apart (the owner, 2026-12-18).
+    public static func mergedName(in folder: URL) -> String {
+        "merged_" + folder.lastPathComponent + ".dng"
+    }
+
+    /// A merge of photos taken before, named for the first and the last of them: `merged_IMG_0412-0419.dng` for
+    /// IMG_0412 to IMG_0419 (the owner's wording), the last by its number alone where the two differ only by their
+    /// numbers, else whole (`merged_DSC01234-IMG_0419.dng`); one name where they are the same.
+    public static func mergedName(of names: [String]) -> String {
+        func stem(_ name: String) -> String {
+            let s = (name as NSString).deletingPathExtension
+            return String(s.map { $0 == "/" || $0 == ":" ? "_" : $0 })
+        }
+        guard let first = names.first.map(stem), let last = names.last.map(stem), !first.isEmpty else { return "merged.dng" }
+        guard last != first, !last.isEmpty else { return "merged_\(first).dng" }
+        let number = String(last.reversed().prefix { $0.isASCII && $0.isNumber }.reversed())
+        let before = last.dropLast(number.count)
+        let same = !number.isEmpty && first.hasPrefix(before)
+            && first.dropFirst(before.count).allSatisfy { $0.isASCII && $0.isNumber } && first.count > before.count
+        return "merged_\(first)-\(same ? number : last).dng"
+    }
 
     /// `yyyyMMdd-HHmmss`, as a take's movie is named.
     public static func stamp(_ date: Date, timeZone: TimeZone = .current) -> String {

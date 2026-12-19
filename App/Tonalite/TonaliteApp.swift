@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
 
+import AVFAudio
 import Capture
 import Develop
 import SwiftUI
@@ -29,6 +30,10 @@ struct TonaliteApp: App {
         // Black and white's spectra, fitted once in the background, so the first photo turned black and white
         // doesn't wait for them.
         Task.detached(priority: .utility) { Spectral.prepare() }
+        // A film's sound plays with the ring switch on silent, as in Photos: without a word here iOS takes the app's
+        // sound for a game's and the switch mutes every clip and timeline (the owner heard none, 2026-12-18). Nothing
+        // sounds, and no music stops, until something plays. The camera sets its own while it records.
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
         // What the develop after a take says goes with what the camera says (Camera.swift).
         DevelopQueue.shared.log = { Takes.shared.say($0) }
     }

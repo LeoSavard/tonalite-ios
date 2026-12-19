@@ -161,6 +161,37 @@ final class Regress: XCTestCase {
         XCTAssertEqual(order(), [photo, wide], "a tap on the photo beside a panorama opened the panorama")
     }
 
+    /// A clip graded left the frame it was graded on among the photos of Recent, one more each time (the owner,
+    /// 2026-12-18): the frame was opened as a photo shared from another app is (EditorModel's `receive`). Here: a
+    /// library with one photo in Recent; a clip's Grade opened and closed; Recent has its one photo still.
+    @MainActor
+    func testAGradedClipsFrameIsNotInRecent() throws {
+        let s = try StandIn(self, "regress-grade", recent: 1)
+        let app = s.app
+        XCTAssertTrue(s.openVideos(), "Videos didn't open")
+        let clip = app.buttons["videos.clip.0"].firstMatch
+        XCTAssertTrue(s.reach(clip), "the stand-in library's clips are not listed")
+        clip.tap()
+        let grade = s.element("clip.grade")
+        XCTAssertTrue(grade.waitForExistence(timeout: 15) && s.reach(grade), "the clip's page has no Grade")
+        grade.tap()
+        let tools = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'group.'")).firstMatch
+        XCTAssertTrue(tools.waitForExistence(timeout: 60), "the clip's frame didn't open in the photo editor")
+        let back = app.buttons["Back to Tonalité"].firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: 5), "no way back from the clip's frame")
+        back.tap()
+        // Back to Home, whatever pages are under the editor.
+        for _ in 0..<4 where !s.element("home.photos").waitForExistence(timeout: 3) {
+            let page = app.buttons.matching(identifier: "BackButton").firstMatch
+            if page.exists { page.tap() }
+        }
+        XCTAssertTrue(s.tap("home.photos", within: 10) && s.element("open.photos").waitForExistence(timeout: 10), "Photos didn't open")
+        let tiles = app.buttons.matching(identifier: "recent.photo")
+        XCTAssertTrue(tiles.firstMatch.waitForExistence(timeout: 10), "Recent is empty on a library with one photo")
+        s.keep(self, "Recent after a clip was graded")
+        XCTAssertEqual(tiles.count, 1, "a graded clip's frame is among Recent's photos")
+    }
+
     /// A box drawn on the timeline: from a blank space left of the timeline's start, at the height of `down` (or the
     /// timeline's foot), across to its upper right.
     @MainActor
