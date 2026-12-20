@@ -117,7 +117,7 @@ public enum Ingest {
     /// The whole ingest at full size: camera-native linear RGB, alpha the clip coverage, cropped to the mosaic's
     /// crop, stored as half floats as the server's texture is (`storage`: how its GPU stores them). Orientation is not
     /// applied. An X-Trans mosaic comes out one pixel a 3 × 3 block, as the server's GPU ingest makes it.
-    public static func demosaic(_ m: RawMosaic, wb: [Float], clip: Float? = nil, storage: Half.Storage = .apple) throws -> LinearPicture {
+    public static func demosaic(_ m: RawMosaic, wb: [Float], clip: Float? = nil, storage: Half.Storage = .reference) throws -> LinearPicture {
         let (phase, samples, parameters) = try prepare(m, wb: wb, clip: clip)
         let rgb = IngestPasses.run(samples, parameters).stored(storage)
         guard let region = cropRegion(m.crop, phase: phase, output: (rgb.width, rgb.height)) else { return rgb }
@@ -125,7 +125,7 @@ public enum Ingest {
     }
 
     /// The server's proxy before orientation: the ingest, then its reduction to `longEdge` (`LinearPicture.reduced`).
-    public static func proxy(_ m: RawMosaic, wb: [Float], longEdge: Int, clip: Float? = nil, storage: Half.Storage = .apple) throws -> LinearPicture {
+    public static func proxy(_ m: RawMosaic, wb: [Float], longEdge: Int, clip: Float? = nil, storage: Half.Storage = .reference) throws -> LinearPicture {
         try demosaic(m, wb: wb, clip: clip, storage: storage).reduced(longEdge: longEdge, storage: storage)
     }
 }

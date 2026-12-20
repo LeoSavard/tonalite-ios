@@ -35,7 +35,7 @@ import Testing
         #expect(d.p99 < 0.05 && d.mean < 0.001 && d.above * 1_000_000 <= d.count, "\(v.name), full size: \(d)")
         #expect(d.alpha == 0, "\(v.name): the clip coverage differs")
 
-        let proxy = full.reduced(longEdge: v.longEdge, storage: .apple).oriented(raw.mosaic.flip)
+        let proxy = full.reduced(longEdge: v.longEdge, storage: .reference).oriented(raw.mosaic.flip)
         let dp = PictureDifference(proxy, try v.picture(v.proxy, beside: url), matrix: matrix)
         print("raw file, \(v.name), proxy \(proxy.width) × \(proxy.height): \(dp)")
         #expect(dp.max < 0.5, "\(v.name), proxy: \(dp)")

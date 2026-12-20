@@ -82,6 +82,7 @@ flowchart LR
 | `Stitch` | Panoramas and merges: placing frames by the phone's motion or by their pictures alone (`Align`), exposures, fall-off and smoothed tones (`Photometric`), seams cut where frames agree (`Seams`, `MaxFlow`), the render into a linear DNG (`Stitcher`, `Merge`) (plain Swift, tested on Linux) | Started: docs/PANORAMA.md |
 | `MultiFrame` | Merges of frames of one view, Tonalité's `crates/merge` translated: homography alignment (`Align`), the HDR merge of a bracket (`HDR`, `Bracket`), the focus stack (`Focus`, `Blend`, `FocusStack`), each one linear DNG; a photo is a value that can be read (`Photo`) (plain Swift, tested on Linux) | Started: docs/MERGES.md |
 | `PhotoMerge` | Photos taken before, from any camera, read as the editor decodes them and merged: a panorama by `Stitch`, a bracket or a focus stack by `MultiFrame` | Started: docs/PANORAMA.md, "From photos taken before"; docs/MERGES.md |
+| `RawDecode` | A RAW file to the linear picture, as the server does it: the unpack of a mosaic from the file (`Unpack`: TIFF, lossless JPEG, DNG; written from the specifications alone, docs/CLEAN-ROOM.md) and the server's ingest in plain Swift (`Ingest`, `IngestPasses`, `Levels`, `Picture`), the reference `RawIngest`'s `MosaicIngest` is held to. Plain Swift, tested on Linux | Started: DNG mosaics ("The RAW decode, the server's") |
 | `Capture`, `Video`, `MetalKernels`, `RawIngest` | The camera, from Tonalité NLE's NLEKit: the recorder (the sensor's mosaic during a take, in a `.mosaic` file named by when the take began), photo mode's camera (`StillCamera`), its screen and controls, the develop after a take; movies; the kernels translated from Tonalité's WGSL; the RAW frame's develop | Imported (docs/ONE-APP.md); in the app since step 6 ("The camera", below) |
 
 ## The camera
@@ -491,6 +492,55 @@ render with the new decode: a camera RAW comes out about a stop brighter, a ProR
 
 Saving renders the full image in one piece for now (three half-float copies of it: about 1.2 GB for 48 MP). Tiled
 rendering, as planned above, replaces this if the iPhone's memory limit is reached.
+
+## The RAW decode, the server's
+
+*Since 2026-12-20 (the owner: "it has to be possible to edit a picture on the phone and have it look the exact same as
+if it was edited on the server"). It replaces the section above for the files it reads; the rest stay on Core Image.*
+
+**What the server does, from a file to the linear picture.** LibRaw only unpacks: the visible mosaic (16-bit samples),
+a black level for each colour, the white level, the filter array's pattern, the orientation, and the colour fields
+(the as-shot multipliers, a DNG's matrices, or LibRaw's matrix for the camera model). The owner's shim
+(`crates/libraw-sys/shim/shim.cpp`) composes a DNG's black levels as the specification states them (a level for each
+colour; what varies within a colour, and each row's and column's delta, taken out of the samples) and reads its
+DefaultCrop. Everything after is Tonalité's own (`crates/engine/src/ingest.rs`, `shaders/ingest/`, on the GPU): the
+clip level measured from the mosaic's histogram, the crop to the RGGB phase, normalisation with a hot-pixel test,
+the highlight reconstruction's pyramid, the RCD demosaic (X-Trans: a 3 × 3 bin), the crop, camera-native linear RGB
+in half floats with the clipped fraction in alpha; a proxy is that picture halved by 2 × 2 boxes then resampled to
+its long edge, and turned upright. The colour (`crates/color/src/camera.rs`) is AnalogBalance · CameraCalibration ·
+ColorMatrix at each calibration illuminant for a DNG, LibRaw's matrix at 6504 K otherwise; no baseline exposure of
+the file's (the stand-in, 1.15 EV). Linear DNGs (ProRAW's JPEG XL, Tonalité's merges) never reach LibRaw: the
+server reads them itself (`crates/raw/src/linear_dng.rs`).
+
+**What the phone does.** The same, with the unpack its own:
+
+| Step | Where | Held to |
+|---|---|---|
+| The unpack: a DNG's mosaic, levels, pattern, crop, orientation, colour | `RawDecode/Unpack` (`TIFFReader`, `LosslessJPEG`, `DNG`): written from TIFF 6.0, ITU-T T.81 and the DNG specification alone (docs/CLEAN-ROOM.md) | Files made in the tests; LibRaw's dumps of the same files (`raw-unpack compare`) |
+| The ingest, in plain Swift (the reference; Linux) | `RawDecode` (`Levels`, `Ingest`, `IngestPasses`, `Picture`): the server's passes translated | The server's own GPU ingest, by vectors (`dev/reference-vectors ingest`) |
+| The ingest on the GPU | `RawIngest/MosaicIngest`: the server's own kernels (`MetalKernels`, naga's translation of its WGSL) | The plain Swift ingest (evidence cases `ingest.*`), and the server's vectors |
+| Into the editor | `Decode/MosaicDecode`: the picture reduced as the server reduces a proxy, upright, then where a server proxy joins (`ProxyDecode`: as-shot white, camera matrix, 1.15 EV) | `MosaicDecodeTests` |
+
+A RAW this reads says "RAW" in the status line; one left to Core Image says "RAW, Apple’s decode"
+(`DecodedImage.rawDecode`). Today it reads a DNG whose raw image is a Bayer mosaic, uncompressed or in lossless JPEG
+(a camera's own DNG, Adobe's conversions, the phone's own photo). Not yet: other makers' containers (NEF first:
+docs/specs/NEF.md), X-Trans (the server's `xtrans_bin` is not among the phone's kernels), linear DNGs on this path
+(ProRAW stays on Core Image), lossy and JPEG XL mosaics, a DNG's opcode lists.
+
+**What is the server's to the bit, and what is not.** The kernels are the server's, so on the same GPU the picture is
+too: on the Mac that makes the vectors, the Metal ingest of a 20.8 MP file equals the server's ingest (through wgpu)
+in every value. Between GPUs two things may differ, each by one step of a half float (1/1024 of a value at most):
+how a float becomes the half its texture stores (that Mac's AMD GPU cuts toward zero, others round), and a tie in
+one of the demosaic's direction tests, where the last bit decides (a handful of pixels in twenty million between a
+CPU and a GPU). The proxy's reduction runs on the CPU for now (`LinearPicture.reduced`: the server's reduction
+kernels are not among the phone's; asked in docs/PEER.md), with a GPU's fixed-point bilinear weights (1/256): 4,316
+of a proxy's 4,320 values to the bit.
+
+**Memory.** The ingest of a mosaic takes about 25 bytes a sensel at its peak (the mosaic, its normalised copy, the
+pyramid, then RCD's tiles: 0.5 GB for 20.8 MP), in two command buffers so the pyramid is let go before RCD's textures
+are made; the full-size passes of the server (`Schedule.passes`) take 60. The picture at full size is kept for the
+loupe (8 bytes a pixel, one file at a time; `ImageDecoder.forgetRawPicture`). A 48 MP mosaic wants bands, which is
+not built.
 
 ## The camera profile
 

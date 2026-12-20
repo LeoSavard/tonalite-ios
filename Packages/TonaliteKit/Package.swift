@@ -43,11 +43,11 @@ let package = Package(
     ],
     targets: [
         .target(name: "ColorScience"),
-        .target(name: "Evidence", dependencies: ["ColorScience", "Develop", "Masks"]),
+        .target(name: "Evidence", dependencies: ["ColorScience", "Develop", "Masks", "RawDecode"]),
         .target(name: "Render", dependencies: ["ColorScience", "Develop", "Masks"], resources: [.process("Shaders")]),
         .target(name: "Develop", dependencies: ["ColorScience"]),
         .target(name: "Masks", dependencies: ["ColorScience", "Develop"]),
-        .target(name: "Decode", dependencies: ["Render", "Develop", "ColorScience"]),
+        .target(name: "Decode", dependencies: ["Render", "Develop", "ColorScience", "RawDecode", "RawIngest", "MetalKernels"]),
         // Its fonts: Inter Display for titles, under the SIL Open Font License 1.1 (CLAUDE.md's font exception).
         .target(name: "Export", dependencies: ["Decode", "Render", "Develop", "ColorScience", "Match", "Cut"],
                 resources: [.copy("Fonts")]),
@@ -78,7 +78,7 @@ let package = Package(
         // they are: SwiftPM would otherwise build them into one library, where every translation's helpers collide.
         .target(name: "MetalKernels", resources: [.copy("Kernels")], swiftSettings: swift5),
         // Tonalité's RAW ingest for one sensor frame ('btp2' or sensels) to HLG planes.
-        .target(name: "RawIngest", dependencies: ["MetalKernels"], swiftSettings: swift5),
+        .target(name: "RawIngest", dependencies: ["MetalKernels", "RawDecode"], swiftSettings: swift5),
         // HLG frames, movies, and what a screen shows of them.
         .target(name: "Video", dependencies: ["MetalKernels"], swiftSettings: swift5),
         // The capture module: the sensor's mosaic recorded during a take, and developed later.
@@ -95,7 +95,7 @@ let package = Package(
         .testTarget(name: "MatchTests", dependencies: ["Match", "Develop", "ColorScience"]),
         .testTarget(name: "ServerTests", dependencies: ["Server"]),
         .testTarget(name: "StillTests", dependencies: ["Still"]),
-        .testTarget(name: "RawDecodeTests", dependencies: ["RawDecode", "ColorScience", "Still"], resources: [.copy("Fixtures")],
+        .testTarget(name: "RawDecodeTests", dependencies: ["RawDecode", "ColorScience", "Still", "RawIngest", "MetalKernels"], resources: [.copy("Fixtures")],
                     swiftSettings: optimised),
         .testTarget(name: "StitchTests", dependencies: ["Stitch", "Still"]),
         // Optimised: its made-up photos are loops over every pixel.
@@ -105,7 +105,7 @@ let package = Package(
         .testTarget(name: "FuzzTests", dependencies: ["TimelineFuzz", "Cut", "History", "Server"]),
         // The take develop's kernels on this machine's GPU, on drawn mosaics (optimised: one is the whole sensor).
         .testTarget(name: "RawIngestTests", dependencies: ["RawIngest", "MetalKernels", "Capture", "Video"], swiftSettings: swift5 + optimised),
-        .testTarget(name: "RenderTests", dependencies: ["Render", "Decode", "PhotoMerge", "Stitch", "MultiFrame", "Export", "Develop", "Masks", "Evidence", "ColorScience", "Cut", "TimelineFuzz"]),
+        .testTarget(name: "RenderTests", dependencies: ["Render", "Decode", "PhotoMerge", "Stitch", "MultiFrame", "Export", "Develop", "Masks", "Evidence", "ColorScience", "Cut", "TimelineFuzz", "RawIngest", "MetalKernels", "RawDecode", "Still"]),
     ],
     swiftLanguageModes: [.v6]
 )

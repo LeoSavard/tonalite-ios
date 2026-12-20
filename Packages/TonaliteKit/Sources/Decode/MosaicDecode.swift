@@ -1,0 +1,135 @@
+// SPDX-License-Identifier: Apache-2.0
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+// A RAW file decoded as Tonalité's server decodes it (docs/DESIGN.md, "The RAW decode, the server's"): the phone's
+// own unpacker reads the mosaic (RawDecode: a DNG's, from the specifications), the server's ingest runs on it on the
+// GPU (RawIngest's MosaicIngest: the server's kernels), its reduction and orientation follow, and the picture joins
+// the pipeline where a server proxy does (ProxyDecode: the as-shot white, the camera's matrix, the stand-in baseline
+// exposure). A file this cannot read (another maker's RAW, a linear DNG, a compression without a decoder here)
+// stays on Core Image, and the editor says so (`DecodedImage.rawDecode`).
+
+#if canImport(CoreImage) && canImport(Metal)
+import ColorScience
+import CoreImage
+import Foundation
+import Metal
+import MetalKernels
+import RawDecode
+import RawIngest
+
+/// Which decode made a RAW's picture.
+public enum RawDecodeKind: String, Sendable, Equatable {
+    /// The server's path, run on the phone: the picture is the server's.
+    case tonalite
+    /// Core Image's (`CIRAWFilter`), set as near the server's as its controls allow.
+    case apple
+}
+
+enum MosaicDecode {
+    /// A file's picture at full size, upright: camera-native linear RGB, alpha 1, half floats.
+    struct Full {
+        let key: String
+        let halves: Data
+        let width: Int
+        let height: Int
+        let camera: CameraColor
+    }
+
+    /// The GPU's ingest and the last file's picture at full size, one decode at a time: a loupe asks for tiles of
+    /// the same file again and again, and an ingest's textures are several times the mosaic's bytes.
+    private final class State: @unchecked Sendable {
+        let lock = NSLock()
+        var ingest: MosaicIngest?
+        var kept: Full?
+    }
+    private static let state = State()
+
+    /// Lets go of the picture kept for the loupe (some hundreds of megabytes for a large sensor).
+    static func forget() {
+        state.lock.lock()
+        state.kept = nil
+        state.lock.unlock()
+    }
+
+    private static func key(_ url: URL) -> String {
+        let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+        return "\(url.path)|\(values?.contentModificationDate?.timeIntervalSince1970 ?? 0)|\(values?.fileSize ?? 0)"
+    }
+
+    /// The file's working image, reduced so that its long edge is at most `maxDimension` as the server reduces a
+    /// proxy, with its size at full resolution and its as-shot white. Nil for a file this decode doesn't read.
+    static func load(_ url: URL, maxDimension: CGFloat) -> (image: CIImage, fullSize: CGSize, asShot: Chromaticity)? {
+        guard let file = try? Data(contentsOf: url, options: .mappedIfSafe), DNGFile.isDNG(file) else { return nil }
+        let key = key(url)
+        state.lock.lock()
+        defer { state.lock.unlock() }
+        if let kept = state.kept, kept.key == key, maxDimension >= CGFloat(max(kept.width, kept.height)) {
+            return (ImageDecoder.working(kept.halves, width: kept.width, height: kept.height, camera: kept.camera, developed: false),
+                    CGSize(width: kept.width, height: kept.height), kept.camera.asShot)
+        }
+        do {
+            let raw = try DNGFile.unpack(file)
+            if state.ingest == nil {
+                guard let device = MTLCreateSystemDefaultDevice() else { return nil }
+                state.ingest = MosaicIngest(kernels: try Kernels(device: device))
+            }
+            guard let ingest = state.ingest else { return nil }
+            let developed = try ingest.demosaic(raw.mosaic, wb: raw.wb)
+            let flip = raw.mosaic.flip
+            let upright = Orientation.size(width: developed.width, height: developed.height, flip: flip)
+            let fullSize = CGSize(width: upright.width, height: upright.height)
+            if maxDimension >= CGFloat(max(developed.width, developed.height)) {
+                let halves = Self.upright(developed.halves(), width: developed.width, height: developed.height, flip: flip)
+                let full = Full(key: key, halves: halves, width: upright.width, height: upright.height, camera: raw.camera)
+                state.kept = full
+                return (ImageDecoder.working(halves, width: full.width, height: full.height, camera: raw.camera, developed: false),
+                        fullSize, raw.camera.asShot)
+            }
+            let proxy = developed.proxy(longEdge: Int(maxDimension)).oriented(flip)
+            var halves = Data(count: proxy.data.count * 2)
+            halves.withUnsafeMutableBytes { bytes in
+                let out = bytes.bindMemory(to: UInt16.self)
+                proxy.data.withUnsafeBufferPointer { values in
+                    // The values are half floats already (the reduction stores each step as one); alpha, the clipped
+                    // fraction, is dropped: the picture is opaque (as ProxyDecode).
+                    for i in 0..<values.count { out[i] = i % 4 == 3 ? 0x3C00 : Half.bits(values[i]) }
+                }
+            }
+            return (ImageDecoder.working(halves, width: proxy.width, height: proxy.height, camera: raw.camera, developed: false),
+                    fullSize, raw.camera.asShot)
+        } catch {
+            return nil
+        }
+    }
+
+    /// A picture's half floats turned upright (`Orientation`), alpha set to 1.
+    private static func upright(_ halves: [UInt16], width: Int, height: Int, flip: Int) -> Data {
+        let size = Orientation.size(width: width, height: height, flip: flip)
+        var out = Data(count: halves.count * 2)
+        out.withUnsafeMutableBytes { bytes in
+            let to = bytes.bindMemory(to: UInt16.self)
+            halves.withUnsafeBufferPointer { from in
+                for y in 0..<size.height {
+                    for x in 0..<size.width {
+                        let s = Orientation.source(x: x, y: y, width: width, height: height, flip: flip)
+                        let (i, o) = ((s.y * width + s.x) * 4, (y * size.width + x) * 4)
+                        to[o] = from[i]; to[o + 1] = from[i + 1]; to[o + 2] = from[i + 2]; to[o + 3] = 0x3C00
+                    }
+                }
+            }
+        }
+        return out
+    }
+}
+
+extension ImageDecoder {
+    /// Which decode a RAW file's picture comes from, without decoding it: the server's path where the phone can
+    /// unpack the file, Core Image's otherwise.
+    public static func rawDecode(of url: URL) -> RawDecodeKind? {
+        if let file = try? Data(contentsOf: url, options: .mappedIfSafe), DNGFile.reads(file) { return .tonalite }
+        return isRAW(url) ? .apple : nil
+    }
+
+    /// Lets go of what the RAW decode keeps between calls (the last file's picture at full size, for the loupe).
+    public static func forgetRawPicture() { MosaicDecode.forget() }
+}
+#endif

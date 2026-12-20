@@ -13,6 +13,24 @@ import Foundation
 import Metal
 
 extension ImageDecoder {
+    /// Camera-native linear RGB (`halves`: `width × height` half-float RGBA, alpha 1, rows top first) as the working
+    /// image: the camera's as-shot white and its matrix to Rec. 2020 and, for a RAW, the baseline exposure. To be
+    /// rendered without colour management (`render(_:label:managed: false)`): the matrix is the colour management.
+    static func working(_ halves: Data, width: Int, height: Int, camera: CameraColor, developed: Bool) -> CIImage {
+        // No colour space: the values pass through as they are, the matrix below doing the colour management.
+        let image = CIImage(
+            bitmapData: halves, bytesPerRow: width * 8, size: CGSize(width: width, height: height), format: .RGBAh,
+            colorSpace: nil)
+        let m = camera.proxyMatrix(developed: developed)
+        return image.applyingFilter("CIColorMatrix", parameters: [
+            "inputRVector": CIVector(x: m[0, 0], y: m[0, 1], z: m[0, 2], w: 0),
+            "inputGVector": CIVector(x: m[1, 0], y: m[1, 1], z: m[1, 2], w: 0),
+            "inputBVector": CIVector(x: m[2, 0], y: m[2, 1], z: m[2, 2], w: 0),
+            "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 0),
+            "inputBiasVector": CIVector(x: 0, y: 0, z: 0, w: 1),
+        ]).cropped(to: image.extent)  // the bias makes the extent infinite
+    }
+
     /// The working image of a server proxy: `pixels`, `width × height` half-float RGBA, through `camera`'s as-shot
     /// white and matrix (and, for a RAW, the baseline exposure the server would apply). Alpha, the proxy's clipped
     /// fraction, is dropped: the picture is opaque.
@@ -28,18 +46,7 @@ extension ImageDecoder {
             let halves = bytes.bindMemory(to: UInt16.self)
             for i in stride(from: 3, to: halves.count, by: 4) { halves[i] = 0x3C00 }
         }
-        // No colour space: the values pass through as they are, the matrix below doing the colour management.
-        let image = CIImage(
-            bitmapData: opaque, bytesPerRow: width * 8, size: CGSize(width: width, height: height), format: .RGBAh,
-            colorSpace: nil)
-        let m = camera.proxyMatrix(developed: developed)
-        let converted = image.applyingFilter("CIColorMatrix", parameters: [
-            "inputRVector": CIVector(x: m[0, 0], y: m[0, 1], z: m[0, 2], w: 0),
-            "inputGVector": CIVector(x: m[1, 0], y: m[1, 1], z: m[1, 2], w: 0),
-            "inputBVector": CIVector(x: m[2, 0], y: m[2, 1], z: m[2, 2], w: 0),
-            "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 0),
-            "inputBiasVector": CIVector(x: 0, y: 0, z: 0, w: 1),
-        ]).cropped(to: image.extent)  // the bias makes the extent infinite
+        let converted = Self.working(opaque, width: width, height: height, camera: camera, developed: developed)
         let texture = try render(converted, label: label, managed: false)
         return DecodedImage(
             texture: texture, isRAW: !developed, fullSize: fullSize, asShot: camera.asShot, carriesToneMap: false)

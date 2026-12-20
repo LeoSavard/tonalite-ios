@@ -152,6 +152,44 @@ by evidence: `develop.raw-slide`, `develop.raw-hdr-slide-tungsten`, `develop.raw
 4. Keep the vectors small (hundreds of samples, numbers written short) and made of formulas; anything from a file
    that isn't ours goes to `TONALITE_REFERENCE_DIR`.
 
+### The RAW decode
+
+The phone's RAW decode (docs/DESIGN.md, "The RAW decode, the server's") is checked in two halves, so that neither
+needs the other's code:
+
+**The unpack**: the mosaic the phone reads from a file, against LibRaw's of the same file (the mosaic's samples, the
+black and white levels, the pattern, the crop, the orientation, the as-shot multipliers). LibRaw runs as a black box
+on the owner's Linux machine (docs/CLEAN-ROOM.md, "The oracle"); its dumps, brought to the `.mosaic` form
+(`RawDecode/MosaicFile.swift`), are compared by `raw-unpack compare <phone.mosaic> <oracle.mosaic>`: equal, or the
+difference explained. Without the oracle, the unpackers are held to files made in the tests (`UnpackTests`: a
+lossless JPEG encoder and a TIFF writer of the tests' own, every predictor, restart intervals, tiles, packed bits, an
+active area, a linearization table, the server's own two tests of a DNG's levels and crop, the phone's own DNG).
+
+**The decode**: the picture the phone makes of a mosaic, against the server's own ingest of the same mosaic. The
+harness's `ingest` case (`dev/reference/src/ingest.rs`, the `gpu` feature) runs `tonality_engine::ingest` through wgpu:
+
+| What | Command | Where the result is |
+|---|---|---|
+| Mosaics of formulas (RGGB; GBRG with a crop and a quarter turn; X-Trans), kept | `dev/reference-vectors` | `Tests/RawDecodeTests/Fixtures/reference/ingest-*.json`; `IngestReferenceTests` (plain Swift), `MetalIngestTests` (the GPU) |
+| A real file | `dev/raw-check <file.dng> <name>` | prints the unpack, then ΔE2000 of the plain Swift ingest against the server's: the maximum, the mean, the 99th percentile, the pixels above 0.5 (`RawFileTests`) |
+| The same on the GPU | `TONALITE_RAW_FILE=<file> TONALITE_RAW_VECTORS=~/.cache/tonalite-ios-reference/ingest-<name>.json swift test --filter RawDecodeTests.MetalIngestTests` | as above, for the Metal ingest |
+| The GPU against plain Swift, as evidence | `dev/test "-only-testing:RenderTests/RenderTests/ingest(shifted:)"` | evidence cases `ingest.bayer-128x96`, `ingest.shifted-128x96` (docs/CI.md) |
+| Through the decoder, into the editor's working image | `dev/test -only-testing:RenderTests/MosaicDecodeTests` | |
+| The status line's words | `TONALITE_CRAWL_ONLY=RawDecodeCrawl dev/crawl <copy.dng> <copy.nef>` | |
+
+ΔE is taken through the file's own colour: camera RGB to Rec. 2020 at the as-shot white, the stand-in baseline
+exposure in (`CameraColor.proxyMatrix`), which is what the develop starts from. Measured 2026-12-20 (server commit
+054d9de; Intel MacBook Pro, AMD Radeon Pro 5500M):
+
+| Mosaic | Plain Swift, full size | Plain Swift, proxy | Metal, full size | Metal, proxy |
+|---|---|---|---|---|
+| The made ones (3) | max 0.046, mean ≤ 0.0002 | max 0.030, mean ≤ 0.0001 | 0 (every value equal) | max 0.024 |
+| Nikon D5, Lightroom's DNG, 5584 × 3728 (3 files) | max 1.7 to 2.4 at 5 to 8 pixels of 20.7 million, mean 0.00001, p99 0 | max 0.25 to 0.44, mean 0.0001, p99 0 | 0 (every value equal; one file) | max 0.15, mean 0.0001, p99 0 |
+
+The pixels above 0.5 in plain Swift are ties of the demosaic's direction tests, where a CPU and a GPU round the last
+bit apart; the proxy's residue is the bilinear resample's fixed-point weights. Not measured yet: the unpack against
+LibRaw (no oracle dumps yet), the phone's own GPU (how it stores a half float), and the server's.
+
 ### The fuzz of the timeline
 
 `Sources/TimelineFuzz` is the timeline's page without its screen: every change a person can make to a timeline is a

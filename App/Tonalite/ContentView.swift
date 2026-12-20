@@ -256,7 +256,12 @@ struct ContentView: View {
     /// Whether the edit is saved; unsaved, a tap saves it.
     private var statusLine: some View {
         let (text, kind) = model.status
-        let detail = model.info.map { "\($0.isRAW ? "RAW" : "Photo") · \($0.pixelWidth) × \($0.pixelHeight)" }
+        // A RAW the phone decodes as the server does is a RAW and no more; one left to Core Image says so, since its
+        // picture is not quite the server's (docs/DESIGN.md, "The RAW decode, the server's").
+        let detail = model.info.map { info in
+            let kind = !info.isRAW ? "Photo" : info.rawDecode == .apple ? "RAW, Apple’s decode" : "RAW"
+            return "\(kind) · \(info.pixelWidth) × \(info.pixelHeight)"
+        }
         return HStack(spacing: 0) {
             if kind == .unsaved {
                 // As in Tonalité: the edit saves itself a few seconds after the last change; a tap saves it now.
@@ -272,6 +277,8 @@ struct ContentView: View {
         }
         .font(.caption)
         .lineLimit(1)
+        // "RAW, Apple’s decode" and a size don't fit a narrow phone at the caption's size: smaller before cut short.
+        .minimumScaleFactor(0.7)
         .accessibilityIdentifier("status")
     }
 

@@ -61,13 +61,64 @@ public struct LinearPicture: Sendable, Equatable {
     /// The server's GPU reduction to a long edge of at most `longEdge` (never enlarged): halved by 2 × 2 boxes while
     /// both sides stay at least twice the target, then resampled bilinearly to the exact size. Every step stores half
     /// floats, as the server's textures do.
-    public func reduced(longEdge: Int, storage: Half.Storage = .apple) -> LinearPicture {
+    public func reduced(longEdge: Int, storage: Half.Storage = .reference) -> LinearPicture {
+        let (tw, th) = Self.reducedSize(width: width, height: height, longEdge: longEdge)
+        return reduced(to: tw, th, storage)
+    }
+
+    /// The size `reduced` gives a picture of `width` × `height`.
+    public static func reducedSize(width: Int, height: Int, longEdge: Int) -> (width: Int, height: Int) {
         let scale = min(Double(longEdge) / Double(max(width, height)), 1)
-        let tw = max(Int((Double(width) * scale).rounded()), 1), th = max(Int((Double(height) * scale).rounded()), 1)
+        return (max(Int((Double(width) * scale).rounded()), 1), max(Int((Double(height) * scale).rounded()), 1))
+    }
+
+    func reduced(to tw: Int, _ th: Int, _ storage: Half.Storage) -> LinearPicture {
         var cur = self
         while cur.width >= tw * 2, cur.height >= th * 2 { cur = cur.halved().stored(storage) }
         if cur.width != tw || cur.height != th { cur = cur.resampled(width: tw, height: th).stored(storage) }
         return cur
+    }
+
+    /// A picture from a texture's half floats: `width` × `height` RGBA, `rowValues` values from one row's start to
+    /// the next's (at least 4 × `width`).
+    public init(halves: UnsafeBufferPointer<UInt16>, width: Int, height: Int, rowValues: Int? = nil) {
+        let row = rowValues ?? width * 4
+        precondition(row >= width * 4 && halves.count >= row * (height - 1) + width * 4)
+        var data = [Float](repeating: 0, count: width * height * 4)
+        data.withUnsafeMutableBufferPointer { d in
+            for y in 0..<height { for i in 0..<(width * 4) { d[y * width * 4 + i] = Half.value(halves[y * row + i]) } }
+        }
+        self.init(width: width, height: height, data: data)
+    }
+
+    /// `reduced`, from a texture's half floats: the first halving reads them as they are, so that a sensor's whole
+    /// picture is never held as single precision (four times the mosaic's bytes).
+    public static func reduced(halves: UnsafeBufferPointer<UInt16>, width: Int, height: Int, rowValues: Int? = nil,
+                               longEdge: Int, storage: Half.Storage = .reference) -> LinearPicture {
+        let (tw, th) = reducedSize(width: width, height: height, longEdge: longEdge)
+        guard width >= tw * 2, height >= th * 2 else {
+            return LinearPicture(halves: halves, width: width, height: height, rowValues: rowValues).reduced(to: tw, th, storage)
+        }
+        let row = rowValues ?? width * 4
+        let (nw, nh) = ((width + 1) / 2, (height + 1) / 2)
+        var out = [Float](repeating: 0, count: nw * nh * 4)
+        out.withUnsafeMutableBufferPointer { dst in
+            for y in 0..<nh {
+                let r0 = 2 * y * row, r1 = min(2 * y + 1, height - 1) * row
+                for x in 0..<nw {
+                    let x0 = 2 * x * 4, x1 = min(2 * x + 1, width - 1) * 4
+                    for c in 0..<4 {
+                        // `halved`, value for value.
+                        var acc = Half.value(halves[r0 + x0 + c])
+                        acc += Half.value(halves[r0 + x1 + c])
+                        acc += Half.value(halves[r1 + x0 + c])
+                        acc += Half.value(halves[r1 + x1 + c])
+                        dst[(y * nw + x) * 4 + c] = Half.value(Half.bits(acc * 0.25, storage))
+                    }
+                }
+            }
+        }
+        return LinearPicture(width: nw, height: nh, data: out).reduced(to: tw, th, storage)
     }
 
     /// `ingest/downsample.wgsl`: each pixel the mean of a 2 × 2 box, reads past the edge clamped to it.
@@ -96,9 +147,10 @@ public struct LinearPicture: Sendable, Equatable {
     }
 
     /// `ingest/resample.wgsl`: a bilinear read at each output pixel's centre, the edge clamped (WebGPU's sampling
-    /// rule). A GPU weights the four texels in fixed point: in steps of 1/256 on Apple's (measured 2026-12-20 through
-    /// wgpu on an M-series Mac: with the weights rounded so, 4,316 of a proxy's 4,320 values are the GPU's to the bit;
-    /// exact weights, 3,125), which is the least Vulkan and Metal promise and what most GPUs do.
+    /// rule). A GPU weights the four texels in fixed point: in steps of 1/256 on the Mac that makes the reference
+    /// vectors (measured 2026-12-20 through wgpu on an Intel MacBook Pro, AMD Radeon Pro 5500M: with the weights
+    /// rounded so, 4,316 of a proxy's 4,320 values are the GPU's to the bit; exact weights, 3,125), which is the least
+    /// Vulkan and Metal promise and what most GPUs do.
     func resampled(width tw: Int, height th: Int) -> LinearPicture {
         @inline(__always) func q(_ w: Float) -> Float { (w * 256).rounded() / 256 }
         var out = [Float](repeating: 0, count: tw * th * 4)
@@ -165,14 +217,15 @@ public struct LinearPicture: Sendable, Equatable {
 /// IEEE 754 half floats by their bits (`Float16` is not on every platform this builds for).
 public enum Half {
     /// How a GPU turns a value into the half float its texture holds. WebGPU and Metal leave the choice to the
-    /// GPU: Apple's cut the value off toward zero (measured 2026-12-20 on an M-series Mac through wgpu and through
-    /// Metal: every value of the server's ingest came out at or one step under the nearest), others round to the
-    /// nearest. One step is 1/1024 of the value at most.
+    /// GPU: the reference vectors' Mac cuts the value off toward zero (measured 2026-12-20 on an Intel MacBook Pro,
+    /// AMD Radeon Pro 5500M, through wgpu and through Metal: every value of the server's ingest came out at or one
+    /// step under the nearest), others round to the nearest. One step is 1/1024 of the value at most. What the
+    /// phone's GPU and the server's own do is not measured yet (docs/TESTING.md, "The RAW decode").
     public enum Storage: Sendable {
         case nearest
         case towardZero
-        /// What an Apple GPU does: the phone's, and the Mac that makes the reference vectors.
-        public static let apple = Storage.towardZero
+        /// What the Mac that makes the reference vectors does.
+        public static let reference = Storage.towardZero
     }
 
     /// The half float's bits for `value`: the nearest (ties to even; beyond its range, infinity), or the next toward
