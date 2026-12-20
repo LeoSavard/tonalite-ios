@@ -85,6 +85,11 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
     public var cameraProfile: CameraProfileSource? {
         didSet { if cameraProfile != oldValue { developedFor = nil; view?.requestDraw() } }
     }
+    /// The colour stock the shown edit's film names (`Film.stock`), from the server's model and profile: an edit that
+    /// names it renders through it. nil renders the film's per-channel curves.
+    public var slideStock: SlideStock? {
+        didSet { if slideStock != oldValue { developedFor = nil; view?.requestDraw() } }
+    }
     /// The edit being shown.
     public var recipe = EditRecipe() { didSet { view?.requestDraw() } }
     /// The crop, straighten, keystone and turns the view shows (`Geometry`): the shown edit's, or in the crop tool
@@ -799,7 +804,8 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
     ) {
         guard let image, let source else { return }
         let parameters = DevelopParameters(
-            recipe, asShot: asShot, headroom: headroom, isRAW: isRAW, stock: stock(for: recipe), camera: cameraProfile)
+            recipe, asShot: asShot, headroom: headroom, isRAW: isRAW, stock: stock(for: recipe), camera: cameraProfile,
+            slide: slideStock)
         // The loupe's tile is part of a larger frame: its grain is the frame's, where the tile sits in it, and its
         // density map the whole photo's.
         let frame = partOf.map { (origin: $0.origin, longEdge: max($0.frame.x, $0.frame.y)) }
@@ -844,7 +850,8 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
     private func maskShown(headroom: Double, size: SIMD2<Int>, commands: MTLCommandBuffer) -> PresentKernel.ShownMask? {
         guard let i = shownMask, recipe.masks.indices.contains(i) else { return nil }
         let parameters = DevelopParameters(
-            recipe, asShot: asShot, headroom: headroom, isRAW: isRAW, stock: stock(for: recipe), camera: cameraProfile)
+            recipe, asShot: asShot, headroom: headroom, isRAW: isRAW, stock: stock(for: recipe), camera: cameraProfile,
+            slide: slideStock)
         let whole = partOf?.whole ?? self
         // Over the picture shown, which went through the lens correction.
         guard let texture = whole.maskTexture(for: recipe, whiteBalance: parameters.whiteBalance, lensed: true, commands: commands) else { return nil }
@@ -1007,7 +1014,8 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
         d.storageMode = .private
         guard let target = gpu.device.makeTexture(descriptor: d) else { return nil }
         let parameters = DevelopParameters(
-            recipe, asShot: asShot, headroom: 1, isRAW: isRAW, stock: stock(for: recipe), camera: cameraProfile)
+            recipe, asShot: asShot, headroom: 1, isRAW: isRAW, stock: stock(for: recipe), camera: cameraProfile,
+            slide: slideStock)
         // The photo through the edit's chain before the develop (spots, detail, lens, depth), as the screen shows it.
         let source = developSource(for: recipe, commands: commands) ?? image
         developKernel.encode(
@@ -1046,7 +1054,8 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
         d.storageMode = .private
         guard let target = gpu.device.makeTexture(descriptor: d) else { return nil }
         let parameters = DevelopParameters(
-            recipe, asShot: asShot, headroom: 1, isRAW: isRAW, stock: stock(for: recipe), camera: cameraProfile)
+            recipe, asShot: asShot, headroom: 1, isRAW: isRAW, stock: stock(for: recipe), camera: cameraProfile,
+            slide: slideStock)
         developKernel.encode(
             into: commands, source: image, destination: target, parameters: parameters,
             region: parameters.needsLocalMap ? regionMap() : nil, haze: parameters.needsHazeMap ? hazeMap(parameters) : nil)

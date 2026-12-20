@@ -38,6 +38,9 @@ struct DevelopUniforms {
     float4 stock;         // a stock's curve: 1 when on, the toe in stops from grey, its width, the shoulder's strength
     float4 stockShoulder; // the stock's shoulder in stops from grey, its width; unused ×2
     float4 primaries[3];  // Primaries, after the white balance and the layers' whites, columns
+    float4 slide;         // a colour stock: the amount 0…1 (0 off), the exposure table's side, the response table's side
+    float4 slideLogH;     // where a layer response of 1 lands in the response table (xyz), a decade of log H (w)
+    float4 slideTone;     // the slide's grading: Blacks, Whites as a developed file's (−1…1); unused ×2
 };
 
 // The tone map's parameters at one pixel: the uniforms' own, moved by the mask layers there (`MaskMix`).
@@ -506,6 +509,44 @@ static float monoExposure(float3 c, constant float *table, float side) {
     return m * mix(mix(c00, c10, f.y), mix(c01, c11, f.y), f.z);
 }
 
+// MARK: A colour stock
+
+static float3 slideAt(constant float *table, int n, int x, int y, int z) {
+    const int e = (x + y * n + z * n * n) * 4;
+    return float3(table[e], table[e + 1], table[e + 2]);
+}
+
+// Trilinear blend of a table of `side`³ entries of four floats at `p`, in lattice units (`Slide.sample`; Tonalité's
+// `slide_sample`, shaders/develop/slide.wgsl).
+static float3 slideSample(constant float *table, float side, float3 p) {
+    const int n = int(side);
+    const int last = n - 1;
+    const float3 q = clamp(p, float3(0.0f), float3(side - 1.0f));
+    const int3 i0 = min(int3(floor(q)), int3(last));
+    const int3 i1 = min(i0 + 1, int3(last));
+    const float3 f = q - floor(q);
+    const float3 c00 = mix(slideAt(table, n, i0.x, i0.y, i0.z), slideAt(table, n, i1.x, i0.y, i0.z), f.x);
+    const float3 c10 = mix(slideAt(table, n, i0.x, i1.y, i0.z), slideAt(table, n, i1.x, i1.y, i0.z), f.x);
+    const float3 c01 = mix(slideAt(table, n, i0.x, i0.y, i1.z), slideAt(table, n, i1.x, i0.y, i1.z), f.x);
+    const float3 c11 = mix(slideAt(table, n, i0.x, i1.y, i1.z), slideAt(table, n, i1.x, i1.y, i1.z), f.x);
+    return mix(mix(c00, c10, f.y), mix(c01, c11, f.y), f.z);
+}
+
+// The slide's colour, linear Rec. 2020 on the display with the light table's white at 1, for the light `c` the film is
+// exposed to (`Slide.colour`; Tonalité's `slide_colour`): its layer responses from the exposure table (per unit of the
+// largest channel: light is linear), each layer's log H, the response table read there in log₂.
+static float3 slideColour(float3 c, constant float *exposures, constant float *responses, float4 slide, float4 logH) {
+    const float3 rgb = max(c, float3(0.0f));
+    const float m = max(max(rgb.r, rgb.g), rgb.b);
+    float3 q = float3(0.0f);
+    if (m > 1e-10f) {
+        q = m * slideSample(exposures, slide.y, clamp(rgb / m, float3(0.0f), float3(1.0f)) * (slide.y - 1.0f));
+    }
+    // Past either end of the table every curve is flat, which is what clamping to the domain gives.
+    const float3 t = logH.xyz + log2(max(q, float3(1e-30f))) * 0.30102999566398f * logH.w;
+    return exp2(slideSample(responses, slide.z, t * (slide.z - 1.0f)));
+}
+
 static float devSoftplus(float u) { return u > 0.0f ? u + log(1.0f + exp(-u)) : log(1.0f + exp(u)); }
 
 // A stock's curve (`StockCurve.print`; Tonalité's shaders/develop/stock.wgsl): through middle grey with slope 1, bent
@@ -664,7 +705,7 @@ static float3 maskUniformity(float3 c, thread const MaskMix &m) {
 static float3 develop(
     float3 input, float3 plain, constant DevelopUniforms &u, constant float *lut, constant float *monoTable, float detail, float4 model,
     float2 hazeModel, float3 air, int2 at, float around, thread const MaskMix &m, constant MaskUniforms &mu,
-    constant float *layerCurves)
+    constant float *layerCurves, constant float *slideExposures, constant float *slideResponses)
 {
     const bool raw = u.levels.w > 0.5f;
     // The mixer's bands at this pixel: the global ones and what the layers add (`MaskMix.shape`).
@@ -710,6 +751,8 @@ static float3 develop(
     }
     // A stock's curve: the shadows, grain and all, bent into its fog, the highlights over its shoulder.
     if (u.stock.x > 0.5f) { c = float3(stockPrint(c.r, u.stock, u.stockShoulder)); }
+    // The light a colour stock is exposed to: the colour as it stands here, before the neutral path.
+    const float3 scene = c;
     float e;
     if (raw) {
         c = gamutCompress(c);
@@ -732,6 +775,14 @@ static float3 develop(
     }
     c = toWhite(c, u.look.y);
     if (raw && u.film.x > 0.0f) { c = mix(c, film(before, u, shape, lut, layerCurves, m.curves), u.film.x); }
+    // A colour stock's chain in place of the neutral rendering, graded as a developed file (the knee at white), mixed
+    // in by its amount (`Develop.apply`).
+    if (u.slide.x > 0.0f) {
+        const float3 s = slideColour(scene, slideExposures, slideResponses, u.slide, u.slideLogH);
+        const ToneShape slideTone = ToneShape{u.toe, u.shoulder, float4(u.slideTone.x, u.slideTone.y, 1.0f, 0.0f)};
+        const float graded = curvesSample(lut, layerCurves, m.curves, displayCurve(s, slideTone));
+        c = mix(c, toneApply(s, graded, true), u.slide.x);
+    }
     c = saturate(maskContrast(c, m.contrast, u.shoulder.z), u.look.w + m.saturation);
     if (!mixerScene && mixerOn) { c = mixerOKLab(c, bands); }
     if (!raw && vibrance != 0.0f) { c = sceneLook(c, bands, false, vibrance); }
@@ -1008,6 +1059,8 @@ kernel void develop_image(
     constant float *layerCurves [[buffer(6)]],
     constant ProfileUniforms &profile [[buffer(7)]],
     constant float *profileTables [[buffer(8)]],
+    constant float *slideExposures [[buffer(9)]],
+    constant float *slideResponses [[buffer(10)]],
     uint2 gid [[thread_position_in_grid]])
 {
     if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) {
@@ -1082,7 +1135,8 @@ kernel void develop_image(
             }
         }
     }
-    float3 out = develop(input, source, u, lut, monoTable, detail, model, hazeModel, air, at, around, m, mu, layerCurves);
+    float3 out = develop(input, source, u, lut, monoTable, detail, model, hazeModel, air, at, around, m, mu, layerCurves,
+        slideExposures, slideResponses);
     if (look.size.y > 0.5f) { out = applyLook(out, look, lookTable); }
     dst.write(float4(out, 1.0f), gid);
 }

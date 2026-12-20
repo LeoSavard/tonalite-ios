@@ -368,6 +368,67 @@ public enum EvidenceCatalog {
         outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
         width: 64, imageReference: presence(profilePresenceRAW, width: 64, count: 4096))
 
+    /// A colour stock of formulas (Develop's `SlideStock`): no maker's film and no standard. Sensitivities a Gaussian
+    /// per layer; a response table 17 on a side whose slide darkens each channel along its own layer's log H, with
+    /// some of the other layers' density in it, as dyes have, and a base that isn't white.
+    public static let slideStock: SlideStock = {
+        let side = 17
+        let model = SlideModel(
+            id: "evidence-slide", name: "Evidence slide (not a product)",
+            sensitivity: [640.0, 545, 450].map { centre in
+                (0..<Spectral.samples).map { i in exp(-pow((380 + 10 * Double(i) - centre) / 35, 2)) }
+            },
+            iso: 100, offsets: [1.19, 1.2, 1.18], scale: Float(1 / 4.8), side: side)
+        func density(_ x: Double) -> Double { 0.1 + 3.2 / (1 + exp((x - 0.52) / 0.06)) }
+        var response: [Float] = []
+        for z in 0..<side { for y in 0..<side { for x in 0..<side {
+            let n = Double(side - 1)
+            let d = RGB(density(Double(x) / n), density(Double(y) / n), density(Double(z) / n))
+            let mixing = Matrix3(rows: RGB(1, 0.12, 0.03), RGB(0.1, 1, 0.15), RGB(0.05, 0.2, 1))
+            let seen: RGB = mixing * d
+            let l: RGB = seen * -log2(10.0) - RGB(repeating: 0.08)
+            response += [Float(l.x), Float(l.y), Float(l.z), 0]
+        } } }
+        return SlideStock(model: model, profile: SlideProfile(
+            offsets: [1.19, 1.2, 1.18], scale: Float(1 / 4.8), side: side, response: response))!
+    }()
+    /// Every control moved, the film the stock in daylight: the stock's chain in place of the neutral rendering,
+    /// graded by Blacks, Whites and the curve.
+    public static let slideRAW: DevelopParameters = {
+        var r = developRecipe
+        r.film = Film(amount: 100, stock: slideStock.id)
+        return DevelopParameters(r, asShot: WhitePoint.d50, headroom: 1, isRAW: true, slide: slideStock)
+    }()
+    public static let developSlide = EvidenceCase(
+        name: "develop.raw-slide",
+        count: 4096, seed: 0xDE7E_1080, inputScale: 8,
+        reference: { Develop.apply($0, slideRAW) },
+        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1)
+    /// Under tungsten, mixed at 60 with the neutral rendering, a stop up, on an HDR screen.
+    public static let slideTungstenRAW: DevelopParameters = {
+        var r = developRecipe
+        r.exposure = 1
+        r.film = Film(amount: 60, halation: 40, stock: slideStock.id, light: "tungsten")
+        return DevelopParameters(r, asShot: WhitePoint.d50, headroom: 4, isRAW: true, slide: slideStock)
+    }()
+    public static let developSlideTungsten = EvidenceCase(
+        name: "develop.raw-hdr-slide-tungsten",
+        count: 4096, seed: 0xDE7E_1081, inputScale: 8,
+        reference: { Develop.apply($0, slideTungstenRAW) },
+        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1)
+    /// The white balance's light (a black body at 3,800 K), the tones at their defaults: the slide as it comes.
+    public static let slideWhiteBalanceRAW: DevelopParameters = {
+        var r = EditRecipe()
+        r.whiteBalance = WhiteBalance(temperature: 3800, tint: 0)
+        r.film = Film(amount: 100, stock: slideStock.id, light: "white-balance")
+        return DevelopParameters(r, asShot: WhitePoint.d50, headroom: 1, isRAW: true, slide: slideStock)
+    }()
+    public static let developSlideWhiteBalance = EvidenceCase(
+        name: "develop.raw-slide-white-balance",
+        count: 4096, seed: 0xDE7E_1082, inputScale: 4,
+        reference: { Develop.apply($0, slideWhiteBalanceRAW) },
+        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1)
+
     /// Sharpening and noise (Detail.metal, DetailKernel): a lit scene with the noise of a camera on it, denoised,
     /// sharpened, and both, against DetailFilter, each measuring the noise on the same picture. 128 × 128, one tile.
     public static let detailDenoise = EvidenceCase(
@@ -1382,6 +1443,7 @@ public enum EvidenceCatalog {
         skyEdge, skyEdgeWide, developFilm, developMono, developMonoDeveloped, developStock, developStockMask, developAdjacency,
         developAdjacencyWide, developHalation, developHalationWide, developFilmGrain,
         developProfile, developProfileValues, developProfileNegative, developProfilePresence,
+        developSlide, developSlideTungsten, developSlideWhiteBalance,
         detailDenoise, detailSharpen, detailBoth, lensRemap, lensDefringe, retouch, masks, masksEdge, masksModel, masksDepth, masksSkin, masksLens,
         masksTone, masksToneFile, depthWhole, depthTile, depthFocus, focusEnergy, focusPooled,
     ]
