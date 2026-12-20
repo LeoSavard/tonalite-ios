@@ -76,7 +76,9 @@ the code is held to "Specifications and standards only" by the citations above, 
 For files that aren't DNG, the black level, white level and colour matrices come from a per-camera table the phone
 carries, made from the owner's own Lightroom DNGs (DNG 1.7.1 tags), never from LibRaw's or another program's tables.
 A value the raw file itself holds (a NEF's black level and as-shot white balance) wins over the table. A camera
-without an entry stays on Apple's decode.
+without an entry stays on Apple's decode. Only the calibration numbers are taken (matrices, illuminants,
+levels): the "Adobe Standard" profile tables in those DNGs (hue/saturation map, look table, tone curve; Adobe's
+copyright) stay out of the app (the owner, 2026-12-20).
 
 ## The oracle
 
