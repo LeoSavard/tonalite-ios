@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+# Inside the oracle container: for each file in /samples, write to /dumps/<name>/ what LibRaw's sample programs show
+# of it: identify.txt (raw-identify -v), mosaic.pgm (unprocessed_raw: the raw values, unscaled, 16-bit) and
+# version.txt. Only program outputs; nothing of LibRaw's source is in this image.
+set -euo pipefail
+dpkg-query -W -f='libraw-bin ${Version}\n' libraw-bin > /dumps/VERSION
+for f in /samples/*; do
+  [[ -f "$f" ]] || continue
+  name="$(basename "$f")"; out="/dumps/$name"
+  [[ -f "$out/identify.txt" && "$out/identify.txt" -nt "$f" ]] && continue
+  mkdir -p "$out"; cp "$f" /tmp/in; cd /tmp
+  raw-identify -v /tmp/in > "$out/identify.txt" 2>&1 || true
+  unprocessed_raw /tmp/in > "$out/unprocessed.log" 2>&1 || true
+  mv -f /tmp/in.pgm "$out/mosaic.pgm" 2>/dev/null || true
+  cp /dumps/VERSION "$out/version.txt"; rm -f /tmp/in*
+  echo "dumped $name"
+done
