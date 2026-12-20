@@ -29,6 +29,129 @@ What `dev/regress` runs, in order:
 | The fuzz's soak | The timeline's fuzz for longer: 12 seeds from 20261218, 400 changes each, once from an empty timeline and once from a crowded one (`TONALITE_REGRESS_SOAK="<first seed> <changes> <seeds>"`). | `Tests/FuzzTests` |
 | The memory check | On a Mac with Xcode, alone in its process. | `Tests/RenderTests/CompositionStressTests.swift`, `CompositionMemory` |
 
+### Against the server's own code
+
+Where the server's implementation of a step is validated, the phone's is held to it by number (the owner,
+2026-12-19: "you can build against it as a reference and validate using delta E as a measure of correctness"). The
+server's own Rust runs on fixed inputs and writes what it gives as vectors; a Swift test runs the phone's code on the
+same inputs and measures the difference in ΔE2000, sample by sample.
+
+| Part | Where |
+|---|---|
+| The harness: a small Rust program linked to tonality-editor's crates, one module a case | `dev/reference/` (`src/main.rs`, `src/common.rs`, `src/camera_profile.rs`, `src/dng.rs`, `src/slide.rs`; the `gpu` feature links `tonality-engine`) |
+| The server's commit the vectors are made from | `dev/reference/server-commit` |
+| The script: checks that commit out under `~/.cache/tonality-ref` (never another checkout), builds the harness, writes the vectors | `dev/reference-vectors` |
+| The vectors kept in the repository: made of formulas alone, nothing of anyone's | `Packages/TonaliteKit/Tests/DevelopTests/Fixtures/reference/<case>-<name>.json` |
+| What the Swift tests share: finding a case's files, reading one, ΔE2000 over a set of colours (max, mean, 99th percentile, the worst sample) | `Tests/DevelopTests/ReferenceVectors.swift` |
+| A case's test | `Tests/DevelopTests/CameraProfileTests.swift` (`CameraProfileReferenceTests`), `Tests/DevelopTests/SlideTests.swift` (`SlideReferenceTests`) |
+
+```sh
+dev/reference-vectors                      # writes the kept vectors again; `git diff` then shows what changed
+dev/test -only-testing:DevelopTests/CameraProfileReferenceTests
+```
+
+Needs Rust (`cargo`) and the network once, for the server's commit and the harness's crates; the tests need neither,
+on a Mac or on Linux: they read the JSON. Every vectors file says its case, its name and the server's commit. To move
+to a newer server, put its commit in `dev/reference/server-commit` and run the script: the difference in the vectors
+is what the server changed, and the tests say whether the phone still agrees.
+
+**Vectors that can't be kept here.** A camera maker's or Adobe's profile is theirs: it is read at test time and its
+vectors go outside the repository, into `TONALITE_REFERENCE_DIR` (default `~/.cache/tonalite-ios-reference`). The
+tests read that directory too when the variable names it (`dev/test` passes it on):
+
+```sh
+dev/reference-vectors camera-profile --file <a DNG with its profile, or a .dcp> --name <name> --grid dense
+TONALITE_REFERENCE_DIR=~/.cache/tonalite-ios-reference dev/test -only-testing:DevelopTests/CameraProfileReferenceTests
+```
+
+**The camera profile** (`camera-profile`; docs/DESIGN.md, "The camera profile"). Inputs: camera RGB over the cube,
+ProPhoto colours round the hue wheel at several saturations and values, colours past ProPhoto's edge, neutrals; under seven edits (as shot, at each
+calibration's temperature, between them with a tint, past the warmer one, and as shot at +1.5 and −2 EV, which move
+where the LookTable is read). The harness packs each edit as the server does (`pack`), runs the pass (`dcp::apply`
+inside what `client/profile.wgsl` does around it, on the CPU, as the server's own test of that shader does) and the
+develop's first steps, and writes the scene colour in linear Rec. 2020. The Swift test takes the same camera RGB
+through `CameraColor.proxyMatrix` (the phone's working image), `CameraProfileSource.rendering` and
+`CameraProfilePass`, and compares; then again after the whole develop. The limit is 0.005 ΔE2000 for every sample (the
+aim was 0.5): both sides compute the same formulas, the server in single precision. It also checks that without the
+pass the phone is more than 2 ΔE from the vectors, so the vectors do exercise the tables.
+
+| Vectors | Samples × edits | Scene ΔE2000, max / mean | Developed, max |
+|---|---|---|---|
+| `synthetic` (kept): a camera and a profile of formulas, two forward matrices, two HueSatMaps 12 × 6 × 1, a LookTable 6 × 4 × 3 | 346 × 7 | 0.00002 / 0.000002 | 0.00001 |
+| The owner's Nikon D5 DNG, Adobe Standard (not kept): HueSatMaps 90 × 30 × 1 at 2856 and 6504 K, LookTable 36 × 8 × 16 | 2,562 × 7 | 0.00003 / 0.000003 | 0.00002 |
+| Adobe's Nikon D5 Camera Standard `.dcp` (not kept): no HueSatMap, a LookTable 90 × 16 × 16 spaced as sRGB encodes | 2,562 × 7 | 0.00007 / 0.000004 | 0.00003 |
+
+No sample sits on ProPhoto's own edge (a channel at exactly zero). The pass leaves a colour with a negative channel
+untouched, so on the edge rounding decides whether the tables apply: with samples at saturation 1 the `.dcp`'s
+vectors differed from the phone by up to 48 ΔE on 92 samples, every one of them within 10⁻⁶ of the edge and the two
+sides a rounding apart on which side. The grid now stops at saturation 0.98 and has samples well past the edge
+instead; the step at the edge is the server's rendering, and the phone's with it (docs/PEER.md, P-20).
+
+The Metal kernel is held to the Swift reference in turn, by evidence (docs/CI.md): `develop.raw-camera-profile`,
+`…-value-map`, `…-negative` and `develop.camera-profile-texture-clarity-64x64`, max ΔE2000 0.006 on the Mac that made
+them.
+
+**The colour film stocks** (`slide`; docs/DESIGN.md, "Colour film stocks"). The phone renders a stock from what
+the server sends: its model (`SlideModel`) and its profile (`SlideProfile`, the response table). The harness makes both
+with the server's own code (`Slide::model`, `Slide::profile_sized`), the layers' exposures for each edit's light with
+`SlideModel::exposure_lut` under `spectral::light`, as `pack_with` does, and runs the per-pixel step,
+`slide_colour` in `shaders/develop/slide.wgsl`, written out on the CPU in double precision (no Rust function computes
+it). Each vectors file holds the model, the profile as its route's bytes (base64), the scene colours and, for each of
+six edits (daylight at −2, 0 and +2 EV, tungsten, the white balance's light at 3200 K and at 7500 K + 1 EV), the slide
+in linear Rec. 2020. The Swift test builds its own exposure table from the model, reads the profile from the bytes and
+renders every sample (`Slide.colour`), then again through the whole develop with every tone at its default. Limit
+0.005 ΔE2000 for every sample; it also checks that tungsten moves the slide by more than 2 ΔE on average.
+
+Since the harness's CPU copy of the shader is the harness's own, the script also builds it with its `gpu` feature
+(`tonality-engine`, wgpu: Metal on the Mac) and renders each edit through the server's real develop pass (`--gpu`):
+the edit packed by `pack_with` with the model provided, one pixel a sample whose camera RGB puts the sample's light at
+the stage, every tone at its default, Rec. 2020 out, so what comes out is the slide. Each edit then also holds `gpu`
+(that output) and `gpuScene` (the light the stage saw, from the half-precision texture), and the Swift test holds the
+phone to the shader itself, limit 0.1: the pass writes RGBA16F, whose rounding alone is worth up to about 0.065 on the
+brighter greys. `TONALITE_REFERENCE_GPU=0` builds without it (no GPU; the vectors then lack `gpu`, and that test skips
+them).
+
+A profile is measured through two licensed standards (ISO 5-3's Status A, ISO 7589's sensitometric daylight) that
+neither repository carries. The kept vectors use the server's stand-ins for them (`slide::stand_in_standards`: narrow
+bands and D55, no standard) on stocks of formulas: the server's `synthetic-colour-stock.json` and two made in
+`slide.rs` (`slow`: ISO 50, contrasty; `fast`: ISO 400, soft), so the step is tested on any model and profile. A real
+stock's model and profile, from a server that has the standards, are vectors that can't be kept here:
+
+```sh
+curl -H "Authorization: Bearer $TOKEN" $SERVER/api/device/library/stocks/<id> > stock.json         # read-only
+curl -H "Authorization: Bearer $TOKEN" $SERVER/api/device/library/stocks/<id>/profile > profile.bin
+dev/reference-vectors slide --model stock.json --profile profile.bin --name <id>
+dev/reference-vectors slide --stock synthetic --side 65 --name synthetic-full    # the server's full table size
+TONALITE_REFERENCE_DIR=~/.cache/tonalite-ios-reference dev/test -only-testing:DevelopTests/SlideReferenceTests
+```
+
+| Vectors | Samples × edits | ΔE2000 max / mean, the CPU's copy | The server's GPU pass |
+|---|---|---|---|
+| `slide-synthetic` (kept): the server's synthetic stock, a profile 17³ | 284 × 6 | 0.000011 / 0.000001 | 0.061 / 0.008 |
+| `slide-slow` (kept): ISO 50, contrasty, a profile 9³ | 284 × 6 | 0.000023 / 0.000002 | 0.062 / 0.008 |
+| `slide-fast` (kept): ISO 400, soft, a profile 12³ | 284 × 6 | 0.000015 / 0.000001 | 0.064 / 0.009 |
+| `synthetic-full` (not kept, 8 MB): the server's synthetic stock, a profile 65³ as the server makes it | 284 × 6 | 0.000011 / 0.000001 | 0.064 / 0.009 |
+
+No real stock has been tested: the owner's server listed none in colour on 2026-12-19. The step has no edge to avoid
+(every branch meets the next continuously), so the grid covers black, a grey ramp from −12 to +6 stops, a hue wheel
+at four saturations and four levels, and colours with negative channels. The Metal kernel is held to the Swift in turn
+by evidence: `develop.raw-slide`, `develop.raw-hdr-slide-tungsten`, `develop.raw-slide-white-balance`, max ΔE2000
+0.005 on the Mac that made them.
+
+**Adding a case**:
+
+1. `dev/reference/src/<case>.rs` with `pub fn run(args: &[String]) -> Result<(String, serde_json::Value), String>`:
+   the vectors' name and body. Call the server's functions; emulate nothing that can be called. `common.rs` has the
+   arguments' reading, the short writing of numbers and HSV to RGB. Add the server's crate to `Cargo.toml` if it
+   isn't `tonality-color` (one that builds LibRaw needs `jpeglib.h`; `src/dng.rs` reads a DNG's tags itself for that
+   reason).
+2. A line in `main.rs`'s `match`, and in `dev/reference-vectors` where the kept vectors are written.
+3. A Swift test that reads the files with `ReferenceVectors.files(case:)`, decodes its own shape, and checks
+   `ReferenceVectors.Difference` against a limit; say in the test why the limit is what it is, and explain any sample
+   above it rather than raising it.
+4. Keep the vectors small (hundreds of samples, numbers written short) and made of formulas; anything from a file
+   that isn't ours goes to `TONALITE_REFERENCE_DIR`.
+
 ### The fuzz of the timeline
 
 `Sources/TimelineFuzz` is the timeline's page without its screen: every change a person can make to a timeline is a

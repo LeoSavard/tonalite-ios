@@ -114,13 +114,39 @@ private let serversEdit = """
     let back = ServerEdit(r, over: e)
     #expect(back.stock == "hp5-plus" && back.tree["monochrome"]?["developer"] == .string("acutance"))
     #expect(try ServerEdit.decoded(back.json()).recipe == r)
-    // A film type is no stock, and a colour stock is beyond the phone whatever files it has.
+    // A film type is no stock; a colour stock is missing until its model is read, whatever files the phone has.
     r.monochrome?.film = "orthochromatic"
     #expect(ServerEdit(r, over: e).stock == nil && ServerEdit(r, over: e).missing(stocks: []).isEmpty)
     let colour = try ServerEdit.decoded(Data(#"{"processVersion":12,"film":{"amount":100,"stock":"a-slide"}}"#.utf8))
     #expect(colour.stock == nil && colour.missing(stocks: ["a-slide"]) == ["Film stock"])
-    // Kept through the phone's write, which doesn't know the field.
+    // Kept through the phone's write.
     #expect(ServerEdit(colour.recipe, over: colour).tree["film"]?["stock"] == .string("a-slide"))
+}
+
+/// A colour stock (`film.stock`) and its light go both ways, and hold the edit back only until the phone has the
+/// stock's model and profile, or the server said it renders none (`missing(slides:)`): never on a developed file nor
+/// under black and white, where the server renders without it too.
+@Test func aColourStockGoesBothWays() throws {
+    let e = try ServerEdit.decoded(Data(#"{"processVersion":12,"film":{"amount":70,"interlayer":45,"stock":"a-slide","light":"tungsten"}}"#.utf8))
+    #expect(e.recipe.film == Film(amount: 70, interlayer: 45, stock: "a-slide", light: "tungsten"))
+    #expect(e.colourStockID == "a-slide" && e.stock == nil)
+    #expect(e.missing == ["Film stock"])
+    #expect(e.missing(slides: ["a-slide"]).isEmpty)
+    #expect(e.missing(slides: ["another"]) == ["Film stock"])
+    #expect(e.missing(raw: false).isEmpty, "a developed file renders no stock, on the server either")
+    var r = e.recipe
+    #expect(ServerEdit(r, over: e) == e || ServerEdit(r, over: e).tree["film"] == e.tree["film"])
+    r.film?.light = "daylight"
+    r.film?.stock = ""
+    let plain = ServerEdit(r, over: e).tree["film"]
+    #expect(plain?["light"] == nil && plain?["stock"] == nil, "the defaults are left out, as the server writes them")
+    #expect(try ServerEdit.decoded(ServerEdit(r, over: e).json()).recipe == r)
+    // Edit without: the stock goes, the film's amount stays, in the tree and the recipe.
+    let without = e.without(["Film stock"])
+    #expect(without.tree["film"]?["stock"] == nil && without.tree["film"]?["amount"] == .number(70) && without.missing.isEmpty)
+    #expect(ServerEdit.recipe(e.recipe, without: ["Film stock"]).film?.stock == "")
+    let mono = try ServerEdit.decoded(Data(#"{"processVersion":12,"film":{"amount":70,"stock":"a-slide"},"monochrome":{"film":"panchromatic","filter":"none"}}"#.utf8))
+    #expect(mono.missing.isEmpty, "black and white takes its place")
 }
 
 /// Primaries both ways (the web's Mixer, "Primaries"); all six at 0 leaves them out, as the web does.
@@ -457,4 +483,33 @@ private let serversEdit = """
     // The brush layer stays; the sky goes; the colour range stays, no longer kept to skin.
     let saved = ServerEdit(ServerEdit.recipe(edit.recipe, without: ["Masks from models"]), over: edit.without(["Masks from models"]))
     #expect(saved.recipe.masks.map(\.mask) == ["brush", "color"] && saved.recipe.masks[1].color?.within == nil)
+}
+
+/// The camera profile goes both ways by its name (the server's `cameraProfile: "file"`), and holds the edit back
+/// only where the phone hasn't the photo's profile (`missing(cameraProfile:)`).
+@Test func theCameraProfileGoesBothWaysAndIsMissingWithoutTheProfile() throws {
+    let edit = try JSONDecoder().decode(ServerEdit.self, from: Data(#"{"processVersion": 12, "cameraProfile": "file", "exposure": {"ev": 0.5}}"#.utf8))
+    #expect(edit.recipe.cameraProfile == EditRecipe.fileProfile)
+    // Written back as it was; taken out, it is left out, as the server writes an edit without one.
+    var recipe = edit.recipe
+    #expect(ServerEdit(recipe, over: edit).tree["cameraProfile"] == .string("file"))
+    #expect(ServerEdit(recipe).tree["cameraProfile"] == .string("file"))
+    recipe.cameraProfile = nil
+    #expect(ServerEdit(recipe, over: edit).tree["cameraProfile"] == nil)
+    #expect(ServerEdit(EditRecipe()).tree["cameraProfile"] == nil)
+    // Held back without the photo's profile, on a RAW; a developed file renders without one, as the server's does.
+    #expect(edit.missing(raw: true) == ["Camera profile"])
+    #expect(edit.missing(raw: true, cameraProfile: true).isEmpty)
+    #expect(edit.missing(raw: false).isEmpty)
+    // "Edit without" takes it out of both forms.
+    let without = ServerEdit(ServerEdit.recipe(edit.recipe, without: ["Camera profile"]), over: edit.without(["Camera profile"]))
+    #expect(without.tree["cameraProfile"] == nil && without.missing(raw: true).isEmpty)
+    // A profile the phone doesn't know (not the file's, or not a name) stays in the server's form and stays missing,
+    // whatever the phone has.
+    for other in [#""adobe-standard""#, #"{"name": "Camera Standard"}"#] {
+        let unknown = try JSONDecoder().decode(ServerEdit.self, from: Data(#"{"processVersion": 12, "cameraProfile": \#(other)}"#.utf8))
+        #expect(unknown.missing(raw: true, cameraProfile: true) == ["Camera profile"])
+        #expect(unknown.missing(raw: false, cameraProfile: true) == ["Camera profile"])
+        #expect(ServerEdit(unknown.recipe, over: unknown).tree["cameraProfile"] == unknown.tree["cameraProfile"])
+    }
 }

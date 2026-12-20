@@ -38,6 +38,9 @@ struct DevelopUniforms {
     float4 stock;         // a stock's curve: 1 when on, the toe in stops from grey, its width, the shoulder's strength
     float4 stockShoulder; // the stock's shoulder in stops from grey, its width; unused ×2
     float4 primaries[3];  // Primaries, after the white balance and the layers' whites, columns
+    float4 slide;         // a colour stock: the amount 0…1 (0 off), the exposure table's side, the response table's side
+    float4 slideLogH;     // where a layer response of 1 lands in the response table (xyz), a decade of log H (w)
+    float4 slideTone;     // the slide's grading: Blacks, Whites as a developed file's (−1…1); unused ×2
 };
 
 // The tone map's parameters at one pixel: the uniforms' own, moved by the mask layers there (`MaskMix`).
@@ -506,6 +509,44 @@ static float monoExposure(float3 c, constant float *table, float side) {
     return m * mix(mix(c00, c10, f.y), mix(c01, c11, f.y), f.z);
 }
 
+// MARK: A colour stock
+
+static float3 slideAt(constant float *table, int n, int x, int y, int z) {
+    const int e = (x + y * n + z * n * n) * 4;
+    return float3(table[e], table[e + 1], table[e + 2]);
+}
+
+// Trilinear blend of a table of `side`³ entries of four floats at `p`, in lattice units (`Slide.sample`; Tonalité's
+// `slide_sample`, shaders/develop/slide.wgsl).
+static float3 slideSample(constant float *table, float side, float3 p) {
+    const int n = int(side);
+    const int last = n - 1;
+    const float3 q = clamp(p, float3(0.0f), float3(side - 1.0f));
+    const int3 i0 = min(int3(floor(q)), int3(last));
+    const int3 i1 = min(i0 + 1, int3(last));
+    const float3 f = q - floor(q);
+    const float3 c00 = mix(slideAt(table, n, i0.x, i0.y, i0.z), slideAt(table, n, i1.x, i0.y, i0.z), f.x);
+    const float3 c10 = mix(slideAt(table, n, i0.x, i1.y, i0.z), slideAt(table, n, i1.x, i1.y, i0.z), f.x);
+    const float3 c01 = mix(slideAt(table, n, i0.x, i0.y, i1.z), slideAt(table, n, i1.x, i0.y, i1.z), f.x);
+    const float3 c11 = mix(slideAt(table, n, i0.x, i1.y, i1.z), slideAt(table, n, i1.x, i1.y, i1.z), f.x);
+    return mix(mix(c00, c10, f.y), mix(c01, c11, f.y), f.z);
+}
+
+// The slide's colour, linear Rec. 2020 on the display with the light table's white at 1, for the light `c` the film is
+// exposed to (`Slide.colour`; Tonalité's `slide_colour`): its layer responses from the exposure table (per unit of the
+// largest channel: light is linear), each layer's log H, the response table read there in log₂.
+static float3 slideColour(float3 c, constant float *exposures, constant float *responses, float4 slide, float4 logH) {
+    const float3 rgb = max(c, float3(0.0f));
+    const float m = max(max(rgb.r, rgb.g), rgb.b);
+    float3 q = float3(0.0f);
+    if (m > 1e-10f) {
+        q = m * slideSample(exposures, slide.y, clamp(rgb / m, float3(0.0f), float3(1.0f)) * (slide.y - 1.0f));
+    }
+    // Past either end of the table every curve is flat, which is what clamping to the domain gives.
+    const float3 t = logH.xyz + log2(max(q, float3(1e-30f))) * 0.30102999566398f * logH.w;
+    return exp2(slideSample(responses, slide.z, t * (slide.z - 1.0f)));
+}
+
 static float devSoftplus(float u) { return u > 0.0f ? u + log(1.0f + exp(-u)) : log(1.0f + exp(u)); }
 
 // A stock's curve (`StockCurve.print`; Tonalité's shaders/develop/stock.wgsl): through middle grey with slope 1, bent
@@ -659,10 +700,12 @@ static float3 maskUniformity(float3 c, thread const MaskMix &m) {
     return fromOKLab(lab);
 }
 
+// `input`: the pixel the develop renders, through the camera profile's pass where there is one; `plain`: the pixel as
+// decoded, which the maps are read against.
 static float3 develop(
-    float3 input, constant DevelopUniforms &u, constant float *lut, constant float *monoTable, float detail, float4 model,
+    float3 input, float3 plain, constant DevelopUniforms &u, constant float *lut, constant float *monoTable, float detail, float4 model,
     float2 hazeModel, float3 air, int2 at, float around, thread const MaskMix &m, constant MaskUniforms &mu,
-    constant float *layerCurves)
+    constant float *layerCurves, constant float *slideExposures, constant float *slideResponses)
 {
     const bool raw = u.levels.w > 0.5f;
     // The mixer's bands at this pixel: the global ones and what the layers add (`MaskMix.shape`).
@@ -680,9 +723,9 @@ static float3 develop(
     // Texture and Clarity, on the scene's light: a gain from the source's own detail, so exposure and white balance
     // don't move the bands. Then Dehaze: the airlight scaled into this pixel's exposure, the transmission at this
     // pixel's own luminance.
-    if (u.local.z > 0.5f && u.region.w > 0.5f) { c = localContrast(c, input, model, u.local); }
+    if (u.local.z > 0.5f && u.region.w > 0.5f) { c = localContrast(c, plain, model, u.local); }
     if (u.local.w != 0.0f && u.haze.x > 0.5f) {
-        const float t = clamp(hazeModel.x * mapGuide(input) + hazeModel.y, 0.0f, 1.0f);
+        const float t = clamp(hazeModel.x * mapGuide(plain) + hazeModel.y, 0.0f, 1.0f);
         c = hazeApply(c, air * gain, t, u.local.w);
     }
     c = lightApply(c, u.light, u.region.x, detail);
@@ -708,6 +751,8 @@ static float3 develop(
     }
     // A stock's curve: the shadows, grain and all, bent into its fog, the highlights over its shoulder.
     if (u.stock.x > 0.5f) { c = float3(stockPrint(c.r, u.stock, u.stockShoulder)); }
+    // The light a colour stock is exposed to: the colour as it stands here, before the neutral path.
+    const float3 scene = c;
     float e;
     if (raw) {
         c = gamutCompress(c);
@@ -730,6 +775,14 @@ static float3 develop(
     }
     c = toWhite(c, u.look.y);
     if (raw && u.film.x > 0.0f) { c = mix(c, film(before, u, shape, lut, layerCurves, m.curves), u.film.x); }
+    // A colour stock's chain in place of the neutral rendering, graded as a developed file (the knee at white), mixed
+    // in by its amount (`Develop.apply`).
+    if (u.slide.x > 0.0f) {
+        const float3 s = slideColour(scene, slideExposures, slideResponses, u.slide, u.slideLogH);
+        const ToneShape slideTone = ToneShape{u.toe, u.shoulder, float4(u.slideTone.x, u.slideTone.y, 1.0f, 0.0f)};
+        const float graded = curvesSample(lut, layerCurves, m.curves, displayCurve(s, slideTone));
+        c = mix(c, toneApply(s, graded, true), u.slide.x);
+    }
     c = saturate(maskContrast(c, m.contrast, u.shoulder.z), u.look.w + m.saturation);
     if (!mixerScene && mixerOn) { c = mixerOKLab(c, bands); }
     if (!raw && vibrance != 0.0f) { c = sceneLook(c, bands, false, vibrance); }
@@ -888,6 +941,106 @@ static float3 applyLook(float3 c, constant LookUniforms &l, texture3d<float, acc
     return fromLut * lookDecode(mix(e, graded, amount), gamma24) + (1.0f - amount) * held;
 }
 
+// MARK: The camera profile (before everything else)
+
+// The camera profile's pass (`CameraProfilePass`; tonality-editor, shaders/client/profile.wgsl), its uniforms
+// (`ProfileUniforms`). The tables are one buffer of floats, the HueSatMap's then the LookTable's, each three floats an
+// entry (hue shift in degrees, saturation scale, value scale), value slowest, then hue, saturation fastest.
+struct ProfileUniforms {
+    float4 toProPhoto[3];   // the working image → linear ProPhoto RGB, white-balanced, columns
+    float4 fromProPhoto[3]; // and back, columns
+    float4 hueSat;          // the HueSatMap's divisions: hue, saturation, value; w: 1 with one
+    float4 look;            // the LookTable's, the same
+    float4 flags;           // the LookTable's exposure; 1 when the HueSatMap's values are spaced as sRGB encodes, the
+                            // same for the LookTable; where the LookTable starts in the tables, in floats
+};
+
+static float3 profileEntry(constant float *tables, uint start, int3 d, int hi, int si, int vi) {
+    const uint o = start + uint(((vi * d.x + hi % d.x) * d.y + si) * 3);
+    return float3(tables[o], tables[o + 1], tables[o + 2]);
+}
+
+// One table on a linear ProPhoto colour (`HSVTable.apply`; `apply_table` in profile.wgsl): its hue (0…6), saturation
+// and value looked up with interpolation, hue wrapping round, then shifted and scaled. A colour with a negative
+// channel passes untouched.
+static float3 profileTable(float3 rgb, constant float *tables, uint start, float4 dims, bool srgb) {
+    const float mx = max(rgb.r, max(rgb.g, rgb.b));
+    const float mn = min(rgb.r, min(rgb.g, rgb.b));
+    if (mx <= 0.0f || mn < 0.0f) { return rgb; }
+    const float delta = mx - mn;
+    const float s = delta / mx;
+    float h = 0.0f;
+    if (delta > 0.0f) {
+        if (rgb.r == mx) {
+            h = (rgb.g - rgb.b) / delta;
+        } else if (rgb.g == mx) {
+            h = 2.0f + (rgb.b - rgb.r) / delta;
+        } else {
+            h = 4.0f + (rgb.r - rgb.g) / delta;
+        }
+    }
+    if (h < 0.0f) { h += 6.0f; }
+    const int3 d = int3(dims.xyz);
+    const float hf = h * float(d.x) / 6.0f;
+    const float sf = s * float(d.y - 1);
+    const float top = min(mx, 1.0f);
+    const float vv = srgb ? (top <= 0.0031308f ? 12.92f * top : 1.055f * pow(top, 1.0f / 2.4f) - 0.055f) : top;
+    const float vf = vv * float(max(d.z, 1) - 1);
+    const int h0 = int(floor(hf));
+    const int s0 = min(int(floor(sf)), d.y - 2);
+    const int v0 = min(int(floor(vf)), max(d.z - 2, 0));
+    const float th = hf - float(h0), ts = sf - float(s0);
+    const float tv = d.z > 1 ? vf - float(v0) : 0.0f;
+    float3 acc = float3(0.0f);
+    for (int dv = 0; dv < 2; dv++) {
+        const float wv = dv == 1 ? tv : 1.0f - tv;
+        if (wv == 0.0f || (d.z == 1 && dv == 1)) { continue; }
+        const int vi = min(v0 + dv, d.z - 1);
+        acc += wv * mix(
+            mix(profileEntry(tables, start, d, h0, s0, vi), profileEntry(tables, start, d, h0, s0 + 1, vi), ts),
+            mix(profileEntry(tables, start, d, h0 + 1, s0, vi), profileEntry(tables, start, d, h0 + 1, s0 + 1, vi), ts),
+            th);
+    }
+    float h2 = fmod(h + acc.x * 6.0f / 360.0f, 6.0f);
+    if (h2 < 0.0f) { h2 += 6.0f; }
+    // A hue a hair below zero rounds to a whole turn: it is zero.
+    if (h2 >= 6.0f) { h2 -= 6.0f; }
+    const float s2 = clamp(s * acc.y, 0.0f, 1.0f);
+    const float v2 = mx * acc.z;
+    // Back from HSV.
+    const float i = floor(h2);
+    const float f = h2 - i;
+    const float p = v2 * (1.0f - s2), q = v2 * (1.0f - s2 * f), t = v2 * (1.0f - s2 * (1.0f - f));
+    switch (int(i)) {
+        case 0: return float3(v2, t, p);
+        case 1: return float3(q, v2, p);
+        case 2: return float3(p, v2, t);
+        case 3: return float3(p, q, v2);
+        case 4: return float3(t, p, v2);
+        default: return float3(v2, p, q);
+    }
+}
+
+// One pixel of the working image through the pass (`CameraProfilePass.apply`): the HueSatMap, then the LookTable at
+// the exposure the profile is meant for, in ProPhoto.
+static float3 profilePass(float3 c, constant ProfileUniforms &u, constant float *tables) {
+    float3 pp = mat(u.toProPhoto) * c;
+    if (u.hueSat.w > 0.5f) { pp = profileTable(pp, tables, 0, u.hueSat, u.flags.y > 0.5f); }
+    if (u.look.w > 0.5f) {
+        const float e = max(u.flags.x, 1e-6f);
+        pp = profileTable(pp * e, tables, uint(u.flags.w), u.look, u.flags.z > 0.5f) / e;
+    }
+    return mat(u.fromProPhoto) * pp;
+}
+
+// A film negative, inverted (`Develop.invert`; the web's negative.wgsl): `negative` is the base and 1/γ, all zero
+// for a positive.
+static float3 negativeInvert(float3 c, float4 negative) {
+    if (negative.w <= 0.0f) { return c; }
+    const float3 b = negative.xyz;
+    return max(pow(b / max(c, b * 1e-6f), float3(negative.w)) - 1.0f, 0.0f) * 0.0018f;
+}
+
 kernel void develop_image(
     texture2d<float, access::read> src [[texture(0)]],
     texture2d<float, access::write> dst [[texture(1)]],
@@ -904,17 +1057,23 @@ kernel void develop_image(
     texture3d<float, access::read> lookTable [[texture(7)]],
     constant LookUniforms &look [[buffer(5)]],
     constant float *layerCurves [[buffer(6)]],
+    constant ProfileUniforms &profile [[buffer(7)]],
+    constant float *profileTables [[buffer(8)]],
+    constant float *slideExposures [[buffer(9)]],
+    constant float *slideResponses [[buffer(10)]],
     uint2 gid [[thread_position_in_grid]])
 {
     if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) {
         return;
     }
-    // A film negative is inverted before anything else (`Develop.invert`; the web's negative.wgsl), as the web's
-    // develop reads its source.
-    float3 source = src.read(gid).rgb;
-    if (u.negative.w > 0.0f) {
-        const float3 b = u.negative.xyz;
-        source = max(pow(b / max(source, b * 1e-6f), float3(u.negative.w)) - 1.0f, 0.0f) * 0.0018f;
+    // The camera profile's pass first, on the image as decoded (the server's order: the pass, then the develop). A
+    // film negative is inverted before anything else of the develop, as the web's develop reads its source. The maps
+    // are of the image as decoded: `source` is what they are read against, `input` what the develop renders.
+    const float3 decoded = src.read(gid).rgb;
+    const float3 source = negativeInvert(decoded, u.negative);
+    float3 input = source;
+    if (profile.hueSat.w + profile.look.w > 0.5f) {
+        input = negativeInvert(profilePass(decoded, profile, profileTables), u.negative);
     }
     // Where this pixel is on the maps: its centre over the scale, less half a texel.
     const float2 onMap = (float2(gid) + u.origin.xy + 0.5f) * u.region.yz - 0.5f;
@@ -976,7 +1135,8 @@ kernel void develop_image(
             }
         }
     }
-    float3 out = develop(source, u, lut, monoTable, detail, model, hazeModel, air, at, around, m, mu, layerCurves);
+    float3 out = develop(input, source, u, lut, monoTable, detail, model, hazeModel, air, at, around, m, mu, layerCurves,
+        slideExposures, slideResponses);
     if (look.size.y > 0.5f) { out = applyLook(out, look, lookTable); }
     dst.write(float4(out, 1.0f), gid);
 }

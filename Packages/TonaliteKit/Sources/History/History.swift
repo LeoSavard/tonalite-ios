@@ -413,6 +413,10 @@ public enum Setting {
                 ?? "White balance as shot"
             out.append(Difference(setting: "whiteBalance", text: text))
         }
+        // The web's words (edit-view.ts): the camera profile the file carries, or the camera's matrix.
+        if a.cameraProfile != b.cameraProfile {
+            out.append(Difference(setting: "cameraProfile", text: b.cameraProfile != nil ? "The file’s camera profile" : "Camera matrix"))
+        }
         if a.curve != b.curve { out.append(Difference(setting: "curve", text: "Curve")) }
         number("perChannel", "Rendering X", a.perChannel, b.perChannel) { "\(Int($0.rounded()))" }
         number("toWhite", "Rendering Y", a.toWhite, b.toWhite) { "\(Int($0.rounded()))" }
@@ -482,6 +486,13 @@ public enum Setting {
             number("film.amount", "Film", x.amount, y.amount) { "\(Int($0.rounded())) %" }
             number("film.interlayer", "Interlayer effects", x.interlayer, y.interlayer) { "\(Int($0.rounded()))" }
             number("film.halation", "Halation", x.halation, y.halation) { "\(Int($0.rounded()))" }
+            // A colour stock and its light, in the web's words (edit-view.ts).
+            if x.stock != y.stock {
+                out.append(Difference(setting: "film.stock", text: y.stock.isEmpty ? "No stock" : "Stock \(y.stock)"))
+            }
+            if x.light != y.light {
+                out.append(Difference(setting: "film.light", text: lightNames[y.light] ?? "Light \(y.light)"))
+            }
         }
         if (a.grain?.layered ?? false) != (b.grain?.layered ?? false) {
             out.append(Difference(setting: "grain.layered", text: b.grain?.layered == true ? "Grain per dye layer" : "One grain"))

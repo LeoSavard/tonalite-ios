@@ -62,6 +62,12 @@ struct RenderTests {
         (EvidenceCatalog.developFile, EvidenceCatalog.developDeveloped),
         (EvidenceCatalog.developMixerAfter, EvidenceCatalog.developMixerAfterRAW),
         (EvidenceCatalog.developFilm, EvidenceCatalog.developFilmRAW),
+        (EvidenceCatalog.developProfile, EvidenceCatalog.developProfileRAW),
+        (EvidenceCatalog.developProfileValues, EvidenceCatalog.developProfileValuesRAW),
+        (EvidenceCatalog.developProfileNegative, EvidenceCatalog.developProfileNegativeRAW),
+        (EvidenceCatalog.developSlide, EvidenceCatalog.slideRAW),
+        (EvidenceCatalog.developSlideTungsten, EvidenceCatalog.slideTungstenRAW),
+        (EvidenceCatalog.developSlideWhiteBalance, EvidenceCatalog.slideWhiteBalanceRAW),
     ])
     func develop(evidenceCase: EvidenceCase, parameters: DevelopParameters) throws {
         let gpu = try GPU()
@@ -162,6 +168,24 @@ struct RenderTests {
         let kernel = try DevelopKernel(gpu: gpu)
         let map = try LocalMapKernel(gpu: gpu)
         let parameters = EvidenceCatalog.presenceRAW
+        try run(evidenceCase) { rgb in
+            try Self.throughTextures(gpu, rgb, width: evidenceCase.width) { commands, source, destination in
+                let region = map.encode(into: commands, source: source)
+                #expect(region != nil)
+                kernel.encode(
+                    into: commands, source: source, destination: destination, parameters: parameters, region: region)
+            }
+        }
+    }
+
+    @Test("A camera profile with Texture and Clarity: the develop kernel reads the maps against the decoded pixel, as Develop.apply")
+    func developProfilePresence() throws {
+        let gpu = try GPU()
+        let kernel = try DevelopKernel(gpu: gpu)
+        let map = try LocalMapKernel(gpu: gpu)
+        let evidenceCase = EvidenceCatalog.developProfilePresence
+        let parameters = EvidenceCatalog.profilePresenceRAW
+        #expect(parameters.profile != nil)
         try run(evidenceCase) { rgb in
             try Self.throughTextures(gpu, rgb, width: evidenceCase.width) { commands, source, destination in
                 let region = map.encode(into: commands, source: source)

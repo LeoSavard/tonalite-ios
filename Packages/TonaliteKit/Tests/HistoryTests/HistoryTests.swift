@@ -135,6 +135,17 @@ struct HistoryTests {
         var off = EditRecipe()
         off.cameraToneMap = false
         #expect(Setting.summary(from: EditRecipe(), to: off) == "ProRAW tone map off")
+        var profiled = EditRecipe()
+        profiled.cameraProfile = EditRecipe.fileProfile
+        #expect(Setting.summary(from: EditRecipe(), to: profiled) == "The file’s camera profile")
+        #expect(Setting.summary(from: profiled, to: EditRecipe()) == "Camera matrix")
+        var stocked = EditRecipe()
+        stocked.film = Film()
+        var slide = stocked
+        slide.film?.stock = "a-slide"
+        slide.film?.light = "tungsten"
+        #expect(Setting.summary(from: stocked, to: slide) == "Stock a-slide · Tungsten light")
+        #expect(Setting.summary(from: slide, to: stocked) == "No stock · Daylight")
         var film = EditRecipe()
         film.film = Film()
         #expect(Setting.summary(from: EditRecipe(), to: film) == "Colour film")

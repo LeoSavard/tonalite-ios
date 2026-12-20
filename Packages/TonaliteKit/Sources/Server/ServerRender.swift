@@ -3,9 +3,10 @@
 // What a server photo's edit needs to render on the phone (tonality-editor docs/DEVICES.md, "What an edit needs to
 // render"; its S-18, answering the phone's P-15, the owner's ask of 2026-12-19): `GET …/library/assets/{key}/render`,
 // for the edit as saved. The lens pass as DNG opcodes over the photo's frame, which the phone renders as it renders a
-// DNG's own (Develop's `DNGOpcodes`); the LUT and stock files the edit names, by their routes; the camera profile and
-// a colour stock, which the phone doesn't render yet; and the server's own list of what the edit uses (`needs`), so
-// that what the phone doesn't know holds the edit back rather than showing it as something it isn't.
+// DNG's own (Develop's `DNGOpcodes`); the LUT and stock files the edit names, by their routes; the camera profile the
+// file carries, by its route (`cameraProfile(server:token:route:)`; Develop's `CameraProfile`); a colour stock, its
+// model and profile by its routes (`filmStock(server:token:route:profile:)`; Develop's `SlideStock`); and the server's own list of what the edit uses (`needs`), so that what the phone
+// doesn't know holds the edit back rather than showing it as something it isn't.
 
 import Develop
 import Foundation
@@ -21,6 +22,7 @@ public struct ServerRender: Codable, Equatable, Sendable {
     public let lens: RenderLens?
     /// The same at full strength, for a correction turned on or a strength moved: what the phone's profile is.
     public let lensProfile: RenderLens?
+    /// `{ id: "file", name, route }` where the saved edit renders with the profile the file carries.
     public let cameraProfile: Route?
     public let filmStock: Route?
     public let lut: RenderLut?
@@ -36,6 +38,7 @@ public struct ServerRender: Codable, Equatable, Sendable {
     /// A file the edit names, by its routes on the server.
     public struct Route: Codable, Equatable, Sendable {
         public let id: String?
+        public let name: String?
         public let file: String?
         public let route: String?
         public let profile: String?
@@ -110,11 +113,104 @@ extension ServerClient {
         return try decode(data)
     }
 
+    /// The camera profile a photo's file carries, by the route `render` names for it (`cameraProfile.route`,
+    /// `/api/device/library/assets/{key}/camera-profile`): its forward matrices, HueSatMaps and LookTable as the
+    /// server renders with them. Nil where the file carries none (`404`): an edit that asks for the file's profile
+    /// then renders with the camera's matrices, on the server as here.
+    public func cameraProfile(server: URL, token: String, route: String) async throws -> CameraProfile? {
+        guard route.hasPrefix(Self.prefix) else { throw ServerError.notTonalite }
+        let (http, data) = try await exchange(authorized(server, String(route.dropFirst(Self.prefix.count)), token: token), timeout: 60)
+        if http.statusCode == 404 { return nil }
+        guard (200..<300).contains(http.statusCode) else { throw Self.refusal(http, data) }
+        return try decode(data)
+    }
+
+    /// The same by the photo's key, for an edit `render` didn't describe (a version in the history that asks for the
+    /// profile where the saved one doesn't).
+    public func cameraProfile(server: URL, token: String, key: String) async throws -> CameraProfile? {
+        try await cameraProfile(server: server, token: token, route: Self.prefix + Self.library + "assets/\(key)/camera-profile")
+    }
+
+    /// A colour stock as the server renders it, by the routes `render` names for it (`filmStock.route`, `…/stocks/{id}`,
+    /// whose `slide` is the model the server's packer takes; `filmStock.profile`, `…/stocks/{id}/profile`, its
+    /// profile's table): what the phone renders the stock with (Develop's `SlideStock`). Nil where the server's
+    /// answer has no `slide`: its install can't profile the stock (it lacks the two standards a profile is measured
+    /// through), and it renders such an edit with the film's per-channel curves, as the phone then does. A stock the
+    /// server doesn't have, or a profile that doesn't read, is an error.
+    public func filmStock(server: URL, token: String, route: String, profile: String? = nil,
+                          cache: ProfileCache? = .standard) async throws -> SlideStock? {
+        guard route.hasPrefix(Self.prefix) else { throw ServerError.notTonalite }
+        let (http, data) = try await exchange(authorized(server, String(route.dropFirst(Self.prefix.count)), token: token), timeout: 60)
+        guard (200..<300).contains(http.statusCode) else { throw Self.refusal(http, data) }
+        struct Answer: Decodable { let slide: SlideModel? }
+        let answer: Answer = try decode(data)
+        guard let model = answer.slide else { return nil }
+        let profileRoute = profile ?? route + "/profile"
+        guard profileRoute.hasPrefix(Self.prefix) else { throw ServerError.notTonalite }
+        // Kept between openings and asked for again only when it changed: the server's ETag (its S-21), `304` to a
+        // matching `If-None-Match`. The table is about 4.4 MB.
+        var request = authorized(server, String(profileRoute.dropFirst(Self.prefix.count)), token: token)
+        let cacheKey = server.absoluteString + profileRoute
+        let kept = cache?.read(cacheKey)
+        if let kept { request.setValue(kept.etag, forHTTPHeaderField: "If-None-Match") }
+        let (ph, answered) = try await exchange(request, timeout: 120)
+        let bytes: Data
+        if ph.statusCode == 304, let kept {
+            bytes = kept.data
+        } else {
+            guard (200..<300).contains(ph.statusCode) else { throw Self.refusal(ph, answered) }
+            bytes = answered
+            if let etag = ph.value(forHTTPHeaderField: "ETag") { cache?.write(cacheKey, etag: etag, data: bytes) }
+        }
+        guard let p = SlideProfile(bytes: bytes), let stock = SlideStock(model: model, profile: p) else {
+            throw ServerError.refused(status: 0, message: "The stock’s profile from your server couldn’t be read.")
+        }
+        return stock
+    }
+
+    /// The same by the stock's id, for an edit `render` didn't describe (a version that names another stock).
+    /// (Kept profiles: `ProfileCache`.)
+    public func filmStock(server: URL, token: String, id: String) async throws -> SlideStock? {
+        let escaped = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(["/"])) ?? id
+        return try await filmStock(server: server, token: token, route: Self.prefix + Self.library + "stocks/\(escaped)")
+    }
+
     /// A file the server names by its route (`/api/device/library/…`): a LUT's `.cube`, a stock's file.
     public func file(server: URL, token: String, route: String) async throws -> Data {
         guard route.hasPrefix(Self.prefix) else { throw ServerError.notTonalite }
         let (http, data) = try await exchange(authorized(server, String(route.dropFirst(Self.prefix.count)), token: token), timeout: 60)
         guard (200..<300).contains(http.statusCode) else { throw Self.refusal(http, data) }
         return data
+    }
+}
+
+
+/// Colour stocks' profiles kept on the phone between openings, each with the ETag the server gave it (its S-21): a
+/// file each in the caches folder, which the system may empty; then the profile is fetched again.
+public struct ProfileCache: Sendable {
+    let directory: URL?
+
+    public init(directory: URL?) { self.directory = directory }
+
+    public static let standard = ProfileCache(directory: FileManager.default
+        .urls(for: .cachesDirectory, in: .userDomainMask).first?.appendingPathComponent("stock-profiles", isDirectory: true))
+
+    private func file(_ key: String) -> URL? {
+        var h = SHA256Hasher()
+        h.update(Data(key.utf8))
+        return directory?.appendingPathComponent(String(h.hex().prefix(32)))
+    }
+
+    func read(_ key: String) -> (etag: String, data: Data)? {
+        guard let f = file(key), let tag = try? String(contentsOf: f.appendingPathExtension("etag"), encoding: .utf8),
+              let data = try? Data(contentsOf: f.appendingPathExtension("bin")) else { return nil }
+        return (tag, data)
+    }
+
+    func write(_ key: String, etag: String, data: Data) {
+        guard let directory, let f = file(key) else { return }
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try? data.write(to: f.appendingPathExtension("bin"), options: .atomic)
+        try? Data(etag.utf8).write(to: f.appendingPathExtension("etag"), options: .atomic)
     }
 }

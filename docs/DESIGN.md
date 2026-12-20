@@ -282,7 +282,7 @@ process 2. The rest of process 1 is process 2's.
 What is not Tonalité's: on an HDR screen (headroom H over SDR white) the shoulder reaches H, its white point moves up
 log2(H) stops, the user's curve continues past 1 at slope 1, and a developed file keeps what it holds above white.
 At H = 1 it is exactly Tonalité's rendering. This, and the export's HDR headroom (two stops), are **placeholders**
-until the owner chooses by eye from an A/B on real photos. Not yet ported: the model masks, colour film stocks and halation, grain per dye layer. A changed curve is a new process number: saved edits keep rendering with the process they
+until the owner chooses by eye from an A/B on real photos. Not yet ported: the model masks (colour film stocks, halation and grain per dye layer are, below and in PORT.md). A changed curve is a new process number: saved edits keep rendering with the process they
 name.
 
 **Highlights by region** (the owner's decision, 2026-12-08: "apply the same process on the phone as the server";
@@ -491,6 +491,92 @@ render with the new decode: a camera RAW comes out about a stop brighter, a ProR
 
 Saving renders the full image in one piece for now (three half-float copies of it: about 1.2 GB for 48 MP). Tiled
 rendering, as planned above, replaces this if the iPhone's memory limit is reached.
+
+## The camera profile
+
+A RAW's file may carry a camera profile (a DCP, as the DNG specification defines it: forward matrices, a HueSatMap at
+each of two calibrations, a LookTable). The web's White balance section chooses between it and the camera's matrix
+(`cameraProfile: "file"` in the edit); the server renders it (its DESIGN.md §7, "Camera profiles"). The phone renders
+it the same way, for a photo on the server (2026-12-19):
+
+- **Where the profile comes from.** The server sends it (`GET …/assets/{key}/camera-profile`, named by `…/render`;
+  `ServerClient.cameraProfile`), in `tonality_color::dcp::Profile`'s own form, which `CameraProfile` decodes. `404`
+  says the file carries none: the server then renders with the camera's matrix, and so does the phone.
+- **What is rendered** (`Develop/CameraProfile.swift`, translated from the server's `dcp.rs`, `pack.rs` and
+  `client/profile.wgsl`). The forward matrix at the white balance's temperature (two calibrations mixed by inverse
+  temperature, held at each end) takes the camera matrix's place: to XYZ under D50, adapted to D65, into Rec. 2020,
+  scaled so white stays white. Then a pass over the develop's input, in linear ProPhoto RGB: the HueSatMap at that
+  temperature, then the LookTable read at the person's exposure over the file's `BaselineExposure`; then the develop,
+  unchanged. A colour with a negative channel in ProPhoto passes the tables untouched, as on the server. The
+  profile's tone curve is not read, on either side: Tonalité's own curve stays in charge.
+- **The phone's working image is not camera RGB.** The server's pass reads camera-native RGB; the phone's working
+  image is the server's proxy already through the as-shot white and the camera's matrix (`CameraColor.proxyMatrix`).
+  So `CameraProfileSource.rendering` undoes that first: its matrices take the working image back to camera RGB,
+  balance it at the edit's white with the camera's own multipliers, and go on as the server does. The result is the
+  server's to rounding (docs/TESTING.md, "Against the server's own code").
+- **On the GPU** the pass is the first thing `develop_image` does (`profilePass` in Develop.metal), the tables one
+  buffer of floats; held to the Swift reference by evidence (`develop.raw-camera-profile…`).
+- **Until the profile is read** an edit that asks for it is held back, as anything else the phone lacks: "The file's
+  camera profile: reading it from your server…", and after a failure why, with Try again. Edit without it takes the
+  choice out, as a new version.
+
+Where the phone differs from the server, each a small difference of the phone's own structure:
+
+- **The maps read the image without the tables.** The server's pass is a pass of its own, so what follows reads its
+  output; the phone's is inside the develop kernel. Texture, Clarity, Highlights by region and Dehaze are read against
+  the decoded pixel (the maps are made from the decoded image, so the two agree with each other); a developer's
+  adjacency and halation (the density map), a colour range's judgement and the haze map go through the profile's
+  forward matrix but not its tables. A layer's own Detail under a colour range judges under the camera's matrix.
+- **A film negative** is inverted after the pass, as on the server, but in the working image's Rec. 2020 rather than
+  in camera RGB, as the phone inverts every negative.
+- **Only a photo on the server.** A file opened on the phone is decoded by Core Image, which gives neither the
+  camera's own RGB nor the profile; an edit that asks for the file's profile there renders with Core Image's colour.
+  A server photo's export is the server's, so the phone's exporter doesn't take the profile.
+- **Two calibrations at one temperature** (a malformed profile): the phone takes the first; the server's weight
+  divides by zero.
+- **A hue that rounds to a whole turn** is taken as zero in both of the phone's implementations; the server's code
+  takes it as the sixth sector with no fraction, which turns a saturated red magenta at a pixel (docs/PEER.md, P-20).
+
+Not built: the White balance section's choice between the file's profile and the camera matrix (the web's radio,
+`WhiteBalanceSection.svelte`): the phone renders the choice an edit carries and writes it back unchanged, but has no
+control to make it.
+
+## Colour film stocks
+
+A colour reversal stock (`film.stock` in the edit: a slide film, rendered spectrally from its file) replaces the
+neutral rendering of a RAW in colour on the server (its DESIGN.md §7, "Colour film"; `crates/color/src/slide.rs`,
+`shaders/develop/slide.wgsl`). The phone renders it the same way, for a photo on the server (2026-12-19):
+
+- **What the phone is sent, and why only that.** A stock's chain runs from the scene's spectra through the sheet's
+  sensitivities to log H, the characteristic curves, the dyes, and the slide on a light table. Two steps of it are
+  measured through standards that are licensed and that neither repository carries (ISO 5-3's Status A densitometer
+  for the dyes, ISO 7589's sensitometric daylight for where each layer sits on its curve): the server reads its
+  operator's copies. What comes out of them is two tables the server hands any client: the stock's model
+  (`GET …/stocks/{id}`, its `slide`: the sensitivities, the speed, three offsets, the table's size; Develop's
+  `SlideModel`) and its profile (`…/stocks/{id}/profile`: the slide's colour over the three layers' log H, 65³ entries
+  of four floats, 4.4 MB; `SlideProfile`). Neither standard can be recovered from them. The phone carries no standard
+  and needs none: it renders from these, so only the per-pixel step is reimplemented here.
+- **What is rendered** (`Develop/Slide.swift`). Per edit, the layers' exposures over the colour cube (17³): each
+  colour's spectrum (the Jakob–Hanika fit black and white already uses) lit by the edit's light (`film.light`:
+  daylight, tungsten or the white balance's), at the exposure a meter gives the stock's speed (ISO 2720), through the
+  three sensitivities. Per pixel, on the light as it stands after the grain (the server's `scene`): the exposures read
+  at the colour's chromaticity times its largest channel, each layer's log H, the profile read there in log₂. The
+  slide is then graded as a developed file is (Blacks, Whites, the curves; the knee held at white) and mixed with the
+  neutral rendering by the film's amount, where the server's develop mixes it (after film rendering's place, before
+  Saturation). Film rendering's curves, interlayer spread and halation give way to it; grain per dye layer stays.
+  Black and white and a developed file take its place, as on the server.
+- **On the GPU** the stage is in `develop_image` (`slideColour` in Develop.metal), the two tables buffers 9 and 10;
+  held to the Swift reference by evidence (`develop.raw-slide`, `…-hdr-slide-tungsten`, `…-slide-white-balance`).
+- **Until the stock is read** an edit that names it is held back, as the camera profile is: "The film stock “id”:
+  reading it from your server…", and after a failure why, with Try again; Edit without it takes the stock out (the
+  film stays, its per-channel curves). A server that answers no `slide` (it lacks the standards) renders the film's
+  per-channel curves, and so does the phone.
+
+Where the phone differs from the server: nowhere in the step itself, to 0.00003 ΔE2000 against the shader written out on the CPU and 0.065 against the server's own pass on a GPU, which is its half-precision output's rounding (docs/TESTING.md). It has been
+held only to stocks of formulas profiled through the server's stand-in standards (`slide::stand_in_standards`): the
+owner's server had no colour stock on 2026-12-19. A file opened on the phone has no stock to name (no section offers
+one), and a server photo's export is the server's, so the phone's exporter doesn't take the stock. The profile is
+downloaded each time a photo naming the stock is opened (no cache yet).
 
 ## Open questions for the owner
 
