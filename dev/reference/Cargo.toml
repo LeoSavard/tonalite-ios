@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: Apache-2.0
+# Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+# The reference harness: Tonalité's own Rust (tonality-editor, the server) run on fixed inputs, its outputs written
+# as vectors the phone's Swift is held to by ΔE2000 (docs/TESTING.md, "Against the server's own code").
+# `../reference-server` is a link to a checkout of tonality-editor at the commit `dev/reference-vectors` names; that script makes
+# it, builds this and writes the vectors. Nothing of the server's is copied here.
+[package]
+name = "tonalite-reference"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+tonality-color = { path = "../reference-server/crates/color" }
+bytemuck = "1"
+serde = "1"
+serde_json = "1"
+
+# Its own workspace: not a member of the server's, nor of anything above it.
+[workspace]

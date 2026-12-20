@@ -26,6 +26,9 @@
 // given: its file's sensitivity makes the table, its fitted curve bends the exposure after the grain
 // (shaders/develop/stock.wgsl), and the print's black follows its fog (`tone_params` in crates/color/src/params/pack.rs).
 //
+// A camera profile (CameraProfile.swift; the server's `client/profile.wgsl`) is a pass over the develop's input,
+// before all of this, and its forward matrix takes the white balance's place.
+//
 // Not yet here, from Tonalité's film module: colour stocks, halation, grain per dye layer (docs/PORT.md).
 
 import ColorScience
@@ -35,7 +38,13 @@ import Foundation
 public struct DevelopParameters: Sendable {
     /// A RAW (scene-referred) rather than a developed file (JPEG, HEIC: already rendered by the camera).
     public var isRAW: Bool
+    /// The working image to white-balanced linear Rec. 2020: from the decoder's as-shot white to the chosen one, or,
+    /// under a camera profile, through the camera's own multipliers and the profile's forward matrix
+    /// (`CameraProfileSource.rendering`).
     public var whiteBalance: Matrix3
+    /// The camera profile's pass over the develop's input (its HueSatMap and LookTable), where the edit renders
+    /// with the file's profile and it has a table; nil otherwise.
+    public var profile: CameraProfilePass?
     /// Primaries (`Primaries.matrix`), after the white balance and the mask layers' whites; identity when untouched.
     public var primaries = Matrix3.identity
     public var gain: Double
@@ -125,10 +134,20 @@ public struct DevelopParameters: Sendable {
     ///   - stock: the model of the stock the edit's black and white names (`Monochrome.stock`), from its file
     ///     (`StockLibrary.model`); one of another id is not used. Without it, a stock renders as panchromatic film
     ///     with no curve of its own, as Tonalité packs a stock it lacks.
-    public init(_ r: EditRecipe, asShot: Chromaticity, headroom: Double, isRAW: Bool, stock: StockModel? = nil) {
+    ///   - camera: the photo's camera and the profile its file carries, where the phone has them (a photo from the
+    ///     server): an edit that asks for the file's profile (`EditRecipe.cameraProfile`) on a RAW renders with it.
+    ///     Without it such an edit renders with the camera's matrices alone; callers hold it back instead
+    ///     (`ServerEdit.missing`).
+    public init(
+        _ r: EditRecipe, asShot: Chromaticity, headroom: Double, isRAW: Bool, stock: StockModel? = nil,
+        camera: CameraProfileSource? = nil
+    ) {
         self.isRAW = isRAW
         let target = r.whiteBalance?.chromaticity ?? asShot
         whiteBalance = ChromaticAdaptation.rebalance(in: .rec2020, asShot: asShot, target: target)
+        if isRAW, r.cameraProfile == EditRecipe.fileProfile, let camera {
+            (whiteBalance, profile) = camera.rendering(white: target, exposure: r.exposure)
+        }
         if let pr = r.primaries, !pr.isZero { primaries = pr.matrix }
         gain = exp2(clamp(r.exposure, -5, 5))
         lightH = clamp(r.highlights, -100, 100) / 100 * Tone.lightSlopeRange
@@ -258,14 +277,18 @@ public enum Develop {
     /// read, nil without a map; `haze`: the transmission's model at the pixel (`HazeMap.model`) and the airlight,
     /// nil without a map. `place`: where the pixel is in the whole frame, for grain. `around`: the density map at the
     /// pixel (`DensityMap.around`), for a developer's adjacency; without it, there is none. `masks`: what the mask
-    /// layers add at the pixel (`MaskParameters.mix`); nil is none.
+    /// layers add at the pixel (`MaskParameters.mix`); nil is none. The maps (`detail`, `local`, `haze`, `around`) are
+    /// of the image as decoded: under a camera profile the pixel's colour goes through its pass, and what the maps
+    /// are read against stays the decoded pixel.
     public static func apply(
         _ input: RGB, _ global: DevelopParameters, detail: Double = 0, local: SIMD4<Double>? = nil,
         haze: (model: SIMD2<Double>, air: RGB)? = nil, at place: FramePlace = .none, around: Double? = nil,
         masks: MaskMix? = nil
     ) -> RGB {
-        // A negative is inverted before anything else, as the web's develop reads its source.
-        let input = invert(input, global.negative)
+        // The camera profile's pass first, on the image as decoded (the server's order: the pass, then the develop).
+        // A negative is inverted before anything else of the develop, as the web's develop reads its source.
+        let plain = invert(input, global.negative)
+        let input = global.profile.map { invert($0.apply(input), global.negative) } ?? plain
         // The layers move the white balance, the exposure, the tone map's points, the mixer's bands and the
         // saturation where they are; grain stays on the global tone map, as the web's does.
         let p = masks.map { $0.shape(global) } ?? global
@@ -279,10 +302,10 @@ public enum Develop {
         // balance don't move the bands. Then Dehaze: the airlight scaled into this pixel's exposure, the transmission
         // at this pixel's own luminance.
         if p.localContrastOn, let local {
-            c = LocalMap.localContrast(input, c, model: local, texture: p.texture, clarity: p.clarity)
+            c = LocalMap.localContrast(plain, c, model: local, texture: p.texture, clarity: p.clarity)
         }
         if p.dehaze != 0, let haze {
-            c = HazeMap.apply(c, air: haze.air * p.gain, t: HazeMap.transmission(input, model: haze.model), amount: p.dehaze)
+            c = HazeMap.apply(c, air: haze.air * p.gain, t: HazeMap.transmission(plain, model: haze.model), amount: p.dehaze)
         }
         c = light(c, p, detail: detail)
         // Black and white: the film's exposure in place of the colour, before the tone map, as film is exposed; then

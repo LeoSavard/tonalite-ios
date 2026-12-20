@@ -79,6 +79,12 @@ public struct EditRecipe: Codable, Sendable, Hashable {
 
     /// The white to make neutral; `nil` keeps the camera's (as shot).
     public var whiteBalance: WhiteBalance?
+    /// The camera profile to render with (Tonalité's `cameraProfile`, CameraProfile.swift): `fileProfile` for the one
+    /// the photo's file carries, `nil` for the camera's matrices alone. Renders where the phone has the camera's
+    /// colour and the profile (a photo from the server); kept as it is otherwise.
+    public var cameraProfile: String?
+    /// `cameraProfile` for the profile the photo's own file carries (the server's `FILE_PROFILE`).
+    public static let fileProfile = "file"
     /// −100 to 100: colourfulness, ×(1 + s / 100) in OKLab.
     public var saturation: Double = 0
     /// −100 to 100: the muted colours more than the strong ones.
@@ -158,6 +164,7 @@ public struct EditRecipe: Codable, Sendable, Hashable {
         // Every recipe stored so far names it; one that doesn't was made when a new photo started at 100.
         gamutMap = try c.decodeIfPresent(Double.self, forKey: .gamutMap) ?? 100
         whiteBalance = try c.decodeIfPresent(WhiteBalance.self, forKey: .whiteBalance)
+        cameraProfile = try c.decodeIfPresent(String.self, forKey: .cameraProfile)
         if process == 1 {
             // Process 1's temperature and tint named another white (`WhiteBalance.process1`): the same white, in
             // Tonalité's units. The rest of process 1 is process 2's.

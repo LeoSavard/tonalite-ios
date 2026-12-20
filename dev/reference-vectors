@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+# Vectors from Tonalité's own code, for the phone's Swift to be held to by ΔE2000 (docs/TESTING.md, "Against the
+# server's own code"). Builds the reference harness (dev/reference, Rust) against tonality-editor at the commit
+# dev/reference/server-commit names, runs its cases and writes what they give.
+#
+#   dev/reference-vectors                         writes again the vectors kept in the repository
+#                                                 (Packages/TonaliteKit/Tests/DevelopTests/Fixtures/reference/)
+#   dev/reference-vectors <case> [options]        one case with its own options, into TONALITE_REFERENCE_DIR
+#                                                 (default ~/.cache/tonalite-ios-reference): vectors that can't be kept
+#                                                 here, read by the tests when that variable names the directory
+#       camera-profile --file <dng|dcp> --name <name> [--grid dense]
+#       camera-profile --camera <color.json> --profile <camera-profile.json> --name <name>
+#
+# The server's code is checked out under ~/.cache (TONALITE_REFERENCE, default ~/.cache/tonality-ref) by this script
+# alone; no other checkout is touched. To move to a newer server: put its commit in dev/reference/server-commit, run
+# this, and read the difference in the vectors: it is what the server changed.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+url="${TONALITE_PEER_URL:-https://github.com/LeoSavard/tonality-editor.git}"
+server="${TONALITE_REFERENCE:-$HOME/.cache/tonality-ref}"
+target="${TONALITE_REFERENCE_TARGET:-$HOME/.cache/tonalite-ios-reference-target}"
+commit="$(tr -d '[:space:]' < dev/reference/server-commit)"
+kept="Packages/TonaliteKit/Tests/DevelopTests/Fixtures/reference"
+
+command -v cargo > /dev/null || { echo "reference-vectors: needs Rust (cargo)" >&2; exit 1; }
+
+# The server's code at that commit: fetched alone, without its history.
+if [[ ! -d "$server/.git" ]]; then
+  git init --quiet "$server"
+  git -C "$server" remote add origin "$url"
+fi
+if [[ "$(git -C "$server" rev-parse --verify --quiet HEAD || true)" != "$commit" ]]; then
+  git -C "$server" fetch --quiet --depth 1 origin "$commit"
+  git -C "$server" checkout --quiet --detach FETCH_HEAD
+fi
+if [[ -n "$(git -C "$server" status --porcelain --untracked-files=no)" ]]; then
+  echo "reference-vectors: $server has changes: it must be the server's code as committed" >&2
+  exit 1
+fi
+
+# Cargo reads the server's crates through this link (dev/reference/Cargo.toml), outside the harness's own folder so
+# they keep their own workspace.
+ln -sfn "$server" dev/reference-server
+CARGO_TARGET_DIR="$target" cargo build --quiet --release --locked --manifest-path dev/reference/Cargo.toml
+run() { TONALITE_REFERENCE_COMMIT="$commit" "$target/release/tonalite-reference" "$@"; }
+
+if [[ $# -eq 0 ]]; then
+  mkdir -p "$kept"
+  run camera-profile "$kept/camera-profile-synthetic.json"
+  git status --short -- "$kept"
+  exit 0
+fi
+
+case="$1"
+shift
+name=""
+for ((i = 1; i <= $#; i++)); do
+  if [[ "${!i}" == --name ]]; then j=$((i + 1)); name="${!j:-}"; fi
+done
+[[ -n "$name" ]] || { echo "reference-vectors: give the vectors a name (--name)" >&2; exit 2; }
+out="${TONALITE_REFERENCE_DIR:-$HOME/.cache/tonalite-ios-reference}"
+mkdir -p "$out"
+run "$case" "$@" "$out/$case-$name.json"

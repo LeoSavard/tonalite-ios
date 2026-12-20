@@ -795,7 +795,10 @@ public struct MaskParameters: Sendable, Equatable {
         toCone = Self.toConeMatrix
         fromCone = Self.fromConeMatrix
         let globalWhite = r.whiteBalance ?? WhiteBalance(asShot)
-        let toGlobal = global.whiteBalance.inverse
+        // The global white balance as a layer's own is worked out below, without a camera profile: under one,
+        // `global.whiteBalance` is the profile's matrix, and a layer's white moves over it by the same cone gains.
+        let toGlobal = ChromaticAdaptation.rebalance(
+            in: .rec2020, asShot: asShot, target: r.whiteBalance?.chromaticity ?? asShot).inverse
         layers = r.masks.prefix(MaskLayer.maxLayers).map { m -> MaskLayerParameters? in
             guard m.renders(models: models) else { return nil }
             // The layer's own edit: its whites, blacks and exposure added to the global ones (`layer_edit`), and its
