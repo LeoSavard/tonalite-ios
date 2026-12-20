@@ -200,7 +200,9 @@ public enum EvidenceCatalog {
         return r
     }()
     public static let presenceRAW = DevelopParameters(presenceRecipe, asShot: WhitePoint.d50, headroom: 1, isRAW: true)
-    static func presence(width: Int, count: Int) -> @Sendable ([Float]) -> [SIMD3<Double>] {
+    static func presence(
+        _ parameters: DevelopParameters = presenceRAW, width: Int, count: Int
+    ) -> @Sendable ([Float]) -> [SIMD3<Double>] {
         { input in
             let height = count / width
             let map = LocalMap(rgb: input, width: width, height: height)
@@ -208,7 +210,7 @@ public enum EvidenceCatalog {
                 let at = LocalMap.position(x: i % width, y: i / width, width: width, height: height)
                 let model = map.model(at: at)
                 let detail = LocalMap.detail(triple(input, i), a: model.z, b: model.w)
-                return Develop.apply(triple(input, i), presenceRAW, detail: detail, local: model)
+                return Develop.apply(triple(input, i), parameters, detail: detail, local: model)
             }
         }
     }
@@ -259,6 +261,112 @@ public enum EvidenceCatalog {
         reference: { $0 },
         outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
         width: 2048, imageReference: haze(width: 2048, count: 4096))
+
+    /// The camera profile's pass (Develop.metal's `profilePass`, before the develop; `CameraProfilePass`): a camera of
+    /// two calibrations and a profile made of formulas, so nothing of anyone's is in it. The forward matrices take
+    /// the camera matrix's place; the tables turn the hue, the saturation and the value by amounts that change from
+    /// one entry to the next, so reading the wrong entry or mixing the wrong pair shows.
+    public static let profileCamera = CameraColor(
+        asShotMul: [1.9, 1, 1.6],
+        calibrations: [
+            .init(temperatureK: 2856, xyzToCamera: [[1.34, -0.59, -0.10], [-0.83, 1.98, -0.19], [0.06, -0.16, 1.13]]),
+            .init(temperatureK: 6504, xyzToCamera: [[0.93, -0.23, -0.14], [-0.70, 1.66, 0.00], [0.03, -0.18, 0.74]]),
+        ],
+        baselineExposure: 0.4)
+    static func profileForward(_ k: Double) -> Matrix3 {
+        Matrix3(rows: SIMD3(0.62 + k, 0.21, 0.1342 - k), SIMD3(0.27, 0.70 - k, 0.03 + k), SIMD3(0.03, 0.11 + k, 0.6849 - k))
+    }
+    /// A table whose entries follow their place: the hue turned up to `shift` degrees either way round the wheel,
+    /// the saturation and the value scaled by up to `scale` either way, more with the saturation, and differently at
+    /// each value. Grey (the first saturation division) is left as it is, as a real profile leaves it.
+    static func profileTable(_ dims: [Int], shift: Double, scale: Double, phase: Double, srgb: Bool = false) -> HSVTable {
+        var data: [Float] = []
+        for v in 0..<dims[2] {
+            for h in 0..<dims[0] {
+                for s in 0..<dims[1] {
+                    let turn = 2 * Double.pi * Double(h) / Double(dims[0])
+                    let depth = Double(s) / Double(dims[1] - 1)
+                    let level = 1 + 0.5 * Double(v) / Double(max(dims[2] - 1, 1))
+                    data.append(Float(shift * depth * level * Foundation.sin(turn + phase)))
+                    data.append(Float(1 + scale * depth * Foundation.cos(2 * turn + phase)))
+                    data.append(Float(1 + 0.5 * scale * depth * level * Foundation.sin(3 * turn - phase)))
+                }
+            }
+        }
+        return HSVTable(dims: dims, data: data, srgb: srgb)
+    }
+    /// Two HueSatMaps of one value each, mixed at the white balance's temperature, and a LookTable whose values are
+    /// spaced as sRGB encodes: what most cameras' profiles hold.
+    public static let profileSource = CameraProfileSource(
+        camera: profileCamera,
+        profile: CameraProfile(
+            name: "Evidence",
+            forward: [.init(temperatureK: 2856, matrix: profileForward(0.015)), .init(temperatureK: 6504, matrix: profileForward(0))],
+            hueSat: [
+                .init(temperatureK: 2856, table: profileTable([36, 8, 1], shift: 12, scale: 0.25, phase: 0.4)),
+                .init(temperatureK: 6504, table: profileTable([36, 8, 1], shift: -9, scale: 0.2, phase: 1.3)),
+            ],
+            look: profileTable([24, 8, 9], shift: 8, scale: 0.2, phase: 2.1, srgb: true)))
+    /// One HueSatMap with values of its own, spaced linearly, and no LookTable.
+    public static let profileValuesSource = CameraProfileSource(
+        camera: profileCamera,
+        profile: CameraProfile(
+            name: "Evidence, values",
+            forward: [.init(temperatureK: 6504, matrix: profileForward(0))],
+            hueSat: [.init(temperatureK: 6504, table: profileTable([18, 6, 5], shift: 15, scale: 0.3, phase: 0.9))]))
+    public static let profileRecipe: EditRecipe = {
+        var r = developRecipe
+        r.cameraProfile = EditRecipe.fileProfile
+        return r
+    }()
+    public static let developProfileRAW = DevelopParameters(
+        profileRecipe, asShot: profileCamera.asShot, headroom: 1, isRAW: true, camera: profileSource)
+    // The pass reads the sensor's own scale, where 1 is its clipping point: most of the inputs below it, where the
+    // tables' values are, some above, where they are held.
+    public static let developProfile = EvidenceCase(
+        name: "develop.raw-camera-profile",
+        count: 4096, seed: 0xDE7E_1070, inputScale: 1.5,
+        reference: { Develop.apply($0, developProfileRAW) },
+        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1)
+    /// A HueSatMap with values of its own under a plain edit, half a stop down.
+    public static let developProfileValuesRAW: DevelopParameters = {
+        var r = EditRecipe()
+        r.cameraProfile = EditRecipe.fileProfile
+        r.exposure = -0.5
+        return DevelopParameters(r, asShot: profileCamera.asShot, headroom: 1, isRAW: true, camera: profileValuesSource)
+    }()
+    public static let developProfileValues = EvidenceCase(
+        name: "develop.raw-camera-profile-value-map",
+        count: 4096, seed: 0xDE7E_1071, inputScale: 1.5,
+        reference: { Develop.apply($0, developProfileValuesRAW) },
+        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1)
+    /// The profile on a film negative: the pass, then the inversion, as the server orders them. The inputs are what
+    /// a negative lets through, below its base; two stops up put its greys in the middle.
+    public static let developProfileNegativeRAW: DevelopParameters = {
+        var r = EditRecipe()
+        r.cameraProfile = EditRecipe.fileProfile
+        r.exposure = 2
+        r.negative = Negative(base: [0.9, 0.62, 0.45], gamma: 0.6)
+        return DevelopParameters(r, asShot: profileCamera.asShot, headroom: 1, isRAW: true, camera: profileSource)
+    }()
+    public static let developProfileNegative = EvidenceCase(
+        name: "develop.raw-camera-profile-negative",
+        count: 4096, seed: 0xDE7E_1073, inputScale: 0.25,
+        reference: { Develop.apply($0, developProfileNegativeRAW) },
+        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1)
+    /// The profile with Texture, Clarity and Highlights by region: the maps are of the image as decoded, and the
+    /// develop reads them against the decoded pixel while it renders the profiled one.
+    public static let profilePresenceRAW: DevelopParameters = {
+        var r = presenceRecipe
+        r.cameraProfile = EditRecipe.fileProfile
+        return DevelopParameters(r, asShot: profileCamera.asShot, headroom: 1, isRAW: true, camera: profileSource)
+    }()
+    public static let developProfilePresence = EvidenceCase(
+        name: "develop.camera-profile-texture-clarity-64x64",
+        count: 4096, seed: 0xDE7E_1072, inputScale: 1.5,
+        reference: { $0 },
+        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
+        width: 64, imageReference: presence(profilePresenceRAW, width: 64, count: 4096))
 
     /// Sharpening and noise (Detail.metal, DetailKernel): a lit scene with the noise of a camera on it, denoised,
     /// sharpened, and both, against DetailFilter, each measuring the noise on the same picture. 128 × 128, one tile.
@@ -1273,6 +1381,7 @@ public enum EvidenceCatalog {
         rec2020ToDisplayP3, present, decodeSRGB, develop, developHDR, developFile, developMixerAfter, developRegion, developRegionWide,
         skyEdge, skyEdgeWide, developFilm, developMono, developMonoDeveloped, developStock, developStockMask, developAdjacency,
         developAdjacencyWide, developHalation, developHalationWide, developFilmGrain,
+        developProfile, developProfileValues, developProfileNegative, developProfilePresence,
         detailDenoise, detailSharpen, detailBoth, lensRemap, lensDefringe, retouch, masks, masksEdge, masksModel, masksDepth, masksSkin, masksLens,
         masksTone, masksToneFile, depthWhole, depthTile, depthFocus, focusEnergy, focusPooled,
     ]

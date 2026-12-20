@@ -95,6 +95,8 @@ public struct HSVTable: Codable, Sendable, Hashable {
         }
         var h2 = (h + acc.x * 6 / 360).truncatingRemainder(dividingBy: 6)
         if h2 < 0 { h2 += 6 }
+        // A hue a hair below zero rounds to a whole turn: it is zero.
+        if h2 >= 6 { h2 -= 6 }
         let s2 = clamp(s * acc.y, 0, 1)
         let v2 = mx * acc.z
         // Back from HSV.

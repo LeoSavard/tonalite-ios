@@ -27,6 +27,10 @@ public final class DevelopKernel {
     /// single zero when no layer has a curve.
     private var layerCurvesBuffer: MTLBuffer?
     private var layerCurves: [Float] = []
+    /// A camera profile's tables (`CameraProfilePass`: the HueSatMap's floats, then the LookTable's; tens of KB),
+    /// kept while they don't change; a single zero without a profile.
+    private var profileBuffer: MTLBuffer?
+    private var profileTables: [HSVTable?]?
 
     public init(gpu: GPU) throws {
         pipeline = try gpu.pipeline("develop_image")
@@ -67,6 +71,18 @@ public final class DevelopKernel {
         return layerCurvesBuffer
     }
 
+    private func profile(for pass: CameraProfilePass?) -> MTLBuffer? {
+        let tables = ProfileUniforms.tables(pass)
+        if let profileBuffer, tables == profileTables { return profileBuffer }
+        let data = tables.compactMap { $0?.data }.joined()
+        let floats = data.isEmpty ? [Float(0)] : [Float](data)
+        profileBuffer = floats.withUnsafeBytes {
+            device.makeBuffer(bytes: $0.baseAddress!, length: $0.count, options: .storageModeShared)
+        }
+        profileTables = tables
+        return profileBuffer
+    }
+
     private func mono(for table: [Float]) -> MTLBuffer? {
         let floats = table.isEmpty ? [Float(0)] : table
         if let monoBuffer, floats == monoTable { return monoBuffer }
@@ -95,6 +111,7 @@ public final class DevelopKernel {
     ) {
         guard let lut = lut(for: parameters.curve), let mono = mono(for: parameters.monoTable),
               let layerCurves = curves(for: masks?.textures.layerCurves),
+              let profileTables = profile(for: parameters.profile),
               let encoder = commands.makeComputeCommandEncoder()
         else { return }
         var uniforms = DevelopUniforms(parameters)
@@ -136,6 +153,9 @@ public final class DevelopKernel {
         var lookUniforms = look.map { LookUniforms($0.lut, $0.table.lut) } ?? LookUniforms()
         encoder.setTexture(look?.table.texture ?? noLook, index: 7)
         encoder.setBytes(&lookUniforms, length: MemoryLayout<LookUniforms>.stride, index: 5)
+        var profileUniforms = ProfileUniforms(parameters.profile)
+        encoder.setBytes(&profileUniforms, length: MemoryLayout<ProfileUniforms>.stride, index: 7)
+        encoder.setBuffer(profileTables, offset: 0, index: 8)
         let w = pipeline.threadExecutionWidth
         let h = max(1, pipeline.maxTotalThreadsPerThreadgroup / w)
         encoder.dispatchThreads(
@@ -218,6 +238,41 @@ struct DevelopUniforms {
         } else {
             (process, processDark, processLight) = (.zero, .zero, .zero)
         }
+    }
+}
+
+/// Mirrors `ProfileUniforms` in Develop.metal: the camera profile's pass (`CameraProfilePass`).
+struct ProfileUniforms {
+    typealias F4 = SIMD4<Float>
+    var toProPhoto: (F4, F4, F4) = (F4(1, 0, 0, 0), F4(0, 1, 0, 0), F4(0, 0, 1, 0))
+    var fromProPhoto: (F4, F4, F4) = (F4(1, 0, 0, 0), F4(0, 1, 0, 0), F4(0, 0, 1, 0))
+    var hueSat = F4(0, 0, 0, 0)
+    var look = F4(0, 0, 0, 0)
+    var flags = F4(1, 0, 0, 0)
+
+    /// The pass's tables the kernel reads, in the buffer's order: the HueSatMap, then the LookTable. A table that
+    /// isn't whole is left out, so the kernel never reads past the buffer.
+    static func tables(_ pass: CameraProfilePass?) -> [HSVTable?] {
+        [pass?.hueSat, pass?.look].map { $0.flatMap { $0.isValid ? $0 : nil } }
+    }
+
+    init(_ pass: CameraProfilePass?) {
+        guard let pass else { return }
+        let tables = Self.tables(pass)
+        func columns(_ m: Matrix3) -> (F4, F4, F4) {
+            let c = m.transposed.rows
+            return (F4(c.0), F4(c.1), F4(c.2))
+        }
+        func dims(_ t: HSVTable?) -> F4 {
+            t.map { F4(Float($0.dims[0]), Float($0.dims[1]), Float($0.dims[2]), 1) } ?? F4(0, 0, 0, 0)
+        }
+        toProPhoto = columns(pass.toProPhoto)
+        fromProPhoto = columns(pass.fromProPhoto)
+        hueSat = dims(tables[0])
+        look = dims(tables[1])
+        flags = F4(
+            Float(pass.lookExposure), tables[0]?.srgb == true ? 1 : 0, tables[1]?.srgb == true ? 1 : 0,
+            Float(tables[0]?.data.count ?? 0))
     }
 }
 
