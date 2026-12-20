@@ -492,6 +492,55 @@ render with the new decode: a camera RAW comes out about a stop brighter, a ProR
 Saving renders the full image in one piece for now (three half-float copies of it: about 1.2 GB for 48 MP). Tiled
 rendering, as planned above, replaces this if the iPhone's memory limit is reached.
 
+## The camera profile
+
+A RAW's file may carry a camera profile (a DCP, as the DNG specification defines it: forward matrices, a HueSatMap at
+each of two calibrations, a LookTable). The web's White balance section chooses between it and the camera's matrix
+(`cameraProfile: "file"` in the edit); the server renders it (its DESIGN.md §7, "Camera profiles"). The phone renders
+it the same way, for a photo on the server (2026-12-19):
+
+- **Where the profile comes from.** The server sends it (`GET …/assets/{key}/camera-profile`, named by `…/render`;
+  `ServerClient.cameraProfile`), in `tonality_color::dcp::Profile`'s own form, which `CameraProfile` decodes. `404`
+  says the file carries none: the server then renders with the camera's matrix, and so does the phone.
+- **What is rendered** (`Develop/CameraProfile.swift`, translated from the server's `dcp.rs`, `pack.rs` and
+  `client/profile.wgsl`). The forward matrix at the white balance's temperature (two calibrations mixed by inverse
+  temperature, held at each end) takes the camera matrix's place: to XYZ under D50, adapted to D65, into Rec. 2020,
+  scaled so white stays white. Then a pass over the develop's input, in linear ProPhoto RGB: the HueSatMap at that
+  temperature, then the LookTable read at the person's exposure over the file's `BaselineExposure`; then the develop,
+  unchanged. A colour with a negative channel in ProPhoto passes the tables untouched, as on the server. The
+  profile's tone curve is not read, on either side: Tonalité's own curve stays in charge.
+- **The phone's working image is not camera RGB.** The server's pass reads camera-native RGB; the phone's working
+  image is the server's proxy already through the as-shot white and the camera's matrix (`CameraColor.proxyMatrix`).
+  So `CameraProfileSource.rendering` undoes that first: its matrices take the working image back to camera RGB,
+  balance it at the edit's white with the camera's own multipliers, and go on as the server does. The result is the
+  server's to rounding (docs/TESTING.md, "Against the server's own code").
+- **On the GPU** the pass is the first thing `develop_image` does (`profilePass` in Develop.metal), the tables one
+  buffer of floats; held to the Swift reference by evidence (`develop.raw-camera-profile…`).
+- **Until the profile is read** an edit that asks for it is held back, as anything else the phone lacks: "The file's
+  camera profile: reading it from your server…", and after a failure why, with Try again. Edit without it takes the
+  choice out, as a new version.
+
+Where the phone differs from the server, each a small difference of the phone's own structure:
+
+- **The maps read the image without the tables.** The server's pass is a pass of its own, so what follows reads its
+  output; the phone's is inside the develop kernel. Texture, Clarity, Highlights by region and Dehaze are read against
+  the decoded pixel (the maps are made from the decoded image, so the two agree with each other); a developer's
+  adjacency and halation (the density map), a colour range's judgement and the haze map go through the profile's
+  forward matrix but not its tables. A layer's own Detail under a colour range judges under the camera's matrix.
+- **A film negative** is inverted after the pass, as on the server, but in the working image's Rec. 2020 rather than
+  in camera RGB, as the phone inverts every negative.
+- **Only a photo on the server.** A file opened on the phone is decoded by Core Image, which gives neither the
+  camera's own RGB nor the profile; an edit that asks for the file's profile there renders with Core Image's colour.
+  A server photo's export is the server's, so the phone's exporter doesn't take the profile.
+- **Two calibrations at one temperature** (a malformed profile): the phone takes the first; the server's weight
+  divides by zero.
+- **A hue that rounds to a whole turn** is taken as zero in both of the phone's implementations; the server's code
+  takes it as the sixth sector with no fraction, which turns a saturated red magenta at a pixel (docs/PEER.md, P-20).
+
+Not built: the White balance section's choice between the file's profile and the camera matrix (the web's radio,
+`WhiteBalanceSection.svelte`): the phone renders the choice an edit carries and writes it back unchanged, but has no
+control to make it.
+
 ## Open questions for the owner
 
 - The app's public name and bundle identifier (placeholder: `com.leosavard.tonalite`).

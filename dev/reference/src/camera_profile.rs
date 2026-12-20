@@ -19,7 +19,7 @@
 //! Inputs: camera-native linear RGB, as the server's proxy holds it. A cube across the camera's own range (many of
 //! its corners no real colour, which is where the matrices and the untouched pass are tested), a grid over hue,
 //! saturation and value in ProPhoto (where the tables are read) brought back to the camera under the as-shot
-//! white, and neutrals. Each under several white balances (the as-shot one, both calibrations' temperatures and
+//! white, colours past ProPhoto's edge, and neutrals. None on the edge itself, where rounding decides (`samples`). Each under several white balances (the as-shot one, both calibrations' temperatures and
 //! between and beyond them, with tints) and exposures (the LookTable is read at the exposure).
 
 use serde_json::{Value, json};
@@ -378,6 +378,9 @@ fn samples(camera: &CameraColor, profile: &Profile, dense: bool) -> Result<Vec<[
     }
     // Hue, saturation and value in ProPhoto, where the tables are read, back to the camera under the as-shot white.
     // Hues off the tables' own divisions and off the primaries; values past 1, where the tables' last division holds.
+    // The most saturated stop short of the gamut's own edge: a colour with a negative channel passes untouched, so
+    // on the edge itself (a channel at zero) rounding decides whether the tables apply, on the server as anywhere
+    // (a maker's profile read with these at saturation 1 gave ΔE up to 48 on 92 samples, every one of them there).
     let pass = packed(camera, profile, None, 0.0);
     let (u, _, _) = pass
         .profile
@@ -387,11 +390,11 @@ fn samples(camera: &CameraColor, profile: &Profile, dense: bool) -> Result<Vec<[
     let (hues, sats, values): (u32, &[f64], &[f64]) = if dense {
         (
             36,
-            &[0.03, 0.1, 0.25, 0.4, 0.55, 0.7, 0.85, 1.0],
+            &[0.03, 0.1, 0.25, 0.4, 0.55, 0.7, 0.85, 0.98],
             &[0.004, 0.02, 0.08, 0.18, 0.35, 0.6, 1.0, 1.7],
         )
     } else {
-        (12, &[0.1, 0.4, 0.7, 1.0], &[0.02, 0.18, 0.5, 1.0, 1.6])
+        (12, &[0.1, 0.4, 0.7, 0.98], &[0.02, 0.18, 0.5, 1.0, 1.6])
     };
     for h in 0..hues {
         for s in sats {
@@ -401,6 +404,14 @@ fn samples(camera: &CameraColor, profile: &Profile, dense: bool) -> Result<Vec<[
                 // A sensor reads no negative light.
                 out.push([0, 1, 2].map(|k| (c[k] / pass.wb[k]).max(0.0)));
             }
+        }
+    }
+    // Past the gamut's edge, well clear of it: a channel below zero in ProPhoto, which the pass leaves untouched.
+    for h in 0..hues.min(12) {
+        for v in [0.05, 0.4, 1.2] {
+            let pp = hsv_to_rgb((h as f64 + 0.61) * 6.0 / hues.min(12) as f64, 1.0, v).map(|c| c - 0.08 * v);
+            let c = mat::apply(&from, &pp);
+            out.push([0, 1, 2].map(|k| (c[k] / pass.wb[k]).max(0.0)));
         }
     }
     // Neutrals under the as-shot white, from deep shadow to past the clip.
