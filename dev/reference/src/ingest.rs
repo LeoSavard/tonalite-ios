@@ -163,7 +163,7 @@ fn made(kind: &str) -> Result<Mosaic, String> {
     })
 }
 
-pub fn run(args: &[String]) -> Result<(String, serde_json::Value), String> {
+pub fn run(args: &[String], out: &str) -> Result<(String, serde_json::Value), String> {
     let kind = option(args, "--made");
     let file = option(args, "--mosaic");
     let m = match (kind, file) {
@@ -188,8 +188,7 @@ pub fn run(args: &[String]) -> Result<(String, serde_json::Value), String> {
         body["full"]["data"] = json!(base64(&full.2));
         body["proxy"]["data"] = json!(base64(&proxy.2));
     } else {
-        // Beside the vectors: the last argument is where they go.
-        let out = args.last().ok_or("no output")?;
+        // Beside the vectors.
         let stem = out.strip_suffix(".json").unwrap_or(out);
         for (suffix, bytes) in [("full.f16", &full.2), ("proxy.f16", &proxy.2)] {
             let path = format!("{stem}.{suffix}");

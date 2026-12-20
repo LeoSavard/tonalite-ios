@@ -102,6 +102,11 @@ struct IngestVectors: Decodable {
 struct PictureDifference: CustomStringConvertible {
     var max = 0.0, mean = 0.0, p99 = 0.0
     var worst = (x: 0, y: 0)
+    var worstGot: [Float] = [], worstWant: [Float] = []
+    /// How many pixels are more than ΔE 0.5 apart.
+    var above = 0
+    /// The first dozen of them.
+    var far: [String] = []
     var count = 0
     var alpha: Float = 0
     /// The largest difference of a channel's value.
@@ -121,7 +126,11 @@ struct PictureDifference: CustomStringConvertible {
                 alpha = Swift.max(alpha, abs(got.data[i + 3] - want.data[i + 3]))
                 for c in 0..<3 { value = Swift.max(value, abs(got.data[i + c] - want.data[i + c])) }
                 let d = a == b ? 0 : DeltaE.ciede2000(Lab(xyz: toXYZ * b), Lab(xyz: toXYZ * a))
-                if d > max { (max, worst) = (d, (x, y)) }
+                if d > max { (max, worst, worstGot, worstWant) = (d, (x, y), Array(got.data[i..<(i + 4)]), Array(want.data[i..<(i + 4)])) }
+                if d > 0.5 {
+                    above += 1
+                    if above <= 12 { far.append("(\(x), \(y)) \(Array(got.data[i..<(i + 3)])) for \(Array(want.data[i..<(i + 3)]))") }
+                }
                 sum += d
                 all.append(Float(d))
             }
@@ -134,7 +143,7 @@ struct PictureDifference: CustomStringConvertible {
     }
 
     var description: String {
-        String(format: "ΔE2000 max %.4f, mean %.5f, p99 %.4f over %d pixels (worst at %d, %d); largest difference of a value %.5f, of the clip coverage %.3f",
-               max, mean, p99, count, worst.x, worst.y, value, alpha)
+        String(format: "ΔE2000 max %.4f, mean %.5f, p99 %.4f over %d pixels (worst at %d, %d: %@ for %@; %d above 0.5); largest difference of a value %.5f, of the clip coverage %.3f",
+               max, mean, p99, count, worst.x, worst.y, "\(worstGot)", "\(worstWant)", above, value, alpha)
     }
 }

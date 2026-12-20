@@ -30,7 +30,7 @@ fn main() {
     let made = match case.as_str() {
         "camera-profile" => camera_profile::run(rest),
         "slide" => slide::run(rest),
-        "ingest" => ingest::run(rest),
+        "ingest" => ingest::run(rest, out),
         _ => usage(),
     };
     let (name, body) = made.unwrap_or_else(|e| {

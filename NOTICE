@@ -51,6 +51,11 @@ Published methods implemented from their papers (no code copied):
 - The DNG files written (Packages/TonaliteKit/Sources/Still: MosaicDNG.swift, LinearDNG.swift, TIFF.swift) follow
   the published specifications: Adobe, Digital Negative (DNG) Specification 1.7.1; Adobe, TIFF Revision 6.0;
   ISO 12234-2 (TIFF/EP); CIPA DC-008-2019, Exif 2.32.
+- The RAW unpackers (Packages/TonaliteKit/Sources/RawDecode/Unpack) are written from published specifications alone,
+  by a session that has read no other decoder's code (docs/CLEAN-ROOM.md): Adobe, TIFF Revision 6.0 and TIFF Technical
+  Note 1, "TIFF Trees" (SubIFDs; TIFFReader.swift); ITU-T Recommendation T.81 (09/92) | ISO/IEC 10918-1, the lossless
+  mode of JPEG (annexes B, C, F.2.2 and H; LosslessJPEG.swift); Adobe, Digital Negative (DNG) Specification 1.7.1,
+  ISO 12234-2 (TIFF/EP) and CIPA DC-008-2019, Exif 2.32 (DNG.swift).
 - A merge's DNG (Packages/TonaliteKit/Sources/Still/FloatTiles.swift): IEEE 754 half floats; Adobe, Photoshop TIFF
   Technical Note 3 (the floating-point predictor); RFC 1950 (zlib) and RFC 1951 (Deflate), with Apple's Compression
   framework for Deflate itself. Its layout is Tonalité's own (tonality-editor, crates/raw/src/dng_write.rs).
@@ -114,7 +119,9 @@ from Tonalité NLE (LeoSavard/tonality-nle, the owner's own Apache-2.0 work), wi
   (Packages/TonaliteKit/Sources/MetalKernels/Kernels/*.metal; each file names the WGSL it came from).
 - vkdt — Johannes Hanika, hanatos on GitHub (BSD-2-Clause): https://github.com/hanatos/vkdt. Tonalité's WGSL ports
   of its RCD demosaic and highlight reconstruction (vkdt @ 13756b3e), translated to Metal: MetalKernels/Kernels/
-  hilite_*.metal and rcd_*.metal. The RCD method is by Luis Sanz Rodríguez (LuisSR on GitHub). Its licence:
+  hilite_*.metal and rcd_*.metal; and to plain Swift, the reference they are held to:
+  Packages/TonaliteKit/Sources/RawDecode/IngestPasses.swift. The RCD method is by Luis Sanz Rodríguez (LuisSR on
+  GitHub). Its licence:
 
     Copyright 2019 Johannes Hanika
 

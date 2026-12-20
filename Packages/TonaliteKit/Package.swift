@@ -72,6 +72,8 @@ let package = Package(
         // library of no product, for the test targets alone (FuzzTests on every machine, RenderTests on a Mac).
         .target(name: "TimelineFuzz", dependencies: ["Cut"]),
         .executableTarget(name: "evidence-check", dependencies: ["Evidence"]),
+        // A RAW file's mosaic as the phone unpacks it, written for the reference harness (docs/TESTING.md, "The RAW decode").
+        .executableTarget(name: "raw-unpack", dependencies: ["RawDecode", "ColorScience"], swiftSettings: optimised),
         // Tonalité's WGSL on Metal: the kernels, compiled once each when first used and dispatched by name. Copied as
         // they are: SwiftPM would otherwise build them into one library, where every translation's helpers collide.
         .target(name: "MetalKernels", resources: [.copy("Kernels")], swiftSettings: swift5),

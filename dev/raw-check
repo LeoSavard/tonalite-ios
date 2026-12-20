@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+# One RAW file through the phone's decode, against the server's own ingest (docs/TESTING.md, "The RAW decode").
+#
+#   dev/raw-check <file.dng> <name> [--long-edge <n>]
+#
+# 1. `raw-unpack` (plain Swift, the phone's unpacker) writes the file's mosaic to TONALITE_REFERENCE_DIR (default
+#    ~/.cache/tonalite-ios-reference) as raw-<name>.mosaic and prints what it read (levels, pattern, crop, colour).
+# 2. `dev/reference-vectors ingest` runs the server's GPU ingest on that mosaic: ingest-<name>.json and its pictures.
+# 3. `RawFileTests` unpacks the file again, runs the ingest in plain Swift and compares the two pictures pixel by
+#    pixel in ΔE2000 through the file's own colour: the maximum, the mean and the 99th percentile are printed.
+#
+# With an oracle's mosaic of the same file (LibRaw's, brought to the .mosaic form: docs/TESTING.md), the unpack
+# itself is checked by `raw-unpack compare <phone.mosaic> <oracle.mosaic>`.
+#
+# The files are the owner's photos: nothing of them is written in the repository.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+[[ $# -ge 2 ]] || { sed -n '4,6p' "$0" >&2; exit 2; }
+file="$1"; name="$2"; shift 2
+out="${TONALITE_REFERENCE_DIR:-$HOME/.cache/tonalite-ios-reference}"
+scratch="${TONALITE_SPM_SCRATCH:-$HOME/.cache/tonalite-ios-raw-spm}"
+mkdir -p "$out"
+swift build --package-path Packages/TonaliteKit --scratch-path "$scratch" --product raw-unpack > /dev/null
+bin="$(swift build --package-path Packages/TonaliteKit --scratch-path "$scratch" --show-bin-path)"
+"$bin/raw-unpack" "$file" "$out/raw-$name.mosaic"
+dev/reference-vectors ingest --mosaic "$out/raw-$name.mosaic" --name "$name" "$@"
+TONALITE_RAW_FILE="$file" TONALITE_RAW_VECTORS="$out/ingest-$name.json" \
+  swift test --package-path Packages/TonaliteKit --scratch-path "$scratch" --filter RawDecodeTests.RawFileTests 2>&1 \
+  | grep -E "raw file|plain Swift|apart|✘|✔ Test|error:"
