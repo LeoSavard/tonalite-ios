@@ -104,6 +104,46 @@ final class ServerPhotoCrawl: XCTestCase {
         XCTAssertEqual(server.mergedSaves, 0, "the server merged \(server.mergedSaves) of the phone's own saves")
     }
 
+    /// The server sends what the edit needs to render (its S-18): the NEF opens as the server shows it, its lens
+    /// corrected from the profile the server sent and its LUT brought in from the server, with nothing held back.
+    @MainActor
+    func testANefWhoseLensAndLutTheServerSends() async throws {
+        let server = StandInServer()
+        server.renders = true
+        let base = try server.start()
+        defer { server.stop() }
+        var request = URLRequest(url: base.appending(path: "api/devices/pairings"))
+        request.httpMethod = "POST"
+        let (data, _) = try await URLSession.shared.data(for: request)
+        let code = try XCTUnwrap((try JSONSerialization.jsonObject(with: data) as? [String: Any])?["code"] as? String)
+        var link = URLComponents(string: "tonalite://pair")!
+        link.queryItems = [URLQueryItem(name: "server", value: base.absoluteString), URLQueryItem(name: "code", value: code)]
+        let app = XCUIApplication()
+        app.launch()
+        app.open(link.url!)
+        let confirm = app.buttons["pair.confirm"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 15), "the link offers to pair")
+        confirm.tap()
+        XCTAssertTrue(confirm.waitForNonExistence(timeout: 15), "paired, the sheet goes")
+        defer { unpair(app) }
+        XCTAssertTrue(app.buttons["home.photos"].waitForExistence(timeout: 40), "no Photos")
+        app.buttons["home.photos"].tap()
+        XCTAssertTrue(app.buttons["open.server"].waitForExistence(timeout: 20), "no From your server")
+        app.buttons["open.server"].tap()
+        for id in ["server.root.Editing folder", "server.folder.2026", "server.file.DSC_0096.NEF"] {
+            let e = app.buttons[id]
+            XCTAssertTrue(e.waitForExistence(timeout: 15), "no \(id)")
+            e.tap()
+        }
+        XCTAssertTrue(app.buttons["group.light"].waitForExistence(timeout: 60), "the NEF didn't open")
+        try await Task.sleep(for: .seconds(6))
+        shot("A NEF whose lens profile and LUT the server sent")
+        XCTAssertFalse(app.buttons["incomplete.without"].exists, "the NEF's edit is held back although the server sent what it needs")
+        XCTAssertFalse(app.descendants(matching: .any)["incomplete.lut"].exists, "the LUT wasn't brought in from the server")
+        XCTAssertTrue(server.requests.contains { $0.hasSuffix("/render") }, "the phone didn't ask what the edit needs")
+        XCTAssertTrue(server.requests.contains { $0.contains("/luts/") && $0.hasSuffix("/file") }, "the LUT's file wasn't fetched")
+    }
+
     @MainActor
     private func unpair(_ app: XCUIApplication) {
         let ok = app.buttons["OK"].firstMatch

@@ -1,0 +1,120 @@
+// SPDX-License-Identifier: Apache-2.0
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+// What a server photo's edit needs to render on the phone (tonality-editor docs/DEVICES.md, "What an edit needs to
+// render"; its S-18, answering the phone's P-15, the owner's ask of 2026-12-19): `GET …/library/assets/{key}/render`,
+// for the edit as saved. The lens pass as DNG opcodes over the photo's frame, which the phone renders as it renders a
+// DNG's own (Develop's `DNGOpcodes`); the LUT and stock files the edit names, by their routes; the camera profile and
+// a colour stock, which the phone doesn't render yet; and the server's own list of what the edit uses (`needs`), so
+// that what the phone doesn't know holds the edit back rather than showing it as something it isn't.
+
+import Develop
+import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+
+public struct ServerRender: Codable, Equatable, Sendable {
+    public let assetKey: String
+    public let etag: String
+    public let needs: [Need]
+    /// The lens pass at the edit's strengths; nil where the edit has none.
+    public let lens: RenderLens?
+    /// The same at full strength, for a correction turned on or a strength moved: what the phone's profile is.
+    public let lensProfile: RenderLens?
+    public let cameraProfile: Route?
+    public let filmStock: Route?
+    public let lut: RenderLut?
+    public let monochromeStock: Route?
+
+    /// One entry of `tonality_color::needs`: a module (`luts`, `film`, `masks`, `depth`), a LUT, a stock.
+    public struct Need: Codable, Equatable, Sendable {
+        public let kind: String
+        public let name: String?
+        public let id: String?
+    }
+
+    /// A file the edit names, by its routes on the server.
+    public struct Route: Codable, Equatable, Sendable {
+        public let id: String?
+        public let file: String?
+        public let route: String?
+        public let profile: String?
+    }
+
+    public struct RenderLut: Codable, Equatable, Sendable {
+        public let id: String
+        public let name: String?
+        public let file: String
+        public let amount: Double?
+        public let space: String?
+    }
+
+    /// The lens pass as DNG opcodes (DNG 1.7 §7) over `frame`, the meta's frame (the proxy's orientation).
+    public struct RenderLens: Codable, Equatable, Sendable {
+        public let profile: String
+        public let label: String
+        public let source: String?
+        public let center: [Double]
+        public let frame: [Int]
+        public let warpRectilinear: Warp?
+        public let fixVignetteRadial: Vignette?
+        public let zoom: Double?
+
+        public struct Warp: Codable, Equatable, Sendable {
+            /// One plane, or red, green, blue: `[kr0, kr1, kr2, kr3, kt0, kt1]`, radius 1 the farthest corner.
+            public let planes: [[Double]]
+            public let maxError: Double?
+        }
+
+        public struct Vignette: Codable, Equatable, Sendable {
+            public let k: [Double]
+            public let maxError: Double?
+        }
+
+        /// The phone's profile for it, read as a DNG's opcodes are; nil where it does nothing.
+        public var lensProfile: LensProfile? {
+            guard center.count == 2, frame.count == 2, frame[0] > 0, frame[1] > 0 else { return nil }
+            let c = SIMD2(center[0], center[1])
+            let warp = warpRectilinear.map { [DNGOpcodes.Opcode.warpRectilinear(planes: $0.planes, center: c)] } ?? []
+            let vignette = fixVignetteRadial.map { [DNGOpcodes.Opcode.fixVignetteRadial(k: $0.k, center: c)] } ?? []
+            guard var p = DNGOpcodes.profile(list2: vignette, list3: warp, size: SIMD2(frame[0], frame[1])) else { return nil }
+            p.id = profile
+            p.label = label
+            return p
+        }
+    }
+
+    /// The modules the phone renders when the server names them: LUTs and black-and-white stocks from their files,
+    /// the models' masks and depth from the server's masks.
+    public static let knownModules: Set<String> = ["luts", "film", "masks", "depth"]
+
+    /// What the server says the edit uses that this phone doesn't know: an older phone than the server holds such an
+    /// edit back (its words for each).
+    public var unknownNeeds: [String] {
+        needs.compactMap { n in
+            switch n.kind {
+            case "module": return Self.knownModules.contains(n.name ?? "") ? nil : (n.name ?? "a module")
+            case "lut", "stock": return nil
+            default: return n.name ?? n.kind
+            }
+        }
+    }
+}
+
+extension ServerClient {
+    /// What the photo's saved edit needs to render; nil from a server older than its S-18 (`404`).
+    public func render(server: URL, token: String, key: String) async throws -> ServerRender? {
+        let (http, data) = try await exchange(libraryRequest(server, "assets/\(key)/render", token: token))
+        if http.statusCode == 404 { return nil }
+        guard (200..<300).contains(http.statusCode) else { throw Self.refusal(http, data) }
+        return try decode(data)
+    }
+
+    /// A file the server names by its route (`/api/device/library/…`): a LUT's `.cube`, a stock's file.
+    public func file(server: URL, token: String, route: String) async throws -> Data {
+        guard route.hasPrefix(Self.prefix) else { throw ServerError.notTonalite }
+        let (http, data) = try await exchange(authorized(server, String(route.dropFirst(Self.prefix.count)), token: token), timeout: 60)
+        guard (200..<300).contains(http.statusCode) else { throw Self.refusal(http, data) }
+        return data
+    }
+}

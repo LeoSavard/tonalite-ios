@@ -146,3 +146,32 @@ func theServersTimelinesAreRead(_ name: String) throws {
     let recipe = edit.recipe
     #expect(recipe.gamutMap == 0 && recipe.saturation == 0 && recipe.vibrance == 0)
 }
+
+
+/// What an edit needs to render (the server's S-18): the three examples read, the lens pass as the phone's profile,
+/// and the files' routes.
+@Test(arguments: ["device-render.json", "device-render-monochrome.json", "device-render-film.json"])
+func theServersRenderAnswerIsRead(_ name: String) throws {
+    guard let value = try servers(name) else { return }
+    let render = try read(ServerRender.self, value)
+    #expect(render.unknownNeeds.isEmpty, "the phone doesn't know \(render.unknownNeeds)")
+    // The 85 mm's profile, as opcodes: distortion, lateral CA and vignetting, close to the lensfun model's.
+    let profile = try #require(render.lensProfile?.lensProfile)
+    #expect(profile.id.hasPrefix("lensfun:") && profile.distortion != nil && profile.vignetting != nil && profile.hasChromatic)
+    switch name {
+    case "device-render.json":
+        #expect(render.lens != nil && render.lut?.file.hasPrefix(ServerClient.prefix) == true)
+    case "device-render-monochrome.json":
+        #expect(render.lens == nil && render.monochromeStock?.file?.hasPrefix(ServerClient.prefix) == true)
+    default:
+        #expect(render.filmStock?.id != nil)
+    }
+}
+
+/// A lens correction set against a profile the phone has from the server renders; one it hasn't is held back.
+@Test func aLensCorrectionRendersWithTheServersProfile() throws {
+    let json = #"{"processVersion": 12, "lens": {"profile": "lensfun:Nikon/Nikon AF-S Nikkor 85mm f/1.8G 179", "distortion": 100}}"#
+    let edit = try JSONDecoder().decode(ServerEdit.self, from: Data(json.utf8))
+    #expect(edit.missing().contains("Lens"))
+    #expect(!edit.missing(lenses: ["lensfun:Nikon/Nikon AF-S Nikkor 85mm f/1.8G 179"]).contains("Lens"))
+}
