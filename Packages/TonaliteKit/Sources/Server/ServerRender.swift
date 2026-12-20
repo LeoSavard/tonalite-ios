@@ -175,6 +175,18 @@ extension ServerClient {
         return try await filmStock(server: server, token: token, route: Self.prefix + Self.library + "stocks/\(escaped)")
     }
 
+    /// The install's stocks, of both kinds (`GET /api/device/library/stocks`, the browser's `/api/stocks`; the web's
+    /// `list` in `modules/film/stocks.ts`): what the Colour stock section offers, those whose `kind` is `colour`.
+    public func stocks(server: URL, token: String) async throws -> [StockInfo] {
+        try await decode(send(libraryRequest(server, "stocks", token: token)))
+    }
+
+    /// A stock's file exactly as it was imported (`…/stocks/{id}/file`): the web's Export the file.
+    public func stockFile(server: URL, token: String, id: String) async throws -> Data {
+        let escaped = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(["/"])) ?? id
+        return try await file(server: server, token: token, route: Self.prefix + Self.library + "stocks/\(escaped)/file")
+    }
+
     /// A file the server names by its route (`/api/device/library/…`): a LUT's `.cube`, a stock's file.
     public func file(server: URL, token: String, route: String) async throws -> Data {
         guard route.hasPrefix(Self.prefix) else { throw ServerError.notTonalite }

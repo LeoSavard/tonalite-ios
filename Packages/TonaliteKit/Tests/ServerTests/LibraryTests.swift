@@ -7,6 +7,7 @@ import Foundation
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
+import Develop
 @testable import Server
 import Testing
 
@@ -42,6 +43,36 @@ struct LibraryTests {
         """.utf8))
         #expect(!developed.info.isRAW)
         #expect(developed.info.sourceSpace == "display-p3")
+        #expect(meta.info.fileProfile == nil && developed.info.fileProfile == nil)
+    }
+
+    @Test("The name of the camera profile a file carries is read from the meta's colour, and kept under its own key")
+    func metaProfileName() throws {
+        let meta = try JSONDecoder().decode(ServerPhotoMeta.self, from: Data("""
+        {"assetKey":"abc","fileName":"_D5N8587.dng","processVersion":12,
+         "info":{"width":5584,"height":3728,"sourceKind":"raw",
+                 "color":{"asShotMul":[2,1,1.5],"calibrations":[],"baselineExposure":0.5,
+                          "profile":{"name":"Adobe Standard","forward":[[2856.0,[[0.6,0.2,0.1],[0.3,0.7,0.0],[0.0,0.1,0.7]]]],"hueSat":[],"look":null}}}}
+        """.utf8))
+        #expect(meta.info.fileProfile == "Adobe Standard")
+        #expect(meta.info.color.baselineExposure == 0.5)
+        // Written back and read again (the phone's own copy) it is kept.
+        let again = try JSONDecoder().decode(ServerPhotoMeta.self, from: JSONEncoder().encode(meta))
+        #expect(again == meta)
+    }
+
+    @Test func theServersStocksAreListedWithTheirKinds() async throws {
+        let server = URL(string: "https://photos.example.com")!
+        let session = Stub.session(200, """
+        [{"id":"hp5-plus","name":"HP5 PLUS","maker":"ILFORD","kind":"black-and-white","sheet":{"title":"HP5","date":"2018-11"}},
+         {"id":"e100","name":"E100","maker":"Kodak","kind":"colour","sheet":{"title":"E100","publication":"E-4000","date":"2019-01"}}]
+        """)
+        let stocks = try await ServerClient(session: session).stocks(server: server, token: "t")
+        #expect(stocks.map(\.kind) == ["black-and-white", "colour"])
+        #expect(stocks.last?.sheet.publication == "E-4000")
+        #expect(Stub.lock.withLock { Stub.seen.first }?.url?.absoluteString == "https://photos.example.com/api/device/library/stocks")
+        _ = try await ServerClient(session: Stub.session(200, "{}")).stockFile(server: server, token: "t", id: "e100")
+        #expect(Stub.lock.withLock { Stub.seen.first }?.url?.absoluteString == "https://photos.example.com/api/device/library/stocks/e100/file")
     }
 
     @Test("The edit state and the history read, with their defaults")

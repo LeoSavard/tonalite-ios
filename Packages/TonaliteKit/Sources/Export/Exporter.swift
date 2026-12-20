@@ -110,12 +110,14 @@ public final class Exporter: @unchecked Sendable {
     /// `lut`: the table of the `.cube` file the recipe's LUT names (`EditRecipe.lut`); without it there is no look.
     /// `stock`: the model of the stock the recipe's black and white names (`Monochrome.stock`, from
     /// `StockLibrary.model`); without it the stock renders as panchromatic film with no curve of its own.
+    /// `slide`: the colour stock the recipe's film names (`Film.stock`), its model and profile from the paired server
+    /// (`ServerClient.filmStock`); without it colour film renders with its per-channel curves.
     /// `depth`: the photo's depth map (`PhotoRenderer.depth`), which the recipe's lens blur and haze by distance read;
     /// without it neither renders. `airlight`: the light the haze tends to, as the screen read it
     /// (`PhotoRenderer.depthAirlight`), so the export hazes toward the same; nil reads it from the photo decoded here.
     public func renderHEIC(
         source: URL, recipe: EditRecipe, to destination: URL, models: [String: ModelMask] = [:], lut: CubeLut? = nil,
-        stock: StockModel? = nil, depth: DepthMap? = nil, airlight: SIMD3<Double>? = nil
+        stock: StockModel? = nil, slide: SlideStock? = nil, depth: DepthMap? = nil, airlight: SIMD3<Double>? = nil
     ) throws {
         let decoded = try decoder.decode(source, maxDimension: .max, toneMap: recipe.cameraToneMap)
         let profile = recipe.lens == nil ? nil : ImageDecoder.lensProfile(url: source)
@@ -123,10 +125,11 @@ public final class Exporter: @unchecked Sendable {
         let look = try look(recipe, lut)
         let distance = self.distance(depth, airlight, recipe, decoded)
         let sdr = try developed(
-            decoded, recipe, headroom: 1, profile: profile, models: models, look: look, stock: stock, distance: distance)
+            decoded, recipe, headroom: 1, profile: profile, models: models, look: look, stock: stock, slide: slide,
+            distance: distance)
         let hdr = try developed(
             decoded, recipe, headroom: Self.hdrHeadroom, profile: profile, models: models, look: look, stock: stock,
-            distance: distance)
+            slide: slide, distance: distance)
 
         let properties = Self.carriedProperties(from: source)
         let options: [CIImageRepresentationOption: Any] = [.hdrImage: hdr]
@@ -138,17 +141,18 @@ public final class Exporter: @unchecked Sendable {
 
     /// Renders `recipe` applied to the photo at `source` into a file at `destination`, as Tonalité's Export sheet
     /// makes one: JPEG or 16-bit TIFF, at full size or a long edge, in sRGB, Display P3 or Rec.2020, developed for
-    /// an SDR screen, with the original's capture metadata. `models`, `lut`, `stock`, `depth` and `airlight`: as
+    /// an SDR screen, with the original's capture metadata. `models`, `lut`, `stock`, `slide`, `depth` and `airlight`: as
     /// `renderHEIC`'s.
     public func render(
         source: URL, recipe: EditRecipe, settings: ExportSettings, to destination: URL, models: [String: ModelMask] = [:],
-        lut: CubeLut? = nil, stock: StockModel? = nil, depth: DepthMap? = nil, airlight: SIMD3<Double>? = nil
+        lut: CubeLut? = nil, stock: StockModel? = nil, slide: SlideStock? = nil, depth: DepthMap? = nil,
+        airlight: SIMD3<Double>? = nil
     ) throws {
         let decoded = try decoder.decode(source, maxDimension: settings.longEdge ?? .max, toneMap: recipe.cameraToneMap)
         let profile = recipe.lens == nil ? nil : ImageDecoder.lensProfile(url: source)
         let image = try developed(
             decoded, recipe, headroom: 1, profile: profile, models: textures(models, for: recipe), look: try look(recipe, lut),
-            stock: stock, distance: distance(depth, airlight, recipe, decoded))
+            stock: stock, slide: slide, distance: distance(depth, airlight, recipe, decoded))
             .settingProperties(Self.carriedProperties(from: source))
         guard let space = CGColorSpace(name: settings.colorSpace.cgName) else { throw ExportError.encodeFailed }
         switch settings.format {
@@ -192,7 +196,7 @@ public final class Exporter: @unchecked Sendable {
 
     private func developed(
         _ decoded: DecodedImage, _ recipe: EditRecipe, headroom: Double, profile: LensProfile? = nil, models: [String: MTLTexture] = [:],
-        look: (lut: LookLut, table: LookTable)? = nil, stock: StockModel? = nil,
+        look: (lut: LookLut, table: LookTable)? = nil, stock: StockModel? = nil, slide: SlideStock? = nil,
         distance: (map: MTLTexture, airlight: SIMD3<Double>)? = nil
     ) throws -> CIImage {
         var source = decoded.texture
@@ -225,7 +229,7 @@ public final class Exporter: @unchecked Sendable {
             }
         }
         let parameters = DevelopParameters(
-            recipe, asShot: decoded.asShot, headroom: headroom, isRAW: decoded.isRAW, stock: stock)
+            recipe, asShot: decoded.asShot, headroom: headroom, isRAW: decoded.isRAW, stock: stock, slide: slide)
         // Sharpening and noise reduction at full size, before the develop, as Tonalité's export runs them: into
         // the second texture, which then takes the decoded one's place (the develop writes over the decode, which
         // is not needed again), so a 48 MP export needs no third picture in memory. A mask layer's own sharpness and

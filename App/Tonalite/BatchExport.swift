@@ -159,6 +159,11 @@ enum BatchExport {
         try? FileManager.default.removeItem(at: destination)
         let lut = recipe.lut.flatMap { LutLibrary.shared.table($0.id) }
         let stock: StockModel? = if let id = recipe.monochrome?.stock { await StockShelf.shared.model(id) } else { nil }
+        // A colour stock from the paired server, as the editor renders it; without it the photo isn't exported as
+        // something it isn't (no server paired, or the server couldn't send it: the error says which).
+        let slide: SlideStock? = if let id = recipe.film?.stock, !id.isEmpty, recipe.monochrome == nil {
+            try await ColourStocks.shared.stock(id)
+        } else { nil }
         try await Task.detached(priority: .userInitiated) {
             // A layer on a model's mask needs the masks made from this photo, as the editor makes them.
             var models = recipe.masks.contains { $0.modelMask != nil }
@@ -173,7 +178,7 @@ enum BatchExport {
             if depthLayer, let depth { models["depth"] = ModelMask(depth: depth) }
             try exporter.render(
                 source: source, recipe: recipe, settings: settings, to: destination, models: models, lut: lut, stock: stock,
-                depth: depth)
+                slide: slide, depth: depth)
         }.value
         return destination
     }
