@@ -33,6 +33,9 @@ public struct UnpackedRaw: Sendable {
     public var camera: CameraColor
     public var make: String
     public var model: String
+    /// Where each value came from ("black", "white", "whiteBalance", "matrix"): the file, or a camera's entry and
+    /// its sources (CameraLibrary's `resolve`). Empty for a DNG unpacked on its own.
+    public var origins: [String: String] = [:]
 
     /// The as-shot multipliers as the ingest takes them (red, green, blue).
     public var wb: [Float] { camera.asShotMul.map { Float($0) } }
@@ -96,7 +99,37 @@ public enum DNGFile {
         return (samples.width, samples.height)
     }
 
-    public static func unpack(_ file: Data) throws -> UnpackedRaw {
+    /// The raw image as the file stores it, before the linearization table, the active area and the levels, every
+    /// sample of a sensel side by side: for the tools that compare an unpack with another program's.
+    public static func stored(_ file: Data) throws -> (width: Int, height: Int, planes: Int, samples: [UInt16]) {
+        let tiff = try TIFFReader(file)
+        guard let raw = rawDirectory(tiff) else { throw UnpackFailure.damaged("a DNG with no raw image") }
+        let samples = try Samples(tiff, raw)
+        return (samples.width, samples.height, samples.planes, try samples.readAll())
+    }
+
+    public static func unpack(_ file: Data) throws -> UnpackedRaw { try unpack(file, decode: true) }
+
+    /// What the file states, as a `RawUnpacker` gives it: `unpack` without the samples.
+    static func facts(_ file: Data) throws -> RawFacts { facts(of: try unpack(file, decode: false), iso: sensitivity(file)) }
+
+    static func facts(of raw: UnpackedRaw, iso: Int?) -> RawFacts {
+        let m = raw.mosaic
+        return RawFacts(
+            make: raw.make, model: raw.model, iso: iso, width: m.width, height: m.height, pattern: m.pattern, period: m.period, flip: m.flip,
+            crop: m.crop, black: m.black, white: m.white, asShotMul: raw.camera.asShotMul, calibrations: raw.camera.calibrations)
+    }
+
+    /// The photo's sensitivity: PhotographicSensitivity of the Exif IFD (Exif 3.1, CIPA DC-008-2026, 4.6.3.1.1: the
+    /// Exif IFD pointer, tag 34665; 4.6.6.7.5: tag 34855).
+    static func sensitivity(_ file: Data) -> Int? {
+        guard let tiff = try? TIFFReader(file), let ifd0 = try? tiff.directory(at: tiff.first), let at = tiff.integer(ifd0, 34665),
+              let exif = try? tiff.directory(at: at) else { return nil }
+        return tiff.integer(exif, 34855)
+    }
+
+    /// `decode` false leaves the samples unread (the mosaic's `data` empty): everything else is the same.
+    static func unpack(_ file: Data, decode: Bool) throws -> UnpackedRaw {
         let tiff: TIFFReader
         let ifd0: TIFFReader.Directory
         do {
@@ -110,7 +143,10 @@ public enum DNGFile {
             throw UnpackFailure.unsupported("a linear DNG: its image is already demosaiced")
         }
         let samples = try Samples(tiff, raw)
-        var stored = try samples.read()
+        // Several samples a sensel (SamplesPerPixel 2: a dual-pixel sensor's DNG): the first of each is read, with the
+        // first's levels below, which is the mosaic LibRaw hands the server for such a file (docs/specs/DNG.md,
+        // question 9: every sample equal on a Canon EOS 5D Mark IV's).
+        var stored = decode ? try samples.read(plane: 0) : []
 
         // Chapter 5, "Linearization": a LinearizationTable maps each stored value; values past its end take its last.
         if let table = tiff.integers(raw, linearizationTable), !table.isEmpty {
@@ -129,7 +165,7 @@ public enum DNGFile {
         }
         let (width, height) = (area.right - area.left, area.bottom - area.top)
         var visible = stored
-        if width != samples.width || height != samples.height {
+        if decode, width != samples.width || height != samples.height {
             visible = [UInt16](repeating: 0, count: width * height)
             for y in 0..<height {
                 let from = (y + area.top) * samples.width + area.left
@@ -141,7 +177,8 @@ public enum DNGFile {
         let (pattern, period) = try filterArray(tiff, raw)
         func colour(_ y: Int, _ x: Int) -> Int { Int(pattern[(y % period) * 6 + x % period]) }
 
-        // Chapter 4, "WhiteLevel": the fully saturated level, 2^BitsPerSample − 1 by default.
+        // Chapter 4, "WhiteLevel": the fully saturated level of each sample of a sensel (the first's is taken),
+        // 2^BitsPerSample − 1 by default.
         let white = tiff.numbers(raw, whiteLevel)?.first ?? Double((1 << samples.bits) - 1)
 
         // Chapter 5, "Black Subtraction": a sensel's black level is the BlackLevel of its place in the repeating
@@ -155,8 +192,9 @@ public enum DNGFile {
         if let dim = tiff.integers(raw, blackLevelRepeatDim), dim.count == 2, dim[0] > 0, dim[1] > 0 { (repeatRows, repeatColumns) = (dim[0], dim[1]) }
         var levels = [Double](repeating: 0, count: repeatRows * repeatColumns)
         if let stated = tiff.numbers(raw, blackLevel) {
-            guard stated.count >= levels.count else { throw UnpackFailure.damaged("\(stated.count) black levels for a pattern of \(repeatRows) × \(repeatColumns)") }
-            levels = Array(stated.prefix(levels.count))
+            // Chapter 4, "BlackLevel": "stored in row-column-sample scan order", so a sensel's samples are together.
+            guard stated.count >= levels.count * samples.planes else { throw UnpackFailure.damaged("\(stated.count) black levels for a pattern of \(repeatRows) × \(repeatColumns)") }
+            levels = levels.indices.map { stated[$0 * samples.planes] }
         }
         var deltaH = tiff.numbers(raw, blackLevelDeltaH) ?? [], deltaV = tiff.numbers(raw, blackLevelDeltaV) ?? []
         func mean(_ v: [Double]) -> Double { v.isEmpty ? 0 : v.reduce(0, +) / Double(v.count) }
@@ -183,7 +221,7 @@ public enum DNGFile {
         // A colour the array never names has no sensel to subtract from; it takes the mean of the whole pattern.
         let black = (0..<4).map { c in Float(count[c] > 0 ? sum[c] / Double(count[c]) : whole / Double(tileRows * tileColumns)) }
         let varies = (0..<4).contains { count[$0] > 0 && high[$0] - low[$0] > 1e-3 }
-        if varies || !deltaH.isEmpty || !deltaV.isEmpty {
+        if decode, varies || !deltaH.isEmpty || !deltaV.isEmpty {
             var tile = [Float](repeating: 0, count: tileRows * tileColumns)
             if varies {
                 for y in 0..<tileRows { for x in 0..<tileColumns { tile[y * tileColumns + x] = level(y, x) - black[colour(y, x)] } }
@@ -214,7 +252,7 @@ public enum DNGFile {
         let mosaic = RawMosaic(
             width: width, height: height, data: visible, black: black, white: Float(white), pattern: pattern, period: period,
             flip: Orientation.flip(exif: turn), crop: crop)
-        if let why = mosaic.unusable { throw UnpackFailure.damaged(why) }
+        if decode, let why = mosaic.unusable { throw UnpackFailure.damaged(why) }
         return UnpackedRaw(
             mosaic: mosaic, camera: try cameraColour(tiff, ifd0),
             make: tiff.text(ifd0, make) ?? "", model: tiff.text(ifd0, model) ?? "")
@@ -319,6 +357,8 @@ public enum DNGFile {
     struct Samples {
         let tiff: TIFFReader
         let width, height, bits: Int
+        /// SamplesPerPixel (TIFF 6.0, section 8): the samples of a sensel side by side (PlanarConfiguration 1).
+        let planes: Int
         let compression: Int
         /// The blocks the image is stored in: where each lies in the image, its size as stored, its bytes in the file.
         var blocks: [(x: Int, y: Int, width: Int, height: Int, at: Int, count: Int)] = []
@@ -331,7 +371,10 @@ public enum DNGFile {
                 throw UnpackFailure.damaged("a raw image without a size")
             }
             (width, height) = (w, h)
-            guard (tiff.integer(d, samplesPerPixel) ?? 1) == 1 else { throw UnpackFailure.damaged("a mosaic with more than one sample a sensel") }
+            planes = tiff.integer(d, samplesPerPixel) ?? 1
+            guard (1...4).contains(planes) else { throw UnpackFailure.damaged("a mosaic of \(planes) samples a sensel") }
+            // TIFF 6.0, section 8, "PlanarConfiguration" (tag 284): 1, the default, stores a sensel's samples together.
+            guard planes == 1 || (tiff.integer(d, 284) ?? 1) == 1 else { throw UnpackFailure.unsupported("a mosaic stored a plane at a time") }
             // TIFF 6.0, section 19 ("Data Sample Format"): 1 is unsigned integers, the default.
             guard (tiff.integer(d, sampleFormat) ?? 1) == 1 else { throw UnpackFailure.unsupported("a mosaic that isn't unsigned integers") }
             // DNG 1.7.1, chapter 3, "BitsPerSample": 8 to 32 bits; this reads up to 16, what a `RawMosaic` holds.
@@ -369,17 +412,28 @@ public enum DNGFile {
                 throw UnpackFailure.damaged("image data outside the file")
             }
             if wholeWords {
-                for b in blocks where b.count != b.width * b.height * 2 {
+                for b in blocks where b.count != b.width * b.height * 2 * planes {
                     throw UnpackFailure.unsupported("a mosaic of \(stated) bits a sample whose blocks are not whole 16-bit words (\(b.count) bytes for \(b.width) × \(b.height))")
                 }
             }
         }
 
-        /// Every sample, row-major. The blocks are decoded at once on every core: each writes its own part.
-        func read() throws -> [UInt16] {
-            var out = [UInt16](repeating: 0, count: width * height)
+        /// One sample a sensel, row-major: the image of a mosaic of one sample a sensel, or sample `plane` of each.
+        func read(plane: Int = 0) throws -> [UInt16] {
+            let all = try readAll()
+            guard planes > 1 else { return all }
+            return (0..<(width * height)).map { all[$0 * planes + plane] }
+        }
+
+        /// Every sample, row-major, a sensel's samples side by side. The blocks are decoded at once on every core: each
+        /// writes its own part.
+        func readAll() throws -> [UInt16] {
+            let (sensels, planes) = (self.width, self.planes)
+            var out = [UInt16](repeating: 0, count: sensels * planes * height)
             let failures = Failures()
-            let (little, bits, compression, width, height, blocks) = (tiff.littleEndian, self.bits, self.compression, self.width, self.height, self.blocks)
+            // From here a "column" is a sample: `planes` of them a sensel.
+            let (little, bits, compression, width, height) = (tiff.littleEndian, self.bits, self.compression, sensels * planes, self.height)
+            let blocks = self.blocks.map { (x: $0.x * planes, y: $0.y, width: $0.width * planes, height: $0.height, at: $0.at, count: $0.count) }
             tiff.data.withUnsafeBytes { file in
                 out.withUnsafeMutableBufferPointer { out in
                     let work = Work(file: file, out: out)

@@ -44,3 +44,35 @@ plain Swift ingest of the NEF is the server's of the DNG's mosaic but for the de
    editor opens a D5 NEF this way; until then the unpack is reached by `raw-unpack` and the tests alone.
 6. The owner's eye, perhaps: with one matrix for a NEF (the server's rule), a NEF and the same shot's DNG are a mean
    ΔE2000 of 0.24 and 0.38 apart under tungsten, 1.7 at most.
+
+### The room's second report, 2026-12-20: the new samples, and the cameras' entries
+
+**The new samples** (docs/TESTING.md, "The second run"). With the `mosaic.pgm` readable, the phone's samples equal
+LibRaw's in every one of the nine files it opens: the five of the first run, the converter's D5 DNG (which is also
+Lightroom's DNG of the shot, sample for sample), the Sony, the Fujifilm (a 6 × 6 array, a 6 × 6 black repeat) and
+the Canon. The Canon's DNG has two samples a sensel: LibRaw's mosaic is the first, and the phone reads the first
+(it refused the file before). One difference stays: the Canon's crop, where LibRaw prints an inset at twice the
+ActiveArea's margins and the phone follows the specification (DNG.md, question 10; docs/PEER.md, P-25). The ProRAW
+is linear: not unpacked, and not a source of an entry. No file is mirrored and every calibration signature is
+`com.adobe`: those questions stay open.
+
+**The cameras' entries**, as the brief's proposal has them: one file a camera under `Resources/Cameras/<Make>/`
+(schema 1), the makes' other names in `makes.json`, optional fields, values that differ between sources kept with
+the ISO and image size they were seen at and used only for a file that matches, three layers at lookup (the file,
+what the device learned from an Adobe DNG, what the app ships) with the origin of each value said, and the formats
+as plug-ins (`RawUnpacker`). Four entries: the Nikon D5 (four sources, the same numbers as the table had, nothing
+varies), the Canon EOS 5D Mark IV, the Sony ILCE-7M3, the Fujifilm X-T3. `swift test --filter RawDecodeTests`: 35
+tests pass; each entry made again from its sources is the file, byte for byte.
+
+**Where the proposal was not followed, and why.** No list of the entries: the folder is read. Sources of one
+camera must agree on the calibrations, the filter array and the samples a sensel (the tool refuses otherwise:
+a matrix that differs is a different camera or a different converter, not a value to choose by ISO); the levels,
+the geometry and the baseline exposure may differ. An entry's black level is used only when it is one number over
+the whole repeat. The tool refuses to rewrite an entry when one of its sources is not given.
+
+**Needed.**
+1. On a Mac: the app to call `CameraLibrary.learn` when an Adobe DNG is opened and to load the learned folder
+   (Application Support); `MosaicDecode` to ask `RawFile`. Here the learned layer is reached by the tests alone.
+2. From the server: its answer to P-25 (the Canon's crop, the second sample, the Fujifilm's matrix).
+3. Before an unpacker uses the Canon's, the Sony's or the Fujifilm's entry: the oracle's `raw-identify` of the
+   camera's own raw file beside the DNG, to check that LibRaw's matrix is the DNG's ColorMatrix2 for it too.

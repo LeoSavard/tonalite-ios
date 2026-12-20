@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
-// The NEF unpacker and the per-camera table on files made here: a NEF laid out as docs/specs/NEF.md and
+// The NEF unpacker, the cameras' entries and their layers on files made here: a NEF laid out as docs/specs/NEF.md and
 // specs/nikon-makernote.md describe a Nikon D5's (the directories, the MakerNote's container and its two entries),
 // written by the tests' own writer so that every value is known, and DNGs of the tests' TIFF writer for the table.
 // A real NEF beside the same shot's DNG runs when TONALITE_NEF_FILE and TONALITE_NEF_DNG name them (the owner's
@@ -87,12 +87,13 @@ struct TestNEF {
     }
 }
 
-/// A DNG a table's entry is read from: the tests' mosaic DNG with a camera's name and two calibrations.
+/// A DNG a camera's entry is read from: the tests' mosaic DNG with a camera's name and two calibrations.
 func tableDNG(model: String = "NIKON TEST", unique: String = "Nikon Test", white: Int = 15520, black: [Int] = [390, 390, 390, 390],
-              d65: [Double] = [0.92, -0.3522, -0.0992, -0.5755, 1.3803, 0.2117, -0.0753, 0.1486, 0.6338], illuminants: [Int] = [17, 21]) -> Data {
-    var t = TestTIFF.mosaic(width: 8, height: 8)
+              d65: [Double] = [0.92, -0.3522, -0.0992, -0.5755, 1.3803, 0.2117, -0.0753, 0.1486, 0.6338], illuminants: [Int] = [17, 21],
+              software: String = "Adobe DNG Converter 19.1 (Macintosh)", size: Int = 8) -> Data {
+    var t = TestTIFF.mosaic(width: size, height: size)
     t.fields.removeAll { [271, 272, 50717, 50721, 50778].contains($0.tag) }
-    t.ascii(271, "NIKON CORPORATION"); t.ascii(272, model); t.ascii(305, "A converter 1.0"); t.ascii(306, "2026:12:20 10:00:00")
+    t.ascii(271, "NIKON CORPORATION"); t.ascii(272, model); t.ascii(305, software); t.ascii(306, "2026:12:20 10:00:00")
     t.ascii(50708, unique); t.long(50717, [white]); t.short(50713, [2, 2]); t.short(50714, black)
     t.rational(50721, [0.9792, -0.4494, -0.0473, -0.561, 1.3249, 0.2619, -0.0441, 0.1014, 0.729], signed: true)
     t.rational(50722, d65, signed: true)
@@ -101,106 +102,300 @@ func tableDNG(model: String = "NIKON TEST", unique: String = "Nikon Test", white
     t.short(50778, [illuminants[0]]); t.short(50779, [illuminants[1]])
     // What a profile's tables would be (ProfileHueSatMapDims, ProfileToneCurve): never read into the table.
     t.long(50937, [1, 1, 1]); t.rational(50940, [0, 0, 1, 1])
-    t.strip([UInt16](repeating: 500, count: 64), rows: 8)
+    t.ascii(50931, "com.adobe")
+    t.strip([UInt16](repeating: 500, count: size * size), rows: size)
     return t.data()
 }
 
-@Suite struct CameraTableTests {
+@Suite struct CameraEntryTests {
     @Test func oneEntryACameraFromDNGsThatAgree() throws {
-        let table = try CameraTable.make(from: [("b.dng", tableDNG()), ("a.dng", tableDNG()), ("c.dng", tableDNG(model: "NIKON OTHER", unique: "Nikon Other", white: 16383))])
-        #expect(table.cameras.map(\.uniqueCameraModel) == ["Nikon Other", "Nikon Test"])
-        let c = try #require(table.camera(make: "nikon corporation ", model: "NIKON TEST"))
+        let entries = try CameraEntry.entries(from: [("b.dng", tableDNG()), ("a.dng", tableDNG()), ("c.dng", tableDNG(model: "NIKON OTHER", unique: "Nikon Other", white: 16383))])
+        #expect(entries.map(\.path) == ["Nikon/Other.json", "Nikon/Test.json"])
+        let c = entries[1]
+        #expect(c.problems == [] && c.schema == 1)
+        #expect((c.make, c.model, c.uniqueCameraModel) == ("Nikon", "Test", "Nikon Test"))
+        #expect(c.aliases == [CameraEntry.Name(make: "NIKON CORPORATION", model: "NIKON TEST")])
         #expect(c.sources.map(\.file) == ["a.dng", "b.dng"])
-        #expect(c.sources[0].software == "A converter 1.0" && c.sources[0].dateTime == "2026:12:20 10:00:00" && c.sources[0].dngVersion == "1.4.0.0")
-        #expect(c.whiteLevel == 15520 && c.blackLevel == [390, 390, 390, 390] && c.blackLevelRepeatDim == [2, 2])
-        #expect(c.calibrationIlluminant1 == 17 && c.calibrationIlluminant2 == 21)
-        #expect(c.colorMatrix2 == [0.92, -0.3522, -0.0992, -0.5755, 1.3803, 0.2117, -0.0753, 0.1486, 0.6338])
-        #expect(c.forwardMatrix1?.first == 0.5205 && c.forwardMatrix2 == nil && c.cameraCalibration1 == nil && c.analogBalance == [1, 1, 1])
+        #expect(c.sources[0].software == "Adobe DNG Converter 19.1 (Macintosh)" && c.sources[0].dateTime == "2026:12:20 10:00:00")
+        #expect(c.sources[0].dngVersion == "1.4.0.0" && c.sources[0].calibrationSignature == "com.adobe")
+        // One value seen in both sources: one set of levels, seen where both were.
+        let seen = CameraEntry.Seen(iso: nil, imageSize: [8, 8])
+        #expect(c.levels == [CameraEntry.Levels(blackRepeat: [2, 2], black: [390, 390, 390, 390], white: [15520], seenAt: [seen])])
+        #expect(c.typicalGeometry == [CameraEntry.Geometry(activeArea: [0, 0, 8, 8], defaultCropOrigin: [0, 0], defaultCropSize: [8, 8], seenAt: [seen])])
+        #expect(c.varies == [] && c.baselineExposure == nil)
+        #expect(c.cfa == CameraEntry.FilterArray(repeat: [2, 2], pattern: [0, 1, 1, 2]) && c.samplesPerPixel == 1)
+        #expect(c.calibrations?.map(\.illuminant) == [17, 21])
+        #expect(c.calibrations?[1].colorMatrix == [0.92, -0.3522, -0.0992, -0.5755, 1.3803, 0.2117, -0.0753, 0.1486, 0.6338])
+        #expect(c.calibrations?[0].forwardMatrix?.first == 0.5205 && c.calibrations?[1].forwardMatrix == nil && c.analogBalance == [1, 1, 1])
         // The matrix a file of another format gets: the one under D65, alone, at 6504 K, in single precision.
         let d65 = try #require(c.d65Calibration)
         #expect(d65.temperatureK == 6504 && d65.xyzToCamera[0] == [Double(Float(0.92)), Double(Float(-0.3522)), Double(Float(-0.0992))])
-        #expect(table.camera(make: "NIKON CORPORATION", model: "NIKON D6") == nil)
     }
 
-    @Test func theSameDNGsGiveTheSameFile() throws {
-        let files = [("b.dng", tableDNG()), ("a.dng", tableDNG()), ("c.dng", tableDNG(model: "NIKON OTHER", unique: "Nikon Other"))]
-        let one = try CameraTable.make(from: files).json(), other = try CameraTable.make(from: files.reversed()).json()
+    @Test func theSameDNGsGiveTheSameFiles() throws {
+        let files = [("b.dng", tableDNG()), ("a.dng", tableDNG(white: 16000)), ("c.dng", tableDNG(model: "NIKON OTHER", unique: "Nikon Other"))]
+        let one = try CameraEntry.entries(from: files).map { try $0.json() }, other = try CameraEntry.entries(from: files.reversed()).map { try $0.json() }
         #expect(one == other)
-        #expect(try JSONDecoder().decode(CameraTable.self, from: one) == CameraTable.make(from: files))
+        #expect(try CameraEntry.decode(one[1]) == CameraEntry.entries(from: files)[1])
         // Only the calibration numbers: nothing of a profile's tables.
-        let text = String(decoding: one, as: UTF8.self).lowercased()
+        let text = String(decoding: one[1], as: UTF8.self).lowercased()
         for word in ["huesat", "looktable", "tonecurve", "profile"] { #expect(!text.contains(word)) }
     }
 
-    @Test func dngsOfOneCameraThatDisagreeAreRefused() throws {
+    /// What is the camera's must be the same in every source; what may vary is kept apart with where it was seen.
+    @Test func theCamerasMustAgreeAndWhatVariesIsKeptApart() throws {
         #expect {
-            try CameraTable.make(from: [("a.dng", tableDNG()), ("b.dng", tableDNG(white: 16383))])
-        } throws: { "\($0)".contains("whiteLevel") && "\($0)".contains("a.dng") && "\($0)".contains("b.dng") }
-        #expect(throws: CameraTable.Failure.self) { try CameraTable.camera(fromDNG: TestNEF.made().data(), name: "a.nef") }
+            try CameraEntry.entries(from: [("a.dng", tableDNG()), ("b.dng", tableDNG(d65: [1, 0, 0, 0, 1, 0, 0, 0, 1]))])
+        } throws: { "\($0)".contains("calibrations") && "\($0)".contains("a.dng") && "\($0)".contains("b.dng") }
+        let c = try CameraEntry.entries(from: [("a.dng", tableDNG()), ("b.dng", tableDNG(white: 16000, size: 16))])[0]
+        #expect(c.varies == ["levels", "typicalGeometry"] && c.problems == [])
+        #expect(c.levels?.map(\.white) == [[15520], [16000]])
+        #expect(c.levels?.map(\.seenAt) == [[.init(iso: nil, imageSize: [8, 8])], [.init(iso: nil, imageSize: [16, 16])]])
+        // What is not an entry is refused: a NEF, a schema this does not read, a matrix of eight numbers.
+        #expect(throws: CameraEntry.Failure.self) { try CameraEntry(dng: TestNEF.made().data(), name: "a.nef") }
+        var odd = c
+        odd.schema = 2
+        #expect(throws: CameraEntry.Failure.self) { try CameraEntry.decode(odd.json()) }
+        odd = c
+        odd.calibrations?[0].colorMatrix.removeLast()
+        #expect(odd.problems.count == 1)
     }
 
-    /// The table the package carries: the Nikon D5's, from the owner's three Lightroom DNGs. The numbers here are
-    /// those the DNGs state; LibRaw's output for the camera's NEF shows the same matrix (docs/TESTING.md).
-    @Test func thePackagesTableHasTheD5() throws {
-        let c = try #require(CameraTable.shipped.camera(make: "NIKON CORPORATION", model: "NIKON D5"))
-        #expect(c.uniqueCameraModel == "Nikon D5" && c.sources.count == 3)
-        #expect(c.whiteLevel == 15520 && c.blackLevel == [400, 400, 400, 400])
-        #expect(c.calibrationIlluminant2 == 21)
-        #expect(c.colorMatrix2 == [0.92, -0.3522, -0.0992, -0.5755, 1.3803, 0.2117, -0.0753, 0.1486, 0.6338])
-        #expect(c.d65Calibration?.temperatureK == 6504)
+    /// Every file the package carries is a valid entry of the schema, at the path its names give.
+    @Test func everyFileThePackageCarriesIsValid() throws {
+        let folder = try #require(Bundle.module.url(forResource: "Cameras", withExtension: nil, subdirectory: nil) ?? CameraEntryTests.shippedFolder)
+        let read = CameraLibrary.load(folder)
+        #expect(read.problems == [])
+        #expect(read.entries.map(\.path) == ["Canon/EOS 5D Mark IV.json", "Fujifilm/X-T3.json", "Nikon/D5.json", "Sony/ILCE-7M3.json"])
+        for e in read.entries {
+            #expect(e.problems == [], "\(e.path)")
+            #expect(e.sources.allSatisfy { CameraLibrary.isAdobes($0.software) }, "\(e.path): a source that is not Adobe's")
+            #expect(try e.json() == Data(contentsOf: folder.appendingPathComponent(e.path)), "\(e.path) is not as the tool writes it")
+        }
+        #expect(read.names.makes == ["Canon": ["Canon"], "Fujifilm": ["FUJIFILM"], "Nikon": ["NIKON CORPORATION"], "Sony": ["SONY"]])
+        #expect(CameraLibrary.shipped.shipped == read.entries && CameraLibrary.shipped.learned.isEmpty)
+    }
+
+    /// The package's `Cameras` folder, by this file's place in the checkout (a test target has no way to another
+    /// target's bundle).
+    static let shippedFolder = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("Sources/RawDecode/Resources/Cameras")
+
+    /// The Nikon D5's entry, moved from the one table to its own file: the same numbers (the owner's three Lightroom
+    /// DNGs, and Adobe DNG Converter's of one of the shots). LibRaw's output for the camera's NEF shows the same
+    /// matrix (docs/TESTING.md).
+    @Test func theD5sEntryIsWhatTheTableHad() throws {
+        let found = CameraLibrary.shipped.entries(make: "NIKON CORPORATION", model: "NIKON D5")
+        #expect(found.count == 1 && found.first?.layer == .shipped)
+        let c = try #require(found.first?.entry)
+        #expect(c.uniqueCameraModel == "Nikon D5" && c.aliases == [.init(make: "NIKON CORPORATION", model: "NIKON D5")])
+        #expect(c.sources.map(\.file) == ["_D5N8479.dng", "_D5N8517-2.dng", "_D5N8587-converter.dng", "_D5N8587.dng"])
+        #expect(c.levels?.count == 1 && c.levels?[0].white == [15520] && c.levels?[0].black == [400, 400, 400, 400] && c.levels?[0].blackRepeat == [2, 2])
+        #expect(c.calibrations?.map(\.illuminant) == [17, 21] && c.analogBalance == [1, 1, 1])
+        #expect(c.calibrations?[0].colorMatrix == [0.9792, -0.4494, -0.0473, -0.561, 1.3249, 0.2619, -0.0441, 0.1014, 0.729])
+        #expect(c.calibrations?[1].colorMatrix == [0.92, -0.3522, -0.0992, -0.5755, 1.3803, 0.2117, -0.0753, 0.1486, 0.6338])
+        #expect(c.calibrations?[0].forwardMatrix == [0.5205, 0.3063, 0.1375, 0.308, 0.6484, 0.0436, 0.1342, 0.0012, 0.6897])
+        #expect(c.calibrations?[1].forwardMatrix == [0.4625, 0.339, 0.1627, 0.2599, 0.6905, 0.0496, 0.0975, 0.0011, 0.7265])
+        #expect(c.calibrations?.allSatisfy { $0.cameraCalibration == [1, 0, 0, 0, 1, 0, 0, 0, 1] } == true)
+        #expect(c.d65Calibration?.temperatureK == 6504 && c.varies == [])
+    }
+
+    /// An entry made again from its sources is the file the package carries, byte for byte. The sources are photos
+    /// (the owner's, the server's test files) and not in the repository: TONALITE_CAMERA_SOURCES names a folder they
+    /// are somewhere under, and an entry whose sources are not all there is passed over.
+    @Test func anEntryMadeAgainFromItsSourcesIsTheFile() throws {
+        guard let root = ProcessInfo.processInfo.environment["TONALITE_CAMERA_SOURCES"] else { return }
+        var paths: [String: URL] = [:]
+        let walk = FileManager.default.enumerator(at: URL(fileURLWithPath: root), includingPropertiesForKeys: [.isRegularFileKey])
+        while let url = walk?.nextObject() as? URL {
+            if (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true { paths[url.lastPathComponent] = url }
+        }
+        let read = CameraLibrary.load(Self.shippedFolder)
+        var made = 0
+        for e in read.entries {
+            let sources = e.sources.compactMap { paths[$0.file] }
+            guard sources.count == e.sources.count else { print("camera entry \(e.path): its sources are not under \(root)"); continue }
+            let again = try CameraEntry.entries(from: sources.map { ($0.lastPathComponent, try Data(contentsOf: $0, options: .mappedIfSafe)) }, names: read.names)
+            #expect(again.count == 1 && again.first == e, "\(e.path) is not what its sources give")
+            #expect(try again.first?.json() == Data(contentsOf: Self.shippedFolder.appendingPathComponent(e.path)))
+            made += 1
+        }
+        print("camera entries made again from their sources: \(made) of \(read.entries.count)")
+    }
+}
+
+@Suite struct CameraLibraryTests {
+    static func entry(white: Int = 15520, black: [Int] = [390, 390, 390, 390], software: String = "Adobe DNG Converter 19.1 (Macintosh)", name: String = "test.dng") throws -> CameraEntry {
+        try CameraEntry(dng: tableDNG(white: white, black: black, software: software), name: name)
+    }
+
+    static func facts(black: [Float]? = nil, iso: Int? = 1600, size: Int = 16) -> RawFacts {
+        RawFacts(make: "NIKON CORPORATION", model: "NIKON TEST", iso: iso, width: size, height: size, pattern: RawMosaic.bayerPattern([0, 1, 3, 2]), period: 2,
+                 black: black, asShotMul: [2, 1, 1.5])
+    }
+
+    @Test func aCameraIsFoundByItsMakerAndModelHoweverTheFileSpellsThem() throws {
+        let cameras = CameraLibrary.shipped
+        for (make, model, unique) in [("NIKON CORPORATION", "NIKON D5", "Nikon D5"), ("Nikon", "D5", "Nikon D5"), ("nikon  corporation ", " nikon d5", "Nikon D5"),
+                                      ("SONY", "ILCE-7M3", "Sony ILCE-7M3"), ("Canon", "Canon EOS 5D Mark IV", "Canon EOS 5D Mark IV"),
+                                      ("Canon", "EOS 5D Mark IV", "Canon EOS 5D Mark IV"), ("FUJIFILM", "X-T3", "Fujifilm X-T3")] {
+            #expect(cameras.entries(make: make, model: model).map(\.entry.uniqueCameraModel) == [unique], "\(make) / \(model)")
+        }
+        // No match: nothing, and the file stays on Apple's decode.
+        #expect(cameras.entries(make: "NIKON CORPORATION", model: "NIKON D6").isEmpty)
+        #expect(cameras.entries(make: "SONY", model: "D5").isEmpty)
+        let names = cameras.names
+        #expect(names.make("NIKON CORPORATION") == "Nikon" && names.make("Leica Camera AG") == "Leica Camera AG")
+        #expect(names.model("NIKON D5", make: "Nikon") == "D5" && names.model("ILCE-7M3", make: "Sony") == "ILCE-7M3")
+        #expect(names.named(unique: "Pentax K-1", make: "RICOH IMAGING COMPANY, LTD.") == ("Pentax", "K-1"))
+    }
+
+    /// The file's own value, then a learned entry's, then the package's; and where each came from.
+    @Test func theLayersInTheirOrder() throws {
+        let shipped = try Self.entry(white: 15520, name: "shipped.dng"), learned = try Self.entry(white: 16000, black: [380, 380, 380, 380], name: "learned.dng")
+        // The package's alone: everything the file lacks is its.
+        var r = try CameraLibrary(shipped: [shipped]).resolve(Self.facts())
+        #expect(r.white == 15520 && r.black == [390, 390, 390, 390] && r.calibrations.count == 1 && r.calibrations[0].temperatureK == 6504)
+        #expect(r.origins["white"]?.layer == .shipped && r.origins["black"]?.layer == .shipped && r.origins["matrix"]?.layer == .shipped)
+        #expect(r.origins["white"]?.description == "shipped: Nikon Test (shipped.dng)" && r.origins["whiteBalance"]?.description == "the file")
+        // A learned entry before the package's.
+        let both = CameraLibrary(learned: [learned], shipped: [shipped])
+        r = try both.resolve(Self.facts())
+        #expect(r.white == 16000 && r.black == [380, 380, 380, 380])
+        #expect(r.origins["white"] == .init(layer: .learned, camera: "Nikon Test", sources: ["learned.dng"]))
+        // The file's own before either.
+        r = try both.resolve(Self.facts(black: [400, 400, 400, 400]))
+        #expect(r.black == [400, 400, 400, 400] && r.white == 16000 && r.asShotMul == [2, 1, 1.5])
+        #expect(r.origins["black"]?.layer == .file && r.origins["white"]?.layer == .learned)
+        // A learned entry that lacks a value leaves it to the package's.
+        var bare = learned
+        bare.calibrations = nil
+        r = try CameraLibrary(learned: [bare], shipped: [shipped]).resolve(Self.facts())
+        #expect(r.white == 16000 && r.origins["matrix"]?.layer == .shipped)
+        // No layer has it: refused, never invented. The white balance is a photo's and no entry's.
+        #expect(throws: UnpackFailure.self) { try CameraLibrary().resolve(Self.facts(black: [400, 400, 400, 400])) }
+        var noBalance = Self.facts()
+        noBalance.asShotMul = nil
+        #expect(throws: UnpackFailure.self) { try both.resolve(noBalance) }
+    }
+
+    /// Values that differ between a camera's DNGs: the one seen where the file is, or none; never a mean.
+    @Test func aValueThatVariesIsUsedOnlyWhereItWasSeen() throws {
+        var entry = try Self.entry(white: 15520).merged(with: try Self.entry(white: 16000, name: "other.dng"))
+        #expect(entry.varies == ["levels"])
+        entry.levels?[0].seenAt = [.init(iso: 100, imageSize: [16, 16]), .init(iso: 200, imageSize: [16, 16])]
+        entry.levels?[1].seenAt = [.init(iso: 1600, imageSize: [16, 16])]
+        let cameras = CameraLibrary(shipped: [entry])
+        #expect(try cameras.resolve(Self.facts(iso: 1600)).white == 16000)
+        #expect(try cameras.resolve(Self.facts(iso: 200)).white == 15520)
+        // Another sensitivity, another size, none stated: the entry declines, and with no other layer the file is refused.
+        for facts in [Self.facts(iso: 800), Self.facts(iso: 1600, size: 12), Self.facts(iso: nil)] {
+            #expect {
+                try cameras.resolve(facts)
+            } throws: { "\($0)".contains("level for this file") }
+        }
+        // The file's own black level does not need the entry's, but its white does.
+        #expect(throws: UnpackFailure.self) { try cameras.resolve(Self.facts(black: [400, 400, 400, 400], iso: 800)) }
+        // A filter array that is not the entry's: its levels are not this file's.
+        var other = Self.facts(iso: 1600)
+        other.pattern = RawMosaic.bayerPattern([2, 1, 3, 0])
+        #expect(throws: UnpackFailure.self) { try cameras.resolve(other) }
+        // Levels that differ within the repeat are no one level: declined.
+        #expect(throws: UnpackFailure.self) { try CameraLibrary(shipped: [try Self.entry(black: [390, 391, 390, 390])]).resolve(Self.facts()) }
+    }
+
+    /// An Adobe DNG the user opens becomes an entry of the learned layer, in a folder of the same files.
+    @Test func anAdobeDNGIsLearned() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("tonalite-cameras-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        #expect(CameraLibrary.withLearned(in: folder).learned.isEmpty)
+        let nef = TestNEF.made().data()
+        #expect(throws: UnpackFailure.self) { try RawFile.unpack(nef, cameras: .withLearned(in: folder)) }
+
+        let learned = try #require(CameraLibrary.learn(fromDNG: tableDNG(white: 15000), name: "opened.dng", in: folder))
+        #expect(learned.path == "Nikon/Test.json" && FileManager.default.fileExists(atPath: folder.appendingPathComponent("Nikon/Test.json").path))
+        #expect(CameraLibrary.load(folder).problems == [] && CameraLibrary.load(folder).names.makes["Nikon"] == ["NIKON CORPORATION"])
+        let raw = try RawFile.unpack(nef, cameras: .withLearned(in: folder))
+        #expect(raw.mosaic.white == 15000 && raw.origins["white"] == "learned: Nikon Test (opened.dng)" && raw.origins["black"] == "the file")
+
+        // The same DNG again changes nothing; another of the camera joins its sources, and what differs is kept apart.
+        #expect(CameraLibrary.learn(fromDNG: tableDNG(white: 15000), name: "opened.dng", in: folder) == learned)
+        let more = try #require(CameraLibrary.learn(fromDNG: tableDNG(white: 15100, size: 16), name: "second.dng", in: folder))
+        #expect(more.sources.map(\.file) == ["opened.dng", "second.dng"] && more.varies == ["levels", "typicalGeometry"])
+        // Not learned: a DNG that is not Adobe's, one at odds with what was learned (which stays), a file that is no DNG.
+        #expect(CameraLibrary.learn(fromDNG: tableDNG(model: "NIKON OTHER", unique: "Nikon Other", software: "A camera 1.0"), name: "own.dng", in: folder) == nil)
+        #expect(CameraLibrary.learn(fromDNG: tableDNG(d65: [1, 0, 0, 0, 1, 0, 0, 0, 1]), name: "odd.dng", in: folder) == nil)
+        #expect(CameraLibrary.learn(fromDNG: nef, name: "a.nef", in: folder) == nil)
+        #expect(CameraLibrary.withLearned(in: folder).learned == [more])
     }
 }
 
 @Suite struct NEFUnpackTests {
-    static let table = try! CameraTable.make(from: [("test.dng", tableDNG())])
+    static let cameras = CameraLibrary(shipped: try! CameraEntry.entries(from: [("test.dng", tableDNG())]))
 
-    @Test func anUncompressedNEFIsItsWordsItsOwnLevelsAndTheTablesMatrix() throws {
+    @Test func theFormatsArePlugIns() throws {
+        #expect(RawFile.unpackers.map(\.name) == ["DNG", "NEF"])
+        #expect(RawFile.unpacker(for: TestNEF.made().data())?.name == "NEF" && RawFile.unpacker(for: tableDNG())?.name == "DNG")
+        #expect(RawFile.unpacker(for: Data([1, 2, 3])) == nil)
+        // A DNG states everything itself: no entry is asked, and the unpack is `DNGFile`'s own.
+        let dng = tableDNG()
+        let (viaFile, own) = (try RawFile.unpack(dng, cameras: CameraLibrary()), try DNGFile.unpack(dng))
+        #expect(viaFile.mosaic == own.mosaic && viaFile.camera == own.camera)
+        #expect(Set(viaFile.origins.values) == ["the file"])
+        // What a NEF states, and what it leaves to the camera's entry.
+        let facts = try NEFUnpacker().facts(TestNEF.made().data())
+        #expect(facts.iso == 1600 && facts.black == [400, 400, 400, 400] && facts.white == nil && facts.calibrations == nil && facts.crop == nil)
+    }
+
+    @Test func anUncompressedNEFIsItsWordsItsOwnLevelsAndTheEntrysMatrix() throws {
         let nef = TestNEF.made()
         let file = nef.data()
         #expect(NEFFile.isNEF(file) && !DNGFile.isDNG(file))
-        #expect(NEFFile.mosaicSize(file, table: Self.table)! == (16, 12))
-        let raw = try RawFile.unpack(file, table: Self.table)
+        #expect(RawFile.mosaicSize(file, cameras: Self.cameras)! == (16, 12))
+        let raw = try RawFile.unpack(file, cameras: Self.cameras)
         let m = raw.mosaic
         #expect((m.width, m.height, m.period) == (16, 12, 2))
         #expect(m.data == nef.samples)
         #expect(m.pattern == RawMosaic.bayerPattern([0, 1, 3, 2]))
-        // The file's own black level before the table's (390); the white level, which the file has none of, the table's.
+        // The file's own black level before the entry's (390); the white level, which the file has none of, the entry's.
         #expect(m.black == [400, 400, 400, 400] && m.white == 15520)
+        #expect(raw.origins == ["black": "the file", "whiteBalance": "the file", "white": "shipped: Nikon Test (test.dng)", "matrix": "shipped: Nikon Test (test.dng)"])
         // Orientation 8 is LibRaw's flip 5; no crop, as the server gives a file that is not a DNG none.
         #expect(m.flip == 5 && m.crop == nil)
         #expect(raw.camera.asShotMul == [3342.0 / 2048, 1, 4221.0 / 2048])
         #expect(raw.wb == [Float(3342.0 / 2048), 1, Float(4221.0 / 2048)])
-        // One calibration, the table's under D65: nothing of the one under illuminant A, no baseline exposure.
+        // One calibration, the entry's under D65: nothing of the one under illuminant A, no baseline exposure.
         #expect(raw.camera.calibrations.count == 1 && raw.camera.calibrations[0].temperatureK == 6504)
         #expect(raw.camera.calibrations[0].xyzToCamera[2] == [Double(Float(-0.0753)), Double(Float(0.1486)), Double(Float(0.6338))])
         #expect(raw.camera.baselineExposure == nil)
         #expect((raw.make, raw.model) == ("NIKON CORPORATION", "NIKON TEST"))
     }
 
-    @Test func theTablesBlackLevelWhereTheFileHasNone() throws {
+    @Test func theEntrysBlackLevelWhereTheFileHasNone() throws {
         var nef = TestNEF.made()
         nef.black = nil
-        #expect(try NEFFile.unpack(nef.data(), table: Self.table).mosaic.black == [390, 390, 390, 390])
+        let raw = try RawFile.unpack(nef.data(), cameras: Self.cameras)
+        #expect(raw.mosaic.black == [390, 390, 390, 390] && raw.origins["black"] == "shipped: Nikon Test (test.dng)")
     }
 
     /// What was not verified against the owner's files and the oracle is refused, so that the file stays on Apple's
     /// decode: nothing is guessed.
     @Test func whatWasNotVerifiedIsRefused() throws {
-        func refused(_ why: String, table: CameraTable = Self.table, _ change: (inout TestNEF) -> Void) {
+        func refused(_ why: String, cameras: CameraLibrary = Self.cameras, _ change: (inout TestNEF) -> Void) {
             var nef = TestNEF.made()
             change(&nef)
             let file = nef.data()
-            #expect(NEFFile.mosaicSize(file, table: table) == nil, "\(why)")
+            #expect(RawFile.mosaicSize(file, cameras: cameras) == nil, "\(why)")
             do {
-                _ = try NEFFile.unpack(file, table: table)
+                _ = try RawFile.unpack(file, cameras: cameras)
                 Issue.record("unpacked: \(why)")
             } catch let failure as UnpackFailure {
                 guard case .unsupported = failure else { Issue.record("\(why): \(failure)"); return }
             } catch { Issue.record("\(why): \(error)") }
         }
         refused("a camera without an entry") { $0.model = "NIKON D6" }
-        refused("an empty table", table: CameraTable(cameras: [])) { _ in }
-        refused("an entry without a matrix under D65", table: try CameraTable.make(from: [("t.dng", tableDNG(illuminants: [17, 23]))])) { _ in }
+        refused("no entries at all", cameras: CameraLibrary()) { _ in }
+        refused("an entry without a matrix under D65", cameras: CameraLibrary(shipped: try CameraEntry.entries(from: [("t.dng", tableDNG(illuminants: [17, 23]))]))) { _ in }
         refused("the camera's compressed NEF") { $0.compression = 34713 }
         refused("12 bits a sample") { $0.bits = 12 }
         refused("14 bits packed, not in words") { $0.samples.removeLast($0.width * $0.height / 8) }
@@ -208,12 +403,33 @@ func tableDNG(model: String = "NIKON TEST", unique: String = "Nikon Test", white
         refused("a white balance entry whose greens are not 1") { $0.wb = [3342, 4221, 1024, 2048] }
         refused("no white balance entry") { $0.wb = nil }
         refused("no MakerNote") { $0.makerNote = false }
-        // A DNG is not a NEF, whoever made the camera; another maker's TIFF neither.
+        // A DNG is not a NEF, whoever made the camera; another maker's TIFF is no format this unpacks.
         #expect(!NEFFile.isNEF(tableDNG()))
         var other = TestNEF.made()
         other.make = "Tonalite"
         #expect(!NEFFile.isNEF(other.data()))
-        #expect(throws: UnpackFailure.self) { try RawFile.unpack(other.data(), table: Self.table) }
+        #expect(throws: UnpackFailure.self) { try RawFile.unpack(other.data(), cameras: Self.cameras) }
+    }
+}
+
+@Suite struct SeveralSamplesTests {
+    /// A dual-pixel sensor's DNG (SamplesPerPixel 2): the first sample of each sensel is the mosaic, with the first
+    /// black level of each pair and the first white level, which is the mosaic LibRaw gives of a Canon EOS 5D Mark
+    /// IV's (docs/TESTING.md, "The oracle's answers").
+    @Test func theFirstSampleOfEachSenselIsRead() throws {
+        let (w, h) = (8, 6)
+        var scatter = Scatter(state: 5)
+        let first = (0..<(w * h)).map { _ in UInt16(600 + scatter.next() % 3000) }, second = first.map { $0 / 2 + 7 }
+        var t = TestTIFF.mosaic(width: w, height: h)
+        t.fields.removeAll { [277, 258, 50717].contains($0.tag) }
+        t.short(277, [2]); t.short(258, [16, 16]); t.short(50717, [4000, 3000]); t.short(50713, [2, 2])
+        t.short(50714, [512, 100, 512, 101, 512, 102, 512, 103])
+        t.strip(zip(first, second).flatMap { [$0, $1] }, rows: h)
+        let m = try DNGFile.unpack(t.data()).mosaic
+        #expect((m.width, m.height) == (w, h) && m.data == first)
+        #expect(m.black == [512, 512, 512, 512] && m.white == 4000)
+        let stored = try DNGFile.stored(t.data())
+        #expect(stored.planes == 2 && stored.samples == zip(first, second).flatMap { [$0, $1] })
     }
 }
 

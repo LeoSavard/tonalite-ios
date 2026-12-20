@@ -92,14 +92,25 @@ func compareWithOracle(file: String, directory: String) throws -> (report: [Stri
     // The samples: `unprocessed_raw` writes the whole raw image (its log gives the margins; none in these files).
     do {
         let pgm = try readPGM(dir.appendingPathComponent("mosaic.pgm"))
-        if pgm.width == m.width, pgm.height == m.height {
+        // "Margins: top=T, left=L" in `unprocessed.log`: where LibRaw's visible image starts in the PGM.
+        var (top, left) = (0, 0)
+        if let log = try? Identify(dir.appendingPathComponent("unprocessed.log")), let margins = log.lines.first(where: { $0.hasPrefix("Margins:") }) {
+            let n = Identify.numbers(margins.replacingOccurrences(of: "=", with: " "))
+            if n.count == 2 { (top, left) = (Int(n[0]), Int(n[1])) }
+        }
+        if pgm.width >= m.width + left, pgm.height >= m.height + top {
             var differing = 0, largest = 0, first: [Int] = []
-            for i in 0..<m.data.count where m.data[i] != pgm.samples[i] {
-                if differing == 0 { first = [i % m.width, i / m.width, Int(m.data[i]), Int(pgm.samples[i])] }
-                differing += 1
-                largest = max(largest, abs(Int(m.data[i]) - Int(pgm.samples[i])))
+            for y in 0..<m.height {
+                for x in 0..<m.width {
+                    let (a, b) = (m.data[y * m.width + x], pgm.samples[(y + top) * pgm.width + x + left])
+                    if a == b { continue }
+                    if differing == 0 { first = [x, y, Int(a), Int(b)] }
+                    differing += 1
+                    largest = max(largest, abs(Int(a) - Int(b)))
+                }
             }
-            var detail: [String: Any] = ["samples": m.data.count, "differing": differing, "largestDifference": largest, "oracleChecksum": checksum(pgm.samples)]
+            var detail: [String: Any] = ["samples": m.data.count, "differing": differing, "largestDifference": largest, "oracleChecksum": checksum(pgm.samples),
+                                         "oracleMargins": [top, left], "oracleSize": [pgm.width, pgm.height]]
             if differing > 0 { detail["firstDifference"] = first }
             checks["samples"] = ["agrees": differing == 0, "detail": detail] as [String: Any]
             if differing > 0 { agrees = false }
@@ -121,14 +132,28 @@ func compareWithOracle(file: String, directory: String) throws -> (report: [Stri
     if let text = id.text("Filter pattern:"), text.count >= 4 {
         let names: [Character] = ["R", "G", "B", "G"]
         let phone = String([0, 1, 6, 7].map { names[Int(m.pattern[$0])] })
-        check("pattern", m.period == 2 && String(text.prefix(4)) == phone, phone: phone, oracle: text)
+        if m.period == 2 {
+            check("pattern", String(text.prefix(4)) == phone, phone: phone, oracle: text)
+        } else {
+            note("pattern", phone: (0..<6).map { y in String((0..<6).map { x in names[Int(m.pattern[y * 6 + x])] }) }, oracle: text,
+                 "raw-identify prints sixteen letters, not a 6 × 6 repeat's thirty-six: the samples' agreement is the check")
+        }
     }
     // "black: n" (one level), or "cblack[6 .. 9]: a b c d" under "BlackLevelRepeatDim: 2 x 2" (a level for each
     // sensel of the repeat, in the order printed).
-    if let dim = id.numbers("BlackLevelRepeatDim:"), dim == [2, 2], let levels = id.numbers("cblack[6 .. 9]:"), levels.count == 4 {
-        let common = id.numbers("black:")?.first ?? 0
-        let phone = [0, 1, 6, 7].map { Double(m.black[Int(m.pattern[$0])]) }
+    // "cblack[6 .. n]" is as many levels as the repeat has sensels (2 × 2, 6 × 6); "cblack[0 .. 3]: a b c d" alone is
+    // a level a colour. A level that varies within a colour is out of the phone's samples, so only levels that
+    // are one a colour compare.
+    let common = id.numbers("black:")?.first ?? 0
+    if let dim = id.numbers("BlackLevelRepeatDim:"), dim.count == 2, dim[0] == dim[1], Int(dim[0]) == m.period,
+       let line = id.lines.first(where: { $0.hasPrefix("cblack[6 ..") }), let colon = line.firstIndex(of: ":") {
+        let levels = Identify.numbers(String(line[line.index(after: colon)...]))
+        let phone = (0..<(m.period * m.period)).map { Double(m.black[Int(m.pattern[($0 / m.period) * 6 + $0 % m.period])]) }
         check("black", phone == levels.map { $0 + common }, phone: phone, oracle: ["black": common, "cblack": levels] as [String: Any])
+    } else if let line = id.lines.first(where: { $0.hasPrefix("cblack[0 .. 3]:") }), let colon = line.firstIndex(of: ":") {
+        let levels = Identify.numbers(String(line[line.index(after: colon)...]))
+        let phone = m.black.map { Double($0) }
+        check("black", levels.count == 4 && [0, 1, 2, 3].allSatisfy { phone[$0] == levels[$0] + common }, phone: phone, oracle: ["black": common, "cblack": levels] as [String: Any])
     } else if let black = id.numbers("black:")?.first {
         check("black", m.black.allSatisfy { Double($0) == black }, phone: m.black.map { Double($0) }, oracle: black)
     }
@@ -162,22 +187,27 @@ func compareWithOracle(file: String, directory: String) throws -> (report: [Stri
         check("asShot", same, phone: phone, oracle: coeffs)
     }
     // "XYZ->CamRGB matrix:": printed to four decimals. Against the phone's matrix under D65 (6504 K).
+    // For a DNG the line is shown and not checked: the server builds a DNG's colour from the DNG's own tags (below).
     if let matrix = id.matrix("XYZ->CamRGB matrix:") {
-        let d65 = raw.camera.calibrations.first { $0.temperatureK == 6504 }?.xyzToCamera ?? []
-        check("matrixD65", sameTo4(d65, matrix), phone: d65, oracle: matrix)
+        if id.matrix("DNG color matrix 1:") == nil {
+            let d65 = raw.camera.calibrations.first { $0.temperatureK == 6504 }?.xyzToCamera ?? []
+            check("matrixD65", sameTo4(d65, matrix), phone: d65, oracle: matrix)
+        } else {
+            checks["xyzToCamRGBOracle"] = matrix
+        }
     }
-    // A DNG's own: "DNG Illuminant n: name" and "DNG color matrix n:", against the phone's calibrations in order
-    // (AnalogBalance · CameraCalibration · ColorMatrix: the same numbers where the other two are identities).
+    // A DNG's own: "DNG Illuminant n: name", "DNG color matrix n:" and "DNG calibration matrix n:". The phone's
+    // calibrations, in order, are AnalogBalance · CameraCalibration · ColorMatrix as the server composes them: so
+    // against the product of the two matrices printed (four decimals each, hence the wider margin).
     for n in 1...2 {
         guard let matrix = id.matrix("DNG color matrix \(n):"), let name = id.text("DNG Illuminant \(n):") else { continue }
         let phone = raw.camera.calibrations.count >= n ? raw.camera.calibrations[n - 1] : nil
         let kelvin = ["Illuminant A": 2856.0, "D65": 6504.0, "D50": 5003.0, "D55": 5503.0, "D75": 7504.0][name]
-        check("colorMatrix\(n)", phone.map { sameTo4($0.xyzToCamera, matrix) && $0.temperatureK == kelvin } ?? false,
+        let calibration = id.matrix("DNG calibration matrix \(n):") ?? [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
+        let composed = (0..<3).map { r in (0..<3).map { c in (0..<3).reduce(0.0) { $0 + calibration[r][$1] * matrix[$1][c] } } }
+        check("colorMatrix\(n)", phone.map { sameTo4($0.xyzToCamera, composed, margin: 0.0003) && $0.temperatureK == kelvin } ?? false,
               phone: ["temperatureK": phone?.temperatureK ?? 0, "xyzToCamera": phone?.xyzToCamera ?? []] as [String: Any],
-              oracle: ["illuminant": name, "matrix": matrix] as [String: Any])
-        if let calibration = id.matrix("DNG calibration matrix \(n):") {
-            checks["cameraCalibration\(n)Oracle"] = calibration
-        }
+              oracle: ["illuminant": name, "colorMatrix": matrix, "calibrationMatrix": calibration] as [String: Any])
     }
     if let baseline = id.numbers("Baseline exposure:")?.first { checks["baselineExposureOracle"] = baseline }
     report["checks"] = checks
@@ -187,9 +217,9 @@ func compareWithOracle(file: String, directory: String) throws -> (report: [Stri
     return (report, agrees)
 }
 
-func sameTo4(_ a: [[Double]], _ b: [[Double]]) -> Bool {
+func sameTo4(_ a: [[Double]], _ b: [[Double]], margin: Double = 0.00005) -> Bool {
     a.count == 3 && b.count == 3 && zip(a, b).allSatisfy { ra, rb in
-        ra.count == 3 && rb.count == 3 && zip(ra, rb).allSatisfy { abs($0 - $1) < 0.00005 + 1e-9 }
+        ra.count == 3 && rb.count == 3 && zip(ra, rb).allSatisfy { abs($0 - $1) < margin + 1e-9 }
     }
 }
 
@@ -220,4 +250,29 @@ func dumpDirectories(_ path: String) throws {
     guard let ifd0 = all.first, let at = tiff.integer(ifd0, 34665), let exif = try? tiff.directory(at: at) else { return }
     show(tiff, exif, "Exif IFD")
     if let note = try? NEFFile.makerNote(tiff, ifd0) { show(note.tiff, note.directory, "Nikon MakerNote") }
+}
+
+/// A mosaic of several samples a sensel (a dual-pixel sensor's DNG), which the phone does not unpack: which of the
+/// file's samples LibRaw's mosaic holds. `raw-unpack planes <file.dng> <directory>`.
+func comparePlanes(file: String, directory: String) throws -> [String: Any] {
+    let stored = try DNGFile.stored(Data(contentsOf: URL(fileURLWithPath: file), options: .mappedIfSafe))
+    let pgm = try readPGM(URL(fileURLWithPath: directory).appendingPathComponent("mosaic.pgm"))
+    var report: [String: Any] = ["stored": [stored.width, stored.height, stored.planes], "oracle": [pgm.width, pgm.height]]
+    guard pgm.width == stored.width, pgm.height == stored.height else { return report }
+    let n = stored.planes
+    var differing = [Int](repeating: 0, count: n + 1), highest = [Int](repeating: 0, count: n + 1)
+    for i in 0..<(pgm.width * pgm.height) {
+        var sum = 0
+        for p in 0..<n {
+            let v = Int(stored.samples[i * n + p])
+            sum += v
+            highest[p] = max(highest[p], v)
+            if v != Int(pgm.samples[i]) { differing[p] += 1 }
+        }
+        highest[n] = max(highest[n], sum)
+        if sum != Int(pgm.samples[i]) { differing[n] += 1 }
+    }
+    for p in 0..<n { report["sample\(p)"] = ["differingFromOracle": differing[p], "highest": highest[p]] }
+    report["sum"] = ["differingFromOracle": differing[n], "highest": highest[n]]
+    return report
 }

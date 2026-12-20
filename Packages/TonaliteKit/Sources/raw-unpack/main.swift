@@ -10,9 +10,12 @@
 //   raw-unpack oracle <file> <directory>      the unpack check: the phone's unpack of the file against LibRaw's
 //                                             outputs for it (`mosaic.pgm`, `identify.txt`: Oracle.swift); exits 1
 //                                             when anything checked differs
-//   raw-unpack camera-table [-o <out.json>] <dng>…
-//                                             the per-camera table (CameraTable.swift) from Lightroom DNGs, one entry
-//                                             a camera; exits 1 when two DNGs of one camera disagree
+//   raw-unpack camera-table [-o <Cameras folder>] <dng>…
+//                                             the cameras' entries (CameraEntry.swift) from Adobe's DNGs, one file a
+//                                             camera, with the makers' names; says which values vary between a
+//                                             camera's DNGs; exits 1 when two DNGs disagree on what is the camera's,
+//                                             or when an entry already there has sources that were not given
+//   raw-unpack planes <file.dng> <directory>  for a DNG of several samples a sensel: which of them LibRaw's mosaic is
 //   raw-unpack directories <file>             the file's TIFF directories, for docs/specs/
 //
 // Plain Swift: it runs on the Linux machine beside the oracle as it does on a Mac.
@@ -89,26 +92,46 @@ if arguments.first == "oracle", arguments.count == 3 {
     } catch { fail("\(arguments[1]): \(error)") }
 }
 if arguments.first == "camera-table", arguments.count >= 2 {
-    do {
-        var paths = Array(arguments.dropFirst()), out: String?
-        if paths.count >= 2, paths[0] == "-o" { (out, paths) = (paths[1], Array(paths.dropFirst(2))) }
-        let table = try CameraTable.make(from: paths.map { path in
-            (URL(fileURLWithPath: path).lastPathComponent, try Data(contentsOf: URL(fileURLWithPath: path), options: .mappedIfSafe))
-        })
-        let data = try table.json()
-        if let out { try data.write(to: URL(fileURLWithPath: out), options: .atomic) } else { FileHandle.standardOutput.write(data) }
-        exit(0)
-    } catch let error as CameraTable.Failure {
-        FileHandle.standardError.write(Data((error.description + "\n").utf8))
+    func refuse(_ why: String) -> Never {
+        FileHandle.standardError.write(Data((why + "\n").utf8))
         exit(1)
-    } catch { fail("\(error)") }
+    }
+    do {
+        var paths = Array(arguments.dropFirst()), out: URL?
+        if paths.count >= 2, paths[0] == "-o" { (out, paths) = (URL(fileURLWithPath: paths[1]), Array(paths.dropFirst(2))) }
+        // The makers' names already in the folder, so that a maker keeps its one spelling.
+        let known = out.map { CameraLibrary.load($0) }
+        let entries = try CameraEntry.entries(
+            from: paths.map { (URL(fileURLWithPath: $0).lastPathComponent, try Data(contentsOf: URL(fileURLWithPath: $0), options: .mappedIfSafe)) },
+            names: known?.names ?? CameraNames())
+        for e in entries {
+            // The owner's rule for a source: Adobe Lightroom's or Adobe DNG Converter's.
+            for s in e.sources where !CameraLibrary.isAdobes(s.software) { refuse("\(s.file): written by \"\(s.software)\", not by Adobe Lightroom or Adobe DNG Converter") }
+            if let before = known?.entries.first(where: { $0.path == e.path }) {
+                let dropped = before.sources.map(\.file).filter { file in !e.sources.contains { $0.file == file } }
+                if !dropped.isEmpty { refuse("\(e.path) was made from \(dropped.joined(separator: ", ")) too: give every source of a camera") }
+            }
+            let varies = e.varies ?? []
+            FileHandle.standardError.write(Data("\(e.path): \(e.sources.count) source\(e.sources.count == 1 ? "" : "s"); \(varies.isEmpty ? "nothing varies" : "varies: " + varies.joined(separator: ", "))\n".utf8))
+        }
+        if let out {
+            try CameraLibrary.write(entries, names: known?.names ?? CameraNames(), to: out)
+        } else {
+            for e in entries { FileHandle.standardOutput.write(try e.json()) }
+        }
+        exit(0)
+    } catch let error as CameraEntry.Failure { refuse(error.description) } catch { fail("\(error)") }
+}
+if arguments.first == "planes", arguments.count == 3 {
+    do { print(json(try comparePlanes(file: arguments[1], directory: arguments[2]))); exit(0) } catch { fail("\(arguments[1]): \(error)") }
 }
 if arguments.first == "directories", arguments.count == 2 {
     do { try dumpDirectories(arguments[1]); exit(0) } catch { fail("\(arguments[1]): \(error)") }
 }
 guard arguments.count == 1 || arguments.count == 2 else {
     fail("usage: raw-unpack <file> [<out.mosaic>]\n       raw-unpack compare <a.mosaic> <b.mosaic>\n       raw-unpack oracle <file> <directory>\n"
-        + "       raw-unpack camera-table [-o <out.json>] <dng>…\n       raw-unpack directories <file>")
+        + "       raw-unpack camera-table [-o <Cameras folder>] <dng>…\n       raw-unpack planes <file.dng> <directory>\n"
+        + "       raw-unpack directories <file>")
 }
 do {
     let file = try Data(contentsOf: URL(fileURLWithPath: arguments[0]), options: .mappedIfSafe)
@@ -118,6 +141,7 @@ do {
     report["make"] = raw.make
     report["model"] = raw.model
     report["asShotMul"] = raw.camera.asShotMul
+    if !raw.origins.isEmpty { report["origins"] = raw.origins }
     report["calibrations"] = raw.camera.calibrations.map { ["temperatureK": $0.temperatureK, "xyzToCamera": $0.xyzToCamera] as [String: Any] }
     report["seconds"] = (Date().timeIntervalSince(started) * 1000).rounded() / 1000
     if arguments.count == 2 {

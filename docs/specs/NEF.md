@@ -43,9 +43,9 @@ implementation side then writes the unpacker from this page.*
 
 ## What the phone reads (2026-12-20)
 
-An uncompressed 14-bit NEF laid out as above, of a camera the per-camera table has (`RawDecode/Unpack/CameraTable.swift`:
-today the D5, from the owner's three Lightroom DNGs). From the file: the samples, the pattern, the orientation, the
-black level (0x003d), the as-shot white balance (0x000c). From the table: the white level and the matrix under D65,
+An uncompressed 14-bit NEF laid out as above, of a camera that has an entry (`Resources/Cameras/Nikon/D5.json`, `RawDecode/Unpack/CameraEntry.swift`:
+today the D5, from the owner's three Lightroom DNGs and Adobe DNG Converter's of one of the shots). From the file: the samples, the pattern, the orientation, the
+black level (0x003d), the as-shot white balance (0x000c). From the entry: the white level and the matrix under D65,
 used alone at 6504 K as the server uses LibRaw's for a file that is not a DNG. No crop: the whole raw image, as the
 server's picture of a NEF is. Anything else (below) is refused and stays on Apple's decode.
 
@@ -54,7 +54,7 @@ server's picture of a NEF is. Anything else (below) is refused and stays on Appl
 1. **The white level the server uses for a D5 NEF** (LibRaw's `maximum`). The black level is answered: 400, in
    MakerNote 0x003d, and the oracle says 400. For the white, `raw-identify -v` prints no `maximum` for a NEF; it prints
    "Highlight linearity limits: 15311" four times (for the DNG of the same shot that line says 15520, the DNG's
-   WhiteLevel). The phone takes the table's 15520 (the owner's decision of 2026-12-20). If the server's `maximum` for
+   WhiteLevel). The phone takes the entry's 15520 (the owner's decision of 2026-12-20). If the server's `maximum` for
    the NEF is another number, the two normalise apart (the divisor is white − black, and the clip level is a fraction
    of it): the oracle needs to print `maximum` (the server's own metadata of the file has it), and the owner to
    decide which the phone follows. **Still open.**
@@ -62,8 +62,10 @@ server's picture of a NEF is. Anything else (below) is refused and stays on Appl
    files, so nothing shows the order; the phone refuses a NEF whose four differ.
 2. **The as-shot white balance**: answered. MakerNote 0x000c (`specs/nikon-makernote.md`), stored in the clear in a
    D5's files, equal to the oracle's "As shot" coefficients in both files. Entry 0x0097 is not used.
-3. **The camera's matrix**: decided by the owner (2026-12-20): the per-camera table, from the owner's own Lightroom
-   DNGs; the D65 matrix alone. The oracle's "XYZ->CamRGB matrix" for both NEFs equals the table's ColorMatrix2.
+3. **The camera's matrix**: decided by the owner (2026-12-20): the camera's entry, from Adobe's DNGs of its
+   files; the D65 matrix alone. The oracle's "XYZ->CamRGB matrix" for both NEFs equals the entry's ColorMatrix2.
+   Since the second run of the same day LibRaw's mosaic of each NEF is also known to be the phone's, sample for
+   sample.
 4. **The visible area**: answered for the oracle, open for the server. LibRaw's image of both NEFs is the whole raw
    image, 5584 × 3728, margins 0. Its output also has "Raw inset, width x height: 5568 x 3712 left: 8 top: 8", the
    DNG's default crop (and MakerNote 0x0045's numbers). The server's picture of a D5 NEF was seen at 5584 × 3728

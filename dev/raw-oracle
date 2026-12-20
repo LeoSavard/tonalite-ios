@@ -21,6 +21,11 @@ status=0
 for folder in "$1"/*/; do
   name="$(basename "$folder")"
   [[ -f "$folder/$name" && -f "$folder/identify.txt" ]] || continue
+  # A file the phone does not unpack (a linear DNG, say) is said so, and is no difference.
+  if ! why="$("$bin/raw-unpack" "$folder/$name" 2>&1 > /dev/null)"; then
+    echo "$name: not unpacked (${why##*: })"
+    continue
+  fi
   report="$("$bin/raw-unpack" oracle "$folder/$name" "$folder")" || { status=1; echo "$report"; }
   agree="$(grep -c '"agrees" : true' <<< "$report" || true)"
   differ="$(grep -c '"agrees" : false' <<< "$report" || true)"
