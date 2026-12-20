@@ -499,11 +499,15 @@ private let serversEdit = """
                                              "stock": .string("e100"), "light": .string("white-balance")]))
     #expect(chosen.tree["cameraProfile"] == .string("file"))
     #expect(chosen.tree["exposure"] == web.tree["exposure"])
-    // None, Daylight and Camera matrix: the fields left out again, the edit as the web had it.
+    // None, Daylight and Camera matrix: the fields left out again, the edit as the recipe alone writes it over the
+    // web's (the translation writes every field it renders; only these three are the controls').
     r.film?.stock = ""
     r.film?.light = "daylight"
     r.cameraProfile = nil
-    #expect(ServerEdit(r, over: chosen).tree == web.tree)
+    let back = ServerEdit(r, over: chosen)
+    #expect(back.tree["film"] == web.tree["film"])
+    #expect(back.tree["cameraProfile"] == nil)
+    #expect(back.tree == ServerEdit(web.recipe, over: web).tree)
 }
 
 /// The camera profile goes both ways by its name (the server's `cameraProfile: "file"`), and holds the edit back

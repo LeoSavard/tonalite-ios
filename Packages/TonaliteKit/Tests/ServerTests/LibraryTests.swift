@@ -61,20 +61,6 @@ struct LibraryTests {
         #expect(again == meta)
     }
 
-    @Test func theServersStocksAreListedWithTheirKinds() async throws {
-        let server = URL(string: "https://photos.example.com")!
-        let session = Stub.session(200, """
-        [{"id":"hp5-plus","name":"HP5 PLUS","maker":"ILFORD","kind":"black-and-white","sheet":{"title":"HP5","date":"2018-11"}},
-         {"id":"e100","name":"E100","maker":"Kodak","kind":"colour","sheet":{"title":"E100","publication":"E-4000","date":"2019-01"}}]
-        """)
-        let stocks = try await ServerClient(session: session).stocks(server: server, token: "t")
-        #expect(stocks.map(\.kind) == ["black-and-white", "colour"])
-        #expect(stocks.last?.sheet.publication == "E-4000")
-        #expect(Stub.lock.withLock { Stub.seen.first }?.url?.absoluteString == "https://photos.example.com/api/device/library/stocks")
-        _ = try await ServerClient(session: Stub.session(200, "{}")).stockFile(server: server, token: "t", id: "e100")
-        #expect(Stub.lock.withLock { Stub.seen.first }?.url?.absoluteString == "https://photos.example.com/api/device/library/stocks/e100/file")
-    }
-
     @Test("The edit state and the history read, with their defaults")
     func editAndHistory() throws {
         let state = try JSONDecoder().decode(ServerEditState.self, from: Data("""
@@ -160,6 +146,20 @@ struct LibraryTests {
 
 /// In the Requests suite: the stub's answer is shared, one test at a time.
 extension Requests {
+    @Test func theServersStocksAreListedWithTheirKinds() async throws {
+        let server = URL(string: "https://photos.example.com")!
+        let session = Stub.session(200, """
+        [{"id":"hp5-plus","name":"HP5 PLUS","maker":"ILFORD","kind":"black-and-white","sheet":{"title":"HP5","date":"2018-11"}},
+         {"id":"e100","name":"E100","maker":"Kodak","kind":"colour","sheet":{"title":"E100","publication":"E-4000","date":"2019-01"}}]
+        """)
+        let stocks = try await ServerClient(session: session).stocks(server: server, token: "t")
+        #expect(stocks.map(\.kind) == ["black-and-white", "colour"])
+        #expect(stocks.last?.sheet.publication == "E-4000")
+        #expect(Stub.lock.withLock { Stub.seen.first }?.url?.absoluteString == "https://photos.example.com/api/device/library/stocks")
+        _ = try await ServerClient(session: Stub.session(200, "{}")).stockFile(server: server, token: "t", id: "e100")
+        #expect(Stub.lock.withLock { Stub.seen.first }?.url?.absoluteString == "https://photos.example.com/api/device/library/stocks/e100/file")
+    }
+
     @Test func aPhotosMasksAreAskedOfTheLibraryAndRead() async throws {
         let server = URL(string: "https://photos.example.com")!
         let session = Stub.session(200, """
