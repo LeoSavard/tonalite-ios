@@ -364,6 +364,13 @@ public struct Film: Codable, Sendable, Hashable {
     public var interlayer: Double = 45
     /// 0–100: halation. 100 is a film with no anti-halation backing (`halationMax`); 0, and absent, is none.
     public var halation: Double = 0
+    /// A colour reversal stock of the server's, by id (the server's `Film.stock`), rendered spectrally from its model
+    /// and profile (`SlideStock`, Slide.swift) in place of the per-channel curves; empty (the default, left out) is
+    /// the approximation. Interlayer and halation have no part in a stock's chain.
+    public var stock: String = ""
+    /// What lit the scene, as `Monochrome.light` names it; only read with a `stock`. Daylight, the default, is left
+    /// out.
+    public var light: String = "daylight"
 
     /// Interlayer 100 → each channel moves this far again from the mean of the three, in log exposure
     /// (`FILM_INTERLAYER`).
@@ -379,12 +386,15 @@ public struct Film: Codable, Sendable, Hashable {
     /// (`HALATION_GREEN`).
     public static let halationGreen = 0.15
 
-    enum CodingKeys: String, CodingKey { case amount, interlayer, halation }
+    enum CodingKeys: String, CodingKey { case amount, interlayer, halation, stock, light }
 
-    public init(amount: Double = 100, interlayer: Double = 45, halation: Double = 0) {
+    public init(amount: Double = 100, interlayer: Double = 45, halation: Double = 0, stock: String = "",
+                light: String = "daylight") {
         self.amount = amount
         self.interlayer = interlayer
         self.halation = halation
+        self.stock = stock
+        self.light = light
     }
 
     public init(from decoder: Decoder) throws {
@@ -392,14 +402,19 @@ public struct Film: Codable, Sendable, Hashable {
         amount = try c.decodeIfPresent(Double.self, forKey: .amount) ?? 100
         interlayer = try c.decodeIfPresent(Double.self, forKey: .interlayer) ?? 45
         halation = try c.decodeIfPresent(Double.self, forKey: .halation) ?? 0
+        stock = try c.decodeIfPresent(String.self, forKey: .stock) ?? ""
+        light = try c.decodeIfPresent(String.self, forKey: .light) ?? "daylight"
     }
 
-    /// Halation is left out until it is set, as the server leaves it out.
+    /// Halation, a stock and a light other than daylight are left out until they are set, as the server leaves them
+    /// out.
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(amount, forKey: .amount)
         try c.encode(interlayer, forKey: .interlayer)
         if halation != 0 { try c.encode(halation, forKey: .halation) }
+        if !stock.isEmpty { try c.encode(stock, forKey: .stock) }
+        if light != "daylight" { try c.encode(light, forKey: .light) }
     }
 }
 

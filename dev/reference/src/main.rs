@@ -12,10 +12,13 @@
 //!
 //!   tonalite-reference camera-profile [--file <dng>] [--camera <json> --profile <json>] [--name <name>]
 //!                                     [--grid small|dense] <out.json>
+//!   tonalite-reference slide [--stock synthetic|slow|fast] [--side <n>] [--model <json> --profile <bin>]
+//!                            [--name <name>] <out.json>
 
 mod camera_profile;
 mod common;
 mod dng;
+mod slide;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -23,6 +26,7 @@ fn main() {
     let Some((case, rest)) = rest.split_first() else { usage() };
     let made = match case.as_str() {
         "camera-profile" => camera_profile::run(rest),
+        "slide" => slide::run(rest),
         _ => usage(),
     };
     let (name, body) = made.unwrap_or_else(|e| {
@@ -50,6 +54,6 @@ fn main() {
 }
 
 fn usage() -> ! {
-    eprintln!("usage: tonalite-reference <case> [options] <out.json>   (cases: camera-profile; see src/main.rs)");
+    eprintln!("usage: tonalite-reference <case> [options] <out.json>   (cases: camera-profile, slide; see src/main.rs)");
     std::process::exit(2)
 }
