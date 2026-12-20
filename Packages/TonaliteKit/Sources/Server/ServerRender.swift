@@ -137,7 +137,8 @@ extension ServerClient {
     /// answer has no `slide`: its install can't profile the stock (it lacks the two standards a profile is measured
     /// through), and it renders such an edit with the film's per-channel curves, as the phone then does. A stock the
     /// server doesn't have, or a profile that doesn't read, is an error.
-    public func filmStock(server: URL, token: String, route: String, profile: String? = nil) async throws -> SlideStock? {
+    public func filmStock(server: URL, token: String, route: String, profile: String? = nil,
+                          cache: ProfileCache? = .standard) async throws -> SlideStock? {
         guard route.hasPrefix(Self.prefix) else { throw ServerError.notTonalite }
         let (http, data) = try await exchange(authorized(server, String(route.dropFirst(Self.prefix.count)), token: token), timeout: 60)
         guard (200..<300).contains(http.statusCode) else { throw Self.refusal(http, data) }
@@ -146,9 +147,21 @@ extension ServerClient {
         guard let model = answer.slide else { return nil }
         let profileRoute = profile ?? route + "/profile"
         guard profileRoute.hasPrefix(Self.prefix) else { throw ServerError.notTonalite }
-        let (ph, bytes) = try await exchange(
-            authorized(server, String(profileRoute.dropFirst(Self.prefix.count)), token: token), timeout: 120)
-        guard (200..<300).contains(ph.statusCode) else { throw Self.refusal(ph, bytes) }
+        // Kept between openings and asked for again only when it changed: the server's ETag (its S-21), `304` to a
+        // matching `If-None-Match`. The table is about 4.4 MB.
+        var request = authorized(server, String(profileRoute.dropFirst(Self.prefix.count)), token: token)
+        let cacheKey = server.absoluteString + profileRoute
+        let kept = cache?.read(cacheKey)
+        if let kept { request.setValue(kept.etag, forHTTPHeaderField: "If-None-Match") }
+        let (ph, answered) = try await exchange(request, timeout: 120)
+        let bytes: Data
+        if ph.statusCode == 304, let kept {
+            bytes = kept.data
+        } else {
+            guard (200..<300).contains(ph.statusCode) else { throw Self.refusal(ph, answered) }
+            bytes = answered
+            if let etag = ph.value(forHTTPHeaderField: "ETag") { cache?.write(cacheKey, etag: etag, data: bytes) }
+        }
         guard let p = SlideProfile(bytes: bytes), let stock = SlideStock(model: model, profile: p) else {
             throw ServerError.refused(status: 0, message: "The stock’s profile from your server couldn’t be read.")
         }
@@ -156,6 +169,7 @@ extension ServerClient {
     }
 
     /// The same by the stock's id, for an edit `render` didn't describe (a version that names another stock).
+    /// (Kept profiles: `ProfileCache`.)
     public func filmStock(server: URL, token: String, id: String) async throws -> SlideStock? {
         let escaped = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(["/"])) ?? id
         return try await filmStock(server: server, token: token, route: Self.prefix + Self.library + "stocks/\(escaped)")
@@ -167,5 +181,36 @@ extension ServerClient {
         let (http, data) = try await exchange(authorized(server, String(route.dropFirst(Self.prefix.count)), token: token), timeout: 60)
         guard (200..<300).contains(http.statusCode) else { throw Self.refusal(http, data) }
         return data
+    }
+}
+
+
+/// Colour stocks' profiles kept on the phone between openings, each with the ETag the server gave it (its S-21): a
+/// file each in the caches folder, which the system may empty; then the profile is fetched again.
+public struct ProfileCache: Sendable {
+    let directory: URL?
+
+    public init(directory: URL?) { self.directory = directory }
+
+    public static let standard = ProfileCache(directory: FileManager.default
+        .urls(for: .cachesDirectory, in: .userDomainMask).first?.appendingPathComponent("stock-profiles", isDirectory: true))
+
+    private func file(_ key: String) -> URL? {
+        var h = SHA256Hasher()
+        h.update(Data(key.utf8))
+        return directory?.appendingPathComponent(String(h.hex().prefix(32)))
+    }
+
+    func read(_ key: String) -> (etag: String, data: Data)? {
+        guard let f = file(key), let tag = try? String(contentsOf: f.appendingPathExtension("etag"), encoding: .utf8),
+              let data = try? Data(contentsOf: f.appendingPathExtension("bin")) else { return nil }
+        return (tag, data)
+    }
+
+    func write(_ key: String, etag: String, data: Data) {
+        guard let directory, let f = file(key) else { return }
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try? data.write(to: f.appendingPathExtension("bin"), options: .atomic)
+        try? Data(etag.utf8).write(to: f.appendingPathExtension("etag"), options: .atomic)
     }
 }
