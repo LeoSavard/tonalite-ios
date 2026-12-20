@@ -5,7 +5,7 @@
 // of the per-channel curves, and the scene's light it was exposed under. The stocks are the paired server's
 // (`ColourStocks`): their model and profile are measured through standards only the server has, so without a server
 // there are none to choose. The web's Import a stock file… and Remove from this install aren't offered to a device by
-// the server yet (docs/PEER.md, P-23); Export the file is the share sheet, as for black and white's stocks.
+// the server yet (docs/PEER.md, P-25); Export the file is the share sheet, as for black and white's stocks.
 
 import Develop
 import Server

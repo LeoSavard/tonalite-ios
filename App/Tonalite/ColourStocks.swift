@@ -5,7 +5,7 @@
 // from two tables only the server can make, its model and its profile, since they are measured through two licensed
 // standards the phone doesn't carry (docs/DESIGN.md, "Colour film stocks"): so the Colour stock section lists the
 // server's, and a stock renders on any RAW, the phone's own included, once the server has sent them. Without a server
-// paired there are none to offer. Import and remove are the browser's alone for now (docs/PEER.md, P-23).
+// paired there are none to offer. Import and remove are the browser's alone for now (docs/PEER.md, P-25).
 
 import Develop
 import Foundation

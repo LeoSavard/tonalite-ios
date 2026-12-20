@@ -788,12 +788,18 @@ final class EditorModel {
             case .failed(_, let why): slideFailure = why
             default: break
             }
+            // Being read while the photo is already shown: the picture as it was stays, without the panel (the
+            // web's IncompleteEdit shows what is missing, not what is on its way); at the opening it says so.
+            let reading = lastComplete != nil
             out += tree.missing(
                 raw: !isDeveloped, stocks: tree.stock.map { [$0] }, depth: hasDepth, masks: loaded, lenses: lenses,
                 cameraProfile: fileProfile == .known, slides: slides
-            ).map { label in
-                if label == ServerEdit.cameraProfileLabel, tree.asksFileProfile { return Need.profile(failure) }
+            ).compactMap { label -> Need? in
+                if label == ServerEdit.cameraProfileLabel, tree.asksFileProfile {
+                    return reading && fileProfile == .asking ? nil : Need.profile(failure)
+                }
                 if label == ServerEdit.filmStockLabel, let id = tree.colourStockID {
+                    if reading, filmStock == .asking(id) { return nil }
                     return Need.slide(id: id, failure: slideFailure)
                 }
                 return Need.server(label)
@@ -801,9 +807,9 @@ final class EditorModel {
             // What the server says the edit uses that this phone doesn't know (an older phone than the server).
             out += (serverRender?.unknownNeeds ?? []).map(Need.server)
         }
-        // A RAW opened on the phone whose film names a colour stock: shown with the film's curves while the stock is
-        // on its way, as the web's packer draws until it lands, and held back once the server couldn't send it (the
-        // web's `isMissing`), or no server is paired to.
+        // A RAW opened on the phone whose film names a colour stock: the picture as it was stays while the stock is on
+        // its way (`showRecipes`), and the edit is held back once the server couldn't send it (the web's `isMissing`),
+        // or no server is paired to.
         if serverPhoto == nil, info?.isRAW == true, recipe.monochrome == nil, let id = recipe.film?.stock, !id.isEmpty,
            case .failed(id, let why) = filmStock {
             out.append(.slide(id: id, failure: why))
@@ -1380,7 +1386,12 @@ final class EditorModel {
     /// What the renderers show: a version held in History, the compared one while the photo is held, else the edit;
     /// and the split.
     private func showRecipes() {
-        let shown = comparing.flatMap { history?.node($0)?.recipe } ?? (holding ? comparedRecipe : recipe)
+        var shown = comparing.flatMap { history?.node($0)?.recipe } ?? (holding ? comparedRecipe : recipe)
+        // Waiting for what the edit needs from the server (a colour stock or the file's camera profile, just chosen
+        // or undone to): the picture as it was stays until it lands, as the web draws nothing new while an edit's
+        // needs aren't in hand (editor.svelte.ts's `blocked`); at the opening there is no picture yet, and the
+        // incomplete edit says what is being read.
+        if waits(for: shown), let last = lastComplete { shown = last } else if !waits(for: shown) { lastComplete = shown }
         renderer?.recipe = shown
         renderer?.geometry = displayedGeometry(shown)
         loupeRenderer?.recipe = shown
@@ -1391,6 +1402,15 @@ final class EditorModel {
         let mask = masking && maskShown && comparing == nil && !holding ? maskSelected : nil
         renderer?.shownMask = mask
         loupeRenderer?.shownMask = mask
+    }
+
+    /// The last recipe shown with all it needs in hand: what stays on screen while a new need is read.
+    private var lastComplete: EditRecipe?
+
+    /// Whether `r` needs something from the server that is being read: its colour stock, or its file's camera profile.
+    private func waits(for r: EditRecipe) -> Bool {
+        if let id = r.film?.stock, !id.isEmpty, r.monochrome == nil, filmStock == .asking(id) { return true }
+        return r.cameraProfile == EditRecipe.fileProfile && serverPhoto != nil && fileProfile == .asking
     }
 
     /// The camera's own rendering beside the edit, at its zoom: a RAW's embedded JPEG, or Apple's rendering.
@@ -2050,7 +2070,7 @@ final class EditorModel {
         case notAsked, asking, known
         case failed(String)
     }
-    private(set) var fileProfile = FileProfile.notAsked
+    private(set) var fileProfile = FileProfile.notAsked { didSet { if fileProfile != oldValue { showRecipes() } } }
     /// The name of the camera profile the open RAW's file carries, if it carries one (the web's `fileProfile`,
     /// `meta.info.color.profile.name`): for a photo on the server, the server's; for a DNG opened on the phone,
     /// ImageIO's, which White balance names but can't render (`canChooseCameraProfile`).
@@ -2108,7 +2128,7 @@ final class EditorModel {
         case known(String)
         case failed(String, String)
     }
-    private(set) var filmStock = FilmStock.notAsked
+    private(set) var filmStock = FilmStock.notAsked { didSet { if filmStock != oldValue { showRecipes() } } }
 
     /// Asks the server for the colour stock the edit's film names, by the routes its render answer named or by the
     /// stock's id, and hands it to the renderers (`SlideStock`). Asked by itself where the edit names one; again after
@@ -2436,6 +2456,7 @@ final class EditorModel {
         renderer?.cameraProfile = nil
         loupeRenderer?.cameraProfile = nil
         filmStock = .notAsked
+        lastComplete = nil
         renderer?.slideStock = nil
         loupeRenderer?.slideStock = nil
         edit = nil
