@@ -194,6 +194,56 @@ final class ServerPhotoCrawl: XCTestCase {
         XCTAssertEqual(server.headEdit(StandInServer.keyOf("DSC_0096.NEF"))["cameraProfile"] as? String, "file")
     }
 
+    /// A colour stock the NEF's edit names (`film.stock`): the phone reads its model and profile from the server's
+    /// routes and shows the photo through it. A first asking that fails holds the edit back with its own words and a
+    /// way to ask again.
+    @MainActor
+    func testANefThroughAColourStock() async throws {
+        let server = StandInServer()
+        server.renders = true
+        server.slides = true
+        server.slideFailures = 1
+        let base = try server.start()
+        defer { server.stop() }
+        var request = URLRequest(url: base.appending(path: "api/devices/pairings"))
+        request.httpMethod = "POST"
+        let (data, _) = try await URLSession.shared.data(for: request)
+        let code = try XCTUnwrap((try JSONSerialization.jsonObject(with: data) as? [String: Any])?["code"] as? String)
+        var link = URLComponents(string: "tonalite://pair")!
+        link.queryItems = [URLQueryItem(name: "server", value: base.absoluteString), URLQueryItem(name: "code", value: code)]
+        let app = XCUIApplication()
+        app.launch()
+        app.open(link.url!)
+        let confirm = app.buttons["pair.confirm"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 15), "the link offers to pair")
+        confirm.tap()
+        XCTAssertTrue(confirm.waitForNonExistence(timeout: 15), "paired, the sheet goes")
+        defer { unpair(app) }
+        XCTAssertTrue(app.buttons["home.photos"].waitForExistence(timeout: 40), "no Photos")
+        app.buttons["home.photos"].tap()
+        XCTAssertTrue(app.buttons["open.server"].waitForExistence(timeout: 20), "no From your server")
+        app.buttons["open.server"].tap()
+        for id in ["server.root.Editing folder", "server.folder.2026", "server.file.DSC_0096.NEF"] {
+            let e = app.buttons[id]
+            XCTAssertTrue(e.waitForExistence(timeout: 15), "no \(id)")
+            e.tap()
+        }
+        let again = app.buttons["incomplete.slide"]
+        XCTAssertTrue(again.waitForExistence(timeout: 60), "a colour stock that couldn't be read doesn't hold the edit back with Try again")
+        shot("A colour stock the server couldn't send")
+        again.tap()
+        XCTAssertTrue(again.waitForNonExistence(timeout: 15), "Try again left the panel up")
+        XCTAssertTrue(app.buttons["group.light"].waitForExistence(timeout: 60), "the NEF didn't open")
+        try await Task.sleep(for: .seconds(6))
+        shot("A NEF rendered through its colour stock")
+        XCTAssertFalse(app.buttons["incomplete.without"].exists, "the NEF's edit is held back although the phone has its stock")
+        let asked = server.requests.filter { $0.hasSuffix("/stocks/\(StandInServer.slideID)") }.count
+        XCTAssertEqual(asked, 2, "the stock was asked \(asked) times, not once failed and once more")
+        XCTAssertTrue(server.requests.contains { $0.hasSuffix("/stocks/\(StandInServer.slideID)/profile") }, "the profile wasn't fetched")
+        let film = server.headEdit(StandInServer.keyOf("DSC_0096.NEF"))["film"] as? [String: Any]
+        XCTAssertEqual(film?["stock"] as? String, StandInServer.slideID, "the stock was taken out of the edit")
+    }
+
     @MainActor
     private func unpair(_ app: XCUIApplication) {
         let ok = app.buttons["OK"].firstMatch

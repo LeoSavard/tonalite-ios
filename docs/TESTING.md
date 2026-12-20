@@ -38,12 +38,12 @@ same inputs and measures the difference in ΔE2000, sample by sample.
 
 | Part | Where |
 |---|---|
-| The harness: a small Rust program linked to tonality-editor's crates, one module a case | `dev/reference/` (`src/main.rs`, `src/common.rs`, `src/camera_profile.rs`, `src/dng.rs`) |
+| The harness: a small Rust program linked to tonality-editor's crates, one module a case | `dev/reference/` (`src/main.rs`, `src/common.rs`, `src/camera_profile.rs`, `src/dng.rs`, `src/slide.rs`; the `gpu` feature links `tonality-engine`) |
 | The server's commit the vectors are made from | `dev/reference/server-commit` |
 | The script: checks that commit out under `~/.cache/tonality-ref` (never another checkout), builds the harness, writes the vectors | `dev/reference-vectors` |
 | The vectors kept in the repository: made of formulas alone, nothing of anyone's | `Packages/TonaliteKit/Tests/DevelopTests/Fixtures/reference/<case>-<name>.json` |
 | What the Swift tests share: finding a case's files, reading one, ΔE2000 over a set of colours (max, mean, 99th percentile, the worst sample) | `Tests/DevelopTests/ReferenceVectors.swift` |
-| A case's test | `Tests/DevelopTests/CameraProfileTests.swift` (`CameraProfileReferenceTests`) |
+| A case's test | `Tests/DevelopTests/CameraProfileTests.swift` (`CameraProfileReferenceTests`), `Tests/DevelopTests/SlideTests.swift` (`SlideReferenceTests`) |
 
 ```sh
 dev/reference-vectors                      # writes the kept vectors again; `git diff` then shows what changed
@@ -91,7 +91,54 @@ The Metal kernel is held to the Swift reference in turn, by evidence (docs/CI.md
 `…-value-map`, `…-negative` and `develop.camera-profile-texture-clarity-64x64`, max ΔE2000 0.006 on the Mac that made
 them.
 
-**Adding a case** (the colour film stocks next):
+**The colour film stocks** (`slide`; docs/DESIGN.md, "Colour film stocks"). The phone renders a stock from what
+the server sends: its model (`SlideModel`) and its profile (`SlideProfile`, the response table). The harness makes both
+with the server's own code (`Slide::model`, `Slide::profile_sized`), the layers' exposures for each edit's light with
+`SlideModel::exposure_lut` under `spectral::light`, as `pack_with` does, and runs the per-pixel step,
+`slide_colour` in `shaders/develop/slide.wgsl`, written out on the CPU in double precision (no Rust function computes
+it). Each vectors file holds the model, the profile as its route's bytes (base64), the scene colours and, for each of
+six edits (daylight at −2, 0 and +2 EV, tungsten, the white balance's light at 3200 K and at 7500 K + 1 EV), the slide
+in linear Rec. 2020. The Swift test builds its own exposure table from the model, reads the profile from the bytes and
+renders every sample (`Slide.colour`), then again through the whole develop with every tone at its default. Limit
+0.005 ΔE2000 for every sample; it also checks that tungsten moves the slide by more than 2 ΔE on average.
+
+Since the harness's CPU copy of the shader is the harness's own, the script also builds it with its `gpu` feature
+(`tonality-engine`, wgpu: Metal on the Mac) and renders each edit through the server's real develop pass (`--gpu`):
+the edit packed by `pack_with` with the model provided, one pixel a sample whose camera RGB puts the sample's light at
+the stage, every tone at its default, Rec. 2020 out, so what comes out is the slide. Each edit then also holds `gpu`
+(that output) and `gpuScene` (the light the stage saw, from the half-precision texture), and the Swift test holds the
+phone to the shader itself, limit 0.1: the pass writes RGBA16F, whose rounding alone is worth up to about 0.065 on the
+brighter greys. `TONALITE_REFERENCE_GPU=0` builds without it (no GPU; the vectors then lack `gpu`, and that test skips
+them).
+
+A profile is measured through two licensed standards (ISO 5-3's Status A, ISO 7589's sensitometric daylight) that
+neither repository carries. The kept vectors use the server's stand-ins for them (`slide::stand_in_standards`: narrow
+bands and D55, no standard) on stocks of formulas: the server's `synthetic-colour-stock.json` and two made in
+`slide.rs` (`slow`: ISO 50, contrasty; `fast`: ISO 400, soft), so the step is tested on any model and profile. A real
+stock's model and profile, from a server that has the standards, are vectors that can't be kept here:
+
+```sh
+curl -H "Authorization: Bearer $TOKEN" $SERVER/api/device/library/stocks/<id> > stock.json         # read-only
+curl -H "Authorization: Bearer $TOKEN" $SERVER/api/device/library/stocks/<id>/profile > profile.bin
+dev/reference-vectors slide --model stock.json --profile profile.bin --name <id>
+dev/reference-vectors slide --stock synthetic --side 65 --name synthetic-full    # the server's full table size
+TONALITE_REFERENCE_DIR=~/.cache/tonalite-ios-reference dev/test -only-testing:DevelopTests/SlideReferenceTests
+```
+
+| Vectors | Samples × edits | ΔE2000 max / mean, the CPU's copy | The server's GPU pass |
+|---|---|---|---|
+| `slide-synthetic` (kept): the server's synthetic stock, a profile 17³ | 284 × 6 | 0.000011 / 0.000001 | 0.061 / 0.008 |
+| `slide-slow` (kept): ISO 50, contrasty, a profile 9³ | 284 × 6 | 0.000023 / 0.000002 | 0.062 / 0.008 |
+| `slide-fast` (kept): ISO 400, soft, a profile 12³ | 284 × 6 | 0.000015 / 0.000001 | 0.064 / 0.009 |
+| `synthetic-full` (not kept, 8 MB): the server's synthetic stock, a profile 65³ as the server makes it | 284 × 6 | 0.000011 / 0.000001 | 0.064 / 0.009 |
+
+No real stock has been tested: the owner's server listed none in colour on 2026-12-19. The step has no edge to avoid
+(every branch meets the next continuously), so the grid covers black, a grey ramp from −12 to +6 stops, a hue wheel
+at four saturations and four levels, and colours with negative channels. The Metal kernel is held to the Swift in turn
+by evidence: `develop.raw-slide`, `develop.raw-hdr-slide-tungsten`, `develop.raw-slide-white-balance`, max ΔE2000
+0.005 on the Mac that made them.
+
+**Adding a case**:
 
 1. `dev/reference/src/<case>.rs` with `pub fn run(args: &[String]) -> Result<(String, serde_json::Value), String>`:
    the vectors' name and body. Call the server's functions; emulate nothing that can be called. `common.rs` has the

@@ -448,6 +448,13 @@ public enum Setting {
             number("film.amount", "Film", x.amount, y.amount) { "\(Int($0.rounded())) %" }
             number("film.interlayer", "Interlayer effects", x.interlayer, y.interlayer) { "\(Int($0.rounded()))" }
             number("film.halation", "Halation", x.halation, y.halation) { "\(Int($0.rounded()))" }
+            // A colour stock and its light, in the web's words (edit-view.ts).
+            if x.stock != y.stock {
+                out.append(Difference(setting: "film.stock", text: y.stock.isEmpty ? "No stock" : "Stock \(y.stock)"))
+            }
+            if x.light != y.light {
+                out.append(Difference(setting: "film.light", text: lightNames[y.light] ?? "Light \(y.light)"))
+            }
         }
         if (a.grain?.layered ?? false) != (b.grain?.layered ?? false) {
             out.append(Difference(setting: "grain.layered", text: b.grain?.layered == true ? "Grain per dye layer" : "One grain"))

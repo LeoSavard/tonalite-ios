@@ -47,15 +47,20 @@ fi
 # Cargo reads the server's crates through this link (dev/reference/Cargo.toml), outside the harness's own folder so
 # they keep their own workspace.
 ln -sfn "$server" dev/reference-server
-CARGO_TARGET_DIR="$target" cargo build --quiet --release --locked --manifest-path dev/reference/Cargo.toml
+# With the `gpu` feature the `slide` case also renders through the server's develop pass on this machine's GPU (wgpu:
+# Metal on a Mac, Vulkan elsewhere); TONALITE_REFERENCE_GPU=0 builds without it.
+features=(--features gpu)
+gpu=(--gpu)
+if [[ "${TONALITE_REFERENCE_GPU:-1}" == 0 ]]; then features=(); gpu=(); fi
+CARGO_TARGET_DIR="$target" cargo build --quiet --release --locked "${features[@]}" --manifest-path dev/reference/Cargo.toml
 run() { TONALITE_REFERENCE_COMMIT="$commit" "$target/release/tonalite-reference" "$@"; }
 
 if [[ $# -eq 0 ]]; then
   mkdir -p "$kept"
   run camera-profile "$kept/camera-profile-synthetic.json"
-  run slide --stock synthetic --side 17 "$kept/slide-synthetic.json"
-  run slide --stock slow --side 9 "$kept/slide-slow.json"
-  run slide --stock fast --side 12 "$kept/slide-fast.json"
+  run slide --stock synthetic --side 17 "${gpu[@]}" "$kept/slide-synthetic.json"
+  run slide --stock slow --side 9 "${gpu[@]}" "$kept/slide-slow.json"
+  run slide --stock fast --side 12 "${gpu[@]}" "$kept/slide-fast.json"
   git status --short -- "$kept"
   exit 0
 fi
@@ -69,4 +74,5 @@ done
 [[ -n "$name" ]] || { echo "reference-vectors: give the vectors a name (--name)" >&2; exit 2; }
 out="${TONALITE_REFERENCE_DIR:-$HOME/.cache/tonalite-ios-reference}"
 mkdir -p "$out"
+if [[ "$case" == slide ]]; then set -- "$@" "${gpu[@]}"; fi
 run "$case" "$@" "$out/$case-$name.json"

@@ -64,6 +64,8 @@ final class EditorModel {
             if recipe.monochrome?.stock != oldValue.monochrome?.stock { Task { await loadStock() } }
             // An edit that renders with the file's camera profile (opened, undone to, a version) asks the server for it.
             if recipe.cameraProfile == EditRecipe.fileProfile, fileProfile == .notAsked { askCameraProfile() }
+            // An edit whose film names a colour stock (opened, undone to, a version) asks the server for its model.
+            if let id = recipe.film?.stock, !id.isEmpty, id != oldValue.film?.stock { askFilmStock() }
             showRecipes()
             // The tone map is part of the decode: turned over by its switch, Undo or a version, the photo is decoded again.
             if carriesToneMap, recipe.cameraToneMap != decodedToneMap { redecode() }
@@ -755,6 +757,9 @@ final class EditorModel {
         case server(String)
         /// The camera profile the photo's file carries, which the server sends: being read (nil), or why it couldn't be.
         case profile(String?)
+        /// A colour stock the edit's film names (`film.stock`), which the server sends: being read (nil), or why it
+        /// couldn't be.
+        case slide(id: String, failure: String?)
         case lut(id: String, name: String)
         case stock(id: String)
     }
@@ -773,10 +778,25 @@ final class EditorModel {
             // The file's camera profile is the server's to send: until it is read the edit is held back, with its own
             // words, and no longer once the phone has it or knows the file carries none.
             let failure: String? = if case .failed(let why) = fileProfile { why } else { nil }
+            // A colour stock likewise: held back until its model and profile are read, or the server said it can't
+            // profile the stock and renders the film's per-channel curves, as the phone then does.
+            var slides: Set<String> = []
+            var slideFailure: String?
+            switch filmStock {
+            case .known(let id): slides = [id]
+            case .failed(_, let why): slideFailure = why
+            default: break
+            }
             out += tree.missing(
                 raw: !isDeveloped, stocks: tree.stock.map { [$0] }, depth: hasDepth, masks: loaded, lenses: lenses,
-                cameraProfile: fileProfile == .known
-            ).map { $0 == ServerEdit.cameraProfileLabel && tree.asksFileProfile ? Need.profile(failure) : Need.server($0) }
+                cameraProfile: fileProfile == .known, slides: slides
+            ).map { label in
+                if label == ServerEdit.cameraProfileLabel, tree.asksFileProfile { return Need.profile(failure) }
+                if label == ServerEdit.filmStockLabel, let id = tree.colourStockID {
+                    return Need.slide(id: id, failure: slideFailure)
+                }
+                return Need.server(label)
+            }
             // What the server says the edit uses that this phone doesn't know (an older phone than the server).
             out += (serverRender?.unknownNeeds ?? []).map(Need.server)
         }
@@ -796,6 +816,7 @@ final class EditorModel {
             switch need {
             case .server(let l): l
             case .profile: ServerEdit.cameraProfileLabel
+            case .slide: ServerEdit.filmStockLabel
             default: nil
             }
         })
@@ -1955,6 +1976,12 @@ final class EditorModel {
         } else if recipe.cameraProfile == EditRecipe.fileProfile {
             askCameraProfile()
         }
+        // A colour stock, by the routes the server names for it; by its id for an edit it didn't describe.
+        if let stock = render?.filmStock, let route = stock.route {
+            askFilmStock(route: route, profile: stock.profile, id: stock.id)
+        } else if recipe.film?.stock.isEmpty == false {
+            askFilmStock()
+        }
         guard let render else { return }
         if let profile = render.lensProfile?.lensProfile {
             lensProfile = profile
@@ -2016,6 +2043,50 @@ final class EditorModel {
             } catch {
                 guard serverPhoto?.key == key else { return }
                 fileProfile = .failed((error as? ServerError)?.description ?? error.localizedDescription)
+            }
+        }
+    }
+
+    /// What the phone has of the colour stock the open server photo's edit names (`film.stock`): `known` once the
+    /// server sent its model and profile, or said it can't profile the stock (it renders the film's per-channel
+    /// curves then, as the phone does).
+    enum FilmStock: Equatable {
+        case notAsked
+        case asking(String)
+        case known(String)
+        case failed(String, String)
+    }
+    private(set) var filmStock = FilmStock.notAsked
+
+    /// Asks the server for the colour stock the edit's film names, by the routes its render answer named or by the
+    /// stock's id, and hands it to the renderers (`SlideStock`). Asked by itself where the edit names one; again after
+    /// a failure ("Try again").
+    func askFilmStock(route: String? = nil, profile: String? = nil, id: String? = nil) {
+        guard let photo = serverPhoto, let id = id ?? recipe.film?.stock, !id.isEmpty else { return }
+        switch filmStock {
+        case .asking(id), .known(id): return
+        default: break
+        }
+        guard let (server, token) = YourServer.shared.credentials else {
+            filmStock = .failed(id, "This iPhone is no longer paired with the server.")
+            return
+        }
+        filmStock = .asking(id)
+        let (key, client) = (photo.key, client)
+        Task {
+            do {
+                let stock = if let route {
+                    try await client.filmStock(server: server, token: token, route: route, profile: profile)
+                } else {
+                    try await client.filmStock(server: server, token: token, id: id)
+                }
+                guard serverPhoto?.key == key, filmStock == .asking(id) else { return }
+                renderer?.slideStock = stock
+                loupeRenderer?.slideStock = stock
+                filmStock = .known(id)
+            } catch {
+                guard serverPhoto?.key == key, filmStock == .asking(id) else { return }
+                filmStock = .failed(id, (error as? ServerError)?.description ?? error.localizedDescription)
             }
         }
     }
@@ -2286,6 +2357,9 @@ final class EditorModel {
         fileProfile = .notAsked
         renderer?.cameraProfile = nil
         loupeRenderer?.cameraProfile = nil
+        filmStock = .notAsked
+        renderer?.slideStock = nil
+        loupeRenderer?.slideStock = nil
         edit = nil
         editKey = nil
         photoKey = nil

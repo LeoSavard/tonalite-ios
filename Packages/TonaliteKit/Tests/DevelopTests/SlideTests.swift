@@ -30,6 +30,12 @@ struct SlideReferenceTests {
             let ev: Double
             /// Each sample's slide on the light table, seen on the display: linear Rec. 2020, the table's white at 1.
             let colours: [[Double]]
+            /// The same through the server's own develop pass on the GPU (`--gpu`): the shader itself, in half
+            /// precision (the pass reads and writes RGBA16F). Absent from vectors made without a GPU.
+            let gpu: [[Double]]?
+            /// The light the GPU's stage saw for each sample: the camera RGB as its half-precision texture held it,
+            /// carried forward by the uniform's numbers. The phone renders from these for that comparison.
+            let gpuScene: [[Double]]?
         }
 
         func stock() throws -> SlideStock {
@@ -73,6 +79,34 @@ struct SlideReferenceTests {
             all.want += want
         }
         print("slide, \(v.name), every edit: \(ReferenceVectors.Difference(all.got, all.want))")
+    }
+
+    /// Against the server's shader itself, run on the GPU: the same within half precision's rounding of the output
+    /// (a step of 2⁻¹¹ relative; the light it saw is given exactly). That rounding alone is worth up to about 0.065
+    /// ΔE2000 on the brighter greys (2026-12-20, all four vectors: max 0.064, mean 0.009), so the limit is 0.1, a fifth
+    /// of the owner's 0.5; the CPU's copy of the shader is held to 0.005 above.
+    static let gpuLimit = 0.1
+
+    @Test("Each sample is what the server's own develop pass renders on the GPU", arguments: files)
+    func againstTheServersShader(file: URL) throws {
+        let v = try ReferenceVectors.read(Vectors.self, file)
+        let stock = try v.stock()
+        var all: (got: [RGB], want: [RGB]) = ([], [])
+        for edit in v.edits {
+            guard let gpu = edit.gpu, let seen = edit.gpuScene else { continue }
+            let spectrum = try #require(Spectral.light(edit.light, temperature: edit.temperature))
+            let table = try #require(Slide.exposureTable(stock.model, light: spectrum))
+            let got = seen.map { Slide.colour(ReferenceVectors.colour($0), exposures: table, stock: stock) }
+            let want = gpu.map(ReferenceVectors.colour)
+            let d = ReferenceVectors.Difference(got, want)
+            print("slide, \(v.name), \(edit.label), the server's GPU: \(d)")
+            #expect(d.max < Self.gpuLimit, "\(v.name), \(edit.label): \(d); sample \(v.samples[d.worst])")
+            all.got += got
+            all.want += want
+        }
+        if !all.got.isEmpty {
+            print("slide, \(v.name), every edit, the server's GPU: \(ReferenceVectors.Difference(all.got, all.want))")
+        }
     }
 
     /// The vectors do exercise the stock: another light moves the slide by more than the limit, many times over.

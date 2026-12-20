@@ -25,8 +25,16 @@
 //! describes no product) and two more made of formulas here (`Slide::from_parts`), a slow contrasty one and a fast
 //! soft one, so the sensitivities, speeds, curves and dyes differ.
 //!
+//! With `--gpu` (a build with the `gpu` feature; `dev/reference-vectors` builds it so), each edit is also rendered by
+//! the server's own develop pass on this machine's GPU (`tonality_engine::DevelopPass`, wgpu): the edit packed by
+//! `params::pack_with` with the model provided, so the packer makes the exposures and the uniform; one pixel a
+//! sample, its camera RGB chosen so that the light at the stage is the sample's; every tone at its default and the
+//! display Rec. 2020, so what comes out is the slide itself (to half precision: the pass reads and writes RGBA16F).
+//! Those colours go in the vectors beside the CPU's (`gpu`), and the Swift test holds the phone to them too: the shader
+//! itself, not the harness's copy of it.
+//!
 //!   tonalite-reference slide [--stock synthetic|fast|slow] [--side <n>] [--model <json> --profile <bin>]
-//!                            [--name <name>] <out.json>
+//!                            [--gpu] [--name <name>] <out.json>
 
 use serde_json::{Value, json};
 use tonality_color::slide::{Slide, SlideModel, SlideProfile, stand_in_standards};
@@ -74,13 +82,19 @@ pub fn run(args: &[String]) -> Result<(String, Value), String> {
             let scene = s.map(|v| v as f64 * 2f64.powf(ev));
             rendered.push(slide_colour(scene, &exposures, &profile).map(|v| v as f32));
         }
-        out.push(json!({
+        let mut edit = json!({
             "label": label,
             "light": light,
             "temperature": temperature,
             "ev": ev,
             "colours": colours(&rendered),
-        }));
+        });
+        if args.iter().any(|a| a == "--gpu") {
+            let (seen, rendered) = gpu::render(&model, &profile, light, temperature, ev, &samples)?;
+            edit["gpuScene"] = json!(colours(&seen));
+            edit["gpu"] = json!(colours(&rendered));
+        }
+        out.push(edit);
     }
     Ok((
         name,
@@ -254,4 +268,97 @@ fn base64(bytes: &[u8]) -> String {
         }
     }
     out
+}
+
+#[cfg(not(feature = "gpu"))]
+mod gpu {
+    pub fn render(
+        _: &super::SlideModel, _: &super::SlideProfile, _: &str, _: f64, _: f64, _: &[[f32; 3]],
+    ) -> Result<(Vec<[f32; 3]>, Vec<[f32; 3]>), String> {
+        Err("--gpu needs the harness built with its `gpu` feature".into())
+    }
+}
+
+#[cfg(feature = "gpu")]
+mod gpu {
+    use super::{SlideModel, SlideProfile};
+    use tonality_color::camera::{Calibration, CameraColor};
+    use tonality_color::mat;
+    use tonality_color::params::{EditParams, Film, Provided, WhiteBalanceMode};
+    use tonality_color::{DevelopParams, DisplaySpace, SourceKind};
+    use tonality_engine::{DevelopPass, Gpu, Masks, RgbaF32};
+
+    fn e<E: std::fmt::Display>(x: E) -> String {
+        x.to_string()
+    }
+
+    /// The samples through the server's develop pass under one edit, on the GPU: the light the stage sees (the
+    /// camera RGB as the half-precision texture holds it, carried forward by the uniform's own numbers), and the
+    /// slide as it comes out.
+    pub fn render(
+        model: &SlideModel, profile: &SlideProfile, light: &str, temperature: f64, ev: f64, samples: &[[f32; 3]],
+    ) -> Result<(Vec<[f32; 3]>, Vec<[f32; 3]>), String> {
+        // A camera whose matrix is Rec. 2020's: its neutral is D65, its multipliers 1.
+        let camera = CameraColor {
+            as_shot_mul: [1.0; 3],
+            calibrations: vec![Calibration { temperature_k: 6504.0, xyz_to_camera: mat::XYZ_TO_REC2020 }],
+            baseline_exposure: Some(0.0),
+            profile: None,
+        };
+        let mut edit = EditParams::default();
+        edit.tone.gamut_map = 0.0;
+        edit.mixer.scene = false;
+        if light == "white-balance" {
+            edit.white_balance.mode = WhiteBalanceMode::Custom;
+            edit.white_balance.temperature_k = temperature;
+            edit.white_balance.tint = 0.0;
+        }
+        edit.film = Some(Film {
+            amount: 100.0,
+            stock: model.id.clone(),
+            light: light.into(),
+            ..Default::default()
+        });
+        let packed = tonality_color::params::pack_with(
+            &edit, &camera, SourceKind::Raw, DisplaySpace::Rec2020,
+            &Provided { slide: Some(model.clone()), ..Default::default() },
+        );
+        if packed.slide_exposure.is_empty() {
+            return Err("the packer didn't take the stock".into());
+        }
+        let p: DevelopParams = bytemuck::pod_read_unaligned(&packed.uniform);
+        // Camera RGB that the pass's first steps (multipliers, exposure, matrix) carry to the sample's light.
+        let to_work = crate::common::uniform_matrix(&p.cam_to_work);
+        let back = mat::inverse(&to_work);
+        let data: Vec<f32> = samples
+            .iter()
+            .flat_map(|s| {
+                let scene = s.map(|v| v as f64 * 2f64.powf(ev));
+                let cam = mat::apply(&back, &scene);
+                let c: [f64; 3] = std::array::from_fn(|k| cam[k] / p.wb_mul[k] as f64 / p.exposure as f64);
+                [c[0] as f32, c[1] as f32, c[2] as f32, 1.0]
+            })
+            .collect();
+        let source = RgbaF32 { width: samples.len() as u32, height: 1, data };
+        let seen: Vec<[f32; 3]> = source
+            .data
+            .chunks(4)
+            .map(|c| {
+                let held: [f64; 3] = std::array::from_fn(|k| half::f16::from_f32(c[k]).to_f64());
+                let balanced: [f64; 3] = std::array::from_fn(|k| held[k] * p.wb_mul[k] as f64 * p.exposure as f64);
+                mat::apply(&to_work, &balanced).map(|v| v as f32)
+            })
+            .collect();
+        let gpu = Gpu::new_headless().map_err(e)?;
+        let pass = DevelopPass::new(&gpu).map_err(e)?;
+        let tex = tonality_engine::upload_rgba16(&gpu, &source);
+        let masks = Masks {
+            slide_exposure: &packed.slide_exposure,
+            slide_response: &profile.response,
+            ..Masks::none()
+        };
+        let out = pass.render(&gpu, &tex, &packed.uniform, &packed.lut, &masks).map_err(e)?;
+        let img = tonality_engine::read_rgba16(&gpu, &out).map_err(e)?;
+        Ok((seen, img.data.chunks(4).map(|c| [c[0], c[1], c[2]]).collect()))
+    }
 }

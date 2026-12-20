@@ -38,6 +38,15 @@ struct IncompleteEdit: View {
                             } else {
                                 Text("\(Text("The file’s camera profile").bold()): reading it from your server…")
                             }
+                        case .slide(let id, let failure):
+                            if let failure {
+                                Text("\(Text("The film stock “\(id)”").bold()): it couldn’t be read from your server. \(failure)")
+                                Button("Try again") { model.askFilmStock() }
+                                    .chip()
+                                    .accessibilityIdentifier("incomplete.slide")
+                            } else {
+                                Text("\(Text("The film stock “\(id)”").bold()): reading it from your server…")
+                            }
                         case .lut(let id, let name):
                             Text("The LUT \(Text("“\(name)”").bold()): it isn’t on this iPhone.")
                             Button("Import its .cube file…") { importing = (id, name) }

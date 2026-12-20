@@ -110,14 +110,14 @@ struct EditRecipeTests {
             #"{"mixer":{"bands":[{},{"hue":20}]},"grading":{"shadows":{"hue":220,"saturation":40}}}"#.utf8))
         #expect(partial.mixer.bands[1] == MixerBand(hue: 20) && partial.mixer.bands[0].isZero)
         #expect(partial.grading.shadows == GradeWheel(hue: 220, saturation: 40) && partial.grading.blending == 50)
-        // No film is the neutral rendering, and left out; a film with no numbers is a new one's. Tonalité's stock and
-        // light, not here yet, are passed over; halation is read, and left out at 0.
+        // No film is the neutral rendering, and left out; a film with no numbers is a new one's. A colour stock and its
+        // light are read (SlideTests); halation is read, and left out at 0.
         let stored = String(decoding: try EditRecipe().encoded(), as: UTF8.self)
         #expect(r.film == nil && !stored.contains("film"))
         let film = try EditRecipe.decoded(Data(#"{"film":{"stock":"x","halation":20}}"#.utf8))
-        #expect(film.film == Film(amount: 100, interlayer: 45, halation: 20))
+        #expect(film.film == Film(amount: 100, interlayer: 45, halation: 20, stock: "x"))
         let plain = String(decoding: try JSONEncoder().encode(Film()), as: UTF8.self)
-        #expect(!plain.contains("halation"))
+        #expect(!plain.contains("halation") && !plain.contains("stock") && !plain.contains("light"))
         #expect(try EditRecipe.decoded(film.encoded()) == film)
     }
 
