@@ -30,6 +30,20 @@ final class StandInServer: @unchecked Sendable {
     /// Answers `…/render` (the server's S-18): the NEF's lens profile, as the server's example has it, and its LUT's
     /// file. Off, the stand-in is a server older than that.
     var renders = false
+    /// The NEF is a RAW whose file carries a camera profile, its edit renders with it (`cameraProfile: "file"`), and
+    /// `…/render` names the profile's route. `profileFailures`: how many askings of it fail first, as a server in
+    /// trouble would.
+    var profiles = false
+    var profileFailures = 0
+    /// The stand-in camera profile, as `…/camera-profile` answers (`tonality_color::dcp::Profile`): sRGB's primaries
+    /// under D50 as its forward matrix, and a HueSatMap that turns saturated colours 40° and deepens them, so that a
+    /// screenshot shows it was applied.
+    nonisolated(unsafe) static let cameraProfile: [String: Any] = [
+        "name": "Stand-in",
+        "forward": [[6504, [[0.4360747, 0.3850649, 0.1430804], [0.2225045, 0.7168786, 0.0606169], [0.0139322, 0.0971045, 0.7141733]]] as [Any]],
+        "hueSat": [[6504, ["dims": [6, 2, 1], "data": (0..<6).flatMap { _ in [0, 1, 1, 40, 1.2, 1] as [Double] }, "srgb": false] as [String: Any]] as [Any]],
+        "look": NSNull(),
+    ]
     /// The stand-in LUT the NEF's edit names when `renders`: a 2-point cube, its id the server's (SHA-256's first 16).
     static let lutFile = Data("TITLE \"Stand-in look\"\nLUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n0.9 0.9 0.8\n".utf8)
     static var lutID: String { SHA256.hash(data: lutFile).map { String(format: "%02x", $0) }.joined().prefix(16).description }
@@ -224,21 +238,24 @@ final class StandInServer: @unchecked Sendable {
         let name = recent.first { $0.key == key }?.name ?? "IMG_0001.JPG"
         switch (r.method, what) {
         case ("GET", "meta"):
-            return json(200, [
-                "assetKey": key, "fileName": name, "processVersion": 12,
-                "info": [
-                    "make": "Stand-in", "model": "", "lens": "", "width": Self.width, "height": Self.height,
-                    "orientationFlip": 0, "sensor": "bayer", "iso": 100, "shutterS": 0.01, "aperture": 4, "focalLengthMm": 50,
-                    "capturedUnix": 1_765_600_000,
-                    "color": [
-                        "asShotMul": [1, 1, 1],
-                        "calibrations": [["temperatureK": 6504, "xyzToCamera": [
-                            [3.2406, -1.5372, -0.4986], [-0.9689, 1.8758, 0.0415], [0.0557, -0.2040, 1.0570],
-                        ]]],
-                    ],
-                    "sourceKind": "developed", "sourceSpace": "srgb",
+            var info: [String: Any] = [
+                "make": "Stand-in", "model": "", "lens": "", "width": Self.width, "height": Self.height,
+                "orientationFlip": 0, "sensor": "bayer", "iso": 100, "shutterS": 0.01, "aperture": 4, "focalLengthMm": 50,
+                "capturedUnix": 1_765_600_000,
+                "color": [
+                    "asShotMul": [1, 1, 1],
+                    "calibrations": [["temperatureK": 6504, "xyzToCamera": [
+                        [3.2406, -1.5372, -0.4986], [-0.9689, 1.8758, 0.0415], [0.0557, -0.2040, 1.0570],
+                    ]]],
                 ],
-            ])
+                "sourceKind": "developed", "sourceSpace": "srgb",
+            ]
+            // With a camera profile, the NEF is the RAW it is named for.
+            if profiles, key == Self.key(for: "DSC_0096.NEF") {
+                info["sourceKind"] = "raw"
+                info["sourceSpace"] = nil
+            }
+            return json(200, ["assetKey": key, "fileName": name, "processVersion": 12, "info": info])
         case ("GET", "proxy"):
             let (w, h) = (Self.width, Self.height)
             return response(200, Self.proxy(w, h), type: "application/x-tonality-rgba16f",
@@ -261,9 +278,17 @@ final class StandInServer: @unchecked Sendable {
                 needs = [["kind": "module", "name": "luts"], ["kind": "lut", "id": id, "name": l["name"] ?? ""]]
             }
             let profile: Any = key == Self.key(for: "DSC_0096.NEF") ? Self.nefLens : NSNull()
+            let camera: Any = profiles && edit["cameraProfile"] as? String == "file"
+                ? ["id": "file", "name": "Stand-in", "route": "/api/device/library/assets/\(key)/camera-profile"] : NSNull()
             return json(200, ["assetKey": key, "etag": "e", "needs": needs, "lens": lens == nil ? NSNull() : profile,
-                              "lensProfile": profile, "cameraProfile": NSNull(), "filmStock": NSNull(), "lut": lut,
+                              "lensProfile": profile, "cameraProfile": camera, "filmStock": NSNull(), "lut": lut,
                               "monochromeStock": NSNull()])
+        case ("GET", "camera-profile") where profiles && key == Self.key(for: "DSC_0096.NEF"):
+            if profileFailures > 0 {
+                profileFailures -= 1
+                return text(500, "The profile couldn't be read.")
+            }
+            return json(200, Self.cameraProfile)
         // The photo's versions (docs/PEER.md P-16, the browser's routes for a device).
         case ("POST", "history") where parts.count == 7 && parts[6] == "checkout":
             guard let id = body["node"] as? String, node(key, id) != nil else { return text(404, "No such version.") }
@@ -301,7 +326,8 @@ final class StandInServer: @unchecked Sendable {
                     "edit": ["processVersion": 12, "exposure": ["ev": 0.3],
                              "lens": ["profile": "lensfun:Nikon/Nikon AF-S Nikkor 85mm f/1.8G 179", "distortion": 100,
                                       "lateralCa": 100, "vignetting": 100]]
-                        .merging(renders ? ["lut": ["id": Self.lutID, "name": "Stand-in look", "amount": 80, "space": "srgb"]] : [:]) { a, _ in a },
+                        .merging(renders ? ["lut": ["id": Self.lutID, "name": "Stand-in look", "amount": 80, "space": "srgb"]] : [:]) { a, _ in a }
+                        .merging(profiles ? ["cameraProfile": "file"] : [:]) { a, _ in a },
                 ])
                 heads[key] = "nef0lensfun0"
             }

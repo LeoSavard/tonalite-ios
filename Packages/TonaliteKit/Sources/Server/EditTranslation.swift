@@ -563,6 +563,13 @@ public struct ServerEdit: Codable, Equatable, Sendable {
         return Monochrome.classes.contains(film) ? nil : film
     }
 
+    /// `missing`'s word for the camera profile.
+    public static let cameraProfileLabel = "Camera profile"
+
+    /// The edit renders with the camera profile the photo's file carries (`cameraProfile: "file"`): missing only
+    /// until the phone has read it from the server (`ServerClient.cameraProfile`).
+    public var asksFileProfile: Bool { tree["cameraProfile"]?.string == EditRecipe.fileProfile }
+
     /// The masks a layer can be on that the phone renders on a server's photo: drawn, picked, or the subject, which
     /// Vision finds in any picture. The phone's sky, skin and hair come from the iPhone's own mattes, which a proxy
     /// from the server doesn't carry; depth from the photo's own depth map, where it has one (`phoneMasks(depth:)`).
@@ -578,7 +585,7 @@ public struct ServerEdit: Codable, Equatable, Sendable {
         func drop(_ key: String) { t[key] = nil }
         if labels.contains("Lens") { drop("lens") }
         if labels.contains("Lens blur") { drop("lensBlur") }
-        if labels.contains("Camera profile") { drop("cameraProfile") }
+        if labels.contains(Self.cameraProfileLabel) { drop("cameraProfile") }
         if labels.contains("Haze") { drop("haze") }
         if var film = t["film"]?.object {
             if labels.contains("Film stock") { film["stock"] = .string("") }
@@ -616,7 +623,7 @@ public struct ServerEdit: Codable, Equatable, Sendable {
     /// lensfun correction), and so does the camera profile. A colour stock lives in the server's form only.
     public static func recipe(_ recipe: EditRecipe, without labels: Set<String>, depth: Bool = false) -> EditRecipe {
         var r = recipe
-        if labels.contains("Camera profile") { r.cameraProfile = nil }
+        if labels.contains(cameraProfileLabel) { r.cameraProfile = nil }
         if labels.contains("Lens"), r.lens?.profile != "dng" { r.lens = nil }
         if labels.contains("Lens blur") { r.lensBlur = nil }
         if labels.contains("Haze") { r.haze = 0 }
@@ -664,7 +671,7 @@ public struct ServerEdit: Codable, Equatable, Sendable {
         if let l = t["lens"], !l.isNull, let p = l["profile"]?.string, p != "dng", !lenses.contains(p) { out.append("Lens") }
         if !depth { on("lensBlur", "Lens blur") }
         if let p = t["cameraProfile"], !p.isNull, p.string != EditRecipe.fileProfile || (raw && !cameraProfile) {
-            out.append("Camera profile")
+            out.append(Self.cameraProfileLabel)
         }
         if !depth, nonZero(t["haze"]) { out.append("Haze") }
         // Masks: the brush, gradients, colour ranges, the subject and, with the photo's map, depth (`phoneMasks`)

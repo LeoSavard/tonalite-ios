@@ -375,6 +375,10 @@ public enum Setting {
                 ?? "White balance as shot"
             out.append(Difference(setting: "whiteBalance", text: text))
         }
+        // The web's words (edit-view.ts): the camera profile the file carries, or the camera's matrix.
+        if a.cameraProfile != b.cameraProfile {
+            out.append(Difference(setting: "cameraProfile", text: b.cameraProfile != nil ? "The file’s camera profile" : "Camera matrix"))
+        }
         if a.curve != b.curve { out.append(Difference(setting: "curve", text: "Curve")) }
         number("perChannel", "Rendering X", a.perChannel, b.perChannel) { "\(Int($0.rounded()))" }
         number("toWhite", "Rendering Y", a.toWhite, b.toWhite) { "\(Int($0.rounded()))" }

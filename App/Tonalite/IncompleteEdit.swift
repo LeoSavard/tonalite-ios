@@ -29,6 +29,15 @@ struct IncompleteEdit: View {
                         switch need {
                         case .server(let label):
                             Text("\(Text(label).bold()): Tonalité for iPhone doesn’t render it yet.")
+                        case .profile(let failure):
+                            if let failure {
+                                Text("\(Text("The file’s camera profile").bold()): it couldn’t be read from your server. \(failure)")
+                                Button("Try again") { model.askCameraProfile() }
+                                    .chip()
+                                    .accessibilityIdentifier("incomplete.profile")
+                            } else {
+                                Text("\(Text("The file’s camera profile").bold()): reading it from your server…")
+                            }
                         case .lut(let id, let name):
                             Text("The LUT \(Text("“\(name)”").bold()): it isn’t on this iPhone.")
                             Button("Import its .cube file…") { importing = (id, name) }
