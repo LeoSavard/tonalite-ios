@@ -64,7 +64,7 @@ clean session for review or rewrite.
 
 | Session | Side | Why |
 |---|---|---|
-| The session that set this up (2026-12-20) | Neither, then specification side for Nikon's MakerNote: it read no forbidden source and writes no unpacker | Coordinates; prepares the black-box oracle. On 2026-12-20 it read Exiv2's public tag table for Nikon (exiv2.org/tags-nikon.html, sent by the owner; a documentation page, not Exiv2's code) and wrote its facts for the room as `nikon-makernote.md` |
+| The session that set this up (2026-12-20) | Neither, then specification side for Nikon's MakerNote: it read no forbidden source and writes no unpacker | Coordinates; prepares the black-box oracle. On 2026-12-20 it read Exiv2's public tag table for Nikon (exiv2.org/tags-nikon.html, sent by the owner; a documentation page, not Exiv2's code) , and the same day ExifTool's tag documentation page for Nikon (exiftool.org/TagNames/Nikon.html; not its source), and wrote their facts for the room as `nikon-makernote.md` |
 | The RAW decode helper started 2026-12-20 | Implementation, unless it reports having read a forbidden source | Asked in writing on 2026-12-20; ran on the Mac, before the room |
 | Sessions in the room (from 2026-12-20) | Implementation | The room's walls ("The room" below); each one added here by name and date |
 
