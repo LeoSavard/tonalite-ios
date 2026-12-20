@@ -55,10 +55,19 @@ enum MosaicDecode {
         return "\(url.path)|\(values?.contentModificationDate?.timeIntervalSince1970 ?? 0)|\(values?.fileSize ?? 0)"
     }
 
+    /// Whether a mosaic of `sensels` is decoded here on this device. The ingest holds about 26 bytes a sensel at its
+    /// peak and the picture read back 16 more (docs/DESIGN.md, "The RAW decode, the server's": Memory); until the
+    /// ingest runs in bands, a mosaic whose decode would take more than a quarter of the device's memory is left to
+    /// Core Image, which reads in tiles (a 48 MP mosaic needs 8 GB by this rule, a 20 MP one 4 GB).
+    static func fits(sensels: Int, memory: UInt64 = ProcessInfo.processInfo.physicalMemory) -> Bool {
+        UInt64(sensels) * 42 <= memory / 4
+    }
+
     /// The file's working image, reduced so that its long edge is at most `maxDimension` as the server reduces a
     /// proxy, with its size at full resolution and its as-shot white. Nil for a file this decode doesn't read.
     static func load(_ url: URL, maxDimension: CGFloat) -> (image: CIImage, fullSize: CGSize, asShot: Chromaticity)? {
-        guard let file = try? Data(contentsOf: url, options: .mappedIfSafe), DNGFile.isDNG(file) else { return nil }
+        guard let file = try? Data(contentsOf: url, options: .mappedIfSafe), let size = DNGFile.mosaicSize(file),
+              fits(sensels: size.width * size.height) else { return nil }
         let key = key(url)
         state.lock.lock()
         defer { state.lock.unlock() }
@@ -125,7 +134,8 @@ extension ImageDecoder {
     /// Which decode a RAW file's picture comes from, without decoding it: the server's path where the phone can
     /// unpack the file, Core Image's otherwise.
     public static func rawDecode(of url: URL) -> RawDecodeKind? {
-        if let file = try? Data(contentsOf: url, options: .mappedIfSafe), DNGFile.reads(file) { return .tonalite }
+        if let file = try? Data(contentsOf: url, options: .mappedIfSafe), let size = DNGFile.mosaicSize(file),
+           MosaicDecode.fits(sensels: size.width * size.height) { return .tonalite }
         return isRAW(url) ? .apple : nil
     }
 

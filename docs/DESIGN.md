@@ -539,8 +539,10 @@ of a proxy's 4,320 values to the bit.
 **Memory.** The ingest of a mosaic takes about 25 bytes a sensel at its peak (the mosaic, its normalised copy, the
 pyramid, then RCD's tiles: 0.5 GB for 20.8 MP), in two command buffers so the pyramid is let go before RCD's textures
 are made; the full-size passes of the server (`Schedule.passes`) take 60. The picture at full size is kept for the
-loupe (8 bytes a pixel, one file at a time; `ImageDecoder.forgetRawPicture`). A 48 MP mosaic wants bands, which is
-not built.
+loupe (8 bytes a pixel, one file at a time; `ImageDecoder.forgetRawPicture`, called when a photo closes). Until the
+ingest runs in bands, a mosaic whose decode would take more than a quarter of the device's memory (42 bytes a
+sensel, the picture read back counted: 48 MP on a phone of less than 8 GB) is left to Core Image and labelled so
+(`MosaicDecode.fits`).
 
 ## The camera profile
 

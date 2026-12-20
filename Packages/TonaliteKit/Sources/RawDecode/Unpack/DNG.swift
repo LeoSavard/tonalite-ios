@@ -71,15 +71,19 @@ public enum DNGFile {
 
     /// Whether `unpack` reads the file, as far as its directories tell (nothing is decoded): a DNG whose raw image
     /// is a mosaic stored in a way this code has a decoder for, with the colour the develop needs.
-    public static func reads(_ file: Data) -> Bool {
-        guard let tiff = try? TIFFReader(file), let ifd0 = try? tiff.directory(at: tiff.first), ifd0.fields[dngVersion] != nil else { return false }
+    public static func reads(_ file: Data) -> Bool { mosaicSize(file) != nil }
+
+    /// The size of the raw image `unpack` would read (before its active area and crop), or nil where `reads` is false.
+    public static func mosaicSize(_ file: Data) -> (width: Int, height: Int)? {
+        guard let tiff = try? TIFFReader(file), let ifd0 = try? tiff.directory(at: tiff.first), ifd0.fields[dngVersion] != nil else { return nil }
         let raws = tiff.directories().filter { d in
             (tiff.integer(d, newSubfileType) ?? 0) == 0 && [32803, 34892].contains(tiff.integer(d, photometric) ?? -1)
         }
         func pixels(_ d: TIFFReader.Directory) -> Int { (tiff.integer(d, imageWidth) ?? 0) * (tiff.integer(d, imageLength) ?? 0) }
-        guard let raw = raws.max(by: { pixels($0) < pixels($1) }), tiff.integer(raw, photometric) == 32803 else { return false }
-        guard (try? Samples(tiff, raw)) != nil, let (_, period) = try? filterArray(tiff, raw), period == 2 else { return false }
-        return (try? cameraColour(tiff, ifd0)) != nil
+        guard let raw = raws.max(by: { pixels($0) < pixels($1) }), tiff.integer(raw, photometric) == 32803 else { return nil }
+        guard let samples = try? Samples(tiff, raw), let (_, period) = try? filterArray(tiff, raw), period == 2 else { return nil }
+        guard (try? cameraColour(tiff, ifd0)) != nil else { return nil }
+        return (samples.width, samples.height)
     }
 
     public static func unpack(_ file: Data) throws -> UnpackedRaw {

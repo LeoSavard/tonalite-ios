@@ -5,7 +5,7 @@
 
 #if canImport(Metal)
 import ColorScience
-import Decode
+@testable import Decode
 import Evidence
 import Foundation
 import Metal
@@ -86,6 +86,15 @@ struct MosaicDecodeTests {
         let tile = try decoder.decodeRegion(url, center: CGPoint(x: 0.5, y: 0.5), size: 32)
         #expect(tile.texture.width == 32 && tile.texture.height == 32 && tile.isRAW)
         ImageDecoder.forgetRawPicture()
+    }
+
+    @Test("A mosaic too large for the device's memory is left to Core Image")
+    func memory() {
+        let gigabyte: UInt64 = 1 << 30
+        #expect(MosaicDecode.fits(sensels: 20_800_000, memory: 4 * gigabyte))
+        #expect(!MosaicDecode.fits(sensels: 48_800_000, memory: 6 * gigabyte))
+        #expect(MosaicDecode.fits(sensels: 48_800_000, memory: 8 * gigabyte))
+        #expect(MosaicDecode.fits(sensels: 61_000_000, memory: 12 * gigabyte))
     }
 
     @Test("A file the phone doesn't unpack is not claimed")
