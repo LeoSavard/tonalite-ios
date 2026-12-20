@@ -180,6 +180,13 @@ public struct ServerEdit: Codable, Equatable, Sendable {
         } else {
             t["whiteBalance"] = .object(Self.set(t["whiteBalance"], ["mode": .string("asShot")]))
         }
+        // The camera profile by its name (`"file"`), left out for the camera's matrices alone, as the server writes
+        // it. A form the recipe didn't read (not a name) stays as it was: it is the server's to keep.
+        if let profile = r.cameraProfile {
+            t["cameraProfile"] = .string(profile)
+        } else if t["cameraProfile"]?.string != nil {
+            t["cameraProfile"] = nil
+        }
         t["saturation"] = .number(r.saturation)
         t["vibrance"] = .number(r.vibrance)
         var mixer = t["mixer"]?.object ?? [:]
@@ -433,6 +440,7 @@ public struct ServerEdit: Codable, Equatable, Sendable {
         if let wb = t["whiteBalance"], wb["mode"]?.string == "custom" {
             r.whiteBalance = WhiteBalance(temperature: wb["temperatureK"]?.number ?? 5500, tint: wb["tint"]?.number ?? 0)
         }
+        r.cameraProfile = t["cameraProfile"]?.string
         if let p = t["presence"], !p.isNull {
             let presence = Presence(
                 texture: p["texture"]?.number ?? 0, clarity: p["clarity"]?.number ?? 0, dehaze: p["dehaze"]?.number ?? 0)
@@ -605,9 +613,10 @@ public struct ServerEdit: Codable, Equatable, Sendable {
     /// server's form. The recipe holds the lens correction, lens blur, haze and the mask layers as the server's edit
     /// had them, and a save writes the recipe over the server's form (`init(_:over:)`): taken out of the server's form
     /// alone, they came back with the next save, and the edit stayed held back (the owner's NEF, 2026-12-19: its
-    /// lensfun correction). A camera profile and a colour stock live in the server's form only.
+    /// lensfun correction), and so does the camera profile. A colour stock lives in the server's form only.
     public static func recipe(_ recipe: EditRecipe, without labels: Set<String>, depth: Bool = false) -> EditRecipe {
         var r = recipe
+        if labels.contains("Camera profile") { r.cameraProfile = nil }
         if labels.contains("Lens"), r.lens?.profile != "dng" { r.lens = nil }
         if labels.contains("Lens blur") { r.lensBlur = nil }
         if labels.contains("Haze") { r.haze = 0 }
@@ -641,8 +650,12 @@ public struct ServerEdit: Codable, Equatable, Sendable {
     /// skin, hair, clothes…), so layers on them and a colour range kept to skin render.
     /// `lenses`: the lens profiles the phone has for this photo beyond a DNG's own (the server's, sent as opcodes:
     /// `ServerRender.lensProfile`), so a correction set against one of them renders.
+    /// `cameraProfile`: whether the phone renders the file's camera profile for this photo as the server does: it has
+    /// the profile (the server's, `ServerClient.cameraProfile`), or the server said the file carries none, where the
+    /// server too renders with the camera's matrices. A developed file's is never missing: the server leaves it out
+    /// of one. Any other profile than the file's (`EditRecipe.fileProfile`) the phone doesn't know.
     public func missing(raw: Bool = true, stocks: Set<String>? = nil, depth: Bool = false, masks: Set<String> = [],
-                        lenses: Set<String> = []) -> [String] {
+                        lenses: Set<String> = [], cameraProfile: Bool = false) -> [String] {
         var out: [String] = []
         let t = tree
         func on(_ key: String, _ label: String) { if let v = t[key], !v.isNull { out.append(label) } }
@@ -650,7 +663,9 @@ public struct ServerEdit: Codable, Equatable, Sendable {
         // The phone reads a DNG's own profile; the server's tables (Sony's, Fujifilm's, lensfun) it has not.
         if let l = t["lens"], !l.isNull, let p = l["profile"]?.string, p != "dng", !lenses.contains(p) { out.append("Lens") }
         if !depth { on("lensBlur", "Lens blur") }
-        on("cameraProfile", "Camera profile")
+        if let p = t["cameraProfile"], !p.isNull, p.string != EditRecipe.fileProfile || (raw && !cameraProfile) {
+            out.append("Camera profile")
+        }
         if !depth, nonZero(t["haze"]) { out.append("Haze") }
         // Masks: the brush, gradients, colour ranges, the subject and, with the photo's map, depth (`phoneMasks`)
         // render here, with a layer's curve, mixer, detail, edge and band; the server's other models' masks, not yet.

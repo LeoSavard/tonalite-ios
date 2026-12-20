@@ -3,9 +3,10 @@
 // What a server photo's edit needs to render on the phone (tonality-editor docs/DEVICES.md, "What an edit needs to
 // render"; its S-18, answering the phone's P-15, the owner's ask of 2026-12-19): `GET …/library/assets/{key}/render`,
 // for the edit as saved. The lens pass as DNG opcodes over the photo's frame, which the phone renders as it renders a
-// DNG's own (Develop's `DNGOpcodes`); the LUT and stock files the edit names, by their routes; the camera profile and
-// a colour stock, which the phone doesn't render yet; and the server's own list of what the edit uses (`needs`), so
-// that what the phone doesn't know holds the edit back rather than showing it as something it isn't.
+// DNG's own (Develop's `DNGOpcodes`); the LUT and stock files the edit names, by their routes; the camera profile the
+// file carries, by its route (`cameraProfile(server:token:route:)`; Develop's `CameraProfile`); a colour stock, which
+// the phone doesn't render yet; and the server's own list of what the edit uses (`needs`), so that what the phone
+// doesn't know holds the edit back rather than showing it as something it isn't.
 
 import Develop
 import Foundation
@@ -21,6 +22,7 @@ public struct ServerRender: Codable, Equatable, Sendable {
     public let lens: RenderLens?
     /// The same at full strength, for a correction turned on or a strength moved: what the phone's profile is.
     public let lensProfile: RenderLens?
+    /// `{ id: "file", name, route }` where the saved edit renders with the profile the file carries.
     public let cameraProfile: Route?
     public let filmStock: Route?
     public let lut: RenderLut?
@@ -36,6 +38,7 @@ public struct ServerRender: Codable, Equatable, Sendable {
     /// A file the edit names, by its routes on the server.
     public struct Route: Codable, Equatable, Sendable {
         public let id: String?
+        public let name: String?
         public let file: String?
         public let route: String?
         public let profile: String?
@@ -108,6 +111,24 @@ extension ServerClient {
         if http.statusCode == 404 { return nil }
         guard (200..<300).contains(http.statusCode) else { throw Self.refusal(http, data) }
         return try decode(data)
+    }
+
+    /// The camera profile a photo's file carries, by the route `render` names for it (`cameraProfile.route`,
+    /// `/api/device/library/assets/{key}/camera-profile`): its forward matrices, HueSatMaps and LookTable as the
+    /// server renders with them. Nil where the file carries none (`404`): an edit that asks for the file's profile
+    /// then renders with the camera's matrices, on the server as here.
+    public func cameraProfile(server: URL, token: String, route: String) async throws -> CameraProfile? {
+        guard route.hasPrefix(Self.prefix) else { throw ServerError.notTonalite }
+        let (http, data) = try await exchange(authorized(server, String(route.dropFirst(Self.prefix.count)), token: token), timeout: 60)
+        if http.statusCode == 404 { return nil }
+        guard (200..<300).contains(http.statusCode) else { throw Self.refusal(http, data) }
+        return try decode(data)
+    }
+
+    /// The same by the photo's key, for an edit `render` didn't describe (a version in the history that asks for the
+    /// profile where the saved one doesn't).
+    public func cameraProfile(server: URL, token: String, key: String) async throws -> CameraProfile? {
+        try await cameraProfile(server: server, token: token, route: Self.prefix + Self.library + "assets/\(key)/camera-profile")
     }
 
     /// A file the server names by its route (`/api/device/library/…`): a LUT's `.cube`, a stock's file.

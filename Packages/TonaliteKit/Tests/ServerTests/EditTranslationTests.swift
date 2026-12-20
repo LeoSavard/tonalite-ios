@@ -458,3 +458,32 @@ private let serversEdit = """
     let saved = ServerEdit(ServerEdit.recipe(edit.recipe, without: ["Masks from models"]), over: edit.without(["Masks from models"]))
     #expect(saved.recipe.masks.map(\.mask) == ["brush", "color"] && saved.recipe.masks[1].color?.within == nil)
 }
+
+/// The camera profile goes both ways by its name (the server's `cameraProfile: "file"`), and holds the edit back
+/// only where the phone hasn't the photo's profile (`missing(cameraProfile:)`).
+@Test func theCameraProfileGoesBothWaysAndIsMissingWithoutTheProfile() throws {
+    let edit = try JSONDecoder().decode(ServerEdit.self, from: Data(#"{"processVersion": 12, "cameraProfile": "file", "exposure": {"ev": 0.5}}"#.utf8))
+    #expect(edit.recipe.cameraProfile == EditRecipe.fileProfile)
+    // Written back as it was; taken out, it is left out, as the server writes an edit without one.
+    var recipe = edit.recipe
+    #expect(ServerEdit(recipe, over: edit).tree["cameraProfile"] == .string("file"))
+    #expect(ServerEdit(recipe).tree["cameraProfile"] == .string("file"))
+    recipe.cameraProfile = nil
+    #expect(ServerEdit(recipe, over: edit).tree["cameraProfile"] == nil)
+    #expect(ServerEdit(EditRecipe()).tree["cameraProfile"] == nil)
+    // Held back without the photo's profile, on a RAW; a developed file renders without one, as the server's does.
+    #expect(edit.missing(raw: true) == ["Camera profile"])
+    #expect(edit.missing(raw: true, cameraProfile: true).isEmpty)
+    #expect(edit.missing(raw: false).isEmpty)
+    // "Edit without" takes it out of both forms.
+    let without = ServerEdit(ServerEdit.recipe(edit.recipe, without: ["Camera profile"]), over: edit.without(["Camera profile"]))
+    #expect(without.tree["cameraProfile"] == nil && without.missing(raw: true).isEmpty)
+    // A profile the phone doesn't know (not the file's, or not a name) stays in the server's form and stays missing,
+    // whatever the phone has.
+    for other in [#""adobe-standard""#, #"{"name": "Camera Standard"}"#] {
+        let unknown = try JSONDecoder().decode(ServerEdit.self, from: Data(#"{"processVersion": 12, "cameraProfile": \#(other)}"#.utf8))
+        #expect(unknown.missing(raw: true, cameraProfile: true) == ["Camera profile"])
+        #expect(unknown.missing(raw: false, cameraProfile: true) == ["Camera profile"])
+        #expect(ServerEdit(unknown.recipe, over: unknown).tree["cameraProfile"] == unknown.tree["cameraProfile"])
+    }
+}

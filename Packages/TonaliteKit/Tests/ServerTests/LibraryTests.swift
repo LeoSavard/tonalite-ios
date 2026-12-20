@@ -151,6 +151,28 @@ extension Requests {
         #expect(one.url?.absoluteString == "https://photos.example.com/api/device/library/assets/abc/masks/face-skin")
     }
 
+    @Test func aPhotosCameraProfileIsAskedByItsRouteAndRead() async throws {
+        let server = URL(string: "https://photos.example.com")!
+        let session = Stub.session(200, """
+        {"name":"Camera Standard","forward":[[2856.0,[[0.6,0.2,0.1],[0.3,0.7,0.0],[0.0,0.1,0.7]]]],
+         "hueSat":[[2856.0,{"dims":[1,2,1],"data":[0,1,1,5,1.5,1],"srgb":false}]],"look":null}
+        """)
+        let route = "/api/device/library/assets/abc/camera-profile"
+        let profile = try #require(try await ServerClient(session: session).cameraProfile(server: server, token: "t", route: route))
+        #expect(profile.name == "Camera Standard" && profile.forward.count == 1 && profile.hueSat.first?.table.dims == [1, 2, 1])
+        let sent = try #require(Stub.lock.withLock { Stub.seen.first })
+        #expect(sent.url?.absoluteString == "https://photos.example.com" + route)
+        #expect(sent.value(forHTTPHeaderField: "Authorization") == "Bearer t")
+        // By the photo's key: the same route.
+        _ = try await ServerClient(session: Stub.session(200, #"{"name":"x"}"#)).cameraProfile(server: server, token: "t", key: "abc")
+        #expect(Stub.lock.withLock { Stub.seen.first }?.url?.absoluteString == "https://photos.example.com" + route)
+        // A file that carries none; a route that isn't the server's own.
+        #expect(try await ServerClient(session: Stub.session(404, "")).cameraProfile(server: server, token: "t", route: route) == nil)
+        await #expect(throws: ServerError.notTonalite) {
+            try await ServerClient(session: session).cameraProfile(server: server, token: "t", route: "https://elsewhere.example/profile")
+        }
+    }
+
     @Test func aServerWithoutTheGrantSaysSo() async {
         let server = URL(string: "https://photos.example.com")!
         let session = Stub.session(403, "This device may not browse the library.")
