@@ -13,7 +13,8 @@ for f in /samples/*; do
   mkdir -p "$out"; cp "$f" /tmp/in; cd /tmp
   raw-identify -v /tmp/in > "$out/identify.txt" 2>&1 || true
   unprocessed_raw /tmp/in > "$out/unprocessed.log" 2>&1 || true
-  mv -f /tmp/in.pgm "$out/mosaic.pgm" 2>/dev/null || true
+  # cat, not mv: a file moved out of the container keeps its private SELinux category, unreadable by the room
+  [[ -f /tmp/in.pgm ]] && cat /tmp/in.pgm > "$out/mosaic.pgm"
   cp /dumps/VERSION "$out/version.txt"; rm -f /tmp/in*
   echo "dumped $name"
 done
