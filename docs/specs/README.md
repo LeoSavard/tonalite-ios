@@ -52,7 +52,7 @@ LibRaw's in every one of the nine files it opens: the five of the first run, the
 Lightroom's DNG of the shot, sample for sample), the Sony, the Fujifilm (a 6 × 6 array, a 6 × 6 black repeat) and
 the Canon. The Canon's DNG has two samples a sensel: LibRaw's mosaic is the first, and the phone reads the first
 (it refused the file before). One difference stays: the Canon's crop, where LibRaw prints an inset at twice the
-ActiveArea's margins and the phone follows the specification (DNG.md, question 10; docs/PEER.md, P-25). The ProRAW
+ActiveArea's margins and the phone follows the specification (DNG.md, question 10; docs/PEER.md, P-27). The ProRAW
 is linear: not unpacked, and not a source of an entry. No file is mirrored and every calibration signature is
 `com.adobe`: those questions stay open.
 
@@ -73,6 +73,6 @@ the whole repeat. The tool refuses to rewrite an entry when one of its sources i
 **Needed.**
 1. On a Mac: the app to call `CameraLibrary.learn` when an Adobe DNG is opened and to load the learned folder
    (Application Support); `MosaicDecode` to ask `RawFile`. Here the learned layer is reached by the tests alone.
-2. From the server: its answer to P-25 (the Canon's crop, the second sample, the Fujifilm's matrix).
+2. From the server: its answer to P-27 (the Canon's crop, the second sample, the Fujifilm's matrix).
 3. Before an unpacker uses the Canon's, the Sony's or the Fujifilm's entry: the oracle's `raw-identify` of the
    camera's own raw file beside the DNG, to check that LibRaw's matrix is the DNG's ColorMatrix2 for it too.

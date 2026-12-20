@@ -105,7 +105,7 @@ mosaic equals LibRaw's, sample for sample, in all nine files LibRaw opens.** Wha
    image. LibRaw prints "Raw inset, width x height: 6720 x 4480 left: 296 top: 108": twice the margins (148 and 54).
    The server's shim reads the DefaultCrop itself; if it takes LibRaw's inset anywhere, its picture of this file is
    148 sensels to the right and 54 down of the phone's. **Open: the one difference of the second run** (docs/PEER.md,
-   P-25).
+   P-27).
 11. **"XYZ->CamRGB matrix" for a DNG.** For the Fujifilm's DNG that line's third row starts 0.0580 where the file's
    ColorMatrix2 (and LibRaw's own "DNG color matrix 2" line) has −0.0580; for the other DNGs the line is ColorMatrix2.
    The server builds a DNG's colour from the DNG's tags, so nothing of a DNG turns on it. It bears on the cameras'
