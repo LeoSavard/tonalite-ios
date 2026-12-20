@@ -14,10 +14,13 @@
 //!                                     [--grid small|dense] <out.json>
 //!   tonalite-reference slide [--stock synthetic|slow|fast] [--side <n>] [--model <json> --profile <bin>]
 //!                            [--name <name>] <out.json>
+//!   tonalite-reference ingest --made bayer|shifted|xtrans | --mosaic <file.mosaic> [--long-edge <n>]
+//!                             [--name <name>] <out.json>
 
 mod camera_profile;
 mod common;
 mod dng;
+mod ingest;
 mod slide;
 
 fn main() {
@@ -27,6 +30,7 @@ fn main() {
     let made = match case.as_str() {
         "camera-profile" => camera_profile::run(rest),
         "slide" => slide::run(rest),
+        "ingest" => ingest::run(rest),
         _ => usage(),
     };
     let (name, body) = made.unwrap_or_else(|e| {
@@ -54,6 +58,6 @@ fn main() {
 }
 
 fn usage() -> ! {
-    eprintln!("usage: tonalite-reference <case> [options] <out.json>   (cases: camera-profile, slide; see src/main.rs)");
+    eprintln!("usage: tonalite-reference <case> [options] <out.json>   (cases: camera-profile, slide, ingest; see src/main.rs)");
     std::process::exit(2)
 }

@@ -34,6 +34,7 @@ let package = Package(
         .library(name: "MultiFrame", targets: ["MultiFrame"]),
         .library(name: "PhotoMerge", targets: ["PhotoMerge"]),
         .executable(name: "evidence-check", targets: ["evidence-check"]),
+        .library(name: "RawDecode", targets: ["RawDecode"]),
         .library(name: "MetalKernels", targets: ["MetalKernels"]),
         .library(name: "RawIngest", targets: ["RawIngest"]),
         .library(name: "Video", targets: ["Video"]),
@@ -56,6 +57,9 @@ let package = Package(
         .target(name: "Server", dependencies: ["ColorScience", "Develop", "Cut"]),
         // Photo mode's files: the sensor's mosaic as a DNG with the LiDAR's depth inside, and the shot's description.
         .target(name: "Still", swiftSettings: optimised),
+        // A RAW file to the linear picture the develop takes, as Tonalité's server makes it: the unpackers (written
+        // from public specifications, docs/CLEAN-ROOM.md) and the server's ingest in plain Swift.
+        .target(name: "RawDecode", dependencies: ["ColorScience"], swiftSettings: optimised),
         // Merges: a panorama's frames, or a shot's three cameras, into one linear DNG.
         .target(name: "Stitch", dependencies: ["Still"], swiftSettings: optimised),
         // Merges of frames of one view (tonality-editor's crates/merge): a bracket into one radiance picture, a focus
@@ -89,6 +93,8 @@ let package = Package(
         .testTarget(name: "MatchTests", dependencies: ["Match", "Develop", "ColorScience"]),
         .testTarget(name: "ServerTests", dependencies: ["Server"]),
         .testTarget(name: "StillTests", dependencies: ["Still"]),
+        .testTarget(name: "RawDecodeTests", dependencies: ["RawDecode", "ColorScience", "Still"], resources: [.copy("Fixtures")],
+                    swiftSettings: optimised),
         .testTarget(name: "StitchTests", dependencies: ["Stitch", "Still"]),
         // Optimised: its made-up photos are loops over every pixel.
         .testTarget(name: "MultiFrameTests", dependencies: ["MultiFrame", "Still"], swiftSettings: optimised),
