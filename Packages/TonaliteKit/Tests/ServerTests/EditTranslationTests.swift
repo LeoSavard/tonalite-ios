@@ -114,13 +114,39 @@ private let serversEdit = """
     let back = ServerEdit(r, over: e)
     #expect(back.stock == "hp5-plus" && back.tree["monochrome"]?["developer"] == .string("acutance"))
     #expect(try ServerEdit.decoded(back.json()).recipe == r)
-    // A film type is no stock, and a colour stock is beyond the phone whatever files it has.
+    // A film type is no stock; a colour stock is missing until its model is read, whatever files the phone has.
     r.monochrome?.film = "orthochromatic"
     #expect(ServerEdit(r, over: e).stock == nil && ServerEdit(r, over: e).missing(stocks: []).isEmpty)
     let colour = try ServerEdit.decoded(Data(#"{"processVersion":12,"film":{"amount":100,"stock":"a-slide"}}"#.utf8))
     #expect(colour.stock == nil && colour.missing(stocks: ["a-slide"]) == ["Film stock"])
-    // Kept through the phone's write, which doesn't know the field.
+    // Kept through the phone's write.
     #expect(ServerEdit(colour.recipe, over: colour).tree["film"]?["stock"] == .string("a-slide"))
+}
+
+/// A colour stock (`film.stock`) and its light go both ways, and hold the edit back only until the phone has the
+/// stock's model and profile, or the server said it renders none (`missing(slides:)`): never on a developed file nor
+/// under black and white, where the server renders without it too.
+@Test func aColourStockGoesBothWays() throws {
+    let e = try ServerEdit.decoded(Data(#"{"processVersion":12,"film":{"amount":70,"interlayer":45,"stock":"a-slide","light":"tungsten"}}"#.utf8))
+    #expect(e.recipe.film == Film(amount: 70, interlayer: 45, stock: "a-slide", light: "tungsten"))
+    #expect(e.colourStockID == "a-slide" && e.stock == nil)
+    #expect(e.missing == ["Film stock"])
+    #expect(e.missing(slides: ["a-slide"]).isEmpty)
+    #expect(e.missing(slides: ["another"]) == ["Film stock"])
+    #expect(e.missing(raw: false).isEmpty, "a developed file renders no stock, on the server either")
+    var r = e.recipe
+    #expect(ServerEdit(r, over: e) == e || ServerEdit(r, over: e).tree["film"] == e.tree["film"])
+    r.film?.light = "daylight"
+    r.film?.stock = ""
+    let plain = ServerEdit(r, over: e).tree["film"]
+    #expect(plain?["light"] == nil && plain?["stock"] == nil, "the defaults are left out, as the server writes them")
+    #expect(try ServerEdit.decoded(ServerEdit(r, over: e).json()).recipe == r)
+    // Edit without: the stock goes, the film's amount stays, in the tree and the recipe.
+    let without = e.without(["Film stock"])
+    #expect(without.tree["film"]?["stock"] == nil && without.tree["film"]?["amount"] == .number(70) && without.missing.isEmpty)
+    #expect(ServerEdit.recipe(e.recipe, without: ["Film stock"]).film?.stock == "")
+    let mono = try ServerEdit.decoded(Data(#"{"processVersion":12,"film":{"amount":70,"stock":"a-slide"},"monochrome":{"film":"panchromatic","filter":"none"}}"#.utf8))
+    #expect(mono.missing.isEmpty, "black and white takes its place")
 }
 
 /// Primaries both ways (the web's Mixer, "Primaries"); all six at 0 leaves them out, as the web does.

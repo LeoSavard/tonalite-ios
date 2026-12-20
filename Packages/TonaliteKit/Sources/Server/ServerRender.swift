@@ -4,8 +4,8 @@
 // render"; its S-18, answering the phone's P-15, the owner's ask of 2026-12-19): `GET …/library/assets/{key}/render`,
 // for the edit as saved. The lens pass as DNG opcodes over the photo's frame, which the phone renders as it renders a
 // DNG's own (Develop's `DNGOpcodes`); the LUT and stock files the edit names, by their routes; the camera profile the
-// file carries, by its route (`cameraProfile(server:token:route:)`; Develop's `CameraProfile`); a colour stock, which
-// the phone doesn't render yet; and the server's own list of what the edit uses (`needs`), so that what the phone
+// file carries, by its route (`cameraProfile(server:token:route:)`; Develop's `CameraProfile`); a colour stock, its
+// model and profile by its routes (`filmStock(server:token:route:profile:)`; Develop's `SlideStock`); and the server's own list of what the edit uses (`needs`), so that what the phone
 // doesn't know holds the edit back rather than showing it as something it isn't.
 
 import Develop
@@ -129,6 +129,36 @@ extension ServerClient {
     /// profile where the saved one doesn't).
     public func cameraProfile(server: URL, token: String, key: String) async throws -> CameraProfile? {
         try await cameraProfile(server: server, token: token, route: Self.prefix + Self.library + "assets/\(key)/camera-profile")
+    }
+
+    /// A colour stock as the server renders it, by the routes `render` names for it (`filmStock.route`, `…/stocks/{id}`,
+    /// whose `slide` is the model the server's packer takes; `filmStock.profile`, `…/stocks/{id}/profile`, its
+    /// profile's table): what the phone renders the stock with (Develop's `SlideStock`). Nil where the server's
+    /// answer has no `slide`: its install can't profile the stock (it lacks the two standards a profile is measured
+    /// through), and it renders such an edit with the film's per-channel curves, as the phone then does. A stock the
+    /// server doesn't have, or a profile that doesn't read, is an error.
+    public func filmStock(server: URL, token: String, route: String, profile: String? = nil) async throws -> SlideStock? {
+        guard route.hasPrefix(Self.prefix) else { throw ServerError.notTonalite }
+        let (http, data) = try await exchange(authorized(server, String(route.dropFirst(Self.prefix.count)), token: token), timeout: 60)
+        guard (200..<300).contains(http.statusCode) else { throw Self.refusal(http, data) }
+        struct Answer: Decodable { let slide: SlideModel? }
+        let answer: Answer = try decode(data)
+        guard let model = answer.slide else { return nil }
+        let profileRoute = profile ?? route + "/profile"
+        guard profileRoute.hasPrefix(Self.prefix) else { throw ServerError.notTonalite }
+        let (ph, bytes) = try await exchange(
+            authorized(server, String(profileRoute.dropFirst(Self.prefix.count)), token: token), timeout: 120)
+        guard (200..<300).contains(ph.statusCode) else { throw Self.refusal(ph, bytes) }
+        guard let p = SlideProfile(bytes: bytes), let stock = SlideStock(model: model, profile: p) else {
+            throw ServerError.refused(status: 0, message: "The stock’s profile from your server couldn’t be read.")
+        }
+        return stock
+    }
+
+    /// The same by the stock's id, for an edit `render` didn't describe (a version that names another stock).
+    public func filmStock(server: URL, token: String, id: String) async throws -> SlideStock? {
+        let escaped = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(["/"])) ?? id
+        return try await filmStock(server: server, token: token, route: Self.prefix + Self.library + "stocks/\(escaped)")
     }
 
     /// A file the server names by its route (`/api/device/library/…`): a LUT's `.cube`, a stock's file.
