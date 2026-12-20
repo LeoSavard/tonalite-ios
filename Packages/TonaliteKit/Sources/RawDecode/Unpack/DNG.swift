@@ -10,9 +10,12 @@
 //   Overview": the raw IFD, SubIFD trees), chapter 3 ("Restrictions and Extensions to Existing TIFF Tags":
 //   BitsPerSample, Compression, PhotometricInterpretation, Orientation), chapter 4 ("DNG Tags"), chapter 5 ("Mapping
 //   Raw Values to Linear Reference Values") and chapter 6 ("Mapping Camera Color Space to CIE XYZ Space").
-// - TIFF, Revision 6.0 (Adobe, 1992): sections 3 to 8 (the baseline fields), section 15 (tiles).
-// - ISO 12234-2 (TIFF/EP): CFARepeatPatternDim and CFAPattern.
-// - EXIF 2.32 (CIPA DC-008): the LightSource codes of CalibrationIlluminant.
+// - TIFF, Revision 6.0 (Adobe, 1992): section 8 (the baseline fields), section 15 (tiles), section 19 (SampleFormat).
+// - ISO 12234-2 (TIFF/EP): CFARepeatPatternDim and CFAPattern. That standard was not at hand when the citations were
+//   checked (2026-12-20): what is used of the two tags is what DNG 1.7.1 says of them (chapter 3,
+//   "PhotometricInterpretation"; chapter 4, "CFAPlaneColor") and the colour codes 0 red, 1 green, 2 blue, which Exif 3.1
+//   gives for its own CFAPattern (CIPA DC-008-2026, 4.6.6.7.34, table 13).
+// - Exif 3.1 (CIPA DC-008-2026), 4.6.6.7.20 ("LightSource"): the codes of CalibrationIlluminant.
 //
 // What becomes of the fields follows the server's own code, which may be translated: the composition of the black
 // levels and the crop (tonality-editor, crates/libraw-sys/shim/shim.cpp, `sc_get_mosaic` and `default_crop`, the
@@ -49,24 +52,35 @@ public enum UnpackFailure: Error, CustomStringConvertible, Equatable {
 }
 
 public enum DNGFile {
-    // Tags. TIFF 6.0 (sections 8 and 15):
+    // Tags. TIFF 6.0 (section 8; the tiles' in section 15; SampleFormat in section 19):
     static let newSubfileType = 254, imageWidth = 256, imageLength = 257, bitsPerSample = 258, compression = 259
     static let photometric = 262, fillOrder = 266, make = 271, model = 272, stripOffsets = 273, orientation = 274
     static let samplesPerPixel = 277, rowsPerStrip = 278, stripByteCounts = 279, tileWidth = 322, tileLength = 323
-    static let tileOffsets = 324, tileByteCounts = 325, sampleFormat = 339
+    static let tileOffsets = 324, tileByteCounts = 325, sampleFormat = 339, software = 305, dateTime = 306, subIFDs = 330
     // TIFF/EP (ISO 12234-2):
     static let cfaRepeatPatternDim = 33421, cfaPattern = 33422
     // DNG 1.7.1, chapter 4:
     static let dngVersion = 50706, cfaPlaneColor = 50710, cfaLayout = 50711, linearizationTable = 50712
     static let blackLevelRepeatDim = 50713, blackLevel = 50714, blackLevelDeltaH = 50715, blackLevelDeltaV = 50716
-    static let whiteLevel = 50717, defaultCropOrigin = 50719, defaultCropSize = 50720
+    static let whiteLevel = 50717, defaultCropOrigin = 50719, defaultCropSize = 50720, uniqueCameraModel = 50708
     static let colorMatrix1 = 50721, cameraCalibration1 = 50723, analogBalance = 50727
-    static let asShotNeutral = 50728, calibrationIlluminant1 = 50778, activeArea = 50829
+    static let asShotNeutral = 50728, calibrationIlluminant1 = 50778, activeArea = 50829, forwardMatrix1 = 50964
 
     /// True for a TIFF whose first directory has a DNGVersion (DNG 1.7.1, chapter 4: "DNGVersion … required", IFD 0).
     public static func isDNG(_ file: Data) -> Bool {
         guard let tiff = try? TIFFReader(file), let d = try? tiff.directory(at: tiff.first) else { return false }
         return d.fields[dngVersion] != nil
+    }
+
+    /// The raw IFD (DNG 1.7.1, chapter 2, "SubIFD Trees" and chapter 3, "NewSubFileType": 0 marks the main, full
+    /// resolution raw image; "PhotometricInterpretation": 32803 is a colour filter array, 34892 linear raw): the
+    /// largest such image of the file.
+    static func rawDirectory(_ tiff: TIFFReader) -> TIFFReader.Directory? {
+        let raws = tiff.directories().filter { d in
+            (tiff.integer(d, newSubfileType) ?? 0) == 0 && [32803, 34892].contains(tiff.integer(d, photometric) ?? -1)
+        }
+        func pixels(_ d: TIFFReader.Directory) -> Int { (tiff.integer(d, imageWidth) ?? 0) * (tiff.integer(d, imageLength) ?? 0) }
+        return raws.max(by: { pixels($0) < pixels($1) })
     }
 
     /// Whether `unpack` reads the file, as far as its directories tell (nothing is decoded): a DNG whose raw image
@@ -76,11 +90,7 @@ public enum DNGFile {
     /// The size of the raw image `unpack` would read (before its active area and crop), or nil where `reads` is false.
     public static func mosaicSize(_ file: Data) -> (width: Int, height: Int)? {
         guard let tiff = try? TIFFReader(file), let ifd0 = try? tiff.directory(at: tiff.first), ifd0.fields[dngVersion] != nil else { return nil }
-        let raws = tiff.directories().filter { d in
-            (tiff.integer(d, newSubfileType) ?? 0) == 0 && [32803, 34892].contains(tiff.integer(d, photometric) ?? -1)
-        }
-        func pixels(_ d: TIFFReader.Directory) -> Int { (tiff.integer(d, imageWidth) ?? 0) * (tiff.integer(d, imageLength) ?? 0) }
-        guard let raw = raws.max(by: { pixels($0) < pixels($1) }), tiff.integer(raw, photometric) == 32803 else { return nil }
+        guard let raw = rawDirectory(tiff), tiff.integer(raw, photometric) == 32803 else { return nil }
         guard let samples = try? Samples(tiff, raw), let (_, period) = try? filterArray(tiff, raw), period == 2 else { return nil }
         guard (try? cameraColour(tiff, ifd0)) != nil else { return nil }
         return (samples.width, samples.height)
@@ -95,13 +105,7 @@ public enum DNGFile {
         } catch { throw UnpackFailure.unsupported("\(error)") }
         guard ifd0.fields[dngVersion] != nil else { throw UnpackFailure.unsupported("not a DNG (no DNGVersion)") }
 
-        // The raw IFD (DNG 1.7.1, chapter 2, "SubIFD Trees" and chapter 3, "NewSubFileType": 0 marks the main, full
-        // resolution raw image; "PhotometricInterpretation": 32803 is a colour filter array, 34892 linear raw).
-        let raws = tiff.directories().filter { d in
-            (tiff.integer(d, newSubfileType) ?? 0) == 0 && [32803, 34892].contains(tiff.integer(d, photometric) ?? -1)
-        }
-        func pixels(_ d: TIFFReader.Directory) -> Int { (tiff.integer(d, imageWidth) ?? 0) * (tiff.integer(d, imageLength) ?? 0) }
-        guard let raw = raws.max(by: { pixels($0) < pixels($1) }) else { throw UnpackFailure.damaged("a DNG with no raw image") }
+        guard let raw = rawDirectory(tiff) else { throw UnpackFailure.damaged("a DNG with no raw image") }
         guard tiff.integer(raw, photometric) == 32803 else {
             throw UnpackFailure.unsupported("a linear DNG: its image is already demosaiced")
         }
@@ -219,8 +223,11 @@ public enum DNGFile {
     /// The filter array as the ingest names it: 6 × 6 colour indices and the period. TIFF/EP's CFARepeatPatternDim
     /// (rows, columns) and CFAPattern (one colour code a sensel of the repeat, in reading order: 0 red, 1 green,
     /// 2 blue), DNG's CFAPlaneColor (the colour code of each plane the colour matrices speak of; red, green, blue by
-    /// default) and CFALayout (1: a rectangular array). A Bayer array's second green, the one on the blue's row, is
-    /// index 3, so that each of the four sensels of the block keeps a black level of its own.
+    /// default) and CFALayout (1: a rectangular array). The repeat starts at the ActiveArea's top-left corner (DNG
+    /// 1.7.1, chapter 3, "PhotometricInterpretation": "The origin of the repeating CFA pattern is the top-left corner
+    /// of the ActiveArea rectangle"), which is where `unpack` counts rows and columns from. A Bayer array's second
+    /// green, the one on the blue's row, is index 3, so that each of the four sensels of the block keeps a black
+    /// level of its own.
     static func filterArray(_ tiff: TIFFReader, _ raw: TIFFReader.Directory) throws -> (pattern: [UInt8], period: Int) {
         guard (tiff.integer(raw, cfaLayout) ?? 1) == 1 else { throw UnpackFailure.unsupported("a staggered filter array (CFALayout \(tiff.integer(raw, cfaLayout) ?? 0))") }
         guard (tiff.integers(raw, cfaPlaneColor) ?? [0, 1, 2]) == [0, 1, 2] else { throw UnpackFailure.unsupported("a filter array whose planes aren't red, green, blue") }
@@ -285,7 +292,8 @@ public enum DNGFile {
         return CameraColor(asShotMul: [Double(mul[0]) / Double(mul[1]), 1, Double(mul[2]) / Double(mul[1])], calibrations: calibrations)
     }
 
-    /// The correlated colour temperature of a calibration illuminant, by its EXIF LightSource code (EXIF 2.32, tag
+    /// The correlated colour temperature of a calibration illuminant, by its Exif LightSource code (Exif 3.1, CIPA
+    /// DC-008-2026, 4.6.6.7.20: tag
     /// 37384), as the server maps them (`illuminant_temperature`).
     static func illuminantTemperature(_ code: Int) -> Double? {
         switch code {
@@ -315,7 +323,9 @@ public enum DNGFile {
         /// The blocks the image is stored in: where each lies in the image, its size as stored, its bytes in the file.
         var blocks: [(x: Int, y: Int, width: Int, height: Int, at: Int, count: Int)] = []
 
-        init(_ tiff: TIFFReader, _ d: TIFFReader.Directory) throws {
+        /// `wholeWords`: the samples are stored one to a 16-bit word in the file's byte order whatever BitsPerSample
+        /// says, as a maker's own file may (docs/specs/NEF.md); the blocks' lengths must then say so too.
+        init(_ tiff: TIFFReader, _ d: TIFFReader.Directory, wholeWords: Bool = false) throws {
             self.tiff = tiff
             guard let w = tiff.integer(d, imageWidth), let h = tiff.integer(d, imageLength), w > 0, h > 0, w * h <= 1 << 30 else {
                 throw UnpackFailure.damaged("a raw image without a size")
@@ -325,8 +335,9 @@ public enum DNGFile {
             // TIFF 6.0, section 19 ("Data Sample Format"): 1 is unsigned integers, the default.
             guard (tiff.integer(d, sampleFormat) ?? 1) == 1 else { throw UnpackFailure.unsupported("a mosaic that isn't unsigned integers") }
             // DNG 1.7.1, chapter 3, "BitsPerSample": 8 to 32 bits; this reads up to 16, what a `RawMosaic` holds.
-            bits = tiff.integer(d, bitsPerSample) ?? 1
-            guard (8...16).contains(bits) else { throw UnpackFailure.unsupported("a mosaic of \(bits) bits a sample") }
+            let stated = tiff.integer(d, bitsPerSample) ?? 1
+            guard (8...16).contains(stated) else { throw UnpackFailure.unsupported("a mosaic of \(stated) bits a sample") }
+            bits = wholeWords ? 16 : stated
             // DNG 1.7.1, chapter 3, "Compression": 1 uncompressed, 7 JPEG (lossless for a mosaic), 8 Deflate,
             // 34892 lossy JPEG, 52546 JPEG XL.
             compression = tiff.integer(d, DNGFile.compression) ?? 1
@@ -356,6 +367,11 @@ public enum DNGFile {
             }
             for b in blocks where b.at < 0 || b.count <= 0 || b.at + b.count > tiff.data.count {
                 throw UnpackFailure.damaged("image data outside the file")
+            }
+            if wholeWords {
+                for b in blocks where b.count != b.width * b.height * 2 {
+                    throw UnpackFailure.unsupported("a mosaic of \(stated) bits a sample whose blocks are not whole 16-bit words (\(b.count) bytes for \(b.width) × \(b.height))")
+                }
             }
         }
 
@@ -387,7 +403,7 @@ public enum DNGFile {
                             } else {
                                 // DNG 1.7.1, chapter 3, "BitsPerSample": 16-bit samples in the file's byte order; other
                                 // depths packed with the most significant bit first (TIFF's FillOrder 1), whatever the
-                                // file's byte order. TIFF 6.0, section 3: each row starts on a byte boundary.
+                                // file's byte order. TIFF 6.0, section 8, "Compression": each row starts on a byte boundary.
                                 let rowBytes = (b.width * bits + 7) / 8
                                 guard bytes.count >= rowBytes * rows else { throw UnpackFailure.damaged("a block cut short") }
                                 for y in 0..<rows {

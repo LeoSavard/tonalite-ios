@@ -247,7 +247,7 @@ public enum LosslessJPEG {
         let (nc, line) = (f.components, f.width * f.components)
         var samples = [UInt16](repeating: 0, count: line * f.height)
         var bits = Bits(bytes: jpeg.baseAddress!.assumingMemoryBound(to: UInt8.self), end: jpeg.count, at: h.dataStart)
-        // H.1.1: at the start of the scan and of each restart interval the prediction is 2^(P − Pt − 1).
+        // H.1.2.1: at the start of the scan and of each restart interval the prediction is 2^(P − Pt − 1).
         let origin = 1 << (f.precision - h.pointTransform - 1)
         let tables = h.scanTables, predictor = h.predictor
         var failed: String?
@@ -258,13 +258,13 @@ public enum LosslessJPEG {
                 let row = out.baseAddress! + y * line
                 let above = row - line
                 if h.restartInterval > 0, y > 0, untilRestart <= 0 {
-                    // E.2.4: after each restart interval but the last, a restart marker; the decoder starts over.
+                    // B.2.1 and E.2.4 (H.2.1 for this mode): after each restart interval but the last, a restart marker; the decoder starts over.
                     guard untilRestart == 0 else { failed = "a restart interval that ends within a line, which this decoder doesn't read"; break rows }
                     guard bits.restart() else { failed = "a restart marker is missing at line \(y)"; break rows }
                     untilRestart = h.restartInterval
                     firstLine = true
                 }
-                // H.1.1: the first line (of the scan, of a restart interval) predicts each sample from the one to its
+                // H.1.2.1: the first line (of the scan, of a restart interval) predicts each sample from the one to its
                 // left, Ra; every other line starts from the sample above, Rb, and goes on with the scan's predictor.
                 for c in 0..<nc {
                     guard let d = bits.difference(tables[c]) else { failed = "a code no Huffman table has, at line \(y)"; break rows }
@@ -295,7 +295,7 @@ public enum LosslessJPEG {
                 untilRestart -= f.width
                 firstLine = false
             }
-            // H.1.1 (and A.4): the point transform divided the input by 2^Pt; the output is multiplied back.
+            // H.2.2 (and A.4): the point transform divided the input by 2^Pt; the output is multiplied back.
             if failed == nil, h.pointTransform > 0 {
                 for i in 0..<out.count { out[i] <<= UInt16(h.pointTransform) }
             }

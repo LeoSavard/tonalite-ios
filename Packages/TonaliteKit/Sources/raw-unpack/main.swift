@@ -2,10 +2,18 @@
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
 // A RAW file's mosaic as the phone unpacks it, for the two checks of docs/TESTING.md ("The RAW decode"):
 //
-//   raw-unpack <file.dng> [<out.mosaic>]      what was unpacked, as JSON; with a second path, the mosaic file
-//                                             (MosaicFile.swift) the reference harness runs the server's ingest on
-//   raw-unpack compare <a.mosaic> <b.mosaic>  the unpack check: two mosaics (the phone's, the LibRaw oracle's) sample
-//                                             by sample and level by level; exits 1 when they differ
+//   raw-unpack <file> [<out.mosaic>]          what was unpacked of a DNG or a NEF, as JSON; with a second path, the
+//                                             mosaic file (MosaicFile.swift) the reference harness runs the server's
+//                                             ingest on
+//   raw-unpack compare <a.mosaic> <b.mosaic>  two mosaics sample by sample and level by level (a NEF's and the same
+//                                             shot's DNG's, say); exits 1 when they differ
+//   raw-unpack oracle <file> <directory>      the unpack check: the phone's unpack of the file against LibRaw's
+//                                             outputs for it (`mosaic.pgm`, `identify.txt`: Oracle.swift); exits 1
+//                                             when anything checked differs
+//   raw-unpack camera-table [-o <out.json>] <dng>…
+//                                             the per-camera table (CameraTable.swift) from Lightroom DNGs, one entry
+//                                             a camera; exits 1 when two DNGs of one camera disagree
+//   raw-unpack directories <file>             the file's TIFF directories, for docs/specs/
 //
 // Plain Swift: it runs on the Linux machine beside the oracle as it does on a Mac.
 
@@ -73,13 +81,39 @@ if arguments.first == "compare", arguments.count == 3 {
         exit(same && levels ? 0 : 1)
     } catch { fail("\(error)") }
 }
+if arguments.first == "oracle", arguments.count == 3 {
+    do {
+        let (report, agrees) = try compareWithOracle(file: arguments[1], directory: arguments[2])
+        print(json(report))
+        exit(agrees ? 0 : 1)
+    } catch { fail("\(arguments[1]): \(error)") }
+}
+if arguments.first == "camera-table", arguments.count >= 2 {
+    do {
+        var paths = Array(arguments.dropFirst()), out: String?
+        if paths.count >= 2, paths[0] == "-o" { (out, paths) = (paths[1], Array(paths.dropFirst(2))) }
+        let table = try CameraTable.make(from: paths.map { path in
+            (URL(fileURLWithPath: path).lastPathComponent, try Data(contentsOf: URL(fileURLWithPath: path), options: .mappedIfSafe))
+        })
+        let data = try table.json()
+        if let out { try data.write(to: URL(fileURLWithPath: out), options: .atomic) } else { FileHandle.standardOutput.write(data) }
+        exit(0)
+    } catch let error as CameraTable.Failure {
+        FileHandle.standardError.write(Data((error.description + "\n").utf8))
+        exit(1)
+    } catch { fail("\(error)") }
+}
+if arguments.first == "directories", arguments.count == 2 {
+    do { try dumpDirectories(arguments[1]); exit(0) } catch { fail("\(arguments[1]): \(error)") }
+}
 guard arguments.count == 1 || arguments.count == 2 else {
-    fail("usage: raw-unpack <file.dng> [<out.mosaic>]\n       raw-unpack compare <a.mosaic> <b.mosaic>")
+    fail("usage: raw-unpack <file> [<out.mosaic>]\n       raw-unpack compare <a.mosaic> <b.mosaic>\n       raw-unpack oracle <file> <directory>\n"
+        + "       raw-unpack camera-table [-o <out.json>] <dng>…\n       raw-unpack directories <file>")
 }
 do {
     let file = try Data(contentsOf: URL(fileURLWithPath: arguments[0]), options: .mappedIfSafe)
     let started = Date()
-    let raw = try DNGFile.unpack(file)
+    let raw = try RawFile.unpack(file)
     var report = describe(raw.mosaic)
     report["make"] = raw.make
     report["model"] = raw.model

@@ -3,7 +3,8 @@
 // A TIFF file's directories, read: the container of a DNG and of most makers' RAW files. Written from the TIFF
 // specification, Revision 6.0 (Adobe, 1992), section 2 ("TIFF Structure": the header, the image file directory, the
 // twelve field types) and from "TIFF Technical Note 1: TIFF Trees" (Adobe PageMaker 6.0 TIFF Technical Notes, 1995:
-// the SubIFDs field, tag 330, and the IFD type, 13). Nothing here is a translation of another reader
+// the SubIFDs field, tag 330, and the IFD type, 13; the note was not among the documents the citations were checked
+// against on 2026-12-20, and DNG 1.7.1, chapter 2, "SubIFD Trees", names the field without its number). Nothing here is a translation of another reader
 // (docs/CLEAN-ROOM.md). Plain Swift, tested on Linux.
 
 import Foundation
@@ -96,12 +97,12 @@ public struct TIFFReader: Sendable {
     }
 
     /// A field's values as numbers; nil when the directory has no such field or its type holds no numbers (ASCII).
-    /// A rational is its quotient, 0 over 0 being 0.
-    public func numbers(_ d: Directory, _ tag: Int) -> [Double]? {
+    /// A rational is its quotient, 0 over 0 being 0. At most `limit` of them.
+    public func numbers(_ d: Directory, _ tag: Int, limit: Int = .max) -> [Double]? {
         guard let f = d.fields[tag], f.type != 2, f.count > 0 else { return nil }
         let size = Self.sizes[f.type], little = littleEndian
         return data.withUnsafeBytes { b in
-            (0..<f.count).map { i -> Double in
+            (0..<min(f.count, limit)).map { i -> Double in
                 let at = f.at + i * size
                 func u(_ at: Int, _ n: Int) -> Int { Self.integer(b, at, n, little) }
                 switch f.type {

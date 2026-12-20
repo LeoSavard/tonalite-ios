@@ -59,7 +59,10 @@ let package = Package(
         .target(name: "Still", swiftSettings: optimised),
         // A RAW file to the linear picture the develop takes, as Tonalité's server makes it: the unpackers (written
         // from public specifications, docs/CLEAN-ROOM.md) and the server's ingest in plain Swift.
-        .target(name: "RawDecode", dependencies: ["ColorScience"], swiftSettings: optimised),
+        // Its resource: the per-camera table for files that are not DNG (CameraTable.swift), made by `raw-unpack
+        // camera-table` from the owner's own DNGs.
+        .target(name: "RawDecode", dependencies: ["ColorScience"], resources: [.copy("Resources/CameraTable.json")],
+                swiftSettings: optimised),
         // Merges: a panorama's frames, or a shot's three cameras, into one linear DNG.
         .target(name: "Stitch", dependencies: ["Still"], swiftSettings: optimised),
         // Merges of frames of one view (tonality-editor's crates/merge): a bracket into one radiance picture, a focus

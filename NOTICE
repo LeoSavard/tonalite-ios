@@ -55,7 +55,18 @@ Published methods implemented from their papers (no code copied):
   by a session that has read no other decoder's code (docs/CLEAN-ROOM.md): Adobe, TIFF Revision 6.0 and TIFF Technical
   Note 1, "TIFF Trees" (SubIFDs; TIFFReader.swift); ITU-T Recommendation T.81 (09/92) | ISO/IEC 10918-1, the lossless
   mode of JPEG (annexes B, C, F.2.2 and H; LosslessJPEG.swift); Adobe, Digital Negative (DNG) Specification 1.7.1,
-  ISO 12234-2 (TIFF/EP) and CIPA DC-008-2019, Exif 2.32 (DNG.swift).
+  ISO 12234-2 (TIFF/EP) and CIPA DC-008-2026, Exif 3.1 (the LightSource codes; DNG.swift).
+- The NEF unpacker (Packages/TonaliteKit/Sources/RawDecode/Unpack/NEF.swift), written the same way: Adobe, TIFF
+  Revision 6.0; CIPA DC-008-2026, Exif 3.1 (the Exif IFD and the MakerNote's tag); for what Nikon's MakerNote holds,
+  which Nikon does not publish, the tag lists of Exiv2 (https://exiv2.org/tags-nikon.html) and of ExifTool
+  (https://exiftool.org/TagNames/Nikon.html): documentation pages of names and types, read by the specification side
+  alone, neither project's source read by anyone (docs/specs/NEF.md), and each tag used checked on the owner's own
+  files.
+- The per-camera table (Packages/TonaliteKit/Sources/RawDecode/Resources/CameraTable.json): calibration numbers
+  (colour matrices and their illuminants, black and white levels) read from DNG files the owner made of their own
+  photos with Adobe Lightroom, tag by tag as the DNG specification defines them (CameraTable.swift); the camera
+  profile's tables in those files (ProfileHueSatMap, ProfileLookTable, ProfileToneCurve) are not read. No other
+  program's table of cameras is a source.
 - A merge's DNG (Packages/TonaliteKit/Sources/Still/FloatTiles.swift): IEEE 754 half floats; Adobe, Photoshop TIFF
   Technical Note 3 (the floating-point predictor); RFC 1950 (zlib) and RFC 1951 (Deflate), with Apple's Compression
   framework for Deflate itself. Its layout is Tonalité's own (tonality-editor, crates/raw/src/dng_write.rs).
