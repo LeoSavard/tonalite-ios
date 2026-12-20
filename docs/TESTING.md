@@ -159,11 +159,15 @@ needs the other's code:
 
 **The unpack**: the mosaic the phone reads from a file, against LibRaw's of the same file (the mosaic's samples, the
 black and white levels, the pattern, the crop, the orientation, the as-shot multipliers). LibRaw runs as a black box
-on the owner's Linux machine (docs/CLEAN-ROOM.md, "The oracle"); its dumps, brought to the `.mosaic` form
-(`RawDecode/MosaicFile.swift`), are compared by `raw-unpack compare <phone.mosaic> <oracle.mosaic>`: equal, or the
-difference explained. Without the oracle, the unpackers are held to files made in the tests (`UnpackTests`: a
+on the owner's Linux machine (docs/CLEAN-ROOM.md, "The oracle"); its dumps of a file (`mosaic.pgm` from
+`unprocessed_raw`, `identify.txt` from `raw-identify -v`) are compared with the phone's unpack of the same file by
+`raw-unpack oracle <file> <folder>` (`dev/raw-oracle <folder of folders>` for all of them): equal, or the difference
+explained ("The oracle's answers", below). Two of the phone's own unpacks (a NEF's and the same shot's DNG's) are
+compared by `raw-unpack compare <a.mosaic> <b.mosaic>`. Without the oracle, the unpackers are held to files made in the tests (`UnpackTests`: a
 lossless JPEG encoder and a TIFF writer of the tests' own, every predictor, restart intervals, tiles, packed bits, an
-active area, a linearization table, the server's own two tests of a DNG's levels and crop, the phone's own DNG).
+active area, a linearization table, the server's own two tests of a DNG's levels and crop, the phone's own DNG;
+`NEFUnpackTests`: a NEF laid out as docs/specs/NEF.md describes, with its MakerNote, and each thing not verified
+refused; `CameraTableTests`: the per-camera table from DNGs made there, and the package's own).
 
 **The decode**: the picture the phone makes of a mosaic, against the server's own ingest of the same mosaic. The
 harness's `ingest` case (`dev/reference/src/ingest.rs`, the `gpu` feature) runs `tonality_engine::ingest` through wgpu:
@@ -175,6 +179,8 @@ harness's `ingest` case (`dev/reference/src/ingest.rs`, the `gpu` feature) runs 
 | The same on the GPU | `TONALITE_RAW_FILE=<file> TONALITE_RAW_VECTORS=~/.cache/tonalite-ios-reference/ingest-<name>.json swift test --filter RawDecodeTests.MetalIngestTests` | as above, for the Metal ingest |
 | The GPU against plain Swift, as evidence | `dev/test "-only-testing:RenderTests/RenderTests/ingest(shifted:)"` | evidence cases `ingest.bayer-128x96`, `ingest.shifted-128x96` (docs/CI.md) |
 | Through the decoder, into the editor's working image | `dev/test -only-testing:RenderTests/MosaicDecodeTests` | |
+| A real NEF beside the same shot's DNG | `TONALITE_NEF_FILE=<file.nef> TONALITE_NEF_DNG=<file.dng> swift test --filter RawDecodeTests.NEFFileTests` (and `TONALITE_RAW_VECTORS=…/ingest-<name>.json` for the server's ingest of the DNG's mosaic) | the same mosaic and levels; ΔE2000 of the plain Swift ingest of the two, and of the NEF's colour against the DNG's |
+| The per-camera table | `raw-unpack camera-table -o Packages/TonaliteKit/Sources/RawDecode/Resources/CameraTable.json <dng>…` | the table the package carries; the same DNGs give the same bytes; `CameraTableTests.thePackagesTableHasTheD5` |
 | The status line's words | `TONALITE_CRAWL_ONLY=RawDecodeCrawl dev/crawl <copy.dng> <copy.nef>` | |
 
 ΔE is taken through the file's own colour: camera RGB to Rec. 2020 at the as-shot white, the stand-in baseline
@@ -187,8 +193,53 @@ exposure in (`CameraColor.proxyMatrix`), which is what the develop starts from. 
 | Nikon D5, Lightroom's DNG, 5584 × 3728 (3 files) | max 1.7 to 2.4 at 5 to 8 pixels of 20.7 million, mean 0.00001, p99 0 | max 0.25 to 0.44, mean 0.0001, p99 0 | 0 (every value equal; one file) | max 0.15, mean 0.0001, p99 0 |
 
 The pixels above 0.5 in plain Swift are ties of the demosaic's direction tests, where a CPU and a GPU round the last
-bit apart; the proxy's residue is the bilinear resample's fixed-point weights. Not measured yet: the unpack against
-LibRaw (no oracle dumps yet), the phone's own GPU (how it stores a half float), and the server's.
+bit apart; the proxy's residue is the bilinear resample's fixed-point weights. Not measured yet: the unpack's samples
+against LibRaw's (below), the phone's own GPU (how it stores a half float), and the server's.
+
+#### The oracle's answers
+
+*2026-12-20, in the clean room (docs/CLEAN-ROOM.md): LibRaw 0.21.2 (`libraw-bin` 0.21.2-2.1ubuntu0.24.04.2) run as a
+program on five of the owner's Nikon D5 photos, two NEFs (uncompressed, 14 bits) and three Lightroom DNGs (lossless
+JPEG tiles; Lightroom 8.3.1, DNG 1.7), two of the DNGs being of the NEFs' shots. `dev/raw-oracle /room/oracle`.*
+
+| | The three DNGs | The two NEFs |
+|---|---|---|
+| The samples against `mosaic.pgm` | **Not checked**: the five `mosaic.pgm` could not be opened in the room (they carry another container's SELinux category; every other file there opened). `raw-unpack oracle` compares them once they can be read; it was tried on a PGM made from the phone's own mosaic, which it reads, and on one changed sample, which it finds | **Not checked**, the same |
+| The samples, phone against phone | | Each NEF's mosaic equals the same shot's DNG's, sample for sample (20,817,152 samples; lowest 370 and 374, highest 16383) |
+| The image's size, the margins | 5584 × 3728, none: agrees | 5584 × 3728, none: agrees |
+| The pattern | RGGB: agrees | RGGB: agrees |
+| The orientation (`flip`) | 5 for Orientation 8, 0 for Orientation 1: agrees | 5 for Orientation 8: agrees |
+| The black level | 400 for each sensel of the 2 × 2 repeat: agrees | 400 (the file's own, MakerNote 0x003d): agrees |
+| The white level | "Highlight linearity limits" 15520, the WhiteLevel: agrees, as far as that line is LibRaw's white (it prints no `maximum`) | **Not checked**: the line says 15311 and no `maximum` is printed; the phone takes the table's 15520 (docs/specs/NEF.md, question 1) |
+| The crop | "Raw inset" 5568 × 3712 at 8, 8, the DefaultCrop: agrees | The same inset is printed; the phone crops nothing, as the server's picture of a NEF is whole (docs/specs/NEF.md, question 4) |
+| The as-shot multipliers | Agree to the six digits printed | Agree to the six digits printed (the file's own, MakerNote 0x000c) |
+| "XYZ->CamRGB matrix" | The DNG's ColorMatrix2 (D65), to the four decimals printed: agrees | The same nine numbers: the table's D65 matrix agrees, and the claim that LibRaw's matrix for the D5 is the DNG's ColorMatrix2 holds |
+| ColorMatrix1 and 2, their illuminants | A and D65, to four decimals: agree | |
+
+The eight open questions of docs/specs/DNG.md: the specification answers the fourth (the pattern starts at the
+ActiveArea's corner); the dumps answer the fifth to six digits; the rest stay open, each for a file the five are not
+(a LinearizationTable, an ActiveArea inside the image, a mirrored orientation, an opcode list in the raw IFD,
+calibration signatures that differ) or for a number `raw-identify` does not print (`maximum`). Said one by one there.
+
+**The per-camera table's D5 entry** (`CameraTable.json`): the three DNGs state the same calibration (ColorMatrix1 and
+2 under A and D65, ForwardMatrix1 and 2, identity CameraCalibrations, AnalogBalance 1, BlackLevel 400 × 4 on a 2 × 2
+repeat, WhiteLevel 15520); `raw-unpack camera-table` refuses DNGs of one camera that disagree.
+
+**A NEF against the same shot's DNG**, plain Swift, full size inside the DNG's crop, every third pixel a side
+(`NEFFileTests`):
+
+| | `_D5N8587` (as shot 3523 K) | `_D5N8479` (as shot 3025 K) |
+|---|---|---|
+| The ingest's picture, one colour for both | max 0.22, mean 0.00000, p99 0 | max 0.06, mean 0.00000, p99 0 |
+| The NEF's colour against the DNG's under ColorMatrix2 alone | max 0.23, mean 0.00002, p99 0 | max 0.06, mean 0.00001, p99 0 |
+| The NEF's colour against the DNG's own (both calibrations) | max 1.66, mean 0.24, p99 0.64 | max 1.54, mean 0.38, p99 1.14 |
+| The NEF's picture against the server's ingest of the DNG's mosaic | max 2.38 at 8 pixels of 20.7 million, mean 0.00001, p99 0 | no vectors |
+
+The first two rows are what the phone answers for: the residue is the multipliers' last digits (the camera's
+fractions in the NEF, the reciprocals of Lightroom's six decimals in the DNG). The third is not the phone's: the
+server gives a file that is not a DNG one matrix, at 6504 K, and a DNG its two interpolated at the shot's white, so
+under tungsten a NEF and its DNG are that far apart on the server too. The fourth is the DNG's own row above (the
+demosaic's ties).
 
 ### The fuzz of the timeline
 

@@ -82,7 +82,7 @@ flowchart LR
 | `Stitch` | Panoramas and merges: placing frames by the phone's motion or by their pictures alone (`Align`), exposures, fall-off and smoothed tones (`Photometric`), seams cut where frames agree (`Seams`, `MaxFlow`), the render into a linear DNG (`Stitcher`, `Merge`) (plain Swift, tested on Linux) | Started: docs/PANORAMA.md |
 | `MultiFrame` | Merges of frames of one view, Tonalité's `crates/merge` translated: homography alignment (`Align`), the HDR merge of a bracket (`HDR`, `Bracket`), the focus stack (`Focus`, `Blend`, `FocusStack`), each one linear DNG; a photo is a value that can be read (`Photo`) (plain Swift, tested on Linux) | Started: docs/MERGES.md |
 | `PhotoMerge` | Photos taken before, from any camera, read as the editor decodes them and merged: a panorama by `Stitch`, a bracket or a focus stack by `MultiFrame` | Started: docs/PANORAMA.md, "From photos taken before"; docs/MERGES.md |
-| `RawDecode` | A RAW file to the linear picture, as the server does it: the unpack of a mosaic from the file (`Unpack`: TIFF, lossless JPEG, DNG; written from the specifications alone, docs/CLEAN-ROOM.md) and the server's ingest in plain Swift (`Ingest`, `IngestPasses`, `Levels`, `Picture`), the reference `RawIngest`'s `MosaicIngest` is held to. Plain Swift, tested on Linux | Started: DNG mosaics ("The RAW decode, the server's") |
+| `RawDecode` | A RAW file to the linear picture, as the server does it: the unpack of a mosaic from the file (`Unpack`: TIFF, lossless JPEG, DNG, an uncompressed NEF with the per-camera table made from the owner's DNGs; written from the specifications alone, docs/CLEAN-ROOM.md) and the server's ingest in plain Swift (`Ingest`, `IngestPasses`, `Levels`, `Picture`), the reference `RawIngest`'s `MosaicIngest` is held to. Plain Swift, tested on Linux | Started: DNG mosaics ("The RAW decode, the server's") |
 | `Capture`, `Video`, `MetalKernels`, `RawIngest` | The camera, from Tonalité NLE's NLEKit: the recorder (the sensor's mosaic during a take, in a `.mosaic` file named by when the take began), photo mode's camera (`StillCamera`), its screen and controls, the develop after a take; movies; the kernels translated from Tonalité's WGSL; the RAW frame's develop | Imported (docs/ONE-APP.md); in the app since step 6 ("The camera", below) |
 
 ## The camera
@@ -516,15 +516,18 @@ server reads them itself (`crates/raw/src/linear_dng.rs`).
 
 | Step | Where | Held to |
 |---|---|---|
-| The unpack: a DNG's mosaic, levels, pattern, crop, orientation, colour | `RawDecode/Unpack` (`TIFFReader`, `LosslessJPEG`, `DNG`): written from TIFF 6.0, ITU-T T.81 and the DNG specification alone (docs/CLEAN-ROOM.md) | Files made in the tests; LibRaw's dumps of the same files (`raw-unpack compare`) |
+| The unpack: a DNG's mosaic, levels, pattern, crop, orientation, colour | `RawDecode/Unpack` (`TIFFReader`, `LosslessJPEG`, `DNG`): written from TIFF 6.0, ITU-T T.81 and the DNG specification alone (docs/CLEAN-ROOM.md) | Files made in the tests; LibRaw's dumps of the same files (`raw-unpack oracle`) |
+| The unpack of a file that is not a DNG (a Nikon D5's uncompressed NEF, so far) | `RawDecode/Unpack` (`NEF`, `CameraTable`; `RawFile` chooses the unpacker): the file's own samples, black level and white balance; the per-camera table's white level and matrix | The same; the same shot's DNG (`NEFFileTests`) |
 | The ingest, in plain Swift (the reference; Linux) | `RawDecode` (`Levels`, `Ingest`, `IngestPasses`, `Picture`): the server's passes translated | The server's own GPU ingest, by vectors (`dev/reference-vectors ingest`) |
 | The ingest on the GPU | `RawIngest/MosaicIngest`: the server's own kernels (`MetalKernels`, naga's translation of its WGSL) | The plain Swift ingest (evidence cases `ingest.*`), and the server's vectors |
 | Into the editor | `Decode/MosaicDecode`: the picture reduced as the server reduces a proxy, upright, then where a server proxy joins (`ProxyDecode`: as-shot white, camera matrix, 1.15 EV) | `MosaicDecodeTests` |
 
 A RAW this reads says "RAW" in the status line; one left to Core Image says "RAW, Apple’s decode"
 (`DecodedImage.rawDecode`). Today it reads a DNG whose raw image is a Bayer mosaic, uncompressed or in lossless JPEG
-(a camera's own DNG, Adobe's conversions, the phone's own photo). Not yet: other makers' containers (NEF first:
-docs/specs/NEF.md), X-Trans (the server's `xtrans_bin` is not among the phone's kernels), linear DNGs on this path
+(a camera's own DNG, Adobe's conversions, the phone's own photo). The unpack also reads a Nikon D5's uncompressed
+NEF ("A file that is not a DNG", below), which the editor does not take yet: `MosaicDecode` still asks `DNGFile`
+alone, and is to ask `RawFile` (the Metal path's change, to be made and tested on a Mac). Not yet: the camera's
+compressed NEFs and other makers' containers (docs/specs/), X-Trans (the server's `xtrans_bin` is not among the phone's kernels), linear DNGs on this path
 (ProRAW stays on Core Image), lossy and JPEG XL mosaics, a DNG's opcode lists.
 
 **What is the server's to the bit, and what is not.** The kernels are the server's, so on the same GPU the picture is
@@ -543,6 +546,28 @@ loupe (8 bytes a pixel, one file at a time; `ImageDecoder.forgetRawPicture`, cal
 ingest runs in bands, a mosaic whose decode would take more than a quarter of the device's memory (42 bytes a
 sensel, the picture read back counted: 48 MP on a phone of less than 8 GB) is left to Core Image and labelled so
 (`MosaicDecode.fits`).
+
+**A file that is not a DNG** (the owner's decision of 2026-12-20). A DNG states its levels and its colour; a maker's
+own file states some and leaves the rest to whoever reads it. The server takes the rest from LibRaw's tables. The
+phone carries a table of its own, one entry a camera (`RawDecode/Resources/CameraTable.json`), made from the owner's
+own Lightroom DNGs by `raw-unpack camera-table` and from nothing else: an entry is a DNG's calibration tags as the
+DNG specification defines them (ColorMatrix1 and 2 with their illuminants, ForwardMatrix1 and 2, CameraCalibration1
+and 2, AnalogBalance, BlackLevel with its repeat, WhiteLevel), keyed by UniqueCameraModel with the Make and Model a
+maker's file is matched by, and where it came from (the DNGs' names, their Software and DateTime). Not in it: the
+profile's tables (ProfileHueSatMap, ProfileLookTable, ProfileToneCurve), which are Adobe's and which the owner left
+out. Several DNGs of one camera must agree or the tool refuses them; the same DNGs give the same file.
+
+- **What the file has wins**: a NEF's own black level and as-shot white balance (its MakerNote: docs/specs/NEF.md)
+  before the table's; the table gives what the file lacks, the white level and the matrix.
+- **The colour is the server's for such a file**: the entry's matrix under D65 alone, at 6504 K, no interpolation
+  toward the other illuminant and no baseline exposure of the DNG's (the stand-in, 1.15 EV). For the D5 that matrix
+  is LibRaw's own for the camera, to the four decimals LibRaw prints. The entry's other tags are kept and unused.
+  A consequence, measured (docs/TESTING.md, "The oracle's answers"): under tungsten a NEF and the same shot's DNG are
+  a mean ΔE2000 of 0.2 to 0.4 apart, on the server as on the phone, since a DNG gets both its matrices.
+- **A camera with no entry stays on Apple's decode**, as does a file that departs from what was verified (another
+  compression or bit depth, black levels that differ between sensels). Another camera: the owner converts one of
+  its files in Lightroom and the tool is run again with that DNG beside the others.
+- **No crop** for a NEF: the server's picture of one is the whole raw image (docs/specs/NEF.md, question 4).
 
 ## The camera profile
 

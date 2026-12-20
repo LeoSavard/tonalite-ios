@@ -66,6 +66,7 @@ clean session for review or rewrite.
 |---|---|---|
 | The session that set this up (2026-12-20) | Neither: it read no forbidden source and writes no unpacker | Coordinates; prepares the black-box oracle |
 | The RAW decode helper started 2026-12-20 | Implementation, unless it reports having read a forbidden source | Asked in writing on 2026-12-20 |
+| The session in the room, 2026-12-20 (the brief `/room/specs/BRIEF.md`; branch `raw-room`) | Implementation, in the room | It read this page, `docs/specs/`, the standards in `/room/specs` (TIFF 6.0, DNG 1.7.1, ITU-T T.81, Exif 3.1, CIPA DC-010), `specs/nikon-makernote.md`, the owner's five files and the oracle's `identify.txt` of each; no forbidden source, and no network to reach one. It wrote the NEF unpacker, the per-camera table and the oracle comparison |
 
 Note: a language model has seen public code in its training. The rule covers what a session reads while it works;
 the code is held to "Specifications and standards only" by the citations above, and by review.
