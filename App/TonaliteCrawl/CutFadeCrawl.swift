@@ -52,13 +52,27 @@ final class CutFadeCrawl: XCTestCase {
         let split = app.buttons["video.split"].firstMatch
         let bubble = app.buttons["cut.fade.both"].firstMatch
         let items = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'video.item.'"))
-        /// The playhead put further into the timeline by a short swipe on the blank space under the clips.
+        /// The playhead put further into the timeline by a short swipe on the blank space under the clips: slowly, and
+        /// held at the end. A quick one is a flick, and the timeline glides on (TimelineTracks' `glideOn`) as far as the
+        /// machine's load lets it: in the release's crawl of 2026-12-21 it went to within half a second of the clip's
+        /// end, where the piece after the cut has no room for a fade in, and "Both" was rightly only "fade left".
         func scrub() {
             let before = time.label
             timeline.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.9))
-                .press(forDuration: 0.01, thenDragTo: timeline.coordinate(withNormalizedOffset: CGVector(dx: 0.68, dy: 0.9)))
+                .press(forDuration: 0.05, thenDragTo: timeline.coordinate(withNormalizedOffset: CGVector(dx: 0.68, dy: 0.9)),
+                       withVelocity: XCUIGestureVelocity(60), thenHoldForDuration: 0.3)
             wait(1.5)
             XCTAssertNotEqual(time.label, before, "the swipe didn't move the playhead")
+        }
+        /// The playhead's time and the timeline's length, from its label, "Playhead at 0:02.31 of 0:14.47".
+        func times() -> (at: Double, length: Double)? {
+            let parts = time.label.replacingOccurrences(of: "Playhead at ", with: "").components(separatedBy: " of ").map { text -> Double? in
+                let mmss = text.split(separator: ":")
+                guard mmss.count == 2, let m = Double(mmss[0]), let s = Double(mmss[1]) else { return nil }
+                return m * 60 + s
+            }
+            guard parts.count == 2, let at = parts[0], let length = parts[1] else { return nil }
+            return (at, length)
         }
 
         // Without fades: cut as it always was, no bubble.
@@ -81,6 +95,14 @@ final class CutFadeCrawl: XCTestCase {
         app.buttons["0.5 s"].firstMatch.tap()
         wait(1)
 
+        // The cut well inside the clip: each piece has room for its fade at the cut (half a second) after its own at
+        // its other end, so "Both" fades both.
+        let at = times()
+        XCTAssertNotNil(at, "the playhead's time can't be read: \(time.label)")
+        if let (t, length) = at {
+            XCTAssertTrue(t >= 1.5 && length - t >= 1.5, "the cut at \(t) s of \(length) s leaves a piece too short to fade")
+        }
+
         // Cut: made at once, and the bubble offers the four.
         split.tap()
         XCTAssertTrue(bubble.waitForExistence(timeout: 5), "cutting a faded clip opened no bubble")
@@ -98,6 +120,8 @@ final class CutFadeCrawl: XCTestCase {
         wait(1)
         XCTAssertFalse(bubble.exists, "the bubble stayed after a choice")
         XCTAssertEqual(items.count, 2, "the faded clip wasn't cut in two")
+        // The piece after the cut, chosen, fades in from it: "Both" applied, not "Fade left" (nor none).
+        XCTAssertEqual(app.buttons["timing.fadeIn"].firstMatch.label, "Fade in, 0.5 s", "the piece after the cut doesn't fade in from it")
         keep(app, "Cut, fading both ways")
         var named = cuts(app)
         XCTAssertEqual(named.count, 1, "the cut and its fades are not one step of History: \(named)")
