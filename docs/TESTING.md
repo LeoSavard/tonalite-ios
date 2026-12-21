@@ -372,6 +372,18 @@ server gives a file that is not a DNG one matrix, at 6504 K, and a DNG its two i
 under tungsten a NEF and its DNG are that far apart on the server too. The fourth is the DNG's own row above (the
 demosaic's ties).
 
+### The merges
+
+`RenderTests/MergesTests.swift` merges made-up RAWs through the editor's decode (docs/MERGES.md). Since a DNG of a
+mosaic decodes as the server decodes it (v0.2.3; "The RAW decode", above), three of its expectations were tied to
+Core Image's decode and were restated for the new one (2026-12-21, the v0.2.3 regression run):
+
+| Test | Until v0.2.2 (Core Image) | Now (the server's decode) | Why |
+|---|---|---|---|
+| `eachDecodeStopsMeasuringARawUnderTheMergesNearWhite` (was `coreImageStopsMeasuringGreenAtNineTenthsOfWhite`) | A green stops at 90 % of the white; a clipped green beside red 0.95 and blue 0.99 rebuilt at 0.96 to 0.98 | A green is measured to the ingest's clip level (0.92 stays 0.92); one at or over the white comes out at 0.999; the pale patch comes out white (all three over 0.97) | The ingest measures to its clip level (`Levels.ingestClip`, about 98 %) and rebuilds what clipped at or above it. Core Image is still asked of the same mosaics (it decodes RAWs the phone does not unpack, and every linear DNG, the merges' own): its 90 % is checked as before. The merges' 85 % is under both. |
+| `aBracketOfRAWsMergesAsBrightAsItsMiddleFrame`, the 90th centile against the radiance | The merge within 1.25 times its middle frame (23 % against 22 %) | Where the bright frame measured, within 1.25 times its middle frame (5.3 % and 5.3 %); where only the dark one did, under that frame put in place (21 % against 26 %) | The merge's code did not change. The new demosaic (RCD) is much sharper (the middle frame alone at 7.0 % from 22 %); at the scene's pixel-hard edges the merge puts the frames held off in place by a bilinear sample and drops the middle frame's sample (one of its four taps near white, though weighed 0: 14.3 % becomes 11.2 % without that; or a ghost against the softer estimate), falling back to the dark frame's (the server's merge does the same). Held still, the same bracket merges at 6.9 % against 7.0 %. Medians and the other checks are unchanged. |
+| `theTestChartsBracketAndBurstMergeAsTheCamerasWould`, the size | 1024 × 768 | 1022 × 766, the size its own frame opens at | The chart's mosaic starts on blue (BGGR); the ingest puts a mosaic on the RGGB phase (`Ingest.phase`: a column and a row off, whole 2 × 2 blocks), as the server's does. Every frame opens at that size, and the merge is its frames'. |
+
 ### The fuzz of the timeline
 
 `Sources/TimelineFuzz` is the timeline's page without its screen: every change a person can make to a timeline is a
