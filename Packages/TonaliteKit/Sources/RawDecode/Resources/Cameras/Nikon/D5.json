@@ -110,6 +110,26 @@
       2
     ]
   },
+  "frames" : [
+    {
+      "rawSize" : [
+        5584,
+        3728
+      ],
+      "seenIn" : [
+        {
+          "by" : "LibRaw 0.22.2-Release, as the server builds it",
+          "file" : "_D5N5757.NEF"
+        }
+      ],
+      "visible" : [
+        0,
+        0,
+        5584,
+        3728
+      ]
+    }
+  ],
   "levels" : [
     {
       "black" : [

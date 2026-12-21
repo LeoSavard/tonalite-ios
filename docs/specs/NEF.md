@@ -41,13 +41,44 @@ implementation side then writes the unpacker from this page.*
   flip 5 (Orientation 8), pattern RGGB, black 400, as-shot coefficients equal to entry 0x000c, and an XYZ to camera
   matrix equal to the DNG's ColorMatrix2 to the four decimals printed (docs/TESTING.md, "The oracle's answers").
 
-## What the phone reads (2026-12-20)
+## What the phone reads (2026-12-21)
 
-An uncompressed 14-bit NEF laid out as above, of a camera that has an entry (`Resources/Cameras/Nikon/D5.json`, `RawDecode/Unpack/CameraEntry.swift`:
-today the D5, from the owner's three Lightroom DNGs and Adobe DNG Converter's of one of the shots). From the file: the samples, the pattern, the orientation, the
-black level (0x003d), the as-shot white balance (0x000c), and the white level as the 14 bits all set, 16383 ("The
-white level", below). From the entry: the matrix under D65, used alone at 6504 K as the server uses LibRaw's for a file that is not a DNG. No crop: the whole raw image, as the
-server's picture of a NEF is. Anything else (below) is refused and stays on Apple's decode.
+An uncompressed 14-bit NEF laid out as above, of any body whose camera has an entry that completes it (the owner,
+2026-12-21: every uncompressed NEF, not only the D5's). Today that is the D5 (`Resources/Cameras/Nikon/D5.json`: the
+owner's three Lightroom DNGs and Adobe DNG Converter's of one of the shots) and the D3 (`Nikon/D3.json`: the
+converter's DNG of `LSP_4925.NEF`): the 26,421 uncompressed NEFs of the owner's library.
+
+- From the file: the samples (16-bit words of the file's order, which the strip's length must show), the pattern,
+  the orientation, the black level where the body writes it (0x003d), the as-shot white balance (0x000c), and the
+  white level as the 14 bits all set, 16383 ("The white level", below).
+- From the entry: the matrix under D65, used alone at 6504 K as the server uses LibRaw's for a file that is not a
+  DNG; the black level where the file has none (the D3: 0, its DNG's BlackLevel and the server's); and the visible
+  image within the raw image ("The visible image", below).
+- No crop within the visible image, as the server's picture of a NEF has none.
+
+Refused, and left on Apple's decode: a compressed NEF (Compression 34713), another bit depth, a strip that is not
+whole words, a MakerNote that names a compression (0x0093: absent from every uncompressed file of the library; the
+values the tag lists give for other uncompressed and packed layouts were never seen), black levels that differ
+between the four sensels, a white balance of another shape, a camera without an entry, and a raw image of a size
+the entry has no visible image for.
+
+## The visible image (2026-12-21)
+
+A NEF's directory states its raw image's size and nothing of which part of it the picture is made of. The server's
+LibRaw holds a visible image, and the server's mosaic is that: the whole raw image for a D5 (5584 × 3728), and
+**4284 of the 4288 columns, from column 2, for a D3** (`server.libraw.json` of `LSP_4925.NEF`: `raw_width` 4288,
+`left_margin` 2, `width` 4284). No field of the file read here says so (question 12).
+
+The phone renders as the server does, so it takes the same image, and the number is kept where the camera's other
+numbers are: in the entry, as a *frame* (`CameraEntry.Frame`: the raw image's size, the visible image within it, the
+file the reading was of and what read it). It is the one value of an entry that is not a DNG's tag; the tool makes
+it from the server's reading beside a raw file (`raw-unpack camera-table … <file.NEF>`), and a NEF whose raw image
+is of a size no frame of its camera was read at is refused. A camera learned on the device from a DNG alone
+therefore has its matrix and no frame: its NEFs stay on Apple's decode until the app carries a frame for it.
+
+For the D3 the frame is not the reading's word alone. Adobe DNG Converter's DNG of the same shot
+(`LSP_4925-converter.dng`) stores 4284 × 2844, and its samples are the NEF's columns 2 to 4285, sample for sample,
+all 12,183,696 (`NEFFileTests`); LibRaw's mosaic of the NEF agrees with the phone's too (`raw-unpack oracle`).
 
 ## The white level (2026-12-21)
 
@@ -109,7 +140,12 @@ D5's, which was verified before.
 3. **The camera's matrix**: decided by the owner (2026-12-20): the camera's entry, from Adobe's DNGs of its
    files; the D65 matrix alone. The oracle's "XYZ->CamRGB matrix" for both NEFs equals the entry's ColorMatrix2.
    Since the second run of the same day LibRaw's mosaic of each NEF is also known to be the phone's, sample for
-   sample.
+   sample. **For the D3 the two are not the same nine numbers** (2026-12-21): LibRaw prints 0.8139 −0.2171 −0.0663 /
+   −0.8747 1.6541 0.2295 / −0.1925 0.2008 0.8093, and the ColorMatrix2 of Adobe DNG Converter's DNG (and of Camera
+   Raw's) is 0.8139 −0.2171 −0.0664 / −0.8748 1.6541 0.2296 / −0.1924 0.2008 0.8093: four numbers differ by 0.0001.
+   The entry holds Adobe's, by the owner's rule, so the phone's matrix for a D3's NEF is 0.0001 from the server's
+   in those four; what that does to a picture was not measured (the numbers differ by one part in 660 to 8,700).
+   The owner's and the server's to say whether that stands (docs/PEER.md, P-41).
 4. **The visible area**: answered for the oracle, open for the server. LibRaw's image of both NEFs is the whole raw
    image, 5584 × 3728, margins 0. Its output also has "Raw inset, width x height: 5568 x 3712 left: 8 top: 8", the
    DNG's default crop (and MakerNote 0x0045's numbers). The server's picture of a D5 NEF was seen at 5584 × 3728
@@ -130,9 +166,25 @@ D5's, which was verified before.
    width, height?), and does every body write it? Not used until a public source names it.
 9. **A white level in the file**: answered as far as the server goes ("The white level"): it uses none of the file's,
    and the phone follows it.
-10. **A Nikon D3's uncompressed NEF** (16,070 files of the owner's library; `LSP_4925.NEF`). Its raw image is laid
-    out as the D5's (Compression 1, BitsPerSample 14, a strip of 16-bit words), and the phone refuses it: there is no
-    entry for the camera, and three things are not known from a public document or from the owner's files.
+10. **A Nikon D3's uncompressed NEF**: **answered, and read** (2026-12-21). The converter's DNG of `LSP_4925.NEF`
+    gave the entry; the visible columns are the server's reading's and the DNG's ("The visible image"); the black
+    level is 0 in the DNG and on the server, and the file has no 0x003d. The NEF's mosaic is the DNG's, sample for
+    sample, and LibRaw's. What was asked, as it stood: its raw image is laid
+    out as the D5's (Compression 1, BitsPerSample 14, a strip of 16-bit words), and the phone refused it: there was no
+    entry for the camera, and three things were not known from a public document or from the owner's files.
+A
+rep(<<'A', <<'B');
+12. **Where LibRaw's narrower image comes from** for the D3, D7000, D3200 and D3000: a table of its own, or a field
+    of the file? Not used until a public source says.
+A
+12. **Where LibRaw's narrower image comes from** for the D3, D7000, D3200 and D3000: a table of its own, or a field
+    of the file? Still not known. Since 2026-12-21 the phone does not need to know for a body the server read a
+    file of: the reading's numbers are kept in the camera's entry ("The visible image"). A raw image of another
+    size (a body's crop modes, its small sizes) has no frame and is refused; a public source for the rule would
+    read them all.
+13. **0x0093 in an uncompressed NEF.** ExifTool's page gives 2 as "Uncompressed" and other values for packed
+    layouts; no file of the library has the tag with TIFF's Compression 1. Refused until one is seen beside the
+    oracle.
     (a) *The matrix*: an entry needs a DNG of a D3's NEF written by Adobe Lightroom or Adobe DNG Converter. The one
     D3 DNG at hand that Adobe wrote is Camera Raw's (`LSP_6630_1.dng`, "Adobe Photoshop Camera Raw 12.0"), which the
     owner's rule for a source does not name: the owner's to say whether it counts. (b) *The visible columns*: LibRaw

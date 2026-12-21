@@ -524,7 +524,7 @@ server reads them itself (`crates/raw/src/linear_dng.rs`).
 
 A RAW this reads says "RAW" in the status line; one left to Core Image says "RAW, Apple’s decode"
 (`DecodedImage.rawDecode`). Today it reads a DNG whose raw image is a Bayer mosaic, uncompressed or in lossless JPEG
-(a camera's own DNG, Adobe's conversions, the phone's own photo). The unpack also reads a Nikon D5's uncompressed
+(a camera's own DNG, Adobe's conversions, the phone's own photo). The unpack also reads a Nikon D5's and a Nikon D3's uncompressed
 NEF ("A file that is not a DNG", below), and the editor takes it: `MosaicDecode` asks `RawFile`, so any file one of
 its unpackers recognises and the cameras' entries complete is the server's decode (since 2026-12-20). Not yet: the camera's
 compressed NEFs and other makers' containers (docs/specs/), X-Trans (the server's `xtrans_bin` is not among the phone's kernels), linear DNGs on this path
@@ -556,8 +556,17 @@ at the owner's ask:
 - **One file a camera**: `RawDecode/Resources/Cameras/<Make>/<Model>.json`, `"schema": 1` (`CameraEntry`). Adding a
   camera is adding a file: the loader reads the folder, and there is no list to edit. Today: Nikon D5 (the owner's
   three Lightroom DNGs and the converter's of one of the shots), Canon EOS 5D Mark IV, Sony ILCE-7M3 and Fujifilm
-  X-T3 (the converter's DNGs of the server's test files). Only the D5's is used so far: the other three have no
-  unpacker of their format.
+  X-T3 (the converter's DNGs of the server's test files), and since 2026-12-21 Nikon D3 and Sony ILCE-7RM4 (the
+  converter's DNGs of the owner's `LSP_4925.NEF` and `CRF00150.ARW`). Used: the D5's and the D3's, by the NEF
+  unpacker, for every uncompressed NEF of the two bodies. The ILCE-7RM4's is used by the ARW unpacker, which the
+  phone still refuses for want of the file's white balance (docs/specs/ARW.md); the other three have no unpacker of
+  their format.
+- **The visible image of a file that is not a DNG** (2026-12-21): such a file states its raw image, not which part
+  of it is developed, and the server's LibRaw develops a narrower one for some bodies (4284 of a D3's 4288 columns,
+  9568 of an ILCE-7RM4's 9600). The entry keeps that as a *frame*: the raw image's size, the visible image within
+  it, and the file and the reading it was taken from (the server's `server.libraw.json`). It is the one value of an
+  entry that is not a DNG's tag. A raw file whose size no frame of its camera was read at is refused, so a camera
+  learned on the device from a DNG alone does not open its NEFs until the app carries its frame.
 - **What an entry holds**, every field optional and each a DNG tag as the specification defines it: the
   calibrations as a list (the illuminant's Exif LightSource code, ColorMatrix, ForwardMatrix, CameraCalibration: two,
   or three since DNG 1.6); the levels with any repeat (2 × 2, 6 × 6) and a white level for each sample of a sensel

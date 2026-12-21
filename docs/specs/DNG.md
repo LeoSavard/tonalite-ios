@@ -111,6 +111,23 @@ as-shot multipliers to the last bit and the crop, the last after one change to t
    stored samples, as the phone's: neither is applied. The server takes that mosaic, so its picture has no gain map
    and no vignette correction either. Whether it should is the owner's question, not the unpack's. The phone's own
    Bayer DNGs are not in the library; their gain map is the same opcode.
+   *The fourth run (2026-12-21): what the two Huawei files' lists hold* (`raw-unpack opcodes`, which reads a list as
+   chapter 7 lays it out and applies nothing). Each OpcodeList2 is four GainMaps, one for each sensel of the 2 × 2
+   repeat (RowPitch and ColPitch 2, from the four corners 0, 0 to 1, 1), each 3 × 4 points of one plane, DNG version
+   1.3, flagged optional. **Every one of the 48 gains is exactly 1.0, in both files** (a VTR-L09's and an
+   ELE-L04's). Applied or not, these two pictures are the same, so the server's readings of them cannot show what
+   it does with a gain map: its `maximum`, `black`, `cblack` and `changed_by_unpack` (empty) say only that LibRaw's
+   mosaic is the stored samples, which the comparison already found. (The first file's OpcodeList3 is an empty
+   list; the X100F's OpcodeList2 is one optional FixVignetteRadial.)
+   **Still unknown about the server's handling**, and nothing here can tell: (a) whether the server's own code,
+   after LibRaw, reads tag 51009 at all (its readings carry no field of it); (b) what its picture would be of a
+   file whose gains are not 1: none is in the room, and whether any of the library's 379 has one is not known (the
+   census counts files with a GainMap, not their gains: a scan of the gains' range over the 379 would settle it,
+   and is asked of the server, docs/PEER.md, P-41); (c) where the owner wants a real gain map applied, if at all.
+   Chapter 7 puts OpcodeList2 "just after [the raw image] has been mapped to linear reference values", on a range
+   of 0 to 1 and clipped to it after each opcode: after the black level is out and the white level divides, which
+   is inside the server's ingest, not in the unpack. **Not implemented**, as the brief of 2026-12-21 orders: only
+   once that is settled. If every gain of the 379 is 1, nothing is to be implemented for the library at all.
 8. **CameraCalibration and its signature.** The phone applies CameraCalibration1 and 2 whenever present, as the
    server's colour code does with what LibRaw read. Does LibRaw hand them over when CameraCalibrationSignature and
    ProfileCalibrationSignature differ (chapter 6 says they then don't apply)?

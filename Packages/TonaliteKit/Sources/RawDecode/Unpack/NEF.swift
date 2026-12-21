@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
 // A Nikon NEF's mosaic, unpacked, for the one kind docs/specs/NEF.md describes: an uncompressed 14-bit raw image as
-// a Nikon D5 writes it. The same `UnpackedRaw` a DNG gives (DNG.swift), with the colour the server gives a file that
+// a Nikon D5 and a Nikon D3 write it, of any body whose file is laid out so and whose camera has an entry that says
+// which part of the raw image the server develops (the owner, 2026-12-21: every uncompressed NEF). The same `UnpackedRaw` a DNG gives (DNG.swift), with the colour the server gives a file that
 // is not a DNG: one matrix at 6504 K (the camera's entry), the as-shot multipliers, a white level of every bit set,
 // no baseline exposure.
 //
@@ -14,11 +15,14 @@
 // - docs/specs/NEF.md, "What the files show": where the raw image is and how its samples are stored.
 // - specs/nikon-makernote.md (the specification side's, from the public tag lists of Exiv2,
 //   https://exiv2.org/tags-nikon.html, and ExifTool, https://exiftool.org/TagNames/Nikon.html; names and types only),
-//   each tag used here verified there against the oracle on the owner's two D5 files: the MakerNote's container,
-//   0x000c (the as-shot red and blue levels) and 0x003d (the black level).
+//   each tag used here verified there against the oracle on the owner's two D5 files, and against the server's own
+//   reading on a file of each of seven bodies (docs/specs/NEF.md, "What the seven bodies' files show"): the
+//   MakerNote's container, 0x000c (the as-shot red and blue levels), 0x003d (the black level, where the body
+//   writes it) and 0x0093 (the compression's kind: absent from every uncompressed file of the owner's library).
 // - The white level: the sample's bits all set, as the server's LibRaw has it for every NEF sampled from the
 //   owner's library (docs/specs/NEF.md, "The white level"; docs/PEER.md, S-22).
-// - The matrix, which the file does not state: the camera's entry (CameraLibrary.swift).
+// - The matrix, which the file does not state, the black level where it states none, and the visible image within
+//   the raw image (a D3's is 4284 of its 4288 columns): the camera's entry (CameraLibrary.swift).
 //
 // What is not known is not guessed: a file that departs from what was verified (another compression, another bit
 // depth, black levels that differ between the four positions, a white balance entry of another shape, a camera
@@ -32,6 +36,8 @@ public enum NEFFile {
     static let exifIFD = 34665, makerNote = 37500
     // specs/nikon-makernote.md: WB_RBLevels (four RATIONALs: red, blue, 1, 1) and BlackLevel (four SHORTs).
     static let wbRBLevels = 0x000C, blackLevel = 0x003D
+    // specs/nikon-makernote.md: NEFCompression.
+    static let nefCompression = 0x0093
 
     /// A TIFF that is not a DNG and whose IFD 0 names Nikon as its maker (TIFF 6.0, section 8, "Make").
     public static func isNEF(_ file: Data) -> Bool {
@@ -71,6 +77,11 @@ public enum NEFFile {
         guard period == 2 else { throw UnpackFailure.unsupported("a NEF whose filter array is not 2 × 2") }
 
         let note = try makerNote(tiff, ifd0)
+        // Every uncompressed NEF of the owner's library (26,421 files of a D5 and a D3) is without 0x0093. The tag
+        // lists name values of it for other uncompressed and packed layouts, none of which was seen: refused.
+        if let kind = note.tiff.integer(note.directory, nefCompression) {
+            throw UnpackFailure.unsupported("a NEF whose MakerNote names its compression (0x0093 is \(kind)) where the files verified have none: docs/specs/NEF.md, question 5")
+        }
 
         // The black level (0x003d), where the file has it. One level is used for all four sensels of the repeat, so
         // four that differ are refused: which of them is which sensel's is not verified (docs/specs/NEF.md).
@@ -91,7 +102,7 @@ public enum NEFFile {
 
         var iso: Int?
         if let at = tiff.integer(ifd0, exifIFD), let exif = try? tiff.directory(at: at) { iso = tiff.integer(exif, CameraEntry.sensitivity) }
-        let facts = RawFacts(
+        var facts = RawFacts(
             make: tiff.text(ifd0, DNGFile.make) ?? "", model: tiff.text(ifd0, DNGFile.model) ?? "", iso: iso,
             width: samples.width, height: samples.height, pattern: pattern, period: period,
             // TIFF 6.0, section 8, "Orientation", in IFD 0.
@@ -103,6 +114,9 @@ public enum NEFFile {
             // and the server's picture is the one to match. Not the camera's entry's, which is a DNG's. The file
             // states no matrix: the entry has it.
             white: Float((1 << bits) - 1), asShotMul: [Double(levels[0]), 1, Double(levels[1])], calibrations: nil)
+        // Which part of the raw image the server develops is not in the file: the camera's entry has it, or the
+        // file is refused (docs/specs/NEF.md, "The visible image").
+        facts.statesItsImage = false
         return (facts, samples)
     }
 

@@ -22,17 +22,21 @@ status=0
 for folder in "$1"/*/; do
   name="$(basename "$folder")"
   [[ -f "$folder/$name" && -f "$folder/identify.txt" ]] || continue
-  # A file the phone does not unpack (a linear DNG, say) is said so, and is no difference.
-  if ! why="$("$bin/raw-unpack" "$folder/$name" 2>&1 > /dev/null)"; then
+  # A file the phone does not unpack (a linear DNG, say) is said so, and is no difference. One it refuses for its
+  # white balance alone (an ARW: docs/specs/ARW.md) is compared all the same, with the server's reading of it.
+  why="$("$bin/raw-unpack" "$folder/$name" 2>&1 > /dev/null)" || true
+  code=0
+  report="$("$bin/raw-unpack" oracle "$folder/$name" "$folder" 2> /dev/null)" || code=$?
+  if [[ $code -ge 2 ]]; then
     echo "$name: not unpacked (${why##*: })"
     continue
   fi
-  report="$("$bin/raw-unpack" oracle "$folder/$name" "$folder")" || { status=1; echo "$report"; }
+  [[ $code -eq 0 ]] || { status=1; echo "$report"; }
   agree="$(grep -c '"agrees" : true' <<< "$report" || true)"
   differ="$(grep -c '"agrees" : false' <<< "$report" || true)"
   skipped="$(sed -n '/"notChecked" : \[/,/\]/p' <<< "$report" | tr -d ' \n' | sed 's/"notChecked":\[//; s/\]//; s/"//g; s/,$//')"
   # The whole report's own "agrees" is counted with the checks': one fewer of whichever it is.
   if [[ "$differ" -gt 0 ]]; then differ=$((differ - 1)); else agree=$((agree - 1)); fi
-  echo "$name: $agree agree, $differ differ; not checked: ${skipped:-nothing}"
+  echo "$name: $agree agree, $differ differ; not checked: ${skipped:-nothing}${why:+; the phone refuses it (${why##*: })}"
 done
 exit $status

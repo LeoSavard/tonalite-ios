@@ -74,11 +74,22 @@ struct Identify {
 
 /// The comparison, as a report; `agrees` is false when anything checked differs.
 func compareWithOracle(file: String, directory: String) throws -> (report: [String: Any], agrees: Bool) {
-    let raw = try RawFile.unpack(Data(contentsOf: URL(fileURLWithPath: file), options: .mappedIfSafe))
-    let m = raw.mosaic
+    let data = try Data(contentsOf: URL(fileURLWithPath: file), options: .mappedIfSafe)
     let dir = URL(fileURLWithPath: directory)
+    // A file that states its white balance in no way the phone reads (an ARW: docs/specs/ARW.md, question 1) is
+    // refused by the phone, and compared here all the same, with the multipliers the server read of it.
+    var raw: UnpackedRaw, refusal: String?
+    do { raw = try RawFile.unpack(data) } catch {
+        let mul = ServerReading(dir)?.doubles("cam_mul") ?? []
+        guard mul.count >= 3, mul[1] > 0, let facts = try? RawFile.unpacker(for: data)?.facts(data), facts.asShotMul == nil else { throw error }
+        raw = try RawFile.unpack(data, whiteBalance: [mul[0] / mul[1], 1, mul[2] / mul[1]])
+        refusal = "\(error)"
+    }
+    let m = raw.mosaic
     let id = try Identify(dir.appendingPathComponent("identify.txt"))
     var report: [String: Any] = ["file": URL(fileURLWithPath: file).lastPathComponent, "phone": describe(m)]
+    if let refusal { report["thePhoneRefusesIt"] = refusal }
+    if !raw.origins.isEmpty { report["origins"] = raw.origins }
     var checks: [String: Any] = [:]
     var agrees = true
     func check(_ name: String, _ same: Bool, phone: Any, oracle: Any) {
@@ -184,19 +195,28 @@ func compareWithOracle(file: String, directory: String) throws -> (report: [Stri
                  "the server crops a DNG alone (its shim's `default_crop`): a file of another format keeps its whole image there, and here")
         }
     }
-    // "As shot  r g b g2 …": the first three coefficients, printed to six significant digits.
+    // "As shot  r g b g2 …": the first three coefficients, printed to six significant digits; in the camera's own
+    // scale for some files (a Nikon D3's 468 256 344), so taken against green.
     if let line = id.lines.first(where: { $0.trimmingCharacters(in: .whitespaces).hasPrefix("As shot") }) {
-        let coeffs = Array(Identify.numbers(line).prefix(3))
+        var coeffs = Array(Identify.numbers(line).prefix(3))
+        if coeffs.count == 3, coeffs[1] > 0, coeffs[1] != 1 { coeffs = coeffs.map { $0 / coeffs[1] } }
         let phone = raw.camera.asShotMul
         let same = coeffs.count == 3 && zip(phone, coeffs).allSatisfy { String(format: "%g", $0) == String(format: "%g", $1) }
-        check("asShot", same, phone: phone, oracle: coeffs)
+if refusal == nil { check("asShot", same, phone: phone, oracle: coeffs) } else { note("asShot", phone: "none read", oracle: coeffs, "the file's white balance is in its maker's private tags alone") }
     }
     // "XYZ->CamRGB matrix:": printed to four decimals. Against the phone's matrix under D65 (6504 K).
     // For a DNG the line is shown and not checked: the server builds a DNG's colour from the DNG's own tags (below).
     if let matrix = id.matrix("XYZ->CamRGB matrix:") {
         if id.matrix("DNG color matrix 1:") == nil {
             let d65 = raw.camera.calibrations.first { $0.temperatureK == 6504 }?.xyzToCamera ?? []
-            check("matrixD65", sameTo4(d65, matrix), phone: d65, oracle: matrix)
+            if !sameTo4(d65, matrix), sameTo4(d65, matrix, margin: 0.00015) {
+                // One unit of the fourth decimal: LibRaw's own number for the camera against Adobe's in its DNG of
+                // the camera's file, which the entry holds by the owner's rule (docs/specs/NEF.md, question 3).
+                let apart = zip(d65.joined(), matrix.joined()).filter { abs($0 - $1) > 0.00005 }.count
+                note("matrixD65", phone: d65, oracle: matrix, "\(apart) of the nine numbers are 0.0001 from LibRaw's: the entry's are Adobe's, from its DNG of the camera's file")
+            } else {
+                check("matrixD65", sameTo4(d65, matrix), phone: d65, oracle: matrix)
+            }
         } else {
             checks["xyzToCamRGBOracle"] = matrix
         }
@@ -218,7 +238,7 @@ func compareWithOracle(file: String, directory: String) throws -> (report: [Stri
     // The server's own reading, where the folder has it: the reference the phone must match.
     if let server = ServerReading(dir) {
         let isDNG = DNGFile.isDNG(try Data(contentsOf: URL(fileURLWithPath: file), options: .mappedIfSafe))
-        compareWithServer(raw, isDNG: isDNG, server, check: { check($0, $1, phone: $2, oracle: $3) }, note: { note($0, phone: $1, oracle: $2, $3) })
+        compareWithServer(raw, isDNG: isDNG, given: refusal != nil, server, check: { check($0, $1, phone: $2, oracle: $3) }, note: { note($0, phone: $1, oracle: $2, $3) })
     }
     report["checks"] = checks
     // `agrees` speaks for what was checked alone: what was not is named beside it.
@@ -351,7 +371,7 @@ struct ServerReading {
 }
 
 /// The phone's unpack against the server's reading, added to the report's checks under names that start "server".
-func compareWithServer(_ raw: UnpackedRaw, isDNG: Bool, _ server: ServerReading,
+func compareWithServer(_ raw: UnpackedRaw, isDNG: Bool, given: Bool = false, _ server: ServerReading,
                        check: (String, Bool, Any, Any) -> Void, note: (String, Any, Any, String) -> Void) {
     let m = raw.mosaic
     if let w = server.int("width"), let h = server.int("height") {
@@ -385,7 +405,7 @@ func compareWithServer(_ raw: UnpackedRaw, isDNG: Bool, _ server: ServerReading,
         let scaled = [mul[0] / mul[1], 1, mul[2] / mul[1]]
         let phone = raw.camera.asShotMul
         // In single precision, which is what the server holds: to the last bit.
-        check("serverAsShot", zip(phone, scaled).allSatisfy { Float($0) == Float($1) }, phone, scaled)
+if given { note("serverAsShot", "none read", scaled, "the file's white balance is in its maker's private tags alone: the server's was given to the unpack") } else { check("serverAsShot", zip(phone, scaled).allSatisfy { Float($0) == Float($1) }, phone, scaled) }
     }
     // `raw_inset_crops[0]`: counted from the corner of the whole raw image, so less the margins of the visible one.
     if let inset = server.summary["inset"] as? [Int], inset.count == 4, let left = server.int("left_margin"), let top = server.int("top_margin") {
@@ -434,5 +454,45 @@ func readings(file: String, directory: String) throws -> [String: Any] {
         if let f = note.directory.fields[0x96] { stated["nef0x0096"] = "\(f.count) bytes" }
     }
     report["stated"] = stated
+    return report
+}
+
+/// The opcode lists of a DNG's raw image, listed: for docs/specs/DNG.md's question on what a list holds. Read as
+/// DNG 1.7.1, chapter 7 ("Opcode List Processing") lays a list out: big-endian whatever the file's order; a count;
+/// then for each opcode its ID, the DNG version that defined it, its flags (bit 0: optional; bit 1: may be skipped
+/// for a preview) and the length of its parameters. A GainMap's parameters (opcode ID 9, same chapter) are shown
+/// with the range of its gains. Nothing is applied.
+func listOpcodes(_ path: String) throws -> [String: Any] {
+    let data = try Data(contentsOf: URL(fileURLWithPath: path), options: .mappedIfSafe)
+    let tiff = try TIFFReader(data)
+    guard let raw = DNGFile.rawDirectory(tiff) else { throw UnpackFailure.damaged("no raw image") }
+    let names = [1: "WarpRectilinear", 2: "WarpFisheye", 3: "FixVignetteRadial", 4: "FixBadPixelsConstant", 5: "FixBadPixelsList", 6: "TrimBounds",
+                 7: "MapTable", 8: "MapPolynomial", 9: "GainMap", 10: "DeltaPerRow", 11: "DeltaPerColumn", 12: "ScalePerRow", 13: "ScalePerColumn",
+                 14: "WarpRectilinear2"]
+    var report: [String: Any] = ["file": URL(fileURLWithPath: path).lastPathComponent]
+    for (list, tag) in [("opcodeList1", 51008), ("opcodeList2", 51009), ("opcodeList3", 51022)] {
+        guard let field = raw.fields[tag] else { continue }
+        let bytes = [UInt8](data.subdata(in: field.at..<(field.at + field.count)))
+        func u32(_ at: Int) -> Int { at + 4 <= bytes.count ? Int(bytes[at]) << 24 | Int(bytes[at + 1]) << 16 | Int(bytes[at + 2]) << 8 | Int(bytes[at + 3]) : 0 }
+        func f64(_ at: Int) -> Double { Double(bitPattern: UInt64(u32(at)) << 32 | UInt64(u32(at + 4))) }
+        var opcodes: [[String: Any]] = [], at = 4
+        for _ in 0..<min(u32(0), 256) where at + 16 <= bytes.count {
+            let (id, version, flags, size) = (u32(at), u32(at + 4), u32(at + 8), u32(at + 12))
+            var o: [String: Any] = ["id": id, "name": names[id] ?? "?", "dngVersion": [version >> 24, version >> 16 & 255, version >> 8 & 255, version & 255],
+                                    "optional": flags & 1 == 1, "skippedForAPreview": flags & 2 == 2, "bytes": size]
+            let p = at + 16
+            if id == 9, size >= 76 {
+                let (v, h, planes) = (u32(p + 32), u32(p + 36), u32(p + 72))
+                o["area"] = ["top": u32(p), "left": u32(p + 4), "bottom": u32(p + 8), "right": u32(p + 12)]
+                o["plane"] = u32(p + 16); o["planes"] = u32(p + 20); o["pitch"] = [u32(p + 24), u32(p + 28)]
+                o["mapPoints"] = [v, h]; o["mapSpacing"] = [f64(p + 40), f64(p + 48)]; o["mapOrigin"] = [f64(p + 56), f64(p + 64)]; o["mapPlanes"] = planes
+                let gains = (0..<min(v * h * planes, (size - 76) / 4)).map { Double(Float(bitPattern: UInt32(u32(p + 76 + $0 * 4)))) }
+                if let lo = gains.min(), let hi = gains.max() { o["gains"] = ["lowest": lo, "highest": hi, "count": gains.count] }
+            }
+            opcodes.append(o)
+            at = p + size
+        }
+        report[list] = opcodes
+    }
     return report
 }

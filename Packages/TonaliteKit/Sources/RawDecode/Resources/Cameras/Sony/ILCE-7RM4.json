@@ -1,0 +1,210 @@
+{
+  "aliases" : [
+    {
+      "make" : "SONY",
+      "model" : "ILCE-7RM4"
+    }
+  ],
+  "analogBalance" : [
+    1,
+    1,
+    1
+  ],
+  "baselineExposure" : [
+    {
+      "seenAt" : [
+        {
+          "imageSize" : [
+            9600,
+            6376
+          ],
+          "iso" : 200
+        }
+      ],
+      "value" : 0.35
+    }
+  ],
+  "calibrations" : [
+    {
+      "cameraCalibration" : [
+        0.9954,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        1
+      ],
+      "colorMatrix" : [
+        0.9054,
+        -0.4504,
+        0.0215,
+        -0.4751,
+        1.2611,
+        0.2388,
+        -0.0296,
+        0.0802,
+        0.6816
+      ],
+      "forwardMatrix" : [
+        0.5063,
+        0.3422,
+        0.1159,
+        0.2614,
+        0.7049,
+        0.0337,
+        0.1096,
+        0.0011,
+        0.7144
+      ],
+      "illuminant" : 17
+    },
+    {
+      "cameraCalibration" : [
+        0.9954,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        1
+      ],
+      "colorMatrix" : [
+        0.7662,
+        -0.2686,
+        -0.066,
+        -0.524,
+        1.2965,
+        0.253,
+        -0.0796,
+        0.1508,
+        0.6167
+      ],
+      "forwardMatrix" : [
+        0.4898,
+        0.3122,
+        0.1622,
+        0.2868,
+        0.6638,
+        0.0494,
+        0.1283,
+        0.0039,
+        0.693
+      ],
+      "illuminant" : 21
+    }
+  ],
+  "cfa" : {
+    "pattern" : [
+      0,
+      1,
+      1,
+      2
+    ],
+    "repeat" : [
+      2,
+      2
+    ]
+  },
+  "frames" : [
+    {
+      "rawSize" : [
+        9600,
+        6376
+      ],
+      "seenIn" : [
+        {
+          "by" : "LibRaw 0.22.2-Release, as the server builds it",
+          "file" : "CRF00150.ARW"
+        }
+      ],
+      "visible" : [
+        0,
+        0,
+        9568,
+        6376
+      ]
+    }
+  ],
+  "levels" : [
+    {
+      "black" : [
+        512,
+        512,
+        512,
+        512
+      ],
+      "blackRepeat" : [
+        2,
+        2
+      ],
+      "seenAt" : [
+        {
+          "imageSize" : [
+            9600,
+            6376
+          ],
+          "iso" : 200
+        }
+      ],
+      "white" : [
+        16383
+      ]
+    }
+  ],
+  "make" : "Sony",
+  "model" : "ILCE-7RM4",
+  "samplesPerPixel" : 1,
+  "schema" : 1,
+  "sources" : [
+    {
+      "calibrationSignature" : "com.adobe",
+      "dateTime" : "2026:12:21 00:06:47",
+      "dngVersion" : "1.4.0.0",
+      "file" : "CRF00150-converter.dng",
+      "seen" : {
+        "imageSize" : [
+          9600,
+          6376
+        ],
+        "iso" : 200
+      },
+      "software" : "Adobe DNG Converter 19.1 (Macintosh)"
+    }
+  ],
+  "typicalGeometry" : [
+    {
+      "activeArea" : [
+        0,
+        0,
+        6376,
+        9600
+      ],
+      "defaultCropOrigin" : [
+        32,
+        20
+      ],
+      "defaultCropSize" : [
+        9504,
+        6336
+      ],
+      "seenAt" : [
+        {
+          "imageSize" : [
+            9600,
+            6376
+          ],
+          "iso" : 200
+        }
+      ]
+    }
+  ],
+  "uniqueCameraModel" : "Sony ILCE-7RM4",
+  "varies" : [
+
+  ]
+}
