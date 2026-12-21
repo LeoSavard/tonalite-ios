@@ -100,6 +100,12 @@ final class ServerMasksCrawl: XCTestCase {
         let deadline = Date().addingTimeInterval(10)
         while !server.heldSizes.isEmpty, Date() < deadline { try await Task.sleep(for: .milliseconds(500)) }
         XCTAssertTrue(server.heldSizes.isEmpty, "the server still holds the photo")
+        // The app says so, and the notice is put away as a person would before going on (left up, it stands over the
+        // tool strip, which then can't be scrolled).
+        let said = app.alerts.staticTexts.matching(NSPredicate(format: "label CONTAINS 'no longer keeps this photo'")).firstMatch
+        XCTAssertTrue(said.waitForExistence(timeout: 10), "no word that the server forgot the photo")
+        app.alerts.buttons["OK"].firstMatch.tap()
+        XCTAssertTrue(app.alerts.firstMatch.waitForNonExistence(timeout: 5), "the notice stays up")
 
         // History: a branch from the original, named for the masks.
         let history = app.buttons["group.history"]
