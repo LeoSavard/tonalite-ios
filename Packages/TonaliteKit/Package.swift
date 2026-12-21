@@ -34,6 +34,7 @@ let package = Package(
         .library(name: "MultiFrame", targets: ["MultiFrame"]),
         .library(name: "PhotoMerge", targets: ["PhotoMerge"]),
         .executable(name: "evidence-check", targets: ["evidence-check"]),
+        .library(name: "RawDecode", targets: ["RawDecode"]),
         .library(name: "MetalKernels", targets: ["MetalKernels"]),
         .library(name: "RawIngest", targets: ["RawIngest"]),
         .library(name: "Video", targets: ["Video"]),
@@ -42,11 +43,11 @@ let package = Package(
     ],
     targets: [
         .target(name: "ColorScience"),
-        .target(name: "Evidence", dependencies: ["ColorScience", "Develop", "Masks"]),
+        .target(name: "Evidence", dependencies: ["ColorScience", "Develop", "Masks", "RawDecode"]),
         .target(name: "Render", dependencies: ["ColorScience", "Develop", "Masks"], resources: [.process("Shaders")]),
         .target(name: "Develop", dependencies: ["ColorScience"]),
         .target(name: "Masks", dependencies: ["ColorScience", "Develop"]),
-        .target(name: "Decode", dependencies: ["Render", "Develop", "ColorScience"]),
+        .target(name: "Decode", dependencies: ["Render", "Develop", "ColorScience", "RawDecode", "RawIngest", "MetalKernels"]),
         // Its fonts: Inter Display for titles, under the SIL Open Font License 1.1 (CLAUDE.md's font exception).
         .target(name: "Export", dependencies: ["Decode", "Render", "Develop", "ColorScience", "Match", "Cut"],
                 resources: [.copy("Fonts")]),
@@ -56,6 +57,12 @@ let package = Package(
         .target(name: "Server", dependencies: ["ColorScience", "Develop", "Cut"]),
         // Photo mode's files: the sensor's mosaic as a DNG with the LiDAR's depth inside, and the shot's description.
         .target(name: "Still", swiftSettings: optimised),
+        // A RAW file to the linear picture the develop takes, as Tonalité's server makes it: the unpackers (written
+        // from public specifications, docs/CLEAN-ROOM.md) and the server's ingest in plain Swift.
+        // Its resource: the cameras' entries for files that are not DNG, one file a camera (CameraEntry.swift), made
+        // by `raw-unpack camera-table` from Adobe's DNGs of the cameras' files.
+        .target(name: "RawDecode", dependencies: ["ColorScience"], resources: [.copy("Resources/Cameras")],
+                swiftSettings: optimised),
         // Merges: a panorama's frames, or a shot's three cameras, into one linear DNG.
         .target(name: "Stitch", dependencies: ["Still"], swiftSettings: optimised),
         // Merges of frames of one view (tonality-editor's crates/merge): a bracket into one radiance picture, a focus
@@ -68,11 +75,13 @@ let package = Package(
         // library of no product, for the test targets alone (FuzzTests on every machine, RenderTests on a Mac).
         .target(name: "TimelineFuzz", dependencies: ["Cut"]),
         .executableTarget(name: "evidence-check", dependencies: ["Evidence"]),
+        // A RAW file's mosaic as the phone unpacks it, written for the reference harness (docs/TESTING.md, "The RAW decode").
+        .executableTarget(name: "raw-unpack", dependencies: ["RawDecode", "ColorScience"], swiftSettings: optimised),
         // Tonalité's WGSL on Metal: the kernels, compiled once each when first used and dispatched by name. Copied as
         // they are: SwiftPM would otherwise build them into one library, where every translation's helpers collide.
         .target(name: "MetalKernels", resources: [.copy("Kernels")], swiftSettings: swift5),
         // Tonalité's RAW ingest for one sensor frame ('btp2' or sensels) to HLG planes.
-        .target(name: "RawIngest", dependencies: ["MetalKernels"], swiftSettings: swift5),
+        .target(name: "RawIngest", dependencies: ["MetalKernels", "RawDecode"], swiftSettings: swift5),
         // HLG frames, movies, and what a screen shows of them.
         .target(name: "Video", dependencies: ["MetalKernels"], swiftSettings: swift5),
         // The capture module: the sensor's mosaic recorded during a take, and developed later.
@@ -89,6 +98,8 @@ let package = Package(
         .testTarget(name: "MatchTests", dependencies: ["Match", "Develop", "ColorScience"]),
         .testTarget(name: "ServerTests", dependencies: ["Server"]),
         .testTarget(name: "StillTests", dependencies: ["Still"]),
+        .testTarget(name: "RawDecodeTests", dependencies: ["RawDecode", "ColorScience", "Still", "RawIngest", "MetalKernels"], resources: [.copy("Fixtures")],
+                    swiftSettings: optimised),
         .testTarget(name: "StitchTests", dependencies: ["Stitch", "Still"]),
         // Optimised: its made-up photos are loops over every pixel.
         .testTarget(name: "MultiFrameTests", dependencies: ["MultiFrame", "Still"], swiftSettings: optimised),
@@ -97,7 +108,7 @@ let package = Package(
         .testTarget(name: "FuzzTests", dependencies: ["TimelineFuzz", "Cut", "History", "Server"]),
         // The take develop's kernels on this machine's GPU, on drawn mosaics (optimised: one is the whole sensor).
         .testTarget(name: "RawIngestTests", dependencies: ["RawIngest", "MetalKernels", "Capture", "Video"], swiftSettings: swift5 + optimised),
-        .testTarget(name: "RenderTests", dependencies: ["Render", "Decode", "PhotoMerge", "Stitch", "MultiFrame", "Export", "Develop", "Masks", "Evidence", "ColorScience", "Cut", "TimelineFuzz"]),
+        .testTarget(name: "RenderTests", dependencies: ["Render", "Decode", "PhotoMerge", "Stitch", "MultiFrame", "Export", "Develop", "Masks", "Evidence", "ColorScience", "Cut", "TimelineFuzz", "RawIngest", "MetalKernels", "RawDecode", "Still"]),
     ],
     swiftLanguageModes: [.v6]
 )

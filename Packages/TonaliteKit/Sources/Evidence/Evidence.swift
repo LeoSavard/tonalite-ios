@@ -10,6 +10,7 @@ import ColorScience
 import Develop
 import Foundation
 import Masks
+import RawDecode
 
 /// A deterministic pseudo-random generator (SplitMix64, Steele, Lea and Flood 2014), so the inputs are the same on
 /// every platform and every run. The standard library's generator is not reproducible.
@@ -1438,7 +1439,72 @@ public enum EvidenceCatalog {
         return out
     }
 
+    // MARK: The RAW ingest
+
+    /// The server's ingest on the GPU (RawIngest's MosaicIngest: the kernels translated from the server's WGSL)
+    /// against the same passes in plain Swift (RawDecode's Ingest): a scene of 128 × 96 as an RGGB mosaic with a
+    /// black level for each colour, the camera's white balance and a disc that clips, so the highlights'
+    /// reconstruction runs. The output is the picture at full size, white-balanced for the comparison. The limits
+    /// leave room for one step of a half float: a GPU may round a value where the reference cuts it (`Half.Storage`);
+    /// a wrong pass is far outside them.
+    public static let ingestBayer = EvidenceCase(
+        name: "ingest.bayer-128x96",
+        count: 12288, seed: 0x1A6E_5701, inputScale: 1,
+        reference: { $0 },
+        outputSpace: .rec2020, maxMeanDeltaE: 0.03, maxP99DeltaE: 0.15,
+        width: 128, imageReference: { ingestExpected($0, shifted: false) })
+    /// The same on a GBRG mosaic two sensels larger each way, with a crop: the phase the passes want is found, and
+    /// the crop taken, by the runner.
+    public static let ingestShifted = EvidenceCase(
+        name: "ingest.shifted-128x96",
+        count: 12288, seed: 0x1A6E_5702, inputScale: 1,
+        reference: { $0 },
+        outputSpace: .rec2020, maxMeanDeltaE: 0.03, maxP99DeltaE: 0.15,
+        width: 128, imageReference: { ingestExpected($0, shifted: true) })
+
+    /// The ingest cases' mosaic from their inputs: each sensel its pixel's value of its colour over a slope of
+    /// light, a disc four times brighter (clipped at the white level), in 12 bits.
+    public static func ingestMosaic(_ input: [Float], shifted: Bool) -> (mosaic: RawMosaic, wb: [Float]) {
+        let (w, h) = (128, 96)
+        let (mw, mh) = shifted ? (w + 2, h + 2) : (w, h)
+        let pattern = RawMosaic.bayerPattern(shifted ? [1, 2, 0, 3] : [0, 1, 3, 2])
+        let black: [Float] = [64, 64.5, 63, 65.25], white: Float = 4095
+        let wb: [Float] = [1.9, 1, 1.45]
+        var data = [UInt16](repeating: 0, count: mw * mh)
+        for y in 0..<mh {
+            for x in 0..<mw {
+                let c = Int(pattern[(y % 2) * 6 + x % 2])
+                let channel = c == 3 ? 1 : c
+                let (px, py) = (min(x, w - 1), min(y, h - 1))
+                let slope = 0.05 + 0.6 * Float(px) / Float(w) * (0.3 + 0.7 * Float(py) / Float(h))
+                var v = (slope + 0.15 * input[(py * w + px) * 3 + channel]) / wb[channel]
+                let (dx, dy) = (Float(px) - 80, Float(py) - 40)
+                if dx * dx + dy * dy < 14 * 14 { v *= 4 }
+                data[y * mw + x] = UInt16(min(max(black[c] + v * (white - black[c]), 0), white).rounded())
+            }
+        }
+        // GBRG: the passes' phase starts on the second row, so the ingest's picture is 130 × 96; the crop keeps 128 × 96.
+        let crop = shifted ? RawMosaic.Rect(x: 1, y: 1, width: w, height: h) : nil
+        return (RawMosaic(width: mw, height: mh, data: data, black: black, white: white, pattern: pattern, period: 2, crop: crop), wb)
+    }
+
+    static func ingestExpected(_ input: [Float], shifted: Bool) -> [SIMD3<Double>] {
+        let (m, wb) = ingestMosaic(input, shifted: shifted)
+        // A mosaic of the catalog's own making: the ingest has nothing to refuse.
+        let rgb = ingestTriples(try! Ingest.demosaic(m, wb: wb), wb: wb)
+        return (0..<(rgb.count / 3)).map { triple(rgb, $0) }
+    }
+
+    /// An ingest's picture as the cases compare it: RGB, white-balanced.
+    public static func ingestTriples(_ picture: LinearPicture, wb: [Float]) -> [Float] {
+        precondition(picture.width == 128 && picture.height == 96, "the ingest's picture is \(picture.width) × \(picture.height)")
+        var out = [Float](repeating: 0, count: picture.width * picture.height * 3)
+        for i in 0..<(picture.width * picture.height) { for c in 0..<3 { out[i * 3 + c] = picture.data[i * 4 + c] * wb[c] } }
+        return out
+    }
+
     public static let all: [EvidenceCase] = [
+        ingestBayer, ingestShifted,
         rec2020ToDisplayP3, present, decodeSRGB, develop, developHDR, developFile, developMixerAfter, developRegion, developRegionWide,
         skyEdge, skyEdgeWide, developFilm, developMono, developMonoDeveloped, developStock, developStockMask, developAdjacency,
         developAdjacencyWide, developHalation, developHalationWide, developFilmGrain,

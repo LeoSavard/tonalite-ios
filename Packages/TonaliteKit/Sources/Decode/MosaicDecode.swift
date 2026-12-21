@@ -1,0 +1,199 @@
+// SPDX-License-Identifier: Apache-2.0
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+// A RAW file decoded as Tonalité's server decodes it (docs/DESIGN.md, "The RAW decode, the server's"): the phone's
+// own unpacker reads the mosaic (RawDecode's `RawFile`: whichever of its unpackers recognises the file, a camera's
+// entry filling what the file does not state, as the server's LibRaw fills it), the server's ingest runs on it on the
+// GPU (RawIngest's MosaicIngest: the server's kernels), its reduction and orientation follow, and the picture joins
+// the pipeline where a server proxy does (ProxyDecode: the as-shot white, the camera's matrix, the stand-in baseline
+// exposure). A file this cannot read (a format with no unpacker, a camera with no entry, a linear DNG, a compression
+// without a decoder here) stays on Core Image, and the editor says so (`DecodedImage.rawDecode`). An Adobe DNG
+// opened here teaches the device its camera's entry (`RawCameras`), so that the camera's own files are read later.
+
+#if canImport(CoreImage) && canImport(Metal)
+import ColorScience
+import CoreImage
+import Foundation
+import Metal
+import MetalKernels
+import RawDecode
+import RawIngest
+
+/// Which decode made a RAW's picture.
+public enum RawDecodeKind: String, Sendable, Equatable {
+    /// The server's path, run on the phone: the picture is the server's.
+    case tonalite
+    /// Core Image's (`CIRAWFilter`), set as near the server's as its controls allow.
+    case apple
+}
+
+enum MosaicDecode {
+    /// A file's picture at full size, upright: camera-native linear RGB, alpha 1, half floats.
+    struct Full {
+        let key: String
+        let halves: Data
+        let width: Int
+        let height: Int
+        let camera: CameraColor
+    }
+
+    /// The GPU's ingest and the last file's picture at full size, one decode at a time: a loupe asks for tiles of
+    /// the same file again and again, and an ingest's textures are several times the mosaic's bytes.
+    private final class State: @unchecked Sendable {
+        let lock = NSLock()
+        var ingest: MosaicIngest?
+        var kept: Full?
+    }
+    private static let state = State()
+
+    /// Lets go of the picture kept for the loupe (some hundreds of megabytes for a large sensor).
+    static func forget() {
+        state.lock.lock()
+        state.kept = nil
+        state.lock.unlock()
+    }
+
+    private static func key(_ url: URL) -> String {
+        let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+        return "\(url.path)|\(values?.contentModificationDate?.timeIntervalSince1970 ?? 0)|\(values?.fileSize ?? 0)"
+    }
+
+    /// Whether a mosaic of `sensels` is decoded here on this device. The ingest holds about 26 bytes a sensel at its
+    /// peak and the picture read back 16 more (docs/DESIGN.md, "The RAW decode, the server's": Memory); until the
+    /// ingest runs in bands, a mosaic whose decode would take more than a quarter of the device's memory is left to
+    /// Core Image, which reads in tiles (a 48 MP mosaic needs 8 GB by this rule, a 20 MP one 4 GB).
+    static func fits(sensels: Int, memory: UInt64 = ProcessInfo.processInfo.physicalMemory) -> Bool {
+        UInt64(sensels) * 42 <= memory / 4
+    }
+
+    /// The file's working image, reduced so that its long edge is at most `maxDimension` as the server reduces a
+    /// proxy, with its size at full resolution and its as-shot white. Nil for a file this decode doesn't read.
+    static func load(_ url: URL, maxDimension: CGFloat) -> (image: CIImage, fullSize: CGSize, asShot: Chromaticity)? {
+        guard let file = try? Data(contentsOf: url, options: .mappedIfSafe) else { return nil }
+        RawCameras.learn(from: file, url: url)
+        let cameras = RawCameras.library
+        guard let size = RawFile.mosaicSize(file, cameras: cameras), fits(sensels: size.width * size.height) else { return nil }
+        let key = key(url)
+        state.lock.lock()
+        defer { state.lock.unlock() }
+        if let kept = state.kept, kept.key == key, maxDimension >= CGFloat(max(kept.width, kept.height)) {
+            return (ImageDecoder.working(kept.halves, width: kept.width, height: kept.height, camera: kept.camera, developed: false),
+                    CGSize(width: kept.width, height: kept.height), kept.camera.asShot)
+        }
+        do {
+            let raw = try RawFile.unpack(file, cameras: cameras)
+            if state.ingest == nil {
+                guard let device = MTLCreateSystemDefaultDevice() else { return nil }
+                state.ingest = MosaicIngest(kernels: try Kernels(device: device))
+            }
+            guard let ingest = state.ingest else { return nil }
+            let developed = try ingest.demosaic(raw.mosaic, wb: raw.wb)
+            let flip = raw.mosaic.flip
+            let upright = Orientation.size(width: developed.width, height: developed.height, flip: flip)
+            let fullSize = CGSize(width: upright.width, height: upright.height)
+            if maxDimension >= CGFloat(max(developed.width, developed.height)) {
+                let halves = Self.upright(developed.halves(), width: developed.width, height: developed.height, flip: flip)
+                let full = Full(key: key, halves: halves, width: upright.width, height: upright.height, camera: raw.camera)
+                state.kept = full
+                return (ImageDecoder.working(halves, width: full.width, height: full.height, camera: raw.camera, developed: false),
+                        fullSize, raw.camera.asShot)
+            }
+            let proxy = developed.proxy(longEdge: Int(maxDimension)).oriented(flip)
+            var halves = Data(count: proxy.data.count * 2)
+            halves.withUnsafeMutableBytes { bytes in
+                let out = bytes.bindMemory(to: UInt16.self)
+                proxy.data.withUnsafeBufferPointer { values in
+                    // The values are half floats already (the reduction stores each step as one); alpha, the clipped
+                    // fraction, is dropped: the picture is opaque (as ProxyDecode).
+                    for i in 0..<values.count { out[i] = i % 4 == 3 ? 0x3C00 : Half.bits(values[i]) }
+                }
+            }
+            return (ImageDecoder.working(halves, width: proxy.width, height: proxy.height, camera: raw.camera, developed: false),
+                    fullSize, raw.camera.asShot)
+        } catch {
+            return nil
+        }
+    }
+
+    /// A picture's half floats turned upright (`Orientation`), alpha set to 1.
+    private static func upright(_ halves: [UInt16], width: Int, height: Int, flip: Int) -> Data {
+        let size = Orientation.size(width: width, height: height, flip: flip)
+        var out = Data(count: halves.count * 2)
+        out.withUnsafeMutableBytes { bytes in
+            let to = bytes.bindMemory(to: UInt16.self)
+            halves.withUnsafeBufferPointer { from in
+                for y in 0..<size.height {
+                    for x in 0..<size.width {
+                        let s = Orientation.source(x: x, y: y, width: width, height: height, flip: flip)
+                        let (i, o) = ((s.y * width + s.x) * 4, (y * size.width + x) * 4)
+                        to[o] = from[i]; to[o + 1] = from[i + 1]; to[o + 2] = from[i + 2]; to[o + 3] = 0x3C00
+                    }
+                }
+            }
+        }
+        return out
+    }
+}
+
+extension ImageDecoder {
+    /// Which decode a RAW file's picture comes from, without decoding it: the server's path where the phone can
+    /// unpack the file, Core Image's otherwise.
+    public static func rawDecode(of url: URL) -> RawDecodeKind? {
+        if let file = try? Data(contentsOf: url, options: .mappedIfSafe), let size = RawFile.mosaicSize(file, cameras: RawCameras.library),
+           MosaicDecode.fits(sensels: size.width * size.height) { return .tonalite }
+        return isRAW(url) ? .apple : nil
+    }
+
+    /// Lets go of what the RAW decode keeps between calls (the last file's picture at full size, for the loupe).
+    public static func forgetRawPicture() { MosaicDecode.forget() }
+}
+
+/// The cameras' entries the decode completes a file with (RawDecode's `CameraLibrary`): the package's, under those
+/// this device learned from the Adobe DNGs it opened (docs/DESIGN.md, "A file that is not a DNG": the learned layer).
+/// Only an entry's calibration numbers are learned, as `CameraEntry` holds them: never a profile's tables (the
+/// owner's decision, 2026-12-20).
+public enum RawCameras {
+    private final class State: @unchecked Sendable {
+        let lock = NSLock()
+        var folder: URL?
+        var library: CameraLibrary?
+        /// The files already offered to the learned layer in this run, by path, date and size.
+        var offered: Set<String> = []
+    }
+    private static let state = State()
+
+    /// Where the learned entries are kept (the app's Application Support): set once, as the app starts. Until it
+    /// is (or when it is nil again), the package's entries alone are used and nothing is learned.
+    public static func keepLearned(in folder: URL?) {
+        state.lock.lock()
+        defer { state.lock.unlock() }
+        (state.folder, state.library, state.offered) = (folder, nil, [])
+    }
+
+    /// The library a file is resolved against now.
+    public static var library: CameraLibrary {
+        state.lock.lock()
+        defer { state.lock.unlock() }
+        if let library = state.library { return library }
+        let library = state.folder.map { CameraLibrary.withLearned(in: $0) } ?? .shipped
+        state.library = library
+        return library
+    }
+
+    /// A DNG opened by the editor, offered to the learned layer once a run: an Adobe DNG (Lightroom's or DNG
+    /// Converter's) becomes or joins its camera's entry; any other file is passed over (`CameraLibrary.learn`).
+    /// Returns the entry learned or confirmed, nil when nothing was.
+    @discardableResult
+    public static func learn(from file: Data, url: URL) -> CameraEntry? {
+        guard DNGFile.isDNG(file) else { return nil }
+        // A fresh URL: one handed in may hold the values it read before the file changed.
+        let values = try? URL(fileURLWithPath: url.path).resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+        let key = "\(url.path)|\(values?.contentModificationDate?.timeIntervalSince1970 ?? 0)|\(values?.fileSize ?? file.count)"
+        state.lock.lock()
+        defer { state.lock.unlock() }
+        guard let folder = state.folder, state.offered.insert(key).inserted else { return nil }
+        let entry = CameraLibrary.learn(fromDNG: file, name: url.lastPathComponent, in: folder)
+        if entry != nil { state.library = nil }
+        return entry
+    }
+}
+#endif

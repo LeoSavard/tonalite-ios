@@ -34,6 +34,8 @@ final class EditorModel {
 
     struct PhotoInfo: Equatable {
         var isRAW: Bool
+        /// For a RAW opened from a file: which decode made its picture (Decode's MosaicDecode). Nil otherwise.
+        var rawDecode: RawDecodeKind?
         var pixelWidth: Int
         var pixelHeight: Int
         /// Width over height, upright, as shown.
@@ -2162,7 +2164,7 @@ final class EditorModel {
             loupeOn = false
         }
         info = PhotoInfo(
-            isRAW: decoded.isRAW, pixelWidth: Int(decoded.fullSize.width),
+            isRAW: decoded.isRAW, rawDecode: decoded.rawDecode, pixelWidth: Int(decoded.fullSize.width),
             pixelHeight: Int(decoded.fullSize.height),
             aspect: Double(decoded.texture.width) / Double(max(decoded.texture.height, 1)))
         // A RAW of the phone's own: the name of the camera profile its file carries, said in White balance, and the
@@ -2743,6 +2745,8 @@ final class EditorModel {
 
     private func close() {
         saveNow()
+        // The RAW decode's picture at full size, kept for this photo's loupe: some hundreds of megabytes.
+        ImageDecoder.forgetRawPicture()
         serverRender = nil
         serverCamera = nil
         fileProfileName = nil

@@ -53,6 +53,9 @@ public struct DecodedImage: @unchecked Sendable {
     /// Apple's semantic sky matte, when asked for and the file has one (iPhone photos): one channel, 1 the sky, a
     /// third of the photo's size each way, upright as `texture` is. `SkyMatteKernel` brings it to the texture's size.
     public var skyMatte: MTLTexture?
+    /// For a RAW decoded from a file: which decode made the picture (MosaicDecode.swift). Nil for a developed file,
+    /// and for a server's proxy, which is the server's decode by its nature.
+    public var rawDecode: RawDecodeKind?
 }
 
 /// Decodes files with Core Image on the shared GPU. Core Image contexts are thread-safe (`@unchecked Sendable`).
@@ -75,9 +78,10 @@ public final class ImageDecoder: @unchecked Sendable {
     /// `toneMap`, a file that carries its own local tone map has it applied (`DecodedImage.carriesToneMap`). With
     /// `skyMatte`, Apple's sky matte comes too where the file has one (`DecodedImage.skyMatte`).
     public func decode(_ url: URL, maxDimension: Int, toneMap: Bool = false, skyMatte: Bool = false) throws -> DecodedImage {
-        let (image, isRAW, fullSize, asShot, carries) = try Self.load(url, maxDimension: CGFloat(maxDimension), toneMap: toneMap)
+        let ((image, isRAW, fullSize, asShot, carries), rawDecode) = try Self.loadTelling(url, maxDimension: CGFloat(maxDimension), toneMap: toneMap)
         let texture = try render(image, label: url.lastPathComponent)
         var decoded = DecodedImage(texture: texture, isRAW: isRAW, fullSize: fullSize, asShot: asShot, carriesToneMap: carries)
+        decoded.rawDecode = rawDecode
         if skyMatte, let matte = Self.appleSkyMatte(url) {
             decoded.skyMatte = try render(matte, label: "Apple's sky matte", format: .r8Unorm, managed: false)
         }
@@ -375,6 +379,22 @@ public final class ImageDecoder: @unchecked Sendable {
     /// The file as a Core Image picture, upright, linear in the light, reduced to `maxDimension` on its long edge;
     /// with whether it is a RAW, its own size, the white made neutral, and whether it carries its own tone map.
     static func load(_ url: URL, maxDimension: CGFloat, toneMap: Bool) throws -> (CIImage, Bool, CGSize, Chromaticity, Bool) {
+        try loadTelling(url, maxDimension: maxDimension, toneMap: toneMap).picture
+    }
+
+    /// `load`, and which decode a RAW's picture came from.
+    static func loadTelling(_ url: URL, maxDimension: CGFloat, toneMap: Bool) throws
+        -> (picture: (CIImage, Bool, CGSize, Chromaticity, Bool), rawDecode: RawDecodeKind?) {
+        // A RAW the phone unpacks itself goes through the server's decode (MosaicDecode.swift); any other through
+        // Core Image's below.
+        if let own = MosaicDecode.load(url, maxDimension: maxDimension) {
+            return ((own.image, true, own.fullSize, own.asShot, false), .tonalite)
+        }
+        let picture = try loadApple(url, maxDimension: maxDimension, toneMap: toneMap)
+        return (picture, picture.1 ? .apple : nil)
+    }
+
+    static func loadApple(_ url: URL, maxDimension: CGFloat, toneMap: Bool) throws -> (CIImage, Bool, CGSize, Chromaticity, Bool) {
         if Self.isRAW(url), let raw = CIRAWFilter(imageURL: url) {
             let native = raw.nativeSize
             let longEdge = max(native.width, native.height)

@@ -1,0 +1,190 @@
+{
+  "aliases" : [
+    {
+      "make" : "SONY",
+      "model" : "ILCE-7M3"
+    }
+  ],
+  "analogBalance" : [
+    1,
+    1,
+    1
+  ],
+  "baselineExposure" : [
+    {
+      "seenAt" : [
+        {
+          "imageSize" : [
+            6048,
+            4024
+          ],
+          "iso" : 400
+        }
+      ],
+      "value" : 0.35
+    }
+  ],
+  "calibrations" : [
+    {
+      "cameraCalibration" : [
+        1.0476,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0.9106
+      ],
+      "colorMatrix" : [
+        0.8664,
+        -0.4056,
+        0.0403,
+        -0.4565,
+        1.2378,
+        0.2453,
+        -0.0301,
+        0.0889,
+        0.7157
+      ],
+      "forwardMatrix" : [
+        0.5202,
+        0.3299,
+        0.1142,
+        0.2713,
+        0.6939,
+        0.0347,
+        0.1178,
+        0.0011,
+        0.7062
+      ],
+      "illuminant" : 17
+    },
+    {
+      "cameraCalibration" : [
+        1.0476,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0.9106
+      ],
+      "colorMatrix" : [
+        0.7374,
+        -0.2389,
+        -0.0551,
+        -0.5435,
+        1.3162,
+        0.2519,
+        -0.1006,
+        0.1795,
+        0.6552
+      ],
+      "forwardMatrix" : [
+        0.5131,
+        0.2978,
+        0.1534,
+        0.3018,
+        0.652,
+        0.0462,
+        0.136,
+        0.0023,
+        0.6867
+      ],
+      "illuminant" : 21
+    }
+  ],
+  "cfa" : {
+    "pattern" : [
+      0,
+      1,
+      1,
+      2
+    ],
+    "repeat" : [
+      2,
+      2
+    ]
+  },
+  "levels" : [
+    {
+      "black" : [
+        512,
+        512,
+        512,
+        512
+      ],
+      "blackRepeat" : [
+        2,
+        2
+      ],
+      "seenAt" : [
+        {
+          "imageSize" : [
+            6048,
+            4024
+          ],
+          "iso" : 400
+        }
+      ],
+      "white" : [
+        16300
+      ]
+    }
+  ],
+  "make" : "Sony",
+  "model" : "ILCE-7M3",
+  "samplesPerPixel" : 1,
+  "schema" : 1,
+  "sources" : [
+    {
+      "calibrationSignature" : "com.adobe",
+      "dateTime" : "2026:12:20 16:03:53",
+      "dngVersion" : "1.4.0.0",
+      "file" : "sony-a7m3.dng",
+      "seen" : {
+        "imageSize" : [
+          6048,
+          4024
+        ],
+        "iso" : 400
+      },
+      "software" : "Adobe DNG Converter 19.1 (Macintosh)"
+    }
+  ],
+  "typicalGeometry" : [
+    {
+      "activeArea" : [
+        0,
+        0,
+        4024,
+        6048
+      ],
+      "defaultCropOrigin" : [
+        12,
+        12
+      ],
+      "defaultCropSize" : [
+        6000,
+        4000
+      ],
+      "seenAt" : [
+        {
+          "imageSize" : [
+            6048,
+            4024
+          ],
+          "iso" : 400
+        }
+      ]
+    }
+  ],
+  "uniqueCameraModel" : "Sony ILCE-7M3",
+  "varies" : [
+
+  ]
+}
