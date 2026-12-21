@@ -1317,7 +1317,11 @@ final class EditorModel {
         guard let source = loupeSource else { return bringOriginal() }
         let center = loupeCenter
         let size = min(2048, Int((Double(loupePixels) / loupeScale).rounded()))
-        let toneMap = cameraToneMap
+        // As the screen's picture was decoded, not as the switch says: a server photo's picture is its proxy, which
+        // has no tone map of the file's own (a server of process 12 applies none), whatever the edit's recipe says
+        // (IMG_3574.dng's moon was 2.8 stops darker in the loupe, 2026-12-21). A file's follows its switch, as the
+        // picture is decoded again when it turns (`redecode`).
+        let toneMap = decodedToneMap
         // A lens correction reads around the tile: the tile is decoded with that margin (`LensModel.sourceBounds`).
         let lens = loupeRenderer?.recipe.lens ?? recipe.lens
         loupeLens = lens
@@ -1412,7 +1416,7 @@ final class EditorModel {
         guard recipe.detail?.denoises == true, fullNoise == nil, fullNoiseTask == nil, loupeOn,
               let decoder, let source = loupeSource, let loupe = loupeRenderer
         else { return }
-        let toneMap = cameraToneMap
+        let toneMap = decodedToneMap
         fullNoiseTask = Task { [weak self] in
             let centre = try? await Task.detached(priority: .userInitiated) {
                 try decoder.decodeRegion(source, center: CGPoint(x: 0.5, y: 0.5), size: DetailFilter.measureSide, toneMap: toneMap)
@@ -1555,7 +1559,7 @@ final class EditorModel {
 
     /// The open photo carries its own tone map: Light offers the switch.
     private(set) var carriesToneMap = false
-    /// Whether the photo on screen was decoded with it.
+    /// Whether the photo on screen was decoded with it: what the loupe's tiles are decoded with too.
     private var decodedToneMap = true
     /// The long edge the open photo was decoded at.
     private var shownLongEdge = 0
