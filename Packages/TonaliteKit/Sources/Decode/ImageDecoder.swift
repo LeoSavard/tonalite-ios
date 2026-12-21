@@ -108,7 +108,15 @@ public final class ImageDecoder: @unchecked Sendable {
     public func decodeRegion(
         _ url: URL, center: CGPoint, size: Int, toneMap: Bool = false, reading: ((CGRect, CGSize) -> CGRect)? = nil
     ) throws -> DecodedImage {
-        let (image, isRAW, fullSize, asShot, carries) = try Self.load(url, maxDimension: .greatestFiniteMagnitude, toneMap: toneMap)
+        try decodeRegion(.file(url), center: center, size: size, toneMap: toneMap, reading: reading)
+    }
+
+    /// `decodeRegion` of a photo's picture wherever it comes from (`PhotoSource`): a server photo's mosaic, through
+    /// the same ingest and the same picture kept at full size as the screen's picture was decoded with.
+    public func decodeRegion(
+        _ source: PhotoSource, center: CGPoint, size: Int, toneMap: Bool = false, reading: ((CGRect, CGSize) -> CGRect)? = nil
+    ) throws -> DecodedImage {
+        let (image, isRAW, fullSize, asShot, carries) = try Self.loadFull(source, toneMap: toneMap)
         let extent = image.extent.integral
         let side = CGFloat(size)
         let w = min(side, extent.width), h = min(side, extent.height)

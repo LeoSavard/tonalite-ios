@@ -151,7 +151,42 @@ enum MosaicDecode {
     }
 }
 
+/// Where the open photo's picture at full resolution comes from, for what reads it whole or by tiles: the loupe, the
+/// focus measure, the noise measured for the loupe (docs/DESIGN.md, "Inspecting"). A file on the phone (a server
+/// photo's original brought here among them), or a mosaic unpacked elsewhere (a server photo's, ServerMosaic.swift)
+/// through the phone's copy of the server's ingest, so that its detail is the picture's own: named by the same key the
+/// picture was decoded with, the full size kept for the first tile serves the next ones as for a file.
+public enum PhotoSource: Sendable {
+    case file(URL)
+    /// `input` reads the samples and the server's numbers (`ServerMosaic.ingestInput`): asked only when the picture at
+    /// full size isn't kept already.
+    case mosaic(key: String, sensels: Int, input: @Sendable () throws -> (RawMosaic, wb: [Float], clip: Float?, camera: CameraColor))
+
+    /// Two sources are the same photo's when their ids are equal.
+    public var id: String {
+        switch self {
+        case .file(let url): "file|" + url.path
+        case .mosaic(let key, _, _): "mosaic|" + key
+        }
+    }
+
+    /// The file, for a source that is one.
+    public var url: URL? { if case .file(let url) = self { url } else { nil } }
+}
+
 extension ImageDecoder {
+    /// The picture of `source` at full resolution, upright, lazily (Core Image reads what a crop of it needs), with
+    /// whether it is a RAW, its size, the white made neutral, and whether it carries its own tone map.
+    static func loadFull(_ source: PhotoSource, toneMap: Bool) throws -> (CIImage, Bool, CGSize, Chromaticity, Bool) {
+        switch source {
+        case .file(let url):
+            return try load(url, maxDimension: .greatestFiniteMagnitude, toneMap: toneMap)
+        case .mosaic(let key, let sensels, let input):
+            let (image, fullSize, asShot) = try MosaicDecode.load(key: key, sensels: sensels, maxDimension: .greatestFiniteMagnitude, mosaic: input)
+            return (image, true, fullSize, asShot, false)
+        }
+    }
+
     /// Which decode a RAW file's picture comes from, without decoding it: the server's path where the phone can
     /// unpack the file, Core Image's otherwise.
     public static func rawDecode(of url: URL) -> RawDecodeKind? {

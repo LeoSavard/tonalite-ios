@@ -222,6 +222,75 @@ public struct MosaicCache: Sendable {
     }
 }
 
+/// Photos' own files (`…/original`) kept on the phone between openings, by photo, with the `ETag` they came with: a
+/// folder a photo in the caches folder, the file under its own name (decoders go by its extension). For a server
+/// photo with no mosaic (a ProRAW, a linear DNG, a JPEG or HEIC): what the loupe and the focus measure read at full
+/// resolution (docs/DESIGN.md, "Inspecting"). Past the budget, the photos read least lately go.
+public struct OriginalCache: Sendable {
+    public let directory: URL?
+    /// Bytes of files kept at most (1 GB: a dozen 75 MB ProRAWs).
+    public let budget: Int64
+
+    public init(directory: URL?, budget: Int64 = 1 << 30) {
+        self.directory = directory
+        self.budget = budget
+    }
+
+    public static let standard = OriginalCache(directory: FileManager.default
+        .urls(for: .cachesDirectory, in: .userDomainMask).first?.appendingPathComponent("server-originals", isDirectory: true))
+
+    private func folder(_ key: String) -> URL? {
+        let safe = key.unicodeScalars.allSatisfy { CharacterSet.alphanumerics.contains($0) } && key.count <= 64
+        var h = SHA256Hasher()
+        h.update(Data(key.utf8))
+        return directory?.appendingPathComponent(safe ? key : String(h.hex().prefix(40)), isDirectory: true)
+    }
+
+    /// The photo's kept file and its ETag. Reading one marks it read.
+    public func read(_ key: String) -> (url: URL, etag: String)? {
+        guard let f = folder(key), let tag = try? String(contentsOf: f.appendingPathComponent(".etag"), encoding: .utf8),
+              let name = try? FileManager.default.contentsOfDirectory(atPath: f.path).first(where: { !$0.hasPrefix(".") })
+        else { return nil }
+        try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: f.path)
+        return (f.appendingPathComponent(name), tag)
+    }
+
+    /// Takes `file` as the photo's, replacing what was kept, then trims to the budget. Without a folder, `file`
+    /// stays where it is.
+    func keep(_ file: URL, key: String, etag: String) throws -> URL {
+        guard let directory, let f = folder(key) else { return file }
+        let fm = FileManager.default
+        try fm.createDirectory(at: directory, withIntermediateDirectories: true)
+        try? fm.removeItem(at: f)
+        try fm.createDirectory(at: f, withIntermediateDirectories: true)
+        let to = f.appendingPathComponent(file.lastPathComponent)
+        try fm.moveItem(at: file, to: to)
+        try Data(etag.utf8).write(to: f.appendingPathComponent(".etag"), options: .atomic)
+        trim(keeping: f)
+        return to
+    }
+
+    /// The photos read least lately let go until the kept files fit the budget; `keeping` stays whatever its size.
+    func trim(keeping: URL? = nil) {
+        guard let directory else { return }
+        let fm = FileManager.default
+        guard let folders = try? fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.contentModificationDateKey]) else { return }
+        var kept = folders.map { url -> (URL, Date, Int64) in
+            let date = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+            let files = (try? fm.contentsOfDirectory(at: url, includingPropertiesForKeys: [.fileSizeKey])) ?? []
+            let size = files.reduce(Int64(0)) { $0 + Int64((try? $1.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0) }
+            return (url, date, size)
+        }.sorted { $0.1 < $1.1 }
+        var total = kept.reduce(0) { $0 + $1.2 }
+        while total > budget, let oldest = kept.first {
+            kept.removeFirst()
+            if oldest.0.standardizedFileURL == keeping?.standardizedFileURL { continue }
+            try? fm.removeItem(at: oldest.0)
+            total -= oldest.2
+        }
+    }
+}
+
 /// RFC 1950's checksum (§9, "ADLER32"), summed in blocks short enough that the sums never overflow.
 struct Adler32 {
     private var a: UInt32 = 1
@@ -424,6 +493,19 @@ extension ServerClient {
         let to = dir.appendingPathComponent(name)
         try FileManager.default.moveItem(at: file, to: to)
         return ServerOriginal(file: to, etag: http.value(forHTTPHeaderField: "ETag"), contentType: http.value(forHTTPHeaderField: "Content-Type"))
+    }
+
+    /// The photo's own file, kept in `cache`: asked for with the ETag of the one kept (`If-None-Match`), a `304`
+    /// keeping it; a new one replaces it.
+    public func originalFile(server: URL, token: String, key: String, cache: OriginalCache = .standard) async throws -> URL {
+        let kept = cache.read(key)
+        guard let fresh = try await original(server: server, token: token, key: key, ifNoneMatch: kept?.etag) else {
+            if let kept { return kept.url }
+            throw ServerError.refused(status: 304, message: "Your server said the photo’s file is the one kept, and none is.")
+        }
+        guard cache.directory != nil else { return fresh.file }
+        defer { try? FileManager.default.removeItem(at: fresh.file.deletingLastPathComponent()) }
+        return try cache.keep(fresh.file, key: key, etag: fresh.etag ?? "")
     }
 
     /// The file's name in a `Content-Disposition`: `filename*` (RFC 5987, UTF-8) before `filename`; only its last

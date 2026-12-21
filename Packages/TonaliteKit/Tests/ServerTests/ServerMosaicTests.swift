@@ -68,6 +68,7 @@ final class MosaicServer: URLProtocol, @unchecked Sendable {
             }
             if url.path.hasSuffix("/mosaic") { return (422, [:], Data("LibRaw can't unpack broken.NEF.".utf8)) }
             if url.path.hasSuffix("/original") {
+                if sent == "\"abc\"" { return (304, ["ETag": "\"abc\""], Data()) }
                 return (200, ["ETag": "\"abc\"", "Content-Type": "image/x-nikon-nef",
                               "Content-Disposition": "attachment; filename=\"_D5N8587.NEF\"; filename*=UTF-8''_D5N8587.NEF"], Self.original)
             }
@@ -240,5 +241,33 @@ func ramp(_ count: Int) -> Data {
         #expect(try Data(contentsOf: o.file) == Data("NEF bytes".utf8))
         #expect(ServerClient.fileName("attachment; filename=\"../../etc/x.NEF\"") == "x.NEF")
         #expect(ServerClient.fileName("attachment; filename*=UTF-8''caf%C3%A9.dng; filename=\"cafe.dng\"") == "café.dng")
+    }
+
+    /// The original kept by its ETag (the loupe's file for a server photo with no mosaic): asked again with
+    /// `If-None-Match`, a `304` keeps it; a budget lets the least lately read go.
+    @Test func theOriginalIsKeptByItsETag() async throws {
+        MosaicServer.lock.withLock {
+            MosaicServer.original = Data("NEF bytes".utf8)
+            MosaicServer.asked = []
+        }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("tonalite-originals-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let cache = OriginalCache(directory: dir, budget: 20)
+        let client = ServerClient(session: MosaicServer.session())
+        let server = URL(string: "https://photos.example.com")!
+        let first = try await client.originalFile(server: server, token: "t", key: "abc", cache: cache)
+        #expect(first.lastPathComponent == "_D5N8587.NEF")
+        #expect(try Data(contentsOf: first) == Data("NEF bytes".utf8))
+        #expect(cache.read("abc")?.etag == "\"abc\"")
+        let again = try await client.originalFile(server: server, token: "t", key: "abc", cache: cache)
+        #expect(again == first)
+        let asked = MosaicServer.lock.withLock { MosaicServer.asked }.filter { $0.contains("/original") }
+        #expect(asked.count == 2 && asked[1].hasSuffix("If-None-Match \"abc\""), "\(asked)")
+        // Past the budget (20 bytes, 9 a file), the least lately read goes; the one just kept stays.
+        try await Task.sleep(for: .milliseconds(20))
+        _ = try await client.originalFile(server: server, token: "t", key: "def", cache: cache)
+        try await Task.sleep(for: .milliseconds(20))
+        _ = try await client.originalFile(server: server, token: "t", key: "ghi", cache: cache)
+        #expect(cache.read("abc") == nil && cache.read("ghi") != nil)
     }
 }
