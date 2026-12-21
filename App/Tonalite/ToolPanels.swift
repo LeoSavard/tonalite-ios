@@ -577,7 +577,8 @@ enum Look: Equatable {
     case colour, film, mono
 }
 
-/// B&W and film's Film type menu (the owner, 2026-12-21): the look, or a negative over one.
+/// B&W and film's Medium menu (the owner, 2026-12-21; named Medium, and black and white's film classes Emulsion, the
+/// same day): the look, or a negative over one.
 enum FilmType: Equatable, CaseIterable {
     case none, film, mono, negative
 
@@ -703,7 +704,7 @@ struct MonoPanel: View {
                 }
             } label: {
                 HStack(spacing: 6) {
-                    Text("Film type").foregroundStyle(Color.fg2)
+                    Text("Medium").foregroundStyle(Color.fg2)
                     Text(chosen.label).foregroundStyle(Color.fg).lineLimit(1)
                     Spacer(minLength: 4)
                     Image(systemName: "chevron.up.chevron.down").font(.footnote)
@@ -711,17 +712,17 @@ struct MonoPanel: View {
                 .frame(maxWidth: .infinity)
             }
             .chip()
-            .accessibilityLabel("Film type")
+            .accessibilityLabel("Medium")
             .accessibilityValue(chosen.label)
             .accessibilityIdentifier("look.menu")
-            InfoButton(term: chosen == .negative ? "negative" : model.look == .film ? "characteristic-curve" : "black-and-white", label: "Film type")
+            InfoButton(term: chosen == .negative ? "negative" : model.look == .film ? "characteristic-curve" : "black-and-white", label: "Medium")
         }
         .padding(.vertical, 6)
     }
 
     @ViewBuilder private func monoControls(_ mono: Monochrome) -> some View {
-        SectionLabel(text: "Film type")
-        options(Self.films, chosen: mono.film, name: "Film type", id: "film") { id in model.setMonochrome { $0.film = id } }
+        SectionLabel(text: "Emulsion")
+        options(Self.films, chosen: mono.film, name: "Emulsion", id: "film") { id in model.setMonochrome { $0.film = id } }
         SectionLabel(text: "Filter")
         chips(Self.filters, chosen: mono.filter, name: "Filter", id: "filter") { id in
             model.setMonochrome { $0.filter = id }

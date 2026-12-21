@@ -801,7 +801,7 @@ with `If-None-Match` (`ProfileCache`; the server's S-21).
 
 ## B&W and film, and Masks' Add (the owner, 2026-12-21)
 
-- **Film type** (`MonoPanel.filmTypeMenu`, `EditorModel.filmType`, `setFilmType`): one menu, opened with a tap and closed
+- **Medium** (named so by the owner, 2026-12-21; black and white's film classes are its **Emulsion** section) (`MonoPanel.filmTypeMenu`, `EditorModel.filmType`, `setFilmType`): one menu, opened with a tap and closed
   with a second or a choice (as the LUT's), where the web has three look chips (Colour, Colour film, Black & white) and
   the Film negative chip above them. Options: No film (the owner's words for Colour), Colour film, Black & white, Film
   negative; the chosen one on its label, its controls below; chosen again it goes back to No film. A developed file
