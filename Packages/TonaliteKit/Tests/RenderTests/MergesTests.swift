@@ -353,8 +353,9 @@ private func decodedByCoreImage(_ url: URL) throws -> (w: Int, h: Int, rgb: [Flo
     // the frames held off are put in place by a bilinear sample, and at a hard edge the middle frame's sample is
     // dropped (one of its four taps near white, though weighed 0; or a ghost against the softer estimate), leaving
     // the dark frame's (the server's rules too: crates/merge's `sample`, `Accum::add`). So: where the bright frame measured, the merge is as near the radiance as the middle frame
-    // alone (both 5.3 %, 2026-12-21); where only the dark one did, no further than that frame put in place (21 %
-    // against 26 %; the middle frame alone, 9.3 %). Through Core Image's softer demosaic, until v0.2.2, the merge was
+    // alone (6.0 % against 5.3 % with the ingest's clip flags, 5.3 % before them, 2026-12-21: a flagged pixel and
+    // the samples that touch it are dropped too); where only the dark one did, no further than that frame put in
+    // place (21.7 % against 26.3 %; the middle frame alone, 9.3 %). Through Core Image's softer demosaic, until v0.2.2, the merge was
     // within 1.25 times its middle frame over all of them (23 % against 22 %): docs/TESTING.md, "The merges".
     let (bright, dark) = ((merge: underBright.map(\.merge), middle: underBright.map(\.middle)), (merge: underDark.map(\.merge), put: underDark.map(\.put)))
     #expect(underBright.count > 5000 && centile(bright.merge, 90) < 1.25 * centile(bright.middle, 90),
@@ -364,6 +365,99 @@ private func decodedByCoreImage(_ url: URL) throws -> (w: Int, h: Int, rgb: [Flo
     #expect(highlights.count > 2000 && centile(highlights, 50) < 0.02, "highlights \(centile(highlights, 50)) off")
     // Taken for measurements at the server's 95 %, the middle frame's would pull these down.
     #expect(greens.count > 500 && abs(centile(greens, 50)) < 0.01, "greens \(centile(greens, 50)) off")
+}
+
+/// The server's ingest finds where each of a frame's colours saturates (a spike at the top of its histogram, or the
+/// brightest sample: `Levels.ingestClip`, 98 % of it) and rebuilds what reached it from the colours that did not; its
+/// alpha flags the pixels it rebuilt, and the server's merge takes them for saturated whatever their value
+/// (crates/merge: `clipped || v ≥ NEAR_WHITE`). A camera whose green saturates short of its declared white, at 70 %
+/// here, has a clip level under the merges' 85 %: a lamp's green that clipped in the middle frame decodes rebuilt
+/// under 85 %, and would pass for a measurement there, beside the dark frame that measured it. The decode carries the
+/// flag to the merge (`decodeRows`' alpha), the editor's picture stays opaque, and the merge takes the lamp from the
+/// dark frame (docs/MERGES.md, "Clipped samples").
+@Test func whatTheIngestRebuiltIsNoMeasurementInAMerge() throws {
+    let (w, h) = (384, 256)
+    let dir = try scratch("rebuilt")
+    defer { try? FileManager.default.removeItem(at: dir) }
+    // A green ground with some detail, at most 46 % of the middle frame's white; a lamp, its green at 1.6.
+    let ground = card(w, h, seed: 3, count: 120, radius: (4, 20)).map { 0.5 * $0 }
+    let lamp = (x: 128..<256, y: 64..<192), lampColour: [Float] = [0.5, 1.6, 0.4]
+    func colour(_ x: Int, _ y: Int) -> [Float] {
+        lamp.x.contains(x) && lamp.y.contains(y) ? lampColour : [0.3 * ground[y * w + x], ground[y * w + x], 0.2 * ground[y * w + x]]
+    }
+    var rng = Random(s: 29)
+    var sources: [PhotoMerge.Source] = []
+    for (name, k, seconds) in [("dark.dng", 0.25, 1.0 / 400), ("middle.dng", 1.0, 1.0 / 100)] {
+        var dng = raw([Float](repeating: 0, count: w * h), w: w, h: h, tint: [0, 0, 0], k: 0, seconds: seconds, rng: &rng)
+        // The sensor's saturation: 70 % of the white the file declares.
+        let saturation = dng.black + 0.7 * (dng.white - dng.black)
+        for y in 0..<h {
+            for x in 0..<w {
+                let v = Double(colour(x, y)[Int(dng.pattern[(y % 2) * 2 + x % 2])]) * k
+                let noisy = v + (5e-5 * v + 1e-7).squareRoot() * rng.n()
+                dng.sensels[y * w + x] = UInt16(min(saturation, max(0, dng.black + Float(noisy) * (dng.white - dng.black))).rounded())
+            }
+        }
+        let url = dir.appendingPathComponent(name)
+        try dng.write(to: url)
+        sources.append(PhotoMerge.Source(url: url, name: name))
+    }
+    #expect(sources.allSatisfy { ImageDecoder.rawDecode(of: $0.url) == .tonalite })
+    let white = Float(pow(2, 1.15))
+    func inside(_ x: Int, _ y: Int) -> Bool { lamp.x.dropFirst(8).dropLast(8).contains(x) && lamp.y.dropFirst(8).dropLast(8).contains(y) }
+    func near(_ x: Int, _ y: Int) -> Bool { ((lamp.x.lowerBound - 2)..<(lamp.x.upperBound + 2)).contains(x) && ((lamp.y.lowerBound - 2)..<(lamp.y.upperBound + 2)).contains(y) }
+
+    // The decode's alpha: 0 where the ingest rebuilt, 1 elsewhere; the editor's picture of the same file, opaque.
+    for (i, source) in sources.enumerated() {
+        var (lit, flagged, around, flaggedAround) = (0, 0, 0, 0)
+        var greens: [Double] = []
+        var width = 0
+        try ImageDecoder.decodeRows(source.url, maxDimension: 1 << 20, begin: { width = $0; _ = $1 }) { y, rows, bytes in
+            let halves = bytes.bindMemory(to: UInt16.self)
+            for r in 0..<rows {
+                for x in 0..<width {
+                    let a = half(halves[(r * width + x) * 4 + 3])
+                    if inside(x, y + r) {
+                        lit += 1
+                        if a == 0 { flagged += 1 }
+                        greens.append(Double(half(halves[(r * width + x) * 4 + 1]) / white))
+                    } else if !near(x, y + r) {
+                        around += 1
+                        if a != 1 { flaggedAround += 1 }
+                    }
+                }
+            }
+        }
+        print(String(format: "rebuilt: %@: the lamp's green decoded at %.3f of white, %d of %d of its pixels flagged; %d of %d of the ground's",
+                     source.name, centile(greens, 50), flagged, lit, flaggedAround, around))
+        if i == 0 {
+            #expect(flagged == 0 && abs(centile(greens, 50) / 0.4 - 1) < 0.01, "the dark frame measured the lamp: \(flagged) flagged, \(centile(greens, 50))")
+        } else {
+            #expect(flagged == lit, "the middle frame's lamp was rebuilt: \(flagged) of \(lit) flagged")
+            #expect(centile(greens, 50) < Double(PhotoMerge.rawNearWhite), "rebuilt under the merges' near-white: \(centile(greens, 50))")
+        }
+        #expect(flaggedAround == 0, "\(flaggedAround) of the ground's pixels flagged")
+        let picture = try ImageDecoder.loadFull(.file(source.url), toneMap: false).0
+        let space = CGColorSpace(name: CGColorSpace.extendedLinearITUR_2020)!
+        var one = [UInt16](repeating: 0, count: 4)
+        let context = CIContext(options: [.workingColorSpace: space, .workingFormat: CIFormat.RGBAh])
+        one.withUnsafeMutableBytes {
+            context.render(picture, toBitmap: $0.baseAddress!, rowBytes: 8, bounds: CGRect(x: 192, y: 128, width: 1, height: 1), format: .RGBAh, colorSpace: space)
+        }
+        #expect(one[3] == 0x3C00, "the editor's picture is opaque where the ingest rebuilt")
+    }
+
+    // Merged: the lamp is the dark frame's measurement, not the middle frame's rebuilt green.
+    let out = dir.appendingPathComponent("merged.dng")
+    let outcome = try PhotoMerge.hdr(sources, to: out)
+    print(outcome.notes.joined(separator: "\n"))
+    #expect(outcome.notes[0].contains("the reference middle.dng"))
+    let merged = try decoded(out)
+    var greens: [Double] = []
+    for y in 0..<h { for x in 0..<w where inside(x, y) { greens.append(Double(merged.rgb[(y * merged.w + x) * 3 + 1] / white) / Double(lampColour[1]) - 1) } }
+    print(String(format: "rebuilt: the merged lamp's green %+.2f %% from what it was (median), %.2f %% at the 90th centile of its distance",
+                 100 * centile(greens, 50), 100 * centile(greens.map(abs), 90)))
+    #expect(abs(centile(greens, 50)) < 0.01 && centile(greens.map(abs), 90) < 0.03, "the merged lamp is \(centile(greens, 50)) off")
 }
 
 /// A burst as photo mode's camera leaves one (docs/PHOTO-MODE.md, "Brackets and bursts"): a folder of eight RAWs of

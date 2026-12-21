@@ -281,14 +281,22 @@ public final class ImageDecoder: @unchecked Sendable {
     /// Decodes `url` as `decode` does (scene-referred, linear Rec. 2020, upright, reduced to `maxDimension` on its
     /// long edge), into memory rather than a texture, a band of rows at a time, so that a large photo is never held
     /// whole twice: `begin` is told the size, then `band` gets each band's first row, its rows, and its RGBA half
-    /// floats (`width` × 8 bytes a row), top to bottom.
+    /// floats (`width` × 8 bytes a row), top to bottom. Alpha is 1, but 0 where the server's ingest found the pixel
+    /// clipped (a RAW the phone decodes as the server does, MosaicDecode.swift: `ClipMask`): what it gives there
+    /// was rebuilt, not measured, and the merges take it for saturated as the server's merge does.
     public static func decodeRows(_ url: URL, maxDimension: Int, rowsAtATime: Int = 256, begin: (_ width: Int, _ height: Int) -> Void,
                                   band: (_ y: Int, _ rows: Int, _ rgbaHalf: UnsafeRawBufferPointer) -> Void) throws {
         // In a pool of its own: what Core Image sets aside for a photo (its filter, its picture and what they hold)
         // goes when the photo is read. Left to the caller's pool, a merge kept every photo's until it ended: 800 MB
         // more for two photos of 30 MP read twice each (2026-12-17).
         try autoreleasepool {
-            let (decoded, _, _, _, _) = try load(url, maxDimension: CGFloat(maxDimension), toneMap: false)
+            // `load`, with the server's decode's clip mask where it made the picture.
+            let decoded: CIImage, clipped: MosaicDecode.ClipMask?
+            if let own = MosaicDecode.load(url, maxDimension: CGFloat(maxDimension)) {
+                (decoded, clipped) = (own.image, own.clipped)
+            } else {
+                (decoded, clipped) = (try loadApple(url, maxDimension: CGFloat(maxDimension), toneMap: false).0, nil)
+            }
             let extent = decoded.extent.integral
             guard extent.width > 0, extent.height > 0, extent.width.isFinite, extent.height.isFinite else { throw DecodeError.emptyImage }
             let image = decoded.transformed(by: CGAffineTransform(translationX: -extent.minX, y: -extent.minY))
@@ -303,6 +311,10 @@ public final class ImageDecoder: @unchecked Sendable {
                 let bounds = CGRect(x: 0, y: h - y - rows, width: w, height: rows)
                 buffer.withUnsafeMutableBytes { b in
                     memoryContext.render(image, toBitmap: b.baseAddress!, rowBytes: w * 8, bounds: bounds, format: .RGBAh, colorSpace: space)
+                    if let clipped, clipped.width == w, clipped.height == h {
+                        let halves = b.bindMemory(to: UInt16.self)
+                        for r in 0..<rows { for x in 0..<w where clipped.contains(x: x, y: y + r) { halves[(r * w + x) * 4 + 3] = 0 } }
+                    }
                 }
                 buffer.withUnsafeBytes { band(y, rows, UnsafeRawBufferPointer(rebasing: $0[0..<(w * 8 * rows)])) }
                 y += rows

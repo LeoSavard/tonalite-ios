@@ -126,6 +126,53 @@ import Testing
     #expect(clipped(0, 0) == true)
 }
 
+/// Where the decode flags a pixel clipped (the server's ingest's alpha: what it rebuilt), the merge takes it for
+/// saturated whatever its value, as the server's does (crates/merge: `clipped || v ≥ NEAR_WHITE`): the flag comes
+/// from the decode's alpha (`Photo.read`), a reduced pixel clipped where any of its own is, and a value the ingest
+/// rebuilt under near-white is not averaged in with the frames that measured it.
+@Test func whatTheDecodeFlaggedClippedMeasuredNothing() throws {
+    let (w, h) = (8, 6)
+    // A dark frame (scale 2) whose pixel (2, 2) was rebuilt at 0.7, under near-white; the truth there is 0.3 of it.
+    var flags = [Bool](repeating: false, count: w * h)
+    flags[2 * w + 2] = true
+    var rgb = [Float](repeating: 0.15, count: w * h * 3)
+    for c in 0..<3 { rgb[(2 * w + 2) * 3 + c] = 0.7 }
+    let photo = Photo(name: "dark", width: w, height: h, rgb: rgb, clipped: flags)
+    let picture = try photo.decoded(longEdge: 8)
+    #expect(picture.clipped != nil)
+    func sampled(_ f: HDR.Frame, _ x: Double, _ y: Double) -> Bool? {
+        f.picture.rgb.withUnsafeBufferPointer { p in
+            Half.values.withUnsafeBufferPointer { HDR.Sampler(f, rgb: p, values: $0).sample(x, y)?.clipped }
+        }
+    }
+    let dark = HDR.Frame(picture: picture, scale: 2, gain: 1e-4, read: 1e-7)
+    #expect(sampled(dark, 2, 2) == true, "0.7 is under 95 %, but rebuilt")
+    #expect(sampled(dark, 1.5, 1.5) == true, "a sample that touches a flagged pixel measured nothing")
+    #expect(sampled(dark, 4, 2) == false && sampled(dark, 2, 3.5) == false)
+    // Unflagged, the same values are a measurement.
+    #expect(sampled(HDR.Frame(picture: try Photo(name: "dark", width: w, height: h, rgb: rgb).decoded(longEdge: 8), scale: 2, gain: 1e-4, read: 1e-7), 2, 2) == false)
+    #expect(try Photo(name: "dark", width: w, height: h, rgb: rgb).decoded(longEdge: 8).clipped == nil, "no flag, no mask")
+    // Read at half its size, the 2 × 2 block the flagged pixel is in is clipped, the others not.
+    let half = try photo.decoded(longEdge: 4)
+    #expect(half.w == 4 && half.h == 3)
+    let reduced = HDR.Frame(picture: half, scale: 2, gain: 1e-4, read: 1e-7)
+    #expect(sampled(reduced, 1, 1) == true && sampled(reduced, 3, 1) == false && sampled(reduced, 3, 0) == false)
+
+    // Merged with a bright frame (scale 1) that measured 0.3 there: the merge is 0.3, not pulled toward 1.4.
+    let bright = HDR.Frame(picture: Decoded(w: w, h: h, rgb: [Float](repeating: 0.3, count: w * h * 3)), scale: 1, gain: 1e-4, read: 1e-7)
+    var acc = HDR.Accum(w: w, h: h)
+    acc.add(dark)
+    acc.add(bright)
+    let (out, fell) = acc.finish()
+    #expect(fell == 0)
+    #expect(abs(out[(2 * w + 2) * 3 + 1] - 0.3) < 1e-3, "the flagged pixel merged to \(out[(2 * w + 2) * 3 + 1])")
+    // Where only the flagged frame sees it, it is what the pixel falls back to, as any saturated sample: the four
+    // pixels whose bilinear taps reach it (the server tests all four taps too).
+    var alone = HDR.Accum(w: w, h: h)
+    alone.add(dark)
+    #expect(alone.finish().fell == 4)
+}
+
 /// A pixel every frame saturated at keeps the darkest frame's value, whichever order the frames come in; one the
 /// darkest frame doesn't see keeps the next darkest's (the server's keeps nothing there).
 @Test func whatNoFrameMeasuredFallsBackToTheDarkestFrame() {

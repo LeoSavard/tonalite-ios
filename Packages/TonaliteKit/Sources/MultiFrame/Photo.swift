@@ -51,21 +51,37 @@ public enum Half {
 }
 
 /// A photo decoded for a merge: red, green and blue a pixel as half floats' bits, row-major, as the decode gave
-/// them (six bytes a pixel, half of what floats take).
+/// them (six bytes a pixel, half of what floats take); and where the decode said it clipped.
 public struct Decoded: Sendable {
     public let w: Int
     public let h: Int
     public var rgb: [UInt16]
+    /// The decode's clip flags (the server's ingest's, its alpha: crates/merge's `Frame::clipped`), a bit a pixel,
+    /// each row starting on a byte (`clipStride` bytes a row); nil where the decode flagged none or has no flags
+    /// (Core Image's): saturation is then read off the values alone.
+    public var clipped: [UInt8]?
 
-    public init(w: Int, h: Int, rgb: [UInt16]) {
+    public init(w: Int, h: Int, rgb: [UInt16], clipped: [UInt8]? = nil) {
         precondition(rgb.count == w * h * 3, "three values a pixel")
-        (self.w, self.h, self.rgb) = (w, h, rgb)
+        precondition(clipped == nil || clipped!.count == h * Self.clipStride(w), "a bit a pixel")
+        (self.w, self.h, self.rgb, self.clipped) = (w, h, rgb, clipped)
     }
 
-    /// From floats, for tests and pictures made in memory.
-    public init(w: Int, h: Int, rgb: [Float]) {
-        self.init(w: w, h: h, rgb: rgb.map(Half.bits))
+    /// From floats, for tests and pictures made in memory; `clipped` a flag a pixel.
+    public init(w: Int, h: Int, rgb: [Float], clipped: [Bool]? = nil) {
+        var bits: [UInt8]?
+        if let clipped, clipped.contains(true) {
+            precondition(clipped.count == w * h, "a flag a pixel")
+            var b = [UInt8](repeating: 0, count: h * Self.clipStride(w))
+            for y in 0..<h { for x in 0..<w where clipped[y * w + x] { b[y * Self.clipStride(w) + (x >> 3)] |= 1 << UInt8(x & 7) } }
+            bits = b
+        }
+        self.init(w: w, h: h, rgb: rgb.map(Half.bits), clipped: bits)
     }
+
+    /// Bytes a row of `clipped` for pictures `w` wide.
+    @inline(__always)
+    static func clipStride(_ w: Int) -> Int { (w + 7) >> 3 }
 }
 
 /// A photo a merge may read, as often as it needs, and what its decoded values mean.
@@ -89,8 +105,8 @@ public struct Photo {
     /// Its size when read with `longEdge` on its long side at most.
     public var size: (_ longEdge: Int) throws -> (width: Int, height: Int)
     /// Reads it with `longEdge` on its long side at most (never enlarged): `begin` is told the size, then `band`
-    /// gets each band's first row, its rows, and its RGBA half floats (`width` × 8 bytes a row), top to bottom.
-    /// `ImageDecoder.decodeRows`, as a value.
+    /// gets each band's first row, its rows, and its RGBA half floats (`width` × 8 bytes a row), top to bottom; an
+    /// alpha under 1 says the pixel clipped (the server's ingest's flag). `ImageDecoder.decodeRows`, as a value.
     public var read: (_ longEdge: Int, _ begin: (_ width: Int, _ height: Int) -> Void,
                       _ band: (_ y: Int, _ rows: Int, _ rgbaHalf: UnsafeRawBufferPointer) -> Void) throws -> Void
 
@@ -102,11 +118,14 @@ public struct Photo {
         (self.clipSpace, self.linear, self.size, self.read) = (clipSpace, linear, size, read)
     }
 
-    /// A photo held in memory (`rgb`: three floats a pixel, as a decode would give them): for tests, and for
-    /// pictures made rather than read. Read smaller, it is averaged over whole blocks of pixels.
-    public init(name: String, width: Int, height: Int, rgb: [Float], light: Double? = nil, white: Float = 1,
+    /// A photo held in memory (`rgb`: three floats a pixel, as a decode would give them; `clipped`, a flag a pixel,
+    /// where the decode would say it clipped): for tests, and for pictures made rather than read. Read smaller, it
+    /// is averaged over whole blocks of pixels, a block clipped where any of its pixels is (the server's reduction
+    /// averages the clip coverage, and a share above 0 is clipped).
+    public init(name: String, width: Int, height: Int, rgb: [Float], clipped: [Bool]? = nil, light: Double? = nil, white: Float = 1,
                 nearWhite: Float = HDR.nearWhite, linear: Bool = true) {
         precondition(rgb.count == width * height * 3, "three values a pixel")
+        precondition(clipped == nil || clipped!.count == width * height, "a flag a pixel")
         func step(_ longEdge: Int) -> Int { max(1, Int((Double(max(width, height)) / Double(max(longEdge, 1))).rounded(.up))) }
         self.init(name: name, light: light, white: white, nearWhite: nearWhite, linear: linear, size: { longEdge in
             (max(1, width / step(longEdge)), max(1, height / step(longEdge)))
@@ -121,15 +140,18 @@ public struct Photo {
                 for r in 0..<n {
                     for x in 0..<w {
                         var sum: (Float, Float, Float) = (0, 0, 0)
+                        var clip = false
                         for yy in ((y + r) * f)..<min(height, (y + r + 1) * f) {
                             for xx in (x * f)..<min(width, (x + 1) * f) {
                                 let i = (yy * width + xx) * 3
                                 sum = (sum.0 + rgb[i], sum.1 + rgb[i + 1], sum.2 + rgb[i + 2])
+                                if clipped?[yy * width + xx] == true { clip = true }
                             }
                         }
                         let k = 1 / Float((min(height, (y + r + 1) * f) - (y + r) * f) * (min(width, (x + 1) * f) - x * f))
                         let o = (r * w + x) * 4
                         (rows[o], rows[o + 1], rows[o + 2]) = (Half.bits(sum.0 * k), Half.bits(sum.1 * k), Half.bits(sum.2 * k))
+                        rows[o + 3] = clip ? 0 : 0x3C00
                     }
                 }
                 rows.withUnsafeBytes { band(y, n, UnsafeRawBufferPointer(rebasing: $0[0..<(w * 8 * n)])) }
@@ -142,27 +164,36 @@ public struct Photo {
     var unit: Float { 1 / max(white, 1e-6) }
 
     /// The photo decoded, `longEdge` on its long side at most.
+    /// Its clip flags are the alpha's: a bit a pixel (an eighth of a byte beside its six), kept only where one is set.
     func decoded(longEdge: Int) throws -> Decoded {
         var rgb: [UInt16] = []
+        var clipped: [UInt8] = []
         var (w, h) = (0, 0)
         try read(longEdge, { width, height in
             (w, h) = (width, height)
             rgb = [UInt16](repeating: 0, count: width * height * 3)
+            clipped = [UInt8](repeating: 0, count: height * Decoded.clipStride(width))
         }) { y, rows, bytes in
             guard y >= 0, y + rows <= h, bytes.count >= rows * w * 8 else { return }
             let from = bytes.bindMemory(to: UInt16.self)
+            let stride = Decoded.clipStride(w)
             rgb.withUnsafeMutableBufferPointer { o in
-                Parallel.each(rows) { r in
-                    var i = r * w * 4, j = (y + r) * w * 3
-                    for _ in 0..<w {
-                        o[j] = from[i]; o[j + 1] = from[i + 1]; o[j + 2] = from[i + 2]
-                        i += 4; j += 3
+                clipped.withUnsafeMutableBufferPointer { flags in
+                    Parallel.each(rows) { r in
+                        var i = r * w * 4, j = (y + r) * w * 3
+                        let row = (y + r) * stride
+                        for x in 0..<w {
+                            o[j] = from[i]; o[j + 1] = from[i + 1]; o[j + 2] = from[i + 2]
+                            // An alpha from 0 to under 1 (a half's bits that are not negative order as its values).
+                            if from[i + 3] < 0x3C00 { flags[row + (x >> 3)] |= 1 << UInt8(x & 7) }
+                            i += 4; j += 3
+                        }
                     }
                 }
             }
         }
         guard w > 0, h > 0 else { throw MergeFailure.unreadable(name) }
-        return Decoded(w: w, h: h, rgb: rgb)
+        return Decoded(w: w, h: h, rgb: rgb, clipped: clipped.contains { $0 != 0 } ? clipped : nil)
     }
 
     /// The photo's proxy: decoded at `Proxy.edge`, with its log luminance, which the features are found on.

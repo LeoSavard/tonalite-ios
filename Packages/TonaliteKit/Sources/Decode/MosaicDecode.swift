@@ -27,13 +27,39 @@ public enum RawDecodeKind: String, Sendable, Equatable {
 }
 
 enum MosaicDecode {
-    /// A file's picture at full size, upright: camera-native linear RGB, alpha 1, half floats.
+    /// A file's picture at full size, upright: camera-native linear RGB, alpha 1, half floats; and where it clipped.
     struct Full {
         let key: String
         let halves: Data
         let width: Int
         let height: Int
         let camera: CameraColor
+        let clipped: ClipMask?
+    }
+
+    /// Where the ingest found a picture clipped: its alpha, the clip coverage (the server's `rcd_rb_green`: any of
+    /// the pixel's sensels at the clip level; reduced, the share of them), above 0. A bit a pixel, row-major,
+    /// upright as the picture; nil where nothing clipped. Kept beside the picture rather than in its alpha: Core
+    /// Image takes a bitmap's alpha for coverage and would divide the colour by it, and the editor's picture is
+    /// opaque. Only the merges read it (`ImageDecoder.decodeRows`), as the server's merge reads the alpha
+    /// (crates/devtools/src/merge.rs: `clipped`, `p[3] > 0`).
+    struct ClipMask: Sendable {
+        let width: Int
+        let height: Int
+        let bits: [UInt8]
+
+        func contains(x: Int, y: Int) -> Bool {
+            let p = y * width + x
+            return bits[p >> 3] & (1 << UInt8(p & 7)) != 0
+        }
+
+        /// From what `set` marks of `width × height` pixels, row-major; nil where it marks none.
+        static func make(width: Int, height: Int, _ mark: (_ set: (Int) -> Void) -> Void) -> ClipMask? {
+            var bits = [UInt8](repeating: 0, count: (width * height + 7) / 8)
+            var any = false
+            mark { p in bits[p >> 3] |= 1 << UInt8(p & 7); any = true }
+            return any ? ClipMask(width: width, height: height, bits: bits) : nil
+        }
     }
 
     /// The GPU's ingest and the last file's picture at full size, one decode at a time: a loupe asks for tiles of
@@ -67,7 +93,7 @@ enum MosaicDecode {
 
     /// The file's working image, reduced so that its long edge is at most `maxDimension` as the server reduces a
     /// proxy, with its size at full resolution and its as-shot white. Nil for a file this decode doesn't read.
-    static func load(_ url: URL, maxDimension: CGFloat) -> (image: CIImage, fullSize: CGSize, asShot: Chromaticity)? {
+    static func load(_ url: URL, maxDimension: CGFloat) -> (image: CIImage, fullSize: CGSize, asShot: Chromaticity, clipped: ClipMask?)? {
         guard let file = try? Data(contentsOf: url, options: .mappedIfSafe) else { return nil }
         RawCameras.learn(from: file, url: url)
         let cameras = RawCameras.library
@@ -85,18 +111,20 @@ enum MosaicDecode {
                      mosaic: () throws -> (RawMosaic, wb: [Float], clip: Float?, camera: CameraColor)) throws
         -> (image: CIImage, fullSize: CGSize, asShot: Chromaticity) {
         guard fits(sensels: sensels) else { throw Ingest.Failure("a mosaic of \(sensels) sensels is more than this device decodes") }
-        return try develop(key: "mosaic|" + key, maxDimension: maxDimension, mosaic)
+        let developed = try develop(key: "mosaic|" + key, maxDimension: maxDimension, mosaic)
+        return (developed.image, developed.fullSize, developed.asShot)
     }
 
-    /// The ingest on the GPU, then the picture upright at full size (kept for the loupe) or reduced to `maxDimension`.
+    /// The ingest on the GPU, then the picture upright at full size (kept for the loupe) or reduced to `maxDimension`,
+    /// with where it clipped (`ClipMask`).
     private static func develop(key: String, maxDimension: CGFloat,
                                 _ make: () throws -> (RawMosaic, wb: [Float], clip: Float?, camera: CameraColor)) throws
-        -> (image: CIImage, fullSize: CGSize, asShot: Chromaticity) {
+        -> (image: CIImage, fullSize: CGSize, asShot: Chromaticity, clipped: ClipMask?) {
         state.lock.lock()
         defer { state.lock.unlock() }
         if let kept = state.kept, kept.key == key, maxDimension >= CGFloat(max(kept.width, kept.height)) {
             return (ImageDecoder.working(kept.halves, width: kept.width, height: kept.height, camera: kept.camera, developed: false),
-                    CGSize(width: kept.width, height: kept.height), kept.camera.asShot)
+                    CGSize(width: kept.width, height: kept.height), kept.camera.asShot, kept.clipped)
         }
         let (developed, flip, camera): (MosaicIngest.Developed, Int, CameraColor) = try {
             // The samples are let go as soon as they are on the GPU: they are not held through the reduction.
@@ -111,43 +139,58 @@ enum MosaicDecode {
         let upright = Orientation.size(width: developed.width, height: developed.height, flip: flip)
         let fullSize = CGSize(width: upright.width, height: upright.height)
         if maxDimension >= CGFloat(max(developed.width, developed.height)) {
-            let halves = Self.upright(developed.halves(), width: developed.width, height: developed.height, flip: flip)
-            let full = Full(key: key, halves: halves, width: upright.width, height: upright.height, camera: camera)
+            let (halves, clipped) = Self.upright(developed.halves(), width: developed.width, height: developed.height, flip: flip)
+            let full = Full(key: key, halves: halves, width: upright.width, height: upright.height, camera: camera, clipped: clipped)
             state.kept = full
             return (ImageDecoder.working(halves, width: full.width, height: full.height, camera: camera, developed: false),
-                    fullSize, camera.asShot)
+                    fullSize, camera.asShot, clipped)
         }
         let proxy = developed.proxy(longEdge: Int(maxDimension)).oriented(flip)
         var halves = Data(count: proxy.data.count * 2)
-        halves.withUnsafeMutableBytes { bytes in
-            let out = bytes.bindMemory(to: UInt16.self)
-            proxy.data.withUnsafeBufferPointer { values in
-                // The values are half floats already (the reduction stores each step as one); alpha, the clipped
-                // fraction, is dropped: the picture is opaque (as ProxyDecode).
-                for i in 0..<values.count { out[i] = i % 4 == 3 ? 0x3C00 : Half.bits(values[i]) }
-            }
-        }
-        return (ImageDecoder.working(halves, width: proxy.width, height: proxy.height, camera: camera, developed: false),
-                fullSize, camera.asShot)
-    }
-
-    /// A picture's half floats turned upright (`Orientation`), alpha set to 1.
-    private static func upright(_ halves: [UInt16], width: Int, height: Int, flip: Int) -> Data {
-        let size = Orientation.size(width: width, height: height, flip: flip)
-        var out = Data(count: halves.count * 2)
-        out.withUnsafeMutableBytes { bytes in
-            let to = bytes.bindMemory(to: UInt16.self)
-            halves.withUnsafeBufferPointer { from in
-                for y in 0..<size.height {
-                    for x in 0..<size.width {
-                        let s = Orientation.source(x: x, y: y, width: width, height: height, flip: flip)
-                        let (i, o) = ((s.y * width + s.x) * 4, (y * size.width + x) * 4)
-                        to[o] = from[i]; to[o + 1] = from[i + 1]; to[o + 2] = from[i + 2]; to[o + 3] = 0x3C00
+        let clipped = ClipMask.make(width: proxy.width, height: proxy.height) { mark in
+            halves.withUnsafeMutableBytes { bytes in
+                let out = bytes.bindMemory(to: UInt16.self)
+                proxy.data.withUnsafeBufferPointer { values in
+                    // The values are half floats already (the reduction stores each step as one); alpha, the clipped
+                    // fraction, is set to 1: the picture is opaque (as ProxyDecode). Where it is above 0, the mask.
+                    for i in 0..<values.count {
+                        if i % 4 == 3 {
+                            out[i] = 0x3C00
+                            if values[i] > 0 { mark(i / 4) }
+                        } else {
+                            out[i] = Half.bits(values[i])
+                        }
                     }
                 }
             }
         }
-        return out
+        return (ImageDecoder.working(halves, width: proxy.width, height: proxy.height, camera: camera, developed: false),
+                fullSize, camera.asShot, clipped)
+    }
+
+    /// A picture's half floats turned upright (`Orientation`), alpha set to 1; and where its alpha, the clip
+    /// coverage, was above 0.
+    private static func upright(_ halves: [UInt16], width: Int, height: Int, flip: Int) -> (Data, ClipMask?) {
+        let size = Orientation.size(width: width, height: height, flip: flip)
+        var out = Data(count: halves.count * 2)
+        let clipped = ClipMask.make(width: size.width, height: size.height) { mark in
+            out.withUnsafeMutableBytes { bytes in
+                let to = bytes.bindMemory(to: UInt16.self)
+                halves.withUnsafeBufferPointer { from in
+                    for y in 0..<size.height {
+                        for x in 0..<size.width {
+                            let s = Orientation.source(x: x, y: y, width: width, height: height, flip: flip)
+                            let (i, o) = ((s.y * width + s.x) * 4, (y * size.width + x) * 4)
+                            to[o] = from[i]; to[o + 1] = from[i + 1]; to[o + 2] = from[i + 2]; to[o + 3] = 0x3C00
+                            // Above 0 and finite (a half's bits that are not negative order as its values).
+                            let a = from[i + 3]
+                            if a != 0, a < 0x7C00 { mark(y * size.width + x) }
+                        }
+                    }
+                }
+            }
+        }
+        return (out, clipped)
     }
 }
 
