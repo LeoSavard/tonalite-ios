@@ -485,6 +485,31 @@ private let serversEdit = """
     #expect(saved.recipe.masks.map(\.mask) == ["brush", "color"] && saved.recipe.masks[1].color?.within == nil)
 }
 
+/// What the phone's controls write is what the web's write: Colour stock's chips and The scene's light
+/// (FilmRendering.svelte's `choose`, `setLight`) and White balance's Profile (WhiteBalanceSection.svelte's
+/// `setProfile`), each changing its one field of the server's edit and nothing beside it.
+@Test func theControlsWriteWhatTheWebWrites() throws {
+    let web = try ServerEdit.decoded(Data(#"{"processVersion":12,"exposure":{"ev":0.3},"film":{"amount":80,"interlayer":45,"halation":12}}"#.utf8))
+    var r = web.recipe
+    r.film?.stock = "e100"
+    r.film?.light = "white-balance"
+    r.cameraProfile = EditRecipe.fileProfile
+    let chosen = ServerEdit(r, over: web)
+    #expect(chosen.tree["film"] == .object(["amount": .number(80), "interlayer": .number(45), "halation": .number(12),
+                                             "stock": .string("e100"), "light": .string("white-balance")]))
+    #expect(chosen.tree["cameraProfile"] == .string("file"))
+    #expect(chosen.tree["exposure"] == web.tree["exposure"])
+    // None, Daylight and Camera matrix: the fields left out again, the edit as the recipe alone writes it over the
+    // web's (the translation writes every field it renders; only these three are the controls').
+    r.film?.stock = ""
+    r.film?.light = "daylight"
+    r.cameraProfile = nil
+    let back = ServerEdit(r, over: chosen)
+    #expect(back.tree["film"] == web.tree["film"])
+    #expect(back.tree["cameraProfile"] == nil)
+    #expect(back.tree == ServerEdit(web.recipe, over: web).tree)
+}
+
 /// The camera profile goes both ways by its name (the server's `cameraProfile: "file"`), and holds the edit back
 /// only where the phone hasn't the photo's profile (`missing(cameraProfile:)`).
 @Test func theCameraProfileGoesBothWaysAndIsMissingWithoutTheProfile() throws {

@@ -183,6 +183,13 @@ enum BatchExport {
             }
         }
         let serverMasks = server
+        // A colour stock from the paired server, as the editor renders it. One that can't be had (no server paired,
+        // or the server couldn't send it) is left out and the film's per-channel curves render, as the server's own
+        // export does (its worker's `stocks::slide_for_edit`: "a stock the worker never got is left out, not an
+        // error") and as the editor's single export does (`EditorModel.slideStock(for:)`). The owner's call.
+        let slide: SlideStock? = if let id = recipe.film?.stock, !id.isEmpty, recipe.monochrome == nil {
+            try? await ColourStocks.shared.stock(id)
+        } else { nil }
         try await Task.detached(priority: .userInitiated) {
             // A layer on a model's mask needs the masks made from this photo, as the editor makes them: the iPhone's
             // own, or your server's for a version on them.
@@ -197,7 +204,7 @@ enum BatchExport {
             if depthLayer, let depth { models["depth"] = ModelMask(depth: depth) }
             try exporter.render(
                 source: source, recipe: recipe, settings: settings, to: destination, models: models, lut: lut, stock: stock,
-                depth: depth)
+                slide: slide, depth: depth)
         }.value
         return destination
     }

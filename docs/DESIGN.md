@@ -516,9 +516,17 @@ it the same way, for a photo on the server (2026-12-19):
   server's to rounding (docs/TESTING.md, "Against the server's own code").
 - **On the GPU** the pass is the first thing `develop_image` does (`profilePass` in Develop.metal), the tables one
   buffer of floats; held to the Swift reference by evidence (`develop.raw-camera-profile…`).
-- **Until the profile is read** an edit that asks for it is held back, as anything else the phone lacks: "The file's
-  camera profile: reading it from your server…", and after a failure why, with Try again. Edit without it takes the
-  choice out, as a new version.
+- **Until the profile is read** an edit that asks for it is held back, as anything else the phone lacks: at the
+  opening "The file's camera profile: reading it from your server…", and after a failure why, with Try again. Edit
+  without it takes the choice out, as a new version. Chosen (or undone to) while the photo is showing, the picture as
+  it was stays until the profile lands, with no panel: the web draws nothing new while an edit's needs aren't in hand
+  and shows its incomplete edit only for what is known missing (`editor.svelte.ts`'s `blocked`, `missingNeeds`).
+- **The choice** (2026-12-20; `CameraProfileRow.swift`): White balance's Profile, under its sliders, as the web's
+  radio (`WhiteBalanceSection.svelte`): Camera matrix, or "<name> (from the file)", shown where the meta names the
+  file's profile (`color.profile.name`, `ServerPhotoMeta.Info.fileProfile`) and the photo isn't a developed file. The
+  file's profile writes `cameraProfile: "file"`; the camera matrix leaves the field out, as the web does. The chosen
+  chip tapped again goes back to the camera matrix. A DNG opened on the phone that carries a profile (ImageIO's
+  `ProfileName`) has the row name it and say it renders for a photo on your server only.
 
 Where the phone differs from the server, each a small difference of the phone's own structure:
 
@@ -536,10 +544,6 @@ Where the phone differs from the server, each a small difference of the phone's 
   divides by zero.
 - **A hue that rounds to a whole turn** is taken as zero in both of the phone's implementations; the server's code
   takes it as the sixth sector with no fraction, which turns a saturated red magenta at a pixel (docs/PEER.md, P-20).
-
-Not built: the White balance section's choice between the file's profile and the camera matrix (the web's radio,
-`WhiteBalanceSection.svelte`): the phone renders the choice an edit carries and writes it back unchanged, but has no
-control to make it.
 
 ## Colour film stocks
 
@@ -567,16 +571,29 @@ neutral rendering of a RAW in colour on the server (its DESIGN.md §7, "Colour f
   Black and white and a developed file take its place, as on the server.
 - **On the GPU** the stage is in `develop_image` (`slideColour` in Develop.metal), the two tables buffers 9 and 10;
   held to the Swift reference by evidence (`develop.raw-slide`, `…-hdr-slide-tungsten`, `…-slide-white-balance`).
-- **Until the stock is read** an edit that names it is held back, as the camera profile is: "The film stock “id”:
-  reading it from your server…", and after a failure why, with Try again; Edit without it takes the stock out (the
-  film stays, its per-channel curves). A server that answers no `slide` (it lacks the standards) renders the film's
-  per-channel curves, and so does the phone.
+- **Until the stock is read** an edit that names it is held back, as the camera profile is: at the opening "The film
+  stock “id”: reading it from your server…", and after a failure why, with Try again; Edit without it takes the stock
+  out (the film stays, its per-channel curves). Chosen while the photo is showing, the picture as it was stays until
+  the stock lands, with no panel, as the web does. A server that answers no `slide` (it lacks the standards) renders
+  the film's per-channel curves, and so does the phone.
+- **The choice** (2026-12-20; `ColourStockSection.swift`, `ColourStocks.swift`, the web's `FilmRendering.svelte` and
+  `stocks.ts`): in Colour film look, the Colour stock chips: None and the paired server's colour stocks
+  (`GET …/library/stocks`, its black-and-white ones left out); the chosen stock's maker and datasheet; Export the file
+  (`…/stocks/{id}/file`, to the share sheet); How to make one; Amount; with a stock, The scene's light (`film.light`,
+  daylight left out of the edit), else Interlayer and Halation. The chosen stock or light tapped again goes back to
+  None or Daylight, beside the web's None chip. Warnings as the web's: a stock named while no server is paired, one the
+  server can't profile, one not on the server. Import a stock file… and Remove from this install are the browser's
+  alone: the server has no device route for them yet (docs/PEER.md, P-25).
+- **Any RAW, any export.** The stock's two tables are the same for every photo, so a RAW opened on the phone renders
+  through a stock as a server photo does, so long as a server is paired to send them; they are kept by server and id
+  (the two last used). Save to Photos, Export and batch export take the stock (`Exporter`'s `slide:`). A stock that
+  can't be had is left out of an export and the film's per-channel curves render, as the server's own export leaves
+  out a stock its worker never got; on the screen the edit is held back instead.
 
 Where the phone differs from the server: nowhere in the step itself, to 0.00003 ΔE2000 against the shader written out on the CPU and 0.065 against the server's own pass on a GPU, which is its half-precision output's rounding (docs/TESTING.md). It has been
 held only to stocks of formulas profiled through the server's stand-in standards (`slide::stand_in_standards`): the
-owner's server had no colour stock on 2026-12-19. A file opened on the phone has no stock to name (no section offers
-one), and a server photo's export is the server's, so the phone's exporter doesn't take the stock. The profile is
-downloaded each time a photo naming the stock is opened (no cache yet).
+owner's server had no colour stock on 2026-12-19, nor on 2026-12-20. The profile is kept with its ETag and asked again
+with `If-None-Match` (`ProfileCache`; the server's S-21).
 
 ## Open questions for the owner
 

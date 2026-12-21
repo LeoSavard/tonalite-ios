@@ -11,6 +11,7 @@ import Develop
 import Export
 import Foundation
 import History
+import ImageIO
 import Library
 import Match
 import Metal
@@ -1078,18 +1079,31 @@ final class EditorModel {
             case .failed(_, let why): slideFailure = why
             default: break
             }
+            // Being read while the photo is already shown: the picture as it was stays, without the panel (the
+            // web's IncompleteEdit shows what is missing, not what is on its way); at the opening it says so.
+            let reading = lastComplete != nil
             out += tree.missing(
                 raw: !isDeveloped, stocks: tree.stock.map { [$0] }, depth: hasDepth, masks: loaded, lenses: lenses,
                 cameraProfile: fileProfile == .known, slides: slides
-            ).map { label in
-                if label == ServerEdit.cameraProfileLabel, tree.asksFileProfile { return Need.profile(failure) }
+            ).compactMap { label -> Need? in
+                if label == ServerEdit.cameraProfileLabel, tree.asksFileProfile {
+                    return reading && fileProfile == .asking ? nil : Need.profile(failure)
+                }
                 if label == ServerEdit.filmStockLabel, let id = tree.colourStockID {
+                    if reading, filmStock == .asking(id) { return nil }
                     return Need.slide(id: id, failure: slideFailure)
                 }
                 return Need.server(label)
             }
             // What the server says the edit uses that this phone doesn't know (an older phone than the server).
             out += (serverRender?.unknownNeeds ?? []).map(Need.server)
+        }
+        // A RAW opened on the phone whose film names a colour stock: the picture as it was stays while the stock is on
+        // its way (`showRecipes`), and the edit is held back once the server couldn't send it (the web's `isMissing`),
+        // or no server is paired to.
+        if serverPhoto == nil, info?.isRAW == true, recipe.monochrome == nil, let id = recipe.film?.stock, !id.isEmpty,
+           case .failed(id, let why) = filmStock {
+            out.append(.slide(id: id, failure: why))
         }
         if let l = recipe.lut, LutLibrary.shared.isMissing(l.id) { out.append(.lut(id: l.id, name: l.name)) }
         if let id = recipe.monochrome?.stock, StockShelf.shared.isMissing(id) { out.append(.stock(id: id)) }
@@ -1103,6 +1117,8 @@ final class EditorModel {
         if needs.contains(where: { if case .lut = $0 { true } else { false } }) { recipe.lut = nil }
         // Without its stock, black and white goes back to the class the film type section offers first.
         if needs.contains(where: { if case .stock = $0 { true } else { false } }) { recipe.monochrome?.film = "panchromatic" }
+        // A photo of the phone's own: without its colour stock the film goes back to its per-channel curves.
+        if serverPhoto == nil, needs.contains(where: { if case .slide = $0 { true } else { false } }) { recipe.film?.stock = "" }
         let labels = Set(needs.compactMap { need -> String? in
             switch need {
             case .server(let l): l
@@ -1153,6 +1169,15 @@ final class EditorModel {
     func stockModel(for recipe: EditRecipe) async -> StockModel? {
         guard let id = recipe.monochrome?.stock else { return nil }
         return await StockShelf.shared.model(id)
+    }
+
+    /// The colour stock `recipe`'s film names, as the screen renders it, for an export: the renderer's, or asked of
+    /// the server when it is still on its way; nil when it names none or the server can't send it (the screen then
+    /// shows the edit held back, or without it once Edit without it was chosen).
+    func slideStock(for recipe: EditRecipe) async -> SlideStock? {
+        guard let id = recipe.film?.stock, !id.isEmpty, recipe.monochrome == nil else { return nil }
+        if let s = renderer?.slideStock, s.id == id { return s }
+        return try? await ColourStocks.shared.stock(id)
     }
 
     /// The table of the LUT `recipe` names, for an export; nil when there is none or this iPhone hasn't its file.
@@ -1652,7 +1677,12 @@ final class EditorModel {
     /// What the renderers show: a version held in History, the compared one while the photo is held, else the edit;
     /// and the split.
     private func showRecipes() {
-        let shown = comparing.flatMap { history?.node($0)?.recipe } ?? (holding ? comparedRecipe : recipe)
+        var shown = comparing.flatMap { history?.node($0)?.recipe } ?? (holding ? comparedRecipe : recipe)
+        // Waiting for what the edit needs from the server (a colour stock or the file's camera profile, just chosen
+        // or undone to): the picture as it was stays until it lands, as the web draws nothing new while an edit's
+        // needs aren't in hand (editor.svelte.ts's `blocked`); at the opening there is no picture yet, and the
+        // incomplete edit says what is being read.
+        if waits(for: shown), let last = lastComplete { shown = last } else if !waits(for: shown) { lastComplete = shown }
         renderer?.recipe = shown
         renderer?.geometry = displayedGeometry(shown)
         loupeRenderer?.recipe = shown
@@ -1663,6 +1693,15 @@ final class EditorModel {
         let mask = masking && maskShown && comparing == nil && !holding ? maskSelected : nil
         renderer?.shownMask = mask
         loupeRenderer?.shownMask = mask
+    }
+
+    /// The last recipe shown with all it needs in hand: what stays on screen while a new need is read.
+    private var lastComplete: EditRecipe?
+
+    /// Whether `r` needs something from the server that is being read: its colour stock, or its file's camera profile.
+    private func waits(for r: EditRecipe) -> Bool {
+        if let id = r.film?.stock, !id.isEmpty, r.monochrome == nil, filmStock == .asking(id) { return true }
+        return r.cameraProfile == EditRecipe.fileProfile && serverPhoto != nil && fileProfile == .asking
     }
 
     /// The camera's own rendering beside the edit, at its zoom: a RAW's embedded JPEG, or Apple's rendering.
@@ -2126,7 +2165,24 @@ final class EditorModel {
             isRAW: decoded.isRAW, pixelWidth: Int(decoded.fullSize.width),
             pixelHeight: Int(decoded.fullSize.height),
             aspect: Double(decoded.texture.width) / Double(max(decoded.texture.height, 1)))
+        // A RAW of the phone's own: the name of the camera profile its file carries, said in White balance, and the
+        // colour stock its film names, asked of the paired server (a server photo's come with its meta and `take`).
+        if serverPhoto == nil {
+            fileProfileName = decoded.isRAW ? source.flatMap(Self.dngProfileName) : nil
+            if decoded.isRAW, recipe.film?.stock.isEmpty == false { askFilmStock() }
+        }
         phase = .showing
+    }
+
+    /// The `ProfileName` of the camera profile a DNG carries (DNG 1.7, tag 50936), as ImageIO reads it; nil for any
+    /// other file, or a DNG without one.
+    nonisolated static func dngProfileName(_ url: URL) -> String? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let all = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any],
+              let dng = all[kCGImagePropertyDNGDictionary as String] as? [String: Any],
+              let name = dng[kCGImagePropertyDNGProfileName as String] as? String, !name.isEmpty
+        else { return nil }
+        return name
     }
 
     // MARK: A photo on the server (library mode)
@@ -2245,6 +2301,7 @@ final class EditorModel {
                 // A RAW's camera, for the camera profile its file may carry: asked once the server has said what
                 // the edit needs (`take`).
                 serverCamera = developed ? nil : camera
+                fileProfileName = developed ? nil : m.info.fileProfile
                 take(await render, key: key)
             } catch is CancellationError {
             } catch {
@@ -2307,7 +2364,22 @@ final class EditorModel {
         case notAsked, asking, known
         case failed(String)
     }
-    private(set) var fileProfile = FileProfile.notAsked
+    private(set) var fileProfile = FileProfile.notAsked { didSet { if fileProfile != oldValue { showRecipes() } } }
+    /// The name of the camera profile the open RAW's file carries, if it carries one (the web's `fileProfile`,
+    /// `meta.info.color.profile.name`): for a photo on the server, the server's; for a DNG opened on the phone,
+    /// ImageIO's, which White balance names but can't render (`canChooseCameraProfile`).
+    private(set) var fileProfileName: String?
+    /// Whether White balance's Profile can be chosen: a RAW on the server whose file carries a profile. The phone's
+    /// own RAW is decoded by Core Image, which gives neither the camera's own RGB the profile is read over nor the
+    /// profile's tables in a form the decode can take (docs/DESIGN.md, "The camera profile").
+    var canChooseCameraProfile: Bool { serverPhoto != nil && serverCamera != nil && fileProfileName != nil }
+
+    /// White balance's Profile (the web's `setProfile`, WhiteBalanceSection.svelte): the file's own profile, or the
+    /// camera matrix, which is no field at all in the edit.
+    func setCameraProfile(fromFile: Bool) {
+        recipe.cameraProfile = fromFile ? EditRecipe.fileProfile : nil
+        commit()
+    }
     /// The open server photo's camera, when it is a RAW: what its file's profile is rendered over.
     private var serverCamera: CameraColor?
 
@@ -2350,39 +2422,61 @@ final class EditorModel {
         case known(String)
         case failed(String, String)
     }
-    private(set) var filmStock = FilmStock.notAsked
+    private(set) var filmStock = FilmStock.notAsked { didSet { if filmStock != oldValue { showRecipes() } } }
 
     /// Asks the server for the colour stock the edit's film names, by the routes its render answer named or by the
     /// stock's id, and hands it to the renderers (`SlideStock`). Asked by itself where the edit names one; again after
-    /// a failure ("Try again").
+    /// a failure ("Try again"). Any photo: a colour stock renders on a RAW opened on the phone as on one of the
+    /// server's, from the same model and profile (`ColourStocks`), so long as a server is paired to send them.
     func askFilmStock(route: String? = nil, profile: String? = nil, id: String? = nil) {
-        guard let photo = serverPhoto, let id = id ?? recipe.film?.stock, !id.isEmpty else { return }
+        guard let key = photoKey, let id = id ?? recipe.film?.stock, !id.isEmpty else { return }
         switch filmStock {
         case .asking(id), .known(id): return
         default: break
         }
-        guard let (server, token) = YourServer.shared.credentials else {
-            filmStock = .failed(id, "This iPhone is no longer paired with the server.")
+        guard YourServer.shared.credentials != nil else {
+            filmStock = .failed(id, serverPhoto != nil
+                ? "This iPhone is no longer paired with the server." : ColourStockError.notPaired.description)
             return
         }
         filmStock = .asking(id)
-        let (key, client) = (photo.key, client)
         Task {
             do {
-                let stock = if let route {
-                    try await client.filmStock(server: server, token: token, route: route, profile: profile)
-                } else {
-                    try await client.filmStock(server: server, token: token, id: id)
-                }
-                guard serverPhoto?.key == key, filmStock == .asking(id) else { return }
+                let stock = try await ColourStocks.shared.stock(id, route: route, profile: profile)
+                guard photoKey == key, filmStock == .asking(id) else { return }
                 renderer?.slideStock = stock
                 loupeRenderer?.slideStock = stock
                 filmStock = .known(id)
+                if loupeOn { refreshLoupe() }
             } catch {
-                guard serverPhoto?.key == key, filmStock == .asking(id) else { return }
-                filmStock = .failed(id, (error as? ServerError)?.description ?? error.localizedDescription)
+                guard photoKey == key, filmStock == .asking(id) else { return }
+                let why = (error as? ServerError)?.description ?? (error as? ColourStockError)?.description
+                    ?? error.localizedDescription
+                filmStock = .failed(id, why)
             }
         }
+    }
+
+    /// The colour stock the film names was asked of the server, which answered that it can't profile it (it lacks
+    /// the two standards; the web's `isUnmeasured`): rendered with the film's per-channel curves meanwhile.
+    var colourStockUnmeasured: Bool {
+        guard let id = recipe.film?.stock, !id.isEmpty, filmStock == .known(id) else { return false }
+        return renderer?.slideStock?.id != id
+    }
+
+    /// The colour stock the film renders through (the web's `choose`, FilmRendering.svelte), or none for the
+    /// per-channel curves.
+    func setColourStock(_ id: String?) {
+        guard recipe.film != nil else { return }
+        recipe.film?.stock = id ?? ""
+        commit()
+    }
+
+    /// The scene's light for a colour stock (the web's `setLight`); daylight, the default, is left out of the edit.
+    func setFilmLight(_ id: String) {
+        guard recipe.film != nil else { return }
+        recipe.film?.light = id
+        commit()
     }
 
     /// The edit as it is now, saved into the photo's history on the server: a checkpoint folds into the one before
@@ -2473,6 +2567,7 @@ final class EditorModel {
         Task {
             do {
                 let stock = await stockModel(for: recipe)
+                let slide = await slideStock(for: recipe)
                 if recipe.isDefault {
                     // Nothing to keep: the original is the edit.
                     try await PhotoLibrary.revert(localIdentifier: photoID)
@@ -2483,6 +2578,7 @@ final class EditorModel {
                         try await Task.detached(priority: .userInitiated) {
                             try exporter.renderHEIC(
                                 source: source, recipe: recipe, to: destination, models: models, lut: lut, stock: stock,
+                                slide: slide,
                                 depth: depth?.map, airlight: depth?.airlight)
                         }.value
                     }
@@ -2592,10 +2688,11 @@ final class EditorModel {
         let lut = lookTable(for: recipe)
         let depth = depthForExport(recipe)
         let stock = await stockModel(for: recipe)
+        let slide = await slideStock(for: recipe)
         try await Task.detached(priority: .userInitiated) {
             try exporter.render(
                 source: source, recipe: recipe, settings: settings, to: destination, models: models, lut: lut, stock: stock,
-                depth: depth?.map, airlight: depth?.airlight)
+                slide: slide, depth: depth?.map, airlight: depth?.airlight)
         }.value
         if edit?.history.headNode.recipe == recipe {
             edit?.history.markExported()
@@ -2648,10 +2745,12 @@ final class EditorModel {
         saveNow()
         serverRender = nil
         serverCamera = nil
+        fileProfileName = nil
         fileProfile = .notAsked
         renderer?.cameraProfile = nil
         loupeRenderer?.cameraProfile = nil
         filmStock = .notAsked
+        lastComplete = nil
         renderer?.slideStock = nil
         loupeRenderer?.slideStock = nil
         edit = nil

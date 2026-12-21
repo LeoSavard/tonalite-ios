@@ -46,6 +46,19 @@ final class StandInServer: @unchecked Sendable {
     /// which answer its model (`slide`) and profile. `slideFailures`: how many askings of the stock fail first.
     var slides = false
     var slideFailures = 0
+    /// The two choices made on the phone (White balance's Profile, Colour film look's stock): the NEF is a RAW whose
+    /// file carries a camera profile (its meta names it) and whose edit has colour film with neither a stock nor the
+    /// file's profile; the server lists its stocks (`…/stocks`), and answers the stock's and the profile's routes.
+    var choices = false
+    private var profilesOn: Bool { profiles || choices }
+    private var slidesOn: Bool { slides || choices }
+    /// The stocks as `…/stocks` lists them: a black-and-white one, which the colour section leaves out, and the slide.
+    nonisolated(unsafe) static let stockList: [[String: Any]] = [
+        ["id": "stand-in-mono", "name": "Stand-in mono", "maker": "Stand-in", "kind": "black-and-white",
+         "sheet": ["title": "none", "date": "2026-12"]],
+        ["id": slideID, "name": "Stand-in slide", "maker": "Stand-in", "kind": "colour",
+         "sheet": ["title": "Stand-in datasheet", "publication": "S-1", "date": "2026-12"]],
+    ]
     static let slideID = "stand-in-slide"
     /// The stand-in stock as `…/stocks/{id}` answers (`slide::SlideModel` as its `slide`): a Gaussian sensitivity per
     /// layer, ISO 100, a response table 9 on a side.
@@ -275,13 +288,15 @@ final class StandInServer: @unchecked Sendable {
             let keys = Set(body["keys"] as? [String] ?? [])
             recent.removeAll { keys.contains($0.key) }
             return json(200, recent.map { ["assetKey": $0.key, "fileName": $0.name, "openedAt": "2026-12-15T12:00:00Z"] })
-        case ("GET", "/api/device/library/stocks/\(Self.slideID)") where slides:
+        case ("GET", "/api/device/library/stocks") where slidesOn:
+            return json(200, Self.stockList)
+        case ("GET", "/api/device/library/stocks/\(Self.slideID)") where slidesOn:
             if slideFailures > 0 {
                 slideFailures -= 1
                 return text(500, "The stock couldn't be read.")
             }
             return json(200, Self.slideStock)
-        case ("GET", "/api/device/library/stocks/\(Self.slideID)/profile") where slides:
+        case ("GET", "/api/device/library/stocks/\(Self.slideID)/profile") where slidesOn:
             return response(200, Self.slideProfile, type: "application/octet-stream")
         case ("GET", let p) where renders && p == "/api/device/library/luts/\(Self.lutID)/file":
             return response(200, Self.lutFile, type: "text/plain")
@@ -312,9 +327,14 @@ final class StandInServer: @unchecked Sendable {
                 "sourceKind": "developed", "sourceSpace": "srgb",
             ]
             // With a camera profile, the NEF is the RAW it is named for.
-            if profiles || slides, key == Self.key(for: "DSC_0096.NEF") {
+            if profilesOn || slidesOn, key == Self.key(for: "DSC_0096.NEF") {
                 info["sourceKind"] = "raw"
                 info["sourceSpace"] = nil
+                // The profile its file carries, by name (`color.profile`, `dcp::Profile`), as White balance shows it.
+                if profilesOn, var color = info["color"] as? [String: Any] {
+                    color["profile"] = Self.cameraProfile
+                    info["color"] = color
+                }
             }
             return json(200, ["assetKey": key, "fileName": name, "processVersion": 12, "info": info])
         case ("GET", "proxy"):
@@ -339,10 +359,10 @@ final class StandInServer: @unchecked Sendable {
                 needs = [["kind": "module", "name": "luts"], ["kind": "lut", "id": id, "name": l["name"] ?? ""]]
             }
             let profile: Any = key == Self.key(for: "DSC_0096.NEF") ? Self.nefLens : NSNull()
-            let camera: Any = profiles && edit["cameraProfile"] as? String == "file"
+            let camera: Any = profilesOn && edit["cameraProfile"] as? String == "file"
                 ? ["id": "file", "name": "Stand-in", "route": "/api/device/library/assets/\(key)/camera-profile"] : NSNull()
             var film: Any = NSNull()
-            if slides, let id = (edit["film"] as? [String: Any])?["stock"] as? String, !id.isEmpty {
+            if slidesOn, let id = (edit["film"] as? [String: Any])?["stock"] as? String, !id.isEmpty {
                 let at = "/api/device/library/stocks/\(id)"
                 film = ["id": id, "route": at, "file": at + "/file", "profile": at + "/profile"]
                 needs += [["kind": "module", "name": "film"], ["kind": "stock", "id": id]]
@@ -350,7 +370,7 @@ final class StandInServer: @unchecked Sendable {
             return json(200, ["assetKey": key, "etag": "e", "needs": needs, "lens": lens == nil ? NSNull() : profile,
                               "lensProfile": profile, "cameraProfile": camera, "filmStock": film, "lut": lut,
                               "monochromeStock": NSNull()])
-        case ("GET", "camera-profile") where profiles && key == Self.key(for: "DSC_0096.NEF"):
+        case ("GET", "camera-profile") where profilesOn && key == Self.key(for: "DSC_0096.NEF"):
             if profileFailures > 0 {
                 profileFailures -= 1
                 return text(500, "The profile couldn't be read.")
@@ -468,7 +488,8 @@ final class StandInServer: @unchecked Sendable {
                                       "lateralCa": 100, "vignetting": 100]]
                         .merging(renders ? ["lut": ["id": Self.lutID, "name": "Stand-in look", "amount": 80, "space": "srgb"]] : [:]) { a, _ in a }
                         .merging(profiles ? ["cameraProfile": "file"] : [:]) { a, _ in a }
-                        .merging(slides ? ["film": ["amount": 100, "interlayer": 45, "stock": Self.slideID]] : [:]) { a, _ in a },
+                        .merging(slides ? ["film": ["amount": 100, "interlayer": 45, "stock": Self.slideID]] : [:]) { a, _ in a }
+                        .merging(choices ? ["film": ["amount": 100, "interlayer": 45]] : [:]) { a, _ in a },
                 ])
                 heads[key] = "nef0lensfun0"
             }

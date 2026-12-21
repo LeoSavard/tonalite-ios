@@ -5,6 +5,7 @@
 // on a NEF whose edit had the server's lensfun correction: "Edit without it" didn't take the panel away, and each
 // change of tab after an edit said "Merged with a save made elsewhere".
 
+import UIKit
 import XCTest
 
 final class ServerPhotoCrawl: XCTestCase {
@@ -242,6 +243,200 @@ final class ServerPhotoCrawl: XCTestCase {
         XCTAssertTrue(server.requests.contains { $0.hasSuffix("/stocks/\(StandInServer.slideID)/profile") }, "the profile wasn't fetched")
         let film = server.headEdit(StandInServer.keyOf("DSC_0096.NEF"))["film"] as? [String: Any]
         XCTAssertEqual(film?["stock"] as? String, StandInServer.slideID, "the stock was taken out of the edit")
+    }
+
+    /// White balance's Profile (WhiteBalanceSection.svelte's radiogroup): the NEF's file carries a camera profile, so
+    /// White balance offers it beside the camera matrix. Chosen, the edit saved on the server renders with it
+    /// (`cameraProfile: "file"`), the phone reads it from the server and shows the photo with it, with no incomplete
+    /// edit in between; tapped again it goes back to the camera matrix, left out of the edit as the web leaves it.
+    @MainActor
+    func testChoosingTheFilesCameraProfile() async throws {
+        let server = StandInServer()
+        server.renders = true
+        server.choices = true
+        let app = try await openNef(on: server)
+        defer { server.stop() }
+        defer { unpair(app) }
+        let key = StandInServer.keyOf("DSC_0096.NEF")
+        let colour = app.buttons["group.colour"]
+        XCTAssertTrue(app.reachGroup(colour), "Colour could not be scrolled into the strip")
+        colour.tap()
+        let tab = app.buttons["tab.whiteBalance"]
+        if tab.waitForExistence(timeout: 5) { tab.tap() }
+        let file = app.buttons["profile.file"], matrix = app.buttons["profile.matrix"]
+        XCTAssertTrue(file.waitForExistence(timeout: 10), "White balance offers no camera profile for a file that carries one")
+        XCTAssertEqual(file.label, "Stand-in (from the file)")
+        XCTAssertTrue(matrix.isSelected, "the camera matrix isn't chosen for an edit without a profile")
+        let before = photoColour()
+        file.tap()
+        try await until { server.headEdit(key)["cameraProfile"] as? String == "file" } watching: {
+            XCTAssertFalse(app.buttons["incomplete.without"].exists, "choosing the profile showed the incomplete edit")
+        }
+        XCTAssertEqual(server.headEdit(key)["cameraProfile"] as? String, "file", "the saved edit doesn't render with the file's profile")
+        try await until { server.requests.contains { $0.hasSuffix("/camera-profile") } } watching: {
+            XCTAssertFalse(app.buttons["incomplete.without"].exists, "reading the profile showed the incomplete edit")
+        }
+        XCTAssertTrue(server.requests.contains { $0.hasSuffix("/camera-profile") }, "the profile wasn't read from the server")
+        try await Task.sleep(for: .seconds(3))
+        XCTAssertFalse(app.buttons["incomplete.without"].exists, "the edit is held back although the phone has the profile")
+        XCTAssertTrue(file.isSelected, "the file's profile isn't shown chosen")
+        shot("The file's camera profile chosen")
+        let with = photoColour()
+        XCTAssertGreaterThan(distance(before, with), 3, "the photo looks the same with the file's profile: \(before) → \(with)")
+        // A second tap: back to the camera matrix, no field in the edit.
+        file.tap()
+        try await until { server.headEdit(key)["cameraProfile"] == nil }
+        XCTAssertNil(server.headEdit(key)["cameraProfile"], "the camera matrix left the profile in the edit")
+        XCTAssertTrue(matrix.isSelected, "a second tap didn't go back to the camera matrix")
+        try await Task.sleep(for: .seconds(2))
+        let back = photoColour()
+        XCTAssertLessThan(distance(before, back), 1.5, "the camera matrix doesn't look as before: \(before) → \(back)")
+        let film = server.headEdit(key)["film"] as? [String: Any]
+        XCTAssertEqual(film?["amount"] as? Double, 100, "the profile's choice changed the film")
+    }
+
+    /// Colour film look's stock (FilmRendering.svelte): the server's colour stocks offered as chips beside None, the
+    /// black-and-white ones left out. One chosen, the edit saved on the server names it (`film.stock`), its model and
+    /// profile are read from the server and the photo shown through it, with no incomplete edit in between; the
+    /// scene's light is offered and written (`film.light`, daylight left out); None takes the stock out again.
+    @MainActor
+    func testChoosingAColourStock() async throws {
+        let server = StandInServer()
+        server.renders = true
+        server.choices = true
+        let app = try await openNef(on: server)
+        defer { server.stop() }
+        defer { unpair(app) }
+        let key = StandInServer.keyOf("DSC_0096.NEF")
+        let effects = app.buttons["group.effects"]
+        XCTAssertTrue(app.reachGroup(effects), "Effects could not be scrolled into the strip")
+        effects.tap()
+        let tab = app.buttons["tab.film"]
+        if tab.waitForExistence(timeout: 5), !tab.isSelected { tab.tap() }
+        let look = app.buttons["look.film"]
+        XCTAssertTrue(look.waitForExistence(timeout: 5), "no Colour film")
+        XCTAssertTrue(look.isSelected, "the edit's colour film isn't the look shown")
+        let none = app.buttons["colourStock.none"], slide = app.buttons["colourStock.\(StandInServer.slideID)"]
+        XCTAssertTrue(slide.waitForExistence(timeout: 15), "the server's colour stock isn't offered")
+        XCTAssertTrue(none.isSelected, "None isn't chosen for film without a stock")
+        XCTAssertFalse(app.buttons["colourStock.stand-in-mono"].exists, "a black-and-white stock is offered as a colour one")
+        XCTAssertTrue(server.requests.contains("GET /api/device/library/stocks"), "the stocks weren't listed")
+        let before = photoColour()
+        slide.tap()
+        try await until { (server.headEdit(key)["film"] as? [String: Any])?["stock"] as? String == StandInServer.slideID } watching: {
+            XCTAssertFalse(app.buttons["incomplete.without"].exists, "choosing the stock showed the incomplete edit")
+        }
+        var film = server.headEdit(key)["film"] as? [String: Any]
+        XCTAssertEqual(film?["stock"] as? String, StandInServer.slideID, "the saved edit doesn't name the stock")
+        XCTAssertEqual(film?["interlayer"] as? Double, 45, "the stock's choice changed the rest of the film")
+        try await until { server.requests.contains { $0.hasSuffix("/stocks/\(StandInServer.slideID)/profile") } } watching: {
+            XCTAssertFalse(app.buttons["incomplete.without"].exists, "reading the stock showed the incomplete edit")
+        }
+        XCTAssertTrue(server.requests.contains { $0.hasSuffix("/stocks/\(StandInServer.slideID)/profile") }, "the stock's profile wasn't read")
+        try await Task.sleep(for: .seconds(3))
+        XCTAssertFalse(app.buttons["incomplete.without"].exists, "the edit is held back although the phone has the stock")
+        XCTAssertTrue(slide.isSelected, "the stock isn't shown chosen")
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Stand-in, from Stand-in datasheet (S-1), 2026-12'")).firstMatch.exists,
+                      "the stock's maker and datasheet aren't named")
+        shot("A colour stock chosen")
+        let through = photoColour()
+        XCTAssertGreaterThan(distance(before, through), 3, "the photo looks the same through the stock: \(before) → \(through)")
+        // The scene's light: Tungsten written, a second tap back to Daylight, which the edit leaves out.
+        let tungsten = app.buttons["colourStock.light.tungsten"]
+        for _ in 0..<3 where !tungsten.isHittable { app.swipeUp() }
+        XCTAssertTrue(tungsten.waitForExistence(timeout: 5), "no scene's light with a stock")
+        tungsten.tap()
+        try await until { (server.headEdit(key)["film"] as? [String: Any])?["light"] as? String == "tungsten" }
+        film = server.headEdit(key)["film"] as? [String: Any]
+        XCTAssertEqual(film?["light"] as? String, "tungsten", "the scene's light wasn't written")
+        shot("A colour stock under tungsten")
+        let tungstenColour = photoColour()
+        XCTAssertGreaterThan(distance(through, tungstenColour), 1, "tungsten didn't change the slide: \(through) → \(tungstenColour)")
+        tungsten.tap()
+        try await until { (server.headEdit(key)["film"] as? [String: Any])?["light"] == nil }
+        XCTAssertNil((server.headEdit(key)["film"] as? [String: Any])?["light"], "Daylight wasn't left out of the edit")
+        XCTAssertTrue(app.buttons["colourStock.light.daylight"].isSelected, "a second tap didn't go back to Daylight")
+        // None: the stock out of the edit, the film's sliders back.
+        for _ in 0..<3 where !none.isHittable { app.swipeDown() }
+        none.tap()
+        try await until { (server.headEdit(key)["film"] as? [String: Any])?["stock"] == nil }
+        film = server.headEdit(key)["film"] as? [String: Any]
+        XCTAssertNil(film?["stock"], "None left the stock in the edit")
+        XCTAssertEqual(film?["amount"] as? Double, 100, "None took the film out")
+        XCTAssertTrue(none.isSelected, "None isn't shown chosen")
+        try await Task.sleep(for: .seconds(2))
+        let back = photoColour()
+        XCTAssertLessThan(distance(before, back), 1.5, "None doesn't look as before: \(before) → \(back)")
+    }
+
+    /// The mean colour, 0…255, of the photo's part of the screen (below the bars, left of the side buttons, above
+    /// the tools' panel): what tells one rendering from another.
+    @MainActor
+    private func photoColour() -> SIMD3<Double> {
+        guard let cg = XCUIScreen.main.screenshot().image.cgImage else { return .zero }
+        let w = 60, h = 130
+        var pixels = [UInt8](repeating: 0, count: w * h * 4)
+        guard let context = CGContext(
+            data: &pixels, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return .zero }
+        context.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+        var sum = SIMD3<Double>.zero, n = 0.0
+        for y in Int(Double(h) * 0.22)..<Int(Double(h) * 0.5) {
+            for x in 0..<Int(Double(w) * 0.85) {
+                let i = (y * w + x) * 4
+                sum += SIMD3(Double(pixels[i]), Double(pixels[i + 1]), Double(pixels[i + 2]))
+                n += 1
+            }
+        }
+        return sum / max(n, 1)
+    }
+
+    private func distance(_ a: SIMD3<Double>, _ b: SIMD3<Double>) -> Double {
+        let d = a - b
+        return (d * d).sum().squareRoot()
+    }
+
+    /// Pairs with `server` (started here) by its link and opens its NEF, waiting until it shows.
+    @MainActor
+    private func openNef(on server: StandInServer) async throws -> XCUIApplication {
+        let base = try server.start()
+        var request = URLRequest(url: base.appending(path: "api/devices/pairings"))
+        request.httpMethod = "POST"
+        let (data, _) = try await URLSession.shared.data(for: request)
+        let code = try XCTUnwrap((try JSONSerialization.jsonObject(with: data) as? [String: Any])?["code"] as? String)
+        var link = URLComponents(string: "tonalite://pair")!
+        link.queryItems = [URLQueryItem(name: "server", value: base.absoluteString), URLQueryItem(name: "code", value: code)]
+        let app = XCUIApplication()
+        app.launch()
+        app.open(link.url!)
+        let confirm = app.buttons["pair.confirm"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 15), "the link offers to pair")
+        confirm.tap()
+        XCTAssertTrue(confirm.waitForNonExistence(timeout: 15), "paired, the sheet goes")
+        XCTAssertTrue(app.buttons["home.photos"].waitForExistence(timeout: 40), "no Photos")
+        app.buttons["home.photos"].tap()
+        XCTAssertTrue(app.buttons["open.server"].waitForExistence(timeout: 20), "no From your server")
+        app.buttons["open.server"].tap()
+        for id in ["server.root.Editing folder", "server.folder.2026", "server.file.DSC_0096.NEF"] {
+            let e = app.buttons[id]
+            XCTAssertTrue(e.waitForExistence(timeout: 15), "no \(id)")
+            e.tap()
+        }
+        XCTAssertTrue(app.buttons["group.light"].waitForExistence(timeout: 60), "the NEF didn't open")
+        try await Task.sleep(for: .seconds(3))
+        XCTAssertFalse(app.buttons["incomplete.without"].exists, "the NEF's edit is held back before any choice")
+        return app
+    }
+
+    /// Waits up to `seconds` for `done`, checking `watching` each time round.
+    @MainActor
+    private func until(_ seconds: Double = 15, _ done: () -> Bool, watching: () -> Void = {}) async throws {
+        let deadline = Date().addingTimeInterval(seconds)
+        while Date() < deadline, !done() {
+            watching()
+            try await Task.sleep(for: .seconds(0.2))
+        }
     }
 
     @MainActor

@@ -29,6 +29,7 @@ struct ToolPanel: View {
             case .light, .presence, .whiteBalance, .detail:
                 if tool == .light, model.carriesToneMap { CameraToneMapRow(model: model) }
                 ForEach(tool.sliders(developed: model.isDeveloped)) { SliderRow(model: model, adjustment: $0) }
+                if tool == .whiteBalance { CameraProfileRow(model: model) }
                 if tool == .detail {
                     // Sharpening shows at full size only, as the web's section says under its sliders.
                     Caption(text: "Sharpening shows in the loupe and in the export. Tap the photo to move the loupe.")
@@ -635,12 +636,9 @@ struct MonoPanel: View {
             } else if look == .film {
                 if developed {
                     Caption(text: "Film rendering works on a RAW's light; this photo is a developed file, so it is shown without.")
-                } else {
-                    SliderRow(model: model, adjustment: .filmAmount)
-                    SliderRow(model: model, adjustment: .filmInterlayer)
-                    SliderRow(model: model, adjustment: .filmHalation)
-                    Caption(text: "Each colour gets its own tone curve, so highlights fade to white and midtones gain colour. Interlayer effects spread colours apart as film's layers hold each other back; greys stay grey. Halation is light that crossed the film, reflected off the back of its base and exposed the red layer again: a red glow just beside bright things. 100 is a film with no anti-halation backing.")
-                        .padding(.top, 6)
+                } else if let film = model.recipe.film {
+                    // The web's FilmRendering.svelte: the colour stock, Amount, and the light or the curves' sliders.
+                    ColourStockSection(model: model, film: film)
                 }
             } else if developed {
                 Caption(text: "Colour film works on a RAW's light. A JPEG, HEIC or other developed file was already rendered.")
