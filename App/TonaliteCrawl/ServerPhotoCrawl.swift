@@ -298,7 +298,7 @@ final class ServerPhotoCrawl: XCTestCase {
     /// Colour film look's stock (FilmRendering.svelte): the server's colour stocks offered as chips beside None, the
     /// black-and-white ones left out. One chosen, the edit saved on the server names it (`film.stock`), its model and
     /// profile are read from the server and the photo shown through it, with no incomplete edit in between; the
-    /// scene's light is offered and written (`film.light`, daylight left out); None takes the stock out again.
+    /// scene's light is offered and written (`film.light`, daylight left out); the stock tapped again takes it out.
     @MainActor
     func testChoosingAColourStock() async throws {
         let server = StandInServer()
@@ -313,12 +313,13 @@ final class ServerPhotoCrawl: XCTestCase {
         effects.tap()
         let tab = app.buttons["tab.film"]
         if tab.waitForExistence(timeout: 5), !tab.isSelected { tab.tap() }
-        let look = app.buttons["look.film"]
-        XCTAssertTrue(look.waitForExistence(timeout: 5), "no Colour film")
-        XCTAssertTrue(look.isSelected, "the edit's colour film isn't the look shown")
-        let none = app.buttons["colourStock.none"], slide = app.buttons["colourStock.\(StandInServer.slideID)"]
+        XCTAssertTrue(app.buttons["look.menu"].waitForExistence(timeout: 5), "no Film type")
+        XCTAssertEqual(app.filmType, "Colour film", "the edit's colour film isn't the look shown")
+        let slide = app.buttons["colourStock.\(StandInServer.slideID)"]
         XCTAssertTrue(slide.waitForExistence(timeout: 15), "the server's colour stock isn't offered")
-        XCTAssertTrue(none.isSelected, "None isn't chosen for film without a stock")
+        XCTAssertFalse(slide.isSelected, "a stock is chosen for film without one")
+        // No None chip (the owner, 2026-12-21): the chosen stock tapped again goes back to none.
+        XCTAssertFalse(app.buttons["colourStock.none"].exists, "the colour stocks still have a None chip")
         XCTAssertFalse(app.buttons["colourStock.stand-in-mono"].exists, "a black-and-white stock is offered as a colour one")
         XCTAssertTrue(server.requests.contains("GET /api/device/library/stocks"), "the stocks weren't listed")
         let before = photoColour()
@@ -356,17 +357,85 @@ final class ServerPhotoCrawl: XCTestCase {
         try await until { (server.headEdit(key)["film"] as? [String: Any])?["light"] == nil }
         XCTAssertNil((server.headEdit(key)["film"] as? [String: Any])?["light"], "Daylight wasn't left out of the edit")
         XCTAssertTrue(app.buttons["colourStock.light.daylight"].isSelected, "a second tap didn't go back to Daylight")
-        // None: the stock out of the edit, the film's sliders back.
-        for _ in 0..<3 where !none.isHittable { app.swipeDown() }
-        none.tap()
+        // The stock tapped again: out of the edit, the film's sliders back.
+        for _ in 0..<3 where !slide.isHittable { app.swipeDown() }
+        slide.tap()
         try await until { (server.headEdit(key)["film"] as? [String: Any])?["stock"] == nil }
         film = server.headEdit(key)["film"] as? [String: Any]
-        XCTAssertNil(film?["stock"], "None left the stock in the edit")
-        XCTAssertEqual(film?["amount"] as? Double, 100, "None took the film out")
-        XCTAssertTrue(none.isSelected, "None isn't shown chosen")
+        XCTAssertNil(film?["stock"], "a second tap left the stock in the edit")
+        XCTAssertEqual(film?["amount"] as? Double, 100, "a second tap took the film out")
+        XCTAssertFalse(slide.isSelected, "the stock is still shown chosen")
         try await Task.sleep(for: .seconds(2))
         let back = photoColour()
-        XCTAssertLessThan(distance(before, back), 1.5, "None doesn't look as before: \(before) → \(back)")
+        XCTAssertLessThan(distance(before, back), 1.5, "no stock doesn't look as before: \(before) → \(back)")
+    }
+
+    /// Import a stock file… → From the server (the owner, 2026-12-21): the server's stocks less those this iPhone keeps,
+    /// marked by kind; one chosen is downloaded (`…/stocks/{id}/file`) into the phone's shelf and, black and white,
+    /// chosen as the stock; a colour one's profile is read for the kept profiles. Listed again, what was taken in isn't.
+    @MainActor
+    func testImportingAStockFromTheServer() async throws {
+        let server = StandInServer()
+        server.renders = true
+        server.choices = true
+        let app = try await openNef(on: server)
+        defer { server.stop() }
+        defer { unpair(app) }
+        let effects = app.buttons["group.effects"]
+        XCTAssertTrue(app.reachGroup(effects), "Effects could not be scrolled into the strip")
+        effects.tap()
+        let tab = app.buttons["tab.film"]
+        if tab.waitForExistence(timeout: 5), !tab.isSelected { tab.tap() }
+        XCTAssertTrue(app.chooseFilmType("Black & white"), "no Black & white in Film type")
+        XCTAssertEqual(app.filmType, "Black & white")
+        // A stand-in stock kept by an earlier run is taken off first.
+        let kept = app.buttons["stock.stand-in-mono"]
+        if kept.waitForExistence(timeout: 3) {
+            kept.tap()
+            app.buttons["stock.remove"].tap()
+        }
+        let importing = app.buttons["stock.import"]
+        for _ in 0..<4 where !importing.isHittable { app.swipeUp() }
+        importing.tap()
+        XCTAssertTrue(app.buttons["Local files"].waitForExistence(timeout: 3), "no Local files")
+        let fromServer = app.buttons["From the server"]
+        XCTAssertTrue(fromServer.exists, "no From the server with a server paired")
+        shot("Import a stock file…, its menu")
+        fromServer.tap()
+        let mono = app.buttons["stock.server.stand-in-mono"]
+        XCTAssertTrue(mono.waitForExistence(timeout: 10), "the server's black-and-white stock isn't listed")
+        XCTAssertTrue(mono.label.contains("black and white"), "its kind isn't said: \(mono.label)")
+        let slideListed = app.buttons["stock.server.\(StandInServer.slideID)"].exists
+        shot("From the server, the stocks")
+        mono.tap()
+        XCTAssertTrue(mono.waitForNonExistence(timeout: 10), "the list didn't close once the stock was taken in")
+        XCTAssertTrue(server.requests.contains("GET /api/device/library/stocks/stand-in-mono/file"), "the stock's file wasn't asked for")
+        XCTAssertTrue(kept.waitForExistence(timeout: 10), "the stock isn't on the phone's shelf")
+        XCTAssertTrue(kept.isSelected, "the black-and-white stock taken in isn't chosen")
+        // Listed again: the one now here isn't; the colour one, taken in, has its profile read.
+        for _ in 0..<4 where !importing.isHittable { app.swipeUp() }
+        importing.tap()
+        XCTAssertTrue(fromServer.waitForExistence(timeout: 3))
+        fromServer.tap()
+        let slide = app.buttons["stock.server.\(StandInServer.slideID)"]
+        if slideListed {
+            XCTAssertTrue(slide.waitForExistence(timeout: 10), "the colour stock went from the list")
+            XCTAssertTrue(slide.label.contains("colour"), "its kind isn't said: \(slide.label)")
+        } else {
+            XCTAssertTrue(app.staticTexts.firstMatch.waitForExistence(timeout: 10))
+        }
+        XCTAssertFalse(mono.exists, "a stock on the phone is listed again")
+        if slideListed {
+            slide.tap()
+            XCTAssertTrue(slide.waitForNonExistence(timeout: 15), "the list didn't close once the colour stock was taken in")
+            XCTAssertTrue(server.requests.contains("GET /api/device/library/stocks/\(StandInServer.slideID)/file"), "the colour stock's file wasn't asked for")
+            XCTAssertTrue(server.requests.contains { $0.hasSuffix("/stocks/\(StandInServer.slideID)/profile") }, "the colour stock's profile wasn't kept")
+        } else {
+            app.buttons["Close"].firstMatch.tap()
+        }
+        // Left as found: the black-and-white stand-in off the shelf.
+        if !kept.isSelected { kept.tap() }
+        app.buttons["stock.remove"].tap()
     }
 
     /// The mean colour, 0…255, of the photo's part of the screen (below the bars, left of the side buttons, above

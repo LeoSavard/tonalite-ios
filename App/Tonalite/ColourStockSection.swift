@@ -27,9 +27,8 @@ struct ColourStockSection: View {
         SectionLabel(text: "Colour stock")
         if stocks.isPaired {
             Wrap {
-                chip("None", on: named == nil, id: "colourStock.none") { model.setColourStock(nil) }
+                // No None chip (the owner, 2026-12-21): the chosen stock tapped again goes back to none.
                 ForEach(stocks.stocks) { s in
-                    // The chosen stock tapped again goes back to none (a second tap turns it off).
                     chip(s.name, on: named == s.id, id: "colourStock.\(s.id)") {
                         model.setColourStock(named == s.id ? nil : s.id)
                     }

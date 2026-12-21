@@ -62,6 +62,17 @@ final class StandInServer: @unchecked Sendable {
          "sheet": ["title": "Stand-in datasheet", "publication": "S-1", "date": "2026-12"]],
     ]
     static let slideID = "stand-in-slide"
+    /// A stock's file as `…/stocks/{id}/file` answers it: one of the engine's test stocks under the stand-in's id and
+    /// name (Import a stock file… → From the server).
+    static func stockFile(_ fixture: String, id: String, name: String) -> Data {
+        let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let url = repo.appendingPathComponent("Packages/TonaliteKit/Tests/DevelopTests/Fixtures/\(fixture)")
+        guard let data = try? Data(contentsOf: url),
+              var object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return Data() }
+        object["id"] = id
+        object["name"] = name
+        return (try? JSONSerialization.data(withJSONObject: object)) ?? Data()
+    }
     /// The stand-in stock as `…/stocks/{id}` answers (`slide::SlideModel` as its `slide`): a Gaussian sensitivity per
     /// layer, ISO 100, a response table 9 on a side.
     nonisolated(unsafe) static let slideStock: [String: Any] = [
@@ -385,6 +396,10 @@ final class StandInServer: @unchecked Sendable {
                 return text(500, "The stock couldn't be read.")
             }
             return json(200, Self.slideStock)
+        case ("GET", "/api/device/library/stocks/stand-in-mono/file") where slidesOn:
+            return response(200, Self.stockFile("synthetic-stock.json", id: "stand-in-mono", name: "Stand-in mono"))
+        case ("GET", "/api/device/library/stocks/\(Self.slideID)/file") where slidesOn:
+            return response(200, Self.stockFile("synthetic-colour-stock.json", id: Self.slideID, name: "Stand-in slide"))
         case ("GET", "/api/device/library/stocks/\(Self.slideID)/profile") where slidesOn:
             return response(200, Self.slideProfile, type: "application/octet-stream")
         case ("GET", let p) where renders && p == "/api/device/library/luts/\(Self.lutID)/file":
