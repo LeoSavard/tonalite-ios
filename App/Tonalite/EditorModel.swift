@@ -2792,6 +2792,10 @@ final class EditorModel {
 
     /// Back to Home: the edit is kept (as leaving the page keeps it in Tonalité), with its thumbnail for Recent.
     func closePhoto() {
+        // A photo still opening is not opened after all: Back while it opened came back to it a moment later (the
+        // stress test's photos run, 2026-12-21).
+        loading?.cancel()
+        loading = nil
         keepThumbnail()
         close()
         viewport = .fit
