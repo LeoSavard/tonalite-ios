@@ -452,15 +452,15 @@ final class StandInServer: @unchecked Sendable {
                     "color": ["asShotMul": [1, 1, 1], "calibrations": [["temperatureK": 6504, "xyzToCamera": [
                         [3.2406, -1.5372, -0.4986], [-0.9689, 1.8758, 0.0415], [0.0557, -0.2040, 1.0570],
                     ]]]] as [String: Any],
-                    "sourceKind": "developed", "sourceSpace": "srgb",
-                ] as [String: Any]])
+                    // A DNG (a ProRAW: a linear DNG, which the server decodes itself) is a RAW; anything else developed.
+                ].merging(plain.pathExtension.lowercased() == "dng" ? ["sourceKind": "raw"] : ["sourceKind": "developed", "sourceSpace": "srgb"]) { $1 } as [String: Any]])
             case ("GET", "mosaic"):
                 return text(422, "LibRaw can't unpack \(plain.lastPathComponent).")
             case ("GET", "original"):
                 guard let data = try? Data(contentsOf: plain) else { return text(404, "Not here.") }
                 let etag = "\"\(Insecure.SHA1.hash(data: data).map { String(format: "%02x", $0) }.joined())\""
                 if r.headers["if-none-match"] == etag { return response(304, Data(), extra: ["ETag": etag]) }
-                return response(200, data, type: "image/jpeg",
+                return response(200, data, type: plain.pathExtension.lowercased() == "dng" ? "image/x-adobe-dng" : "image/jpeg",
                                 extra: ["ETag": etag, "Content-Disposition": "attachment; filename=\"\(plain.lastPathComponent)\""])
             default:
                 break

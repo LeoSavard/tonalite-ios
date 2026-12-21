@@ -123,6 +123,13 @@ for p in ${photos[@]+"${photos[@]}"}; do
     jpg|jpeg|heic) standinoriginal="$(cd "$(dirname "$p")" && pwd -P)/$(basename "$p")"; break ;;
   esac
 done
+# A server ProRAW (ServerPhotoCrawl's loupe on a ProRAW): the first Apple ProRAW given (a DNG whose Make is Apple),
+# sent as its original.
+standinproraw=""
+for p in ${photos[@]+"${photos[@]}"}; do
+  [[ "$(printf %s "${p##*.}" | tr '[:upper:]' '[:lower:]')" == dng ]] || continue
+  if head -c 4096 "$p" | LC_ALL=C grep -aq 'Apple'; then standinproraw="$(cd "$(dirname "$p")" && pwd -P)/$(basename "$p")"; break; fi
+done
 # xcodebuild passes TEST_RUNNER_<NAME> to the tests as <NAME>.
 status=0
 only=()
@@ -131,6 +138,7 @@ for t in ${TONALITE_CRAWL_ONLY:-}; do only+=("-only-testing:TonaliteCrawl/$t"); 
 TEST_RUNNER_TONALITE_CRAWL_OUT="$out" TEST_RUNNER_TONALITE_CRAWL_PHOTOS="$joined" TEST_RUNNER_TONALITE_SERVER="$server" \
   TEST_RUNNER_TONALITE_CRAWL_SHARED="$shared" TEST_RUNNER_TONALITE_CRAWL_SHARED_LUT="$sharedlut" TEST_RUNNER_TONALITE_STAND_IN_TAKE="$standin" \
   TEST_RUNNER_TONALITE_STAND_IN_MOSAIC="$standinmosaic" TEST_RUNNER_TONALITE_STAND_IN_ORIGINAL="$standinoriginal" \
+  TEST_RUNNER_TONALITE_STAND_IN_PRORAW="$standinproraw" \
   TEST_RUNNER_TONALITE_STRESS_SEED="${TONALITE_STRESS_SEED:-}" TEST_RUNNER_TONALITE_STRESS_ACTIONS="${TONALITE_STRESS_ACTIONS:-}" \
   TEST_RUNNER_TONALITE_STRESS_HANG="${TONALITE_STRESS_HANG:-}" TEST_RUNNER_TONALITE_STRESS_MEMORY_MB="${TONALITE_STRESS_MEMORY_MB:-}" \
   TEST_RUNNER_TONALITE_STRESS_ROUNDS="${TONALITE_STRESS_ROUNDS:-}" TEST_RUNNER_TONALITE_STRESS_MB_A_ROUND="${TONALITE_STRESS_MB_A_ROUND:-}" \

@@ -603,10 +603,32 @@ final class ServerPhotoCrawl: XCTestCase {
         }
     }
 
-    /// The loupe's tile digested (`-TonaliteLoupeDigest`) for `file` opened on the phone, then for the same file
-    /// opened from `server`: the same.
+    /// A server ProRAW (TONALITE_STAND_IN_PRORAW: `…/mosaic` answers 422, as the server's does for a linear DNG): the
+    /// loupe brings its original and shows what the server shows, the file without its own tone map (a server of
+    /// process 12 applies none): the same pixels as the loupe on the same file opened on the phone with its ProRAW
+    /// tone map Off. Before 2026-12-21 it followed the edit's switch, on by default: IMG_3574.dng's moon 2.8 stops
+    /// darker in the loupe than in the picture.
     @MainActor
-    private func loupeIsTheFiles(server: StandInServer, file: URL, requests: ([String]) -> Void) async throws {
+    func testTheLoupeOnAServerProRAWIsTheFilesWithoutItsToneMap() async throws {
+        guard let path = ProcessInfo.processInfo.environment["TONALITE_STAND_IN_PRORAW"], !path.isEmpty else {
+            throw XCTSkip("no stand-in ProRAW (TONALITE_STAND_IN_PRORAW: dev/crawl takes the first Apple ProRAW it is given)")
+        }
+        let server = StandInServer()
+        let file = URL(fileURLWithPath: path)
+        server.plain = file
+        let key = StandInServer.keyOf(file.lastPathComponent)
+        try await loupeIsTheFiles(server: server, file: file, toneMapOff: true) { asked in
+            let originals = asked.filter { $0.hasSuffix("/assets/\(key)/original") }.count
+            XCTAssertEqual(originals, 1, "the original was asked for \(originals) times: \(asked)")
+        }
+    }
+
+    /// The loupe's tile digested (`-TonaliteLoupeDigest`) for `file` opened on the phone (with its ProRAW tone map
+    /// turned Off when `toneMapOff`), then for the same file opened from `server`: the same.
+    @MainActor
+    private func loupeIsTheFiles(
+        server: StandInServer, file: URL, toneMapOff: Bool = false, requests: ([String]) -> Void
+    ) async throws {
         let app = XCUIApplication()
         app.launchArguments = ["-TonaliteOpenFile", file.path, "-TonaliteLoupe", "-TonaliteLoupeDigest"]
         app.launch()
@@ -615,7 +637,20 @@ final class ServerPhotoCrawl: XCTestCase {
             shot("The file's loupe, not shown")
             throw XCTSkip("the file's loupe didn't show in 4 minutes: this simulator is too slow for it")
         }
-        let local = digest.label
+        var local = digest.label
+        if toneMapOff {
+            let light = app.buttons["group.light"]
+            if light.waitForExistence(timeout: 10), !app.buttons["toneMap.off"].exists { light.tap() }
+            let off = app.buttons["toneMap.off"]
+            XCTAssertTrue(off.waitForExistence(timeout: 10), "no ProRAW tone map switch: \(file.lastPathComponent) isn't a ProRAW")
+            off.tap()
+            // Decoded again without it, and the loupe's tile with it.
+            let changed = NSPredicate { _, _ in digest.exists && digest.label != local }
+            let wait = XCTNSPredicateExpectation(predicate: changed, object: nil)
+            XCTAssertEqual(XCTWaiter().wait(for: [wait], timeout: 240), .completed, "the loupe didn't change with the tone map off")
+            shot("The loupe on \(file.lastPathComponent) opened on the phone, tone map on: \(local)")
+            local = digest.label
+        }
         shot("The loupe on \(file.lastPathComponent) opened on the phone: \(local)")
         app.terminate()
 
