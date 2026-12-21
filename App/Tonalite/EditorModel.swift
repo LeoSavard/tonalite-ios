@@ -1929,6 +1929,11 @@ final class EditorModel {
             do {
                 await YourServer.shared.refreshIfStale()
                 let mosaics = YourServer.shared.sendsMosaics
+                // Without mosaics, the proxy is asked with the rest, as before.
+                let early: Task<ServerProxy, Error>? = mosaics ? nil : Task {
+                    try await client.proxy(server: server, token: token, key: key, longEdge: longEdge)
+                }
+                defer { early?.cancel() }
                 async let meta = client.meta(server: server, token: token, key: key)
                 async let history = client.history(server: server, token: token, key: key)
                 // What the edit needs to render (the server's S-18): nil from an older server.
@@ -1941,7 +1946,10 @@ final class EditorModel {
                                                     longEdge: longEdge, name: name)
                 }
                 if decoded == nil {
-                    let p = try await client.proxy(server: server, token: token, key: key, longEdge: longEdge)
+                    let p: ServerProxy
+                    if let early { p = try await early.value } else {
+                        p = try await client.proxy(server: server, token: token, key: key, longEdge: longEdge)
+                    }
                     let camera = m.info.color
                     let developed = !m.info.isRAW
                     let full = CGSize(width: m.info.width, height: m.info.height)

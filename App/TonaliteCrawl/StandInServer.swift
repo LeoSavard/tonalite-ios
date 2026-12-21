@@ -7,6 +7,7 @@
 // saves — a conflict when the test asks for one (`conflictNext`). Nothing is a real photo; the shapes are the
 // server's, so the app's screens are walked as they would be against one.
 
+import Compression
 import CryptoKit
 import Foundation
 import Network
@@ -92,6 +93,87 @@ final class StandInServer: @unchecked Sendable {
     static var lutID: String { SHA256.hash(data: lutFile).map { String(format: "%02x", $0) }.joined().prefix(16).description }
     /// The NEF's lens profile at full strength, as opcodes (contract/server/device-render.json).
     nonisolated(unsafe) static let nefLens: [String: Any] = ["center": [0.5, 0.5], "fixVignetteRadial": ["k": [0.2511673423731902, -0.2437849597746682, 0.29179705027414926, -0.12651849653492542, 0.13128477733513147], "maxError": 0.000392849776132298], "frame": [5584, 3728], "label": "lensfun: Nikon AF-S Nikkor 85mm f/1.8G 179", "profile": "lensfun:Nikon/Nikon AF-S Nikkor 85mm f/1.8G 179", "source": "lensfun", "strength": ["distortion": 100.0, "lateralCa": 100.0, "vignetting": 100.0], "warpRectilinear": ["maxError": 1.9175323999906675e-05, "planes": [[0.9964433634151176, 0.004000925210424603, 0.0006574125789333147, -0.0010450351082013786, 0.0, 0.0], [0.9964652889032932, 0.004025433052967193, 0.0006578170080120252, -0.001045159251893849, 0.0, 0.0], [0.9963871661102152, 0.004025760071770851, 0.000657775697073339, -0.0010450799731803796, 0.0, 0.0]]], "zoom": 0.9977402844351672]
+    /// A NEF the stand-in sends as its mosaic and original (the server's S-23), listed in the folder beside the
+    /// others; nil, the stand-in is a server older than that (no `library` in its capabilities).
+    var mosaic: Mosaic?
+
+    /// What the stand-in answers for the photo's `…/mosaic`, `…/mosaic/data` and `…/original`. Made the only way this
+    /// side may make it (docs/CLEAN-ROOM.md): the server's description's shape (contract/server/device-mosaic.json)
+    /// filled with the phone's own unpack of the file (`raw-unpack <nef> samples.mosaic > unpack.json`, which
+    /// dev/crawl runs on the NEF it is given): nothing of LibRaw's behaviour is invented.
+    struct Mosaic {
+        let name: String
+        let original: URL
+        let width: Int, height: Int
+        let description: [String: Any]
+        /// The samples as a zlib stream (RFC 1950), as the server deflates them.
+        let stream: Data
+        let etag: String
+        let color: [String: Any]
+
+        /// From a folder dev/crawl made: `unpack.json`, `samples.mosaic` (MosaicFile.swift's layout: a 108-byte
+        /// header, then the samples) and `original.txt`, the NEF's path.
+        init(folder: URL, key: (String) -> String) throws {
+            let unpack = try JSONSerialization.jsonObject(with: Data(contentsOf: folder.appendingPathComponent("unpack.json"))) as? [String: Any] ?? [:]
+            let path = try String(contentsOf: folder.appendingPathComponent("original.txt"), encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+            original = URL(fileURLWithPath: path)
+            name = original.lastPathComponent
+            let file = try Data(contentsOf: folder.appendingPathComponent("samples.mosaic"))
+            let samples = file.dropFirst(108)
+            width = unpack["width"] as? Int ?? 0
+            height = unpack["height"] as? Int ?? 0
+            guard width > 0, height > 0, samples.count == width * height * 2 else {
+                throw NSError(domain: "stand-in", code: 2, userInfo: [NSLocalizedDescriptionKey: "\(samples.count) bytes for \(width) × \(height)"])
+            }
+            stream = Self.zlib(Data(samples))
+            // A new ETag each run: the app's cache, kept between runs on the simulator, doesn't answer for this one.
+            etag = "\"m1-\(Insecure.MD5.hash(data: samples).map { String(format: "%02x", $0) }.joined())-\(UUID().uuidString.prefix(8))\""
+            let k = key(name)
+            let period = unpack["period"] as? Int ?? 2
+            let small = unpack["pattern"] as? [[Int]] ?? []
+            let pattern = (0..<6).map { y in (0..<6).map { x in small.isEmpty ? 0 : small[y % period][x % period] } }
+            let wb = unpack["asShotMul"] as? [Double] ?? [1, 1, 1]
+            color = ["asShotMul": wb, "baselineExposure": NSNull(), "calibrations": unpack["calibrations"] ?? []]
+            let crop = unpack["crop"] as? [Int] ?? []
+            description = [
+                "assetKey": k, "libraw": "stand-in",
+                "samples": [
+                    "route": "/api/device/library/assets/\(k)/mosaic/data", "width": width, "height": height,
+                    "format": "u16le", "length": samples.count, "encoding": "deflate", "bytes": stream.count,
+                    "etag": etag, "asUnpacked": true,
+                ] as [String: Any],
+                "ingest": [
+                    "black": unpack["black"] ?? [], "white": unpack["white"] ?? 0, "pattern": pattern, "period": period,
+                    "crop": crop.count == 4 ? crop : NSNull(), "flip": unpack["flip"] ?? 0, "wb": wb,
+                    "clip": unpack["clip"] ?? 0.985, "color": color,
+                ] as [String: Any],
+                "readings": [:] as [String: Any],
+            ]
+        }
+
+        static func zlib(_ data: Data) -> Data {
+            var out = Data([0x78, 0x9C])
+            var deflated = [UInt8](repeating: 0, count: data.count + 4096)
+            let n = data.withUnsafeBytes { src in
+                compression_encode_buffer(&deflated, deflated.count, src.bindMemory(to: UInt8.self).baseAddress!, data.count, nil, COMPRESSION_ZLIB)
+            }
+            out.append(contentsOf: deflated.prefix(n))
+            var (a, b): (UInt32, UInt32) = (1, 0)
+            data.withUnsafeBytes { raw in
+                let bytes = raw.bindMemory(to: UInt8.self)
+                var i = 0
+                while i < bytes.count {
+                    let end = min(i + 5552, bytes.count)
+                    while i < end { a &+= UInt32(bytes[i]); b &+= a; i += 1 }
+                    a %= 65521; b %= 65521
+                }
+            }
+            let v = b << 16 | a
+            out.append(contentsOf: [UInt8(v >> 24), UInt8(v >> 16 & 0xFF), UInt8(v >> 8 & 0xFF), UInt8(v & 0xFF)])
+            return out
+        }
+    }
+
     /// Saves the server had to merge, made from a version no longer the head.
     private(set) var mergedSaves = 0
     /// Every request's method and path, in order.
@@ -237,6 +319,7 @@ final class StandInServer: @unchecked Sendable {
                 "limits": ["upload": 2_000_000_000, "device": 20_000_000_000, "keepDays": 7],
                 "footage": ["videos": false],
                 "build": ["version": "0.0.0", "revision": "standin"],
+                "library": mosaic == nil ? NSNull() : ["originals": true, "mosaic": true] as Any,
             ])
         case ("DELETE", "/api/device/self"):
             devices[device.key] = nil
@@ -253,7 +336,7 @@ final class StandInServer: @unchecked Sendable {
                 "files": [
                     ["name": "IMG_0001.JPG", "size": 4_100_000, "modified": 1_765_700_000, "edited": true],
                     ["name": "DSC_0096.NEF", "size": 41_000_000, "modified": 1_765_600_000, "edited": false],
-                ],
+                ] + (mosaic.map { [["name": $0.name, "size": 43_000_000, "modified": 1_765_600_000, "edited": false]] } ?? []),
                 "truncated": false,
             ])
         case ("POST", "/api/device/library/folders/2/open"):
@@ -287,6 +370,32 @@ final class StandInServer: @unchecked Sendable {
         guard parts.count >= 6, parts[2] == "library", parts[3] == "assets" else { return text(404, "Not here.") }
         let key = parts[4], what = parts[5]
         let name = recent.first { $0.key == key }?.name ?? "IMG_0001.JPG"
+        if let m = mosaic, key == Self.key(for: m.name) {
+            switch (r.method, what) {
+            case ("GET", "meta"):
+                return json(200, ["assetKey": key, "fileName": m.name, "processVersion": 12, "info": [
+                    "make": "Nikon", "model": "D5", "lens": "", "width": m.width, "height": m.height, "orientationFlip": 0,
+                    "sensor": "bayer", "iso": 100, "color": m.color, "sourceKind": "raw",
+                ] as [String: Any]])
+            case ("GET", "mosaic") where parts.count == 6:
+                return json(200, m.description)
+            case ("GET", "mosaic") where parts.count == 7 && parts[6] == "data":
+                if r.headers["if-none-match"] == m.etag { return response(304, Data(), extra: ["ETag": m.etag]) }
+                // As the server: deflate on the way to a client that takes it (URLSession undoes it), else the
+                // zlib stream as itself.
+                if r.headers["accept-encoding"]?.contains("deflate") == true {
+                    return response(200, m.stream, type: "application/octet-stream", extra: ["ETag": m.etag, "Content-Encoding": "deflate"])
+                }
+                return response(200, m.stream, type: "application/zlib", extra: ["ETag": m.etag])
+            case ("GET", "original"):
+                guard let data = try? Data(contentsOf: m.original) else { return text(404, "Not here.") }
+                return response(200, data, type: "image/x-nikon-nef",
+                                extra: ["ETag": "\"\(Insecure.SHA1.hash(data: data).map { String(format: "%02x", $0) }.joined())\"",
+                                        "Content-Disposition": "attachment; filename=\"\(m.name)\""])
+            default:
+                break
+            }
+        }
         switch (r.method, what) {
         case ("GET", "meta"):
             var info: [String: Any] = [

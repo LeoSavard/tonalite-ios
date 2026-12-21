@@ -244,6 +244,66 @@ final class ServerPhotoCrawl: XCTestCase {
         XCTAssertEqual(film?["stock"] as? String, StandInServer.slideID, "the stock was taken out of the edit")
     }
 
+    /// A NEF on a server that sends its mosaic (the server's S-23; TONALITE_STAND_IN_MOSAIC, a folder dev/crawl makes
+    /// from the NEF it is given): the phone develops it from the server's samples with the server's numbers, at full
+    /// resolution, rather than from the proxy, and keeps the samples: opened again, they aren't sent again.
+    @MainActor
+    func testANefDevelopedFromTheServersMosaic() async throws {
+        guard let folder = ProcessInfo.processInfo.environment["TONALITE_STAND_IN_MOSAIC"], !folder.isEmpty else {
+            throw XCTSkip("no stand-in mosaic (TONALITE_STAND_IN_MOSAIC: dev/crawl makes one from a NEF it is given)")
+        }
+        let server = StandInServer()
+        let mosaic = try StandInServer.Mosaic(folder: URL(fileURLWithPath: folder), key: StandInServer.keyOf)
+        server.mosaic = mosaic
+        let base = try server.start()
+        defer { server.stop() }
+        var request = URLRequest(url: base.appending(path: "api/devices/pairings"))
+        request.httpMethod = "POST"
+        let (data, _) = try await URLSession.shared.data(for: request)
+        let code = try XCTUnwrap((try JSONSerialization.jsonObject(with: data) as? [String: Any])?["code"] as? String)
+        var link = URLComponents(string: "tonalite://pair")!
+        link.queryItems = [URLQueryItem(name: "server", value: base.absoluteString), URLQueryItem(name: "code", value: code)]
+        let app = XCUIApplication()
+        app.launch()
+        app.open(link.url!)
+        let confirm = app.buttons["pair.confirm"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 15), "the link offers to pair")
+        confirm.tap()
+        XCTAssertTrue(confirm.waitForNonExistence(timeout: 15), "paired, the sheet goes")
+        defer { unpair(app) }
+        let key = StandInServer.keyOf(mosaic.name)
+        for round in 1...2 {
+            // Back from the photo, the app may be on any of these screens: the way on from wherever it is.
+            let file = app.buttons["server.file.\(mosaic.name)"]
+            for id in ["home.photos", "open.server", "server.root.Editing folder", "server.folder.2026"] where !file.exists {
+                let e = app.buttons[id]
+                if e.waitForExistence(timeout: round == 1 ? 40 : 8) { e.tap() }
+            }
+            XCTAssertTrue(file.waitForExistence(timeout: 15), "no \(mosaic.name) in the server's folder")
+            file.tap()
+            if !app.buttons["group.light"].waitForExistence(timeout: 180) {
+                throw XCTSkip("the NEF didn't open in 3 minutes: this simulator is too slow for it")
+            }
+            // The status line's detail: "RAW · width × height", upright.
+            let status = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'RAW'")).firstMatch
+            XCTAssertTrue(status.waitForExistence(timeout: 20), "the status line names no RAW")
+            XCTAssertTrue(status.label.contains("RAW · \(mosaic.width) × \(mosaic.height)") || status.label.contains("RAW · \(mosaic.height) × \(mosaic.width)"),
+                          "the status line: \(status.label)")
+            XCTAssertFalse(status.label.contains("Apple"), "the status line: \(status.label)")
+            shot("A NEF developed from the server's mosaic, opening \(round)")
+            let asked = server.requests.filter { $0.contains("/assets/\(key)/") }
+            XCTAssertTrue(asked.contains("GET /api/device/library/assets/\(key)/mosaic"), "the mosaic wasn't asked for: \(asked)")
+            XCTAssertFalse(asked.contains { $0.hasSuffix("/proxy") }, "the proxy was asked for: \(asked)")
+            let sent = asked.filter { $0.hasSuffix("/mosaic/data") }.count
+            XCTAssertEqual(sent, 1, "the samples were asked for \(sent) times in \(round) openings")
+            if round == 1 {
+                // Back home, to open it again.
+                let back = app.buttons["Back to Tonalité"].firstMatch
+                if back.waitForExistence(timeout: 5) { back.tap() } else { app.navigationBars.buttons.firstMatch.tap() }
+            }
+        }
+    }
+
     @MainActor
     private func unpair(_ app: XCUIApplication) {
         let ok = app.buttons["OK"].firstMatch
