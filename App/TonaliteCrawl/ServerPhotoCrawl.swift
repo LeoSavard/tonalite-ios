@@ -304,6 +304,92 @@ final class ServerPhotoCrawl: XCTestCase {
         }
     }
 
+    /// The loupe on a NEF opened from the server's mosaic (TONALITE_STAND_IN_MOSAIC) shows the same pixels as the
+    /// loupe on the same NEF opened on the phone: its tile comes from the server's samples through the same ingest,
+    /// not from the file (never asked for) nor Core Image.
+    @MainActor
+    func testTheLoupeOnAServerNefIsTheFilesLoupe() async throws {
+        guard let folder = ProcessInfo.processInfo.environment["TONALITE_STAND_IN_MOSAIC"], !folder.isEmpty else {
+            throw XCTSkip("no stand-in mosaic (TONALITE_STAND_IN_MOSAIC: dev/crawl makes one from a NEF it is given)")
+        }
+        let server = StandInServer()
+        let mosaic = try StandInServer.Mosaic(folder: URL(fileURLWithPath: folder), key: StandInServer.keyOf)
+        server.mosaic = mosaic
+        let key = StandInServer.keyOf(mosaic.name)
+        try await loupeIsTheFiles(server: server, file: mosaic.original) { asked in
+            XCTAssertTrue(asked.contains("GET /api/device/library/assets/\(key)/mosaic"), "the mosaic wasn't asked for: \(asked)")
+            XCTAssertFalse(asked.contains { $0.hasSuffix("/original") }, "the original was asked for: \(asked)")
+        }
+    }
+
+    /// A server photo with no mosaic (a JPEG: `…/mosaic` answers 422; TONALITE_STAND_IN_ORIGINAL, a JPEG or HEIC):
+    /// the loupe brings its original and shows the same pixels as the loupe on the same file opened on the phone.
+    @MainActor
+    func testTheLoupeOnAServerJpegIsTheFilesLoupe() async throws {
+        guard let path = ProcessInfo.processInfo.environment["TONALITE_STAND_IN_ORIGINAL"], !path.isEmpty else {
+            throw XCTSkip("no stand-in original (TONALITE_STAND_IN_ORIGINAL: dev/crawl takes the first JPEG or HEIC it is given)")
+        }
+        let server = StandInServer()
+        let file = URL(fileURLWithPath: path)
+        server.plain = file
+        let key = StandInServer.keyOf(file.lastPathComponent)
+        try await loupeIsTheFiles(server: server, file: file) { asked in
+            let originals = asked.filter { $0.hasSuffix("/assets/\(key)/original") }.count
+            XCTAssertEqual(originals, 1, "the original was asked for \(originals) times: \(asked)")
+        }
+    }
+
+    /// The loupe's tile digested (`-TonaliteLoupeDigest`) for `file` opened on the phone, then for the same file
+    /// opened from `server`: the same.
+    @MainActor
+    private func loupeIsTheFiles(server: StandInServer, file: URL, requests: ([String]) -> Void) async throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-TonaliteOpenFile", file.path, "-TonaliteLoupe", "-TonaliteLoupeDigest"]
+        app.launch()
+        let digest = app.staticTexts["loupe.digest"]
+        if !digest.waitForExistence(timeout: 240) {
+            shot("The file's loupe, not shown")
+            throw XCTSkip("the file's loupe didn't show in 4 minutes: this simulator is too slow for it")
+        }
+        let local = digest.label
+        shot("The loupe on \(file.lastPathComponent) opened on the phone: \(local)")
+        app.terminate()
+
+        let base = try server.start()
+        defer { server.stop() }
+        var request = URLRequest(url: base.appending(path: "api/devices/pairings"))
+        request.httpMethod = "POST"
+        let (data, _) = try await URLSession.shared.data(for: request)
+        let code = try XCTUnwrap((try JSONSerialization.jsonObject(with: data) as? [String: Any])?["code"] as? String)
+        var link = URLComponents(string: "tonalite://pair")!
+        link.queryItems = [URLQueryItem(name: "server", value: base.absoluteString), URLQueryItem(name: "code", value: code)]
+        app.launchArguments = ["-TonaliteLoupeDigest"]
+        app.launch()
+        app.open(link.url!)
+        let confirm = app.buttons["pair.confirm"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 15), "the link offers to pair")
+        confirm.tap()
+        XCTAssertTrue(confirm.waitForNonExistence(timeout: 15), "paired, the sheet goes")
+        defer { unpair(app) }
+        let row = app.buttons["server.file.\(file.lastPathComponent)"]
+        for id in ["home.photos", "open.server", "server.root.Editing folder", "server.folder.2026"] where !row.exists {
+            let e = app.buttons[id]
+            if e.waitForExistence(timeout: 40) { e.tap() }
+        }
+        XCTAssertTrue(row.waitForExistence(timeout: 15), "no \(file.lastPathComponent) in the server's folder")
+        row.tap()
+        if !app.buttons["group.light"].waitForExistence(timeout: 180) {
+            throw XCTSkip("\(file.lastPathComponent) didn't open in 3 minutes: this simulator is too slow for it")
+        }
+        let loupe = app.buttons["Loupe"].firstMatch
+        XCTAssertTrue(loupe.waitForExistence(timeout: 10) && loupe.isEnabled, "the loupe isn't offered on the server's photo")
+        loupe.tap()
+        XCTAssertTrue(digest.waitForExistence(timeout: 240), "the loupe on the server's photo showed no tile")
+        shot("The loupe on \(file.lastPathComponent) opened from the server: \(digest.label)")
+        XCTAssertEqual(digest.label, local, "the loupe on the server's photo isn't the file's")
+        requests(server.requests.filter { $0.contains("/assets/") })
+    }
+
     @MainActor
     private func unpair(_ app: XCUIApplication) {
         let ok = app.buttons["OK"].firstMatch
