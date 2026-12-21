@@ -80,6 +80,8 @@ public struct Capabilities: Codable, Equatable, Sendable {
     public let video: Video?
     /// The event stream (ServerEvents.swift): `null` without module `video-editor`, missing on an older server.
     public let events: Events?
+    /// A photo's original and mosaic (ServerMosaic.swift; the server's S-23): missing on a server older than that.
+    public let library: LibraryOffer?
     /// Which build of the server runs (its S-17, 2026-12-19): missing on a server older than that.
     public let build: Build?
 
