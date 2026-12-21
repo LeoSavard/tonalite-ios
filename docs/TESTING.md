@@ -152,6 +152,34 @@ by evidence: `develop.raw-slide`, `develop.raw-hdr-slide-tungsten`, `develop.raw
 4. Keep the vectors small (hundreds of samples, numbers written short) and made of formulas; anything from a file
    that isn't ours goes to `TONALITE_REFERENCE_DIR`.
 
+### A ProRAW, phone against server
+
+`RenderTests/ProRAWParityTests` (opt-in: `TONALITE_PRORAW_CASES=<folder>`, passed on by `dev/test`): a folder per
+photo, each with what the owner's server answered for it by read-only `GET`s, never committed: `original.dng`
+(`…/assets/{key}/original`), `proxy.bin` and `proxy.bin.headers` (`…/proxy?long_edge=2048`, with its `X-Width` and
+`X-Height`), `meta.json` and `edit.json`. Kept on the Mac in `~/.cache/tonalite-ios-raw-cases` (the test runner reads
+no temporary folder of another process).
+
+- `measure`: the file decoded by the phone (Core Image, as a local file is) at the proxy's size against the proxy
+  through `ImageDecoder.decode(proxyPixels:)`, tone map off and on: the exposure offset in stops (the median of the
+  luminances' log ratio over 4 × 4 blocks, and the same over blocks above 1), and ΔE2000 of the two developed alike
+  (sRGB, 4 × 4 blocks) with a default edit and with the photo's own. Off must stay within mean 1 and 99th centile 4.
+- `loupe`: the loupe's tile (`decodeRegion`, 512 px, at the centre and at the photo's brightest pixel) box-averaged to
+  the proxy's scale, as the server makes its proxy, against the proxy's pixels it covers, ΔE2000 in the scene's light
+  (L\*a\*b\* with white at 4). Without the tone map, as the loupe now decodes a server photo, within mean 1 and 99th
+  centile 4; with it, as it did, printed.
+
+Measured 2026-12-21 on seven ProRAWs (docs/DESIGN.md, "A ProRAW, phone and server"):
+
+| | Exposure (stops) | Above 1 | Default edit ΔE2000 mean / p99 | Photo's edit mean / p99 | Loupe mean / p99 |
+|---|---|---|---|---|---|
+| Tone map off | −0.007 to −0.001 | −0.005 to +0.010 | 0.02–0.50 / 0.67–1.66 | 0.00–0.77 / 0.00–3.07 | 0.05–0.87 / 0.27–3.59 |
+| Tone map on | −0.79 to +3.14 | −2.85 to 0.00 | 0.34–26.1 / 4.5–43.2 | 0.17–25.6 / 0.0–50.0 | 1.0–42.0 / 2.5–76.1 |
+
+In the app: `ServerPhotoCrawl/testTheLoupeOnAServerProRAWIsTheFilesWithoutItsToneMap` (`dev/crawl` gives it the first
+Apple ProRAW among its photos as `TONALITE_STAND_IN_PRORAW`): the loupe on the ProRAW opened from the stand-in server
+is the loupe on the same file opened on the phone with its tone map turned Off, to the bit.
+
 ### The RAW decode
 
 The phone's RAW decode (docs/DESIGN.md, "The RAW decode, the server's") is checked in two halves, so that neither
