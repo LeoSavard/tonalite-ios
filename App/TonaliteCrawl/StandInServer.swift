@@ -121,7 +121,8 @@ final class StandInServer: @unchecked Sendable {
         "look": NSNull(),
     ]
     /// The stand-in LUT the NEF's edit names when `renders`: a 2-point cube, its id the server's (SHA-256's first 16).
-    static let lutFile = Data("TITLE \"Stand-in look\"\nLUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n0.9 0.9 0.8\n".utf8)
+    /// A comment of its own each run, so a simulator that kept an earlier run's LUT still has to fetch this one.
+    static let lutFile = Data("TITLE \"Stand-in look\"\n# \(UUID().uuidString)\nLUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n0.9 0.9 0.8\n".utf8)
     static var lutID: String { SHA256.hash(data: lutFile).map { String(format: "%02x", $0) }.joined().prefix(16).description }
     /// The NEF's lens profile at full strength, as opcodes (contract/server/device-render.json).
     nonisolated(unsafe) static let nefLens: [String: Any] = ["center": [0.5, 0.5], "fixVignetteRadial": ["k": [0.2511673423731902, -0.2437849597746682, 0.29179705027414926, -0.12651849653492542, 0.13128477733513147], "maxError": 0.000392849776132298], "frame": [5584, 3728], "label": "lensfun: Nikon AF-S Nikkor 85mm f/1.8G 179", "profile": "lensfun:Nikon/Nikon AF-S Nikkor 85mm f/1.8G 179", "source": "lensfun", "strength": ["distortion": 100.0, "lateralCa": 100.0, "vignetting": 100.0], "warpRectilinear": ["maxError": 1.9175323999906675e-05, "planes": [[0.9964433634151176, 0.004000925210424603, 0.0006574125789333147, -0.0010450351082013786, 0.0, 0.0], [0.9964652889032932, 0.004025433052967193, 0.0006578170080120252, -0.001045159251893849, 0.0, 0.0], [0.9963871661102152, 0.004025760071770851, 0.000657775697073339, -0.0010450799731803796, 0.0, 0.0]]], "zoom": 0.9977402844351672]
