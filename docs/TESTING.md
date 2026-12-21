@@ -162,7 +162,10 @@ black and white levels, the pattern, the crop, the orientation, the as-shot mult
 on the owner's Linux machine (docs/CLEAN-ROOM.md, "The oracle"); its dumps of a file (`mosaic.pgm` from
 `unprocessed_raw`, `identify.txt` from `raw-identify -v`) are compared with the phone's unpack of the same file by
 `raw-unpack oracle <file> <folder>` (`dev/raw-oracle <folder of folders>` for all of them): equal, or the difference
-explained ("The oracle's answers", below). Two of the phone's own unpacks (a NEF's and the same shot's DNG's) are
+explained ("The oracle's answers", below). Where the folder also has `server.libraw.json`, what the server's own
+LibRaw build held for the file (docs/PEER.md, S-22), the same command compares against that too, and it is the
+reference where the two LibRaws differ ("The server's readings"). `raw-unpack readings <file> <folder>` prints, for
+any file, what the server read beside what the file's own directories state. Two of the phone's own unpacks (a NEF's and the same shot's DNG's) are
 compared by `raw-unpack compare <a.mosaic> <b.mosaic>`. Without the oracle, the unpackers are held to files made in the tests (`UnpackTests`: a
 lossless JPEG encoder and a TIFF writer of the tests' own, every predictor, restart intervals, tiles, packed bits, an
 active area, a linearization table, the server's own two tests of a DNG's levels and crop, the phone's own DNG;
@@ -248,8 +251,45 @@ and the Fujifilm's from one DNG each. Each is made again from its sources byte f
 for it is LibRaw's matrix for the camera's own file known to be the DNG's ColorMatrix2 (docs/specs/DNG.md, question
 11).
 
-**A NEF against the same shot's DNG**, plain Swift, full size inside the DNG's crop, every third pixel a side
-(`NEFFileTests`):
+#### The server's readings
+
+*2026-12-21, the third run: `dev/raw-oracle /room/oracle` on forty files. Thirty were added, one from each group of
+the owner's library of 101,481 RAW and DNG files (`specs/library/census.md`), each with libraw-bin 0.21's dumps as
+before and `server.libraw.json` from the server's LibRaw 0.22.2. The script exits 0.*
+
+| Files | The phone | Against the server's reading and LibRaw's mosaic |
+|---|---|---|
+| Nine mosaic DNGs: a D7000's and a D3200's own, a D3's from Camera Raw, three X100F's (two mirrored), an EOS M3's (ActiveArea inside), two Huawei phones' | Unpacked | **Everything agrees, 16 checks each**: every sample, the size, the pattern (the 6 × 6 too), the flip, the black levels, the white level (`maximum` is the WhiteLevel), the as-shot multipliers to the last bit, the crop |
+| A D5's NEF (`_D5N5757.NEF`) | Unpacked | 13 checks agree, among them the white level, 16383, since the change below. Not checked: the crop (LibRaw has an inset, the phone and the server's picture are whole) |
+| The ten files of the earlier runs | As before | No server reading; against libraw-bin as before, all agree. The 5D Mark IV's crop is no longer compared with `raw-identify`'s line (docs/specs/DNG.md, question 10) |
+| Five linear DNGs (three ProRAWs, a panorama, an HDR merge) and `IMG_3762.DNG` | Not unpacked: already demosaiced | The two JPEG XL ones LibRaw does not unpack either |
+| A D3's uncompressed NEF | Not unpacked: no entry for the camera | docs/specs/NEF.md, question 10 |
+| Five compressed NEFs (D7000, D5300, D3000, D3200, D3400) | Not unpacked | No public document of the compression (docs/specs/NEF.md, question 5) |
+| Two ARW, three CR2, two RAF, an RW2, an ORF | Not unpacked: no unpacker | No public document of the formats: `docs/specs/ARW.md`, `CR2.md`, `RAF.md`, `RW2.md`, `ORF.md` say what is known and what is asked |
+
+What the readings changed on the phone:
+
+- **A NEF's white level is the sample's bits all set** (16383 for the D5), no longer the entry's 15520: the server's
+  `maximum` is 16383 for the four 14-bit bodies and 4095 for the three 12-bit ones (docs/specs/NEF.md, "The white
+  level"). A D5's NEF is now 0.08 EV darker than the same shot's DNG, as on the server: through one colour, the
+  NEF's picture at 16383 against the DNG's at 15520 is a mean ΔE2000 of 0.85 and a 99th centile of 1.26
+  (`_D5N8587`; 0.81 and 1.27 for `_D5N8479`), and more where the DNG clips and the NEF does not yet (the largest,
+  20.6 and 7.2). At one white level the two pictures are the same, as before (the table below).
+- **A DNG's crop whose corner is off the filter array's repeat** moves up to it, as the server's LibRaw has it: 14, 6
+  and 4255 × 2832 for the D3's DNG that states 13, 6 and 4256 × 2832; 18, 24 and 5998 × 3997 for the X100F's that
+  state 16, 21 and 6000 × 4000 (docs/specs/DNG.md, question 12; `UnpackTests.aDefaultCropIsTheFrame`).
+
+What they answered of docs/specs/DNG.md's questions: the white level (1), the LinearizationTable (2: LibRaw's mosaic
+is after the table), the multipliers' last bit (5), every orientation, mirrored ones too (6), the OpcodeList2 of a
+mosaic (7: a GainMap and a FixVignetteRadial are not applied, by LibRaw or the phone), LibRaw's doubled inset (10),
+and four more cameras whose LibRaw matrix is their DNG's ColorMatrix2 (11). Open still, and absent from the whole
+library: an ActiveArea with an odd corner (3) and calibration signatures that differ (8).
+
+Not compared: `rgb_cam` and `pre_mul`, which LibRaw makes from the matrix and the multipliers in a way no public
+document at hand gives; `raw-identify`'s "XYZ->CamRGB" line stays the check of the matrix.
+
+**A NEF against the same shot's DNG**, plain Swift, full size inside the DNG's crop, every third pixel a side, the
+NEF at the DNG's white level so that the rows speak for the unpack (`NEFFileTests`; at its own, see above):
 
 | | `_D5N8587` (as shot 3523 K) | `_D5N8479` (as shot 3025 K) |
 |---|---|---|
