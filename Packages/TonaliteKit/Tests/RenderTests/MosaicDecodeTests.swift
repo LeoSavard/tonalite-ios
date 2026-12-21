@@ -14,7 +14,9 @@ import Render
 import Still
 import Testing
 
-@Suite("A RAW decoded as the server decodes it")
+// One at a time: the tests share the decoder's one kept RAW picture (`MosaicDecode`'s state, as the editor has one
+// photo open), which one test forgetting while another reads from it would make the samples be asked for twice.
+@Suite("A RAW decoded as the server decodes it", .serialized)
 struct MosaicDecodeTests {
     /// The ingest evidence case's scene as a DNG the camera would write, turned a quarter.
     static func photo() throws -> (url: URL, data: Data) {
