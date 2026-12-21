@@ -98,7 +98,7 @@ final class ServerMasksCrawl: XCTestCase {
         XCTAssertTrue(forget.waitForExistence(timeout: 5), "no Forget this photo on your server")
         forget.tap()
         let deadline = Date().addingTimeInterval(10)
-        while !server.heldSizes.isEmpty, Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.5)) }
+        while !server.heldSizes.isEmpty, Date() < deadline { try await Task.sleep(for: .milliseconds(500)) }
         XCTAssertTrue(server.heldSizes.isEmpty, "the server still holds the photo")
 
         // History: a branch from the original, named for the masks.
