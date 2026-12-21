@@ -313,6 +313,14 @@ struct Scatter {
             t.strip([UInt16](repeating: 100, count: 64 * 48), rows: 48)
             #expect(try DNGFile.unpack(t.data()).mosaic.crop == nil)
         }
+        // A corner off the filter array's repeat moves up to it and the size is less by as much, as the server's
+        // LibRaw has a Nikon D3's DNG from Camera Raw (13, 6 with 4256 × 2832: 14, 6 with 4255 × 2832).
+        for (origin, size, kept) in [([13, 6], [40, 32], [14, 6, 39, 32]), ([4, 7], [40, 32], [4, 8, 40, 31]), ([5, 5], [41, 33], [6, 6, 40, 32])] {
+            var t = TestTIFF.mosaic(width: 64, height: 48)
+            t.long(50719, origin); t.long(50720, size)
+            t.strip([UInt16](repeating: 100, count: 64 * 48), rows: 48)
+            #expect(try DNGFile.unpack(t.data()).mosaic.crop == RawMosaic.Rect(x: kept[0], y: kept[1], width: kept[2], height: kept[3]))
+        }
     }
 
     /// Tiles of lossless JPEG as a converter writes a mosaic's (two components a tile, half its width), the last

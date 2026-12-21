@@ -2,7 +2,8 @@
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
 // A Nikon NEF's mosaic, unpacked, for the one kind docs/specs/NEF.md describes: an uncompressed 14-bit raw image as
 // a Nikon D5 writes it. The same `UnpackedRaw` a DNG gives (DNG.swift), with the colour the server gives a file that
-// is not a DNG: one matrix at 6504 K (the camera's entry), the as-shot multipliers, no baseline exposure.
+// is not a DNG: one matrix at 6504 K (the camera's entry), the as-shot multipliers, a white level of every bit set,
+// no baseline exposure.
 //
 // Sources, cited beside each field below. Nikon publishes no specification of the format, so each fact is either a
 // public standard's or one the owner's own files show and LibRaw's outputs, run as a black box, agree with
@@ -15,7 +16,9 @@
 //   https://exiv2.org/tags-nikon.html, and ExifTool, https://exiftool.org/TagNames/Nikon.html; names and types only),
 //   each tag used here verified there against the oracle on the owner's two D5 files: the MakerNote's container,
 //   0x000c (the as-shot red and blue levels) and 0x003d (the black level).
-// - The white level and the matrix, which the file does not state: the camera's entry (CameraLibrary.swift).
+// - The white level: the sample's bits all set, as the server's LibRaw has it for every NEF sampled from the
+//   owner's library (docs/specs/NEF.md, "The white level"; docs/PEER.md, S-22).
+// - The matrix, which the file does not state: the camera's entry (CameraLibrary.swift).
 //
 // What is not known is not guessed: a file that departs from what was verified (another compression, another bit
 // depth, black levels that differ between the four positions, a white balance entry of another shape, a camera
@@ -95,8 +98,11 @@ public enum NEFFile {
             flip: Orientation.flip(exif: tiff.integer(ifd0, DNGFile.orientation) ?? 1),
             // No crop: the server's picture of a NEF is the whole raw image (docs/specs/NEF.md, question 4).
             crop: nil, black: black,
-            // The file states no white level and no matrix (docs/specs/NEF.md): the camera's entry has them.
-            white: nil, asShotMul: [Double(levels[0]), 1, Double(levels[1])], calibrations: nil)
+            // The white level is the sample's bits all set (docs/specs/NEF.md, "The white level"): what the server's
+            // LibRaw holds for a NEF, 16383 at 14 bits and 4095 at 12 on the seven bodies of the owner's library,
+            // and the server's picture is the one to match. Not the camera's entry's, which is a DNG's. The file
+            // states no matrix: the entry has it.
+            white: Float((1 << bits) - 1), asShotMul: [Double(levels[0]), 1, Double(levels[1])], calibrations: nil)
         return (facts, samples)
     }
 

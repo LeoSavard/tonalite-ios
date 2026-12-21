@@ -8,8 +8,11 @@
 //   raw-unpack compare <a.mosaic> <b.mosaic>  two mosaics sample by sample and level by level (a NEF's and the same
 //                                             shot's DNG's, say); exits 1 when they differ
 //   raw-unpack oracle <file> <directory>      the unpack check: the phone's unpack of the file against LibRaw's
-//                                             outputs for it (`mosaic.pgm`, `identify.txt`: Oracle.swift); exits 1
-//                                             when anything checked differs
+//                                             outputs for it (`mosaic.pgm`, `identify.txt`, and the server's own
+//                                             reading, `server.libraw.json`, where there is one: Oracle.swift);
+//                                             exits 1 when anything checked differs
+//   raw-unpack readings <file> <directory>    for any file, unpacked or not: what the server read beside what the
+//                                             file's own directories state
 //   raw-unpack camera-table [-o <Cameras folder>] <dng>…
 //                                             the cameras' entries (CameraEntry.swift) from Adobe's DNGs, one file a
 //                                             camera, with the makers' names; says which values vary between a
@@ -122,6 +125,12 @@ if arguments.first == "camera-table", arguments.count >= 2 {
         exit(0)
     } catch let error as CameraEntry.Failure { refuse(error.description) } catch { fail("\(error)") }
 }
+if arguments.first == "readings", arguments.count == 3 {
+    do {
+        let data = try JSONSerialization.data(withJSONObject: try readings(file: arguments[1], directory: arguments[2]), options: [.sortedKeys])
+        print(String(decoding: data, as: UTF8.self)); exit(0)
+    } catch { fail("\(arguments[1]): \(error)") }
+}
 if arguments.first == "planes", arguments.count == 3 {
     do { print(json(try comparePlanes(file: arguments[1], directory: arguments[2]))); exit(0) } catch { fail("\(arguments[1]): \(error)") }
 }
@@ -129,7 +138,7 @@ if arguments.first == "directories", arguments.count == 2 {
     do { try dumpDirectories(arguments[1]); exit(0) } catch { fail("\(arguments[1]): \(error)") }
 }
 guard arguments.count == 1 || arguments.count == 2 else {
-    fail("usage: raw-unpack <file> [<out.mosaic>]\n       raw-unpack compare <a.mosaic> <b.mosaic>\n       raw-unpack oracle <file> <directory>\n"
+    fail("usage: raw-unpack <file> [<out.mosaic>]\n       raw-unpack compare <a.mosaic> <b.mosaic>\n       raw-unpack oracle <file> <directory>\n       raw-unpack readings <file> <directory>\n"
         + "       raw-unpack camera-table [-o <Cameras folder>] <dng>…\n       raw-unpack planes <file.dng> <directory>\n"
         + "       raw-unpack directories <file>")
 }
