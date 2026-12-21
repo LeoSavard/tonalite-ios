@@ -525,8 +525,8 @@ server reads them itself (`crates/raw/src/linear_dng.rs`).
 A RAW this reads says "RAW" in the status line; one left to Core Image says "RAW, Apple’s decode"
 (`DecodedImage.rawDecode`). Today it reads a DNG whose raw image is a Bayer mosaic, uncompressed or in lossless JPEG
 (a camera's own DNG, Adobe's conversions, the phone's own photo). The unpack also reads a Nikon D5's uncompressed
-NEF ("A file that is not a DNG", below), which the editor does not take yet: `MosaicDecode` still asks `DNGFile`
-alone, and is to ask `RawFile` (the Metal path's change, to be made and tested on a Mac). Not yet: the camera's
+NEF ("A file that is not a DNG", below), and the editor takes it: `MosaicDecode` asks `RawFile`, so any file one of
+its unpackers recognises and the cameras' entries complete is the server's decode (since 2026-12-20). Not yet: the camera's
 compressed NEFs and other makers' containers (docs/specs/), X-Trans (the server's `xtrans_bin` is not among the phone's kernels), linear DNGs on this path
 (ProRAW stays on Core Image), lossy and JPEG XL mosaics, a DNG's opcode lists.
 
@@ -577,8 +577,10 @@ at the owner's ask:
 - **Three layers, in this order** (`CameraLibrary.resolve`, which says where each value came from; `raw-unpack`
   prints it): what the file itself states; entries learned on the device from any Adobe DNG the user opens
   (`CameraLibrary.learn`, the same files in a folder of Application Support, so the cameras grow without an update);
-  the entries the app carries. The learned layer is written and tested here; the app's call when it opens a DNG is
-  the Mac's to add, with `MosaicDecode`'s change.
+  the entries the app carries. The editor offers each DNG it opens to the learned layer, once a run
+  (`Decode`'s `RawCameras`, called by `MosaicDecode` before it unpacks; the app sets the folder,
+  `Application Support/Cameras`, as it starts): an Adobe DNG becomes or joins its camera's entry, and the next NEF of
+  that camera resolves. Any other DNG teaches nothing.
 - **Unpackers are plug-ins**: a format is a type that conforms to `RawUnpacker` (it recognises its files and returns
   the samples with the facts the file states, `RawFacts`) and a line in `RawFile.unpackers`. A new format is a new
   unpacker's file; a new camera is a new JSON file; neither touches the other.

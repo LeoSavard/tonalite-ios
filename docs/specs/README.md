@@ -76,3 +76,12 @@ the whole repeat. The tool refuses to rewrite an entry when one of its sources i
 2. From the server: its answer to P-27 (the Canon's crop, the second sample, the Fujifilm's matrix).
 3. Before an unpacker uses the Canon's, the Sony's or the Fujifilm's entry: the oracle's `raw-identify` of the
    camera's own raw file beside the DNG, to check that LibRaw's matrix is the DNG's ColorMatrix2 for it too.
+
+### 2026-12-20, the implementation side on the Mac (branch `raw-app`): the room's "Needed" for a Mac
+
+- `MosaicDecode` asks `RawFile` (its unpack and its size, with the cameras' library) instead of `DNGFile`: a D5 NEF
+  opens in the editor through the phone's decode, "RAW" in the status line (`RawDecodeCrawl`, `MosaicDecodeTests`).
+- The editor offers each DNG it opens to `CameraLibrary.learn`, once a run, the learned folder being
+  `Application Support/Cameras` (`Decode`'s `RawCameras`); the decode resolves against the shipped entries under it.
+- One change to the room's tests: `NEFTests`' two `#expect`s of the multipliers' literals did not type-check in
+  reasonable time under xcodebuild (debug); their arrays are typed apart, the same values.

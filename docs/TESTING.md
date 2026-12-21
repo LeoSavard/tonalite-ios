@@ -183,11 +183,11 @@ harness's `ingest` case (`dev/reference/src/ingest.rs`, the `gpu` feature) runs 
 | A real file | `dev/raw-check <file.dng> <name>` | prints the unpack, then ΔE2000 of the plain Swift ingest against the server's: the maximum, the mean, the 99th percentile, the pixels above 0.5 (`RawFileTests`) |
 | The same on the GPU | `TONALITE_RAW_FILE=<file> TONALITE_RAW_VECTORS=~/.cache/tonalite-ios-reference/ingest-<name>.json swift test --filter RawDecodeTests.MetalIngestTests` | as above, for the Metal ingest |
 | The GPU against plain Swift, as evidence | `dev/test "-only-testing:RenderTests/RenderTests/ingest(shifted:)"` | evidence cases `ingest.bayer-128x96`, `ingest.shifted-128x96` (docs/CI.md) |
-| Through the decoder, into the editor's working image | `dev/test -only-testing:RenderTests/MosaicDecodeTests` | |
+| Through the decoder, into the editor's working image | `dev/test -only-testing:RenderTests/MosaicDecodeTests` (`TONALITE_NEF_FILE=<a D5 NEF>` adds the NEF through the decoder) | also: an Adobe DNG opened is learned, another DNG is not |
 | A real NEF beside the same shot's DNG | `TONALITE_NEF_FILE=<file.nef> TONALITE_NEF_DNG=<file.dng> swift test --filter RawDecodeTests.NEFFileTests` (and `TONALITE_RAW_VECTORS=…/ingest-<name>.json` for the server's ingest of the DNG's mosaic) | the same mosaic and levels; ΔE2000 of the plain Swift ingest of the two, and of the NEF's colour against the DNG's |
 | The cameras' entries | `raw-unpack camera-table -o Packages/TonaliteKit/Sources/RawDecode/Resources/Cameras <dng>…` (every source of a camera together; Adobe Lightroom's or Adobe DNG Converter's DNGs alone) | one file a camera and `makes.json`; it says which values vary; the same DNGs give the same bytes (`TONALITE_CAMERA_SOURCES=<folder> swift test --filter RawDecodeTests.CameraEntryTests`) |
 | Which sample of a sensel LibRaw's mosaic is | `raw-unpack planes <file.dng> <oracle folder>` | for a DNG of two samples a sensel: each sample and their sum against `mosaic.pgm` |
-| The status line's words | `TONALITE_CRAWL_ONLY=RawDecodeCrawl dev/crawl <copy.dng> <copy.nef>` | |
+| The status line's words | `TONALITE_CRAWL_ONLY=RawDecodeCrawl dev/crawl <copy.dng> <copy.nef> [<copy of another format>]` | a DNG and a D5 NEF say "RAW", another format "RAW, Apple’s decode" |
 
 ΔE is taken through the file's own colour: camera RGB to Rec. 2020 at the as-shot white, the stand-in baseline
 exposure in (`CameraColor.proxyMatrix`), which is what the develop starts from. Measured 2026-12-20 (server commit
