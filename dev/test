@@ -10,7 +10,8 @@
 # TONALITE_RAW_SAMPLE=<a RAW file> runs Match the camera on it; the fuzz's TONALITE_FUZZ_SEED, _STEPS, _RUNS, _START
 # and _TRACE and the memory check's TONALITE_MEMORY are passed too, and TONALITE_REFERENCE_DIR, a directory of vectors
 # from the reference harness beyond the ones kept in the repository (docs/TESTING.md), and TONALITE_NEF_FILE, a real
-# NEF for the decoder's test (RenderTests/MosaicDecodeTests).
+# NEF for the decoder's test (RenderTests/MosaicDecodeTests), and TONALITE_PRORAW_CASES, ProRAWs read from a server with
+# their proxies (RenderTests/ProRAWParityTests).
 # `-only-testing:<target>[/<suite>]` runs those tests alone on either: without Xcode it is given to `swift test` as
 # its `--filter`.
 set -euo pipefail
@@ -23,7 +24,7 @@ if [[ "$dev" == *.app/Contents/Developer ]]; then
   # xcodebuild passes TEST_RUNNER_<NAME> to the tests as <NAME>.
   if [[ -n "${TONALITE_EVIDENCE_DIR:-}" ]]; then export TEST_RUNNER_TONALITE_EVIDENCE_DIR="$TONALITE_EVIDENCE_DIR"; fi
   if [[ -n "${TONALITE_RAW_SAMPLE:-}" ]]; then export TEST_RUNNER_TONALITE_RAW_SAMPLE="$TONALITE_RAW_SAMPLE"; fi
-  for name in TONALITE_FUZZ_SEED TONALITE_FUZZ_STEPS TONALITE_FUZZ_RUNS TONALITE_FUZZ_START TONALITE_FUZZ_TRACE TONALITE_MEMORY TONALITE_REFERENCE_DIR TONALITE_NEF_FILE; do
+  for name in TONALITE_FUZZ_SEED TONALITE_FUZZ_STEPS TONALITE_FUZZ_RUNS TONALITE_FUZZ_START TONALITE_FUZZ_TRACE TONALITE_MEMORY TONALITE_REFERENCE_DIR TONALITE_NEF_FILE TONALITE_PRORAW_CASES; do
     if [[ -n "${!name:-}" ]]; then export "TEST_RUNNER_$name=${!name}"; fi
   done
   exec xcodebuild test -scheme TonaliteKit-Package -destination 'platform=macOS' \

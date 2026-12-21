@@ -109,7 +109,7 @@ let package = Package(
         .testTarget(name: "FuzzTests", dependencies: ["TimelineFuzz", "Cut", "History", "Server"]),
         // The take develop's kernels on this machine's GPU, on drawn mosaics (optimised: one is the whole sensor).
         .testTarget(name: "RawIngestTests", dependencies: ["RawIngest", "MetalKernels", "Capture", "Video"], swiftSettings: swift5 + optimised),
-        .testTarget(name: "RenderTests", dependencies: ["Render", "Decode", "PhotoMerge", "Stitch", "MultiFrame", "Export", "Develop", "Masks", "Evidence", "ColorScience", "Cut", "TimelineFuzz", "RawIngest", "MetalKernels", "RawDecode", "Still"]),
+        .testTarget(name: "RenderTests", dependencies: ["Render", "Decode", "PhotoMerge", "Stitch", "MultiFrame", "Export", "Develop", "Masks", "Evidence", "ColorScience", "Cut", "TimelineFuzz", "RawIngest", "MetalKernels", "RawDecode", "Still", "Server"]),
     ],
     swiftLanguageModes: [.v6]
 )
