@@ -45,19 +45,63 @@ implementation side then writes the unpacker from this page.*
 
 An uncompressed 14-bit NEF laid out as above, of a camera that has an entry (`Resources/Cameras/Nikon/D5.json`, `RawDecode/Unpack/CameraEntry.swift`:
 today the D5, from the owner's three Lightroom DNGs and Adobe DNG Converter's of one of the shots). From the file: the samples, the pattern, the orientation, the
-black level (0x003d), the as-shot white balance (0x000c). From the entry: the white level and the matrix under D65,
-used alone at 6504 K as the server uses LibRaw's for a file that is not a DNG. No crop: the whole raw image, as the
+black level (0x003d), the as-shot white balance (0x000c), and the white level as the 14 bits all set, 16383 ("The
+white level", below). From the entry: the matrix under D65, used alone at 6504 K as the server uses LibRaw's for a file that is not a DNG. No crop: the whole raw image, as the
 server's picture of a NEF is. Anything else (below) is refused and stays on Apple's decode.
+
+## The white level (2026-12-21)
+
+The server's own LibRaw build (0.22.2) was run on one NEF of each Nikon body in the owner's library, and what it
+held is beside each file (`server.libraw.json`; docs/PEER.md, S-22; `raw-unpack readings`). With what the files'
+own directories state:
+
+| Body | BitsPerSample | Compression (TIFF; MakerNote 0x0093) | The server's `maximum` | The server's `black` | MakerNote 0x003d |
+|---|---|---|---|---|---|
+| D3 | 14 | 1; absent | 16383 | 0 | absent |
+| D5 | 14 | 1; absent | 16383 | 400 | 400 four times |
+| D7000 | 14 | 34713; 3 | 16383 | 0 | absent |
+| D5300 | 14 | 34713; 4 | 16383 | 600 | 600 four times |
+| D3000 | 12 | 34713; 1 | 4095 | 0 | absent |
+| D3200 | 12 | 34713; 4 | 4095 | 0 | absent |
+| D3400 | 12 | 34713; 4 | 4095 | 150 | 600 four times |
+
+**The server's white level of a NEF is the sample's bits all set**: 16383 at 14 bits and 4095 at 12, in all seven,
+whatever the body and the compression. It is not the white level of the same camera's DNG (15520 for the D5, 15892
+for the D3 and the D7000, 3880 for the D3200: Adobe's numbers). The phone renders as the server does (the brief of
+2026-12-20, "The owner's library"), so for a NEF it takes the bits all set, from the file's BitsPerSample; a camera's
+entry keeps its WhiteLevel for what it is, a DNG's.
+
+What that does to the picture: a D5's NEF and the same shot's DNG are the same samples, divided by 16383 − 400 for
+the one and 15520 − 400 for the other. The NEF comes out 0.08 EV darker, and its highlights clip later
+(docs/TESTING.md, "The server's readings"). That is the server's difference between the two formats, and the phone's
+now.
+
+## What the seven bodies' files show (2026-12-21)
+
+Each line is what the file states beside what the server's LibRaw held for it; none is used by the phone beyond the
+D5's, which was verified before.
+
+- **The as-shot white balance** (MakerNote 0x000c) equals the server's `cam_mul`, red and blue against green, to
+  the last bit in all seven (the D3's 1.828125 and 1.34375 are its 468/256 and 344/256).
+- **The black level.** Where 0x003d is present in a 14-bit file (D5, D5300) the server's black is its number. Where
+  it is absent (D3, D7000, D3000, D3200) the server's black is 0. In the D3400's 12-bit file 0x003d holds 600 and
+  the server's black is 150, a quarter of it: one file, so no rule (question 11).
+- **The visible image.** LibRaw's is the whole raw image for the D5, the D5300 and the D3400. It is narrower for the
+  D3 (4284 of 4288 columns, from column 2), the D7000 (4948 of 4992), the D3200 (6034 of 6080) and the D3000
+  (3900 × 2613 of 3904 × 2616). No standard tag of the file says so. The DNGs at hand of a D3, a D7000 and a D3200
+  store that narrower image as their whole (4284, 4948 and 6034 columns).
+- **The inset.** The D5's and the D3400's MakerNotes have entry 0x0045 (8 8 5568 3712; 8 8 6000 4000) and the
+  server's LibRaw holds the same rectangle as its inset. The other five have no 0x0045 and LibRaw no inset.
+- **The pattern** is red, green / green, blue in six; the D3000's CFAPattern is 1 2 0 1 (green, blue / red, green),
+  and LibRaw's pattern for it is the same.
+- **Orientation** 6 is LibRaw's flip 6 (D7000, D3000), as the phone maps it.
+- **The compressed files** (Compression 34713) have MakerNote 0x0093 at 1, 3 or 4 and an entry 0x0096 of 1412, 46
+  or 624 bytes (D3000; D7000; D3200, D5300 and D3400).
 
 ## Open questions
 
-1. **The white level the server uses for a D5 NEF** (LibRaw's `maximum`). The black level is answered: 400, in
-   MakerNote 0x003d, and the oracle says 400. For the white, `raw-identify -v` prints no `maximum` for a NEF; it prints
-   "Highlight linearity limits: 15311" four times (for the DNG of the same shot that line says 15520, the DNG's
-   WhiteLevel). The phone takes the entry's 15520 (the owner's decision of 2026-12-20). If the server's `maximum` for
-   the NEF is another number, the two normalise apart (the divisor is white − black, and the clip level is a fraction
-   of it): the oracle needs to print `maximum` (the server's own metadata of the file has it), and the owner to
-   decide which the phone follows. **Still open.**
+1. **The white level the server uses for a NEF**: answered (2026-12-21, "The white level", above): the sample's
+   bits all set. The phone took the entry's 15520 before; it takes 16383 for a D5's NEF now.
    Also open: which of 0x003d's four levels belongs to which sensel of the repeat. All four are equal in the owner's
    files, so nothing shows the order; the phone refuses a NEF whose four differ.
 2. **The as-shot white balance**: answered. MakerNote 0x000c (`specs/nikon-makernote.md`), stored in the clear in a
@@ -72,12 +116,30 @@ server's picture of a NEF is. Anything else (below) is refused and stays on Appl
    ("What the files show"), so the phone crops nothing; its NEF picture is then 16 pixels wider and taller than the
    same shot's DNG's. Whether the server should take the inset for a NEF is the server's and the owner's to say
    (docs/PEER.md, P-24).
-5. **Compressed NEFs** (the camera's "lossless compressed" and "compressed" settings: Compression 34713 in files of
-   other cameras at hand): the scheme, its linearisation curve and where the curve is stored. None of the owner's
-   files use it; not needed for the D5 as the owner shoots it.
-6. **12-bit and small/medium RAW sizes** of the same camera: not among the owner's files.
-7. **Other Nikon bodies**: whether the container is the same (the raw image in a SubIFD, its tags) and what differs.
+5. **Compressed NEFs** (Compression 34713; MakerNote 0x0093 at 1, 3 or 4): the scheme, its linearisation curve and
+   where the curve is stored (MakerNote 0x0096, by its name in the tag lists, whose layout neither gives). **No
+   public document of the scheme is at hand, so no unpacker is written** (the brief of 2026-12-20: not inferred from
+   LibRaw's outputs). It is 38,398 of the 64,821 NEFs of the owner's library (every D7000, D3200, D3000, D5300, D3400
+   and D80 file, and 18,167 of the D3's); the D5's 10,351 are all uncompressed and read. The specification side's to
+   find: a public description of Nikon's compressed raw data.
+6. **12-bit files** (the D3000, D3200, D3400 and D80: 7,568 of the library, all compressed, so behind question 5),
+   and the small and medium RAW sizes, which are not among the owner's files.
+7. **Other Nikon bodies**: the container is the same in the seven bodies sampled (the raw image in a SubIFD, found
+   and read by the same code up to its samples); what differs is in "What the seven bodies' files show".
 8. **MakerNote entry 0x0045** (8 8 5568 3712 in both files): is it the camera's own crop, in what order (left, top,
    width, height?), and does every body write it? Not used until a public source names it.
-9. **A white level in the file.** Neither tag list gives one for a NEF. Does the file state where its samples
-   saturate (the highest sample in both files is 16383, the 14 bits' top), or is a table the only source?
+9. **A white level in the file**: answered as far as the server goes ("The white level"): it uses none of the file's,
+   and the phone follows it.
+10. **A Nikon D3's uncompressed NEF** (16,070 files of the owner's library; `LSP_4925.NEF`). Its raw image is laid
+    out as the D5's (Compression 1, BitsPerSample 14, a strip of 16-bit words), and the phone refuses it: there is no
+    entry for the camera, and three things are not known from a public document or from the owner's files.
+    (a) *The matrix*: an entry needs a DNG of a D3's NEF written by Adobe Lightroom or Adobe DNG Converter. The one
+    D3 DNG at hand that Adobe wrote is Camera Raw's (`LSP_6630_1.dng`, "Adobe Photoshop Camera Raw 12.0"), which the
+    owner's rule for a source does not name: the owner's to say whether it counts. (b) *The visible columns*: LibRaw
+    shows 4284 of the 4288, from column 2. For the D5 the mosaic was verified against the same shot's DNG; for the
+    D3 that needs a NEF and Adobe's DNG of the same shot, to see where the DNG's 4284 columns lie in the NEF's 4288.
+    (c) *The black level*: the file has no 0x003d and the server's is 0, as the Camera Raw DNG's BlackLevel is.
+11. **MakerNote 0x003d in a 12-bit file.** The D3400's holds 600 where the server's black is 150. Is the entry
+    stated at 14 bits whatever the file's depth? One file does not say.
+12. **Where LibRaw's narrower image comes from** for the D3, D7000, D3200 and D3000: a table of its own, or a field
+    of the file? Not used until a public source says.

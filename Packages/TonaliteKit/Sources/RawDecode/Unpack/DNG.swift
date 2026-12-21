@@ -78,7 +78,7 @@ public enum DNGFile {
     /// The raw IFD (DNG 1.7.1, chapter 2, "SubIFD Trees" and chapter 3, "NewSubFileType": 0 marks the main, full
     /// resolution raw image; "PhotometricInterpretation": 32803 is a colour filter array, 34892 linear raw): the
     /// largest such image of the file.
-    static func rawDirectory(_ tiff: TIFFReader) -> TIFFReader.Directory? {
+    public static func rawDirectory(_ tiff: TIFFReader) -> TIFFReader.Directory? {
         let raws = tiff.directories().filter { d in
             (tiff.integer(d, newSubfileType) ?? 0) == 0 && [32803, 34892].contains(tiff.integer(d, photometric) ?? -1)
         }
@@ -244,6 +244,16 @@ public enum DNGFile {
             let r = RawMosaic.Rect(x: Int(o[0].rounded()), y: Int(o[1].rounded()), width: Int(s[0].rounded()), height: Int(s[1].rounded()))
             let inside = r.width > 0 && r.height > 0 && r.x >= 0 && r.y >= 0 && r.x + r.width <= width && r.y + r.height <= height
             if inside, r.width != width || r.height != height { crop = r }
+        }
+        // A corner that is not on the filter array's repeat moves up to it, and the size is less by as much: the
+        // inset the server's LibRaw holds for such a DNG (docs/TESTING.md, "The server's readings": 13, 6 with
+        // 4256 × 2832 is 14, 6 with 4255 × 2832 on a 2 × 2 array; 16, 21 with 6000 × 4000 is 18, 24 with 5998 × 3997
+        // on a 6 × 6 one), and the server's picture is the one to match. The specification's crop is the file's own.
+        if let r = crop {
+            let (dx, dy) = ((period - r.x % period) % period, (period - r.y % period) % period)
+            if dx > 0 || dy > 0 {
+                crop = r.width > dx && r.height > dy ? RawMosaic.Rect(x: r.x + dx, y: r.y + dy, width: r.width - dx, height: r.height - dy) : nil
+            }
         }
 
         // Chapter 3, "Orientation": of the raw image, in IFD 0 (a raw IFD's own, where a writer put one, first).

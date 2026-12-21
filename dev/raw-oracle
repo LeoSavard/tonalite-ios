@@ -7,7 +7,8 @@
 #   dev/raw-oracle <directory>
 #
 # The directory holds one folder a file, named as the file, with the file itself, `mosaic.pgm` (`unprocessed_raw`) and
-# `identify.txt` (`raw-identify -v`) in it. One line a file: what agreed, what differed, what was not checked; the
+# `identify.txt` (`raw-identify -v`) in it, and, where the server made one, `server.libraw.json`: what the server's
+# own LibRaw build held for the file, which is compared too and is the reference where the two differ. One line a file: what agreed, what differed, what was not checked; the
 # whole report of a file that differs. Exits 1 when any file differs.
 #
 # The files are the owner's photos: nothing of them is written in the repository.

@@ -85,3 +85,39 @@ the whole repeat. The tool refuses to rewrite an entry when one of its sources i
   `Application Support/Cameras` (`Decode`'s `RawCameras`); the decode resolves against the shipped entries under it.
 - One change to the room's tests: `NEFTests`' two `#expect`s of the multipliers' literals did not type-check in
   reasonable time under xcodebuild (debug); their arrays are typed apart, the same values.
+
+### The room's third report, 2026-12-21: the owner's library
+
+**Read.** The census (`/room/specs/library/census.md`) and the thirty new samples with the server's readings
+(`server.libraw.json`, LibRaw 0.22.2). `dev/raw-oracle` now compares against that reading too; `raw-unpack readings`
+prints it beside what a file's directories state. Run on all forty: **exit 0**, nothing differs in what is checked
+(docs/TESTING.md, "The server's readings").
+
+**The NEF white level.** Verified on the seven NEFs: the server's `maximum` is 16383 for the four 14-bit bodies and
+4095 for the three 12-bit ones. The D5 path takes 16383 from the file's bit depth now; the entry keeps 15520 as the
+DNG's. A D5's NEF is 0.08 EV darker than its DNG for it, as on the server (mean ΔE2000 0.85). NEF.md's question 1
+is corrected, with the table.
+
+**DNG.md's questions.** Answered: 1 (the white level), 2 (the LinearizationTable), 5 (the multipliers' last bit), 6
+(all eight orientations), 7 (a mosaic's OpcodeList2 is applied by no one), 10 (the doubled inset was libraw-bin
+0.21's printing), and more of 11. Open, and absent from the library: 3 (an odd ActiveArea corner), 8 (signatures
+that differ). New, 12: the server's LibRaw moves a crop's corner onto the filter array's repeat; the phone now does
+too, and the server is asked to confirm (docs/PEER.md, P-40).
+
+**No new unpacker.** For the compressed NEF and for ARW, CR2, RAF, RW2 and ORF no public document is at hand, so
+none was written and nothing was inferred from LibRaw's outputs: `NEF.md` (question 5), `ARW.md`, `CR2.md`,
+`RAF.md`, `RW2.md` and `ORF.md` say what the files' standard tags show and what is asked.
+
+**What the phone unpacks of the library, by the census:** the D5's NEFs (10,351) and the mosaic DNGs (about 8,100:
+the X100F's, the EOS M3's, the D7000's, the D3200's, the D3's, the Huawei phones'; the X100F's 6,042 are unpacked
+but their picture is not made, for want of the X-Trans kernel on the phone). Not: the compressed NEFs (38,398), the
+D3's uncompressed NEFs (16,070: no entry), RAF (13,194), ARW (6,858), CR2 (4,644), the linear DNGs (3,772, ProRAW
+mostly), ORF (47), RW2 (13).
+
+**Needed, by what it would open.**
+1. *The D3's 16,070 uncompressed NEFs*: a DNG of one D3 NEF by Adobe DNG Converter or Lightroom, and that NEF, in
+   `/room/oracle` (NEF.md, question 10). With them the D3 reads as the D5 does.
+2. *The compressed NEFs, 38,398*: a public description of Nikon's compression (NEF.md, question 5).
+3. *RAF, ARW, CR2*: public descriptions, as each page asks; for the ILCE-7RM4's uncompressed ARW (454 files) a
+   public tag list naming two private tags may be all (ARW.md, questions 1 to 3).
+4. From the server: its word on the crop rule (P-40).
