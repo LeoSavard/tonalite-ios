@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
-// The HDR merge and the focus stack through the editor's own decode (docs/MERGES.md): what Core Image does to a
-// RAW's highlights, which the merges' near-white and their files' white rest on; a bracket of made-up RAWs merged and
-// opened as the editor opens it; a bracket of rendered photos whose red alone clipped; a stack of rendered photos.
+// The HDR merge and the focus stack through the editor's own decode (docs/MERGES.md): what the decodes (the
+// server's, Core Image's) do to a RAW's highlights, which the merges' near-white and their files' white rest on; a
+// bracket of made-up RAWs merged and opened as the editor opens it; a bracket of rendered photos whose red alone
+// clipped; a stack of rendered photos.
 
 #if canImport(CoreImage)
 import CoreGraphics
+import CoreImage
 import Foundation
 import ImageIO
 import Testing
@@ -115,17 +117,40 @@ private func scratch(_ name: String) throws -> URL {
 
 private func centile(_ v: [Double], _ p: Int) -> Double { v.isEmpty ? .nan : v.sorted()[min(v.count - 1, v.count * p / 100)] }
 
+/// A RAW as Core Image decodes it, set as the editor sets it (`ImageDecoder.loadApple`): the decode of a RAW the
+/// phone does not unpack itself, and of every linear DNG. Whole, three floats a pixel, as `decoded`.
+private func decodedByCoreImage(_ url: URL) throws -> (w: Int, h: Int, rgb: [Float]) {
+    let (image, _, _, _, _) = try ImageDecoder.loadApple(url, maxDimension: .greatestFiniteMagnitude, toneMap: false)
+    let extent = image.extent.integral
+    let (w, h) = (Int(extent.width), Int(extent.height))
+    let space = CGColorSpace(name: CGColorSpace.extendedLinearITUR_2020)!
+    let context = CIContext(options: [.workingColorSpace: space, .workingFormat: CIFormat.RGBAh, .cacheIntermediates: false])
+    var halves = [UInt16](repeating: 0, count: w * h * 4)
+    halves.withUnsafeMutableBytes {
+        context.render(image.transformed(by: CGAffineTransform(translationX: -extent.minX, y: -extent.minY)), toBitmap: $0.baseAddress!,
+                       rowBytes: w * 8, bounds: CGRect(x: 0, y: 0, width: w, height: h), format: .RGBAh, colorSpace: space)
+    }
+    var rgb = [Float](repeating: 0, count: w * h * 3)
+    for i in 0..<(w * h) { for c in 0..<3 { rgb[i * 3 + c] = half(halves[i * 4 + c]) } }
+    return (w, h, rgb)
+}
+
 /// What the merges' near-white for a RAW (`PhotoMerge.rawNearWhite`) and their files' white (`Bracket.peakShare`)
-/// rest on. Core Image's RAW decode, as the editor sets it, gives the sensor's values times 2 to the baseline
-/// exposure; but a green at or above 90 % of the RAW's white it takes for clipped: a green leaf's stays at 90 %
-/// however bright it was, and a pale thing's is rebuilt from its red and blue (about their mean), which is a guess
-/// and no measurement. A red or a blue alone runs to the sensor's white. The same in a linear DNG of floats, as
-/// the merges are written.
-@Test func coreImageStopsMeasuringGreenAtNineTenthsOfWhite() throws {
+/// rest on: where the editor's decode stops measuring. Two decodes reach the merges (docs/MERGES.md, "Clipped
+/// samples"). A RAW the phone unpacks (a DNG of a mosaic, these) is decoded as the server decodes it (docs/DESIGN.md,
+/// "The RAW decode, the server's"): a sensel is measured up to the ingest's clip level (98 % of the brightest sample,
+/// at most 98.5 % of the white: `Levels.ingestClip`), and what clipped is rebuilt at or above it. Core Image, which
+/// decodes the RAWs the phone does not unpack and every linear DNG (the merges' own files), gives the sensor's values
+/// times 2 to the baseline exposure; but a green at or above 90 % of the RAW's white it takes for clipped: a green
+/// leaf's stays at 90 % however bright it was, and a pale thing's is rebuilt from its red and blue (about their
+/// mean), which is a guess and no measurement. A red or a blue alone runs to the sensor's white. The merges' 85 % is
+/// under both.
+@Test func eachDecodeStopsMeasuringARawUnderTheMergesNearWhite() throws {
     let dir = try scratch("clip")
     defer { try? FileManager.default.removeItem(at: dir) }
     // Patches 64 wide of camera RGB; the decode's values over the decoded white.
-    func patches(_ colours: [(Float, Float, Float)], name: String, neutral: [Float] = [1, 1, 1]) throws -> [(Float, Float, Float)] {
+    func patches(_ colours: [(Float, Float, Float)], name: String, neutral: [Float] = [1, 1, 1],
+                 decode: (URL) throws -> (w: Int, h: Int, rgb: [Float])) throws -> [(Float, Float, Float)] {
         let (pw, h) = (64, 256), w = 64 * colours.count
         var rng = Random(s: 1)
         var out: [(Float, Float, Float)] = []
@@ -144,39 +169,60 @@ private func centile(_ v: [Double], _ p: Int) -> Double { v.isEmpty ? .nan : v.s
             }
         }
         radiance = []
-        let url = dir.appendingPathComponent(name)
+        let url = dir.appendingPathComponent(UUID().uuidString + "-" + name)
         try dng.write(to: url)
         let white = Float(pow(2, ImageDecoder.baselineExposure(url)))
         #expect(white == Float(pow(2, ImageDecoder.standInBaselineEV)), "a camera's RAW is decoded at the stand-in")
-        let picture = try decoded(url)
+        let picture = try decode(url)
         for k in colours.indices {
             let i = (100 * picture.w + k * pw + pw / 2) * 3
             out.append((picture.rgb[i] / white, picture.rgb[i + 1] / white, picture.rgb[i + 2] / white))
         }
         return out
     }
-    // Greys: the values themselves, to the white.
-    let greys = try patches([0.1, 0.5, 0.8, 0.95, 1.0, 1.5].map { ($0, $0, $0) }, name: "greys.dng")
-    for (want, got) in zip([0.1, 0.5, 0.8, 0.95, 1.0, 1.0] as [Float], greys) {
-        #expect(abs(got.0 - want) < 0.01 && abs(got.1 - want) < 0.01 && abs(got.2 - want) < 0.01, "grey \(want): \(got)")
+    // These mosaics are the phone's own decode's (`DecodedImage.rawDecode`, `.tonalite`).
+    let probe = dir.appendingPathComponent("probe.dng")
+    var rng = Random(s: 1)
+    try raw([Float](repeating: 0.5, count: 256 * 256), w: 256, h: 256, tint: [1, 1, 1], k: 1, seconds: 0.01, rng: &rng).write(to: probe)
+    #expect(ImageDecoder.rawDecode(of: probe) == .tonalite)
+    for (decoder, decode) in [("the server's", decoded), ("Core Image's", decodedByCoreImage)] as [(String, (URL) throws -> (w: Int, h: Int, rgb: [Float]))] {
+        let server = decoder == "the server's"
+        // Greys: the values themselves, to the white.
+        let greys = try patches([0.1, 0.5, 0.8, 0.95, 1.0, 1.5].map { ($0, $0, $0) }, name: "greys.dng", decode: decode)
+        for (want, got) in zip([0.1, 0.5, 0.8, 0.95, 1.0, 1.0] as [Float], greys) {
+            #expect(abs(got.0 - want) < 0.01 && abs(got.1 - want) < 0.01 && abs(got.2 - want) < 0.01, "\(decoder): grey \(want): \(got)")
+        }
+        // With a white balance to apply (red × 2, blue × 1.54), a grey over the white runs on, rebuilt from the
+        // colours that did not clip, to where the last one does: twice the white.
+        let balanced = try patches([0.5, 1.0, 1.3, 2.0, 2.6].map { ($0, $0, $0) }, name: "balanced.dng", neutral: [0.5, 1, 0.65], decode: decode)
+        for (want, got) in zip([0.5, 1.0, 1.3, 2.0, 2.0] as [Float], balanced) {
+            #expect(abs(got.0 - want) < 0.03 && abs(got.1 - want) < 0.03 && abs(got.2 - want) < 0.03, "\(decoder): balanced grey \(want): \(got)")
+        }
+        // A green thing. The server's decode measures it to its clip level and gives what clipped at or above it;
+        // Core Image stops its green at 90 %.
+        let greens = try patches([0.5, 0.8, 0.88, 0.92, 1.0, 1.5].map { (0.3 * $0, $0, 0.2 * $0) }, name: "greens.dng", decode: decode)
+        for (level, got) in zip([0.5, 0.8, 0.88, 0.92, 1.0, 1.5] as [Float], greens) {
+            if server {
+                #expect(level < 0.95 ? abs(got.1 - level) < 0.01 : got.1 > 0.97, "\(decoder): green \(level): \(got)")
+            } else {
+                #expect(abs(got.1 - min(level, 0.9)) < 0.01, "\(decoder): green \(level): \(got)")
+            }
+        }
+        // A red thing: its red runs to the white.
+        let reds = try patches([0.5, 0.92, 0.97, 1.5].map { ($0, 0.3 * $0, 0.2 * $0) }, name: "reds.dng", decode: decode)
+        for (want, got) in zip([0.5, 0.92, 0.97, 1.0] as [Float], reds) { #expect(abs(got.0 - want) < 0.01, "\(decoder): red \(want): \(got)") }
+        // A pale thing whose green clipped (it was 1.2). The server's decode gives it white, each of its three at or
+        // above the clip level; Core Image rebuilds the green beside its red and blue, which are moved a little too.
+        // (Four patches: Core Image opens no DNG under about 100 kB.)
+        let pale = try patches([(0.95, 1.2, 0.99), (0.5, 0.5, 0.5), (0.5, 0.5, 0.5), (0.5, 0.5, 0.5)], name: "pale.dng", decode: decode)
+        if server {
+            #expect(min(pale[0].0, pale[0].1, pale[0].2) > 0.97, "\(decoder): a clipped green beside red and blue: \(pale[0])")
+        } else {
+            #expect(pale[0].1 > 0.94 && pale[0].1 < 1.0 && abs(pale[0].0 - 0.95) < 0.03 && abs(pale[0].2 - 0.99) < 0.03, "\(decoder): a clipped green beside red and blue: \(pale[0])")
+        }
     }
-    // With a white balance to apply (red × 2, blue × 1.54), a grey over the white runs on, rebuilt from the
-    // colours that did not clip, to where the last one does: twice the white.
-    let balanced = try patches([0.5, 1.0, 1.3, 2.0, 2.6].map { ($0, $0, $0) }, name: "balanced.dng", neutral: [0.5, 1, 0.65])
-    for (want, got) in zip([0.5, 1.0, 1.3, 2.0, 2.0] as [Float], balanced) {
-        #expect(abs(got.0 - want) < 0.03 && abs(got.1 - want) < 0.03 && abs(got.2 - want) < 0.03, "balanced grey \(want): \(got)")
-    }
-    // A green thing: its green stops at 90 %.
-    let greens = try patches([0.5, 0.8, 0.88, 0.92, 1.0, 1.5].map { (0.3 * $0, $0, 0.2 * $0) }, name: "greens.dng")
-    for (want, got) in zip([0.5, 0.8, 0.88, 0.9, 0.9, 0.9] as [Float], greens) { #expect(abs(got.1 - want) < 0.01, "green \(want): \(got)") }
-    // A red thing: its red runs to the white.
-    let reds = try patches([0.5, 0.92, 0.97, 1.5].map { ($0, 0.3 * $0, 0.2 * $0) }, name: "reds.dng")
-    for (want, got) in zip([0.5, 0.92, 0.97, 1.0] as [Float], reds) { #expect(abs(got.0 - want) < 0.01, "red \(want): \(got)") }
-    // A pale thing whose green clipped (it was 1.2): rebuilt beside its red and blue, which are moved a little too.
-    // (Four patches: Core Image opens no DNG under about 100 kB.)
-    let pale = try patches([(0.95, 1.2, 0.99), (0.5, 0.5, 0.5), (0.5, 0.5, 0.5), (0.5, 0.5, 0.5)], name: "pale.dng")
-    #expect(pale[0].1 > 0.94 && pale[0].1 < 1.0 && abs(pale[0].0 - 0.95) < 0.03 && abs(pale[0].2 - 0.99) < 0.03, "a clipped green beside red and blue: \(pale[0])")
-    // So a decoded value is a measurement only under 90 % of the decoded white: the merges stop at 85 %.
+    // So a decoded value is a measurement only under 90 % of the decoded white through Core Image, under the clip
+    // level (some 97 % here) through the server's: the merges stop at 85 %, under both.
     #expect(PhotoMerge.rawNearWhite < 0.89 && PhotoMerge.rawNearWhite >= 0.85)
 
     // A linear DNG of floats, as the merges write theirs: green stops at 90 % of the file's white too.
@@ -215,7 +261,8 @@ private func centile(_ v: [Double], _ p: Int) -> Double { v.isEmpty ? .nan : v.s
     var rng = Random(s: 17)
     let truth = frame(of: scene, fine: fine, w: w, h: h)
     var sources: [PhotoMerge.Source] = []
-    for (name, k, seconds, dx, dy) in [("dark.dng", 0.25, 1.0 / 400, 2.6, -1.4), ("middle.dng", 1.0, 1.0 / 100, 0.0, 0.0), ("bright.dng", 4.0, 1.0 / 25, -3.2, 2.3)] {
+    let bracket: [(String, Double, Double, Double, Double)] = [("dark.dng", 0.25, 1.0 / 400, 2.6, -1.4), ("middle.dng", 1.0, 1.0 / 100, 0.0, 0.0), ("bright.dng", 4.0, 1.0 / 25, -3.2, 2.3)]
+    for (name, k, seconds, dx, dy) in bracket {
         let radiance = name == "middle.dng" ? truth : frame(of: scene, fine: fine, w: w, h: h, dx: dx, dy: dy)
         let url = dir.appendingPathComponent(name)
         try raw(radiance, w: w, h: h, tint: tint, k: k, seconds: seconds, rng: &rng).write(to: url)
@@ -246,7 +293,27 @@ private func centile(_ v: [Double], _ p: Int) -> Double { v.isEmpty ? .nan : v.s
     let merged = try decoded(out)
     let middle = try decoded(sources[1].url)
     #expect(merged.w == w && merged.h == h)
+    // The frames held off, each put where the reference sees it as the merge puts it: a bilinear sample (the
+    // server's too, crates/merge's `sample`) at its known offset, in the middle frame's units; nil where a tap of it
+    // is near its white.
+    let held = try [0, 2].map { (picture: try decoded(sources[$0].url), k: Float(bracket[$0].1), dx: bracket[$0].3, dy: bracket[$0].4) }
+    func placed(_ f: (picture: (w: Int, h: Int, rgb: [Float]), k: Float, dx: Double, dy: Double), _ x: Int, _ y: Int, _ c: Int) -> Float? {
+        let (sx, sy) = (Double(x) - f.dx, Double(y) - f.dy)
+        let (x0, y0) = (Int(sx.rounded(.down)), Int(sy.rounded(.down)))
+        guard x0 >= 0, y0 >= 0, x0 + 1 < w, y0 + 1 < h else { return nil }
+        let (fx, fy) = (Float(sx - Double(x0)), Float(sy - Double(y0)))
+        var taps: [Float] = []
+        for (tx, ty) in [(x0, y0), (x0 + 1, y0), (x0, y0 + 1), (x0 + 1, y0 + 1)] {
+            let i = (ty * w + tx) * 3
+            guard max(f.picture.rgb[i], f.picture.rgb[i + 1], f.picture.rgb[i + 2]) / white < PhotoMerge.rawNearWhite else { return nil }
+            taps.append(f.picture.rgb[i + c] / white)
+        }
+        return ((taps[0] * (1 - fx) + taps[1] * fx) * (1 - fy) + (taps[2] * (1 - fx) + taps[3] * fx) * fy) / f.k
+    }
     var beside: [Double] = [], lit: [Double] = [], alone: [Double] = [], highlights: [Double] = [], greens: [Double] = []
+    // Where the bright frame measured (the merge's mostly), and where only the dark one did: the merge, the middle
+    // frame and that frame put in place, at the same places.
+    var underBright: [(merge: Double, middle: Double, put: Double)] = [], underDark: [(merge: Double, middle: Double, put: Double)] = []
     for y in stride(from: 12, to: h - 12, by: 2) {
         for x in stride(from: 12, to: w - 12, by: 2) {
             let i = (y * w + x) * 3
@@ -259,6 +326,12 @@ private func centile(_ v: [Double], _ p: Int) -> Double { v.isEmpty ? .nan : v.s
                 if want > 0.05, most < 0.8 {
                     lit.append(abs(got / want - 1))
                     alone.append(abs(Double(middle.rgb[i + c] / white) / want - 1))
+                    let errors = (merge: abs(got / want - 1), middle: abs(Double(middle.rgb[i + c] / white) / want - 1))
+                    if let v = placed(held[1], x, y, c) {
+                        underBright.append((errors.merge, errors.middle, abs(Double(v) / want - 1)))
+                    } else if let v = placed(held[0], x, y, c) {
+                        underDark.append((errors.merge, errors.middle, abs(Double(v) / want - 1)))
+                    }
                 }
                 if want > 1.1 { highlights.append(abs(got / want - 1)) }
                 // Greens the middle frame gives at 90 % of its white, whatever they were.
@@ -272,7 +345,22 @@ private func centile(_ v: [Double], _ p: Int) -> Double { v.isEmpty ? .nan : v.s
     #expect(beside.count > 5000 && centile(beside, 50) < 0.02, "the merge is \(centile(beside, 50)) from its middle frame")
     // The scene's edges are as hard as a pixel: what a demosaic makes of them is most of what either is off by.
     #expect(centile(lit, 50) < 0.02 && centile(lit, 50) < centile(alone, 50), "the merge is \(centile(lit, 50)) from the radiance")
-    #expect(centile(lit, 90) < 1.25 * centile(alone, 90), "at the 90th centile the merge is \(centile(lit, 90)) off, its middle frame \(centile(alone, 90))")
+    for (name, set) in [("the bright frame", underBright), ("only the dark frame", underDark)] {
+        print(String(format: "RAW bracket: where %@ measured (%d), at the 90th centile the merge %.1f %%, the middle frame %.1f %%, that frame put in place %.1f %%",
+                     name, set.count, 100 * centile(set.map(\.merge), 90), 100 * centile(set.map(\.middle), 90), 100 * centile(set.map(\.put), 90)))
+    }
+    // At the 90th centile, the edges. The frames are the server's demosaic (RCD), as sharp as a pixel's edge allows;
+    // the frames held off are put in place by a bilinear sample, and at a hard edge the middle frame's sample is
+    // dropped (one of its four taps near white, though weighed 0; or a ghost against the softer estimate), leaving
+    // the dark frame's (the server's rules too: crates/merge's `sample`, `Accum::add`). So: where the bright frame measured, the merge is as near the radiance as the middle frame
+    // alone (both 5.3 %, 2026-12-21); where only the dark one did, no further than that frame put in place (21 %
+    // against 26 %; the middle frame alone, 9.3 %). Through Core Image's softer demosaic, until v0.2.2, the merge was
+    // within 1.25 times its middle frame over all of them (23 % against 22 %): docs/TESTING.md, "The merges".
+    let (bright, dark) = ((merge: underBright.map(\.merge), middle: underBright.map(\.middle)), (merge: underDark.map(\.merge), put: underDark.map(\.put)))
+    #expect(underBright.count > 5000 && centile(bright.merge, 90) < 1.25 * centile(bright.middle, 90),
+            "where the bright frame measured, the merge is \(centile(bright.merge, 90)) off, its middle frame \(centile(bright.middle, 90))")
+    #expect(underDark.count > 5000 && centile(dark.merge, 90) < centile(dark.put, 90),
+            "where only the dark frame measured, the merge is \(centile(dark.merge, 90)) off, that frame put in place \(centile(dark.put, 90))")
     #expect(highlights.count > 2000 && centile(highlights, 50) < 0.02, "highlights \(centile(highlights, 50)) off")
     // Taken for measurements at the server's 95 %, the middle frame's would pull these down.
     #expect(greens.count > 500 && abs(centile(greens, 50)) < 0.01, "greens \(centile(greens, 50)) off")
@@ -377,8 +465,14 @@ private func centile(_ v: [Double], _ p: Int) -> Double { v.isEmpty ? .nan : v.s
         let outcome = try PhotoMerge.series(folder)
         print(String(format: "the chart's %@ merged in %.1f s", kind.rawValue, Date().timeIntervalSince(start)))
         print(outcome.notes.joined(separator: "\n"))
-        #expect(outcome.url.lastPathComponent == Shot.mergedName(in: folder) && outcome.result.width == 1024 && outcome.result.height == 768)
+        #expect(outcome.url.lastPathComponent == Shot.mergedName(in: folder))
         let own = try #require(shot.cameras.first)
+        let one = try decoded(folder.appendingPathComponent(own.file))
+        // The size its own frame opens at. The chart's mosaic starts on blue (BGGR, `TestChart.frame`), and the decode puts
+        // a mosaic on the RGGB phase as the server's ingest does (`Ingest.phase`: a column and a row off, whole 2 × 2
+        // blocks kept): its 1024 × 768 open at 1022 × 766, in the editor and on the server alike (docs/TESTING.md).
+        #expect(one.w == 1022 && one.h == 766, "the chart's frame opens at \(one.w) × \(one.h)")
+        #expect(outcome.result.width == one.w && outcome.result.height == one.h, "the merge is \(outcome.result.width) × \(outcome.result.height)")
         if kind == .bracket {
             #expect(outcome.notes[0].hasPrefix("HDR merge of 3 photos") && outcome.notes[0].contains("the reference \(own.file)"), "\(outcome.notes[0])")
         } else {
@@ -387,11 +481,11 @@ private func centile(_ v: [Double], _ p: Int) -> Double { v.isEmpty ? .nan : v.s
         #expect(!outcome.notes.contains { $0.contains("could not be aligned") || $0.contains("not aligned") }, "\(outcome.notes)")
         // As bright as the shot's own frame where that frame is well exposed.
         let merged = try decoded(outcome.url)
-        let one = try decoded(folder.appendingPathComponent(own.file))
+        #expect(merged.w == one.w && merged.h == one.h)
         var beside: [Double] = []
-        for y in stride(from: 16, to: 752, by: 4) {
-            for x in stride(from: 16, to: 1008, by: 4) {
-                let i = (y * 1024 + x) * 3
+        for y in stride(from: 16, to: one.h - 16, by: 4) {
+            for x in stride(from: 16, to: one.w - 16, by: 4) {
+                let i = (y * one.w + x) * 3
                 let most = max(one.rgb[i], one.rgb[i + 1], one.rgb[i + 2]) / white
                 if most > 0.1, most < 0.7, one.rgb[i + 1] > 0.05 { beside.append(abs(Double(merged.rgb[i + 1] / one.rgb[i + 1]) - 1)) }
             }

@@ -73,8 +73,9 @@ extension PhotoMerge {
 
     /// Core Image's RAW decode takes a sensel at or above 90 % of the RAW's white for clipped, and rebuilds that
     /// colour from the other two (measured on made-up mosaics and linear DNGs, 2026-12-17: docs/MERGES.md,
-    /// "Clipped samples"; `RenderTests`' `coreImageStopsMeasuringAtNineTenthsOfWhite`). A decoded value is a
-    /// measurement only under that: the server's 95 % of it.
+    /// "Clipped samples"; `RenderTests`' `eachDecodeStopsMeasuringARawUnderTheMergesNearWhite`). A decoded value is a
+    /// measurement only under that: the server's 95 % of it. A RAW the phone unpacks is decoded as the server does
+    /// (measured to the ingest's clip level, about 98 %, rebuilt above): 85 % is under that too.
     public static let rawNearWhite: Float = 0.85
 
     /// The photos as the merges read them, and what the DNG says of its camera and time: the maker and model
