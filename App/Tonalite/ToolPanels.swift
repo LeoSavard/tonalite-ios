@@ -577,6 +577,30 @@ enum Look: Equatable {
     case colour, film, mono
 }
 
+/// B&W and film's Film type menu (the owner, 2026-12-21): the look, or a negative over one.
+enum FilmType: Equatable, CaseIterable {
+    case none, film, mono, negative
+
+    var label: String {
+        switch self {
+        case .none: "No film"
+        case .film: "Colour film"
+        case .mono: "Black & white"
+        case .negative: "Film negative"
+        }
+    }
+
+    /// The identifiers the look's chips had (`look.colour`, …), kept for VoiceOver's rotor and the crawl's tests.
+    var id: String {
+        switch self {
+        case .none: "look.colour"
+        case .film: "look.film"
+        case .mono: "look.mono"
+        case .negative: "negative"
+        }
+    }
+}
+
 /// Black and white, and grain, with colour film as a third look (Tonalité's MonoSection.svelte, with its film module's
 /// developer and print from StockControls.svelte): the light as a film type sees it, through a filter on the lens, under
 /// the scene's light; what the developer makes of the negative; what it is printed as; and grain, in colour or not.
@@ -617,20 +641,9 @@ struct MonoPanel: View {
         let look = model.look
         let developed = model.isDeveloped
         VStack(alignment: .leading, spacing: 0) {
-            // A negative is inverted from the camera's raw light: nothing to offer a developed file.
-            if !developed { NegativeSection(model: model) }
-            Wrap {
-                chip("Colour", on: look == .colour, id: "look.colour") { model.setLook(.colour) }
-                if !developed || look == .film {
-                    chip("Colour film", on: look == .film, id: "look.film") { model.setLook(.film) }
-                        .disabled(developed)
-                }
-                chip("Black & white", on: look == .mono, id: "look.mono") { model.setLook(.mono) }
-                InfoButton(term: look == .film ? "characteristic-curve" : "black-and-white", label: "Look")
-            }
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel("Look")
-            .padding(.vertical, 6)
+            filmTypeMenu(developed: developed)
+            // A negative's own controls, and the look it is rendered in, under its option.
+            if model.filmType == .negative { NegativeSection(model: model) }
             if let mono = model.recipe.monochrome {
                 monoControls(mono)
             } else if look == .film {
@@ -662,6 +675,48 @@ struct MonoPanel: View {
                 Caption(text: "Colour film has three emulsions, each grained on its own: with Dye layers each colour flickers by its own layer's density, as on film; off, one grain for all three.")
             }
         }
+    }
+
+    /// Film type (the owner, 2026-12-21): one menu where the web has the Colour, Colour film and Black & white chips and
+    /// the Film negative chip apart; it opens with a tap and closes with a second, or with a choice. The chosen option
+    /// is on its label. A negative is inverted from the camera's raw light, and colour film works on it too: neither is
+    /// offered for a developed file (Colour film stays shown, unchosen, where the edit already has it).
+    private func filmTypeMenu(developed: Bool) -> some View {
+        let chosen = model.filmType
+        let types = FilmType.allCases.filter { t in
+            switch t {
+            case .none, .mono: true
+            case .film: !developed || model.look == .film
+            case .negative: !developed
+            }
+        }
+        return HStack(spacing: 6) {
+            Menu {
+                ForEach(types, id: \.self) { t in
+                    Button {
+                        model.setFilmType(t)
+                    } label: {
+                        if t == chosen { Label(t.label, systemImage: "checkmark") } else { Text(t.label) }
+                    }
+                    .disabled(developed && t == .film)
+                    .accessibilityIdentifier(t.id)
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    Text("Film type").foregroundStyle(Color.fg2)
+                    Text(chosen.label).foregroundStyle(Color.fg).lineLimit(1)
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.up.chevron.down").font(.footnote)
+                }
+                .frame(maxWidth: .infinity)
+            }
+            .chip()
+            .accessibilityLabel("Film type")
+            .accessibilityValue(chosen.label)
+            .accessibilityIdentifier("look.menu")
+            InfoButton(term: chosen == .negative ? "negative" : model.look == .film ? "characteristic-curve" : "black-and-white", label: "Film type")
+        }
+        .padding(.vertical, 6)
     }
 
     @ViewBuilder private func monoControls(_ mono: Monochrome) -> some View {

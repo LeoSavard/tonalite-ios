@@ -1484,6 +1484,12 @@ final class EditorModel {
     /// web's `startColourFilm`), or the one kept. One change, one undo step.
     func setLook(_ look: Look) {
         guard look != self.look else { return }
+        applyLook(look)
+        commit()
+    }
+
+    private func applyLook(_ look: Look) {
+        guard look != self.look else { return }
         switch look {
         case .mono:
             recipe.monochrome = Monochrome()
@@ -1494,10 +1500,42 @@ final class EditorModel {
             recipe.monochrome = nil
             if recipe.film == nil { recipe.film = Film() }
         }
-        commit()
     }
 
     var look: Look { recipe.monochrome != nil ? .mono : recipe.film != nil ? .film : .colour }
+
+    /// B&W and film's one menu (the owner, 2026-12-21): No film, Colour film, Black & white, or Film negative. A
+    /// negative (`negative`) is apart from the look in the edit, so a negative keeps its look (colour, colour film or
+    /// black and white), chosen under it.
+    var filmType: FilmType {
+        if recipe.negative != nil { return .negative }
+        return switch look {
+        case .colour: .none
+        case .film: .film
+        case .mono: .mono
+        }
+    }
+
+    /// One of the Film type menu's options: one change, one undo step. Film negative starts a negative over the look
+    /// as it is; the others take the negative off (its white balance back to as shot, as `setNegative`) and set the
+    /// look. The chosen option chosen again goes back to No film (a second tap turns it off).
+    func setFilmType(_ type: FilmType) {
+        let type = type == filmType ? .none : type
+        guard type != filmType else { return }
+        if type == .negative { return setNegative(true) }
+        pickingBase = false
+        if recipe.negative != nil {
+            recipe.negative = nil
+            recipe.whiteBalance = nil
+        }
+        let look: Look = switch type {
+        case .none, .negative: .colour
+        case .film: .film
+        case .mono: .mono
+        }
+        applyLook(look)
+        commit()
+    }
 
     /// One of black and white's choices (film type, filter, light, developer, print): one change, one undo step.
     func setMonochrome(_ change: (inout Monochrome) -> Void) {

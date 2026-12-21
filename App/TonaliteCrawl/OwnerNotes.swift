@@ -191,9 +191,11 @@ final class OwnerNotes: XCTestCase {
         // The subject's mask, where Vision makes one on this simulator for this photo.
         show("masks", in: app)
         // Made when the photo opened (the owner, 2026-12-18): nothing to ask.
-        let subject = app.buttons["mask.add.subject"], retry = app.buttons["mask.models.retry"]
+        let people = app.buttons["mask.group.people"], retry = app.buttons["mask.models.retry"]
         let made = Date().addingTimeInterval(60)
-        while Date() < made, !subject.exists, !retry.exists { RunLoop.current.run(until: Date().addingTimeInterval(0.5)) }
+        while Date() < made, !people.exists, !retry.exists { RunLoop.current.run(until: Date().addingTimeInterval(0.5)) }
+        // The subject is in Add's People group (the owner, 2026-12-21), opened with a tap.
+        let subject = app.addMaskChip("subject") ?? app.buttons["mask.add.subject"]
         guard subject.exists else {
             XCTContext.runActivity(named: "No subject's mask for this photo on this simulator: Subject not walked") { _ in }
             return
@@ -239,10 +241,11 @@ final class OwnerNotes: XCTestCase {
     func testColourFilm() throws {
         let app = try open(raw: true)
         show("effects", in: app)
-        let film = app.buttons["look.film"]
-        XCTAssertTrue(film.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["look.menu"].waitForExistence(timeout: 5), "no Film type")
+        XCTAssertEqual(app.filmType, "No film")
         shot("colour")
-        film.tap()
+        XCTAssertTrue(app.chooseFilmType("Colour film"), "no Colour film in Film type")
+        XCTAssertEqual(app.filmType, "Colour film")
         let amount = app.descendants(matching: .any)["slider.Amount"]
         XCTAssertTrue(amount.waitForExistence(timeout: 3), "Colour film's amount")
         XCTAssertEqual(amount.value as? String, "100 %")
@@ -258,8 +261,8 @@ final class OwnerNotes: XCTestCase {
         }
         RunLoop.current.run(until: Date().addingTimeInterval(3))
         shot("colour film")
-        app.buttons["look.colour"].tap()
-        XCTAssertFalse(amount.waitForExistence(timeout: 1), "Colour takes film rendering away")
+        XCTAssertTrue(app.chooseFilmType("No film"))
+        XCTAssertFalse(amount.waitForExistence(timeout: 1), "No film takes film rendering away")
     }
 
     /// "Start with Black and white": Effects → B&W and film, Black & white on a RAW, a film type, a filter, a developer,
@@ -268,9 +271,7 @@ final class OwnerNotes: XCTestCase {
     func testBlackAndWhite() throws {
         let app = try open(raw: true)
         show("effects", in: app)
-        let mono = app.buttons["look.mono"]
-        XCTAssertTrue(mono.waitForExistence(timeout: 5))
-        mono.tap()
+        XCTAssertTrue(app.chooseFilmType("Black & white"), "no Black & white in Film type")
         let pan = app.buttons["film.panchromatic"]
         XCTAssertTrue(pan.waitForExistence(timeout: 3), "the film types")
         XCTAssertTrue(pan.isSelected, "panchromatic to start")
@@ -294,8 +295,10 @@ final class OwnerNotes: XCTestCase {
         XCTAssertEqual(grain.value as? String, "0")
         RunLoop.current.run(until: Date().addingTimeInterval(3))
         shot("cyanotype")
-        app.buttons["look.colour"].tap()
-        XCTAssertFalse(app.buttons["film.panchromatic"].waitForExistence(timeout: 1), "Colour takes black and white away")
+        // Black & white chosen again: a second choice turns it off, back to No film.
+        XCTAssertTrue(app.chooseFilmType("Black & white"))
+        XCTAssertEqual(app.filmType, "No film", "Black & white chosen again isn't No film")
+        XCTAssertFalse(app.buttons["film.panchromatic"].waitForExistence(timeout: 1), "No film takes black and white away")
         XCTAssertTrue(grain.exists, "grain stays, in colour too")
     }
 
