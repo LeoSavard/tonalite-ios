@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+# Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+# The clean room's only way out: an HTTPS proxy that lets through Anthropic's hosts and nothing else (proxy-filter).
+FROM docker.io/library/debian:trixie-slim
+RUN apt-get update && apt-get install -y --no-install-recommends tinyproxy && rm -rf /var/lib/apt/lists/*
+COPY proxy.conf /etc/tinyproxy/tinyproxy.conf
+COPY proxy-filter /etc/tinyproxy/filter
+CMD ["tinyproxy", "-d", "-c", "/etc/tinyproxy/tinyproxy.conf"]

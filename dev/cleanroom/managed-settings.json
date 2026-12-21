@@ -1,0 +1,21 @@
+{
+  "permissions": {
+    "deny": [
+      "WebFetch",
+      "WebSearch",
+      "Read(**/third_party/**)",
+      "Bash(*libraw*)",
+      "Bash(*LibRaw*)",
+      "Bash(*rawspeed*)",
+      "Bash(*dcraw*)"
+    ]
+  },
+  "disableClaudeAiConnectors": true,
+  "allowManagedMcpServersOnly": true,
+  "allowedMcpServers": [],
+  "allowManagedHooksOnly": true,
+  "env": {
+    "DISABLE_AUTOUPDATER": "1",
+    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"
+  }
+}

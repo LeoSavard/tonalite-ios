@@ -64,18 +64,54 @@ clean session for review or rewrite.
 
 | Session | Side | Why |
 |---|---|---|
-| The session that set this up (2026-12-20) | Neither: it read no forbidden source and writes no unpacker | Coordinates; prepares the black-box oracle |
-| The RAW decode helper started 2026-12-20 | Implementation, unless it reports having read a forbidden source | Asked in writing on 2026-12-20 |
+| The session that set this up (2026-12-20) | Neither, then specification side for Nikon's MakerNote: it read no forbidden source and writes no unpacker | Coordinates; prepares the black-box oracle. On 2026-12-20 it read Exiv2's public tag table for Nikon (exiv2.org/tags-nikon.html, sent by the owner; a documentation page, not Exiv2's code) , and the same day ExifTool's tag documentation page for Nikon (exiftool.org/TagNames/Nikon.html; not its source), and wrote their facts for the room as `nikon-makernote.md` |
+| The RAW decode helper started 2026-12-20 | Implementation, unless it reports having read a forbidden source | Asked in writing on 2026-12-20; ran on the Mac, before the room |
 | The session in the room, 2026-12-20 (the brief `/room/specs/BRIEF.md`; branch `raw-room`) | Implementation, in the room | It read this page, `docs/specs/`, the standards in `/room/specs` (TIFF 6.0, DNG 1.7.1, ITU-T T.81, Exif 3.1, CIPA DC-010), `specs/nikon-makernote.md`, the owner's five files and the oracle's `identify.txt` of each; no forbidden source, and no network to reach one. It wrote the NEF unpacker, the per-camera table and the oracle comparison. On 2026-12-21 it also read the census of the owner's library (`/room/specs/library`), thirty more of the owner's files and the server's readings of them (`server.libraw.json`: LibRaw's data fields as numbers, no code), and wrote no unpacker for the formats no public document describes. The same day, at the owner's order for the uncompressed formats, it read two more of the owner's files (a D3's NEF, an ILCE-7RM4's ARW), Adobe DNG Converter's DNG of each and the server's readings, and wrote the ARW unpacker from TIFF 6.0, DNG 1.7.1 and Exif 3.1 alone: Sony's private tags are listed by number in `docs/specs/ARW.md` and none is read |
 | The RAW app helper on the Mac, 2026-12-20 (branch `raw-app`) | Implementation, on the Mac | Wires the room's unpackers into the app; writes no unpacker. It read this page, `docs/specs/`, the room's code and tests in this repository; no forbidden source |
 | The server-mosaic helper on the Mac, 2026-12-21 (branch `server-mosaic`) | Implementation, on the Mac | The client of the server's mosaic route; writes no unpacker. It read this page, the server's docs/PEER.md (S-23), docs/DEVICES.md and its contract examples (LibRaw's outputs as numbers), and this repository's code; no forbidden source |
+| Sessions in the room (from 2026-12-20) | Implementation | The room's walls ("The room" below); each one added here by name and date |
 
 Note: a language model has seen public code in its training. The rule covers what a session reads while it works;
 the code is held to "Specifications and standards only" by the citations above, and by review.
 
+## Camera tables (the owner, 2026-12-20)
+
+For files that aren't DNG, the black level, white level and colour matrices come from a per-camera table the phone
+carries, made from the owner's own Lightroom DNGs, or DNGs made by Adobe DNG Converter (the owner, later the same day) (DNG 1.7.1 tags), never from LibRaw's or another program's tables. One file per camera, entries learned on the device from Adobe DNGs as a layer above the shipped ones.
+A value the raw file itself holds (a NEF's black level and as-shot white balance) wins over the table. A camera
+without an entry stays on Apple's decode. Only the calibration numbers are taken (matrices, illuminants,
+levels): the "Adobe Standard" profile tables in those DNGs (hue/saturation map, look table, tone curve; Adobe's
+copyright) stay out of the app (the owner, 2026-12-20).
+
 ## The oracle
 
-LibRaw's outputs on sample files (the unpacked mosaic, its black and white levels, the camera matrix and white
-balance) are produced by the server's own build, run as a program inside a container on the owner's Beelink, its
-source never opened by either side. The dumps go to `~/.cache/tonalite-ios-reference/libraw/`, which the
-implementation side reads.
+LibRaw's outputs on sample files are produced by LibRaw's own sample programs (Ubuntu's `libraw-bin`, a binary
+package: 0.21.2 as of 2026-12-20; the server pins its own LibRaw, so a difference between the two is noted where it
+matters), run in a container on the owner's Beelink with no network (`dev/cleanroom/Containerfile.oracle`). Its
+source is never opened by either side. Drop raw files in `~/cleanroom/oracle/samples` on the Beelink and run
+`cleanroom oracle`: each file gets `~/cleanroom/oracle/dumps/<name>/` with `identify.txt` (`raw-identify -v`: sizes,
+black and white levels, camera matrix, white balance), `mosaic.pgm` (`unprocessed_raw`: the raw values, unscaled)
+and `version.txt`. The room sees the dumps read-only at `/room/oracle`; a copy for the Mac goes to
+`~/.cache/tonalite-ios-reference/libraw/`.
+
+## The room
+
+The strict version, asked by the owner on 2026-12-20 ("make it work in a virtual environment with strict rules"):
+implementation sessions run in a container on the Beelink, built and started by `dev/cleanroom/cleanroom`, where
+the rules are walls rather than promises.
+
+- **Nothing of LibRaw on disk.** The room holds Swift 6.3 on Linux, Claude Code, its own checkout of tonalite-ios
+  (`~/cleanroom/tonalite-ios`), the public specifications the owner drops in `~/cleanroom/specs` (read-only) and the
+  oracle's dumps (read-only). No server checkout, no `third_party/`, nothing else of the host.
+- **No web.** The room is on an internal network whose only way out is a proxy that lets through Anthropic's hosts
+  (`proxy-filter`) and refuses everything else, GitHub included; going around the proxy has no route.
+  `cleanroom log` shows each refusal.
+- **Claude Code locked down** by managed settings the session can't change (`managed-settings.json`): web fetch and
+  web search denied, no connectors or MCP servers, no hooks but the managed ones, reads of `third_party/` denied.
+- **Work leaves as commits.** The session commits in its checkout; a session outside fetches the branch from
+  `ssh://beelink/home/leosavard/cleanroom/tonalite-ios` and pushes it. `cleanroom sync` brings GitHub's branches in.
+- `cleanroom check` proves the walls: no GitHub, with or without the proxy; no web; no file named for LibRaw anywhere
+  in the room; Anthropic's API reachable. It passed on 2026-12-20.
+
+Not a wall: Claude's own website is reachable (logging in and Remote Control need it). Fetching pages from it is
+denied to the session, not made impossible.

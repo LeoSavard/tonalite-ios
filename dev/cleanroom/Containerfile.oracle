@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+# Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+# The black-box oracle (docs/CLEAN-ROOM.md, "The oracle"): LibRaw's own sample programs, installed as a binary
+# package, never built from source here. Run with no network; it reads samples and writes dumps, nothing else.
+FROM docker.io/library/ubuntu:24.04
+RUN apt-get update && apt-get install -y --no-install-recommends libraw-bin && rm -rf /var/lib/apt/lists/*
+COPY oracle-dump /usr/local/bin/oracle-dump
+RUN chmod 755 /usr/local/bin/oracle-dump && useradd -m oracle
+USER oracle
+ENTRYPOINT ["/usr/local/bin/oracle-dump"]
