@@ -121,3 +121,44 @@ mostly), ORF (47), RW2 (13).
 3. *RAF, ARW, CR2*: public descriptions, as each page asks; for the ILCE-7RM4's uncompressed ARW (454 files) a
    public tag list naming two private tags may be all (ARW.md, questions 1 to 3).
 4. From the server: its word on the crop rule (P-40).
+
+### The room's fourth report, 2026-12-21: the uncompressed formats
+
+**Done, in the brief's order.** `dev/raw-oracle /room/oracle` on forty-two files: **exit 0**. `swift test --filter
+RawDecodeTests`: 39 tests pass, the six entries made again from their sources byte for byte (docs/TESTING.md, "The
+uncompressed formats").
+
+1. **Every uncompressed NEF.** The plug-in reads an uncompressed 14-bit NEF of any body whose entry completes it;
+   the D3 has one now (`Nikon/D3.json`, from `LSP_4925-converter.dng`). The D3's NEF is the converter's DNG sample
+   for sample, and LibRaw's; white level 16383, as the server. Two things the D3 brought:
+   - *The visible image.* The server develops 4284 of the D3's 4288 columns, and no field of the file says so. An
+     entry now keeps that as a **frame**, made by the tool from the server's reading of a raw file, and a file that
+     is no DNG is read only where its camera's entry has a frame for its raw size (NEF.md, "The visible image"). The
+     D5's entry got its frame from `_D5N5757.NEF`'s reading (the whole image). This is the one value of the table
+     that is not a DNG's tag: it is the server's number, by the brief's "use what the readings and the table give".
+   - *The matrix.* Adobe's ColorMatrix2 for the D3 and LibRaw's differ by 0.0001 in four of the nine numbers. The
+     entry holds Adobe's (the owner's rule), so there the phone is not the server to the last digit (NEF.md,
+     question 3).
+2. **Sony's uncompressed ARW.** `ARW.swift` reads the ILCE-7RM4's file from TIFF 6.0, DNG 1.7.1's WhiteLevel (which
+   the file carries) and Exif 3.1; the black level, the matrix and the visible image (9568 of 9600 columns) are the
+   entry's (`Sony/ILCE-7RM4.json`). Against the oracle everything agrees. **The phone still refuses the file**: the
+   as-shot white balance is in Sony's private tags alone, a photo's value no entry can hold, and it was not guessed
+   (ARW.md, question 1). The tool and the tests complete the unpack with the server's multipliers.
+3. **Huawei's GainMaps.** Read with a new `raw-unpack opcodes`: four maps a file, **every gain exactly 1.0 in both
+   samples**. Applied or not, the pictures are the same, so the readings cannot show the server's handling; what is
+   unknown is in DNG.md, question 7. Not implemented.
+4. Nothing written for RAF, CR2, the compressed ARW, RW2, ORF or a compressed NEF.
+
+**What the phone unpacks of the library now:** the 26,421 uncompressed NEFs (D5 and D3) and the mosaic DNGs as
+before. The 449 uncompressed 14-bit ARWs are one answer away.
+
+**Needed.**
+1. *For the ARW*: a public tag list that names private tag 0x7313 of the raw image (the white balance levels, and
+   their order), or the white balance from the server for those files (docs/PEER.md, P-41).
+2. *From the owner*: whether the D3's matrix stays Adobe's where LibRaw's differs in the fourth decimal; and whether
+   a frame taken from the server's reading is a fit source for the table (it is in three entries now).
+3. *From the server*: the range of the gains over the 379 Huawei DNGs, and whether it reads OpcodeList2 at all.
+4. *For the ILCE-7RM4's five 12-bit files and any NEF or ARW of another raw size* (a crop mode): one file of each
+   beside the oracle.
+
+**PEER numbers.** The room's entries are P-40 (renumbered by the coordinator) and P-41, in order; none below 40.

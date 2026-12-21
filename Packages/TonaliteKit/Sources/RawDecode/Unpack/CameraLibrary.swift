@@ -97,13 +97,17 @@ public struct CameraLibrary: Sendable {
         }
     }
 
-    /// What the decode needs, each value with its origin (`origins`: "black", "white", "whiteBalance", "matrix").
+    /// What the decode needs, each value with its origin (`origins`: "black", "white", "whiteBalance", "matrix", and
+    /// "frame" for a file that is not a DNG).
     public struct Resolved: Sendable {
         /// A level for each colour index, as `RawMosaic.black`.
         public var black: [Float]
         public var white: Float
         public var asShotMul: [Double]
         public var calibrations: [CameraColor.Calibration]
+        /// The visible image within the raw image the file states, for a file that does not state it itself (an
+        /// entry's `frames`); nil where the file's image is the one developed.
+        public var frame: RawMosaic.Rect?
         public var origins: [String: Origin]
     }
 
@@ -195,7 +199,8 @@ public struct CameraLibrary: Sendable {
 
     /// The levels, the white balance and the colour for a file's facts: the file's own where it states them, then
     /// the first entry that has a value for this file. Throws `unsupported`, naming what no layer has.
-    public func resolve(_ facts: RawFacts) throws -> Resolved {
+    public func resolve(_ stated: RawFacts) throws -> Resolved {
+        var facts = stated
         let found = entries(make: facts.make, model: facts.model)
         var origins: [String: Origin] = [:]
         func origin(_ layer: Layer, _ e: CameraEntry) -> Origin { Origin(layer: layer, camera: e.uniqueCameraModel, sources: e.sources.map(\.file)) }
@@ -203,6 +208,17 @@ public struct CameraLibrary: Sendable {
             .unsupported(found.isEmpty ? "no entry among the cameras for \(facts.make) \(facts.model), and the file states no \(what)"
                          : "neither the file nor the entry for \(found[0].entry.uniqueCameraModel) has a \(what) for this file")
         }
+        // The visible image first: what an entry holds of a DNG (its levels, its filter array) is of that image.
+        var frame: RawMosaic.Rect?
+        if !facts.statesItsImage {
+            for (layer, e) in found where frame == nil {
+                guard let f = e.frames?.first(where: { $0.rawSize == [facts.width, facts.height] }) else { continue }
+                (frame, origins["frame"]) = (RawMosaic.Rect(x: f.visible[0], y: f.visible[1], width: f.visible[2], height: f.visible[3]), origin(layer, e))
+                origins["frame"]?.sources = f.seenIn.map(\.file)
+            }
+            guard frame != nil else { throw missing("visible image for a raw image of \(facts.width) × \(facts.height) (the server's reading of one of the camera's files)") }
+        }
+        if let frame { facts = facts.framed(frame) }
         let size = [facts.width, facts.height]
         /// The entry's levels for this file: the filter array the entry's own, the levels the only ones seen or
         /// those seen at this sensitivity and size.
@@ -244,7 +260,7 @@ public struct CameraLibrary: Sendable {
         guard let black else { throw missing("black level") }
         guard let white else { throw missing("white level") }
         guard let calibrations else { throw missing("colour matrix under D65") }
-        return Resolved(black: black, white: white, asShotMul: asShot, calibrations: calibrations, origins: origins)
+        return Resolved(black: black, white: white, asShotMul: asShot, calibrations: calibrations, frame: frame, origins: origins)
     }
 }
 

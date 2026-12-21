@@ -7,7 +7,7 @@
 // tag from DNGs of the same camera, with where each came from. Adding a camera is adding a file
 // (`raw-unpack camera-table`); CameraLibrary.swift finds the files and resolves a value among the layers.
 //
-// Every field is a DNG tag, read as the Digital Negative (DNG) Specification, version 1.7.1.0 (Adobe, September
+// Every field but one (`frames`, below) is a DNG tag, read as the Digital Negative (DNG) Specification, version 1.7.1.0 (Adobe, September
 // 2023), chapter 4 ("DNG Tags"), defines it; the tag's number is beside each below. Only calibration numbers are
 // read: the camera profile's tables in those DNGs (ProfileHueSatMapData, ProfileLookTableData, ProfileToneCurve) are
 // left where they are (the owner, 2026-12-20). Written from the specification alone (docs/CLEAN-ROOM.md). Plain
@@ -91,6 +91,30 @@ public struct CameraEntry: Codable, Sendable, Equatable {
         public var pattern: [Int]
     }
 
+    /// Where the image the server develops lies in a raw file of the camera that is not a DNG. Such a file states
+    /// its raw image's size and nothing of which part is the picture's; the server's LibRaw holds a visible image
+    /// that may be narrower (a Nikon D3's 4284 of 4288 columns, from column 2), and the phone renders as the server
+    /// does. So this is the one value of an entry that is not a DNG's tag: the server's own reading of one of the
+    /// camera's files (`server.libraw.json`, docs/PEER.md, S-22; the brief of 2026-12-21), kept with the file it was
+    /// read of. A raw file of another size than any seen here has no frame, and is refused.
+    public struct Frame: Codable, Sendable, Equatable {
+        /// The raw image as the file's directory states it: ImageWidth, ImageLength (TIFF 6.0, section 8).
+        public var rawSize: [Int]
+        /// The visible image within it: left, top, width, height.
+        public var visible: [Int]
+        public var seenIn: [Reading]
+
+        public init(rawSize: [Int], visible: [Int], seenIn: [Reading]) { (self.rawSize, self.visible, self.seenIn) = (rawSize, visible, seenIn) }
+    }
+
+    /// A raw file a frame was read of, and what read it ("LibRaw 0.22.2-Release, as the server builds it").
+    public struct Reading: Codable, Sendable, Hashable {
+        public var file: String
+        public var by: String
+
+        public init(file: String, by: String) { (self.file, self.by) = (file, by) }
+    }
+
     /// A DNG an entry was read from.
     public struct Source: Codable, Sendable, Equatable {
         public var file: String
@@ -121,6 +145,8 @@ public struct CameraEntry: Codable, Sendable, Equatable {
     public var levels: [Levels]?
     public var typicalGeometry: [Geometry]?
     public var baselineExposure: [Exposure]?
+    /// Not a DNG's: see `Frame`.
+    public var frames: [Frame]?
     /// Which of the three above were seen with more than one value: written by the tool, for a person.
     public var varies: [String]?
     public var sources: [Source]
@@ -181,6 +207,12 @@ public struct CameraEntry: Codable, Sendable, Equatable {
         for g in typicalGeometry ?? [] where g.activeArea.count != 4 || g.defaultCropOrigin.count != 2 || g.defaultCropSize.count != 2 || g.seenAt.isEmpty {
             out.append("a geometry that is not an area of four, an origin and a size of two, seen somewhere")
         }
+        for f in frames ?? [] {
+            let ok = f.rawSize.count == 2 && f.visible.count == 4 && f.visible.allSatisfy({ $0 >= 0 }) && f.visible[2] > 0 && f.visible[3] > 0
+                && f.visible[0] + f.visible[2] <= f.rawSize[0] && f.visible[1] + f.visible[3] <= f.rawSize[1] && !f.seenIn.isEmpty
+            if !ok { out.append("a frame that is not a visible image within a raw image, seen in a file") }
+        }
+        if Set((frames ?? []).map(\.rawSize)).count != (frames ?? []).count { out.append("two frames for one raw size") }
         for seen in (levels ?? []).flatMap(\.seenAt) + (typicalGeometry ?? []).flatMap(\.seenAt) + sources.map(\.seen) where seen.imageSize.count != 2 {
             out.append("an image size that is not two numbers")
         }
@@ -310,6 +342,16 @@ public struct CameraEntry: Codable, Sendable, Equatable {
                 exposure[i].seenAt = seen(exposure[i].seenAt, e.seenAt)
             } else { exposure.append(e) }
         }
+        var frames = self.frames ?? []
+        for f in other.frames ?? [] {
+            if let i = frames.firstIndex(where: { $0.rawSize == f.rawSize }) {
+                guard frames[i].visible == f.visible else {
+                    throw Failure("\(f.seenIn.map(\.file).joined(separator: ", ")) and \(frames[i].seenIn.map(\.file).joined(separator: ", ")) are both of \"\(uniqueCameraModel)\" and disagree on the visible image of a raw image of \(f.rawSize)")
+                }
+                frames[i].seenIn = Array(Set(frames[i].seenIn + f.seenIn)).sorted { ($0.file, $0.by) < ($1.file, $1.by) }
+            } else { frames.append(f) }
+        }
+        out.frames = frames.isEmpty ? nil : frames.sorted { ($0.rawSize[0], $0.rawSize[1]) < ($1.rawSize[0], $1.rawSize[1]) }
         out.levels = levels.isEmpty ? nil : levels.sorted { $0.seenAt[0] < $1.seenAt[0] }
         out.typicalGeometry = geometry.isEmpty ? nil : geometry.sorted { $0.seenAt[0] < $1.seenAt[0] }
         out.baselineExposure = exposure.isEmpty ? nil : exposure.sorted { $0.seenAt[0] < $1.seenAt[0] }
@@ -326,6 +368,38 @@ public struct CameraEntry: Codable, Sendable, Equatable {
             byCamera[entry.uniqueCameraModel] = try byCamera[entry.uniqueCameraModel].map { try $0.merged(with: entry) } ?? entry
         }
         return byCamera.values.sorted { $0.path < $1.path }
+    }
+
+    /// The frame the server's reading of a raw file gives: `reading` is `server.libraw.json`'s bytes (its
+    /// `raw_width`, `raw_height`, `left_margin`, `top_margin`, `width`, `height` and `libraw_version`), `size` the
+    /// raw image as the file's own directory states it, which must be the reading's.
+    public static func frame(reading: Data, of name: String, size: (width: Int, height: Int)) throws -> Frame {
+        guard let json = (try? JSONSerialization.jsonObject(with: reading)) as? [String: Any] else { throw Failure("\(name): its reading is not JSON") }
+        func int(_ key: String) -> Int? { (json[key] as? NSNumber)?.intValue }
+        guard let rw = int("raw_width"), let rh = int("raw_height"), let left = int("left_margin"), let top = int("top_margin"),
+              let w = int("width"), let h = int("height") else { throw Failure("\(name): its reading lacks the sizes and the margins") }
+        guard (rw, rh) == size else { throw Failure("\(name): its raw image is \(size.width) × \(size.height) and its reading's \(rw) × \(rh)") }
+        let by = "LibRaw \(json["libraw_version"] as? String ?? "of a version not stated"), as the server builds it"
+        return Frame(rawSize: [rw, rh], visible: [left, top, w, h], seenIn: [Reading(file: name, by: by)])
+    }
+
+    /// The entries with the frames of raw files that are not DNGs, each given to the entry of the file's camera
+    /// (matched as a file is at lookup). A file of a camera without an entry here is refused.
+    public static func adding(frames: [(make: String, model: String, frame: Frame)], to entries: [CameraEntry], names: CameraNames = CameraNames()) throws -> [CameraEntry] {
+        var out = entries
+        let library = CameraLibrary(names: names, shipped: entries)
+        for (make, model, frame) in frames.sorted(by: { ($0.frame.seenIn.first?.file ?? "") < ($1.frame.seenIn.first?.file ?? "") }) {
+            guard let found = library.entries(make: make, model: model).first?.entry, let i = out.firstIndex(where: { $0.uniqueCameraModel == found.uniqueCameraModel }) else {
+                throw Failure("\(frame.seenIn.first?.file ?? ""): no DNG of \(make) \(model) among the sources, so no entry to keep its frame in")
+            }
+            var holder = out[i]
+            holder.frames = [frame]
+            holder.levels = nil; holder.typicalGeometry = nil; holder.baselineExposure = nil
+            var merged = try out[i].merged(with: holder)
+            merged.sources = out[i].sources
+            out[i] = merged
+        }
+        return out
     }
 
     /// Of several values, the one for a file of this sensitivity and size: the only one seen, or the one seen at

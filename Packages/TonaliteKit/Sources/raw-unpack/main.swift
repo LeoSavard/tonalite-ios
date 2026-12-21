@@ -2,7 +2,7 @@
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
 // A RAW file's mosaic as the phone unpacks it, for the two checks of docs/TESTING.md ("The RAW decode"):
 //
-//   raw-unpack <file> [<out.mosaic>]          what was unpacked of a DNG or a NEF, as JSON; with a second path, the
+//   raw-unpack <file> [<out.mosaic>]          what was unpacked of a DNG, a NEF or an ARW, as JSON; with a second path, the
 //                                             mosaic file (MosaicFile.swift) the reference harness runs the server's
 //                                             ingest on
 //   raw-unpack compare <a.mosaic> <b.mosaic>  two mosaics sample by sample and level by level (a NEF's and the same
@@ -13,13 +13,16 @@
 //                                             exits 1 when anything checked differs
 //   raw-unpack readings <file> <directory>    for any file, unpacked or not: what the server read beside what the
 //                                             file's own directories state
-//   raw-unpack camera-table [-o <Cameras folder>] <dng>…
+//   raw-unpack camera-table [-o <Cameras folder>] <dng or raw file>…
 //                                             the cameras' entries (CameraEntry.swift) from Adobe's DNGs, one file a
-//                                             camera, with the makers' names; says which values vary between a
+//                                             camera, with the makers' names; a raw file that is no DNG (a NEF, an
+//                                             ARW) gives its camera's entry the visible image the server's reading
+//                                             of it holds (`server.libraw.json` beside the file); says which values vary between a
 //                                             camera's DNGs; exits 1 when two DNGs disagree on what is the camera's,
 //                                             or when an entry already there has sources that were not given
 //   raw-unpack planes <file.dng> <directory>  for a DNG of several samples a sensel: which of them LibRaw's mosaic is
 //   raw-unpack directories <file>             the file's TIFF directories, for docs/specs/
+//   raw-unpack opcodes <file.dng>             the opcode lists of a DNG's raw image, listed (DNG 1.7.1, chapter 7)
 //
 // Plain Swift: it runs on the Linux machine beside the oracle as it does on a Mac.
 
@@ -104,18 +107,34 @@ if arguments.first == "camera-table", arguments.count >= 2 {
         if paths.count >= 2, paths[0] == "-o" { (out, paths) = (URL(fileURLWithPath: paths[1]), Array(paths.dropFirst(2))) }
         // The makers' names already in the folder, so that a maker keeps its one spelling.
         let known = out.map { CameraLibrary.load($0) }
-        let entries = try CameraEntry.entries(
-            from: paths.map { (URL(fileURLWithPath: $0).lastPathComponent, try Data(contentsOf: URL(fileURLWithPath: $0), options: .mappedIfSafe)) },
-            names: known?.names ?? CameraNames())
+        let files = try paths.map { (url: URL(fileURLWithPath: $0), data: try Data(contentsOf: URL(fileURLWithPath: $0), options: .mappedIfSafe)) }
+        let names = known?.names ?? CameraNames()
+        var entries = try CameraEntry.entries(from: files.filter { DNGFile.isDNG($0.data) }.map { ($0.url.lastPathComponent, $0.data) }, names: names)
+        // A raw file that is no DNG: the visible image the server's reading of it holds, for its camera's entry.
+        var frames: [(make: String, model: String, frame: CameraEntry.Frame)] = []
+        for f in files where !DNGFile.isDNG(f.data) {
+            let name = f.url.lastPathComponent
+            guard let unpacker = RawFile.unpacker(for: f.data) else { refuse("\(name): neither a DNG nor a raw file of a format this unpacks") }
+            let facts: RawFacts
+            do { facts = try unpacker.facts(f.data) } catch { refuse("\(name): \(error)") }
+            guard let reading = try? Data(contentsOf: f.url.deletingLastPathComponent().appendingPathComponent("server.libraw.json")) else {
+                refuse("\(name): no server.libraw.json beside it (the server's reading of the file)")
+            }
+            frames.append((facts.make, facts.model, try CameraEntry.frame(reading: reading, of: name, size: (facts.width, facts.height))))
+        }
+        entries = try CameraEntry.adding(frames: frames, to: entries, names: names.adding(entries))
         for e in entries {
             // The owner's rule for a source: Adobe Lightroom's or Adobe DNG Converter's.
             for s in e.sources where !CameraLibrary.isAdobes(s.software) { refuse("\(s.file): written by \"\(s.software)\", not by Adobe Lightroom or Adobe DNG Converter") }
             if let before = known?.entries.first(where: { $0.path == e.path }) {
                 let dropped = before.sources.map(\.file).filter { file in !e.sources.contains { $0.file == file } }
                 if !dropped.isEmpty { refuse("\(e.path) was made from \(dropped.joined(separator: ", ")) too: give every source of a camera") }
+                let seen = (before.frames ?? []).flatMap(\.seenIn).map(\.file).filter { file in !(e.frames ?? []).contains { $0.seenIn.contains { $0.file == file } } }
+                if !seen.isEmpty { refuse("\(e.path) has the visible image read of \(seen.joined(separator: ", ")) too: give every file of a camera") }
             }
             let varies = e.varies ?? []
-            FileHandle.standardError.write(Data("\(e.path): \(e.sources.count) source\(e.sources.count == 1 ? "" : "s"); \(varies.isEmpty ? "nothing varies" : "varies: " + varies.joined(separator: ", "))\n".utf8))
+            let framed = (e.frames ?? []).map { "\($0.rawSize[0]) × \($0.rawSize[1]): \($0.visible)" }.joined(separator: "; ")
+            FileHandle.standardError.write(Data("\(e.path): \(e.sources.count) source\(e.sources.count == 1 ? "" : "s"); \(varies.isEmpty ? "nothing varies" : "varies: " + varies.joined(separator: ", "))\(framed.isEmpty ? "" : "; visible image of a raw image of " + framed)\n".utf8))
         }
         if let out {
             try CameraLibrary.write(entries, names: known?.names ?? CameraNames(), to: out)
@@ -134,13 +153,16 @@ if arguments.first == "readings", arguments.count == 3 {
 if arguments.first == "planes", arguments.count == 3 {
     do { print(json(try comparePlanes(file: arguments[1], directory: arguments[2]))); exit(0) } catch { fail("\(arguments[1]): \(error)") }
 }
+if arguments.first == "opcodes", arguments.count == 2 {
+    do { print(json(try listOpcodes(arguments[1]))); exit(0) } catch { fail("\(arguments[1]): \(error)") }
+}
 if arguments.first == "directories", arguments.count == 2 {
     do { try dumpDirectories(arguments[1]); exit(0) } catch { fail("\(arguments[1]): \(error)") }
 }
 guard arguments.count == 1 || arguments.count == 2 else {
     fail("usage: raw-unpack <file> [<out.mosaic>]\n       raw-unpack compare <a.mosaic> <b.mosaic>\n       raw-unpack oracle <file> <directory>\n       raw-unpack readings <file> <directory>\n"
-        + "       raw-unpack camera-table [-o <Cameras folder>] <dng>…\n       raw-unpack planes <file.dng> <directory>\n"
-        + "       raw-unpack directories <file>")
+        + "       raw-unpack camera-table [-o <Cameras folder>] <dng or raw file>…\n       raw-unpack planes <file.dng> <directory>\n"
+        + "       raw-unpack directories <file>\n       raw-unpack opcodes <file.dng>")
 }
 do {
     let file = try Data(contentsOf: URL(fileURLWithPath: arguments[0]), options: .mappedIfSafe)

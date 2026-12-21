@@ -175,7 +175,10 @@ entries from DNGs made there, what must agree and what varies, every file the pa
 schema and as the tool writes it, the D5's numbers, and, with `TONALITE_CAMERA_SOURCES=<a folder the source DNGs are
 under>`, each entry made again from its sources and compared byte for byte, an entry whose sources are absent passed
 over; `CameraLibraryTests`: the names, the three layers in their order, a value that varies used only where it was
-seen, an Adobe DNG learned into a folder).
+seen, an Adobe DNG learned into a folder; `FrameTests`: the visible image of a file that is no DNG, cut from the raw
+image as the entry's frame says, the frame made from a server's reading, two readings that disagree refused;
+`ARWUnpackTests`: an ARW laid out as docs/specs/ARW.md describes, refused for its white balance and whole with one
+given, and each thing not verified refused).
 
 **The decode**: the picture the phone makes of a mosaic, against the server's own ingest of the same mosaic. The
 harness's `ingest` case (`dev/reference/src/ingest.rs`, the `gpu` feature) runs `tonality_engine::ingest` through wgpu:
@@ -188,7 +191,8 @@ harness's `ingest` case (`dev/reference/src/ingest.rs`, the `gpu` feature) runs 
 | The GPU against plain Swift, as evidence | `dev/test "-only-testing:RenderTests/RenderTests/ingest(shifted:)"` | evidence cases `ingest.bayer-128x96`, `ingest.shifted-128x96` (docs/CI.md) |
 | Through the decoder, into the editor's working image | `dev/test -only-testing:RenderTests/MosaicDecodeTests` (`TONALITE_NEF_FILE=<a D5 NEF>` adds the NEF through the decoder) | also: an Adobe DNG opened is learned, another DNG is not |
 | A real NEF beside the same shot's DNG | `TONALITE_NEF_FILE=<file.nef> TONALITE_NEF_DNG=<file.dng> swift test --filter RawDecodeTests.NEFFileTests` (and `TONALITE_RAW_VECTORS=…/ingest-<name>.json` for the server's ingest of the DNG's mosaic) | the same mosaic and levels; ΔE2000 of the plain Swift ingest of the two, and of the NEF's colour against the DNG's |
-| The cameras' entries | `raw-unpack camera-table -o Packages/TonaliteKit/Sources/RawDecode/Resources/Cameras <dng>…` (every source of a camera together; Adobe Lightroom's or Adobe DNG Converter's DNGs alone) | one file a camera and `makes.json`; it says which values vary; the same DNGs give the same bytes (`TONALITE_CAMERA_SOURCES=<folder> swift test --filter RawDecodeTests.CameraEntryTests`) |
+| The cameras' entries | `raw-unpack camera-table -o Packages/TonaliteKit/Sources/RawDecode/Resources/Cameras <dng or raw file>…` (every source of a camera together; Adobe Lightroom's or Adobe DNG Converter's DNGs alone; a NEF or an ARW with the server's `server.libraw.json` beside it gives the entry its visible image) | one file a camera and `makes.json`; it says which values vary; the same DNGs give the same bytes (`TONALITE_CAMERA_SOURCES=<folder> swift test --filter RawDecodeTests.CameraEntryTests`) |
+| What a DNG's opcode lists hold | `raw-unpack opcodes <file.dng>` | each opcode's name, version and flags; a GainMap's area, pitch, points and the range of its gains (DNG 1.7.1, chapter 7). Nothing is applied |
 | Which sample of a sensel LibRaw's mosaic is | `raw-unpack planes <file.dng> <oracle folder>` | for a DNG of two samples a sensel: each sample and their sum against `mosaic.pgm` |
 | The status line's words | `TONALITE_CRAWL_ONLY=RawDecodeCrawl dev/crawl <copy.dng> <copy.nef> [<copy of another format>]` | a DNG and a D5 NEF say "RAW", another format "RAW, Apple’s decode" |
 | The server's mosaic, read (S-23) | `swift test --filter ServerMosaicTests` | the server's example becomes the mosaic the ingest takes; the zlib stream inflated from file to file; the samples kept by ETag (`304`, a new ETag replaces them, the budget); `422` is nil; the original under its name |
@@ -294,6 +298,35 @@ library: an ActiveArea with an odd corner (3) and calibration signatures that di
 
 Not compared: `rgb_cam` and `pre_mul`, which LibRaw makes from the matrix and the multipliers in a way no public
 document at hand gives; `raw-identify`'s "XYZ->CamRGB" line stays the check of the matrix.
+
+#### The uncompressed formats
+
+*2026-12-21, the fourth run: `dev/raw-oracle /room/oracle` on forty-two files (the D3's NEF and the ILCE-7RM4's ARW
+were there; Adobe DNG Converter's DNG of each was added). The script exits 0.*
+
+| File | The phone | Against LibRaw's outputs and the server's reading |
+|---|---|---|
+| `LSP_4925.NEF` (Nikon D3, uncompressed, 14 bits) | **Unpacked now**: the entry `Nikon/D3.json` from the converter's DNG; the visible image 4284 × 2844 from column 2 of the 4288, the server's | 11 checks agree: all 12,183,696 samples, the size, the pattern, the flip, the black level (0: the entry's, the file has none), the white level 16383, the multipliers. Noted, not counted: **the matrix, four of whose nine numbers are 0.0001 from LibRaw's** (the entry's are Adobe's: docs/specs/NEF.md, question 3) |
+| `LSP_4925-converter.dng` | Unpacked | 9 agree, nothing left out |
+| `CRF00150.ARW` (Sony ILCE-7RM4, uncompressed, 14 bits) | **Refused by the phone: its white balance is in Sony's private tags alone** (docs/specs/ARW.md, question 1). Compared all the same, the server's multipliers given to the unpack: the entry `Sony/ILCE-7RM4.json`, the visible image 9568 × 6376 of 9600 | 11 checks agree: all 61,005,568 samples, the size, the pattern, the flip, the black level 512 (the entry's), the white level 16383 (the file's tag 50717), the matrix. Not checked: the multipliers (given), the crop (none for a file that is not a DNG) |
+| `CRF00150-converter.dng` | Unpacked | 10 agree, nothing left out; its samples are the ARW's (one checksum) |
+| The other thirty-eight | As in the third run | The same counts; the D5's files now through the entry's frame (the whole image), nothing changed |
+
+A raw file that is no DNG is refused by the script's first step when the phone refuses it; when the white balance is
+all it lacks, the comparison runs with the server's and the line ends "the phone refuses it".
+
+**The D3's NEF against the converter's DNG of the same shot** (`NEFFileTests`, as the table below): the same
+samples, the DNG's 4284 columns being the NEF's columns 2 to 4285; the same black level and pattern; the NEF's
+matrix the DNG's under D65 to the bit. The ingest's picture through one colour, at one white level: ΔE2000 max 0.38,
+mean 0.00001, 99th centile 0. The NEF's colour against the DNG's under ColorMatrix2 alone: max 0.38, mean 0.00004.
+Against the DNG's own colour (both calibrations, as shot 5033 K): max 0.78, mean 0.22, 99th centile 0.54. At its own
+white level (16383 where the DNG says 15892, 0.04 EV): mean 1.28, 99th centile 29, max 48: this photo has blown
+highlights, which the DNG clips at 15892 and the NEF at 16383, so the two differ most there. That is the server's
+difference between the formats (the brief: "follow the server"), larger on this photo than on the D5's two.
+
+**The Huawei phones' GainMaps** (`raw-unpack opcodes`): four maps a file, one a sensel of the repeat, 3 × 4 points,
+optional, **every gain exactly 1.0 in both files**. Applied or not, the pictures are the same; what the server does
+with a gain map that is not 1 cannot be seen from these (docs/specs/DNG.md, question 7). Not implemented.
 
 **A NEF against the same shot's DNG**, plain Swift, full size inside the DNG's crop, every third pixel a side, the
 NEF at the DNG's white level so that the rows speak for the unpack (`NEFFileTests`; at its own, see above):
