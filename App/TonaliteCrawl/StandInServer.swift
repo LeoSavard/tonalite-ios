@@ -11,6 +11,7 @@
 import Compression
 import CryptoKit
 import Foundation
+import ImageIO
 import Network
 import UIKit
 
@@ -116,6 +117,10 @@ final class StandInServer: @unchecked Sendable {
     /// A NEF the stand-in sends as its mosaic and original (the server's S-23), listed in the folder beside the
     /// others; nil, the stand-in is a server older than that (no `library` in its capabilities).
     var mosaic: Mosaic?
+    /// A developed photo (a JPEG or HEIC) the stand-in has no mosaic for (`…/mosaic` answers 422, as the server's for
+    /// a file LibRaw can't unpack) but sends as its original, listed in the folder beside the others: the loupe's
+    /// file for a server photo without a mosaic (ServerPhotoCrawl's loupe tests).
+    var plain: URL?
 
     /// What the stand-in answers for the photo's `…/mosaic`, `…/mosaic/data` and `…/original`. Made the only way this
     /// side may make it (docs/CLEAN-ROOM.md): the server's description's shape (contract/server/device-mosaic.json)
@@ -340,7 +345,7 @@ final class StandInServer: @unchecked Sendable {
                 "footage": ["videos": false],
                 "masks": ["assets": true],
                 "build": ["version": "0.0.0", "revision": "standin"],
-                "library": mosaic == nil ? NSNull() : ["originals": true, "mosaic": true] as Any,
+                "library": mosaic == nil && plain == nil ? NSNull() : ["originals": true, "mosaic": true] as Any,
             ])
         case ("DELETE", "/api/device/self"):
             devices[device.key] = nil
@@ -357,7 +362,8 @@ final class StandInServer: @unchecked Sendable {
                 "files": [
                     ["name": "IMG_0001.JPG", "size": 4_100_000, "modified": 1_765_700_000, "edited": true],
                     ["name": "DSC_0096.NEF", "size": 41_000_000, "modified": 1_765_600_000, "edited": false],
-                ] + (mosaic.map { [["name": $0.name, "size": 43_000_000, "modified": 1_765_600_000, "edited": false]] } ?? []),
+                ] + (mosaic.map { [["name": $0.name, "size": 43_000_000, "modified": 1_765_600_000, "edited": false]] } ?? [])
+                  + (plain.map { [["name": $0.lastPathComponent, "size": 5_000_000, "modified": 1_765_600_000, "edited": false]] } ?? []),
                 "truncated": false,
             ])
         case ("POST", "/api/device/library/folders/2/open"):
@@ -417,6 +423,30 @@ final class StandInServer: @unchecked Sendable {
                 return response(200, data, type: "image/x-nikon-nef",
                                 extra: ["ETag": "\"\(Insecure.SHA1.hash(data: data).map { String(format: "%02x", $0) }.joined())\"",
                                         "Content-Disposition": "attachment; filename=\"\(m.name)\""])
+            default:
+                break
+            }
+        }
+        if let plain, key == Self.key(for: plain.lastPathComponent) {
+            switch (r.method, what) {
+            case ("GET", "meta"):
+                let size = Self.pixelSize(plain)
+                return json(200, ["assetKey": key, "fileName": plain.lastPathComponent, "processVersion": 12, "info": [
+                    "make": "Stand-in", "model": "", "lens": "", "width": size.width, "height": size.height,
+                    "orientationFlip": 0, "sensor": "bayer", "iso": 100,
+                    "color": ["asShotMul": [1, 1, 1], "calibrations": [["temperatureK": 6504, "xyzToCamera": [
+                        [3.2406, -1.5372, -0.4986], [-0.9689, 1.8758, 0.0415], [0.0557, -0.2040, 1.0570],
+                    ]]]] as [String: Any],
+                    "sourceKind": "developed", "sourceSpace": "srgb",
+                ] as [String: Any]])
+            case ("GET", "mosaic"):
+                return text(422, "LibRaw can't unpack \(plain.lastPathComponent).")
+            case ("GET", "original"):
+                guard let data = try? Data(contentsOf: plain) else { return text(404, "Not here.") }
+                let etag = "\"\(Insecure.SHA1.hash(data: data).map { String(format: "%02x", $0) }.joined())\""
+                if r.headers["if-none-match"] == etag { return response(304, Data(), extra: ["ETag": etag]) }
+                return response(200, data, type: "image/jpeg",
+                                extra: ["ETag": etag, "Content-Disposition": "attachment; filename=\"\(plain.lastPathComponent)\""])
             default:
                 break
             }
@@ -708,6 +738,16 @@ final class StandInServer: @unchecked Sendable {
     }
 
     static func keyOf(_ name: String) -> String { key(for: name) }
+
+    /// A picture file's size in pixels, upright (ImageIO).
+    static func pixelSize(_ url: URL) -> (width: Int, height: Int) {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let p = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let w = p[kCGImagePropertyPixelWidth] as? Int, let h = p[kCGImagePropertyPixelHeight] as? Int
+        else { return (0, 0) }
+        let turned = [5, 6, 7, 8].contains(p[kCGImagePropertyOrientation] as? Int ?? 1)
+        return turned ? (h, w) : (w, h)
+    }
 
     func versions(_ key: String) -> Int {
         lock.lock()

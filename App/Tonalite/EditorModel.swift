@@ -816,8 +816,9 @@ final class EditorModel {
     var hasSubjectMask: Bool { modelMasks["subject"] != nil }
     /// The focus is being measured: peaking shows once it is.
     private(set) var focusMeasuring = false
-    /// The measure reads the photo's file at full resolution, as the loupe does: a photo on the server has none here.
-    var hasPeaking: Bool { sourceURL != nil }
+    /// The measure reads the photo's picture at full resolution, as the loupe does (`loupeSource`): a server photo's
+    /// from its mosaic, or from its original once brought.
+    var hasPeaking: Bool { hasLoupe }
     /// The photo's focus mask, at the size of the screen's picture.
     private var focusMask: ModelMask?
     private var focusTask: Task<Void, Never>?
@@ -826,19 +827,19 @@ final class EditorModel {
     /// Measures the open photo's focus, once: tile by tile at full resolution (`ImageDecoder.focusMask`), pooled to
     /// the size of the screen's picture.
     private func measureFocus() {
-        guard focusMask == nil, focusTask == nil, let decoder, let gpu = renderer?.gpu, let url = sourceURL,
-              let size = renderer?.imageSize
+        guard focusMask == nil, focusTask == nil, let decoder, let gpu = renderer?.gpu, let size = renderer?.imageSize
         else { return }
+        guard let source = loupeSource else { return bringOriginal() }
         if focusKernel == nil { focusKernel = try? FocusKernel(gpu: gpu) }
         guard let kernel = focusKernel else { return }
         let (width, height) = (Int(size.width), Int(size.height))
         focusMeasuring = true
         focusTask = Task {
             let work = Task.detached(priority: .userInitiated) {
-                try? decoder.focusMask(url, kernel: kernel, width: width, height: height) { Task.isCancelled }
+                try? decoder.focusMask(source, kernel: kernel, width: width, height: height) { Task.isCancelled }
             }
             let mask = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
-            guard !Task.isCancelled, url == sourceURL else { return }
+            guard !Task.isCancelled, source.id == loupeSource?.id else { return }
             focusTask = nil
             focusMeasuring = false
             focusMask = mask
@@ -1256,8 +1257,16 @@ final class EditorModel {
     /// The loupe's side on the screen, in pixels: set by its view.
     var loupePixels = 0 { didSet { if loupePixels != oldValue { refreshLoupe() } } }
     private(set) var loupeLoading = false
-    /// The open photo's file, for the loupe's full-resolution tiles.
+    /// The open photo's file, when it has one on the phone (a server photo has none, its original brought for the
+    /// loupe aside): what the model masks, the depth map, Match the camera and the camera's rendering read.
     private var sourceURL: URL?
+    /// Where the loupe's full-resolution tiles come from, and the focus measure's: the photo's file; a server photo's
+    /// mosaic, the one its picture was developed from; or its original, brought when first asked for
+    /// (`bringOriginal`). Nil until then (docs/DESIGN.md, "Inspecting").
+    private var loupeSource: PhotoSource?
+    /// A server photo's original, being brought or refused.
+    private var originalTask: Task<Void, Never>?
+    private var originalRefused = false
     private var loupeTask: Task<Void, Never>?
     /// The photo's noise at full size, measured once per photo on its centre when noise reduction first asks for it
     /// while the loupe is open: what the loupe's tile is denoised with (the screen's picture measures its own proxy,
@@ -1266,8 +1275,35 @@ final class EditorModel {
     private var fullNoiseTask: Task<Void, Never>?
     /// The lens correction the loupe's tile was decoded for: a change re-decodes it, with the margin the new one reads.
     private var loupeLens: Lens?
-    /// The loupe decodes from the photo's file: a photo on the server has none here.
-    var hasLoupe: Bool { sourceURL != nil }
+    /// The loupe decodes from the photo's file or the server's mosaic; a server photo without one has its original
+    /// brought where the server sends it.
+    var hasLoupe: Bool {
+        loupeSource != nil || (serverPhoto != nil && !originalRefused && YourServer.shared.sendsOriginals)
+    }
+
+    #if DEBUG
+    /// The decoded tile's pixels, digested (`-TonaliteLoupeDigest`): the crawl compares a server photo's loupe with the
+    /// same file's opened on the phone (ServerPhotoCrawl's loupe tests).
+    private(set) var loupeDigest: String?
+
+    private static func digest(_ texture: MTLTexture, gpu: GPU) -> String? {
+        let d = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: texture.pixelFormat, width: texture.width, height: texture.height, mipmapped: false)
+        d.storageMode = .shared
+        guard texture.pixelFormat == .rgba16Float, let shared = gpu.device.makeTexture(descriptor: d),
+              let commands = gpu.queue.makeCommandBuffer(), let blit = commands.makeBlitCommandEncoder()
+        else { return nil }
+        blit.copy(from: texture, to: shared)
+        blit.endEncoding()
+        commands.commit()
+        commands.waitUntilCompleted()
+        var bytes = [UInt8](repeating: 0, count: texture.width * texture.height * 8)
+        shared.getBytes(&bytes, bytesPerRow: texture.width * 8, from: MTLRegionMake2D(0, 0, texture.width, texture.height), mipmapLevel: 0)
+        var h = SHA256Hasher()
+        h.update(Data(bytes))
+        return "\(texture.width)x\(texture.height) " + String(h.hex().prefix(16))
+    }
+    #endif
 
     func nextLoupeScale() {
         let i = Self.loupeScales.firstIndex(of: loupeScale) ?? 0
@@ -1277,7 +1313,8 @@ final class EditorModel {
     /// A new tile 250 ms after the last move: decoded at full resolution, developed with the edit as it is then.
     private func refreshLoupe() {
         loupeTask?.cancel()
-        guard loupeOn, let decoder, let url = sourceURL, loupePixels > 0 else { return }
+        guard loupeOn, let decoder, loupePixels > 0 else { return }
+        guard let source = loupeSource else { return bringOriginal() }
         let center = loupeCenter
         let size = min(2048, Int((Double(loupePixels) / loupeScale).rounded()))
         let toneMap = cameraToneMap
@@ -1290,11 +1327,14 @@ final class EditorModel {
             guard !Task.isCancelled else { return }
             self?.loupeLoading = true
             let tile = try? await Task.detached(priority: .userInitiated) {
-                try decoder.decodeRegion(url, center: center, size: size, toneMap: toneMap, reading: reading)
+                try decoder.decodeRegion(source, center: center, size: size, toneMap: toneMap, reading: reading)
             }.value
             guard let self, !Task.isCancelled else { return }
             self.loupeLoading = false
-            if let tile {
+            if let tile, source.id == self.loupeSource?.id {
+                // As the tile was decoded: for a server photo's original, the phone's decode of it, not the proxy's.
+                self.loupeRenderer?.isRAW = tile.isRAW
+                self.loupeRenderer?.asShot = tile.asShot
                 // Highlights by region reads the whole photo's map, the one the screen's picture was made with.
                 // The tile sits at its own origin in the frame; with a margin, the texture starts before it.
                 let shown = tile.shown?.origin ?? .zero
@@ -1308,6 +1348,11 @@ final class EditorModel {
                 }
                 self.loupeRenderer?.image = tile.texture
                 self.measureFullNoise()
+                #if DEBUG
+                if ProcessInfo.processInfo.arguments.contains("-TonaliteLoupeDigest"), let gpu = self.renderer?.gpu {
+                    self.loupeDigest = Self.digest(tile.texture, gpu: gpu)
+                }
+                #endif
             }
         }
     }
@@ -1365,18 +1410,18 @@ final class EditorModel {
     /// noise reduction.
     private func measureFullNoise() {
         guard recipe.detail?.denoises == true, fullNoise == nil, fullNoiseTask == nil, loupeOn,
-              let decoder, let url = sourceURL, let loupe = loupeRenderer
+              let decoder, let source = loupeSource, let loupe = loupeRenderer
         else { return }
         let toneMap = cameraToneMap
         fullNoiseTask = Task { [weak self] in
             let centre = try? await Task.detached(priority: .userInitiated) {
-                try decoder.decodeRegion(url, center: CGPoint(x: 0.5, y: 0.5), size: DetailFilter.measureSide, toneMap: toneMap)
+                try decoder.decodeRegion(source, center: CGPoint(x: 0.5, y: 0.5), size: DetailFilter.measureSide, toneMap: toneMap)
             }.value
             var noise: DetailNoise?
             if let centre { noise = await loupe.measureNoise(from: centre.texture) }
             guard let self else { return }
             self.fullNoiseTask = nil
-            if let noise, self.sourceURL == url {
+            if let noise, self.loupeSource?.id == source.id {
                 self.fullNoise = noise
                 self.loupeRenderer?.noise = noise
             }
@@ -1384,7 +1429,7 @@ final class EditorModel {
     }
 
     /// The loupe develops as the photo does.
-    private func prepareLoupe(isRAW: Bool, asShot: Chromaticity, url: URL) {
+    private func prepareLoupe(isRAW: Bool, asShot: Chromaticity, source: PhotoSource) {
         loupeRenderer?.image = nil
         fullNoiseTask?.cancel()
         fullNoiseTask = nil
@@ -1393,8 +1438,38 @@ final class EditorModel {
         loupeRenderer?.isRAW = isRAW
         loupeRenderer?.asShot = asShot
         loupeRenderer?.recipe = recipe
-        sourceURL = url
+        loupeSource = source
         refreshLoupe()
+        if peaking { measureFocus() }
+    }
+
+    /// A server photo without a mosaic (a ProRAW, a linear DNG, a JPEG or HEIC: the server's `422`): its own file,
+    /// brought from the server (`…/original`, kept in the caches folder by its ETag) when the loupe or the focus
+    /// measure first asks, and read as the same file opened on the phone is.
+    private func bringOriginal() {
+        guard loupeSource == nil, originalTask == nil, !originalRefused, let photo = serverPhoto,
+              YourServer.shared.sendsOriginals, let (server, token) = YourServer.shared.credentials
+        else { return }
+        let key = photo.key, client = client
+        loupeLoading = true
+        focusMeasuring = peaking
+        originalTask = Task { [weak self] in
+            let file: Result<URL, Error>
+            do { file = .success(try await client.originalFile(server: server, token: token, key: key)) } catch { file = .failure(error) }
+            guard let self, !Task.isCancelled, self.serverPhoto?.key == key else { return }
+            self.originalTask = nil
+            self.loupeLoading = false
+            self.focusMeasuring = false
+            switch file {
+            case .success(let url):
+                self.prepareLoupe(isRAW: self.renderer?.isRAW ?? false, asShot: self.renderer?.asShot ?? WhitePoint.d65, source: .file(url))
+            case .failure(let error):
+                self.originalRefused = true
+                self.loupeOn = false
+                self.peaking = false
+                self.notice = "Couldn’t bring the photo’s file from your server for the loupe: \(error)"
+            }
+        }
     }
 
     // MARK: The camera's tone map
@@ -2130,7 +2205,7 @@ final class EditorModel {
     /// file). `toneMap`: whether it was decoded with its own tone map.
     private func show(
         _ decoded: DecodedImage, key: String, photos: EditRecipe, fileName: String, source: URL?, longEdge: Int,
-        toneMap: Bool
+        toneMap: Bool, loupe: PhotoSource? = nil
     ) {
         renderer?.asShot = decoded.asShot
         renderer?.isRAW = decoded.isRAW
@@ -2157,9 +2232,14 @@ final class EditorModel {
         if serverPhoto == nil, source != nil { askModelMasks() }
         clipHigh = AppSettings.shared.clipHighlights
         clipLow = AppSettings.shared.clipShadows
-        if let source {
-            prepareLoupe(isRAW: decoded.isRAW, asShot: decoded.asShot, url: source)
+        originalTask?.cancel()
+        originalTask = nil
+        originalRefused = false
+        if let loupe = loupe ?? source.map(PhotoSource.file) {
+            prepareLoupe(isRAW: decoded.isRAW, asShot: decoded.asShot, source: loupe)
         } else {
+            // A server photo with no mosaic: its original is brought when the loupe is opened again.
+            loupeSource = nil
             loupeRenderer?.image = nil
             loupeOn = false
         }
@@ -2291,9 +2371,10 @@ final class EditorModel {
                 let (m, h) = try await (meta, history)
                 let name = fileName ?? m.fileName
                 var decoded: DecodedImage?
-                if mosaics, m.info.isRAW {
-                    decoded = await Self.fromMosaic(client: client, server: server, token: token, key: key, decoder: decoder,
-                                                    longEdge: longEdge, name: name)
+                var loupe: PhotoSource?
+                if mosaics, m.info.isRAW, let made = await Self.fromMosaic(
+                    client: client, server: server, token: token, key: key, decoder: decoder, longEdge: longEdge, name: name) {
+                    (decoded, loupe) = made
                 }
                 if decoded == nil {
                     let p: ServerProxy
@@ -2317,7 +2398,7 @@ final class EditorModel {
                 pendingServerHistory = h
                 recentKey = photo.recentKey
                 show(decoded, key: photo.recentKey, photos: EditRecipe(), fileName: name, source: nil, longEdge: longEdge,
-                     toneMap: false)
+                     toneMap: false, loupe: loupe)
                 RecentStore.shared.opened(photo.recentKey, fileName: name)
                 // A RAW's camera, for the camera profile its file may carry: asked once the server has said what
                 // the edit needs (`take`).
@@ -2337,20 +2418,25 @@ final class EditorModel {
     /// here), through the phone's copy of the server's ingest at full resolution, then reduced for the screen as a
     /// file's picture is. Nil where the server has no mosaic for the photo (`422`), the mosaic is too large for this
     /// phone (`ImageDecoder.decodesMosaic`), or anything fails: the photo is then developed from the proxy, as before.
+    /// With the picture, where the loupe's tiles come from: the same samples, under the same key.
     nonisolated private static func fromMosaic(
         client: ServerClient, server: URL, token: String, key: String, decoder: ImageDecoder, longEdge: Int, name: String
-    ) async -> DecodedImage? {
+    ) async -> (DecodedImage, PhotoSource)? {
         do {
             guard let mosaic = try await client.mosaic(server: server, token: token, key: key), mosaic.unusable == nil,
                   ImageDecoder.decodesMosaic(sensels: mosaic.samples.width * mosaic.samples.height)
             else { return nil }
             let samples = try await client.mosaicSamples(server: server, token: token, mosaic: mosaic)
             try Task.checkCancellation()
-            return try await Task.detached(priority: .userInitiated) {
+            let source = PhotoSource.mosaic(key: key + "|" + mosaic.samples.etag, sensels: mosaic.samples.width * mosaic.samples.height) {
+                try mosaic.ingestInput(samplesAt: samples)
+            }
+            let decoded = try await Task.detached(priority: .userInitiated) {
                 try decoder.decode(
                     mosaicKey: key + "|" + mosaic.samples.etag, sensels: mosaic.samples.width * mosaic.samples.height,
                     maxDimension: longEdge, label: name) { try mosaic.ingestInput(samplesAt: samples) }
             }.value
+            return (decoded, source)
         } catch {
             return nil
         }
@@ -2820,6 +2906,9 @@ final class EditorModel {
         redecoding?.cancel()
         forgetFocus()
         sourceURL = nil
+        loupeSource = nil
+        originalTask?.cancel()
+        originalTask = nil
         serverPhoto = nil
         pendingServerHistory = nil
         conflict = nil

@@ -34,7 +34,7 @@ alone (the camera, its gestures) stays in this repository's docs, pointing back 
 | Neural | Vision first, Core ML second | Vision's subject and person masks, faces and saliency run on the Neural Engine with no model to ship. Vision has no sky (or any scene) segmentation: an iPhone photo's own mattes (sky, skin, hair, teeth, glasses, Portrait), which Core Image reads from the file, come first; other cameras' sky comes from the user's server, or later a permissive model. Core ML for anything else, with permissively licensed weights only. Depth from the photo's own depth data (Portrait mode) before any model. |
 | Edits | PhotoKit adjustment data | Edits are saved in the Photos library as our recipe (`PHAdjustmentData`) plus a rendered image. Apple Photos shows the result and can revert it; reopening in our app restores the full recipe. The Files app is a second source of photos. |
 | Photos from other apps | The share sheet: Tonalité is an editor for images and RAW files; a shared file is kept by its content's hash | The owner's ask (2026-12-08): "edit images from the share menu in Immich", which may give the outgoing file the wrong extension but usually delivers the RAW. The app declares itself an `Alternate` editor for `public.image` and `public.camera-raw-image`, so it is offered in Immich's share menu, Files and Mail; iOS copies the file into the app (`ReceivedFiles`). Its type is read from its content (ImageIO), never its name: Apple's decoders read a ProRAW named `.JPG`, or with no extension, as the RAW it is. It is kept in Application Support under a hash of its content (`shared:<hash>`), so the same photo shared again continues its edit and its history; its name gets the extension that matches. It is listed in Recent, and the twelve most recent shared files are kept (a RAW can be 100 MB): older ones leave Recent and their files go, their edits stay. It isn't in the library, so Save into Photos doesn't apply: Export makes the photo of it. The web editor's stand-in is opening a file from a folder or from Immich. A share extension was not chosen: it can't open the app, and its memory limit is too small for a RAW. A look's `.cube` file comes the same way (2026-12-16): the app declares a type for the extension, which no system type names, as a viewer of it; it goes into the LUTs and the photo open stays open, with a word on where to choose it. |
-| Inspecting | Tonalité's histogram, clipping marks and loupe, on the device | The histogram counts the developed photo as the screen shows it, on the GPU, after each draw. The loupe decodes only a square of the file at full resolution (Core Image), developed with the same recipe. |
+| Inspecting | Tonalité's histogram, clipping marks and loupe, on the device | The histogram counts the developed photo as the screen shows it, on the GPU, after each draw. The loupe decodes only a square of the file at full resolution (Core Image), developed with the same recipe. A server photo's loupe reads the server's mosaic its picture was developed from, or the photo's original brought from the server where it has no mosaic ("A server photo's picture": The loupe). |
 | Match the camera | Ported from Tonalité, compared at 240 pixels on the GPU | The camera's rendering is the JPEG embedded in the RAW when it has the RAW's proportions, else Apple's default rendering. Two additions to Tonalité's search: it also tries the photo's own spot on the tone pad (a new photo's 50, 25 is off its grid), and a fit that ends further away than it began changes nothing. A DNG saved by Lightroom embeds Lightroom's rendering, not the camera's. |
 | Saving | In the app, at Tonalité's pace; Photos on export | The owner's choice (2026-12-07): edits live in the app and save themselves as the web editor does: a draft 500 ms after a change, a checkpoint 4 s after a gesture ends, a save when the app leaves the screen. Each photo's history is a tree with Tonalité's rules (`History`): a checkpoint folds into the current step while it is under three minutes old and adjusts a setting the step already did; editing from an older version branches; past 300 versions the plainest are squashed. Save to Photos renders and stores the current version in the library (as above), and that version is kept for good. An edit Photos holds that the history lacks (another device's) becomes the current version on opening. When the app comes back to the screen and Photos' edit has changed (reverted in Photos, or edited elsewhere), that becomes the current version, with a notice. |
 | Recipe | A versioned `Codable` struct | Small (it is stored in the library for every edited photo), with a process version so an old edit keeps rendering the same. |
@@ -187,8 +187,9 @@ rather than a model's, once the server's per-frame step exists (its docs/VIDEO.m
   server's packer does, so the phone's develop sees what the web's sees — and its history is the server's: read when
   opened, every checkpoint a versioned `PUT` (a stale base becomes a branch, never a lost edit), the history read
   back after each save so the server's folding and pruning show as they are. Nothing of it is kept on the phone but
-  Recent's thumbnail. What a server photo lacks on the phone until the server offers it: the loupe (no file here),
-  Export (made on the server), the half-second draft, and History's labels and deletions sent up. Since 2026-12-21 a
+  Recent's thumbnail. What a server photo lacks on the phone until the server offers it: Export (made on the server),
+  the half-second draft, and History's labels and deletions sent up; the loupe and focus peaking read the server's
+  mosaic or the photo's original since 2026-12-21 ("A server photo's picture": The loupe). Since 2026-12-21 a
   RAW is developed from the server's own mosaic where the server sends it ("A server photo's picture", below).
 
 **Pairing and device tokens.** Tonalité has no sign-in of its own; today something in front of it (a login proxy,
@@ -630,8 +631,36 @@ it; from its proxy otherwise, as before.
   26.7 MB deflated, the cache keeps to 512 MB (a dozen such photos), the photos read least lately going first. The
   same ETag opens without asking; another is asked with `If-None-Match` (a `304` keeps them).
 - **Memory.** As for a file (above): the samples (2 bytes a sensel), their copy on the phase, then the ingest's 25
-  bytes a sensel; nothing is allocated per frame, and the picture is reduced for the screen as a file's is. The loupe
-  is not offered on a server photo yet (it reads tiles from a file).
+  bytes a sensel; nothing is allocated per frame, and the picture is reduced for the screen as a file's is.
+- **The loupe** (2026-12-21, the owner: "Can you work on the loupe next?"). Its tiles, the focus measure's and the
+  noise measured for the loupe come from the open photo's `PhotoSource` (Decode, `MosaicDecode.swift`), not from a
+  file alone:
+  - *A photo developed from the server's mosaic:* the same mosaic, through the same ingest, under the same key
+    (`.mosaic`: the photo's key and the samples' ETag; the samples read from `MosaicCache`). So the loupe shows the
+    picture the screen shows at full resolution, the server's way, exactly as a NEF the phone unpacks itself: the
+    first tile runs the ingest at full size and keeps the picture (8 bytes a pixel, the one copy:
+    `CIImage(bitmapData:)` reads it in place and a tile is a crop of it), the next tiles and the focus measure crop
+    that picture; it is let go when the photo closes (`forgetRawPicture`). Not Core Image's decode of `…/original`:
+    that would be a second picture of the photo, different from the server's ingest, and a second download. Checked:
+    the tile of `_D5N8587.NEF` from its mosaic is the tile of the same NEF opened on the phone, to the bit
+    (`MosaicDecodeTests`, and in the app `ServerPhotoCrawl/testTheLoupeOnAServerNefIsTheFilesLoupe`).
+  - *A photo with no mosaic* (`422`: a ProRAW, a linear DNG, a JPEG or HEIC; or one too large for this device): its
+    original (`…/original`), brought when the loupe or focus peaking is first turned on and only where the server
+    says `library.originals` (`Capabilities.sendsOriginals`), then read as the same file opened on the phone is
+    (`.file`): the loupe on it is that file's loupe on the phone, to the bit (`testTheLoupeOnAServerJpegIsTheFilesLoupe`).
+    The screen's picture stays the server's proxy, so for a ProRAW or a linear DNG the loupe is the phone's decode
+    (Core Image's, set as near the server's as it allows: "The decode, as the server's") where the screen is the
+    server's (not compared yet). Kept by photo with its ETag in
+    `Caches/server-originals` (`OriginalCache`, 1 GB, the least lately read going first), asked again with
+    `If-None-Match` at each opening (a `304` keeps it). A refusal turns the loupe off and says so; the button stays
+    off for that photo.
+  - *Memory.* No second full-size copy: the mosaic's picture is the one the loupe needs anyway (a local NEF keeps the
+    same), and Core Image decodes only a tile of an original. A drag sends no tile until the finger stops 250 ms
+    (`refreshLoupe`: the task waits, then decodes); each tile is one texture at most 2048 px square, the last one let
+    go when the next arrives. Judged on the phone, as the owner's crashes taught (`steadying-crash`).
+  - *Still from no file:* the model masks (a server photo's are the server's), the depth map, Match the camera, the
+    camera's rendering beside the edit and Upright's focal length read the photo's own file (`sourceURL`) and stay
+    off or the server's for a server photo; the brought original could serve them later.
 - **Checked.** `ServerMosaicCrossCheckTests`: for a photo the phone can also unpack (a D5's NEF), its unpack of
   `…/original` equals the server's samples to the sample, and its levels, pattern, orientation, crop, white balance,
   matrix and measured clip level equal `ingest`'s; run against a stand-in and, read only, against the owner's server

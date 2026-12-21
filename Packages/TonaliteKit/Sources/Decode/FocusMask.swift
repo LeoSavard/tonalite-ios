@@ -21,7 +21,15 @@ extension ImageDecoder {
         _ url: URL, kernel: FocusKernel, width: Int, height: Int, side: Int = FocusKernel.side,
         cancelled: () -> Bool = { false }
     ) throws -> ModelMask? {
-        let (image, _, _, _, _) = try Self.load(url, maxDimension: .greatestFiniteMagnitude, toneMap: false)
+        try focusMask(.file(url), kernel: kernel, width: width, height: height, side: side, cancelled: cancelled)
+    }
+
+    /// `focusMask` of a photo's picture wherever it comes from (`PhotoSource`): a server photo's mosaic among them.
+    public func focusMask(
+        _ source: PhotoSource, kernel: FocusKernel, width: Int, height: Int, side: Int = FocusKernel.side,
+        cancelled: () -> Bool = { false }
+    ) throws -> ModelMask? {
+        let (image, _, _, _, _) = try Self.loadFull(source, toneMap: false)
         let extent = image.extent.integral
         guard extent.width >= 1, extent.height >= 1, extent.width.isFinite, extent.height.isFinite else { throw DecodeError.emptyImage }
         return try kernel.measure(

@@ -124,6 +124,43 @@ struct MosaicDecodeTests {
         ImageDecoder.forgetRawPicture()
     }
 
+    /// The loupe's tile of a server photo (`PhotoSource.mosaic`): the same pixels as the tile of the file opened on
+    /// the phone, from the picture kept under the key the screen's picture was decoded with (the samples are not
+    /// asked for again), with or without a lens margin; the focus measure reads it too.
+    @Test("The loupe's tile of a mosaic unpacked elsewhere is the file's tile")
+    func loupeFromAnotherUnpack() throws {
+        let (url, data) = try Self.photo()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let gpu = try GPU()
+        let decoder = ImageDecoder(gpu: gpu)
+        let raw = try DNGFile.unpack(data)
+        let clip = Levels.clipLevel(raw.mosaic)
+        let centre = CGPoint(x: 0.3, y: 0.7)
+        let fromFile = try decoder.decodeRegion(url, center: centre, size: 40)
+        ImageDecoder.forgetRawPicture()
+        let asked = Counter()
+        let source = PhotoSource.mosaic(key: "k|\"e\"", sensels: raw.mosaic.width * raw.mosaic.height) {
+            asked.add()
+            return (raw.mosaic, raw.wb, clip, raw.camera)
+        }
+        let tile = try decoder.decodeRegion(source, center: centre, size: 40)
+        #expect(tile.isRAW && tile.fullSize == fromFile.fullSize && tile.asShot == fromFile.asShot)
+        #expect(tile.placement?.origin == fromFile.placement?.origin && tile.placement?.frame == fromFile.placement?.frame)
+        #expect(try Self.read(gpu, tile.texture) == Self.read(gpu, fromFile.texture), "the same pixels")
+        // A margin read around it for a lens correction, and a second tile: from the picture kept.
+        let margin = try decoder.decodeRegion(source, center: centre, size: 40) { tile, _ in tile.insetBy(dx: -4, dy: -4) }
+        #expect(margin.texture.width == 48 && margin.shown?.origin == CGPoint(x: 4, y: 4))
+        #expect(asked.value == 1, "the samples were read \(asked.value) times")
+        ImageDecoder.forgetRawPicture()
+    }
+
+    final class Counter: @unchecked Sendable {
+        private let lock = NSLock()
+        private var n = 0
+        func add() { lock.withLock { n += 1 } }
+        var value: Int { lock.withLock { n } }
+    }
+
     @Test("A mosaic too large for the device's memory is left to Core Image")
     func memory() {
         let gigabyte: UInt64 = 1 << 30
@@ -179,6 +216,19 @@ struct MosaicDecodeTests {
         #expect(decoded.isRAW && decoded.rawDecode == .tonalite)
         #expect(decoded.fullSize == CGSize(width: upright.width, height: upright.height))
         #expect(max(decoded.texture.width, decoded.texture.height) == 1024)
+
+        // The loupe on the same NEF from the server's mosaic (here the phone's own unpack in the server's shape: its
+        // samples, levels, white balance, measured clip level and camera colour): the same pixels as from the file.
+        let decoder = ImageDecoder(gpu: try GPU())
+        let centre = CGPoint(x: 0.62, y: 0.41)
+        let fromFile = try decoder.decodeRegion(url, center: centre, size: 256)
+        ImageDecoder.forgetRawPicture()
+        let source = PhotoSource.mosaic(key: "nef|\"e\"", sensels: raw.mosaic.width * raw.mosaic.height) {
+            (raw.mosaic, raw.wb, Levels.clipLevel(raw.mosaic), raw.camera)
+        }
+        let tile = try decoder.decodeRegion(source, center: centre, size: 256)
+        #expect(tile.placement?.origin == fromFile.placement?.origin)
+        #expect(try Self.read(decoder.gpu, tile.texture) == Self.read(decoder.gpu, fromFile.texture), "the same pixels")
     }
 
     @Test("A file the phone doesn't unpack is not claimed")
