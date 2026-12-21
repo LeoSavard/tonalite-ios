@@ -97,6 +97,54 @@ struct MosaicDecodeTests {
         #expect(MosaicDecode.fits(sensels: 61_000_000, memory: 12 * gigabyte))
     }
 
+    @Test("An Adobe DNG opened teaches the device its camera; another DNG teaches nothing")
+    func learns() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("tonalite-learned-\(UUID().uuidString)", isDirectory: true)
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("tonalite-adobe-\(UUID().uuidString).dng")
+        defer {
+            RawCameras.keepLearned(in: nil)
+            try? FileManager.default.removeItem(at: folder)
+            try? FileManager.default.removeItem(at: url)
+        }
+        var dng = MosaicDNG(
+            width: 8, height: 8, sensels: [UInt16](repeating: 500, count: 64), pattern: [0, 1, 1, 2], black: 64, white: 4095,
+            cameraToXYZ: [0.6, 0.3, 0.1, 0.25, 0.7, 0.05, 0.02, 0.1, 0.9])
+        (dng.make, dng.model) = ("TESTMAKER", "TESTMAKER T1")
+        // Not Adobe's: nothing learned, nothing written.
+        try dng.write(to: url)
+        RawCameras.keepLearned(in: folder)
+        #expect(RawCameras.learn(from: try Data(contentsOf: url), url: url) == nil)
+        #expect(CameraLibrary.load(folder).entries.isEmpty)
+
+        dng.software = "Adobe Lightroom 8.3.1 (Macintosh)"
+        try dng.write(to: url)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: 60)], ofItemAtPath: url.path)
+        // Through the decoder, as the editor opens it.
+        _ = MosaicDecode.load(url, maxDimension: 64)
+        ImageDecoder.forgetRawPicture()
+        let learned = CameraLibrary.load(folder).entries
+        #expect(learned.count == 1 && learned.first?.sources.first?.file == url.lastPathComponent)
+        #expect(RawCameras.library.entries(make: "TESTMAKER", model: "TESTMAKER T1").map(\.layer) == [.learned])
+        // Offered once a run: the same file again is not read again.
+        #expect(RawCameras.learn(from: try Data(contentsOf: url), url: url) == nil)
+    }
+
+    /// A real NEF (`TONALITE_NEF_FILE`, a Nikon D5's): the phone's own unpack, through the camera's entry, and the
+    /// server's decode, not Core Image's.
+    @Test("A NEF of a camera with an entry is decoded as the server decodes it",
+          .enabled(if: ProcessInfo.processInfo.environment["TONALITE_NEF_FILE"] != nil))
+    func nef() throws {
+        let url = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["TONALITE_NEF_FILE"]))
+        #expect(ImageDecoder.rawDecode(of: url) == .tonalite)
+        let decoded = try ImageDecoder(gpu: try GPU()).decode(url, maxDimension: 1024)
+        defer { ImageDecoder.forgetRawPicture() }
+        let raw = try RawFile.unpack(try Data(contentsOf: url))
+        let upright = Orientation.size(width: raw.mosaic.width, height: raw.mosaic.height, flip: raw.mosaic.flip)
+        #expect(decoded.isRAW && decoded.rawDecode == .tonalite)
+        #expect(decoded.fullSize == CGSize(width: upright.width, height: upright.height))
+        #expect(max(decoded.texture.width, decoded.texture.height) == 1024)
+    }
+
     @Test("A file the phone doesn't unpack is not claimed")
     func others() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("tonalite-not-a-raw-\(ProcessInfo.processInfo.processIdentifier).dng")
