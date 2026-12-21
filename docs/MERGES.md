@@ -130,10 +130,21 @@ phone's own decode under its clip level. The decision:
   0.90 come out 9.9 % under the scene's at 95 %, and within 0.05 % of it at 85 %.
 - **Not the RAW's white level**: through Core Image the phone does not read a RAW's mosaic, and what it returns
   above 90 % is already rebuilt. There is no flag to read.
-- **A RAW the phone unpacks keeps the 85 %** (2026-12-21): under the ingest's clip level, so what it rebuilt is left
-  out as before, and measurements from 85 % to the clip level are left to the darker frames. The ingest's clipped
-  fraction (its alpha, the flag the server's merge reads with its 95 %) is dropped by the decode (`MosaicDecode`,
-  the picture opaque), so the server's rule is not yet the phone's: a change to make with the merge, not the release.
+- **A RAW the phone unpacks carries the ingest's clip flag** (2026-12-21, v0.2.3), as the server's merge reads it
+  (crates/devtools/src/merge.rs: `clipped`, the demosaic's alpha above 0; crates/merge: `clipped || v ≥
+  NEAR_WHITE`). The ingest's alpha is its clip coverage: a pixel any of whose sensels (its 2 × 2) reached the clip
+  level, a share of them once reduced. `MosaicDecode` keeps it beside the picture as a bit a pixel (`ClipMask`; the
+  editor's picture stays opaque, as Core Image would divide the colour by an alpha), `ImageDecoder.decodeRows` gives
+  it as an alpha of 0, `Photo.decoded` keeps it as a bit a pixel (`Decoded.clipped`, an eighth of a byte beside the
+  six of the values, nil where none is set), and `HDR.Sampler` takes a flagged tap for saturated whatever its value.
+  Without it, a frame whose clip level is under 85 % (a colour saturating short of the declared white, or a frame
+  whose brightest sample is low: 98 % of it, `Levels.ingestClip`) had what the ingest rebuilt taken for a
+  measurement: in `whatTheIngestRebuiltIsNoMeasurementInAMerge` (a green saturating at 70 % of the declared white),
+  the middle frame's lamp, rebuilt at 0.70 of white, pulled the merged lamp 56 % under the scene's beside the dark
+  frame that measured it; flagged, it is 0.05 % from it.
+  The value test stays **85 %** for these RAWs too: the server's 95 % is of camera-native RGB, the phone's decoded
+  values are Rec. 2020 after the camera's matrix (a follow-up: test in the camera's RGB, as `clipSpace` does for a
+  rendered photo).
 - Each of the four pixels a bilinear sample is made of is tested (the server flags a sample when any of its four
   was flagged): a sample that touches a saturated pixel measured nothing.
 - **A rendered photo clips in its own primaries**, not in Rec. 2020's: sRGB's red at its most is 0.63 of Rec. 2020's
@@ -276,8 +287,8 @@ Not measured on the phone.
 
 | | The server | The phone | Why |
 |---|---|---|---|
-| A frame | The RAW's mosaic, demosaicked: camera-native RGB, the sensor's white at 1, clip flags | The editor's decode: linear Rec. 2020, times 2 to a baseline exposure, no flags; `Photo.white` and `nearWhite` say what its values mean | The phone decodes with Core Image and does not read a camera's mosaic. Any photo the editor opens can be merged, rendered ones too. |
-| Saturated | The flag, or any channel at 95 % of white | Any channel at 85 % of the decoded white (a RAW), or at 95 % in the photo's own primaries (rendered); each of a sample's four pixels | "Clipped samples". |
+| A frame | The RAW's mosaic, demosaicked: camera-native RGB, the sensor's white at 1, clip flags | The editor's decode: linear Rec. 2020, times 2 to a baseline exposure; the ingest's clip flags where the decode is the server's (a RAW the phone unpacks), none through Core Image; `Photo.white` and `nearWhite` say what its values mean | The editor's picture is what the phone has. Any photo the editor opens can be merged, rendered ones too. |
+| Saturated | The flag, or any channel at 95 % of white | The ingest's flag where the phone decoded the RAW as the server does, or any channel at 85 % of the decoded white (a RAW), or at 95 % in the photo's own primaries (rendered); each of a sample's four pixels | "Clipped samples". |
 | The exposure step | Measured on the full frames, on a grid of 400 | Measured on the proxies | A full read less of every frame. The proxy is an average over each of its pixels, so less noisy; a patch part saturated reads under saturation there, which the median over the well exposed leaves out. |
 | The step's tolerance | Half a stop from EXIF | The same for RAWs; a stop and a half for rendered photos; none without EXIF | A tone curve moves a rendered photo's steps. |
 | The reference | Kept in memory | Read again in each pass | One frame at a time. |
@@ -295,7 +306,7 @@ Not measured on the phone.
 
 ## Tests
 
-`cd Packages/TonaliteKit && swift test --filter MultiFrameTests` (32 tests, plain Swift) and, on a Mac, the six of
+`cd Packages/TonaliteKit && swift test --filter MultiFrameTests` (33 tests, plain Swift) and, on a Mac, the seven of
 `RenderTests/MergesTests.swift`.
 
 On Linux (the CI's `swift:6.3-noble`, Swift 6.3.3, 2026-12-17): the merges' tests pass with Still's and Stitch's,

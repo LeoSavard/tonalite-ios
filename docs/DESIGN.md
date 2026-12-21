@@ -535,7 +535,7 @@ server reads them itself (`crates/raw/src/linear_dng.rs`).
 | The unpack of a file that is not a DNG (a Nikon D5's uncompressed NEF, so far) | `RawDecode/Unpack` (`NEF`, a `RawUnpacker`; `CameraEntry`, `CameraLibrary`; `RawFile` chooses the unpacker): the file's own samples, black level and white balance, a white level of the sample's bits all set as the server has a NEF's; the camera's entry's matrix | The same; the same shot's DNG (`NEFFileTests`) |
 | The ingest, in plain Swift (the reference; Linux) | `RawDecode` (`Levels`, `Ingest`, `IngestPasses`, `Picture`): the server's passes translated | The server's own GPU ingest, by vectors (`dev/reference-vectors ingest`) |
 | The ingest on the GPU | `RawIngest/MosaicIngest`: the server's own kernels (`MetalKernels`, naga's translation of its WGSL) | The plain Swift ingest (evidence cases `ingest.*`), and the server's vectors |
-| Into the editor | `Decode/MosaicDecode`: the picture reduced as the server reduces a proxy, upright, then where a server proxy joins (`ProxyDecode`: as-shot white, camera matrix, 1.15 EV) | `MosaicDecodeTests` |
+| Into the editor | `Decode/MosaicDecode`: the picture reduced as the server reduces a proxy, upright, then where a server proxy joins (`ProxyDecode`: as-shot white, camera matrix, 1.15 EV); opaque, its alpha (the clip coverage) kept beside it as a bit a pixel (`ClipMask`) for the merges, which read it as `decodeRows`' alpha (docs/MERGES.md, "Clipped samples") | `MosaicDecodeTests`; `MergesTests`' `whatTheIngestRebuiltIsNoMeasurementInAMerge` |
 
 A RAW this reads says "RAW" in the status line; one left to Core Image says "RAW, Apple’s decode"
 (`DecodedImage.rawDecode`). Today it reads a DNG whose raw image is a Bayer mosaic, uncompressed or in lossless JPEG
