@@ -2263,8 +2263,9 @@ final class EditorModel {
         }
     }
 
-    /// Opens a photo on the server (library mode): developed here from the server's proxy, its history the server's.
-    /// `fileName` when known (Recent); else the server's.
+    /// Opens a photo on the server (library mode), its history the server's: developed here from the server's mosaic
+    /// where the server sends it (its S-23: the samples its LibRaw unpacked and its ingest's numbers, through the same
+    /// ingest on this phone), else from the server's proxy. `fileName` when known (Recent); else the server's.
     func openServer(key: String, fileName: String?, longEdge: Int) {
         guard let decoder else { return }
         guard let (server, token) = YourServer.shared.credentials else {
@@ -2276,21 +2277,39 @@ final class EditorModel {
         let client = client
         loading = Task {
             do {
+                await YourServer.shared.refreshIfStale()
+                let mosaics = YourServer.shared.sendsMosaics
+                // Without mosaics, the proxy is asked with the rest, as before.
+                let early: Task<ServerProxy, Error>? = mosaics ? nil : Task {
+                    try await client.proxy(server: server, token: token, key: key, longEdge: longEdge)
+                }
+                defer { early?.cancel() }
                 async let meta = client.meta(server: server, token: token, key: key)
                 async let history = client.history(server: server, token: token, key: key)
-                async let proxy = client.proxy(server: server, token: token, key: key, longEdge: longEdge)
                 // What the edit needs to render (the server's S-18): nil from an older server.
                 async let render: ServerRender? = (try? await client.render(server: server, token: token, key: key)) ?? nil
-                let (m, h, p) = try await (meta, history, proxy)
-                let camera = m.info.color
-                let developed = !m.info.isRAW
-                let full = CGSize(width: m.info.width, height: m.info.height)
+                let (m, h) = try await (meta, history)
                 let name = fileName ?? m.fileName
-                let decoded = try await Task.detached(priority: .userInitiated) {
-                    try decoder.decode(
-                        proxyPixels: p.pixels, width: p.width, height: p.height, camera: camera, developed: developed,
-                        fullSize: full, label: name)
-                }.value
+                var decoded: DecodedImage?
+                if mosaics, m.info.isRAW {
+                    decoded = await Self.fromMosaic(client: client, server: server, token: token, key: key, decoder: decoder,
+                                                    longEdge: longEdge, name: name)
+                }
+                if decoded == nil {
+                    let p: ServerProxy
+                    if let early { p = try await early.value } else {
+                        p = try await client.proxy(server: server, token: token, key: key, longEdge: longEdge)
+                    }
+                    let camera = m.info.color
+                    let developed = !m.info.isRAW
+                    let full = CGSize(width: m.info.width, height: m.info.height)
+                    decoded = try await Task.detached(priority: .userInitiated) {
+                        try decoder.decode(
+                            proxyPixels: p.pixels, width: p.width, height: p.height, camera: camera, developed: developed,
+                            fullSize: full, label: name)
+                    }.value
+                }
+                guard let decoded else { return }
                 try Task.checkCancellation()
                 close()
                 let photo = ServerPhoto(key: key, fileName: name, history: h)
@@ -2302,13 +2321,38 @@ final class EditorModel {
                 RecentStore.shared.opened(photo.recentKey, fileName: name)
                 // A RAW's camera, for the camera profile its file may carry: asked once the server has said what
                 // the edit needs (`take`).
-                serverCamera = developed ? nil : camera
-                fileProfileName = developed ? nil : m.info.fileProfile
+                serverCamera = m.info.isRAW ? m.info.color : nil
+                fileProfileName = m.info.isRAW ? m.info.fileProfile : nil
                 take(await render, key: key)
             } catch is CancellationError {
             } catch {
                 phase = .failed("\(error)")
             }
+        }
+    }
+
+    /// A server photo's picture from the server's mosaic (ServerMosaic.swift; the server's S-23): the samples its
+    /// LibRaw unpacked (kept in the caches folder by their ETag), with its ingest's numbers as they are (black, white,
+    /// pattern, crop, orientation, white balance, clip level and the camera's colour: none measured again or looked up
+    /// here), through the phone's copy of the server's ingest at full resolution, then reduced for the screen as a
+    /// file's picture is. Nil where the server has no mosaic for the photo (`422`), the mosaic is too large for this
+    /// phone (`ImageDecoder.decodesMosaic`), or anything fails: the photo is then developed from the proxy, as before.
+    nonisolated private static func fromMosaic(
+        client: ServerClient, server: URL, token: String, key: String, decoder: ImageDecoder, longEdge: Int, name: String
+    ) async -> DecodedImage? {
+        do {
+            guard let mosaic = try await client.mosaic(server: server, token: token, key: key), mosaic.unusable == nil,
+                  ImageDecoder.decodesMosaic(sensels: mosaic.samples.width * mosaic.samples.height)
+            else { return nil }
+            let samples = try await client.mosaicSamples(server: server, token: token, mosaic: mosaic)
+            try Task.checkCancellation()
+            return try await Task.detached(priority: .userInitiated) {
+                try decoder.decode(
+                    mosaicKey: key + "|" + mosaic.samples.etag, sensels: mosaic.samples.width * mosaic.samples.height,
+                    maxDimension: longEdge, label: name) { try mosaic.ingestInput(samplesAt: samples) }
+            }.value
+        } catch {
+            return nil
         }
     }
 

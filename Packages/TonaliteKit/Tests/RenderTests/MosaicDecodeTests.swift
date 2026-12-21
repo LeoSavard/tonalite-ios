@@ -25,7 +25,7 @@ struct MosaicDecodeTests {
         photo.asShotNeutral = wb.map { 1 / $0 }
         photo.orientation = 6
         let data = try photo.data()
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("tonalite-mosaic-decode-\(ProcessInfo.processInfo.processIdentifier).dng")
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("tonalite-mosaic-decode-\(UUID().uuidString).dng")
         try data.write(to: url)
         return (url, data)
     }
@@ -85,6 +85,42 @@ struct MosaicDecodeTests {
         // The loupe's tile: a square of the full size, from the picture kept.
         let tile = try decoder.decodeRegion(url, center: CGPoint(x: 0.5, y: 0.5), size: 32)
         #expect(tile.texture.width == 32 && tile.texture.height == 32 && tile.isRAW)
+        ImageDecoder.forgetRawPicture()
+    }
+
+    /// A server photo's picture (Server's ServerMosaic, the server's S-23): the mosaic and numbers handed in, as the
+    /// server sends them, make the picture the file's own unpack makes; its clip level is the one given.
+    @Test("A mosaic unpacked elsewhere, with its numbers, is the file's picture")
+    func fromAnotherUnpack() throws {
+        let (url, data) = try Self.photo()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let gpu = try GPU()
+        let decoder = ImageDecoder(gpu: gpu)
+        let raw = try DNGFile.unpack(data)
+        let clip = Levels.clipLevel(raw.mosaic)
+        let fromFile = try decoder.decode(url, maxDimension: 64)
+        ImageDecoder.forgetRawPicture()
+        var asked = 0
+        let given = try decoder.decode(mosaicKey: "k|\"e\"", sensels: raw.mosaic.width * raw.mosaic.height, maxDimension: 64, label: "server") {
+            asked += 1
+            return (raw.mosaic, raw.wb, clip, raw.camera)
+        }
+        #expect(asked == 1 && given.isRAW && given.rawDecode == .tonalite && given.fullSize == fromFile.fullSize)
+        #expect(given.texture.width == fromFile.texture.width && given.texture.height == fromFile.texture.height)
+        #expect(try Self.read(gpu, given.texture) == Self.read(gpu, fromFile.texture), "the same picture")
+        // Another clip level is taken as given, not measured again: the picture changes.
+        let other = try decoder.decode(mosaicKey: "k|\"f\"", sensels: raw.mosaic.width * raw.mosaic.height, maxDimension: 64, label: "server") {
+            (raw.mosaic, raw.wb, clip * 0.5, raw.camera)
+        }
+        #expect(try Self.read(gpu, other.texture) != Self.read(gpu, fromFile.texture))
+        // Too large for the device: refused before the samples are asked for.
+        #expect(throws: (any Error).self) {
+            try decoder.decode(mosaicKey: "k", sensels: Int.max / 64, maxDimension: 64, label: "server") {
+                asked += 1
+                return (raw.mosaic, raw.wb, clip, raw.camera)
+            }
+        }
+        #expect(asked == 1)
         ImageDecoder.forgetRawPicture()
     }
 

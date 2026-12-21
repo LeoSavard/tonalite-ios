@@ -54,7 +54,8 @@ let package = Package(
         .target(name: "Library"),
         .target(name: "History", dependencies: ["Develop", "ColorScience", "Cut"]),
         .target(name: "Match", dependencies: ["Develop", "ColorScience"]),
-        .target(name: "Server", dependencies: ["ColorScience", "Develop", "Cut"]),
+        // RawDecode: the server's mosaic (ServerMosaic.swift) is the mosaic the phone's ingest takes.
+        .target(name: "Server", dependencies: ["ColorScience", "Develop", "Cut", "RawDecode"]),
         // Photo mode's files: the sensor's mosaic as a DNG with the LiDAR's depth inside, and the shot's description.
         .target(name: "Still", swiftSettings: optimised),
         // A RAW file to the linear picture the develop takes, as Tonalité's server makes it: the unpackers (written
@@ -96,7 +97,7 @@ let package = Package(
         .testTarget(name: "MasksTests", dependencies: ["Masks", "Develop", "ColorScience"]),
         .testTarget(name: "HistoryTests", dependencies: ["History", "Develop", "ColorScience", "Cut"]),
         .testTarget(name: "MatchTests", dependencies: ["Match", "Develop", "ColorScience"]),
-        .testTarget(name: "ServerTests", dependencies: ["Server"]),
+        .testTarget(name: "ServerTests", dependencies: ["Server", "RawDecode"]),
         .testTarget(name: "StillTests", dependencies: ["Still"]),
         .testTarget(name: "RawDecodeTests", dependencies: ["RawDecode", "ColorScience", "Still", "RawIngest", "MetalKernels"], resources: [.copy("Fixtures")],
                     swiftSettings: optimised),

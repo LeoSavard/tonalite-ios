@@ -92,6 +92,8 @@ public struct Capabilities: Codable, Equatable, Sendable {
     /// The server makes masks for a photo this device sends or claims.
     public var masksForOwnPhotos: Bool { masks?.assets == true }
 
+    /// A photo's original and mosaic (ServerMosaic.swift; the server's S-23): missing on a server older than that.
+    public let library: LibraryOffer?
     /// Which build of the server runs (its S-17, 2026-12-19): missing on a server older than that.
     public let build: Build?
 
