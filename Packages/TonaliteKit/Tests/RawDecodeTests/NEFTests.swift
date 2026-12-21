@@ -362,8 +362,11 @@ func tableDNG(model: String = "NIKON TEST", unique: String = "Nikon Test", white
         #expect(raw.origins == ["black": "the file", "whiteBalance": "the file", "white": "shipped: Nikon Test (test.dng)", "matrix": "shipped: Nikon Test (test.dng)"])
         // Orientation 8 is LibRaw's flip 5; no crop, as the server gives a file that is not a DNG none.
         #expect(m.flip == 5 && m.crop == nil)
-        #expect(raw.camera.asShotMul == [3342.0 / 2048, 1, 4221.0 / 2048])
-        #expect(raw.wb == [Float(3342.0 / 2048), 1, Float(4221.0 / 2048)])
+        // Typed apart: inside #expect, the literals take xcodebuild's type checker too long.
+        let mul: [Double] = [3342.0 / 2048, 1, 4221.0 / 2048]
+        let wb: [Float] = [Float(3342.0 / 2048), 1, Float(4221.0 / 2048)]
+        #expect(raw.camera.asShotMul == mul)
+        #expect(raw.wb == wb)
         // One calibration, the entry's under D65: nothing of the one under illuminant A, no baseline exposure.
         #expect(raw.camera.calibrations.count == 1 && raw.camera.calibrations[0].temperatureK == 6504)
         #expect(raw.camera.calibrations[0].xyzToCamera[2] == [Double(Float(-0.0753)), Double(Float(0.1486)), Double(Float(0.6338))])
