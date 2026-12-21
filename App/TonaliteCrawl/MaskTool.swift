@@ -38,8 +38,18 @@ final class MaskTool: XCTestCase {
 
         // The photo's edit may have layers already (the crawl's walk adds some): start from none, as a person would
         // remove them.
+        // Add in groups (the owner, 2026-12-21): a tap opens one, a second closes it.
+        let gradients = app.buttons["mask.group.gradients"]
+        XCTAssertTrue(gradients.waitForExistence(timeout: 5), "no Gradients group")
+        XCTAssertTrue(app.buttons["mask.group.tools"].exists, "no Tools group")
+        XCTAssertFalse(app.buttons["mask.add.linear"].exists, "a group's choices shown before it was opened")
+        gradients.tap()
         let addLinear = app.buttons["mask.add.linear"]
         XCTAssertTrue(addLinear.waitForExistence(timeout: 5), "no Add linear gradient")
+        XCTAssertTrue(app.buttons["mask.add.radial"].exists, "no Add radial gradient")
+        shot("Masks, Add's Gradients open")
+        gradients.tap()
+        XCTAssertFalse(addLinear.waitForExistence(timeout: 1), "a second tap left Gradients open")
         for _ in 0..<8 where app.buttons["mask.0"].exists {
             if !app.buttons["mask.0"].isSelected { app.buttons["mask.0"].tap() }
             app.buttons["mask.remove"].tap()
@@ -47,7 +57,7 @@ final class MaskTool: XCTestCase {
         XCTAssertFalse(app.buttons["mask.0"].exists, "the layers already there could not be removed")
 
         // A linear gradient: selected, shown, its handles on the photo.
-        addLinear.tap()
+        app.addMaskChip("linear")?.tap()
         XCTAssertTrue(app.buttons["mask.0"].waitForExistence(timeout: 5), "the new layer has no chip")
         XCTAssertTrue(app.buttons["mask.0"].isSelected, "the new layer is not selected")
         XCTAssertTrue(app.buttons["mask.show"].isSelected, "a new layer's mask is not shown")
@@ -66,7 +76,8 @@ final class MaskTool: XCTestCase {
         XCTAssertTrue(app.buttons["mask.0"].label.hasPrefix("Not "), "the inverted layer is not named so: \(app.buttons["mask.0"].label)")
 
         // A brush layer starts painting; one finger on the photo lays a stroke down.
-        app.buttons["mask.add.brush"].tap()
+        let addBrush = try XCTUnwrap(app.addMaskChip("brush"), "no Add brush in Tools")
+        addBrush.tap()
         let paint = app.buttons["brush.paint"]
         XCTAssertTrue(paint.waitForExistence(timeout: 5), "no Paint")
         XCTAssertTrue(paint.isSelected, "a new brush layer is not painting")
@@ -101,10 +112,17 @@ final class MaskTool: XCTestCase {
         XCTAssertTrue(width.waitForExistence(timeout: 3), "no Edge width slider in the layer's controls")
         // Scrolled in the tool's sheet toward it (Edge sits under Amount, above the layer's shape): a drag in the
         // sheet's lower part, down when the slider is above the sheet's view, up when below.
-        for _ in 0..<6 where !width.isHittable {
-            let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.78))
-            let down = width.frame.midY < app.frame.height * 0.7
-            from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: down ? 150 : -150)))
+        // Hittable is not enough: a slider below the sheet's short scroll view is hittable, its track under the tool
+        // strip (seen with Add's groups closed, 2026-12-21). Its scroll view dragged by small steps until the slider is
+        // wholly in it.
+        let sheet = app.scrollViews.containing(.any, identifier: "slider.Mask edge width").firstMatch
+        for _ in 0..<12 {
+            let view = sheet.frame, slider = width.frame
+            if slider.minY >= view.minY, slider.maxY <= view.maxY { break }
+            let wanted = view.midY - slider.midY
+            let step = max(-60, min(60, wanted))
+            let from = sheet.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: step < 0 ? 0.8 : 0.2))
+            from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: step)))
         }
         XCTAssertFalse(app.descendants(matching: .any)["slider.Mask edge feather"].exists, "Feather showed without an edge")
         let track = width.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75))
@@ -130,9 +148,11 @@ final class MaskTool: XCTestCase {
         XCTAssertFalse(app.buttons["mask.models"].exists, "the iPhone's own photo still asks for its masks")
         XCTAssertFalse(app.buttons["mask.server"].exists, "Server-assisted masks offered with no server paired")
         // Vision on the simulator: the subject, or why not, within a minute.
-        let subject = app.buttons["mask.add.subject"], retry = app.buttons["mask.models.retry"]
+        let people = app.buttons["mask.group.people"], retry = app.buttons["mask.models.retry"]
         let deadline = Date().addingTimeInterval(60)
-        while Date() < deadline, !subject.exists, !retry.exists { RunLoop.current.run(until: Date().addingTimeInterval(0.5)) }
+        while Date() < deadline, !people.exists, !retry.exists { RunLoop.current.run(until: Date().addingTimeInterval(0.5)) }
+        // The subject is in Add's People group (the owner, 2026-12-21), opened with a tap.
+        let subject = app.addMaskChip("subject") ?? app.buttons["mask.add.subject"]
         shot("Masks, made when the photo opened")
         if retry.exists {
             XCTContext.runActivity(named: "Vision failed on this simulator") { _ in }

@@ -42,25 +42,7 @@ struct MasksPanel: View {
                 .padding(.vertical, 6)
             }
             if masks.count < MaskLayer.maxLayers {
-                Wrap {
-                    Text("Add").font(.subheadline).foregroundStyle(Color.fg2)
-                    ForEach(MaskLayer.NewKind.allCases, id: \.self) { kind in
-                        Button(kind.label) { model.addMask(kind) }
-                            .chip()
-                            .accessibilityLabel("Add \(kind.label.lowercased())")
-                            .accessibilityIdentifier("mask.add.\(kind.rawValue)")
-                    }
-                    ForEach(model.modelMaskNames, id: \.self) { name in
-                        let label = MaskLayer(mask: name).kindLabel
-                        Button(label) { model.addModelMask(name) }
-                            .chip()
-                            .accessibilityLabel("Add \(label.lowercased())")
-                            .accessibilityIdentifier("mask.add.\(name)")
-                    }
-                }
-                .accessibilityElement(children: .contain)
-                .accessibilityLabel("Add a mask")
-                .padding(.vertical, 6)
+                AddMenu(model: model)
             }
             ModelMaskNotice(model: model)
             if masks.isEmpty {
@@ -69,6 +51,97 @@ struct MasksPanel: View {
             }
             if let i = model.maskSelected, masks.indices.contains(i) {
                 LayerControls(model: model, i: i, layer: masks[i], name: Self.label(masks, i))
+            }
+        }
+    }
+
+    /// Add, in groups (the owner, 2026-12-21): Tools (brush, colour range), Gradients, People (the models' subject,
+    /// skin, face and body skin, hair, clothes) and Features (depth, sky), each shown where it has something to add. A
+    /// group opens with a tap and closes with a second, one open at a time; adding a mask closes it, the new layer's
+    /// controls then below.
+    private struct AddMenu: View {
+        let model: EditorModel
+        @State private var open: String?
+
+        /// One choice of a group: a kind drawn on the phone, or a model's mask by its name.
+        private enum Choice: Hashable {
+            case drawn(MaskLayer.NewKind)
+            case made(String)
+            var label: String {
+                switch self {
+                case .drawn(let k): k.label
+                case .made(let name): MaskLayer(mask: name).kindLabel
+                }
+            }
+            var id: String {
+                switch self {
+                case .drawn(let k): k.rawValue
+                case .made(let name): name
+                }
+            }
+        }
+
+        private static let people = ["subject", "skin", "face-skin", "body-skin", "hair", "clothes"]
+        private static let features = ["depth", "sky"]
+
+        private var groups: [(id: String, label: String, choices: [Choice])] {
+            let made = model.modelMaskNames
+            return [
+                ("tools", "Tools", [.drawn(.brush), .drawn(.color)]),
+                ("gradients", "Gradients", [.drawn(.linear), .drawn(.radial)]),
+                ("people", "People", Self.people.filter(made.contains).map(Choice.made)),
+                ("features", "Features", Self.features.filter(made.contains).map(Choice.made)),
+            ].filter { !$0.choices.isEmpty }
+        }
+
+        var body: some View {
+            let groups = groups
+            VStack(alignment: .leading, spacing: 0) {
+                Wrap {
+                    Text("Add").font(.subheadline).foregroundStyle(Color.fg2)
+                    ForEach(groups, id: \.id) { g in
+                        let on = open == g.id
+                        Button {
+                            open = on ? nil : g.id
+                        } label: {
+                            HStack(spacing: 4) {
+                                Text(g.label)
+                                Image(systemName: on ? "chevron.up" : "chevron.down").font(.caption2.weight(.semibold))
+                            }
+                        }
+                        .chip(pressed: on)
+                        .accessibilityLabel(g.label)
+                        .accessibilityValue(on ? "Open" : "Closed")
+                        .accessibilityHint(g.choices.map(\.label).joined(separator: ", "))
+                        .accessibilityAddTraits(on ? .isSelected : [])
+                        .accessibilityIdentifier("mask.group.\(g.id)")
+                    }
+                }
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("Add a mask")
+                .padding(.vertical, 6)
+                if let g = groups.first(where: { $0.id == open }) {
+                    Wrap {
+                        ForEach(g.choices, id: \.self) { c in
+                            Button(c.label) { add(c) }
+                                .chip()
+                                .accessibilityLabel("Add \(c.label.lowercased())")
+                                .accessibilityIdentifier("mask.add.\(c.id)")
+                        }
+                    }
+                    .accessibilityElement(children: .contain)
+                    .accessibilityLabel(g.label)
+                    .padding(.leading, 12)
+                    .padding(.bottom, 6)
+                }
+            }
+        }
+
+        private func add(_ c: Choice) {
+            open = nil
+            switch c {
+            case .drawn(let k): model.addMask(k)
+            case .made(let name): model.addModelMask(name)
             }
         }
     }

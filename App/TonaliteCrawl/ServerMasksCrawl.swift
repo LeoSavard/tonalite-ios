@@ -59,7 +59,7 @@ final class ServerMasksCrawl: XCTestCase {
                       + (app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH \"Your server's masks couldn't\"")).firstMatch.label))
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'BiRefNet HR-matting'")).firstMatch.exists,
                       "the subject's maker isn't credited")
-        XCTAssertTrue(app.buttons["mask.add.subject"].exists && app.buttons["mask.add.sky"].exists, "the server's subject and sky aren't offered")
+        XCTAssertTrue(app.offersMask("subject") && app.offersMask("sky"), "the server's subject and sky aren't offered")
         XCTAssertFalse(ask.exists, "Server-assisted masks offered again on a version that uses them")
         shot("Masks, your server's")
         // Refine edges: the subject read again, credited to the matting model.
