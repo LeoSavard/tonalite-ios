@@ -93,7 +93,7 @@ is corrected, with the table.
 (all eight orientations), 7 (a mosaic's OpcodeList2 is applied by no one), 10 (the doubled inset was libraw-bin
 0.21's printing), and more of 11. Open, and absent from the library: 3 (an odd ActiveArea corner), 8 (signatures
 that differ). New, 12: the server's LibRaw moves a crop's corner onto the filter array's repeat; the phone now does
-too, and the server is asked to confirm (docs/PEER.md, P-28).
+too, and the server is asked to confirm (docs/PEER.md, P-40).
 
 **No new unpacker.** For the compressed NEF and for ARW, CR2, RAF, RW2 and ORF no public document is at hand, so
 none was written and nothing was inferred from LibRaw's outputs: `NEF.md` (question 5), `ARW.md`, `CR2.md`,
@@ -111,4 +111,4 @@ mostly), ORF (47), RW2 (13).
 2. *The compressed NEFs, 38,398*: a public description of Nikon's compression (NEF.md, question 5).
 3. *RAF, ARW, CR2*: public descriptions, as each page asks; for the ILCE-7RM4's uncompressed ARW (454 files) a
    public tag list naming two private tags may be all (ARW.md, questions 1 to 3).
-4. From the server: its word on the crop rule (P-28).
+4. From the server: its word on the crop rule (P-40).

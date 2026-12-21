@@ -157,7 +157,7 @@ as-shot multipliers to the last bit and the crop, the last after one change to t
    (seven other files) the inset is the file's. **The phone now does the same** (2026-12-21, `DNG.swift`), since the
    server's picture is the one to match; the specification's crop is the file's own, one column wider for the D3.
    The rule is read from four files: for the server to confirm that its picture takes LibRaw's inset as it is
-   (docs/PEER.md, P-28). Counted from the ActiveArea's corner here; with an odd ActiveArea corner (question 3) that
+   (docs/PEER.md, P-40). Counted from the ActiveArea's corner here; with an odd ActiveArea corner (question 3) that
    and the image's corner would differ.
 
 **What agreed, beyond the questions**, in all three files: the image's size, the black level (400 for each sensel of
