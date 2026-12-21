@@ -188,7 +188,8 @@ rather than a model's, once the server's per-frame step exists (its docs/VIDEO.m
   opened, every checkpoint a versioned `PUT` (a stale base becomes a branch, never a lost edit), the history read
   back after each save so the server's folding and pruning show as they are. Nothing of it is kept on the phone but
   Recent's thumbnail. What a server photo lacks on the phone until the server offers it: the loupe (no file here),
-  Export (made on the server), the half-second draft, and History's labels and deletions sent up.
+  Export (made on the server), the half-second draft, and History's labels and deletions sent up. Since 2026-12-21 a
+  RAW is developed from the server's own mosaic where the server sends it ("A server photo's picture", below).
 
 **Pairing and device tokens.** Tonalité has no sign-in of its own; today something in front of it (a login proxy,
 Tailscale) decides who reaches it. A native app can't pass a browser login, and a phone shouldn't need Tailscale to
@@ -598,6 +599,43 @@ at the owner's ask:
   compression or bit depth, black levels that differ between sensels). Another camera: one of its files converted
   by Lightroom or Adobe DNG Converter, and the tool run on that DNG (every source of a camera together).
 - **No crop** for a NEF: the server's picture of one is the whole raw image (docs/specs/NEF.md, question 4).
+
+### A server photo's picture
+
+*Since 2026-12-21 (the server's S-23, answering the phone's P-28; the phone's P-29).* A RAW opened from the server
+(library mode) is developed on the phone from **the server's own mosaic**, at full resolution, where the server sends
+it; from its proxy otherwise, as before.
+
+- **What comes.** `GET …/assets/{key}/mosaic` describes what the server's LibRaw unpacked and every number the server's
+  ingest takes (`Server/ServerMosaic.swift`, `ServerMosaic`): the samples' size and ETag, and `ingest`: a black level
+  a colour, the white level, the 6 × 6 pattern and its period, the crop, the orientation, the as-shot multipliers, the
+  clip level the server measured, and the camera's colour (`CameraColor`, in place of LibRaw's `rgb_cam`).
+  `…/mosaic/data` sends the samples (`u16le`, a zlib stream; URLSession undoes the server's `Content-Encoding:
+  deflate`, and `Zlib.inflate` reads the stream itself otherwise, a megabyte at a time). Only LibRaw's outputs, as
+  numbers; nothing of its source (docs/CLEAN-ROOM.md).
+- **What the phone does with it.** Exactly what it does with a file it unpacks itself, with the server's numbers in
+  place of its own: `ServerMosaic.mosaic` makes the `RawMosaic`, and `ImageDecoder.decode(mosaicKey:…)`
+  (`MosaicDecode`) runs the GPU ingest with the server's white balance and **the server's clip level** (not measured
+  again), then the reduction for the screen, the orientation, and the server's colour. Nothing is looked up in the
+  cameras' table and nothing is recomputed: the server's values win. So the picture is the server's for any camera
+  LibRaw reads, not only those the phone unpacks (a compressed NEF, a CR2, an ARW…), within what the kernels cover
+  (a Bayer mosaic: X-Trans waits for `xtrans_bin`).
+- **When.** The capability `library: { originals: true, mosaic: true }` (`Capabilities.sendsMosaics`) and a RAW's
+  meta. `422` (LibRaw can't unpack it: a JPEG XL or linear DNG, sRAW, a developed picture), a mosaic too large for
+  this device (`MosaicDecode.fits`), or any failure: the proxy, as before (`EditorModel.openServer`). The status line
+  says "RAW" for both.
+- **Kept.** The samples are kept on the phone by photo with their ETag (`MosaicCache`, `Caches/server-mosaics`):
+  inflated, so an opening maps them straight into the mosaic with no inflate and no second buffer just before the
+  ingest's textures are made (and URLSession has inflated them on the way already); at 41.6 MB for a D5 against
+  26.7 MB deflated, the cache keeps to 512 MB (a dozen such photos), the photos read least lately going first. The
+  same ETag opens without asking; another is asked with `If-None-Match` (a `304` keeps them).
+- **Memory.** As for a file (above): the samples (2 bytes a sensel), their copy on the phase, then the ingest's 25
+  bytes a sensel; nothing is allocated per frame, and the picture is reduced for the screen as a file's is. The loupe
+  is not offered on a server photo yet (it reads tiles from a file).
+- **Checked.** `ServerMosaicCrossCheckTests`: for a photo the phone can also unpack (a D5's NEF), its unpack of
+  `…/original` equals the server's samples to the sample, and its levels, pattern, orientation, crop, white balance,
+  matrix and measured clip level equal `ingest`'s; run against a stand-in and, read only, against the owner's server
+  (2026-12-21: `_D5N5327.NEF`, the same in all).
 
 ## The camera profile
 
