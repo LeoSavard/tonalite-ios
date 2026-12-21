@@ -517,7 +517,7 @@ server reads them itself (`crates/raw/src/linear_dng.rs`).
 | Step | Where | Held to |
 |---|---|---|
 | The unpack: a DNG's mosaic, levels, pattern, crop, orientation, colour | `RawDecode/Unpack` (`TIFFReader`, `LosslessJPEG`, `DNG`): written from TIFF 6.0, ITU-T T.81 and the DNG specification alone (docs/CLEAN-ROOM.md) | Files made in the tests; LibRaw's dumps of the same files (`raw-unpack oracle`) |
-| The unpack of a file that is not a DNG (a Nikon D5's uncompressed NEF, so far) | `RawDecode/Unpack` (`NEF`, a `RawUnpacker`; `CameraEntry`, `CameraLibrary`; `RawFile` chooses the unpacker): the file's own samples, black level and white balance; the camera's entry's white level and matrix | The same; the same shot's DNG (`NEFFileTests`) |
+| The unpack of a file that is not a DNG (a Nikon D5's uncompressed NEF, so far) | `RawDecode/Unpack` (`NEF`, a `RawUnpacker`; `CameraEntry`, `CameraLibrary`; `RawFile` chooses the unpacker): the file's own samples, black level and white balance, a white level of the sample's bits all set as the server has a NEF's; the camera's entry's matrix | The same; the same shot's DNG (`NEFFileTests`) |
 | The ingest, in plain Swift (the reference; Linux) | `RawDecode` (`Levels`, `Ingest`, `IngestPasses`, `Picture`): the server's passes translated | The server's own GPU ingest, by vectors (`dev/reference-vectors ingest`) |
 | The ingest on the GPU | `RawIngest/MosaicIngest`: the server's own kernels (`MetalKernels`, naga's translation of its WGSL) | The plain Swift ingest (evidence cases `ingest.*`), and the server's vectors |
 | Into the editor | `Decode/MosaicDecode`: the picture reduced as the server reduces a proxy, upright, then where a server proxy joins (`ProxyDecode`: as-shot white, camera matrix, 1.15 EV) | `MosaicDecodeTests` |
@@ -584,7 +584,8 @@ at the owner's ask:
   unpacker's file; a new camera is a new JSON file; neither touches the other.
 
 - **What the file has wins**: a NEF's own black level and as-shot white balance (its MakerNote: docs/specs/NEF.md)
-  before an entry's; the entry gives what the file lacks, the white level and the matrix. An entry's typical
+  before an entry's; the entry gives what the file lacks: the matrix, for a NEF, whose white level is the sample's
+  bits all set, as the server's LibRaw has it (16383 for the D5, not the DNG's 15520; docs/specs/NEF.md). An entry's typical
   geometry is never applied over a file's.
 - **The colour is the server's for such a file**: the entry's matrix under D65 alone, at 6504 K, no interpolation
   toward the other illuminant and no baseline exposure of the DNG's (the stand-in, 1.15 EV). For the D5 that matrix

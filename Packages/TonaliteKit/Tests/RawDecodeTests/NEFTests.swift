@@ -316,7 +316,7 @@ func tableDNG(model: String = "NIKON TEST", unique: String = "Nikon Test", white
         #expect(learned.path == "Nikon/Test.json" && FileManager.default.fileExists(atPath: folder.appendingPathComponent("Nikon/Test.json").path))
         #expect(CameraLibrary.load(folder).problems == [] && CameraLibrary.load(folder).names.makes["Nikon"] == ["NIKON CORPORATION"])
         let raw = try RawFile.unpack(nef, cameras: .withLearned(in: folder))
-        #expect(raw.mosaic.white == 15000 && raw.origins["white"] == "learned: Nikon Test (opened.dng)" && raw.origins["black"] == "the file")
+        #expect(raw.origins["matrix"] == "learned: Nikon Test (opened.dng)" && raw.origins["black"] == "the file" && raw.origins["white"] == "the file")
 
         // The same DNG again changes nothing; another of the camera joins its sources, and what differs is kept apart.
         #expect(CameraLibrary.learn(fromDNG: tableDNG(white: 15000), name: "opened.dng", in: folder) == learned)
@@ -342,9 +342,10 @@ func tableDNG(model: String = "NIKON TEST", unique: String = "Nikon Test", white
         let (viaFile, own) = (try RawFile.unpack(dng, cameras: CameraLibrary()), try DNGFile.unpack(dng))
         #expect(viaFile.mosaic == own.mosaic && viaFile.camera == own.camera)
         #expect(Set(viaFile.origins.values) == ["the file"])
-        // What a NEF states, and what it leaves to the camera's entry.
+        // What a NEF states (its white level is its 14 bits all set, as the server has it), and what it leaves to the
+        // camera's entry.
         let facts = try NEFUnpacker().facts(TestNEF.made().data())
-        #expect(facts.iso == 1600 && facts.black == [400, 400, 400, 400] && facts.white == nil && facts.calibrations == nil && facts.crop == nil)
+        #expect(facts.iso == 1600 && facts.black == [400, 400, 400, 400] && facts.white == 16383 && facts.calibrations == nil && facts.crop == nil)
     }
 
     @Test func anUncompressedNEFIsItsWordsItsOwnLevelsAndTheEntrysMatrix() throws {
@@ -357,9 +358,10 @@ func tableDNG(model: String = "NIKON TEST", unique: String = "Nikon Test", white
         #expect((m.width, m.height, m.period) == (16, 12, 2))
         #expect(m.data == nef.samples)
         #expect(m.pattern == RawMosaic.bayerPattern([0, 1, 3, 2]))
-        // The file's own black level before the entry's (390); the white level, which the file has none of, the entry's.
-        #expect(m.black == [400, 400, 400, 400] && m.white == 15520)
-        #expect(raw.origins == ["black": "the file", "whiteBalance": "the file", "white": "shipped: Nikon Test (test.dng)", "matrix": "shipped: Nikon Test (test.dng)"])
+        // The file's own black level before the entry's (390); the white level the 14 bits all set, as the server's
+        // LibRaw has a NEF's (docs/specs/NEF.md, "The white level"), not the entry's 15520, which is a DNG's.
+        #expect(m.black == [400, 400, 400, 400] && m.white == 16383)
+        #expect(raw.origins == ["black": "the file", "whiteBalance": "the file", "white": "the file", "matrix": "shipped: Nikon Test (test.dng)"])
         // Orientation 8 is LibRaw's flip 5; no crop, as the server gives a file that is not a DNG none.
         #expect(m.flip == 5 && m.crop == nil)
         #expect(raw.camera.asShotMul == [3342.0 / 2048, 1, 4221.0 / 2048])
@@ -462,7 +464,8 @@ func tableDNG(model: String = "NIKON TEST", unique: String = "Nikon Test", white
         let dng = try DNGFile.unpack(Data(contentsOf: URL(fileURLWithPath: dngPath), options: .mappedIfSafe))
         let name = URL(fileURLWithPath: nefPath).lastPathComponent
         #expect(nef.mosaic.data == dng.mosaic.data, "the two mosaics' samples differ")
-        #expect(nef.mosaic.black == dng.mosaic.black && nef.mosaic.white == dng.mosaic.white)
+        // The white levels are not the same: a NEF's is its bits all set, as the server has it, the DNG's its WhiteLevel.
+        #expect(nef.mosaic.black == dng.mosaic.black && nef.mosaic.white == 16383)
         #expect(nef.mosaic.pattern == dng.mosaic.pattern && nef.mosaic.flip == dng.mosaic.flip)
         // The NEF's multipliers are the camera's own fractions; the DNG's the reciprocals of Lightroom's six decimals.
         for c in 0..<3 { #expect(abs(nef.camera.asShotMul[c] - dng.camera.asShotMul[c]) < 2e-6 * dng.camera.asShotMul[c]) }
@@ -471,7 +474,11 @@ func tableDNG(model: String = "NIKON TEST", unique: String = "Nikon Test", white
         #expect(nef.camera.calibrations == [dngD65])
 
         let crop = try #require(dng.mosaic.crop)
-        let fromNEF = try Ingest.demosaic(nef.mosaic, wb: nef.wb).cropped(crop)
+        // The pictures are compared at one white level, the DNG's, so that they speak for the unpack; what the two
+        // levels do to the picture is the server's difference between the formats, said in docs/TESTING.md.
+        var alike = nef.mosaic
+        alike.white = dng.mosaic.white
+        let fromNEF = try Ingest.demosaic(alike, wb: nef.wb).cropped(crop)
         let fromDNG = try Ingest.demosaic(dng.mosaic, wb: dng.wb)
         #expect((fromNEF.width, fromNEF.height) == (fromDNG.width, fromDNG.height))
 
@@ -480,6 +487,10 @@ func tableDNG(model: String = "NIKON TEST", unique: String = "Nikon Test", white
         let picture = Self.difference(fromNEF, own, fromDNG, own, every: 3)
         print(String(format: "nef, %@: the ingest's picture against the DNG's, one colour for both: ΔE2000 max %.4f, mean %.5f, p99 %.4f", name, picture.max, picture.mean, picture.p99))
         #expect(picture.p99 < 0.05 && picture.mean < 0.001, "the NEF's picture is not the DNG's")
+        // Not held to a limit: the NEF at its own white level, which is the server's difference between the formats.
+        let atOwnWhite = Self.difference(try Ingest.demosaic(nef.mosaic, wb: nef.wb).cropped(crop), own, fromDNG, own, every: 3)
+        print(String(format: "nef, %@: at its own white level (%.0f against the DNG's %.0f): ΔE2000 max %.4f, mean %.5f, p99 %.4f", name,
+                     nef.mosaic.white, dng.mosaic.white, atOwnWhite.max, atOwnWhite.mean, atOwnWhite.p99))
 
         // The colour: the NEF's own against the DNG's with its D65 matrix alone.
         let alone = CameraColor(asShotMul: dng.camera.asShotMul, calibrations: [dngD65])
