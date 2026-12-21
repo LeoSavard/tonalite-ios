@@ -82,11 +82,16 @@ enum Touches {
     /// The fingers begun together, on a screen held as `orientation` says (the points are the screen's, as an element's
     /// frame is), played from another thread so this one can do something meanwhile (turn the phone, send the app
     /// away). Nil where it couldn't be begun.
-    static func begin(_ fingers: [Finger], named name: String, orientation: UIInterfaceOrientation) -> Playing? {
+    /// `screen`: the app's window, its size either way round (unused upright).
+    static func begin(_ fingers: [Finger], named name: String, orientation: UIInterfaceOrientation, screen: CGSize = .zero) -> Playing? {
         guard available, let pathClass, let recordClass, !fingers.isEmpty else { return nil }
+        // The record is played on the upright screen whatever orientation it is given (Xcode 26: a tap at a button's
+        // middle on a screen on its side missed it, and the stress test found Back to Tonalité dead), so the points
+        // are turned to the upright screen's here and the record made upright.
+        let fingers = fingers.map { Finger(points: $0.points.map { (upright($0.at, from: orientation, screen: screen), $0.time) }) }
         guard let blank = allocated(recordClass),
               let record = unsafeBitCast(class_getMethodImplementation(recordClass, initRecord), to: InitRecord.self)(
-                blank, initRecord, name as NSString, orientation.rawValue)?.takeRetainedValue() else { return nil }
+                blank, initRecord, name as NSString, UIInterfaceOrientation.portrait.rawValue)?.takeRetainedValue() else { return nil }
         let move = unsafeBitCast(class_getMethodImplementation(pathClass, moveTo), to: MoveTo.self)
         let lift = unsafeBitCast(class_getMethodImplementation(pathClass, liftUp), to: LiftUp.self)
         let add = unsafeBitCast(class_getMethodImplementation(recordClass, addPath), to: AddPath.self)
@@ -115,6 +120,18 @@ enum Touches {
         return playing
     }
 
+    /// A point on the screen as held (`orientation`), as the same place on the upright screen.
+    /// (The test runner's own UIScreen is no help: it is a 320 × 480 screen of its own.)
+    static func upright(_ p: CGPoint, from orientation: UIInterfaceOrientation, screen: CGSize) -> CGPoint {
+        let w = min(screen.width, screen.height), h = max(screen.width, screen.height)
+        switch orientation {
+        case .landscapeLeft: return CGPoint(x: p.y, y: h - p.x)
+        case .landscapeRight: return CGPoint(x: w - p.y, y: p.x)
+        case .portraitUpsideDown: return CGPoint(x: w - p.x, y: h - p.y)
+        default: return p
+        }
+    }
+
     /// Waits for the last finger to be up. False where the play failed or never ended.
     @discardableResult
     static func finish(_ playing: Playing) -> Bool {
@@ -125,8 +142,8 @@ enum Touches {
 
     /// The fingers played together; returns when the last is up. False where they couldn't be played.
     @discardableResult
-    static func play(_ fingers: [Finger], named name: String, orientation: UIInterfaceOrientation) -> Bool {
-        guard let playing = begin(fingers, named: name, orientation: orientation) else { return false }
+    static func play(_ fingers: [Finger], named name: String, orientation: UIInterfaceOrientation, screen: CGSize = .zero) -> Bool {
+        guard let playing = begin(fingers, named: name, orientation: orientation, screen: screen) else { return false }
         return finish(playing)
     }
 }

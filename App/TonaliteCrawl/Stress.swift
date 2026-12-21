@@ -930,7 +930,9 @@ final class Monkey {
     /// down. With XCUITest's own gestures where they can't be played: one finger only, and `meanwhile` after it.
     private func touch(_ fingers: [Touches.Finger], _ what: String, meanwhile: (() -> Void)? = nil) {
         guard app.state == .runningForeground else { return }
-        if let playing = Touches.begin(fingers, named: what, orientation: orientation) {
+        let held = orientation
+        let screen = held == .portrait ? .zero : app.windows.firstMatch.frame.size
+        if let playing = Touches.begin(fingers, named: what, orientation: held, screen: screen) {
             if let meanwhile {
                 pause(0.6)
                 meanwhile()
