@@ -34,7 +34,7 @@ alone (the camera, its gestures) stays in this repository's docs, pointing back 
 | Neural | Vision first, Core ML second | Vision's subject and person masks, faces and saliency run on the Neural Engine with no model to ship. Vision has no sky (or any scene) segmentation: an iPhone photo's own mattes (sky, skin, hair, teeth, glasses, Portrait), which Core Image reads from the file, come first; other cameras' sky comes from the user's server, or later a permissive model. Core ML for anything else, with permissively licensed weights only. Depth from the photo's own depth data (Portrait mode) before any model. |
 | Edits | PhotoKit adjustment data | Edits are saved in the Photos library as our recipe (`PHAdjustmentData`) plus a rendered image. Apple Photos shows the result and can revert it; reopening in our app restores the full recipe. The Files app is a second source of photos. |
 | Photos from other apps | The share sheet: Tonalité is an editor for images and RAW files; a shared file is kept by its content's hash | The owner's ask (2026-12-08): "edit images from the share menu in Immich", which may give the outgoing file the wrong extension but usually delivers the RAW. The app declares itself an `Alternate` editor for `public.image` and `public.camera-raw-image`, so it is offered in Immich's share menu, Files and Mail; iOS copies the file into the app (`ReceivedFiles`). Its type is read from its content (ImageIO), never its name: Apple's decoders read a ProRAW named `.JPG`, or with no extension, as the RAW it is. It is kept in Application Support under a hash of its content (`shared:<hash>`), so the same photo shared again continues its edit and its history; its name gets the extension that matches. It is listed in Recent, and the twelve most recent shared files are kept (a RAW can be 100 MB): older ones leave Recent and their files go, their edits stay. It isn't in the library, so Save into Photos doesn't apply: Export makes the photo of it. The web editor's stand-in is opening a file from a folder or from Immich. A share extension was not chosen: it can't open the app, and its memory limit is too small for a RAW. A look's `.cube` file comes the same way (2026-12-16): the app declares a type for the extension, which no system type names, as a viewer of it; it goes into the LUTs and the photo open stays open, with a word on where to choose it. |
-| Inspecting | Tonalité's histogram, clipping marks and loupe, on the device | The histogram counts the developed photo as the screen shows it, on the GPU, after each draw. The loupe decodes only a square of the file at full resolution (Core Image), developed with the same recipe. A server photo's loupe reads the server's mosaic its picture was developed from, or the photo's original brought from the server where it has no mosaic ("A server photo's picture": The loupe). |
+| Inspecting | Tonalité's histogram, clipping marks and loupe, on the device | The histogram counts the developed photo as the screen shows it, on the GPU, after each draw. The loupe decodes only a square of the file at full resolution (Core Image), developed with the same recipe. Its square (the owner, 2026-12-21: the loupe was "very large and kind of in the way"; `LoupeOverlay.side`, `corner`) is 30 % of the photo area's width, at most 150 points (it was 45 % and 220, as the web's phone layout still is: docs/PEER.md P-32). It is kept off what it looks at: in the empty band above or below a letterboxed picture where there is one (the larger band, the square made smaller to fit it down to 70 % of its side), else at the top left, moved to the top right, beside the column of buttons and under the histogram when it is shown, when the mark is under the top left square. It is placed by where the loupe looks once the finger lifts, so it doesn't jump while a finger moves the mark; a tap can't land under it (the tap hits the square), a drag at fit can. A server photo's loupe reads the server's mosaic its picture was developed from, or the photo's original brought from the server where it has no mosaic ("A server photo's picture": The loupe). |
 | Match the camera | Ported from Tonalité, compared at 240 pixels on the GPU | The camera's rendering is the JPEG embedded in the RAW when it has the RAW's proportions, else Apple's default rendering. Two additions to Tonalité's search: it also tries the photo's own spot on the tone pad (a new photo's 50, 25 is off its grid), and a fit that ends further away than it began changes nothing. A DNG saved by Lightroom embeds Lightroom's rendering, not the camera's. |
 | Saving | In the app, at Tonalité's pace; Photos on export | The owner's choice (2026-12-07): edits live in the app and save themselves as the web editor does: a draft 500 ms after a change, a checkpoint 4 s after a gesture ends, a save when the app leaves the screen. Each photo's history is a tree with Tonalité's rules (`History`): a checkpoint folds into the current step while it is under three minutes old and adjusts a setting the step already did; editing from an older version branches; past 300 versions the plainest are squashed. Save to Photos renders and stores the current version in the library (as above), and that version is kept for good. An edit Photos holds that the history lacks (another device's) becomes the current version on opening. When the app comes back to the screen and Photos' edit has changed (reverted in Photos, or edited elsewhere), that becomes the current version, with a notice. |
 | Recipe | A versioned `Codable` struct | Small (it is stored in the library for every edited photo), with a process version so an old edit keeps rendering the same. |
@@ -764,7 +764,7 @@ neutral rendering of a RAW in colour on the server (its DESIGN.md §7, "Colour f
   (`GET …/library/stocks`, its black-and-white ones left out); the chosen stock's maker and datasheet; Export the file
   (`…/stocks/{id}/file`, to the share sheet); How to make one; Amount; with a stock, The scene's light (`film.light`,
   daylight left out of the edit), else Interlayer and Halation. The chosen stock or light tapped again goes back to
-  None or Daylight, beside the web's None chip. Warnings as the web's: a stock named while no server is paired, one the
+  no stock or Daylight; the stocks have no None chip (the owner, 2026-12-21; the web has one). Warnings as the web's: a stock named while no server is paired, one the
   server can't profile, one not on the server. Import a stock file… and Remove from this install are the browser's
   alone: the server has no device route for them yet (docs/PEER.md, P-25).
 - **Any RAW, any export.** The stock's two tables are the same for every photo, so a RAW opened on the phone renders
@@ -777,6 +777,33 @@ Where the phone differs from the server: nowhere in the step itself, to 0.00003 
 held only to stocks of formulas profiled through the server's stand-in standards (`slide::stand_in_standards`): the
 owner's server had no colour stock on 2026-12-19, nor on 2026-12-20. The profile is kept with its ETag and asked again
 with `If-None-Match` (`ProfileCache`; the server's S-21).
+
+## B&W and film, and Masks' Add (the owner, 2026-12-21)
+
+- **Film type** (`MonoPanel.filmTypeMenu`, `EditorModel.filmType`, `setFilmType`): one menu, opened with a tap and closed
+  with a second or a choice (as the LUT's), where the web has three look chips (Colour, Colour film, Black & white) and
+  the Film negative chip above them. Options: No film (the owner's words for Colour), Colour film, Black & white, Film
+  negative; the chosen one on its label, its controls below; chosen again it goes back to No film. A developed file
+  isn't offered Film negative or Colour film (shown, disabled, only where its edit already has it). Each option is one
+  change, one undo step: leaving Film negative takes the negative off and sets the white balance back to as shot, as
+  the Film negative chip did.
+- **A negative keeps its look.** The recipe, as the web's `EditParams`, holds `negative` apart from `monochrome` and
+  `film`: a scanned negative can be inverted to colour, rendered as colour film, or as black and white. So under Film
+  negative come the negative's own controls (Pick the film base, Film contrast) and "Rendered as": Colour film or
+  Black & white chips, neither chosen for colour (a second tap goes back to it), the chosen look's controls below them.
+  An edit with a negative and a look opens on Film negative with its look chosen there.
+- **Add in groups** (`MasksPanel.AddMenu`): Tools (Brush, Colour range), Gradients (Linear, Radial), People (Subject,
+  Skin, Face skin, Body skin, Hair, Clothes) and Features (Depth, Sky), each group shown only where it has something to
+  add (the models' masks found). A tap opens a group, a second closes it, one open at a time; adding a mask closes it,
+  the new layer selected with its controls below. The layers stay above, the models' credits below. Each choice keeps
+  its VoiceOver name ("Add linear gradient") and identifier (`mask.add.linear`); the groups are `mask.group.<id>`.
+- **Import a stock file…** (black and white's Stock; `StockSection`, `ServerStockImport`): a menu of Local files (Files,
+  as before) and, where a server is paired, From the server: the server's stocks (`GET /api/device/library/stocks`)
+  less those this iPhone keeps, each with its kind; one chosen is downloaded (`…/stocks/{id}/file`) into the phone's
+  shelf as a file from Files would be, and a black-and-white one is chosen. A colour stock's file is kept too and its
+  profile read once into `ProfileCache`, but a colour stock still renders only while the server answers: its model
+  (`slide`) is asked of the server at each opening, and keeping it for offline use would mean a kept copy in
+  `ColourStocks.stock` (not done). The web imports from local files alone: From the server is a device's.
 
 ## Open questions for the owner
 
