@@ -23,6 +23,10 @@ public struct Frame: Sendable {
     /// Its luminance, smaller and smaller, for the alignment and the exposure fit.
     public var levels: [Luminance]
 
+    /// The lens's distortion and what is left after it (Lens.swift): none until `Adjust` finds them.
+    public var distortion = Distortion.none
+    public var warp: Warp?
+
     public init(name: String, lens: String, picture: Picture, rotation: Rotation, camera: Intrinsics) {
         (self.name, self.lens, self.picture, self.rotation, self.camera) = (name, lens, picture, rotation, camera)
         levels = Luminance.levels(picture)
@@ -36,18 +40,50 @@ public struct Frame: Sendable {
         levels = Luminance.levels(small).map { Luminance(width: $0.width, height: $0.height, scale: $0.scale * k, values: $0.values) }
     }
 
-    /// The pixel a world direction falls on, in the full picture; nil behind the camera.
+    /// The same frame with its picture `factor` times smaller each way (`Picture.reduced`), for a merge written that
+    /// much smaller than its frames: its camera, its warp and where it looks unchanged. It keeps no luminance levels:
+    /// it is for rendering alone.
+    func reduced(by factor: Int, mapped: Bool) -> Frame {
+        guard factor > 1, picture.width / factor >= 2, picture.height / factor >= 2 else { return self }
+        var out = self
+        out.picture = picture.reduced(by: factor, mapped: mapped)
+        out.camera = camera.scaled(1 / Double(factor))
+        out.warp = warp?.reduced(by: Double(factor))
+        out.levels = []
+        return out
+    }
+
+    /// The pixel a world direction falls on, in the full picture; nil behind the camera or beyond what its lens draws.
     @inline(__always)
     func project(_ d: (Double, Double, Double), rotation r: Rotation? = nil) -> (Double, Double)? {
         let v = (r ?? rotation).apply(d)
         guard v.2 > 1e-6 else { return nil }
-        return (camera.focal * v.0 / v.2 + camera.cx - 0.5, camera.focal * v.1 / v.2 + camera.cy - 0.5)
+        var x = v.0 / v.2, y = v.1 / v.2
+        if !distortion.isNone {
+            guard let drawn = distortion.distort(x, y) else { return nil }
+            (x, y) = drawn
+        }
+        var p = (camera.focal * x + camera.cx - 0.5, camera.focal * y + camera.cy - 0.5)
+        if let warp {
+            let w = warp.at(p.0, p.1)
+            p = (p.0 - w.0, p.1 - w.1)
+        }
+        return p
     }
 
     /// The world direction of a pixel of the full picture.
     @inline(__always)
     func direction(_ x: Double, _ y: Double) -> (Double, Double, Double) {
-        rotation.transposed.apply(((x + 0.5 - camera.cx) / camera.focal, (y + 0.5 - camera.cy) / camera.focal, 1))
+        var (px, py) = (x, y)
+        if let warp {
+            // Where the pinhole has what the picture shows at (x, y): the displacement there, looked up twice.
+            var w = warp.at(px, py)
+            w = warp.at(x + w.0, y + w.1)
+            (px, py) = (x + w.0, y + w.1)
+        }
+        var xn = (px + 0.5 - camera.cx) / camera.focal, yn = (py + 0.5 - camera.cy) / camera.focal
+        if !distortion.isNone { (xn, yn) = distortion.undistort(xn, yn) }
+        return rotation.transposed.apply((xn, yn, 1))
     }
 
     /// Radians a pixel spans at the middle.
@@ -56,15 +92,7 @@ public struct Frame: Sendable {
 
 public enum Align {
     /// A small rotation about the camera's own axes (radians), exactly (Rodrigues).
-    static func turn(_ a: (Double, Double, Double)) -> Rotation {
-        let t = (a.0 * a.0 + a.1 * a.1 + a.2 * a.2).squareRoot()
-        guard t > 1e-15 else { return .identity }
-        let (x, y, z) = (a.0 / t, a.1 / t, a.2 / t)
-        let c = cos(t), s = sin(t), C = 1 - c
-        return Rotation([c + x * x * C, x * y * C - z * s, x * z * C + y * s,
-                         y * x * C + z * s, c + y * y * C, y * z * C - x * s,
-                         z * x * C - y * s, z * y * C + x * s, c + z * z * C])
-    }
+    static func turn(_ a: (Double, Double, Double)) -> Rotation { Rotation.turn(a) }
 
     typealias Sample = (d: (Double, Double, Double), v: Float, tile: Int)
 

@@ -65,7 +65,8 @@ let package = Package(
         .target(name: "RawDecode", dependencies: ["ColorScience"], resources: [.copy("Resources/Cameras")],
                 swiftSettings: optimised),
         // Merges: a panorama's frames, or a shot's three cameras, into one linear DNG.
-        .target(name: "Stitch", dependencies: ["Still"], swiftSettings: optimised),
+        // RawDecode: its frames are developed by the editor's own ingest.
+        .target(name: "Stitch", dependencies: ["Still", "RawDecode"], swiftSettings: optimised),
         // Merges of frames of one view (tonality-editor's crates/merge): a bracket into one radiance picture, a focus
         // stack into one sharp one; each one linear DNG.
         .target(name: "MultiFrame", dependencies: ["Develop", "Still"], swiftSettings: optimised),

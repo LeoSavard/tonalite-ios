@@ -79,12 +79,14 @@ private let deg = Double.pi / 180
         let f = TestWorld.frame(name: "main", rotation: truth[i], camera: k, width: 320, height: 240, exposure: 0.7)
         var picture = Picture.develop(ShotWriter.dng(f, orientation: 1, date: Date()))
         if i == 1 {
+            var rgb = picture.rgb
             for y in 0..<240 {
                 for x in 0..<320 {
                     let gain = Float(exp(0.5 * (Double(x) / 320 - 0.5)))
-                    for c in 0..<3 { let j = (y * 320 + x) * 3 + c; picture.rgb[j] = Picture.code(Picture.value(picture.rgb[j]) * gain) }
+                    for c in 0..<3 { let j = (y * 320 + x) * 3 + c; rgb[j] = Picture.code(Picture.value(rgb[j]) * gain) }
                 }
             }
+            picture = Picture(width: 320, height: 240, rgb: rgb)
         }
         return Frame(name: "\(i)", lens: "test", picture: picture, rotation: truth[i], camera: k)
     }

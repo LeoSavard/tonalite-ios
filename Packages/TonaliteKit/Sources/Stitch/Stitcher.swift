@@ -121,7 +121,7 @@ public enum Stitcher {
         // highlights) over its smallest correction.
         var brightest: Float = 0.05
         for (i, v) in frames.enumerated() {
-            let peak = Picture.value(v.picture.rgb.max() ?? 0)
+            let peak = v.picture.peak
             for (x, y) in [(0.0, 0.0), (Double(v.picture.width) / 2, Double(v.picture.height) / 2)] {
                 brightest = max(brightest, peak / photometric.factor(i, v, x: x, y: y))
             }
@@ -167,7 +167,9 @@ public enum Stitcher {
                                 guard let p = v.project(d) else { continue }
                                 let w = Double(v.picture.width), h = Double(v.picture.height)
                                 let edge = min(p.0 + 0.5, w - 0.5 - p.0, p.1 + 0.5, h - 0.5 - p.1)
-                                guard edge > 0, let c = v.picture.sample(p.0, p.1) else { continue }
+                                // Cubic between the frame's pixels: bilinear softens what falls between them, and
+                                // softens it differently from one place to the next.
+                                guard edge > 0, let c = v.picture.sampleCubic(p.0, p.1) else { continue }
                                 let feather = Float(min(1, edge / (0.5 * min(w, h))))
                                 let weight = feather * feather * v.priority
                                 let k = weight / photometric.factor(i, v, x: p.0, y: p.1)

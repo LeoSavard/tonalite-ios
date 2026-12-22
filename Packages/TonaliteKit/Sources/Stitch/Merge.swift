@@ -25,29 +25,53 @@ public enum Merge {
     }
 
     /// The panorama in `folder` (Panorama.swift) into `merged_<the folder>.dng` beside its frames (`Shot.mergedName`).
-    public static func panorama(_ folder: URL, smoothTones: Bool = true, cutSeams: Bool = true, maxPixels: Int = 150_000_000,
+    /// A direction whose burst was kept and not merged yet is merged here (Still's BurstMerge). `adjust`: the frames,
+    /// their lens and what the camera's own move left, fitted together (`Adjust`). `budget`: the pixels of developed
+    /// frames kept in memory; a panorama of more keeps them in files mapped into memory, which the system can put
+    /// away and bring back. `ingest`: the develop to use (the app's, on the GPU); nil, the engine's own.
+    public static func panorama(_ folder: URL, smoothTones: Bool = true, cutSeams: Bool = true, adjust: Bool = true,
+                                maxPixels: Int = 150_000_000, budget: Int = 120_000_000, ingest: Picture.Ingester? = nil,
                                 progress: @escaping (String, Double) -> Void = { _, _ in }) throws -> Outcome {
         let pano = try Panorama.read(folder)
         guard pano.frames.count >= 2 else { throw MosaicDNG.Failure.shape("a panorama needs two frames") }
         progress("Developing", 0)
-        var dngs: [MosaicDNG] = []
-        for f in pano.frames { dngs.append(try MosaicDNG.read(folder.appendingPathComponent(f.file))) }
-        let reference = dngs[0].baselineExposure
+        let mapped = pano.frames.reduce(0) { $0 + $1.width * $1.height } > budget
+        var reference: Float?
         var frames: [Frame] = []
-        for (k, (f, dng)) in zip(pano.frames, dngs).enumerated() {
-            progress("Developing", Double(k) / Double(dngs.count))
+        var bursts = 0, burstFrames = 0, light = 0.0
+        for (k, f) in pano.frames.enumerated() {
+            progress("Developing", Double(k) / Double(pano.frames.count))
+            // One frame's mosaic at a time: read (or merged from its burst), developed, let go.
+            var dng: MosaicDNG
+            let kept = (f.burst ?? []).compactMap(\.file)
+            if f.merged == nil, kept.count >= 2 {
+                let merged = try BurstMerge.merge(try kept.map { try MosaicDNG.read(folder.appendingPathComponent($0)) })
+                dng = merged.dng
+                (bursts, burstFrames, light) = (bursts + 1, burstFrames + kept.count, light + merged.result.effective)
+            } else {
+                dng = try MosaicDNG.read(folder.appendingPathComponent(f.file))
+                if let m = f.merged { (bursts, burstFrames, light) = (bursts + 1, burstFrames + m.frames, light + m.effective) }
+            }
+            let first = reference ?? dng.baselineExposure
+            reference = first
             let camera = f.camera ?? Intrinsics(fieldOfView: 70, width: dng.width, height: dng.height)
-            let picture = Picture.develop(dng, scale: pow(2, dng.baselineExposure - reference))
+            let picture = Picture.develop(dng, scale: pow(2, dng.baselineExposure - first), mapped: mapped, ingest: ingest)
             frames.append(Frame(name: f.file, lens: pano.lens, picture: picture, rotation: f.rotation, camera: camera))
         }
+        var notes = ["panorama of \(pano.frames.count) frames, \(pano.lens)" + (pano.exposureHeld ? ", exposure held" : "")]
+        if bursts > 0 {
+            notes.append(String(format: "%d directions merged from %d of the sensor's frames, %.1f frames' light each on average",
+                                bursts, burstFrames, light / Double(bursts)))
+        }
+        if mapped { notes.append("frames kept in files mapped into memory") }
         return try finish(frames, reference: editorExposure, plan: { frames in
             let (projection, middle) = panoramaShape(frames)
             var plan = Plan.covering(frames, projection: projection, middle: middle, focal: frames[0].camera.focal, maxPixels: maxPixels)
             plan.orientation = 1
             return plan
         }, root: nil, range: 5 * .pi / 180, url: folder.appendingPathComponent(Shot.mergedName(in: folder)),
-           date: pano.taken, notes: ["panorama of \(pano.frames.count) frames, \(pano.lens)" + (pano.exposureHeld ? ", exposure held" : "")],
-           progress: progress, smoothTones: smoothTones, seamCells: cutSeams ? 2_000_000 : nil)
+           date: pano.taken, notes: notes, progress: progress, smoothTones: smoothTones, seamCells: cutSeams ? 2_000_000 : nil,
+           adjust: adjust ? Adjust.Options() : nil, motion: pano.frames.map(\.rotation), mapped: mapped)
     }
 
     /// Photos taken beforehand, in their order, into one DNG at `url`: placed against each other without any motion
@@ -59,6 +83,7 @@ public enum Merge {
     public static func photos(_ frames: [Frame], to url: URL, date: Date, notes: [String] = [], make: String? = nil,
                               model: String = "Tonalite merge", orientation: UInt16 = 1, smoothTones: Bool = true,
                               cutSeams: Bool = true, seamCells: Int = 2_000_000, maxPixels: Int = 150_000_000,
+                              adjust: Bool = true,
                               progress: @escaping (String, Double) -> Void = { _, _ in }) throws -> Outcome {
         guard frames.count >= 2 else { throw MosaicDNG.Failure.shape("a panorama needs two photos") }
         var frames = frames
@@ -75,12 +100,13 @@ public enum Merge {
             return plan
         }, root: nil, range: 2 * .pi / 180, url: url, date: ISO8601DateFormatter().string(from: date), notes: lines,
            progress: progress, said: "placed", make: make, model: model, smoothTones: smoothTones,
-           seamCells: cutSeams ? seamCells : nil)
+           seamCells: cutSeams ? seamCells : nil, adjust: adjust ? Adjust.Options.photos : nil)
     }
 
     /// The shot of several cameras in `folder` (Shot.swift) into `<its name>-merged.dng`: the main camera's frame in
     /// the middle, the others placed by their calibration against it, at the resolution of `resolution`'s lens.
-    public static func shot(_ folder: URL, resolution: String = "main", maxPixels: Int = 150_000_000,
+    public static func shot(_ folder: URL, resolution: String = "main", maxPixels: Int = 150_000_000, adjust: Bool = true,
+                            ingest: Picture.Ingester? = nil,
                             progress: @escaping (String, Double) -> Void = { _, _ in }) throws -> Outcome {
         let shot = try Shot.read(folder)
         guard shot.cameras.count >= 2 else { throw MosaicDNG.Failure.shape("a merge needs frames of two cameras") }
@@ -101,7 +127,7 @@ public enum Merge {
             if let m = c.fromMain, m.count == 12, let r = Rotation.nearest([m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10]]) {
                 rotation = r
             }
-            let picture = Picture.develop(dng, scale: pow(2, dng.baselineExposure - reference))
+            let picture = Picture.develop(dng, scale: pow(2, dng.baselineExposure - reference), ingest: ingest)
             frames.append(Frame(name: c.file, lens: c.name, picture: picture, rotation: rotation, camera: camera))
         }
         // A finer lens counts more where it overlaps.
@@ -116,7 +142,7 @@ public enum Merge {
             return plan
         }, root: main, range: 2 * .pi / 180, url: folder.appendingPathComponent(base + "-merged.dng"),
            date: shot.taken, notes: ["merge of " + shot.cameras.map(\.name).joined(separator: ", ") + " at the \(resolution) lens's resolution"],
-           progress: progress)
+           progress: progress, adjust: adjust ? Adjust.Options() : nil)
     }
 
     /// The projection for a panorama, and its middle: flat if every frame is within 55° of the middle, else a
@@ -154,10 +180,16 @@ public enum Merge {
     static func finish(_ frames: [Frame], reference: Float, plan makePlan: ([Frame]) -> Plan, root: Int?, range: Double,
                        url: URL, date: String, notes: [String], progress: @escaping (String, Double) -> Void,
                        said: String = "where the motion said", make: String? = "Apple", model: String = "iPhone",
-                       smoothTones: Bool = false, seamCells: Int? = nil) throws -> Outcome {
+                       smoothTones: Bool = false, seamCells: Int? = nil, adjust: Adjust.Options? = nil,
+                       motion: [Rotation]? = nil, mapped: Bool = false) throws -> Outcome {
         var frames = frames
         progress("Aligning", 0)
         let report = Align.refine(&frames, root: root, range: range)
+        var adjusted: Adjust.Report?
+        if let adjust {
+            progress("Adjusting", 0)
+            adjusted = Adjust.run(&frames, root: report.root, said: motion, options: adjust) { progress("Adjusting", $0) }
+        }
         progress("Matching exposures", 0)
         var photometric = Photometric.fit(frames, reference: report.root)
         if smoothTones {
@@ -176,6 +208,7 @@ public enum Merge {
                             report.turned.enumerated().filter { $0.offset != report.root }
                                 .map { report.kept[$0.offset] ? String(format: "kept %@ (%.2f)", said, report.score[$0.offset])
                                     : String(format: "turned %.2f° (%.2f)", $0.element, report.score[$0.offset]) }.joined(separator: ", ")))
+        if let adjusted { lines.append(adjusted.notes) }
         lines.append(String(format: "exposures: gains %@ stops; fall-off %@; %d samples, residual %.3f",
                             photometric.gains.map { String(format: "%+.2f", $0 / log(2)) }.joined(separator: ", "),
                             photometric.falloff.sorted { $0.key < $1.key }.map { String(format: "%@ %.2f, %.2f", $0.key, $0.value.0, $0.value.1) }.joined(separator: "; "),
@@ -187,6 +220,10 @@ public enum Merge {
         if let seams { lines.append(seams.notes) }
         let formatter = ISO8601DateFormatter()
         let exifDate = formatter.date(from: date).map { Shot.exifDate($0, timeZone: .current) }
+        // A merge written smaller than its frames (more pixels than `maxPixels` holds) is drawn from the frames made
+        // that much smaller first, each pixel the mean of those it covers: drawn from the large ones, fine texture
+        // would alias.
+        frames = frames.map { $0.reduced(by: Int($0.camera.focal / plan.focal), mapped: mapped) }
         let result = try Stitcher.render(frames, plan: plan, photometric: photometric, baselineExposure: reference, to: url,
                                          make: make, model: model, dateTime: exifDate, notes: lines.joined(separator: "; "),
                                          seams: seams) { progress("Merging", $0) }

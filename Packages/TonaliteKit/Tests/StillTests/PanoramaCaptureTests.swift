@@ -1,0 +1,167 @@
+// SPDX-License-Identifier: Apache-2.0
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+
+import Foundation
+import Testing
+@testable import Still
+
+private let deg = Double.pi / 180
+
+/// A phone held upright, its back camera looking along the world's +x turned by `yaw`, tilted up by `pitch`.
+private func phone(yaw: Double, pitch: Double = 0) -> Rotation {
+    Rotation.phoneToBackCamera.transposed * Rotation.camera(yaw: yaw, pitch: pitch, roll: .pi / 2)
+}
+
+@Test func aTurnAndItsVectorAreEachOthersInverse() {
+    for v in [(0.1, -0.2, 0.3), (0, 0, 1e-9), (2.5, 0.4, -1.1), (.pi, 0, 0), (0, -.pi * 0.999, 0)] {
+        let r = Rotation.turn(v)
+        let back = Rotation.turn(r.vector)
+        #expect((back * r.transposed).angle < 1e-6, "\(v)")
+    }
+    let a = Rotation.camera(yaw: 0.2, pitch: 0.1), b = Rotation.camera(yaw: 0.5, pitch: -0.2, roll: 0.1)
+    #expect((a.towards(b, 0) * a.transposed).angle < 1e-12 && (a.towards(b, 1) * b.transposed).angle < 1e-9)
+    let half = a.towards(b, 0.5)
+    #expect(abs((half * a.transposed).angle - (b * half.transposed).angle) < 1e-9)
+}
+
+@Test func thePhonesMotionFileSaysWhereTheCameraLookedAtAnyTime() throws {
+    // A phone turning left at 10° a second, a sample a hundredth of a second, as motion.csv keeps it.
+    var text = "# a comment\n" + MotionTrack.columns.joined(separator: ",") + "\n"
+    for i in 0...200 {
+        let t = 100 + Double(i) / 100
+        text += MotionTrack.row(time: t, worldToPhone: phone(yaw: 10 * deg * (t - 100)), rate: (0, 10 * deg, 0)) + "\n"
+    }
+    let track = MotionTrack.parse(text)
+    #expect(track.samples.count == 201)
+    let at = try #require(track.rotation(at: 100.755))
+    #expect(abs(at.yawPitch.yaw - 7.55 * deg) < 1e-6 && abs(at.yawPitch.pitch) < 1e-6, "yaw \(at.yawPitch.yaw / deg)°")
+    // Held upright, the sensor's frame turns a quarter clockwise.
+    #expect(abs(PanoramaGuide.roll(at) - .pi / 2) < 1e-6)
+    #expect(abs(try #require(track.speed(from: 100.5, to: 100.6)) - 10 * deg) < 1e-6)
+    #expect(abs(try #require(track.turned(from: 100.5, to: 100.6)) - 1 * deg) < 1e-6)
+    #expect(track.rotation(at: 99) == nil && track.rotation(at: 102.05) != nil && track.rotation(at: 103) == nil)
+    // While a panorama is taken, only the last samples are kept.
+    var live = MotionTrack(capacity: 50)
+    for s in track.samples { live.add(s) }
+    #expect(live.samples.count == 50 && live.rotation(at: 100.2) == nil && live.rotation(at: 101.9) != nil)
+}
+
+@Test func theSpheresPointsCoverItAndAreSpacedByTheLens() {
+    // The main lens upright (50° across, 65° up) and on its side, and a long lens: every direction of the sphere is
+    // inside a frame, and farther from a frame's edge than a twentieth of it almost everywhere.
+    for (across, up, overlap) in [(50.0, 65.0, 0.35), (65.0, 50.0, 0.35), (25.0, 33.0, 0.5), (100.0, 80.0, 0.3)] {
+        let guide = PanoramaGuide(across: across * deg, up: up * deg, start: .init(yaw: 0.3, pitch: 5 * deg), overlap: overlap)
+        let targets = guide.targets()
+        var missed = 0, thin = 0, all = 0
+        for i in 0..<4000 {
+            // Points spread evenly over the sphere (a spiral).
+            let z = 1 - 2 * (Double(i) + 0.5) / 4000, yaw = Double(i) * 2.399963
+            let pitch = asin(z)
+            all += 1
+            if !targets.contains(where: { guide.sees($0, yaw: yaw, pitch: pitch) }) { missed += 1 }
+            if !targets.contains(where: { guide.sees($0, yaw: yaw, pitch: pitch, shrink: 0.1) }) { thin += 1 }
+        }
+        #expect(missed == 0, "\(across)° × \(up)°: \(missed) of \(all) directions in no frame, \(targets.count) frames")
+        #expect(Double(thin) / Double(all) < 0.01, "\(across)° × \(up)°: \(thin) of \(all) directions at a frame's very edge")
+    }
+    // A longer lens, more points.
+    let wide = PanoramaGuide(across: 50 * deg, up: 65 * deg, start: .init(yaw: 0, pitch: 0)).targets().count
+    let long = PanoramaGuide(across: 25 * deg, up: 33 * deg, start: .init(yaw: 0, pitch: 0)).targets().count
+    #expect(long > 3 * wide, "\(long) points for the long lens, \(wide) for the main one")
+    // Only the part asked for.
+    let extent = PanoramaGuide.Extent(yaw: 0, halfAcross: 60 * deg, low: -20 * deg, high: 40 * deg)
+    let part = PanoramaGuide(across: 50 * deg, up: 65 * deg, start: .init(yaw: 0, pitch: 0), extent: extent)
+    #expect(part.targets().count < wide / 2 && part.targets().allSatisfy { abs($0.yaw) < 100 * deg && $0.pitch < 70 * deg })
+    // Before any frame, the nearest point to where the camera looks; and the points as the camera sees them.
+    let looking = Rotation.camera(yaw: 0.1, pitch: 0.05)
+    #expect(part.next(looking: looking, frames: []) != nil)
+    let seen = part.seen(from: looking, camera: Intrinsics(fieldOfView: 65, width: 400, height: 300), width: 400, height: 300, frames: [looking])
+    #expect(seen.contains { $0.taken && abs($0.x - 0.5) < 0.2 } && seen.contains { !$0.taken })
+    #expect(part.progress(frames: [looking]).taken == 1)
+}
+
+@Test func aSurveyGivesOneExposureAFocusAndThePartOfTheSphereLookedAt() throws {
+    let limits = Bracketing.Limits(iso: 50...6400, shortest: 1.0 / 20000, longest: 1.0 / 30)
+    // A sweep of a room with a window: 120° across, 30° up and down. The camera exposes each moment by itself: the
+    // window (16 times the room's light) at 1/2000 s, the room at 1/125 s, both at ISO 50.
+    var survey = PanoramaSurvey()
+    for i in 0...40 {
+        let yaw = (-60 + 3 * Double(i)) * deg
+        let window = abs(yaw) < 15 * deg
+        var s = PanoramaSurvey.Sample(time: Double(i) / 10, yaw: yaw, pitch: (i % 2 == 0 ? 15 : -15) * deg,
+                                      exposureSeconds: window ? 1.0 / 2000 : 1.0 / 125, iso: 50,
+                                      highlight: 0.7, clipped: 0, shadow: window ? 0.004 : 0.02)
+        s.lensPosition = window ? 0.9 : 0.5
+        s.near = window ? 4 : 1.2
+        s.far = window ? 30 : 3
+        survey.add(s)
+    }
+    let focal = 3000.0
+    let plan = try #require(survey.plan(limits: limits, focal: focal, across: 50 * deg, up: 65 * deg, overlap: 0.35))
+    // The window just under white: the sample that saw it read 0.7 at 1/2000 s, so 0.8 is 1/1750 s at ISO 50.
+    #expect(abs(plan.exposureSeconds - 0.8 / 0.7 / 2000) < 1e-6 && plan.iso == 50, "\(plan.exposureSeconds) s at ISO \(plan.iso)")
+    // The room's shadows are then far down: several frames a direction.
+    #expect(plan.burst > 1 && plan.burst <= Bracketing.burstFrames, "\(plan.burst) frames")
+    #expect(plan.sceneStops > 8)
+    // The focus half way between the nearest and the farthest the lens went.
+    #expect(abs(try #require(plan.lensPosition) - 0.7) < 1e-9)
+    #expect(plan.notes.contains { $0.contains("one focus") })
+    // What was looked at, a frame around.
+    let extent = try #require(plan.extent)
+    #expect(abs(extent.yaw) < 1 * deg && abs(extent.halfAcross - 85 * deg) < 1 * deg, "\(extent.yaw / deg)° ± \(extent.halfAcross / deg)°")
+    #expect(abs(extent.low + 47.5 * deg) < 1e-9 && abs(extent.high - 47.5 * deg) < 1e-9)
+    // Things 1.2 m away move against the far ones: more shared between frames, and the person told.
+    #expect(try #require(plan.parallaxPixels) > 8 && plan.overlap > 0.35)
+    #expect(plan.notes.contains { $0.contains("turn the phone about its camera") })
+    // A dim room: the exposure stops where a hand blurs it by a pixel, and the ISO rises instead.
+    var dim = PanoramaSurvey()
+    dim.add(.init(time: 0, yaw: 0, pitch: 0, exposureSeconds: 1.0 / 30, iso: 1600, highlight: 0.5, clipped: 0, shadow: 0.01))
+    let night = try #require(dim.plan(limits: limits, focal: focal, across: 50 * deg, up: 65 * deg, overlap: 0.35))
+    #expect(abs(night.exposureSeconds - 1 / (0.02 * focal)) < 1e-9 && night.iso > 1600 && abs(night.blurPixels - 1) < 1e-9)
+    #expect(night.burst == Bracketing.burstFrames)
+    #expect(abs(PanoramaSurvey.gate(seconds: night.exposureSeconds, focal: focal) - 0.02) < 1e-9)
+    // A frame that clipped was brighter than it read.
+    var bright = PanoramaSurvey()
+    bright.add(.init(time: 0, yaw: 0, pitch: 0, exposureSeconds: 1.0 / 100, iso: 50, highlight: 1, clipped: 0.05, shadow: 0.1))
+    let held = try #require(bright.plan(limits: limits, focal: focal, across: 50 * deg, up: 65 * deg, overlap: 0.35))
+    #expect(abs(held.exposureSeconds - 0.4 / 100) < 1e-9 && held.notes.contains { $0.contains("clipped") })
+    #expect(PanoramaSurvey().plan(limits: limits, focal: focal, across: 1, up: 1, overlap: 0.3) == nil)
+}
+
+@Test func aFramesLevelsAreReadFromItsSensels() {
+    // Half the frame at a tenth of the range, half at white.
+    let (w, h) = (64, 48)
+    var s = [UInt16](repeating: 256 + 384, count: w * h)
+    for y in 0..<h { for x in (w / 2)..<w { s[y * w + x] = 4095 } }
+    let l = s.withUnsafeBufferPointer { PanoramaSurvey.levels($0, width: w, height: h, black: 256, white: 4095, step: 1) }
+    #expect(abs(l.clipped - 0.5) < 0.01 && l.highlight > 0.99 && abs(l.shadow - 0.1) < 0.005)
+}
+
+@Test func aPanoramasPackageNamesEveryFileAndAnOlderOneStillReads() throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("pano-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    var p = Panorama(taken: "2026-12-22T10:00:00Z", lens: "main", exposureHeld: true)
+    var held = Panorama.Held(from: "survey")
+    (held.exposureSeconds, held.iso, held.lensPosition) = (1.0 / 250, 50, 0.7)
+    p.held = held
+    p.motion = Panorama.Motion()
+    p.guide = Panorama.Guide(PanoramaGuide(across: 50 * deg, up: 65 * deg, start: .init(yaw: 0, pitch: 0), overlap: 0.35))
+    var f = Panorama.Frame(file: Panorama.fileName(1, lens: "main"), width: 64, height: 48, time: 10, rotation: .camera(yaw: 0, pitch: 0))
+    f.target = 0
+    f.burst = (1...3).map { k in
+        var b = Panorama.BurstFrame(file: Panorama.fileName(1, lens: "main", burst: k), time: 10 + Double(k) / 30)
+        b.rotation = .camera(yaw: 0.001 * Double(k), pitch: 0)
+        return b
+    }
+    f.merged = Panorama.Merged(frames: 3, reference: 1, effective: 2.9, noise: [0.5, 9])
+    p.frames.append(f)
+    try p.write(dir)
+    let back = try Panorama.read(dir)
+    #expect(back == p && back.version == 2)
+    #expect(back.files == ["panorama.json", "motion.csv", "001-main.dng", "001-main-b01.dng", "001-main-b02.dng", "001-main-b03.dng"])
+    // A version 1 file: none of what version 2 added.
+    let old = #"{"version":1,"taken":"2026-12-13T12:00:00Z","lens":"main","exposureHeld":false,"notes":[],"frames":[{"file":"001-main.dng","width":64,"height":48,"time":1,"rotation":{"m":[1,0,0,0,1,0,0,0,1]},"yaw":0,"pitch":0}]}"#
+    try Data(old.utf8).write(to: dir.appendingPathComponent(Panorama.fileName))
+    let one = try Panorama.read(dir)
+    #expect(one.version == 1 && one.frames.count == 1 && one.held == nil && one.frames[0].burst == nil)
+}
