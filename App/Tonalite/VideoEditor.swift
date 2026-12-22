@@ -55,8 +55,13 @@ final class VideoModel {
         case overlay(Int)
     }
 
-    init(project: Project) {
+    /// A take's own timeline (the clip's page, ClipEditor.swift; the owner, 2026-12-21: "one player for a take and a
+    /// timeline"): only shown, never kept in the library, its exports not read.
+    let take: Bool
+
+    init(project: Project, take: Bool = false) {
         self.project = project
+        self.take = take
         clock = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 30), queue: .main) { [weak self] t in
             MainActor.assumeIsolated {
                 guard let self else { return }
@@ -67,6 +72,7 @@ final class VideoModel {
     }
 
     func load() async {
+        guard !take else { return await show() }
         try? FileManager.default.createDirectory(at: exportsFolder, withIntermediateDirectories: true)
         await library.load()
         if let p = library.project(project.id) { project = p }
@@ -96,6 +102,7 @@ final class VideoModel {
     /// its stamp: so each change made here was shown twice and let the box's choice go, which a tap alone should
     /// (the stress test's reading, 2026-12-17; Regress.testTheBoxStaysAfterAMove).
     private func keep() {
+        guard !take else { kept = project; return }
         library.save(project)
         if let saved = library.project(project.id) { project.updated = saved.updated }
         kept = project
@@ -1128,24 +1135,9 @@ struct VideoEditorView: View {
         }
     }
 
-    /// The picture, as large as the screen leaves it, in the timeline's own shape (the page around it, so a portrait
-    /// frame reads as portrait: the owner, 2026-12-16): the timeline below plays and scrubs it, so it has no controls of
-    /// its own; a tap plays or pauses.
+    /// The picture, as large as the screen leaves it (TimelineViewer).
     private var viewer: some View {
-        PlayerLayerView(player: model.player)
-            .aspectRatio(CGFloat(max(model.project.width, 1)) / CGFloat(max(model.project.height, 1)), contentMode: .fit)
-            .background(Color.black, in: RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous))
-            .clipShape(RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous))
-            .contentShape(Rectangle())
-            .onTapGesture { if model.project.length > 0 { model.togglePlay() } }
-            .accessibilityElement()
-            .accessibilityLabel("The timeline's picture")
-            .accessibilityHint("Plays or pauses")
-            .accessibilityAddTraits(.isButton)
-            .accessibilityIdentifier("video.viewer")
-            .overlay {
-                if let t = model.transformed, !model.playing { TransformOverlay(model: model, target: t) }
-            }
+        TimelineViewer(model: model)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
@@ -1326,6 +1318,31 @@ struct ExportsSheet: View {
 }
 
 /// A player's picture with no controls, aspect fitted.
+/// The picture, in the timeline's own shape (the page around it, so a portrait frame reads as portrait: the owner,
+/// 2026-12-16): the timeline below plays and scrubs it, so it has no controls of its own; a tap plays or pauses. The
+/// same for a timeline and for a take on its own page (the owner, 2026-12-21: "one player for a take and a timeline").
+struct TimelineViewer: View {
+    let model: VideoModel
+
+    var body: some View {
+        PlayerLayerView(player: model.player)
+            .aspectRatio(CGFloat(max(model.project.width, 1)) / CGFloat(max(model.project.height, 1)), contentMode: .fit)
+            .background(Color.black, in: RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous))
+            .contentShape(Rectangle())
+            .onTapGesture { if model.project.length > 0 { model.togglePlay() } }
+            .accessibilityElement()
+            .accessibilityLabel(model.take ? "The clip's picture" : "The timeline's picture")
+            .accessibilityValue("\(model.playing ? "Playing" : "Paused") at \(VideoModel.time(model.time))")
+            .accessibilityHint("Plays or pauses")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityIdentifier(model.take ? "clip.viewer" : "video.viewer")
+            .overlay {
+                if !model.take, let t = model.transformed, !model.playing { TransformOverlay(model: model, target: t) }
+            }
+    }
+}
+
 struct PlayerLayerView: UIViewRepresentable {
     let player: AVPlayer
 

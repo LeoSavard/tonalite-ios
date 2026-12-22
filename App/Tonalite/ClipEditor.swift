@@ -6,10 +6,13 @@
 // steadying. Kept as Cut's ClipEdit by the clip's key, and applied wherever the clip is used. For a clip of your
 // server, opened on its preview (ServerVideos.swift), this is the web's clip page
 // (tonality-editor, web/src/routes/videos/[key]/+page.svelte): the edit is read from the server and saved back there.
+// The clip plays in the timeline's own viewer (the owner, 2026-12-21: "one player for a take and a timeline"): the
+// picture without AVKit's controls, a tap plays or pauses it, and under it the timeline's strip of this clip alone,
+// one clip tall, with its playhead (TimelineTracks' `take`): dragged it seeks, pinched it scales the time. It plays
+// as edited, graded included.
 
 import AVFoundation
 import Capture
-import AVKit
 import Cut
 import Export
 import Server
@@ -20,7 +23,9 @@ import os
 @Observable
 final class ClipModel {
     let key: String
-    let player = AVPlayer()
+    /// The clip alone as a timeline, shown by the timeline's viewer and strip: its player is the page's.
+    let timeline: VideoModel
+    var player: AVPlayer { timeline.player }
     let library = VideoLibrary.shared
     /// The level while the slider is held, before it is kept.
     var level: Double = 0
@@ -30,6 +35,7 @@ final class ClipModel {
 
     init(key: String) {
         self.key = key
+        timeline = VideoModel(project: Self.alone(key, in: VideoLibrary.shared), take: true)
         level = library.edit(key).volumeDB
         SteadyLog.heartbeat()
         // With the diary on: the player each second, to see a playback stop (the owner's report, 2026-12-16: it
@@ -67,7 +73,24 @@ final class ClipModel {
 
     var clip: Footage? { library.clip(key) }
     var edit: ClipEdit { library.edit(key) }
-    var playhead: Double { player.currentTime().seconds.isFinite ? player.currentTime().seconds : 0 }
+    var playhead: Double { timeline.time }
+
+    /// The film's picture size, upright (its own turn and the clip's quarter turns).
+    private static func upright(_ url: URL, turns: Int) async -> CGSize? {
+        guard let track = try? await AVURLAsset(url: url).loadTracks(withMediaType: .video).first,
+              let (size, turn) = try? await track.load(.naturalSize, .preferredTransform) else { return nil }
+        let turned = CGRect(origin: .zero, size: size).applying(turn).size
+        let upright = CGSize(width: abs(turned.width), height: abs(turned.height))
+        return turns % 2 != 0 ? CGSize(width: upright.height, height: upright.width) : upright
+    }
+
+    /// A timeline of the clip alone, whole, at its own speed: what the page plays.
+    static func alone(_ key: String, in library: VideoLibrary) -> Project {
+        let clip = library.clip(key)
+        var p = Project.create(name: clip?.name ?? "Clip")
+        if let clip { p.add(key: key, duration: clip.duration) }
+        return p
+    }
 
     func load() async {
         await library.load()
@@ -77,25 +100,29 @@ final class ClipModel {
         await show()
     }
 
-    /// The whole clip, as edited, in the viewer, where it was.
+    /// The whole clip, as edited (its grade, level and steadying), in the viewer, where the playhead was.
     func show() async {
         guard let clip else { return }
-        let at = player.currentItem == nil ? 0 : playhead
-        var p = Project.create(name: clip.name)
-        p.add(key: key, duration: clip.duration)
-        do {
-            await library.provideGradeFiles(p)
-            let s = try await StorylineComposition.make(p, clips: library.clips, edits: library.edits, turns: library.turns, scale: 0.5)
-            SteadyLog.note("player: the clip shown again (replaceCurrentItem)")
-            player.replaceCurrentItem(with: s.playerItem())
-            await player.seek(to: CMTime(seconds: at, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
-            // `-steady.play YES` (the test on the phone): the clip plays as soon as it is shown.
-            if UserDefaults.standard.bool(forKey: "steady.play") {
-                SteadyLog.note("playing \(clip.url.lastPathComponent)")
-                player.play()
-            }
-        } catch {
-            library.problem = "\(error)"
+        if timeline.project.items.first?.key != key || timeline.project.length != clip.duration {
+            timeline.project = Self.alone(key, in: library)
+        }
+        // In the clip's own shape, upright as turned (a portrait take is shown portrait), its long side a new
+        // timeline's (3840), so the viewer's picture is as fine as it was.
+        if let size = await Self.upright(clip.url, turns: library.turns[key] ?? 0), size.width > 0, size.height > 0 {
+            let long = Double(Project.create(name: "").width), k = long / Double(max(size.width, size.height))
+            let w = max(16, Int((size.width * k / 2).rounded()) * 2), h = max(16, Int((size.height * k / 2).rounded()) * 2)
+            if timeline.project.width != w || timeline.project.height != h { (timeline.project.width, timeline.project.height) = (w, h) }
+        }
+        SteadyLog.note("player: the clip shown again (replaceCurrentItem)")
+        await timeline.show()
+        if let problem = timeline.problem {
+            library.problem = problem
+            timeline.problem = nil
+        }
+        // `-steady.play YES` (the test on the phone): the clip plays as soon as it is shown.
+        if UserDefaults.standard.bool(forKey: "steady.play"), !timeline.playing {
+            SteadyLog.note("playing \(clip.url.lastPathComponent)")
+            player.play()
         }
     }
 
@@ -228,9 +255,13 @@ struct ClipEditorView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
-                VideoPlayer(player: model.player)
-                    .aspectRatio(16 / 9, contentMode: .fit)
-                    .clipShape(RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous))
+                // The timeline's viewer and its strip, this clip alone (the owner, 2026-12-21).
+                VStack(spacing: 10) {
+                    TimelineViewer(model: model.timeline)
+                        .frame(maxWidth: .infinity)
+                        .frame(maxHeight: 420)
+                    TimelineTracks(model: model.timeline)
+                }
                 Text("What is done here applies wherever this clip is used: "
                      + (library.uses(key).isEmpty ? "no timeline uses it yet." : library.uses(key).map(\.name).joined(separator: ", ") + "."))
                     .font(.footnote).foregroundStyle(Color.fg2)
