@@ -894,7 +894,13 @@ page in docs/PEER.md P-34:
   sound separated starts with its clip's, a clip brought back takes its one sound's, a move between a lane and the
   storyline keeps it. The timeline's Level slider, under the timing row, sets the chosen pieces' (Off one step under
   −40 dB; several chosen move by as much as the first, each kept in range), noting the clip's own ("File −6 dB"); one
-  step of Undo once let go, and heard then, since the phone's player rebuilds its composition for a change.
+  step of Undo once let go. **Heard while dragged** (the owner, 2026-12-22, S-30: "should be heard whilst sliding", as
+  the web's live timeline is): the composition knows each sound stretch's piece (`StorylineComposition.Level.piece`),
+  and each step of the drag sets the playing item's `audioMix` again from those stretches with the chosen pieces at
+  their new gains (`audioMix(heard:)`; the same ramps `make` would make, fades kept, Off silent). The composition, the
+  playhead and the playing are left alone: a few volume ramps a track are made, nothing of the picture. Let go, the
+  level is kept and, being heard already, the composition is not made again (it is at the next other change, Undo or
+  a version opened). The meter reads the pieces at the dragged level (`VideoModel.heardProject`).
 - **The meter.** Beside the picture, on the side away from the hand. The web reads the mix its page plays; AVPlayer
   mixes inside itself and offers nothing to read, so the phone adds up, at the playhead, each piece heard there: its
   clip's peaks (left and right, a fiftieth of a second, read once at 8 kHz for the waveform; `Waveforms.swift`) times

@@ -704,7 +704,7 @@ test, and has one now:
 | Videos' Add video (Photos' picker and Files', cancelled); a clip's page: its sound off and on, its menu, the video deleted after a question, and the timeline that used it opened and played | `testAClipsPage` |
 | A clip's page in the timeline's viewer (2026-12-21): no AVKit controls, the strip of the clip alone, a drag seeks, a pinch scales the time (the same drag seeks less), a tap on the picture plays and a second pauses | `ClipPageCrawl.testTheClipPlaysInTheTimelinesViewer` |
 | Every clip's sound drawn: the stand-in timeline's lane video and first storyline clip say "Its sound drawn" | `ClipPageCrawl.testEveryClipsSoundIsDrawn` |
-| A piece's own level (2026-12-22, S-27): a clip chosen, its Level slider dragged down, History says Level; played, the level meter beside the picture reads a level | `LevelCrawl.testAPiecesLevelAndTheMeter` |
+| A piece's own level (2026-12-22, S-27): a clip chosen, its Level slider dragged down, History says Level; played, the level meter beside the picture reads a level; the slider dragged while it plays, the playing goes on (heard while dragged, P-38; the mix itself is `SoundApartTests.aDraggedLevelIsHeardAsItWouldBeKept`) | `LevelCrawl.testAPiecesLevelAndTheMeter` |
 | Copy look in one tap from a version's menu, then Paste beside Undo saying what it takes | `LookToolsCrawl.testCopyInOneTapPastesFromTheTopBar` |
 | Remove from Recent in the selection bar asks a second tap (not given); a photo opened from Recent steps to the next and back | `SelectionCrawl.testRemoveAsksAgainAndThePhotosNeighbours` |
 | "N faces found." under the credits of your server's masks | `ServerMasksCrawl.testEachPersonHasAMaskOfTheirOwn` |
