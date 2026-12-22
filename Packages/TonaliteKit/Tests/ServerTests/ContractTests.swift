@@ -169,6 +169,23 @@ func theServersPieceLevelsAreRead(_ name: String) throws {
     #expect(Capabilities.Build(version: "0.1.0", revision: "abc").processVersionWritten == 12)
 }
 
+/// The server's credits (its S-29, `GET /api/device/credits`), read as the credits page reads them, the phone's own
+/// list in the same type (CreditsView.swift's "Your server").
+@Test func theServersCreditsAreRead() throws {
+    guard let value = try servers("credits.json") else { return }
+    let credits = try read(Credits.self, value)
+    #expect(credits.app.name == "Tonalité" && credits.app.licence == "Apache-2.0")
+    #expect(credits.groups.first == "Imaging" && credits.groups.contains("Machine learning"))
+    #expect(!credits.projects.isEmpty && credits.projects.allSatisfy { credits.groups.contains($0.group) })
+    #expect(!(credits.rust ?? []).isEmpty && !(credits.npm ?? []).isEmpty)
+    #expect(credits.moduleNames?["masks"] != nil)
+    // An add-on's mark, in the web's words.
+    if let addOn = credits.projects.first(where: { $0.addOn != nil }) {
+        #expect(credits.marks(addOn).contains { $0.hasPrefix("Add-on: ") && $0.hasSuffix(", built on the server") })
+    }
+    #expect(credits.npm?.contains { $0.app == true } == true)
+}
+
 /// A grade the server saves leaves out fields whose value is 0 (tonality-editor docs/PEER.md, S-10): the phone reads
 /// an absent field of the server's form as 0, not as a new edit's default (a new edit's gamut mapping is 100).
 @Test func anAbsentFieldOfTheServersGradeIsZero() throws {
