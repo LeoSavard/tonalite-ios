@@ -92,7 +92,7 @@ private func text(_ value: JSONValue) throws -> String {
 }
 
 /// One of the server's examples (`contract/server/`, copied by `dev/peer --contract`); nil before it is there. What
-/// the server marks `"<varies>"` (ids, heads, times, the disk's room, the build's modules) is given a value of the
+/// the server marks `"<varies>"` (ids, heads, times, the disk's room, the build's modules, the codecs) is given a value of the
 /// kind its name takes.
 private func servers(_ name: String) throws -> JSONValue? {
     let url = contract.appendingPathComponent("server/\(name)")
@@ -103,6 +103,8 @@ private func servers(_ name: String) throws -> JSONValue? {
             switch key {
             case "updated", "created", "free", "left": return .number(1_766_059_200_000)
             case "modules": return .array([])
+            // The encoders the machine's ffmpeg has (the server's S-32): an array of strings.
+            case "codecs": return .array([.string("av1")])
             default: return .string("varies")
             }
         case .array(let a): return .array(a.map { filled($0, key) })
@@ -162,6 +164,9 @@ func theServersPieceLevelsAreRead(_ name: String) throws {
     #expect(capabilities.masksForOwnPhotos)
     // Which build runs (the server's S-17).
     #expect(capabilities.build != nil)
+    // The process version it writes (the server's S-30): 14, the phone's own; absent from an older server, 12.
+    #expect(capabilities.build?.processVersion == 14 && !capabilities.writesOlderEdits)
+    #expect(Capabilities.Build(version: "0.1.0", revision: "abc").processVersionWritten == 12)
 }
 
 /// A grade the server saves leaves out fields whose value is 0 (tonality-editor docs/PEER.md, S-10): the phone reads

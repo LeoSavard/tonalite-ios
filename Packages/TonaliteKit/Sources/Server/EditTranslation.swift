@@ -55,12 +55,29 @@ public enum JSONValue: Codable, Equatable, Sendable {
 
 /// The server's edit (`EditParams`): a JSON tree, read into the phone's recipe and written from it.
 public struct ServerEdit: Codable, Equatable, Sendable {
-    /// The server's `PROCESS_VERSION` the translation is made for: whites and blacks are offsets from the camera's
-    /// points (`CAMERA_POINTS_VERSION`), as the phone's process 2 has them (`Tone.cameraWhiteEV`).
-    public static let processVersion = 12
+    /// The server's `PROCESS_VERSION` the phone writes (its S-30: "14 throughout"): whites and blacks are offsets from
+    /// the camera's points (`CAMERA_POINTS_VERSION`, 12), as the phone's process 2 has them (`Tone.cameraWhiteEV`); a
+    /// ProRAW's own tone map is on unless the edit says otherwise (13); Clarity is calibrated to the common range
+    /// (`CLARITY_VERSION`, 14), as the recipe's process 3 has it.
+    public static let processVersion = 14
     /// The server's process version from which a ProRAW's own tone map is on unless the edit says otherwise
-    /// (`CAMERA_TONE_MAP_VERSION`, its S-25; merged there, not yet deployed 2026-12-21). It differs from 12 by that alone.
+    /// (`CAMERA_TONE_MAP_VERSION`, its S-25). It differs from 12 by that alone.
     public static let cameraToneMapVersion = 13
+    /// The server's process version from which Clarity is calibrated to the common range (`CLARITY_VERSION`, its
+    /// S-28): the recipe's process 3 (`EditRecipe.clarityProcess`). It differs from 13 by that alone.
+    public static let clarityVersion = 14
+    /// What a server that doesn't say (`Capabilities.Build.processVersion` absent: older than its S-30) writes.
+    public static let unsaidProcessVersion = 12
+
+    /// The process version a recipe is written at. 14 for every edit (the server's S-30), but one: an edit whose
+    /// Clarity is the one from before 14 (the recipe's process 2) and not 0 keeps the version it was read at, 12 or
+    /// 13 (12 when it came from nowhere), so the server renders the Clarity the phone shows. With Clarity at 0 the
+    /// two Clarities are the same picture, and 14 is written; the ProRAW tone map, the one other difference, is
+    /// written as a field where it isn't 14's default.
+    public static func version(for r: EditRecipe, over base: ServerEdit?) -> Int {
+        guard !r.clarityCalibrated, (r.presence?.clarity ?? 0) != 0 else { return processVersion }
+        return base?.processVersionRead == cameraToneMapVersion ? cameraToneMapVersion : unsaidProcessVersion
+    }
 
     /// The process version the edit was saved at, where it says.
     public var processVersionRead: Int? { tree["processVersion"]?.number.map { Int($0) } }
@@ -102,9 +119,8 @@ public struct ServerEdit: Codable, Equatable, Sendable {
     /// The recipe written over `base` (an edit the server sent, whose other fields are kept), or over nothing.
     public init(_ r: EditRecipe, over base: ServerEdit? = nil) {
         var t = base?.tree ?? [:]
-        // An edit the server saved at 13 stays at 13 (12 would turn its tone map off there); anything else is the
-        // phone's 12.
-        let version = base?.processVersionRead == Self.cameraToneMapVersion ? Self.cameraToneMapVersion : Self.processVersion
+        // 14, unless the recipe's Clarity is the one from before (`version(for:over:)`).
+        let version = Self.version(for: r, over: base)
         t["processVersion"] = .number(Double(version))
         t["exposure"] = .object(Self.set(t["exposure"], ["ev": .number(r.exposure)]))
         var tone: [String: JSONValue] = [
@@ -270,8 +286,8 @@ public struct ServerEdit: Codable, Equatable, Sendable {
         } else {
             t["geometry"] = nil
         }
-        // A ProRAW's own tone map: written only to an edit at 13, whose server knows the field (its S-25), and only where
-        // it isn't what 13 resolves an absent one to, or the edit had it; at 12 the server has no such field.
+        // A ProRAW's own tone map: written to an edit at 13 or later, whose server knows the field (its S-25), where it
+        // isn't what an absent one resolves to there (on), or the edit had it; at 12 the server has no such field.
         if version >= Self.cameraToneMapVersion, t["cameraToneMap"] != nil || !r.cameraToneMap {
             t["cameraToneMap"] = .bool(r.cameraToneMap)
         }
@@ -441,11 +457,15 @@ public struct ServerEdit: Codable, Equatable, Sendable {
     public var recipe: EditRecipe {
         var r = EditRecipe()
         let t = tree
-        // The edit's own choice where it has one. Absent, the recipe keeps the phone's default (on): at 13 that is the
-        // server's too; at 12 the server's is off, which the phone holds by how it decodes (the proxy and the loupe
-        // follow `cameraToneMap` and `…/render`, not the recipe), so that a recipe sent at 12, where the server has no
-        // such field, comes back the same.
-        if let own = t["cameraToneMap"]?.bool { r.cameraToneMap = own }
+        // The edit's own choice where it has one; absent, as the server resolves it: on at 13 or later, off before
+        // (`cameraToneMap`). The phone writes 14 with the field where it is off, so an edit read at 12 keeps its
+        // picture there.
+        // An empty edit is a new one (a photo the server has no edit for), at the server's current version: on.
+        if !t.isEmpty { r.cameraToneMap = cameraToneMap }
+        // Clarity as the edit's version says: from 14 the new one (process 3); before, the old (process 2), but where
+        // Clarity is 0, which renders the same under either and is written back at 14.
+        let clarity = t["presence"]?["clarity"]?.number ?? 0
+        if (processVersionRead ?? Self.unsaidProcessVersion - 1) < Self.clarityVersion, clarity != 0 { r.process = 2 }
         r.exposure = t["exposure"]?["ev"]?.number ?? 0
         let tone = t["tone"]
         if let c = tone?["contrast"]?.number { r.contrast = (c - 1) * 100 }
