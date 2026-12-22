@@ -181,6 +181,18 @@ rather than a model's, once the server's per-frame step exists (its docs/VIDEO.m
 - **The edit format.** The edit the server receives is Tonalité's own (`EditParams`), translated from the recipe.
   Process 2 is Tonalité's develop math, so what the phone has maps field for field. Fields the phone doesn't know
   are never dropped.
+- **The process version written** (2026-12-22; the server's S-28 and S-30, "that should be a priority"). The phone
+  writes `processVersion` 14 on every save (`ServerEdit.processVersion`): Blacks and Whites on the cameras' points
+  (12), a ProRAW's own tone map on unless the edit says otherwise (13), Clarity calibrated to the common range (14,
+  "Clarity, from process version 14" below). `cameraToneMap` is written where it is off, or the edit had it; an edit
+  read at 12 without it reads Off, as the server resolves it, so it stays Off at 14. One exception, so the server never
+  renders the phone's edit as something it isn't: an edit whose Clarity is the one from before 14 (the recipe's process
+  2) and not 0 keeps the version it was read at, 13, or else 12. With Clarity at 0 the two Clarities are the same
+  picture, and 14 is written. Read from the server, an edit before 14 with Clarity becomes a process 2 recipe, any
+  other a process 3 one. The capabilities' `build.processVersion` says what a server writes (absent: 12;
+  `Capabilities.writesOlderEdits`). The phone writes 14 to an older server too: such a server opens the edit
+  read-only (its S-28), which keeps it as the phone made it rather than rendering it as something it isn't; updating
+  the server is the remedy. Nothing tells the person yet.
 - **Library mode** (*the phone's half built 2026-12-14*). With the server's `library` grant, Photos → From your
   server browses the server's roots and folders and its recent photos. A photo opened there is developed on the
   phone from the server's proxy — camera-native linear RGB, which `CameraColor` resolves to the working space as the
@@ -237,7 +249,7 @@ weights is unchanged.
 4. Library mode.
 5. Merges, once the server's editor has them.
 
-## The develop step (process 2)
+## The develop step (processes 2 and 3)
 
 Tonalité's own develop math (tonality-editor: crates/color, shaders/develop, DESIGN.md §7), ported to plain Swift
 (`Develop.swift`, `Tone.swift`, `Colour.swift`) and mirrored per pixel in `Develop.metal`; the Mac's evidence holds
@@ -314,6 +326,27 @@ bounded below by the pixel's own constraint (Meng et al., 2013) and by 0.1. The 
 +100 removes what the prior found, −100 doubles it. The haze map depends on the white balance, so it is remade when
 that changes and kept otherwise. The density map's own pass (a developer's adjacency) takes the exposure without these
 three; the web's takes them through its develop shader. Both maps have plain-Swift references and Mac evidence cases.
+
+**Clarity, from process version 14** (2026-12-22; the server's S-28, its DESIGN.md §7, "Local contrast"; the owner,
+2026-12-21: small values gentle, the top of the slider the strong, gritty look). The recipe's process 3 is the
+server's 14: a new recipe is at 3; one saved before (process 2, or none, process 1 becoming 2) keeps the Clarity it
+was made with, pixel for pixel (`Develop.apply` takes the old formula unchanged for it). The map gains a third
+self-guided filter of the same averaged-down frame, the wide band (radius 3 % of the long edge, ε 0.5; `LocalMap`'s
+`wideA`, `wideB`; on the GPU an RG32Float texture beside the map, bound to develop at texture 8). The develop uniform's
+`local` is the server's `Presence::uniform`: before 14 [Texture, Clarity, 1, Dehaze] as always; from 14 [Texture,
+g(Clarity), 2, Dehaze], g(c) = 2.5·r above 0 and r below, r = c·(0.5 + 0.5·|c|) (`LocalMap.clarityGain`). Per pixel
+(`LocalMap.localContrastStops`, the mirror of the server's `local_contrast_stops`; `localContrast` in Develop.metal):
+raised, the band is the fine base less the wide one; lowered, less the edge-preserving one, as before; weighted to
+the midtones by the level of the pixel's surroundings, exposed (after white balance, exposure and the primaries), in
+stops from grey less the pixel's own detail against the wide base: in over the 2.5 stops above black, out over the
+1.5 below white, black and white a RAW's points (`DevelopParameters.clarityRange`: the global edit's, as the server's
+`tone`) and a developed file's −6 and 2.47. Δ is bounded as before: 1.5·tanh(Δ/1.5). A section taken from another
+edit (History, a copied look) brings its Clarity's process with Light (`EditSection`). Held to the server's own code
+at 69fab25 (dev/reference's `local-contrast`, docs/TESTING.md): per pixel exactly (0.0 stop over 5,040 values; the
+server's S-28 vector within 4.6 × 10⁻⁷), the map's three bands within 2.2 × 10⁻⁵ stop of the server's GPU map, and
+the GPU to the reference by the Mac's evidence (`develop.texture-clarity-14-*`, `develop.clarity-14-lowered-64x64`:
+mean ΔE2000 under 0.0001). The wide band costs one more guided filter and a map-sized texture (about 6 MB at
+1,024 × 768) per decoded photo, whatever the edit.
 
 ## The sky's edge
 

@@ -38,12 +38,12 @@ same inputs and measures the difference in ΔE2000, sample by sample.
 
 | Part | Where |
 |---|---|
-| The harness: a small Rust program linked to tonality-editor's crates, one module a case | `dev/reference/` (`src/main.rs`, `src/common.rs`, `src/camera_profile.rs`, `src/dng.rs`, `src/slide.rs`; the `gpu` feature links `tonality-engine`) |
+| The harness: a small Rust program linked to tonality-editor's crates, one module a case | `dev/reference/` (`src/main.rs`, `src/common.rs`, `src/camera_profile.rs`, `src/dng.rs`, `src/slide.rs`, `src/local_contrast.rs`; the `gpu` feature links `tonality-engine` and its `wgpu`) |
 | The server's commit the vectors are made from | `dev/reference/server-commit` |
 | The script: checks that commit out under `~/.cache/tonality-ref` (never another checkout), builds the harness, writes the vectors | `dev/reference-vectors` |
 | The vectors kept in the repository: made of formulas alone, nothing of anyone's | `Packages/TonaliteKit/Tests/DevelopTests/Fixtures/reference/<case>-<name>.json` |
 | What the Swift tests share: finding a case's files, reading one, ΔE2000 over a set of colours (max, mean, 99th percentile, the worst sample) | `Tests/DevelopTests/ReferenceVectors.swift` |
-| A case's test | `Tests/DevelopTests/CameraProfileTests.swift` (`CameraProfileReferenceTests`), `Tests/DevelopTests/SlideTests.swift` (`SlideReferenceTests`) |
+| A case's test | `Tests/DevelopTests/CameraProfileTests.swift` (`CameraProfileReferenceTests`), `Tests/DevelopTests/SlideTests.swift` (`SlideReferenceTests`), `Tests/DevelopTests/ClarityTests.swift` (`LocalContrastReferenceTests`) |
 
 ```sh
 dev/reference-vectors                      # writes the kept vectors again; `git diff` then shows what changed
@@ -137,6 +137,26 @@ No real stock has been tested: the owner's server listed none in colour on 2026-
 at four saturations and four levels, and colours with negative channels. The Metal kernel is held to the Swift in turn
 by evidence: `develop.raw-slide`, `develop.raw-hdr-slide-tungsten`, `develop.raw-slide-white-balance`, max ΔE2000
 0.005 on the Mac that made them.
+
+**Texture and Clarity** (`local-contrast`; docs/DESIGN.md, "Clarity, from process version 14"). The per-pixel change
+is the server's shader `local_contrast`, which its `tonality_color::params::local_contrast_stops` mirrors on the CPU;
+the harness calls that and `Presence::uniform` over a grid: four sets of the map's coefficients (the texture band's,
+the edge-preserving band's, the wide band's) × three black-and-white ranges (a RAW's at the cameras' points, one
+moved, a developed file's) × the source's log luminance from −11 to +2 stops × the exposed pixel 1.5 stops under,
+0.585 over and 2 over, under ten settings on both sides of process version 14 (Clarity ±, Texture with it, at 13 and
+14). With `--gpu` it also makes the map of a 120 × 72 frame of formulas with the server's own passes (`map_source`,
+`local_map`; windows of 1, 3 and 4 texels) and reads its two layers back. The Swift test (`LocalContrastReferenceTests`)
+checks each setting's uniform exactly and each change to within 10⁻⁹ stop, and builds `LocalMap` from the frame as the
+half-precision texture held it, each band's base within 2 × 10⁻⁴ stop of the server's, and the change each map makes
+under Clarity +60, +100 and Texture 60 with Clarity −40 within the same. `ClarityTests` also reproduces the server's
+own test vector (its S-28) within 2 × 10⁻⁶. The Metal kernel is held to the Swift by evidence:
+`develop.texture-clarity-14-64x64`, `-2048x2`, `develop.clarity-14-lowered-64x64` (and the old Clarity's,
+`develop.texture-clarity-*`, unchanged at process 2).
+
+| Vectors (server 69fab25) | Values | Worst difference |
+|---|---|---|
+| `local-contrast-grid` (kept): per pixel | 504 samples × 10 settings | 0.0 stop |
+| the same file's map, the server's GPU (Metal) against `LocalMap` | 120 × 72 texels, three bands | base 2.2 × 10⁻⁵ stop; change 4.2 × 10⁻⁵ stop |
 
 **Adding a case**:
 
