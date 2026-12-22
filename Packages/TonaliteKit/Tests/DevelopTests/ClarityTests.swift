@@ -115,6 +115,26 @@ struct ClarityTests {
         #expect(moved > 0, "process 3 renders the new Clarity")
     }
 
+    /// A section taken from another version or photo: Light brings its Clarity's process with it; the tone rendering
+    /// leaves the target's Clarity as it was.
+    @Test("Light carries Clarity's process; the rendering doesn't")
+    func sections() {
+        var old = EditRecipe()
+        old.process = 2
+        old.presence = Presence(clarity: 40)
+        var new = EditRecipe()
+        new.presence = Presence(clarity: -20)
+        var a = old
+        EditSection.light.take(from: new, into: &a)
+        #expect(a.clarityCalibrated && a.presence == new.presence)
+        var b = new
+        EditSection.light.take(from: old, into: &b)
+        #expect(!b.clarityCalibrated && b.presence == old.presence)
+        var c = old
+        EditSection.rendering.take(from: new, into: &c)
+        #expect(!c.clarityCalibrated)
+    }
+
     /// The wide band: a third self-guided filter, radius 0.03 of the long edge and ε 0.5, flat on a flat frame.
     @Test("The map's third band: its radius, and flat on a flat frame")
     func wideBand() {

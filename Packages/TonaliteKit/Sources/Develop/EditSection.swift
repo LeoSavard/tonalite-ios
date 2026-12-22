@@ -56,6 +56,8 @@ public enum EditSection: String, CaseIterable, Codable, Sendable {
             target.highlights = source.highlights
             target.shadows = source.shadows
             target.presence = source.presence
+            // Clarity comes with the process it was set under (process 3: the server's 14), so it looks as it did.
+            target.process = source.clarityCalibrated ? EditRecipe.clarityProcess : 2
         case .film:
             target.monochrome = source.monochrome
             target.film = source.film
@@ -69,8 +71,9 @@ public enum EditSection: String, CaseIterable, Codable, Sendable {
             target.toWhite = source.toWhite
             target.gamutMap = source.gamutMap
             // The process goes with the rendering: it decides where Blacks and Whites at 0 sit, so the tones come
-            // across as they look.
-            target.process = source.process
+            // across as they look. Processes 2 and 3 differ in Clarity alone, which is Light's: between them the
+            // target keeps its own.
+            target.process = source.process >= 2 ? (target.clarityCalibrated ? EditRecipe.clarityProcess : 2) : source.process
         case .depth:
             target.lensBlur = source.lensBlur
             target.haze = source.haze
