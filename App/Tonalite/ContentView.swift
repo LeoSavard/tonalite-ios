@@ -531,7 +531,7 @@ struct ToolSheet: View {
     @State private var typing = TypingRow()
     private static let heights = [0.22, 0.30, 0.42]
     /// The sheet's own space, which its rise doesn't move: where a row being typed in is (`TypingRow`).
-    static let space = "sheet"
+    nonisolated static let space = "sheet"
 
     /// How far the sheet rises, and how much of its top is cut off.
     struct Place: Equatable {

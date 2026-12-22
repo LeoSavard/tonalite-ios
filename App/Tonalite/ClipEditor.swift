@@ -44,9 +44,10 @@ final class ClipModel {
             // Why the rate changed, as AVFoundation says (set by a call, an interruption, the app going away), and a
             // stall or a failure to reach the end.
             let center = NotificationCenter.default
+            let reasonKey = AVPlayer.rateDidChangeReasonKey  // the main actor's: read here, not in the observer
             notes = [
                 center.addObserver(forName: AVPlayer.rateDidChangeNotification, object: player, queue: .main) { note in
-                    let reason = (note.userInfo?[AVPlayer.rateDidChangeReasonKey] as? AVPlayer.RateDidChangeReason)?.rawValue ?? "?"
+                    let reason = (note.userInfo?[reasonKey] as? AVPlayer.RateDidChangeReason)?.rawValue ?? "?"
                     SteadyLog.note("player rate changed: \(reason)")
                 },
                 center.addObserver(forName: AVPlayerItem.playbackStalledNotification, object: nil, queue: .main) { _ in
@@ -468,7 +469,7 @@ private enum SteadyLog {
         queue.async {
             guard !beating else { return }
             beating = true
-            func beat() {
+            @Sendable func beat() {
                 note("alive")
                 queue.asyncAfter(deadline: .now() + 1, execute: beat)
             }

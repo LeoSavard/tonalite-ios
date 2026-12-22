@@ -1453,9 +1453,9 @@ struct TimingRow: View {
         }
     }
 
-    private func fade(_ name: String, value: Double, icon: String, set: @escaping (Double) -> Void) -> some View {
+    private func fade(_ name: String, value: Double, icon: String, set: @escaping @MainActor @Sendable (Double) -> Void) -> some View {
         Menu {
-            Picker("Fade \(name.lowercased())", selection: Binding(get: { value }, set: set)) {
+            Picker("Fade \(name.lowercased())", selection: Binding(get: { value }, set: { set($0) })) {
                 ForEach(Project.fadeChoices, id: \.self) { Text($0 == 0 ? "None" : Self.seconds($0)).tag($0) }
             }
         } label: {
