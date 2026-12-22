@@ -26,6 +26,10 @@
 - Each pass fetches, then for every branch head runs `dev/test` and, once the Mac's note exists,
   `dev/check-mac-evidence`, each in a fresh `swift:6.3-noble` container with no network. Results post as the commit
   statuses `beelink/linux-tests` and `beelink/mac-evidence`.
+- **One run at a time on the machine** (2026-12-22, with tonality-editor's runner, its PEER S-35): each container run
+  takes `~/ci-machine.lock` with `flock`, waiting up to 6 h; tonality-editor's runner takes the same lock, so two
+  runs of 10 GB never share the machine's 12 GB. A run that can't get it is logged and tried again at the next pass,
+  never posted as a failure.
 - State and logs: `~/tonalite-ci/state/<commit>.{linux,evidence}` (delete one to rerun it) and
   `~/tonalite-ci/logs/` (`ci.log`, and one log per run). `journalctl --user -u tonalite-ci` for the service.
 - The GitHub token, if installed, is `~/.config/tonalite-ci/github-token` (mode 600). Without it the runner still
