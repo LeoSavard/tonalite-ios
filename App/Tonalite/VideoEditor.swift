@@ -934,6 +934,23 @@ final class VideoModel {
         }
     }
 
+    /// The export under way on this iPhone, to cancel.
+    @ObservationIgnored private var exportTask: Task<Void, Never>?
+
+    /// Export pressed: the export, cancellable (`cancelExport`).
+    func startExport() {
+        guard exporting == nil, exportTask == nil else { return }
+        exportTask = Task {
+            await export()
+            exportTask = nil
+        }
+    }
+
+    /// The export under way stopped, its half-made film thrown away (the web's 9ed0231).
+    func cancelExport() {
+        exportTask?.cancel()
+    }
+
     func export() async {
         // One at a time: Export pressed twice before the first press showed began two exports of the same film,
         // each writing over the other's file (the stress test, 2026-12-17; Regress.testExportPressedTwice).
@@ -952,6 +969,8 @@ final class VideoModel {
             try await s.export(to: out, project: project) { p in Task { @MainActor in if self.exporting != nil { self.exporting = p } } }
             exporting = nil
             loadExports()
+        } catch is CancellationError {
+            exporting = nil
         } catch {
             exporting = nil
             problem = "\(error)"
@@ -1267,13 +1286,20 @@ struct VideoEditorView: View {
             .accessibilityHint("The timeline's versions")
             .accessibilityIdentifier("video.history")
             if let e = model.exporting {
-                ProgressView(value: e).frame(width: 90).tint(Color.pick)
+                ProgressView(value: e).frame(width: 60).tint(Color.pick)
                     .accessibilityLabel("Exporting, \(Int(e * 100)) percent")
+                Button { model.cancelExport() } label: {
+                    Image(systemName: "xmark").frame(width: Metrics.control, height: Metrics.control)
+                }
+                .buttonStyle(ControlButtonStyle(tone: .quiet))
+                .accessibilityLabel("Cancel the export")
+                .accessibilityHint("Stops it; the half-made film is thrown away")
+                .accessibilityIdentifier("video.export.cancel")
             } else {
                 if server.exportsTimelines {
                     // On this iPhone, or on your server from its own full-size copies (TimelineOnServer.swift).
                     Menu {
-                        Button("On this iPhone", systemImage: "iphone") { Task { await model.export() } }
+                        Button("On this iPhone", systemImage: "iphone") { model.startExport() }
                             .accessibilityIdentifier("video.export.phone")
                         Button("On your server", systemImage: "server.rack") { exportingOnServer = true }
                             .accessibilityIdentifier("video.export.server")
@@ -1282,7 +1308,7 @@ struct VideoEditorView: View {
                         .disabled(model.project.length == 0)
                         .accessibilityIdentifier("video.export")
                 } else {
-                    Button { Task { await model.export() } } label: { Text("Export").fixedSize().padding(.horizontal, 8) }
+                    Button { model.startExport() } label: { Text("Export").fixedSize().padding(.horizontal, 8) }
                         .buttonStyle(ControlButtonStyle())
                         .disabled(model.project.length == 0)
                         .accessibilityIdentifier("video.export")

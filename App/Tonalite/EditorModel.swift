@@ -1276,6 +1276,8 @@ final class EditorModel {
     private var originalTask: Task<Void, Never>?
     private var originalRefused = false
     private var loupeTask: Task<Void, Never>?
+    /// The loupe's decode under way, if one is: the next waits for it.
+    private var loupeDecoding: Task<Void, Never>?
     /// The photo's noise at full size, measured once per photo on its centre when noise reduction first asks for it
     /// while the loupe is open: what the loupe's tile is denoised with (the screen's picture measures its own proxy,
     /// as the web does).
@@ -1334,13 +1336,20 @@ final class EditorModel {
         let lens = loupeRenderer?.recipe.lens ?? recipe.lens
         loupeLens = lens
         let reading = Self.lensReading(profile: lensProfile, lens: lens)
+        // One tile at a time (the web's b14e24d): a decode isn't stopped by a newer move, so moves made while one is
+        // under way wait for it, and only the latest is decoded then.
+        let before = loupeDecoding
         loupeTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(250))
             guard !Task.isCancelled else { return }
-            self?.loupeLoading = true
-            let tile = try? await Task.detached(priority: .userInitiated) {
-                try decoder.decodeRegion(source, center: center, size: size, toneMap: toneMap, reading: reading)
-            }.value
+            await before?.value
+            guard !Task.isCancelled, let me = self else { return }
+            me.loupeLoading = true
+            let decode = Task.detached(priority: .userInitiated) {
+                try? decoder.decodeRegion(source, center: center, size: size, toneMap: toneMap, reading: reading)
+            }
+            me.loupeDecoding = Task { _ = await decode.value }
+            let tile = await decode.value
             guard let self, !Task.isCancelled else { return }
             self.loupeLoading = false
             if let tile, source.id == self.loupeSource?.id {

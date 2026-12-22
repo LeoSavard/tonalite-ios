@@ -106,8 +106,12 @@ struct PhotosPage: View {
             if let keys = selected {
                 SelectionBar(
                     keys: keys,
-                    names: Dictionary(recent.entries.map { ($0.key, $0.fileName) }, uniquingKeysWith: { a, _ in a })
-                ) { selected = nil }
+                    names: Dictionary(recent.entries.map { ($0.key, $0.fileName) }, uniquingKeysWith: { a, _ in a }),
+                    onDone: { selected = nil },
+                    onRemove: {
+                        for key in keys { YourServer.removeFromRecent(key) }
+                        selected = nil
+                    })
                 .padding(.horizontal, 12)
                 .padding(.bottom, 8)
             }
