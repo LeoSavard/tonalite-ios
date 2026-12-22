@@ -13,9 +13,34 @@
 # NEF for the decoder's test (RenderTests/MosaicDecodeTests), and TONALITE_PRORAW_CASES, ProRAWs read from a server with
 # their proxies (RenderTests/ProRAWParityTests).
 # `-only-testing:<target>[/<suite>]` runs those tests alone on either: without Xcode it is given to `swift test` as
-# its `--filter`.
+# its `--filter`. A filter that runs no test at all fails, with the count printed: xcodebuild says TEST SUCCEEDED for
+# a name that matches nothing (a suite name given for free `@Test` functions, which have none; name the file's
+# functions, or the target alone).
 set -euo pipefail
 cd "$(dirname "$0")/../Packages/TonaliteKit"
+
+filtered=""
+for a in "$@"; do case "$a" in -only-testing:*) filtered+=" ${a#-only-testing:}" ;; esac; done
+
+# Runs the test command; with a filter, its output is read for the tests that ran: XCTest's cases ("Test Case '…'
+# passed", failed or skipped) and Swift Testing's runs ("Test run with N tests").
+run() {
+  if [[ -z "$filtered" ]]; then exec "$@"; fi
+  local log status=0
+  log="$(mktemp "${TMPDIR:-/tmp}/tonalite-test.XXXXXX")"
+  "$@" 2>&1 | tee "$log" || status=$?
+  local cases runs
+  cases="$(grep -cE "Test Case '.*' (passed|failed|skipped)" "$log" || true)"
+  runs="$({ grep -oE "Test run with [0-9]+ tests?" "$log" || true; } | awk '{ n += $4 } END { print n + 0 }')"
+  rm -f "$log"
+  echo "dev/test: ran ${cases} XCTest case(s) and ${runs} Swift Testing test(s) for:${filtered}"
+  if [[ "$status" -eq 0 && $((cases + runs)) -eq 0 ]]; then
+    echo "dev/test: FAILED: the filter ran no test at all. A suite name runs nothing for free @Test functions: name" \
+         "the target alone, or each function (-only-testing:<Target>/<function>())." >&2
+    status=1
+  fi
+  exit "$status"
+}
 
 dev=""
 if [[ "$(uname)" == Darwin ]]; then dev="$(xcode-select -p)"; fi
@@ -27,7 +52,7 @@ if [[ "$dev" == *.app/Contents/Developer ]]; then
   for name in TONALITE_FUZZ_SEED TONALITE_FUZZ_STEPS TONALITE_FUZZ_RUNS TONALITE_FUZZ_START TONALITE_FUZZ_TRACE TONALITE_MEMORY TONALITE_REFERENCE_DIR TONALITE_NEF_FILE TONALITE_PRORAW_CASES; do
     if [[ -n "${!name:-}" ]]; then export "TEST_RUNNER_$name=${!name}"; fi
   done
-  exec xcodebuild test -scheme TonaliteKit-Package -destination 'platform=macOS' \
+  run xcodebuild test -scheme TonaliteKit-Package -destination 'platform=macOS' \
     -derivedDataPath "${TONALITE_DERIVED_DATA:-$HOME/.cache/tonalite-ios-dd}" "$@"
 fi
 
@@ -44,4 +69,4 @@ for a in "$@"; do
     *) args+=("$a") ;;
   esac
 done
-exec swift test ${args[@]+"${args[@]}"}
+run swift test ${args[@]+"${args[@]}"}
