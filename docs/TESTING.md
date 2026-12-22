@@ -682,6 +682,9 @@ test, and has one now:
 | The camera's settings: Develop where, Reset to defaults | `testTheCameraSettings` |
 | Photos' Recent: a photo held and removed from Recent, one opened and closed, Select and Cancel | `testPhotosRecent` |
 | Videos' Add video (Photos' picker and Files', cancelled); a clip's page: its sound off and on, its menu, the video deleted after a question, and the timeline that used it opened and played | `testAClipsPage` |
+| A clip's page in the timeline's viewer (2026-12-21): no AVKit controls, the strip of the clip alone, a drag seeks, a pinch scales the time (the same drag seeks less), a tap on the picture plays and a second pauses | `ClipPageCrawl.testTheClipPlaysInTheTimelinesViewer` |
+| Every clip's sound drawn: the stand-in timeline's lane video and first storyline clip say "Its sound drawn" | `ClipPageCrawl.testEveryClipsSoundIsDrawn` |
+| Each person's own mask (the server's S-26), with the stand-in server's `people`: `person-1` and `person-2` read, People offering Subject, Person 1, Person 2 in that order, "each person" credited, a layer named "Person 2" | `ServerMasksCrawl.testEachPersonHasAMaskOfTheirOwn` (a photo given) |
 
 Still reached only at random, by the stress test: Takes' Develop, Play, Delete and Free up space (the stand-in
 library has no take of the camera's); a clip's Clear the grade; Merge photos' cut seams; in the photo editor, Name

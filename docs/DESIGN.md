@@ -826,6 +826,33 @@ with `If-None-Match` (`ProfileCache`; the server's S-21).
   (`slide`) is asked of the server at each opening, and keeping it for offline use would mean a kept copy in
   `ColourStocks.stock` (not done). The web imports from local files alone: From the server is a device's.
 
+## One player for a take and a timeline (the owner, 2026-12-21)
+
+The owner's three decisions of 2026-12-21, from a screenshot of a clip's page (DSC_0914.MOV), relayed to the web's clip
+page in docs/PEER.md P-34:
+
+- **One player.** A clip's page (`ClipEditor.swift`) plays the clip in the timeline's own viewer (`TimelineViewer`,
+  VideoEditor.swift): AVKit's controls are gone from over the picture (AirPlay, volume, ±10 s, Play, its scrubber,
+  ⋯), a tap on the picture plays or pauses. Under it, the timeline's strip (`TimelineTracks`) of this clip alone, one
+  clip tall with its sound under it, and its playhead: a drag across it seeks, a pinch scales the time, a scrub held
+  still zooms in fine, as on a timeline. It is a timeline: `ClipModel` holds a `VideoModel` with `take` set, a
+  project of the clip alone, whole, at its own speed, in the clip's own shape (upright, its long side 3840 as a new
+  timeline's, shown at half that), never kept in the library; on its strip nothing is chosen, trimmed or moved
+  (the blocks' gestures and VoiceOver's actions off). The clip's edit (grade, level, steadying) shows it again
+  through `VideoModel.show`, as a timeline's change does. The sections below are the page's as before.
+- **The grade in both viewers.** Both already played each storyline clip through `StorylineComposition` with its
+  clip's edit; a lane video's grade was drawn too but its LUT's and black-and-white stock's files weren't handed to the
+  grader (`provideGradeFiles` read the storyline only), so a lane clip graded with a LUT played without it. Now every
+  video's are. Memory: nothing new is made per frame. The page's player is one `AVPlayer` with one composition at half
+  size, as the page's `VideoPlayer` had; the grader keeps its textures from frame to frame (docs/VIDEO-EDITOR.md, "The
+  grader's textures"), and a clip's page and a timeline share it.
+- **Every clip's sound drawn.** A storyline clip's waveform under its picture where the rows leave room (at most one
+  row of sounds apart), else along its foot; a video on a lane, heard from it, along its foot, the picture shortened by
+  the band, as the web's abfb684 (`laneWave`, `LANE_PICTURE`); a sound apart fills its block. Nothing for a picture, a
+  title, a clip whose sound was separated, or a film without sound (its peaks read and none found). A block whose sound
+  is drawn says so to VoiceOver ("Its sound drawn"), which the crawl reads. The web leaves a storyline clip's out when
+  two rows of sounds apart take the room under it: asked to draw it along the foot too (P-34).
+
 ## Open questions for the owner
 
 - The app's public name and bundle identifier (placeholder: `com.leosavard.tonalite`).
