@@ -816,9 +816,8 @@ final class VideoModel {
             return
         }
         lastRedraw = now
-        guard let item = player.currentItem, let composition = item.videoComposition?.mutableCopy() as? AVMutableVideoComposition
-        else { return }
-        item.videoComposition = composition
+        guard let item = player.currentItem, let composition = item.videoComposition else { return }
+        item.videoComposition = composition.remade()
     }
 
     /// The chosen overlay, where it is a title: its index.

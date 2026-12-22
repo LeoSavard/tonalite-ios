@@ -14,7 +14,7 @@ import VideoToolbox
 
 public struct StorylineComposition {
     public let composition: AVMutableComposition
-    public let videoComposition: AVMutableVideoComposition
+    public let videoComposition: AVVideoComposition
     /// Each clip's sound at its level; nil where every clip is as recorded.
     public let audioMix: AVMutableAudioMix?
     /// Each sound track's stretches and their levels, as the mix was made from them (for the tests).
@@ -247,7 +247,7 @@ public struct StorylineComposition {
             mix = AVMutableAudioMix()
             mix?.inputParameters = inputs
         }
-        let vc = AVMutableVideoComposition()
+        var vc = AVVideoComposition.Configuration()
         vc.customVideoCompositorClass = GradeCompositor.self
         vc.instructions = instructions
         vc.frameDuration = CMTime(value: CMTimeValue(project.fpsDen), timescale: CMTimeScale(project.fpsNum))
@@ -263,7 +263,8 @@ public struct StorylineComposition {
         vc.colorPrimaries = colour[AVVideoColorPrimariesKey]
         vc.colorTransferFunction = colour[AVVideoTransferFunctionKey]
         vc.colorYCbCrMatrix = colour[AVVideoYCbCrMatrixKey]
-        return StorylineComposition(composition: composition, videoComposition: vc, audioMix: mix, levels: trackLevelsByID)
+        return StorylineComposition(composition: composition, videoComposition: AVVideoComposition(configuration: vc),
+                                    audioMix: mix, levels: trackLevelsByID)
     }
 
     /// A track tagged SDR (BT.709, sRGB, or no transfer at all), not HLG or PQ.
@@ -679,4 +680,27 @@ enum Filler {
         return url
     }
 }
+extension AVVideoComposition {
+    /// The same composition as a new object: a player item given it draws its frame again (the video editor's redraw
+    /// after a grade changes). Every property of the composition is carried over.
+    public func remade() -> AVVideoComposition {
+        var c = AVVideoComposition.Configuration()
+        c.animationTool = animationTool
+        c.colorPrimaries = colorPrimaries
+        c.colorTransferFunction = colorTransferFunction
+        c.colorYCbCrMatrix = colorYCbCrMatrix
+        c.customVideoCompositorClass = customVideoCompositorClass
+        c.frameDuration = frameDuration
+        c.instructions = instructions
+        c.outputBufferDescription = outputBufferDescription
+        c.spatialVideoConfigurations = spatialVideoConfigurations
+        c.perFrameHDRDisplayMetadataPolicy = perFrameHDRDisplayMetadataPolicy
+        c.renderScale = renderScale
+        c.renderSize = renderSize
+        c.sourceSampleDataTrackIDs = sourceSampleDataTrackIDs
+        c.sourceTrackIDForFrameTiming = sourceTrackIDForFrameTiming
+        return AVVideoComposition(configuration: c)
+    }
+}
+
 #endif
