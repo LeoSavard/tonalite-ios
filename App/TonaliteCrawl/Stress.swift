@@ -146,6 +146,9 @@ struct Look {
             || has(type: .menu) || has(type: .menuItem) { return "a menu" }
         if has(id: "ActivityListView") { return "the share sheet" }
         if isSystemPicker { return "a picker of iOS" }
+        // iOS's own page about privacy (the keyboard's Dictate key asks "Enable Dictation?", whose About opens it):
+        // drawn in the app, left by its "close".
+        if bars.contains(where: { $0.hasSuffix("& Privacy") }) { return "a privacy page of iOS" }
         if has(id: "camera.shutter") { return "the camera, photo" }
         if has(id: "camera.record") || has(label: "Close the camera") { return "the camera, video" }
         if has(id: "export.start") { return "Export" }
@@ -433,17 +436,26 @@ final class Monkey {
         return m * 60 + s
     }
 
-    /// iOS's own question over the app (access to Photos): answered yes, as the simulator's other tests expect.
+    /// iOS's own question over the app: access to Photos answered yes, as the simulator's other tests expect; the
+    /// keyboard's "Enable Dictation?" answered Not Now. Never by an About or Learn More, which opens a page of iOS
+    /// over the app instead of answering.
     private func allowSystemAlert() {
         let board = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let alert = board.alerts.firstMatch
         guard alert.exists else { return }
-        for name in ["Allow Full Access", "Allow", "Allow While Using App", "OK", "Continue"] where alert.buttons[name].exists {
+        for name in ["Allow Full Access", "Allow", "Allow While Using App", "OK", "Continue", "Not Now", "Cancel"]
+        where alert.buttons[name].exists {
             note("iOS asks: \(alert.label) → \(name)")
             alert.buttons[name].tap()
             return
         }
-        alert.buttons.allElementsBoundByIndex.last?.tap()
+        let answers = alert.buttons.allElementsBoundByIndex.filter {
+            !$0.label.hasPrefix("About") && !$0.label.localizedCaseInsensitiveContains("learn more")
+        }
+        if let last = answers.last {
+            note("iOS asks: \(alert.label) → \(last.label)")
+            last.tap()
+        }
     }
 
     // MARK: Getting to the place, and back to it
@@ -506,6 +518,8 @@ final class Monkey {
     private func comeBack() -> Bool {
         var from: String?
         for _ in 0..<14 {
+            // A question of iOS's in front (springboard's, not in the app's tree) would take every tap below.
+            allowSystemAlert()
             guard let look = see() else { return false }
             let screen = look.screen
             from = from ?? screen
@@ -549,6 +563,7 @@ final class Monkey {
         case "a menu": ways = ["PopoverDismissRegion", "dismiss popup", "Dismiss context menu"]
         case "the share sheet": ways = ["header.closeButton", "Close"]
         case "a picker of iOS": ways = ["Cancel", "Close", "Done"]
+        case "a privacy page of iOS": ways = ["close", "Close", "Done"]
         case "the camera, photo", "the camera, video": ways = ["camera.close", "Close the camera"]
         case "the photo editor": ways = ["Show the tools and what was on the photo", "Back to Tonalité"]
         default: ways = ["timeline.done", "title.done", "Done", "Close", "Cancel", "OK"]
