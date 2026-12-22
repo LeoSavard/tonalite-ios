@@ -165,3 +165,68 @@ private func phone(yaw: Double, pitch: Double = 0) -> Rotation {
     let one = try Panorama.read(dir)
     #expect(one.version == 1 && one.frames.count == 1 && one.held == nil && one.frames[0].burst == nil)
 }
+
+@Test func aDirectionsFramesAreMergedWrittenAndGivenTheMotionsRotations() throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("direction-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let k = Intrinsics(fieldOfView: 60, width: 320, height: 240)
+    let looking = Rotation.camera(yaw: 0.4, pitch: 0.1)
+    // The phone's motion: turning slowly about the camera's y over the burst, a sample every hundredth of a second.
+    var track = MotionTrack()
+    for i in 0...60 {
+        let t = 100 + Double(i) / 100
+        track.add(MotionTrack.Sample(time: t, rotation: Rotation.turn((0, 0.02 * (t - 100), 0)) * looking, speed: 0.02))
+    }
+    let frames = (0..<4).map { i -> ShotWriter.Frame in
+        let time = 100.1 + Double(i) / 30
+        // The same picture each time (a fifth of a pixel's turn between frames is nothing the merge should see as
+        // movement, but frames without noise leave it no noise to tell that by).
+        var f = TestWorld.frame(name: "main", rotation: looking, camera: k, width: 320, height: 240, time: time)
+        f.camera.exposureSeconds = 1.0 / 100
+        f.camera.lensPosition = 0.7
+        return f
+    }
+    let one = try PanoramaCapture.write([frames[0]], index: 1, lens: "main", orientation: 6, looking: looking, track: track,
+                                        target: 3, fieldOfView: 60, folder: dir, date: Date())
+    #expect(one.frame.merged == nil && one.frame.burst == nil && one.frame.target == 3)
+    #expect(one.frame.lensPosition == 0.7)
+    #expect(one.thumbnail.rgb.count == one.thumbnail.width * one.thumbnail.height * 3)
+    let single = try MosaicDNG.read(dir.appendingPathComponent(one.frame.file))
+    #expect(single.white == 4095)
+
+    let four = try PanoramaCapture.write(frames, index: 2, lens: "main", orientation: 6, looking: looking, track: track,
+                                         fieldOfView: 60, keep: true, folder: dir, date: Date())
+    #expect(four.frame.file == "002-main.dng")
+    #expect(four.frame.merged?.frames == 4)
+    #expect((four.frame.merged?.effective ?? 0) > 2.5, "\(four.frame.merged?.effective ?? 0) frames' light")
+    #expect(four.frame.burst?.count == 4)
+    #expect(four.frame.burst?.compactMap(\.file) == (1...4).map { Panorama.fileName(2, lens: "main", burst: $0) })
+    // The merge holds sixteen times the sensor's levels; the frames kept are the sensor's own.
+    #expect(try MosaicDNG.read(dir.appendingPathComponent(four.frame.file)).white == 4095 * 16)
+    #expect(try MosaicDNG.read(dir.appendingPathComponent("002-main-b03.dng")).white == 4095)
+    // Each frame's rotation is the motion's at the middle of its exposure; the direction's, its reference frame's.
+    let reference = four.frame.merged!.reference
+    for (i, b) in four.frame.burst!.enumerated() {
+        let middle = track.rotation(at: frames[i].camera.time + 0.005)!
+        #expect((b.rotation! * middle.transposed).angle < 1e-9)
+        #expect(abs((b.angularSpeed ?? 0) - 0.02) < 1e-9)
+        if i == reference { #expect((four.frame.rotation * middle.transposed).angle < 1e-9) }
+    }
+    // The blur the gyroscope measured: 0.02 rad/s over a hundredth of a second through the lens.
+    #expect(abs((four.frame.blurPixels ?? 0) - 0.02 * 0.01 * k.focal) < 1e-6)
+    // Without the motion, the frame is where the shutter found the camera.
+    let blind = try PanoramaCapture.write([frames[0]], index: 3, lens: "main", orientation: 6, looking: looking, track: nil,
+                                          fieldOfView: 60, folder: dir, date: Date())
+    #expect(blind.frame.rotation == looking && blind.frame.blurPixels == nil)
+
+    // A frame of the survey: its exposure, where it looked and how bright the scene read.
+    let s = try #require(PanoramaCapture.sample(frames[0], looking: looking))
+    #expect(abs(s.yaw - 0.4) < 1e-9 && abs(s.pitch - 0.1) < 1e-9 && s.exposureSeconds == 0.01 && s.lensPosition == 0.7)
+    #expect(s.highlight > 0.3 && s.highlight < 0.9 && s.clipped == 0, "highlight \(s.highlight), clipped \(s.clipped)")
+
+    // The shutter's steadiness: a pixel of blur, between what a hand can hold and the guide's own.
+    #expect(PanoramaCapture.steady(seconds: 1.0 / 30, focal: 3000) == 0.02)
+    #expect(abs(PanoramaCapture.steady(seconds: 1.0 / 120, focal: 3000) - 0.04) < 1e-9)
+    #expect(PanoramaCapture.steady(seconds: 1.0 / 1000, focal: 3000) == 0.06)
+}

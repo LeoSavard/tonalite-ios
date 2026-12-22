@@ -74,6 +74,7 @@ under its wildcard below. TonaliteCommit and TonaliteBuiltBy say which build thi
 	<array>
 		<string>$(PRODUCT_BUNDLE_IDENTIFIER).develop.*</string>
 		<string>$(PRODUCT_BUNDLE_IDENTIFIER).send.*</string>
+		<string>$(PRODUCT_BUNDLE_IDENTIFIER).merge.*</string>
 	</array>
 	<key>CFBundleURLTypes</key>
 	<array>
