@@ -161,6 +161,7 @@ public struct VersionTree<Document: HistoryDocument>: Codable, Sendable, Equatab
         self.head = nodes.contains { $0.id == head } ? head : nodes.last!.id
     }
 
+    @discardableResult
     public mutating func commit(
         _ recipe: Document, base: String, checkpoint: Bool, session: String?, now: Date = Date()
     ) -> Outcome {

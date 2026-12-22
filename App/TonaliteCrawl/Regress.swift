@@ -198,7 +198,6 @@ final class Regress: XCTestCase {
     @MainActor
     func testThePictureSideways() throws {
         let s = try StandIn(self, "regress-sideways")
-        let app = s.app
         XCTAssertTrue(s.openTimeline(), "the stand-in timeline didn't open")
         XCUIDevice.shared.orientation = .landscapeLeft
         defer { XCUIDevice.shared.orientation = .portrait }

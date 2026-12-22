@@ -57,7 +57,6 @@ final class VideoModel {
 
     init(project: Project) {
         self.project = project
-        let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         clock = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 30), queue: .main) { [weak self] t in
             MainActor.assumeIsolated {
                 guard let self else { return }
@@ -817,9 +816,8 @@ final class VideoModel {
             return
         }
         lastRedraw = now
-        guard let item = player.currentItem, let composition = item.videoComposition?.mutableCopy() as? AVMutableVideoComposition
-        else { return }
-        item.videoComposition = composition
+        guard let item = player.currentItem, let composition = item.videoComposition else { return }
+        item.videoComposition = composition.remade()
     }
 
     /// The chosen overlay, where it is a title: its index.
@@ -1454,9 +1452,9 @@ struct TimingRow: View {
         }
     }
 
-    private func fade(_ name: String, value: Double, icon: String, set: @escaping (Double) -> Void) -> some View {
+    private func fade(_ name: String, value: Double, icon: String, set: @escaping @MainActor @Sendable (Double) -> Void) -> some View {
         Menu {
-            Picker("Fade \(name.lowercased())", selection: Binding(get: { value }, set: set)) {
+            Picker("Fade \(name.lowercased())", selection: Binding(get: { value }, set: { set($0) })) {
                 ForEach(Project.fadeChoices, id: \.self) { Text($0 == 0 ? "None" : Self.seconds($0)).tag($0) }
             }
         } label: {

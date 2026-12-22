@@ -406,7 +406,7 @@ final class Crawler {
                     return problem(at, "edit", "the merge did not open in the editor")
                 }
                 let histogram = app.descendants(matching: .any)["histogram"]
-                if !(histogram.waitForExistence(timeout: 30) && waitUntil(30, { (histogram.value as? String) != "Nothing counted yet" })) {
+                if !(histogramCounted(histogram)) {
                     problem("A \(what) in the editor", "open", app.staticTexts["Can’t open this photo"].exists
                             ? "Can’t open this photo" : "no picture within 30 s")
                 }
@@ -446,6 +446,7 @@ final class Crawler {
             let row = app.scrollViews.containing(.button, identifier: "photo.shutterSpeed.30 s").firstMatch
             // Its middle well within the row: of a value half out of it, a sliver is hittable and the tap lands
             // beside it.
+            @MainActor
             func within() -> Bool {
                 let (f, r) = (long.frame, row.frame)
                 return long.isHittable && f.midX > r.minX + 20 && f.midX < r.maxX - 20
@@ -519,7 +520,7 @@ final class Crawler {
                 return problem("Camera, photo", "edit", "the shot did not open in the editor")
             }
             let histogram = app.descendants(matching: .any)["histogram"]
-            if !(histogram.waitForExistence(timeout: 30) && waitUntil(30, { (histogram.value as? String) != "Nothing counted yet" })) {
+            if !(histogramCounted(histogram)) {
                 problem("A shot in the editor", "open", app.staticTexts["Can’t open this photo"].exists
                         ? "Can’t open this photo" : "no picture within 30 s")
             }
@@ -562,7 +563,7 @@ final class Crawler {
                 return problem("Camera, panorama", "edit", "the merge did not open in the editor")
             }
             let histogram = app.descendants(matching: .any)["histogram"]
-            if !(histogram.waitForExistence(timeout: 30) && waitUntil(30, { (histogram.value as? String) != "Nothing counted yet" })) {
+            if !(histogramCounted(histogram)) {
                 problem("A panorama in the editor", "open", app.staticTexts["Can’t open this photo"].exists
                         ? "Can’t open this photo" : "no picture within 30 s")
             }
@@ -680,7 +681,7 @@ final class Crawler {
         launch(["-TonaliteOpenFile", photo])
         let histogram = app.descendants(matching: .any)["histogram"]
         var first: Double?
-        if histogram.waitForExistence(timeout: 30), waitUntil(30, { (histogram.value as? String) != "Nothing counted yet" }) {
+        if histogramCounted(histogram) {
             first = Date().timeIntervalSince(started)
         } else if app.staticTexts["Can’t open this photo"].exists {
             problem(name, "open", "Can’t open this photo")
@@ -1060,6 +1061,16 @@ final class Crawler {
     private func dismissAlerts() {
         for alert in app.alerts.allElementsBoundByIndex { alert.buttons.allElementsBoundByIndex.last?.tap() }
         if app.sheets.count > 0 { app.sheets.firstMatch.buttons.allElementsBoundByIndex.last?.tap() }
+    }
+
+    /// The editor's picture counted in its histogram, within 30 s: the histogram shown first where it is hidden. The
+    /// editor keeps it shown or hidden from one launch to the next (EditorModel's `showHistogram`), so a simulator
+    /// another test left it hidden on (Stress's taps) would otherwise read as a photo that never opened.
+    private func histogramCounted(_ histogram: XCUIElement) -> Bool {
+        let button = app.buttons["Histogram"]
+        guard waitUntil(30, { histogram.exists || button.exists }) else { return false }
+        if !histogram.exists, !button.isSelected, button.isHittable { button.tap() }
+        return histogram.waitForExistence(timeout: 30) && waitUntil(30, { (histogram.value as? String) != "Nothing counted yet" })
     }
 
     private func waitUntil(_ seconds: Double, _ condition: () -> Bool) -> Bool {

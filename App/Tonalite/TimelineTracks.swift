@@ -91,7 +91,7 @@ struct TimelineTracks: View {
     static let strip: CGFloat = 24
     static let gap: CGFloat = 6
     static let ruler: CGFloat = 18
-    static let bracket: CGFloat = 16
+    nonisolated static let bracket: CGFloat = 16
     /// The rows in view: two and a part of a third (the owner's words).
     static let height: CGFloat = ruler + gap + 2.3 * (lane + gap)
 
@@ -237,7 +237,6 @@ struct TimelineTracks: View {
             case .trailing: scrubBy(Double(width / 2 / pps))
             case .top: rows = max(0, rows - Self.lane)
             case .bottom: rows = min(maxRows, rows + Self.lane)
-            default: break
             }
         }
     }
@@ -444,6 +443,7 @@ struct TimelineTracks: View {
         let steps: [Double] = [1.0 / 30, 0.1, 0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600]
         let step = steps.first { $0 * Double(pps) >= 56 } ?? 600
         let count = min(Int(Double(width / pps) / step) + 1, 4000)
+        let scale = pps  // read here: the guide's closure runs off the main actor
         return ZStack(alignment: .topLeading) {
             ForEach(0..<count, id: \.self) { n in
                 let t = Double(n) * step
@@ -451,7 +451,7 @@ struct TimelineTracks: View {
                     Rectangle().fill(Color.line).frame(width: 1, height: Self.ruler - 4)
                     Text(Self.mark(t)).font(.system(size: 10).monospacedDigit()).foregroundStyle(Color.muted)
                 }
-                .alignmentGuide(.leading) { _ in -CGFloat(t) * pps }
+                .alignmentGuide(.leading) { _ in -CGFloat(t) * scale }
             }
         }
         .frame(width: width, height: Self.ruler, alignment: .topLeading)

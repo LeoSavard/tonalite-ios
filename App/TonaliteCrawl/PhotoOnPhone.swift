@@ -22,6 +22,7 @@ final class PhotoOnPhone: XCTestCase {
 
     /// The camera's permission, if iOS asks: only an alert about the camera or the microphone is answered (Allow);
     /// any other is printed and left for the owner.
+    @MainActor
     private func allowIfAsked() {
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let alert = springboard.alerts.firstMatch
@@ -34,6 +35,7 @@ final class PhotoOnPhone: XCTestCase {
         if allow.exists { allow.tap() }
     }
 
+    @MainActor
     private func keep(_ name: String) {
         let a = XCTAttachment(screenshot: app.screenshot())
         a.name = name
@@ -42,11 +44,13 @@ final class PhotoOnPhone: XCTestCase {
     }
 
     /// What the screen says, printed for the log.
+    @MainActor
     private func say(_ name: String) {
         let texts = app.staticTexts.allElementsBoundByIndex.map { $0.label }.filter { !$0.isEmpty }
         print("PHOTO \(name): " + texts.joined(separator: " | "))
     }
 
+    @MainActor
     private func shot(_ name: String, three: Bool, depth: Bool) {
         app = XCUIApplication()
         app.launchArguments = ["-camera.mode", "photo", "-photo.threeCameras", three ? "YES" : "NO", "-photo.depth", depth ? "YES" : "NO"]
@@ -80,6 +84,7 @@ final class PhotoOnPhone: XCTestCase {
     }
 
     /// Opens photo mode with one camera and no depth; true once its shutter is ready.
+    @MainActor
     private func openOneCamera(_ name: String) -> Bool {
         app = XCUIApplication()
         app.launchArguments = ["-camera.mode", "photo", "-photo.threeCameras", "NO", "-photo.depth", "NO"]
@@ -98,6 +103,7 @@ final class PhotoOnPhone: XCTestCase {
         return true
     }
 
+    @MainActor
     private func choose(_ menu: String, _ value: String) {
         app.buttons[menu].tap()
         let v = app.buttons["\(menu).\(value)"]
@@ -107,6 +113,7 @@ final class PhotoOnPhone: XCTestCase {
 
     /// Long exposures (docs/PHOTO-MODE.md, "Long exposures"): 2 s to the end; 8 s stopped after 2.5 s; and a short
     /// exposure by hand, 1/250 at ISO 400.
+    @MainActor
     func testLongExposures() {
         guard openOneCamera("long exposures") else { return }
         say("long exposures, open")
@@ -154,6 +161,7 @@ final class PhotoOnPhone: XCTestCase {
 
     /// Panoramas (docs/PANORAMA.md) with each lens: two frames where the phone lies (Auto off, the exposure held),
     /// Done, the merge; then a shot of three cameras merged. The folders stay in Documents/Shots, read on the Mac.
+    @MainActor
     func testPanoramasAndMerges() {
         for lens in ["ultraWide", "main", "telephoto"] {
             let name = "panorama, \(lens)"
@@ -210,6 +218,7 @@ final class PhotoOnPhone: XCTestCase {
     }
 
     /// Merge, waited for, its time printed.
+    @MainActor
     private func merge(_ name: String) {
         let button = app.buttons["photo.merge"]
         guard button.waitForExistence(timeout: 10) else { return XCTFail("\(name): no Merge") }
@@ -234,6 +243,7 @@ final class PhotoOnPhone: XCTestCase {
         XCTAssertTrue(merged && last.label == "Open the merged photo", "\(name): no merge")
     }
 
+    @MainActor
     func testThreeShots() {
         shot("main, depth", three: false, depth: true)
         shot("three cameras, depth", three: true, depth: true)

@@ -385,7 +385,7 @@ final class PhotoModel {
         -> @Sendable (Double, Int, Int, Int, Data) -> Void {
         { [weak model] share, frames, w, h, rgb in
             let image = picture(width: w, height: h, rgb: rgb).map { UIImage(cgImage: $0, scale: 1, orientation: turn) }
-            nonisolated(unsafe) let shown = image
+            let shown = image
             Task { @MainActor in
                 guard let model, model.state == .exposing else { return }
                 (model.exposingShare, model.exposingFrames) = (share, frames)

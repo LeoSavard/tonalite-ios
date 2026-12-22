@@ -14,7 +14,7 @@ import VideoToolbox
 
 public struct StorylineComposition {
     public let composition: AVMutableComposition
-    public let videoComposition: AVMutableVideoComposition
+    public let videoComposition: AVVideoComposition
     /// Each clip's sound at its level; nil where every clip is as recorded.
     public let audioMix: AVMutableAudioMix?
     /// Each sound track's stretches and their levels, as the mix was made from them (for the tests).
@@ -247,7 +247,7 @@ public struct StorylineComposition {
             mix = AVMutableAudioMix()
             mix?.inputParameters = inputs
         }
-        let vc = AVMutableVideoComposition()
+        var vc = AVVideoComposition.Configuration()
         vc.customVideoCompositorClass = GradeCompositor.self
         vc.instructions = instructions
         vc.frameDuration = CMTime(value: CMTimeValue(project.fpsDen), timescale: CMTimeScale(project.fpsNum))
@@ -263,7 +263,8 @@ public struct StorylineComposition {
         vc.colorPrimaries = colour[AVVideoColorPrimariesKey]
         vc.colorTransferFunction = colour[AVVideoTransferFunctionKey]
         vc.colorYCbCrMatrix = colour[AVVideoYCbCrMatrixKey]
-        return StorylineComposition(composition: composition, videoComposition: vc, audioMix: mix, levels: trackLevelsByID)
+        return StorylineComposition(composition: composition, videoComposition: AVVideoComposition(configuration: vc),
+                                    audioMix: mix, levels: trackLevelsByID)
     }
 
     /// A track tagged SDR (BT.709, sRGB, or no transfer at all), not HLG or PQ.
@@ -496,15 +497,15 @@ public struct StorylineComposition {
         guard writer.startWriting() else { throw writer.error ?? Failure.write("the export could not start writing its movie") }
         writer.startSession(atSourceTime: .zero)
         let duration = try await composition.load(.duration).seconds
-        let pump = Pump()
+        let pump = Pump(reader: reader, writer: writer)
         try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, Error>) in
             pump.finish = { error in
                 if let error { done.resume(throwing: error) } else { done.resume() }
             }
-            pump.run(videoIn, videoOut, reader: reader, writer: writer) { seconds in
+            pump.run(videoIn, videoOut) { seconds in
                 if duration > 0 { progress(min(seconds / duration, 1)) }
             }
-            if let audioIn, let audioOut { pump.run(audioIn, audioOut, reader: reader, writer: writer) { _ in } }
+            if let audioIn, let audioOut { pump.run(audioIn, audioOut) { _ in } }
         }
         if reader.status == .failed { throw reader.error ?? Failure.write("the export stopped reading the timeline") }
         await writer.finishWriting()
@@ -514,19 +515,38 @@ public struct StorylineComposition {
 
     /// Moves each output's samples to its input as the writer asks for them; `finish` is called once, when every
     /// pump has ended (the first error wins).
+    ///
+    /// Unchecked Sendable: `running`, `failed` and `finish` are behind `lock`; the reader, the writer and every lane's
+    /// input and output (none of them Sendable) are touched only on `queue`, one serial queue for all the lanes, once
+    /// `run` has handed them over. The export reads the reader and the writer again only after `finish`, which the
+    /// last lane calls from that queue as its final act (the continuation orders the two).
     private final class Pump: @unchecked Sendable {
         var finish: ((Error?) -> Void)?
         private var running = 0
         private var failed: Error?
         private let lock = NSLock()
         private let queue = DispatchQueue(label: "storyline.export")
+        private let reader: AVAssetReader
+        private let writer: AVAssetWriter
 
-        func run(_ input: AVAssetWriterInput, _ output: AVAssetReaderOutput, reader: AVAssetReader, writer: AVAssetWriter,
-                 progress: @escaping @Sendable (Double) -> Void) {
+        init(reader: AVAssetReader, writer: AVAssetWriter) {
+            self.reader = reader
+            self.writer = writer
+        }
+
+        /// An output and the input it feeds: used on the pump's queue alone once handed to `run`.
+        private struct Lane: @unchecked Sendable {
+            let input: AVAssetWriterInput
+            let output: AVAssetReaderOutput
+        }
+
+        func run(_ input: AVAssetWriterInput, _ output: AVAssetReaderOutput, progress: @escaping @Sendable (Double) -> Void) {
             lock.lock()
             running += 1
             lock.unlock()
+            let lane = Lane(input: input, output: output)
             input.requestMediaDataWhenReady(on: queue) { [self] in
+                let (input, output) = (lane.input, lane.output)
                 while input.isReadyForMoreMediaData {
                     if let sample = output.copyNextSampleBuffer() {
                         if !input.append(sample) {
@@ -660,4 +680,27 @@ enum Filler {
         return url
     }
 }
+extension AVVideoComposition {
+    /// The same composition as a new object: a player item given it draws its frame again (the video editor's redraw
+    /// after a grade changes). Every property of the composition is carried over.
+    public func remade() -> AVVideoComposition {
+        var c = AVVideoComposition.Configuration()
+        c.animationTool = animationTool
+        c.colorPrimaries = colorPrimaries
+        c.colorTransferFunction = colorTransferFunction
+        c.colorYCbCrMatrix = colorYCbCrMatrix
+        c.customVideoCompositorClass = customVideoCompositorClass
+        c.frameDuration = frameDuration
+        c.instructions = instructions
+        c.outputBufferDescription = outputBufferDescription
+        c.spatialVideoConfigurations = spatialVideoConfigurations
+        c.perFrameHDRDisplayMetadataPolicy = perFrameHDRDisplayMetadataPolicy
+        c.renderScale = renderScale
+        c.renderSize = renderSize
+        c.sourceSampleDataTrackIDs = sourceSampleDataTrackIDs
+        c.sourceTrackIDForFrameTiming = sourceTrackIDForFrameTiming
+        return AVVideoComposition(configuration: c)
+    }
+}
+
 #endif

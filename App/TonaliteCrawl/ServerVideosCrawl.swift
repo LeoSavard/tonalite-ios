@@ -10,6 +10,7 @@
 import XCTest
 
 final class ServerVideosCrawl: XCTestCase {
+    @MainActor
     private func keep(_ app: XCUIApplication, _ name: String) {
         let a = XCTAttachment(screenshot: app.screenshot())
         a.name = name

@@ -185,7 +185,7 @@ struct MasksPanel: View {
                         Caption(text: "No subject, sky, skin, hair or clothes found in this photo.")
                     }
                     ForEach(credits, id: \.model) { c in
-                        (Text(c.model).foregroundStyle(Color.fg) + Text(": \(c.masks)").foregroundStyle(Color.fg2))
+                        Text("\(Text(c.model).foregroundStyle(Color.fg))\(Text(": \(c.masks)").foregroundStyle(Color.fg2))")
                             .font(.footnote)
                     }
                 }
@@ -360,31 +360,34 @@ struct MasksPanel: View {
 
         /// Change the layer's edge (the web's `setEdge`): an edge of no width is none; moving any control first gives
         /// it a width.
-        private func setEdge(_ change: @escaping (inout MaskEdge, Double) -> Void) -> (Double) -> Void {
-            { v in
+        /// The binding's setter is a closure written here, not a function value passed in: a function value given to
+        /// `Binding(set:)` is converted to its `@isolated(any) @Sendable` type, a race Swift 6 warns of (and the
+        /// conversion of a main-actor one crashes Swift 6.3's optimiser).
+        private func setEdge(_ value: Double, _ change: @escaping @Sendable (inout MaskEdge, Double) -> Void) -> Binding<Double> {
+            Binding(get: { value }, set: { [model, i] v in
                 model.setMask(i) {
                     var next = $0.edge ?? MaskEdge(width: 0, feather: 100, shift: 0)
                     if next.width == 0 { next.width = 20 }
                     change(&next, v)
                     $0.edge = next.width > 0 ? next : nil
                 }
-            }
+            })
         }
 
         @ViewBuilder private var edge: some View {
             SectionLabel(text: "Edge")
             ToneSlider(
                 label: "Edge width", accessibilityName: "Mask edge width",
-                value: Binding(get: { layer.edge?.width ?? 0 }, set: setEdge { $0.width = $1 }),
+                value: setEdge(layer.edge?.width ?? 0) { $0.width = $1 },
                 range: 0...100, defaultValue: 0, format: { "\(Int($0.rounded()))" }, onCommit: model.commit)
             if let e = layer.edge {
                 ToneSlider(
                     label: "Feather", accessibilityName: "Mask edge feather",
-                    value: Binding(get: { e.feather }, set: setEdge { $0.feather = $1 }),
+                    value: setEdge(e.feather) { $0.feather = $1 },
                     range: 0...100, defaultValue: 100, format: { "\(Int($0.rounded())) %" }, onCommit: model.commit)
                 ToneSlider(
                     label: "Shift", accessibilityName: "Mask edge shift",
-                    value: Binding(get: { e.shift }, set: setEdge { $0.shift = $1 }),
+                    value: setEdge(e.shift) { $0.shift = $1 },
                     range: -100...100, bipolar: true,
                     format: { v in
                         let n = Int(abs(v).rounded())
@@ -400,19 +403,19 @@ struct MasksPanel: View {
         /// Feather. No band is the map as it is, nearness all through.
         @ViewBuilder private var distance: some View {
             let r = layer.range ?? MaskRange(from: 0, to: 100, feather: 0)
-            let set = { (change: @escaping (inout MaskRange, Double) -> Void) in
-                { (v: Double) in model.setMask(i) { var next = $0.range ?? r; change(&next, v); $0.range = next } }
+            let set = { (value: Double, change: @escaping @Sendable (inout MaskRange, Double) -> Void) -> Binding<Double> in
+                Binding(get: { value }, set: { [model, i] v in model.setMask(i) { var next = $0.range ?? r; change(&next, v); $0.range = next } })
             }
             SectionLabel(text: "Distance")
             Caption(text: "0 is the farthest part of the photo, 100 the nearest. Show the mask to see the band.")
             ToneSlider(
-                label: "Near edge", accessibilityName: "Depth near edge", value: Binding(get: { r.to }, set: set { $0.to = $1 }),
+                label: "Near edge", accessibilityName: "Depth near edge", value: set(r.to) { $0.to = $1 },
                 range: 0...100, defaultValue: 100, format: { "\(Int($0.rounded()))" }, onCommit: model.commit)
             ToneSlider(
-                label: "Far edge", accessibilityName: "Depth far edge", value: Binding(get: { r.from }, set: set { $0.from = $1 }),
+                label: "Far edge", accessibilityName: "Depth far edge", value: set(r.from) { $0.from = $1 },
                 range: 0...100, defaultValue: 50, format: { "\(Int($0.rounded()))" }, onCommit: model.commit)
             ToneSlider(
-                label: "Feather", accessibilityName: "Depth feather", value: Binding(get: { r.feather }, set: set { $0.feather = $1 }),
+                label: "Feather", accessibilityName: "Depth feather", value: set(r.feather) { $0.feather = $1 },
                 range: 0...50, defaultValue: 15, format: { "\(Int($0.rounded()))" }, onCommit: model.commit)
         }
 
@@ -452,25 +455,25 @@ struct MasksPanel: View {
             LinearGradient(colors: MasksPanel.hueTrack, startPoint: .leading, endPoint: .trailing)
                 .frame(height: 8).clipShape(Capsule()).accessibilityHidden(true)
                 .padding(.bottom, 4)
-            let set = { (change: @escaping (inout ColorRange, Double) -> Void) in
-                { (v: Double) in model.setMask(i) { var r = $0.color ?? ColorRange(); change(&r, v); $0.color = r } }
+            let set = { (value: Double, change: @escaping @Sendable (inout ColorRange, Double) -> Void) -> Binding<Double> in
+                Binding(get: { value }, set: { [model, i] v in model.setMask(i) { var r = $0.color ?? ColorRange(); change(&r, v); $0.color = r } })
             }
             ToneSlider(
-                label: "Hue", accessibilityName: "Range hue", value: Binding(get: { c.hue }, set: set { $0.hue = $1 }),
+                label: "Hue", accessibilityName: "Range hue", value: set(c.hue) { $0.hue = $1 },
                 range: 0...360, defaultValue: 55, format: { "\(Int($0.rounded()))°" }, onCommit: model.commit)
             ToneSlider(
-                label: "Width", accessibilityName: "Range width", value: Binding(get: { c.width }, set: set { $0.width = $1 }),
+                label: "Width", accessibilityName: "Range width", value: set(c.width) { $0.width = $1 },
                 range: 5...180, defaultValue: 40, format: { "\(Int($0.rounded()))°" }, onCommit: model.commit)
             ToneSlider(
                 label: "Saturation from", accessibilityName: "Range saturation from",
-                value: Binding(get: { c.saturation.first ?? 8 }, set: set { $0.saturation = [$1, $0.saturation.count > 1 ? $0.saturation[1] : 60] }),
+                value: set(c.saturation.first ?? 8) { $0.saturation = [$1, $0.saturation.count > 1 ? $0.saturation[1] : 60] },
                 range: 0...100, defaultValue: 8, format: { "\(Int($0.rounded()))" }, onCommit: model.commit)
             ToneSlider(
                 label: "to", accessibilityName: "Range saturation to",
-                value: Binding(get: { c.saturation.count > 1 ? c.saturation[1] : 60 }, set: set { $0.saturation = [$0.saturation.first ?? 8, $1] }),
+                value: set(c.saturation.count > 1 ? c.saturation[1] : 60) { $0.saturation = [$0.saturation.first ?? 8, $1] },
                 range: 0...100, defaultValue: 60, format: { "\(Int($0.rounded()))" }, onCommit: model.commit)
             ToneSlider(
-                label: "Softness", accessibilityName: "Range softness", value: Binding(get: { c.feather }, set: set { $0.feather = $1 }),
+                label: "Softness", accessibilityName: "Range softness", value: set(c.feather) { $0.feather = $1 },
                 range: 1...40, defaultValue: 10, format: { "\(Int($0.rounded()))" }, onCommit: model.commit)
             // The web's "Where: Anywhere / On skin", as one chip: tapped again it is Anywhere (the phone's rule).
             if model.modelMaskNames.contains("skin") {
@@ -490,11 +493,11 @@ struct MasksPanel: View {
             SectionLabel(text: "Uniformity")
             ToneSlider(
                 label: "Hue", accessibilityName: "Uniformity hue",
-                value: Binding(get: { c.uniformityHue }, set: set { $0.uniformityHue = $1 }),
+                value: set(c.uniformityHue) { $0.uniformityHue = $1 },
                 range: 0...100, format: { "\(Int($0.rounded()))" }, onCommit: model.commit)
             ToneSlider(
                 label: "Saturation", accessibilityName: "Uniformity saturation",
-                value: Binding(get: { c.uniformitySaturation }, set: set { $0.uniformitySaturation = $1 }),
+                value: set(c.uniformitySaturation) { $0.uniformitySaturation = $1 },
                 range: 0...100, format: { "\(Int($0.rounded()))" }, onCommit: model.commit)
             Caption(text: "Uniformity pulls the hue and saturation of what the range selects toward its centre, evening out blotches and redness while keeping lightness.")
                 .padding(.top, 4)

@@ -22,6 +22,7 @@ final class SteadyOnPhone: XCTestCase {
         continueAfterFailure = true
     }
 
+    @MainActor
     private func keep(_ app: XCUIApplication, _ name: String) {
         let a = XCTAttachment(screenshot: app.screenshot())
         a.name = name
@@ -31,6 +32,7 @@ final class SteadyOnPhone: XCTestCase {
 
     /// The first clip played by its Play button, as a person does, and left while the player's controls hide (the
     /// owner's report, 2026-12-16: the playback stops when they do). The player's diary says whether it went on.
+    @MainActor
     func testPlayingByTheButton() throws {
         guard ProcessInfo.processInfo.environment["TONALITE_PHONE_STEADY"] == "play" else { throw XCTSkip("not asked (play)") }
         let app = XCUIApplication()
@@ -61,6 +63,7 @@ final class SteadyOnPhone: XCTestCase {
         print("STEADY 10 s after Play")
     }
 
+    @MainActor
     func testPlayingTheFirstClip() throws {
         guard ProcessInfo.processInfo.environment["TONALITE_PHONE_STEADY"] == "play" else { throw XCTSkip("not asked (play)") }
         let app = XCUIApplication()
@@ -90,6 +93,7 @@ final class SteadyOnPhone: XCTestCase {
         keep(app, "after half a minute")
     }
 
+    @MainActor
     func testSteadyingTheFirstClip() throws {
         guard ProcessInfo.processInfo.environment["TONALITE_PHONE_STEADY"] != "play" else { throw XCTSkip("playing asked, not steadying") }
         let app = XCUIApplication()

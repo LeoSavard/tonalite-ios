@@ -5,8 +5,9 @@
 // Image) and Library (PhotoKit) need Apple platforms; on Linux their sources compile to nothing (docs/CI.md).
 // The camera's libraries (MetalKernels, RawIngest, Video, Capture, take-develop) came from Tonalité NLE's NLEKit with
 // their history (docs/ONE-APP.md). Their kernels are Tonalité's WGSL translated by naga (tonality-editor's
-// `tonality-capture-msl`, run by dev/sync-kernels): Swift never writes their pixel operations. They build in the Swift 5 language
-// mode until they are moved to Swift 6, one by one.
+// `tonality-capture-msl`, run by dev/sync-kernels): Swift never writes their pixel operations. MetalKernels, RawIngest and
+// Video build in Swift 6; Capture and take-develop still in the Swift 5 language mode until they are moved too (Capture's
+// recorder and camera screen have some 160 places strict concurrency checking flags).
 
 import PackageDescription
 
@@ -80,11 +81,11 @@ let package = Package(
         .executableTarget(name: "raw-unpack", dependencies: ["RawDecode", "ColorScience"], swiftSettings: optimised),
         // Tonalité's WGSL on Metal: the kernels, compiled once each when first used and dispatched by name. Copied as
         // they are: SwiftPM would otherwise build them into one library, where every translation's helpers collide.
-        .target(name: "MetalKernels", resources: [.copy("Kernels")], swiftSettings: swift5),
+        .target(name: "MetalKernels", resources: [.copy("Kernels")]),
         // Tonalité's RAW ingest for one sensor frame ('btp2' or sensels) to HLG planes.
-        .target(name: "RawIngest", dependencies: ["MetalKernels", "RawDecode"], swiftSettings: swift5),
+        .target(name: "RawIngest", dependencies: ["MetalKernels", "RawDecode"]),
         // HLG frames, movies, and what a screen shows of them.
-        .target(name: "Video", dependencies: ["MetalKernels"], swiftSettings: swift5),
+        .target(name: "Video", dependencies: ["MetalKernels"]),
         // The capture module: the sensor's mosaic recorded during a take, and developed later.
         .target(name: "Capture", dependencies: ["MetalKernels", "RawIngest", "Video", "Still"], swiftSettings: swift5),
         // The develop as a Mac command (a take, or 'btp2' frames, to a movie).
@@ -108,7 +109,7 @@ let package = Package(
         // The timeline's model under random changes, its history and its server form with it (docs/TESTING.md).
         .testTarget(name: "FuzzTests", dependencies: ["TimelineFuzz", "Cut", "History", "Server"]),
         // The take develop's kernels on this machine's GPU, on drawn mosaics (optimised: one is the whole sensor).
-        .testTarget(name: "RawIngestTests", dependencies: ["RawIngest", "MetalKernels", "Capture", "Video"], swiftSettings: swift5 + optimised),
+        .testTarget(name: "RawIngestTests", dependencies: ["RawIngest", "MetalKernels", "Capture", "Video"], swiftSettings: optimised),
         .testTarget(name: "RenderTests", dependencies: ["Render", "Decode", "PhotoMerge", "Stitch", "MultiFrame", "Export", "Develop", "Masks", "Evidence", "ColorScience", "Cut", "TimelineFuzz", "RawIngest", "MetalKernels", "RawDecode", "Still", "Server"]),
     ],
     swiftLanguageModes: [.v6]
