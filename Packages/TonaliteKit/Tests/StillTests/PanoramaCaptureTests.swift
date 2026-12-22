@@ -230,3 +230,83 @@ private func phone(yaw: Double, pitch: Double = 0) -> Rotation {
     #expect(abs(PanoramaCapture.steady(seconds: 1.0 / 120, focal: 3000) - 0.04) < 1e-9)
     #expect(PanoramaCapture.steady(seconds: 1.0 / 1000, focal: 3000) == 0.06)
 }
+
+// MARK: The contract (docs/PEER.md, "The rule"): what a server reads of a panorama's package
+
+private let contract = URL(fileURLWithPath: #filePath)
+    .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("contract/phone", isDirectory: true)
+
+/// A panorama's record with everything version 2 writes, its numbers written out (none worked out by a sine, which
+/// may differ in its last digit from one machine to the next): two directions, the first a burst kept and merged.
+private func everyField() -> Panorama {
+    // The phone upright, its camera looking along the world's x (the sensor's rows run down); then turned a quarter
+    // to the left, looking along y.
+    let ahead = Rotation([0, 0, -1, 0, 1, 0, 1, 0, 0]), left = Rotation([0, 0, -1, -1, 0, 0, 0, 1, 0])
+    var p = Panorama(taken: "2026-12-22T10:00:00Z", lens: "main", exposureHeld: true)
+    p.device = "iPhone18,1"
+    p.notes = ["the frames' rotations from the phone's motion (Core Motion) at the middle of each exposure, refined by the merge"]
+    var held = Panorama.Held(from: "survey")
+    (held.exposureSeconds, held.iso, held.lensPosition, held.whiteBalanceGains) = (0.004, 50, 0.7, [2.25, 1, 1.5])
+    p.held = held
+    var motion = Panorama.Motion()
+    (motion.samples, motion.rate) = (1200, 100)
+    p.motion = motion
+    p.survey = PanoramaSurvey.Plan(exposureSeconds: 0.004, iso: 50, lensPosition: 0.7, burst: 3, overlap: 0.35,
+                                   extent: PanoramaGuide.Extent(yaw: 0.5, halfAcross: 1.25, low: -0.5, high: 0.75),
+                                   sceneStops: 9.5, blurPixels: 0.25, parallaxPixels: 12, notes: ["near and far things: one focus cannot hold both sharp"])
+    var guide = Panorama.Guide(PanoramaGuide(across: 0.875, up: 1.125, start: .init(yaw: 0, pitch: 0), overlap: 0.35))
+    (guide.across, guide.up) = (50.125, 64.5)
+    (guide.yaw, guide.halfAcross, guide.low, guide.high) = (28.5, 71.5, -28.5, 43)
+    guide.targets = [[0, 0], [32.5, 0], [65, 0], [0, 42], [45, 42]]
+    p.guide = guide
+    var one = Panorama.Frame(file: Panorama.fileName(1, lens: "main"), width: 4224, height: 3024, time: 1000.5, rotation: ahead)
+    (one.exposureSeconds, one.iso, one.focalLength35, one.fieldOfView, one.lensPosition) = (0.004, 50, 24, 69.5, 0.7)
+    one.intrinsics = [3050, 0, 2112, 0, 3050, 1512, 0, 0, 1]
+    (one.angularSpeed, one.blurPixels, one.target) = (0.0125, 0.15, 0)
+    one.burst = (1...3).map { k in
+        var b = Panorama.BurstFrame(file: Panorama.fileName(1, lens: "main", burst: k), time: 1000.25 + Double(k) * 0.125)
+        (b.exposureSeconds, b.iso, b.rotation, b.angularSpeed) = (0.004, 50, ahead, 0.0125)
+        return b
+    }
+    one.merged = Panorama.Merged(frames: 3, reference: 1, effective: 2.75, noise: [0.5, 9])
+    var two = Panorama.Frame(file: Panorama.fileName(2, lens: "main"), width: 4224, height: 3024, time: 1004.5, rotation: left)
+    (two.exposureSeconds, two.iso, two.yaw, two.target) = (0.004, 50, 90, 2)
+    p.frames = [one, two]
+    return p
+}
+
+/// The motion's file as Capture's MotionLog writes it: comments, the columns, a row a sample (here the phone upright
+/// and still, its screen facing the world's −x: the back camera looks along x).
+private func motionFile() -> String {
+    let phone = Rotation([0, -1, 0, 0, 0, 1, -1, 0, 0])
+    return (["# Core Motion's device motion (reference frame xArbitraryZVertical); t: seconds on the host clock, the frames' clock",
+             MotionTrack.columns.joined(separator: ",")]
+        + (0..<5).map { MotionTrack.row(time: 1000 + Double($0) * 0.25, worldToPhone: phone) }).joined(separator: "\n") + "\n"
+}
+
+@Test func thePanoramasPackageIsTheOneInTheContract() throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("pano-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    try everyField().write(dir)
+    let now = [("panorama.json", try String(contentsOf: dir.appendingPathComponent(Panorama.fileName), encoding: .utf8) + "\n"),
+               ("panorama-motion.csv", motionFile())]
+    for (name, text) in now {
+        let url = contract.appendingPathComponent(name)
+        if ProcessInfo.processInfo.environment["TONALITE_CONTRACT_WRITE"] == "1" {
+            try text.write(to: url, atomically: true, encoding: .utf8)
+            continue
+        }
+        let kept = try String(contentsOf: url, encoding: .utf8)
+        #expect(kept == text, """
+            what a panorama's package holds changed: if meant, run this test with TONALITE_CONTRACT_WRITE=1, commit \
+            contract/phone/\(name) and add a line to docs/PEER.md
+            """)
+    }
+    // And it reads back: the record as written, the motion saying where the camera looked.
+    #expect(try JSONDecoder().decode(Panorama.self, from: Data(now[0].1.utf8)) == everyField())
+    let track = MotionTrack.parse(now[1].1)
+    #expect(track.samples.count == 5)
+    let looked = try #require(track.rotation(at: 1000.5))
+    #expect((looked * everyField().frames[0].rotation.transposed).angle < 1e-9)
+}

@@ -101,6 +101,8 @@ final class PanoramaModel {
     private let box = MotionBox()
     #if !targetEnvironment(simulator)
     private let motion = MotionLog()
+    /// What the motion's file held when the camera closed with a panorama not ended yet (`close` before `finish`).
+    private var closedStats: [String: Any]?
     #endif
     private var steadySince: Date?
     private var aimedSince: Date?
@@ -167,6 +169,7 @@ final class PanoramaModel {
         surveyTask?.cancel()
         #if !targetEnvironment(simulator)
         motion.watch(nil)
+        if session != nil { closedStats = motion.end() }
         motion.stop()
         #endif
         looking = nil
@@ -401,7 +404,8 @@ final class PanoramaModel {
         let ended = session
         let shown = guide
         #if !targetEnvironment(simulator)
-        let stats: [String: Any] = ended == nil ? [:] : motion.end()
+        let stats: [String: Any] = ended == nil ? [:] : closedStats ?? motion.end()
+        closedStats = nil
         if let camera {
             let (byPlan, held) = (heldByPlan, ended?.pano.exposureHeld == true)
             Task.detached {
