@@ -203,7 +203,8 @@ public final class CameraModel: ObservableObject {
         previewMode = settings.shownPreview
         waveformsOn = settings.waveforms
         (controls, fps) = (settings.controls, settings.fps)
-        UIApplication.shared.isIdleTimerDisabled = true
+        // Called on the main thread, as the camera's screen opens.
+        MainActor.assumeIsolated { ScreenAwake.set("video camera", true) }
         UIDevice.current.isBatteryMonitoringEnabled = true
         logMark = lab.beginSession()
         work.async { [self] in
@@ -303,7 +304,7 @@ public final class CameraModel: ObservableObject {
             }
             lab?.endSession(log: dir, from: mark)
             DispatchQueue.main.async {
-                UIApplication.shared.isIdleTimerDisabled = false
+                ScreenAwake.set("video camera", false)
                 done()
             }
         }

@@ -15,8 +15,9 @@
 //
 // This is the arithmetic, and it streams: one frame at a time into running sums, so a merge of nine frames never
 // holds nine frames. What differs from the server's, for the phone (docs/MERGES.md): a frame is the editor's decode
-// (linear Rec. 2020, half floats) with its white stated, not camera-native RGB with the sensor's white at 1; it has
-// no clip flags, so saturation is read off its values, tap by tap; the sums are floats, the first pass's estimate
+// (linear Rec. 2020, half floats) with its white stated, not camera-native RGB with the sensor's white at 1; its
+// clip flags are the server's where the decode was the server's (a RAW the phone unpacks), and where it has none
+// (Core Image's decode, a rendered photo) saturation is read off its values alone, tap by tap; the sums are floats, the first pass's estimate
 // half floats, and what a pixel no frame measured falls back to is kept in the sums' own memory: 30 bytes a pixel
 // where the server's doubles take 72. And a burst (frames of one exposure) is tested against its reference frame
 // rather than against a first pass's mean (`anchor`): one pass, and where a thing moved the picture is the
@@ -74,9 +75,13 @@ public enum HDR {
         let clipBits: UInt16
         let near: Float
         let clip: (Float, Float, Float, Float, Float, Float, Float, Float, Float)?
+        /// The decode's clip flags (`Decoded.clipped`), empty where it has none.
+        let flags: [UInt8]
+        let flagStride: Int
 
         init(_ f: Frame, rgb: UnsafeBufferPointer<UInt16>, values: UnsafeBufferPointer<Float>) {
             (w, h, self.rgb, self.values, unit) = (f.picture.w, f.picture.h, rgb, values, f.unit)
+            (flags, flagStride) = (f.picture.clipped ?? [], Decoded.clipStride(f.picture.w))
             near = f.nearWhite
             clipBits = min(Half.bits(f.nearWhite / max(f.unit, 1e-12)), 0x7C00)
             if let m = f.clipSpace, m.count == 9 {
@@ -86,10 +91,13 @@ public enum HDR {
             }
         }
 
-        /// Whether the pixel at `i` (its first value's index) measured nothing: a value at or over near-white, in
-        /// the RGB it clipped in, or not a number at all.
+        /// Whether the pixel at (`x`, `y`) measured nothing: flagged clipped by the decode (the server's test:
+        /// crates/merge's `clipped || v ≥ NEAR_WHITE`), a value at or over near-white, in the RGB it clipped in, or
+        /// not a number at all.
         @inline(__always)
-        func saturated(_ i: Int) -> Bool {
+        func saturated(_ x: Int, _ y: Int) -> Bool {
+            if !flags.isEmpty, flags[y * flagStride + (x >> 3)] & (1 << UInt8(x & 7)) != 0 { return true }
+            let i = (y * w + x) * 3
             let (r, g, b) = (rgb[i], rgb[i + 1], rgb[i + 2])
             // Not finite: nothing to measure with.
             if (r & 0x7C00) == 0x7C00 || (g & 0x7C00) == 0x7C00 || (b & 0x7C00) == 0x7C00 { return true }
@@ -117,7 +125,7 @@ public enum HDR {
                 let bottom: Float = values[Int(rgb[c + k])] * (1 - fx) + values[Int(rgb[d + k])] * fx
                 return (top * (1 - fy) + bottom * fy) * unit
             }
-            return (mix(0), mix(1), mix(2), saturated(a) || saturated(b) || saturated(c) || saturated(d))
+            return (mix(0), mix(1), mix(2), saturated(x0, y0) || saturated(x1, y0) || saturated(x0, y1) || saturated(x1, y1))
         }
     }
 
@@ -302,8 +310,9 @@ public enum HDR {
                 let s = Sampler(f, rgb: rgb, values: values)
                 out.withUnsafeMutableBufferPointer { o in
                     Parallel.each(h) { y in
-                        for i in stride(from: y * w * 3, to: (y + 1) * w * 3, by: 3) {
-                            if s.saturated(i) {
+                        for x in 0..<w {
+                            let i = (y * w + x) * 3
+                            if s.saturated(x, y) {
                                 (o[i], o[i + 1], o[i + 2]) = (0x7C00, 0x7C00, 0x7C00)
                             } else {
                                 for c in 0..<3 { o[i + c] = Half.bits(max(values[Int(rgb[i + c])], 0) * k) }

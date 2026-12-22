@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+# Vectors from Tonalité's own code, for the phone's Swift to be held to by ΔE2000 (docs/TESTING.md, "Against the
+# server's own code"). Builds the reference harness (dev/reference, Rust) against tonality-editor at the commit
+# dev/reference/server-commit names, runs its cases and writes what they give.
+#
+#   dev/reference-vectors                         writes again the vectors kept in the repository
+#                                                 (Packages/TonaliteKit/Tests/DevelopTests/Fixtures/reference/)
+#   dev/reference-vectors <case> [options]        one case with its own options, into TONALITE_REFERENCE_DIR
+#                                                 (default ~/.cache/tonalite-ios-reference): vectors that can't be kept
+#                                                 here, read by the tests when that variable names the directory
+#       camera-profile --file <dng|dcp> --name <name> [--grid dense]
+#       camera-profile --camera <color.json> --profile <camera-profile.json> --name <name>
+#       slide --stock synthetic|slow|fast --side 65 --name <name>   (a stock of formulas, the server's full table)
+#       slide --model <stock.json> --profile <profile.bin> --name <name>   (a stock's route and profile, as the
+#                                                 server answers them: never kept in the repository)
+#       ingest --mosaic <file.mosaic> [--long-edge <n>] --name <name>      (a mosaic the phone's unpacker wrote with
+#                                                 `raw-unpack`, or the LibRaw oracle's: the server's GPU ingest of it,
+#                                                 the pictures beside the vectors as .full.f16 and .proxy.f16)
+#
+# The server's code is checked out under ~/.cache (TONALITE_REFERENCE, default ~/.cache/tonality-ref) by this script
+# alone; no other checkout is touched. To move to a newer server: put its commit in dev/reference/server-commit, run
+# this, and read the difference in the vectors: it is what the server changed.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+url="${TONALITE_PEER_URL:-https://github.com/LeoSavard/tonality-editor.git}"
+server="${TONALITE_REFERENCE:-$HOME/.cache/tonality-ref}"
+target="${TONALITE_REFERENCE_TARGET:-$HOME/.cache/tonalite-ios-reference-target}"
+commit="$(tr -d '[:space:]' < dev/reference/server-commit)"
+kept="Packages/TonaliteKit/Tests/DevelopTests/Fixtures/reference"
+ingest="Packages/TonaliteKit/Tests/RawDecodeTests/Fixtures/reference"
+
+command -v cargo > /dev/null || { echo "reference-vectors: needs Rust (cargo)" >&2; exit 1; }
+
+# The server's code at that commit: fetched alone, without its history.
+if [[ ! -d "$server/.git" ]]; then
+  git init --quiet "$server"
+  git -C "$server" remote add origin "$url"
+fi
+if [[ "$(git -C "$server" rev-parse --verify --quiet HEAD || true)" != "$commit" ]]; then
+  git -C "$server" fetch --quiet --depth 1 origin "$commit"
+  git -C "$server" checkout --quiet --detach FETCH_HEAD
+fi
+if [[ -n "$(git -C "$server" status --porcelain --untracked-files=no)" ]]; then
+  echo "reference-vectors: $server has changes: it must be the server's code as committed" >&2
+  exit 1
+fi
+
+# Cargo reads the server's crates through this link (dev/reference/Cargo.toml), outside the harness's own folder so
+# they keep their own workspace.
+ln -sfn "$server" dev/reference-server
+# With the `gpu` feature the `slide` case also renders through the server's develop pass on this machine's GPU (wgpu:
+# Metal on a Mac, Vulkan elsewhere); TONALITE_REFERENCE_GPU=0 builds without it.
+features=(--features gpu)
+gpu=(--gpu)
+if [[ "${TONALITE_REFERENCE_GPU:-1}" == 0 ]]; then features=(); gpu=(); fi
+CARGO_TARGET_DIR="$target" cargo build --quiet --release --locked "${features[@]}" --manifest-path dev/reference/Cargo.toml
+run() { TONALITE_REFERENCE_COMMIT="$commit" "$target/release/tonalite-reference" "$@"; }
+
+if [[ $# -eq 0 ]]; then
+  mkdir -p "$kept" "$ingest"
+  run camera-profile "$kept/camera-profile-synthetic.json"
+  run slide --stock synthetic --side 17 "${gpu[@]}" "$kept/slide-synthetic.json"
+  run slide --stock slow --side 9 "${gpu[@]}" "$kept/slide-slow.json"
+  run slide --stock fast --side 12 "${gpu[@]}" "$kept/slide-fast.json"
+  # The ingest's mosaics of formulas, through the server's GPU passes (the `gpu` feature); kept with the tests that
+  # read them.
+  if [[ ${#gpu[@]} -gt 0 ]]; then
+    for made in bayer shifted xtrans; do
+      run ingest --made "$made" "$ingest/ingest-$made.json"
+    done
+  fi
+  git status --short -- "$kept" "$ingest"
+  exit 0
+fi
+
+case="$1"
+shift
+name=""
+for ((i = 1; i <= $#; i++)); do
+  if [[ "${!i}" == --name ]]; then j=$((i + 1)); name="${!j:-}"; fi
+done
+[[ -n "$name" ]] || { echo "reference-vectors: give the vectors a name (--name)" >&2; exit 2; }
+out="${TONALITE_REFERENCE_DIR:-$HOME/.cache/tonalite-ios-reference}"
+mkdir -p "$out"
+if [[ "$case" == slide ]]; then set -- "$@" "${gpu[@]}"; fi
+run "$case" "$@" "$out/$case-$name.json"

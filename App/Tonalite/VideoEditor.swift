@@ -1033,6 +1033,9 @@ struct VideoEditorView: View {
             }
             .ignoresSafeArea()
         }
+        // Playing or exporting keeps the screen on (the owner, 2026-12-19).
+        .keepsScreenOn("timeline playing", while: model.playing)
+        .keepsScreenOn("timeline export", while: model.exporting != nil)
         .navigationTitle(model.project.name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

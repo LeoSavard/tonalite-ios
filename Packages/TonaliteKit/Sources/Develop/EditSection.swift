@@ -43,6 +43,7 @@ public enum EditSection: String, CaseIterable, Codable, Sendable {
             target.whiteBalance = source.whiteBalance
             // Apple's ProRAW tone map is the phone's camera profile, which the web keeps with the white balance.
             target.cameraToneMap = source.cameraToneMap
+            target.cameraProfile = source.cameraProfile
         case .grading:
             target.grading = source.grading
             // A LUT is a grade too.

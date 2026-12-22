@@ -29,6 +29,362 @@ What `dev/regress` runs, in order:
 | The fuzz's soak | The timeline's fuzz for longer: 12 seeds from 20261218, 400 changes each, once from an empty timeline and once from a crowded one (`TONALITE_REGRESS_SOAK="<first seed> <changes> <seeds>"`). | `Tests/FuzzTests` |
 | The memory check | On a Mac with Xcode, alone in its process. | `Tests/RenderTests/CompositionStressTests.swift`, `CompositionMemory` |
 
+### Against the server's own code
+
+Where the server's implementation of a step is validated, the phone's is held to it by number (the owner,
+2026-12-19: "you can build against it as a reference and validate using delta E as a measure of correctness"). The
+server's own Rust runs on fixed inputs and writes what it gives as vectors; a Swift test runs the phone's code on the
+same inputs and measures the difference in ΔE2000, sample by sample.
+
+| Part | Where |
+|---|---|
+| The harness: a small Rust program linked to tonality-editor's crates, one module a case | `dev/reference/` (`src/main.rs`, `src/common.rs`, `src/camera_profile.rs`, `src/dng.rs`, `src/slide.rs`; the `gpu` feature links `tonality-engine`) |
+| The server's commit the vectors are made from | `dev/reference/server-commit` |
+| The script: checks that commit out under `~/.cache/tonality-ref` (never another checkout), builds the harness, writes the vectors | `dev/reference-vectors` |
+| The vectors kept in the repository: made of formulas alone, nothing of anyone's | `Packages/TonaliteKit/Tests/DevelopTests/Fixtures/reference/<case>-<name>.json` |
+| What the Swift tests share: finding a case's files, reading one, ΔE2000 over a set of colours (max, mean, 99th percentile, the worst sample) | `Tests/DevelopTests/ReferenceVectors.swift` |
+| A case's test | `Tests/DevelopTests/CameraProfileTests.swift` (`CameraProfileReferenceTests`), `Tests/DevelopTests/SlideTests.swift` (`SlideReferenceTests`) |
+
+```sh
+dev/reference-vectors                      # writes the kept vectors again; `git diff` then shows what changed
+dev/test -only-testing:DevelopTests/CameraProfileReferenceTests
+```
+
+Needs Rust (`cargo`) and the network once, for the server's commit and the harness's crates; the tests need neither,
+on a Mac or on Linux: they read the JSON. Every vectors file says its case, its name and the server's commit. To move
+to a newer server, put its commit in `dev/reference/server-commit` and run the script: the difference in the vectors
+is what the server changed, and the tests say whether the phone still agrees.
+
+**Vectors that can't be kept here.** A camera maker's or Adobe's profile is theirs: it is read at test time and its
+vectors go outside the repository, into `TONALITE_REFERENCE_DIR` (default `~/.cache/tonalite-ios-reference`). The
+tests read that directory too when the variable names it (`dev/test` passes it on):
+
+```sh
+dev/reference-vectors camera-profile --file <a DNG with its profile, or a .dcp> --name <name> --grid dense
+TONALITE_REFERENCE_DIR=~/.cache/tonalite-ios-reference dev/test -only-testing:DevelopTests/CameraProfileReferenceTests
+```
+
+**The camera profile** (`camera-profile`; docs/DESIGN.md, "The camera profile"). Inputs: camera RGB over the cube,
+ProPhoto colours round the hue wheel at several saturations and values, colours past ProPhoto's edge, neutrals; under seven edits (as shot, at each
+calibration's temperature, between them with a tint, past the warmer one, and as shot at +1.5 and −2 EV, which move
+where the LookTable is read). The harness packs each edit as the server does (`pack`), runs the pass (`dcp::apply`
+inside what `client/profile.wgsl` does around it, on the CPU, as the server's own test of that shader does) and the
+develop's first steps, and writes the scene colour in linear Rec. 2020. The Swift test takes the same camera RGB
+through `CameraColor.proxyMatrix` (the phone's working image), `CameraProfileSource.rendering` and
+`CameraProfilePass`, and compares; then again after the whole develop. The limit is 0.005 ΔE2000 for every sample (the
+aim was 0.5): both sides compute the same formulas, the server in single precision. It also checks that without the
+pass the phone is more than 2 ΔE from the vectors, so the vectors do exercise the tables.
+
+| Vectors | Samples × edits | Scene ΔE2000, max / mean | Developed, max |
+|---|---|---|---|
+| `synthetic` (kept): a camera and a profile of formulas, two forward matrices, two HueSatMaps 12 × 6 × 1, a LookTable 6 × 4 × 3 | 346 × 7 | 0.00002 / 0.000002 | 0.00001 |
+| The owner's Nikon D5 DNG, Adobe Standard (not kept): HueSatMaps 90 × 30 × 1 at 2856 and 6504 K, LookTable 36 × 8 × 16 | 2,562 × 7 | 0.00003 / 0.000003 | 0.00002 |
+| Adobe's Nikon D5 Camera Standard `.dcp` (not kept): no HueSatMap, a LookTable 90 × 16 × 16 spaced as sRGB encodes | 2,562 × 7 | 0.00007 / 0.000004 | 0.00003 |
+
+No sample sits on ProPhoto's own edge (a channel at exactly zero). The pass leaves a colour with a negative channel
+untouched, so on the edge rounding decides whether the tables apply: with samples at saturation 1 the `.dcp`'s
+vectors differed from the phone by up to 48 ΔE on 92 samples, every one of them within 10⁻⁶ of the edge and the two
+sides a rounding apart on which side. The grid now stops at saturation 0.98 and has samples well past the edge
+instead; the step at the edge is the server's rendering, and the phone's with it (docs/PEER.md, P-20).
+
+The Metal kernel is held to the Swift reference in turn, by evidence (docs/CI.md): `develop.raw-camera-profile`,
+`…-value-map`, `…-negative` and `develop.camera-profile-texture-clarity-64x64`, max ΔE2000 0.006 on the Mac that made
+them.
+
+**The colour film stocks** (`slide`; docs/DESIGN.md, "Colour film stocks"). The phone renders a stock from what
+the server sends: its model (`SlideModel`) and its profile (`SlideProfile`, the response table). The harness makes both
+with the server's own code (`Slide::model`, `Slide::profile_sized`), the layers' exposures for each edit's light with
+`SlideModel::exposure_lut` under `spectral::light`, as `pack_with` does, and runs the per-pixel step,
+`slide_colour` in `shaders/develop/slide.wgsl`, written out on the CPU in double precision (no Rust function computes
+it). Each vectors file holds the model, the profile as its route's bytes (base64), the scene colours and, for each of
+six edits (daylight at −2, 0 and +2 EV, tungsten, the white balance's light at 3200 K and at 7500 K + 1 EV), the slide
+in linear Rec. 2020. The Swift test builds its own exposure table from the model, reads the profile from the bytes and
+renders every sample (`Slide.colour`), then again through the whole develop with every tone at its default. Limit
+0.005 ΔE2000 for every sample; it also checks that tungsten moves the slide by more than 2 ΔE on average.
+
+Since the harness's CPU copy of the shader is the harness's own, the script also builds it with its `gpu` feature
+(`tonality-engine`, wgpu: Metal on the Mac) and renders each edit through the server's real develop pass (`--gpu`):
+the edit packed by `pack_with` with the model provided, one pixel a sample whose camera RGB puts the sample's light at
+the stage, every tone at its default, Rec. 2020 out, so what comes out is the slide. Each edit then also holds `gpu`
+(that output) and `gpuScene` (the light the stage saw, from the half-precision texture), and the Swift test holds the
+phone to the shader itself, limit 0.1: the pass writes RGBA16F, whose rounding alone is worth up to about 0.065 on the
+brighter greys. `TONALITE_REFERENCE_GPU=0` builds without it (no GPU; the vectors then lack `gpu`, and that test skips
+them).
+
+A profile is measured through two licensed standards (ISO 5-3's Status A, ISO 7589's sensitometric daylight) that
+neither repository carries. The kept vectors use the server's stand-ins for them (`slide::stand_in_standards`: narrow
+bands and D55, no standard) on stocks of formulas: the server's `synthetic-colour-stock.json` and two made in
+`slide.rs` (`slow`: ISO 50, contrasty; `fast`: ISO 400, soft), so the step is tested on any model and profile. A real
+stock's model and profile, from a server that has the standards, are vectors that can't be kept here:
+
+```sh
+curl -H "Authorization: Bearer $TOKEN" $SERVER/api/device/library/stocks/<id> > stock.json         # read-only
+curl -H "Authorization: Bearer $TOKEN" $SERVER/api/device/library/stocks/<id>/profile > profile.bin
+dev/reference-vectors slide --model stock.json --profile profile.bin --name <id>
+dev/reference-vectors slide --stock synthetic --side 65 --name synthetic-full    # the server's full table size
+TONALITE_REFERENCE_DIR=~/.cache/tonalite-ios-reference dev/test -only-testing:DevelopTests/SlideReferenceTests
+```
+
+| Vectors | Samples × edits | ΔE2000 max / mean, the CPU's copy | The server's GPU pass |
+|---|---|---|---|
+| `slide-synthetic` (kept): the server's synthetic stock, a profile 17³ | 284 × 6 | 0.000011 / 0.000001 | 0.061 / 0.008 |
+| `slide-slow` (kept): ISO 50, contrasty, a profile 9³ | 284 × 6 | 0.000023 / 0.000002 | 0.062 / 0.008 |
+| `slide-fast` (kept): ISO 400, soft, a profile 12³ | 284 × 6 | 0.000015 / 0.000001 | 0.064 / 0.009 |
+| `synthetic-full` (not kept, 8 MB): the server's synthetic stock, a profile 65³ as the server makes it | 284 × 6 | 0.000011 / 0.000001 | 0.064 / 0.009 |
+
+No real stock has been tested: the owner's server listed none in colour on 2026-12-19. The step has no edge to avoid
+(every branch meets the next continuously), so the grid covers black, a grey ramp from −12 to +6 stops, a hue wheel
+at four saturations and four levels, and colours with negative channels. The Metal kernel is held to the Swift in turn
+by evidence: `develop.raw-slide`, `develop.raw-hdr-slide-tungsten`, `develop.raw-slide-white-balance`, max ΔE2000
+0.005 on the Mac that made them.
+
+**Adding a case**:
+
+1. `dev/reference/src/<case>.rs` with `pub fn run(args: &[String]) -> Result<(String, serde_json::Value), String>`:
+   the vectors' name and body. Call the server's functions; emulate nothing that can be called. `common.rs` has the
+   arguments' reading, the short writing of numbers and HSV to RGB. Add the server's crate to `Cargo.toml` if it
+   isn't `tonality-color` (one that builds LibRaw needs `jpeglib.h`; `src/dng.rs` reads a DNG's tags itself for that
+   reason).
+2. A line in `main.rs`'s `match`, and in `dev/reference-vectors` where the kept vectors are written.
+3. A Swift test that reads the files with `ReferenceVectors.files(case:)`, decodes its own shape, and checks
+   `ReferenceVectors.Difference` against a limit; say in the test why the limit is what it is, and explain any sample
+   above it rather than raising it.
+4. Keep the vectors small (hundreds of samples, numbers written short) and made of formulas; anything from a file
+   that isn't ours goes to `TONALITE_REFERENCE_DIR`.
+
+### A ProRAW, phone against server
+
+`RenderTests/ProRAWParityTests` (opt-in: `TONALITE_PRORAW_CASES=<folder>`, passed on by `dev/test`): a folder per
+photo, each with what the owner's server answered for it by read-only `GET`s, never committed: `original.dng`
+(`…/assets/{key}/original`), `proxy.bin` and `proxy.bin.headers` (`…/proxy?long_edge=2048`, with its `X-Width` and
+`X-Height`), `meta.json` and `edit.json`. Kept on the Mac in `~/.cache/tonalite-ios-raw-cases` (the test runner reads
+no temporary folder of another process).
+
+- `measure`: the file decoded by the phone (Core Image, as a local file is) at the proxy's size against the proxy
+  through `ImageDecoder.decode(proxyPixels:)`, tone map off and on: the exposure offset in stops (the median of the
+  luminances' log ratio over 4 × 4 blocks, and the same over blocks above 1), and ΔE2000 of the two developed alike
+  (sRGB, 4 × 4 blocks) with a default edit and with the photo's own. Off must stay within mean 1 and 99th centile 4.
+- `loupe`: the loupe's tile (`decodeRegion`, 512 px, at the centre and at the photo's brightest pixel) box-averaged to
+  the proxy's scale, as the server makes its proxy, against the proxy's pixels it covers, ΔE2000 in the scene's light
+  (L\*a\*b\* with white at 4). Without the tone map, as the loupe now decodes a server photo, within mean 1 and 99th
+  centile 4; with it, as it did, printed.
+
+Measured 2026-12-21 on seven ProRAWs (docs/DESIGN.md, "A ProRAW, phone and server"):
+
+| | Exposure (stops) | Above 1 | Default edit ΔE2000 mean / p99 | Photo's edit mean / p99 | Loupe mean / p99 |
+|---|---|---|---|---|---|
+| Tone map off | −0.007 to −0.001 | −0.005 to +0.010 | 0.02–0.50 / 0.67–1.66 | 0.00–0.77 / 0.00–3.07 | 0.05–0.87 / 0.27–3.59 |
+| Tone map on | −0.79 to +3.14 | −2.85 to 0.00 | 0.34–26.1 / 4.5–43.2 | 0.17–25.6 / 0.0–50.0 | 1.0–42.0 / 2.5–76.1 |
+
+In the app: `ServerPhotoCrawl/testTheLoupeOnAServerProRAWIsTheFilesWithoutItsToneMap` (`dev/crawl` gives it the first
+Apple ProRAW among its photos as `TONALITE_STAND_IN_PRORAW`): the loupe on the ProRAW opened from the stand-in server
+is the loupe on the same file opened on the phone with its tone map turned Off, to the bit.
+
+### The RAW decode
+
+The phone's RAW decode (docs/DESIGN.md, "The RAW decode, the server's") is checked in two halves, so that neither
+needs the other's code:
+
+**The unpack**: the mosaic the phone reads from a file, against LibRaw's of the same file (the mosaic's samples, the
+black and white levels, the pattern, the crop, the orientation, the as-shot multipliers). LibRaw runs as a black box
+on the owner's Linux machine (docs/CLEAN-ROOM.md, "The oracle"); its dumps of a file (`mosaic.pgm` from
+`unprocessed_raw`, `identify.txt` from `raw-identify -v`) are compared with the phone's unpack of the same file by
+`raw-unpack oracle <file> <folder>` (`dev/raw-oracle <folder of folders>` for all of them): equal, or the difference
+explained ("The oracle's answers", below). Where the folder also has `server.libraw.json`, what the server's own
+LibRaw build held for the file (docs/PEER.md, S-22), the same command compares against that too, and it is the
+reference where the two LibRaws differ ("The server's readings"). `raw-unpack readings <file> <folder>` prints, for
+any file, what the server read beside what the file's own directories state. Two of the phone's own unpacks (a NEF's and the same shot's DNG's) are
+compared by `raw-unpack compare <a.mosaic> <b.mosaic>`. Without the oracle, the unpackers are held to files made in the tests (`UnpackTests`: a
+lossless JPEG encoder and a TIFF writer of the tests' own, every predictor, restart intervals, tiles, packed bits, an
+active area, a linearization table, the server's own two tests of a DNG's levels and crop, the phone's own DNG;
+`NEFUnpackTests`: a NEF laid out as docs/specs/NEF.md describes, with its MakerNote, and each thing not verified
+refused, and the formats as plug-ins; `SeveralSamplesTests`: two samples a sensel; `CameraEntryTests`: the cameras'
+entries from DNGs made there, what must agree and what varies, every file the package carries valid against the
+schema and as the tool writes it, the D5's numbers, and, with `TONALITE_CAMERA_SOURCES=<a folder the source DNGs are
+under>`, each entry made again from its sources and compared byte for byte, an entry whose sources are absent passed
+over; `CameraLibraryTests`: the names, the three layers in their order, a value that varies used only where it was
+seen, an Adobe DNG learned into a folder; `FrameTests`: the visible image of a file that is no DNG, cut from the raw
+image as the entry's frame says, the frame made from a server's reading, two readings that disagree refused;
+`ARWUnpackTests`: an ARW laid out as docs/specs/ARW.md describes, refused for its white balance and whole with one
+given, and each thing not verified refused).
+
+**The decode**: the picture the phone makes of a mosaic, against the server's own ingest of the same mosaic. The
+harness's `ingest` case (`dev/reference/src/ingest.rs`, the `gpu` feature) runs `tonality_engine::ingest` through wgpu:
+
+| What | Command | Where the result is |
+|---|---|---|
+| Mosaics of formulas (RGGB; GBRG with a crop and a quarter turn; X-Trans), kept | `dev/reference-vectors` | `Tests/RawDecodeTests/Fixtures/reference/ingest-*.json`; `IngestReferenceTests` (plain Swift), `MetalIngestTests` (the GPU) |
+| A real file | `dev/raw-check <file.dng> <name>` | prints the unpack, then ΔE2000 of the plain Swift ingest against the server's: the maximum, the mean, the 99th percentile, the pixels above 0.5 (`RawFileTests`) |
+| The same on the GPU | `TONALITE_RAW_FILE=<file> TONALITE_RAW_VECTORS=~/.cache/tonalite-ios-reference/ingest-<name>.json swift test --filter RawDecodeTests.MetalIngestTests` | as above, for the Metal ingest |
+| The GPU against plain Swift, as evidence | `dev/test "-only-testing:RenderTests/RenderTests/ingest(shifted:)"` | evidence cases `ingest.bayer-128x96`, `ingest.shifted-128x96` (docs/CI.md) |
+| Through the decoder, into the editor's working image | `dev/test -only-testing:RenderTests/MosaicDecodeTests` (`TONALITE_NEF_FILE=<a D5 NEF>` adds the NEF through the decoder) | also: an Adobe DNG opened is learned, another DNG is not |
+| A real NEF beside the same shot's DNG | `TONALITE_NEF_FILE=<file.nef> TONALITE_NEF_DNG=<file.dng> swift test --filter RawDecodeTests.NEFFileTests` (and `TONALITE_RAW_VECTORS=…/ingest-<name>.json` for the server's ingest of the DNG's mosaic) | the same mosaic and levels; ΔE2000 of the plain Swift ingest of the two, and of the NEF's colour against the DNG's |
+| The cameras' entries | `raw-unpack camera-table -o Packages/TonaliteKit/Sources/RawDecode/Resources/Cameras <dng or raw file>…` (every source of a camera together; Adobe Lightroom's or Adobe DNG Converter's DNGs alone; a NEF or an ARW with the server's `server.libraw.json` beside it gives the entry its visible image) | one file a camera and `makes.json`; it says which values vary; the same DNGs give the same bytes (`TONALITE_CAMERA_SOURCES=<folder> swift test --filter RawDecodeTests.CameraEntryTests`) |
+| What a DNG's opcode lists hold | `raw-unpack opcodes <file.dng>` | each opcode's name, version and flags; a GainMap's area, pitch, points and the range of its gains (DNG 1.7.1, chapter 7). Nothing is applied |
+| Which sample of a sensel LibRaw's mosaic is | `raw-unpack planes <file.dng> <oracle folder>` | for a DNG of two samples a sensel: each sample and their sum against `mosaic.pgm` |
+| The status line's words | `TONALITE_CRAWL_ONLY=RawDecodeCrawl dev/crawl <copy.dng> <copy.nef> [<copy of another format>]` | a DNG and a D5 NEF say "RAW", another format "RAW, Apple’s decode" |
+| The server's mosaic, read (S-23) | `swift test --filter ServerMosaicTests` | the server's example becomes the mosaic the ingest takes; the zlib stream inflated from file to file; the samples kept by ETag (`304`, a new ETag replaces them, the budget); `422` is nil; the original under its name |
+| The server's mosaic against the phone's own unpack | `TONALITE_NEF_FILE=<a D5 NEF> swift test --filter ServerMosaicCrossCheckTests` (a stand-in made of the example's shape and the phone's unpack); with `TONALITE_LIVE_DEVICE=~/.config/tonalite/device.json TONALITE_LIVE_SERVER=<server>` [`TONALITE_LIVE_PHOTO=<a name in the device's Recent>`, default `_D5N5327.NEF`] the owner's server too, GETs only | the phone's unpack of `…/original` equals `…/mosaic`'s samples, levels, pattern, orientation, crop, white balance, matrix and clip level; a server before S-23, a photo not in Recent or `422` is said and passed |
+| A mosaic handed in, through the decoder | `dev/test -only-testing:RenderTests/MosaicDecodeTests` ("A mosaic unpacked elsewhere…") | the same picture as the file's own unpack; the clip level given is taken, not measured |
+| The loupe's tile from a mosaic handed in | `TONALITE_NEF_FILE=<a D5 NEF> dev/test -only-testing:RenderTests/MosaicDecodeTests` ("The loupe's tile of a mosaic…", and the NEF test) | the same pixels as the file's tile; the samples read once for the picture and its tiles; a lens margin around it |
+| A server photo's original, kept | `dev/test -only-testing:ServerTests/ServerMosaicTests` (`theOriginalIsKeptByItsETag`) | kept under its name by ETag; asked again with `If-None-Match`, a `304` keeps it; the budget lets the least lately read go |
+| The loupe on a server photo, in the app | `TONALITE_CRAWL_ONLY=ServerPhotoCrawl/testTheLoupeOnAServerNefIsTheFilesLoupe dev/crawl <copy.nef>`; `TONALITE_CRAWL_ONLY=ServerPhotoCrawl/testTheLoupeOnAServerJpegIsTheFilesLoupe dev/crawl <copy.jpg>` (the first JPEG or HEIC given is the stand-in's photo with no mosaic, `TONALITE_STAND_IN_ORIGINAL`) | the loupe's tile, digested by the app (`-TonaliteLoupeDigest`), is the same file's opened on the phone; the NEF's never asks for `…/original`, the JPEG's asks once |
+| A server photo opened from its mosaic, in the app | `TONALITE_CRAWL_ONLY=ServerPhotoCrawl/testANefDevelopedFromTheServersMosaic dev/crawl <copy.nef>` (dev/crawl unpacks the NEF with `raw-unpack` for the stand-in server, `TONALITE_STAND_IN_MOSAIC`) | opened from `…/mosaic` and `…/mosaic/data`, never the proxy, "RAW" at the mosaic's size; opened again, the samples are not sent again |
+
+ΔE is taken through the file's own colour: camera RGB to Rec. 2020 at the as-shot white, the stand-in baseline
+exposure in (`CameraColor.proxyMatrix`), which is what the develop starts from. Measured 2026-12-20 (server commit
+054d9de; Intel MacBook Pro, AMD Radeon Pro 5500M):
+
+| Mosaic | Plain Swift, full size | Plain Swift, proxy | Metal, full size | Metal, proxy |
+|---|---|---|---|---|
+| The made ones (3) | max 0.046, mean ≤ 0.0002 | max 0.030, mean ≤ 0.0001 | 0 (every value equal) | max 0.024 |
+| Nikon D5, Lightroom's DNG, 5584 × 3728 (3 files) | max 1.7 to 2.4 at 5 to 8 pixels of 20.7 million, mean 0.00001, p99 0 | max 0.25 to 0.44, mean 0.0001, p99 0 | 0 (every value equal; one file) | max 0.15, mean 0.0001, p99 0 |
+
+The pixels above 0.5 in plain Swift are ties of the demosaic's direction tests, where a CPU and a GPU round the last
+bit apart; the proxy's residue is the bilinear resample's fixed-point weights. Not measured yet: the unpack's samples
+against LibRaw's (below), the phone's own GPU (how it stores a half float), and the server's.
+
+#### The oracle's answers
+
+*2026-12-20, in the clean room (docs/CLEAN-ROOM.md): LibRaw 0.21.2 (`libraw-bin` 0.21.2-2.1ubuntu0.24.04.2) run as a
+program on five of the owner's Nikon D5 photos, two NEFs (uncompressed, 14 bits) and three Lightroom DNGs (lossless
+JPEG tiles; Lightroom 8.3.1, DNG 1.7), two of the DNGs being of the NEFs' shots. `dev/raw-oracle /room/oracle`.*
+
+| | The three DNGs | The two NEFs |
+|---|---|---|
+| The samples against `mosaic.pgm` | **Not checked**: the five `mosaic.pgm` could not be opened in the room (they carry another container's SELinux category; every other file there opened). `raw-unpack oracle` compares them once they can be read; it was tried on a PGM made from the phone's own mosaic, which it reads, and on one changed sample, which it finds | **Not checked**, the same |
+| The samples, phone against phone | | Each NEF's mosaic equals the same shot's DNG's, sample for sample (20,817,152 samples; lowest 370 and 374, highest 16383) |
+| The image's size, the margins | 5584 × 3728, none: agrees | 5584 × 3728, none: agrees |
+| The pattern | RGGB: agrees | RGGB: agrees |
+| The orientation (`flip`) | 5 for Orientation 8, 0 for Orientation 1: agrees | 5 for Orientation 8: agrees |
+| The black level | 400 for each sensel of the 2 × 2 repeat: agrees | 400 (the file's own, MakerNote 0x003d): agrees |
+| The white level | "Highlight linearity limits" 15520, the WhiteLevel: agrees, as far as that line is LibRaw's white (it prints no `maximum`) | **Not checked**: the line says 15311 and no `maximum` is printed; the phone takes the camera's entry's 15520 (docs/specs/NEF.md, question 1) |
+| The crop | "Raw inset" 5568 × 3712 at 8, 8, the DefaultCrop: agrees | The same inset is printed; the phone crops nothing, as the server's picture of a NEF is whole (docs/specs/NEF.md, question 4) |
+| The as-shot multipliers | Agree to the six digits printed | Agree to the six digits printed (the file's own, MakerNote 0x000c) |
+| "XYZ->CamRGB matrix" | The DNG's ColorMatrix2 (D65), to the four decimals printed: agrees | The same nine numbers: the entry's D65 matrix agrees, and the claim that LibRaw's matrix for the D5 is the DNG's ColorMatrix2 holds |
+| ColorMatrix1 and 2, their illuminants | A and D65, to four decimals: agree | |
+
+The eight open questions of docs/specs/DNG.md: the specification answers the fourth (the pattern starts at the
+ActiveArea's corner); the dumps answer the fifth to six digits; the rest stay open, each for a file the five are not
+(a LinearizationTable, an ActiveArea inside the image, a mirrored orientation, an opcode list in the raw IFD,
+calibration signatures that differ) or for a number `raw-identify` does not print (`maximum`). Said one by one there.
+
+**The second run, the same day.** The `mosaic.pgm` files were made readable and five files added (Adobe DNG
+Converter 19.1's DNGs of the server's Canon EOS 5D Mark IV, Sony ILCE-7M3 and Fujifilm X-T3 test files and of
+`_D5N8587`, and an iPhone's ProRAW). `dev/raw-oracle /room/oracle`:
+
+| File | Against LibRaw |
+|---|---|
+| The five of the first run | **The samples agree, every one**, with everything else as above (the NEFs' white and crop still not checked) |
+| `_D5N8587-converter.dng` | Everything agrees; its mosaic and levels are also Lightroom's DNG's of the shot, in every value |
+| `sony-a7m3.dng` | Everything agrees: 24.3 million samples, 6048 × 4024, black 512 × 4, white 16300, the crop 6000 × 4000 at 12, 12, both matrices as CameraCalibration · ColorMatrix (the calibration is not the identity). Its OpcodeList3 leaves the mosaic alone |
+| `fuji-xt3.dng` | Everything checked agrees: 26.0 million samples of a 6 × 6 array, black 1022 × 36, white 16383, the matrices composed. Not checked: the pattern (`raw-identify` prints sixteen letters for it; the samples stand for it). The picture is not made: the ingest's X-Trans kernel is not on the phone |
+| `canon-5d4.dng` | Two samples a sensel: LibRaw's mosaic is the first of each (`raw-unpack planes`: 0 of 31.3 million differ; the second differs in 31.1 million), and the phone now reads that. Its visible image is the ActiveArea (6720 × 4490 at 148, 54), as the phone's, and the samples agree. **One difference**: the crop. The phone's is 0, 0, 6720 × 4480 from the ActiveArea's corner, as the file states; LibRaw prints an inset at left 296, top 108, twice the margins (docs/specs/DNG.md, question 10; docs/PEER.md, P-27) |
+| `IMG_3762.DNG` | Not unpacked (a linear DNG); LibRaw does not open it either |
+
+**The cameras' entries** (`Resources/Cameras`): the Nikon D5's from four DNGs that state the same calibration and
+levels (nothing varies: ColorMatrix1 and 2 under A and D65, ForwardMatrix1 and 2, identity CameraCalibrations,
+AnalogBalance 1, BlackLevel 400 × 4 on a 2 × 2 repeat, WhiteLevel 15520, all at ISO 1600); the Canon's, the Sony's
+and the Fujifilm's from one DNG each. Each is made again from its sources byte for byte
+(`CameraEntryTests.anEntryMadeAgainFromItsSourcesIsTheFile`, 4 of 4). Only the D5's is used by an unpacker, and only
+for it is LibRaw's matrix for the camera's own file known to be the DNG's ColorMatrix2 (docs/specs/DNG.md, question
+11).
+
+#### The server's readings
+
+*2026-12-21, the third run: `dev/raw-oracle /room/oracle` on forty files. Thirty were added, one from each group of
+the owner's library of 101,481 RAW and DNG files (`specs/library/census.md`), each with libraw-bin 0.21's dumps as
+before and `server.libraw.json` from the server's LibRaw 0.22.2. The script exits 0.*
+
+| Files | The phone | Against the server's reading and LibRaw's mosaic |
+|---|---|---|
+| Nine mosaic DNGs: a D7000's and a D3200's own, a D3's from Camera Raw, three X100F's (two mirrored), an EOS M3's (ActiveArea inside), two Huawei phones' | Unpacked | **Everything agrees, 16 checks each**: every sample, the size, the pattern (the 6 × 6 too), the flip, the black levels, the white level (`maximum` is the WhiteLevel), the as-shot multipliers to the last bit, the crop |
+| A D5's NEF (`_D5N5757.NEF`) | Unpacked | 13 checks agree, among them the white level, 16383, since the change below. Not checked: the crop (LibRaw has an inset, the phone and the server's picture are whole) |
+| The ten files of the earlier runs | As before | No server reading; against libraw-bin as before, all agree. The 5D Mark IV's crop is no longer compared with `raw-identify`'s line (docs/specs/DNG.md, question 10) |
+| Five linear DNGs (three ProRAWs, a panorama, an HDR merge) and `IMG_3762.DNG` | Not unpacked: already demosaiced | The two JPEG XL ones LibRaw does not unpack either |
+| A D3's uncompressed NEF | Not unpacked: no entry for the camera | docs/specs/NEF.md, question 10 |
+| Five compressed NEFs (D7000, D5300, D3000, D3200, D3400) | Not unpacked | No public document of the compression (docs/specs/NEF.md, question 5) |
+| Two ARW, three CR2, two RAF, an RW2, an ORF | Not unpacked: no unpacker | No public document of the formats: `docs/specs/ARW.md`, `CR2.md`, `RAF.md`, `RW2.md`, `ORF.md` say what is known and what is asked |
+
+What the readings changed on the phone:
+
+- **A NEF's white level is the sample's bits all set** (16383 for the D5), no longer the entry's 15520: the server's
+  `maximum` is 16383 for the four 14-bit bodies and 4095 for the three 12-bit ones (docs/specs/NEF.md, "The white
+  level"). A D5's NEF is now 0.08 EV darker than the same shot's DNG, as on the server: through one colour, the
+  NEF's picture at 16383 against the DNG's at 15520 is a mean ΔE2000 of 0.85 and a 99th centile of 1.26
+  (`_D5N8587`; 0.81 and 1.27 for `_D5N8479`), and more where the DNG clips and the NEF does not yet (the largest,
+  20.6 and 7.2). At one white level the two pictures are the same, as before (the table below).
+- **A DNG's crop whose corner is off the filter array's repeat** moves up to it, as the server's LibRaw has it: 14, 6
+  and 4255 × 2832 for the D3's DNG that states 13, 6 and 4256 × 2832; 18, 24 and 5998 × 3997 for the X100F's that
+  state 16, 21 and 6000 × 4000 (docs/specs/DNG.md, question 12; `UnpackTests.aDefaultCropIsTheFrame`).
+
+What they answered of docs/specs/DNG.md's questions: the white level (1), the LinearizationTable (2: LibRaw's mosaic
+is after the table), the multipliers' last bit (5), every orientation, mirrored ones too (6), the OpcodeList2 of a
+mosaic (7: a GainMap and a FixVignetteRadial are not applied, by LibRaw or the phone), LibRaw's doubled inset (10),
+and four more cameras whose LibRaw matrix is their DNG's ColorMatrix2 (11). Open still, and absent from the whole
+library: an ActiveArea with an odd corner (3) and calibration signatures that differ (8).
+
+Not compared: `rgb_cam` and `pre_mul`, which LibRaw makes from the matrix and the multipliers in a way no public
+document at hand gives; `raw-identify`'s "XYZ->CamRGB" line stays the check of the matrix.
+
+#### The uncompressed formats
+
+*2026-12-21, the fourth run: `dev/raw-oracle /room/oracle` on forty-two files (the D3's NEF and the ILCE-7RM4's ARW
+were there; Adobe DNG Converter's DNG of each was added). The script exits 0.*
+
+| File | The phone | Against LibRaw's outputs and the server's reading |
+|---|---|---|
+| `LSP_4925.NEF` (Nikon D3, uncompressed, 14 bits) | **Unpacked now**: the entry `Nikon/D3.json` from the converter's DNG; the visible image 4284 × 2844 from column 2 of the 4288, the server's | 11 checks agree: all 12,183,696 samples, the size, the pattern, the flip, the black level (0: the entry's, the file has none), the white level 16383, the multipliers. Noted, not counted: **the matrix, four of whose nine numbers are 0.0001 from LibRaw's** (the entry's are Adobe's: docs/specs/NEF.md, question 3) |
+| `LSP_4925-converter.dng` | Unpacked | 9 agree, nothing left out |
+| `CRF00150.ARW` (Sony ILCE-7RM4, uncompressed, 14 bits) | **Refused by the phone: its white balance is in Sony's private tags alone** (docs/specs/ARW.md, question 1). Compared all the same, the server's multipliers given to the unpack: the entry `Sony/ILCE-7RM4.json`, the visible image 9568 × 6376 of 9600 | 11 checks agree: all 61,005,568 samples, the size, the pattern, the flip, the black level 512 (the entry's), the white level 16383 (the file's tag 50717), the matrix. Not checked: the multipliers (given), the crop (none for a file that is not a DNG) |
+| `CRF00150-converter.dng` | Unpacked | 10 agree, nothing left out; its samples are the ARW's (one checksum) |
+| The other thirty-eight | As in the third run | The same counts; the D5's files now through the entry's frame (the whole image), nothing changed |
+
+A raw file that is no DNG is refused by the script's first step when the phone refuses it; when the white balance is
+all it lacks, the comparison runs with the server's and the line ends "the phone refuses it".
+
+**The D3's NEF against the converter's DNG of the same shot** (`NEFFileTests`, as the table below): the same
+samples, the DNG's 4284 columns being the NEF's columns 2 to 4285; the same black level and pattern; the NEF's
+matrix the DNG's under D65 to the bit. The ingest's picture through one colour, at one white level: ΔE2000 max 0.38,
+mean 0.00001, 99th centile 0. The NEF's colour against the DNG's under ColorMatrix2 alone: max 0.38, mean 0.00004.
+Against the DNG's own colour (both calibrations, as shot 5033 K): max 0.78, mean 0.22, 99th centile 0.54. At its own
+white level (16383 where the DNG says 15892, 0.04 EV): mean 1.28, 99th centile 29, max 48: this photo has blown
+highlights, which the DNG clips at 15892 and the NEF at 16383, so the two differ most there. That is the server's
+difference between the formats (the brief: "follow the server"), larger on this photo than on the D5's two.
+
+**The Huawei phones' GainMaps** (`raw-unpack opcodes`): four maps a file, one a sensel of the repeat, 3 × 4 points,
+optional, **every gain exactly 1.0 in both files**. Applied or not, the pictures are the same; what the server does
+with a gain map that is not 1 cannot be seen from these (docs/specs/DNG.md, question 7). Not implemented.
+
+**A NEF against the same shot's DNG**, plain Swift, full size inside the DNG's crop, every third pixel a side, the
+NEF at the DNG's white level so that the rows speak for the unpack (`NEFFileTests`; at its own, see above):
+
+| | `_D5N8587` (as shot 3523 K) | `_D5N8479` (as shot 3025 K) |
+|---|---|---|
+| The ingest's picture, one colour for both | max 0.22, mean 0.00000, p99 0 | max 0.06, mean 0.00000, p99 0 |
+| The NEF's colour against the DNG's under ColorMatrix2 alone | max 0.23, mean 0.00002, p99 0 | max 0.06, mean 0.00001, p99 0 |
+| The NEF's colour against the DNG's own (both calibrations) | max 1.66, mean 0.24, p99 0.64 | max 1.54, mean 0.38, p99 1.14 |
+| The NEF's picture against the server's ingest of the DNG's mosaic | max 2.38 at 8 pixels of 20.7 million, mean 0.00001, p99 0 | no vectors |
+
+The first two rows are what the phone answers for: the residue is the multipliers' last digits (the camera's
+fractions in the NEF, the reciprocals of Lightroom's six decimals in the DNG). The third is not the phone's: the
+server gives a file that is not a DNG one matrix, at 6504 K, and a DNG its two interpolated at the shot's white, so
+under tungsten a NEF and its DNG are that far apart on the server too. The fourth is the DNG's own row above (the
+demosaic's ties).
+
+### The merges
+
+`RenderTests/MergesTests.swift` merges made-up RAWs through the editor's decode (docs/MERGES.md). Since a DNG of a
+mosaic decodes as the server decodes it (v0.2.3; "The RAW decode", above), three of its expectations were tied to
+Core Image's decode and were restated for the new one (2026-12-21, the v0.2.3 regression run):
+
+| Test | Until v0.2.2 (Core Image) | Now (the server's decode) | Why |
+|---|---|---|---|
+| `eachDecodeStopsMeasuringARawUnderTheMergesNearWhite` (was `coreImageStopsMeasuringGreenAtNineTenthsOfWhite`) | A green stops at 90 % of the white; a clipped green beside red 0.95 and blue 0.99 rebuilt at 0.96 to 0.98 | A green is measured to the ingest's clip level (0.92 stays 0.92); one at or over the white comes out at 0.999; the pale patch comes out white (all three over 0.97) | The ingest measures to its clip level (`Levels.ingestClip`, about 98 %) and rebuilds what clipped at or above it. Core Image is still asked of the same mosaics (it decodes RAWs the phone does not unpack, and every linear DNG, the merges' own): its 90 % is checked as before. The merges' 85 % is under both. |
+| `aBracketOfRAWsMergesAsBrightAsItsMiddleFrame`, the 90th centile against the radiance | The merge within 1.25 times its middle frame (23 % against 22 %) | Where the bright frame measured, within 1.25 times its middle frame (6.0 % against 5.3 %; 5.3 % before the clip flags); where only the dark one did, under that frame put in place (21.7 % against 26.3 %; 21.0 % before the flags) | The merge's code did not change. The new demosaic (RCD) is much sharper (the middle frame alone at 7.0 % from 22 %); at the scene's pixel-hard edges the merge puts the frames held off in place by a bilinear sample and drops the middle frame's sample (one of its four taps near white, though weighed 0: 14.3 % becomes 11.2 % without that; or a ghost against the softer estimate), falling back to the dark frame's (the server's merge does the same). Held still, the same bracket merges at 6.9 % against 7.0 %. Medians and the other checks are unchanged. |
+| `whatTheIngestRebuiltIsNoMeasurementInAMerge` (new, 2026-12-21) | — | A camera whose green saturates at 70 % of its declared white: the middle frame's lamp is rebuilt by the ingest (flagged, decoded at 0.70 of white, under the merges' 85 %), the dark frame measured it. The merged lamp's green is −0.05 % from the scene's (90th centile of the distance 1.7 %); without the flag, −56.3 % (the rebuilt 0.70 taken for a measurement). The decode's alpha is 0 on the lamp in the middle frame only, 1 on the ground; the editor's picture stays opaque | The ingest's clip flag (its alpha) reaches the merge (`MosaicDecode.ClipMask`, `decodeRows`' alpha, `Decoded.clipped`), as the server's merge reads it (docs/MERGES.md, "Clipped samples"). With it, the bracket above: 90th centile against the radiance 15.5 % (14.3 % before), median 0.97 % (0.95 %), greens −0.33 % (−0.39 %). |
+| `theTestChartsBracketAndBurstMergeAsTheCamerasWould`, the size | 1024 × 768 | 1022 × 766, the size its own frame opens at | The chart's mosaic starts on blue (BGGR); the ingest puts a mosaic on the RGGB phase (`Ingest.phase`: a column and a row off, whole 2 × 2 blocks), as the server's does. Every frame opens at that size, and the merge is its frames'. |
+
 ### The fuzz of the timeline
 
 `Sources/TimelineFuzz` is the timeline's page without its screen: every change a person can make to a timeline is a

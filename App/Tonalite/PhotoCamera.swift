@@ -461,6 +461,8 @@ struct PhotoModeView: View {
     @Binding var mode: CameraMode
     /// Opens a DNG in the editor (the camera closes).
     let edit: (URL) -> Void
+    /// The merge is under way, or has just ended, on its own screen with the camera off.
+    @State private var merging = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage(PhotoOptions.threeCamerasKey) private var threeCameras = false
@@ -563,6 +565,26 @@ struct PhotoModeView: View {
         .foregroundStyle(Color.fg)
         .onAppear { start() }
         .onDisappear { model.stop() }
+        // A camera mode keeps the screen on (the owner, 2026-12-19).
+        .keepsScreenOn("photo camera", while: !merging)
+        // The merge with the camera off, on the low-energy screen (WorkingScreen.swift).
+        .fullScreenCover(isPresented: $merging) {
+            WorkingScreen(title: Self.workingTitle(model.last?.kind), step: model.merging, fraction: model.mergeShare,
+                          failed: model.merging == nil ? model.problem : nil) {
+                if let last = model.last, last.merged {
+                    WorkingButton("Open the merged photo") {
+                        merging = false
+                        edit(last.edit)
+                    }
+                    .accessibilityIdentifier("working.edit")
+                }
+                WorkingButton("Back to the camera") {
+                    merging = false
+                    start()
+                }
+                .accessibilityIdentifier("working.camera")
+            }
+        }
         .onChange(of: opened) { restart() }
         .onChange(of: long) { if long { seriesChoice = "" } }
         .onChange(of: model.panorama.looking) {
@@ -572,7 +594,7 @@ struct PhotoModeView: View {
         .onChange(of: iso) { model.expose(seconds: seconds, iso: iso) }
         .onChange(of: scenePhase) {
             if scenePhase == .background { model.stop() }
-            if scenePhase == .active, model.layer == nil, model.state != .starting { restart() }
+            if scenePhase == .active, model.layer == nil, model.state != .starting, !merging { restart() }
         }
     }
 
@@ -635,9 +657,23 @@ struct PhotoModeView: View {
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("photo.merging")
         } else if let last = model.last, last.mergeable, model.panorama.isEmpty {
-            Button(Self.mergeTitle(last.kind)) { model.merge() }
+            Button(Self.mergeTitle(last.kind)) {
+                // The camera off while the phone merges: the screen stays on, the camera doesn't (the owner, 2026-12-19).
+                model.stop()
+                merging = true
+                model.merge()
+            }
                 .buttonStyle(ControlButtonStyle(tone: .panel, pressed: false, chip: true))
                 .accessibilityIdentifier("photo.merge")
+        }
+    }
+
+    private static func workingTitle(_ kind: PhotoModel.LastShot.Kind?) -> String {
+        switch kind {
+        case .panorama?: "Merging the panorama"
+        case .bracket?: "Merging the bracket"
+        case .burst?: "Merging the burst"
+        case .cameras?, .single?, nil: "Merging the three cameras"
         }
     }
 
@@ -770,7 +806,7 @@ struct PhotoModeView: View {
                 .clipShape(RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous).stroke(Color.line))
             }
-            .accessibilityLabel(last.merged ? "Edit the merge" : "Edit the last photo")
+            .accessibilityLabel(last.merged ? "Open the merged photo" : "Open the last photo")
             .accessibilityIdentifier("photo.last")
         } else {
             Color.clear.frame(width: 60, height: 60)

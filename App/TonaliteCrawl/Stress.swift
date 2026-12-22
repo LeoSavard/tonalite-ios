@@ -146,6 +146,9 @@ struct Look {
             || has(type: .menu) || has(type: .menuItem) { return "a menu" }
         if has(id: "ActivityListView") { return "the share sheet" }
         if isSystemPicker { return "a picker of iOS" }
+        // iOS's own page about privacy (the keyboard's Dictate key asks "Enable Dictation?", whose About opens it):
+        // drawn in the app, left by its "close".
+        if bars.contains(where: { $0.hasSuffix("& Privacy") }) { return "a privacy page of iOS" }
         if has(id: "camera.shutter") { return "the camera, photo" }
         if has(id: "camera.record") || has(label: "Close the camera") { return "the camera, video" }
         if has(id: "export.start") { return "Export" }
@@ -227,6 +230,11 @@ final class Monkey {
     private var arguments: [String] = []
     /// This action may press the place's way out.
     private var mayLeave = false
+    /// The app's screen as last seen, as it is held: where iOS's own edges are.
+    private var screenFrame: CGRect = .zero
+    /// Times iOS's own screens took the app away (Lock Screen, Notification Centre, Control Centre, Home) and the run
+    /// brought it back.
+    private var takenAway = 0
     private var settingsKept: String { StandIn.settingsKept }
 
     init(_ test: XCTestCase, _ place: Place) {
@@ -279,11 +287,14 @@ final class Monkey {
     private func see() -> Look? {
         for attempt in 1...3 {
             switch app.state {
-            case .runningForeground: break
+            case .runningForeground:
+                // In front, but iOS's own screen may be over it (a swipe down from the top edge brings Notification
+                // Centre, the Lock Screen's cover; from the top right corner, Control Centre): every tap would land on
+                // that, not the app. Back, as a person comes back, and on.
+                if let over = systemOver(), !bringBack(from: over) { return nil }
             case .runningBackground, .runningBackgroundSuspended:
-                // Sent away by a swipe from the screen's edge: back, as a person comes back.
-                app.activate()
-                _ = app.wait(for: .runningForeground, timeout: 10)
+                // Sent away by a swipe from the screen's edge, or the phone locked: back, as a person comes back.
+                if !bringBack(from: "the Home screen or the Lock Screen (the app was in the background)") { return nil }
             default:
                 // A moment for the state to settle after a launch or a return.
                 if attempt < 3, app.wait(for: .runningForeground, timeout: 3) { break }
@@ -294,6 +305,7 @@ final class Monkey {
             if let snapshot = try? app.snapshot() {
                 let took = Date().timeIntervalSince(start)
                 slowest = max(slowest, took)
+                screenFrame = snapshot.frame
                 if took <= config.hang { return Look(snapshot, took: took) }
                 slowAnswers += 1
                 if attempt == 3 {
@@ -310,6 +322,52 @@ final class Monkey {
     }
 
     private func pause(_ seconds: Double) { RunLoop.current.run(until: Date().addingTimeInterval(seconds)) }
+
+    /// iOS's own screen over the app while the app is in front, by springboard's windows: its cover (the Lock Screen,
+    /// Notification Centre) in front, or its window of the app in front gone (Control Centre). Nil for the app alone.
+    /// (Release crawl, 2026-12-21: a drag from the histogram's clipping button, which sits at the top edge of a
+    /// screen on its side, pulled the cover down; the app was left under it and 14 taps on Back fell on the cover.)
+    private func systemOver() -> String? {
+        func windows() -> [String]? {
+            guard let board = try? XCUIApplication(bundleIdentifier: "com.apple.springboard").snapshot() else { return nil }
+            var ids: [String] = []
+            func walk(_ e: XCUIElementSnapshot) {
+                if e.elementType == .window { ids.append(e.identifier) }
+                // A question of iOS's (springboard's alert) is answered by allowSystemAlert, not left by Home.
+                if e.elementType == .alert { ids.append("alert") }
+                e.children.forEach(walk)
+            }
+            walk(board)
+            return ids
+        }
+        guard let ids = windows(), !ids.contains("alert") else { return nil }
+        if ids.contains("SBCoverSheetWindow") { return "iOS's Lock Screen or Notification Centre" }
+        guard !ids.contains("SBSwitcherWindow:Main") else { return nil }
+        // Gone for a moment while iOS turns or opens something of its own: only if it stays gone.
+        pause(0.5)
+        guard let again = windows(), !again.contains("alert"), !again.contains("SBSwitcherWindow:Main") else { return nil }
+        return again.contains("SBCoverSheetWindow") ? "iOS's Lock Screen or Notification Centre" : "iOS's Control Centre or app switcher"
+    }
+
+    /// The app back in front from `over`, as a person brings it back: the app chosen again, else the Home gesture and
+    /// then the app. In the run's log. False (and the run failed) where it can't be brought back: the run's taps
+    /// would all fall on iOS's screen.
+    private func bringBack(from over: String) -> Bool {
+        takenAway += 1
+        log("iOS took the app away (\(over)): back to the app, as a person comes back")
+        for attempt in 0..<2 {
+            if attempt == 1 {
+                XCUIDevice.shared.press(.home)
+                pause(1)
+            }
+            app.activate()
+            _ = app.wait(for: .runningForeground, timeout: 10)
+            pause(0.5)
+            if app.state == .runningForeground, systemOver() == nil { return true }
+        }
+        fail("\(over) stayed over the app: the test couldn't bring the app back")
+        return false
+    }
 
     // MARK: Checking
 
@@ -433,17 +491,26 @@ final class Monkey {
         return m * 60 + s
     }
 
-    /// iOS's own question over the app (access to Photos): answered yes, as the simulator's other tests expect.
+    /// iOS's own question over the app: access to Photos answered yes, as the simulator's other tests expect; the
+    /// keyboard's "Enable Dictation?" answered Not Now. Never by an About or Learn More, which opens a page of iOS
+    /// over the app instead of answering.
     private func allowSystemAlert() {
         let board = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let alert = board.alerts.firstMatch
         guard alert.exists else { return }
-        for name in ["Allow Full Access", "Allow", "Allow While Using App", "OK", "Continue"] where alert.buttons[name].exists {
+        for name in ["Allow Full Access", "Allow", "Allow While Using App", "OK", "Continue", "Not Now", "Cancel"]
+        where alert.buttons[name].exists {
             note("iOS asks: \(alert.label) → \(name)")
             alert.buttons[name].tap()
             return
         }
-        alert.buttons.allElementsBoundByIndex.last?.tap()
+        let answers = alert.buttons.allElementsBoundByIndex.filter {
+            !$0.label.hasPrefix("About") && !$0.label.localizedCaseInsensitiveContains("learn more")
+        }
+        if let last = answers.last {
+            note("iOS asks: \(alert.label) → \(last.label)")
+            last.tap()
+        }
     }
 
     // MARK: Getting to the place, and back to it
@@ -506,6 +573,8 @@ final class Monkey {
     private func comeBack() -> Bool {
         var from: String?
         for _ in 0..<14 {
+            // A question of iOS's in front (springboard's, not in the app's tree) would take every tap below.
+            allowSystemAlert()
             guard let look = see() else { return false }
             let screen = look.screen
             from = from ?? screen
@@ -549,6 +618,7 @@ final class Monkey {
         case "a menu": ways = ["PopoverDismissRegion", "dismiss popup", "Dismiss context menu"]
         case "the share sheet": ways = ["header.closeButton", "Close"]
         case "a picker of iOS": ways = ["Cancel", "Close", "Done"]
+        case "a privacy page of iOS": ways = ["close", "Close", "Done"]
         case "the camera, photo", "the camera, video": ways = ["camera.close", "Close the camera"]
         case "the photo editor": ways = ["Show the tools and what was on the photo", "Back to Tonalité"]
         default: ways = ["timeline.done", "title.done", "Done", "Close", "Cancel", "OK"]
@@ -930,7 +1000,10 @@ final class Monkey {
     /// down. With XCUITest's own gestures where they can't be played: one finger only, and `meanwhile` after it.
     private func touch(_ fingers: [Touches.Finger], _ what: String, meanwhile: (() -> Void)? = nil) {
         guard app.state == .runningForeground else { return }
-        if let playing = Touches.begin(fingers, named: what, orientation: orientation) {
+        let fingers = fingers.map(offSystemEdges)
+        let held = orientation
+        let screen = held == .portrait ? .zero : app.windows.firstMatch.frame.size
+        if let playing = Touches.begin(fingers, named: what, orientation: held, screen: screen) {
             if let meanwhile {
                 pause(0.6)
                 meanwhile()
@@ -947,6 +1020,28 @@ final class Monkey {
         } else {
             from.press(forDuration: 0.05, thenDragTo: origin.withOffset(CGVector(dx: last.at.x, dy: last.at.y)))
         }
+    }
+
+    /// How far in from the screen's top and bottom edges (as it is held) iOS's own swipes begin: Notification Centre
+    /// and Control Centre from the top, Home and the app switcher from the bottom.
+    private static let systemEdges = (top: CGFloat(44), bottom: CGFloat(34))
+
+    /// A finger that moves begins off iOS's edges: moved in from them, as far as it must. A finger that stays (a tap, a
+    /// hold) is left where it is, and so are the run's own leaving swipes, which begin inside already. Without it, a
+    /// drag from a control at the top of a screen on its side pulled iOS's cover down over the app (see `systemOver`).
+    private func offSystemEdges(_ finger: Touches.Finger) -> Touches.Finger {
+        let w = screenFrame
+        guard let first = finger.points.first, w.height > 200,
+              finger.points.contains(where: { hypot($0.at.x - first.at.x, $0.at.y - first.at.y) >= 4 }) else { return finger }
+        let y = min(max(first.at.y, w.minY + Self.systemEdges.top), w.maxY - Self.systemEdges.bottom)
+        guard y != first.at.y else { return finger }
+        var points = finger.points
+        // The finger's start, and its hold there before it moves.
+        for i in points.indices {
+            guard points[i].at == first.at else { break }
+            points[i].at.y = y
+        }
+        return Touches.Finger(points: points)
     }
 
     /// How the app's screen is held (a private property of XCUIApplication; upright where it can't be read).
@@ -1022,6 +1117,7 @@ final class Monkey {
         }
         line += String(format: "; slowest answer %.1f s", slowest)
         if slowAnswers > 0 { line += " (\(slowAnswers) over the limit)" }
+        if takenAway > 0 { line += "; taken away by iOS and brought back \(takenAway) time\(takenAway == 1 ? "" : "s")" }
         if !unknown.isEmpty { line += "; screens the test doesn't know: " + unknown.map { "[\($0)]" }.joined(separator: " ") }
         append(line + "\n")
         print("STRESS SUMMARY \(line)")

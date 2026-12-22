@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+# The phone's unpack of each RAW file against LibRaw's outputs for it (docs/TESTING.md, "The RAW decode": the unpack;
+# docs/CLEAN-ROOM.md, "The oracle").
+#
+#   dev/raw-oracle <directory>
+#
+# The directory holds one folder a file, named as the file, with the file itself, `mosaic.pgm` (`unprocessed_raw`) and
+# `identify.txt` (`raw-identify -v`) in it, and, where the server made one, `server.libraw.json`: what the server's
+# own LibRaw build held for the file, which is compared too and is the reference where the two differ. One line a file: what agreed, what differed, what was not checked; the
+# whole report of a file that differs. Exits 1 when any file differs.
+#
+# The files are the owner's photos: nothing of them is written in the repository.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+[[ $# -eq 1 ]] || { sed -n '7p' "$0" >&2; exit 2; }
+scratch="${TONALITE_SPM_SCRATCH:-$HOME/.cache/tonalite-ios-raw-spm}"
+swift build -c release --package-path Packages/TonaliteKit --scratch-path "$scratch" --product raw-unpack > /dev/null
+bin="$(swift build -c release --package-path Packages/TonaliteKit --scratch-path "$scratch" --show-bin-path)"
+status=0
+for folder in "$1"/*/; do
+  name="$(basename "$folder")"
+  [[ -f "$folder/$name" && -f "$folder/identify.txt" ]] || continue
+  # A file the phone does not unpack (a linear DNG, say) is said so, and is no difference. One it refuses for its
+  # white balance alone (an ARW: docs/specs/ARW.md) is compared all the same, with the server's reading of it.
+  why="$("$bin/raw-unpack" "$folder/$name" 2>&1 > /dev/null)" || true
+  code=0
+  report="$("$bin/raw-unpack" oracle "$folder/$name" "$folder" 2> /dev/null)" || code=$?
+  if [[ $code -ge 2 ]]; then
+    echo "$name: not unpacked (${why##*: })"
+    continue
+  fi
+  [[ $code -eq 0 ]] || { status=1; echo "$report"; }
+  agree="$(grep -c '"agrees" : true' <<< "$report" || true)"
+  differ="$(grep -c '"agrees" : false' <<< "$report" || true)"
+  skipped="$(sed -n '/"notChecked" : \[/,/\]/p' <<< "$report" | tr -d ' \n' | sed 's/"notChecked":\[//; s/\]//; s/"//g; s/,$//')"
+  # The whole report's own "agrees" is counted with the checks': one fewer of whichever it is.
+  if [[ "$differ" -gt 0 ]]; then differ=$((differ - 1)); else agree=$((agree - 1)); fi
+  echo "$name: $agree agree, $differ differ; not checked: ${skipped:-nothing}${why:+; the phone refuses it (${why##*: })}"
+done
+exit $status

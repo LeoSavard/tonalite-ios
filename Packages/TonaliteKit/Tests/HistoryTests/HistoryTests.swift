@@ -135,6 +135,17 @@ struct HistoryTests {
         var off = EditRecipe()
         off.cameraToneMap = false
         #expect(Setting.summary(from: EditRecipe(), to: off) == "ProRAW tone map off")
+        var profiled = EditRecipe()
+        profiled.cameraProfile = EditRecipe.fileProfile
+        #expect(Setting.summary(from: EditRecipe(), to: profiled) == "The file’s camera profile")
+        #expect(Setting.summary(from: profiled, to: EditRecipe()) == "Camera matrix")
+        var stocked = EditRecipe()
+        stocked.film = Film()
+        var slide = stocked
+        slide.film?.stock = "a-slide"
+        slide.film?.light = "tungsten"
+        #expect(Setting.summary(from: stocked, to: slide) == "Stock a-slide · Tungsten light")
+        #expect(Setting.summary(from: slide, to: stocked) == "No stock · Daylight")
         var film = EditRecipe()
         film.film = Film()
         #expect(Setting.summary(from: EditRecipe(), to: film) == "Colour film")
@@ -287,4 +298,45 @@ struct HistoryTests {
         let back = try JSONDecoder().decode(PhotoEdit.self, from: JSONSerialization.data(withJSONObject: tree))
         #expect(back.copies.isEmpty)
     }
+}
+
+/// The server's masks arrive as a branch from the original (the owner, 2026-12-18): a step for the masks, then the
+/// steps of the version open when they were asked for, each made again with them; the branch they were asked from
+/// stays as it was.
+@Test func theServersMasksBranchFromTheOriginalAndRepeatTheSteps() {
+    let t0 = Date(timeIntervalSince1970: 1_000_000)
+    var h = History(now: t0)
+    var a = EditRecipe(); a.exposure = 0.5
+    var b = a; b.contrast = 20
+    h.commit(a, base: h.head, checkpoint: false, session: nil, now: t0.addingTimeInterval(10))
+    h.commit(b, base: h.head, checkpoint: false, session: nil, now: t0.addingTimeInterval(400))
+    let asked = h.head
+    let before = h.nodes
+    let head = h.branch(from: asked, label: "Your server's masks", now: t0.addingTimeInterval(800)) {
+        var r = $0; r.masksFrom = "server"; return r
+    }
+    #expect(head == h.head)
+    // What was there is untouched.
+    #expect(Array(h.nodes.prefix(before.count)) == before)
+    let added = Array(h.nodes.dropFirst(before.count))
+    #expect(added.count == 3)
+    #expect(added[0].parent == History.original && added[0].label == "Your server's masks")
+    #expect(added.map(\.recipe.masksFrom) == ["server", "server", "server"])
+    #expect(added[1].recipe.exposure == 0.5 && added[1].recipe.contrast == a.contrast)
+    #expect(added[2].recipe == { var r = b; r.masksFrom = "server"; return r }())
+    #expect(added[2].parent == added[1].id && added[1].parent == added[0].id)
+    #expect(Setting.summary(from: EditRecipe(), to: added[0].recipe) == "Your server's masks")
+    // From the original itself: the masks' step alone.
+    var plain = History(now: t0)
+    plain.branch(from: History.original, label: "Your server's masks") { var r = $0; r.masksFrom = "server"; return r }
+    #expect(plain.nodes.count == 2 && plain.headNode.recipe.masksFrom == "server")
+    #expect(h.branch(from: "nowhere", label: "x") { $0 } == nil)
+}
+
+@Test func aRecipeKeepsWhoseMasksItUses() throws {
+    var r = EditRecipe(); r.masksFrom = "server"
+    #expect(try EditRecipe.decoded(r.encoded()).masksFrom == "server")
+    // A recipe stored before the field: the phone's own.
+    #expect(try EditRecipe.decoded(EditRecipe().encoded()).masksFrom == nil)
+    #expect(!String(decoding: try EditRecipe().encoded(), as: UTF8.self).contains("masksFrom"))
 }

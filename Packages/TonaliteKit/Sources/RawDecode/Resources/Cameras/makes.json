@@ -1,0 +1,17 @@
+{
+  "makes" : {
+    "Canon" : [
+      "Canon"
+    ],
+    "Fujifilm" : [
+      "FUJIFILM"
+    ],
+    "Nikon" : [
+      "NIKON CORPORATION"
+    ],
+    "Sony" : [
+      "SONY"
+    ]
+  },
+  "schema" : 1
+}

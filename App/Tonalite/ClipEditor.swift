@@ -8,6 +8,7 @@
 // (tonality-editor, web/src/routes/videos/[key]/+page.svelte): the edit is read from the server and saved back there.
 
 import AVFoundation
+import Capture
 import AVKit
 import Cut
 import Export
@@ -242,6 +243,9 @@ struct ClipEditorView: View {
             .padding(16)
         }
         .background(Color.ground)
+        // Playing keeps the screen on (the owner, 2026-12-19).
+        .onReceive(model.player.publisher(for: \.timeControlStatus)) { ScreenAwake.set("clip playing", $0 == .playing) }
+        .onDisappear { ScreenAwake.set("clip playing", false) }
         .navigationTitle(model.clip?.name ?? "Clip")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

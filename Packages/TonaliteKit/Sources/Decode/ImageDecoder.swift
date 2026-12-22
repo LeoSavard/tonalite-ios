@@ -53,6 +53,9 @@ public struct DecodedImage: @unchecked Sendable {
     /// Apple's semantic sky matte, when asked for and the file has one (iPhone photos): one channel, 1 the sky, a
     /// third of the photo's size each way, upright as `texture` is. `SkyMatteKernel` brings it to the texture's size.
     public var skyMatte: MTLTexture?
+    /// For a RAW decoded from a file: which decode made the picture (MosaicDecode.swift). Nil for a developed file,
+    /// and for a server's proxy, which is the server's decode by its nature.
+    public var rawDecode: RawDecodeKind?
 }
 
 /// Decodes files with Core Image on the shared GPU. Core Image contexts are thread-safe (`@unchecked Sendable`).
@@ -75,9 +78,10 @@ public final class ImageDecoder: @unchecked Sendable {
     /// `toneMap`, a file that carries its own local tone map has it applied (`DecodedImage.carriesToneMap`). With
     /// `skyMatte`, Apple's sky matte comes too where the file has one (`DecodedImage.skyMatte`).
     public func decode(_ url: URL, maxDimension: Int, toneMap: Bool = false, skyMatte: Bool = false) throws -> DecodedImage {
-        let (image, isRAW, fullSize, asShot, carries) = try Self.load(url, maxDimension: CGFloat(maxDimension), toneMap: toneMap)
+        let ((image, isRAW, fullSize, asShot, carries), rawDecode) = try Self.loadTelling(url, maxDimension: CGFloat(maxDimension), toneMap: toneMap)
         let texture = try render(image, label: url.lastPathComponent)
         var decoded = DecodedImage(texture: texture, isRAW: isRAW, fullSize: fullSize, asShot: asShot, carriesToneMap: carries)
+        decoded.rawDecode = rawDecode
         if skyMatte, let matte = Self.appleSkyMatte(url) {
             decoded.skyMatte = try render(matte, label: "Apple's sky matte", format: .r8Unorm, managed: false)
         }
@@ -104,7 +108,15 @@ public final class ImageDecoder: @unchecked Sendable {
     public func decodeRegion(
         _ url: URL, center: CGPoint, size: Int, toneMap: Bool = false, reading: ((CGRect, CGSize) -> CGRect)? = nil
     ) throws -> DecodedImage {
-        let (image, isRAW, fullSize, asShot, carries) = try Self.load(url, maxDimension: .greatestFiniteMagnitude, toneMap: toneMap)
+        try decodeRegion(.file(url), center: center, size: size, toneMap: toneMap, reading: reading)
+    }
+
+    /// `decodeRegion` of a photo's picture wherever it comes from (`PhotoSource`): a server photo's mosaic, through
+    /// the same ingest and the same picture kept at full size as the screen's picture was decoded with.
+    public func decodeRegion(
+        _ source: PhotoSource, center: CGPoint, size: Int, toneMap: Bool = false, reading: ((CGRect, CGSize) -> CGRect)? = nil
+    ) throws -> DecodedImage {
+        let (image, isRAW, fullSize, asShot, carries) = try Self.loadFull(source, toneMap: toneMap)
         let extent = image.extent.integral
         let side = CGFloat(size)
         let w = min(side, extent.width), h = min(side, extent.height)
@@ -269,14 +281,22 @@ public final class ImageDecoder: @unchecked Sendable {
     /// Decodes `url` as `decode` does (scene-referred, linear Rec. 2020, upright, reduced to `maxDimension` on its
     /// long edge), into memory rather than a texture, a band of rows at a time, so that a large photo is never held
     /// whole twice: `begin` is told the size, then `band` gets each band's first row, its rows, and its RGBA half
-    /// floats (`width` × 8 bytes a row), top to bottom.
+    /// floats (`width` × 8 bytes a row), top to bottom. Alpha is 1, but 0 where the server's ingest found the pixel
+    /// clipped (a RAW the phone decodes as the server does, MosaicDecode.swift: `ClipMask`): what it gives there
+    /// was rebuilt, not measured, and the merges take it for saturated as the server's merge does.
     public static func decodeRows(_ url: URL, maxDimension: Int, rowsAtATime: Int = 256, begin: (_ width: Int, _ height: Int) -> Void,
                                   band: (_ y: Int, _ rows: Int, _ rgbaHalf: UnsafeRawBufferPointer) -> Void) throws {
         // In a pool of its own: what Core Image sets aside for a photo (its filter, its picture and what they hold)
         // goes when the photo is read. Left to the caller's pool, a merge kept every photo's until it ended: 800 MB
         // more for two photos of 30 MP read twice each (2026-12-17).
         try autoreleasepool {
-            let (decoded, _, _, _, _) = try load(url, maxDimension: CGFloat(maxDimension), toneMap: false)
+            // `load`, with the server's decode's clip mask where it made the picture.
+            let decoded: CIImage, clipped: MosaicDecode.ClipMask?
+            if let own = MosaicDecode.load(url, maxDimension: CGFloat(maxDimension)) {
+                (decoded, clipped) = (own.image, own.clipped)
+            } else {
+                (decoded, clipped) = (try loadApple(url, maxDimension: CGFloat(maxDimension), toneMap: false).0, nil)
+            }
             let extent = decoded.extent.integral
             guard extent.width > 0, extent.height > 0, extent.width.isFinite, extent.height.isFinite else { throw DecodeError.emptyImage }
             let image = decoded.transformed(by: CGAffineTransform(translationX: -extent.minX, y: -extent.minY))
@@ -291,6 +311,10 @@ public final class ImageDecoder: @unchecked Sendable {
                 let bounds = CGRect(x: 0, y: h - y - rows, width: w, height: rows)
                 buffer.withUnsafeMutableBytes { b in
                     memoryContext.render(image, toBitmap: b.baseAddress!, rowBytes: w * 8, bounds: bounds, format: .RGBAh, colorSpace: space)
+                    if let clipped, clipped.width == w, clipped.height == h {
+                        let halves = b.bindMemory(to: UInt16.self)
+                        for r in 0..<rows { for x in 0..<w where clipped.contains(x: x, y: y + r) { halves[(r * w + x) * 4 + 3] = 0 } }
+                    }
                 }
                 buffer.withUnsafeBytes { band(y, rows, UnsafeRawBufferPointer(rebasing: $0[0..<(w * 8 * rows)])) }
                 y += rows
@@ -375,6 +399,22 @@ public final class ImageDecoder: @unchecked Sendable {
     /// The file as a Core Image picture, upright, linear in the light, reduced to `maxDimension` on its long edge;
     /// with whether it is a RAW, its own size, the white made neutral, and whether it carries its own tone map.
     static func load(_ url: URL, maxDimension: CGFloat, toneMap: Bool) throws -> (CIImage, Bool, CGSize, Chromaticity, Bool) {
+        try loadTelling(url, maxDimension: maxDimension, toneMap: toneMap).picture
+    }
+
+    /// `load`, and which decode a RAW's picture came from.
+    static func loadTelling(_ url: URL, maxDimension: CGFloat, toneMap: Bool) throws
+        -> (picture: (CIImage, Bool, CGSize, Chromaticity, Bool), rawDecode: RawDecodeKind?) {
+        // A RAW the phone unpacks itself goes through the server's decode (MosaicDecode.swift); any other through
+        // Core Image's below.
+        if let own = MosaicDecode.load(url, maxDimension: maxDimension) {
+            return ((own.image, true, own.fullSize, own.asShot, false), .tonalite)
+        }
+        let picture = try loadApple(url, maxDimension: maxDimension, toneMap: toneMap)
+        return (picture, picture.1 ? .apple : nil)
+    }
+
+    static func loadApple(_ url: URL, maxDimension: CGFloat, toneMap: Bool) throws -> (CIImage, Bool, CGSize, Chromaticity, Bool) {
         if Self.isRAW(url), let raw = CIRAWFilter(imageURL: url) {
             let native = raw.nativeSize
             let longEdge = max(native.width, native.height)

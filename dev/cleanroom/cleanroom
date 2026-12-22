@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+# The clean room on the owner's Beelink (docs/CLEAN-ROOM.md, "The room"). Run on the Beelink from a checkout:
+#   cleanroom install   build the three images, the two networks and ~/cleanroom; clone tonalite-ios into it
+#   cleanroom up        start the proxy and the room (and keep them running across reboots via linger)
+#   cleanroom claude    open Claude Code inside the room (first time: log in; it is kept in ~/cleanroom/claude-home)
+#   cleanroom sync      fetch tonalite-ios from GitHub into the room's checkout (done by the host: the room can't)
+#   cleanroom oracle    dump LibRaw's view of every file in ~/cleanroom/oracle/samples to ~/cleanroom/oracle/dumps
+#   cleanroom log       what the proxy let through or refused
+#   cleanroom check     prove the walls hold: no GitHub, no web, no LibRaw anywhere in the room
+# The room's work leaves it only as git commits, fetched from outside:
+#   git fetch ssh://beelink/home/leosavard/cleanroom/tonalite-ios <branch>
+set -euo pipefail
+src="$(cd "$(dirname "$0")" && pwd)"
+home="${CLEANROOM_HOME:-$HOME/cleanroom}"
+remote=https://github.com/LeoSavard/tonalite-ios.git
+
+room() { if [[ -t 0 ]]; then podman exec -it -u room cleanroom "$@"; else podman exec -i -u room cleanroom "$@"; fi; }
+
+case "${1:-}" in
+  install)
+    mkdir -p "$home"/{claude-home,specs,oracle/samples,oracle/dumps}
+    podman build -t cleanroom-room -f "$src/Containerfile.room" "$src"
+    podman build -t cleanroom-proxy -f "$src/Containerfile.proxy" "$src"
+    podman build -t cleanroom-oracle -f "$src/Containerfile.oracle" "$src"
+    podman network exists cleanroom-int || podman network create --internal cleanroom-int
+    podman network exists cleanroom-out || podman network create cleanroom-out
+    [[ -d "$home/tonalite-ios/.git" ]] || git clone "$remote" "$home/tonalite-ios"
+    ;;
+  up)
+    podman rm -f cleanroom-proxy cleanroom >/dev/null 2>&1 || true
+    podman run -d --name cleanroom-proxy --restart=always --network cleanroom-out --network cleanroom-int \
+      --network-alias cleanroom-proxy cleanroom-proxy
+    # The room: internal network only (no route out but the proxy), its own checkout, its login, the public specs
+    # and the oracle's dumps read-only. Nothing else of the host.
+    podman run -d --name cleanroom --restart=always --network cleanroom-int --userns=keep-id:uid=1000,gid=1000 \
+      --cpus 10 --memory 9g \
+      -v "$home/tonalite-ios:/room/tonalite-ios:z" \
+      -v "$home/claude-home:/room/claude-home:z" \
+      -v "$home/specs:/room/specs:ro,z" \
+      -v "$home/oracle/dumps:/room/oracle:ro,z" \
+      cleanroom-room
+    loginctl show-user "$USER" -p Linger | grep -q yes || echo "note: linger is off; the room stops at logout"
+    ;;
+  claude) shift; room claude --permission-mode bypassPermissions "$@" ;;
+  shell) room bash ;;
+  sync) git -C "$home/tonalite-ios" fetch --prune origin ;;
+  oracle)
+    podman run --rm --network none --userns=keep-id \
+      -v "$home/oracle/samples:/samples:ro,z" -v "$home/oracle/dumps:/dumps:z" cleanroom-oracle ;;
+  log) podman logs --tail "${2:-50}" cleanroom-proxy ;;
+  check)
+    fail=0
+    t() { if room bash -c "$2" >/dev/null 2>&1; then echo "FAIL  $1"; fail=1; else echo "ok    $1"; fi; }
+    t "no GitHub"             'curl -sS -m 10 https://github.com'
+    t "no GitHub, bypassing the proxy" 'curl -sS -m 10 --noproxy "*" https://github.com'
+    t "no web"                'curl -sS -m 10 https://www.libraw.org'
+    t "no LibRaw on disk"     'find / -xdev -iname "*libraw*" -print -quit 2>/dev/null | grep -q .'
+    if room bash -c 'curl -sS -m 10 -o /dev/null https://api.anthropic.com' >/dev/null 2>&1; then
+      echo "ok    Anthropic's API reachable"; else echo "FAIL  Anthropic's API unreachable"; fail=1; fi
+    exit $fail ;;
+  *) sed -n '4,16p' "$0"; exit 2 ;;
+esac

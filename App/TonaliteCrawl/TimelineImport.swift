@@ -41,6 +41,48 @@ enum TimelineImport {
         return app.buttons["video.item.\(indices.count - 1)"].waitForExistence(timeout: 10)
     }
 
+    /// The first of the takes' clips at least `least` seconds long (by the length each row shows), imported and put in
+    /// the storyline; its length, or nil when the list has none. The list is scrolled down as far as it takes: in the
+    /// release's crawl of 2026-12-21 the camera test's stand-in takes, 2 s each and the newest, filled the first forty
+    /// rows. For a test that needs room in a clip, whatever the library holds first.
+    @MainActor
+    static func intoStoryline(_ app: XCUIApplication, atLeast least: Double) -> Double? {
+        app.buttons["video.addVideo"].firstMatch.tap()
+        let takes = app.buttons["video.import.takes"].firstMatch
+        guard takes.waitForExistence(timeout: 5) else { return nil }
+        takes.tap()
+        let plus = app.buttons.matching(identifier: "video.add")
+        guard plus.firstMatch.waitForExistence(timeout: 15) else { return nil }
+        let lengths = app.staticTexts.matching(NSPredicate(format: "label MATCHES %@", "^[0-9]+:[0-9]{2}\\.[0-9]{2}$"))
+        func length(_ label: String) -> Double {
+            let mmss = label.split(separator: ":")
+            return mmss.count == 2 ? (Double(mmss[0]) ?? 0) * 60 + (Double(mmss[1]) ?? 0) : 0
+        }
+        var chosen: Double?
+        var last = ""
+        for _ in 0..<30 {
+            // The first long enough in view, and the "+" on its row (the one level with it).
+            if let row = lengths.allElementsBoundByIndex.first(where: { $0.isHittable && length($0.label) >= least }) {
+                let y = row.frame.midY
+                let add = plus.allElementsBoundByIndex.filter(\.isHittable).min { abs($0.frame.midY - y) < abs($1.frame.midY - y) }
+                if let add, abs(add.frame.midY - y) < 40 {
+                    chosen = length(row.label)
+                    add.tap()
+                }
+                break
+            }
+            // Down the list, until its end stops moving it.
+            let seen = lengths.allElementsBoundByIndex.map { "\($0.label)@\($0.frame.midY)" }.joined(separator: " ")
+            if seen == last { break }
+            last = seen
+            app.swipeUp()
+        }
+        app.buttons["Done"].firstMatch.tap()
+        guard let chosen, app.descendants(matching: .any)["video.waiting.0"].waitForExistence(timeout: 10) else { return nil }
+        drag(app, to: CGVector(dx: 0.97, dy: 0.55))
+        return app.buttons["video.item.0"].waitForExistence(timeout: 10) ? chosen : nil
+    }
+
     /// The clip at `index` imported and laid over the storyline on a new lane at the top, from the left of what shows.
     @MainActor
     @discardableResult

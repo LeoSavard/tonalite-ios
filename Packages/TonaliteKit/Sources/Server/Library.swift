@@ -65,8 +65,49 @@ public struct ServerPhotoMeta: Codable, Equatable, Sendable {
         public var sourceKind: String?
         /// A developed file's own space: `srgb`, `display-p3`, `adobe-rgb`, `rec2100-pq`.
         public var sourceSpace: String?
+        /// The name of the camera profile the file carries (the server's `color.profile.name`, a DCP's
+        /// `ProfileName`), if it carries one: what White balance's Profile offers beside the camera matrix (the web's
+        /// `fileProfile`, WhiteBalanceSection.svelte). Only the name is kept; the profile itself comes by its route
+        /// (`ServerClient.cameraProfile`).
+        public var fileProfile: String?
 
         public var isRAW: Bool { (sourceKind ?? "raw") != "developed" }
+
+        enum CodingKeys: String, CodingKey {
+            case make, model, lens, width, height, focalLengthMm, color, sourceKind, sourceSpace, fileProfile
+        }
+
+        /// The profile's name as the server nests it, without the tables beside it.
+        private struct Colour: Decodable {
+            struct Profile: Decodable { let name: String? }
+            let profile: Profile?
+        }
+
+        public init(
+            make: String? = nil, model: String? = nil, lens: String? = nil, width: Int, height: Int,
+            focalLengthMm: Double? = nil, color: CameraColor, sourceKind: String? = nil, sourceSpace: String? = nil,
+            fileProfile: String? = nil
+        ) {
+            (self.make, self.model, self.lens, self.width, self.height) = (make, model, lens, width, height)
+            (self.focalLengthMm, self.color, self.sourceKind, self.sourceSpace) = (focalLengthMm, color, sourceKind, sourceSpace)
+            self.fileProfile = fileProfile
+        }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            make = try c.decodeIfPresent(String.self, forKey: .make)
+            model = try c.decodeIfPresent(String.self, forKey: .model)
+            lens = try c.decodeIfPresent(String.self, forKey: .lens)
+            width = try c.decode(Int.self, forKey: .width)
+            height = try c.decode(Int.self, forKey: .height)
+            focalLengthMm = try c.decodeIfPresent(Double.self, forKey: .focalLengthMm)
+            color = try c.decode(CameraColor.self, forKey: .color)
+            sourceKind = try c.decodeIfPresent(String.self, forKey: .sourceKind)
+            sourceSpace = try c.decodeIfPresent(String.self, forKey: .sourceSpace)
+            // Kept by the phone under its own key; from the server, inside `color`.
+            let nested = (try? c.decodeIfPresent(Colour.self, forKey: .color))?.profile?.name
+            fileProfile = try c.decodeIfPresent(String.self, forKey: .fileProfile) ?? nested.flatMap { $0.isEmpty ? nil : $0 }
+        }
     }
 
     public var assetKey: String
@@ -423,12 +464,22 @@ extension ServerClient {
         return try decode(data)
     }
 
-    /// One of them, as a greyscale PNG at its model's size.
-    public func mask(server: URL, token: String, key: String, name: String) async throws -> Data {
+    /// One of them, as a greyscale PNG at its model's size; the refined subject under its own address (`refined`).
+    public func mask(server: URL, token: String, key: String, name: String, refined: Bool = false) async throws -> Data {
         let path = name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? name
-        let (http, data) = try await exchange(libraryRequest(server, "assets/\(key)/masks/\(path)", token: token), timeout: 60)
+        let query = refined && name == "subject" ? ["v": "refined"] : [:]
+        let (http, data) = try await exchange(libraryRequest(server, "assets/\(key)/masks/\(path)", token: token, query: query), timeout: 60)
         guard (200..<300).contains(http.statusCode) else { throw Self.refusal(http, data) }
         return data
+    }
+
+    /// "Refine edges" for a photo on your server: the subject's edge refined, the mask set as it then is.
+    public func refineMasks(server: URL, token: String, key: String) async throws -> ServerMaskSet {
+        var request = libraryRequest(server, "assets/\(key)/masks/refine", token: token)
+        request.httpMethod = "POST"
+        let (http, data) = try await exchange(request, timeout: 120)
+        guard (200..<300).contains(http.statusCode) else { throw Self.refusal(http, data) }
+        return try decode(data)
     }
 
     // MARK: The photo's versions, on the server (the browser's `/api/assets/{key}/history/…`, asked of the server for

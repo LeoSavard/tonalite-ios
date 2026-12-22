@@ -54,6 +54,19 @@ final class PanoramaModel {
 
     var isEmpty: Bool { frames.isEmpty }
 
+    /// How much neighbouring frames share, by lens. The phone turns about itself, not about the lens, so what is near
+    /// moves against what is far from one frame to the next (parallax); a narrow lens on a near subject moved most
+    /// against what its frames shared, and the telephoto's frames were too far apart to stitch (the owner,
+    /// 2026-12-19). Half of each frame shared for the telephoto, a little over a third for the main lens, as before
+    /// (30 %) for the ultra wide.
+    static func overlap(_ lens: CaptureCamera) -> Double {
+        switch lens {
+        case .telephoto: 0.5
+        case .main: 0.35
+        case .ultraWide: 0.3
+        }
+    }
+
     /// The lens's intrinsics, from its field of view.
     var intrinsics: Intrinsics { Intrinsics(fieldOfView: rows * 180 / .pi, width: size.width, height: size.height) }
 
@@ -152,7 +165,7 @@ final class PanoramaModel {
                 self.pano = pano
                 let image = PhotoModel.picture(width: w, height: h, rgb: rgb).map { UIImage(cgImage: $0) }
                 frames.append(Taken(id: index, rotation: rotation, image: image, roll: PanoramaGuide.roll(rotation)))
-                if guide == nil { guide = PanoramaGuide(first: rotation, rows: rows, columns: columns) }
+                if guide == nil { guide = PanoramaGuide(first: rotation, rows: rows, columns: columns, overlap: Self.overlap(lens)) }
                 #if targetEnvironment(simulator)
                 // The stand-in phone turns to the next target, as a hand would.
                 standInYaw += (guide?.across ?? 0.8) * 0.7

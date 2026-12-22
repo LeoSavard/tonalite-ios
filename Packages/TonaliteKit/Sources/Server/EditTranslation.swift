@@ -180,6 +180,13 @@ public struct ServerEdit: Codable, Equatable, Sendable {
         } else {
             t["whiteBalance"] = .object(Self.set(t["whiteBalance"], ["mode": .string("asShot")]))
         }
+        // The camera profile by its name (`"file"`), left out for the camera's matrices alone, as the server writes
+        // it. A form the recipe didn't read (not a name) stays as it was: it is the server's to keep.
+        if let profile = r.cameraProfile {
+            t["cameraProfile"] = .string(profile)
+        } else if t["cameraProfile"]?.string != nil {
+            t["cameraProfile"] = nil
+        }
         t["saturation"] = .number(r.saturation)
         t["vibrance"] = .number(r.vibrance)
         var mixer = t["mixer"]?.object ?? [:]
@@ -212,6 +219,9 @@ public struct ServerEdit: Codable, Equatable, Sendable {
         if let f = r.film {
             var film = Self.set(t["film"], ["amount": .number(f.amount), "interlayer": .number(f.interlayer)])
             film["halation"] = f.halation == 0 ? nil : .number(f.halation)
+            // A colour stock and the scene's light, left out at their defaults, as the server writes them.
+            film["stock"] = f.stock.isEmpty ? nil : .string(f.stock)
+            film["light"] = f.light == "daylight" ? nil : .string(f.light)
             t["film"] = .object(film)
         } else {
             t["film"] = nil
@@ -433,6 +443,7 @@ public struct ServerEdit: Codable, Equatable, Sendable {
         if let wb = t["whiteBalance"], wb["mode"]?.string == "custom" {
             r.whiteBalance = WhiteBalance(temperature: wb["temperatureK"]?.number ?? 5500, tint: wb["tint"]?.number ?? 0)
         }
+        r.cameraProfile = t["cameraProfile"]?.string
         if let p = t["presence"], !p.isNull {
             let presence = Presence(
                 texture: p["texture"]?.number ?? 0, clarity: p["clarity"]?.number ?? 0, dehaze: p["dehaze"]?.number ?? 0)
@@ -513,7 +524,8 @@ public struct ServerEdit: Codable, Equatable, Sendable {
         if let f = t["film"], !f.isNull {
             r.film = Film(
                 amount: f["amount"]?.number ?? 100, interlayer: f["interlayer"]?.number ?? 45,
-                halation: f["halation"]?.number ?? 0)
+                halation: f["halation"]?.number ?? 0, stock: f["stock"]?.string ?? "",
+                light: f["light"]?.string ?? "daylight")
         }
         if let m = t["monochrome"], !m.isNull {
             var mono = Monochrome(film: m["film"]?.string ?? "panchromatic", filter: m["filter"]?.string ?? "none")
@@ -555,6 +567,22 @@ public struct ServerEdit: Codable, Equatable, Sendable {
         return Monochrome.classes.contains(film) ? nil : film
     }
 
+    /// `missing`'s word for a stock: black and white's whose file isn't here, or a colour one not yet read.
+    public static let filmStockLabel = "Film stock"
+
+    /// The colour stock the edit's film names (`film.stock`), rendered spectrally from the server's model and profile.
+    public var colourStockID: String? {
+        guard let id = tree["film"]?.object?["stock"]?.string, !id.isEmpty else { return nil }
+        return id
+    }
+
+    /// `missing`'s word for the camera profile.
+    public static let cameraProfileLabel = "Camera profile"
+
+    /// The edit renders with the camera profile the photo's file carries (`cameraProfile: "file"`): missing only
+    /// until the phone has read it from the server (`ServerClient.cameraProfile`).
+    public var asksFileProfile: Bool { tree["cameraProfile"]?.string == EditRecipe.fileProfile }
+
     /// The masks a layer can be on that the phone renders on a server's photo: drawn, picked, or the subject, which
     /// Vision finds in any picture. The phone's sky, skin and hair come from the iPhone's own mattes, which a proxy
     /// from the server doesn't carry; depth from the photo's own depth map, where it has one (`phoneMasks(depth:)`).
@@ -570,10 +598,10 @@ public struct ServerEdit: Codable, Equatable, Sendable {
         func drop(_ key: String) { t[key] = nil }
         if labels.contains("Lens") { drop("lens") }
         if labels.contains("Lens blur") { drop("lensBlur") }
-        if labels.contains("Camera profile") { drop("cameraProfile") }
+        if labels.contains(Self.cameraProfileLabel) { drop("cameraProfile") }
         if labels.contains("Haze") { drop("haze") }
         if var film = t["film"]?.object {
-            if labels.contains("Film stock") { film["stock"] = .string("") }
+            if labels.contains(Self.filmStockLabel) { film["stock"] = nil }
             t["film"] = .object(film)
         }
         if var layers = t["masks"]?.array {
@@ -605,9 +633,11 @@ public struct ServerEdit: Codable, Equatable, Sendable {
     /// server's form. The recipe holds the lens correction, lens blur, haze and the mask layers as the server's edit
     /// had them, and a save writes the recipe over the server's form (`init(_:over:)`): taken out of the server's form
     /// alone, they came back with the next save, and the edit stayed held back (the owner's NEF, 2026-12-19: its
-    /// lensfun correction). A camera profile and a colour stock live in the server's form only.
+    /// lensfun correction), and so do the camera profile and a colour stock.
     public static func recipe(_ recipe: EditRecipe, without labels: Set<String>, depth: Bool = false) -> EditRecipe {
         var r = recipe
+        if labels.contains(cameraProfileLabel) { r.cameraProfile = nil }
+        if labels.contains(filmStockLabel), r.film?.stock.isEmpty == false { r.film?.stock = "" }
         if labels.contains("Lens"), r.lens?.profile != "dng" { r.lens = nil }
         if labels.contains("Lens blur") { r.lensBlur = nil }
         if labels.contains("Haze") { r.haze = 0 }
@@ -633,21 +663,34 @@ public struct ServerEdit: Codable, Equatable, Sendable {
     /// `stocks` holds the ids of the black-and-white stocks this iPhone has (`StockLibrary`). A stock renders from its
     /// file, so the edit's stock is missing ("Film stock") exactly when its file is: the web doesn't show an edit
     /// whose stock the install lacks until the file is imported or the edit goes on without it (`needs.rs`,
-    /// `stocks.ts`'s `isMissing`). A colour stock (`film.stock`) is always missing: the phone doesn't render one yet.
+    /// `stocks.ts`'s `isMissing`).
+    /// `slides`: the colour stocks (`film.stock`) the phone renders as the server does: it has the stock's model and
+    /// profile (the server's, `ServerClient.filmStock`), or the server said it can't profile the stock, where it too
+    /// renders the film's per-channel curves. A colour stock is never missing under black and white or on a developed
+    /// file, which take its place on the server too.
     /// `depth`: whether the photo has a depth map (a portrait's, photo mode's LiDAR). Lens blur and haze by distance
     /// render from it, so they are missing ("Lens blur", "Haze") exactly when the photo has none, as the web holds
     /// such an edit back without its `depth` module.
     /// `masks`: the models' masks this photo has on the phone beyond Vision's subject (your server's, read: sky,
     /// skin, hair, clothes…), so layers on them and a colour range kept to skin render.
-    public func missing(raw: Bool = true, stocks: Set<String>? = nil, depth: Bool = false, masks: Set<String> = []) -> [String] {
+    /// `lenses`: the lens profiles the phone has for this photo beyond a DNG's own (the server's, sent as opcodes:
+    /// `ServerRender.lensProfile`), so a correction set against one of them renders.
+    /// `cameraProfile`: whether the phone renders the file's camera profile for this photo as the server does: it has
+    /// the profile (the server's, `ServerClient.cameraProfile`), or the server said the file carries none, where the
+    /// server too renders with the camera's matrices. A developed file's is never missing: the server leaves it out
+    /// of one. Any other profile than the file's (`EditRecipe.fileProfile`) the phone doesn't know.
+    public func missing(raw: Bool = true, stocks: Set<String>? = nil, depth: Bool = false, masks: Set<String> = [],
+                        lenses: Set<String> = [], cameraProfile: Bool = false, slides: Set<String> = []) -> [String] {
         var out: [String] = []
         let t = tree
         func on(_ key: String, _ label: String) { if let v = t[key], !v.isNull { out.append(label) } }
         func nonZero(_ v: JSONValue?) -> Bool { (v?.number ?? 0) != 0 }
         // The phone reads a DNG's own profile; the server's tables (Sony's, Fujifilm's, lensfun) it has not.
-        if let l = t["lens"], !l.isNull, l["profile"]?.string != "dng" { out.append("Lens") }
+        if let l = t["lens"], !l.isNull, let p = l["profile"]?.string, p != "dng", !lenses.contains(p) { out.append("Lens") }
         if !depth { on("lensBlur", "Lens blur") }
-        on("cameraProfile", "Camera profile")
+        if let p = t["cameraProfile"], !p.isNull, p.string != EditRecipe.fileProfile || (raw && !cameraProfile) {
+            out.append(Self.cameraProfileLabel)
+        }
         if !depth, nonZero(t["haze"]) { out.append("Haze") }
         // Masks: the brush, gradients, colour ranges, the subject and, with the photo's map, depth (`phoneMasks`)
         // render here, with a layer's curve, mixer, detail, edge and band; the server's other models' masks, not yet.
@@ -658,9 +701,10 @@ public struct ServerEdit: Codable, Equatable, Sendable {
         if any({ l in !renders.contains(l["mask"]?.string ?? "") || (l["color"]?["within"]?.string).map { !renders.contains($0) } ?? false }) {
             out.append("Masks from models")
         }
-        let colourStock = (t["film"]?.object?["stock"]?.string).map { !$0.isEmpty } ?? false
+        let mono = t["monochrome"].map { !$0.isNull } ?? false
+        let colourStock = colourStockID.map { raw && !mono && !slides.contains($0) } ?? false
         let stockAbsent = stock.map { id in stocks.map { !$0.contains(id) } ?? false } ?? false
-        if colourStock || stockAbsent { out.append("Film stock") }
+        if colourStock || stockAbsent { out.append(Self.filmStockLabel) }
         return out
     }
 }

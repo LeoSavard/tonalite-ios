@@ -215,19 +215,23 @@ final class PhotoOnPhone: XCTestCase {
         guard button.waitForExistence(timeout: 10) else { return XCTFail("\(name): no Merge") }
         let pressed = Date()
         button.tap()
-        let last = app.buttons["photo.last"]
+        // On its own screen, the camera off (WorkingScreen.swift); back to the camera after.
+        let edit = app.buttons["working.edit"], failed = app.descendants(matching: .any)["working.failed"]
         var seen: [String] = []
-        while !(last.exists && last.label == "Edit the merge") && Date().timeIntervalSince(pressed) < 300 {
-            let m = app.descendants(matching: .any)["photo.merging"]
+        while !edit.exists && !failed.exists && Date().timeIntervalSince(pressed) < 300 {
+            let m = app.descendants(matching: .any)["working.progress"]
             if m.exists { seen.append(m.label) }
-            if app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'The merge failed'")).firstMatch.exists { break }
             RunLoop.current.run(until: Date().addingTimeInterval(0.5))
         }
+        let merged = edit.exists
+        if app.buttons["working.camera"].exists { app.buttons["working.camera"].tap() }
+        let last = app.buttons["photo.last"]
+        _ = last.waitForExistence(timeout: 20)
         print(String(format: "PHOTO %@: merge after %.1f s; %@", name, Date().timeIntervalSince(pressed),
                      Array(Set(seen)).sorted().joined(separator: " / ")))
         say("\(name), merged")
         keep("\(name), merged")
-        XCTAssertTrue(last.label == "Edit the merge", "\(name): no merge")
+        XCTAssertTrue(merged && last.label == "Open the merged photo", "\(name): no merge")
     }
 
     func testThreeShots() {

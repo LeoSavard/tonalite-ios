@@ -32,6 +32,10 @@ the next a frame's height less 30 % above and below, ring after ring while they 
 until 2026-12-18; the owner wanted more rows); around a ring, a frame's width
 less 30 %, the yaw step widened by 1/cos(pitch). The next target is the nearest to where the camera looks of those not
 taken (no frame within a fifth of a frame's width of it) and beside a frame taken (within a frame and a half).
+The overlap, the share of a frame its neighbours see too, is the lens's (`PanoramaModel.overlap`, 2026-12-19): 50 % for
+the telephoto, 35 % for the main lens, 30 % for the ultra wide. The phone turns about itself, not about its lens, so a
+near subject moves against the background from frame to frame; with the telephoto close to a subject the frames at
+30 % were too far apart to stitch (the owner).
 
 The simulator has no camera and no motion: its stand-in phone turns a step to the left after each frame, and each
 frame is a made-up world all around (`Still/TestWorld.swift`), so that dev/crawl takes three frames, merges them and

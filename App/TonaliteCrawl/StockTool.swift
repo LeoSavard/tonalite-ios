@@ -28,13 +28,14 @@ final class StockTool: XCTestCase {
         let group = app.buttons["group.effects"]
         XCTAssertTrue(app.reachGroup(group), "Effects could not be scrolled into the strip")
         if !group.isSelected { group.tap() }
-        let mono = app.buttons["look.mono"]
-        XCTAssertTrue(mono.waitForExistence(timeout: 5), "no Black & white")
-        if !mono.isSelected { mono.tap() }
+        XCTAssertTrue(app.buttons["look.menu"].waitForExistence(timeout: 5), "no Film type")
+        if app.filmType != "Black & white" { XCTAssertTrue(app.chooseFilmType("Black & white"), "no Black & white") }
+        XCTAssertEqual(app.filmType, "Black & white")
 
         let none = app.buttons["stock.none"]
         XCTAssertTrue(none.waitForExistence(timeout: 5), "no Stock section")
-        XCTAssertTrue(app.buttons["stock.import"].exists, "no Import a stock file…")
+        let importing = app.buttons["stock.import"]
+        XCTAssertTrue(importing.exists, "no Import a stock file…")
         let kept = app.buttons["stock.tonality-synthetic"]
         XCTAssertTrue(kept.waitForExistence(timeout: 10), "the kept stock is not offered")
         kept.tap()
@@ -49,6 +50,15 @@ final class StockTool: XCTestCase {
         none.tap()
         XCTAssertTrue(none.isSelected, "None did not take the stock off")
         XCTAssertTrue(app.buttons["film.panchromatic"].isSelected, "None did not go back to panchromatic")
+
+        // A menu: Local files (and From the server where a server is paired: ServerPhotoCrawl's), closed by a tap
+        // outside it (its items may cover its own label).
+        for _ in 0..<3 where !importing.isHittable { app.swipeUp() }
+        importing.tap()
+        XCTAssertTrue(app.buttons["Local files"].waitForExistence(timeout: 3), "Import a stock file… offers no Local files")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).tap()
+        XCTAssertFalse(app.buttons["Local files"].waitForExistence(timeout: 1), "a second tap left the menu open")
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
 
         // Help → Film stocks, as the web's "how to make one".
         let help = app.buttons["stock.help"]

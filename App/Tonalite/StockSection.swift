@@ -3,7 +3,7 @@
 // Black and white's stock (tonality-editor, web/src/lib/modules/film/StockControls.svelte, its Stock part; its
 // DESIGN.md §7, "Stocks"): a stock this iPhone has imported from its maker's datasheet, in place of the film type's
 // class; importing, exporting and removing stock files. Files stands in for the web's upload, the share sheet for
-// its download.
+// its download; a paired server's stocks come in through Import a stock file… → From the server (ServerStockImport).
 
 import Develop
 import SwiftUI
@@ -17,6 +17,7 @@ struct StockSection: View {
     @State private var helping = false
 
     @State private var importing = false
+    @State private var fromServer = false
     @State private var busy = false
     @State private var error = ""
     @State private var sharing: ExportSheet.ExportedFile?
@@ -56,14 +57,31 @@ struct StockSection: View {
             .controlButton(.quiet)
             .accessibilityIdentifier("stock.help")
             .sheet(isPresented: $helping) { StocksHelp() }
-        Button(busy ? "Reading the stock…" : "Import a stock file…") { importing = true }
-            .chip()
-            .disabled(busy)
-            .accessibilityIdentifier("stock.import")
-            .padding(.vertical, 4)
-            .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
-                Task { await imported(result) }
+        // A menu (the owner, 2026-12-21): Local files, and From the server where one is paired.
+        Menu {
+            Button("Local files", systemImage: "folder") { importing = true }
+                .accessibilityIdentifier("stock.import.files")
+            if YourServer.shared.credentials != nil {
+                Button("From the server", systemImage: "server.rack") { fromServer = true }
+                    .accessibilityIdentifier("stock.import.server")
             }
+        } label: {
+            Text(busy ? "Reading the stock…" : "Import a stock file…")
+        }
+        .chip()
+        .disabled(busy)
+        .accessibilityIdentifier("stock.import")
+        .padding(.vertical, 4)
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
+            Task { await imported(result) }
+        }
+        .sheet(isPresented: $fromServer) {
+            ServerStockImport { info in
+                if info.kind == "black-and-white" { choose(info.id) }
+                await model.loadStock()
+            }
+            .presentationDetents([.medium, .large])
+        }
             .sheet(item: $sharing) { file in
                 ShareSheet(url: file.url).presentationDetents([.medium, .large])
             }

@@ -28,13 +28,13 @@ alone (the camera, its gestures) stays in this repository's docs, pointing back 
 | The port | A translation of Tonalité's web editor, file by file (docs/PORT.md) | The owner's choice (2026-12-07): "a translation to iOS rather than a different project to maintain". The same screens, words, defaults and rules as the web editor on a phone: Home (since 2026-12-13 two zones, Photos with Recent and Videos with the timelines and clips), Settings, the Glossary, the top bar, the column on the photo, the tool sheet and strip, the View and Export sheets. The platform only where the web has a stand-in for it. |
 | Licence | Apache-2.0, public repository | Same as Tonalité; patent grant; compatible with the App Store. |
 | RAW decode | Core Image `CIRAWFilter` | Apple's decoder, shipped with the OS: Apple ProRAW and the camera list Apple maintains, no licence obligations. It returns linear, scene-referred data when its look is turned off (`boostAmount = 0`, no default tone curve). A decoder of our own (DNG first, from the public spec) only if we need control `CIRAWFilter` doesn't give. LibRaw is out: LGPL/CDDL. |
-| ProRAW's own tone map | On or off, saved with each photo (`EditRecipe.cameraToneMap`), on for a new one; the switch heads Light | The owner's choices: "I would say on" after the A/B (2026-12-08), then "an On/Off setting saved by photo, with the default being On" (2026-12-08), as the web editor's Light offers it (`EditParams::camera_tone_map`). Apple's ProRAW carries a local tone map (DNG's ProfileGainTableMap) that Photos applies: without it a backlit ProRAW is far darker than in Photos (the owner's report, 2026-12-07: median 0.04 against Photos' 0.25). It is applied in the linear light before the develop (`CIRAWFilter`'s `localToneMapAmount`); saving, exporting, the loupe and Match the camera follow the photo's switch. A photo opens decoded as its edit says (read before the file is decoded); turning the switch, Undo or a version over it decodes the photo again. An edit stored before the switch has none and opens On, as the phone's single setting showed it (on by default). With it, Tonalité's default rendering comes within ΔE 2.6 of the camera's (1.6 after Match the camera), against 19.0 and 9.2 without. The web editor reads the same map from the DNG, from the DNG 1.6 specification (tonality-editor, branch `profile-gain-table-map`, not merged), and both apply it as the specification says ("The decode, as the server's", below); there an edit made before its process version 13 stays Off, as the server showed it then. |
+| ProRAW's own tone map | On or off, saved with each photo (`EditRecipe.cameraToneMap`), on for a new one; the switch heads Light | The owner's choices: "I would say on" after the A/B (2026-12-08), then "an On/Off setting saved by photo, with the default being On" (2026-12-08), as the web editor's Light offers it (`EditParams::camera_tone_map`). Apple's ProRAW carries a local tone map (DNG's ProfileGainTableMap) that Photos applies: without it a backlit ProRAW is far darker than in Photos (the owner's report, 2026-12-07: median 0.04 against Photos' 0.25). It is applied in the linear light before the develop (`CIRAWFilter`'s `localToneMapAmount`); saving, exporting, the loupe and Match the camera follow the photo's switch (the loupe as the picture on screen was decoded: a server photo's, whose picture is the server's proxy, never has it). **The server applies no tone map yet** (process 12; the branch below): a ProRAW with the switch On does not render as the server renders it, 0.5 to 3.1 stops apart on the owner's photos (mean ΔE2000 3 to 26; "A ProRAW, phone and server"); Off, it does (mean ΔE2000 under 0.8). Asked of the server in docs/PEER.md P-33; the default stays the owner's (On) until they say otherwise. A photo opens decoded as its edit says (read before the file is decoded); turning the switch, Undo or a version over it decodes the photo again. An edit stored before the switch has none and opens On, as the phone's single setting showed it (on by default). With it, Tonalité's default rendering comes within ΔE 2.6 of the camera's (1.6 after Match the camera), against 19.0 and 9.2 without. The web editor reads the same map from the DNG, from the DNG 1.6 specification (tonality-editor, branch `profile-gain-table-map`, not merged), and both apply it as the specification says ("The decode, as the server's", below); there an edit made before its process version 13 stays Off, as the server showed it then. |
 | The decode | As Tonalité's server decodes ("The decode, as the server's", below) | The owner's request (2026-12-08): "I want the phone and server to develop the image in the same way." Core Image's own settings for a RAW (its per-camera baseline exposure, its shadow bias, its lens corrections, its extended dynamic range for Apple's files) are set to what the server does. |
 | Rendering | Metal compute, written in Metal Shading Language | No translation layer. Half-float (`rgba16Float`) textures in linear Rec. 2020; an `MTKView` with extended dynamic range, so highlights use the iPhone's HDR screen. |
 | Neural | Vision first, Core ML second | Vision's subject and person masks, faces and saliency run on the Neural Engine with no model to ship. Vision has no sky (or any scene) segmentation: an iPhone photo's own mattes (sky, skin, hair, teeth, glasses, Portrait), which Core Image reads from the file, come first; other cameras' sky comes from the user's server, or later a permissive model. Core ML for anything else, with permissively licensed weights only. Depth from the photo's own depth data (Portrait mode) before any model. |
 | Edits | PhotoKit adjustment data | Edits are saved in the Photos library as our recipe (`PHAdjustmentData`) plus a rendered image. Apple Photos shows the result and can revert it; reopening in our app restores the full recipe. The Files app is a second source of photos. |
 | Photos from other apps | The share sheet: Tonalité is an editor for images and RAW files; a shared file is kept by its content's hash | The owner's ask (2026-12-08): "edit images from the share menu in Immich", which may give the outgoing file the wrong extension but usually delivers the RAW. The app declares itself an `Alternate` editor for `public.image` and `public.camera-raw-image`, so it is offered in Immich's share menu, Files and Mail; iOS copies the file into the app (`ReceivedFiles`). Its type is read from its content (ImageIO), never its name: Apple's decoders read a ProRAW named `.JPG`, or with no extension, as the RAW it is. It is kept in Application Support under a hash of its content (`shared:<hash>`), so the same photo shared again continues its edit and its history; its name gets the extension that matches. It is listed in Recent, and the twelve most recent shared files are kept (a RAW can be 100 MB): older ones leave Recent and their files go, their edits stay. It isn't in the library, so Save into Photos doesn't apply: Export makes the photo of it. The web editor's stand-in is opening a file from a folder or from Immich. A share extension was not chosen: it can't open the app, and its memory limit is too small for a RAW. A look's `.cube` file comes the same way (2026-12-16): the app declares a type for the extension, which no system type names, as a viewer of it; it goes into the LUTs and the photo open stays open, with a word on where to choose it. |
-| Inspecting | Tonalité's histogram, clipping marks and loupe, on the device | The histogram counts the developed photo as the screen shows it, on the GPU, after each draw. The loupe decodes only a square of the file at full resolution (Core Image), developed with the same recipe. |
+| Inspecting | Tonalité's histogram, clipping marks and loupe, on the device | The histogram counts the developed photo as the screen shows it, on the GPU, after each draw. The loupe decodes only a square of the file at full resolution (Core Image), developed with the same recipe. Its square (the owner, 2026-12-21: the loupe was "very large and kind of in the way"; `LoupeOverlay.side`, `corner`) is 30 % of the photo area's width, at most 150 points (it was 45 % and 220, as the web's phone layout still is: docs/PEER.md P-32). It is kept off what it looks at: in the empty band above or below a letterboxed picture where there is one (the larger band, the square made smaller to fit it down to 70 % of its side), else at the top left, moved to the top right, beside the column of buttons and under the histogram when it is shown, when the mark is under the top left square. It is placed by where the loupe looks once the finger lifts, so it doesn't jump while a finger moves the mark; a tap can't land under it (the tap hits the square), a drag at fit can. A server photo's loupe reads the server's mosaic its picture was developed from, or the photo's original brought from the server where it has no mosaic ("A server photo's picture": The loupe). |
 | Match the camera | Ported from Tonalité, compared at 240 pixels on the GPU | The camera's rendering is the JPEG embedded in the RAW when it has the RAW's proportions, else Apple's default rendering. Two additions to Tonalité's search: it also tries the photo's own spot on the tone pad (a new photo's 50, 25 is off its grid), and a fit that ends further away than it began changes nothing. A DNG saved by Lightroom embeds Lightroom's rendering, not the camera's. |
 | Saving | In the app, at Tonalité's pace; Photos on export | The owner's choice (2026-12-07): edits live in the app and save themselves as the web editor does: a draft 500 ms after a change, a checkpoint 4 s after a gesture ends, a save when the app leaves the screen. Each photo's history is a tree with Tonalité's rules (`History`): a checkpoint folds into the current step while it is under three minutes old and adjusts a setting the step already did; editing from an older version branches; past 300 versions the plainest are squashed. Save to Photos renders and stores the current version in the library (as above), and that version is kept for good. An edit Photos holds that the history lacks (another device's) becomes the current version on opening. When the app comes back to the screen and Photos' edit has changed (reverted in Photos, or edited elsewhere), that becomes the current version, with a notice. |
 | Recipe | A versioned `Codable` struct | Small (it is stored in the library for every edited photo), with a process version so an old edit keeps rendering the same. |
@@ -82,6 +82,7 @@ flowchart LR
 | `Stitch` | Panoramas and merges: placing frames by the phone's motion or by their pictures alone (`Align`), exposures, fall-off and smoothed tones (`Photometric`), seams cut where frames agree (`Seams`, `MaxFlow`), the render into a linear DNG (`Stitcher`, `Merge`) (plain Swift, tested on Linux) | Started: docs/PANORAMA.md |
 | `MultiFrame` | Merges of frames of one view, Tonalité's `crates/merge` translated: homography alignment (`Align`), the HDR merge of a bracket (`HDR`, `Bracket`), the focus stack (`Focus`, `Blend`, `FocusStack`), each one linear DNG; a photo is a value that can be read (`Photo`) (plain Swift, tested on Linux) | Started: docs/MERGES.md |
 | `PhotoMerge` | Photos taken before, from any camera, read as the editor decodes them and merged: a panorama by `Stitch`, a bracket or a focus stack by `MultiFrame` | Started: docs/PANORAMA.md, "From photos taken before"; docs/MERGES.md |
+| `RawDecode` | A RAW file to the linear picture, as the server does it: the unpack of a mosaic from the file (`Unpack`: TIFF, lossless JPEG, DNG, an uncompressed NEF, each format a plug-in, with the cameras' entries made from Adobe's DNGs, one file a camera; written from the specifications alone, docs/CLEAN-ROOM.md) and the server's ingest in plain Swift (`Ingest`, `IngestPasses`, `Levels`, `Picture`), the reference `RawIngest`'s `MosaicIngest` is held to. Plain Swift, tested on Linux | Started: DNG mosaics ("The RAW decode, the server's") |
 | `Capture`, `Video`, `MetalKernels`, `RawIngest` | The camera, from Tonalité NLE's NLEKit: the recorder (the sensor's mosaic during a take, in a `.mosaic` file named by when the take began), photo mode's camera (`StillCamera`), its screen and controls, the develop after a take; movies; the kernels translated from Tonalité's WGSL; the RAW frame's develop | Imported (docs/ONE-APP.md); in the app since step 6 ("The camera", below) |
 
 ## The camera
@@ -186,8 +187,10 @@ rather than a model's, once the server's per-frame step exists (its docs/VIDEO.m
   server's packer does, so the phone's develop sees what the web's sees — and its history is the server's: read when
   opened, every checkpoint a versioned `PUT` (a stale base becomes a branch, never a lost edit), the history read
   back after each save so the server's folding and pruning show as they are. Nothing of it is kept on the phone but
-  Recent's thumbnail. What a server photo lacks on the phone until the server offers it: the loupe (no file here),
-  Export (made on the server), the half-second draft, and History's labels and deletions sent up.
+  Recent's thumbnail. What a server photo lacks on the phone until the server offers it: Export (made on the server),
+  the half-second draft, and History's labels and deletions sent up; the loupe and focus peaking read the server's
+  mosaic or the photo's original since 2026-12-21 ("A server photo's picture": The loupe). Since 2026-12-21 a
+  RAW is developed from the server's own mosaic where the server sends it ("A server photo's picture", below).
 
 **Pairing and device tokens.** Tonalité has no sign-in of its own; today something in front of it (a login proxy,
 Tailscale) decides who reaches it. A native app can't pass a browser login, and a phone shouldn't need Tailscale to
@@ -282,7 +285,7 @@ process 2. The rest of process 1 is process 2's.
 What is not Tonalité's: on an HDR screen (headroom H over SDR white) the shoulder reaches H, its white point moves up
 log2(H) stops, the user's curve continues past 1 at slope 1, and a developed file keeps what it holds above white.
 At H = 1 it is exactly Tonalité's rendering. This, and the export's HDR headroom (two stops), are **placeholders**
-until the owner chooses by eye from an A/B on real photos. Not yet ported: the model masks, colour film stocks and halation, grain per dye layer. A changed curve is a new process number: saved edits keep rendering with the process they
+until the owner chooses by eye from an A/B on real photos. Not yet ported: the model masks (colour film stocks, halation and grain per dye layer are, below and in PORT.md). A changed curve is a new process number: saved edits keep rendering with the process they
 name.
 
 **Highlights by region** (the owner's decision, 2026-12-08: "apply the same process on the phone as the server";
@@ -444,7 +447,7 @@ picture, so a single sharp pixel survives; a byte a pixel; in focus at 0.5 and a
   no vignetting; every channel by the green's geometry, as the mask layers go), then through the crop's map with the
   picture. The split's other side, which is the photo before the lens, reads the mask as measured. The loupe has
   none: it is the detail itself.
-- **Subject.** With the subject's mask made (Masks → ML-assisted masks), Subject weighs the mask by it
+- **Subject.** With the subject's mask made (made when the photo opens; Masks → Server-assisted masks for your server's), Subject weighs the mask by it
   (`FocusMeasure.weighByMask`, the web's: the product in bytes, the subject's mask read at its nearest pixel), so
   peaking answers whether the subject is sharp.
 
@@ -489,8 +492,339 @@ stop of the server's (0.8 to 0.9 before), ΔE over 10-pixel blocks 1.7 to 2.7 (7
 decoders themselves (demosaic, the cameras' colour) and resampling at edges. Edits saved on the phone before this
 render with the new decode: a camera RAW comes out about a stop brighter, a ProRAW's tone map at its full strength.
 
+**A ProRAW, phone and server** (2026-12-21, the owner: "check if a local ProRAW matches the server too"). Seven of the
+owner's iPhone 17 Pro ProRAWs (JPEG XL, `LinearizationTable`, BaselineExposure 0.19 to 5.56 EV), each decoded on the
+phone as a local file is (Core Image, at the proxy's size) against the server's proxy of it (its own linear DNG decode,
+`crates/raw/src/linear_dng.rs`, at process 12), both through the phone's develop (`ProRAWParityTests.measure`;
+docs/TESTING.md). With the tone map Off, as the server renders: exposure within 0.007 stop, also above 1 (a moon, a
+sky: within 0.01); mean ΔE2000 0.0 to 0.5 with a default edit and 0.0 to 0.8 with the photo's own, 99th centile 0.0
+to 3.1 (detail at edges: Core Image's reduction against the server's box average, and two JPEG XL decoders). So the
+baseline exposure, the `LinearizationTable`, the colour (`AnalogBalance` with the `ColorMatrix`es; these files carry no
+forward matrix or tables, so no camera profile) and the white are the server's. With the tone map On, the phone's
+default for a new photo, they differ by what the map does: +0.5 to +3.1 stops at the median, −0.8 to −2.8 above 1
+(the moon of `IMG_3574.dng` 2.85 stops darker), mean ΔE2000 3 to 26. The deployed server has no tone map (its branch
+`profile-gain-table-map`, process 13, is not merged): docs/PEER.md P-33.
+
 Saving renders the full image in one piece for now (three half-float copies of it: about 1.2 GB for 48 MP). Tiled
 rendering, as planned above, replaces this if the iPhone's memory limit is reached.
+
+## The RAW decode, the server's
+
+*Since 2026-12-20 (the owner: "it has to be possible to edit a picture on the phone and have it look the exact same as
+if it was edited on the server"). It replaces the section above for the files it reads; the rest stay on Core Image.*
+
+**What the server does, from a file to the linear picture.** LibRaw only unpacks: the visible mosaic (16-bit samples),
+a black level for each colour, the white level, the filter array's pattern, the orientation, and the colour fields
+(the as-shot multipliers, a DNG's matrices, or LibRaw's matrix for the camera model). The owner's shim
+(`crates/libraw-sys/shim/shim.cpp`) composes a DNG's black levels as the specification states them (a level for each
+colour; what varies within a colour, and each row's and column's delta, taken out of the samples) and reads its
+DefaultCrop. Everything after is Tonalité's own (`crates/engine/src/ingest.rs`, `shaders/ingest/`, on the GPU): the
+clip level measured from the mosaic's histogram, the crop to the RGGB phase, normalisation with a hot-pixel test,
+the highlight reconstruction's pyramid, the RCD demosaic (X-Trans: a 3 × 3 bin), the crop, camera-native linear RGB
+in half floats with the clipped fraction in alpha; a proxy is that picture halved by 2 × 2 boxes then resampled to
+its long edge, and turned upright. The colour (`crates/color/src/camera.rs`) is AnalogBalance · CameraCalibration ·
+ColorMatrix at each calibration illuminant for a DNG, LibRaw's matrix at 6504 K otherwise; no baseline exposure of
+the file's (the stand-in, 1.15 EV). Linear DNGs (ProRAW's JPEG XL, Tonalité's merges) never reach LibRaw: the
+server reads them itself (`crates/raw/src/linear_dng.rs`).
+
+**What the phone does.** The same, with the unpack its own:
+
+| Step | Where | Held to |
+|---|---|---|
+| The unpack: a DNG's mosaic, levels, pattern, crop, orientation, colour | `RawDecode/Unpack` (`TIFFReader`, `LosslessJPEG`, `DNG`): written from TIFF 6.0, ITU-T T.81 and the DNG specification alone (docs/CLEAN-ROOM.md) | Files made in the tests; LibRaw's dumps of the same files (`raw-unpack oracle`) |
+| The unpack of a file that is not a DNG (a Nikon D5's uncompressed NEF, so far) | `RawDecode/Unpack` (`NEF`, a `RawUnpacker`; `CameraEntry`, `CameraLibrary`; `RawFile` chooses the unpacker): the file's own samples, black level and white balance, a white level of the sample's bits all set as the server has a NEF's; the camera's entry's matrix | The same; the same shot's DNG (`NEFFileTests`) |
+| The ingest, in plain Swift (the reference; Linux) | `RawDecode` (`Levels`, `Ingest`, `IngestPasses`, `Picture`): the server's passes translated | The server's own GPU ingest, by vectors (`dev/reference-vectors ingest`) |
+| The ingest on the GPU | `RawIngest/MosaicIngest`: the server's own kernels (`MetalKernels`, naga's translation of its WGSL) | The plain Swift ingest (evidence cases `ingest.*`), and the server's vectors |
+| Into the editor | `Decode/MosaicDecode`: the picture reduced as the server reduces a proxy, upright, then where a server proxy joins (`ProxyDecode`: as-shot white, camera matrix, 1.15 EV); opaque, its alpha (the clip coverage) kept beside it as a bit a pixel (`ClipMask`) for the merges, which read it as `decodeRows`' alpha (docs/MERGES.md, "Clipped samples") | `MosaicDecodeTests`; `MergesTests`' `whatTheIngestRebuiltIsNoMeasurementInAMerge` |
+
+A RAW this reads says "RAW" in the status line; one left to Core Image says "RAW, Apple’s decode"
+(`DecodedImage.rawDecode`). Today it reads a DNG whose raw image is a Bayer mosaic, uncompressed or in lossless JPEG
+(a camera's own DNG, Adobe's conversions, the phone's own photo). The unpack also reads a Nikon D5's and a Nikon D3's uncompressed
+NEF ("A file that is not a DNG", below), and the editor takes it: `MosaicDecode` asks `RawFile`, so any file one of
+its unpackers recognises and the cameras' entries complete is the server's decode (since 2026-12-20). Not yet: the camera's
+compressed NEFs and other makers' containers (docs/specs/), X-Trans (the server's `xtrans_bin` is not among the phone's kernels), linear DNGs on this path
+(ProRAW stays on Core Image), lossy and JPEG XL mosaics, a DNG's opcode lists.
+
+**What is the server's to the bit, and what is not.** The kernels are the server's, so on the same GPU the picture is
+too: on the Mac that makes the vectors, the Metal ingest of a 20.8 MP file equals the server's ingest (through wgpu)
+in every value. Between GPUs two things may differ, each by one step of a half float (1/1024 of a value at most):
+how a float becomes the half its texture stores (that Mac's AMD GPU cuts toward zero, others round), and a tie in
+one of the demosaic's direction tests, where the last bit decides (a handful of pixels in twenty million between a
+CPU and a GPU). The proxy's reduction runs on the CPU for now (`LinearPicture.reduced`: the server's reduction
+kernels are not among the phone's; asked in docs/PEER.md), with a GPU's fixed-point bilinear weights (1/256): 4,316
+of a proxy's 4,320 values to the bit.
+
+**Memory.** The ingest of a mosaic takes about 25 bytes a sensel at its peak (the mosaic, its normalised copy, the
+pyramid, then RCD's tiles: 0.5 GB for 20.8 MP), in two command buffers so the pyramid is let go before RCD's textures
+are made; the full-size passes of the server (`Schedule.passes`) take 60. The picture at full size is kept for the
+loupe (8 bytes a pixel, one file at a time; `ImageDecoder.forgetRawPicture`, called when a photo closes). Until the
+ingest runs in bands, a mosaic whose decode would take more than a quarter of the device's memory (42 bytes a
+sensel, the picture read back counted: 48 MP on a phone of less than 8 GB) is left to Core Image and labelled so
+(`MosaicDecode.fits`).
+
+**A file that is not a DNG** (the owner's decision of 2026-12-20). A DNG states its levels and its colour; a maker's
+own file states some and leaves the rest to whoever reads it. The server takes the rest from LibRaw's tables. The
+phone carries entries of its own, made by `raw-unpack camera-table` from Adobe's DNGs of the cameras' files
+(Lightroom's or DNG Converter's: the owner's rule) and from nothing else. Made "generic and modular" the same day,
+at the owner's ask:
+
+- **One file a camera**: `RawDecode/Resources/Cameras/<Make>/<Model>.json`, `"schema": 1` (`CameraEntry`). Adding a
+  camera is adding a file: the loader reads the folder, and there is no list to edit. Today: Nikon D5 (the owner's
+  three Lightroom DNGs and the converter's of one of the shots), Canon EOS 5D Mark IV, Sony ILCE-7M3 and Fujifilm
+  X-T3 (the converter's DNGs of the server's test files), and since 2026-12-21 Nikon D3 and Sony ILCE-7RM4 (the
+  converter's DNGs of the owner's `LSP_4925.NEF` and `CRF00150.ARW`). Used: the D5's and the D3's, by the NEF
+  unpacker, for every uncompressed NEF of the two bodies. The ILCE-7RM4's is used by the ARW unpacker, which the
+  phone still refuses for want of the file's white balance (docs/specs/ARW.md); the other three have no unpacker of
+  their format.
+- **The visible image of a file that is not a DNG** (2026-12-21): such a file states its raw image, not which part
+  of it is developed, and the server's LibRaw develops a narrower one for some bodies (4284 of a D3's 4288 columns,
+  9568 of an ILCE-7RM4's 9600). The entry keeps that as a *frame*: the raw image's size, the visible image within
+  it, and the file and the reading it was taken from (the server's `server.libraw.json`). It is the one value of an
+  entry that is not a DNG's tag. A raw file whose size no frame of its camera was read at is refused, so a camera
+  learned on the device from a DNG alone does not open its NEFs until the app carries its frame.
+- **What an entry holds**, every field optional and each a DNG tag as the specification defines it: the
+  calibrations as a list (the illuminant's Exif LightSource code, ColorMatrix, ForwardMatrix, CameraCalibration: two,
+  or three since DNG 1.6); the levels with any repeat (2 × 2, 6 × 6) and a white level for each sample of a sensel
+  (the Canon has two); the filter array, for checking a file against its entry; the typical active area and crop;
+  AnalogBalance and BaselineExposure, kept and unused; and its sources (the DNG's name, Software, DateTime, DNG
+  version, calibration signature, the sensitivity and size of the photo). Not in it: the profile's tables
+  (ProfileHueSatMap, ProfileLookTable, ProfileToneCurve), which are Adobe's and which the owner left out.
+- **Names**: a file is matched by its maker in one spelling ("NIKON CORPORATION" is "Nikon": `Cameras/makes.json`)
+  and its model without the maker's name in front ("NIKON D5" is "D5"), without case; an entry keeps the Make and
+  Model its sources state as aliases. No match: Apple's decode.
+- **What is the camera's must agree; what varies is kept apart.** Two DNGs of one camera that differ in a matrix or
+  the filter array are refused by the tool. Levels, geometry and baseline exposure may differ between photos (a white
+  level with the sensitivity, a crop with the mode): each value is kept with the sensitivity and image size it was
+  seen at, never averaged, and the tool says which vary. A value seen in every source is used for any file of the
+  camera; one of several only for a file of the sensitivity and size it was seen at, and otherwise the entry
+  declines.
+- **Three layers, in this order** (`CameraLibrary.resolve`, which says where each value came from; `raw-unpack`
+  prints it): what the file itself states; entries learned on the device from any Adobe DNG the user opens
+  (`CameraLibrary.learn`, the same files in a folder of Application Support, so the cameras grow without an update);
+  the entries the app carries. The editor offers each DNG it opens to the learned layer, once a run
+  (`Decode`'s `RawCameras`, called by `MosaicDecode` before it unpacks; the app sets the folder,
+  `Application Support/Cameras`, as it starts): an Adobe DNG becomes or joins its camera's entry, and the next NEF of
+  that camera resolves. Any other DNG teaches nothing.
+- **Unpackers are plug-ins**: a format is a type that conforms to `RawUnpacker` (it recognises its files and returns
+  the samples with the facts the file states, `RawFacts`) and a line in `RawFile.unpackers`. A new format is a new
+  unpacker's file; a new camera is a new JSON file; neither touches the other.
+
+- **What the file has wins**: a NEF's own black level and as-shot white balance (its MakerNote: docs/specs/NEF.md)
+  before an entry's; the entry gives what the file lacks: the matrix, for a NEF, whose white level is the sample's
+  bits all set, as the server's LibRaw has it (16383 for the D5, not the DNG's 15520; docs/specs/NEF.md). An entry's typical
+  geometry is never applied over a file's.
+- **The colour is the server's for such a file**: the entry's matrix under D65 alone, at 6504 K, no interpolation
+  toward the other illuminant and no baseline exposure of the DNG's (the stand-in, 1.15 EV). For the D5 that matrix
+  is LibRaw's own for the camera, to the four decimals LibRaw prints. The entry's other tags are kept and unused.
+  A consequence, measured (docs/TESTING.md, "The oracle's answers"): under tungsten a NEF and the same shot's DNG are
+  a mean ΔE2000 of 0.2 to 0.4 apart, on the server as on the phone, since a DNG gets both its matrices.
+- **A camera with no entry stays on Apple's decode**, as does a file that departs from what was verified (another
+  compression or bit depth, black levels that differ between sensels). Another camera: one of its files converted
+  by Lightroom or Adobe DNG Converter, and the tool run on that DNG (every source of a camera together).
+- **No crop** for a NEF: the server's picture of one is the whole raw image (docs/specs/NEF.md, question 4).
+
+### A server photo's picture
+
+*Since 2026-12-21 (the server's S-23, answering the phone's P-28; the phone's P-29).* A RAW opened from the server
+(library mode) is developed on the phone from **the server's own mosaic**, at full resolution, where the server sends
+it; from its proxy otherwise, as before.
+
+- **What comes.** `GET …/assets/{key}/mosaic` describes what the server's LibRaw unpacked and every number the server's
+  ingest takes (`Server/ServerMosaic.swift`, `ServerMosaic`): the samples' size and ETag, and `ingest`: a black level
+  a colour, the white level, the 6 × 6 pattern and its period, the crop, the orientation, the as-shot multipliers, the
+  clip level the server measured, and the camera's colour (`CameraColor`, in place of LibRaw's `rgb_cam`).
+  `…/mosaic/data` sends the samples (`u16le`, a zlib stream; URLSession undoes the server's `Content-Encoding:
+  deflate`, and `Zlib.inflate` reads the stream itself otherwise, a megabyte at a time). Only LibRaw's outputs, as
+  numbers; nothing of its source (docs/CLEAN-ROOM.md).
+- **What the phone does with it.** Exactly what it does with a file it unpacks itself, with the server's numbers in
+  place of its own: `ServerMosaic.mosaic` makes the `RawMosaic`, and `ImageDecoder.decode(mosaicKey:…)`
+  (`MosaicDecode`) runs the GPU ingest with the server's white balance and **the server's clip level** (not measured
+  again), then the reduction for the screen, the orientation, and the server's colour. Nothing is looked up in the
+  cameras' table and nothing is recomputed: the server's values win. So the picture is the server's for any camera
+  LibRaw reads, not only those the phone unpacks (a compressed NEF, a CR2, an ARW…), within what the kernels cover
+  (a Bayer mosaic: X-Trans waits for `xtrans_bin`).
+- **When.** The capability `library: { originals: true, mosaic: true }` (`Capabilities.sendsMosaics`) and a RAW's
+  meta. `422` (LibRaw can't unpack it: a JPEG XL or linear DNG, sRAW, a developed picture), a mosaic too large for
+  this device (`MosaicDecode.fits`), or any failure: the proxy, as before (`EditorModel.openServer`). The status line
+  says "RAW" for both.
+- **Kept.** The samples are kept on the phone by photo with their ETag (`MosaicCache`, `Caches/server-mosaics`):
+  inflated, so an opening maps them straight into the mosaic with no inflate and no second buffer just before the
+  ingest's textures are made (and URLSession has inflated them on the way already); at 41.6 MB for a D5 against
+  26.7 MB deflated, the cache keeps to 512 MB (a dozen such photos), the photos read least lately going first. The
+  same ETag opens without asking; another is asked with `If-None-Match` (a `304` keeps them).
+- **Memory.** As for a file (above): the samples (2 bytes a sensel), their copy on the phase, then the ingest's 25
+  bytes a sensel; nothing is allocated per frame, and the picture is reduced for the screen as a file's is.
+- **The loupe** (2026-12-21, the owner: "Can you work on the loupe next?"). Its tiles, the focus measure's and the
+  noise measured for the loupe come from the open photo's `PhotoSource` (Decode, `MosaicDecode.swift`), not from a
+  file alone:
+  - *A photo developed from the server's mosaic:* the same mosaic, through the same ingest, under the same key
+    (`.mosaic`: the photo's key and the samples' ETag; the samples read from `MosaicCache`). So the loupe shows the
+    picture the screen shows at full resolution, the server's way, exactly as a NEF the phone unpacks itself: the
+    first tile runs the ingest at full size and keeps the picture (8 bytes a pixel, the one copy:
+    `CIImage(bitmapData:)` reads it in place and a tile is a crop of it), the next tiles and the focus measure crop
+    that picture; it is let go when the photo closes (`forgetRawPicture`). Not Core Image's decode of `…/original`:
+    that would be a second picture of the photo, different from the server's ingest, and a second download. Checked:
+    the tile of `_D5N8587.NEF` from its mosaic is the tile of the same NEF opened on the phone, to the bit
+    (`MosaicDecodeTests`, and in the app `ServerPhotoCrawl/testTheLoupeOnAServerNefIsTheFilesLoupe`).
+  - *A photo with no mosaic* (`422`: a ProRAW, a linear DNG, a JPEG or HEIC; or one too large for this device): its
+    original (`…/original`), brought when the loupe or focus peaking is first turned on and only where the server
+    says `library.originals` (`Capabilities.sendsOriginals`), then read as the same file opened on the phone is
+    (`.file`): the loupe on it is that file's loupe on the phone, to the bit (`testTheLoupeOnAServerJpegIsTheFilesLoupe`).
+    The screen's picture stays the server's proxy, so for a ProRAW or a linear DNG the loupe is the phone's decode
+    (Core Image's, set as near the server's as it allows: "The decode, as the server's") where the screen is the
+    server's. Compared on 2026-12-21 (the owner: the loupe on `IMG_3574.dng`, a ProRAW moon, 2–3 stops darker than
+    the picture): the decode itself is the server's (below, "A ProRAW, phone and server"), but the loupe decoded with
+    the file's own tone map as the edit's switch said, and a server edit has no switch (process 12: the server
+    applies none; `ServerEdit` doesn't read or write one), so it read On, the phone's default: the moon 2.85 stops
+    darker. The loupe's tiles and its noise measure are now decoded as the screen's picture was (`decodedToneMap`):
+    a server photo's without the tone map, a file's as its switch says (it is decoded again when the switch turns).
+    Tested on seven of the owner's ProRAWs against their proxies (`ProRAWParityTests.loupe`: mean ΔE2000 0.05–0.87
+    where it was 1.0–42 with the tone map) and in the app (`testTheLoupeOnAServerProRAWIsTheFilesWithoutItsToneMap`:
+    the server ProRAW's tile is the file's with its tone map Off, to the bit). Kept by photo with its ETag in
+    `Caches/server-originals` (`OriginalCache`, 1 GB, the least lately read going first), asked again with
+    `If-None-Match` at each opening (a `304` keeps it). A refusal turns the loupe off and says so; the button stays
+    off for that photo.
+  - *Memory.* No second full-size copy: the mosaic's picture is the one the loupe needs anyway (a local NEF keeps the
+    same), and Core Image decodes only a tile of an original. A drag sends no tile until the finger stops 250 ms
+    (`refreshLoupe`: the task waits, then decodes); each tile is one texture at most 2048 px square, the last one let
+    go when the next arrives. Judged on the phone, as the owner's crashes taught (`steadying-crash`).
+  - *Still from no file:* the model masks (a server photo's are the server's), the depth map, Match the camera, the
+    camera's rendering beside the edit and Upright's focal length read the photo's own file (`sourceURL`) and stay
+    off or the server's for a server photo; the brought original could serve them later.
+- **Checked.** `ServerMosaicCrossCheckTests`: for a photo the phone can also unpack (a D5's NEF), its unpack of
+  `…/original` equals the server's samples to the sample, and its levels, pattern, orientation, crop, white balance,
+  matrix and measured clip level equal `ingest`'s; run against a stand-in and, read only, against the owner's server
+  (2026-12-21: `_D5N5327.NEF`, the same in all).
+
+## The camera profile
+
+A RAW's file may carry a camera profile (a DCP, as the DNG specification defines it: forward matrices, a HueSatMap at
+each of two calibrations, a LookTable). The web's White balance section chooses between it and the camera's matrix
+(`cameraProfile: "file"` in the edit); the server renders it (its DESIGN.md §7, "Camera profiles"). The phone renders
+it the same way, for a photo on the server (2026-12-19):
+
+- **Where the profile comes from.** The server sends it (`GET …/assets/{key}/camera-profile`, named by `…/render`;
+  `ServerClient.cameraProfile`), in `tonality_color::dcp::Profile`'s own form, which `CameraProfile` decodes. `404`
+  says the file carries none: the server then renders with the camera's matrix, and so does the phone.
+- **What is rendered** (`Develop/CameraProfile.swift`, translated from the server's `dcp.rs`, `pack.rs` and
+  `client/profile.wgsl`). The forward matrix at the white balance's temperature (two calibrations mixed by inverse
+  temperature, held at each end) takes the camera matrix's place: to XYZ under D50, adapted to D65, into Rec. 2020,
+  scaled so white stays white. Then a pass over the develop's input, in linear ProPhoto RGB: the HueSatMap at that
+  temperature, then the LookTable read at the person's exposure over the file's `BaselineExposure`; then the develop,
+  unchanged. A colour with a negative channel in ProPhoto passes the tables untouched, as on the server. The
+  profile's tone curve is not read, on either side: Tonalité's own curve stays in charge.
+- **The phone's working image is not camera RGB.** The server's pass reads camera-native RGB; the phone's working
+  image is the server's proxy already through the as-shot white and the camera's matrix (`CameraColor.proxyMatrix`).
+  So `CameraProfileSource.rendering` undoes that first: its matrices take the working image back to camera RGB,
+  balance it at the edit's white with the camera's own multipliers, and go on as the server does. The result is the
+  server's to rounding (docs/TESTING.md, "Against the server's own code").
+- **On the GPU** the pass is the first thing `develop_image` does (`profilePass` in Develop.metal), the tables one
+  buffer of floats; held to the Swift reference by evidence (`develop.raw-camera-profile…`).
+- **Until the profile is read** an edit that asks for it is held back, as anything else the phone lacks: at the
+  opening "The file's camera profile: reading it from your server…", and after a failure why, with Try again. Edit
+  without it takes the choice out, as a new version. Chosen (or undone to) while the photo is showing, the picture as
+  it was stays until the profile lands, with no panel: the web draws nothing new while an edit's needs aren't in hand
+  and shows its incomplete edit only for what is known missing (`editor.svelte.ts`'s `blocked`, `missingNeeds`).
+- **The choice** (2026-12-20; `CameraProfileRow.swift`): White balance's Profile, under its sliders, as the web's
+  radio (`WhiteBalanceSection.svelte`): Camera matrix, or "<name> (from the file)", shown where the meta names the
+  file's profile (`color.profile.name`, `ServerPhotoMeta.Info.fileProfile`) and the photo isn't a developed file. The
+  file's profile writes `cameraProfile: "file"`; the camera matrix leaves the field out, as the web does. The chosen
+  chip tapped again goes back to the camera matrix. A DNG opened on the phone that carries a profile (ImageIO's
+  `ProfileName`) has the row name it and say it renders for a photo on your server only.
+
+Where the phone differs from the server, each a small difference of the phone's own structure:
+
+- **The maps read the image without the tables.** The server's pass is a pass of its own, so what follows reads its
+  output; the phone's is inside the develop kernel. Texture, Clarity, Highlights by region and Dehaze are read against
+  the decoded pixel (the maps are made from the decoded image, so the two agree with each other); a developer's
+  adjacency and halation (the density map), a colour range's judgement and the haze map go through the profile's
+  forward matrix but not its tables. A layer's own Detail under a colour range judges under the camera's matrix.
+- **A film negative** is inverted after the pass, as on the server, but in the working image's Rec. 2020 rather than
+  in camera RGB, as the phone inverts every negative.
+- **Only a photo on the server.** A file opened on the phone is decoded by Core Image, which gives neither the
+  camera's own RGB nor the profile; an edit that asks for the file's profile there renders with Core Image's colour.
+  A server photo's export is the server's, so the phone's exporter doesn't take the profile.
+- **Two calibrations at one temperature** (a malformed profile): the phone takes the first; the server's weight
+  divides by zero.
+- **A hue that rounds to a whole turn** is taken as zero in both of the phone's implementations; the server's code
+  takes it as the sixth sector with no fraction, which turns a saturated red magenta at a pixel (docs/PEER.md, P-20).
+
+## Colour film stocks
+
+A colour reversal stock (`film.stock` in the edit: a slide film, rendered spectrally from its file) replaces the
+neutral rendering of a RAW in colour on the server (its DESIGN.md §7, "Colour film"; `crates/color/src/slide.rs`,
+`shaders/develop/slide.wgsl`). The phone renders it the same way, for a photo on the server (2026-12-19):
+
+- **What the phone is sent, and why only that.** A stock's chain runs from the scene's spectra through the sheet's
+  sensitivities to log H, the characteristic curves, the dyes, and the slide on a light table. Two steps of it are
+  measured through standards that are licensed and that neither repository carries (ISO 5-3's Status A densitometer
+  for the dyes, ISO 7589's sensitometric daylight for where each layer sits on its curve): the server reads its
+  operator's copies. What comes out of them is two tables the server hands any client: the stock's model
+  (`GET …/stocks/{id}`, its `slide`: the sensitivities, the speed, three offsets, the table's size; Develop's
+  `SlideModel`) and its profile (`…/stocks/{id}/profile`: the slide's colour over the three layers' log H, 65³ entries
+  of four floats, 4.4 MB; `SlideProfile`). Neither standard can be recovered from them. The phone carries no standard
+  and needs none: it renders from these, so only the per-pixel step is reimplemented here.
+- **What is rendered** (`Develop/Slide.swift`). Per edit, the layers' exposures over the colour cube (17³): each
+  colour's spectrum (the Jakob–Hanika fit black and white already uses) lit by the edit's light (`film.light`:
+  daylight, tungsten or the white balance's), at the exposure a meter gives the stock's speed (ISO 2720), through the
+  three sensitivities. Per pixel, on the light as it stands after the grain (the server's `scene`): the exposures read
+  at the colour's chromaticity times its largest channel, each layer's log H, the profile read there in log₂. The
+  slide is then graded as a developed file is (Blacks, Whites, the curves; the knee held at white) and mixed with the
+  neutral rendering by the film's amount, where the server's develop mixes it (after film rendering's place, before
+  Saturation). Film rendering's curves, interlayer spread and halation give way to it; grain per dye layer stays.
+  Black and white and a developed file take its place, as on the server.
+- **On the GPU** the stage is in `develop_image` (`slideColour` in Develop.metal), the two tables buffers 9 and 10;
+  held to the Swift reference by evidence (`develop.raw-slide`, `…-hdr-slide-tungsten`, `…-slide-white-balance`).
+- **Until the stock is read** an edit that names it is held back, as the camera profile is: at the opening "The film
+  stock “id”: reading it from your server…", and after a failure why, with Try again; Edit without it takes the stock
+  out (the film stays, its per-channel curves). Chosen while the photo is showing, the picture as it was stays until
+  the stock lands, with no panel, as the web does. A server that answers no `slide` (it lacks the standards) renders
+  the film's per-channel curves, and so does the phone.
+- **The choice** (2026-12-20; `ColourStockSection.swift`, `ColourStocks.swift`, the web's `FilmRendering.svelte` and
+  `stocks.ts`): in Colour film look, the Colour stock chips: None and the paired server's colour stocks
+  (`GET …/library/stocks`, its black-and-white ones left out); the chosen stock's maker and datasheet; Export the file
+  (`…/stocks/{id}/file`, to the share sheet); How to make one; Amount; with a stock, The scene's light (`film.light`,
+  daylight left out of the edit), else Interlayer and Halation. The chosen stock or light tapped again goes back to
+  no stock or Daylight; the stocks have no None chip (the owner, 2026-12-21; the web has one). Warnings as the web's: a stock named while no server is paired, one the
+  server can't profile, one not on the server. Import a stock file… and Remove from this install are the browser's
+  alone: the server has no device route for them yet (docs/PEER.md, P-25).
+- **Any RAW, any export.** The stock's two tables are the same for every photo, so a RAW opened on the phone renders
+  through a stock as a server photo does, so long as a server is paired to send them; they are kept by server and id
+  (the two last used). Save to Photos, Export and batch export take the stock (`Exporter`'s `slide:`). A stock that
+  can't be had is left out of an export and the film's per-channel curves render, as the server's own export leaves
+  out a stock its worker never got; on the screen the edit is held back instead.
+
+Where the phone differs from the server: nowhere in the step itself, to 0.00003 ΔE2000 against the shader written out on the CPU and 0.065 against the server's own pass on a GPU, which is its half-precision output's rounding (docs/TESTING.md). It has been
+held only to stocks of formulas profiled through the server's stand-in standards (`slide::stand_in_standards`): the
+owner's server had no colour stock on 2026-12-19, nor on 2026-12-20. The profile is kept with its ETag and asked again
+with `If-None-Match` (`ProfileCache`; the server's S-21).
+
+## B&W and film, and Masks' Add (the owner, 2026-12-21)
+
+- **Medium** (named so by the owner, 2026-12-21; black and white's film classes are its **Emulsion** section) (`MonoPanel.filmTypeMenu`, `EditorModel.filmType`, `setFilmType`): one menu, opened with a tap and closed
+  with a second or a choice (as the LUT's), where the web has three look chips (Colour, Colour film, Black & white) and
+  the Film negative chip above them. Options: No film (the owner's words for Colour), Colour film, Black & white, Film
+  negative; the chosen one on its label, its controls below; chosen again it goes back to No film. A developed file
+  isn't offered Film negative or Colour film (shown, disabled, only where its edit already has it). Each option is one
+  change, one undo step: leaving Film negative takes the negative off and sets the white balance back to as shot, as
+  the Film negative chip did.
+- **A negative keeps its look.** The recipe, as the web's `EditParams`, holds `negative` apart from `monochrome` and
+  `film`: a scanned negative can be inverted to colour, rendered as colour film, or as black and white. So under Film
+  negative come the negative's own controls (Pick the film base, Film contrast) and "Rendered as": Colour film or
+  Black & white chips, neither chosen for colour (a second tap goes back to it), the chosen look's controls below them.
+  An edit with a negative and a look opens on Film negative with its look chosen there.
+- **Add in groups** (`MasksPanel.AddMenu`): Tools (Brush, Colour range), Gradients (Linear, Radial), People (Subject,
+  Skin, Face skin, Body skin, Hair, Clothes) and Features (Depth, Sky), each group shown only where it has something to
+  add (the models' masks found). A tap opens a group, a second closes it, one open at a time; adding a mask closes it,
+  the new layer selected with its controls below. The layers stay above, the models' credits below. Each choice keeps
+  its VoiceOver name ("Add linear gradient") and identifier (`mask.add.linear`); the groups are `mask.group.<id>`.
+- **Import a stock file…** (black and white's Stock; `StockSection`, `ServerStockImport`): a menu of Local files (Files,
+  as before) and, where a server is paired, From the server: the server's stocks (`GET /api/device/library/stocks`)
+  less those this iPhone keeps, each with its kind; one chosen is downloaded (`…/stocks/{id}/file`) into the phone's
+  shelf as a file from Files would be, and a black-and-white one is chosen. A colour stock's file is kept too and its
+  profile read once into `ProfileCache`, but a colour stock still renders only while the server answers: its model
+  (`slide`) is asked of the server at each opening, and keeping it for offline use would mean a kept copy in
+  `ColourStocks.stock` (not done). The web imports from local files alone: From the server is a device's.
 
 ## Open questions for the owner
 

@@ -44,6 +44,26 @@ final class YourServer {
         return false
     }
 
+    /// The server makes masks for this iPhone's own photos (Server's DeviceAssets.swift).
+    var masksForOwnPhotos: Bool {
+        if case .ready(let capabilities) = state { return capabilities.masksForOwnPhotos }
+        return false
+    }
+
+    /// The server sends a photo's mosaic as its LibRaw unpacked it (its S-23): a server photo is then developed here
+    /// from the server's samples, at full resolution (EditorModel's `openServer`).
+    var sendsMosaics: Bool {
+        if case .ready(let capabilities) = state { return capabilities.sendsMosaics }
+        return false
+    }
+
+    /// The server sends a photo's own file (its S-23): a server photo with no mosaic brings it for the loupe and the
+    /// focus measure (EditorModel's `bringOriginal`).
+    var sendsOriginals: Bool {
+        if case .ready(let capabilities) = state { return capabilities.sendsOriginals }
+        return false
+    }
+
     /// "Remove from Recent", asked by the person: off the phone's Recent, and a photo on your server off the server's
     /// Recent too, which the browser and every device share (its S-16, 2026-12-19). A server without the route, or not
     /// reached, leaves its own list as it was.

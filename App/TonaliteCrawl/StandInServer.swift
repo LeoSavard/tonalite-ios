@@ -4,10 +4,14 @@
 // loopback, which a debug build may pair with. It answers what the app asks of a server in library mode
 // (tonality-editor, docs/DEVICES.md, "Library mode's routes"): pairing and capabilities with the `library` grant,
 // one root with one folder, a recent photo, its metadata, a made-up proxy and thumbnail, its edit and history, and
-// saves — a conflict when the test asks for one (`conflictNext`). Nothing is a real photo; the shapes are the
+// saves — a conflict when the test asks for one (`conflictNext`); and masks for the phone's own photos (DEVICES.md,
+// "Order", step 2): claims and their proof, uploads checked by their SHA-1, a subject and a sky. Nothing is a real photo; the shapes are the
 // server's, so the app's screens are walked as they would be against one.
 
+import Compression
+import CryptoKit
 import Foundation
+import ImageIO
 import Network
 import UIKit
 
@@ -26,6 +30,189 @@ final class StandInServer: @unchecked Sendable {
     private var heads: [String: String] = [:]
     /// The next save answers a conflict on the exposure, as the server does when the same setting was set two ways.
     var conflictNext = false
+    /// The phone's photos the server holds, by SHA-1; which device has proved or sent each; open challenges.
+    private var held: [String: Data] = [:]
+    private var proved: Set<String> = []
+    private var challenges: [String: String] = [:]
+    /// Photos whose subject's edge was refined ("Refine edges").
+    private var refined: Set<String> = []
+    /// Answers `…/render` (the server's S-18): the NEF's lens profile, as the server's example has it, and its LUT's
+    /// file. Off, the stand-in is a server older than that.
+    var renders = false
+    /// The NEF is a RAW whose file carries a camera profile, its edit renders with it (`cameraProfile: "file"`), and
+    /// `…/render` names the profile's route. `profileFailures`: how many askings of it fail first, as a server in
+    /// trouble would.
+    var profiles = false
+    var profileFailures = 0
+    /// The NEF is a RAW whose edit's film names a colour stock (`film.stock`), and `…/render` names the stock's routes,
+    /// which answer its model (`slide`) and profile. `slideFailures`: how many askings of the stock fail first.
+    var slides = false
+    var slideFailures = 0
+    /// The two choices made on the phone (White balance's Profile, Colour film look's stock): the NEF is a RAW whose
+    /// file carries a camera profile (its meta names it) and whose edit has colour film with neither a stock nor the
+    /// file's profile; the server lists its stocks (`…/stocks`), and answers the stock's and the profile's routes.
+    var choices = false
+    private var profilesOn: Bool { profiles || choices }
+    private var slidesOn: Bool { slides || choices }
+    /// The stocks as `…/stocks` lists them: a black-and-white one, which the colour section leaves out, and the slide.
+    nonisolated(unsafe) static let stockList: [[String: Any]] = [
+        ["id": "stand-in-mono", "name": "Stand-in mono", "maker": "Stand-in", "kind": "black-and-white",
+         "sheet": ["title": "none", "date": "2026-12"]],
+        ["id": slideID, "name": "Stand-in slide", "maker": "Stand-in", "kind": "colour",
+         "sheet": ["title": "Stand-in datasheet", "publication": "S-1", "date": "2026-12"]],
+    ]
+    static let slideID = "stand-in-slide"
+    /// A stock's file as `…/stocks/{id}/file` answers it: one of the engine's test stocks under the stand-in's id and
+    /// name (Import a stock file… → From the server).
+    static func stockFile(_ fixture: String, id: String, name: String) -> Data {
+        let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let url = repo.appendingPathComponent("Packages/TonaliteKit/Tests/DevelopTests/Fixtures/\(fixture)")
+        guard let data = try? Data(contentsOf: url),
+              var object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return Data() }
+        object["id"] = id
+        object["name"] = name
+        return (try? JSONSerialization.data(withJSONObject: object)) ?? Data()
+    }
+    /// The stand-in stock as `…/stocks/{id}` answers (`slide::SlideModel` as its `slide`): a Gaussian sensitivity per
+    /// layer, ISO 100, a response table 9 on a side.
+    nonisolated(unsafe) static let slideStock: [String: Any] = [
+        "id": slideID, "name": "Stand-in slide", "maker": "Stand-in", "kind": "colour", "sheet": ["title": "none"],
+        "model": NSNull(),
+        "slide": [
+            "id": slideID, "name": "Stand-in slide",
+            "sensitivity": slideSensitivity,
+            "iso": 100, "offsets": [1.19, 1.2, 1.18], "scale": 1 / 4.8, "side": 9,
+        ] as [String: Any],
+    ]
+    static let slideSensitivity: [[Double]] = [640.0, 545, 450].map { (c: Double) -> [Double] in
+        (0..<36).map { (i: Int) -> Double in
+            let x: Double = (380 + 10 * Double(i) - c) / 35
+            return exp(-x * x)
+        }
+    }
+    /// Its profile as `…/stocks/{id}/profile` answers (`SlideProfile::to_bytes`): a slide that darkens each channel
+    /// along its own layer's log H, warmer than neutral, so that a screenshot shows it was applied.
+    static let slideProfile: Data = {
+        var out = Data()
+        func put(_ v: UInt32) { withUnsafeBytes(of: v.littleEndian) { out.append(contentsOf: $0) } }
+        let side = 9
+        for v: UInt32 in [0x4C53_4353, 1, UInt32(side), 0] { put(v) }
+        for v: Float in [1.19, 1.2, 1.18, Float(1 / 4.8)] { put(v.bitPattern) }
+        func density(_ x: Double) -> Double { 0.1 + 3.2 / (1 + exp((x - 0.52) / 0.06)) }
+        for z in 0..<side { for y in 0..<side { for x in 0..<side {
+            let n = Double(side - 1)
+            let d: [Double] = [density(Double(x) / n), density(Double(y) / n), density(Double(z) / n)]
+            let warm: [Double] = [0.0, 0.1, 0.35]
+            for k in 0..<3 {
+                let l: Double = -(d[k] + warm[k]) * log2(10.0)
+                put(Float(l).bitPattern)
+            }
+            put(Float(0).bitPattern)
+        } } }
+        return out
+    }()
+    /// The stand-in camera profile, as `…/camera-profile` answers (`tonality_color::dcp::Profile`): sRGB's primaries
+    /// under D50 as its forward matrix, and a HueSatMap that turns saturated colours 40° and deepens them, so that a
+    /// screenshot shows it was applied.
+    nonisolated(unsafe) static let cameraProfile: [String: Any] = [
+        "name": "Stand-in",
+        "forward": [[6504, [[0.4360747, 0.3850649, 0.1430804], [0.2225045, 0.7168786, 0.0606169], [0.0139322, 0.0971045, 0.7141733]]] as [Any]],
+        "hueSat": [[6504, ["dims": [6, 2, 1], "data": (0..<6).flatMap { _ in [0, 1, 1, 40, 1.2, 1] as [Double] }, "srgb": false] as [String: Any]] as [Any]],
+        "look": NSNull(),
+    ]
+    /// The stand-in LUT the NEF's edit names when `renders`: a 2-point cube, its id the server's (SHA-256's first 16).
+    /// A comment of its own for each stand-in server, so a simulator that kept an earlier test's LUT still has to fetch
+    /// this one: one for the whole run (a static) was fetched by the first test of the crawl that rendered, and the
+    /// ones after found it kept.
+    let lutFile = Data("TITLE \"Stand-in look\"\n# \(UUID().uuidString)\nLUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n0.9 0.9 0.8\n".utf8)
+    var lutID: String { SHA256.hash(data: lutFile).map { String(format: "%02x", $0) }.joined().prefix(16).description }
+    /// The NEF's lens profile at full strength, as opcodes (contract/server/device-render.json).
+    nonisolated(unsafe) static let nefLens: [String: Any] = ["center": [0.5, 0.5], "fixVignetteRadial": ["k": [0.2511673423731902, -0.2437849597746682, 0.29179705027414926, -0.12651849653492542, 0.13128477733513147], "maxError": 0.000392849776132298], "frame": [5584, 3728], "label": "lensfun: Nikon AF-S Nikkor 85mm f/1.8G 179", "profile": "lensfun:Nikon/Nikon AF-S Nikkor 85mm f/1.8G 179", "source": "lensfun", "strength": ["distortion": 100.0, "lateralCa": 100.0, "vignetting": 100.0], "warpRectilinear": ["maxError": 1.9175323999906675e-05, "planes": [[0.9964433634151176, 0.004000925210424603, 0.0006574125789333147, -0.0010450351082013786, 0.0, 0.0], [0.9964652889032932, 0.004025433052967193, 0.0006578170080120252, -0.001045159251893849, 0.0, 0.0], [0.9963871661102152, 0.004025760071770851, 0.000657775697073339, -0.0010450799731803796, 0.0, 0.0]]], "zoom": 0.9977402844351672]
+    /// A NEF the stand-in sends as its mosaic and original (the server's S-23), listed in the folder beside the
+    /// others; nil, the stand-in is a server older than that (no `library` in its capabilities).
+    var mosaic: Mosaic?
+    /// A developed photo (a JPEG or HEIC) the stand-in has no mosaic for (`…/mosaic` answers 422, as the server's for
+    /// a file LibRaw can't unpack) but sends as its original, listed in the folder beside the others: the loupe's
+    /// file for a server photo without a mosaic (ServerPhotoCrawl's loupe tests).
+    var plain: URL?
+
+    /// What the stand-in answers for the photo's `…/mosaic`, `…/mosaic/data` and `…/original`. Made the only way this
+    /// side may make it (docs/CLEAN-ROOM.md): the server's description's shape (contract/server/device-mosaic.json)
+    /// filled with the phone's own unpack of the file (`raw-unpack <nef> samples.mosaic > unpack.json`, which
+    /// dev/crawl runs on the NEF it is given): nothing of LibRaw's behaviour is invented.
+    struct Mosaic {
+        let name: String
+        let original: URL
+        let width: Int, height: Int
+        let description: [String: Any]
+        /// The samples as a zlib stream (RFC 1950), as the server deflates them.
+        let stream: Data
+        let etag: String
+        let color: [String: Any]
+
+        /// From a folder dev/crawl made: `unpack.json`, `samples.mosaic` (MosaicFile.swift's layout: a 108-byte
+        /// header, then the samples) and `original.txt`, the NEF's path.
+        init(folder: URL, key: (String) -> String) throws {
+            let unpack = try JSONSerialization.jsonObject(with: Data(contentsOf: folder.appendingPathComponent("unpack.json"))) as? [String: Any] ?? [:]
+            let path = try String(contentsOf: folder.appendingPathComponent("original.txt"), encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+            original = URL(fileURLWithPath: path)
+            name = original.lastPathComponent
+            let file = try Data(contentsOf: folder.appendingPathComponent("samples.mosaic"))
+            let samples = file.dropFirst(108)
+            width = unpack["width"] as? Int ?? 0
+            height = unpack["height"] as? Int ?? 0
+            guard width > 0, height > 0, samples.count == width * height * 2 else {
+                throw NSError(domain: "stand-in", code: 2, userInfo: [NSLocalizedDescriptionKey: "\(samples.count) bytes for \(width) × \(height)"])
+            }
+            stream = Self.zlib(Data(samples))
+            // A new ETag each run: the app's cache, kept between runs on the simulator, doesn't answer for this one.
+            etag = "\"m1-\(Insecure.MD5.hash(data: samples).map { String(format: "%02x", $0) }.joined())-\(UUID().uuidString.prefix(8))\""
+            let k = key(name)
+            let period = unpack["period"] as? Int ?? 2
+            let small = unpack["pattern"] as? [[Int]] ?? []
+            let pattern = (0..<6).map { y in (0..<6).map { x in small.isEmpty ? 0 : small[y % period][x % period] } }
+            let wb = unpack["asShotMul"] as? [Double] ?? [1, 1, 1]
+            color = ["asShotMul": wb, "baselineExposure": NSNull(), "calibrations": unpack["calibrations"] ?? []]
+            let crop = unpack["crop"] as? [Int] ?? []
+            description = [
+                "assetKey": k, "libraw": "stand-in",
+                "samples": [
+                    "route": "/api/device/library/assets/\(k)/mosaic/data", "width": width, "height": height,
+                    "format": "u16le", "length": samples.count, "encoding": "deflate", "bytes": stream.count,
+                    "etag": etag, "asUnpacked": true,
+                ] as [String: Any],
+                "ingest": [
+                    "black": unpack["black"] ?? [], "white": unpack["white"] ?? 0, "pattern": pattern, "period": period,
+                    "crop": crop.count == 4 ? crop : NSNull(), "flip": unpack["flip"] ?? 0, "wb": wb,
+                    "clip": unpack["clip"] ?? 0.985, "color": color,
+                ] as [String: Any],
+                "readings": [:] as [String: Any],
+            ]
+        }
+
+        static func zlib(_ data: Data) -> Data {
+            var out = Data([0x78, 0x9C])
+            var deflated = [UInt8](repeating: 0, count: data.count + 4096)
+            let n = data.withUnsafeBytes { src in
+                compression_encode_buffer(&deflated, deflated.count, src.bindMemory(to: UInt8.self).baseAddress!, data.count, nil, COMPRESSION_ZLIB)
+            }
+            out.append(contentsOf: deflated.prefix(n))
+            var (a, b): (UInt32, UInt32) = (1, 0)
+            data.withUnsafeBytes { raw in
+                let bytes = raw.bindMemory(to: UInt8.self)
+                var i = 0
+                while i < bytes.count {
+                    let end = min(i + 5552, bytes.count)
+                    while i < end { a &+= UInt32(bytes[i]); b &+= a; i += 1 }
+                    a %= 65521; b %= 65521
+                }
+            }
+            let v = b << 16 | a
+            out.append(contentsOf: [UInt8(v >> 24), UInt8(v >> 16 & 0xFF), UInt8(v >> 8 & 0xFF), UInt8(v & 0xFF)])
+            return out
+        }
+    }
+
     /// Saves the server had to merge, made from a version no longer the head.
     private(set) var mergedSaves = 0
     /// Every request's method and path, in order.
@@ -170,7 +357,9 @@ final class StandInServer: @unchecked Sendable {
                 "device": ["id": device.key, "name": device.value.name, "grants": ["helper", "library"]],
                 "limits": ["upload": 2_000_000_000, "device": 20_000_000_000, "keepDays": 7],
                 "footage": ["videos": false],
+                "masks": ["assets": true],
                 "build": ["version": "0.0.0", "revision": "standin"],
+                "library": mosaic == nil && plain == nil ? NSNull() : ["originals": true, "mosaic": true] as Any,
             ])
         case ("DELETE", "/api/device/self"):
             devices[device.key] = nil
@@ -187,7 +376,8 @@ final class StandInServer: @unchecked Sendable {
                 "files": [
                     ["name": "IMG_0001.JPG", "size": 4_100_000, "modified": 1_765_700_000, "edited": true],
                     ["name": "DSC_0096.NEF", "size": 41_000_000, "modified": 1_765_600_000, "edited": false],
-                ],
+                ] + (mosaic.map { [["name": $0.name, "size": 43_000_000, "modified": 1_765_600_000, "edited": false]] } ?? [])
+                  + (plain.map { [["name": $0.lastPathComponent, "size": 5_000_000, "modified": 1_765_600_000, "edited": false]] } ?? []),
                 "truncated": false,
             ])
         case ("POST", "/api/device/library/folders/2/open"):
@@ -201,33 +391,109 @@ final class StandInServer: @unchecked Sendable {
             let keys = Set(body["keys"] as? [String] ?? [])
             recent.removeAll { keys.contains($0.key) }
             return json(200, recent.map { ["assetKey": $0.key, "fileName": $0.name, "openedAt": "2026-12-15T12:00:00Z"] })
+        case ("GET", "/api/device/library/stocks") where slidesOn:
+            return json(200, Self.stockList)
+        case ("GET", "/api/device/library/stocks/\(Self.slideID)") where slidesOn:
+            if slideFailures > 0 {
+                slideFailures -= 1
+                return text(500, "The stock couldn't be read.")
+            }
+            return json(200, Self.slideStock)
+        case ("GET", "/api/device/library/stocks/stand-in-mono/file") where slidesOn:
+            return response(200, Self.stockFile("synthetic-stock.json", id: "stand-in-mono", name: "Stand-in mono"))
+        case ("GET", "/api/device/library/stocks/\(Self.slideID)/file") where slidesOn:
+            return response(200, Self.stockFile("synthetic-colour-stock.json", id: Self.slideID, name: "Stand-in slide"))
+        case ("GET", "/api/device/library/stocks/\(Self.slideID)/profile") where slidesOn:
+            return response(200, Self.slideProfile, type: "application/octet-stream")
+        case ("GET", let p) where renders && p == "/api/device/library/luts/\(lutID)/file":
+            return response(200, lutFile, type: "text/plain")
         case ("GET", "/api/device/library/recent"):
             return json(200, recent.map { ["assetKey": $0.key, "fileName": $0.name, "openedAt": "2026-12-15T12:00:00Z"] })
         default:
             break
         }
-        // A photo's routes.
+        // The phone's own photos (DeviceAssets.swift).
         let parts = r.path.split(separator: "/").map(String.init)
+        if parts.count >= 4, parts[2] == "assets" { return asset(r, Array(parts.dropFirst(3)), body: body, device: device.key) }
+        // A photo's routes.
         guard parts.count >= 6, parts[2] == "library", parts[3] == "assets" else { return text(404, "Not here.") }
         let key = parts[4], what = parts[5]
         let name = recent.first { $0.key == key }?.name ?? "IMG_0001.JPG"
+        if let m = mosaic, key == Self.key(for: m.name) {
+            switch (r.method, what) {
+            case ("GET", "meta"):
+                return json(200, ["assetKey": key, "fileName": m.name, "processVersion": 12, "info": [
+                    "make": "Nikon", "model": "D5", "lens": "", "width": m.width, "height": m.height, "orientationFlip": 0,
+                    "sensor": "bayer", "iso": 100, "color": m.color, "sourceKind": "raw",
+                ] as [String: Any]])
+            case ("GET", "mosaic") where parts.count == 6:
+                return json(200, m.description)
+            case ("GET", "mosaic") where parts.count == 7 && parts[6] == "data":
+                if r.headers["if-none-match"] == m.etag { return response(304, Data(), extra: ["ETag": m.etag]) }
+                // As the server: deflate on the way to a client that takes it (URLSession undoes it), else the
+                // zlib stream as itself.
+                if r.headers["accept-encoding"]?.contains("deflate") == true {
+                    return response(200, m.stream, type: "application/octet-stream", extra: ["ETag": m.etag, "Content-Encoding": "deflate"])
+                }
+                return response(200, m.stream, type: "application/zlib", extra: ["ETag": m.etag])
+            case ("GET", "original"):
+                guard let data = try? Data(contentsOf: m.original) else { return text(404, "Not here.") }
+                return response(200, data, type: "image/x-nikon-nef",
+                                extra: ["ETag": "\"\(Insecure.SHA1.hash(data: data).map { String(format: "%02x", $0) }.joined())\"",
+                                        "Content-Disposition": "attachment; filename=\"\(m.name)\""])
+            default:
+                break
+            }
+        }
+        if let plain, key == Self.key(for: plain.lastPathComponent) {
+            switch (r.method, what) {
+            case ("GET", "meta"):
+                let size = Self.pixelSize(plain)
+                return json(200, ["assetKey": key, "fileName": plain.lastPathComponent, "processVersion": 12, "info": [
+                    "make": "Stand-in", "model": "", "lens": "", "width": size.width, "height": size.height,
+                    "orientationFlip": 0, "sensor": "bayer", "iso": 100,
+                    "color": ["asShotMul": [1, 1, 1], "calibrations": [["temperatureK": 6504, "xyzToCamera": [
+                        [3.2406, -1.5372, -0.4986], [-0.9689, 1.8758, 0.0415], [0.0557, -0.2040, 1.0570],
+                    ]]]] as [String: Any],
+                    // A DNG (a ProRAW: a linear DNG, which the server decodes itself) is a RAW; anything else developed.
+                ].merging(plain.pathExtension.lowercased() == "dng" ? ["sourceKind": "raw"] : ["sourceKind": "developed", "sourceSpace": "srgb"]) { $1 } as [String: Any]])
+            case ("GET", "mosaic"):
+                return text(422, "LibRaw can't unpack \(plain.lastPathComponent).")
+            case ("GET", "original"):
+                guard let data = try? Data(contentsOf: plain) else { return text(404, "Not here.") }
+                let etag = "\"\(Insecure.SHA1.hash(data: data).map { String(format: "%02x", $0) }.joined())\""
+                if r.headers["if-none-match"] == etag { return response(304, Data(), extra: ["ETag": etag]) }
+                return response(200, data, type: plain.pathExtension.lowercased() == "dng" ? "image/x-adobe-dng" : "image/jpeg",
+                                extra: ["ETag": etag, "Content-Disposition": "attachment; filename=\"\(plain.lastPathComponent)\""])
+            default:
+                break
+            }
+        }
         switch (r.method, what) {
         case ("GET", "meta"):
-            return json(200, [
-                "assetKey": key, "fileName": name, "processVersion": 12,
-                "info": [
-                    "make": "Stand-in", "model": "", "lens": "", "width": Self.width, "height": Self.height,
-                    "orientationFlip": 0, "sensor": "bayer", "iso": 100, "shutterS": 0.01, "aperture": 4, "focalLengthMm": 50,
-                    "capturedUnix": 1_765_600_000,
-                    "color": [
-                        "asShotMul": [1, 1, 1],
-                        "calibrations": [["temperatureK": 6504, "xyzToCamera": [
-                            [3.2406, -1.5372, -0.4986], [-0.9689, 1.8758, 0.0415], [0.0557, -0.2040, 1.0570],
-                        ]]],
-                    ],
-                    "sourceKind": "developed", "sourceSpace": "srgb",
+            var info: [String: Any] = [
+                "make": "Stand-in", "model": "", "lens": "", "width": Self.width, "height": Self.height,
+                "orientationFlip": 0, "sensor": "bayer", "iso": 100, "shutterS": 0.01, "aperture": 4, "focalLengthMm": 50,
+                "capturedUnix": 1_765_600_000,
+                "color": [
+                    "asShotMul": [1, 1, 1],
+                    "calibrations": [["temperatureK": 6504, "xyzToCamera": [
+                        [3.2406, -1.5372, -0.4986], [-0.9689, 1.8758, 0.0415], [0.0557, -0.2040, 1.0570],
+                    ]]],
                 ],
-            ])
+                "sourceKind": "developed", "sourceSpace": "srgb",
+            ]
+            // With a camera profile, the NEF is the RAW it is named for.
+            if profilesOn || slidesOn, key == Self.key(for: "DSC_0096.NEF") {
+                info["sourceKind"] = "raw"
+                info["sourceSpace"] = nil
+                // The profile its file carries, by name (`color.profile`, `dcp::Profile`), as White balance shows it.
+                if profilesOn, var color = info["color"] as? [String: Any] {
+                    color["profile"] = Self.cameraProfile
+                    info["color"] = color
+                }
+            }
+            return json(200, ["assetKey": key, "fileName": name, "processVersion": 12, "info": info])
         case ("GET", "proxy"):
             let (w, h) = (Self.width, Self.height)
             return response(200, Self.proxy(w, h), type: "application/x-tonality-rgba16f",
@@ -240,6 +506,33 @@ final class StandInServer: @unchecked Sendable {
             return json(200, ["head": head(key), "photoHead": head(key), "nodes": nodes(key), "copies": []])
         case ("PUT", "edit"):
             return json(200, save(key, body))
+        case ("GET", "render") where renders:
+            let edit = node(key, head(key))?["edit"] as? [String: Any] ?? [:]
+            let lens = edit["lens"] as? [String: Any]
+            var lut: Any = NSNull(), needs: [[String: Any]] = []
+            if let l = edit["lut"] as? [String: Any], let id = l["id"] as? String {
+                lut = ["id": id, "name": l["name"] ?? "", "amount": l["amount"] ?? 100, "space": "srgb",
+                       "file": "/api/device/library/luts/\(id)/file"]
+                needs = [["kind": "module", "name": "luts"], ["kind": "lut", "id": id, "name": l["name"] ?? ""]]
+            }
+            let profile: Any = key == Self.key(for: "DSC_0096.NEF") ? Self.nefLens : NSNull()
+            let camera: Any = profilesOn && edit["cameraProfile"] as? String == "file"
+                ? ["id": "file", "name": "Stand-in", "route": "/api/device/library/assets/\(key)/camera-profile"] : NSNull()
+            var film: Any = NSNull()
+            if slidesOn, let id = (edit["film"] as? [String: Any])?["stock"] as? String, !id.isEmpty {
+                let at = "/api/device/library/stocks/\(id)"
+                film = ["id": id, "route": at, "file": at + "/file", "profile": at + "/profile"]
+                needs += [["kind": "module", "name": "film"], ["kind": "stock", "id": id]]
+            }
+            return json(200, ["assetKey": key, "etag": "e", "needs": needs, "lens": lens == nil ? NSNull() : profile,
+                              "lensProfile": profile, "cameraProfile": camera, "filmStock": film, "lut": lut,
+                              "monochromeStock": NSNull()])
+        case ("GET", "camera-profile") where profilesOn && key == Self.key(for: "DSC_0096.NEF"):
+            if profileFailures > 0 {
+                profileFailures -= 1
+                return text(500, "The profile couldn't be read.")
+            }
+            return json(200, Self.cameraProfile)
         // The photo's versions (docs/PEER.md P-16, the browser's routes for a device).
         case ("POST", "history") where parts.count == 7 && parts[6] == "checkout":
             guard let id = body["node"] as? String, node(key, id) != nil else { return text(404, "No such version.") }
@@ -259,6 +552,79 @@ final class StandInServer: @unchecked Sendable {
         }
     }
 
+    // MARK: The phone's own photos
+
+    private func asset(_ r: Request, _ parts: [String], body: [String: Any], device: String) -> Data {
+        let key = parts[0], rest = Array(parts.dropFirst())
+        let mine = proved.contains(device + key)
+        switch (r.method, rest) {
+        case ("POST", ["claim"]):
+            guard held[key] != nil else { return text(404, "Not here.") }
+            let nonce = Self.hex(64)
+            challenges[nonce] = device + key
+            return json(200, ["nonce": nonce, "expiresIn": 600, "proved": mine])
+        case ("POST", ["claim", "answer"]):
+            guard let nonce = body["nonce"] as? String, challenges.removeValue(forKey: nonce) == device + key,
+                  let file = held[key] else { return text(409, "No challenge waits for that nonce.") }
+            let answer = SHA256.hash(data: Data(nonce.utf8) + file).map { String(format: "%02x", $0) }.joined()
+            guard answer == body["answer"] as? String else { return text(403, "That answer is not the photo's.") }
+            proved.insert(device + key)
+            return json(200, ["key": key, "uploaded": false, "size": 0, "expiresIn": 604_800])
+        case ("PUT", []):
+            let sha = Insecure.SHA1.hash(data: r.body).map { String(format: "%02x", $0) }.joined()
+            guard sha == key, !(r.query["name"] ?? "").isEmpty else { return text(422, "The file is not the key's.") }
+            held[key] = r.body
+            proved.insert(device + key)
+            return json(201, ["key": key, "uploaded": true, "size": r.body.count, "expiresIn": 604_800])
+        case ("GET", ["masks"]):
+            guard mine else { return text(404, "Not here.") }
+            return json(200, ["available": true, "names": ["subject", "sky", "depth"], "faces": [], "airlight": NSNull(),
+                              "madeBy": ["subject": refined.contains(key) ? "BiRefNet HR-matting, edges by ViTMatte" : "BiRefNet HR-matting",
+                                         "sky": "Stand-in sky", "depth": "Depth Anything 3 Metric-Large"],
+                              "refined": refined.contains(key), "refinable": !refined.contains(key)])
+        case ("POST", ["masks", "refine"]):
+            guard mine else { return text(404, "Not here.") }
+            refined.insert(key)
+            return json(200, ["available": true, "names": ["subject", "sky", "depth"], "faces": [], "airlight": NSNull(),
+                              "madeBy": ["subject": "BiRefNet HR-matting, edges by ViTMatte", "sky": "Stand-in sky",
+                                         "depth": "Depth Anything 3 Metric-Large"],
+                              "refined": true, "refinable": false])
+        case ("GET", let p) where p.count == 2 && p[0] == "masks":
+            guard mine, ["subject", "sky", "depth"].contains(p[1]) else { return text(404, "Not here.") }
+            return response(200, Self.mask(p[1]), type: "image/png")
+        case ("DELETE", []):
+            proved.remove(device + key)
+            held[key] = nil
+            return response(204, Data())
+        default:
+            return text(404, "Not here.")
+        }
+    }
+
+    /// A made-up mask, greyscale: the subject an ellipse in the middle, the sky the upper part, depth nearest at the foot.
+    private static func mask(_ name: String) -> Data {
+        let (w, h) = (256, 192)
+        guard let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w,
+                                space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return Data() }
+        c.setFillColor(gray: 0, alpha: 1)
+        c.fill(CGRect(x: 0, y: 0, width: w, height: h))
+        c.setFillColor(gray: 1, alpha: 1)
+        if name == "sky" {
+            c.fill(CGRect(x: 0, y: h / 2, width: w, height: h / 2))
+        } else if name == "depth" {
+            // Nearness: the foot of the picture nearest, its top farthest.
+            let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceGray(), colors: [CGColor(gray: 1, alpha: 1), CGColor(gray: 0, alpha: 1)] as CFArray, locations: nil)!
+            c.drawLinearGradient(g, start: .zero, end: CGPoint(x: 0, y: h), options: [])
+        } else {
+            c.fillEllipse(in: CGRect(x: w / 4, y: h / 5, width: w / 2, height: h * 3 / 5))
+        }
+        guard let image = c.makeImage() else { return Data() }
+        return UIImage(cgImage: image).pngData() ?? Data()
+    }
+
+    /// What the server holds of the phone's photos, by key, and each one's size.
+    var heldSizes: [String: Int] { lock.withLock { held.mapValues(\.count) } }
+
     // MARK: The history
 
     private func nodes(_ key: String) -> [[String: Any]] {
@@ -276,7 +642,11 @@ final class StandInServer: @unchecked Sendable {
                     "delta": [:], "session": "web", "exports": [],
                     "edit": ["processVersion": 12, "exposure": ["ev": 0.3],
                              "lens": ["profile": "lensfun:Nikon/Nikon AF-S Nikkor 85mm f/1.8G 179", "distortion": 100,
-                                      "lateralCa": 100, "vignetting": 100]],
+                                      "lateralCa": 100, "vignetting": 100]]
+                        .merging(renders ? ["lut": ["id": lutID, "name": "Stand-in look", "amount": 80, "space": "srgb"]] : [:]) { a, _ in a }
+                        .merging(profiles ? ["cameraProfile": "file"] : [:]) { a, _ in a }
+                        .merging(slides ? ["film": ["amount": 100, "interlayer": 45, "stock": Self.slideID]] : [:]) { a, _ in a }
+                        .merging(choices ? ["film": ["amount": 100, "interlayer": 45]] : [:]) { a, _ in a },
                 ])
                 heads[key] = "nef0lensfun0"
             }
@@ -386,6 +756,16 @@ final class StandInServer: @unchecked Sendable {
     }
 
     static func keyOf(_ name: String) -> String { key(for: name) }
+
+    /// A picture file's size in pixels, upright (ImageIO).
+    static func pixelSize(_ url: URL) -> (width: Int, height: Int) {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let p = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let w = p[kCGImagePropertyPixelWidth] as? Int, let h = p[kCGImagePropertyPixelHeight] as? Int
+        else { return (0, 0) }
+        let turned = [5, 6, 7, 8].contains(p[kCGImagePropertyOrientation] as? Int ?? 1)
+        return turned ? (h, w) : (w, h)
+    }
 
     func versions(_ key: String) -> Int {
         lock.lock()

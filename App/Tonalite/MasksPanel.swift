@@ -2,9 +2,9 @@
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
 // The Masks tool (tonality-editor, web/src/lib/ui/MasksPanel.svelte): layers, each a mask (painted with the brush,
 // drawn as a gradient or picked by colour, or made by a model: web/src/lib/modules/masks/Notice.svelte) and the
-// light and colour it adds where it is. Not here yet, from the web: the masks only the server's models make (face and
-// body skin, clothes, any camera's sky; depth is the photo's own map), a colour range kept to skin and Refine edges
-// (docs/PORT.md).
+// light and colour it adds where it is. The masks only the server's models make (face and body skin, clothes, any
+// camera's sky, depth) come with Server-assisted masks, and Refine edges with them. Not here yet, from the web: a colour
+// range kept to skin (docs/PORT.md).
 
 import Develop
 import SwiftUI
@@ -42,25 +42,7 @@ struct MasksPanel: View {
                 .padding(.vertical, 6)
             }
             if masks.count < MaskLayer.maxLayers {
-                Wrap {
-                    Text("Add").font(.subheadline).foregroundStyle(Color.fg2)
-                    ForEach(MaskLayer.NewKind.allCases, id: \.self) { kind in
-                        Button(kind.label) { model.addMask(kind) }
-                            .chip()
-                            .accessibilityLabel("Add \(kind.label.lowercased())")
-                            .accessibilityIdentifier("mask.add.\(kind.rawValue)")
-                    }
-                    ForEach(model.modelMaskNames, id: \.self) { name in
-                        let label = MaskLayer(mask: name).kindLabel
-                        Button(label) { model.addModelMask(name) }
-                            .chip()
-                            .accessibilityLabel("Add \(label.lowercased())")
-                            .accessibilityIdentifier("mask.add.\(name)")
-                    }
-                }
-                .accessibilityElement(children: .contain)
-                .accessibilityLabel("Add a mask")
-                .padding(.vertical, 6)
+                AddMenu(model: model)
             }
             ModelMaskNotice(model: model)
             if masks.isEmpty {
@@ -73,8 +55,102 @@ struct MasksPanel: View {
         }
     }
 
-    /// Under Add (the web's masks module Notice): the button that asks for the photo's model masks, then that they
-    /// are being made, then which made what, or why they couldn't be.
+    /// Add, in groups (the owner, 2026-12-21): Tools (brush, colour range), Gradients, People (the models' subject,
+    /// skin, face and body skin, hair, clothes) and Features (depth, sky), each shown where it has something to add. A
+    /// group opens with a tap and closes with a second, one open at a time; adding a mask closes it, the new layer's
+    /// controls then below.
+    private struct AddMenu: View {
+        let model: EditorModel
+        @State private var open: String?
+
+        /// One choice of a group: a kind drawn on the phone, or a model's mask by its name.
+        private enum Choice: Hashable {
+            case drawn(MaskLayer.NewKind)
+            case made(String)
+            var label: String {
+                switch self {
+                case .drawn(let k): k.label
+                case .made(let name): MaskLayer(mask: name).kindLabel
+                }
+            }
+            var id: String {
+                switch self {
+                case .drawn(let k): k.rawValue
+                case .made(let name): name
+                }
+            }
+        }
+
+        private static let people = ["subject", "skin", "face-skin", "body-skin", "hair", "clothes"]
+        private static let features = ["depth", "sky"]
+
+        private var groups: [(id: String, label: String, choices: [Choice])] {
+            let made = model.modelMaskNames
+            return [
+                ("tools", "Tools", [.drawn(.brush), .drawn(.color)]),
+                ("gradients", "Gradients", [.drawn(.linear), .drawn(.radial)]),
+                ("people", "People", Self.people.filter(made.contains).map(Choice.made)),
+                ("features", "Features", Self.features.filter(made.contains).map(Choice.made)),
+            ].filter { !$0.choices.isEmpty }
+        }
+
+        var body: some View {
+            let groups = groups
+            VStack(alignment: .leading, spacing: 0) {
+                Wrap {
+                    Text("Add").font(.subheadline).foregroundStyle(Color.fg2)
+                    ForEach(groups, id: \.id) { g in
+                        let on = open == g.id
+                        Button {
+                            open = on ? nil : g.id
+                        } label: {
+                            HStack(spacing: 4) {
+                                Text(g.label)
+                                Image(systemName: on ? "chevron.up" : "chevron.down").font(.caption2.weight(.semibold))
+                            }
+                        }
+                        .chip(pressed: on)
+                        .accessibilityLabel(g.label)
+                        .accessibilityValue(on ? "Open" : "Closed")
+                        .accessibilityHint(g.choices.map(\.label).joined(separator: ", "))
+                        .accessibilityAddTraits(on ? .isSelected : [])
+                        .accessibilityIdentifier("mask.group.\(g.id)")
+                    }
+                }
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("Add a mask")
+                .padding(.vertical, 6)
+                if let g = groups.first(where: { $0.id == open }) {
+                    Wrap {
+                        ForEach(g.choices, id: \.self) { c in
+                            Button(c.label) { add(c) }
+                                .chip()
+                                .accessibilityLabel("Add \(c.label.lowercased())")
+                                .accessibilityIdentifier("mask.add.\(c.id)")
+                        }
+                    }
+                    .accessibilityElement(children: .contain)
+                    .accessibilityLabel(g.label)
+                    .padding(.leading, 12)
+                    .padding(.bottom, 6)
+                }
+            }
+        }
+
+        private func add(_ c: Choice) {
+            open = nil
+            switch c {
+            case .drawn(let k): model.addMask(k)
+            case .made(let name): model.addModelMask(name)
+            }
+        }
+    }
+
+    /// Under Add (the web's masks module Notice): which models made the photo's masks, or that they are being made, or
+    /// why they couldn't be. The iPhone's own photo has its masks made when it opens (Vision's subject, so that Subject
+    /// is offered only where one was found); with a server that makes masks paired, "Server-assisted masks" asks for
+    /// its, which arrive as a new branch of History (the owner, 2026-12-18). A photo on your server asks for the
+    /// server's with the same button.
     private struct ModelMaskNotice: View {
         let model: EditorModel
         /// The web's order, and its words for each mask.
@@ -87,14 +163,14 @@ struct MasksPanel: View {
             VStack(alignment: .leading, spacing: 4) {
                 switch model.modelMaskState {
                 case .notAsked:
-                    Button("ML-assisted masks") { model.askModelMasks() }
-                        .chip()
-                        .accessibilityIdentifier("mask.models")
-                    Caption(text: model.isServerPhoto
-                        ? "Your server finds the subject, sky, skin, hair and clothes in this photo with its models, as its editor does. Brush, gradients and colour ranges don't need them."
-                        : "Finds the subject in this photo with Apple's Vision, and the sky, skin and hair the iPhone marked when it took it. Brush, gradients and colour ranges don't need them.")
+                    if model.isServerPhoto {
+                        Button("Server-assisted masks") { model.askModelMasks() }
+                            .chip()
+                            .accessibilityIdentifier("mask.models")
+                        Caption(text: "Your server finds the subject, sky, skin, hair and clothes in this photo with its models, as its editor does. Brush, gradients and colour ranges don't need them.")
+                    }
                 case .making:
-                    Caption(text: model.isServerPhoto
+                    Caption(text: model.isServerPhoto || model.usesServerMasks
                         ? "Your server is finding the subject, sky, skin, hair and clothes in this photo…"
                         : "Finding the subject, sky, skin and hair in this photo…")
                 case .failed(let why):
@@ -113,8 +189,39 @@ struct MasksPanel: View {
                             .font(.footnote)
                     }
                 }
-                if case .read(let source) = model.depthState {
-                    Caption(text: source == "lidar" ? "Depth from the LiDAR scanner." : "Depth from the Portrait.")
+                if model.usesServerMasks, let why = model.serverMasksMissing {
+                    Text("This version uses your server's masks, which couldn't be read: \(why) The iPhone's own are shown meanwhile.")
+                        .font(.footnote).foregroundStyle(Color.danger)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button("Try again") { model.retryServerMasks() }
+                        .chip()
+                        .accessibilityIdentifier("mask.server.reread")
+                } else if model.usesServerMasks, case .made = model.modelMaskState {
+                    Caption(text: "This version uses your server's masks. Versions before \u{201C}Your server's masks\u{201D} in History use the iPhone's own.")
+                }
+                ServerAssistButton(model: model)
+                // The server's own extras: Refine edges (the web's Notice), and forgetting the photo there.
+                if model.refining {
+                    Caption(text: "Your server is refining the subject's edge…")
+                } else if model.offersRefine {
+                    Button("Refine edges") { model.refineServerMasks() }
+                        .chip()
+                        .accessibilityIdentifier("mask.refine")
+                        .accessibilityHint("Your server refines the subject's edge, hair and fur included, with its matting model")
+                }
+                if let why = model.refineFailed {
+                    Text("The edge couldn't be refined: \(why)").font(.footnote).foregroundStyle(Color.danger)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if model.heldOnServer, case .made = model.modelMaskState, model.usesServerMasks {
+                    Button("Forget this photo on your server") { model.forgetOnServer() }
+                        .chip()
+                        .accessibilityIdentifier("mask.server.forget")
+                        .accessibilityHint("Your server keeps a photo for its masks a week after its last use; this removes it now")
+                }
+                // The photo's own depth; your server's is credited with its other masks above.
+                if model.hasOwnDepth, let credit = model.depthCredit {
+                    Caption(text: credit)
                 }
             }
             .padding(.bottom, 6)
@@ -449,5 +556,34 @@ extension Color {
         let g = -1.2684380046 * lc + 2.6097574011 * mc - 0.3413193965 * sc
         let bl = -0.0041960863 * lc - 0.7034186147 * mc + 1.7076127010 * sc
         self.init(.sRGBLinear, red: max(r, 0), green: max(g, 0), blue: max(bl, 0))
+    }
+}
+
+/// "Server-assisted masks" for the iPhone's own photo: the button, then the photo going to the server and its
+/// masks being made, or why they couldn't be. Pressing it is the person's ask: nothing leaves the phone before.
+struct ServerAssistButton: View {
+    let model: EditorModel
+
+    var body: some View {
+        switch model.serverMaskAsk {
+        case .idle:
+            if model.offersServerMasks, model.modelMaskState != .making {
+                Button("Server-assisted masks") { model.askServerAssistedMasks() }
+                    .chip()
+                    .accessibilityIdentifier("mask.server")
+                    .accessibilityHint("Sends this photo to your server, unless it has it already, for the masks its models make")
+                Caption(text: "Your server finds the subject, sky, skin, hair, clothes and depth with its models, finer than the iPhone can. The photo goes to it only if it hasn't it already, and is kept there a week. The masks arrive as a new branch of History, from the original, with your edit made again on them.")
+            }
+        case .sending:
+            Caption(text: "Sending this photo to your server…")
+        case .making:
+            Caption(text: "Your server is finding the subject, sky, skin, hair and clothes in this photo…")
+        case .failed(let why):
+            Text("Your server's masks couldn't be made: \(why)").font(.footnote).foregroundStyle(Color.danger)
+                .fixedSize(horizontal: false, vertical: true)
+            Button("Try again") { model.askServerAssistedMasks() }
+                .chip()
+                .accessibilityIdentifier("mask.server.retry")
+        }
     }
 }

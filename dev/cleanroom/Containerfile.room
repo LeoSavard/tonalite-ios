@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: Apache-2.0
+# Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+# The clean room (docs/CLEAN-ROOM.md): Swift on Linux and Claude Code, nothing of LibRaw. Built with the network;
+# run on an internal network whose only way out is the allowlist proxy (Containerfile.proxy).
+FROM docker.io/library/swift:6.3-noble
+RUN apt-get update && apt-get install -y --no-install-recommends git curl ca-certificates ripgrep jq less \
+    && rm -rf /var/lib/apt/lists/*
+RUN (userdel -r ubuntu 2>/dev/null || true) && useradd -m -u 1000 -s /bin/bash room
+COPY managed-settings.json /etc/claude-code/managed-settings.json
+RUN chmod 444 /etc/claude-code/managed-settings.json
+USER room
+RUN curl -fsSL https://claude.ai/install.sh | bash
+ENV PATH=/home/room/.local/bin:$PATH \
+    CLAUDE_CONFIG_DIR=/room/claude-home \
+    DISABLE_AUTOUPDATER=1 \
+    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
+    HTTPS_PROXY=http://cleanroom-proxy:8888 HTTP_PROXY=http://cleanroom-proxy:8888 \
+    https_proxy=http://cleanroom-proxy:8888 http_proxy=http://cleanroom-proxy:8888 NO_PROXY=
+WORKDIR /room/tonalite-ios
+CMD ["sleep", "infinity"]

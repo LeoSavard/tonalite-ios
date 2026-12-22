@@ -18,3 +18,6 @@ CLAUDE.local.md
 App/Signing.local.xcconfig
 # Which build this is (App/Signing.xcconfig)
 App/Build.local.xcconfig
+# The reference harness (dev/reference-vectors): the link to the server's checkout, and a build made in place
+dev/reference-server
+dev/reference/target/

@@ -58,6 +58,10 @@ public struct EditRecipe: Codable, Sendable, Hashable {
     /// Mask layers (Tonalité's `masks`, Masks.swift): local light and colour on top of the global edit, at most
     /// `MaskLayer.maxLayers`; empty for none.
     public var masks: [MaskLayer] = []
+    /// Whose masks the model layers (subject, sky, skin, …) read: nil for the phone's own (Vision's subject, the
+    /// sky, skin and hair the iPhone marked), `"server"` for the paired server's, made for this photo by its models
+    /// (the owner, 2026-12-18: they arrive as a new branch of History, `History.branch(from:label:change:)`).
+    public var masksFrom: String?
     /// A 3D LUT applied as a look after everything else (Tonalité's `lut`, LookLut.swift), by the id its `.cube` file
     /// is stored under; nil for none.
     public var lut: LookLut?
@@ -79,6 +83,12 @@ public struct EditRecipe: Codable, Sendable, Hashable {
 
     /// The white to make neutral; `nil` keeps the camera's (as shot).
     public var whiteBalance: WhiteBalance?
+    /// The camera profile to render with (Tonalité's `cameraProfile`, CameraProfile.swift): `fileProfile` for the one
+    /// the photo's file carries, `nil` for the camera's matrices alone. Renders where the phone has the camera's
+    /// colour and the profile (a photo from the server); kept as it is otherwise.
+    public var cameraProfile: String?
+    /// `cameraProfile` for the profile the photo's own file carries (the server's `FILE_PROFILE`).
+    public static let fileProfile = "file"
     /// −100 to 100: colourfulness, ×(1 + s / 100) in OKLab.
     public var saturation: Double = 0
     /// −100 to 100: the muted colours more than the strong ones.
@@ -151,6 +161,7 @@ public struct EditRecipe: Codable, Sendable, Hashable {
         lensBlur = try c.decodeIfPresent(LensBlur.self, forKey: .lensBlur)
         haze = try c.decodeIfPresent(Double.self, forKey: .haze) ?? 0
         masks = try c.decodeIfPresent([MaskLayer].self, forKey: .masks) ?? []
+        masksFrom = try c.decodeIfPresent(String.self, forKey: .masksFrom)
         lut = try c.decodeIfPresent(LookLut.self, forKey: .lut)
         negative = try c.decodeIfPresent(Negative.self, forKey: .negative)
         perChannel = try c.decodeIfPresent(Double.self, forKey: .perChannel) ?? d.perChannel
@@ -158,6 +169,7 @@ public struct EditRecipe: Codable, Sendable, Hashable {
         // Every recipe stored so far names it; one that doesn't was made when a new photo started at 100.
         gamutMap = try c.decodeIfPresent(Double.self, forKey: .gamutMap) ?? 100
         whiteBalance = try c.decodeIfPresent(WhiteBalance.self, forKey: .whiteBalance)
+        cameraProfile = try c.decodeIfPresent(String.self, forKey: .cameraProfile)
         if process == 1 {
             // Process 1's temperature and tint named another white (`WhiteBalance.process1`): the same white, in
             // Tonalité's units. The rest of process 1 is process 2's.
@@ -357,6 +369,13 @@ public struct Film: Codable, Sendable, Hashable {
     public var interlayer: Double = 45
     /// 0–100: halation. 100 is a film with no anti-halation backing (`halationMax`); 0, and absent, is none.
     public var halation: Double = 0
+    /// A colour reversal stock of the server's, by id (the server's `Film.stock`), rendered spectrally from its model
+    /// and profile (`SlideStock`, Slide.swift) in place of the per-channel curves; empty (the default, left out) is
+    /// the approximation. Interlayer and halation have no part in a stock's chain.
+    public var stock: String = ""
+    /// What lit the scene, as `Monochrome.light` names it; only read with a `stock`. Daylight, the default, is left
+    /// out.
+    public var light: String = "daylight"
 
     /// Interlayer 100 → each channel moves this far again from the mean of the three, in log exposure
     /// (`FILM_INTERLAYER`).
@@ -372,12 +391,15 @@ public struct Film: Codable, Sendable, Hashable {
     /// (`HALATION_GREEN`).
     public static let halationGreen = 0.15
 
-    enum CodingKeys: String, CodingKey { case amount, interlayer, halation }
+    enum CodingKeys: String, CodingKey { case amount, interlayer, halation, stock, light }
 
-    public init(amount: Double = 100, interlayer: Double = 45, halation: Double = 0) {
+    public init(amount: Double = 100, interlayer: Double = 45, halation: Double = 0, stock: String = "",
+                light: String = "daylight") {
         self.amount = amount
         self.interlayer = interlayer
         self.halation = halation
+        self.stock = stock
+        self.light = light
     }
 
     public init(from decoder: Decoder) throws {
@@ -385,14 +407,19 @@ public struct Film: Codable, Sendable, Hashable {
         amount = try c.decodeIfPresent(Double.self, forKey: .amount) ?? 100
         interlayer = try c.decodeIfPresent(Double.self, forKey: .interlayer) ?? 45
         halation = try c.decodeIfPresent(Double.self, forKey: .halation) ?? 0
+        stock = try c.decodeIfPresent(String.self, forKey: .stock) ?? ""
+        light = try c.decodeIfPresent(String.self, forKey: .light) ?? "daylight"
     }
 
-    /// Halation is left out until it is set, as the server leaves it out.
+    /// Halation, a stock and a light other than daylight are left out until they are set, as the server leaves them
+    /// out.
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(amount, forKey: .amount)
         try c.encode(interlayer, forKey: .interlayer)
         if halation != 0 { try c.encode(halation, forKey: .halation) }
+        if !stock.isEmpty { try c.encode(stock, forKey: .stock) }
+        if light != "daylight" { try c.encode(light, forKey: .light) }
     }
 }
 

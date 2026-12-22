@@ -45,6 +45,9 @@ sheet for a download). The look follows Tonalité's style guide (its docs/STYLE.
   not just the code), or models we train ourselves on data we may use.
 - Never copy, translate or closely paraphrase code from LibRaw, darktable, RawTherapee, or any copyleft project.
   Published papers and specifications (DNG, ICC, CIE) are always fine; cite them in NOTICE.
+- **Clean room for RAW unpackers** (docs/CLEAN-ROOM.md, the owner's ask of 2026-12-20): the server unpacks with LibRaw
+  (copyleft). The phone's unpackers are written from `docs/specs/` and public standards by a session that has never read
+  LibRaw, dcraw, RawSpeed or the like; `third_party/` in any server checkout is off limits to it. Check the register first.
 - From Tonalité (the owner's own Apache-2.0 work), the math may be reused. A Tonalité file ported from someone else
   (vkdt, ACES, …) keeps its origin's credit, and only if that origin is permissive.
 

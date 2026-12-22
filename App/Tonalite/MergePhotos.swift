@@ -193,6 +193,8 @@ struct MergePhotosView: View {
     @State private var picked: [PhotosPickerItem] = []
     @State private var browsing = false
     @Environment(\.dismiss) private var dismiss
+    /// The merge on its own low-energy screen with the screen kept on (WorkingScreen.swift; the owner, 2026-12-19).
+    @State private var working = false
 
     var body: some View {
         NavigationStack {
@@ -243,9 +245,14 @@ struct MergePhotosView: View {
                         .accessibilityIdentifier("merge.progress")
                     } else {
                         Button("Merge") {
+                            working = true
                             model.merge { url in
-                                dismiss()
-                                open(url)
+                                working = false
+                                // The cover gone first, then the sheet, then the editor.
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                                    dismiss()
+                                    open(url)
+                                }
                             }
                         }
                         .disabled(model.sources.count < 2 || model.fetching > 0)
@@ -265,6 +272,14 @@ struct MergePhotosView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Close") { dismiss() }.disabled(model.merging != nil)
+                }
+            }
+            .fullScreenCover(isPresented: $working) {
+                WorkingScreen(title: "Merging \(model.sources.count) photos", step: model.merging, fraction: model.share,
+                              failed: model.merging == nil ? model.problem : nil,
+                              note: "The screen stays on until this ends; keep Tonalité open.") {
+                    WorkingButton("Back") { working = false }
+                        .accessibilityIdentifier("working.back")
                 }
             }
             .photosPicker(isPresented: $choosing, selection: $picked, matching: .images, photoLibrary: .shared())

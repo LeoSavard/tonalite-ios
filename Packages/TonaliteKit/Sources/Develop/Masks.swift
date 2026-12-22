@@ -729,6 +729,12 @@ public struct ModelMask: Sendable, Equatable {
         })
     }
 
+    /// The depth map a depth mask holds: the reverse of `init(depth:)`, nearness from its eight bits. Your server's
+    /// depth mask, as the depth of a photo without its own (Lens blur, haze by distance).
+    public var depth: DepthMap {
+        DepthMap(width: width, height: height, nearness: values.map { Float($0) / 255 })
+    }
+
     /// The mask at a point of the frame, as fractions of its width and height: bilinear between the texels' centres,
     /// clamped to the edge (the mask kernel's linear sampler).
     public func sample(at uv: SIMD2<Double>) -> Double {
@@ -795,7 +801,10 @@ public struct MaskParameters: Sendable, Equatable {
         toCone = Self.toConeMatrix
         fromCone = Self.fromConeMatrix
         let globalWhite = r.whiteBalance ?? WhiteBalance(asShot)
-        let toGlobal = global.whiteBalance.inverse
+        // The global white balance as a layer's own is worked out below, without a camera profile: under one,
+        // `global.whiteBalance` is the profile's matrix, and a layer's white moves over it by the same cone gains.
+        let toGlobal = ChromaticAdaptation.rebalance(
+            in: .rec2020, asShot: asShot, target: r.whiteBalance?.chromaticity ?? asShot).inverse
         layers = r.masks.prefix(MaskLayer.maxLayers).map { m -> MaskLayerParameters? in
             guard m.renders(models: models) else { return nil }
             // The layer's own edit: its whites, blacks and exposure added to the global ones (`layer_edit`), and its

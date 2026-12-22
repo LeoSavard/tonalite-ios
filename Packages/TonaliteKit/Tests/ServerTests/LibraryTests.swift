@@ -7,6 +7,7 @@ import Foundation
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
+import Develop
 @testable import Server
 import Testing
 
@@ -42,6 +43,22 @@ struct LibraryTests {
         """.utf8))
         #expect(!developed.info.isRAW)
         #expect(developed.info.sourceSpace == "display-p3")
+        #expect(meta.info.fileProfile == nil && developed.info.fileProfile == nil)
+    }
+
+    @Test("The name of the camera profile a file carries is read from the meta's colour, and kept under its own key")
+    func metaProfileName() throws {
+        let meta = try JSONDecoder().decode(ServerPhotoMeta.self, from: Data("""
+        {"assetKey":"abc","fileName":"_D5N8587.dng","processVersion":12,
+         "info":{"width":5584,"height":3728,"sourceKind":"raw",
+                 "color":{"asShotMul":[2,1,1.5],"calibrations":[],"baselineExposure":0.5,
+                          "profile":{"name":"Adobe Standard","forward":[[2856.0,[[0.6,0.2,0.1],[0.3,0.7,0.0],[0.0,0.1,0.7]]]],"hueSat":[],"look":null}}}}
+        """.utf8))
+        #expect(meta.info.fileProfile == "Adobe Standard")
+        #expect(meta.info.color.baselineExposure == 0.5)
+        // Written back and read again (the phone's own copy) it is kept.
+        let again = try JSONDecoder().decode(ServerPhotoMeta.self, from: JSONEncoder().encode(meta))
+        #expect(again == meta)
     }
 
     @Test("The edit state and the history read, with their defaults")
@@ -129,6 +146,20 @@ struct LibraryTests {
 
 /// In the Requests suite: the stub's answer is shared, one test at a time.
 extension Requests {
+    @Test func theServersStocksAreListedWithTheirKinds() async throws {
+        let server = URL(string: "https://photos.example.com")!
+        let session = Stub.session(200, """
+        [{"id":"hp5-plus","name":"HP5 PLUS","maker":"ILFORD","kind":"black-and-white","sheet":{"title":"HP5","date":"2018-11"}},
+         {"id":"e100","name":"E100","maker":"Kodak","kind":"colour","sheet":{"title":"E100","publication":"E-4000","date":"2019-01"}}]
+        """)
+        let stocks = try await ServerClient(session: session).stocks(server: server, token: "t")
+        #expect(stocks.map(\.kind) == ["black-and-white", "colour"])
+        #expect(stocks.last?.sheet.publication == "E-4000")
+        #expect(Stub.lock.withLock { Stub.seen.first }?.url?.absoluteString == "https://photos.example.com/api/device/library/stocks")
+        _ = try await ServerClient(session: Stub.session(200, "{}")).stockFile(server: server, token: "t", id: "e100")
+        #expect(Stub.lock.withLock { Stub.seen.first }?.url?.absoluteString == "https://photos.example.com/api/device/library/stocks/e100/file")
+    }
+
     @Test func aPhotosMasksAreAskedOfTheLibraryAndRead() async throws {
         let server = URL(string: "https://photos.example.com")!
         let session = Stub.session(200, """
@@ -149,6 +180,28 @@ extension Requests {
         _ = try await ServerClient(session: Stub.session(200, "png")).mask(server: server, token: "t", key: "abc", name: "face-skin")
         let one = try #require(Stub.lock.withLock { Stub.seen.first })
         #expect(one.url?.absoluteString == "https://photos.example.com/api/device/library/assets/abc/masks/face-skin")
+    }
+
+    @Test func aPhotosCameraProfileIsAskedByItsRouteAndRead() async throws {
+        let server = URL(string: "https://photos.example.com")!
+        let session = Stub.session(200, """
+        {"name":"Camera Standard","forward":[[2856.0,[[0.6,0.2,0.1],[0.3,0.7,0.0],[0.0,0.1,0.7]]]],
+         "hueSat":[[2856.0,{"dims":[1,2,1],"data":[0,1,1,5,1.5,1],"srgb":false}]],"look":null}
+        """)
+        let route = "/api/device/library/assets/abc/camera-profile"
+        let profile = try #require(try await ServerClient(session: session).cameraProfile(server: server, token: "t", route: route))
+        #expect(profile.name == "Camera Standard" && profile.forward.count == 1 && profile.hueSat.first?.table.dims == [1, 2, 1])
+        let sent = try #require(Stub.lock.withLock { Stub.seen.first })
+        #expect(sent.url?.absoluteString == "https://photos.example.com" + route)
+        #expect(sent.value(forHTTPHeaderField: "Authorization") == "Bearer t")
+        // By the photo's key: the same route.
+        _ = try await ServerClient(session: Stub.session(200, #"{"name":"x"}"#)).cameraProfile(server: server, token: "t", key: "abc")
+        #expect(Stub.lock.withLock { Stub.seen.first }?.url?.absoluteString == "https://photos.example.com" + route)
+        // A file that carries none; a route that isn't the server's own.
+        #expect(try await ServerClient(session: Stub.session(404, "")).cameraProfile(server: server, token: "t", route: route) == nil)
+        await #expect(throws: ServerError.notTonalite) {
+            try await ServerClient(session: session).cameraProfile(server: server, token: "t", route: "https://elsewhere.example/profile")
+        }
     }
 
     @Test func aServerWithoutTheGrantSaysSo() async {

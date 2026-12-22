@@ -108,7 +108,8 @@ Tonalité server in miniature, run inside the test process on this machine's loo
 may pair with): pairing, capabilities with the `library` grant, one root with one folder and two files, a recent
 photo, its metadata (a developed sRGB picture), a made-up `rgba16f` proxy and JPEG thumbnail, its edit and history,
 and saves. `POST /stand-in/conflict` makes the next save answer a conflict on the exposure, the way the server does
-when the same setting was set two ways, so the conflict sheet can be walked. Not yet wired in: the walk through
+when the same setting was set two ways, so the conflict sheet can be walked. Its device-asset routes (claims, uploads checked by SHA-1, a made-up subject and sky) are walked by
+`ServerMasksCrawl` (2026-12-19), which pairs with it by its link. Not yet wired in: the walk through
 Photos → From your server, the recent tile, the folders, a photo opened, a slider moved, the conflict and Keep these,
 and unpairing, is still to write in `Crawl.swift` (run when `TONALITE_SERVER` is empty), then `dev/crawl` on the
 simulator.

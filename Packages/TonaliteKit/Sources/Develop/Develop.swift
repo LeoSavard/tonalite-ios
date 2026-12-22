@@ -26,7 +26,13 @@
 // given: its file's sensitivity makes the table, its fitted curve bends the exposure after the grain
 // (shaders/develop/stock.wgsl), and the print's black follows its fog (`tone_params` in crates/color/src/params/pack.rs).
 //
-// Not yet here, from Tonalité's film module: colour stocks, halation, grain per dye layer (docs/PORT.md).
+// A camera profile (CameraProfile.swift; the server's `client/profile.wgsl`) is a pass over the develop's input,
+// before all of this, and its forward matrix takes the white balance's place.
+//
+// A colour stock (Slide.swift; the server's `client/develop.wgsl` with `develop/slide.wgsl`) takes the neutral
+// rendering's place on a RAW in colour when its model and profile are given: the light as it stands after the grain
+// and a stock's curve exposes the stock, and the slide that comes out is graded as a developed file is (Blacks, Whites,
+// the curves), mixed in by the film's amount, after film rendering's place and before Saturation.
 
 import ColorScience
 import Foundation
@@ -35,7 +41,13 @@ import Foundation
 public struct DevelopParameters: Sendable {
     /// A RAW (scene-referred) rather than a developed file (JPEG, HEIC: already rendered by the camera).
     public var isRAW: Bool
+    /// The working image to white-balanced linear Rec. 2020: from the decoder's as-shot white to the chosen one, or,
+    /// under a camera profile, through the camera's own multipliers and the profile's forward matrix
+    /// (`CameraProfileSource.rendering`).
     public var whiteBalance: Matrix3
+    /// The camera profile's pass over the develop's input (its HueSatMap and LookTable), where the edit renders
+    /// with the file's profile and it has a table; nil otherwise.
+    public var profile: CameraProfilePass?
     /// Primaries (`Primaries.matrix`), after the white balance and the mask layers' whites; identity when untouched.
     public var primaries = Matrix3.identity
     public var gain: Double
@@ -96,6 +108,14 @@ public struct DevelopParameters: Sendable {
     /// A grain of its own in each dye layer (`Grain.layered`): only where colour film is rendered from a RAW, as black
     /// and white has one emulsion and a developed file is a print.
     public var grainLayers = false
+    /// A colour stock (`Film.stock`), when its model and profile were given (`init`'s `slide`) and the edit renders
+    /// it: a RAW in colour, a light Tonalité knows. Nil otherwise, and the film's per-channel curves render instead.
+    public var slide: SlideStock?
+    /// The stock's layer responses over the colour cube under the edit's light (`Slide.exposureTable`); empty without
+    /// a stock.
+    public var slideExposures: [Float] = []
+    /// How far toward the stock's chain, 0…1 (the film's amount).
+    public var slideAmount: Double = 0
     /// The alternative process black and white is printed as; nil is a silver gelatin print.
     public var process: ProcessTones?
     public var saturation: Double
@@ -125,10 +145,23 @@ public struct DevelopParameters: Sendable {
     ///   - stock: the model of the stock the edit's black and white names (`Monochrome.stock`), from its file
     ///     (`StockLibrary.model`); one of another id is not used. Without it, a stock renders as panchromatic film
     ///     with no curve of its own, as Tonalité packs a stock it lacks.
-    public init(_ r: EditRecipe, asShot: Chromaticity, headroom: Double, isRAW: Bool, stock: StockModel? = nil) {
+    ///   - camera: the photo's camera and the profile its file carries, where the phone has them (a photo from the
+    ///     server): an edit that asks for the file's profile (`EditRecipe.cameraProfile`) on a RAW renders with it.
+    ///     Without it such an edit renders with the camera's matrices alone; callers hold it back instead
+    ///     (`ServerEdit.missing`).
+    ///   - slide: the colour stock the edit's film names (`Film.stock`), from the server's model and profile; one of
+    ///     another id is not used. Without it the film renders with its per-channel curves, as the server packs a
+    ///     stock it can't render; callers hold such an edit back instead (`ServerEdit.missing`).
+    public init(
+        _ r: EditRecipe, asShot: Chromaticity, headroom: Double, isRAW: Bool, stock: StockModel? = nil,
+        camera: CameraProfileSource? = nil, slide: SlideStock? = nil
+    ) {
         self.isRAW = isRAW
         let target = r.whiteBalance?.chromaticity ?? asShot
         whiteBalance = ChromaticAdaptation.rebalance(in: .rec2020, asShot: asShot, target: target)
+        if isRAW, r.cameraProfile == EditRecipe.fileProfile, let camera {
+            (whiteBalance, profile) = camera.rendering(white: target, exposure: r.exposure)
+        }
         if let pr = r.primaries, !pr.isZero { primaries = pr.matrix }
         gain = exp2(clamp(r.exposure, -5, 5))
         lightH = clamp(r.highlights, -100, 100) / 100 * Tone.lightSlopeRange
@@ -181,10 +214,23 @@ public struct DevelopParameters: Sendable {
             toeK *= (white - black) / (white - pointsBlack)
             toePivot = Tone.pivot(black: black, white: white, k: toeK)
         }
-        // Film rendering gives way to black and white, and to a developed file.
-        filmAmount = isRAW && !mono ? r.film.map { clamp($0.amount, 0, 100) / 100 } ?? 0 : 0
-        filmSpread = isRAW && !mono ? r.film.map { clamp($0.interlayer, 0, 100) / 100 * Film.interlayerSpread } ?? 0 : 0
-        halation = isRAW && !mono ? r.film.map { clamp($0.halation, 0, 100) / 100 * Film.halationMax } ?? 0 : 0
+        // A colour stock: its chain from its sensitivities under the scene's light, tabulated per edit. Black and white
+        // and a developed file both take precedence, as they do over film rendering.
+        if isRAW, !mono, let f = r.film, let s = slide, !f.stock.isEmpty, f.stock == s.id {
+            let temperature = f.light == "white-balance" ? (r.whiteBalance ?? WhiteBalance(asShot)).temperature : 6504
+            if let table = Slide.exposureTable(s, light: f.light, temperature: temperature) {
+                self.slide = s
+                slideExposures = table
+                slideAmount = clamp(f.amount, 0, 100) / 100
+            }
+        }
+        // Film rendering gives way to black and white, and to a developed file; its curves, interlayer spread and
+        // halation, to a colour stock, whose chain is its sheet's alone.
+        let curves = self.slide == nil
+        filmAmount = isRAW && !mono && curves ? r.film.map { clamp($0.amount, 0, 100) / 100 } ?? 0 : 0
+        filmSpread = isRAW && !mono && curves
+            ? r.film.map { clamp($0.interlayer, 0, 100) / 100 * Film.interlayerSpread } ?? 0 : 0
+        halation = isRAW && !mono && curves ? r.film.map { clamp($0.halation, 0, 100) / 100 * Film.halationMax } ?? 0 : 0
         // Halation's reach goes where the map's blur reads it: the developer's, which colour never uses.
         if halation > 0 { developerReach = Film.halationMM * 1000 / Grain.frameMicrons }
         if let g = r.grain, g.amount > 0 {
@@ -258,14 +304,18 @@ public enum Develop {
     /// read, nil without a map; `haze`: the transmission's model at the pixel (`HazeMap.model`) and the airlight,
     /// nil without a map. `place`: where the pixel is in the whole frame, for grain. `around`: the density map at the
     /// pixel (`DensityMap.around`), for a developer's adjacency; without it, there is none. `masks`: what the mask
-    /// layers add at the pixel (`MaskParameters.mix`); nil is none.
+    /// layers add at the pixel (`MaskParameters.mix`); nil is none. The maps (`detail`, `local`, `haze`, `around`) are
+    /// of the image as decoded: under a camera profile the pixel's colour goes through its pass, and what the maps
+    /// are read against stays the decoded pixel.
     public static func apply(
         _ input: RGB, _ global: DevelopParameters, detail: Double = 0, local: SIMD4<Double>? = nil,
         haze: (model: SIMD2<Double>, air: RGB)? = nil, at place: FramePlace = .none, around: Double? = nil,
         masks: MaskMix? = nil
     ) -> RGB {
-        // A negative is inverted before anything else, as the web's develop reads its source.
-        let input = invert(input, global.negative)
+        // The camera profile's pass first, on the image as decoded (the server's order: the pass, then the develop).
+        // A negative is inverted before anything else of the develop, as the web's develop reads its source.
+        let plain = invert(input, global.negative)
+        let input = global.profile.map { invert($0.apply(input), global.negative) } ?? plain
         // The layers move the white balance, the exposure, the tone map's points, the mixer's bands and the
         // saturation where they are; grain stays on the global tone map, as the web's does.
         let p = masks.map { $0.shape(global) } ?? global
@@ -279,10 +329,10 @@ public enum Develop {
         // balance don't move the bands. Then Dehaze: the airlight scaled into this pixel's exposure, the transmission
         // at this pixel's own luminance.
         if p.localContrastOn, let local {
-            c = LocalMap.localContrast(input, c, model: local, texture: p.texture, clarity: p.clarity)
+            c = LocalMap.localContrast(plain, c, model: local, texture: p.texture, clarity: p.clarity)
         }
         if p.dehaze != 0, let haze {
-            c = HazeMap.apply(c, air: haze.air * p.gain, t: HazeMap.transmission(input, model: haze.model), amount: p.dehaze)
+            c = HazeMap.apply(c, air: haze.air * p.gain, t: HazeMap.transmission(plain, model: haze.model), amount: p.dehaze)
         }
         c = light(c, p, detail: detail)
         // Black and white: the film's exposure in place of the colour, before the tone map, as film is exposed; then
@@ -317,6 +367,9 @@ public enum Develop {
         }
         // A stock's curve: the shadows, grain and all, bent into its fog, the highlights over its shoulder.
         if let curve = p.stockCurve { c = RGB(repeating: curve.print(c.x)) }
+        // The light a colour stock is exposed to: the colour as it stands here, grain and all, before the neutral
+        // path compresses it into the display's gamut and tone-maps it.
+        let scene = c
         var e: Double
         if p.isRAW {
             c = ColourSteps.gamutCompress(c)
@@ -340,6 +393,14 @@ public enum Develop {
         }
         c = ColourSteps.toWhite(c, p.toWhite)
         if p.filmAmount > 0 { c = mix(c, film(before, p, curves: curves), p.filmAmount) }
+        // A colour stock's chain in place of the neutral rendering, mixed in by its amount. What comes out is a slide
+        // on a light table, so Blacks, Whites and the curves grade it as they grade a developed file, the knee held
+        // at white: Exposure already moved the film along its own curve, whose shoulder is the sheet's.
+        if let slide = global.slide, global.slideAmount > 0 {
+            let s = Slide.colour(scene, exposures: global.slideExposures, stock: slide)
+            let graded = curves(displayCurve(s, p, black: global.levelsBlack, white: global.levelsWhite, knee: 1))
+            c = mix(c, toneApply(s, graded, developed: true), global.slideAmount)
+        }
         if let masks, masks.contrast != 0 { c = MaskMix.contrast(c, masks.contrast, headroom: p.headroom) }
         c = ColourSteps.saturate(c, p.saturation)
         if !p.mixerScene, p.mixerOn { c = ColourSteps.mixerOKLab(c, p.mixer) }
@@ -394,16 +455,21 @@ public enum Develop {
 
     /// A developed file's tones: its own encoded luminance, a shoulder when exposure pushes it past white, levels.
     static func displayCurve(_ c: RGB, _ p: DevelopParameters) -> Double {
+        displayCurve(c, p, black: p.levelsBlack, white: p.levelsWhite, knee: p.knee)
+    }
+
+    /// `displayCurve` with these levels and knee (a colour stock's slide: the edit's own, the knee at white).
+    static func displayCurve(_ c: RGB, _ p: DevelopParameters, black: Double, white: Double, knee: Double) -> Double {
         let y = max(dot(c, luma2020), 0)
         var e = Tone.encode(y)
         let top = p.encodedTop
-        if e > p.knee {
-            e = p.knee < top ? p.knee + (top - p.knee) * (1 - exp((p.knee - e) / (top - p.knee))) : top
+        if e > knee {
+            e = knee < top ? knee + (top - knee) * (1 - exp((knee - e) / (top - knee))) : top
         }
-        let inLo = max(-p.levelsBlack, 0) * Tone.blacksRange
-        let outLo = max(p.levelsBlack, 0) * Tone.blacksRange
-        let inHi = 1 - max(p.levelsWhite, 0) * Tone.whitesRange
-        let outHi = 1 + min(p.levelsWhite, 0) * Tone.whitesRange
+        let inLo = max(-black, 0) * Tone.blacksRange
+        let outLo = max(black, 0) * Tone.blacksRange
+        let inHi = 1 - max(white, 0) * Tone.whitesRange
+        let outHi = 1 + min(white, 0) * Tone.whitesRange
         let x = (e - inLo) / (inHi - inLo)
         if x > 1, p.headroom > 1 {
             // Past SDR white on an HDR screen: what the file holds above it, at its own slope, up to the screen.
