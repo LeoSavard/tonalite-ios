@@ -448,6 +448,14 @@ final class EditorModel {
     /// The edit has a layer on a model's mask, or a colour range kept to one (depth is the photo's own map: `usesDepth`).
     var usesModelMasks: Bool { recipe.masks.contains { $0.modelMask != nil } }
 
+    /// Each mask read with the model that made it, as the server's set credits them; each person's (`person-1`…)
+    /// under `person`, once (the server's S-26), as the web's Notice credits "each person".
+    static func credits(_ names: some Collection<String>, _ madeBy: [String: String]) -> [String: String] {
+        var out = Dictionary(uniqueKeysWithValues: names.map { ($0, madeBy[$0] ?? (MaskLayer.person($0) != nil ? madeBy["person"] : nil) ?? "Your server") })
+        if names.contains(where: { MaskLayer.person($0) != nil }) { out["person"] = madeBy["person"] ?? "Your server" }
+        return out
+    }
+
     /// The names the Add row offers, in the web's order.
     var modelMaskNames: [String] {
         var names: Set<String> = hasDepth ? ["depth"] : []
@@ -537,7 +545,7 @@ final class EditorModel {
                 }
                 renderer?.modelMasks = textures
                 // The credits as the web gives them: the model that made each, by the name the server gives it.
-                let madeBy = Dictionary(uniqueKeysWithValues: made.keys.map { ($0, set.madeBy[$0] ?? "Your server") })
+                let madeBy = Self.credits(made.keys, set.madeBy)
                 modelMaskState = .made(names: Array(made.keys), madeBy: madeBy)
                 // The photo's depth is the server's model's, as the web editor's is: Lens blur and haze read it.
                 if let depth = made["depth"] { takeServerDepth(depth, madeBy: set.madeBy["depth"]) }
@@ -706,7 +714,7 @@ final class EditorModel {
                     modelMaskState = .notAsked
                     return askModelMasks()
                 }
-                var madeBy = Dictionary(uniqueKeysWithValues: made.keys.map { ($0, set.madeBy[$0] ?? "Your server") })
+                var madeBy = Self.credits(made.keys, set.madeBy)
                 var textures: [String: MTLTexture] = [:]
                 if let device = renderer?.gpu.device {
                     for (name, mask) in made { textures[name] = mask.texture(on: device, label: "model mask, \(name)") }

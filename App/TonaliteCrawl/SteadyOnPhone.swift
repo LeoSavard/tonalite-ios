@@ -47,16 +47,11 @@ final class SteadyOnPhone: XCTestCase {
         guard app.descendants(matching: .any)["clip.steady"].firstMatch.waitForExistence(timeout: 20) else {
             return XCTFail("the clip's page did not open")
         }
-        // The picture, under the navigation bar: a tap shows the player's controls.
-        let grade = app.buttons["clip.grade"].firstMatch
-        let picture = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(CGVector(dx: 0, dy: grade.frame.minY * 0.45))
+        // The picture: a tap plays (the timeline's viewer since 2026-12-21, no player's controls to hide).
+        let picture = app.descendants(matching: .any)["clip.viewer"].firstMatch
+        guard picture.waitForExistence(timeout: 10) else { return XCTFail("no picture") }
+        print("STEADY tapping the picture")
         picture.tap()
-        RunLoop.current.run(until: Date().addingTimeInterval(1))
-        for b in app.buttons.allElementsBoundByIndex.prefix(30) { print("STEADY button: \(b.identifier) / \(b.label)") }
-        let play = app.buttons.matching(NSPredicate(format: "label == 'Play' OR identifier == 'Play'")).firstMatch
-        guard play.waitForExistence(timeout: 10) else { return XCTFail("no Play button") }
-        print("STEADY tapping Play")
-        play.tap()
         keep(app, "playing, controls shown")
         RunLoop.current.run(until: Date().addingTimeInterval(10))
         keep(app, "ten seconds later, controls hidden")
