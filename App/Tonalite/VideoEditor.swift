@@ -17,6 +17,7 @@ import Cut
 import Export
 import PhotosUI
 import Server
+import History
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -77,6 +78,7 @@ final class VideoModel {
         await library.load()
         if let p = library.project(project.id) { project = p }
         kept = project
+        seedUndo()
         loadExports()
         await show()
     }
@@ -125,6 +127,22 @@ final class VideoModel {
         chooseNothing()
         save()
         showSoon()
+    }
+
+    /// Undo after the page was left and opened again (the web's 5e3dd4a): back along the current version's parents in
+    /// the timeline's history, each step then kept as a change of its own; Redo goes forward again.
+    private func seedUndo() {
+        guard undoStack.isEmpty else { return }
+        let h = library.history(project.id)
+        var chain: [Project] = []
+        var at = h.node(h.head)?.parent
+        while let id = at, let n = h.node(id), chain.count < 100 {
+            var p = n.recipe
+            (p.id, p.updated) = (project.id, project.updated)
+            if p != project, chain.last != p { chain.append(p) }
+            at = n.parent
+        }
+        undoStack = chain.reversed()
     }
 
     var canUndo: Bool { !undoStack.isEmpty }
