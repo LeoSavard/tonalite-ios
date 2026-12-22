@@ -215,7 +215,14 @@ struct HistoryPanel: View {
                 naming = node
             }
         }
-        Button("Copy look…", systemImage: "doc.on.doc") {
+        // Copy in one tap, the sections chosen last (the web's 818c544); "Copy look…" chooses them. Paste then shows beside
+        // Undo, which says it was copied.
+        Button("Copy look", systemImage: "doc.on.doc") {
+            LookClipboard.copy(node.recipe, from: model.filename ?? "this photo", sections: LookClipboard.lastSections())
+            clipboard = LookClipboard.read()
+        }
+        .accessibilityIdentifier("look.copyNow")
+        Button("Copy look…", systemImage: "checklist") {
             look = LookSheet.Request(purpose: .copy, recipe: node.recipe, version: Self.title(node, in: history))
         }
         .accessibilityIdentifier("look.copy")

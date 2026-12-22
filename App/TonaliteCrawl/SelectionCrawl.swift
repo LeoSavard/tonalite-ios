@@ -53,4 +53,53 @@ final class SelectionCrawl: XCTestCase {
         shot.lifetime = .keepAlways
         add(shot)
     }
+
+    /// Remove from Recent in the selection bar asks a second tap (the web's 78184a4; not tapped twice here, so Recent
+    /// stays for the other tests); a photo opened from Recent steps to the next and back (the web's 5980102).
+    @MainActor
+    func testRemoveAsksAgainAndThePhotosNeighbours() throws {
+        let app = XCUIApplication()
+        app.launch()
+        let select = app.buttons["recent.select"]
+        if !select.waitForExistence(timeout: 5) {
+            let photos = app.buttons["home.photos"]
+            XCTAssertTrue(photos.waitForExistence(timeout: 10), "\(app.debugDescription)")
+            photos.tap()
+        }
+        let tiles = app.buttons.matching(identifier: "recent.photo")
+        guard select.waitForExistence(timeout: 10), tiles.firstMatch.waitForExistence(timeout: 5) else {
+            throw XCTSkip("Recent is empty: an earlier test puts a photo there")
+        }
+        select.tap()
+        tiles.firstMatch.tap()
+        let remove = app.buttons["selection.removeRecent"]
+        XCTAssertTrue(remove.waitForExistence(timeout: 5), "the selection bar has no Remove from Recent")
+        XCTAssertEqual(remove.label, "Remove from Recent")
+        remove.tap()
+        XCTAssertEqual(remove.label, "Remove 1? Tap again", "Remove from Recent didn't ask a second tap")
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "Remove from Recent, asking again"
+        shot.lifetime = .keepAlways
+        add(shot)
+        app.buttons["selection.done"].tap()
+
+        guard tiles.count >= 2 else { throw XCTSkip("one photo in Recent: no next to step to") }
+        tiles.firstMatch.tap()
+        let next = app.buttons["photo.next"]
+        XCTAssertTrue(next.waitForExistence(timeout: 120), "no Next photo for a photo opened from Recent")
+        XCTAssertFalse(app.buttons["photo.previous"].isEnabled, "the first photo has a previous one")
+        let status = app.staticTexts["status"]
+        _ = status.waitForExistence(timeout: 120)
+        next.tap()
+        let previous = app.buttons["photo.previous"]
+        let stepped = NSPredicate(format: "exists == true AND enabled == true")
+        expectation(for: stepped, evaluatedWith: previous)
+        waitForExpectations(timeout: 120)
+        let moved = XCTAttachment(screenshot: app.screenshot())
+        moved.name = "The next photo of Recent"
+        moved.lifetime = .keepAlways
+        add(moved)
+        previous.tap()
+        XCTAssertTrue(app.buttons["photo.next"].waitForExistence(timeout: 120))
+    }
 }

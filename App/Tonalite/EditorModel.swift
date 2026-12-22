@@ -1642,6 +1642,12 @@ final class EditorModel {
     var canRedo: Bool { !redoStack.isEmpty && phase == .showing }
 
     /// A gesture ended: what the recipe is now is a step undo can go back from, and, after a pause, a checkpoint.
+    /// A copied look's sections taken into the edit, one step (Paste beside Undo, the web's 818c544).
+    func paste(_ look: LookClipboard) {
+        EditSection.take(look.sections, from: look.edit, into: &recipe)
+        commit()
+    }
+
     func commit() {
         if recipe != committed {
             undoStack.append(committed)
@@ -2167,7 +2173,37 @@ final class EditorModel {
     }
 
     /// Opens what Home lists: a photo in the library, or one shared from another app (while it is kept).
-    func openRecent(_ key: String, longEdge: Int) {
+    /// The list the photo was opened from (Recent, as it was shown), for the previous and next photo (the web's
+    /// 5980102); empty for a photo opened otherwise.
+    private(set) var openedFrom: [String] = []
+    @ObservationIgnored private var openedKey: String?
+    @ObservationIgnored private var openedLongEdge = 0
+
+    /// The photo before (-1) or after (1) this one in the list it was opened from, if there is one.
+    func neighbour(_ by: Int) -> String? {
+        guard let key = openedKey, let i = openedFrom.firstIndex(of: key), openedFrom.indices.contains(i + by) else { return nil }
+        return openedFrom[i + by]
+    }
+
+    /// The previous or next photo opened in place of this one, its edit saved first as on leaving; Back still goes to
+    /// the list.
+    func step(_ by: Int) {
+        guard let key = neighbour(by) else { return }
+        let list = openedFrom
+        closePhoto()
+        openRecent(key, longEdge: openedLongEdge, list: list)
+    }
+
+    /// A photo opened otherwise than from a list: no previous or next.
+    func forgetList() {
+        openedFrom = []
+        openedKey = nil
+    }
+
+    func openRecent(_ key: String, longEdge: Int, list: [String]? = nil) {
+        if let list { openedFrom = list }
+        openedKey = key
+        openedLongEdge = longEdge
         if key.hasPrefix(ServerPhoto.recentPrefix) {
             let name = RecentStore.shared.entries.first { $0.key == key }?.fileName
             openServer(key: String(key.dropFirst(ServerPhoto.recentPrefix.count)), fileName: name, longEdge: longEdge)

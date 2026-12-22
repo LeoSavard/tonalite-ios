@@ -78,6 +78,9 @@ final class ServerMasksCrawl: XCTestCase {
         XCTAssertEqual(app.buttons["mask.add.person-2"].label, "Add person 2")
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'SAM 2.1, prompted by each face: each person'")).firstMatch.exists,
                       "each person's masks aren't credited as the web credits them")
+        // The faces found, in the web's words.
+        XCTAssertTrue(app.staticTexts["mask.faces"].exists, "the faces found aren't said")
+        XCTAssertTrue(app.staticTexts["mask.faces"].label.hasSuffix("found."), app.staticTexts["mask.faces"].label)
         shot("Masks, People with two people")
         // A layer on the second person.
         app.buttons["mask.add.person-2"].tap()

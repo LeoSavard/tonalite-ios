@@ -7,6 +7,7 @@
 // range kept to skin (docs/PORT.md).
 
 import Develop
+import Server
 import SwiftUI
 
 struct MasksPanel: View {
@@ -190,6 +191,11 @@ struct MasksPanel: View {
                     ForEach(credits, id: \.model) { c in
                         Text("\(Text(c.model).foregroundStyle(Color.fg))\(Text(": \(c.masks)").foregroundStyle(Color.fg2))")
                             .font(.footnote)
+                    }
+                    // The faces your server's models found (the web's Notice: "N faces found.").
+                    if let n = model.serverMaskSet?.faces.count, n > 0 {
+                        Caption(text: "\(n) \(n == 1 ? "face" : "faces") found.")
+                            .accessibilityIdentifier("mask.faces")
                     }
                 }
                 if model.usesServerMasks, let why = model.serverMasksMissing {
