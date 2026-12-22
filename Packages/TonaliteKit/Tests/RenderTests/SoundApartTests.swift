@@ -148,4 +148,32 @@ private func soundedRanges(_ composition: AVComposition) -> [[ClosedRange<Double
     // The storyline's two clips with sound; the third's sound apart, muted with it; the lane clip.
     #expect(heard == [[-6, -20], [-.infinity], [0]] as Set<[Double]>)
 }
+/// An export cancelled stops, throws `CancellationError` and leaves no half-made film (the web's 9ed0231).
+@Test func aCancelledExportLeavesNoFilm() async throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("cancel-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let url = dir.appendingPathComponent("a.mov")
+    try await movieWithSound(url)
+    var p = Project(id: "p3", name: "Cancel")
+    for _ in 0..<4 { p.add(key: "a", duration: 3) }
+    // Used by one export at a time.
+    nonisolated(unsafe) let s = try await StorylineComposition.make(p, clips: ["a": url])
+    let out = dir.appendingPathComponent("out.mov")
+    let project = p
+    // Cancelled before it begins, and while it runs.
+    for delay in [0.0, 0.2] {
+        let task = Task { try await s.export(to: out, project: project) }
+        if delay > 0 { try await Task.sleep(for: .seconds(delay)) }
+        task.cancel()
+        do {
+            try await task.value
+            // Done before the cancel came: a whole film.
+            #expect(FileManager.default.fileExists(atPath: out.path))
+            try? FileManager.default.removeItem(at: out)
+        } catch is CancellationError {
+            #expect(!FileManager.default.fileExists(atPath: out.path), "a cancelled export left its film")
+        }
+    }
+}
 #endif

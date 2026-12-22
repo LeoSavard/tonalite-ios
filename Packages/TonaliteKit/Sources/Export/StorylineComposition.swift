@@ -498,14 +498,26 @@ public struct StorylineComposition {
         writer.startSession(atSourceTime: .zero)
         let duration = try await composition.load(.duration).seconds
         let pump = Pump(reader: reader, writer: writer)
-        try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, Error>) in
-            pump.finish = { error in
-                if let error { done.resume(throwing: error) } else { done.resume() }
+        // Cancelled (the web's 9ed0231: an export can be cancelled): the reading and the writing stop, and the
+        // half-made film is thrown away.
+        do {
+            try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, Error>) in
+                    pump.finish = { error in
+                        if let error { done.resume(throwing: error) } else { done.resume() }
+                    }
+                    pump.run(videoIn, videoOut) { seconds in
+                        if duration > 0 { progress(min(seconds / duration, 1)) }
+                    }
+                    if let audioIn, let audioOut { pump.run(audioIn, audioOut) { _ in } }
+                    if Task.isCancelled { pump.cancel() }
+                }
+            } onCancel: {
+                pump.cancel()
             }
-            pump.run(videoIn, videoOut) { seconds in
-                if duration > 0 { progress(min(seconds / duration, 1)) }
-            }
-            if let audioIn, let audioOut { pump.run(audioIn, audioOut) { _ in } }
+        } catch is CancellationError {
+            try? FileManager.default.removeItem(at: url)
+            throw CancellationError()
         }
         if reader.status == .failed { throw reader.error ?? Failure.write("the export stopped reading the timeline") }
         await writer.finishWriting()
@@ -528,6 +540,7 @@ public struct StorylineComposition {
         private let queue = DispatchQueue(label: "storyline.export")
         private let reader: AVAssetReader
         private let writer: AVAssetWriter
+        private var cancelled = false
 
         init(reader: AVAssetReader, writer: AVAssetWriter) {
             self.reader = reader
@@ -547,7 +560,7 @@ public struct StorylineComposition {
             let lane = Lane(input: input, output: output)
             input.requestMediaDataWhenReady(on: queue) { [self] in
                 let (input, output) = (lane.input, lane.output)
-                while input.isReadyForMoreMediaData {
+                while !isCancelled, input.isReadyForMoreMediaData {
                     if let sample = output.copyNextSampleBuffer() {
                         if !input.append(sample) {
                             // The writer's own error says why (an encoder that failed, a disk that is full).
@@ -567,6 +580,31 @@ public struct StorylineComposition {
                     }
                 }
             }
+        }
+
+        private var isCancelled: Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            return cancelled
+        }
+
+        /// The export cancelled: it ends at once with a `CancellationError`; the reader and the writer are stopped on
+        /// the queue, after the sample being moved, and no lane touches them again.
+        func cancel() {
+            lock.lock()
+            let first = !cancelled
+            cancelled = true
+            // Asked again once the export has begun (cancelled before it was waited on): its end is called then.
+            let callback = finish
+            finish = nil
+            lock.unlock()
+            if first {
+                queue.async { [self] in
+                    reader.cancelReading()
+                    writer.cancelWriting()
+                }
+            }
+            callback?(CancellationError())
         }
 
         private func end(_ error: Error?) {
