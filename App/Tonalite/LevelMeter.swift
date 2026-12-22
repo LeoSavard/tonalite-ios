@@ -91,7 +91,8 @@ struct LevelMeter: View {
         let from = lastTime.flatMap { abs(t - $0) < 0.5 ? $0 : nil } ?? max(0, t - 1 / 30)
         lastTime = t
         let library = model.library
-        let p = Meter.peak(model.project, from: from, to: t, edits: library.edits, peaks: { key in
+        // The Level slider's pieces where it is dragged, as they are heard.
+        let p = Meter.peak(model.heardProject ?? model.project, from: from, to: t, edits: library.edits, peaks: { key in
             library.clip(key).flatMap { Waveforms.shared.sides(key, url: $0.url) }
         }, rate: Waveforms.rate)
         let now = Date.timeIntervalSinceReferenceDate
