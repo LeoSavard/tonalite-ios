@@ -2,7 +2,8 @@
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
 // The local-contrast map on the GPU (Shaders/LocalMap.metal), from the same constants as its reference
 // (Develop.LocalMap): built once per decoded photo, whatever the edit, and read by the develop step for Texture,
-// Clarity and Highlights by region. Its averaged-down frame (`small`) is also the haze map's source (HazeMapKernel).
+// Clarity and Highlights by region; its third band (`wide`) is Clarity's from the server's process version 14. Its
+// averaged-down frame (`small`) is also the haze map's source (HazeMapKernel).
 
 #if canImport(Metal)
 import Develop
@@ -12,6 +13,9 @@ import Metal
 public struct RegionMap: @unchecked Sendable {
     /// The texture band's smoothed linear model (a, b) and the clarity band's, per texel, RGBA32Float.
     public let texture: MTLTexture
+    /// Clarity's wide band's smoothed linear model (a, b) per texel, RG32Float: read from process version 14 on (the
+    /// server's map layer 3).
+    public let wide: MTLTexture
     /// The frame averaged down to the map's grid (linear, as decoded), RGBA32Float: what the maps are made from.
     public let small: MTLTexture
     /// The size of the image it was made from, in pixels.
@@ -49,10 +53,12 @@ public final class LocalMapKernel {
         device = gpu.device
     }
 
-    /// A map-sized RGBA32Float texture on the GPU.
-    static func texture(_ device: MTLDevice, width: Int, height: Int, label: String) -> MTLTexture? {
+    /// A map-sized RGBA32Float texture on the GPU (or of another format: the wide band's two channels).
+    static func texture(
+        _ device: MTLDevice, width: Int, height: Int, label: String, format: MTLPixelFormat = .rgba32Float
+    ) -> MTLTexture? {
         let d = MTLTextureDescriptor.texture2DDescriptor(
-            pixelFormat: .rgba32Float, width: width, height: height, mipmapped: false)
+            pixelFormat: format, width: width, height: height, mipmapped: false)
         d.usage = [.shaderRead, .shaderWrite]
         d.storageMode = .private
         let t = device.makeTexture(descriptor: d)
@@ -111,6 +117,7 @@ public final class LocalMapKernel {
               let b = Self.texture(device, width: w, height: h, label: "map scratch b"),
               let fine = Self.texture(device, width: w, height: h, label: "texture band"),
               let map = Self.texture(device, width: w, height: h, label: "region map"),
+              let wide = Self.texture(device, width: w, height: h, label: "clarity wide band", format: .rg32Float),
               let encoder = commands.makeComputeCommandEncoder()
         else { return nil }
         encoder.label = "region map"
@@ -122,12 +129,16 @@ public final class LocalMapKernel {
         guided(
             encoder, small: small, input: nil, radius: LocalMap.radius(width: width, height: height), eps: LocalMap.eps,
             scratch: a, b, into: map)
+        guided(
+            encoder, small: small, input: nil,
+            radius: LocalMap.radius(width: width, height: height, share: LocalMap.wideRadiusShare), eps: LocalMap.wideEps,
+            scratch: a, b, into: wide)
         // Both bands side by side: the texture band's (a, b) then the clarity band's, as the reference packs them.
         Self.run(encoder, pack, fine, a, third: map)
         encoder.endEncoding()
         let inverse = 1 / Float(k)
         return RegionMap(
-            texture: a, small: small, frame: SIMD2(Float(width), Float(height)), scale: SIMD2(inverse, inverse))
+            texture: a, wide: wide, small: small, frame: SIMD2(Float(width), Float(height)), scale: SIMD2(inverse, inverse))
     }
 }
 #endif

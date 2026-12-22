@@ -7,7 +7,10 @@
 // Sun and Tang, "Guided Image Filtering", TPAMI 2013) — the texture band's, fine, and the clarity band's, wider —
 // their coefficients side by side (shaders/client/local_pack.wgsl), and what develop makes of them at each pixel
 // (shaders/develop/local.wgsl: `local_contrast` and `local_detail`). In double precision; Shaders/LocalMap.metal and
-// Develop.metal do the same on the GPU, and the Mac's evidence holds the two together (docs/CI.md).
+// Develop.metal do the same on the GPU, and the Mac's evidence holds the two together (docs/CI.md). A third filter,
+// wider and gentler, is Clarity's band from the server's process version 14 (`CLARITY_VERSION`; the phone's recipe
+// process 3): Clarity calibrated to the common range, weighted to the midtones (`localContrastStops`, the mirror of
+// `tonality_color::params::local_contrast_stops`); an edit from before keeps the Clarity it was made with.
 //
 // A scene is light falling on surfaces: the illumination varies slowly and stops at edges, the surfaces' texture
 // varies fast. A guided filter's base follows the first; a pixel's log luminance less its base is the second. Texture
@@ -30,6 +33,21 @@ public struct LocalMap: Sendable, Equatable {
     /// `TEXTURE_EPS`).
     public static let textureRadiusShare = 0.003
     public static let textureEps = 0.04
+    /// Clarity's wide band above zero, from process version 14: further out, and a larger ε, so moderate edges count
+    /// as detail and are raised with it (`CLARITY_WIDE_RADIUS`, `CLARITY_WIDE_EPS`).
+    public static let wideRadiusShare = 0.03
+    public static let wideEps = 0.5
+    /// Clarity +100's gain on its band from process version 14 (`CLARITY_GAIN_MAX`), and the response's slope at 0 as
+    /// a share of the straight line's (`CLARITY_GAIN_LINEAR`).
+    public static let clarityGainMax = 2.5
+    public static let clarityGainLinear = 0.5
+    /// Clarity's midtone weight from process version 14: in over this many stops above black, out over the second
+    /// below white (`CLARITY_SHADOW_RAMP`, `CLARITY_HIGHLIGHT_RAMP`).
+    public static let clarityShadowRamp = 2.5
+    public static let clarityHighlightRamp = 1.5
+    /// A developed file's black and white for that weight, in stops from grey: its white is 1 in linear light
+    /// (`CLARITY_DEVELOPED_RANGE`).
+    public static let clarityDevelopedRange = SIMD2<Double>(-6.0, 2.47)
     /// The guide's weights and its darkest level, about 12 stops under white (`GUIDED_LUMA`, `GUIDED_LOG_FLOOR`).
     public static let guideLuma = RGB(0.2627, 0.6780, 0.0593)
     public static let logFloor = 0x1p-12
@@ -46,6 +64,9 @@ public struct LocalMap: Sendable, Equatable {
     /// The texture band's.
     public let fineA: [Double]
     public let fineB: [Double]
+    /// Clarity's wide band's, from process version 14 (the server's map layer 3).
+    public let wideA: [Double]
+    public let wideB: [Double]
 
     /// How many of the frame's pixels a texel averages in each direction (`map_scale`).
     public static func scale(width: Int, height: Int) -> Int {
@@ -91,8 +112,12 @@ public struct LocalMap: Sendable, Equatable {
         let fine = Self.guided(
             guide: guide, input: guide, w, h, Self.radius(width: width, height: height, share: Self.textureRadiusShare),
             Self.textureEps)
+        let wide = Self.guided(
+            guide: guide, input: guide, w, h, Self.radius(width: width, height: height, share: Self.wideRadiusShare),
+            Self.wideEps)
         (a, b) = mid
         (fineA, fineB) = fine
+        (wideA, wideB) = wide
     }
 
     /// The guided filter's smoothed coefficients (He, Sun and Tang): `input` filtered against `guide`, both `w` × `h`,
@@ -149,6 +174,12 @@ public struct LocalMap: Sendable, Equatable {
         return SIMD4(m[0], m[1], m[2], m[3])
     }
 
+    /// Clarity's wide band's model at a point of the map (the server's layer 3, read with the same `map_texel`).
+    public func wideModel(at f: SIMD2<Double>) -> SIMD2<Double> {
+        let m = Self.bilinear([wideA, wideB], width: width, height: height, at: f)
+        return SIMD2(m[0], m[1])
+    }
+
     /// `planes`, each `width` × `height` row by row, read at `f` in texels (0 the first texel's centre), bilinear,
     /// clamped at the edges.
     static func bilinear(_ planes: [[Double]], width: Int, height: Int, at f: SIMD2<Double>) -> [Double] {
@@ -164,13 +195,84 @@ public struct LocalMap: Sendable, Equatable {
     /// Texture and Clarity on a pixel (`local_contrast`): `source` the pixel as decoded, whose log luminance is the
     /// guide; `c` the pixel on the scene's light so far; `model` both bands' coefficients at the pixel; `texture` and
     /// `clarity` each band's change in contrast, −1…1. The bands are the differences between the pixel and its fine
-    /// base, and between the fine base and the wide one; their change is bounded and applied as a gain.
+    /// base, and between the fine base and the wide one; their change is bounded and applied as a gain. Clarity as
+    /// before process version 14: the edge-preserving band, in proportion.
     public static func localContrast(_ source: RGB, _ c: RGB, model: SIMD4<Double>, texture: Double, clarity: Double) -> RGB {
         let l = guide(source)
         let fineBase = model.x * l + model.y
         let midBase = model.z * l + model.w
         let delta = texture * (l - fineBase) + clarity * (fineBase - midBase)
         return c * exp2(limit * tanh(delta / limit))
+    }
+
+    /// Texture and Clarity on a pixel as the edit's uniform says (`local_contrast`): `amount` is `uniform`'s (Texture,
+    /// Clarity's gain, which Clarity, Dehaze); `wide` the wide band's coefficients at the pixel; `range` the picture's
+    /// black and white in stops from grey (a RAW's points, a developed file's `clarityDevelopedRange`). Before
+    /// process version 14 (`amount.z` 1) exactly `localContrast(_:_:model:texture:clarity:)`.
+    public static func localContrast(
+        _ source: RGB, _ c: RGB, model: SIMD4<Double>, wide: SIMD2<Double>, amount: SIMD4<Float>, range: SIMD2<Double>
+    ) -> RGB {
+        guard amount.z > 1.5 else {
+            return localContrast(source, c, model: model, texture: Double(amount.x), clarity: Double(amount.y))
+        }
+        let stops = localContrastStops(
+            l: guide(source), exposed: guide(c), coef: model, wide: wide, local: amount, range: range)
+        return c * exp2(stops)
+    }
+
+    /// Clarity's gain on its band from process version 14, for `c` = Clarity / 100 (`Presence::clarity_gain`): the
+    /// band's contrast in stops is multiplied by 1 + gain. r = c·(λ + (1 − λ)·|c|) is odd, rises with c and is gentle
+    /// near 0; above zero it is scaled to `clarityGainMax` on the wide band, below it reaches −1 at −100.
+    public static func clarityGain(_ c: Double) -> Double {
+        let c = min(max(c, -1), 1)
+        let r = c * (clarityGainLinear + (1 - clarityGainLinear) * abs(c))
+        return c > 0 ? clarityGainMax * r : r
+    }
+
+    /// The develop uniform's `local` for Texture, Clarity and Dehaze (each −100…100) at a process version
+    /// (`Presence::uniform`): x Texture's change (−1…1); y Clarity's gain on its band; z 0 when both are at rest, else
+    /// 1 for Clarity before version 14 (`calibrated` false) and 2 from it; w Dehaze (−1…1).
+    public static func uniform(texture: Double, clarity: Double, dehaze: Double, calibrated: Bool) -> SIMD4<Float> {
+        func unit(_ v: Double) -> Double { min(max(v, -100), 100) / 100 }
+        return uniform(units: unit(texture), unit(clarity), unit(dehaze), calibrated: calibrated)
+    }
+
+    /// The same from the three already over 100 and clamped (`DevelopParameters`'s `texture`, `clarity`, `dehaze`).
+    public static func uniform(units t: Double, _ c: Double, _ d: Double, calibrated: Bool) -> SIMD4<Float> {
+        if t == 0 && c == 0 { return SIMD4(0, 0, 0, Float(d)) }
+        guard calibrated else { return SIMD4(Float(t), Float(c), 1, Float(d)) }
+        return SIMD4(Float(t), Float(clarityGain(c)), 2, Float(d))
+    }
+
+    /// Texture and Clarity's change to one pixel, in stops (`tonality_color::params::local_contrast_stops`, the
+    /// mirror of the server's shader): `l` the source's log₂ luminance (`guide`), `exposed` the same of the pixel as
+    /// develop has it when Clarity acts (after white balance, exposure and the primaries), `coef` both bands' model
+    /// at the pixel, `wide` the wide band's, `local` the uniform's (`uniform`), `range` black and white in stops
+    /// from grey. The pixel is multiplied by 2 to the result.
+    public static func localContrastStops(
+        l: Double, exposed: Double, coef: SIMD4<Double>, wide: SIMD2<Double>, local: SIMD4<Float>, range: SIMD2<Double>
+    ) -> Double {
+        let (t, c) = (Double(local.x), Double(local.y))
+        let fine = coef.x * l + coef.y
+        let mid = coef.z * l + coef.w
+        let delta: Double
+        if local.z > 1.5 {
+            let wideBase = wide.x * l + wide.y
+            // Raised, the wide band, moderate edges and all; lowered, the edge-preserving one, so edges stay.
+            let band = c > 0 ? fine - wideBase : fine - mid
+            // The surroundings' level: this pixel's exposed light less its own detail against the wide base.
+            let level = exposed - log2(0.18) - (l - wideBase)
+            func smooth(_ a: Double, _ b: Double, _ x: Double) -> Double {
+                let u = min(max((x - a) / (b - a), 0), 1)
+                return u * u * (3 - 2 * u)
+            }
+            let weight = smooth(range.x, range.x + clarityShadowRamp, level)
+                * (1 - smooth(range.y - clarityHighlightRamp, range.y, level))
+            delta = t * (l - fine) + c * weight * band
+        } else {
+            delta = t * (l - fine) + c * (fine - mid)
+        }
+        return limit * tanh(delta / limit)
     }
 
     /// Where pixel (x, y) of a frame `width` pixels across lands on its own map, in texels: its centre over the

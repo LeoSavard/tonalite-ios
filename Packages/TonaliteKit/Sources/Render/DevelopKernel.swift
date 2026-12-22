@@ -185,6 +185,8 @@ public final class DevelopKernel {
         encoder.setBuffer(layerCurves, offset: 0, index: 6)
         var lookUniforms = look.map { LookUniforms($0.lut, $0.table.lut) } ?? LookUniforms()
         encoder.setTexture(look?.table.texture ?? noLook, index: 7)
+        // Clarity's wide band (process version 14 on).
+        encoder.setTexture(map?.wide ?? noMap, index: 8)
         encoder.setBytes(&lookUniforms, length: MemoryLayout<LookUniforms>.stride, index: 5)
         var profileUniforms = ProfileUniforms(parameters.profile)
         encoder.setBytes(&profileUniforms, length: MemoryLayout<ProfileUniforms>.stride, index: 7)
@@ -235,6 +237,7 @@ struct DevelopUniforms {
     var slide = F4(0, 0, 0, 0)
     var slideLogH = F4(0, 0, 0, 0)
     var slideTone = F4(0, 0, 0, 0)
+    var clarityRange = F4(0, 0, 0, 0)
 
     init(_ p: DevelopParameters) {
         func columns(_ m: Matrix3) -> (F4, F4, F4) {
@@ -273,7 +276,10 @@ struct DevelopUniforms {
             Float(p.developerAdjacency), Float(p.developerReach), Float(p.developerGamma),
             Float(p.developerCompensation))
         grain = F4(Float(p.grainStops), Float(p.grainSize), Float(p.grainStain), p.grainLayers ? 1 : 0)
-        local = F4(Float(p.texture), Float(p.clarity), p.localContrastOn ? 1 : 0, Float(p.dehaze))
+        // Before process version 14 [T, C, 1, D] as always; from it [T, Clarity's gain, 2, D] (`Presence::uniform`).
+        local = p.local
+        let range = p.clarityRange
+        clarityRange = F4(Float(range.x), Float(range.y), 0, 0)
         if let t = p.process {
             process = F4(Float(t.kind), 0, Float(t.luminanceAbsorbance), 0)
             processDark = F4(Float(t.dark.x), Float(t.dark.y), Float(t.dark.z), Float(t.dark.w))
