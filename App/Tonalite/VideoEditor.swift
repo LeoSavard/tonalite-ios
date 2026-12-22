@@ -472,6 +472,83 @@ final class VideoModel {
         }
     }
 
+    // MARK: A piece's own level (the owner, 2026-12-21: "make the level per piece"; web cut/editor.svelte.ts, S-27)
+
+    /// Where the Level slider stands while it is dragged, until let go (`keepLevel`).
+    private(set) var levelDragged: Double?
+
+    /// The piece `s` names where it has a sound of its own to set the level of: a storyline clip or a lane clip whose
+    /// sound isn't apart, or a sound apart (the web's `soundPiece`). None for a picture, a title, or a clip whose
+    /// sound plays from its row.
+    func soundPiece(_ s: Selection) -> SoundLevel? {
+        switch s {
+        case .item(let i): project.items[safe: i].flatMap { $0.kind == .video && !$0.soundApart ? $0.level : nil }
+        case .sound(let j): project.sounds[safe: j]?.level
+        case .overlay(let k): project.overlays[safe: k].flatMap { $0.kind == .video && !$0.soundApart ? $0.level : nil }
+        }
+    }
+
+    /// The clip a piece is of.
+    private func pieceKey(_ s: Selection) -> String? {
+        switch s {
+        case .item(let i): project.items[safe: i]?.key
+        case .sound(let j): project.sounds[safe: j]?.key
+        case .overlay(let k): project.overlays[safe: k]?.key
+        }
+    }
+
+    /// The pieces with a sound of their own among what is chosen, the Level slider's; the first is the one it shows
+    /// (a box's choice in the timeline's order: the storyline, the sounds, the lanes).
+    var levelSelections: [Selection] {
+        let all = selection.map { [$0] } ?? chosen.sorted { a, b in
+            func rank(_ s: Selection) -> (Int, Int) {
+                switch s { case .item(let i): (0, i); case .sound(let j): (1, j); case .overlay(let k): (2, k) }
+            }
+            return rank(a) < rank(b)
+        }
+        return all.filter { soundPiece($0) != nil }
+    }
+
+    /// Where the Level slider stands: the first chosen piece's own level, Off where it is muted; nil where no chosen
+    /// piece has a sound of its own.
+    var level: Double? {
+        guard let first = levelSelections.first, let l = soundPiece(first) else { return nil }
+        return levelDragged ?? l.slider
+    }
+
+    /// The note beside the slider where the first chosen piece's clip has a level of its own ("File −6 dB").
+    var fileLevel: String? {
+        guard let first = levelSelections.first, let key = pieceKey(first) else { return nil }
+        return SoundLevel.fileNote(library.edits[key])
+    }
+
+    /// The Level slider dragged to `v`: shown; heard once let go (`keepLevel`), one step of undo and one version.
+    func dragLevel(_ v: Double) { levelDragged = v }
+
+    /// The Level slider let go (or set at once, by VoiceOver or a double tap): the chosen pieces' levels set from
+    /// where they were (`SoundLevel.moved`), kept.
+    func keepLevel() {
+        guard let v = levelDragged else { return }
+        levelDragged = nil
+        setLevel(v)
+    }
+
+    func setLevel(_ v: Double) {
+        let sels = levelSelections
+        let base = sels.compactMap(soundPiece)
+        guard !sels.isEmpty, base.count == sels.count else { return }
+        let next = SoundLevel.moved(base, to: v)
+        let before = project
+        for (s, l) in zip(sels, next) {
+            switch s {
+            case .item(let i): project.items[i].level = l
+            case .sound(let j): project.sounds[j].level = l
+            case .overlay(let k): project.overlays[k].level = l
+            }
+        }
+        if project != before { committed() }
+    }
+
     // MARK: Overlays (the owner, 2026-12-16: free lanes above the storyline)
 
     /// Clips or pictures laid over the storyline from the playhead, one after another, each on the lowest free lane;
@@ -1013,6 +1090,9 @@ struct VideoEditorView: View {
             } else if let timing = model.chosenTiming {
                 TimingRow(model: model, timing: timing)
             }
+            if model.transformed == nil, let level = model.level {
+                LevelRow(model: model, value: level)
+            }
             if !model.waiting.isEmpty { WaitingArea(model: model) }
             TimelineTracks(model: model)
             }
@@ -1137,8 +1217,14 @@ struct VideoEditorView: View {
 
     /// The picture, as large as the screen leaves it (TimelineViewer).
     private var viewer: some View {
-        TimelineViewer(model: model)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // The level meter beside it, on the side away from the controls' hand (the web's, 2026-12-21).
+        HStack(spacing: 8) {
+            if AppSettings.shared.hand == .right { LevelMeter(model: model) }
+            TimelineViewer(model: model)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if AppSettings.shared.hand == .left { LevelMeter(model: model) }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     /// Where the playhead is, Play, and Export (or how far the export has gone).
@@ -1485,4 +1571,25 @@ struct TimingRow: View {
     static func speed(_ s: Double) -> String { Project.speedLabel(s) }
 
     static func seconds(_ s: Double) -> String { "\(s.formatted(.number.precision(.fractionLength(0...2)))) s" }
+}
+
+/// Under the timing row while a piece with a sound of its own is chosen (the owner, 2026-12-21: "make the level per
+/// piece"; web timelines/[id]/+page.svelte's Level slider, S-27): its own level on top of its clip's, Off one step
+/// past the least (muted); several chosen move together. Where the clip itself has a level (its page's), the label
+/// says so ("File −6 dB"). Heard once let go.
+struct LevelRow: View {
+    let model: VideoModel
+    let value: Double
+
+    var body: some View {
+        let n = model.levelSelections.count
+        let file = model.fileLevel
+        let label = (n > 1 ? "Level · \(n) pieces" : "Level") + (file.map { " · \($0)" } ?? "")
+        ToneSlider(label: LocalizedStringKey(label), accessibilityName: "Level",
+                   value: Binding(get: { value }, set: { model.dragLevel($0) }),
+                   range: SoundLevel.off...SoundLevel.range.upperBound, step: SoundLevel.step, defaultValue: 0,
+                   bipolar: true, format: SoundLevel.words, onCommit: { model.keepLevel() })
+            .accessibilityHint(n > 1 ? "The first chosen piece's level; the other \(n - 1) move by as much from their own"
+                               : "This piece's own level, on top of its clip's\(file.map { " (\($0))" } ?? ""); Off mutes it")
+    }
 }
