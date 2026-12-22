@@ -127,7 +127,7 @@ public final class RawDeveloper {
     public var exposure: Float = 0
 
     /// How RCD's fill runs after its first pass (`rcd_conv`).
-    public enum Schedule {
+    public enum Schedule: Sendable {
         /// Tonalité's three full-size passes (`rcd_green`, `rcd_rb_diag`, `rcd_rb_green`), then the output.
         case passes
         /// One pass a 32 × 32 tile at a time, in workgroup memory (Tonalité's `ingest/rcd_tile.wgsl`): the same

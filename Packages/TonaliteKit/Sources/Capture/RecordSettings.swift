@@ -73,7 +73,7 @@ public enum CaptureStage: String, CaseIterable, Codable, Identifiable {
 }
 
 /// Which back camera records.
-public enum CaptureCamera: String, CaseIterable, Codable, Identifiable {
+public enum CaptureCamera: String, CaseIterable, Codable, Identifiable, Sendable {
     case main, telephoto, ultraWide
 
     public var id: String { rawValue }

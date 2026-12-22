@@ -10,8 +10,8 @@
 import Foundation
 import Metal
 
-public struct KernelTable: Decodable {
-    public struct Binding: Decodable {
+public struct KernelTable: Decodable, Sendable {
+    public struct Binding: Decodable, Sendable {
         public let binding: Int
         public let kind: String
         public let slot: Int
@@ -21,7 +21,7 @@ public struct KernelTable: Decodable {
         public let size: Int?
     }
 
-    public struct Entry: Decodable {
+    public struct Entry: Decodable, Sendable {
         public let entry: String
         public let function: String
         public let workgroupSize: [Int]
@@ -31,8 +31,8 @@ public struct KernelTable: Decodable {
     }
 
     /// A uniform struct as naga laid it out.
-    public struct Layout: Decodable {
-        public struct Field: Decodable {
+    public struct Layout: Decodable, Sendable {
+        public struct Field: Decodable, Sendable {
             public let name: String
             public let offset: Int
             public let size: Int
