@@ -237,7 +237,6 @@ struct TimelineTracks: View {
             case .trailing: scrubBy(Double(width / 2 / pps))
             case .top: rows = max(0, rows - Self.lane)
             case .bottom: rows = min(maxRows, rows + Self.lane)
-            default: break
             }
         }
     }

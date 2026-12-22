@@ -185,7 +185,7 @@ struct MasksPanel: View {
                         Caption(text: "No subject, sky, skin, hair or clothes found in this photo.")
                     }
                     ForEach(credits, id: \.model) { c in
-                        (Text(c.model).foregroundStyle(Color.fg) + Text(": \(c.masks)").foregroundStyle(Color.fg2))
+                        Text("\(Text(c.model).foregroundStyle(Color.fg))\(Text(": \(c.masks)").foregroundStyle(Color.fg2))")
                             .font(.footnote)
                     }
                 }

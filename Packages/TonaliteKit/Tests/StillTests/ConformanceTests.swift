@@ -127,7 +127,7 @@ private struct Walk {
     f.camera.iso = 400
     f.camera.focalLength = 6.86
     f.camera.focalLength35 = 24
-    var dng = ShotWriter.dng(f, orientation: 6, date: Date(timeIntervalSince1970: 0))
+    let dng = ShotWriter.dng(f, orientation: 6, date: Date(timeIntervalSince1970: 0))
     let w = Walk(try dng.data())
     #expect(w.check() == [])
     #expect(w.dirs.map(\.name).contains("IFD0.Exif"))

@@ -79,7 +79,6 @@ struct MaskCurves {
 constant float3 kLuma = float3(0.2627002120f, 0.6779980715f, 0.0593017165f);
 constant float kTau = 6.283185307f;
 constant float kPi = 3.141592654f;
-constant float kHeadroomStops = 2.47393119f;
 constant int kLutSize = 4096;
 
 static float3x3 mat(constant float4 *c) { return float3x3(c[0].xyz, c[1].xyz, c[2].xyz); }

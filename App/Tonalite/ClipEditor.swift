@@ -174,7 +174,6 @@ final class ClipModel {
     /// Rendered on your server through this edit, into the timelines' Exports (ServerJobs.swift).
     func renderOnServer() async {
         guard let clip, let on = onServer else { return }
-        let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         if let why = await ServerJobs.shared.render(clip: key, name: clip.name, day: on.day, take: on.take, file: on.file, edit: edit,
                                                     into: Storage.shared.folder("Exports")) {
             library.problem = why

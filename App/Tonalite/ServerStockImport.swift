@@ -82,7 +82,7 @@ struct ServerStockImport: View {
             return
         }
         do {
-            let kept = await StockShelf.shared.ids
+            let kept = StockShelf.shared.ids
             let all = try await ServerClient().stocks(server: server, token: token)
             state = .listed(all.filter { !kept.contains($0.id) })
         } catch {

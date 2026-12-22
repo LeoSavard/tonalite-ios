@@ -57,7 +57,6 @@ final class VideoModel {
 
     init(project: Project) {
         self.project = project
-        let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         clock = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 30), queue: .main) { [weak self] t in
             MainActor.assumeIsolated {
                 guard let self else { return }

@@ -35,7 +35,6 @@ final class ImportedFootage {
     private var work: Task<Void, Never>?
 
     private init() {
-        let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         queue = ImportedQueue(roots: { Storage.shared.roots }, stateURL: support.appendingPathComponent("imported-queue.json"))
         Task { await readMarks() }

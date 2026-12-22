@@ -139,7 +139,7 @@ private func worldLuminance(_ d: (Double, Double, Double)) -> Double {
     // The phone on its back, its camera to the table: two black frames looking straight down, the motion 0.2° apart.
     let k = Intrinsics(fieldOfView: 70, width: 320, height: 240)
     let said = [Rotation.camera(yaw: 1.8, pitch: -88 * deg), .camera(yaw: 1.8, pitch: -87.8 * deg)]
-    var frames = try (0..<2).map { i in
+    var frames = (0..<2).map { i in
         let f = TestWorld.frame(name: "main", rotation: said[i], camera: k, width: 320, height: 240, exposure: 0)
         let dng = ShotWriter.dng(f, orientation: 6, date: Date())
         return Frame(name: "\(i)", lens: "main", picture: Picture.develop(dng), rotation: said[i], camera: k)
