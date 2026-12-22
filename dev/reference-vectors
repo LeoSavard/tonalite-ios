@@ -15,6 +15,8 @@
 #       slide --stock synthetic|slow|fast --side 65 --name <name>   (a stock of formulas, the server's full table)
 #       slide --model <stock.json> --profile <profile.bin> --name <name>   (a stock's route and profile, as the
 #                                                 server answers them: never kept in the repository)
+#       local-contrast --name <name>                (Texture and Clarity per pixel, and with the GPU the map;
+#                                                 the kept one is the same, `grid`)
 #       ingest --mosaic <file.mosaic> [--long-edge <n>] --name <name>      (a mosaic the phone's unpacker wrote with
 #                                                 `raw-unpack`, or the LibRaw oracle's: the server's GPU ingest of it,
 #                                                 the pictures beside the vectors as .full.f16 and .proxy.f16)
@@ -65,6 +67,8 @@ if [[ $# -eq 0 ]]; then
   run slide --stock synthetic --side 17 "${gpu[@]}" "$kept/slide-synthetic.json"
   run slide --stock slow --side 9 "${gpu[@]}" "$kept/slide-slow.json"
   run slide --stock fast --side 12 "${gpu[@]}" "$kept/slide-fast.json"
+  # Texture and Clarity, before and from process version 14; with the GPU, the server's map of a frame too.
+  run local-contrast --name grid "${gpu[@]}" "$kept/local-contrast-grid.json"
   # The ingest's mosaics of formulas, through the server's GPU passes (the `gpu` feature); kept with the tests that
   # read them.
   if [[ ${#gpu[@]} -gt 0 ]]; then
@@ -85,5 +89,5 @@ done
 [[ -n "$name" ]] || { echo "reference-vectors: give the vectors a name (--name)" >&2; exit 2; }
 out="${TONALITE_REFERENCE_DIR:-$HOME/.cache/tonalite-ios-reference}"
 mkdir -p "$out"
-if [[ "$case" == slide ]]; then set -- "$@" "${gpu[@]}"; fi
+if [[ "$case" == slide || "$case" == local-contrast ]]; then set -- "$@" "${gpu[@]}"; fi
 run "$case" "$@" "$out/$case-$name.json"

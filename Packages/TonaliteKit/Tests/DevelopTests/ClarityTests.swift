@@ -133,3 +133,117 @@ struct ClarityTests {
         #expect(raw.clarityRange == SIMD2(raw.black, raw.white))
     }
 }
+
+/// Held to the server's own code (dev/reference's `local-contrast` case; docs/TESTING.md, "Against the server's own
+/// code"): `local_contrast_stops` and `Presence::uniform` over a grid of pixels, maps and settings on both sides of
+/// process version 14, and the map the server's GPU makes of a frame of formulas, its three bands.
+@Suite("Local contrast against the server")
+struct LocalContrastReferenceTests {
+    struct Vectors: Decodable {
+        struct Setting: Decodable {
+            let texture: Double
+            let clarity: Double
+            let processVersion: Int
+            let local: [Float]
+        }
+        struct Sample: Decodable {
+            let l: Double
+            let exposed: Double
+            let coef: [Double]
+            let wide: [Double]
+            let range: [Double]
+            let stops: [Double]
+        }
+        struct Map: Decodable {
+            let width: Int
+            let height: Int
+            let mapWidth: Int
+            let mapHeight: Int
+            let pixels: [Float]
+            let bands: [Double]
+            let wide: [Double]
+        }
+        let server: ReferenceVectors.Header.Server
+        let settings: [Setting]
+        let samples: [Sample]
+        let map: Map?
+    }
+
+    static let files = ReferenceVectors.files(case: "local-contrast")
+
+    @Test("The vectors kept in the repository are found")
+    func found() {
+        #expect(Self.files.contains { $0.lastPathComponent == "local-contrast-grid.json" })
+    }
+
+    /// The same formula in double precision on both sides, from the same single-precision uniform: rounding alone.
+    @Test("Each pixel's change in stops, and each setting's uniform, are the server's", arguments: files)
+    func perPixel(file: URL) throws {
+        let v = try ReferenceVectors.read(Vectors.self, file)
+        #expect(v.samples.count > 100 && v.settings.count >= 8)
+        let locals = v.settings.map {
+            LocalMap.uniform(texture: $0.texture, clarity: $0.clarity, dehaze: 0, calibrated: $0.processVersion >= 14)
+        }
+        for (s, local) in zip(v.settings, locals) {
+            #expect(local == SIMD4(s.local[0], s.local[1], s.local[2], s.local[3]), "\(s.texture), \(s.clarity) at \(s.processVersion)")
+        }
+        var worst = 0.0
+        for sample in v.samples {
+            for (local, want) in zip(locals, sample.stops) {
+                let got = LocalMap.localContrastStops(
+                    l: sample.l, exposed: sample.exposed, coef: SIMD4(sample.coef[0], sample.coef[1], sample.coef[2], sample.coef[3]),
+                    wide: SIMD2(sample.wide[0], sample.wide[1]), local: local, range: SIMD2(sample.range[0], sample.range[1]))
+                worst = max(worst, abs(got - want))
+            }
+        }
+        print("LocalContrastReferenceTests.perPixel: \(v.samples.count * locals.count) values, worst \(worst) stop (server \(v.server.commit.prefix(7)))")
+        #expect(worst < 1e-9)
+    }
+
+    /// The map: the server makes it on the GPU in single precision from the half-precision frame; the phone's reference
+    /// in double. Each band's base (a·ℓ + b at the texel's own ℓ), and what Clarity +60 and +100 and Texture 60 with
+    /// Clarity −40 at 14 make of each pixel from either map, within 2 × 10⁻⁴ stop (measured at 69fab25: 2.2 × 10⁻⁵ for
+    /// the bases, 4.2 × 10⁻⁵ for the change), ten times under the server's own bound between its shader and its
+    /// mirror.
+    @Test("The map's three bands are the server's", arguments: files)
+    func map(file: URL) throws {
+        let v = try ReferenceVectors.read(Vectors.self, file)
+        let m = try #require(v.map, "made with the harness's GPU")
+        let phone = LocalMap(rgb: m.pixels, width: m.width, height: m.height)
+        #expect(phone.width == m.mapWidth && phone.height == m.mapHeight)
+        let n = m.mapWidth * m.mapHeight
+        var worst = (fine: 0.0, mid: 0.0, wide: 0.0)
+        for i in 0..<n {
+            // The texel's own guide, as both filtered it (one pixel a texel at this size).
+            let l = LocalMap.guide(RGB(Double(m.pixels[3 * i]), Double(m.pixels[3 * i + 1]), Double(m.pixels[3 * i + 2])))
+            func base(_ a: Double, _ b: Double) -> Double { a * l + b }
+            worst.fine = max(worst.fine, abs(base(phone.fineA[i], phone.fineB[i]) - base(m.bands[4 * i], m.bands[4 * i + 1])))
+            worst.mid = max(worst.mid, abs(base(phone.a[i], phone.b[i]) - base(m.bands[4 * i + 2], m.bands[4 * i + 3])))
+            worst.wide = max(worst.wide, abs(base(phone.wideA[i], phone.wideB[i]) - base(m.wide[2 * i], m.wide[2 * i + 1])))
+        }
+        // Each pixel's change from either map, as develop reads it at the pixel's centre (one pixel a texel here).
+        var change = 0.0
+        let settings = [
+            LocalMap.uniform(texture: 0, clarity: 60, dehaze: 0, calibrated: true),
+            LocalMap.uniform(texture: 60, clarity: -40, dehaze: 0, calibrated: true),
+            LocalMap.uniform(texture: 0, clarity: 100, dehaze: 0, calibrated: true),
+        ]
+        for i in 0..<n {
+            let c = RGB(Double(m.pixels[3 * i]), Double(m.pixels[3 * i + 1]), Double(m.pixels[3 * i + 2]))
+            let l = LocalMap.guide(c)
+            let at = LocalMap.position(x: i % m.width, y: i / m.width, width: m.width, height: m.height)
+            let server = SIMD4(m.bands[4 * i], m.bands[4 * i + 1], m.bands[4 * i + 2], m.bands[4 * i + 3])
+            let serverWide = SIMD2(m.wide[2 * i], m.wide[2 * i + 1])
+            for local in settings {
+                func stops(_ coef: SIMD4<Double>, _ wide: SIMD2<Double>) -> Double {
+                    LocalMap.localContrastStops(
+                        l: l, exposed: l + 0.5, coef: coef, wide: wide, local: local, range: SIMD2(-5.8, 4.65))
+                }
+                change = max(change, abs(stops(phone.model(at: at), phone.wideModel(at: at)) - stops(server, serverWide)))
+            }
+        }
+        print("LocalContrastReferenceTests.map: \(m.mapWidth)×\(m.mapHeight), worst base: fine \(worst.fine), edge-preserving \(worst.mid), wide \(worst.wide) stop; worst change \(change) stop")
+        #expect(worst.fine < 2e-4 && worst.mid < 2e-4 && worst.wide < 2e-4)
+        #expect(change < 2e-4)
+    }
+}
