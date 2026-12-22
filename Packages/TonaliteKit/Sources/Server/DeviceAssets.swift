@@ -13,6 +13,9 @@
 // own server").
 
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 /// A photo of this device's, as the server holds it.
 public struct DeviceAsset: Codable, Equatable, Sendable {
