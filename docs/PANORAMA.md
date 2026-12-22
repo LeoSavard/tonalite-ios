@@ -394,6 +394,12 @@ their distances):
 - **The guide**: every direction of the sphere in a frame for the three lenses' shapes, under 1 % of them at a
   frame's very edge; the survey's plan for a bright room, a night and a clipped survey; the package's record and
   motion file as the contract's examples.
+- **Against the server** (tonality-editor pull request 57; its `docs/PEER.md`, S-36): a package written here (five
+  directions of four noisy frames, kept, the motion drifting) was read and merged by its `tonality-dev pano-package`.
+  The server's burst merge, written again from the same papers, differs from this one by 1 level of 65,520 at most;
+  a package placed by the motion alone lays out right there, so both sides read the rotations the same way; its own
+  merge of the five directions shows no seam. Its corner detector finds nothing to hold in `TestWorld`'s soft blobs:
+  the check used a copy of the world with hard-edged squares added.
 - One tolerance was loosened: three frames aligned within 0.083° where the test asked 0.05° (`MergeTests`). The
   editor's demosaic gives the made-up world's fine pattern a lean of a tenth of a pixel that bilinear's blur hid;
   the adjustment after it brings the same frames to 0.17 pixels.
