@@ -916,6 +916,39 @@ timeline not there says so with a way back; previous and next photo for a photo 
 on its last tool while the app runs; Copy look in one tap and Paste beside Undo; a timeline's Undo after it is opened
 again goes back along its versions, each step kept as a change of its own; "N faces found." in Masks.
 
+## Credits (2026-12-22; the server's S-29)
+
+Before the App Store, every third-party work the app ships is credited in the app, with its licence's text where the
+licence asks for it to go with the binary. As the web's /credits: Settings → Credits, and at start on the first start
+and once again after an update that changes the list (`CreditsView.swift`, `CreditsAtStart`).
+
+- **The list** is `App/Tonalite/Resources/credits.json`, in the server's shape (`hash`, `app`, `groups`, `projects`;
+  no `rust` or `npm`: the app has no package dependencies), so one view shows the app's and a server's. A project adds
+  `text`, its licence's text: vkdt's BSD-2-Clause, colour-science's BSD-3-Clause (as NOTICE has them) and Inter's OFL
+  (its `OFL.txt`). Apache-2.0 alone (Tonalité's editor and NLE, ACES) shows the bundled `LICENSE.txt`; NOTICE is
+  bundled as `NOTICE.txt` and shown under Tonalité. Published methods and specifications (DNG, OKLab, Jakob and
+  Hanika) are listed as the server lists them, with no text; tools (naga, Temml) are marked "A tool: not shipped".
+- **It can't drift** (TonaliteKit's `CreditsTests`): no Swift package but TonaliteKit; every SPDX licence other than
+  Apache-2.0 in a shipped source (App/Tonalite, the package's library targets) is a credited project's; every font
+  has its OFL.txt and a Fonts entry; no model, LUT or ICC profile is shipped without teaching the test; a source naming
+  vkdt, colour-science, ACES, Inter, naga, OKLab, Jakob, tonality-editor or tonality-nle has that project listed;
+  each `text` is NOTICE's (or the font's own); `NOTICE.txt` and `LICENSE.txt` are NOTICE and LICENSE. The `hash` is
+  the web's formula (the first 16 hex digits of the SHA-256 of `JSON.stringify` of the projects' `[id, name,
+  licence]` and the libraries' `[name, licence]`), so it changes when who or what is credited changes, not with a
+  version. `TONALITE_CREDITS_WRITE=1` writes the new hash and copies NOTICE and LICENSE after a change that is meant.
+- **The cameras' entries** (`RawDecode/Resources/Cameras`) need no third-party credit: their numbers are read from
+  Adobe's DNGs of the owner's and the server's test files, tag by tag as the DNG specification defines them, and no
+  other program's table is a source ("A file that is not a DNG"); the frames' visible image is what Tonalité's own
+  server read. The DNG specification is credited, and NOTICE says where the numbers come from.
+- **At start**: the hash last shown is kept in UserDefaults (`credits.seen`, the web's `tonality.credits.seen`); the
+  sheet shows over what the app opens on when it differs (`TonaliteApp`), dismissed by Continue or a swipe, and then not again until it changes. Tests:
+  the crawl's bundle adds `-TonaliteCreditsAtStart NO` to every launch (`CrawlStart`, its principal class), as the
+  web's are never shown under automation; `YES` shows them (`CreditsCrawl`).
+- **Your server**: where a server is paired and answers `GET /api/device/credits`, its list follows under "Your
+  server", with its every-library lists (Rust crates, npm) and its notices (`/api/credits/notice`,
+  `/third-party-notices`, `/licence`, which answer without a session), fetched when opened. Absent or failing: not
+  shown. Read through `ServerClient.credits`; `ContractTests` reads `contract/server/credits.json`.
+
 ## Open questions for the owner
 
 - The app's public name and bundle identifier (placeholder: `com.leosavard.tonalite`).

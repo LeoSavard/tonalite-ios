@@ -26,6 +26,9 @@ struct TonaliteApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @Bindable private var server = YourServer.shared
     @Environment(\.scenePhase) private var phase
+    /// The credits, on the first start and once after an update that changes them (CreditsView.swift), over whatever
+    /// the app opens on, as the web's root layout shows /credits.
+    @State private var credits = false
 
     init() {
         // Black and white's spectra, fitted once in the background, so the first photo turned black and white
@@ -58,10 +61,12 @@ struct TonaliteApp: App {
                 .sheet(isPresented: Binding(get: { server.offered != nil }, set: { if !$0 { server.offered = nil } })) {
                     if let link = server.offered { PairSheet(link: link) }
                 }
+                .sheet(isPresented: $credits, onDismiss: CreditsAtStart.seen) { StartupCredits() }
                 // What the paired server offers, asked as the app opens and as it comes back: the screens that
                 // depend on it (Videos' From your server, the photo library, Takes' Send) waited for Settings →
                 // Your server → Check again before (the owner's report, 2026-12-16).
                 .task {
+                    if CreditsAtStart.due { credits = true }
                     await server.refreshIfStale()
                     // Every timeline, both ways, with the server (TimelineSync.swift), then its changes as they
                     // happen, from the server's event stream while the app is in front.
