@@ -5,9 +5,9 @@ the app. The goal is to break it before a user does and fix the bugs they uncove
 
 Before a release tag `vX.Y.Z` is pushed, and only then (the owner, 2026-12-19: "Run the regression test and
 usability tests on release tags only, they take too much time for incremental updates"). An everyday change runs
-the tests of what it touched: `dev/test -only-testing:<bundle>/<test>` for the engine, one test of the screens by
-`TONALITE_CRAWL_ONLY` where a screen changed. What an everyday change breaks elsewhere is found at the release, and
-fixed before its tag.
+the tests of what it touched: `dev/test --changed` for the engine (the test targets its diff reaches, worked out from
+the package graph; below), one test of the screens by `TONALITE_CRAWL_ONLY` where a screen changed. What an everyday
+change breaks elsewhere is found at the release, and fixed before its tag.
 
 ```sh
 dev/regress            # everything below for the engine; PASSED or FAILED with each failing test's name
@@ -18,6 +18,31 @@ It exits with 1 on any failure and keeps each step's whole log in `~/.cache/tona
 (`TONALITE_REGRESS_OUT`). There is no list of failures known in advance: a test that fails is fixed, or the tag
 waits. A bug found is cut down to the fewest steps that show it, written as a test that fails, fixed in the engine,
 and the test kept.
+
+## An everyday change
+
+`dev/test --changed [BASE]` runs the engine's tests a change can reach, and nothing else (the owner, 2026-12-22:
+"streamline the test suite, CI runner, crawler, regression testing, so that it takes less time for updates to be
+released/deployed"). BASE is `origin/main` unless given (`dev/test --changed origin/web-ui-port` on a branch stacked
+on it); the change is `git diff BASE...HEAD`, what is not committed yet, and new files. `--list` prints the plan (each
+path, its target, the targets depending on it, the test targets) and stops; other arguments go to the test command
+as ever. The rules, kept in `dev/test`:
+
+- `Packages/TonaliteKit/Sources/<Target>/…` is its target. Every target depending on it, through any number of
+  others (`swift package describe`), is reached, and every test target depending on a reached target runs: a change
+  in ColorScience runs all but StillTests and StitchTests, one in Cut runs CutTests, FuzzTests, HistoryTests,
+  RenderTests and ServerTests. `Tests/<TestTarget>/…` runs that test target.
+- `Package.swift`, `dev/test` itself, or a path of the package no target owns: everything.
+- What a test reads outside the package: `contract/`, NOTICE, LICENSE, the app's `credits.json` and project file
+  (ContractTests, CreditsTests) run ServerTests; `TestSets/` runs RenderTests.
+- `App/`: the screens are tested by one crawl test on a Mac (`TONALITE_CRAWL_ONLY=<test> dev/crawl`); the plan says
+  so and runs what else the diff touched.
+- `docs/`, `*.md`, the other `dev/` scripts, `.github/`: no test reads them, "nothing to run".
+- A `.metal` file is its target's like any file, but Linux compiles the Metal modules to nothing: on a Mac with
+  Xcode its targets' tests run; elsewhere the plan is printed and nothing runs for it.
+
+A change inside a target runs that target's tests whole, not one file's: one test by hand is still
+`-only-testing:<bundle>/<test>`. The Beelink and the release tag run everything (docs/CI.md).
 
 ## The engine
 
