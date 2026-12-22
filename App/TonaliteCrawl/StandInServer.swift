@@ -248,12 +248,12 @@ final class StandInServer: @unchecked Sendable {
 
     private func serve(_ connection: NWConnection) {
         connection.start(queue: queue)
-        var buffer = Data()
-        func read() {
+        let buffer = Received()
+        @Sendable func read() {
             connection.receive(minimumIncompleteLength: 1, maximumLength: 1 << 20) { [weak self] data, _, done, error in
                 guard let self else { return }
-                if let data { buffer.append(data) }
-                if let request = Self.request(from: buffer) {
+                if let data { buffer.data.append(data) }
+                if let request = Self.request(from: buffer.data) {
                     // A save takes its time, as a server's over the network does: a second save asked meanwhile
                     // must name the version the first one made (the owner's merged saves, 2026-12-19).
                     if request.method == "PUT", request.path.hasSuffix("/edit") { Thread.sleep(forTimeInterval: 1.5) }
@@ -267,6 +267,12 @@ final class StandInServer: @unchecked Sendable {
             }
         }
         read()
+    }
+
+    /// What a connection has sent so far. Unchecked Sendable: the connection calls back on the server's queue, and the
+    /// next receive is asked for only from the last one's callback, so one callback at a time ever touches it.
+    private final class Received: @unchecked Sendable {
+        var data = Data()
     }
 
     struct Request {

@@ -446,6 +446,7 @@ final class Crawler {
             let row = app.scrollViews.containing(.button, identifier: "photo.shutterSpeed.30 s").firstMatch
             // Its middle well within the row: of a value half out of it, a sliver is hittable and the tap lands
             // beside it.
+            @MainActor
             func within() -> Bool {
                 let (f, r) = (long.frame, row.frame)
                 return long.isHittable && f.midX > r.minX + 20 && f.midX < r.maxX - 20

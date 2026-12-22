@@ -10,6 +10,7 @@
 import XCTest
 
 final class TimelineSyncCrawl: XCTestCase {
+    @MainActor
     private func keep(_ app: XCUIApplication, _ name: String) {
         let a = XCTAttachment(screenshot: app.screenshot())
         a.name = name
@@ -17,6 +18,7 @@ final class TimelineSyncCrawl: XCTestCase {
         add(a)
     }
 
+    @MainActor
     private func launch() throws -> XCUIApplication {
         let env = ProcessInfo.processInfo.environment
         guard let device = env["TONALITE_LIVE_DEVICE"], let server = env["TONALITE_LIVE_SERVER"], !device.isEmpty, !server.isEmpty,

@@ -9,6 +9,7 @@
 import XCTest
 
 final class TimelineCrawl: XCTestCase {
+    @MainActor
     private func keep(_ app: XCUIApplication, _ name: String) {
         let a = XCTAttachment(screenshot: app.screenshot())
         a.name = name
