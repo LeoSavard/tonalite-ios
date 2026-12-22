@@ -17,8 +17,157 @@
 # its `--filter`. A filter that runs no test at all fails, with the count printed: xcodebuild says TEST SUCCEEDED for
 # a name that matches nothing (a suite name given for free `@Test` functions, which have none; name the file's
 # functions, or the target alone).
+#
+# `--changed [BASE]` works the `-only-testing:` list out from what changed (the everyday command, CLAUDE.md
+# "Platform"): the paths of `git diff BASE...HEAD` (BASE: origin/main unless given), with what is not committed yet
+# and new files. Each path under Packages/TonaliteKit/Sources/<Target>/ is its target and under Tests/<TestTarget>/
+# its test target; the package graph (`swift package describe`) gives every target depending on a changed one, and
+# every test target depending on any of those runs. Package.swift, this script, or anything of the package no target
+# owns → everything. What the tests read outside the package (`contract/`, NOTICE, LICENSE, the app's credits.json
+# and project file → ServerTests; TestSets/ → RenderTests) selects that target. A change under App/ is the app's
+# screens: it is tested by one crawl test (TONALITE_CRAWL_ONLY=<test> dev/crawl; docs/TESTING.md), reminded here and
+# not run. docs/, *.md, dev/ (this script apart), .github/ and the like: no test reads them. A .metal file is its
+# target's like any file, but Linux compiles the Metal modules to nothing: a Mac must run those. `--list` prints the
+# plan (each path → its target; the targets depending on them; the test targets) and stops. Other arguments still
+# go to the test command.
 set -euo pipefail
 cd "$(dirname "$0")/../Packages/TonaliteKit"
+
+changed="" base="" list="" want_base=""
+pass=()
+for a in "$@"; do
+  if [[ -n "$want_base" && "$a" != -* ]]; then base="$a"; want_base=""; continue; fi
+  want_base=""
+  case "$a" in
+    --changed) changed=1; want_base=1 ;;
+    --list) list=1 ;;
+    *) pass+=("$a") ;;
+  esac
+done
+if [[ -n "$list" && -z "$changed" ]]; then echo "dev/test: --list goes with --changed" >&2; exit 2; fi
+set -- ${pass[@]+"${pass[@]}"}
+
+dev=""
+if [[ "$(uname)" == Darwin ]]; then dev="$(xcode-select -p)"; fi
+xcode=""
+if [[ "$dev" == *.app/Contents/Developer ]]; then xcode=1; fi
+
+# Reads the package graph and says, for the package-relative paths given, which test targets to run. Stdin: the
+# graph as `swift package describe --type json` prints it. Prints the plan for people, then one line `TESTS <names>`
+# and, for a path no target owns, `UNKNOWN <paths>`. Swift, not awk: the JSON is read as JSON, and the closure over
+# the graph needs maps a Mac's bash 3.2 has not.
+plan_script() {
+  cat <<'PLAN'
+import Foundation
+
+struct Target { let name: String, path: String, type: String, dependencies: [String] }
+
+guard let json = try? JSONSerialization.jsonObject(with: FileHandle.standardInput.readDataToEndOfFile()) as? [String: Any],
+      let list = json["targets"] as? [[String: Any]], !list.isEmpty else {
+    FileHandle.standardError.write(Data("the package graph could not be read from swift package describe\n".utf8))
+    exit(1)
+}
+let targets: [Target] = list.compactMap { t in
+    guard let name = t["name"] as? String, let path = t["path"] as? String, let type = t["type"] as? String else { return nil }
+    return Target(name: name, path: path, type: type, dependencies: t["target_dependencies"] as? [String] ?? [])
+}
+
+var changed = Set<String>(), tests = Set<String>(), unknown: [String] = []
+for path in CommandLine.arguments.dropFirst() {
+    guard let t = targets.first(where: { path.hasPrefix($0.path + "/") }) else { unknown.append(path); continue }
+    if t.type == "test" { tests.insert(t.name) } else { changed.insert(t.name) }
+    print("  Packages/TonaliteKit/\(path) -> \(t.name)" + (t.type == "test" ? " (a test target)" : ""))
+}
+for path in unknown { print("  Packages/TonaliteKit/\(path) -> no target of the package owns it: every test") }
+
+// Every target depending, through any number of others, on a changed one.
+var reached = changed
+var grew = true
+while grew {
+    grew = false
+    for t in targets where t.type != "test" && !reached.contains(t.name) && !Set(t.dependencies).isDisjoint(with: reached) {
+        reached.insert(t.name)
+        grew = true
+    }
+}
+let depending = reached.subtracting(changed)
+for t in targets where t.type == "test" && !Set(t.dependencies).isDisjoint(with: reached) { tests.insert(t.name) }
+
+if !changed.isEmpty { print("  targets changed: " + changed.sorted().joined(separator: " ")) }
+if !depending.isEmpty { print("  targets depending on them: " + depending.sorted().joined(separator: " ")) }
+print("TESTS " + tests.sorted().joined(separator: " "))
+if !unknown.isEmpty { print("UNKNOWN " + unknown.joined(separator: " ")) }
+PLAN
+}
+
+if [[ -n "$changed" ]]; then
+  repo="$(cd ../.. && pwd)"
+  base="${base:-origin/main}"
+  if ! git -C "$repo" rev-parse --verify --quiet "$base^{commit}" >/dev/null; then
+    echo "dev/test: --changed: no commit $base (fetch, or name the base: dev/test --changed <branch or commit>)" >&2
+    exit 2
+  fi
+  # Committed since the base, uncommitted (staged or not), and new files; a rename as both of its paths.
+  paths="$( { git -C "$repo" diff --name-only --no-renames "$base...HEAD"
+              git -C "$repo" diff --name-only --no-renames HEAD
+              git -C "$repo" ls-files --others --exclude-standard; } | sort -u)"
+  if [[ -z "$paths" ]]; then echo "dev/test --changed: nothing changed since $base; nothing to run"; exit 0; fi
+
+  everything="" app="" metal="" swift_too="" package=() extra=() quiet=()
+  while IFS= read -r p; do
+    case "$p" in
+      Packages/TonaliteKit/Package.swift|Packages/TonaliteKit/Package.resolved|dev/test) everything="$p" ;;
+      Packages/TonaliteKit/Sources/*|Packages/TonaliteKit/Tests/*)
+        package+=("${p#Packages/TonaliteKit/}")
+        case "$p" in *.metal) metal=1 ;; *) swift_too=1 ;; esac ;;
+      Packages/*) everything="$p" ;;  # of the package, in no target
+      contract/*|NOTICE|LICENSE|App/Tonalite/Resources/credits.json|App/Tonalite/Resources/NOTICE.txt|App/Tonalite/Resources/LICENSE.txt|App/Tonalite.xcodeproj/project.pbxproj)
+        extra+=("ServerTests|$p|ContractTests and CreditsTests read it"); swift_too=1 ;;
+      TestSets/*) extra+=("RenderTests|$p|TestSetTests reads it"); swift_too=1 ;;
+      App/*) app=1; quiet+=("$p -> the app") ;;
+      *) quiet+=("$p -> no test reads it") ;;
+    esac
+  done <<<"$paths"
+
+  echo "dev/test --changed $base: $(printf '%s\n' "$paths" | grep -c .) path(s) changed"
+  tests=""
+  if [[ -n "$everything" ]]; then echo "  $everything -> the whole package reads it: every test"; fi
+  if [[ ${#package[@]} -gt 0 ]]; then
+    tmp="$(mktemp -d "${TMPDIR:-/tmp}/tonalite-plan.XXXXXX")"
+    plan_script > "$tmp/plan.swift"
+    if ! swift package describe --type json > "$tmp/graph.json"; then
+      echo "dev/test: --changed: swift package describe failed; the package graph could not be read" >&2; exit 1
+    fi
+    plan="$(swift "$tmp/plan.swift" "${package[@]}" < "$tmp/graph.json")" \
+      || { echo "dev/test: --changed: the plan could not be made" >&2; exit 1; }
+    rm -rf "$tmp"
+    printf '%s\n' "$plan" | { if [[ -n "$everything" ]]; then grep -E '^  Packages/'; else grep -vE '^(TESTS|UNKNOWN)( |$)'; fi; } || true
+    tests="$(printf '%s\n' "$plan" | sed -n 's/^TESTS //p')"
+    if printf '%s\n' "$plan" | grep -q '^UNKNOWN '; then everything="a path of the package no target owns"; fi
+  fi
+  for e in ${extra[@]+"${extra[@]}"}; do
+    IFS="|" read -r t p why <<<"$e"; echo "  $p -> $t ($why)"; tests="$tests $t"
+  done
+  for q in ${quiet[@]+"${quiet[@]}"}; do echo "  $q"; done
+  if [[ -n "$app" ]]; then
+    echo "  the app: its screens are tested by one crawl test, on a Mac: TONALITE_CRAWL_ONLY=<test> dev/crawl (docs/TESTING.md)"
+  fi
+  if [[ -n "$metal" ]]; then
+    echo "  .metal: Linux compiles the Metal modules to nothing; their tests mean something on a Mac with Xcode only"
+  fi
+  if [[ -n "$everything" ]]; then
+    echo "  tests to run: all of them"
+  else
+    tests="$(printf '%s\n' $tests | { grep . || true; } | sort -u | tr '\n' ' ')"
+    if [[ -z "${tests// /}" ]]; then echo "dev/test --changed: nothing to run"; exit 0; fi
+    echo "  tests to run:$(printf ' -only-testing:%s' $tests)"
+    if [[ -n "$metal" && -z "$swift_too" && -z "$xcode" ]]; then
+      echo "dev/test --changed: only .metal files changed and this is not a Mac with Xcode: nothing to run here"; exit 0
+    fi
+    for t in $tests; do set -- "-only-testing:$t" "$@"; done
+  fi
+  if [[ -n "$list" ]]; then exit 0; fi
+fi
 
 filtered=""
 for a in "$@"; do case "$a" in -only-testing:*) filtered+=" ${a#-only-testing:}" ;; esac; done
@@ -43,10 +192,7 @@ run() {
   exit "$status"
 }
 
-dev=""
-if [[ "$(uname)" == Darwin ]]; then dev="$(xcode-select -p)"; fi
-
-if [[ "$dev" == *.app/Contents/Developer ]]; then
+if [[ -n "$xcode" ]]; then
   # xcodebuild passes TEST_RUNNER_<NAME> to the tests as <NAME>.
   if [[ -n "${TONALITE_EVIDENCE_DIR:-}" ]]; then export TEST_RUNNER_TONALITE_EVIDENCE_DIR="$TONALITE_EVIDENCE_DIR"; fi
   if [[ -n "${TONALITE_RAW_SAMPLE:-}" ]]; then export TEST_RUNNER_TONALITE_RAW_SAMPLE="$TONALITE_RAW_SAMPLE"; fi

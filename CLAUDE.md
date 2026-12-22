@@ -20,8 +20,9 @@ sheet for a download). The look follows Tonalité's style guide (its docs/STYLE.
   simulator where possible. Keep the app target thin.
 - The regression run (`dev/regress`) and the tests of the screens (`dev/crawl`: the walk, `Regress`, `ScreensCrawl`,
   `Stress`, `Memory`) run for a release tag only, on the Mac before the tag is pushed (the owner, 2026-12-19: they
-  take hours, too long for everyday changes). An everyday change runs the tests of what it touched and no more
-  (`dev/test -only-testing:…`, one crawl test by `TONALITE_CRAWL_ONLY`; docs/TESTING.md).
+  take hours, too long for everyday changes). An everyday change runs the tests of what it touched and no more:
+  `dev/test --changed` (the test targets its diff reaches through the package graph; `--list` shows the plan), one
+  crawl test by `TONALITE_CRAWL_ONLY` where a screen changed (docs/TESTING.md, "An everyday change").
 - Give new controls a name VoiceOver reads and, when repeated, an identifier (`group.light`, `slider.Exposure`).
 
 ## The server's side
