@@ -42,6 +42,9 @@ private func everything() -> Project {
                                              crop: .init(left: 0.02, top: 0, right: 0.02, bottom: 0.1))
     p.setSpeed(0, 2)
     p.setFades(0, in: 0.5, out: 1)
+    // Each piece's own level (the server's S-27): a clip's, and the one whose sound goes apart starts its sound with its.
+    p.items[0].gainDB = -3
+    p.items[1].level = SoundLevel(db: -6, muted: true)
     p.separateSound(1)
     // Lanes: a video above, a picture below, a title above them, a sped-up clip with its sound apart on a lane.
     let video = p.addOverlay(.video, key: "Videos/IMG_2.mov", inS: 1, outS: 3, at: 2, lane: 0)
@@ -49,6 +52,7 @@ private func everything() -> Project {
     p.overlays[video].transform = Project.Transform(x: 0.25, y: 0.25, scale: 0.4)
     p.setOverlayFades(video, in: 0.25, out: 0.25)
     p.setOverlaySpeed(video, 0.5)
+    p.overlays[video].gainDB = 3.5
     let picture = p.addOverlay(.picture, key: String(repeating: "e", count: 40), outS: 3, at: 1, lane: -1)
     p.overlays[picture].lane = -1
     p.addTitle(.lowerThird, at: 0.5, lane: 1)
@@ -122,6 +126,23 @@ func theServersTimelinesAreRead(_ name: String) throws {
     if case .object(let top) = value, let inner = top["timeline"] { timeline = inner }
     let p = try ServerTimeline.local(timeline, id: "from-the-server") { key, _ in key }
     #expect(!p.items.isEmpty, "\(name) came back with no clips")
+}
+
+/// Each piece's own level in the server's examples (S-27): read on an item, a sound and an overlay, and sent back as
+/// it came.
+@Test(arguments: ["timeline-everything.json", "timeline-save.json"])
+func theServersPieceLevelsAreRead(_ name: String) throws {
+    guard let value = try servers(name) else { return }
+    var timeline = value
+    if case .object(let top) = value, let inner = top["timeline"] { timeline = inner }
+    let p = try ServerTimeline.local(timeline, id: "from-the-server") { key, _ in key }
+    #expect(p.items.contains { $0.gainDB == -6 })
+    #expect(p.sounds.contains { $0.gainDB == -6 && $0.muted })
+    #expect(p.overlays.contains { $0.gainDB == 3.5 })
+    let keys = Dictionary((p.items.map(\.key) + p.sounds.map(\.key) + p.overlays.map(\.key)).map { ($0, $0) }, uniquingKeysWith: { a, _ in a })
+    guard case .object(let back) = try ServerTimeline.project(p, keys: keys), case .array(let sounds)? = back["audio"],
+          case .object(let sound)? = sounds.first else { Issue.record("no sound sent back"); return }
+    #expect(sound["gain_db"] == .number(-6) && sound["muted"] == .bool(true))
 }
 
 @Test func theServersMasksAnswerIsRead() throws {

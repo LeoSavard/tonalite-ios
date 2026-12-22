@@ -5,7 +5,7 @@
 // project's frame at the project's rate, as the web's export conforms each clip (tonality-nle crates/nle/src/project.rs,
 // `segment_args`: the rate by timestamps, the frame fitted, HLG out). The sound follows its picture; a clip without
 // sound is silence. Each clip's own edit (Cut's `ClipEdit`, made in the clip editor) applies wherever it is used: its
-// grade, its sound's level, its steadying.
+// grade, its sound's level, its steadying; each piece's own level is added to its clip's (Cut's Gain.swift, S-27).
 
 #if canImport(Metal) && canImport(AVFoundation)
 import AVFoundation
@@ -101,7 +101,7 @@ public struct StorylineComposition {
             if !item.soundApart, let sound = try await asset.loadTracks(withMediaType: .audio).first,
                try await Self.lay(sound, from: item.inS, speed: item.speed, on: audio, at: cursor, length: length) {
                 sounded = true
-                levels.append(Level(at: cursor, length: length, volume: edit.volume, fadeIn: item.fadeIn, fadeOut: item.fadeOut))
+                levels.append(Level(at: cursor, length: length, volume: edit.volume(with: item.level), fadeIn: item.fadeIn, fadeOut: item.fadeOut))
             }
             var turn = try await source.load(.preferredTransform)
             if let quarters = turns[item.key], quarters % 4 != 0 {
@@ -153,7 +153,7 @@ public struct StorylineComposition {
                 let length = min(Self.ticks(sound.endS), end) - at
                 guard length > .zero else { continue }
                 guard try await Self.lay(source, from: sound.inS, speed: sound.speed, on: track, at: at, length: length) else { continue }
-                trackLevels.append(Level(at: at, length: length, volume: (edits[sound.key] ?? ClipEdit()).volume,
+                trackLevels.append(Level(at: at, length: length, volume: (edits[sound.key] ?? ClipEdit()).volume(with: sound.level),
                                          fadeIn: sound.fadeIn, fadeOut: sound.fadeOut))
                 placed = true
             }
@@ -214,7 +214,7 @@ public struct StorylineComposition {
                     }
                     if var lane = laneSound[o.lane],
                        try await Self.lay(sound, from: o.inS, speed: o.speed, on: lane.track, at: at, length: length) {
-                        lane.levels.append(Level(at: at, length: length, volume: edit.volume, fadeIn: o.fadeIn, fadeOut: o.fadeOut))
+                        lane.levels.append(Level(at: at, length: length, volume: edit.volume(with: o.level), fadeIn: o.fadeIn, fadeOut: o.fadeOut))
                         laneSound[o.lane] = lane
                         sounded = true
                     }

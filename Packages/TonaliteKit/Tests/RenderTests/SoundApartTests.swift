@@ -2,12 +2,13 @@
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
 // Sound apart in the storyline's composition (StorylineComposition.make, Cut's Project.sounds; the owner, 2026-12-16):
 // a clip whose sound was separated plays silent in the storyline, and its sound plays from a track of its own, from
-// where it was placed, at the clip's level; sounds that overlap go in tracks of their own.
+// where it was placed, at the clip's level; sounds that overlap go in tracks of their own. Each piece's own level (S-27)
+// is added to its clip's.
 
 #if canImport(AVFoundation)
 import AVFoundation
 import Cut
-import Export
+@testable import Export
 import Foundation
 import Testing
 
@@ -120,5 +121,31 @@ private func soundedRanges(_ composition: AVComposition) -> [[ClosedRange<Double
     let stacked = try await StorylineComposition.make(p, clips: ["a": url])
     #expect(soundedRanges(stacked.composition) == [[0...3], [4...5.5], [5...7]])
     #expect(abs(stacked.composition.duration.seconds - 7) < 0.01)
+}
+
+/// Each piece heard at its clip's level with its own added (the server's S-27): two halves of one clip set apart, a
+/// sound apart muted, a lane clip louder.
+@Test func eachPieceIsHeardAtItsClipsLevelWithItsOwn() async throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("piece-level-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let url = dir.appendingPathComponent("a.mov")
+    try await movieWithSound(url)
+    var p = Project(id: "p2", name: "Levels")
+    p.add(key: "a", duration: 3)
+    p.add(key: "a", duration: 3)
+    p.add(key: "a", duration: 3)
+    p.items[1].gainDB = -14
+    p.items[2].muted = true
+    p.separateSound(2)
+    p.addOverlay(.video, key: "a", inS: 0, outS: 1, at: 0, lane: 0)
+    p.overlays[0].gainDB = 6
+    var edits = ["a": ClipEdit()]
+    edits["a"]?.volumeDB = -6
+    let s = try await StorylineComposition.make(p, clips: ["a": url], edits: edits)
+    func db(_ v: Float) -> Double { v == 0 ? -.infinity : (20 * log10(Double(v)) * 10).rounded() / 10 }
+    let heard = Set(s.levels.values.map { $0.map { db($0.volume) } })
+    // The storyline's two clips with sound; the third's sound apart, muted with it; the lane clip.
+    #expect(heard == [[-6, -20], [-.infinity], [0]] as Set<[Double]>)
 }
 #endif
