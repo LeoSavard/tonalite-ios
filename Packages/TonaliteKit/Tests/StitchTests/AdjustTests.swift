@@ -184,3 +184,223 @@ private func off(_ frames: [Frame], _ truth: [Rotation], _ i: Int, root: Int) ->
     #expect(report.warped.max() ?? 0 > 0.5)
     #expect(report.remaining < before.after * 0.5, "\(report.remaining) px left of \(before.after)")
 }
+
+/// A frame's picture of a world given as a brightness for every direction: its value at each pixel's middle, no
+/// mosaic between (the brightness must change over no less than a few pixels). `said`: where the frame says it looks.
+private func drawn(_ name: String, rotation: Rotation, said: Rotation? = nil, camera k: Intrinsics, width: Int, height: Int,
+                   world: @Sendable ((Double, Double, Double)) -> Double) -> Frame {
+    let blank = Frame(name: name, lens: "test", picture: Picture(width: 64, height: 64, rgb: [UInt16](repeating: 0, count: 64 * 64 * 3)),
+                      rotation: rotation, camera: k)
+    var rgb = [UInt16](repeating: 0, count: width * height * 3)
+    rgb.withUnsafeMutableBufferPointer { o in
+        Parallel.each(height) { y in
+            for x in 0..<width {
+                let v = Picture.code(Float(world(blank.direction(Double(x), Double(y)))))
+                for c in 0..<3 { o[(y * width + x) * 3 + c] = v }
+            }
+        }
+    }
+    return Frame(name: name, lens: "test", picture: Picture(width: width, height: height, rgb: rgb), rotation: said ?? rotation, camera: k)
+}
+
+@Test func anEdgeSaysWhereItIsAcrossItselfAndNothingOfWhereAlong() {
+    // A wall of two tones that meet along one level line, and nothing else to see: the second frame said to look
+    // 1.7 px from where it does across the line, and 2.2 px along it.
+    let k = Intrinsics(fieldOfView: 60, width: 320, height: 240)
+    let wall: @Sendable ((Double, Double, Double)) -> Double = { d in
+        let pitch = asin(d.2 / (d.0 * d.0 + d.1 * d.1 + d.2 * d.2).squareRoot())
+        return 0.3 + 0.2 * tanh((pitch - 0.03) / 0.006)
+    }
+    let truth = [Rotation.camera(yaw: 0.1, pitch: 0.02), .camera(yaw: 0.1 - 20 * deg, pitch: 0.01)]
+    let said = [truth[0], Rotation.turn((0.006, 0.008, 0)) * truth[1]]
+    var frames = (0..<2).map { drawn("\($0)", rotation: truth[$0], said: said[$0], camera: k, width: 320, height: 240, world: wall) }
+    let matches = Matches.pair(frames[0], frames[1], ia: 0, ib: 1, corners: Matches.corners(frames[0]))
+    #expect(matches.count >= 8, "\(matches.count) places of the line matched")
+    #expect(matches.allSatisfy { $0.sure.across == 0 && !$0.fine }, "a place on a line is said to be known along it")
+    #expect(matches.allSatisfy { abs($0.axis.y) > 0.95 }, "a level line's place is known some other way than up and down")
+    var real = frames
+    real[1].rotation = truth[1]
+    let across = matches.compactMap { m -> Double? in
+        guard let q = real[1].project(real[0].direction(m.pa.x, m.pa.y)) else { return nil }
+        return abs((q.0 - m.pb.x) * m.axis.x + (q.1 - m.pb.y) * m.axis.y)
+    }.sorted()
+    #expect(across[across.count / 2] < 0.25, "the median place is \(across[across.count / 2]) px off across the line")
+    // The frames adjusted on these: the line meets itself, and the frame has moved along it no farther than the
+    // motion's word allows (nothing in the pictures says where along it is).
+    var options = Adjust.Options()
+    options.lens = false
+    options.warp = false
+    let report = Adjust.run(&frames, root: 0, said: said, options: options)
+    print(report.notes)
+    #expect(report.used >= 8, "\(report.used) matches used")
+    var up: [Double] = [], along: [Double] = []
+    for x in stride(from: 170.0, to: 310, by: 20) {
+        // A point of the line in the first frame: where it is in the second, and where the frames now say.
+        let y = 120.0
+        guard let q = real[1].project(real[0].direction(x, y)), let p = frames[1].project(frames[0].direction(x, y)) else { continue }
+        up.append(abs(p.1 - q.1)); along.append(abs(p.0 - q.0))
+    }
+    #expect(!up.isEmpty && up.max()! < 0.3, "the line is \(up.max() ?? -1) px from itself")
+    #expect(along.max()! < 3.5, "the frame was moved \(along.max() ?? -1) px along the line, which nothing says")
+}
+
+/// A brightness for every direction with things of every size in it, the same nowhere twice: soft spots on lattices
+/// of many steps, from a fifth of a radian down to `finest` radians, each spot its own brightness.
+private func rough(finest: Double) -> @Sendable ((Double, Double, Double)) -> Double {
+    var steps: [(step: Double, weight: Double, seed: Int)] = []
+    var step = 0.2
+    while step >= finest {
+        steps.append((step, pow(step / 0.2, 0.3), steps.count * 7919))
+        step /= 1.7
+    }
+    let total = steps.reduce(0) { $0 + $1.weight }
+    return { [steps] d in
+        let yaw = atan2(d.1, d.0), pitch = asin(d.2 / (d.0 * d.0 + d.1 * d.1 + d.2 * d.2).squareRoot())
+        var v = 0.0
+        for s in steps {
+            // The lattice's four points around, each one's brightness, smoothly between them.
+            let (u, w) = (yaw / s.step, pitch / s.step)
+            let (i, j) = (u.rounded(.down), w.rounded(.down))
+            let (fu, fw) = (u - i, w - j)
+            let (su, sw) = (fu * fu * (3 - 2 * fu), fw * fw * (3 - 2 * fw))
+            func spot(_ a: Int, _ b: Int) -> Double { TestWorld.hash(Int(i) + a + s.seed, Int(j) + b - s.seed) }
+            let top = spot(0, 0) + (spot(1, 0) - spot(0, 0)) * su
+            let bottom = spot(0, 1) + (spot(1, 1) - spot(0, 1)) * su
+            v += s.weight * (top + (bottom - top) * sw - 0.5)
+        }
+        return 0.35 + 0.5 * v / total
+    }
+}
+
+@Test func aFrameFarFromWhereItWasSaidToLookIsMatchedAllTheSame() {
+    // Two frames of 1280 × 960, the second said to look 40 px from where it does: farther than the places are looked
+    // for at first (16 px here), within what the far look reaches (64 px).
+    let k = Intrinsics(fieldOfView: 60, width: 1280, height: 960)
+    let world = rough(finest: 6 / k.focal)
+    let truth = [Rotation.camera(yaw: 0, pitch: 0), .camera(yaw: -15 * deg, pitch: 0.01, roll: 1 * deg)]
+    let said = [truth[0], Rotation.turn((0.02, -0.03, 0)) * truth[1]]
+    let frames = (0..<2).map { drawn("\($0)", rotation: truth[$0], said: said[$0], camera: k, width: 1280, height: 960, world: world) }
+    var real = frames
+    real[1].rotation = truth[1]
+    let places = Matches.corners(frames[0])
+    // The same frames said to be where they are, for how many places there are to find.
+    let near = Matches.pair(real[0], real[1], ia: 0, ib: 1, corners: places)
+    let matches = Matches.pair(frames[0], frames[1], ia: 0, ib: 1, corners: places)
+    #expect(near.count >= 60, "\(near.count) matches between the frames where they are")
+    #expect(matches.count >= near.count * 7 / 10, "\(matches.count) matches from 40 px off, \(near.count) from where the frames are")
+    let errors = matches.compactMap { m -> Double? in
+        guard let q = real[1].project(real[0].direction(m.pa.x, m.pa.y)) else { return nil }
+        return ((q.0 - m.pb.x) * (q.0 - m.pb.x) + (q.1 - m.pb.y) * (q.1 - m.pb.y)).squareRoot()
+    }.sorted()
+    print("far look: \(matches.count) matches (\(near.count) near), \(errors.filter { $0 > 3 }.count) more than 3 px off, median \(errors.isEmpty ? -1 : errors[errors.count / 2])")
+    #expect(!errors.isEmpty && errors[errors.count / 2] < 0.3, "the median match is \(errors.isEmpty ? -1 : errors[errors.count / 2]) px off")
+    #expect(!errors.isEmpty && errors[errors.count * 9 / 10] < 1.5, "a tenth of the matches are more than \(errors.isEmpty ? -1 : errors[errors.count * 9 / 10]) px off")
+}
+
+@Test func aWarpFollowsAnEdgeAcrossItAndStaysWhereItIsAlongIt() {
+    // Places all over a frame, each on an upright edge: wanted 1.5 px across the edge, and 5 px along it by a guess
+    // that counts for nothing.
+    var pulls: [Adjust.Pull] = []
+    for y in stride(from: 20.0, to: 240, by: 40) {
+        for x in stride(from: 20.0, to: 320, by: 40) {
+            pulls.append(Adjust.Pull(x: x, y: y, dx: 1.5, dy: 5, axis: (1, 0), along: 1, across: 0))
+        }
+    }
+    guard let warp = Adjust.warp(pulls, width: 320, height: 240, cap: 8) else { Issue.record("no warp from \(pulls.count) edges"); return }
+    for (x, y) in [(60.0, 60.0), (160, 120), (260, 180)] {
+        let w = warp.at(x, y)
+        #expect(abs(w.0 - 1.5) < 0.2 && abs(w.1) < 0.1, "at (\(x), \(y)) the warp is \(w)")
+    }
+    // The same places known both ways are followed both ways.
+    for i in pulls.indices { pulls[i].across = 1 }
+    guard let both = Adjust.warp(pulls, width: 320, height: 240, cap: 8) else { Issue.record("no warp from \(pulls.count) corners"); return }
+    let w = both.at(160, 120)
+    #expect(abs(w.0 - 1.5) < 0.2 && abs(w.1 - 5) < 0.4, "the warp is \(w) at the middle")
+}
+
+/// Six frames in two rows of a flat wall 2 m ahead (or, `far`, 200 m), the camera 15 cm farther along the wall for
+/// each column and 10 cm lower for the second row; the frames as they were adjusted, and the report. The motion is
+/// right. (Aligned over `Align`'s own five degrees: these small frames have no pictures small enough for the matches
+/// to look far on, as a phone's have, and a frame's things are 20 px from where a turn alone puts them.)
+private func wallFrames(far: Bool, stand: Bool) -> (frames: [Frame], truth: [Rotation], places: [(Double, Double, Double)], report: Adjust.Report) {
+    let k = Intrinsics(fieldOfView: 60, width: 320, height: 240)
+    let distance = far ? 200.0 : 2.0
+    let depth: @Sendable ((Double, Double, Double)) -> Double = { d in
+        let n = max(1e-12, (d.0 * d.0 + d.1 * d.1 + d.2 * d.2).squareRoot())
+        return distance / max(0.2, d.0 / n)
+    }
+    var truth: [Rotation] = [], places: [(Double, Double, Double)] = []
+    for (row, pitch) in [8.0, -12.0].enumerated() {
+        for column in 0..<3 {
+            truth.append(.camera(yaw: Double(column - 1) * -22 * deg, pitch: pitch * deg))
+            places.append((0, Double(column - 1) * -0.15, Double(row) * -0.10))
+        }
+    }
+    var frames = truth.indices.map { i in
+        let f = TestWorld.frame(name: "main", rotation: truth[i], camera: k, width: 320, height: 240, position: places[i], depth: depth)
+        return Frame(name: "\(i)", lens: "main", picture: Picture.develop(ShotWriter.dng(f, orientation: 1, date: Date())),
+                     rotation: truth[i], camera: k)
+    }
+    let aligned = Align.refine(&frames, root: 1)
+    var options = Adjust.Options()
+    options.warp = false
+    options.stand = stand
+    let report = Adjust.run(&frames, root: aligned.root, said: truth, options: options)
+    print(report.notes)
+    return (frames, truth, places, report)
+}
+
+/// How far the adjusted frames put the wall's points from where they are in each other frame, pixels, sorted.
+private func wallErrors(_ frames: [Frame], _ truth: [Rotation], _ places: [(Double, Double, Double)], distance: Double) -> [Double] {
+    let k = Intrinsics(fieldOfView: 60, width: 320, height: 240)
+    var out: [Double] = []
+    for i in frames.indices {
+        for j in frames.indices where j != i {
+            for y in stride(from: 20.0, to: 240, by: 40) {
+                for x in stride(from: 20.0, to: 320, by: 40) {
+                    // The wall's point the pixel of frame i shows, and the pixel of frame j that shows it.
+                    let ray = truth[i].transposed.apply(((x + 0.5 - k.cx) / k.focal, (y + 0.5 - k.cy) / k.focal, 1))
+                    guard ray.0 > 0.05 else { continue }
+                    let t = (distance - places[i].0) / ray.0
+                    let point = (places[i].0 + t * ray.0, places[i].1 + t * ray.1, places[i].2 + t * ray.2)
+                    let seen = truth[j].apply((point.0 - places[j].0, point.1 - places[j].1, point.2 - places[j].2))
+                    guard seen.2 > 0 else { continue }
+                    let q = (k.focal * seen.0 / seen.2 + k.cx - 0.5, k.focal * seen.1 / seen.2 + k.cy - 0.5)
+                    guard q.0 > 10, q.1 > 10, q.0 < 309, q.1 < 229, let p = frames[j].project(frames[i].direction(x, y)) else { continue }
+                    out.append(((p.0 - q.0) * (p.0 - q.0) + (p.1 - q.1) * (p.1 - q.1)).squareRoot())
+                }
+            }
+        }
+    }
+    return out.sorted()
+}
+
+@Test func aCameraThatMovedBeforeANearWallIsPlacedByWhereItStood() {
+    // A turn alone cannot say what a camera that moved along a near wall saw; where it stood before one surface can.
+    let turned = wallFrames(far: false, stand: false)
+    let stood = wallFrames(far: false, stand: true)
+    #expect(turned.report.surface == nil)
+    guard let surface = stood.report.surface, let tried = stood.report.tried else {
+        Issue.record("where the camera stood was not found: \(stood.report.notes)")
+        return
+    }
+    #expect(tried.move < tried.turn * 0.7)
+    // A flat wall has next to nothing of a sphere's share.
+    #expect(abs(surface.round) < 0.35, "the wall's surface is \(surface)")
+    #expect(stood.frames.allSatisfy { $0.stand != nil })
+    let (before, after) = (wallErrors(turned.frames, turned.truth, turned.places, distance: 2), wallErrors(stood.frames, stood.truth, stood.places, distance: 2))
+    #expect(before.count > 200 && after.count > 200)
+    #expect(before[before.count / 2] > 0.5, "a turn alone left only \(before[before.count / 2]) px: the test shows nothing")
+    #expect(after[after.count / 2] < 0.3, "the median place is \(after[after.count / 2]) px off with where the camera stood")
+    #expect(after[after.count * 9 / 10] < before[before.count * 9 / 10] * 0.5,
+            "a tenth of the places more than \(after[after.count * 9 / 10]) px off, \(before[before.count * 9 / 10]) with a turn alone")
+}
+
+@Test func aCameraBeforeAFarWallIsPlacedByItsTurnAlone() {
+    // The same moves before a wall a hundred times as far: nothing a turn does not say, and no surface is looked for.
+    let far = wallFrames(far: true, stand: true)
+    #expect(far.report.surface == nil && far.report.tried == nil, "\(far.report.notes)")
+    #expect(far.frames.allSatisfy { $0.stand == nil })
+    let errors = wallErrors(far.frames, far.truth, far.places, distance: 200)
+    #expect(errors.count > 200 && errors[errors.count / 2] < 0.3, "the median place is \(errors[errors.count / 2]) px off")
+}

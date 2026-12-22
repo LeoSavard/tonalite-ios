@@ -64,12 +64,17 @@ public enum Merge {
                                 bursts, burstFrames, light / Double(bursts)))
         }
         if mapped { notes.append("frames kept in files mapped into memory") }
+        // The search about where the motion said is half a degree wide, no more: the phone's motion is right between
+        // neighbours to a small part of that, and a wider search has more places to be wrong in than right (a plain
+        // wall, the arcs of a round thing: the owner's own captures had frames turned 4° to 9° to a better score
+        // and a broken picture). What the motion leaves, the matches find, which look much farther on their own
+        // (`Match.pair`) and are weighed by how surely each is known.
         return try finish(frames, reference: editorExposure, plan: { frames in
             let (projection, middle) = panoramaShape(frames)
             var plan = Plan.covering(frames, projection: projection, middle: middle, focal: frames[0].camera.focal, maxPixels: maxPixels)
             plan.orientation = 1
             return plan
-        }, root: nil, range: 5 * .pi / 180, url: folder.appendingPathComponent(Shot.mergedName(in: folder)),
+        }, root: nil, range: panoramaRange, url: folder.appendingPathComponent(Shot.mergedName(in: folder)),
            date: pano.taken, notes: notes, progress: progress, smoothTones: smoothTones, seamCells: cutSeams ? 2_000_000 : nil,
            adjust: adjust ? Adjust.Options() : nil, motion: pano.frames.map(\.rotation), mapped: mapped)
     }
@@ -145,17 +150,49 @@ public enum Merge {
            progress: progress, adjust: adjust ? Adjust.Options() : nil)
     }
 
+    /// How far from where the phone's motion said a panorama's frame is searched for, radians.
+    static let panoramaRange = 0.5 * Double.pi / 180
+    /// The pitch past which a panorama's view counts as steep, radians (`panoramaShape`).
+    static let steep = 60 * Double.pi / 180
+
     /// The projection for a panorama, and its middle: flat if every frame is within 55° of the middle, else a
-    /// cylinder if within 60° up and down, else a sphere. The middle's rows level: the horizon stays level.
+    /// cylinder if within 60° up and down, else a sphere. The middle's rows level: the horizon stays level; but a
+    /// flat picture of a steep view (over 60° down or up) has the frames' own rows.
     static func panoramaShape(_ frames: [Frame]) -> (Projection, Rotation) {
         // The middle: the frames' mean direction, by their forward vectors.
         var f = (0.0, 0.0, 0.0)
-        for v in frames { let d = v.rotation.forward; f = (f.0 + d.0, f.1 + d.1, f.2 + d.2) }
+        for v in frames { let d = v.forward; f = (f.0 + d.0, f.1 + d.1, f.2 + d.2) }
         let yaw = atan2(f.1, f.0)
         let n = (f.0 * f.0 + f.1 * f.1 + f.2 * f.2).squareRoot()
         let pitch = asin(max(-1, min(1, f.2 / max(n, 1e-9))))
-        let flat = Rotation.camera(yaw: yaw, pitch: pitch)
+        var flat = Rotation.camera(yaw: yaw, pitch: pitch)
         let level = Rotation.camera(yaw: yaw, pitch: 0)
+        // A view steeply down or up has no heading to speak of: at the pole the mean direction's yaw turns with the
+        // slightest lean, and the picture with it, at any angle to the frames (the owner's captures straight down
+        // came out a quarter and more unseen, the frames askew in them). There the picture's rows are the frames'
+        // own, by the quarter turn nearest the level picture.
+        if abs(pitch) > steep, n > 1e-9 {
+            let z = (f.0 / n, f.1 / n, f.2 / n)
+            var r = (0.0, 0.0, 0.0)
+            for v in frames { let m = v.rotation.m; r = (r.0 + m[0], r.1 + m[1], r.2 + m[2]) }
+            let along = r.0 * z.0 + r.1 * z.1 + r.2 * z.2
+            r = (r.0 - along * z.0, r.1 - along * z.1, r.2 - along * z.2)
+            let length = (r.0 * r.0 + r.1 * r.1 + r.2 * r.2).squareRoot()
+            // Frames held every which way have no rows in common: the level picture stays.
+            if length > 0.5 * Double(frames.count) {
+                let x = (r.0 / length, r.1 / length, r.2 / length)
+                let y = (z.1 * x.2 - z.2 * x.1, z.2 * x.0 - z.0 * x.2, z.0 * x.1 - z.1 * x.0)
+                let heading = flat
+                var best = -Double.infinity
+                for quarter in 0..<4 {
+                    let (c, s) = ([1.0, 0, -1, 0][quarter], [0.0, 1, 0, -1][quarter])
+                    let own = Rotation([c * x.0 + s * y.0, c * x.1 + s * y.1, c * x.2 + s * y.2,
+                                        c * y.0 - s * x.0, c * y.1 - s * x.1, c * y.2 - s * x.2, z.0, z.1, z.2])
+                    let agrees = (0..<6).reduce(0.0) { $0 + own.m[$1] * heading.m[$1] }
+                    if agrees > best { (best, flat) = (agrees, own) }
+                }
+            }
+        }
         let corners = frames.flatMap { v in
             [(0.0, 0.0), (Double(v.picture.width), 0), (0, Double(v.picture.height)), (Double(v.picture.width), Double(v.picture.height))]
                 .map { v.direction($0.0, $0.1) }

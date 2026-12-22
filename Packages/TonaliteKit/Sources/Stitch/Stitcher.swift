@@ -65,7 +65,7 @@ public struct Plan: Sendable {
     @inline(__always)
     func direction(_ x: Int, _ y: Int) -> (Double, Double, Double)? {
         guard let d = projection.direction((Double(x) + 0.5 - origin.x) / focal, (Double(y) + 0.5 - origin.y) / focal) else { return nil }
-        return middle.transposed.apply(d)
+        return middle.back(d)
     }
 
     /// The plan that holds every frame: `middle` the view's middle and up, `focal` the pixels per radian wanted,
@@ -144,68 +144,88 @@ public enum Stitcher {
             }
             return (top - 2, bottom + 2)
         }
+        let (curves, tones) = photometric.curves(frames)
         let band = 32
         var rows = [Float](repeating: 0, count: plan.width * band * 3)
         var emptyCount = 0
         var emptyRows = [Int](repeating: 0, count: band)
-        var y0 = 0
-        while y0 < plan.height {
-            let n = min(band, plan.height - y0)
-            let near = frames.indices.filter { spans[$0].0 <= y0 + n && spans[$0].1 >= y0 }
-            rows.withUnsafeMutableBufferPointer { out in
-              emptyRows.withUnsafeMutableBufferPointer { emptyOut in
-                Parallel.each(n) { r in
-                    let y = y0 + r
-                    var empty = 0
-                    for x in 0..<plan.width {
-                        var sum: (Float, Float, Float) = (0, 0, 0), weights: Float = 0
-                        // The seams' shares, kept apart: used where they give this place to a frame that sees it.
-                        var cutSum: (Float, Float, Float) = (0, 0, 0), cutWeights: Float = 0
-                        if let d = plan.direction(x, y) {
-                            for i in near {
-                                let v = frames[i]
-                                guard let p = v.project(d) else { continue }
-                                let w = Double(v.picture.width), h = Double(v.picture.height)
-                                let edge = min(p.0 + 0.5, w - 0.5 - p.0, p.1 + 0.5, h - 0.5 - p.1)
-                                // Cubic between the frame's pixels: bilinear softens what falls between them, and
-                                // softens it differently from one place to the next.
-                                guard edge > 0, let c = v.picture.sampleCubic(p.0, p.1) else { continue }
-                                let feather = Float(min(1, edge / (0.5 * min(w, h))))
-                                let weight = feather * feather * v.priority
-                                let k = weight / photometric.factor(i, v, x: p.0, y: p.1)
-                                sum.0 += c.0 * k; sum.1 += c.1 * k; sum.2 += c.2 * k
-                                weights += weight
-                                if let seams {
-                                    let share = seams.share(i, x: x, y: y)
-                                    if share > 0 {
-                                        let ks = share / photometric.factor(i, v, x: p.0, y: p.1)
-                                        cutSum.0 += c.0 * ks; cutSum.1 += c.1 * ks; cutSum.2 += c.2 * ks
-                                        cutWeights += share
+        // Everything a pixel asks for, as plain numbers and pointers (`Frame.Eye`): nothing counted in the loop.
+        let (projection, focal, origin, width) = (plan.projection, plan.focal, plan.origin, plan.width)
+        let middle = Adjust.M3(plan.middle)
+        func draw(_ eyes: UnsafeBufferPointer<Frame.Eye>, _ shares: Seams.Shares?) throws {
+            try curves.withUnsafeBufferPointer { curves in
+                try tones.withUnsafeBufferPointer { tones in
+                    var y0 = 0
+                    while y0 < plan.height {
+                        let n = min(band, plan.height - y0)
+                        let near = frames.indices.filter { spans[$0].0 <= y0 + n && spans[$0].1 >= y0 }
+                        near.withUnsafeBufferPointer { near in
+                            rows.withUnsafeMutableBufferPointer { out in
+                                emptyRows.withUnsafeMutableBufferPointer { emptyOut in
+                                    Parallel.each(n) { r in
+                                        let y = y0 + r
+                                        var empty = 0
+                                        for x in 0..<width {
+                                            var sum: (Float, Float, Float) = (0, 0, 0), weights: Float = 0
+                                            // The seams' shares, kept apart: used where they give this place to a
+                                            // frame that sees it.
+                                            var cutSum: (Float, Float, Float) = (0, 0, 0), cutWeights: Float = 0
+                                            if let flat = projection.direction((Double(x) + 0.5 - origin.x) / focal, (Double(y) + 0.5 - origin.y) / focal) {
+                                                let d = middle.back(flat)
+                                                for i in near {
+                                                    let v = eyes[i]
+                                                    guard let p = v.project(d) else { continue }
+                                                    let w = Double(v.pixels.width), h = Double(v.pixels.height)
+                                                    // From the frame's edge, less its outermost pixels (`Frame.edge`).
+                                                    let edge = min(p.0 + 0.5, w - 0.5 - p.0, p.1 + 0.5, h - 0.5 - p.1) - Frame.edge
+                                                    // Cubic between the frame's pixels: bilinear softens what falls
+                                                    // between them, and softens it differently from one place to the next.
+                                                    guard edge > 0, let c = v.pixels.sampleCubic(p.0, p.1) else { continue }
+                                                    let feather = Float(min(1, edge / (0.5 * min(w, h))))
+                                                    let weight = feather * feather * v.priority
+                                                    let factor = curves[i].factor(x: p.0, y: p.1, tones: tones)
+                                                    let k = weight / factor
+                                                    sum.0 += c.0 * k; sum.1 += c.1 * k; sum.2 += c.2 * k
+                                                    weights += weight
+                                                    if let shares {
+                                                        let share = shares.share(i, x: x, y: y)
+                                                        if share > 0 {
+                                                            let ks = share / factor
+                                                            cutSum.0 += c.0 * ks; cutSum.1 += c.1 * ks; cutSum.2 += c.2 * ks
+                                                            cutWeights += share
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            if cutWeights > 1e-3 { (sum, weights) = (cutSum, cutWeights) }
+                                            let o = (r * width + x) * 3
+                                            if weights > 0 {
+                                                // Within the file's white (1.0, where DNG clips), as floats: no shadow
+                                                // lost to rounding.
+                                                let s = 1 / (weights * headroom)
+                                                out[o] = max(0, min(1, sum.0 * s))
+                                                out[o + 1] = max(0, min(1, sum.1 * s))
+                                                out[o + 2] = max(0, min(1, sum.2 * s))
+                                            } else {
+                                                (out[o], out[o + 1], out[o + 2]) = (0, 0, 0)
+                                                empty += 1
+                                            }
+                                        }
+                                        emptyOut[r] = empty
                                     }
                                 }
                             }
                         }
-                        if cutWeights > 1e-3 { (sum, weights) = (cutSum, cutWeights) }
-                        let o = (r * plan.width + x) * 3
-                        if weights > 0 {
-                            // Within the file's white (1.0, where DNG clips), as floats: no shadow lost to rounding.
-                            let s = 1 / (weights * headroom)
-                            out[o] = max(0, min(1, sum.0 * s))
-                            out[o + 1] = max(0, min(1, sum.1 * s))
-                            out[o + 2] = max(0, min(1, sum.2 * s))
-                        } else {
-                            (out[o], out[o + 1], out[o + 2]) = (0, 0, 0)
-                            empty += 1
-                        }
+                        emptyCount += emptyRows[0..<n].reduce(0, +)
+                        try rows.withUnsafeBufferPointer { try writer.append($0, rows: n) }
+                        y0 += n
+                        progress(Double(y0) / Double(plan.height))
                     }
-                    emptyOut[r] = empty
                 }
-              }
             }
-            emptyCount += emptyRows[0..<n].reduce(0, +)
-            try rows.withUnsafeBufferPointer { try writer.append($0, rows: n) }
-            y0 += n
-            progress(Double(y0) / Double(plan.height))
+        }
+        try Frame.eyes(frames) { eyes in
+            if let seams { try seams.shares { try draw(eyes, $0) } } else { try draw(eyes, nil) }
         }
         try writer.finish()
         return Result(width: plan.width, height: plan.height, projection: plan.projection,

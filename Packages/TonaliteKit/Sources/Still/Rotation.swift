@@ -31,8 +31,15 @@ public struct Rotation: Equatable, Sendable, Codable {
         return Rotation(out)
     }
 
+    @inlinable
     public func apply(_ v: (Double, Double, Double)) -> (Double, Double, Double) {
         (m[0] * v.0 + m[1] * v.1 + m[2] * v.2, m[3] * v.0 + m[4] * v.1 + m[5] * v.2, m[6] * v.0 + m[7] * v.1 + m[8] * v.2)
+    }
+
+    /// The other way: `transposed.apply`, without a rotation made for it (a merge asks for every pixel).
+    @inlinable
+    public func back(_ v: (Double, Double, Double)) -> (Double, Double, Double) {
+        (m[0] * v.0 + m[3] * v.1 + m[6] * v.2, m[1] * v.0 + m[4] * v.1 + m[7] * v.2, m[2] * v.0 + m[5] * v.1 + m[8] * v.2)
     }
 
     public var transposed: Rotation { Rotation([m[0], m[3], m[6], m[1], m[4], m[7], m[2], m[5], m[8]]) }

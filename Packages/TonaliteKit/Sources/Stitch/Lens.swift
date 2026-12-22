@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
-// What a frame's picture is besides a pinhole's (docs/PANORAMA.md, "The lens"): the lens's distortion, and what is
-// left after it where the camera moved between frames. The sensor's frames come as the lens drew them: the phone
+// What a frame's picture is besides a pinhole's turned about its lens (docs/PANORAMA.md, "The lens", "Where the camera
+// stood"): the lens's distortion, where the camera stood when it moved between frames, and what is left after both.
+// The sensor's frames come as the lens drew them: the phone
 // straightens only the pictures it develops itself, and the frame's intrinsics say the focal length and the middle
 // alone. So the merge finds the distortion from the frames, as it finds their rotations (Adjust.swift). Plain Swift,
 // tested on Linux.
@@ -70,6 +71,81 @@ public struct Distortion: Sendable, Equatable {
     }
 }
 
+/// What the frames look at, as far as the camera's own move between them goes (docs/PANORAMA.md, "Where the camera
+/// stood"). A phone turned at arm's length does not turn about its lens: it moves a hand's width between frames, and
+/// what is two metres away then sits degrees from where a turn alone would put it. The frames cannot say how far
+/// each thing is, but they say well how far the camera moved against one smooth surface through the things: its
+/// nearness (one over its distance) in a direction is a constant plus the direction's share along a line. Nothing
+/// along the line, a sphere around the camera (a room); nothing constant, a flat wall; anything between. Distances
+/// are in the surface's own unit: the pictures give the camera's move as a share of how far the things are, never
+/// either in metres. The same idea as the plane of a "plane plus parallax" mosaic (Irani and Anandan, "A unified
+/// approach to moving object detection in 2D and 3D scenes", PAMI 1998; Szeliski, "Image alignment and stitching:
+/// a tutorial", 2006, on a camera that moves over a flat scene), widened so that a whole turn has a surface too.
+public struct Surface: Sendable, Equatable {
+    /// The constant: a sphere's share.
+    public var round: Double
+    /// The line: a flat wall's share, and which way the wall faces.
+    public var x: Double
+    public var y: Double
+    public var z: Double
+
+    public static let sphere = Surface(round: 1, x: 0, y: 0, z: 0)
+
+    public init(round: Double, x: Double, y: Double, z: Double) {
+        (self.round, self.x, self.y, self.z) = (round, x, y, z)
+    }
+
+    /// One over the distance along `d`, times `d`'s length.
+    @inline(__always)
+    public func nearness(_ d: (Double, Double, Double)) -> Double {
+        round * (d.0 * d.0 + d.1 * d.1 + d.2 * d.2).squareRoot() + x * d.0 + y * d.1 + z * d.2
+    }
+
+    /// The point of the surface a camera standing at `c` sees along `r`; nil where it sees none of it.
+    /// X = c + t r with round |X| + line · X = 1: squared, a quadratic in t, whose root that is 1 / nearness(r) for
+    /// a camera at the middle is −2C / (B + √(B² − 4AC)) (the form that stays whole when A is nothing).
+    @inline(__always)
+    public func point(from c: (Double, Double, Double), along r: (Double, Double, Double)) -> (Double, Double, Double)? {
+        let a = 1 - (x * c.0 + y * c.1 + z * c.2), b = x * r.0 + y * r.1 + z * r.2
+        let rr = r.0 * r.0 + r.1 * r.1 + r.2 * r.2, cr = c.0 * r.0 + c.1 * r.1 + c.2 * r.2, cc = c.0 * c.0 + c.1 * c.1 + c.2 * c.2
+        let w = round * round
+        let qa = w * rr - b * b, qb = 2 * (w * cr + a * b), qc = w * cc - a * a
+        let disc = qb * qb - 4 * qa * qc
+        guard disc >= 0 else { return nil }
+        let below = qb + disc.squareRoot()
+        guard below > 1e-12 else { return nil }
+        let t = -2 * qc / below
+        guard t > 0, t.isFinite else { return nil }
+        return (c.0 + t * r.0, c.1 + t * r.1, c.2 + t * r.2)
+    }
+
+    /// The same surface with `round`² + the line's length² = 1, and what the cameras' places are multiplied by to
+    /// keep every picture as it was (a surface twice as near with cameras moved half as far draws the same).
+    func normalised() -> (surface: Surface, places: Double) {
+        let s = (round * round + x * x + y * y + z * z).squareRoot()
+        guard s > 1e-12, s.isFinite else { return (.sphere, 1) }
+        return (Surface(round: round / s, x: x / s, y: y / s, z: z / s), s)
+    }
+}
+
+/// Where the camera stood for a frame, against where it stood for the panorama's middle, in the surface's unit; and
+/// the surface (the same for every frame of a panorama).
+public struct Stand: Sendable, Equatable {
+    public var x: Double
+    public var y: Double
+    public var z: Double
+    public var surface: Surface
+
+    public init(_ centre: (Double, Double, Double), surface: Surface) {
+        (x, y, z) = centre
+        self.surface = surface
+    }
+
+    public var centre: (Double, Double, Double) { (x, y, z) }
+    /// How far the camera stood from the middle, as a share of how far the surface is.
+    public var length: Double { (x * x + y * y + z * z).squareRoot() }
+}
+
 /// What is left between frames after their rotations and the lens: the camera moved a little between them (a phone
 /// turns about a hand, not about its lens), so near things sit elsewhere against far ones. Each frame's picture is
 /// moved smoothly, by a few pixels, to where the frames it overlaps have the same things: a displacement at each point
@@ -104,6 +180,16 @@ public struct Warp: Sendable, Equatable {
     /// The displacement at (x, y).
     @inline(__always)
     public func at(_ x: Double, _ y: Double) -> (Double, Double) {
+        dx.withUnsafeBufferPointer { dx in
+            dy.withUnsafeBufferPointer { dy in
+                Warp.at(x, y, dx: dx.baseAddress!, dy: dy.baseAddress!, width: width, height: height)
+            }
+        }
+    }
+
+    /// The same for a grid held by whoever asks (`Frame.Eye`): its displacements at `dx` and `dy`.
+    @inline(__always)
+    static func at(_ x: Double, _ y: Double, dx: UnsafePointer<Float>, dy: UnsafePointer<Float>, width: Double, height: Double) -> (Double, Double) {
         let (u0, v0, fu, fv) = Warp.around(x, y, width: width, height: height)
         let i = v0 * Warp.nodes + u0, j = i + Warp.nodes
         let w00 = (1 - fu) * (1 - fv), w10 = fu * (1 - fv), w01 = (1 - fu) * fv, w11 = fu * fv

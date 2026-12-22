@@ -156,3 +156,43 @@ private func worldLuminance(_ d: (Double, Double, Double)) -> Double {
     let plan = Plan.covering(frames, projection: projection, middle: middle, focal: k.focal)
     #expect(plan.width < 400 && plan.height < 400, "\(plan.width) × \(plan.height) for two frames of 320 × 240")
 }
+
+@Test func aPictureFromStraightAboveHasItsFramesRows() {
+    // A table from above: two frames a little apart along their long side, their rows at any heading; the mean
+    // direction leans a hair off straight down, one way or another. The picture's rows are the frames', and it is
+    // no larger than what they saw.
+    let k = Intrinsics(fieldOfView: 60, width: 320, height: 240)
+    let blank = Picture(width: 320, height: 240, rgb: [UInt16](repeating: 100, count: 320 * 240 * 3))
+    for heading in [0.3, 1.2, 2.9, 4.4] {
+        for lean in [0.0, 1.0, 2.5, 4.0] {
+            let down = Rotation.camera(yaw: heading, pitch: -90 * deg)
+            let frames = [-0.1, 0.1].enumerated().map { i, along in
+                Frame(name: "\(i)", lens: "main", picture: blank,
+                      rotation: Rotation.turn((0.004 * cos(lean), 0.004 * sin(lean) + along, 0)) * down, camera: k)
+            }
+            let (projection, middle) = Merge.panoramaShape(frames)
+            #expect(projection == .flat)
+            // The picture's rows along the frames' rows or their columns.
+            let rows = abs((0..<3).reduce(0.0) { $0 + middle.m[$1] * down.m[$1] })
+            #expect(rows > 0.999 || rows < 0.02, "the picture's rows are at \(acos(min(1, rows)) / deg)° to the frames' (heading \(heading), lean \(lean))")
+            // 56 px longer than a frame, and as much wider as a frame leant a tenth of a radian is drawn.
+            let plan = Plan.covering(frames, projection: projection, middle: middle, focal: k.focal)
+            #expect(min(plan.width, plan.height) < 270 && max(plan.width, plan.height) < 400,
+                    "\(plan.width) × \(plan.height) for two frames of 320 × 240, 56 px apart")
+        }
+    }
+    // Steeply down and not straight down, the phone upright in the hand (its sensor's rows up and down): the picture
+    // stands as the level one would, by the quarter turn of the frames' rows nearest it.
+    let held = [-0.08, 0.08].enumerated().map { i, yaw in
+        Frame(name: "\(i)", lens: "main", picture: blank, rotation: .camera(yaw: 0.5 + yaw, pitch: -72 * deg, roll: 93 * deg), camera: k)
+    }
+    let (_, middle) = Merge.panoramaShape(held)
+    let level = Rotation.camera(yaw: 0.5, pitch: -72 * deg)
+    #expect((middle * level.transposed).angle < 8 * deg, "the picture stands \((middle * level.transposed).angle / deg)° from the level one")
+    // At the horizon the picture is level, whatever the frames' rows.
+    let tilted = [-0.2, 0.2].enumerated().map { i, yaw in
+        Frame(name: "\(i)", lens: "main", picture: blank, rotation: .camera(yaw: yaw, pitch: 0.1, roll: 4 * deg), camera: k)
+    }
+    let (_, flat) = Merge.panoramaShape(tilted)
+    #expect(abs(flat.m[2]) < 1e-9, "the picture's rows are not level")
+}

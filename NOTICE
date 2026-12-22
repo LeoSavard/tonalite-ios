@@ -151,7 +151,11 @@ Published methods implemented from their papers (no code copied):
   Journal of the Society for Industrial and Applied Mathematics 11(2), 1963; J. Zaragoza, T.-J. Chin, M. S. Brown,
   D. Suter, "As-Projective-As-Possible Image Stitching with Moving DLT", CVPR 2013, and F. Zhang, F. Liu,
   "Parallax-tolerant Image Stitching", CVPR 2014 (a frame warped a little where one point of view does not explain
-  it: the idea; the warp here is a membrane over a grid).
+  it: the idea; the warp here is a membrane over a grid); B. D. Lucas, T. Kanade, "An Iterative Image Registration
+  Technique with an Application to Stereo Vision", IJCAI 1981, with Shi and Tomasi above (a patch's gradients say
+  how surely its place is known each way: a corner both ways, an edge across itself); M. Irani, P. Anandan, "A
+  Unified Approach to Moving Object Detection in 2D and 3D Scenes", IEEE PAMI 20(6), 1998 (a plane plus parallax:
+  where the camera stood for each frame, before one surface).
 - Cubic resampling (a merge's render, Stitch/Picture.swift): E. Catmull, R. Rom, "A Class of Local Interpolating
   Splines", Computer Aided Geometric Design, 1974; R. G. Keys, "Cubic Convolution Interpolation for Digital Image
   Processing", IEEE Transactions on Acoustics, Speech, and Signal Processing 29(6), 1981.

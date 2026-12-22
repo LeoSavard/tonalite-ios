@@ -279,7 +279,10 @@ and `Merge.shot(folder)`.
    tried with all three axes together (a turn about the line of sight and a tilt trade off where the overlap is to
    one side; one axis at a time stalls there), the cube halved when its middle is best. A frame whose best match
    correlates under 0.5 (a plain wall, the dark) stays where the motion or the calibration said. Both frames are compared at
-   pixels of the same size: a sharp level against a blurred one leans (0.2° on the tests).
+   pixels of the same size: a sharp level against a blurred one leans (0.2° on the tests). A panorama taken here is
+   searched over ±0.5° and no more (`Merge.panoramaRange`): the phone's motion is right between neighbours to a small
+   part of that, and a wider search has more places to be wrong in than right ("On real captures", below). What the
+   motion leaves, the matches find: they look much farther on their own.
 3. **Matches**, **the lens** and **adjusting them together** (`Match.swift`, `Lens.swift`, `Adjust.swift`): below.
 4. **Exposure** (`Photometric.swift`): each frame a gain, each lens its corners' fall-off (log: a r² + b r⁴, r from
    the middle to the half diagonal), fitted together by least squares on the logs of the luminance two frames see at
@@ -302,6 +305,17 @@ and `Merge.shot(folder)`.
    ring), divided by its gain and fall-off, weighed by its distance from its own edges, squared, so that seams fade,
    and by its priority (a shot's finer lens counts more, as the square of its focal length). Where the panorama's
    pixels are half the frames' size or less (the 150 million reached), the frames are first reduced by whole pixels.
+   The picture's rows are level, so the horizon is; but a flat picture of a view more than 60° down or up has no
+   horizon in it and no heading worth the name (straight down, the mean direction's yaw turns with the slightest
+   lean, and the picture with it, askew to its frames): its rows are the frames' own, by the quarter turn nearest
+   the level picture (`Merge.panoramaShape`). A frame's outermost 2 pixels are not drawn (`Frame.edge`): the
+   demosaic has no neighbours there.
+
+   The loop over the picture's pixels reads each frame as plain numbers held for the loop (`Frame.eyes`,
+   `Picture.view`, `Photometric.curves`, `Seams.shares`), never the frames themselves: read as Swift values, every
+   pixel took and gave back a count on each frame's arrays and looked its lens up by name in a dictionary, and that
+   was nearly all of the drawing (two 12-megapixel frames: 10.6 s of drawing, then 0.2 s; `LoopTests` holds the two
+   ways to the same numbers).
 6. **The merged DNG** (`Still/LinearDNG.swift`): written band by band as the picture is made, too large to hold.
    Linear Rec. 2020 (LinearRaw, the colour matrix Rec. 2020's, AsShotNeutral 1 1 1) as Tonalité writes its own
    linear DNGs (tonality-editor, `crates/raw/src/dng_write.rs`): 16-bit floats in 256² tiles, Deflate with the
@@ -337,12 +351,37 @@ pixels, turned as the shot was. Written as `<shot>-merged.dng` beside the frames
 
 `Stitch/Match.swift`. The alignment brings whole frames together to a fraction of a pixel on average; what the
 frames, their lens and their warps are then fitted to is the same things found in both, each to a fraction of a
-pixel. In each pair of frames that overlap: corners of one (Shi and Tomasi's measure, the strongest of each cell of
-a grid so they spread over the overlap), each looked for in the other near where the rotations say it is, by the
-normalised correlation of a small patch **drawn as the other frame would see it** (turned, scaled and bent by the
-lens as the two frames differ), on small pictures first (pixels four times those of the frames' matching level,
-then that level's) and the full picture last when it is finer, the place there refined twice by a parabola through
-the correlations around the best. A match needs a correlation of 0.8.
+pixel. In each pair of frames that overlap, **places** of one: in each cell of a grid (24 along the long side), a
+corner where the cell has one (Shi and Tomasi's measure), else the strongest **edge** of the cell, and nothing
+where nothing changes. A room has more edges than corners (a shelf, a door frame, the rim of a round thing), and an
+edge that breaks at a seam is what the eye finds first; with corners alone such frames had nothing to hold them.
+
+Each place is looked for in the other frame near where the rotations say it is, by the normalised correlation of a
+small patch **drawn as the other frame would see it** (turned, scaled and bent by the lens as the two frames
+differ), on small pictures first (pixels four times those of the frames' matching level, which only say where to
+look), then that level's, and the full picture last when it is finer; the place refined twice by a parabola through
+the correlations around the best, along the patch's own two directions. A match needs a correlation of 0.8.
+
+**How surely** a match is known comes from its own patch: near its top the correlation falls by half of δᵀ M δ for
+a shift δ, M the spread of the patch's gradients about their mean, less what the patch's own values explain of it,
+over the patch's variance (the structure tensor of Lucas and Kanade's and Shi and Tomasi's trackers, taken for a
+correlation, which sees neither a patch made brighter everywhere nor one lit more: a plain ramp of shading says
+nothing of where it is). So a shift is known to about √((2 (1 − ρ) + 0.02) / m) pixels along each of M's own
+directions, ρ the correlation at the top and m M's size that way: a corner both ways, an edge across itself alone
+(along itself the best place is anywhere, and where it fell says nothing), a soft shadow to a few pixels of a small
+picture. Each match carries that (`Match.axis`, `Match.sure`) and the size of the pixels it was found on; a way
+known to no better than 3 pixels of its picture does not count; a place the full picture says nothing sure of (a
+frame the hand shook) keeps what the smaller picture found, known that much less surely.
+
+**Looking far.** The first look reaches 16 pixels of the matching level each way (64 of a telephoto frame). Frames
+come in farther than that from where they are: a gyroscope's drift, and above all the phone's own move between
+frames before something near, which no rotation says (the owner's indoor capture: frames the adjustment then turned
+4°). So where the frames have pictures small enough (a phone's do), each place is also looked for four times as
+far, on pictures four times smaller again, and followed down from there. Found both near and far, it is where its
+**surroundings are more alike** on the small pictures, the nearer unless the farther's clearly are (0.05 of
+correlation): a patch of the full picture finds something like itself near anywhere, and of a made-up frame 40
+pixels from where it was said, three matches in ten were of the wrong thing nearby while the far look was only
+tried where nothing was found near; three in a hundred so.
 
 ### The lens
 
@@ -356,10 +395,12 @@ between, for what is left when one point of view cannot explain the frames (the 
 ### Adjusting them together
 
 `Stitch/Adjust.swift`. Every frame's rotation (the root's held), each lens's focal length (as a log), k1 and k2,
-fitted to all the matches at once: a match's two points, each sent through its frame to a direction and through the
-other frame back to a pixel, should fall on each other. Levenberg and Marquardt's steps on Huber's loss (a match
-more than 2 pixels off counts less and less), the Jacobian by differences, the normal equations by Cholesky. Held by
-what is known besides:
+fitted to all the matches at once: a match's point, sent through its frame to a direction and through the other
+frame back to a pixel, should fall on the other's. How far it falls counts **each way by how surely the match is
+known that way** (`Match.weighed`): in pixels for a corner known to a pixel, less for one found on a small picture,
+across itself alone for an edge. Levenberg and Marquardt's steps on Huber's loss (a match more than 2 such pixels
+off counts less and less), the Jacobian by differences, the normal equations by Cholesky. Held by what is known
+besides:
 
 - each frame near where it came in looking (1°);
 - two frames taken one after the other near the turn **the phone's motion** measured between them (0.3°): a
@@ -369,16 +410,35 @@ what is known besides:
   k1 and k2 near none (0.3, 0.15).
 
 Matches more than max(4 pixels, 4 times the median) off after a first fit are left out (things that moved, a wrong
-match) and the fit made again; when the lens found moves a frame's corner by more than 1.5 pixels, the matches are
-looked for again with it and the fit made a third time. Then the warps: half of what each match is still off by, to
+match) and the fit made again; when the lens found moves a frame's corner by more than 1.5 pixels, or the frames
+came in more than 8 pixels from where they are (things were looked for at the end of the matcher's reach, drawn as
+a frame turned otherwise would see them), the matches are looked for again from where the frames now are and the
+fit made a third time. Then the warps: half of what each match is still off by, to
 each of its two frames, spread over the frame's grid by a membrane (each node held to its neighbours and a little to
-nothing, the matches' pull re-weighted the same robust way), at most 1.5 % of the frame's short side. The merge's
+nothing, the matches' pull re-weighted the same robust way), at most 1.5 % of the frame's short side. An edge pulls
+its frames across itself and no way else (the grid's two displacements are solved together for that). The merge's
 notes say all of it: "adjusted on 768 of 769 matches in 15 pairs: 1.39 px apart, then 0.06; main focal × 1.0109,
-distortion -0.1484, 0.0238".
+distortion -0.1484, 0.0238". The pixels it states are the median of the matches known both ways on the finest
+pictures any was found on.
+
+**Where the camera stood.** A phone turns about a hand, not about its lens, and a turn alone cannot say what a
+camera that moved saw of something near. When the phone's motion says how the frames were turned and a turn alone
+still leaves them apart (their median weighed distance over 1), each frame is also given a place the camera stood,
+before **one surface** for the whole panorama (`Surface`, `Stand` in `Lens.swift`): its nearness (one over its
+distance) in a direction a constant plus the direction's share along a line, so a sphere around the camera (a
+room), a flat wall, or anything between; all in the surface's own unit, since pictures give a move as a share of
+how far things are and never in metres. The plane of a "plane plus parallax" mosaic (Irani and Anandan 1998;
+Szeliski 2006), widened so a whole turn has a surface too. The frames go back to where the motion said they
+looked and stand where the alignment showed them looking from. A model with more to move always brings the
+matches it was fitted to closer, so it is fitted to three matches in four and **kept only if it brings the
+fourth, which it never saw, within 0.7** of where the turn alone left them; and tried only where every frame's
+own matches say where it stood (60 things: two for a corner, one for an edge), since a frame of plain wall stands
+wherever its neighbours leave it. The notes say what was tried and what was kept. The distance it states is the
+model's, not a measure of the hand: before a far landscape the same terms take up what else a turn does not say.
 
 ### Checked, and not (2026-12-22)
 
-On Linux (`dev/test`, the tests of Still, Stitch and MultiFrame: 93, all passing), against a made-up world whose
+On Linux (`dev/test`, the tests of Still, Stitch and MultiFrame: 101, all passing), against a made-up world whose
 truth is known (`Still/TestWorld.swift`, which now draws through a lens, from a camera that moved, with things at
 their distances):
 
@@ -388,8 +448,24 @@ their distances):
 - **A frame with nothing in it** (black) stays where the motion put it against its neighbours.
 - **A camera that moved as it turned** (25 cm about a pivot, a floor 1.2 m away): 1.28 pixels apart, 0.55 adjusted,
   0.25 with the warps.
-- **A package with its bursts kept** (three directions of six frames) merges them itself: a third less noise than
-  from single frames (0.036 against 0.058 of white in a plain place), the notes saying "5.2 frames' light each".
+- **A package with its bursts kept** (three directions of six frames) merges them itself, the notes saying "5.2
+  frames' light each": 0.46 of single frames' noise (1/√5.2 is 0.44). Measured in the merge itself, each pixel
+  against its neighbours two to each side, less the same from a merge with no noise. (Measured against the made-up
+  world until the real captures: a merge a row larger than another is a pixel off the world somewhere, and that was
+  most of what the test saw: it said a third less noise where there was more than half less.)
+- **An edge** alone between two frames (a wall of two tones) is matched across itself to a quarter of a pixel and
+  said to be known no way else; adjusted on it, the frames meet across it (0.03 pixels) and are moved along it no
+  farther than the motion allows. A warp follows edges across themselves and stays where it is along them.
+- **A frame 40 pixels from where it was said to look** (1280 × 960) is matched all the same: 229 matches of the
+  272 found from where it truly is, six of them wrong.
+- **A camera that moved along a near wall** (six frames, 15 cm a column and 10 cm a row before a wall 2 m away):
+  a turn alone leaves the matches 0.77 pixels apart and bends the lens to do it (focal × 1.066); with where the
+  camera stood, 0.02, the matches kept aside 1.32 then 0.07, the wall found flat. The same moves before a wall
+  200 m away: no surface is looked for.
+- **A view from straight above**: the picture has its frames' rows whatever the heading and the lean, and is no
+  larger than what they saw; steeply down in an upright hand, it stands as the level picture would.
+- **The loop's plain views** of a frame (lens, warp, where the camera stood) and of the exposures say what the
+  frames and the fit say, to the last bit.
 - **Memory**: a merge over its budget of pixels gives the same picture from frames kept in mapped files.
 - **The guide**: every direction of the sphere in a frame for the three lenses' shapes, under 1 % of them at a
   frame's very edge; the survey's plan for a bright room, a night and a clipped survey; the package's record and
@@ -412,6 +488,54 @@ first build may well stop on them. No frame of a real sensor has gone through th
 the noise measured from a real burst, the motion's and the frames' clocks agreeing to a few milliseconds, the
 rolling shutter over a frame's rows, how far the lens's focus moves its focal length and the time a direction takes
 to merge on the phone are all still to be measured there.
+
+### On real captures (2026-12-22)
+
+The owner's seven panoramas taken with the app's first panorama code on an iPhone 17 Pro (version 1 packages: one
+frame a direction, no bursts, no motion file; 4224 × 3024, 12 bits): three of two frames straight down in the dark,
+and three with the telephoto lens (a focal length of about 12 200 pixels) of 10, 17 and 44 frames; one a copy.
+Merged on Linux by a small command-line harness kept outside the repository (24 cores), each result developed by
+the server's `tonality-dev linear-dng` and looked at; and measured by something that is not the merge's own matcher
+(patches of each frame looked for in each frame it overlaps, from where the merge put them: how many places are
+found within about 7 pixels, and how far those are). The captures stay with the owner: nothing of them is in the
+repository.
+
+What they showed, none of which the made-up world had:
+
+- **The 17 frames, indoors, something near before plain walls, a large round thing behind it**: merged broken
+  (frames misplaced by hundreds of pixels). Two causes. The alignment's search over ±5° turned frames 4° to 9° to
+  a better score: a plain wall or the arc of a round rim correlates well in many places. And with corners alone the
+  adjustment had 95 matches for 17 frames, 76 of them kept. Now ±0.5°, edges matched as well as corners, each match
+  weighed by how surely it is known, and looked for far: 1163 matches, 960 kept, and a whole picture. The measure
+  finds 927 places in agreement where it found 582 (their median the same 3.6 pixels: it only finds what is within
+  its reach).
+- **The 44 frames, a landscape under a sky**: fine before, finer now. Where the camera stood is kept (the matches
+  kept aside 1.74, then 0.89): 0.60 pixels left between matches (1.00), the measured places a median 0.87 pixels
+  apart (1.17) before the warps and 0.79 (0.91) after, the largest warp 3.5 pixels (11.2).
+- **The 10 frames, outdoors**: as before to the eye and the measure (a median 2.24 pixels apart, 2.27 before), on
+  1180 matches of 1264 where it had 313 of 350.
+- **Straight down**: the pictures came out 27 % to 89 % unseen, the frames askew in them (one laid out as a
+  cylinder): the mean direction's heading is anyone's guess at the pole. Now the frames' own rows: 0.5 % unseen.
+- **Time**: drawing was most of it, and nearly all of that was Swift's counting of who holds each frame's arrays
+  ("The picture"). The 10 frames: 55 s, now 25 s (17 s of it developing the frames); the 44: 206 s, now 131 s (73 s
+  developing, 37 s adjusting, 5 s drawing and writing). On a phone the develop is the GPU's.
+- **The burst test** measured the wrong thing ("Checked", above).
+
+What they still show:
+
+- **Something near, a camera that moved.** In the 17 frames a table a forearm from the lens steps by about 90
+  pixels where two frames meet, and its cloth is sharp on one side of the seam and soft on the other: no one
+  point of view, and no one surface, has both the table and the wall. The frames were taken by the earlier
+  capture, turning about the wrist; the adjustment turned them up to 4° from where the motion said to take the
+  move up. Where the camera stood was tried there and not kept (the matches kept aside 2.86, then 2.16: not the
+  0.7 asked).
+- **A pair of frames with nothing between them** but a plain wall and one curved edge is held by a handful of
+  matches (eight found, one to three kept after the fit): where they meet, a rim came out whole or doubled by 60
+  pixels as other things in the matcher changed. The seams make it worse: their cost is the frames' difference in
+  luminance, a pale rim against a pale wall has little, and the cut ran along the rim between its two places
+  where it should have crossed it once.
+- Not seen yet: any package of the new capture (bursts, the motion file, the survey's held exposure and focus), so
+  nothing of the burst merge on a real sensor, nor of the temporal noise reduction.
 
 ### On the Mac (2026-12-13)
 
@@ -610,8 +734,10 @@ steps at the seam (in the middle crop, lower right).
 ## Limits
 
 - **Not run on a phone** ("Checked, and not"): the capture's code has only been parsed.
-- **Parallax**: frames are merged as if taken from one point, and what that leaves is taken up by each frame's warp
-  (at most 1.5 % of its short side) and then by the seams. Things much nearer than the rest still double or step
+- **Parallax**: frames are merged as if taken from one point, or from places before one surface when a turn alone
+  leaves them apart ("Where the camera stood"), and what that leaves is taken up by each frame's warp
+  (at most 1.5 % of its short side) and then by the seams. Things at several distances have no one surface ("On
+  real captures"). Things much nearer than the rest still double or step
   where frames meet: turn the phone about its lens, not the wrist. For three cameras the lenses are a centimetre or
   two apart: things nearer than a few metres step at the seams. The depth could place them; later.
 - **No depth in the survey**: ARKit cannot run with the capture ("What the research says"), so the plan knows how
@@ -638,5 +764,9 @@ steps at the seam (in the middle crop, lower right).
 - The server's merge of the same package (tonality-editor, `crates/merge`), and Send to server for a panorama's
   folder.
 - A survey with ARKit's depth before the camera opens, for the parallax.
-- The seams' costs on gradients as well as luminance, and a multi-band blend across them.
+- The seams' costs on gradients as well as luminance (a cut should cross an edge the frames disagree on, not run
+  along it: "On real captures"), and a multi-band blend across them.
+- A real package of the new capture through the merge: the burst merge and the survey's held exposure on a sensor.
+- Depth for a scene at several distances: where the camera stood before one surface is as far as the pictures
+  alone go.
 - Depth for parallax on three-camera shots.

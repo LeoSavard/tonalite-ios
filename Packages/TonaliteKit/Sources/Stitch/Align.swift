@@ -26,6 +26,13 @@ public struct Frame: Sendable {
     /// The lens's distortion and what is left after it (Lens.swift): none until `Adjust` finds them.
     public var distortion = Distortion.none
     public var warp: Warp?
+    /// Where the camera stood for this frame, if `Adjust` found that it moved between frames (Lens.swift): nil, where
+    /// it stood for the others.
+    public var stand: Stand?
+
+    /// A frame's outermost pixels are left out of every merge: the develop has no neighbours to make their colours
+    /// from, and they come out fringed (a thin yellow line along the frames' edges of a real panorama, 2026-12-22).
+    public static let edge = 2.0
 
     public init(name: String, lens: String, picture: Picture, rotation: Rotation, camera: Intrinsics) {
         (self.name, self.lens, self.picture, self.rotation, self.camera) = (name, lens, picture, rotation, camera)
@@ -56,19 +63,83 @@ public struct Frame: Sendable {
     /// The pixel a world direction falls on, in the full picture; nil behind the camera or beyond what its lens draws.
     @inline(__always)
     func project(_ d: (Double, Double, Double), rotation r: Rotation? = nil) -> (Double, Double)? {
-        let v = (r ?? rotation).apply(d)
-        guard v.2 > 1e-6 else { return nil }
-        var x = v.0 / v.2, y = v.1 / v.2
-        if !distortion.isNone {
-            guard let drawn = distortion.distort(x, y) else { return nil }
-            (x, y) = drawn
-        }
-        var p = (camera.focal * x + camera.cx - 0.5, camera.focal * y + camera.cy - 0.5)
+        guard let from = Frame.seen(d, from: stand) else { return nil }
+        // The frame's own rotation read where it is: a copy of it is a count kept on its array, for every pixel.
+        let v: (Double, Double, Double)
+        if let r { v = r.apply(from) } else { v = rotation.apply(from) }
+        guard var p = Frame.drawn(v, camera: camera, lens: distortion) else { return nil }
         if let warp {
             let w = warp.at(p.0, p.1)
             p = (p.0 - w.0, p.1 - w.1)
         }
         return p
+    }
+
+    /// A world direction as a camera that stood at `stand` sees the surface's point along it: (d / nearness − centre),
+    /// times the nearness; `d` itself for a camera that stood where the others did. Nil where the surface has no point.
+    @inline(__always)
+    static func seen(_ d: (Double, Double, Double), from stand: Stand?) -> (Double, Double, Double)? {
+        guard let stand else { return d }
+        let k = stand.surface.nearness(d)
+        guard k > 1e-9 else { return nil }
+        return (d.0 - k * stand.x, d.1 - k * stand.y, d.2 - k * stand.z)
+    }
+
+    /// The pixel a direction in the camera's own axes is drawn at, before the frame's warp; nil behind the camera or
+    /// beyond what its lens draws.
+    @inline(__always)
+    static func drawn(_ v: (Double, Double, Double), camera: Intrinsics, lens: Distortion) -> (Double, Double)? {
+        guard v.2 > 1e-6 else { return nil }
+        var x = v.0 / v.2, y = v.1 / v.2
+        if !lens.isNone {
+            guard let drawn = lens.distort(x, y) else { return nil }
+            (x, y) = drawn
+        }
+        return (camera.focal * x + camera.cx - 0.5, camera.focal * y + camera.cy - 0.5)
+    }
+
+    /// A frame as a loop over a merge's pixels reads it: plain numbers and where its arrays are, with nothing that is
+    /// counted. A frame holds its rotation, its picture and its warp through references, and a loop that reads them
+    /// for every pixel from every thread at once spends most of its time keeping count of who holds them (a merge
+    /// of 100 megapixels was drawn in a quarter of the time without, 2026-12-22). Good inside `Frame.eyes` alone.
+    struct Eye {
+        let turn: Adjust.M3
+        let camera: Intrinsics
+        let lens: Distortion
+        let stand: Stand?
+        let warp: (dx: UnsafePointer<Float>, dy: UnsafePointer<Float>, width: Double, height: Double)?
+        let pixels: Picture.Pixels
+        let priority: Float
+
+        /// `Frame.project`.
+        @inline(__always)
+        func project(_ d: (Double, Double, Double)) -> (Double, Double)? {
+            guard let from = Frame.seen(d, from: stand), var p = Frame.drawn(turn.apply(from), camera: camera, lens: lens) else { return nil }
+            if let warp {
+                let w = Warp.at(p.0, p.1, dx: warp.dx, dy: warp.dy, width: warp.width, height: warp.height)
+                p = (p.0 - w.0, p.1 - w.1)
+            }
+            return p
+        }
+    }
+
+    /// `frames` as a loop reads them, for as long as `body` runs.
+    static func eyes<R>(_ frames: [Frame], _ body: (UnsafeBufferPointer<Eye>) throws -> R) rethrows -> R {
+        // Every warp's grid in one array: the eyes point into it.
+        let nodes = Warp.nodes * Warp.nodes
+        var grids = [Float](repeating: 0, count: frames.count * nodes * 2)
+        for (i, f) in frames.enumerated() {
+            guard let w = f.warp else { continue }
+            for k in 0..<nodes { (grids[i * nodes * 2 + k], grids[i * nodes * 2 + nodes + k]) = (w.dx[k], w.dy[k]) }
+        }
+        return try grids.withUnsafeBufferPointer { grids in
+            let eyes = frames.enumerated().map { i, f in
+                Eye(turn: Adjust.M3(f.rotation), camera: f.camera, lens: f.distortion, stand: f.stand,
+                    warp: f.warp.map { (grids.baseAddress! + i * nodes * 2, grids.baseAddress! + i * nodes * 2 + nodes, $0.width, $0.height) },
+                    pixels: f.picture.view, priority: f.priority)
+            }
+            return try eyes.withUnsafeBufferPointer(body)
+        }
     }
 
     /// The world direction of a pixel of the full picture.
@@ -83,7 +154,17 @@ public struct Frame: Sendable {
         }
         var xn = (px + 0.5 - camera.cx) / camera.focal, yn = (py + 0.5 - camera.cy) / camera.focal
         if !distortion.isNone { (xn, yn) = distortion.undistort(xn, yn) }
-        return rotation.transposed.apply((xn, yn, 1))
+        let ray = rotation.back((xn, yn, 1))
+        // From where the camera stood, the surface's point along the ray: its direction from the panorama's middle.
+        if let stand, let point = stand.surface.point(from: stand.centre, along: ray) { return point }
+        return ray
+    }
+
+    /// The direction the frame's middle looks, of length one (with the camera where it stood).
+    var forward: (Double, Double, Double) {
+        let d = direction(Double(picture.width) / 2 - 0.5, Double(picture.height) / 2 - 0.5)
+        let n = (d.0 * d.0 + d.1 * d.1 + d.2 * d.2).squareRoot()
+        return n > 0 ? (d.0 / n, d.1 / n, d.2 / n) : rotation.forward
     }
 
     /// Radians a pixel spans at the middle.

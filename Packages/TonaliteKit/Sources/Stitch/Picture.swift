@@ -131,23 +131,66 @@ public struct Picture: Sendable {
     /// Rec. 2020's luminance.
     static let luma: (Float, Float, Float) = (0.2627, 0.6780, 0.0593)
 
+    /// The picture as a loop over a merge's pixels reads it: where its values are and its size, and nothing that is
+    /// counted (a `Picture` holds its values through a reference, and a loop that reads one from every thread at once
+    /// spends its time keeping count of who holds it). Good for as long as the picture it came from is held.
+    public struct Pixels: @unchecked Sendable {
+        let base: UnsafePointer<UInt16>
+        public let width: Int
+        public let height: Int
+
+        /// Bilinear, at (x, y) in pixels (0 the first pixel's centre); nil outside.
+        @inline(__always)
+        public func sample(_ x: Double, _ y: Double) -> (Float, Float, Float)? {
+            guard x >= 0, y >= 0, x <= Double(width - 1), y <= Double(height - 1) else { return nil }
+            let x0 = min(Int(x), width - 2), y0 = min(Int(y), height - 2)
+            let fx = Float(x - Double(x0)), fy = Float(y - Double(y0))
+            let p = base
+            let i = (y0 * width + x0) * 3, j = i + width * 3
+            @inline(__always) func c(_ k: Int) -> Float {
+                let a = Picture.value(p[i + k]), b = Picture.value(p[i + 3 + k])
+                let c = Picture.value(p[j + k]), d = Picture.value(p[j + 3 + k])
+                let upper: Float = a + (b - a) * fx
+                let lower: Float = c + (d - c) * fx
+                return upper + (lower - upper) * fy
+            }
+            return (c(0), c(1), c(2))
+        }
+
+        /// Bicubic (Catmull-Rom's, through the pixels' own values), at (x, y) in pixels; nil outside. Bilinear
+        /// softens a picture by how far a place is from a pixel's middle, and its noise with it: fine texture comes
+        /// and goes across a merge. A cubic rings beside a hard edge (a lamp against the dark): each value is held
+        /// between the least and the most of the four pixels around the place, where a ring would pass them. Along
+        /// the picture's own edge, where the cubic has no neighbours, bilinear.
+        @inline(__always)
+        public func sampleCubic(_ x: Double, _ y: Double) -> (Float, Float, Float)? {
+            guard x >= 1, y >= 1, x < Double(width - 2), y < Double(height - 2) else { return sample(x, y) }
+            let x0 = Int(x), y0 = Int(y)
+            let wx = Picture.cubic(Float(x - Double(x0))), wy = Picture.cubic(Float(y - Double(y0)))
+            let p = base
+            let row = width * 3
+            let at = ((y0 - 1) * width + x0 - 1) * 3
+            @inline(__always) func c(_ k: Int) -> Float {
+                var sum: Float = 0
+                var lo = Float.infinity, hi = -Float.infinity
+                for v in 0..<4 {
+                    let i = at + v * row + k
+                    let a = Picture.value(p[i]), b = Picture.value(p[i + 3]), c = Picture.value(p[i + 6]), d = Picture.value(p[i + 9])
+                    let across: Float = a * wx.0 + b * wx.1 + c * wx.2 + d * wx.3
+                    sum += across * (v == 0 ? wy.0 : v == 1 ? wy.1 : v == 2 ? wy.2 : wy.3)
+                    if v == 1 || v == 2 { lo = min(lo, min(b, c)); hi = max(hi, max(b, c)) }
+                }
+                return min(hi, max(lo, sum))
+            }
+            return (c(0), c(1), c(2))
+        }
+    }
+
+    public var view: Pixels { Pixels(base: UnsafePointer(store.base), width: width, height: height) }
+
     /// Bilinear, at (x, y) in pixels (0 the first pixel's centre); nil outside.
     @inline(__always)
-    public func sample(_ x: Double, _ y: Double) -> (Float, Float, Float)? {
-        guard x >= 0, y >= 0, x <= Double(width - 1), y <= Double(height - 1) else { return nil }
-        let x0 = min(Int(x), width - 2), y0 = min(Int(y), height - 2)
-        let fx = Float(x - Double(x0)), fy = Float(y - Double(y0))
-        let p = store.base
-        let i = (y0 * width + x0) * 3, j = i + width * 3
-        @inline(__always) func c(_ k: Int) -> Float {
-            let a = Picture.value(p[i + k]), b = Picture.value(p[i + 3 + k])
-            let c = Picture.value(p[j + k]), d = Picture.value(p[j + 3 + k])
-            let upper: Float = a + (b - a) * fx
-            let lower: Float = c + (d - c) * fx
-            return upper + (lower - upper) * fy
-        }
-        return (c(0), c(1), c(2))
-    }
+    public func sample(_ x: Double, _ y: Double) -> (Float, Float, Float)? { view.sample(x, y) }
 
     /// Catmull-Rom's weights for the four values around a place `t` of the way from the second to the third.
     @inline(__always)
@@ -156,33 +199,9 @@ public struct Picture: Sendable {
         return (-0.5 * t3 + t2 - 0.5 * t, 1.5 * t3 - 2.5 * t2 + 1, -1.5 * t3 + 2 * t2 + 0.5 * t, 0.5 * t3 - 0.5 * t2)
     }
 
-    /// Bicubic (Catmull-Rom's, through the pixels' own values), at (x, y) in pixels; nil outside. Bilinear softens a
-    /// picture by how far a place is from a pixel's middle, and its noise with it: fine texture comes and goes across
-    /// a merge. A cubic rings beside a hard edge (a lamp against the dark): each value is held between the least and
-    /// the most of the four pixels around the place, where a ring would pass them. Along the picture's own edge, where
-    /// the cubic has no neighbours, bilinear.
+    /// Bicubic, at (x, y) in pixels; nil outside (`Pixels.sampleCubic`).
     @inline(__always)
-    public func sampleCubic(_ x: Double, _ y: Double) -> (Float, Float, Float)? {
-        guard x >= 1, y >= 1, x < Double(width - 2), y < Double(height - 2) else { return sample(x, y) }
-        let x0 = Int(x), y0 = Int(y)
-        let wx = Picture.cubic(Float(x - Double(x0))), wy = Picture.cubic(Float(y - Double(y0)))
-        let p = store.base
-        let row = width * 3
-        let at = ((y0 - 1) * width + x0 - 1) * 3
-        @inline(__always) func c(_ k: Int) -> Float {
-            var sum: Float = 0
-            var lo = Float.infinity, hi = -Float.infinity
-            for v in 0..<4 {
-                let i = at + v * row + k
-                let a = Picture.value(p[i]), b = Picture.value(p[i + 3]), c = Picture.value(p[i + 6]), d = Picture.value(p[i + 9])
-                let across: Float = a * wx.0 + b * wx.1 + c * wx.2 + d * wx.3
-                sum += across * (v == 0 ? wy.0 : v == 1 ? wy.1 : v == 2 ? wy.2 : wy.3)
-                if v == 1 || v == 2 { lo = min(lo, min(b, c)); hi = max(hi, max(b, c)) }
-            }
-            return min(hi, max(lo, sum))
-        }
-        return (c(0), c(1), c(2))
-    }
+    public func sampleCubic(_ x: Double, _ y: Double) -> (Float, Float, Float)? { view.sampleCubic(x, y) }
 
     /// The picture `factor` times smaller each way: each pixel the mean of `factor` × `factor` of this one's. For a
     /// merge written smaller than its frames (a long lens's panorama past the size a merge may be), where reading one

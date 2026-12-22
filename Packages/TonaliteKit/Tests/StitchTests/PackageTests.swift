@@ -69,48 +69,43 @@ private func package(burst: Int, sigma: Double) throws -> (URL, [Rotation], Intr
     return (dir, truth, k)
 }
 
-/// How far the merge's luminance is from the world's, over its middle: the root of the mean square of their ratio's
-/// log, after the mean (the merge's exposure) is taken out.
-private func noise(_ out: Merge.Outcome, truth: [Rotation], camera k: Intrinsics) throws -> Double {
-    var frames = truth.enumerated().map { i, r in
-        Frame(name: "\(i)", lens: "main", picture: Picture(width: 320, height: 240, rgb: [UInt16](repeating: 0, count: 320 * 240 * 3)),
-              rotation: r, camera: k)
+/// How far the merge's luminance is from the mean of its neighbours two pixels to each side, over its middle: the
+/// median of their logs' difference. The sensor's noise and what the world itself does over two pixels, the same
+/// world in every merge of it. (Measured against the world itself before: a merge a row larger or smaller than
+/// another, as its frames were adjusted, is a pixel off the world somewhere, and that was most of what it measured.)
+private func noise(_ out: Merge.Outcome) throws -> Double {
+    func light(_ x: Int, _ y: Int) throws -> Double? {
+        let rgb = try LinearDNGWriter.pixel(out.url, x: x, y: y).map(Double.init)
+        let v = 0.2627 * rgb[0] + 0.6780 * rgb[1] + 0.0593 * rgb[2]
+        return v > 0 ? log(v) : nil
     }
-    frames[0].priority = 1
-    let (projection, middle) = Merge.panoramaShape(frames)
-    let plan = Plan.covering(frames, projection: projection, middle: middle, focal: k.focal)
-    var logs: [Double] = []
-    for y in stride(from: plan.height / 4, to: plan.height * 3 / 4, by: 3) {
-        for x in stride(from: plan.width / 8, to: plan.width * 7 / 8, by: 3) {
-            // The merge's own picture is a pixel or two another size (its frames were adjusted): by its share of it.
-            let (mx, my) = (x * out.result.width / plan.width, y * out.result.height / plan.height)
-            guard let d = plan.direction(x, y) else { continue }
-            let c = TestWorld.colour(d)
-            let world = 0.2126 * c.0 + 0.7152 * c.1 + 0.0722 * c.2
-            let rgb = try LinearDNGWriter.pixel(out.url, x: mx, y: my).map(Double.init)
-            let seen = 0.2627 * rgb[0] + 0.6780 * rgb[1] + 0.0593 * rgb[2]
-            guard world > 0.2, seen > 0 else { continue }
-            logs.append(log(seen / world))
+    var apart: [Double] = []
+    for y in stride(from: out.result.height / 4, to: out.result.height * 3 / 4, by: 3) {
+        for x in stride(from: out.result.width / 8, to: out.result.width * 7 / 8, by: 3) {
+            guard let here = try light(x, y), let left = try light(x - 2, y), let right = try light(x + 2, y) else { continue }
+            apart.append(abs(here - (left + right) / 2))
         }
     }
-    let mean = logs.reduce(0, +) / Double(logs.count)
-    // The middle half of the differences: lines and edges a pixel off are not the sensor's noise.
-    let sorted = logs.map { abs($0 - mean) }.sorted()
-    return sorted[sorted.count / 2]
+    apart.sort()
+    return apart.isEmpty ? 0 : apart[apart.count / 2]
 }
 
 @Test func aPackageWhoseBurstsWereKeptIsMergedFromThemWithLessNoise() throws {
-    let (single, truth, k) = try package(burst: 1, sigma: 60)
+    let (single, _, _) = try package(burst: 1, sigma: 60)
     let (bursts, _, _) = try package(burst: 6, sigma: 60)
-    defer { for d in [single, bursts] { try? FileManager.default.removeItem(at: d) } }
+    let (clean, _, _) = try package(burst: 1, sigma: 0)
+    defer { for d in [single, bursts, clean] { try? FileManager.default.removeItem(at: d) } }
     let one = try Merge.panorama(single)
     let six = try Merge.panorama(bursts)
     print(six.notes.joined(separator: "\n"))
     #expect(six.notes.contains { $0.contains("3 directions merged from 18 of the sensor's frames") }, "\(six.notes)")
-    let (a, b) = (try noise(one, truth: truth, camera: k), try noise(six, truth: truth, camera: k))
-    // Six frames' light would be 0.41 of one's noise; what is measured also holds what is not noise (a line a
-    // fraction of a pixel off), the same in both.
-    #expect(b < a * 0.7, "noise \(b) from six frames a direction, \(a) from one")
+    // What is measured also holds what is not noise (the world's own texture), the same with no noise at all:
+    // measured so, and taken out as things that add in squares do.
+    let (a, b, still) = (try noise(one), try noise(six), try noise(try Merge.panorama(clean)))
+    let (alone, together) = (max(0, a * a - still * still).squareRoot(), max(0, b * b - still * still).squareRoot())
+    #expect(a > still * 2, "the noise added shows too little to measure: \(a) with it, \(still) without")
+    // Six frames' light is 0.41 of one's noise, and five's (what the merge kept of them) 0.45.
+    #expect(together < alone * 0.6, "noise \(together) from six frames a direction, \(alone) from one (\(b) and \(a) with the world's own, \(still))")
 }
 
 @Test func aPanoramaLargerThanTheBudgetIsMergedFromMappedFilesToTheSamePicture() throws {
