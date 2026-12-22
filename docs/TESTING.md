@@ -29,6 +29,16 @@ What `dev/regress` runs, in order:
 | The fuzz's soak | The timeline's fuzz for longer: 12 seeds from 20261218, 400 changes each, once from an empty timeline and once from a crowded one (`TONALITE_REGRESS_SOAK="<first seed> <changes> <seeds>"`). | `Tests/FuzzTests` |
 | The memory check | On a Mac with Xcode, alone in its process. | `Tests/RenderTests/CompositionStressTests.swift`, `CompositionMemory` |
 
+### The camera's kernels: a failure and the archive
+
+`dev/test -only-testing:RawIngestTests/KernelsTests` (Mac, the GPU; docs/DESIGN.md, "The camera's kernels"): a kernel
+whose source does not compile, and one without the function its table names, are thrown by `prepare` as a
+`KernelFailure`, `dispatch` into a real encoder encodes nothing and `check` throws, not a crash; a kernel's binary is
+kept in its archive and the next runner reads it back (`archived`); an archive file overwritten with other bytes, cut
+short, or gone with its folder is compiled again and rewritten; a changed source replaces its binary; another key's
+folder is removed. `TONALITE_KERNEL_TIMES=1` adds the build times of every shipped kernel: with nothing cached, with
+the system's Metal cache warm, compiled into an archive, and read from it.
+
 ### Against the server's own code
 
 Where the server's implementation of a step is validated, the phone's is held to it by number (the owner,

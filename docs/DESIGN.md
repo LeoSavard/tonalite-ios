@@ -114,6 +114,32 @@ The simulator has no camera: there, video mode is a stand-in camera that plays a
 target turns on Swift's member import visibility: Capture's style has the same names as the app's (`Style.swift`), and
 only the files that import Capture see its.
 
+**The camera's kernels** (`MetalKernels/Kernels.swift`) are compiled on the device from their Metal source, when first
+used or ahead by `prepare`. A kernel that cannot be built there (its source does not compile, its function is missing,
+the GPU refuses its pipeline) is an error, never a crash (2026-12-22, redoing PR #8): `prepare` throws it
+(`KernelFailure`, which says the kernel and why), `dispatch` encodes nothing for it and keeps it (`firstFailure`), and
+it is logged once (`os.Logger`, category `kernels`). Whoever commits a command buffer calls `check` first, so a
+frame missing a pass is never committed as if whole: the recorder drops the frame (`noKernel`), says why once and
+writes a `kernel` event; a take's develop stops with the error and the take says it failed, as for any other error; the
+editor's RAW decode (`MosaicIngest`, which prepares its kernels before encoding) throws, and the photo is decoded by
+Core Image instead. A failed kernel is not compiled again at each frame: asked for again, it throws the same failure.
+A binding of a kind the runner does not know is refused when the kernel is built. A missing `kernels.json` stays a
+programmer's error (the bundle is broken), as do uniforms, textures or buffers of the wrong type or count in the Swift
+that dispatches.
+
+Each kernel's GPU binary is kept between launches in a Metal binary archive, one file a kernel, in the caches
+(`Kernels.archiveRoot`: `tonalite-kernels/<program>/<key>/<kernel>-<hash>.metallib`). The key is a hash of the OS
+version, the GPU's name and the app's version and build: another key's folder is removed when the kernels are first
+made. The file's hash is of the kernel's source and the compile options, so a changed kernel is a binary not found,
+never a stale one. A file missing (the caches emptied), damaged or of another GPU is compiled from the source again and
+rewritten; a file is written under another name and renamed, so a launch never reads half of one. Metal's front end
+still reads the source: the archive saves the back end's work. The `compile` events say which (`archived`).
+Measured on the Intel Mac (AMD Radeon Pro 5500M, 57 kernels, 2026-12-22; `TONALITE_KERNEL_TIMES=1`, docs/TESTING.md):
+nothing cached, 6.4–6.6 s (timed apart in another run, 5.5 s the front end and 3.3 s the back end of 8.8 s); with the system's own Metal
+cache warm, 0.02 s; from the archive, 0.03 s. So the archive matters when the system's cache has not seen a kernel
+(it is the system's, and may be emptied) and saves the back end's share then; the front end remains. Not measured
+on a phone.
+
 ## Milestones
 
 1. **Foundation**: repository, rules, `ColorScience` with tests, CI on the Beelink (docs/CI.md).
