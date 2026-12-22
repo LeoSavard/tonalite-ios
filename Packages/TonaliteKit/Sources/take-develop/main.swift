@@ -262,6 +262,7 @@ func develop(_ dev: RawDeveloper, _ texture: MTLTexture, _ bytes: Data, into pb:
         blit.synchronize(resource: planes.chroma)
         blit.endEncoding()
     }
+    if let f = kernels.firstFailure { fail("\(f)") }
     cmd.commit()
     cmd.waitUntilCompleted()
     if let e = cmd.error { fail("GPU: \(e)") }
@@ -353,6 +354,7 @@ case "rgb":
                   to: out, destinationOffset: 0, destinationBytesPerRow: rowBytes, destinationBytesPerImage: rowBytes * dev.height)
         blit.endEncoding()
     }
+    if let f = kernels.firstFailure { fail("\(f)") }
     cmd.commit()
     cmd.waitUntilCompleted()
     // Half floats to single (Float16 does not exist on Intel Macs).
@@ -430,6 +432,7 @@ case "mosaic":
         for p in [src.luma, src.chroma, dst.luma, dst.chroma] { blit.synchronize(resource: p) }
         blit.endEncoding()
     }
+    if let f = kernels.firstFailure { fail("\(f)") }
     cmd.commit()
     cmd.waitUntilCompleted()
     if let e = cmd.error { fail("GPU: \(e)") }
@@ -530,6 +533,7 @@ case "preview":
     for _ in 0..<5 {
         guard let cmd = kernels.queue.makeCommandBuffer() else { fail("no command buffer") }
         preview.encode(cmd, luma: planes.luma, chroma: planes.chroma, layout: chroma, slot: 0)
+        if let f = kernels.firstFailure { fail("\(f)") }
         cmd.commit()
         cmd.waitUntilCompleted()
         if let e = cmd.error { fail("GPU: \(e)") }
@@ -538,6 +542,7 @@ case "preview":
     guard let cmd = kernels.queue.makeCommandBuffer() else { fail("no command buffer") }
     let writes = [save(preview.images[0], CGColorSpace.itur_2100_HLG, args[3] + "-preview.png", cmd),
                   save(preview.waves[0], CGColorSpace.extendedLinearSRGB, args[3] + "-waveform.png", cmd)]
+    if let f = kernels.firstFailure { fail("\(f)") }
     cmd.commit()
     cmd.waitUntilCompleted()
     writes.forEach { $0() }
@@ -577,6 +582,7 @@ case "monitor":
         guard let cmd = kernels.queue.makeCommandBuffer() else { fail("no command buffer") }
         monitor.encode(cmd, words: words, frame: frame, slot: 0)
         let writes = also?(cmd) ?? []
+        if let f = kernels.firstFailure { fail("\(f)") }
         cmd.commit()
         cmd.waitUntilCompleted()
         if let e = cmd.error { fail("GPU: \(e)") }
@@ -676,6 +682,7 @@ case "mosaic-take":
                 blit.synchronize(resource: planes.chroma)
                 blit.endEncoding()
             }
+            if let f = kernels.firstFailure { fail("\(f)") }
             cmd.commit()
             cmd.waitUntilCompleted()
             try writer.append(pb, index: n)
@@ -758,6 +765,7 @@ case "maps":
         maps.encodeGrey(cmd, input, into: grey)
         maps.encodeColour(cmd, input, into: colour)
         GreyMaps.synchronize(cmd, [grey, colour])
+        if let f = kernels.firstFailure { fail("\(f)") }
         cmd.commit()
         cmd.waitUntilCompleted()
         if let e = cmd.error { fail("GPU: \(e)") }

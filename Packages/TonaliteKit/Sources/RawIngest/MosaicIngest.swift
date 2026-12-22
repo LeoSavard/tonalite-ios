@@ -70,6 +70,8 @@ public final class MosaicIngest {
     public func demosaic(_ m: RawMosaic, wb: [Float], clip: Float? = nil) throws -> Developed {
         let (phase, samples, p) = try Ingest.prepare(m, wb: wb, clip: clip)
         guard phase.sensor == 0 else { throw Ingest.Failure("an X-Trans mosaic has no kernel on the phone yet (the server's xtrans_bin)") }
+        // Built before anything is encoded: a kernel this GPU cannot build is thrown here, and the decode goes another way.
+        try kernels.prepare(kernelNames)
         let device = kernels.device
         let (w, h) = (p.width, p.height)
         func texture(_ w: Int, _ h: Int, _ format: MTLPixelFormat, shared: Bool = false) throws -> MTLTexture {
@@ -104,6 +106,7 @@ public final class MosaicIngest {
             commands.label = label
             try body(encoder)
             encoder.endEncoding()
+            try kernels.check()
             commands.commit()
             commands.waitUntilCompleted()
             if let error = commands.error { throw SetupError("the ingest (\(label)): \(error.localizedDescription)") }

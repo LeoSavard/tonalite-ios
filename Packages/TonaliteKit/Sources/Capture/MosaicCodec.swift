@@ -605,6 +605,8 @@ public final class MosaicDevelop {
             } else {
                 dev.encode(cmd, .mosaic(luma: src.luma, chroma: src.chroma, params: whole), luma: dst.luma, chroma: dst.chroma)
             }
+            // A kernel that could not be built encoded nothing: the frame is not committed as if it had.
+            try kernels.check()
             cmd.commit()
             return cmd
         }
