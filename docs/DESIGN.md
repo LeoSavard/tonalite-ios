@@ -853,6 +853,30 @@ page in docs/PEER.md P-34:
   is drawn says so to VoiceOver ("Its sound drawn"), which the crawl reads. The web leaves a storyline clip's out when
   two rows of sounds apart take the room under it: asked to draw it along the foot too (P-34).
 
+## A piece's own level and the level meter (the owner, 2026-12-21; the server's S-27)
+
+- **The level.** Each storyline clip, sound apart and lane video may carry its own level and mute (`gain_db`,
+  `muted`; Cut's `Gain.swift`, the web's `gain.ts`): heard on top of its clip's own (the clip page's `volumeDB`,
+  wherever the clip is used), silent where either is muted, the sum not clamped. A split copies it to both halves, a
+  sound separated starts with its clip's, a clip brought back takes its one sound's, a move between a lane and the
+  storyline keeps it. The timeline's Level slider, under the timing row, sets the chosen pieces' (Off one step under
+  −40 dB; several chosen move by as much as the first, each kept in range), noting the clip's own ("File −6 dB"); one
+  step of Undo once let go, and heard then, since the phone's player rebuilds its composition for a change.
+- **The meter.** Beside the picture, on the side away from the hand. The web reads the mix its page plays; AVPlayer
+  mixes inside itself and offers nothing to read, so the phone adds up, at the playhead, each piece heard there: its
+  clip's peaks (left and right, a fiftieth of a second, read once at 8 kHz for the waveform; `Waveforms.swift`) times
+  the gain it is heard at through its fades (Cut's `Meter.swift`). For one piece that is its peak; for two at once,
+  the most their mix can reach. Bars, hold and fall, the −6 dBFS warning and the clip mark follow `meter.ts`. Read
+  thirty times a second from the playhead, nothing kept per frame but the two bars.
+
+## The web's refinements of 2026-12-17…21, taken up (2026-12-22, P-35)
+
+The loupe decodes one tile at a time; Remove from Recent and presets applied on choosing in the selection bar; a
+timeline's export cancellable (the half-made film thrown away); long clip and folder names cut in the middle; a
+timeline not there says so with a way back; previous and next photo for a photo opened from Recent; a group reopens
+on its last tool while the app runs; Copy look in one tap and Paste beside Undo; a timeline's Undo after it is opened
+again goes back along its versions, each step kept as a change of its own; "N faces found." in Masks.
+
 ## Open questions for the owner
 
 - The app's public name and bundle identifier (placeholder: `com.leosavard.tonalite`).
