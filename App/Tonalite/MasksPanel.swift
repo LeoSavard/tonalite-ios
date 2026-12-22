@@ -89,7 +89,8 @@ struct MasksPanel: View {
             return [
                 ("tools", "Tools", [.drawn(.brush), .drawn(.color)]),
                 ("gradients", "Gradients", [.drawn(.linear), .drawn(.radial)]),
-                ("people", "People", Self.people.filter(made.contains).map(Choice.made)),
+                // Each person's own mask after the rest (`person-1`…, the server's S-26), as the web lists them.
+                ("people", "People", (Self.people.filter(made.contains) + made.filter { MaskLayer.person($0) != nil }).map(Choice.made)),
                 ("features", "Features", Self.features.filter(made.contains).map(Choice.made)),
             ].filter { !$0.choices.isEmpty }
         }
@@ -156,8 +157,10 @@ struct MasksPanel: View {
         /// The web's order, and its words for each mask.
         private static let words = [
             "subject": "subject", "skin": "skin", "face-skin": "face", "body-skin": "body", "hair": "hair",
-            "clothes": "clothes", "depth": "depth", "sky": "sky",
+            "clothes": "clothes", "person": "each person", "depth": "depth", "sky": "sky",
         ]
+        /// The order credits are listed in: each person's masks credited once, as "each person" (the web's Notice).
+        private static let creditOrder = ["subject", "skin", "face-skin", "body-skin", "hair", "clothes", "person", "depth", "sky"]
 
         var body: some View {
             VStack(alignment: .leading, spacing: 4) {
@@ -230,7 +233,8 @@ struct MasksPanel: View {
         /// Each maker with the masks it made, in the web's order: "Apple's Vision: subject".
         static func credits(names: [String], madeBy: [String: String]) -> [(model: String, masks: String)] {
             var out: [(model: String, masks: [String])] = []
-            for name in MaskLayer.modelNames where names.contains(name) {
+            let people = names.contains { MaskLayer.person($0) != nil }
+            for name in creditOrder where name == "person" ? people : names.contains(name) {
                 guard let maker = madeBy[name] else { continue }
                 let word = words[name] ?? name
                 if let i = out.firstIndex(where: { $0.model == maker }) { out[i].masks.append(word) } else { out.append((maker, [word])) }

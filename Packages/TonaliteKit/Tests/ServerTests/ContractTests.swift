@@ -128,6 +128,10 @@ func theServersTimelinesAreRead(_ name: String) throws {
     guard let value = try servers("device-masks.json") else { return }
     let set = try read(ServerMaskSet.self, value)
     #expect(set.available && set.names.contains("subject") && set.names.contains("depth"))
+    // Each person's own mask (the server's S-26): named in the set, a face naming its person, the model credited.
+    #expect(set.names.contains("person-1") && set.names.contains("person-2"))
+    #expect(set.faces.first?.person == "person-1" && set.madeBy["person"] != nil)
+    #expect(set.names.filter(MaskLayer.isModelMask) == MaskLayer.ordered(set.names))
 }
 
 @Test func theServersCapabilitiesAreRead() throws {
@@ -166,6 +170,14 @@ func theServersRenderAnswerIsRead(_ name: String) throws {
     default:
         #expect(render.filmStock?.id != nil)
     }
+}
+
+/// A ProRAW's render answer (the server's S-25): its own tone map as the edit resolves it, on for a new edit; `null`
+/// for any other file.
+@Test func theServersProRAWRenderAnswerNamesItsToneMap() throws {
+    guard let proraw = try servers("device-render-proraw.json"), let nef = try servers("device-render.json") else { return }
+    #expect(try read(ServerRender.self, proraw).cameraToneMap == true)
+    #expect(try read(ServerRender.self, nef).cameraToneMap == nil)
 }
 
 /// A lens correction set against a profile the phone has from the server renders; one it hasn't is held back.

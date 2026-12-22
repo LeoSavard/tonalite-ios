@@ -216,6 +216,12 @@ struct HistoryTests {
         var banded = depth
         banded.masks[0].range = MaskRange(from: 50, to: 100, feather: 15)
         #expect(Setting.summary(from: depth, to: banded) == "Depth far edge 50")
+        // A person's own mask, as the web names it (`maskLabel`): "Person 2".
+        var person = EditRecipe()
+        person.masks = [MaskLayer(mask: "person-2")]
+        var brighter = person
+        brighter.masks[0].exposure = 0.5
+        #expect(Setting.summary(from: person, to: brighter) == "Person 2 exposure +0.50 EV")
         #expect(Setting.changed(from: EditRecipe(), to: before) == ["masks"])
     }
 

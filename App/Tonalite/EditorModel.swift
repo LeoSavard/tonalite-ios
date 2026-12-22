@@ -452,7 +452,7 @@ final class EditorModel {
     var modelMaskNames: [String] {
         var names: Set<String> = hasDepth ? ["depth"] : []
         if case .made(let made, _) = modelMaskState { names.formUnion(made) }
-        return MaskLayer.modelNames.filter { names.contains($0) }
+        return MaskLayer.ordered(names)
     }
 
     /// The photo's masks from models: for the iPhone's own photo, Vision's subject and the sky, skin and hair the
@@ -524,7 +524,7 @@ final class EditorModel {
                 guard set.available else {
                     throw ServerMaskError("Your server has no models to make masks with. Its Settings → Models installs them.")
                 }
-                let wanted = set.names.filter { MaskLayer.modelNames.contains($0) }
+                let wanted = set.names.filter { MaskLayer.isModelMask($0) }
                 let made = try await ServerMaskFetch.fetch(wanted) {
                     try await client.mask(server: server, token: token, key: key, name: $0, refined: set.refined)
                 }
@@ -2412,6 +2412,11 @@ final class EditorModel {
                 async let render: ServerRender? = (try? await client.render(server: server, token: token, key: key)) ?? nil
                 let (m, h) = try await (meta, history)
                 let name = fileName ?? m.fileName
+                // A ProRAW's own tone map, as the server resolves it for the edit (its S-25; nil from a server of
+                // process 12, which applies none): the proxy has it unless asked without, and the loupe's tile from
+                // the original follows (`decodedToneMap`).
+                let rendered = await render
+                let toneMap = rendered?.cameraToneMap ?? false
                 var decoded: DecodedImage?
                 var loupe: PhotoSource?
                 if mosaics, m.info.isRAW, let made = await Self.fromMosaic(
@@ -2420,8 +2425,9 @@ final class EditorModel {
                 }
                 if decoded == nil {
                     let p: ServerProxy
-                    if let early { p = try await early.value } else {
-                        p = try await client.proxy(server: server, token: token, key: key, longEdge: longEdge)
+                    if let early, rendered?.cameraToneMap != false { p = try await early.value } else {
+                        p = try await client.proxy(server: server, token: token, key: key, longEdge: longEdge,
+                                                   cameraToneMap: rendered?.cameraToneMap ?? true)
                     }
                     let camera = m.info.color
                     let developed = !m.info.isRAW
@@ -2440,13 +2446,13 @@ final class EditorModel {
                 pendingServerHistory = h
                 recentKey = photo.recentKey
                 show(decoded, key: photo.recentKey, photos: EditRecipe(), fileName: name, source: nil, longEdge: longEdge,
-                     toneMap: false, loupe: loupe)
+                     toneMap: toneMap, loupe: loupe)
                 RecentStore.shared.opened(photo.recentKey, fileName: name)
                 // A RAW's camera, for the camera profile its file may carry: asked once the server has said what
                 // the edit needs (`take`).
                 serverCamera = m.info.isRAW ? m.info.color : nil
                 fileProfileName = m.info.isRAW ? m.info.fileProfile : nil
-                take(await render, key: key)
+                take(rendered, key: key)
             } catch is CancellationError {
             } catch {
                 phase = .failed("\(error)")

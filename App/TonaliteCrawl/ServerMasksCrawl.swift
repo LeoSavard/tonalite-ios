@@ -4,26 +4,27 @@
 // server (StandInServer.swift): paired by its link, a photo opened, its masks made at once with no button to ask,
 // Server-assisted masks pressed, the photo sent to the server (it hadn't it) and its masks read, a new branch of
 // History from the original named for them, and the version saying whose masks it uses. Then a version from before
-// opened: the iPhone's masks again, and the button back. Unpaired at the end.
+// opened: the iPhone's masks again, and the button back. Unpaired at the end. And each person's own mask (the server's
+// S-26): offered under People after the rest, as the web names them ("Person 1", "Person 2"), and credited.
 
 import XCTest
 
 final class ServerMasksCrawl: XCTestCase {
-    @MainActor
-    func testServerAssistedMasksBranchFromTheOriginal() async throws {
+    /// A copy of the first photo given, a few bytes longer: another file to the app and the server, with no edit or
+    /// masks yet. Removed by the caller.
+    private func freshPhoto() throws -> String {
         let photos = (ProcessInfo.processInfo.environment["TONALITE_CRAWL_PHOTOS"] ?? "").split(separator: ":").map(String.init)
         guard let given = photos.first else { throw XCTSkip("no photo given") }
-        // A copy of its own, a few bytes longer: another file to the app and the server, with no edit or masks yet.
         let photo = NSTemporaryDirectory() + "server-masks-\(UUID().uuidString).jpg"
         var bytes = try Data(contentsOf: URL(fileURLWithPath: given))
         bytes.append(Data(UUID().uuidString.utf8))
         try bytes.write(to: URL(fileURLWithPath: photo))
-        defer { try? FileManager.default.removeItem(atPath: photo) }
-        let server = StandInServer()
-        let base = try server.start()
-        defer { server.stop() }
+        return photo
+    }
 
-        // Paired by the link the editor's QR code holds.
+    /// The app paired with the stand-in at `base` by the link the editor's QR code holds, `photo` open.
+    @MainActor
+    private func paired(_ base: URL, photo: String) async throws -> XCUIApplication {
         var request = URLRequest(url: base.appending(path: "api/devices/pairings"))
         request.httpMethod = "POST"
         let (data, _) = try await URLSession.shared.data(for: request)
@@ -38,6 +39,64 @@ final class ServerMasksCrawl: XCTestCase {
         XCTAssertTrue(confirm.waitForExistence(timeout: 15), "the link offers to pair")
         confirm.tap()
         XCTAssertTrue(confirm.waitForNonExistence(timeout: 15), "paired, the sheet goes")
+        return app
+    }
+
+    /// Two people, each with a mask of their own (the server's S-26): Server-assisted masks reads `person-1` and
+    /// `person-2`; People offers them after the subject as "Person 1" and "Person 2"; SAM 2.1 is credited with "each
+    /// person"; a layer on the second is named "Person 2" and renders.
+    @MainActor
+    func testEachPersonHasAMaskOfTheirOwn() async throws {
+        let photo = try freshPhoto()
+        defer { try? FileManager.default.removeItem(atPath: photo) }
+        let server = StandInServer()
+        server.people = true
+        let base = try server.start()
+        defer { server.stop() }
+        let app = try await paired(base, photo: photo)
+        defer { unpair(app) }
+        guard app.buttons["group.light"].waitForExistence(timeout: 180) else {
+            throw XCTSkip("the photo didn't open in 3 minutes: this simulator is too slow for it")
+        }
+        let group = app.buttons["group.masks"]
+        XCTAssertTrue(app.reachGroup(group), "Masks could not be scrolled into the strip")
+        if !group.isSelected { group.tap() }
+        let ask = app.buttons["mask.server"]
+        XCTAssertTrue(ask.waitForExistence(timeout: 90), "no Server-assisted masks with a server that makes them paired")
+        ask.tap()
+        let uses = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'This version uses your server'")).firstMatch
+        XCTAssertTrue(uses.waitForExistence(timeout: 90), "the version doesn't say it uses your server's masks")
+        XCTAssertTrue(server.requests.contains { $0.hasSuffix("/masks/person-1") } && server.requests.contains { $0.hasSuffix("/masks/person-2") },
+                      "each person's mask wasn't read: \(server.requests.filter { $0.contains("/masks") })")
+        // People: the subject, then each person, in the server's order and the web's words.
+        let people = app.buttons["mask.group.people"]
+        XCTAssertTrue(people.waitForExistence(timeout: 5), "no People group")
+        if !people.isSelected { people.tap() }
+        let chips = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'mask.add.'"))
+        XCTAssertTrue(chips.firstMatch.waitForExistence(timeout: 3))
+        XCTAssertEqual(chips.allElementsBoundByIndex.map(\.identifier), ["mask.add.subject", "mask.add.person-1", "mask.add.person-2"])
+        XCTAssertEqual(app.buttons["mask.add.person-2"].label, "Add person 2")
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'SAM 2.1, prompted by each face: each person'")).firstMatch.exists,
+                      "each person's masks aren't credited as the web credits them")
+        shot("Masks, People with two people")
+        // A layer on the second person.
+        app.buttons["mask.add.person-2"].tap()
+        let layer = app.buttons["mask.0"]
+        XCTAssertTrue(layer.waitForExistence(timeout: 5), "no layer added")
+        XCTAssertEqual(layer.label, "Person 2")
+        shot("Masks, a layer on Person 2")
+    }
+
+    @MainActor
+    func testServerAssistedMasksBranchFromTheOriginal() async throws {
+        let photo = try freshPhoto()
+        defer { try? FileManager.default.removeItem(atPath: photo) }
+        let server = StandInServer()
+        let base = try server.start()
+        defer { server.stop() }
+
+        // Paired by the link the editor's QR code holds.
+        let app = try await paired(base, photo: photo)
         defer { unpair(app) }
         guard app.buttons["group.light"].waitForExistence(timeout: 180) else {
             throw XCTSkip("the photo didn't open in 3 minutes: this simulator is too slow for it")

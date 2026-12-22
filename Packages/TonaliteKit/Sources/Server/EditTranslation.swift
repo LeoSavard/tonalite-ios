@@ -58,6 +58,18 @@ public struct ServerEdit: Codable, Equatable, Sendable {
     /// The server's `PROCESS_VERSION` the translation is made for: whites and blacks are offsets from the camera's
     /// points (`CAMERA_POINTS_VERSION`), as the phone's process 2 has them (`Tone.cameraWhiteEV`).
     public static let processVersion = 12
+    /// The server's process version from which a ProRAW's own tone map is on unless the edit says otherwise
+    /// (`CAMERA_TONE_MAP_VERSION`, its S-25; merged there, not yet deployed 2026-12-21). It differs from 12 by that alone.
+    public static let cameraToneMapVersion = 13
+
+    /// The process version the edit was saved at, where it says.
+    public var processVersionRead: Int? { tree["processVersion"]?.number.map { Int($0) } }
+
+    /// A ProRAW's own tone map, as the server resolves it (`EditParams::camera_tone_map`): the edit's `cameraToneMap`,
+    /// else on for an edit at process version 13 or later and off for one saved before (today's server, at 12: off).
+    public var cameraToneMap: Bool {
+        tree["cameraToneMap"]?.bool ?? ((processVersionRead ?? 0) >= Self.cameraToneMapVersion)
+    }
     /// Where the Whites slider reads 0, in stops over grey: the server's `DEFAULT_WHITE_EV` (the web's `WHITE_ZERO_EV`).
     public static let whiteZeroEV = 3.63
     /// Where Blacks reads 0: `DEFAULT_BLACK_EV`.
@@ -90,7 +102,10 @@ public struct ServerEdit: Codable, Equatable, Sendable {
     /// The recipe written over `base` (an edit the server sent, whose other fields are kept), or over nothing.
     public init(_ r: EditRecipe, over base: ServerEdit? = nil) {
         var t = base?.tree ?? [:]
-        t["processVersion"] = .number(Double(Self.processVersion))
+        // An edit the server saved at 13 stays at 13 (12 would turn its tone map off there); anything else is the
+        // phone's 12.
+        let version = base?.processVersionRead == Self.cameraToneMapVersion ? Self.cameraToneMapVersion : Self.processVersion
+        t["processVersion"] = .number(Double(version))
         t["exposure"] = .object(Self.set(t["exposure"], ["ev": .number(r.exposure)]))
         var tone: [String: JSONValue] = [
             "contrast": .number(1 + r.contrast / 100),
@@ -255,7 +270,11 @@ public struct ServerEdit: Codable, Equatable, Sendable {
         } else {
             t["geometry"] = nil
         }
-        // `cameraToneMap` is the phone's decode's (Apple's ProRAW tone map); the server has no such field.
+        // A ProRAW's own tone map: written only to an edit at 13, whose server knows the field (its S-25), and only where
+        // it isn't what 13 resolves an absent one to, or the edit had it; at 12 the server has no such field.
+        if version >= Self.cameraToneMapVersion, t["cameraToneMap"] != nil || !r.cameraToneMap {
+            t["cameraToneMap"] = .bool(r.cameraToneMap)
+        }
         tree = t
     }
 
@@ -422,6 +441,11 @@ public struct ServerEdit: Codable, Equatable, Sendable {
     public var recipe: EditRecipe {
         var r = EditRecipe()
         let t = tree
+        // The edit's own choice where it has one. Absent, the recipe keeps the phone's default (on): at 13 that is the
+        // server's too; at 12 the server's is off, which the phone holds by how it decodes (the proxy and the loupe
+        // follow `cameraToneMap` and `…/render`, not the recipe), so that a recipe sent at 12, where the server has no
+        // such field, comes back the same.
+        if let own = t["cameraToneMap"]?.bool { r.cameraToneMap = own }
         r.exposure = t["exposure"]?["ev"]?.number ?? 0
         let tone = t["tone"]
         if let c = tone?["contrast"]?.number { r.contrast = (c - 1) * 100 }

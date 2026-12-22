@@ -330,6 +330,19 @@ struct MasksTests {
         #expect(!MaskParameters(r, global: global, asShot: WhitePoint.d65, headroom: 1, isRAW: true, models: ["subject"]).isEmpty)
     }
 
+    /// Each person's own mask (the server's S-26; the web's `maskLabel` and `is_model_mask`): `person-1`, `person-2`…
+    /// are models' masks, named "Person 1"…, listed after clothes; nothing else that looks like one is.
+    @Test func eachPersonsMaskIsAModelsMask() {
+        #expect(MaskLayer.person("person-1") == 1 && MaskLayer.person("person-12") == 12)
+        #expect(["person-0", "person-01", "person-", "person-1a", "person", "Person-1", "person-+1"].allSatisfy { MaskLayer.person($0) == nil })
+        #expect(MaskLayer.isModelMask("person-2") && MaskLayer.isModelMask("subject") && !MaskLayer.isModelMask("brush"))
+        let layer = MaskLayer(mask: "person-2")
+        #expect(layer.kindLabel == "Person 2" && layer.modelMask == "person-2")
+        #expect(!layer.renders(models: ["subject"]) && layer.renders(models: ["person-2"]))
+        #expect(MaskLayer.ordered(["sky", "person-10", "person-2", "depth", "subject", "clothes", "person-1"])
+                == ["subject", "clothes", "person-1", "person-2", "person-10", "depth", "sky"])
+    }
+
     /// A barrel correction that pulls the corners in by a tenth, as the evidence's.
     private func barrel(width: Int, height: Int, lens: Lens = Lens()) -> LensModel.Params? {
         let profile = LensProfile(

@@ -538,3 +538,32 @@ private let serversEdit = """
         #expect(ServerEdit(unknown.recipe, over: unknown).tree["cameraProfile"] == unknown.tree["cameraProfile"])
     }
 }
+
+/// A ProRAW's own tone map as the server resolves it (its S-25): absent, on from process version 13 and off before
+/// (today's server, at 12); the edit's own wins. Written back, an edit at 13 stays at 13 with its choice where it isn't
+/// 13's default; anything else is the phone's 12, with no such field.
+@Test func theProRAWToneMapFollowsTheServersProcessVersion() throws {
+    func edit(_ json: String) throws -> ServerEdit { try JSONDecoder().decode(ServerEdit.self, from: Data(json.utf8)) }
+    let at12 = try edit(#"{"processVersion": 12}"#), at13 = try edit(#"{"processVersion": 13}"#)
+    #expect(!at12.cameraToneMap && at13.cameraToneMap && at13.recipe.cameraToneMap)
+    // At 12 the recipe keeps the phone's default, so that a recipe sent where the server has no field comes back.
+    #expect(ServerEdit(EditRecipe()).recipe == EditRecipe())
+    #expect(try !edit(#"{"processVersion": 13, "cameraToneMap": false}"#).recipe.cameraToneMap)
+    #expect(try edit(#"{"processVersion": 12, "cameraToneMap": true}"#).recipe.cameraToneMap)
+    #expect(!ServerEdit(tree: [:]).cameraToneMap)
+
+    // Back at 12: the phone's process, no field, whatever the recipe says.
+    var on = at12.recipe
+    on.cameraToneMap = true
+    let back12 = ServerEdit(on, over: at12)
+    #expect(back12.processVersionRead == ServerEdit.processVersion && back12.tree["cameraToneMap"] == nil)
+    // At 13: kept at 13; the default left out, off written.
+    let same13 = ServerEdit(at13.recipe, over: at13)
+    #expect(same13.processVersionRead == 13 && same13.tree["cameraToneMap"] == nil)
+    var off = at13.recipe
+    off.cameraToneMap = false
+    let off13 = ServerEdit(off, over: at13)
+    #expect(off13.tree["cameraToneMap"] == .bool(false) && !off13.recipe.cameraToneMap)
+    // A new edit, over nothing: the phone's 12.
+    #expect(ServerEdit(EditRecipe()).processVersionRead == ServerEdit.processVersion)
+}
