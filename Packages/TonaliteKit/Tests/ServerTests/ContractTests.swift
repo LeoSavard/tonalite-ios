@@ -165,7 +165,7 @@ func theServersPieceLevelsAreRead(_ name: String) throws {
     // Which build runs (the server's S-17).
     #expect(capabilities.build != nil)
     // The process version it writes (the server's S-30): the phone's own, and the one the server's pipeline names
-    // (its S-41; PipelineContractTests.swift holds the rest), so the lockstep is the constants against the server's
+    // (its S-42; PipelineContractTests.swift holds the rest), so the lockstep is the constants against the server's
     // file, not two literals; absent from an older server, 12.
     #expect(capabilities.build?.processVersion == ServerEdit.processVersion && !capabilities.writesOlderEdits)
     let pipeline = try #require(try servers("pipeline.json"), "no contract/server/pipeline.json: dev/peer --contract")

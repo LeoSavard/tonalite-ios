@@ -84,7 +84,7 @@ never dropped (DESIGN.md, "The edit format").
 
 The server writes its pipeline's constants to `contract/server/pipeline.json` (its worker's `contract` test;
 `dev/peer --contract` copies it here) and `Tests/ServerTests/PipelineContractTests.swift` holds the phone's own to
-it, by path, within 1e-9, each difference named with both values (PEER.md, "The rule", 5; S-41, P-44). The same
+it, by path, within 1e-9, each difference named with both values (PEER.md, "The rule", 5; S-42, P-44). The same
 test writes `contract/phone/pipeline.json` from the phone's constants (`TONALITE_CONTRACT_WRITE=1`, as the timeline
 example), only the keys the phone implements, and the server's `the_phones_pipeline_is_the_servers` holds that to
 its own. A process version bump or a new constant changes both files in the same PR, or the other side's test fails.
