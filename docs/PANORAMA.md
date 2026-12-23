@@ -547,11 +547,14 @@ the noise measured from a real burst, the motion's and the frames' clocks agreei
 rolling shutter over a frame's rows, how far the lens's focus moves its focal length and the time a direction takes
 to merge on the phone are all still to be measured there.
 
-The guide's drawing of 2026-12-23 ("Taking one", "How they are drawn") is in the same state: the moment it draws
-for is tested on Linux (`whatIsDrawnOverThePreviewIsForTheFrameItShows`), the screen's code is parsed only, and
-whether the points now stay on the picture as the phone turns has not been seen on a phone. What was wrong before
-was read from the code, not measured. Each direction's merge still runs on every core while the phone moves on,
-which may be felt in the guide; not measured either.
+The guide's drawing of 2026-12-23 ("Taking one", "How they are drawn"): the moment it draws for is tested on Linux
+(`whatIsDrawnOverThePreviewIsForTheFrameItShows`); the screen's code builds on the Mac under Swift 6 with no error,
+and the crawl's camera part (`CameraCrawl`: the camera step and the panorama step, three frames taken, merged and
+opened) passes in the simulator, where the drawing stands still between frames (the Mac session's report,
+2026-12-23). Whether the points now stay on the picture as the phone turns has not been seen on a phone, and the
+moment drawn for (`-photo.panorama.pointsLater`) is not set there. What was wrong before was read from the code,
+not measured. Each direction's merge still runs on every core while the phone moves on, which may be felt in the
+guide; not measured either.
 
 ### On real captures (2026-12-22)
 
