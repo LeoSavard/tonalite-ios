@@ -243,6 +243,8 @@ pixels (`blurPixels`, on the direction). The server reads the same file and need
     `burst` (each frame's `file` when kept, `time`, `exposureSeconds`, `iso`, `rotation`, `angularSpeed`).
   A version 1 file reads as before: everything added is optional.
 - `merged_<the folder's name>.dng`, once merged (`Shot.mergedName`; `merged.dng` until 2026-12-18).
+- `merge.json`, once merged (`Merge.Decided`): what the merge decided, which goes with the package
+  (`Panorama.files(in:)`): "The same merge on the server".
 
 ## Directions
 
@@ -570,6 +572,67 @@ on a cylinder around the vertical, 16 674 × 5 542 for the main lens and the 150
 telephoto (900 MB, hence its 45 s), where a flat view fits (the telephoto's now 3 720 × 4 690, 105 MB, 8.6 s on the
 Mac); and the alignment turned black frames by up to 2.9° on correlations of 0.01 to 0.36, where it now keeps the
 motion's. Pictures with something in them, by hand: next.
+
+## The same merge on the server
+
+The owner, 2026-12-22: "get the server and phone to agree completely in how they merge images … I would like to get
+the phone and server renders to be the same, or have both versions coexist in peace." Three things make it so.
+
+**One method, written twice.** Tonalité's server has this merge written again in Rust, file for file
+(tonality-editor, `crates/merge/src/stitch`: `Align`, `Match`, `Adjust`, `Lens`, `Photometric`, `Seams`, `MaxFlow`,
+`Stitcher`, `Picture` and `Merge.panorama`), in the same order and at the same precision: `f32` where this has
+`Float`, sums added in the same sequence, the first of equals where this takes the first. `Merge.method`
+("Tonalité stitch 1") names it: it is the last of a merge's notes before the picture's size, so in the merged file's
+description, on both sides. The server's own solve (its `pano`) stays beside it for any camera's frames and says
+`method: Tonalité pano 1` in what it makes. Two things here hung on the order a set or a dictionary gives its members
+in, which changes from one run to the next, and were fixed for it: which of two frames that overlap the placed ones
+alike is placed first (`Align.refine`: the first), and which four of five frames about a seam's cell are kept (`Seams`:
+of frames with as many cells, the first).
+
+**A contract.** `contract/phone/panorama-merge.json`, made by `StitchTests`
+(`theMergeIsTheOneInTheContract`; `TONALITE_CONTRACT_WRITE=1` writes it), holds what the merge decides of two made-up
+panoramas: every frame's rotation, focal length, lens, stand and warp, its gain and tones, the lens's fall-off, the
+plan, how many cells the seams gave each frame and which (in one line), the headroom, and the merged picture at 48
+places. The pictures are a painted wall seen by pinhole cameras (`ContractWorld`), drawn with additions,
+multiplications, divisions and square roots alone, which every machine rounds alike: the server's test draws the
+same pictures to the bit, merges them with its own writing of the method, and is held to the file. The first case
+(four frames of a camera that only turned, the lens a hundredth longer than the frames say) has the lens found and
+exposures matched; the second (five frames of a camera that stepped along the wall) is placed by where the camera
+stood, with two frames warped. A change in what the merge decides fails the test here: give `Merge.method` a new
+number, write the file again and add a line to docs/PEER.md, and the server's test fails until its merge follows.
+
+**What was decided goes with the package.** A merge writes `merge.json` beside its picture (`Merge.Decided`:
+`version`, `method`, the notes, and the `solution`: all of the above with the seams' cells as runs, `Seams.runs`).
+Whoever has it and the frames draws the picture without searching or fitting anything: `Merge.panorama(_:as:)` here
+(the same file to the byte from the same frames, `aMergeDrawnAsDecidedIsTheSameFile`), `stitch::drawn` on the
+server, which does so by itself when a package's folder has the file. This is needed because two merges that each
+decide for themselves need not agree even with one method: each side develops the frames on its own graphics
+hardware, the results differ in a few values in a hundred thousand, and a search (which corners, which matches pass,
+whether a turn alone explains the frames) can land elsewhere for less.
+
+Measured on Linux, 2026-12-22, this engine (`panorama-merge`, below) against the server's (`tonality-dev
+pano-package`), on six of the owner's captures from the app's first panorama code (2 frames of each lens, then 10,
+17 and 44 telephoto frames; nothing of them is in either repository):
+
+| | The two pictures |
+|---|---|
+| The same developed frames, each side deciding | the same, every value, on all six (38 to 450 million values); what was decided the same to the last digit |
+| The same developed frames, the server drawing as the phone decided | the same, every value, on all six |
+| Each side developing, the server drawing as the phone decided | the same size; 0.004 to 0.010 % of the values differ (an NVIDIA card; 0.001 to 0.003 % on a software renderer), those that do by 0.00001 to 0.0002 of white on average and by 0.003 at the farthest |
+| Each side developing and deciding | the 2-frame captures as the line above; the 10-frame one 6 pixels narrower and 8 lower (1167 of 1261 matches kept, not 1180 of 1264); the 17-frame one, indoors with things at several distances, 18 narrower and 14 higher on the card, and on a software renderer another outcome altogether (it kept where the camera stood, which the phone tried and left: 13 588 × 11 038 against 13 846 × 10 832); the 44-frame one 28 narrower and 16 higher (10 166 of 12 213 matches, not 9 564 of 11 613) |
+
+The develops themselves (this engine's on the processor, the server's on its card) differ in 0.001 to 0.016 % of a
+capture's codes, a third to a half of them by one of 65 535 and nearly all the rest by two to eight. Not measured: the phone's own GPU develop against either (the app merges
+with `PanoramaIngest`, Metal; it is the same kernels and should differ as little, but no phone has run this), and a
+Mac's arithmetic against Linux's (a sine's last digit: the contract is compared within what that leaves, and the
+Mac's run of `StitchTests` says whether a decision turns on it).
+
+`panorama-merge <folder>` (`Sources/panorama-merge`, built on Linux too) is the merge from a command line, with the
+engine's own develop: it writes the merged DNG and `merge.json` in the folder as the app does. `--decided <file>`
+draws as that file says a merge decided (the server's `--solution` writes one), `--solution <file>` writes what this
+merge decided laid out to be read, `--pictures <directory>` each frame as it was developed, which the server's
+command merges in place of its own (`--pictures` there), so that the two can be compared from the same pictures on.
+A folder that must stay as it is is copied first.
 
 ## From photos taken before
 
