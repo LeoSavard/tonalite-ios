@@ -11,7 +11,10 @@
 using namespace metal;
 
 // The variance stabilization: `a` and `b` the noise model's gain and read, `c` 1 for the model's transform, 0 for
-// the fixed one (y = 2·√(luminance + ε)).
+// the fixed one (y = 2·√(luminance + ε)). The model's is the generalized Anscombe transform less its value at no
+// light, 2·y / (√(a·y + z) + √z) with z = ⅜·a² + b: the papers' form, 2·√(y/a + ⅜ + b/a²), adds b/a² to every pixel,
+// which for noise that hardly grows with the light (a near 0, b not) leaves a float nothing for the picture
+// (`NoiseModel.forward`; tonality-editor's S-50).
 struct DetailStab {
     float a;
     float b;
@@ -42,8 +45,10 @@ kernel void detail_to_opponent(
     float3 o;
     if (stab.c > 0.5f) {
         const float a = max(stab.a, 1e-12f);
-        const float s = sqrt(max(lum / a + 0.375f + stab.b / (a * a), 0.0f));
-        o = float3(2.0f * s, (c.r - c.g) / (a * s), (c.b - c.g) / (a * s));
+        const float zero = 0.375f * a * a + max(stab.b, 0.0f);
+        // The noise's standard deviation at this level, as the transform has it.
+        const float root = sqrt(a * lum + zero);
+        o = float3(2.0f * lum / (root + sqrt(zero)), (c.r - c.g) / root, (c.b - c.g) / root);
     } else {
         const float s = sqrt(lum + kDetailStabEps);
         o = float3(2.0f * s, (c.r - c.g) / s, (c.b - c.g) / s);
@@ -142,16 +147,18 @@ kernel void detail_shrink(
     accOut.write(float4(before + kept, 1.0f), gid);
 }
 
-// Mäkitalo and Foi's exact unbiased inverse of the generalized Anscombe transform, in the reference's form.
-static inline float detailUnbiased(float d, float a, float s2) {
-    float x;
-    if (d >= 1.0f) {
-        x = 0.25f * d * d + 0.25f * kDetailInvRoot / d - 1.375f / (d * d) + 0.625f * kDetailInvRoot / (d * d * d)
-            - 0.125f - s2;
-    } else {
-        x = 0.25f * d * d - 0.375f - s2;
+// Mäkitalo and Foi's exact unbiased inverse of the generalized Anscombe transform, in the reference's form
+// (`NoiseModel.inverse`): the light for the denoised value `t` of detail_to_opponent's transform, `zero` being
+// ⅜·a² + b; the papers' large terms are cancelled on paper, not in a float.
+static inline float detailUnbiased(float t, float a, float zero) {
+    const float sz = sqrt(zero);
+    float y = t * (0.25f * a * t + sz);
+    const float ad = a * t + 2.0f * sz;
+    if (ad >= a) {
+        const float q = a / ad;
+        y += a * (0.25f + q * (0.25f * kDetailInvRoot + q * (-1.375f + q * 0.625f * kDetailInvRoot)));
     }
-    return a * max(x, 0.0f);
+    return max(y, 0.0f);
 }
 
 // The coarse residual plus the kept details, back to linear RGB.
@@ -168,8 +175,10 @@ kernel void detail_from_opponent(
     float lum, scale;
     if (stab.c > 0.5f) {
         const float a = max(stab.a, 1e-12f);
-        lum = detailUnbiased(o.x, a, stab.b / (a * a));
-        scale = a * s;
+        const float zero = 0.375f * a * a + max(stab.b, 0.0f);
+        lum = detailUnbiased(o.x, a, zero);
+        // detail_to_opponent's root for the denoised value.
+        scale = max(0.5f * a * o.x + sqrt(zero), 0.0f);
     } else {
         lum = s * s - kDetailStabEps;
         scale = s;
