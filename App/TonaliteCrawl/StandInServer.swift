@@ -8,7 +8,10 @@
 // that (`failSaves`, a server out of reach); the event stream (`GET /api/device/library/events`, the server's S-43),
 // which says `edit` after every write to a photo's history, and which a test may write to as another device would
 // (`editElsewhere`); and masks for the phone's own photos (DEVICES.md,
-// "Order", step 2): claims and their proof, uploads checked by their SHA-1, a subject and a sky. Nothing is a real photo; the shapes are the
+// "Order", step 2): claims and their proof, uploads checked by their SHA-1, a subject and a sky; and, when a test
+// asks (`panoramas`), a panorama's package taken and merged (DEVICES.md, "Panoramas" and "Three ways"; the server's
+// S-41 and S-45): the plan, each file in pieces, the packages it holds, and each way of one asked for, followed and
+// given up. Nothing is a real photo; the shapes are the
 // server's, so the app's screens are walked as they would be against one.
 
 import Compression
@@ -472,6 +475,8 @@ final class StandInServer: @unchecked Sendable {
                 "masks": ["assets": true],
                 "build": ["version": "0.0.0", "revision": "standin"],
                 "library": mosaic == nil && plain == nil ? NSNull() : ["originals": true, "mosaic": true] as Any,
+                // A panorama's package taken and merged (the server's S-41 and S-45): null from a server before them.
+                "panoramas": panoramaOffer,
                 // The event stream, with photo edits on it (the server's S-43; contract/server/capabilities.json).
                 "events": ["path": "/api/device/library/events", "kinds": ["timeline", "edit"], "resume": true],
             ])
@@ -526,13 +531,16 @@ final class StandInServer: @unchecked Sendable {
         default:
             break
         }
+        // A panorama's package, sent and merged (the stand-in's panoramas, below).
+        if panoramas, let answer = panorama(r, body: body, device: device.key) { return answer }
         // The phone's own photos (DeviceAssets.swift).
         let parts = r.path.split(separator: "/").map(String.init)
         if parts.count >= 4, parts[2] == "assets" { return asset(r, Array(parts.dropFirst(3)), body: body, device: device.key) }
         // A photo's routes.
         guard parts.count >= 6, parts[2] == "library", parts[3] == "assets" else { return text(404, "Not here.") }
         let key = parts[4], what = parts[5]
-        let name = recent.first { $0.key == key }?.name ?? "IMG_0001.JPG"
+        let merge = mergeName(key)
+        let name = recent.first { $0.key == key }?.name ?? merge ?? "IMG_0001.JPG"
         if let m = mosaic, key == Self.key(for: m.name) {
             switch (r.method, what) {
             case ("GET", "meta"):
@@ -607,6 +615,9 @@ final class StandInServer: @unchecked Sendable {
                     info["color"] = color
                 }
             }
+            // A merge filed here says where its picture is whole, as the server's merges do (its S-52:
+            // `info.userCrop`, a DNG's DefaultUserCrop): never edited, it opens cropped to that.
+            if merge != nil { info["userCrop"] = Self.mergeWhole }
             return json(200, ["assetKey": key, "fileName": name, "processVersion": 12, "info": info])
         case ("GET", "proxy"):
             let (w, h) = (Self.width, Self.height)
@@ -757,6 +768,424 @@ final class StandInServer: @unchecked Sendable {
 
     /// What the server holds of the phone's photos, by key, and each one's size.
     var heldSizes: [String: Int] { lock.withLock { held.mapValues(\.count) } }
+
+    // MARK: Panoramas (the server's S-41 and S-45; Server's Panoramas.swift, ServerPanoramas.swift)
+
+    /// Takes a panorama's package and merges it: `panoramas` in the capabilities, `push/plan` and `push/uploads`, and
+    /// `library/panoramas` (the rules of tonality-editor's crates/api/src/push.rs and panoramas.rs, as the engine's own
+    /// stand-in keeps them: Tests/ServerTests/PanoramasTests.swift). Off, the stand-in is a server older than that.
+    var panoramas = false
+    /// How long a merge asked for from now on takes here, in seconds: its first quarter waiting its turn, the rest
+    /// merging. A test that stops a merge makes it long first.
+    var mergeSeconds = 4.0
+    /// The size of the pieces a file is sent in, as the plan says it.
+    var piece = 1 << 20
+    /// The memory the stand-in says is free: less than its own merge in its other shape needs.
+    static let memoryFree = 8_000_000_000
+    /// What a merge the stand-in hasn't the memory for fails with, when its turn comes. The stand-in's own words.
+    static let noMemory = "The stand-in server hasn’t the memory for it: it needs about 12 GB and 8.0 GB is free."
+    /// Where a merge filed here says its picture is whole (`info.userCrop`).
+    nonisolated(unsafe) static let mergeWhole: [String: Any] = ["left": 0.1, "top": 0.15, "right": 0.9, "bottom": 0.85]
+    static let recordName = "panorama.json", decidedName = "merge.json"
+
+    /// The repository's `contract` folder, from this file's place in it.
+    private static let contract = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().appendingPathComponent("contract", isDirectory: true)
+
+    /// The ways the stand-in merges, as the server's example kept in this repository names them
+    /// (`contract/server/capabilities-panoramas.json`): `phone`, `larger`, `server`, and whatever that server calls
+    /// its own merge in its other shape. So the stand-in follows the server this phone was written against.
+    static let panoramaWays: [String] = {
+        let url = contract.appendingPathComponent("server/capabilities-panoramas.json")
+        guard let data = try? Data(contentsOf: url),
+              let offer = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let ways = offer["ways"] as? [String], !ways.isEmpty else { return ["phone", "larger", "server"] }
+        return ways
+    }()
+
+    /// A package's record as this phone writes one: the example its own tests keep (`contract/phone/panorama.json`:
+    /// two frames, the first with its burst's three, and the motion).
+    static let panoramaRecord: Data = (try? Data(contentsOf: contract.appendingPathComponent("phone/panorama.json"))) ?? Data()
+
+    /// The files a record names beside itself: its motion, its frames and their bursts' kept frames
+    /// (Still's `Panorama.files`).
+    static func named(by record: Data) -> [String] {
+        guard let r = (try? JSONSerialization.jsonObject(with: record)) as? [String: Any] else { return [] }
+        var names: [String] = []
+        if let motion = (r["motion"] as? [String: Any])?["file"] as? String { names.append(motion) }
+        for frame in r["frames"] as? [[String: Any]] ?? [] {
+            if let file = frame["file"] as? String { names.append(file) }
+            for one in frame["burst"] as? [[String: Any]] ?? [] {
+                if let file = one["file"] as? String { names.append(file) }
+            }
+        }
+        return names
+    }
+
+    /// A file being sent: where it goes, and what has arrived of it.
+    private struct Upload {
+        let path: String
+        let size: Int
+        let merge: String
+        let day: String
+        var data = Data()
+    }
+
+    /// A way of a package asked for: when, how long its merge takes, and whether it was given up.
+    private struct Asked {
+        var at: Date
+        var seconds: Double
+        var cancelled = false
+    }
+
+    /// A package: its files, when it is merged (`arrival` or `later`), the day and the device it came from, and
+    /// the ways asked for.
+    private struct Package {
+        var files: [String: Data] = [:]
+        var merge = "arrival"
+        var day = "2026-12-20"
+        var owner = ""
+        var asked: [String: Asked] = [:]
+    }
+
+    // The panoramas' state, under `lock`.
+    private var plans: [String: [[String: Any]]] = [:]
+    private var uploads: [String: Upload] = [:]
+    private var packages: [String: Package] = [:]
+    private var arrived: [String] = []
+    private var pieces: [String: Int] = [:]
+
+    /// `panoramas` in the capabilities (`contract/server/capabilities-panoramas.json`).
+    private var panoramaOffer: Any {
+        guard panoramas else { return NSNull() }
+        let offer: [String: Any] = ["receive": true, "merge": true, "ways": Self.panoramaWays]
+        return offer
+    }
+
+    /// A package the stand-in holds before the test begins, as though sent earlier: the record this repository's
+    /// tests keep, a made-up file for each it names, what the phone's merge decided where `decided`, and its first
+    /// merge filed where `merged`.
+    func hold(_ id: String, decided: Bool = true, merged: Bool = true) {
+        var p = Package()
+        p.files[Self.recordName] = Self.panoramaRecord
+        for name in Self.named(by: Self.panoramaRecord) { p.files[name] = Data(repeating: 7, count: 4096) }
+        if decided { p.files[Self.decidedName] = Data("{}".utf8) }
+        if merged { p.asked["phone"] = Asked(at: .distantPast, seconds: 1) }
+        lock.withLock { packages[id] = p }
+    }
+
+    /// What the stand-in holds of a package, each file's size; the files in the order they arrived whole; and how
+    /// many pieces each came in: for the test to check.
+    func panoramaFiles(_ id: String) -> [String: Int] { lock.withLock { packages[id]?.files.mapValues(\.count) ?? [:] } }
+    var panoramaArrivals: [String] { lock.withLock { arrived } }
+    var panoramaPieces: [String: Int] { lock.withLock { pieces } }
+    /// Where a way of a package stands now (`queued`, `merging`, `merged`, `failed`, `cancelled`); nil where it
+    /// wasn't asked for.
+    func panoramaState(_ id: String, _ way: String) -> String? {
+        lock.withLock {
+            guard let p = packages[id], let asked = p.asked[way] else { return nil }
+            return wayView(asked, way, of: id, p, now: Date())["state"] as? String
+        }
+    }
+
+    /// The panoramas' routes; nil where `r` is none of them. Called under `lock`.
+    private func panorama(_ r: Request, body: [String: Any], device: String) -> Data? {
+        let uploadsAt = "/api/device/push/uploads/"
+        let packagesAt = "/api/device/library/panoramas/"
+        switch (r.method, r.path) {
+        case ("POST", "/api/device/push/plan"):
+            return plan(body)
+        case ("POST", "/api/device/push/uploads"):
+            return startUpload(body)
+        case ("PATCH", let p) where p.hasPrefix(uploadsAt):
+            return takePiece(String(p.dropFirst(uploadsAt.count)), r, device: device)
+        case ("GET", "/api/device/library/panoramas"):
+            // Newest first; of each, the ways asked for so far (the ways on offer are in a single package's answer).
+            let now = Date()
+            let listed: [[String: Any]] = packages.keys.sorted().reversed().map { packageView($0, offers: false, now: now) }
+            return json(200, ["panoramas": listed])
+        case ("POST", let p) where p.hasPrefix(packagesAt) && p.hasSuffix("/merge"):
+            let id = String(p.dropFirst(packagesAt.count).dropLast("/merge".count))
+            return startMerge(id, way: body["way"] as? String ?? "phone")
+        case ("DELETE", let p) where p.hasPrefix(packagesAt) && p.hasSuffix("/merge"):
+            let id = String(p.dropFirst(packagesAt.count).dropLast("/merge".count))
+            return stopMerge(id, way: r.query["way"] ?? "phone")
+        case ("GET", let p) where p.hasPrefix(packagesAt):
+            let id = String(p.dropFirst(packagesAt.count))
+            guard packages[id] != nil else { return text(404, "No such panorama.") }
+            return json(200, packageView(id, offers: true, now: Date()))
+        default:
+            return nil
+        }
+    }
+
+    /// `Shots/<package>/<name>`: its package and its name.
+    private static func packageAndName(_ path: String) -> (package: String, name: String) {
+        let parts = path.split(separator: "/").map(String.init)
+        guard parts.count >= 2 else { return ("", path) }
+        return (parts[parts.count - 2], parts[parts.count - 1])
+    }
+
+    /// `POST /api/device/push/plan`: each file named for where it goes, and whether it is to be sent, is here
+    /// already, or is refused and why (`contract/server/push-plan-panorama.json`).
+    private func plan(_ body: [String: Any]) -> Data {
+        let merge = body["panoramaMerge"] as? String ?? "arrival"
+        let plain = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")
+        var bytes = 0
+        var files: [[String: Any]] = []
+        for f in body["files"] as? [[String: Any]] ?? [] {
+            let path = f["path"] as? String ?? "", size = (f["size"] as? NSNumber)?.intValue ?? 0
+            let (package, name) = Self.packageAndName(path)
+            var out: [String: Any] = [
+                "path": path, "size": size, "name": name, "kind": "panorama", "package": package, "merge": merge,
+                "to": "panoramas", "dest": "\(package)/\(name)", "day": f["day"] as? String ?? "",
+                "modified": f["modified"] ?? 0, "imported": false, "ticked": true,
+            ]
+            if let here = packages[package]?.files[name] {
+                out["state"] = here.count == size ? "here" : "refused"
+                if here.count != size { out["why"] = "A different \(name) is already in this panorama here: it is never replaced." }
+            } else if !package.hasPrefix("pano-") || name.unicodeScalars.contains(where: { !plain.contains($0) }) {
+                out["state"] = "refused"
+                out["why"] = "\(name) has a name this server can't keep in a panorama (letters, digits, '.', '_' and '-')."
+            } else {
+                out["state"] = "send"
+                bytes += size
+            }
+            files.append(out)
+        }
+        let id = "plan-" + Self.hex(12)
+        plans[id] = files
+        let counts: [String: Int] = [
+            "panoramas": Set(files.compactMap { $0["package"] as? String }).count,
+            "here": files.count { $0["state"] as? String == "here" },
+            "refused": files.count { $0["state"] as? String == "refused" },
+        ]
+        let space: [String: Int] = ["free": 500_000_000_000, "left": 500_000_000_000, "quota": 0, "used": 0]
+        let answer: [String: Any] = ["plan": id, "files": files, "piece": piece, "bytes": bytes, "counts": counts, "space": space]
+        return json(200, answer)
+    }
+
+    /// `POST /api/device/push/uploads`: a file of the plan about to be sent, and how much of it is here already.
+    private func startUpload(_ body: [String: Any]) -> Data {
+        let path = body["path"] as? String ?? ""
+        guard let plan = body["plan"] as? String, let files = plans[plan] else {
+            return text(404, "That plan is no longer here: make it again.")
+        }
+        guard let file = files.first(where: { $0["path"] as? String == path }) else { return text(404, "That file isn't in the plan.") }
+        let size = file["size"] as? Int ?? 0
+        switch file["state"] as? String {
+        case "here":
+            let answer: [String: Any] = ["offset": size, "size": size, "done": true, "here": true]
+            return json(200, answer)
+        case "send":
+            break
+        default:
+            return text(422, file["why"] as? String ?? "It isn't to be sent.")
+        }
+        // An upload begun before carries on from what arrived.
+        if let begun = uploads.first(where: { $0.value.path == path }) {
+            let answer: [String: Any] = ["id": begun.key, "offset": begun.value.data.count, "size": size, "done": false, "piece": piece]
+            return json(200, answer)
+        }
+        let id = Self.hex(16)
+        uploads[id] = Upload(path: path, size: size, merge: file["merge"] as? String ?? "arrival", day: file["day"] as? String ?? "")
+        let answer: [String: Any] = ["id": id, "offset": 0, "size": size, "done": false, "piece": piece]
+        return json(201, answer)
+    }
+
+    /// `PATCH /api/device/push/uploads/{id}`: a piece at `Upload-Offset`; one from anywhere else is answered where
+    /// the file stands (`409`). The last piece files it, and answers its package as it then stands (`panorama`).
+    private func takePiece(_ id: String, _ r: Request, device: String) -> Data {
+        guard var upload = uploads[id] else { return text(404, "No such upload.") }
+        func standing(_ u: Upload) -> [String: Any] {
+            ["id": id, "offset": u.data.count, "size": u.size, "done": u.data.count == u.size]
+        }
+        guard Int(r.headers["upload-offset"] ?? "") == upload.data.count, upload.data.count + r.body.count <= upload.size else {
+            return json(409, standing(upload))
+        }
+        upload.data.append(r.body)
+        let (package, name) = Self.packageAndName(upload.path)
+        pieces[name, default: 0] += 1
+        guard upload.data.count == upload.size else {
+            uploads[id] = upload
+            return json(200, standing(upload))
+        }
+        uploads[id] = nil
+        // Filed. Once every file its record names is here the package is whole, and merged the first way where it
+        // was sent to be merged on arrival.
+        var p = packages[package] ?? Package(merge: upload.merge, day: upload.day.isEmpty ? "2026-12-20" : upload.day, owner: device)
+        p.files[name] = upload.data
+        arrived.append(name)
+        if p.asked["phone"] == nil, p.merge == "arrival", Self.missing(p).isEmpty {
+            p.asked["phone"] = Asked(at: Date(), seconds: mergeSeconds)
+        }
+        packages[package] = p
+        var answer = standing(upload)
+        answer["to"] = "panoramas"
+        answer["path"] = "\(package)/\(name)"
+        answer["panorama"] = packageView(package, offers: false, now: Date())
+        return json(200, answer)
+    }
+
+    /// The files a package still waits for: its record, then whatever its record names that isn't here. What the
+    /// phone's merge decided (`merge.json`) is not one of them.
+    private static func missing(_ p: Package) -> [String] {
+        guard let record = p.files[recordName] else { return [recordName] }
+        return named(by: record).filter { p.files[$0] == nil }
+    }
+
+    /// What a way would be, as the server says it of one on offer: the size where it is known before the merge, how
+    /// many times this phone's picture it is, the memory it needs and whether that is free now. Nil where the way
+    /// isn't offered: the larger, of a package this phone decided nothing of.
+    private static func offer(_ way: String, of p: Package) -> [String: Any]? {
+        switch way {
+        case "phone":
+            return [:]
+        case "larger":
+            guard p.files[decidedName] != nil else { return nil }
+            return ["width": 6000, "height": 3000, "times": 1.5, "needs": 2_000_000_000, "fits": true]
+        case "server":
+            return ["needs": 5_000_000_000, "fits": true]
+        default:
+            // The server's own merge in its other shape, whatever this repository's server calls it: more than is free.
+            return ["needs": 12_000_000_000, "fits": false]
+        }
+    }
+
+    /// The picture a way makes here, in pixels.
+    private static func made(_ way: String) -> (width: Int, height: Int) {
+        switch way {
+        case "phone": return (4000, 2000)
+        case "larger": return (6000, 3000)
+        default: return (4200, 2100)
+        }
+    }
+
+    /// The file a way's merge is filed as: `merged_<package>.dng` the first, the others with the way after it.
+    private static func mergeFile(_ id: String, _ way: String) -> String {
+        "merged_\(id)\(way == "phone" ? "" : "_\(way)").dng"
+    }
+
+    /// The name of the merge filed under `key`, if it is one. Called under `lock`.
+    private func mergeName(_ key: String) -> String? {
+        for id in packages.keys {
+            for way in Self.panoramaWays where Self.key(for: Self.mergeFile(id, way)) == key { return Self.mergeFile(id, way) }
+        }
+        return nil
+    }
+
+    /// A way asked for, as the server's answers have it (`contract/server/panorama-ways.json`), where it stands at
+    /// `now`: a quarter of its time waiting its turn, then merging, then filed; one the stand-in hasn't the memory
+    /// for fails when its turn comes; one given up is `cancelled`, and can be asked for again.
+    private func wayView(_ asked: Asked, _ way: String, of id: String, _ p: Package, now: Date) -> [String: Any] {
+        var out = Self.offer(way, of: p) ?? [:]
+        out["way"] = way
+        if asked.cancelled {
+            out["state"] = "cancelled"
+            return out
+        }
+        let gone = now.timeIntervalSince(asked.at) / max(0.05, asked.seconds)
+        if gone < 0.25 { return ["way": way, "state": "queued"] }
+        if out["fits"] as? Bool == false {
+            out["state"] = "failed"
+            out["error"] = Self.noMemory
+            return out
+        }
+        if gone < 1 { return ["way": way, "state": "merging", "progress": (gone - 0.25) / 0.75, "stage": "stitching"] }
+        let size = Self.made(way)
+        let name = Self.mergeFile(id, way)
+        let filed: [String: Any] = ["path": "\(p.day.prefix(4))/\(p.day)/\(name)", "key": Self.key(for: name)]
+        out = ["way": way, "state": "merged", "width": size.width, "height": size.height, "result": filed]
+        if way == "larger" { out["times"] = 1.5 }
+        return out
+    }
+
+    /// A package as the routes answer it (the server's `panoramas::view`; `contract/server/panorama.json` and
+    /// `panorama-ways.json`): its own standing is its first merge's. With `offers`, a single package's answer: the
+    /// ways that can be asked for now too, the first where it isn't merged yet and the others once it is, and the
+    /// memory free.
+    private func packageView(_ id: String, offers: Bool, now: Date) -> [String: Any] {
+        guard let p = packages[id] else { return [:] }
+        let missing = Self.missing(p)
+        var ways: [[String: Any]] = []
+        if missing.isEmpty {
+            let firstFiled = p.asked["phone"].map { wayView($0, "phone", of: id, p, now: now)["state"] as? String == "merged" } ?? false
+            for way in Self.panoramaWays {
+                if let asked = p.asked[way] {
+                    ways.append(wayView(asked, way, of: id, p, now: now))
+                } else if offers, way == "phone" || firstFiled, var offer = Self.offer(way, of: p) {
+                    offer["way"] = way
+                    offer["state"] = "offered"
+                    ways.append(offer)
+                }
+            }
+        }
+        let first = ways.first { $0["way"] as? String == "phone" && $0["state"] as? String != "offered" }
+        let state = first?["state"] as? String
+        var out: [String: Any] = [
+            "id": id, "owner": p.owner, "merge": p.merge, "day": p.day, "missing": missing,
+            "files": p.files.keys.sorted().map { ["name": $0, "size": p.files[$0]?.count ?? 0] as [String: Any] },
+            "state": missing.isEmpty ? (state ?? "ready") : "receiving",
+            "progress": first?["progress"] ?? (state == "merged" ? 1.0 : 0.0),
+            "ways": ways,
+        ]
+        for k in ["stage", "error", "result"] {
+            if let v = first?[k] { out[k] = v }
+        }
+        if state == "merged" {
+            let size = Self.made("phone")
+            let made: [String: Any] = ["width": size.width, "height": size.height, "method": "Tonalité stitch 1"]
+            out["made"] = made
+        }
+        if offers { out["memoryFree"] = Self.memoryFree }
+        return out
+    }
+
+    /// `POST /api/device/library/panoramas/{id}/merge { way }`: that way queued, where the server's rules let it
+    /// start (its `Record::held`); else its sentence.
+    private func startMerge(_ id: String, way: String) -> Data {
+        guard var p = packages[id] else { return text(404, "No such panorama.") }
+        guard Self.panoramaWays.contains(way) else {
+            return text(422, "The way to merge it is one of \(Self.panoramaWays.joined(separator: ", ")).")
+        }
+        let now = Date()
+        let missing = Self.missing(p)
+        guard missing.isEmpty else {
+            return text(409, "It isn't all here yet: \(missing.count) of its files are still to come.")
+        }
+        func state(_ w: String) -> String? {
+            p.asked[w].flatMap { wayView($0, w, of: id, p, now: now)["state"] as? String }
+        }
+        let first = state("phone")
+        if way == "phone" {
+            if first == "queued" || first == "merging" { return text(409, "It is being merged already.") }
+            if first == "merged" { return text(409, "It is merged already.") }
+        } else {
+            guard first == "merged" else {
+                return text(409, "It is merged as the phone would first: another way is offered once that is done.")
+            }
+            let standing = state(way)
+            if standing == "queued" || standing == "merging" { return text(409, "It is being merged that way already.") }
+            if standing == "merged" { return text(409, "It is merged that way already.") }
+            guard Self.offer(way, of: p) != nil else {
+                return text(409, "There is no larger picture to make of it: the phone decided nothing of it.")
+            }
+        }
+        p.asked[way] = Asked(at: now, seconds: mergeSeconds)
+        packages[id] = p
+        return json(202, packageView(id, offers: true, now: now))
+    }
+
+    /// `DELETE /api/device/library/panoramas/{id}/merge?way=`: that way's merge given up, where it is under way.
+    private func stopMerge(_ id: String, way: String) -> Data {
+        guard var p = packages[id] else { return text(404, "No such panorama.") }
+        let now = Date()
+        let standing = p.asked[way].flatMap { wayView($0, way, of: id, p, now: now)["state"] as? String }
+        guard standing == "queued" || standing == "merging" else { return text(409, "It isn't being merged.") }
+        p.asked[way]?.cancelled = true
+        packages[id] = p
+        return json(200, packageView(id, offers: true, now: now))
+    }
 
     // MARK: The history
 

@@ -72,11 +72,11 @@ struct ServerPanoramas: View {
                         }
                         ForEach(p.shownWays) { wayRow($0, of: p) }
                     } header: {
-                        Text(p.id)
+                        // The package's identifier is on its header alone, so that each row's button keeps its own.
+                        Text(p.id).accessibilityIdentifier("panorama.\(p.id)")
                     } footer: {
                         Text(p.frames > 0 ? "\(p.frames) \(p.frames == 1 ? "frame" : "frames") · \(p.day)" : "\(p.files.count) files · \(p.day)")
                     }
-                    .accessibilityIdentifier("panorama.\(p.id)")
                 }
                 if older > 0 {
                     Section { Text("\(older) older \(older == 1 ? "panorama is" : "panoramas are") kept on your server too.").font(.footnote).foregroundStyle(Color.fg2) }

@@ -1,0 +1,258 @@
+// SPDX-License-Identifier: Apache-2.0
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+// Panoramas on your server (ServerPanoramas.swift; docs/PANORAMA.md, "The same merge on the server"), against the
+// stand-in server (StandInServer.swift, `panoramas`), the app on a library of its own (StandIn.swift) and paired by
+// the link the editor's QR code holds. A package in this phone's Shots is listed, sent whole in pieces with its
+// record last, merged there as it arrives and opened from the page; and of a package the server already holds,
+// each way is asked for: the server's own merge given up and asked for again, the one it hasn't the memory for
+// failing in the server's words, the larger made and opened. Nothing is a real photo: the package is the record
+// the phone's own tests keep (`contract/phone/panorama.json`) with a made-up file for each file it names.
+//
+//   TONALITE_CRAWL_ONLY=ServerPanoramasCrawl dev/crawl
+
+import XCTest
+
+final class ServerPanoramasCrawl: XCTestCase {
+    /// Why a test ended early: what it needed and didn't get. What follows would only fail for the same reason.
+    private struct Stopped: Error, CustomStringConvertible {
+        let description: String
+    }
+
+    @MainActor
+    private func need(_ condition: @autoclosure () -> Bool, _ message: @autoclosure () -> String) throws {
+        if !condition() { throw Stopped(description: message()) }
+    }
+
+    /// A package sent: listed under On this phone with its frames counted, sent whole (each file as it is, the
+    /// long frame in three pieces, the record last), then listed as the server has it, its first merge under way
+    /// and then filed, and that merge opened in the editor.
+    @MainActor
+    func testAPanoramaIsSentMergedThereAndOpened() async throws {
+        let server = StandInServer()
+        server.panoramas = true
+        // Long enough to see the merge under way before it is filed.
+        server.mergeSeconds = 10
+        let base = try server.start()
+        defer { server.stop() }
+        let s = try StandIn(self, "panoramas-send", timeline: false)
+        let id = "pano-20261220-101010"
+        let sizes = try Self.package(id, in: s.library)
+        try await pair(s, with: base)
+        defer { unpair(s) }
+        try openPanoramas(s)
+
+        let send = s.element("panorama.\(id).send")
+        try need(send.waitForExistence(timeout: 20), "the panorama in this phone's Shots isn't listed under On this phone")
+        XCTAssertTrue(s.app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH '2 frames'")).firstMatch.exists,
+                      "the panorama's two frames aren't counted")
+        s.keep(self, "Panoramas: one on this phone")
+        send.tap()
+
+        // Whole there, its first merge begins: said, with a way to stop it.
+        let stop = s.element("panorama.\(id).phone.stop")
+        let open = s.element("panorama.\(id).phone.open")
+        try need(waitFor(30) { stop.exists || open.exists },
+                 "the panorama sent isn't listed as the server has it: \(failure(s)) \(server.requests(from: 0).filter { $0.contains("/push/") || $0.contains("/panoramas") })")
+        XCTAssertTrue(stop.exists, "the first merge was filed before it was seen under way")
+        s.keep(self, "Panoramas: sent, its first merge under way")
+        XCTAssertFalse(send.exists, "a panorama whole on the server is still offered to be sent")
+
+        // What arrived is what the phone holds, the record last, the long frame in pieces.
+        XCTAssertEqual(server.panoramaFiles(id), sizes, "the server's files aren't the phone's")
+        XCTAssertEqual(server.panoramaArrivals.last, StandInServer.recordName, "the record didn't go last: \(server.panoramaArrivals)")
+        XCTAssertEqual(server.panoramaPieces[Self.longFrame], 3, "the long frame's pieces: \(server.panoramaPieces)")
+        let asked = server.requests(from: 0).filter { $0.contains("/push/") }
+        XCTAssertEqual(asked.first, "POST /api/device/push/plan", "the plan wasn't asked first")
+
+        // Filed: it opens from here, cropped to where its file says it is whole.
+        try need(open.waitForExistence(timeout: 60), "the first merge was never filed: \(server.panoramaState(id, "phone") ?? "not asked")")
+        s.keep(self, "Panoramas: the first merge filed")
+        open.tap()
+        try need(s.app.buttons["group.light"].waitForExistence(timeout: 60), "the merge didn't open in the editor")
+        let key = StandInServer.keyOf("merged_\(id).dng")
+        XCTAssertTrue(server.requests(from: 0).contains("GET /api/device/library/assets/\(key)/meta"),
+                      "the photo opened isn't the merge the server filed")
+        s.pause(3)
+        s.keep(self, "The first merge, opened from Panoramas")
+        s.app.buttons["Back to Tonalité"].firstMatch.tap()
+    }
+
+    /// The ways of a package the server holds, its first merge filed: the server's own merge asked for, given up
+    /// while under way and asked for again; its own merge in its other shape, which the stand-in hasn't the memory
+    /// for, cautioned before it is asked and failing in the server's words with Try again; the larger made, and
+    /// opened in the editor.
+    @MainActor
+    func testTheWaysOfAPanoramaOnYourServer() async throws {
+        let server = StandInServer()
+        server.panoramas = true
+        let id = "pano-20261220-161616"
+        server.hold(id)
+        let base = try server.start()
+        defer { server.stop() }
+        let s = try StandIn(self, "panoramas-ways", timeline: false)
+        try await pair(s, with: base)
+        defer { unpair(s) }
+        try openPanoramas(s)
+
+        try need(s.element("panorama.\(id).phone.open").waitForExistence(timeout: 20),
+                 "the panorama the server holds isn't listed with its first merge: \(failure(s))")
+        s.keep(self, "Panoramas: one on your server")
+
+        // The server's own merge: asked for, given up while it is under way, then asked for again and made.
+        server.mergeSeconds = 600
+        let own = try needed(s, "panorama.\(id).server.ask")
+        XCTAssertTrue(own.label.hasPrefix("Make it"), "the server's own merge is asked for with “\(own.label)”")
+        try press(s, "panorama.\(id).server.ask")
+        try need(s.element("panorama.\(id).server.stop").waitForExistence(timeout: 20),
+                 "the merge asked for isn't shown under way: \(failure(s))")
+        s.keep(self, "Panoramas: the server's own merge under way")
+        try press(s, "panorama.\(id).server.stop")
+        try need(waitFor(20) { server.panoramaState(id, "server") == "cancelled" }, "Stop didn't reach the server: \(failure(s))")
+        XCTAssertTrue(server.requests(from: 0).contains("DELETE /api/device/library/panoramas/\(id)/merge"), "Stop asked something else")
+        server.mergeSeconds = 4
+        try press(s, "panorama.\(id).server.ask")
+        try need(s.element("panorama.\(id).server.open").waitForExistence(timeout: 60),
+                 "the server's own merge was never filed: \(server.panoramaState(id, "server") ?? "not asked") \(failure(s))")
+
+        // Its own merge in its other shape, as this repository's server names it: more memory than is free.
+        if let other = StandInServer.panoramaWays.dropFirst(3).first {
+            let ask = try needed(s, "panorama.\(id).\(other).ask")
+            XCTAssertTrue(s.app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Your server may not have the memory'")).firstMatch.exists,
+                          "a way that needs more memory than is free has no caution")
+            s.keep(self, "Panoramas: a way the server may not have the memory for")
+            try press(s, "panorama.\(id).\(other).ask")
+            try need(waitFor(30) { server.panoramaState(id, other) == "failed" && ask.exists && ask.label.hasPrefix("Try again") },
+                     "a merge that failed isn't offered again: \(server.panoramaState(id, other) ?? "not asked"), “\(ask.exists ? ask.label : "no button")”")
+            XCTAssertTrue(s.app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'The stand-in server hasn'")).firstMatch.exists,
+                          "the server's sentence for a merge that failed isn't shown")
+            s.keep(self, "Panoramas: a merge that failed, in the server's words")
+        }
+
+        // The larger: made, and opened.
+        try press(s, "panorama.\(id).larger.ask")
+        let open = s.element("panorama.\(id).larger.open")
+        try need(open.waitForExistence(timeout: 60), "the larger was never filed: \(server.panoramaState(id, "larger") ?? "not asked") \(failure(s))")
+        s.keep(self, "Panoramas: the larger filed")
+        open.tap()
+        try need(s.app.buttons["group.light"].waitForExistence(timeout: 60), "the larger didn't open in the editor")
+        let key = StandInServer.keyOf("merged_\(id)_larger.dng")
+        XCTAssertTrue(server.requests(from: 0).contains("GET /api/device/library/assets/\(key)/meta"),
+                      "the photo opened isn't the larger the server filed")
+        s.app.buttons["Back to Tonalité"].firstMatch.tap()
+    }
+
+    // MARK: The package
+
+    /// The frame made longer than two pieces.
+    private static let longFrame = "001-main.dng"
+
+    /// A panorama's package in the library's Shots, as the phone keeps one: the record the phone's own tests keep,
+    /// a made-up file for each file it names (the first frame longer than two of the stand-in's pieces), and what a
+    /// merge decided. The screen reads the record alone and the stand-in keeps bytes: none of it is a picture.
+    /// Each file's size, by name.
+    private static func package(_ id: String, in library: URL) throws -> [String: Int] {
+        let record = StandInServer.panoramaRecord
+        let names = StandInServer.named(by: record)
+        guard names.contains(longFrame) else {
+            throw Stopped(description: "contract/phone/panorama.json wasn't read, or names no \(longFrame)")
+        }
+        let folder = library.appendingPathComponent("Shots", isDirectory: true).appendingPathComponent(id, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        var sizes: [String: Int] = [:]
+        func write(_ name: String, _ data: Data) throws {
+            try data.write(to: folder.appendingPathComponent(name))
+            sizes[name] = data.count
+        }
+        try write(StandInServer.recordName, record)
+        for (i, name) in names.enumerated() {
+            let size = name == longFrame ? (5 << 19) + 123 : 40_000 + i
+            try write(name, Data((0..<size).map { UInt8(truncatingIfNeeded: $0 &* 31 &+ i) }))
+        }
+        try write(StandInServer.decidedName, Data(#"{"standIn":true}"#.utf8))
+        return sizes
+    }
+
+    // MARK: Getting there
+
+    /// The app paired with the stand-in at `base`, by the link the editor's QR code holds. A library of its own
+    /// begins with no server (Storage.swift's `StandInLibrary`): this pairing lasts the run, and the settings put
+    /// back at its end hold none of it.
+    @MainActor
+    private func pair(_ s: StandIn, with base: URL) async throws {
+        var request = URLRequest(url: base.appending(path: "api/devices/pairings"))
+        request.httpMethod = "POST"
+        let (data, _) = try await URLSession.shared.data(for: request)
+        let code = try XCTUnwrap((try JSONSerialization.jsonObject(with: data) as? [String: Any])?["code"] as? String)
+        var link = URLComponents(string: "tonalite://pair")!
+        link.queryItems = [URLQueryItem(name: "server", value: base.absoluteString), URLQueryItem(name: "code", value: code)]
+        try need(s.element("home.photos").waitForExistence(timeout: 40), "Home didn't come")
+        s.app.open(link.url!)
+        let confirm = s.app.buttons["pair.confirm"]
+        try need(confirm.waitForExistence(timeout: 15), "the link doesn't offer to pair")
+        confirm.tap()
+        try need(confirm.waitForNonExistence(timeout: 15), "pairing with the stand-in server didn't end")
+    }
+
+    /// Home → Photos → From your server → Panoramas.
+    @MainActor
+    private func openPanoramas(_ s: StandIn) throws {
+        try need(s.tap("home.photos", within: 40), "no Photos on Home")
+        try need(s.tap("open.server", within: 20), "Photos offers no From your server although one is paired")
+        try need(s.tap("server.panoramas", within: 20), "From your server offers no Panoramas although the server merges them")
+    }
+
+    /// Unpaired in Settings, where Home can be reached from where the test ended: the token this run's pairing
+    /// kept goes with it.
+    @MainActor
+    private func unpair(_ s: StandIn) {
+        let back = s.app.buttons["Back to Tonalité"].firstMatch
+        if back.exists { back.tap() }
+        let settings = s.app.buttons["Settings"].firstMatch
+        guard settings.waitForExistence(timeout: 10), settings.isHittable else { return }
+        settings.tap()
+        let unpair = s.app.buttons["server.unpair"]
+        if unpair.waitForExistence(timeout: 10) { unpair.tap() }
+    }
+
+    // MARK: On the page
+
+    /// What the page says went wrong, if it says anything.
+    @MainActor
+    private func failure(_ s: StandIn) -> String {
+        let said = s.element("panoramas.failure")
+        return said.exists ? "the page says “\(said.label)”" : ""
+    }
+
+    /// `id` on the screen. The list holds only the rows near the screen, so a way further down the page isn't there
+    /// until the list is moved up. Only ever upward: a pull down at the list's top would take the sheet away. The
+    /// tests ask for the ways in the order the page shows them.
+    @MainActor
+    private func needed(_ s: StandIn, _ id: String) throws -> XCUIElement {
+        let e = s.element(id)
+        if e.waitForExistence(timeout: 5), e.isHittable { return e }
+        for _ in 0..<6 {
+            s.app.swipeUp(velocity: .slow)
+            if e.waitForExistence(timeout: 2), e.isHittable { return e }
+        }
+        throw Stopped(description: "no \(id) on the page: \(failure(s))")
+    }
+
+    /// The button `id` brought onto the screen and tapped once it takes taps: a way's button is off while the server
+    /// is being asked about that way.
+    @MainActor
+    private func press(_ s: StandIn, _ id: String) throws {
+        let button = try needed(s, id)
+        try need(waitFor(10) { button.exists && button.isEnabled }, "\(id) never took a tap")
+        button.tap()
+    }
+
+    @MainActor
+    private func waitFor(_ seconds: Double, _ condition: () -> Bool) -> Bool {
+        let end = Date().addingTimeInterval(seconds)
+        while Date() < end {
+            if condition() { return true }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        }
+        return condition()
+    }
+}
