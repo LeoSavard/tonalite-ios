@@ -302,8 +302,14 @@ picture focuses and exposes there. A shot of three cameras, or a panorama, has *
 DNG of them all, beside them (docs/PANORAMA.md). Panorama lit, the lens chips, Options (Hold, Auto and Keep frames,
 two taps deep), the survey, the sphere's points over the picture and the map: docs/PANORAMA.md, "Taking one". The
 merge runs in a continued processing task, as a develop does, and goes on off the screen.
-The top row is one row where its chips fit; where they do not (larger type, a narrower phone), Three cameras and
-Depth go on a row of their own under Panorama, as the exposure row's third chip does.
+The top row is one row in every state (the owner, 2026-12-23: "aim for one row only", for a larger picture): close,
+then Panorama, Three cameras and Depth (or Panorama and Options), each a symbol over its word in small type, in a chip
+of the other chips' height, as Final Cut Camera's compact controls are. Where even that does not fit (from about the
+third larger text size), the symbols alone; VoiceOver reads the words either way. As word chips they needed 445 points
+of the 370 an iPhone 17 Pro has, and Three cameras and Depth went on a second row. The picture is as wide as the
+screen, so the room the second row took goes to it: in a photo's mode, 395 × 526 points where it was 362 × 482
+(the iPhone 17 Pro, default text size). A panorama's top row was already one row; its picture is held by the rows
+under it (exposure, lenses) and the map, and is as before.
 The exposure row: Shutter, ISO, and what the shutter takes, Single, HDR or Burst ("Brackets and bursts").
 
 ## Next
