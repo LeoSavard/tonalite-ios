@@ -60,6 +60,25 @@ public struct PhotoEdit: Codable, Sendable, Equatable {
         if let draft, draft.base == history.head { return draft.recipe }
         return history.headNode.recipe
     }
+
+    /// For a photo kept on this phone, opened for the first time, whose file asks for a crop (`EditRecipe.starting`):
+    /// the crop becomes the history's first version, so that the original stays all of the picture and going back
+    /// to it, or the crop tool's Reset, shows the rest. Nothing where the photo has a version or a draft already
+    /// (it was opened before: what the person left is kept), or the file asks for no crop.
+    public mutating func start(cropped crop: Crop?, session: String?, now: Date = Date()) {
+        guard history.nodes.count == 1, history.head == History.original, draft == nil else { return }
+        let start = current.starting(cropped: crop)
+        guard start != current else { return }
+        _ = history.commit(start, base: History.original, checkpoint: false, session: session, now: now)
+    }
+
+    /// For a photo on a server, as its history arrives: the recipe to show. The server's own rule (its
+    /// edit-session's `begin`): a photo never edited there (its history still at the original, no geometry) opens
+    /// cropped as its file asks. Nothing is saved by opening it: the crop goes to the server with the edit's first
+    /// save.
+    public func opening(cropped crop: Crop?) -> EditRecipe {
+        history.head == History.original && draft == nil ? current.starting(cropped: crop) : current
+    }
 }
 
 public struct EditStore: Sendable {

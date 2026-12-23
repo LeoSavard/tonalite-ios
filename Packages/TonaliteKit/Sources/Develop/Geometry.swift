@@ -58,6 +58,38 @@ public struct Crop: Codable, Sendable, Hashable {
     }
 }
 
+extension EditRecipe {
+    /// The recipe a photo never edited opens with where its file asks for a crop (DNG's DefaultUserCrop, which a
+    /// merge's file says where its picture is whole; the web's `startingGeometry`, edit-view.ts): the crop alone,
+    /// nothing turned or straightened. A crop like any other from there: the crop tool shows the rest of the
+    /// picture and its Reset gives it back (the owner, 2026-12-23: a crop that can be undone). Itself where the
+    /// file asks for none, for all of the picture or for nothing of it, or the recipe has a geometry already.
+    public func starting(cropped crop: Crop?) -> EditRecipe {
+        guard let crop, geometry == nil, !crop.near(Crop()),
+              crop.left >= 0, crop.top >= 0, crop.right <= 1, crop.bottom <= 1, crop.left < crop.right, crop.top < crop.bottom
+        else { return self }
+        var next = self
+        var g = Geometry()
+        g.crop = crop
+        next.geometry = g
+        return next
+    }
+}
+
+extension Geometry {
+    /// What the crop tool's Reset, or a geometry brought back to nothing, leaves in a recipe: none at all, or, for
+    /// a photo whose file asks for a crop to start with (`fileAsksForACrop`), all of the picture said outright
+    /// (the web's `resetGeometry` and `setGeometry`). With none, such a photo on a server would be taken for never
+    /// edited and open cropped again; said outright, it is an edit the server keeps.
+    public static func kept(_ g: Geometry?, fileAsksForACrop: Bool) -> Geometry? {
+        guard let g else { return fileAsksForACrop ? Geometry() : nil }
+        return g.isIdentity && g.ratio == 0 && !fileAsksForACrop ? nil : g
+    }
+
+    /// Whether there is anything for the crop tool's Reset to take away.
+    public var isResettable: Bool { !(isIdentity && ratio == 0) }
+}
+
 /// The recipe's crop and straighten (the server's `sc:Geometry`). Absent means none: every photo edited before it
 /// existed renders unchanged. The field names and units are the server's, so the edit reads the same on both.
 public struct Geometry: Codable, Sendable, Hashable {

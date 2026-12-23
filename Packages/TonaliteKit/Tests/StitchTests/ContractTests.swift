@@ -166,6 +166,9 @@ struct MergeContract: Codable {
         var seams: String?
         /// The merged picture at `probes` places across and down (red, green, blue each, 1 the file's white).
         var probes: [[Float]]
+        /// Where the picture is whole (`Stitcher.Result.whole`, the crop its file starts with): x0, y0, x1, y1 in
+        /// its pixels; left out where that is all of it.
+        var whole: [Int]?
     }
 
     var method: String
@@ -224,6 +227,9 @@ struct MergeContract: Codable {
         // The seams themselves, cell for cell, are for whoever draws from them (the server's test does): here a
         // cell may have gone to the other frame.
         same("seams written", a.seams == nil, b.seams == nil)
+        // A pixel at the very edge of a frame may be seen on one machine and not on another.
+        same("whole said", a.whole == nil, b.whole == nil)
+        near("whole", (a.whole ?? []).map(Double.init), (b.whole ?? []).map(Double.init), 2)
         same("probes", a.probes.count, b.probes.count)
         // Half floats: a value on the edge of two of them is a part in a thousand apart.
         for (k, (p, q)) in zip(a.probes, b.probes).enumerated() {
@@ -254,7 +260,8 @@ private func merged(_ scene: ContractWorld.Scene) throws -> MergeContract.Case {
     let probes = try MergeContract.places(width: outcome.result.width, height: outcome.result.height)
         .map { try LinearDNGWriter.pixel(outcome.url, x: $0.0, y: $0.1) }
     return MergeContract.Case(name: scene.name, notes: outcome.notes, solution: solution,
-                              seams: runs.map { $0.map(String.init).joined(separator: " ") }, probes: probes)
+                              seams: runs.map { $0.map(String.init).joined(separator: " ") }, probes: probes,
+                              whole: outcome.result.whole.map { [$0.x0, $0.y0, $0.x1, $0.y1] })
 }
 
 @Test func theMergeIsTheOneInTheContract() throws {

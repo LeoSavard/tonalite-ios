@@ -151,4 +151,11 @@ private struct Walk {
     #expect(walk.string("IFD0", 271) == "Nikon" && walk.string("IFD0", 272) == "Z 8")
     #expect(walk.string("IFD0", 270) == "two photos, 12 deg apart")
     #expect(walk.string("IFD0.Exif", 36867) == "2026:12:13 10:15:30")
+
+    // The same with the crop a merge's file starts with (DNG's DefaultUserCrop): still in order and in place.
+    let cropped = try LinearDNGWriter(url: url, width: w, height: h, baselineExposure: 0.5, notes: "a merge", previewEdge: 32, userCrop: true)
+    try rows.withUnsafeBufferPointer { try cropped.append($0, rows: h) }
+    try cropped.finish(userCrop: (8, 4, 90, 36))
+    #expect(Walk(try Data(contentsOf: url)).check() == [])
+    #expect(LinearDNGWriter.userCrop(url) == UserCrop(left: 8.0 / 96, top: 0.1, right: 90.0 / 96, bottom: 0.9, width: 96, height: 40))
 }

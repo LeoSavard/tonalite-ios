@@ -224,14 +224,21 @@ final class EditorModel {
         return cropFromScreen(r).corners.allSatisfy { Geometry.inside(quad, $0) }
     }
 
-    /// Changes the geometry, fitting the crop to it, and drops it altogether once it does nothing.
+    /// The crop the open photo's file asks for (a merged panorama's: where its picture is whole; the web's
+    /// `info.userCrop`), nil for any other photo. The photo opened cropped to it (`beginEdit`); from then on all of
+    /// its picture is kept said outright in the recipe (`Geometry.kept`), so that a server doesn't take the photo
+    /// for never edited and crop it again.
+    private(set) var fileCrop: Crop?
+
+    /// Changes the geometry, fitting the crop to it, and drops it altogether once it does nothing (but for a photo
+    /// whose file asks for a crop: `fileCrop`).
     func setGeometry(_ change: (inout Geometry) -> Void) {
         guard let size = pictureSize else { return }
         let was = recipe.geometry ?? Geometry()
         var next = was
         change(&next)
         next = next.fitted(from: was, Double(size.x) / Double(max(1, size.y)))
-        recipe.geometry = next.isIdentity && next.ratio == 0 ? nil : next
+        recipe.geometry = Geometry.kept(next, fileAsksForACrop: fileCrop != nil)
     }
 
     /// The crop as drawn on the screen.
@@ -278,8 +285,9 @@ final class EditorModel {
     /// Whether Upright is finding lines (the panel shows it and waits).
     private(set) var uprighting = false
 
+    /// All of the picture again, nothing turned or straightened (the web's `resetGeometry`).
     func resetGeometry() {
-        recipe.geometry = nil
+        recipe.geometry = Geometry.kept(nil, fileAsksForACrop: fileCrop != nil)
         commit()
     }
 
@@ -1975,8 +1983,10 @@ final class EditorModel {
     }
 
     /// Starts keeping `key`'s edit: its stored history, or a new one from what Photos holds. An edit Photos holds that
-    /// the history doesn't (made on another device) becomes the current version.
-    private func beginEdit(key: String, photos: EditRecipe) -> EditRecipe {
+    /// the history doesn't (made on another device) becomes the current version. `crop`: the crop the photo's file
+    /// asks for (`fileCrop`); a photo never edited opens cropped to it, as its first version here
+    /// (`PhotoEdit.start`), and on a server shown so and saved with the edit's first save (`PhotoEdit.opening`).
+    private func beginEdit(key: String, photos: EditRecipe, crop: Crop? = nil) -> EditRecipe {
         editKey = key
         photoKey = key
         copy = nil
@@ -1986,7 +1996,7 @@ final class EditorModel {
             pendingServerHistory = nil
             let stored = PhotoEdit(history: History(server: pending))
             edit = stored
-            return stored.current
+            return stored.opening(cropped: crop)
         }
         var stored: PhotoEdit
         do {
@@ -2000,6 +2010,7 @@ final class EditorModel {
             stored.history.markExported()
             stored.draft = nil
         }
+        stored.start(cropped: crop, session: editSession)
         edit = stored
         persist()
         return stored.current
@@ -2171,7 +2182,7 @@ final class EditorModel {
                 self.original = original
                 self.session = session
                 show(decoded, key: id, photos: photos, fileName: original.filename, source: original.url,
-                     longEdge: longEdge, toneMap: toneMap)
+                     longEdge: longEdge, toneMap: toneMap, crop: FileCrop.asked(by: original.url, decoded: decoded.fullSize))
                 RecentStore.shared.opened(id, fileName: original.filename)
             } catch is CancellationError {
                 // A newer choice replaced this one.
@@ -2293,7 +2304,8 @@ final class EditorModel {
         try Task.checkCancellation()
         close()
         recentKey = recent ? key : nil
-        show(decoded, key: key, photos: EditRecipe(), fileName: fileName, source: url, longEdge: longEdge, toneMap: toneMap)
+        show(decoded, key: key, photos: EditRecipe(), fileName: fileName, source: url, longEdge: longEdge, toneMap: toneMap,
+             crop: FileCrop.asked(by: url, decoded: decoded.fullSize))
         if recent { RecentStore.shared.opened(key, fileName: fileName) }
     }
 
@@ -2310,7 +2322,7 @@ final class EditorModel {
     /// file). `toneMap`: whether it was decoded with its own tone map.
     private func show(
         _ decoded: DecodedImage, key: String, photos: EditRecipe, fileName: String, source: URL?, longEdge: Int,
-        toneMap: Bool, loupe: PhotoSource? = nil
+        toneMap: Bool, loupe: PhotoSource? = nil, crop: Crop? = nil
     ) {
         renderer?.asShot = decoded.asShot
         renderer?.isRAW = decoded.isRAW
@@ -2327,7 +2339,8 @@ final class EditorModel {
         readLensProfile(source)
         asShot = WhiteBalance(decoded.asShot)
         savedRecipe = photos
-        let current = beginEdit(key: key, photos: photos)
+        fileCrop = crop
+        let current = beginEdit(key: key, photos: photos, crop: crop)
         recipe = current
         renderer?.recipe = current
         startHistory(at: current)
@@ -2538,7 +2551,7 @@ final class EditorModel {
                 pendingServerHistory = h
                 recentKey = photo.recentKey
                 show(decoded, key: photo.recentKey, photos: EditRecipe(), fileName: name, source: nil, longEdge: longEdge,
-                     toneMap: toneMap, loupe: loupe)
+                     toneMap: toneMap, loupe: loupe, crop: m.info.userCrop)
                 RecentStore.shared.opened(photo.recentKey, fileName: name)
                 // A RAW's camera, for the camera profile its file may carry: asked once the server has said what
                 // the edit needs (`take`).
@@ -3137,6 +3150,7 @@ final class EditorModel {
         redecoding?.cancel()
         forgetFocus()
         sourceURL = nil
+        fileCrop = nil
         loupeSource = nil
         originalTask?.cancel()
         originalTask = nil

@@ -107,6 +107,9 @@ public enum Stitcher {
         /// What the frames' values were divided by to fit under the file's white: the brightest a corrected frame
         /// could be, and a little more. 1 for a merge that says nothing of it.
         public var headroom: Float = 1
+        /// Where the picture is whole: the largest rectangle every pixel of which a frame saw (`Whole`), which the
+        /// file says as the crop an editor starts with. nil where that is all of the picture, or none of it.
+        public var whole: Rectangle?
 
         public init(width: Int, height: Int, projection: Projection, baselineExposure: Float, empty: Double) {
             (self.width, self.height, self.projection) = (width, height, projection)
@@ -134,7 +137,7 @@ public enum Stitcher {
         let headroom = decided ?? brightest * 1.02
         let writer = try LinearDNGWriter(url: url, width: plan.width, height: plan.height,
                                          baselineExposure: baselineExposure + Steady.log2(headroom), orientation: plan.orientation,
-                                         make: make, model: model, dateTime: dateTime, notes: notes)
+                                         make: make, model: model, dateTime: dateTime, notes: notes, userCrop: true)
         // Each frame's rows of the result, from its outline.
         let spans: [(Int, Int)] = frames.map { v in
             var top = Int.max, bottom = Int.min
@@ -154,6 +157,9 @@ public enum Stitcher {
         var rows = [Float](repeating: 0, count: plan.width * band * 3)
         var emptyCount = 0
         var emptyRows = [Int](repeating: 0, count: band)
+        // Whether a frame saw each pixel of the band, for where the picture is whole.
+        var seenRows = [UInt8](repeating: 0, count: plan.width * band)
+        var whole = Whole(width: plan.width)
         // Everything a pixel asks for, as plain numbers and pointers (`Frame.Eye`): nothing counted in the loop.
         let (projection, focal, origin, width) = (plan.projection, plan.focal, plan.origin, plan.width)
         let middle = Adjust.M3(plan.middle)
@@ -167,61 +173,67 @@ public enum Stitcher {
                         near.withUnsafeBufferPointer { near in
                             rows.withUnsafeMutableBufferPointer { out in
                                 emptyRows.withUnsafeMutableBufferPointer { emptyOut in
-                                    Parallel.each(n) { r in
-                                        let y = y0 + r
-                                        var empty = 0
-                                        for x in 0..<width {
-                                            var sum: (Float, Float, Float) = (0, 0, 0), weights: Float = 0
-                                            // The seams' shares, kept apart: used where they give this place to a
-                                            // frame that sees it.
-                                            var cutSum: (Float, Float, Float) = (0, 0, 0), cutWeights: Float = 0
-                                            if let flat = projection.direction((Double(x) + 0.5 - origin.x) / focal, (Double(y) + 0.5 - origin.y) / focal) {
-                                                let d = middle.back(flat)
-                                                for i in near {
-                                                    let v = eyes[i]
-                                                    guard let p = v.project(d) else { continue }
-                                                    let w = Double(v.pixels.width), h = Double(v.pixels.height)
-                                                    // From the frame's edge, less its outermost pixels (`Frame.edge`).
-                                                    let edge = min(p.0 + 0.5, w - 0.5 - p.0, p.1 + 0.5, h - 0.5 - p.1) - Frame.edge
-                                                    // Cubic between the frame's pixels: bilinear softens what falls
-                                                    // between them, and softens it differently from one place to the next.
-                                                    guard edge > 0, let c = v.pixels.sampleCubic(p.0, p.1) else { continue }
-                                                    let feather = Float(min(1, edge / (0.5 * min(w, h))))
-                                                    let weight = feather * feather * v.priority
-                                                    let factor = curves[i].factor(x: p.0, y: p.1, tones: tones)
-                                                    let k = weight / factor
-                                                    sum.0 += c.0 * k; sum.1 += c.1 * k; sum.2 += c.2 * k
-                                                    weights += weight
-                                                    if let shares {
-                                                        let share = shares.share(i, x: x, y: y)
-                                                        if share > 0 {
-                                                            let ks = share / factor
-                                                            cutSum.0 += c.0 * ks; cutSum.1 += c.1 * ks; cutSum.2 += c.2 * ks
-                                                            cutWeights += share
+                                    seenRows.withUnsafeMutableBufferPointer { seenOut in
+                                        Parallel.each(n) { r in
+                                            let y = y0 + r
+                                            var empty = 0
+                                            for x in 0..<width {
+                                                var sum: (Float, Float, Float) = (0, 0, 0), weights: Float = 0
+                                                // The seams' shares, kept apart: used where they give this place to a
+                                                // frame that sees it.
+                                                var cutSum: (Float, Float, Float) = (0, 0, 0), cutWeights: Float = 0
+                                                if let flat = projection.direction((Double(x) + 0.5 - origin.x) / focal, (Double(y) + 0.5 - origin.y) / focal) {
+                                                    let d = middle.back(flat)
+                                                    for i in near {
+                                                        let v = eyes[i]
+                                                        guard let p = v.project(d) else { continue }
+                                                        let w = Double(v.pixels.width), h = Double(v.pixels.height)
+                                                        // From the frame's edge, less its outermost pixels (`Frame.edge`).
+                                                        let edge = min(p.0 + 0.5, w - 0.5 - p.0, p.1 + 0.5, h - 0.5 - p.1) - Frame.edge
+                                                        // Cubic between the frame's pixels: bilinear softens what falls
+                                                        // between them, and softens it differently from one place to the next.
+                                                        guard edge > 0, let c = v.pixels.sampleCubic(p.0, p.1) else { continue }
+                                                        let feather = Float(min(1, edge / (0.5 * min(w, h))))
+                                                        let weight = feather * feather * v.priority
+                                                        let factor = curves[i].factor(x: p.0, y: p.1, tones: tones)
+                                                        let k = weight / factor
+                                                        sum.0 += c.0 * k; sum.1 += c.1 * k; sum.2 += c.2 * k
+                                                        weights += weight
+                                                        if let shares {
+                                                            let share = shares.share(i, x: x, y: y)
+                                                            if share > 0 {
+                                                                let ks = share / factor
+                                                                cutSum.0 += c.0 * ks; cutSum.1 += c.1 * ks; cutSum.2 += c.2 * ks
+                                                                cutWeights += share
+                                                            }
                                                         }
                                                     }
                                                 }
+                                                if cutWeights > 1e-3 { (sum, weights) = (cutSum, cutWeights) }
+                                                let o = (r * width + x) * 3
+                                                seenOut[r * width + x] = weights > 0 ? 1 : 0
+                                                if weights > 0 {
+                                                    // Within the file's white (1.0, where DNG clips), as floats: no shadow
+                                                    // lost to rounding.
+                                                    let s = 1 / (weights * headroom)
+                                                    out[o] = max(0, min(1, sum.0 * s))
+                                                    out[o + 1] = max(0, min(1, sum.1 * s))
+                                                    out[o + 2] = max(0, min(1, sum.2 * s))
+                                                } else {
+                                                    (out[o], out[o + 1], out[o + 2]) = (0, 0, 0)
+                                                    empty += 1
+                                                }
                                             }
-                                            if cutWeights > 1e-3 { (sum, weights) = (cutSum, cutWeights) }
-                                            let o = (r * width + x) * 3
-                                            if weights > 0 {
-                                                // Within the file's white (1.0, where DNG clips), as floats: no shadow
-                                                // lost to rounding.
-                                                let s = 1 / (weights * headroom)
-                                                out[o] = max(0, min(1, sum.0 * s))
-                                                out[o + 1] = max(0, min(1, sum.1 * s))
-                                                out[o + 2] = max(0, min(1, sum.2 * s))
-                                            } else {
-                                                (out[o], out[o + 1], out[o + 2]) = (0, 0, 0)
-                                                empty += 1
-                                            }
+                                            emptyOut[r] = empty
                                         }
-                                        emptyOut[r] = empty
                                     }
                                 }
                             }
                         }
                         emptyCount += emptyRows[0..<n].reduce(0, +)
+                        seenRows.withUnsafeBufferPointer { seen in
+                            for r in 0..<n { whole.add(UnsafeBufferPointer(rebasing: seen[(r * width)..<((r + 1) * width)])) }
+                        }
                         try rows.withUnsafeBufferPointer { try writer.append($0, rows: n) }
                         y0 += n
                         progress(Double(y0) / Double(plan.height))
@@ -232,11 +244,13 @@ public enum Stitcher {
         try Frame.eyes(frames) { eyes in
             if let seams { try seams.shares { try draw(eyes, $0) } } else { try draw(eyes, nil) }
         }
-        try writer.finish()
+        let kept = whole.rectangle
+        try writer.finish(userCrop: kept.map { ($0.x0, $0.y0, $0.x1, $0.y1) })
         var result = Result(width: plan.width, height: plan.height, projection: plan.projection,
                             baselineExposure: baselineExposure + Steady.log2(headroom),
                             empty: Double(emptyCount) / Double(plan.width * plan.height))
         result.headroom = headroom
+        result.whole = kept
         return result
     }
 }

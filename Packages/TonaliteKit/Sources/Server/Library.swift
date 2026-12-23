@@ -7,6 +7,7 @@
 // saves into the photo's own history on the server; the server keeps the sidecar.
 
 import ColorScience
+import Develop
 import Foundation
 #if canImport(FoundationNetworking)
 import FoundationNetworking
@@ -70,11 +71,16 @@ public struct ServerPhotoMeta: Codable, Equatable, Sendable {
         /// `fileProfile`, WhiteBalanceSection.svelte). Only the name is kept; the profile itself comes by its route
         /// (`ServerClient.cameraProfile`).
         public var fileProfile: String?
+        /// The crop the file asks an editor to start with, as shares of the upright picture (the server's
+        /// `RawInfo::user_crop`, its S-52: a DNG's DefaultUserCrop, which a merged panorama's file says where its
+        /// picture is whole). A photo never edited opens cropped to it (`PhotoEdit.opening`). Nil where the file
+        /// asks for none, and from a server before its S-52.
+        public var userCrop: Crop?
 
         public var isRAW: Bool { (sourceKind ?? "raw") != "developed" }
 
         enum CodingKeys: String, CodingKey {
-            case make, model, lens, width, height, focalLengthMm, color, sourceKind, sourceSpace, fileProfile
+            case make, model, lens, width, height, focalLengthMm, color, sourceKind, sourceSpace, fileProfile, userCrop
         }
 
         /// The profile's name as the server nests it, without the tables beside it.
@@ -86,11 +92,11 @@ public struct ServerPhotoMeta: Codable, Equatable, Sendable {
         public init(
             make: String? = nil, model: String? = nil, lens: String? = nil, width: Int, height: Int,
             focalLengthMm: Double? = nil, color: CameraColor, sourceKind: String? = nil, sourceSpace: String? = nil,
-            fileProfile: String? = nil
+            fileProfile: String? = nil, userCrop: Crop? = nil
         ) {
             (self.make, self.model, self.lens, self.width, self.height) = (make, model, lens, width, height)
             (self.focalLengthMm, self.color, self.sourceKind, self.sourceSpace) = (focalLengthMm, color, sourceKind, sourceSpace)
-            self.fileProfile = fileProfile
+            (self.fileProfile, self.userCrop) = (fileProfile, userCrop)
         }
 
         public init(from decoder: Decoder) throws {
@@ -107,6 +113,7 @@ public struct ServerPhotoMeta: Codable, Equatable, Sendable {
             // Kept by the phone under its own key; from the server, inside `color`.
             let nested = (try? c.decodeIfPresent(Colour.self, forKey: .color))?.profile?.name
             fileProfile = try c.decodeIfPresent(String.self, forKey: .fileProfile) ?? nested.flatMap { $0.isEmpty ? nil : $0 }
+            userCrop = try c.decodeIfPresent(Crop.self, forKey: .userCrop)
         }
     }
 

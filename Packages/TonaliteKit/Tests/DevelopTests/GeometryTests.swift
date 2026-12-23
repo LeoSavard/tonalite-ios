@@ -9,6 +9,34 @@ import Testing
 
 @Suite("Crop and straighten")
 struct GeometryTests {
+    @Test("A photo whose file asks for a crop starts cropped to it, and Reset then says all of the picture outright")
+    func theFilesCrop() {
+        let crop = Crop(left: 0.03, top: 0.08, right: 0.98, bottom: 0.94)
+        let start = EditRecipe().starting(cropped: crop)
+        #expect(start.geometry?.crop == crop && start.geometry?.rotate == 0 && start.geometry?.angle == 0)
+        #expect(start.geometry?.isResettable == true)
+        // No crop asked, all of the picture, one out of order or outside it, or a recipe with a geometry: as it was.
+        #expect(EditRecipe().starting(cropped: nil) == EditRecipe() && EditRecipe().starting(cropped: Crop()) == EditRecipe())
+        #expect(EditRecipe().starting(cropped: Crop(left: 0.5, top: 0, right: 0.5, bottom: 1)) == EditRecipe())
+        #expect(EditRecipe().starting(cropped: Crop(left: -0.1, top: 0, right: 1, bottom: 1)) == EditRecipe())
+        var turned = EditRecipe()
+        turned.geometry = Geometry()
+        turned.geometry?.rotate = 1
+        #expect(turned.starting(cropped: crop) == turned)
+        // What Reset leaves: nothing for any other photo; for this one, all of the picture, which is not "never edited".
+        #expect(Geometry.kept(nil, fileAsksForACrop: false) == nil && Geometry.kept(Geometry(), fileAsksForACrop: false) == nil)
+        #expect(Geometry.kept(nil, fileAsksForACrop: true) == Geometry() && Geometry.kept(Geometry(), fileAsksForACrop: true) == Geometry())
+        #expect(Geometry.kept(start.geometry, fileAsksForACrop: true) == start.geometry)
+        #expect(Geometry.kept(start.geometry, fileAsksForACrop: false) == start.geometry)
+        #expect(!Geometry().isResettable)
+        // The ratio lock alone is kept, as before, and can be reset.
+        var locked = Geometry()
+        locked.ratio = 1.5
+        #expect(Geometry.kept(locked, fileAsksForACrop: false) == locked && locked.isResettable)
+        // All of the picture said outright draws as no geometry does.
+        #expect(Geometry().isIdentity)
+    }
+
     /// The server's test picture: 3:2.
     static let a = 1.5
 

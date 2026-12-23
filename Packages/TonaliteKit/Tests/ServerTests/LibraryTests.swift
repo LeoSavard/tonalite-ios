@@ -44,6 +44,15 @@ struct LibraryTests {
         #expect(!developed.info.isRAW)
         #expect(developed.info.sourceSpace == "display-p3")
         #expect(meta.info.fileProfile == nil && developed.info.fileProfile == nil)
+        #expect(meta.info.userCrop == nil && developed.info.userCrop == nil)
+        // A merged panorama's file says where its picture is whole (the server's S-52): the crop it opens with.
+        let merge = try JSONDecoder().decode(ServerPhotoMeta.self, from: Data("""
+        {"assetKey":"abc","fileName":"merged_pano-20261220-101010.dng","processVersion":14,
+         "info":{"width":12828,"height":8260,"color":{"asShotMul":[1,1,1],"calibrations":[]},"sourceKind":"raw",
+                 "userCrop":{"left":0.03,"top":0.08,"right":0.98,"bottom":0.94}}}
+        """.utf8))
+        #expect(merge.info.userCrop == Crop(left: 0.03, top: 0.08, right: 0.98, bottom: 0.94))
+        #expect(try JSONDecoder().decode(ServerPhotoMeta.self, from: JSONEncoder().encode(merge)) == merge)
     }
 
     @Test("The name of the camera profile a file carries is read from the meta's colour, and kept under its own key")
