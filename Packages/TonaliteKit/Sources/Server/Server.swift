@@ -96,6 +96,9 @@ public struct Capabilities: Codable, Equatable, Sendable {
     public let library: LibraryOffer?
     /// Which build of the server runs (its S-17, 2026-12-19): missing on a server older than that.
     public let build: Build?
+    /// A panorama's package sent whole and merged there (Panoramas.swift; the server's S-41 and S-45): `null`
+    /// without its module `video`, missing on a server older than that.
+    public let panoramas: Panoramas?
 
     public struct Build: Codable, Equatable, Sendable {
         /// The release version, "0.1.1".
@@ -165,6 +168,8 @@ public struct Capabilities: Codable, Equatable, Sendable {
     public var footageInImmich: Bool { takesFootage && footage?.inImmich == true }
     /// The room left for footage on the server, in bytes; nil where the server doesn't say.
     public var footageLeft: Int64? { footage?.space?.left }
+    /// The server takes a panorama's package and merges it.
+    public var mergesPanoramas: Bool { panoramas?.receive == true && panoramas?.merge == true }
 }
 
 /// A paired device's token and who it is, as `POST /api/device/pair` answers.

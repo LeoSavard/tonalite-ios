@@ -269,7 +269,8 @@ and `Merge.shot(folder)`.
    highlights rebuilt, RCD demosaic; in the app the same kernels on the GPU, `RawIngest/MosaicIngest.swift`, and
    the processor's when the GPU refuses, as it may off the screen), through its own matrix to XYZ and linear
    Rec. 2020 (D65), scaled by its `BaselineExposure` against the first frame's. Bilinear until 2026-12-22, soft
-   beside the editor's; kept for a mosaic the ingest refuses. Every frame's sensels count as clipped from the same
+   beside the editor's; kept for a mosaic the ingest refuses. The editor's demosaic stays (the owner's choice,
+   2026-12-23, asked whether to keep it: "Keep it"). Every frame's sensels count as clipped from the same
    level (98.5 % of white): a level measured on each frame would have the ingest rebuild the brightest things of a
    frame that clipped nothing, and not its neighbour's. Kept as 16-bit codes of the square root (up to 8, four stops
    over white): finer than the sensor near black, half a float's memory. And its luminance at full size (or halved
@@ -640,8 +641,10 @@ pano-package`), on six of the owner's captures from the app's first panorama cod
 The develops themselves (this engine's on the processor, the server's on its card) differ in 0.001 to 0.016 % of a
 capture's codes, a third to a half of them by one of 65 535 and nearly all the rest by two to eight. Not measured: the phone's own GPU develop against either (the app merges
 with `PanoramaIngest`, Metal; it is the same kernels and should differ as little, but no phone has run this), and a
-Mac's or a phone's run of `StitchTests` and `StillTests` with `Steady` in ("One arithmetic", above): nothing in the
-merge asks their library any more, and their run says whether anything else of theirs differs.
+phone's run of `StitchTests` and `StillTests` with `Steady` in ("One arithmetic", above). A Mac's has been: on
+2026-12-23 the Mac's session reported both contracts held there (`steadyFunctionsAreTheOnesInTheContract` and
+`theMergeIsTheOneInTheContract`, in the release run of `release-0.2.4` at abcdb71, Xcode, an Intel Mac), and no
+failure in either suite: the file written on Linux is the Mac's too.
 
 `panorama-merge <folder>` (`Sources/panorama-merge`, built on Linux too) is the merge from a command line, with the
 engine's own develop: it writes the merged DNG and `merge.json` in the folder as the app does. `--decided <file>`
@@ -649,6 +652,106 @@ draws as that file says a merge decided (the server's `--solution` writes one), 
 merge decided laid out to be read, `--pictures <directory>` each frame as it was developed, which the server's
 command merges in place of its own (`--pictures` there), so that the two can be compared from the same pictures on.
 A folder that must stay as it is is copied first.
+
+## Sent to your server, and three ways
+
+The owner, 2026-12-23: "I want the best quality possible, so if the phone is limited to what was done tonight, that's
+fine, if the server can do better, then by all means it should", and "Offer a choice to the user after they received
+their render from the server to either have the same, but higher resolution, or the server's better render, at the
+cost of compute that not everyone can afford."
+
+**Where.** From your server → Panoramas (`ServerPanoramas.swift`, the web editor's "Panoramas here" and its Send
+page's sending; `Server/Panoramas.swift` in the engine), shown where the paired server says it merges panoramas
+(`panoramas.merge` in its capabilities). Two lists: the panoramas in this phone's Shots that are not whole on the
+server yet, and those the server holds, newest first, six shown.
+
+**Sending.** Send to your server sends the package whole (`ServerClient.sendPanorama`): the files
+`Panorama.files(in:)` lists (the record, the frames, the motion, what the merge decided), planned with the server
+(`POST /api/device/push/plan`, each file as `Shots/<package>/<name>` with its size, time and day, `panoramaMerge:
+arrival`), then each in pieces of the plan's size from where the server has it (`push/uploads`, `Upload-Offset`).
+What is there already is not sent again, so Pause and a lost connection cost nothing: sending again carries on. A
+plan the server no longer has (it restarted, or a day passed) is made again, twice at most. **The record goes
+last** (`sendingOrder`): the server takes a package for whole, and merges it, once every file `panorama.json` names
+is there, and `merge.json` is not one of them; sent after the record it would arrive at a merge already decided
+without it.
+
+**The first merge is this phone's picture.** With `merge.json` the server searches nothing and draws what this
+phone decided ("The same merge on the server", above), within its own limits; without it (a package not merged
+here yet) it decides by the same method. The picture is filed as a photo of the server's library
+(`merged_<package>.dng`), and Open opens it as any photo there.
+
+**Then more can be asked for**, each another photo beside the first (`_server`, `_straight`, `_larger`), never in
+its place. The server's own comes first on the screen, then the same with its lines kept straight where the server
+offers it (`PanoramaWay.shownOrder`, the web page's order too; the server's answer lists `larger` first and
+`straight` last). The owner, 2026-12-23, having looked at three captures merged both ways: "I prefer the server's
+implementation with the crop already done. I wonder if it keeps lines straight? If so, that's the clear winner for
+me."
+
+| Way | What it is | What it costs |
+|---|---|---|
+| As this phone merges it (`phone`) | the first merge | the least: a few gigabytes |
+| Your server's own merge (`server`) | the frames matched again by the server's own solve (its `pano`), its seams cut around what moved and blended across in bands, cut to a rectangle: another picture, not this one made finer | two to four times the memory and the time |
+| Your server's own merge, its lines kept straight (`straight`) | the server's own merge drawn flat, as this merge draws its picture, where the server's own would be a cylinder ("Straight lines", below). Offered only where that is another picture: where this phone decided a flat picture 90° or more across or up | more memory than the server's own, and a larger file: 24.5 GB and 581 MB where the server's own took 15.1 GB and 460 MB |
+| The same picture, larger (`larger`) | the same decisions (rotations, lens, seams, tones) drawn from the frames at their own size. This phone writes 150 million pixels at most (`maxPixels`) and draws smaller when the frames hold more; the server draws them all, up to 600 million pixels and 65,535 a side (what its file holds), or as large as its free memory allows. Offered only where this phone merged the package and the picture can be larger | about as much as the first |
+
+Before a way is asked for, its line says what it would be (the size, how many times this phone's) and the memory it
+takes, with what the server has free for its own merge; where that may not be enough, a caution, and the server
+itself refuses with a sentence before it starts, so nothing is lost by asking. A way under way shows its stage and
+can be stopped; one that failed says why and can be tried again. The words are the web's (`PanoramaWords`), with
+"this phone" and "your server" where the web says "your phone" and "this server".
+
+Measured on the server (tonality-editor `panorama-agree`, an NVIDIA card, 2026-12-23), on three of the captures of
+"The same merge on the server":
+
+| Frames | As the phone merges it | Larger | The server's own |
+|---|---|---|---|
+| 10 | 12,828 × 8,260, 5 s, 2.3 GB | none: already at the frames' size | 12,248 × 7,208, 12 s, 6.4 GB |
+| 17 | 13,846 × 10,832, 7 s, 3.4 GB | 15,987 × 12,507 (1.15 times), 8 s, 4.0 GB | 12,200 × 11,072, 19 s, 11.2 GB |
+| 44 | 15,354 × 9,770, 14 s, 5.5 GB | 16,384 × 10,425 (1.07 times), 14 s, 5.8 GB | 16,384 × 10,296, 48 s, 13.3 GB |
+
+**What limited "larger", and no longer does** (the owner, 2026-12-23: lift it; tonality-editor's branch
+`full-size`, its PEER S-47). The table's 44-frame row was measured while the server's editor read a picture longer
+than 16,384 pixels averaged down by a whole factor, and every way was held to that side. Its editor now shows and
+exports such a picture at its own pixels, in tiles, and the same package's larger picture is 25,629 × 16,308 (1.67
+times this phone's; 21 s, 8.7 GB, a file of 699 MB), its server's own 17,912 × 11,192 (55 s, 15.1 GB). What holds a
+picture now is what its file holds (600 million pixels, 65,535 a side) and the server's free memory: where that is
+short, the larger picture and the server's own are offered and made as large as it allows, so the size a line shows
+can change from one reading to the next. This phone shows what the answer says and works out no size of its own.
+
+**Straight lines.** This merge draws a flat picture, its straight lines straight, while every frame's corner is
+within 55° of the middle across and up ("The merge", step 5). The server's own merge draws a flat picture under
+100° each way and a cylinder beyond (verticals straight, other lines bowed toward the picture's edges), so of the
+three captures above the 10- and the 17-frame ones keep their lines there and the 44-frame one, about 100° across,
+does not. Drawn flat by the server's own merge, that capture is 22,464 × 11,736 (62 s, 24.5 GB held, a file of
+581 MB) where its cylinder is 17,912 × 11,192 (53 s, 15.1 GB, 460 MB): a flat picture's canvas grows with the
+tangent. The owner, 2026-12-23, shown both and what each takes: "I much prefer flat, but the memory budget is quite
+significant. I would once again give the option to the user. Keep straight lines, more memory, more storage." So
+the server's own stays a cylinder there, and the flat one is a way of its own, `straight` (tonality-editor's
+branch `straight-lines-option`, its PEER S-51; for a few hours its branch `own-straight-lines` had made flat the
+rule instead). The server offers it only where it would differ from its own merge: where this phone's `merge.json`
+decided a flat picture 90° or more across or up. Of the six captures of "The same merge on the server", two are
+offered it: the 44-frame one, and a pair of ultra-wide frames 105° up and down. Where the server's solve finds a
+capture narrower than this phone drew it, the way ends with a sentence ("This server's own merge of it keeps its
+lines straight already: the picture would be the same.") and nothing is written.
+
+**The server's own merge is another picture, not this one made finer.** Its frames are matched and placed again
+(other framing, by a few pixels to a few tens), it is cut to a rectangle, and its seams are hidden by a blend across
+them in every band where this merge's are softened over a cell. On the 17-frame capture, where something moved
+between frames, it first left a piece of it apart where this merge kept it whole: its seams then went by the
+nearest frame. Since the same day they are cut around what moved by this merge's own cut ("Seams"; the server's
+`Tonalité pano 2`, its S-46), and the piece is gone. Where the camera moved between frames it still has neither
+this merge's place for where the camera stood nor its warps, so something near can step against something far at
+a seam. Which to keep is the owner's call by eye, picture by picture, and each is there to compare: the reason they
+are a choice and not a replacement. Of the three captures looked at, the owner's was the server's own (above).
+
+**Checked, and not (2026-12-23).** On Linux: `PanoramasTests` reads the server's own examples
+(`contract/server/panorama.json`, `panorama-ways.json`, `capabilities-panoramas.json`, `push-plan-panorama.json`),
+holds what the phone sends to `contract/phone/push-plan-panorama.json` and `panorama-merge-way.json`, and sends a
+package to a stand-in that keeps the server's rules (pieces at an offset, a file there already, a plan lost midway,
+a file refused, the record last, a way asked for and stopped, no larger picture of a package not merged here). The server's side ran end to end with two real packages through its
+Send page. **Not run:** the screen (`ServerPanoramas.swift` and its row in `ServerPhotos.swift` were written without
+a Mac: not compiled), this phone against a real server, and a send over a phone's connection going to sleep
+(the sends are plain requests while the screen is open, not a background session).
 
 ## From photos taken before
 

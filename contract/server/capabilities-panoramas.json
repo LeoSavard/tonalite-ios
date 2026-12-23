@@ -1,0 +1,10 @@
+{
+  "merge": true,
+  "receive": true,
+  "ways": [
+    "phone",
+    "larger",
+    "server",
+    "straight"
+  ]
+}
