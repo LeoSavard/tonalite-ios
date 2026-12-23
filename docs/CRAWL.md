@@ -64,6 +64,7 @@ audit.
 | `ScreensCrawl` | The screens, sheets and menus the walk and the tests above don't reach, on a library of its own: the import menu's sources, the waiting area, the timeline's settings and History, an export and the exports list, the Videos page's names and menus, Settings' Library with a drive, the camera's settings, Photos' Recent, a clip's page. `TONALITE_CRAWL_ONLY=ScreensCrawl`. |
 | `Regress` | The bugs found on the screens, each as the fewest steps that show it; each fails on the app before its fix. `TONALITE_CRAWL_ONLY=Regress`. |
 | `Pairing` | With `--server`: a code from the server, the `tonalite://pair` link opened, confirmed; Settings → Your server ready; unpaired, and gone from the server's list. |
+| `ServerPanoramasCrawl` | Panoramas on your server (docs/PANORAMA.md, "The same merge on the server"), against the stand-in server with its `panoramas` on, the app on a library of its own and paired by its link. A package in the library's Shots is listed, sent in pieces with its record last, merged there as it arrives and opened in the editor; and of a package the server already holds, each way is asked for: the server's own merge given up and asked for again, the one the stand-in hasn't the memory for failing in the server's words with Try again, the larger made and opened. `TONALITE_CRAWL_ONLY=ServerPanoramasCrawl`, no photo needed. *Written 2026-12-23 on Linux, not yet run on a Mac.* |
 
 ## The walk
 
@@ -115,6 +116,21 @@ when the same setting was set two ways, so the conflict sheet can be walked. Its
 Photos → From your server, the recent tile, the folders, a photo opened, a slider moved, the conflict and Keep these,
 and unpairing, is still to write in `Crawl.swift` (run when `TONALITE_SERVER` is empty), then `dev/crawl` on the
 simulator.
+
+Its panorama routes (2026-12-23; `panoramas`, off unless a test asks, so that the other tests' server stays one
+older than them) are the server's S-41 and S-45 in miniature, with the rules the engine's own stand-in keeps
+(`Tests/ServerTests/PanoramasTests.swift`): `push/plan`, `push/uploads` and each file's pieces at `Upload-Offset`,
+the packages it holds, one package with the ways on offer and the memory free, a way asked for and a way given up.
+A package is whole once every file its record names is there, and is then merged the first way; a merge goes by
+the clock (`mergeSeconds`: a quarter of it waiting its turn, the rest merging, then filed), so a test that stops one
+makes it long first. The ways are the ones the server's example in this repository names
+(`contract/server/capabilities-panoramas.json`), so the stand-in follows the server the phone was written against
+whatever that server calls them; the fourth needs more memory than the stand-in says is free, and fails when its
+turn comes. A merge filed is a photo like the stand-in's others, and its metadata says where it is whole
+(`info.userCrop`). `ServerPanoramasCrawl` walks them on a library of its own (`StandIn.swift`), which begins with no
+server: the test pairs by the stand-in's link for its run, and the settings put back at its end hold none of it.
+A package it sends is the record the phone's tests keep (`contract/phone/panorama.json`) with a made-up file for
+each file it names: nothing in it is a picture.
 
 ## Making the app crawlable
 

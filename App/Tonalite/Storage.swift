@@ -204,7 +204,8 @@ final class Storage: @unchecked Sendable {
 /// simulator was set to, and leaves it as it was: every setting starts from its default, the settings as they were kept
 /// in the file `-TonaliteSettingsKept <file>` names (written once, when it isn't there yet); a launch with
 /// `-TonaliteSettingsBack <file>` puts them back and removes the file. With the settings goes the pairing: a stress run
-/// never talks to a server (YourServer.swift reads none).
+/// never talks to a server (YourServer.swift reads none). A test that wants one pairs by a stand-in server's link for
+/// its run (App/TonaliteCrawl/ServerPanoramasCrawl.swift); the settings put back hold none of it.
 enum StandInLibrary {
     /// The app was launched on a stand-in library.
     static let on = UserDefaults.standard.string(forKey: "TonaliteLibrary") != nil

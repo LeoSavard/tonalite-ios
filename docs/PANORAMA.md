@@ -785,6 +785,12 @@ Send page. **Not run:** the screen (`ServerPanoramas.swift` and its row in `Serv
 a Mac: not compiled), this phone against a real server, and a send over a phone's connection going to sleep
 (the sends are plain requests while the screen is open, not a background session).
 
+**A test of the screen (2026-12-23, later).** `ServerPanoramasCrawl` opens the page in the simulator against the
+crawl's stand-in server, which now has the panoramas' routes (docs/CRAWL.md, "The stand-in server"): a package sent
+and merged, and each way asked for, stopped, failing and opened. The routes were run on Linux with the phone's own
+client before the test was written into the app; the test itself was written on Linux and has not yet been run on a
+Mac.
+
 ## From photos taken before
 
 The owner's request (2026-12-13): "Can you make a panorama tool for images that have been shot beforehand?"
