@@ -156,6 +156,9 @@ Published methods implemented from their papers (no code copied):
   how surely its place is known each way: a corner both ways, an edge across itself); M. Irani, P. Anandan, "A
   Unified Approach to Moving Object Detection in 2D and 3D Scenes", IEEE PAMI 20(6), 1998 (a plane plus parallax:
   where the camera stood for each frame, before one surface).
+- The merge's own sines, arctangents, exponentials and logarithms (Still/Steady.swift), the same on every machine:
+  the argument reductions after W. J. Cody, W. Waite, *Software Manual for the Elementary Functions*, Prentice-Hall,
+  1980; each function's power series; no library's code read.
 - Cubic resampling (a merge's render, Stitch/Picture.swift): E. Catmull, R. Rom, "A Class of Local Interpolating
   Splines", Computer Aided Geometric Design, 1974; R. G. Keys, "Cubic Convolution Interpolation for Digital Image
   Processing", IEEE Transactions on Acoustics, Speech, and Signal Processing 29(6), 1981.
