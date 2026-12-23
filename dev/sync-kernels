@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
-# The camera's kernels (Packages/TonaliteKit/Sources/MetalKernels/Kernels) from Tonalité's WGSL, as tonality-editor
-# holds it: its `tonality-capture-msl` (crates/capture-shaders) translates each kernel with naga, as the server's wgpu
-# does, and writes kernels.json, the table the Swift runner reads. Swift never writes the kernels' pixel operations.
+# The camera's kernels and the develop (Packages/TonaliteKit/Sources/MetalKernels/Kernels) from Tonalité's WGSL, as
+# tonality-editor holds it: its `tonality-capture-msl` (crates/capture-shaders) translates each kernel with naga, as the
+# server's wgpu does, and writes kernels.json, the table the Swift runner reads, and DevelopUniforms.swift, the develop's
+# uniform structs (moved to Sources/DevelopUniforms). Swift never writes the kernels' pixel operations.
 #
 #   dev/sync-kernels <a tonality-editor checkout>     (or TONALITY_EDITOR=<checkout> dev/sync-kernels)
 #
@@ -24,5 +25,14 @@ if [[ -n "$(git -C "$editor" status --porcelain -- shaders crates/capture-shader
 fi
 commit="$(git -C "$editor" rev-parse HEAD)"
 (cd "$editor" && cargo run -q --release -p tonality-capture-shaders --bin tonality-capture-msl -- "$kernels")
+# The develop kernel's uniform structs (DevelopUniforms.swift, S-44) are written beside the kernels; they are plain
+# Swift that Develop fills and the Linux tests check, so they live in their own target, not in the kernels' resource
+# folder (which SwiftPM copies as it is).
+uniforms="$here/Packages/TonaliteKit/Sources/DevelopUniforms"
+if [[ -f "$kernels/DevelopUniforms.swift" ]]; then
+  mkdir -p "$uniforms"
+  mv -f "$kernels/DevelopUniforms.swift" "$uniforms/DevelopUniforms.swift"
+  echo "DevelopUniforms.swift moved to Sources/DevelopUniforms/"
+fi
 printf 'tonality-editor %s\n' "$commit" > "$here/dev/kernels-source"
-git -C "$here" status --short -- "$kernels" "$here/dev/kernels-source"
+git -C "$here" status --short -- "$kernels" "$uniforms" "$here/dev/kernels-source"

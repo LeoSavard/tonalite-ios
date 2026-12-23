@@ -135,6 +135,13 @@ week or more.
 | 13 | **Soft proofing**, if the owner wants it on a phone | ColorSync's proof | Or the server's table | S | the web's proof case |
 | 14 | **Release** | ONE-APP.md step 12 | — | M | TestFlight from a release tag |
 
+**The develop as a generated kernel** (docs/SHADER-COMPARISON.md; not a step of the strip, the owner's question of
+which develop renders): steps 1 to 3 built 2026-12-23 (tonality-editor PR #62, branch `develop-kernel`). The
+uniforms the phone packs for it (`Develop/DevelopPack.swift`) are held to the server's own `pack_with` byte for byte
+(`PackReferenceTests`, dev/reference's `pack` case, twenty-two edits, the Channels step's `sites` among the fields); the harness that runs both kernels on a photo
+(`Render/GeneratedDevelop.swift`, the Debug screen) waits for a Mac. The hand-written kernel renders until the
+owner's A/B.
+
 Library mode, step 10's server half, came forward on 2026-12-14 at the owner's ask ("edit on proxies for files that
 are on the server; same for the web app"): the phone's half is built (the table above), the server's is asked.
 The owner's "same for the web app" means the web's video editor on clip proxies (ONE-SERVER.md step 10; confirmed

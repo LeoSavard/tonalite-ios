@@ -17,6 +17,8 @@
 #                                                 server answers them: never kept in the repository)
 #       local-contrast --name <name>                (Texture and Clarity per pixel, and with the GPU the map;
 #                                                 the kept one is the same, `grid`)
+#       pack --name <name>                          (the develop kernel's uniforms packed for a set of edits; the
+#                                                 kept one is the same, `edits`)
 #       ingest --mosaic <file.mosaic> [--long-edge <n>] --name <name>      (a mosaic the phone's unpacker wrote with
 #                                                 `raw-unpack`, or the LibRaw oracle's: the server's GPU ingest of it,
 #                                                 the pictures beside the vectors as .full.f16 and .proxy.f16)
@@ -71,6 +73,8 @@ if [[ $# -eq 0 ]]; then
   run slide --stock fast --side 12 "${gpu[@]}" "$kept/slide-fast.json"
   # Texture and Clarity, before and from process version 14; with the GPU, the server's map of a frame too.
   run local-contrast --name grid "${gpu[@]}" "$kept/local-contrast-grid.json"
+  # The develop kernel's uniforms as the server packs them for a set of edits (S-44), bytes the phone's fill is held to.
+  run pack "$kept/pack-edits.json"
   # The ingest's mosaics of formulas, through the server's GPU passes (the `gpu` feature); kept with the tests that
   # read them.
   if [[ ${#gpu[@]} -gt 0 ]]; then

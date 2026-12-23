@@ -62,4 +62,8 @@ sheet for a download). The look follows Tonalité's style guide (its docs/STYLE.
   one only at the owner's word. GitHub Actions runs the tests on the same tag and nothing else: everyday CI is on
   the owner's Linux machine (docs/CI.md).
 - Engine reference code stays plain Swift (no Apple-only frameworks) so it tests on Linux; see docs/CI.md.
+- The develop also exists as a kernel generated from Tonalité's WGSL (`MetalKernels/Kernels/develop.metal`,
+  `dev/sync-kernels`; docs/SHADER-COMPARISON.md): its uniforms are filled by `Develop/DevelopPack.swift` and held to
+  the server's `pack_with` byte for byte by dev/reference's `pack` vectors (`PackReferenceTests`). It renders nothing
+  the editor shows until the owner's A/B: `Render/Shaders/Develop.metal` stays the renderer.
 - Colour and tone are the owner's call by eye: build an A/B, propose photos, wait for the choice.

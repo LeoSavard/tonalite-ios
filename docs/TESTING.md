@@ -54,6 +54,16 @@ What `dev/regress` runs, in order:
 | The fuzz's soak | The timeline's fuzz for longer: 12 seeds from 20261218, 400 changes each, once from an empty timeline and once from a crowded one (`TONALITE_REGRESS_SOAK="<first seed> <changes> <seeds>"`). | `Tests/FuzzTests` |
 | The memory check | On a Mac with Xcode, alone in its process. | `Tests/RenderTests/CompositionStressTests.swift`, `CompositionMemory` |
 
+### The kernels' table, and the develop's entry
+
+`swift test --filter KernelTableTests` (`Tests/MetalKernelsTests`, plain Swift: Linux too): the shipped
+`kernels.json` reads, with the camera's fifty-seven kernels, the ingest's three (P-23: in the table, not yet run) and
+the develop (S-44, S-68), sixty-one; every binding is of a kind the
+runner knows, and one it does not is read without a crash (the kernel that has it is refused alone, by `build`); the
+develop's entry is the fragment pass's bindings in three groups at the slots the phone binds; the generated
+`DevelopUniforms.swift` structs are the table's uniforms, their sizes and every field at naga's offset, and encode a
+field at the offset the table says.
+
 ### The camera's kernels: a failure and the archive
 
 `dev/test -only-testing:RawIngestTests/KernelsTests` (Mac, the GPU; docs/DESIGN.md, "The camera's kernels"): a kernel
@@ -73,13 +83,14 @@ same inputs and measures the difference in ΔE2000, sample by sample.
 
 | Part | Where |
 |---|---|
-| The harness: a small Rust program linked to tonality-editor's crates, one module a case | `dev/reference/` (`src/main.rs`, `src/common.rs`, `src/camera_profile.rs`, `src/dng.rs`, `src/slide.rs`, `src/local_contrast.rs`, `src/develop.rs`; the `gpu` feature links `tonality-engine` and its `wgpu`) |
+| The harness: a small Rust program linked to tonality-editor's crates, one module a case | `dev/reference/` (`src/main.rs`, `src/common.rs`, `src/camera_profile.rs`, `src/dng.rs`, `src/slide.rs`, `src/local_contrast.rs`, `src/develop.rs`, `src/pack.rs`; the `gpu` feature links `tonality-engine` and its `wgpu`) |
 | The server's commit the vectors are made from | `dev/reference/server-commit` |
 | The script: checks that commit out under `~/.cache/tonality-ref` (never another checkout), builds the harness, writes the vectors | `dev/reference-vectors` |
 | The vectors kept in the repository: made of formulas alone, nothing of anyone's | `Packages/TonaliteKit/Tests/DevelopTests/Fixtures/reference/<case>-<name>.json` |
 | What the Swift tests share: finding a case's files, reading one, ΔE2000 over a set of colours (max, mean, 99th percentile, the worst sample) | `Tests/DevelopTests/ReferenceVectors.swift` |
-| A case's test | `Tests/DevelopTests/CameraProfileTests.swift` (`CameraProfileReferenceTests`), `Tests/DevelopTests/SlideTests.swift` (`SlideReferenceTests`), `Tests/DevelopTests/ClarityTests.swift` (`LocalContrastReferenceTests`), `Tests/DevelopTests/DevelopReferenceTests.swift` (`DevelopReferenceTests`) |
+| A case's test | `Tests/DevelopTests/CameraProfileTests.swift` (`CameraProfileReferenceTests`), `Tests/DevelopTests/SlideTests.swift` (`SlideReferenceTests`), `Tests/DevelopTests/ClarityTests.swift` (`LocalContrastReferenceTests`), `Tests/DevelopTests/DevelopReferenceTests.swift` (`DevelopReferenceTests`), `Tests/DevelopTests/PackReferenceTests.swift` (`PackReferenceTests`) |
 | The constants both pipelines share, held by path to the server's `contract/server/pipeline.json` (copied by `dev/peer --contract`), and the phone's `contract/phone/pipeline.json` written for the server's test (`TONALITE_CONTRACT_WRITE=1`); docs/PARITY.md, "Constants held to the server" | `Tests/ServerTests/PipelineContractTests.swift` (`swift test --filter PipelineContract`; plain Swift, runs on Linux) |
+| The develop kernel's uniforms (docs/SHADER-COMPARISON.md step 2): the server's `pack_with` on twenty-two edits, its `DevelopParams` (688 bytes, the Channels step's `sites` among them) and `MaskParams` bytes in hex, each edit as the server writes it, and whether it packed the channels' pass over the picture; the phone's `DevelopPack` held to them byte for byte, every field the same bits but the photosites' rows (a lane an ulp off now and then: the camera matrix's f64 turned over itself, its last digits the camera port's own) and the camera matrix and those rows under Primaries (within eight ulps of a Float at 1 in absolute terms, the Primaries port's own agreement) | `dev/reference/src/pack.rs`, `Fixtures/reference/pack-edits.json`, `PackReferenceTests` |
 
 ```sh
 dev/reference-vectors                      # writes the kept vectors again; `git diff` then shows what changed
