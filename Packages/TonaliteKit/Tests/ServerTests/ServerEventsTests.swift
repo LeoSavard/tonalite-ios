@@ -60,6 +60,17 @@ private let server = URL(string: "https://photos.example.com")!
     #expect(LibraryEvent(ServerSentEvent(id: nil, event: "timeline", data: "not json")) == .other("timeline"))
 }
 
+@Test func anEditEventNamesThePhotoAndItsHead() {
+    let saved = LibraryEvent(ServerSentEvent(id: nil, event: "edit", data: #"{"key":"abc","head":"n7","etag":"e7","at":1765900000200}"#))
+    #expect(saved == .edit(EditChange(key: "abc", head: "n7", etag: "e7", at: 1765900000200)))
+    // A save to a virtual copy names the copy; the photo's own key is in front of the `~`.
+    guard case .edit(let copy) = LibraryEvent(ServerSentEvent(id: nil, event: "edit", data: #"{"key":"abc~c1","head":"n8"}"#)) else {
+        Issue.record("not an edit event"); return
+    }
+    #expect(copy.key == "abc~c1" && copy.photoKey == "abc" && copy.etag == "" && copy.at == nil)
+    #expect(LibraryEvent(ServerSentEvent(id: nil, event: "edit", data: #"{"head":"n7"}"#)) == .other("edit"), "an edit without its key is skipped")
+}
+
 @Test func theStreamIsAskedWithItsTokenFromTheLastIdHeard() {
     let client = ServerClient()
     let first = client.libraryEventsRequest(server: server, token: "t1")

@@ -74,6 +74,19 @@ for this half; its own saves are already commits. The server mints the id; the p
 rewritten or pruned it). *Built 2026-12-14 for library mode, without the background session yet:
 `EditorModel.saveToServer`, which reads the history back after each save.*
 
+*A save is not dropped (built 2026-12-22, branch `edit-events`; P-45).* A save the server can't be reached for (a
+lost connection, not an answer of the server's) is kept, one a photo, the newest replacing the older since each
+carries the whole edit, as `{key, edit, base, checkpoint, session}` in Application Support (`pending-edit-saves.json`,
+nothing of the photo but its key and the edit's JSON; Server's `PendingEditSaves`, `EditSaveQueue.swift`), and sent
+again a second later, then two, four… up to a minute, then every minute while the app is in front; at once when the
+app comes to the front and when the event stream connects again (`ready`). The person is told once, when the first
+save is kept ("Couldn't reach your server to save… The save is kept and will be sent again"); the saves after it take
+its place quietly. A new save of a photo whose save waits sends the waiting one first, so it goes from the head that
+made; still unreachable, it takes its place. A retried save is answered as any save: `merged`, `forked` or `conflict`
+reach the editor when the photo is open (the ConflictSheet for a conflict); a photo not open keeps the server's
+answer (a fork is on the server, nothing lost). A save the server refuses once reached is let go, and said. The queue's
+count is there for a line in Settings one day; no screen shows it yet.
+
 For a photo the server doesn't hold in a folder (the phone's library photos, helper mode) the server has no sidecar
 to commit into. The one addition on the server: **a device-owned history per asset key**, the same `History` type
 (it is plain data, driven without a sidecar), kept **in the server's state directory, not with the uploads under
@@ -104,6 +117,20 @@ browser appears on an open photo on the phone, each within the checkpoint delay 
 On the phone the stream is open while the app is in the foreground (a background `URLSession` can't hold a stream
 while suspended, and there is no push). On return to the foreground the app resumes from its last `seq`; after a
 long absence it reconciles. Offline is normal, as DEVICES.md says: nothing waits on the stream.
+
+*Built for photos (2026-12-22, branch `edit-events`; the server's S-42, answered by P-45): the `edit` event as the
+server sends it, without the node inline.* `GET /api/device/library/events` carries `edit {key, head, etag, at}` after
+every write to a photo's history (a save, a merge, a fork, a version made current, named or cut after, a virtual copy
+made, renamed or removed; `key` is `<photo>~<copy>` for a copy's); `capabilities.events.kinds` lists `edit`
+(`contract/server/event-edit.json`, `capabilities.json`). `TimelineSync` hears it and hands it to the editor
+(`EditorModel.hearServerEdit`), whose rule is Server's `EditRefresh.decide`, tested on Linux: not the open photo's key
+(a copy's is not the photo's), or the head the phone holds already (its own save's answer, which comes with the head),
+nothing; the head moved with nothing unsaved and no save on its way, the edit and history are read again
+(`GET …/edit`, `…/history`) and the head's recipe shown, the view (zoom, tool) kept and the in-session undo started
+again as on opening; the head moved while a change is unsaved or a save is on its way, only `behindServer` is set (no
+screen shows it) and the next save's three-way merge puts both sides together, the answer saying `merged` or
+`conflict` as before. The stream is open with the library grant alone now, timelines synced or not. Without a server
+that sends `edit` events, nothing changes.
 
 ### 4. Reconciliation: have/want in one round trip
 
@@ -192,9 +219,9 @@ route; the stream carries edits, never files.
 | # | Step | Done when |
 |---|---|---|
 | 1 | **Deltas on the phone.** `delta`/`apply` in plain Swift equal to `history.rs`; `EditStore` stores nodes as deltas with the head cached; the wire form is the server's `Node` | the server's delta cases pass on Linux; a photo's store is a tenth of its size; nothing changes on screen |
-| 2 | **Push** (*the phone's half built 2026-12-14, library mode; the background session to come*). Each checkpoint is a `PUT …/edit` with `base`, `checkpoint`, `session`, for photos the server holds (library mode's grant, DEVICES.md step 4) | a photo edited on the phone shows its new version in the browser on reload, and a stale save is a fork there |
+| 2 | **Push** (*the phone's half built 2026-12-14, library mode; a save never dropped since 2026-12-22: kept in Application Support, one a photo, and sent again after 1, 2, 4… up to 60 s, then every minute in front, at once on coming to the front and when the stream connects — section 2; the background session still to come*). Each checkpoint is a `PUT …/edit` with `base`, `checkpoint`, `session`, for photos the server holds (library mode's grant, DEVICES.md step 4) | a photo edited on the phone shows its new version in the browser on reload, and a stale save is a fork there; a save made with the server out of reach lands when it is back |
 | 3 | **The phone's photos and footage on the server**, where the owner decided (2026-12-15, below): Immich's library, a chosen folder, or limited server storage; capabilities report the space left and the limit, shown on the phone's upload screen (`TakesView`) | the phone's own photos have a history on the server that the browser can open; the upload screen shows the space left |
-| 4 | **The stream.** `/api/device/events` with `since`; the web's `/api/events` and `EventSource`; jobs on it instead of polling | a save in the browser appears on the open photo on the phone within seconds, and the other way |
+| 4 | **The stream.** `/api/device/events` with `since`; the web's `/api/events` and `EventSource`; jobs on it instead of polling. *Photos' `edit` events heard since 2026-12-22 (section 3): the open photo is read again when its head moves and nothing is unsaved here* | a save in the browser appears on the open photo on the phone within seconds, and the other way |
 | 5 | **Reconciliation.** have/want per photo by `(id, etag, parent)`, dropped ids answered, phone-made nodes re-derived by the server; the long-absence path | a phone off for a day comes back with every version from both sides, in one request per photo touched |
 | 6 | **Timelines** with `If-Match` and `412` (new on the server, for the web's `PUT` too), versions and the `timeline` event; `ProjectStore` speaks it | a cut moved on the phone shows in the browser's timeline page live; a stale save forks |
 | 7 | **Merging**, the owner's rule (2026-12-15): three-way, field by field, on the server for photos and timelines; merge nodes; conflicts shown per setting (base, theirs, yours) on the phone and the web. *The phone's half is built (2026-12-15, `ConflictSheet`, `EditorModel.resolveConflict`) against the server's settled answer: a save's state with `merged {node, from}` or `conflict {base, theirs, yours, settings[{path, base, theirs, yours}]}`, resolved by a `PUT` with `base: theirs`, `resolves: yours`; the server's half is its next piece* | edits made apart on different settings merge on their own; the same setting changed both ways is shown as a diff to resolve |
