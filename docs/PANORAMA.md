@@ -680,16 +680,18 @@ phone decided ("The same merge on the server", above), within its own limits; wi
 here yet) it decides by the same method. The picture is filed as a photo of the server's library
 (`merged_<package>.dng`), and Open opens it as any photo there.
 
-**Then two more can be asked for**, each another photo beside the first (`_server`, `_larger`), never in its place.
-The server's own comes first on the screen (`PanoramaWay.shownOrder`, the web page's order too; the server's answer
-lists `larger` before it). The owner, 2026-12-23, having looked at three captures merged both ways: "I prefer the
-server's implementation with the crop already done. I wonder if it keeps lines straight? If so, that's the clear
-winner for me."
+**Then more can be asked for**, each another photo beside the first (`_server`, `_straight`, `_larger`), never in
+its place. The server's own comes first on the screen, then the same with its lines kept straight where the server
+offers it (`PanoramaWay.shownOrder`, the web page's order too; the server's answer lists `larger` first and
+`straight` last). The owner, 2026-12-23, having looked at three captures merged both ways: "I prefer the server's
+implementation with the crop already done. I wonder if it keeps lines straight? If so, that's the clear winner for
+me."
 
 | Way | What it is | What it costs |
 |---|---|---|
 | As this phone merges it (`phone`) | the first merge | the least: a few gigabytes |
 | Your server's own merge (`server`) | the frames matched again by the server's own solve (its `pano`), its seams cut around what moved and blended across in bands, cut to a rectangle: another picture, not this one made finer | two to four times the memory and the time |
+| Your server's own merge, its lines kept straight (`straight`) | the server's own merge drawn flat, as this merge draws its picture, where the server's own would be a cylinder ("Straight lines", below). Offered only where that is another picture: where this phone decided a flat picture 90° or more across or up | more memory than the server's own, and a larger file: 24.5 GB and 581 MB where the server's own took 15.1 GB and 460 MB |
 | The same picture, larger (`larger`) | the same decisions (rotations, lens, seams, tones) drawn from the frames at their own size. This phone writes 150 million pixels at most (`maxPixels`) and draws smaller when the frames hold more; the server draws them all, up to 600 million pixels and 65,535 a side (what its file holds), or as large as its free memory allows. Offered only where this phone merged the package and the picture can be larger | about as much as the first |
 
 Before a way is asked for, its line says what it would be (the size, how many times this phone's) and the memory it
@@ -717,12 +719,20 @@ short, the larger picture and the server's own are offered and made as large as 
 can change from one reading to the next. This phone shows what the answer says and works out no size of its own.
 
 **Straight lines.** This merge draws a flat picture, its straight lines straight, while every frame's corner is
-within 55° of the middle across and up ("The merge", step 5). The server's own merge drew a flat picture under
-100° each way and a cylinder beyond (verticals straight, other lines bowed), so of the three captures above the 10-
-and the 17-frame ones kept their lines and the 44-frame one, over 100° across, did not. On tonality-editor's branch
-`own-straight-lines` its merge is flat wherever no frame reaches further than 55° from the middle, this merge's own
-limit: that capture's server's own is then 22,464 × 11,736 with its lines straight (62 s, 24.5 GB where the
-cylinder took 15.1: a flat picture's canvas grows with the tangent). Wider than that, both sides draw a cylinder.
+within 55° of the middle across and up ("The merge", step 5). The server's own merge draws a flat picture under
+100° each way and a cylinder beyond (verticals straight, other lines bowed toward the picture's edges), so of the
+three captures above the 10- and the 17-frame ones keep their lines there and the 44-frame one, about 100° across,
+does not. Drawn flat by the server's own merge, that capture is 22,464 × 11,736 (62 s, 24.5 GB held, a file of
+581 MB) where its cylinder is 17,912 × 11,192 (53 s, 15.1 GB, 460 MB): a flat picture's canvas grows with the
+tangent. The owner, 2026-12-23, shown both and what each takes: "I much prefer flat, but the memory budget is quite
+significant. I would once again give the option to the user. Keep straight lines, more memory, more storage." So
+the server's own stays a cylinder there, and the flat one is a way of its own, `straight` (tonality-editor's
+branch `straight-lines-option`, its PEER S-51; for a few hours its branch `own-straight-lines` had made flat the
+rule instead). The server offers it only where it would differ from its own merge: where this phone's `merge.json`
+decided a flat picture 90° or more across or up. Of the six captures of "The same merge on the server", two are
+offered it: the 44-frame one, and a pair of ultra-wide frames 105° up and down. Where the server's solve finds a
+capture narrower than this phone drew it, the way ends with a sentence ("This server's own merge of it keeps its
+lines straight already: the picture would be the same.") and nothing is written.
 
 **The server's own merge is another picture, not this one made finer.** Its frames are matched and placed again
 (other framing, by a few pixels to a few tens), it is cut to a rectangle, and its seams are hidden by a blend across

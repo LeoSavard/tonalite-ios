@@ -12,8 +12,9 @@
 // then edits. After that the person may ask for two more from the same frames (the owner, 2026-12-23: "Offer a
 // choice to the user after they received their render from the server to either have the same, but higher
 // resolution, or the server's better render, at the cost of compute that not everyone can afford"): `larger`, this
-// phone's merge drawn at the frames' own size, and `server`, the server's own merge. Each is another photo beside
-// the first, with its own key.
+// phone's merge drawn at the frames' own size, and `server`, the server's own merge; and, where the server offers
+// it, `straight`: its own merge with its lines kept straight (its S-51). Each is another photo beside the first,
+// with its own key.
 // Plain Foundation, so it builds and tests on Linux.
 
 import Foundation
@@ -31,15 +32,21 @@ public enum PanoramaWay: String, Codable, Sendable, CaseIterable {
     case larger
     /// The server's own merge of the same frames.
     case server
+    /// The server's own merge drawn flat, as this phone draws its picture, where the server's own would be a
+    /// cylinder (its S-51; the owner, 2026-12-23: "Keep straight lines, more memory, more storage", as a choice).
+    /// The server offers it only where it would be another picture than `server`.
+    case straight
 
-    /// Where it comes on the screen, the web's order (its `shownWays`): the first merge, then the server's own, then
-    /// the first drawn larger. The owner, 2026-12-23, of the two that can be asked for: the server's own is the
-    /// better picture. The server lists them as its `Way::ALL` does, `larger` before `server`.
+    /// Where it comes on the screen, the web's order (its `shownWays`): the first merge, then the server's own and
+    /// the same with its lines kept straight, then the first drawn larger. The owner, 2026-12-23, of those that can
+    /// be asked for: the server's own is the better picture. The server lists them as its `Way::ALL` does, `larger`
+    /// before `server`.
     public var shownOrder: Int {
         switch self {
         case .phone: 0
         case .server: 1
-        case .larger: 2
+        case .straight: 2
+        case .larger: 3
         }
     }
 
@@ -49,6 +56,7 @@ public enum PanoramaWay: String, Codable, Sendable, CaseIterable {
         case .phone: "As this phone merges it"
         case .larger: "The same picture, larger"
         case .server: "Your server’s own merge"
+        case .straight: "Your server’s own merge, its lines kept straight"
         }
     }
 }
@@ -263,6 +271,16 @@ public enum PanoramaWords {
             var s = "The same frames matched again by your server, its seams cut around what moved and blended "
                 + "across, and the picture cut to a rectangle: another picture, to compare with this phone’s. "
                 + "It takes several times the memory and the time"
+            if let memory {
+                s += ": \(memory)"
+                if let memoryFree { s += "; \(bytes(memoryFree)) is free now" }
+            }
+            return s + "."
+        case .straight:
+            if made { return size(w) }
+            var s = "Your server’s own merge drawn flat, as this phone draws it: straight lines stay straight where "
+                + "the merge above bows them toward the picture’s edges. It takes more memory, and its picture is a "
+                + "larger file"
             if let memory {
                 s += ": \(memory)"
                 if let memoryFree { s += "; \(bytes(memoryFree)) is free now" }

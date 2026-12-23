@@ -64,9 +64,10 @@ private func phones(_ name: String, is now: Data) throws {
     guard let data = try servers("panorama-ways.json") else { return }
     let p = try JSONDecoder().decode(PanoramaPackage.self, from: data)
     #expect(p.state == .merged && p.memoryFree == 8_000_000_000)
-    #expect(p.ways.map(\.way) == [.phone, .larger, .server])
-    // Shown with the server's own before the larger: the better picture of the two first.
-    #expect(p.shownWays.map(\.way) == [.phone, .server, .larger])
+    #expect(p.ways.map(\.way) == [.phone, .larger, .server, .straight])
+    // Shown with the server's own, and the same with its lines kept straight, before the larger: the better
+    // picture first.
+    #expect(p.shownWays.map(\.way) == [.phone, .server, .straight, .larger])
     let first = try #require(p.standing(.phone)), larger = try #require(p.standing(.larger))
     let own = try #require(p.standing(.server))
     // The first and the larger are made: each a photo of its own, opened by its key.
@@ -77,12 +78,15 @@ private func phones(_ name: String, is now: Data) throws {
     // The server's own is on offer, with what it needs; it may not fit, and can be asked for all the same.
     #expect(own.state == .offered && own.canBeAsked && own.needs == 9_000_000_000 && own.fits == false)
     #expect(own.width == nil, "its size is not known until it has solved")
+    // The same with its lines kept straight: more memory than the server's own, and a caution like it.
+    let flat = try #require(p.standing(.straight))
+    #expect(flat.state == .offered && flat.canBeAsked && flat.needs == 12_000_000_000 && flat.fits == false)
 }
 
 @Test func theCapabilitiesSayWhichWaysTheServerMerges() throws {
     if let data = try servers("capabilities-panoramas.json") {
         let offer = try JSONDecoder().decode(Capabilities.Panoramas.self, from: data)
-        #expect(offer.receive && offer.merge && offer.known == [.phone, .larger, .server])
+        #expect(offer.receive && offer.merge && offer.known == [.phone, .larger, .server, .straight])
     }
     func known(_ json: String) throws -> [PanoramaWay] {
         try JSONDecoder().decode(Capabilities.Panoramas.self, from: Data(json.utf8)).known
@@ -121,7 +125,8 @@ private func phones(_ name: String, is now: Data) throws {
 // MARK: - The words
 
 @Test func theWaysAreSaidAsTheWebSaysThem() {
-    #expect(PanoramaWay.allCases.map(\.title) == ["As this phone merges it", "The same picture, larger", "Your server’s own merge"])
+    #expect(PanoramaWay.allCases.map(\.title) == ["As this phone merges it", "The same picture, larger", "Your server’s own merge",
+                                                  "Your server’s own merge, its lines kept straight"])
     #expect(PanoramaWords.count(12828) == "12,828" && PanoramaWords.count(999) == "999" && PanoramaWords.count(1_000_000) == "1,000,000")
     #expect(PanoramaWords.bytes(4_900_000_000) == "4.9 GB" && PanoramaWords.bytes(14_050_000_000) == "14 GB")
     #expect(PanoramaWords.bytes(310_000_000) == "310 MB")
@@ -140,6 +145,12 @@ private func phones(_ name: String, is now: Data) throws {
     #expect(PanoramaWords.about(PanoramaWayStanding(way: .phone, state: .merged, width: 4000, height: 2000)) == "4,000 × 2,000")
     #expect(PanoramaWords.standing(PanoramaWayStanding(way: .server, state: .queued)) == "Waiting its turn")
     #expect(PanoramaWords.standing(PanoramaWayStanding(way: .server, state: .merging, progress: 0.297, stage: "Blending")) == "Blending · 29 %")
+    let flat = PanoramaWayStanding(way: .straight, state: .offered, needs: 29_100_000_000, fits: true)
+    #expect(PanoramaWords.about(flat, memoryFree: 124_000_000_000) ==
+        "Your server’s own merge drawn flat, as this phone draws it: straight lines stay straight where the merge above bows them toward the picture’s edges. It takes more memory, and its picture is a larger file: about 29 GB of memory; 124 GB is free now.",
+            "the web's sentence (Panoramas.svelte), but for whose phone and whose server")
+    #expect(PanoramaWords.about(PanoramaWayStanding(way: .straight, state: .merged, width: 22464, height: 11736)) == "22,464 × 11,736")
+    #expect(PanoramaWords.ask(flat) == "Make it")
     #expect(PanoramaWords.ask(own) == "Make it")
     #expect(PanoramaWords.ask(PanoramaWayStanding(way: .server, state: .failed, error: "…")) == "Try again")
     #expect(PanoramaWords.ask(PanoramaWayStanding(way: .phone, state: .offered)) == "Merge it")

@@ -1,2 +1,3 @@
 tonality-editor helper/edit-events 78eac3c
-panorama.json, panorama-ways.json, capabilities-panoramas.json, push-plan-panorama.json: tonality-editor panorama-agree 8d463b2
+panorama.json, push-plan-panorama.json: tonality-editor panorama-agree 8d463b2
+panorama-ways.json, capabilities-panoramas.json: tonality-editor straight-lines-option 2b28628
