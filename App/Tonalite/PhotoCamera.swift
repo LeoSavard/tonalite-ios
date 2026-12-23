@@ -155,7 +155,7 @@ final class PhotoModel {
                 isoRange = cam.isoRange
                 if let lens = panoramaLens {
                     summary = "Panorama, the \(lens.label) lens"
-                    panorama.open(lens: lens, fieldOfView: cam.fieldOfView, size: cam.frameSize)
+                    panorama.open(lens: lens, fieldOfView: cam.fieldOfView, size: cam.frameSize, camera: cam)
                 }
                 state = .ready
                 if hand.seconds != nil || hand.iso != nil { expose(seconds: hand.seconds, iso: hand.iso) }
@@ -680,7 +680,8 @@ struct PhotoModeView: View {
         .onChange(of: opened) { restart() }
         .onChange(of: panoramaOn) { if !panoramaOn { panoramaOptions = false } }
         .onChange(of: long) { if long { seriesChoice = "" } }
-        .onChange(of: model.panorama.looking) {
+        // Auto: the model says when a direction is due (`due` goes up); the screen does not follow the phone's motion.
+        .onChange(of: model.panorama.due) {
             if panoramaOn, auto, model.state == .ready, model.panorama.shouldTakeByItself {
                 model.panoramaShutter(hold: hold, keep: keepFrames)
             }
