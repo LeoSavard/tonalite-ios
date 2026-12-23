@@ -71,8 +71,39 @@ struct DetailTests {
             // The unbiased inverse is not the algebraic one: it differs by about a quarter of a photon, which is
             // most at the darkest level here (25 photons' worth).
             #expect(abs(m.inverse(d) - y) / y < 0.02, "\(y) → \(m.inverse(d))")
+            // It is the papers' transform less its value at no light, and their inverse of it.
+            let a = m.gain, s2 = m.read / (a * a)
+            let paper = { (v: Double) in 2 * (v / a + 0.375 + s2).squareRoot() }
+            #expect(abs(d - (paper(y) - paper(0))) < 1e-9 * paper(y))
+            let big = paper(y), r = 1.5.squareRoot()
+            let x = 0.25 * big * big + 0.25 * r / big - 1.375 / (big * big) + 0.625 * r / (big * big * big) - 0.125 - s2
+            #expect(abs(m.inverse(d) - a * x) < 1e-7 * y)
         }
-        #expect(m.inverse(0) == 0)
+        // No light gives the transform's zero, which comes back as next to nothing; well under it, nothing.
+        #expect(m.forward(0) == 0 && m.inverse(0) < m.gain && m.inverse(-1) == 0)
+    }
+
+    @Test("Noise that does not grow with the light keeps its picture: a model with no gain is a Gaussian's transform")
+    func noGain() {
+        // What a picture developed already, or merged from many frames, measures as: the fit's gain is nothing. The
+        // papers' form adds read / gain² to every level, 10¹⁹ here, which a 32-bit float cannot hold a picture
+        // beside: Detail.metal's came back black.
+        for gain in [0, 1e-20, 1e-9, 1e-7] {
+            let m = NoiseModel(gain: gain, read: 8.65e-6)
+            let sigma = m.read.squareRoot()
+            for y in [0.0, 1e-4, 0.003, 0.05, 0.3, 1.0, 4.0] {
+                let t = m.forward(y)
+                #expect(abs(t - y / sigma) <= 0.02 * (y / sigma), "\(gain), \(y): \(t)")
+                #expect(abs(m.inverse(t) - y) <= 1e-9 * y + 5e-8, "\(gain), \(y): \(m.inverse(t))")
+                // Small enough for a float beside the picture's own values: the papers' form is 10⁹ and more.
+                #expect(t < 2000)
+            }
+            // The opponent channels and back: the picture's own colours.
+            let c = SIMD3<Double>(0.31, 0.27, 0.22)
+            let stab = DetailFilter.Stabilization.model(m, 1)
+            let back = DetailFilter.fromOpponent(DetailFilter.toOpponent(c, stab), stab)
+            #expect(abs(back.x - c.x) < 1e-6 && abs(back.y - c.y) < 1e-6 && abs(back.z - c.z) < 1e-6, "\(back)")
+        }
     }
 
     @Test("The noise model is measured back from a picture that has it")
