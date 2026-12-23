@@ -3,7 +3,8 @@
 // A photo on your server edited from the phone (library mode), against the stand-in server (StandInServer.swift),
 // which merges a save made from a version no longer the head, as the server does. The owner's reports of 2026-12-19,
 // on a NEF whose edit had the server's lensfun correction: "Edit without it" didn't take the panel away, and each
-// change of tab after an edit said "Merged with a save made elsewhere".
+// change of tab after an edit said "Merged with a save made elsewhere". And the server's `edit` events (its S-43) on
+// the open photo, and a save kept while the server can't be reached (docs/SYNC.md, step 2).
 
 import UIKit
 import XCTest
@@ -436,6 +437,107 @@ final class ServerPhotoCrawl: XCTestCase {
         // Left as found: the black-and-white stand-in off the shelf.
         if !kept.isSelected { kept.tap() }
         app.buttons["stock.remove"].tap()
+    }
+
+    // MARK: Edits on the event stream (the server's S-43), and a save kept while the server can't be reached
+
+    /// Light's Exposure slider, reached.
+    @MainActor
+    private func exposureSlider(_ app: XCUIApplication) -> XCUIElement {
+        let light = app.buttons["group.light"]
+        XCTAssertTrue(app.reachGroup(light), "Light could not be scrolled into the strip")
+        // A group lit is open, and a second tap closes it (the owner's rule): tap only when Light isn't open yet.
+        if !light.isSelected { light.tap() }
+        let exposure = app.descendants(matching: .any)["slider.Exposure"]
+        XCTAssertTrue(exposure.waitForExistence(timeout: 10), "no Exposure")
+        return exposure
+    }
+
+    /// An edit made elsewhere (in the browser, say) while the NEF is open with nothing unsaved here: the server's
+    /// `edit` event brings it to the screen (the edit read again, EditorModel's `hearServerEdit`), the view kept,
+    /// and nothing is saved from the phone on hearing it.
+    @MainActor
+    func testAnEditMadeElsewhereComesToTheOpenPhoto() async throws {
+        let server = StandInServer()
+        server.renders = true
+        defer { server.stop() }
+        let app = try await openNef(on: server)
+        defer { unpair(app) }
+        let key = StandInServer.keyOf("DSC_0096.NEF")
+        try await until(15, { server.streamsOpen > 0 })
+        XCTAssertGreaterThan(server.streamsOpen, 0, "the phone didn't open the event stream the capabilities name")
+        let exposure = exposureSlider(app)
+        let before = exposure.value as? String
+        let seen = server.requestCount
+        let head = server.editElsewhere(key, exposureEV: 1.25)
+        try await until(15, { (exposure.value as? String) != before })
+        XCTAssertNotEqual(exposure.value as? String, before, "the edit made elsewhere didn't reach the open photo")
+        XCTAssertTrue(server.requests(from: seen).contains("GET /api/device/library/assets/\(key)/edit"), "the phone didn't read the edit again")
+        XCTAssertTrue(exposure.exists, "the tool open changed on the reload")
+        shot("An edit made elsewhere, on the open photo")
+        // Nothing of the phone's went up on the event: the head is the one made elsewhere.
+        try await Task.sleep(for: .seconds(6))
+        XCTAssertEqual(server.headID(key), head, "the phone saved on hearing the event")
+        XCTAssertEqual(server.mergedSaves, 0)
+    }
+
+    /// The same, while the phone has a change unsaved: the event changes nothing on screen (the editor is only marked
+    /// behind), and the checkpoint that follows is merged by the server with the edit made elsewhere.
+    @MainActor
+    func testAnEditMadeElsewhereWaitsWhileThePhoneHasChanges() async throws {
+        let server = StandInServer()
+        server.renders = true
+        defer { server.stop() }
+        let app = try await openNef(on: server)
+        defer { unpair(app) }
+        let key = StandInServer.keyOf("DSC_0096.NEF")
+        try await until(15, { server.streamsOpen > 0 })
+        let exposure = exposureSlider(app)
+        let before = exposure.value as? String
+        let track = exposure.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75))
+        track.press(forDuration: 0.02, thenDragTo: track.withOffset(CGVector(dx: exposure.frame.width * 0.2, dy: 0)))
+        let moved = exposure.value as? String
+        XCTAssertNotEqual(moved, before, "the drag moved nothing")
+        // Within the four seconds before the checkpoint: the phone's change is unsaved.
+        server.editElsewhere(key, exposureEV: 1.25)
+        try await Task.sleep(for: .seconds(2))
+        XCTAssertEqual(exposure.value as? String, moved, "the edit made elsewhere replaced the phone's unsaved change")
+        try await until(20, { server.mergedSaves >= 1 })
+        XCTAssertEqual(server.mergedSaves, 1, "the phone's save wasn't merged with the edit made elsewhere")
+        let ev = (server.headEdit(key)["exposure"] as? [String: Any])?["ev"] as? Double
+        XCTAssertNotEqual(ev, 1.25, "the head is the other side's, not the merge of the phone's save")
+        shot("An edit made elsewhere while the phone had a change: merged on the save")
+    }
+
+    /// A save the server can't be reached for is not dropped (docs/SYNC.md, step 2): the person is told once, the
+    /// save is kept and sent again a second later, two, four…, and lands once the server answers; no merge, since
+    /// nothing else moved.
+    @MainActor
+    func testASaveTheServerCouldNotBeReachedForIsSentAgain() async throws {
+        let server = StandInServer()
+        server.renders = true
+        defer { server.stop() }
+        let app = try await openNef(on: server)
+        defer { unpair(app) }
+        let key = StandInServer.keyOf("DSC_0096.NEF")
+        let exposure = exposureSlider(app)
+        // Three saves go unanswered (URLSession may try a dropped PUT once more of its own; either way the first the
+        // phone sees fails), then the server is back.
+        server.failSaves = 3
+        let track = exposure.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75))
+        track.press(forDuration: 0.02, thenDragTo: track.withOffset(CGVector(dx: exposure.frame.width * 0.2, dy: 0)))
+        let notice = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Couldn’t reach your server to save'")).firstMatch
+        XCTAssertTrue(notice.waitForExistence(timeout: 20), "no word that the save is kept")
+        shot("A save kept while the server can't be reached")
+        let ok = app.buttons["OK"].firstMatch
+        if ok.exists { ok.tap() }
+        try await until(40, { server.droppedSaves == 3 && server.headID(key) != "nef0lensfun0" })
+        XCTAssertEqual(server.droppedSaves, 3, "the server dropped \(server.droppedSaves) saves")
+        XCTAssertNotEqual(server.headID(key), "nef0lensfun0", "the save kept was never delivered")
+        let ev = (server.headEdit(key)["exposure"] as? [String: Any])?["ev"] as? Double
+        XCTAssertNotEqual(ev, 0.3, "the delivered save isn't the phone's edit")
+        XCTAssertEqual(server.mergedSaves, 0, "the delivered save was merged, with nothing else moved")
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Couldn’t'")).firstMatch.exists, "a second notice for the saves kept")
     }
 
     /// The mean colour, 0…255, of the photo's part of the screen (below the bars, left of the side buttons, above

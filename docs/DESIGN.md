@@ -319,7 +319,10 @@ ramp from the pixel's surroundings, which the phone then didn't; ported since, b
 +40 turned the photo green where the server turns it magenta, ΔE 12), and a changed white kept its luminance where the
 server keeps its green (ΔE 0.7 at 4000 K). Process 2 is the server's white balance (`WhiteBalance`: Krystek's locus,
 tint / 3000 toward green; `rebalance` held on green); a process 1 recipe is read with its own white kept and becomes
-process 2. The rest of process 1 is process 2's.
+process 2. The rest of process 1 is process 2's. Kept since 2026-12-22 and run on every machine: the `develop`
+reference vectors hold `Develop.apply` to the server's pass over 528 colours and 62 edits, each read through the
+phone's translation (docs/TESTING.md, "The whole develop"); their first run found a developed file's negative and a
+layer's mixer rendered apart, fixed there.
 
 What is not Tonalité's: on an HDR screen (headroom H over SDR white) the shoulder reaches H, its white point moves up
 log2(H) stops, the user's curve continues past 1 at slope 1, and a developed file keeps what it holds above white.

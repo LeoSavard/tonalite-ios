@@ -70,13 +70,18 @@ struct TonaliteApp: App {
                     await server.refreshIfStale()
                     // Every timeline, both ways, with the server (TimelineSync.swift), then its changes as they
                     // happen, from the server's event stream while the app is in front.
-                    if phase != .background { TimelineSync.shared.setActive(true) }
+                    if phase != .background {
+                        TimelineSync.shared.setActive(true)
+                        // The saves to server photos kept while the server couldn't be reached (EditSaveQueue.swift).
+                        EditSaveQueue.shared.setActive(true)
+                    }
                     await TimelineSync.shared.syncAll()
                     TimelineSync.shared.listen()
                 }
                 .onChange(of: phase) { _, now in
                     if now == .active {
                         TimelineSync.shared.setActive(true)
+                        EditSaveQueue.shared.setActive(true)
                         Task {
                             await server.refreshIfStale()
                             await TimelineSync.shared.syncAll()
@@ -85,6 +90,7 @@ struct TonaliteApp: App {
                         }
                     } else if now == .background {
                         TimelineSync.shared.setActive(false)
+                        EditSaveQueue.shared.setActive(false)
                     }
                 }
         }

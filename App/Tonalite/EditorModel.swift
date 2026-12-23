@@ -1932,7 +1932,9 @@ final class EditorModel {
         guard let photo = serverPhoto, let (server, token) = YourServer.shared.credentials else { return }
         checkpointTask?.cancel()
         let key = photo.key, client = client, previous = serverSaves
+        serverWrites += 1
         serverSaves = Task { [weak self] in
+            defer { self?.serverWrites -= 1 }
             await previous?.value
             do {
                 try await change(client, server, token, key)
@@ -2122,6 +2124,7 @@ final class EditorModel {
             exporter = nil
             phase = .failed("The GPU couldn't start: \(error)")
         }
+        Self.current = self
     }
 
     /// Opens a photo chosen in the picker, decoded to fit `longEdge` pixels (the screen's long side), and continues
@@ -2371,6 +2374,15 @@ final class EditorModel {
     /// Saves to the server go one after another, in order.
     private var serverSaves: Task<Void, Never>?
     private let client = ServerClient()
+    /// The editor open, for the server's event stream (TimelineSync.swift, an `edit` event) and the saves sent again
+    /// (EditSaveQueue.swift); one is made (ContentView).
+    private(set) static weak var current: EditorModel?
+    /// Saves and other writes of this phone's on their way to the server: an `edit` event heard meanwhile is theirs,
+    /// or waits for their answer.
+    private var serverWrites = 0
+    /// The server's head moved (an `edit` event) while this phone had changes unsaved or a save on its way: nothing
+    /// was read again; the next save's three-way merge puts both sides together (cleared by a save's answer).
+    private(set) var behindServer = false
 
     var isServerPhoto: Bool { serverPhoto != nil }
     /// A save the server could not merge: the same settings set two ways, for the person to resolve
@@ -2390,7 +2402,9 @@ final class EditorModel {
         let resolved = ServerEdit.resolved(theirs: theirs, conflict: conflict, yours: yours)
         let (key, session, client) = (photo.key, editSession, client)
         let previous = serverSaves
+        serverWrites += 1
         serverSaves = Task { [weak self] in
+            defer { self?.serverWrites -= 1 }
             await previous?.value
             do {
                 let state = try await client.save(
@@ -2416,6 +2430,7 @@ final class EditorModel {
 
     /// A save's answer taken in: the server's head and history, and what it says of the save.
     private func took(_ state: ServerEditState, history: ServerHistory) {
+        behindServer = false
         serverPhoto?.update(with: history)
         serverPhoto?.head = state.head
         serverPhoto?.etag = state.etag
@@ -2496,6 +2511,10 @@ final class EditorModel {
                 close()
                 let photo = ServerPhoto(key: key, fileName: name, history: h)
                 serverPhoto = photo
+                // The editor the server's `edit` events reach (TimelineSync): this one, now that it holds the photo.
+                // The one set in `init` may be a copy SwiftUI made and dropped (an `@State` initializer runs on each
+                // rebuild of its view), which holds no photo and heard every event as another photo's.
+                Self.current = self
                 pendingServerHistory = h
                 recentKey = photo.recentKey
                 show(decoded, key: photo.recentKey, photos: EditRecipe(), fileName: name, source: nil, longEdge: longEdge,
@@ -2720,8 +2739,19 @@ final class EditorModel {
         let recipe = recipe
         let (key, session, client) = (photo.key, editSession, client)
         let previous = serverSaves
+        serverWrites += 1
         serverSaves = Task { [weak self] in
+            defer { self?.serverWrites -= 1 }
             await previous?.value
+            // A save of this photo the server couldn't be reached for waits (EditSaveQueue.swift): sent first, so
+            // this one goes from the head it made; still unreachable, this save takes its place and waits with it.
+            if EditSaveQueue.shared.has(key), await EditSaveQueue.shared.retry(key) == nil {
+                guard let self, let photo = self.serverPhoto, photo.key == key, let edit = self.edit else { return }
+                let base = edit.history.head
+                EditSaveQueue.shared.keep(PendingEditSave(
+                    key: key, edit: ServerEdit(recipe, over: photo.trees[base]), base: base, checkpoint: checkpoint, session: session))
+                return
+            }
             // The version this save is made from, read once the save before it has come back: read when the save
             // was asked for, a second save named the version before the first, and the server merged the phone's own
             // two saves as though another device had saved between them (the owner saw "Merged with a save made
@@ -2736,11 +2766,86 @@ final class EditorModel {
                 let history = try await client.history(server: server, token: token, key: key)
                 guard self.serverPhoto?.key == key else { return }
                 self.took(state, history: history)
+            } catch ServerError.unreachable(let why) {
+                // Not dropped (docs/SYNC.md, step 2): kept and sent again when the server can be reached. Said once;
+                // the saves after it, while it can't be, take its place quietly.
+                let first = !EditSaveQueue.shared.has(key)
+                EditSaveQueue.shared.keep(PendingEditSave(key: key, edit: tree, base: base, checkpoint: checkpoint, session: session))
+                guard self.serverPhoto?.key == key, first else { return }
+                self.notice = "Couldn’t reach your server to save (\(why)). The save is kept and will be sent again when it can be reached."
             } catch {
                 guard self.serverPhoto?.key == key else { return }
                 self.notice = "Couldn’t save to your server: \(error)"
             }
         }
+    }
+
+    /// The server's stream says a photo's history was written to (TimelineSync.swift; the server's S-43): this
+    /// photo's, at a head this phone doesn't hold, is read again and shown, the view kept, when nothing here is
+    /// unsaved and no save is on its way (Server's `EditRefresh.decide`, tested on Linux); with changes unsaved, or a
+    /// save on its way whose answer will carry the head, only `behindServer` is set and the next save's merge puts
+    /// both sides together. This phone's own save's event names the head the save answered, and is nothing.
+    func hearServerEdit(_ change: EditChange) {
+        let dirty = edit.map { recipe != $0.history.headNode.recipe } ?? false
+        switch EditRefresh.decide(
+            eventKey: change.key, eventHead: change.head, openKey: serverPhoto?.key, heldHead: serverPhoto?.head,
+            dirty: dirty, saving: serverWrites > 0) {
+        case .ignore: break
+        case .behind: behindServer = true
+        case .reload: refreshFromServer()
+        }
+    }
+
+    /// The photo's edit and history read again from the server and shown, as opening does: the head's recipe
+    /// becomes the edit, the in-session undo starts again from it; the view (zoom, tool) is left as it is. A change
+    /// made here meanwhile keeps the edit, marked behind, for the next save's merge.
+    private func refreshFromServer() {
+        guard let photo = serverPhoto, let (server, token) = YourServer.shared.credentials else { return }
+        let key = photo.key, client = client, previous = serverSaves
+        serverWrites += 1
+        serverSaves = Task { [weak self] in
+            defer { self?.serverWrites -= 1 }
+            await previous?.value
+            do {
+                async let state = client.edit(server: server, token: token, key: key)
+                async let history = client.history(server: server, token: token, key: key)
+                let (st, h) = try await (state, history)
+                guard let self, self.serverPhoto?.key == key else { return }
+                if let edit = self.edit, self.recipe != edit.history.headNode.recipe { self.behindServer = true; return }
+                self.checkpointTask?.cancel()
+                self.took(st, history: h)
+                guard let r = self.edit?.history.headNode.recipe else { return }
+                self.stopComparing()
+                self.recipe = r
+                self.startHistory(at: r)
+            } catch {
+                // Not read: the next event, or the next save's merge, has it.
+                guard let self, self.serverPhoto?.key == key else { return }
+                self.behindServer = true
+            }
+        }
+    }
+
+    /// A save of this photo kept while the server couldn't be reached was delivered (EditSaveQueue.swift): its answer
+    /// taken in as a save's is, before anything goes on from it — a conflict opens the ConflictSheet as a save's does.
+    func tookRetriedSave(key: String, state: ServerEditState) async {
+        guard serverPhoto?.key == key, let (server, token) = YourServer.shared.credentials else { return }
+        let history = try? await client.history(server: server, token: token, key: key)
+        guard serverPhoto?.key == key else { return }
+        if let history {
+            took(state, history: history)
+        } else {
+            serverPhoto?.head = state.head
+            serverPhoto?.etag = state.etag
+            behindServer = false
+        }
+    }
+
+    /// A save kept to be sent again was refused by the server once reached (EditSaveQueue.swift): the person is told,
+    /// as of a save refused at once.
+    func retriedSaveRefused(key: String, error: Error) {
+        guard serverPhoto?.key == key else { return }
+        notice = "Couldn’t save to your server: \(error)"
     }
 
     #if DEBUG
@@ -3018,6 +3123,7 @@ final class EditorModel {
         pendingServerHistory = nil
         conflict = nil
         conflictTheirs = nil
+        behindServer = false
         carriesToneMap = false
         shownLongEdge = 0
         if let original { try? FileManager.default.removeItem(at: original.url) }

@@ -5,9 +5,9 @@ the app. The goal is to break it before a user does and fix the bugs they uncove
 
 Before a release tag `vX.Y.Z` is pushed, and only then (the owner, 2026-12-19: "Run the regression test and
 usability tests on release tags only, they take too much time for incremental updates"). An everyday change runs
-the tests of what it touched: `dev/test -only-testing:<bundle>/<test>` for the engine, one test of the screens by
-`TONALITE_CRAWL_ONLY` where a screen changed. What an everyday change breaks elsewhere is found at the release, and
-fixed before its tag.
+the tests of what it touched: `dev/test --changed` for the engine (the test targets its diff reaches, worked out from
+the package graph; below), one test of the screens by `TONALITE_CRAWL_ONLY` where a screen changed. What an everyday
+change breaks elsewhere is found at the release, and fixed before its tag.
 
 ```sh
 dev/regress            # everything below for the engine; PASSED or FAILED with each failing test's name
@@ -18,6 +18,31 @@ It exits with 1 on any failure and keeps each step's whole log in `~/.cache/tona
 (`TONALITE_REGRESS_OUT`). There is no list of failures known in advance: a test that fails is fixed, or the tag
 waits. A bug found is cut down to the fewest steps that show it, written as a test that fails, fixed in the engine,
 and the test kept.
+
+## An everyday change
+
+`dev/test --changed [BASE]` runs the engine's tests a change can reach, and nothing else (the owner, 2026-12-22:
+"streamline the test suite, CI runner, crawler, regression testing, so that it takes less time for updates to be
+released/deployed"). BASE is `origin/main` unless given (`dev/test --changed origin/web-ui-port` on a branch stacked
+on it); the change is `git diff BASE...HEAD`, what is not committed yet, and new files. `--list` prints the plan (each
+path, its target, the targets depending on it, the test targets) and stops; other arguments go to the test command
+as ever. The rules, kept in `dev/test`:
+
+- `Packages/TonaliteKit/Sources/<Target>/…` is its target. Every target depending on it, through any number of
+  others (`swift package describe`), is reached, and every test target depending on a reached target runs: a change
+  in ColorScience runs all but StillTests and StitchTests, one in Cut runs CutTests, FuzzTests, HistoryTests,
+  RenderTests and ServerTests. `Tests/<TestTarget>/…` runs that test target.
+- `Package.swift`, `dev/test` itself, or a path of the package no target owns: everything.
+- What a test reads outside the package: `contract/`, NOTICE, LICENSE, the app's `credits.json` and project file
+  (ContractTests, CreditsTests) run ServerTests; `TestSets/` runs RenderTests.
+- `App/`: the screens are tested by one crawl test on a Mac (`TONALITE_CRAWL_ONLY=<test> dev/crawl`); the plan says
+  so and runs what else the diff touched.
+- `docs/`, `*.md`, the other `dev/` scripts, `.github/`: no test reads them, "nothing to run".
+- A `.metal` file is its target's like any file, but Linux compiles the Metal modules to nothing: on a Mac with
+  Xcode its targets' tests run; elsewhere the plan is printed and nothing runs for it.
+
+A change inside a target runs that target's tests whole, not one file's: one test by hand is still
+`-only-testing:<bundle>/<test>`. The Beelink and the release tag run everything (docs/CI.md).
 
 ## The engine
 
@@ -48,12 +73,13 @@ same inputs and measures the difference in ΔE2000, sample by sample.
 
 | Part | Where |
 |---|---|
-| The harness: a small Rust program linked to tonality-editor's crates, one module a case | `dev/reference/` (`src/main.rs`, `src/common.rs`, `src/camera_profile.rs`, `src/dng.rs`, `src/slide.rs`, `src/local_contrast.rs`; the `gpu` feature links `tonality-engine` and its `wgpu`) |
+| The harness: a small Rust program linked to tonality-editor's crates, one module a case | `dev/reference/` (`src/main.rs`, `src/common.rs`, `src/camera_profile.rs`, `src/dng.rs`, `src/slide.rs`, `src/local_contrast.rs`, `src/develop.rs`; the `gpu` feature links `tonality-engine` and its `wgpu`) |
 | The server's commit the vectors are made from | `dev/reference/server-commit` |
 | The script: checks that commit out under `~/.cache/tonality-ref` (never another checkout), builds the harness, writes the vectors | `dev/reference-vectors` |
 | The vectors kept in the repository: made of formulas alone, nothing of anyone's | `Packages/TonaliteKit/Tests/DevelopTests/Fixtures/reference/<case>-<name>.json` |
 | What the Swift tests share: finding a case's files, reading one, ΔE2000 over a set of colours (max, mean, 99th percentile, the worst sample) | `Tests/DevelopTests/ReferenceVectors.swift` |
-| A case's test | `Tests/DevelopTests/CameraProfileTests.swift` (`CameraProfileReferenceTests`), `Tests/DevelopTests/SlideTests.swift` (`SlideReferenceTests`), `Tests/DevelopTests/ClarityTests.swift` (`LocalContrastReferenceTests`) |
+| A case's test | `Tests/DevelopTests/CameraProfileTests.swift` (`CameraProfileReferenceTests`), `Tests/DevelopTests/SlideTests.swift` (`SlideReferenceTests`), `Tests/DevelopTests/ClarityTests.swift` (`LocalContrastReferenceTests`), `Tests/DevelopTests/DevelopReferenceTests.swift` (`DevelopReferenceTests`) |
+| The constants both pipelines share, held by path to the server's `contract/server/pipeline.json` (copied by `dev/peer --contract`), and the phone's `contract/phone/pipeline.json` written for the server's test (`TONALITE_CONTRACT_WRITE=1`); docs/PARITY.md, "Constants held to the server" | `Tests/ServerTests/PipelineContractTests.swift` (`swift test --filter PipelineContract`; plain Swift, runs on Linux) |
 
 ```sh
 dev/reference-vectors                      # writes the kept vectors again; `git diff` then shows what changed
@@ -168,6 +194,47 @@ own test vector (its S-28) within 2 × 10⁻⁶. The Metal kernel is held to the
 | `local-contrast-grid` (kept): per pixel | 504 samples × 10 settings | 0.0 stop |
 | the same file's map, the server's GPU (Metal) against `LocalMap` | 120 × 72 texels, three bands | base 2.2 × 10⁻⁵ stop; change 4.2 × 10⁻⁵ stop |
 
+**The whole develop** (`develop`; docs/DESIGN.md, "Checked against the server's shaders"). The owner, 2026-12-22: the
+two pipelines are to agree "in terms of delta E" on every step, "a user must have the exact same result on both
+platforms". The harness runs the server's develop pass itself (`tonality_engine::DevelopPass`, `client/develop.wgsl`
+and every shader it requires) on the GPU over 528 linear Rec. 2020 colours (black; a grey ramp over 15 stops in half
+stops; 18 hues at three strengths over 9 stops; four beyond Display P3; six with a negative channel), the camera's
+matrix Rec. 2020's and its white D65, under 62 edits in six groups, one file each: `tone` (exposure, Blacks and
+Whites, the curve, the pad, Out-of-gamut colour), `light` (white balance and tint, Highlights, Shadows, Contrast,
+Texture, Clarity at process 13 and 14, Dehaze), `colour` (the mixer on the scene and in OKLab, Vibrance, Saturation,
+the primaries, colour grading, two brush layers with the light and a curve and a mixer band, a layer's own white),
+`film` (a negative, colour film with its interlayer and halation, grain and grain per dye layer), `mono` (the
+sensitivities, filters and lights, four developers, the processes, a stock from its file) and `developed` (a developed
+file under the same controls). Each edit is the server's `EditParams` at process version 14, packed by its own
+`pack_with`; the phone's test (`DevelopReferenceTests`) reads it through the phone's translation (`ServerEdit`), so the
+translation is held too. What the pass reads of the whole frame is given to both sides in place of maps made from a
+picture: Texture and Clarity's models (the identity first), Dehaze's transmission and airlight, the density map, each
+layer's weights, cycling by sample; grain is drawn at the sample's column of a 4000-pixel frame, under which the pass
+is given no maps (it would read them at a quarter scale). The output is Display P3, display-linear, clamped, in half
+precision, as the pass writes it; the server's one CPU mirror of a stage, `params::light_stops`, is written beside
+the GPU's result where the light controls move. Limits: 0.1 ΔE2000 for every sample and 0.02 for an edit's mean, the
+rounding of half precision on a light grey being up to 0.09; a sample over it is explained in the test, never hidden.
+
+| Vectors (server 69fab25, NVIDIA RTX 4000 Ada, Vulkan) | Values | Max / mean ΔE2000 | Worst sample |
+|---|---|---|---|
+| `develop-tone` (kept) | 528 × 10 | 0.087 / 0.0065 | grey +1.5 stops under Blacks −100 and Whites +100: half precision's step on a light grey |
+| `develop-light` (kept) | 528 × 14 | 0.049 / 0.0066 | a light, faint orange (+2 stops) under Dehaze −60 |
+| `develop-colour` (kept) | 528 × 11 | 0.233 / 0.0084 | pure Rec. 2020 blue under a layer's own white (`masks-white`, explained below); 0.057 / 0.0067 without it |
+| `develop-film` (kept) | 528 × 6 | 0.044 / 0.0066 | grey +0.5 stop under colour film |
+| `develop-mono` (kept) | 528 × 11 | 0.059 / 0.0054 | a bright yellow-green under the extended-red film at 4000 K |
+| `develop-developed` (kept) | 528 × 10 | 0.086 / 0.0070 | the same light grey as `tone`'s, at the default |
+| `cpu.lightStops`, the server's CPU against `Tone.lightStops` | 3156 values | 2.6 × 10⁻⁷ stop | |
+
+The first run (2026-12-22) found two disagreements, both fixed on the phone: a developed file with a `negative` in its
+edit was inverted (the server's `pack_with` zeroes it: "a developed file is a picture already, never a negative to
+invert"; max 121, mean 74 over the edit), and a mask layer's mixer bands in an edit without `mixer.scene` went on the
+scene's light, where the server reads them in OKLab after the tones, as it does the global ones (max 39, mean 0.28;
+the translation now reads a layer's bands as the web renders them). One stays, explained in the test and the owner's
+to decide: a layer's own white balance is the server's multipliers in camera RGB (`mask_gains`) and the phone's a
+diagonal in Bradford's cone space over the global one, the same on neutrals and apart on saturated colours (max
+0.233, mean 0.025, 15 samples of 528 over 0.1, under the owner's 0.5 mean); the test holds that edit to 0.3 / 0.05.
+The Metal kernel is held to the Swift in turn by the evidence cases (docs/CI.md).
+
 **Adding a case**:
 
 1. `dev/reference/src/<case>.rs` with `pub fn run(args: &[String]) -> Result<(String, serde_json::Value), String>`:
@@ -260,6 +327,9 @@ harness's `ingest` case (`dev/reference/src/ingest.rs`, the `gpu` feature) runs 
 | A server photo's original, kept | `dev/test -only-testing:ServerTests/ServerMosaicTests` (`theOriginalIsKeptByItsETag`) | kept under its name by ETag; asked again with `If-None-Match`, a `304` keeps it; the budget lets the least lately read go |
 | The loupe on a server photo, in the app | `TONALITE_CRAWL_ONLY=ServerPhotoCrawl/testTheLoupeOnAServerNefIsTheFilesLoupe dev/crawl <copy.nef>`; `TONALITE_CRAWL_ONLY=ServerPhotoCrawl/testTheLoupeOnAServerJpegIsTheFilesLoupe dev/crawl <copy.jpg>` (the first JPEG or HEIC given is the stand-in's photo with no mosaic, `TONALITE_STAND_IN_ORIGINAL`) | the loupe's tile, digested by the app (`-TonaliteLoupeDigest`), is the same file's opened on the phone; the NEF's never asks for `…/original`, the JPEG's asks once |
 | A server photo opened from its mosaic, in the app | `TONALITE_CRAWL_ONLY=ServerPhotoCrawl/testANefDevelopedFromTheServersMosaic dev/crawl <copy.nef>` (dev/crawl unpacks the NEF with `raw-unpack` for the stand-in server, `TONALITE_STAND_IN_MOSAIC`) | opened from `…/mosaic` and `…/mosaic/data`, never the proxy, "RAW" at the mosaic's size; opened again, the samples are not sent again |
+| The server's `edit` event (S-43), read; what it asks of the open photo; the saves kept to be sent again | `swift test --filter ServerTests` (plain Swift, runs on Linux): `theServersEditEventIsRead` and `theServersCapabilitiesAreRead` (`contract/server/event-edit.json`, `events.kinds`), `anEditEventNamesThePhotoAndItsHead`, `Tests/ServerTests/EditSyncTests.swift` | the example framed as the stream sends it reads as the photo's key, head and etag; reload only when the head moved with nothing unsaved and no save on its way, else behind, else nothing; a newer save replaces the older of the same photo and keeps its failures; backoff 1, 2, 4… 60, 60 s; the queue's JSON holds the key and the edit alone |
+| An edit made elsewhere on the open server photo, in the app (*written 2026-12-22 on Linux, not yet run on a Mac*) | `TONALITE_CRAWL_ONLY=ServerPhotoCrawl/testAnEditMadeElsewhereComesToTheOpenPhoto dev/crawl`; `…/testAnEditMadeElsewhereWaitsWhileThePhoneHasChanges` | the stand-in pushes `edit` on its stream: with nothing unsaved the phone reads `…/edit` again and the Exposure slider shows the other side's value, nothing saved from the phone; with a change unsaved the slider keeps the phone's and the checkpoint that follows is merged by the stand-in (`mergedSaves` 1) |
+| A save the server can't be reached for, sent again (*written 2026-12-22 on Linux, not yet run on a Mac*) | `TONALITE_CRAWL_ONLY=ServerPhotoCrawl/testASaveTheServerCouldNotBeReachedForIsSentAgain dev/crawl` | the stand-in drops three `PUT …/edit` unanswered (`failSaves`): one notice "Couldn't reach your server to save…", then the save lands on its own with no merge |
 
 ΔE is taken through the file's own colour: camera RGB to Rec. 2020 at the as-shot white, the stand-in baseline
 exposure in (`CameraColor.proxyMatrix`), which is what the develop starts from. Measured 2026-12-20 (server commit

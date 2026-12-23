@@ -24,6 +24,10 @@ struct NegativeTests {
             { var r = EditRecipe(); r.negative = n; return r }(), asShot: WhitePoint.d65, headroom: 1, isRAW: true)
         #expect(Develop.invert(SIMD3(0.008, 0.005, 0.003), p.negative) == o)
         #expect(Develop.invert(SIMD3(0.2, 0.3, 0.4), DevelopParameters(EditRecipe(), asShot: WhitePoint.d65, headroom: 1, isRAW: true).negative) == SIMD3(0.2, 0.3, 0.4))
+        // A developed file is a picture already, never a negative to invert, as the server packs it.
+        let developed = DevelopParameters(
+            { var r = EditRecipe(); r.negative = n; return r }(), asShot: WhitePoint.d65, headroom: 1, isRAW: false)
+        #expect(developed.negative == SIMD4(repeating: 0))
     }
 
     @Test func itStartsFromTheClearestFilm() {
