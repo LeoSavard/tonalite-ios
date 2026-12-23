@@ -127,7 +127,8 @@ A binding of a kind the runner does not know is refused when the kernel is built
 programmer's error (the bundle is broken), as do uniforms, textures or buffers of the wrong type or count in the Swift
 that dispatches.
 
-Each kernel's GPU binary is kept between launches in a Metal binary archive, one file a kernel, in the caches
+Each kernel's GPU binary is kept between launches in a Metal binary archive (on a Mac only for now: in the iOS
+simulator writing one aborts inside Metal, and it is untried on a phone; iOS keeps its own cache), one file a kernel, in the caches
 (`Kernels.archiveRoot`: `tonalite-kernels/<program>/<key>/<kernel>-<hash>.metallib`). The key is a hash of the OS
 version, the GPU's name and the app's version and build: another key's folder is removed when the kernels are first
 made. The file's hash is of the kernel's source and the compile options, so a changed kernel is a binary not found,

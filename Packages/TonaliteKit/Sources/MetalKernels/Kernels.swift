@@ -140,10 +140,19 @@ public final class Kernels {
     /// The kernels' GPU binaries between launches: in the caches, which the system may empty whenever it needs the
     /// room (each kernel is then compiled from its source again). A folder of the program's own: on a Mac the caches
     /// are shared, and the app, the lab, take-develop and the tests each keep theirs.
+    /// On a Mac only, for now. In the iOS simulator, writing an archive aborts inside Metal (`MTLReportFailure` from
+    /// `legacySerializeToURL`, an assertion, not an error: every RAW opened crashed the release crawl of 0.2.4), and it
+    /// has not been tried on a phone, where a failure of that kind would crash the app the same way. iOS keeps its own
+    /// cache of compiled kernels, which the archive matches once warm (DESIGN.md). Turn it on for iOS after a run on
+    /// the phone shows it writes and reads back.
     public static var archiveRoot: URL? {
+        #if os(macOS)
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
             .appendingPathComponent("tonalite-kernels", isDirectory: true)
             .appendingPathComponent(ProcessInfo.processInfo.processName, isDirectory: true)
+        #else
+        nil
+        #endif
     }
 
     /// Reads the kernels' table; each kernel is compiled when first used, or by `prepare`. `folder` holds the kernels'
