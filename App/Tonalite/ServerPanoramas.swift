@@ -69,7 +69,7 @@ struct ServerPanoramas: View {
                         if p.state == .receiving {
                             Text("Arriving: \(p.missing.count) of its files still to come.").font(.footnote).foregroundStyle(Color.fg2)
                         }
-                        ForEach(p.ways) { wayRow($0, of: p) }
+                        ForEach(p.shownWays) { wayRow($0, of: p) }
                     } header: {
                         Text(p.id)
                     } footer: {

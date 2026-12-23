@@ -677,13 +677,17 @@ phone decided ("The same merge on the server", above), within its own limits; wi
 here yet) it decides by the same method. The picture is filed as a photo of the server's library
 (`merged_<package>.dng`), and Open opens it as any photo there.
 
-**Then two more can be asked for**, each another photo beside the first (`_larger`, `_server`), never in its place:
+**Then two more can be asked for**, each another photo beside the first (`_server`, `_larger`), never in its place.
+The server's own comes first on the screen (`PanoramaWay.shownOrder`, the web page's order too; the server's answer
+lists `larger` before it). The owner, 2026-12-23, having looked at three captures merged both ways: "I prefer the
+server's implementation with the crop already done. I wonder if it keeps lines straight? If so, that's the clear
+winner for me."
 
 | Way | What it is | What it costs |
 |---|---|---|
 | As this phone merges it (`phone`) | the first merge | the least: a few gigabytes |
-| The same picture, larger (`larger`) | the same decisions (rotations, lens, seams, tones) drawn from the frames at their own size. This phone writes 150 million pixels at most (`maxPixels`) and draws smaller when the frames hold more; the server draws them all, up to 600 million pixels and 65,535 a side (what its file holds), or as large as its free memory allows. Offered only where this phone merged the package and the picture can be larger | about as much as the first |
 | Your server's own merge (`server`) | the frames matched again by the server's own solve (its `pano`), its seams cut around what moved and blended across in bands, cut to a rectangle: another picture, not this one made finer | two to four times the memory and the time |
+| The same picture, larger (`larger`) | the same decisions (rotations, lens, seams, tones) drawn from the frames at their own size. This phone writes 150 million pixels at most (`maxPixels`) and draws smaller when the frames hold more; the server draws them all, up to 600 million pixels and 65,535 a side (what its file holds), or as large as its free memory allows. Offered only where this phone merged the package and the picture can be larger | about as much as the first |
 
 Before a way is asked for, its line says what it would be (the size, how many times this phone's) and the memory it
 takes, with what the server has free for its own merge; where that may not be enough, a caution, and the server
@@ -709,6 +713,14 @@ picture now is what its file holds (600 million pixels, 65,535 a side) and the s
 short, the larger picture and the server's own are offered and made as large as it allows, so the size a line shows
 can change from one reading to the next. This phone shows what the answer says and works out no size of its own.
 
+**Straight lines.** This merge draws a flat picture, its straight lines straight, while every frame's corner is
+within 55° of the middle across and up ("The merge", step 5). The server's own merge drew a flat picture under
+100° each way and a cylinder beyond (verticals straight, other lines bowed), so of the three captures above the 10-
+and the 17-frame ones kept their lines and the 44-frame one, over 100° across, did not. On tonality-editor's branch
+`own-straight-lines` its merge is flat wherever no frame reaches further than 55° from the middle, this merge's own
+limit: that capture's server's own is then 22,464 × 11,736 with its lines straight (62 s, 24.5 GB where the
+cylinder took 15.1: a flat picture's canvas grows with the tangent). Wider than that, both sides draw a cylinder.
+
 **The server's own merge is another picture, not this one made finer.** Its frames are matched and placed again
 (other framing, by a few pixels to a few tens), it is cut to a rectangle, and its seams are hidden by a blend across
 them in every band where this merge's are softened over a cell. On the 17-frame capture, where something moved
@@ -717,7 +729,7 @@ nearest frame. Since the same day they are cut around what moved by this merge's
 `Tonalité pano 2`, its S-46), and the piece is gone. Where the camera moved between frames it still has neither
 this merge's place for where the camera stood nor its warps, so something near can step against something far at
 a seam. Which to keep is the owner's call by eye, picture by picture, and each is there to compare: the reason they
-are a choice and not a replacement.
+are a choice and not a replacement. Of the three captures looked at, the owner's was the server's own (above).
 
 **Checked, and not (2026-12-23).** On Linux: `PanoramasTests` reads the server's own examples
 (`contract/server/panorama.json`, `panorama-ways.json`, `capabilities-panoramas.json`, `push-plan-panorama.json`),
