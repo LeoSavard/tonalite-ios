@@ -42,7 +42,9 @@ final class ImportedFootage {
 
     /// A video brought in from Photos or Files (VideoLibrary keeps them under Documents/Videos).
     nonisolated static func isImported(_ key: String) -> Bool {
-        key.hasPrefix(VideoLibrary.importedFolder + "/") || key.hasPrefix(VideoLibrary.picturesFolder + "/")
+        // A sound brought in stays on the phone for now: the server's footage uploads take films and pictures (P-48).
+        (key.hasPrefix(VideoLibrary.importedFolder + "/") && !Project.isSoundFile(key))
+            || key.hasPrefix(VideoLibrary.picturesFolder + "/")
     }
 
     /// The file a queued key names: a video brought in, or a picture laid over a timeline (its path from Documents).

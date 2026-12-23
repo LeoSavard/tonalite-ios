@@ -239,3 +239,21 @@ extension Requests {
         #expect(byMotion.kept(proxyTurns: 1).count == 1 && byMotion.kept(proxyTurns: 0).isEmpty)
     }
 }
+
+@Suite struct SoundClips {
+    /// The server's clip of sound alone (its S-45): read with `soundOnly`, which a film's JSON leaves out, and kept
+    /// through the phone's own index of the clips it opened.
+    @Test func aRecordersFileIsAClipOfSoundAlone() throws {
+        let sound = try JSONDecoder().decode(ServerClip.self, from: Data("""
+        {"key":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","rel":"day1/ZOOM0001.WAV","root":0,"name":"ZOOM0001.WAV",
+         "size":172800000,"duration":600.0,"width":0,"height":0,"fpsNum":0,"fpsDen":1,"codec":"pcm_s24le",
+         "colour":"unknown","upright":0,"hasAudio":true,"timeOfDay":36000.0,"soundOnly":true,
+         "tags":{"orientation":"sound","resolution":"sound","rate":"sound","length":"over 5 min","colour":"Sound"}}
+        """.utf8))
+        #expect(sound.soundOnly && sound.hasAudio && sound.width == 0 && sound.duration == 600)
+        let kept = try JSONDecoder().decode(ServerClip.self, from: JSONEncoder().encode(sound))
+        #expect(kept == sound)
+        let film = try JSONDecoder().decode(ServerClip.self, from: Data(#"{"key":"k","name":"A001.mov","hasAudio":true}"#.utf8))
+        #expect(!film.soundOnly)
+    }
+}

@@ -34,6 +34,9 @@ struct Footage: Identifiable, Equatable {
     /// A clip of your server, here as its preview (ServerVideos.swift): its edit is kept there.
     var onServer: Bool { ServerClips.isServer(key) }
     var id: String { key }
+    /// A clip of sound alone (a recorder's file brought in, or one of your server's): no picture; a timeline lays it
+    /// as a sound (`VideoModel.wait`).
+    var soundOnly = false
 }
 
 /// A movie handed over by the Photos picker: copied out of its temporary place into Documents/Videos.
@@ -340,7 +343,8 @@ final class VideoLibrary {
                 continue
             }
             guard let d = try? await AVURLAsset(url: url).load(.duration).seconds, d > 0 else { continue }
-            list.append(Footage(key: key, url: url, name: Self.name(key: key), duration: d, date: date))
+            list.append(Footage(key: key, url: url, name: Self.name(key: key), duration: d, date: date,
+                                soundOnly: Project.isSoundFile(url.lastPathComponent)))
         }
         // Your server's clips opened here, among the phone's own by when they were opened.
         footage = (list + ServerClips.shared.footage).sorted { $0.date > $1.date }
@@ -628,6 +632,8 @@ final class VideoLibrary {
 
     /// A frame of the clip a second in (or its middle, if shorter), small; kept while the app runs.
     func thumbnail(_ clip: Footage) async -> UIImage? {
+        // A sound has no frame.
+        guard !clip.soundOnly else { return nil }
         if let t = thumbnails[clip.key] { return t }
         let generator = AVAssetImageGenerator(asset: AVURLAsset(url: clip.url))
         generator.appliesPreferredTrackTransform = true
@@ -663,6 +669,10 @@ struct ClipThumbnail: View {
                 // Cut to the box for a touch too, as Recent's tile is (PhotosPage.swift, `tile`): an upright clip's
                 // picture is far taller than its card.
                 if let image { Image(uiImage: image).resizable().scaledToFill().allowsHitTesting(false).accessibilityHidden(true) }
+                // A sound alone: its mark where a film's picture is.
+                if clip.soundOnly {
+                    Image(systemName: "waveform").font(.title).foregroundStyle(Color.fg2).accessibilityHidden(true)
+                }
             }
             .clipped()
             .contentShape(Rectangle())

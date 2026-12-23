@@ -55,11 +55,15 @@ public struct ServerClip: Codable, Equatable, Sendable, Identifiable {
     public var created: String?
     public var camera: String?
     public var tags: Tags
+    /// A clip of sound alone (a recorder's file; the server's `soundOnly`, left out of a film's): no picture, so no
+    /// poster and no clip page; a timeline lays it as a sound.
+    public var soundOnly = false
 
     public var id: String { key }
 
     enum CodingKeys: String, CodingKey {
         case key, rel, root, name, size, duration, width, height, codec, colour, upright, hasAudio, created, camera, tags
+        case soundOnly
     }
 
     public init(key: String, name: String, duration: Double, width: Int = 0, height: Int = 0, upright: Int = 0) {
@@ -84,6 +88,7 @@ public struct ServerClip: Codable, Equatable, Sendable, Identifiable {
         created = try c.decodeIfPresent(String.self, forKey: .created)
         camera = try c.decodeIfPresent(String.self, forKey: .camera)
         tags = try c.decodeIfPresent(Tags.self, forKey: .tags) ?? Tags()
+        soundOnly = (try? c.decodeIfPresent(Bool.self, forKey: .soundOnly)) ?? false
     }
 
     /// A line under its name: how long, its size and rate, its colour ("0:12 · 4K · 30 fps · HLG").

@@ -407,7 +407,19 @@ final class VideoModel {
     var carrying: Carry?
 
     func wait(_ keys: [String], kind: Project.Overlay.Kind) {
-        waiting += keys.map { Waiting(kind: kind, key: $0) }
+        // A clip of sound alone (a recorder's file) has no place to choose: it is laid whole at the playhead, under
+        // the storyline, and chosen, ready for Sync (the web's `waitClip`).
+        let sounds = kind == .video ? keys.filter { library.clip($0)?.soundOnly == true } : []
+        waiting += keys.filter { !sounds.contains($0) }.map { Waiting(kind: kind, key: $0) }
+        guard !sounds.isEmpty else { return }
+        for key in sounds {
+            guard let seconds = library.durations[key] else { continue }
+            let j = project.addSound(key: key, seconds: seconds, at: time)
+            project.sounds[j].from = Self.source(of: key)
+            chosen = []
+            selection = .sound(j)
+        }
+        committed()
     }
 
     func unwait(_ id: UUID) { waiting.removeAll { $0.id == id } }
@@ -1135,7 +1147,7 @@ struct AddVideoMenu: View {
             picked = []
             Task { added(await VideoLibrary.shared.bringIn(items)) }
         }
-        .fileImporter(isPresented: $browsing, allowedContentTypes: [.movie], allowsMultipleSelection: true) { result in
+        .fileImporter(isPresented: $browsing, allowedContentTypes: [.movie, .audio], allowsMultipleSelection: true) { result in
             if case .success(let urls) = result { Task { added(await VideoLibrary.shared.bringIn(urls)) } }
         }
     }

@@ -59,7 +59,7 @@ struct ImportMenu: View {
                 model.wait(await VideoLibrary.shared.bringInPictures(stills), kind: .picture)
             }
         }
-        .fileImporter(isPresented: $browsing, allowedContentTypes: [.movie, .image], allowsMultipleSelection: true) { result in
+        .fileImporter(isPresented: $browsing, allowedContentTypes: [.movie, .audio, .image], allowsMultipleSelection: true) { result in
             guard case .success(let urls) = result else { return }
             let stills = urls.filter { UTType(filenameExtension: $0.pathExtension)?.conforms(to: .image) == true }
             let movies = urls.filter { !stills.contains($0) }

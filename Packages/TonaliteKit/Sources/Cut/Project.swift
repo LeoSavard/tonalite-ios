@@ -441,6 +441,25 @@ public struct Project: Codable, Equatable, Sendable {
         items[index] = it
     }
 
+    // MARK: A clip of sound alone (the owner, 2026-12-23: a recorder's file, to sync with a camera's clip)
+
+    /// The files that are a clip of sound alone, by extension: the server's (`library::SOUNDS`).
+    public static let soundExtensions: Set<String> = ["wav", "bwf", "flac", "aif", "aiff", "m4a", "mp3"]
+
+    /// Whether a file is a sound alone, by its name (the server's `library::is_sound`).
+    public static func isSoundFile(_ name: String) -> Bool {
+        soundExtensions.contains((name.split(separator: ".").last.map(String.init) ?? "").lowercased())
+    }
+
+    /// A clip of sound alone laid whole as a sound from `atS` (not before the timeline's start), `seconds` long (a
+    /// frame at least). It takes the first row under the storyline that is free there (`soundLanes`). The sound's
+    /// index. The web's `addSound`.
+    @discardableResult
+    public mutating func addSound(key: String, seconds: Double, at atS: Double) -> Int {
+        sounds.append(Sound(key: key, inS: 0, outS: max(seconds, frame), atS: max(0, atS)))
+        return sounds.count - 1
+    }
+
     // MARK: Sound apart (the owner, 2026-12-16)
 
     /// Separates item `index`'s sound: it goes under the storyline where the picture is, and the picture plays silent.

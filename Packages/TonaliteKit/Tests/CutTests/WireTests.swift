@@ -121,6 +121,26 @@ private func cam3(_ t: Project) -> Project.Overlay { t.overlays.first { $0.id ==
     #expect(cam3(one).atS == 60 && one.sounds[0].atS == -102)
 }
 
+@Test func aClipOfSoundAloneIsLaidWholeAsASoundAndSyncedLikeAnyOther() throws {
+    // A recorder's file, ten minutes long, laid at the playhead (the web's `addSound`, the same answers).
+    var t = try shoot()
+    t.sounds = []
+    let j = t.addSound(key: "zoom", seconds: 600, at: 2.5)
+    let s = t.sounds[0]
+    #expect(j == 0 && s.key == "zoom" && s.inS == 0 && s.outS == 600 && s.atS == 2.5 && !s.id.isEmpty)
+    #expect(t.items == (try shoot()).items)
+    // Beside the sounds there, in its own row where they overlap.
+    var two = try shoot()
+    two.addSound(key: "zoom", seconds: 600, at: 0)
+    #expect(two.soundLanes == [0, 1])
+    // Synced to cam1 as a separated sound is.
+    t.syncSound(.item(0), sound: 0, offsetS: 100, method: .waveform, verdict: .sure, soundSeconds: 600)
+    #expect(t.sounds[0].atS == -102 && t.items[0].wire == s.id)
+    // The files that are a sound, as the server names them.
+    #expect(Project.isSoundFile("ZOOM0001.WAV") && Project.isSoundFile("Videos/room.flac") && Project.isSoundFile("a.m4a"))
+    #expect(!Project.isSoundFile("A001.mov") && !Project.isSoundFile("notes"))
+}
+
 @Test func whatLiesBeforeTheTimelinesStartIsLeftOutOfWhatPlays() throws {
     var t = try wiredShoot()
     t.sounds[0].fadeIn = 110

@@ -180,6 +180,8 @@ struct VideosPage: View {
                         ForEach(Array(library.footage.enumerated()), id: \.element.id) { i, clip in
                             NavigationLink(value: HomePage.clip(clip.key)) { clipCard(clip) }
                                 .buttonStyle(.plain)
+                                // A sound alone has no clip page (no picture to grade or cut): it is used from a timeline.
+                                .disabled(clip.soundOnly)
                                 .contextMenu { importedMenu(clip) }
                                 .accessibilityIdentifier("videos.clip.\(i)")
                         }

@@ -74,7 +74,8 @@ final class ServerClips {
         entries.compactMap { key, e in
             let url = file(key)
             guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-            return Footage(key: Self.localKey(key), url: url, name: e.clip.name, duration: e.clip.duration, date: e.opened)
+            return Footage(key: Self.localKey(key), url: url, name: e.clip.name, duration: e.clip.duration, date: e.opened,
+                           soundOnly: e.clip.soundOnly)
         }
     }
 

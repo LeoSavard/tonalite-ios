@@ -398,10 +398,20 @@ docs/AUDIO-SYNC.md (the plan, and §9, what is built of it).
   before it than it lies).
 - **The sheet** after it: each clip, its verdict, every check's sentence; an unsure match is laid only by "Use it".
   Undo takes back all one press laid.
-- **Not built:** a recorder's own file (a WAV) has no way into the phone's clips or the server's library yet, so
-  today the "sound" is another film's, separated; the thresholds are from synthetic sounds, not real recordings.
+- **A recorder's file** (the owner, 2026-12-23; the server's "Sounds in the library", S-45, P-48). A file of sound
+  alone (`.wav`, `.bwf`, `.flac`, `.aif`, `.aiff`, `.m4a`, `.mp3`: `Project.isSoundFile`, the server's list) is
+  brought in **From Files** as a film is (the timeline's + and the Videos page's Add video take `.audio` too) and
+  kept in Documents/Videos; one of your server's is read with its `soundOnly` (`ServerClip`) and opened as its
+  preview. Either is a clip with no picture (`Footage.soundOnly`): a waveform where its thumbnail would be, no clip
+  page. Picked for a timeline it does not wait to be placed: it is laid whole as a sound at the playhead, under
+  the storyline, and chosen (`VideoModel.wait`, `Project.addSound`, the web's `addSound`), ready for Sync.
+  A sound brought in on the phone is **not sent to your server** yet (`ImportedFootage.isImported` leaves it out:
+  the server's footage uploads take films and pictures), so a timeline that uses one shows it as missing on the web.
+- **Not built:** sending a phone's sound to the server; the thresholds are from synthetic sounds, not real
+  recordings.
 - **Not run on a device.** `SyncAudio.swift` and the changes to `VideoEditor.swift`, `TimelineTracks.swift` (the
-  wires, the veil) and `StorylineComposition.swift` (one line: `fromStart`) were written on a Linux machine
+  wires, the veil), `StorylineComposition.swift` (one line: `fromStart`) and, for a recorder's file,
+  `VideoLibrary.swift`, `ServerVideos.swift`, `WaitingArea.swift`, `VideosPage.swift` and `ImportedFootage.swift` were written on a Linux machine
   with no Xcode: they have not been compiled. The reading of a film's sound, its timecode and its date, the tool and
   the sheet are to be tried on the Mac first. Cut's part (the method, the rule) is tested.
 
