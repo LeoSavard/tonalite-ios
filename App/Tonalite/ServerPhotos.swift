@@ -97,6 +97,16 @@ struct ServerBrowser: View {
                         .listRowBackground(Color.clear)
                     }
                 }
+                if YourServer.shared.mergesPanoramas {
+                    // The phone's panoramas kept there, and what can be made of each (ServerPanoramas.swift).
+                    Section {
+                        NavigationLink(value: PanoramasPlace()) {
+                            Label("Panoramas", systemImage: "pano")
+                        }
+                        .accessibilityHint("The panoramas on your server, and those on this phone that can go there")
+                        .accessibilityIdentifier("server.panoramas")
+                    }
+                }
                 Section("Folders") {
                     if let roots {
                         if roots.isEmpty { Text("Your server has no folders to browse.").foregroundStyle(Color.fg2) }
@@ -118,11 +128,17 @@ struct ServerBrowser: View {
             .navigationDestination(for: Place.self) { place in
                 ServerFolderView(place: place, client: client) { key, name in open(key, name); dismiss() }
             }
+            .navigationDestination(for: PanoramasPlace.self) { _ in
+                ServerPanoramas { key, name in open(key, name); dismiss() }
+            }
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
             .task { await load() }
         }
         .tint(Color.pick)
     }
+
+    /// The panoramas' page.
+    struct PanoramasPlace: Hashable {}
 
     /// A folder on the server: a root, and a path inside it.
     struct Place: Hashable {
