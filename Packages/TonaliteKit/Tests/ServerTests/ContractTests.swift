@@ -164,8 +164,13 @@ func theServersPieceLevelsAreRead(_ name: String) throws {
     #expect(capabilities.masksForOwnPhotos)
     // Which build runs (the server's S-17).
     #expect(capabilities.build != nil)
-    // The process version it writes (the server's S-30): 14, the phone's own; absent from an older server, 12.
-    #expect(capabilities.build?.processVersion == 14 && !capabilities.writesOlderEdits)
+    // The process version it writes (the server's S-30): the phone's own, and the one the server's pipeline names
+    // (its S-41; PipelineContractTests.swift holds the rest), so the lockstep is the constants against the server's
+    // file, not two literals; absent from an older server, 12.
+    #expect(capabilities.build?.processVersion == ServerEdit.processVersion && !capabilities.writesOlderEdits)
+    let pipeline = try #require(try servers("pipeline.json"), "no contract/server/pipeline.json: dev/peer --contract")
+    #expect(capabilities.build?.processVersion.map { Double($0) } == pipeline["process"]?["version"]?.number,
+            "process.version: capabilities.json \(capabilities.build?.processVersion ?? 0), pipeline.json \(pipeline["process"]?["version"]?.number ?? .nan)")
     #expect(Capabilities.Build(version: "0.1.0", revision: "abc").processVersionWritten == 12)
 }
 

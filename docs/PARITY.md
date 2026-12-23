@@ -80,6 +80,31 @@ never dropped (DESIGN.md, "The edit format").
 | Projects shared | Done (2026-12-16, `TimelineSync.swift`): every timeline shared with your server, merged item by item, live by the event stream | The same timelines, with their history |
 | The phone's editor, by itself | Trimming by dragging, sounds apart, Transform, overlays, titles, the waiting area (2026-12-16); a clip's speed and fades (2026-12-17) | Dissolves between clips; rolling shutter by the motion (VIDEO-EDITOR.md, "Next") |
 
+### Constants held to the server
+
+The server writes its pipeline's constants to `contract/server/pipeline.json` (its worker's `contract` test;
+`dev/peer --contract` copies it here) and `Tests/ServerTests/PipelineContractTests.swift` holds the phone's own to
+it, by path, within 1e-9, each difference named with both values (PEER.md, "The rule", 5; S-41, P-44). The same
+test writes `contract/phone/pipeline.json` from the phone's constants (`TONALITE_CONTRACT_WRITE=1`, as the timeline
+example), only the keys the phone implements, and the server's `the_phones_pipeline_is_the_servers` holds that to
+its own. A process version bump or a new constant changes both files in the same PR, or the other side's test fails.
+
+Held today (all agree with the server at 87c6eea): `process.version`, `process.clarity`, `process.cameraToneMap`;
+`develop.mapLong`; `develop.localContrast` whole; `develop.tone` but `baselineEv`; `develop.light`, `negative`,
+`defringe`, `mixer`, `film`, `masks`, `haze` whole.
+
+The server's keys the phone does not implement, so neither writes nor checks:
+
+| Key | Server | Why not |
+|---|---|---|
+| `process.cameraPoints` | 12 | No constant on the phone marks the camera-points cutover (`ServerEdit.unsaidProcessVersion`, 12, is what an older server writes: another thing). |
+| `ingest.generation`, `ingest.metaRevision`, `ingest.cameraGeneration` | 8, 6, 2 | The worker's caches of proxies and metadata; the phone has none. |
+| `develop.mapLayers` | 4 | The phone binds its whole-frame maps by name, not as a counted set. |
+| `develop.tone.baselineEv` | 1.15 | No such constant on the phone. |
+| `develop.grading.gradeChroma`, `gradeLightness` | 0.06, 0.15 | The phone has the same numbers, as literals in `Develop.swift` (the grade's wheels), not named constants. |
+| `develop.sky.*` (`far`, `farReach`, `rough`, `green`, `skyDrop`, `band`, `neighbourhood`) | | The server's sky found from the depth map (`tonality_engine::sky`); the phone's `SkyMatte` has constants of its own, none of these. |
+| `parity.meanDeltaE2000`, `parity.p99DeltaE2000` | 0.5, 2.0 | The phone's bounds are this document's words (above); its evidence cases carry bounds of their own (`Evidence.swift`), no shared constant. |
+
 ## The steps
 
 **The order is the owner's (2026-12-14):** the server complements the phone, so the features are built out in the
