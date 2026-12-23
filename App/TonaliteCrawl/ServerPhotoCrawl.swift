@@ -439,9 +439,6 @@ final class ServerPhotoCrawl: XCTestCase {
         app.buttons["stock.remove"].tap()
     }
 
-    /// The mean colour, 0…255, of the photo's part of the screen (below the bars, left of the side buttons, above
-    /// the tools' panel): what tells one rendering from another.
-    @MainActor
     // MARK: Edits on the event stream (the server's S-43), and a save kept while the server can't be reached
 
     /// Light's Exposure slider, reached.
@@ -449,7 +446,8 @@ final class ServerPhotoCrawl: XCTestCase {
     private func exposureSlider(_ app: XCUIApplication) -> XCUIElement {
         let light = app.buttons["group.light"]
         XCTAssertTrue(app.reachGroup(light), "Light could not be scrolled into the strip")
-        light.tap()
+        // A group lit is open, and a second tap closes it (the owner's rule): tap only when Light isn't open yet.
+        if !light.isSelected { light.tap() }
         let exposure = app.descendants(matching: .any)["slider.Exposure"]
         XCTAssertTrue(exposure.waitForExistence(timeout: 10), "no Exposure")
         return exposure
@@ -542,6 +540,9 @@ final class ServerPhotoCrawl: XCTestCase {
         XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Couldn’t'")).firstMatch.exists, "a second notice for the saves kept")
     }
 
+    /// The mean colour, 0…255, of the photo's part of the screen (below the bars, left of the side buttons, above
+    /// the tools' panel): what tells one rendering from another.
+    @MainActor
     private func photoColour() -> SIMD3<Double> {
         guard let cg = XCUIScreen.main.screenshot().image.cgImage else { return .zero }
         let w = 60, h = 130

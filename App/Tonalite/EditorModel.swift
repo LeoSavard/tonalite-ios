@@ -2511,6 +2511,10 @@ final class EditorModel {
                 close()
                 let photo = ServerPhoto(key: key, fileName: name, history: h)
                 serverPhoto = photo
+                // The editor the server's `edit` events reach (TimelineSync): this one, now that it holds the photo.
+                // The one set in `init` may be a copy SwiftUI made and dropped (an `@State` initializer runs on each
+                // rebuild of its view), which holds no photo and heard every event as another photo's.
+                Self.current = self
                 pendingServerHistory = h
                 recentKey = photo.recentKey
                 show(decoded, key: photo.recentKey, photos: EditRecipe(), fileName: name, source: nil, longEdge: longEdge,
