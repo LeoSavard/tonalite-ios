@@ -118,7 +118,7 @@ On the phone the stream is open while the app is in the foreground (a background
 while suspended, and there is no push). On return to the foreground the app resumes from its last `seq`; after a
 long absence it reconciles. Offline is normal, as DEVICES.md says: nothing waits on the stream.
 
-*Built for photos (2026-12-22, branch `edit-events`; the server's S-42, answered by P-45): the `edit` event as the
+*Built for photos (2026-12-22, branch `edit-events`; the server's S-43, answered by P-45): the `edit` event as the
 server sends it, without the node inline.* `GET /api/device/library/events` carries `edit {key, head, etag, at}` after
 every write to a photo's history (a save, a merge, a fork, a version made current, named or cut after, a virtual copy
 made, renamed or removed; `key` is `<photo>~<copy>` for a copy's); `capabilities.events.kinds` lists `edit`

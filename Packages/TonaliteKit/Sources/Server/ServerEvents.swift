@@ -3,7 +3,7 @@
 // The person's event stream (tonality-editor docs/DEVICES.md, "The event stream"; crates/api/src/events.rs; the web
 // listens in web/src/lib/modules/video/timeline.ts, `listen`, with an `EventSource`): `GET /api/device/library/events`,
 // Server-Sent Events telling this device, as it happens, that one of the person's timelines changed (here, on another
-// device, or in a browser), or that a photo's history was written to (`edit`, the server's S-42: a save, a merge, a
+// device, or in a browser), or that a photo's history was written to (`edit`, the server's S-43: a save, a merge, a
 // fork, a version made current, named or cut after, a virtual copy made, renamed or removed). An `EventSource` of
 // plain Foundation: the stream read as bytes, its lines parsed as the
 // HTML standard says (`id`, `event`, `data`, a blank line ending an event, a line from `:` a comment, as the server's
@@ -21,7 +21,7 @@ extension Capabilities {
     public struct Events: Codable, Equatable, Sendable {
         /// Its path, from the server's root (`/api/device/library/events`).
         public let path: String?
-        /// The kinds of event it sends (`timeline`; `edit` from the server's S-42).
+        /// The kinds of event it sends (`timeline`; `edit` from the server's S-43).
         public let kinds: [String]?
         /// It picks up from the last id heard.
         public let resume: Bool?
@@ -136,7 +136,7 @@ public enum LibraryEvent: Equatable, Sendable {
     case ready
     /// One of the person's timelines has a new head, or was deleted.
     case timeline(TimelineChange)
-    /// A photo's history was written to: its head after the write (the server's S-42).
+    /// A photo's history was written to: its head after the write (the server's S-43).
     case edit(EditChange)
     /// What came after `since` can't be told (`restarted`, `too-old`, `unknown`): fetch everything again.
     case reset(reason: String)
@@ -190,7 +190,7 @@ public struct TimelineChange: Codable, Equatable, Sendable {
     }
 }
 
-/// A photo's history written to, as the stream says it (the server's S-42): `key` as the route named it (the photo's
+/// A photo's history written to, as the stream says it (the server's S-43): `key` as the route named it (the photo's
 /// key, or `<photo key>~<copy id>` for a save to a virtual copy), `head` that entry's head after the write and `etag`
 /// its edit's, as `GET …/assets/{key}/edit` answers them. A device tells its own save from another's by the head: its
 /// save's answer carried the same.

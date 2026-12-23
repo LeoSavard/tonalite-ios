@@ -5,7 +5,7 @@
 // (tonality-editor, docs/DEVICES.md, "Library mode's routes"): pairing and capabilities with the `library` grant,
 // one root with one folder, a recent photo, its metadata, a made-up proxy and thumbnail, its edit and history, and
 // saves — a conflict when the test asks for one (`conflictNext`), the connection dropped unanswered when it asks for
-// that (`failSaves`, a server out of reach); the event stream (`GET /api/device/library/events`, the server's S-42),
+// that (`failSaves`, a server out of reach); the event stream (`GET /api/device/library/events`, the server's S-43),
 // which says `edit` after every write to a photo's history, and which a test may write to as another device would
 // (`editElsewhere`); and masks for the phone's own photos (DEVICES.md,
 // "Order", step 2): claims and their proof, uploads checked by their SHA-1, a subject and a sky. Nothing is a real photo; the shapes are the
@@ -305,7 +305,7 @@ final class StandInServer: @unchecked Sendable {
         }
     }
 
-    // MARK: The event stream (the server's S-42; TimelineSync.swift listens)
+    // MARK: The event stream (the server's S-43; TimelineSync.swift listens)
 
     /// `GET /api/device/library/events`: the stream's head, `ready` with its id, then each event as it is pushed; a
     /// keep-alive comment every 25 seconds, as the server's.
@@ -472,7 +472,7 @@ final class StandInServer: @unchecked Sendable {
                 "masks": ["assets": true],
                 "build": ["version": "0.0.0", "revision": "standin"],
                 "library": mosaic == nil && plain == nil ? NSNull() : ["originals": true, "mosaic": true] as Any,
-                // The event stream, with photo edits on it (the server's S-42; contract/server/capabilities.json).
+                // The event stream, with photo edits on it (the server's S-43; contract/server/capabilities.json).
                 "events": ["path": "/api/device/library/events", "kinds": ["timeline", "edit"], "resume": true],
             ])
         case ("DELETE", "/api/device/self"):

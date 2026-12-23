@@ -3,7 +3,7 @@
 // A photo on your server edited from the phone (library mode), against the stand-in server (StandInServer.swift),
 // which merges a save made from a version no longer the head, as the server does. The owner's reports of 2026-12-19,
 // on a NEF whose edit had the server's lensfun correction: "Edit without it" didn't take the panel away, and each
-// change of tab after an edit said "Merged with a save made elsewhere". And the server's `edit` events (its S-42) on
+// change of tab after an edit said "Merged with a save made elsewhere". And the server's `edit` events (its S-43) on
 // the open photo, and a save kept while the server can't be reached (docs/SYNC.md, step 2).
 
 import UIKit
@@ -442,7 +442,7 @@ final class ServerPhotoCrawl: XCTestCase {
     /// The mean colour, 0…255, of the photo's part of the screen (below the bars, left of the side buttons, above
     /// the tools' panel): what tells one rendering from another.
     @MainActor
-    // MARK: Edits on the event stream (the server's S-42), and a save kept while the server can't be reached
+    // MARK: Edits on the event stream (the server's S-43), and a save kept while the server can't be reached
 
     /// Light's Exposure slider, reached.
     @MainActor

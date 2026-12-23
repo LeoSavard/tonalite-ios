@@ -2776,7 +2776,7 @@ final class EditorModel {
         }
     }
 
-    /// The server's stream says a photo's history was written to (TimelineSync.swift; the server's S-42): this
+    /// The server's stream says a photo's history was written to (TimelineSync.swift; the server's S-43): this
     /// photo's, at a head this phone doesn't hold, is read again and shown, the view kept, when nothing here is
     /// unsaved and no save is on its way (Server's `EditRefresh.decide`, tested on Linux); with changes unsaved, or a
     /// save on its way whose answer will carry the head, only `behindServer` is set and the next save's merge puts
