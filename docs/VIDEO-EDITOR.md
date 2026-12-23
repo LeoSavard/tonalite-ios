@@ -371,11 +371,16 @@ docs/AUDIO-SYNC.md (the plan, and §9, what is built of it).
 - **Choosing the two.** A clip chosen, Sync pressed (the tool lights, a line says "now choose the sound recorded
   with this clip"), then the sound tapped; or the sound first, then its clip. A box that takes in one sound and one
   or more clips, then Sync, does all of them.
-- **What a match does** (`Project.syncSound`, the web's `syncSound`, the same tests): the sound is cut to what the
-  clip shows and laid under it, at the clip's speed; the clip's own sound is muted, kept under it; the sound says
-  what it was synced to (`sync` in the timeline's JSON: `to`, `offset_s`, `rate`, `method`, `verdict`). A
-  sound already synced to another clip stays, and a new one is laid: one recording serves every clip. A drift of
-  more than 20 ms over the clip is played out through the sound's speed; a smaller one is split about its middle.
+- **What a match does** (`Project.syncSound`, the web's `syncSound`, the same tests). **The sound is never cut** (the
+  owner, 2026-12-23: "Don't cut the audio after it's been matched, that reduces the number of clicks for matching
+  multiple clips to a sound"): it keeps its in and out and is moved, whole, so that what the clip shows is heard
+  under it, at the clip's speed; only where it would begin before the timeline does is its head left out. The clip's
+  own sound is muted, kept under it; the sound says what it was lined up with (`sync` in the timeline's JSON: `to`,
+  `offset_s`, `rate`, `method`, `verdict`). **A sound already lined up with another clip stays where it is**: a
+  video on a lane is moved to it, to where the sound holds its first moment. A storyline clip can't be moved by
+  time: for it a second sound is laid, whole too, and the two are heard together wherever both run until one is
+  trimmed. A drift of more than 20 ms over the clip is played out through the sound's speed; a smaller one is split
+  about its middle.
 - **The sheet** after it: each clip, its verdict, every check's sentence; an unsure match is laid only by "Use it".
   Undo takes back all one press laid.
 - **Not built:** a recorder's own file (a WAV) has no way into the phone's clips or the server's library yet, so

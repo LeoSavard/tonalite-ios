@@ -3,7 +3,7 @@
 // Sync audio on the timeline (tonality-editor web/src/lib/modules/video/cut/editor.svelte.ts, `sync`, and its
 // SyncSheet.svelte; its docs/VIDEO.md, "Sync audio"): a clip and a sound chosen, their two files run through the
 // series of checks that finds where one was recorded in the other (Cut's SoundMatch.swift, the server's method), and
-// the sound laid under the clip (Cut's SyncSound.swift). Done on the phone, on the files it plays: nothing is sent.
+// the sound moved, whole, to line up with the clip (Cut's SyncSound.swift). Done on the phone, on the files it plays: nothing is sent.
 // The web asks its server for the same checks (`POST /api/video/sync`).
 
 import AVFoundation
@@ -320,7 +320,7 @@ struct SyncSheet: View {
                     .listRowBackground(Color.raised)
                     .accessibilityIdentifier("sync.line")
                 }
-                Text("A synced sound is cut to its clip and laid under it; the clip’s own sound stays, muted. Undo takes it back.")
+                Text("A synced sound is moved, whole, to line up with its clip; the clip’s own sound stays, muted. A sound already lined up with one clip stays for the next: a clip on a lane moves to it. Undo takes it back.")
                     .font(.caption).foregroundStyle(Color.fg2).listRowBackground(Color.clear)
             }
             .scrollContentBackground(.hidden)

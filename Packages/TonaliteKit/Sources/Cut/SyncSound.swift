@@ -63,14 +63,21 @@ extension Project {
         return (videos, sounds[0])
     }
 
-    /// Sound `sound` laid under the clip `video` where the two were recorded together: `offsetS` is where in the
-    /// sound's clip the piece's clip begins, `rate` the sound's clock against it. The sound is cut to what the piece
-    /// shows (to what the recording has of it, where it begins later or ends sooner; `soundSeconds` its clip's
-    /// length), starts where that is seen, plays at the piece's speed (and at the drift's, where that matters:
-    /// `driftPlayed`), keeps its level, and says what it was synced to (`Sound.synced`). The piece's own sound is
-    /// muted, kept under it. A sound already synced to another piece that is still there stays as it is, and a new
-    /// one is laid for this piece: one recording chosen once serves every clip of a shoot. Nil where the recording
-    /// has nothing of what the piece shows, or `video` isn't a clip. The sound's index.
+    /// Sound `sound` lined up with the clip `video` where the two were recorded together: `offsetS` is where in the
+    /// sound's clip the piece's clip begins, `rate` the sound's clock against it. **The sound is never cut** (the
+    /// owner, 2026-12-23: one sound stays whole for every clip matched to it): it keeps its in and out, and is moved
+    /// so that what the piece shows is heard under it, at the piece's speed (and at the drift's, where that matters:
+    /// `driftPlayed`); only where it would begin before the timeline does is its head left out. It says what it was
+    /// lined up with (`Sound.synced`), and the piece's own sound is muted, kept under it.
+    ///
+    /// A sound already lined up with another piece that is still there is the one the others are matched to, and
+    /// stays where it is: a video on a lane is moved to it instead, to where the sound holds its first moment (on
+    /// its lane, or the nearest free one). A storyline clip can't be moved by time, and a lane's video whose first
+    /// moment the sound doesn't hold has nowhere to go: for those a second sound is laid, whole too, lined up with
+    /// the piece, and the two are heard together wherever both run, until one is trimmed.
+    ///
+    /// Nil where the recording has nothing of what the piece shows (`soundSeconds` its clip's length), or `video`
+    /// isn't a clip. The index of the sound the piece now goes with. The web's `syncSound`.
     @discardableResult
     public mutating func syncSound(_ video: Piece, sound index: Int, offsetS: Double, rate found: Double = 1,
                                    method: SoundMatch.Method, verdict: SoundMatch.Verdict,
@@ -86,27 +93,37 @@ extension Project {
         case .sound: return nil
         }
         let drift = found - 1
-        // The drift played out, or the sound laid right at the piece's middle.
+        // The drift played out, or the sound right at the piece's middle.
         let played = abs(drift) * (pout - pin) > Project.driftPlayed
         let rate = played ? 1 + drift : 1
         let offset = played ? offsetS : offsetS + drift * (pin + pout) / 2
+        // The piece's first and last moments, in the sound's clip.
         let (from, to) = (offset + rate * pin, offset + rate * pout)
-        let (lo, hi) = (max(from, 0), min(to, soundSeconds))
-        guard hi - lo >= frame * speed else { return nil }
-        var s = was
-        (s.inS, s.outS, s.atS) = (lo, hi, start + (lo - from) / (rate * speed))
-        s.speed = Project.speeds.clamp(speed * rate)
-        Project.keepFades(&s.fadeIn, &s.fadeOut, within: s.duration)
-        s.synced = Sound.Synced(to: id, offsetS: offsetS, rate: found == 1 ? nil : found, method: method, verdict: verdict)
-        // Synced to another piece that is still there: that one keeps its sound, this one gets its own.
+        guard min(to, soundSeconds) - max(from, 0) >= frame * speed else { return nil }
+        let taken = was.synced?.to.map { other in
+            other != id && (items.contains { $0.id == other } || overlays.contains { $0.id == other })
+        } ?? false
         var at = index
-        if let other = was.synced?.to, other != id, items.contains(where: { $0.id == other }) || overlays.contains(where: { $0.id == other }) {
-            s.id = Project.newID()
-            s.owner = nil
-            sounds.append(s)
-            at = sounds.count - 1
+        if taken, case .overlay(let k) = video, from >= was.inS - 1e-9, from < was.outS {
+            // The sound is where the others were matched to it: this video goes to where it holds its first moment.
+            moveOverlay(k, to: was.atS + (from - was.inS) / was.speed, lane: overlays[k].lane)
         } else {
-            sounds[index] = s
+            // The sound moved, whole: its in at the timeline time the piece's lining up gives it.
+            var s = was
+            s.speed = Project.speeds.clamp(speed * rate)
+            s.atS = start + (was.inS - from) / (rate * speed)
+            if s.atS < 0 { (s.inS, s.atS) = (s.inS - s.atS * s.speed, 0) }
+            guard s.outS - s.inS >= frame * s.speed else { return nil }
+            Project.keepFades(&s.fadeIn, &s.fadeOut, within: s.duration)
+            s.synced = Sound.Synced(to: id, offsetS: offsetS, rate: found == 1 ? nil : found, method: method, verdict: verdict)
+            if taken {
+                s.id = Project.newID()
+                s.owner = nil
+                sounds.append(s)
+                at = sounds.count - 1
+            } else {
+                sounds[index] = s
+            }
         }
         // The piece's own sound stays under it, muted.
         switch video {
