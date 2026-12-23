@@ -551,6 +551,23 @@ an export waited for).
 What still comes from the simulator: Photos' and Files' pickers (opened and cancelled, never chosen from), and the
 camera, which a simulator doesn't have (`dev/crawl` gives it a stand-in take to play).
 
+#### The stand-in take's sound
+
+A phone's take has the microphone's sound in its mosaic movie, which the develop keeps in the clip. So the stand-in
+take has one too (2026-12-23): `dev/crawl` makes it with `take-develop mosaic-take … --sound aac`, which writes a
+1 kHz sine at −12 dBFS peak on both channels for the whole take (`--tone <Hz>`, `--tone-level <dBFS>`; `--sound lpcm`
+for 24-bit PCM), in the phone's format, AAC 256 kbit/s, 48 kHz, stereo (`HLGMovieWriter`'s). The samples are plain Swift
+(`Video/StandInTone.swift`); `StandInSound` gives them to the writer beside the frames, ahead of them when the writer
+waits for it, and the movie is ended at its last frame. Without `--sound`, `mosaic-take` writes no sound, as before.
+The stand-in camera's Record copies the whole take folder, its movie's sound with it; Takes' develop puts it in
+`developed.mov` (its `develop.json` says "the mosaic's, as it was recorded"). Why: without it the timeline's level
+meter had nothing to read on the camera's clip, and `LevelCrawl.testAPiecesLevelAndTheMeter` failed with "peak −∞"
+(now, the clip brought down to −5.5 dB, the meter reads a peak of −18, 2026-12-23); the clip's page draws its waveform too.
+`StandInSoundTests` (RawIngestTests) checks the tone's samples on every machine, and, on a Mac, a movie written as
+`mosaic-take` writes it: AAC and PCM, two seconds, the peak within a decibel of where it was put (AAC) or exactly (PCM).
+LevelCrawl takes the newest clip in Videos: run the walk, or `CameraCrawl` (the walk's camera alone, a few minutes),
+before it: `TONALITE_CRAWL_ONLY="CameraCrawl LevelCrawl/testAPiecesLevelAndTheMeter" dev/crawl <photo>`.
+
 ### The stress test
 
 `Stress.swift`: one test a place (`testPhotos`, `testEditor`, `testVideos`, `testTimeline`, `testCamera`,
