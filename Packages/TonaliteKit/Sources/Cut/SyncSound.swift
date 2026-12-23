@@ -67,8 +67,9 @@ extension Project {
     /// sound's clip the piece's clip begins, `rate` the sound's clock against it. **The sound is never cut** (the
     /// owner, 2026-12-23: one sound stays whole for every clip matched to it): it keeps its in and out, and is moved
     /// so that what the piece shows is heard under it, at the piece's speed (and at the drift's, where that matters:
-    /// `driftPlayed`); only where it would begin before the timeline does is its head left out. It says what it was
-    /// lined up with (`Sound.synced`), and the piece's own sound is muted, kept under it.
+    /// `driftPlayed`), before the timeline's start where that is where it falls (shown there, not exported). It says
+    /// what it was lined up with (`Sound.synced`), the piece is wired to it (`wire`, Wire.swift: they move together
+    /// from then on), and the piece's own sound is muted, kept under it.
     ///
     /// A sound already lined up with another piece that is still there is the one the others are matched to, and
     /// stays where it is: the clip is moved to it instead, to where the sound holds its first moment. A video on a
@@ -101,31 +102,35 @@ extension Project {
         // The piece's first and last moments, in the sound's clip.
         let (from, to) = (offset + rate * pin, offset + rate * pout)
         guard min(to, soundSeconds) - max(from, 0) >= frame * speed else { return nil }
-        let taken = was.synced?.to.map { other in
-            other != id && (items.contains { $0.id == other } || overlays.contains { $0.id == other })
-        } ?? false
+        // Taken: another piece that is still there was lined up with it (the one it names, or any wired to it).
+        let other = { (p: String, wire: String?) in p != id && (p == was.synced?.to || wire == was.id) }
+        let taken = was.synced?.to != id
+            && (items.contains { other($0.id, $0.wire) } || overlays.contains { other($0.id, $0.wire) })
         var at = index
         if taken, from >= was.inS - 1e-9, from < was.outS {
             // The sound is where the others were matched to it: this clip goes to where it holds its first moment, a
             // lane's video along its lane, a storyline clip onto a lane (the owner, 2026-12-23).
             let to = was.atS + (from - was.inS) / was.speed
+            // Off its old wire first, so that it alone moves; then wired to this sound, wherever that puts it.
+            unwire(video)
+            let k: Int
             switch video {
-            case .overlay(let k):
-                moveOverlay(k, to: to, lane: overlays[k].lane)
-                if !overlays[k].soundApart { overlays[k].muted = true }
+            case .overlay(let o):
+                guard putOverlay(o, at: to, lane: overlays[o].lane) else { return nil }
+                k = o
             case .item(let i):
-                guard let k = itemToLane(i, at: to, lane: 0) else { return nil }
-                if !overlays[k].soundApart { overlays[k].muted = true }
+                guard let o = itemToLane(i, at: to, lane: 0, anywhere: true) else { return nil }
+                k = o
             case .sound: return nil
             }
+            if !overlays[k].soundApart { overlays[k].muted = true }
+            overlays[k].wire = was.id
             return index
         } else {
             // The sound moved, whole: its in at the timeline time the piece's lining up gives it.
             var s = was
             s.speed = Project.speeds.clamp(speed * rate)
             s.atS = start + (was.inS - from) / (rate * speed)
-            if s.atS < 0 { (s.inS, s.atS) = (s.inS - s.atS * s.speed, 0) }
-            guard s.outS - s.inS >= frame * s.speed else { return nil }
             Project.keepFades(&s.fadeIn, &s.fadeOut, within: s.duration)
             s.synced = Sound.Synced(to: id, offsetS: offsetS, rate: found == 1 ? nil : found, method: method, verdict: verdict)
             if taken {
@@ -135,12 +140,20 @@ extension Project {
                 at = sounds.count - 1
             } else {
                 sounds[index] = s
+                // The lane videos already on a sound that moves (lined up again with the clip it was first matched
+                // to) move with it, as they were against it.
+                let mine: Int? = if case .overlay(let k) = video { k } else { nil }
+                for k in overlays.indices where overlays[k].wire == s.id && k != mine { overlays[k].atS += s.atS - was.atS }
             }
         }
-        // The piece's own sound stays under it, muted.
+        // The piece's own sound stays under it, muted, and the piece is wired to the sound.
         switch video {
-        case .item(let i): if !items[i].soundApart { items[i].muted = true }
-        case .overlay(let k): if !overlays[k].soundApart { overlays[k].muted = true }
+        case .item(let i):
+            if !items[i].soundApart { items[i].muted = true }
+            items[i].wire = sounds[at].id
+        case .overlay(let k):
+            if !overlays[k].soundApart { overlays[k].muted = true }
+            overlays[k].wire = sounds[at].id
         case .sound: break
         }
         return at

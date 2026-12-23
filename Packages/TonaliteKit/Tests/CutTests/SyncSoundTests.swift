@@ -33,16 +33,17 @@ private func shoot() throws -> Project {
 @Test func aSyncedSoundIsMovedWholeToLineUpWithItsClipAndTheClipMuted() throws {
     var t = try shoot()
     // cam1 begins 100 s into the recording: its 2 s, the storyline's start, is the recording's 102 s. The sound
-    // can't begin 102 s before the timeline does: its head is left out, and nothing else of it.
+    // begins 102 s before the timeline does, whole: nothing of it is left out (shown there, not exported).
     #expect(t.syncSound(.item(0), sound: 0, offsetS: 100, method: .waveform, verdict: .sure, soundSeconds: 600) == 0)
     let s = t.sounds[0]
-    #expect(s.id == "s" && s.inS == 102 && s.outS == 600 && s.atS == 0 && s.speed == 1 && s.gainDB == 3)
+    #expect(s.id == "s" && s.inS == 0 && s.outS == 600 && s.atS == -102 && s.speed == 1 && s.gainDB == 3)
     #expect(s.synced == .init(to: "a", offsetS: 100, method: .waveform, verdict: .sure))
-    #expect(t.items[0].muted && !t.items[1].muted)
+    #expect(t.items[0].muted && !t.items[1].muted && t.items[0].wire == "s")
     // Written as the web writes it, and read back.
     let json = String(decoding: try JSONEncoder().encode(t), as: UTF8.self)
     #expect(json.contains(#""sync":{"#) && json.contains(#""offset_s":100"#) && !json.contains(#""rate""#))
-    #expect(try JSONDecoder().decode(Project.self, from: Data(json.utf8)).sounds[0].synced == s.synced)
+    #expect(json.contains(#""wire":"s""#) && json.contains(#""at_s":-102"#))
+    #expect(try JSONDecoder().decode(Project.self, from: Data(json.utf8)) == t)
     // A recorder started 3 s after cam1: the whole sound, from where the clip's 3 s is seen.
     var late = try shoot()
     late.syncSound(.item(0), sound: 0, offsetS: -3, method: .waveform, verdict: .sure, soundSeconds: 600)
@@ -52,25 +53,30 @@ private func shoot() throws -> Project {
 @Test func aSoundLinedUpWithOneClipStaysALaneVideoMovesToItAStorylineClipGoesOntoALane() throws {
     var first = try shoot()
     first.syncSound(.item(0), sound: 0, offsetS: 100, method: .waveform, verdict: .sure, soundSeconds: 600)
-    // cam3's 1 s is the recording's 151 s, which the sound (from its 102 s at 0) plays at 49 s: the video goes there.
+    // cam3's 1 s is the recording's 151 s, which the sound (begun 102 s before 0) plays at 49 s: the video goes there.
     var lane = first
     #expect(lane.syncSound(.overlay(0), sound: 0, offsetS: 150, method: .waveform, verdict: .sure, soundSeconds: 600) == 0)
-    #expect(lane.sounds == first.sounds && lane.overlays[0].atS == 49 && lane.overlays[0].muted)
+    #expect(lane.sounds == first.sounds && lane.overlays[0].atS == 49 && lane.overlays[0].muted && lane.overlays[0].wire == "s")
     // cam2 in the storyline: its 0 s is the recording's 200 s, which the sound plays at 98 s. It leaves the storyline
     // for a lane there, with its speed, muted; the sound stays as it is.
     var t = first
     #expect(t.syncSound(.item(1), sound: 0, offsetS: 200, method: .waveform, verdict: .sure, soundSeconds: 600) == 0)
     #expect(t.sounds == first.sounds && t.items.map(\.id) == ["a"])
     let o = try #require(t.overlays.last)
-    #expect(o.key == "cam2" && o.inS == 0 && o.outS == 10 && o.atS == 98 && o.speed == 2 && o.muted && o.kind == .video)
+    #expect(o.key == "cam2" && o.inS == 0 && o.outS == 10 && o.atS == 98 && o.speed == 2 && o.muted && o.kind == .video && o.wire == "s")
     // A lane video whose first moment the sound doesn't hold (before its in) gets a second sound too.
     var early = first
+    (early.sounds[0].inS, early.sounds[0].atS) = (102, 0)
     #expect(early.syncSound(.overlay(0), sound: 0, offsetS: 50, method: .waveform, verdict: .sure, soundSeconds: 600) == 1)
-    #expect(early.overlays[0].atS == 5)
-    // Synced again to the same clip, the sound itself moves.
-    var again = first
+    #expect(early.overlays[0].atS == 5 && early.overlays[0].wire == early.sounds[1].id)
+    // One the whole sound holds before the timeline's start goes there, whole: it is not cut at 0:00.
+    var before = first
+    before.syncSound(.overlay(0), sound: 0, offsetS: 50, method: .waveform, verdict: .sure, soundSeconds: 600)
+    #expect(before.overlays[0].inS == 1 && before.overlays[0].outS == 3 && before.overlays[0].atS == -51)
+    // Synced again to the same clip, the sound itself moves, and what is wired to it with it.
+    var again = lane
     again.syncSound(.item(0), sound: 0, offsetS: 101, method: .waveform, verdict: .sure, soundSeconds: 600)
-    #expect(again.sounds.count == 1 && again.sounds[0].inS == 103)
+    #expect(again.sounds.count == 1 && again.sounds[0].inS == 0 && again.sounds[0].atS == -103 && again.overlays[0].atS == 48)
 }
 
 @Test func aRecordingWithNothingOfAClipIsNotLaid() throws {
@@ -82,13 +88,13 @@ private func shoot() throws -> Project {
 }
 
 @Test func aVideoOnALaneIsSyncedWhereItLies() throws {
-    // cam3's 1 s, at 5 s of the timeline, is the recording's 51 s: the sound's 46 s is at 0.
+    // cam3's 1 s, at 5 s of the timeline, is the recording's 51 s: the sound begins 46 s before the timeline.
     var t = try shoot()
     t.syncSound(.overlay(0), sound: 0, offsetS: 50, method: .timecode, verdict: .likely, soundSeconds: 600)
     let s = t.sounds[0]
-    #expect(s.inS == 46 && s.outS == 600 && s.atS == 0 && s.synced?.to == "o" && s.synced?.method == .timecode)
-    #expect(t.overlays[0].muted)
-    // A sound that begins after the timeline does is moved and nothing of it left out.
+    #expect(s.inS == 0 && s.outS == 600 && s.atS == -46 && s.synced?.to == "o" && s.synced?.method == .timecode)
+    #expect(t.overlays[0].muted && t.overlays[0].wire == "s")
+    // A sound cut before is moved as it is cut.
     var short = try shoot()
     (short.sounds[0].inS, short.sounds[0].outS, short.sounds[0].atS) = (50, 60, 30)
     short.syncSound(.overlay(0), sound: 0, offsetS: 50, method: .waveform, verdict: .sure, soundSeconds: 600)

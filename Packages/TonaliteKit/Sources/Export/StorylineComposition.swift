@@ -45,6 +45,8 @@ public struct StorylineComposition {
     public static func make(_ project: Project, clips: [String: URL], edits: [String: ClipEdit] = [:],
                             turns: [String: Int] = [:], scale: Double = 1, gaps: Bool = false,
                             live: LiveTransforms? = nil, pictures: [String: URL] = [:]) async throws -> StorylineComposition {
+        // What lies before the timeline's start is neither played nor exported (`Project.fromStart`).
+        let project = project.fromStart
         guard !project.items.isEmpty || !project.overlays.isEmpty || !project.sounds.isEmpty else { throw Failure.empty }
         let composition = AVMutableComposition()
         guard let video = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid),

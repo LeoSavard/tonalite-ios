@@ -50,6 +50,8 @@ extension Project {
         /// at 0 and false.
         public var gainDB = 0.0
         public var muted = false
+        /// The sound a video was synced with and is wired to (Wire.swift): that sound's id, saved as `wire`.
+        public var wire: String?
 
         public init(kind: Kind, key: String, inS: Double, outS: Double, atS: Double, lane: Int = 0) {
             (self.kind, self.key, self.inS, self.outS, self.atS, self.lane) = (kind, key, inS, outS, atS, lane)
@@ -61,7 +63,7 @@ extension Project {
 
         enum CodingKeys: String, CodingKey {
             case id, kind, key, inS = "in_s", outS = "out_s", atS = "at_s", lane, transform, opacity, from, title
-            case fadeIn = "fade_in", fadeOut = "fade_out", speed, soundApart = "sound_apart", gainDB = "gain_db", muted
+            case fadeIn = "fade_in", fadeOut = "fade_out", speed, soundApart = "sound_apart", gainDB = "gain_db", muted, wire
         }
 
         public init(from decoder: Decoder) throws {
@@ -84,6 +86,7 @@ extension Project {
             if kind != .video { Project.still(&inS, &outS, &speed) }
             soundApart = kind == .video && ((try? c.decodeIfPresent(Bool.self, forKey: .soundApart)) ?? false)
             level = SoundLevel.read(try? c.decodeIfPresent(Double.self, forKey: .gainDB), try? c.decodeIfPresent(Bool.self, forKey: .muted))
+            wire = try? c.decodeIfPresent(String.self, forKey: .wire)
         }
 
         public func encode(to encoder: Encoder) throws {
@@ -105,6 +108,7 @@ extension Project {
             if soundApart { try c.encode(true, forKey: .soundApart) }
             if gainDB != 0 { try c.encode(gainDB, forKey: .gainDB) }
             if muted { try c.encode(true, forKey: .muted) }
+            try c.encodeIfPresent(wire, forKey: .wire)
         }
 
         public static func == (a: Overlay, b: Overlay) -> Bool {
@@ -112,7 +116,7 @@ extension Project {
                 && a.lane == b.lane && (a.transform ?? Transform()) == (b.transform ?? Transform())
                 && a.opacity == b.opacity && a.from == b.from && a.title == b.title
                 && a.fadeIn == b.fadeIn && a.fadeOut == b.fadeOut && a.speed == b.speed && a.soundApart == b.soundApart
-                && a.gainDB == b.gainDB && a.muted == b.muted
+                && a.gainDB == b.gainDB && a.muted == b.muted && a.wire == b.wire
         }
 
         /// It and `other` are on the timeline at the same time, whatever their lanes.
@@ -176,14 +180,31 @@ extension Project {
         return overlays.count - 1
     }
 
-    /// Moves overlay `index` to start at `atS` (not before the timeline's start) on `lane`, or the nearest free lane
-    /// above it. It stays where it is where every lane of that side is taken then.
+    /// Moves overlay `index` to start at `atS` (not before the timeline's start, or no further before it than it lies)
+    /// on `lane`, or the nearest free lane above it. It stays where it is where every lane of that side is taken
+    /// then. One wired to a sound takes the sound and the other overlays wired to it along, left and right, by as
+    /// much (the lane is its own); where a storyline clip is wired to that sound too, it changes lane only. The web's
+    /// `moveOverlay`.
     public mutating func moveOverlay(_ index: Int, to atS: Double, lane: Int) {
         guard overlays.indices.contains(index) else { return }
-        let at = max(0, atS)
-        guard let free = freeLane(from: lane, at, at + overlays[index].duration, except: index) else { return }
+        let o = overlays[index]
+        let wire = self.wire(of: .overlay(index)) == nil ? nil : o.wire
+        let held = wire.map { !wired(to: $0).items.isEmpty } ?? false
+        let at = held ? o.atS : max(min(0, o.atS), atS)
+        guard let free = freeLane(from: lane, at, at + o.duration, except: index) else { return }
+        if let wire, !held { shiftGroup(wire, by: at - o.atS, but: index) }
         (overlays[index].atS, overlays[index].lane) = (at, free)
         compactLanes()
+    }
+
+    /// Overlay `index` put at `atS`, wherever that is, on the nearest free lane from `lane`; nothing else moves. False
+    /// where it has no lane to go to.
+    mutating func putOverlay(_ index: Int, at atS: Double, lane: Int) -> Bool {
+        guard overlays.indices.contains(index),
+              let free = freeLane(from: lane, atS, atS + overlays[index].duration, except: index) else { return false }
+        (overlays[index].atS, overlays[index].lane) = (atS, free)
+        compactLanes()
+        return true
     }
 
     /// Overlays `chosen` and sounds `chosenSounds` moved together (the box's): all by `seconds`, as far toward the
@@ -195,7 +216,12 @@ extension Project {
         let js = Set(chosenSounds).filter(sounds.indices.contains)
         guard !ks.isEmpty || !js.isEmpty, seconds.isFinite else { return }
         let earliest = (ks.map { overlays[$0].atS } + js.map { sounds[$0].atS }).min() ?? 0
-        let dt = max(seconds, -earliest)
+        // One that lies before the timeline's start goes no further before it; the others stop at it.
+        let dt = max(seconds, min(0, -earliest))
+        // A wired group among them moves once, whole, however many of it are chosen; one a storyline clip holds stays.
+        var groups = Set<String>()
+        for j in js where isWired(.sound(j)) { groups.insert(sounds[j].id) }
+        for k in ks where wire(of: .overlay(k)) != nil { groups.insert(overlays[k].wire ?? "") }
         // As many lanes as asked, or as far as there are lanes for the outermost of them.
         let wanted = ks.map { overlays[$0].lane + lanes }
         var shift = lanes
@@ -216,12 +242,13 @@ extension Project {
                 want = want < 0 ? min(want, moved.overlays[m].lane - 1) : max(want, moved.overlays[m].lane + 1)
             }
             waiting.remove(k)
-            let at = max(0, o.atS + dt)
+            let at = o.wire.map(groups.contains) == true ? o.atS : o.atS + dt
             guard let free = moved.freeLane(from: want, at, at + o.duration, ignoring: waiting.union([k]), back: false) else { return }
             (moved.overlays[k].atS, moved.overlays[k].lane) = (at, free)
             placed.append(k)
         }
-        for j in js { moved.sounds[j].atS = max(0, sounds[j].atS + dt) }
+        for j in js where !groups.contains(sounds[j].id) { moved.sounds[j].atS = sounds[j].atS + dt }
+        for id in groups where wired(to: id).items.isEmpty { moved.shiftGroup(id, by: dt) }
         moved.compactLanes()
         self = moved
     }

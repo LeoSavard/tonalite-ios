@@ -108,6 +108,8 @@ final class VideoModel {
     /// Kept, and the state before it put on the undo stack (a hundred at most); a new change clears redo.
     private func save() {
         if let kept, kept != project {
+            // What is wired to a storyline clip goes where the change took that clip (Wire.swift).
+            project.follow(from: kept)
             undoStack.append(kept)
             if undoStack.count > 100 { undoStack.removeFirst() }
             redoStack.removeAll()
@@ -1488,6 +1490,15 @@ struct VideoEditorView: View {
             .accessibilityLabel(model.syncLabel)
             .accessibilityHint("Matches a clip and a sound recorded at the same time, and lays the sound under the clip")
             .accessibilityIdentifier("video.syncAudio")
+            if model.selectionWired {
+                Button { model.unwire() } label: {
+                    Image(systemName: "link.badge.minus").frame(width: Metrics.control, height: Metrics.control)
+                }
+                .buttonStyle(ControlButtonStyle())
+                .accessibilityLabel(model.selectionIsSound ? "Take the wires off this sound" : "Take the wire off")
+                .accessibilityHint("The clip and its sound stay where they are, and move apart from then on")
+                .accessibilityIdentifier("video.unwire")
+            }
             Button(role: .destructive) { model.removeSelected() } label: {
                 Image(systemName: "trash").frame(width: Metrics.control, height: Metrics.control)
             }

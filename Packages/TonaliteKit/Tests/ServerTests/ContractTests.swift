@@ -60,7 +60,11 @@ private func everything() -> Project {
     p.sounds.append(Project.Sound(key: "Videos/IMG_2.mov", inS: 0, outS: 4, atS: 9))
     p.syncSound(.item(0), sound: p.sounds.count - 1, offsetS: 1.25, rate: 1.00004, method: .waveform, verdict: .sure, soundSeconds: 30)
     p.encoding.fill = true
-    for i in p.sounds.indices { p.sounds[i].id = "sound-\(i + 1)" }
+    for i in p.sounds.indices {
+        // What is wired to it is wired to it under its new name.
+        for k in p.items.indices where p.items[k].wire == p.sounds[i].id { p.items[k].wire = "sound-\(i + 1)" }
+        p.sounds[i].id = "sound-\(i + 1)"
+    }
     for i in p.overlays.indices { p.overlays[i].id = "overlay-\(i + 1)" }
     return p
 }

@@ -374,19 +374,34 @@ docs/AUDIO-SYNC.md (the plan, and §9, what is built of it).
 - **What a match does** (`Project.syncSound`, the web's `syncSound`, the same tests). **The sound is never cut** (the
   owner, 2026-12-23: "Don't cut the audio after it's been matched, that reduces the number of clicks for matching
   multiple clips to a sound"): it keeps its in and out and is moved, whole, so that what the clip shows is heard
-  under it, at the clip's speed; only where it would begin before the timeline does is its head left out. The clip's
+  under it, at the clip's speed, before the timeline's start where that is where it falls ("Before 0:00" below). The clip's
   own sound is muted, kept under it; the sound says what it was lined up with (`sync` in the timeline's JSON: `to`,
-  `offset_s`, `rate`, `method`, `verdict`). **A sound already lined up with another clip stays where it is**: a
+  `offset_s`, `rate`, `method`, `verdict`). **A sound already lined up with another clip stays where it is**:
   the clip is moved to it, to where the sound holds its first moment, a video on a lane along its lane, a storyline
-  clip onto a lane there (the owner, 2026-12-23: "The second clip simply goes into another lane"). To come, the
-  owner's the same day: a wire between the clip and the sound, as Final Cut Pro's, so they move together left and
-  right; not built yet. A drift of more than 20 ms over the clip is played out through the sound's speed; a smaller one is split
+  clip onto a lane there (the owner, 2026-12-23: "The second clip simply goes into another lane"). A drift of more than 20 ms over the clip is played out through the sound's speed; a smaller one is split
   about its middle.
+- **The wire** (`Cut/Wire.swift`, the web's `wiredTo`, `shiftGroup`, `follow`, `unwire`, the same tests in
+  `WireTests`; the owner, 2026-12-23: "a wire attaches the clip to the sound like in final cut pro, so they always
+  move together left and right. They can change lanes by being moved up and down"). A synced clip is wired to its
+  sound (`wire` in the timeline's JSON, on the item or the overlay: the sound's id). A wired sound moved takes the
+  lane videos wired to it along, and a wired lane video its sound and the others; a lane is changed alone. A sound
+  a storyline clip is wired to is held by it: it moves when the storyline moves that clip or its start is trimmed
+  (`Project.follow(from:)`, run by `VideoModel.save` on each change kept, so at a drag's end, not through it), and
+  can't be dragged from under it. A wired clip taken onto a lane or back keeps its wire and the rest comes along.
+  The tracks draw each wire as a line from the clip to its sound; the link tool with a minus, shown while what is
+  chosen is on a wire, takes it off (`video.unwire`).
+- **Before 0:00** (the owner, 2026-12-23: "the clips don't get cut if they are moved over the 0.0 timecode by
+  another clip's movement"; "Whatever is before 0.0 should show in the editor so the user knows it's there and to
+  address it"). A sound or a lane's piece may start before the timeline does, whole. The tracks veil that stretch
+  and label it "Before 0:00 · not exported" (`video.before`); the viewer and an export are made from
+  `Project.fromStart`, which leaves that part out. A piece dragged by hand stops at 0:00 (or goes no further
+  before it than it lies).
 - **The sheet** after it: each clip, its verdict, every check's sentence; an unsure match is laid only by "Use it".
   Undo takes back all one press laid.
 - **Not built:** a recorder's own file (a WAV) has no way into the phone's clips or the server's library yet, so
   today the "sound" is another film's, separated; the thresholds are from synthetic sounds, not real recordings.
-- **Not run on a device.** `SyncAudio.swift` and the changes to `VideoEditor.swift` were written on a Linux machine
+- **Not run on a device.** `SyncAudio.swift` and the changes to `VideoEditor.swift`, `TimelineTracks.swift` (the
+  wires, the veil) and `StorylineComposition.swift` (one line: `fromStart`) were written on a Linux machine
   with no Xcode: they have not been compiled. The reading of a film's sound, its timecode and its date, the tool and
   the sheet are to be tried on the Mac first. Cut's part (the method, the rule) is tested.
 

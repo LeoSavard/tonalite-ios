@@ -331,3 +331,18 @@ struct SyncSheet: View {
         }
     }
 }
+
+// MARK: The wire (Cut/Wire.swift)
+
+extension VideoModel {
+    /// What is chosen is on a wire: a clip synced with a sound, or a sound with clips wired to it.
+    var selectionWired: Bool { selection.map { project.isWired($0.piece) } ?? false }
+    var selectionIsSound: Bool { if case .sound = selection { true } else { false } }
+
+    /// The wire of what is chosen taken off: the clip and the sound stay where they are, and move apart from then on.
+    func unwire() {
+        guard let selection, selectionWired else { return }
+        project.unwire(selection.piece)
+        committed()
+    }
+}

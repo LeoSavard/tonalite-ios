@@ -69,6 +69,8 @@ public struct Project: Codable, Equatable, Sendable {
         /// made (`Project.newID`), kept through every edit, never reused, so a server merges two devices' changes
         /// item by item. One read from JSON is kept as it came.
         public var id = Project.newID()
+        /// The sound it was synced with and is wired to (Wire.swift): that sound's id, saved as `wire`.
+        public var wire: String?
 
         public init(key: String, inS: Double, outS: Double, grade: EditRecipe? = nil) {
             (self.key, self.inS, self.outS, self.grade) = (key, inS, outS, grade)
@@ -79,12 +81,13 @@ public struct Project: Codable, Equatable, Sendable {
 
         enum CodingKeys: String, CodingKey {
             case id, key, inS = "in_s", outS = "out_s", grade, gradeFrom = "grade_from", soundApart = "sound_apart", from
-            case transform, speed, fadeIn = "fade_in", fadeOut = "fade_out", kind, gainDB = "gain_db", muted
+            case transform, speed, fadeIn = "fade_in", fadeOut = "fade_out", kind, gainDB = "gain_db", muted, wire
         }
 
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             id = Project.entryID(try? c.decodeIfPresent(String.self, forKey: .id))
+            wire = try? c.decodeIfPresent(String.self, forKey: .wire)
             kind = (try? c.decodeIfPresent(Overlay.Kind.self, forKey: .kind)).flatMap { $0 == .title ? nil : $0 } ?? .video
             key = try c.decode(String.self, forKey: .key)
             inS = try c.decode(Double.self, forKey: .inS)
@@ -119,6 +122,7 @@ public struct Project: Codable, Equatable, Sendable {
             if fadeOut > 0 { try c.encode(fadeOut, forKey: .fadeOut) }
             if gainDB != 0 { try c.encode(gainDB, forKey: .gainDB) }
             if muted { try c.encode(true, forKey: .muted) }
+            try c.encodeIfPresent(wire, forKey: .wire)
         }
 
         public static func == (a: Item, b: Item) -> Bool {
@@ -126,7 +130,7 @@ public struct Project: Codable, Equatable, Sendable {
                 && a.gradeFrom == b.gradeFrom && a.soundApart == b.soundApart && a.from == b.from
                 && (a.transform ?? Transform()) == (b.transform ?? Transform())
                 && a.speed == b.speed && a.fadeIn == b.fadeIn && a.fadeOut == b.fadeOut
-                && a.gainDB == b.gainDB && a.muted == b.muted
+                && a.gainDB == b.gainDB && a.muted == b.muted && a.wire == b.wire
         }
     }
 
@@ -392,7 +396,7 @@ public struct Project: Codable, Equatable, Sendable {
         }
         for (i, s) in sounds.enumerated() {
             guard let d = durations[s.key] else { throw Problem.noClip(item: i) }
-            guard s.inS >= 0, s.outS > s.inS, s.outS <= d + 0.05, s.atS >= 0 else { throw Problem.soundCut(sound: i, clipDuration: d) }
+            guard s.inS >= 0, s.outS > s.inS, s.outS <= d + 0.05, s.atS.isFinite else { throw Problem.soundCut(sound: i, clipDuration: d) }
         }
     }
 
@@ -550,14 +554,21 @@ public struct Project: Codable, Equatable, Sendable {
     /// Less than this, in seconds, is no move of an edge: the last places of a sum worked out twice.
     static let noMove = 1e-9
 
-    /// Moves sound `index` to start at `atS` on the timeline (not before its start).
+    /// Moves sound `index` to start at `atS` on the timeline (not before its start, or no further before it than it
+    /// lies), and with it every video on a lane wired to it, by as much (those may come to lie before the timeline's
+    /// start: they are kept whole, and what lies there is shown and not exported). A sound a storyline clip is wired
+    /// to stays where that clip holds it. The web's `moveSound`.
     public mutating func moveSound(_ index: Int, to atS: Double) {
         guard sounds.indices.contains(index) else { return }
-        sounds[index].atS = max(0, atS)
+        let s = sounds[index]
+        guard wired(to: s.id).items.isEmpty else { return }
+        shiftGroup(s.id, by: max(min(0, s.atS), atS) - s.atS)
     }
 
     public mutating func removeSound(_ index: Int) {
         guard sounds.indices.contains(index) else { return }
+        // What was wired to it is wired to nothing.
+        unwire(.sound(index))
         sounds.remove(at: index)
     }
 
@@ -1056,10 +1067,17 @@ extension Project {
     /// kept; a clip whose sound is apart stays silent there, its sound playing from its row (the owner, 2026-12-17).
     /// The overlay's index.
     @discardableResult
-    public mutating func itemToLane(_ index: Int, at atS: Double, lane: Int) -> Int? {
+    public mutating func itemToLane(_ index: Int, at atS: Double, lane: Int, anywhere: Bool = false) -> Int? {
         guard items.indices.contains(index) else { return nil }
+        let at = anywhere ? atS : max(0, atS)
+        // What is wired to it goes where it goes (the sound and the lane videos on the same wire), unless another
+        // storyline clip holds them.
+        if let wire = items[index].wire, sounds.contains(where: { $0.id == wire }), wired(to: wire).items.count == 1 {
+            shiftGroup(wire, by: at - starts[index])
+        }
         let it = items.remove(at: index)
-        var o = Overlay(kind: it.kind, key: it.key, inS: it.inS, outS: it.outS, atS: max(0, atS))
+        var o = Overlay(kind: it.kind, key: it.key, inS: it.inS, outS: it.outS, atS: at)
+        o.wire = it.wire
         (o.speed, o.soundApart, o.transform, o.from) = (it.speed, it.soundApart, it.transform, it.from)
         (o.fadeIn, o.fadeOut) = (it.fadeIn, it.fadeOut)
         o.level = it.level
@@ -1110,8 +1128,13 @@ extension Project {
             claimSounds(for: o.id, key: o.key, inS: o.inS, outS: o.outS)
             for j in sounds.indices where sounds[j].owner == o.id { sounds[j].owner = item.id }
         }
+        item.wire = o.wire
         let i = min(max(0, place), items.count)
         items.insert(item, at: i)
+        // The first storyline clip on its wire holds the sound from now on: the rest of the wire comes to where it is.
+        if let wire = o.wire, sounds.contains(where: { $0.id == wire }), wired(to: wire).items.count == 1 {
+            shiftGroup(wire, by: anchor(i) - (o.atS - o.inS / o.speed))
+        }
         return i
     }
 }

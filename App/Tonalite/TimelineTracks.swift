@@ -172,6 +172,8 @@ struct TimelineTracks: View {
                                     .gesture(boxGesture(half: half), including: take ? .none : .all)
                                     .accessibilityHidden(true)
                             }
+                            .overlay(alignment: .topLeading) { beforeStart(half: half) }
+                            .overlay(alignment: .topLeading) { wires(half: half) }
                             .overlay(alignment: .topLeading) { boxView }
                             .overlay(alignment: .topLeading) { dropMark(half: half) }
                             .fixedSize()
@@ -1163,6 +1165,78 @@ struct TimelineTracks: View {
                     .accessibilityHidden(true)
             }
         }
+    }
+
+    /// What lies before the timeline's start (a sound or a lane's clip moved there on its wire): veiled, and said to
+    /// be left out of the export (the owner, 2026-12-23: "Whatever is before 0.0 should show in the editor so the
+    /// user knows it's there and to address it"). The web's `video.before`.
+    @ViewBuilder
+    private func beforeStart(half: CGFloat) -> some View {
+        let p = model.project
+        let early = max(0, -(p.sounds.map(\.atS) + p.overlays.map(\.atS)).reduce(0, min))
+        if early > 0 {
+            let w = CGFloat(early) * pps
+            Rectangle()
+                .fill(Color.black.opacity(0.4))
+                .overlay(alignment: .trailing) { Rectangle().fill(Color.trim).frame(width: 1) }
+                .overlay(alignment: .topTrailing) {
+                    Text("Before 0:00 · not exported")
+                        .font(.caption2.weight(.semibold)).foregroundStyle(Color.black)
+                        .padding(.horizontal, 6).padding(.vertical, 1)
+                        .background(Capsule().fill(Color.trim))
+                        .fixedSize()
+                        .padding(.trailing, 4)
+                }
+                .frame(width: w, height: contentHeight + 8)
+                .offset(x: half - w, y: 0)
+                .allowsHitTesting(false)
+                .accessibilityElement()
+                .accessibilityLabel("\(VideoModel.time(early)) lies before the timeline's start and is not exported")
+                .accessibilityIdentifier("video.before")
+        }
+    }
+
+    /// A wired piece as the wires are drawn from it: when it starts, its row's top and height, and its sound.
+    private struct WireEnd: Identifiable {
+        let id: String
+        let start: Double
+        let top: CGFloat
+        let height: CGFloat
+        let sound: Int
+    }
+
+    /// The wires (Cut/Wire.swift): a line from each synced clip to its sound, where the two first lie over each
+    /// other. The web's `video.wire`.
+    private func wires(half: CGFloat) -> some View {
+        let p = model.project
+        let tops = rowTops
+        let lanes = p.soundLanes
+        let starts = p.starts
+        // Each wired piece: when it starts, and its row's top and height.
+        var ends: [WireEnd] = []
+        for (i, it) in p.items.enumerated() {
+            if let j = p.wire(of: .item(i)) { ends.append(WireEnd(id: it.id, start: starts[i], top: tops.storyline, height: storyline, sound: j)) }
+        }
+        for (k, o) in p.overlays.enumerated() {
+            if let j = p.wire(of: .overlay(k)), let top = tops.overlays[o.lane] { ends.append(WireEnd(id: o.id, start: o.atS, top: top, height: Self.lane, sound: j)) }
+        }
+        return ZStack(alignment: .topLeading) {
+            ForEach(ends) { e in
+                let s = p.sounds[e.sound]
+                let soundTop = lanes.indices.contains(e.sound) && tops.sounds.indices.contains(lanes[e.sound]) ? tops.sounds[lanes[e.sound]] : e.top
+                let from = min(e.top + e.height, soundTop + Self.lane)
+                let to = max(e.top, soundTop)
+                VStack(spacing: 0) {
+                    Circle().fill(Color.fg).frame(width: 7, height: 7)
+                    Rectangle().fill(Color.fg).frame(width: 1)
+                    Circle().fill(Color.fg).frame(width: 7, height: 7)
+                }
+                .frame(width: 7, height: max(14, to - from + 6))
+                .offset(x: half + CGFloat(max(e.start, s.atS)) * pps + 5, y: from - 3)
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 
     @ViewBuilder
