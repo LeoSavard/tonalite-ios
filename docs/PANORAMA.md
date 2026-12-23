@@ -684,7 +684,7 @@ here yet) it decides by the same method. The picture is filed as a photo of the 
 | Way | What it is | What it costs |
 |---|---|---|
 | As this phone merges it (`phone`) | the first merge | the least: a few gigabytes |
-| The same picture, larger (`larger`) | the same decisions (rotations, lens, seams, tones) drawn from the frames at their own size. This phone writes 150 million pixels at most (`maxPixels`) and draws smaller when the frames hold more; the server draws up to its editor's limit, 16,384 pixels on the long side. Offered only where this phone merged the package and the picture can be larger | about as much as the first |
+| The same picture, larger (`larger`) | the same decisions (rotations, lens, seams, tones) drawn from the frames at their own size. This phone writes 150 million pixels at most (`maxPixels`) and draws smaller when the frames hold more; the server draws them all, up to 600 million pixels and 65,535 a side (what its file holds), or as large as its free memory allows. Offered only where this phone merged the package and the picture can be larger | about as much as the first |
 | Your server's own merge (`server`) | the frames matched again by the server's own solve (its `pano`), its seams cut around what moved and blended across in bands, cut to a rectangle: another picture, not this one made finer | two to four times the memory and the time |
 
 Before a way is asked for, its line says what it would be (the size, how many times this phone's) and the memory it
@@ -702,9 +702,14 @@ Measured on the server (tonality-editor `panorama-agree`, an NVIDIA card, 2026-1
 | 17 | 13,846 × 10,832, 7 s, 3.4 GB | 15,987 × 12,507 (1.15 times), 8 s, 4.0 GB | 12,200 × 11,072, 19 s, 11.2 GB |
 | 44 | 15,354 × 9,770, 14 s, 5.5 GB | 16,384 × 10,425 (1.07 times), 14 s, 5.8 GB | 16,384 × 10,296, 48 s, 13.3 GB |
 
-**What limits "larger".** Not the merge: the 44 frames at their own size are 25,633 × 16,310, and the server's
-editor reads a picture longer than 16,384 pixels averaged down by a whole factor, so a larger file would be shown
-smaller than this one. Lifting it is the editor drawing in tiles, on the server's side (its docs/HANDOFF.md).
+**What limited "larger", and no longer does** (the owner, 2026-12-23: lift it; tonality-editor's branch
+`full-size`, its PEER S-47). The table's 44-frame row was measured while the server's editor read a picture longer
+than 16,384 pixels averaged down by a whole factor, and every way was held to that side. Its editor now shows and
+exports such a picture at its own pixels, in tiles, and the same package's larger picture is 25,629 × 16,308 (1.67
+times this phone's; 21 s, 8.7 GB, a file of 699 MB), its server's own 17,912 × 11,192 (55 s, 15.1 GB). What holds a
+picture now is what its file holds (600 million pixels, 65,535 a side) and the server's free memory: where that is
+short, the larger picture and the server's own are offered and made as large as it allows, so the size a line shows
+can change from one reading to the next. This phone shows what the answer says and works out no size of its own.
 
 **The server's own merge is another picture, not this one made finer.** Its frames are matched and placed again
 (other framing, by a few pixels to a few tens), it is cut to a rectangle, and its seams are hidden by a blend across

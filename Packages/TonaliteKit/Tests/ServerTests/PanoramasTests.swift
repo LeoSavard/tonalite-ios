@@ -357,7 +357,7 @@ final class PanoramaServer: URLProtocol, @unchecked Sendable {
         switch way {
         case "phone": return (409, Data("It is merged already.".utf8))
         case "larger" where files["merge.json"] == nil:
-            return (409, Data("There is no larger picture to make of it: the phone's is as large as its frames, or as this server's editor opens whole, or the phone decided nothing of it.".utf8))
+            return (409, Data("There is no larger picture to make of it: the phone's is as large as its frames, or as this server's memory allows now, or the phone decided nothing of it.".utf8))
         case "larger", "server":
             if asked[id]?[way] == "merged" { return (409, Data("It is merged that way already.".utf8)) }
             asked[id, default: [:]][way] = way == "larger" ? "merged" : "merging"
