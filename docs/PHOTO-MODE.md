@@ -299,17 +299,28 @@ shows of it is for the phone.
 `App/Tonalite/PhotoCamera.swift`. The picture, Panorama, Three cameras and Depth (a chip lit is on; tapped again,
 off), the shutter, the last shot (tapped, its main DNG opens in the editor, or its merge) and Video. A tap on the
 picture focuses and exposes there. A shot of three cameras, or a panorama, has **Merge** under the picture: one linear
-DNG of them all, beside them (docs/PANORAMA.md). Panorama lit, the lens chips, Options (Hold, Auto and Keep frames,
-two taps deep), the survey, the sphere's points over the picture and the map: docs/PANORAMA.md, "Taking one". The
+DNG of them all, beside them (docs/PANORAMA.md). Panorama lit, the lenses in the top row, Options (Hold, Auto and Keep
+frames, two taps deep), the survey, the sphere's points over the picture and the map: docs/PANORAMA.md, "Taking one". The
 merge runs in a continued processing task, as a develop does, and goes on off the screen.
 The top row is one row in every state (the owner, 2026-12-23: "aim for one row only", for a larger picture): close,
-then Panorama, Three cameras and Depth (or Panorama and Options), each a symbol over its word in small type, in a chip
-of the other chips' height, as Final Cut Camera's compact controls are. Where even that does not fit (from about the
-third larger text size), the symbols alone; VoiceOver reads the words either way. As word chips they needed 445 points
-of the 370 an iPhone 17 Pro has, and Three cameras and Depth went on a second row. The picture is as wide as the
-screen, so the room the second row took goes to it: in a photo's mode, 395 × 526 points where it was 362 × 482
-(the iPhone 17 Pro, default text size). A panorama's top row was already one row; its picture is held by the rows
-under it (exposure, lenses) and the map, and is as before.
+then Panorama, Three cameras and Depth (or, Panorama lit, the three lenses, Panorama and Options), each a symbol over
+its word in small type, in a chip of the other chips' height, as Final Cut Camera's compact controls are. Where that
+does not fit, the lit chips keep their word and the others show their symbol alone (the owner, 2026-12-23: "if icons
+or short labels are confusing, focus on the selected mode and show its whole name"); where even that does not fit
+(the largest text sizes), the symbols alone. VoiceOver reads the words either way. As word chips they needed 445
+points of the 370 an iPhone 17 Pro has, and Three cameras and Depth went on a second row. The picture is as wide as
+the screen, so the room the second row took goes to it: in a photo's mode, 395 × 526 points where it was 362 × 482
+(the iPhone 17 Pro, default text size).
+
+A panorama's lenses are in the top row too, between close and Panorama (the owner, 2026-12-23, questions doc I8),
+each by its factor as Apple's camera writes it: **0.5×**, **1×**, **4×** on an iPhone 17 Pro (from the triple
+camera's switch-over zoom factors and the factor the system shows for the ultra wide; those of the iPhone 17 Pro where
+there is none, as in the simulator). The lit one, always one, has its whole name under its factor ("1×" over
+"Main", "0.5×" over "Ultra wide", "4×" over "Telephoto") at every text size; VoiceOver reads the whole name
+("The telephoto lens") always. The row of lenses under the exposure row is gone, and its room went to the picture:
+285 × 380 points where it was 249 × 332 (default text size; 283 × 378 where it was 247 × 330 at the next), and with
+Options open 249 × 332 where it was 213 × 284. With the default text size the row keeps its words whichever lens is
+lit; at the next, with Ultra wide or Telephoto lit, Options shows its symbol alone (its word back when it is open).
 The exposure row: Shutter, ISO, and what the shutter takes, Single, HDR or Burst ("Brackets and bursts").
 
 ## Next
