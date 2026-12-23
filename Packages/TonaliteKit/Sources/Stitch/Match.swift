@@ -58,12 +58,12 @@ enum Matches {
     /// The layer of `f` whose pixels span nearest `angle` radians.
     static func layer(_ f: Frame, angle: Double) -> Layer {
         var best = Layer(scale: f.levels[0].scale, level: f.levels[0], picture: f.picture)
-        var apart = abs(log(best.scale * f.pixelAngle / angle))
-        if f.levels[0].scale > 1, abs(log(f.pixelAngle / angle)) < apart {
-            (best, apart) = (Layer(scale: 1, level: nil, picture: f.picture), abs(log(f.pixelAngle / angle)))
+        var apart = abs(Steady.log(best.scale * f.pixelAngle / angle))
+        if f.levels[0].scale > 1, abs(Steady.log(f.pixelAngle / angle)) < apart {
+            (best, apart) = (Layer(scale: 1, level: nil, picture: f.picture), abs(Steady.log(f.pixelAngle / angle)))
         }
-        for l in f.levels.dropFirst() where abs(log(l.scale * f.pixelAngle / angle)) < apart {
-            (best, apart) = (Layer(scale: l.scale, level: l, picture: f.picture), abs(log(l.scale * f.pixelAngle / angle)))
+        for l in f.levels.dropFirst() where abs(Steady.log(l.scale * f.pixelAngle / angle)) < apart {
+            (best, apart) = (Layer(scale: l.scale, level: l, picture: f.picture), abs(Steady.log(l.scale * f.pixelAngle / angle)))
         }
         return best
     }
@@ -350,14 +350,14 @@ enum Matches {
     /// The pairs of frames that may see the same things: their views closer than their half diagonals together.
     static func pairs(_ frames: [Frame]) -> [(Int, Int)] {
         func halfDiagonal(_ f: Frame) -> Double {
-            atan((Double(f.picture.width * f.picture.width + f.picture.height * f.picture.height)).squareRoot() / 2 / f.camera.focal)
+            Steady.atan((Double(f.picture.width * f.picture.width + f.picture.height * f.picture.height)).squareRoot() / 2 / f.camera.focal)
         }
         var out: [(Int, Int)] = []
         for i in frames.indices {
             let fi = frames[i].forward
             for j in frames.indices where j > i {
                 let fj = frames[j].forward
-                let apart = acos(max(-1, min(1, fi.0 * fj.0 + fi.1 * fj.1 + fi.2 * fj.2)))
+                let apart = Steady.acos(max(-1, min(1, fi.0 * fj.0 + fi.1 * fj.1 + fi.2 * fj.2)))
                 guard apart < halfDiagonal(frames[i]) + halfDiagonal(frames[j]) else { continue }
                 if Align.overlap(frames[i], frames[j]) > 0.03 || Align.overlap(frames[j], frames[i]) > 0.03 { out.append((i, j)) }
             }

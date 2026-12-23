@@ -50,7 +50,7 @@ public struct Rotation: Equatable, Sendable, Codable {
     public static func camera(yaw: Double, pitch: Double, roll: Double = 0) -> Rotation {
         // Looking along world +x, rows level: camera x = world -y, camera y = world -z, camera z = world +x.
         let base = Rotation([0, -1, 0, 0, 0, -1, 1, 0, 0])
-        let (cy, sy, cp, sp, cr, sr) = (cos(yaw), sin(yaw), cos(pitch), sin(pitch), cos(roll), sin(roll))
+        let (cy, sy, cp, sp, cr, sr) = (Steady.cos(yaw), Steady.sin(yaw), Steady.cos(pitch), Steady.sin(pitch), Steady.cos(roll), Steady.sin(roll))
         let yawW = Rotation([cy, -sy, 0, sy, cy, 0, 0, 0, 1])          // world → world, about z
         let pitchC = Rotation([1, 0, 0, 0, cp, sp, 0, -sp, cp])          // camera → camera, about its x (up is −y)
         let rollC = Rotation([cr, sr, 0, -sr, cr, 0, 0, 0, 1])           // camera → camera, about its z
@@ -63,7 +63,7 @@ public struct Rotation: Equatable, Sendable, Codable {
     /// The camera's yaw (about the world's z, from +x towards +y) and pitch (up from level), radians.
     public var yawPitch: (yaw: Double, pitch: Double) {
         let f = forward
-        return (atan2(f.1, f.0), asin(max(-1, min(1, f.2))))
+        return (Steady.atan2(f.1, f.0), Steady.asin(max(-1, min(1, f.2))))
     }
 
     /// The nearest rotation to a matrix near one (a measured one, scaled or a little skewed): its orthonormal part,
@@ -85,15 +85,19 @@ public struct Rotation: Equatable, Sendable, Codable {
         return det(r) > 0 ? Rotation(r) : nil
     }
 
-    /// The angle of the rotation, radians.
-    public var angle: Double { acos(max(-1, min(1, (m[0] + m[4] + m[8] - 1) / 2))) }
+    /// The angle of the rotation, radians: from its sine and its cosine both. The cosine alone (the trace) cannot tell
+    /// a small turn from none: one step of rounding in a trace of 3 reads as 2e-8 radians.
+    public var angle: Double {
+        let v = (m[7] - m[5], m[2] - m[6], m[3] - m[1])           // the axis times 2 sin(angle)
+        return Steady.atan2((v.0 * v.0 + v.1 * v.1 + v.2 * v.2).squareRoot() / 2, (m[0] + m[4] + m[8] - 1) / 2)
+    }
 
     /// A turn about an axis (the vector's direction) by an angle (its length, radians), exactly (Rodrigues).
     public static func turn(_ a: (Double, Double, Double)) -> Rotation {
         let t = (a.0 * a.0 + a.1 * a.1 + a.2 * a.2).squareRoot()
         guard t > 1e-15 else { return .identity }
         let (x, y, z) = (a.0 / t, a.1 / t, a.2 / t)
-        let c = cos(t), s = sin(t), C = 1 - c
+        let c = Steady.cos(t), s = Steady.sin(t), C = 1 - c
         return Rotation([c + x * x * C, x * y * C - z * s, x * z * C + y * s,
                          y * x * C + z * s, c + y * y * C, y * z * C - x * s,
                          z * x * C - y * s, z * y * C + x * s, c + z * z * C])
@@ -164,7 +168,7 @@ public struct Intrinsics: Equatable, Sendable, Codable {
 
     /// From the long side's field of view (degrees) of a `width` × `height` frame, centred.
     public init(fieldOfView degrees: Double, width: Int, height: Int) {
-        let f = Double(max(width, height)) / 2 / tan(degrees * .pi / 360)
+        let f = Double(max(width, height)) / 2 / Steady.tan(degrees * .pi / 360)
         self.init(focal: f, cx: Double(width) / 2, cy: Double(height) / 2)
     }
 

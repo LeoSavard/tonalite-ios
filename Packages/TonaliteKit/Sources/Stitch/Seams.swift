@@ -318,7 +318,7 @@ public struct Seams: Sendable {
                 let edge = min(p.0 + 0.5, w - 0.5 - p.0, p.1 + 0.5, h - 0.5 - p.1) - Frame.edge
                 guard edge > 0, let l = lum.sample((p.0 + 0.5) / lum.scale - 0.5, (p.1 + 0.5) / lum.scale - 0.5) else { continue }
                 let k = (cy - y0) * look.w + (cx - x0)
-                look.value[k] = log(max(l, 1e-4) / photometric.factor(i, v, x: p.0, y: p.1))
+                look.value[k] = Steady.log(max(l, 1e-4) / photometric.factor(i, v, x: p.0, y: p.1))
                 look.inner[k] = Float(min(1, edge / half))
                 // The detail: the Laplacian at the finest level, at points a pixel or more apart across the cell.
                 let fx = (p.0 + 0.5) / fine.scale - 0.5, fy = (p.1 + 0.5) / fine.scale - 0.5
@@ -330,7 +330,7 @@ public struct Seams: Sendable {
                         let x = Int(fx.rounded()) + dx, y = Int(fy.rounded()) + dy
                         guard x >= 1, y >= 1, x < fine.width - 1, y < fine.height - 1 else { continue }
                         let c = y * fine.width + x
-                        func lg(_ j: Int) -> Float { log(max(fine.values[j], 1e-4)) }
+                        func lg(_ j: Int) -> Float { Steady.log(max(fine.values[j], 1e-4)) }
                         sum += abs(4 * lg(c) - lg(c - 1) - lg(c + 1) - lg(c - fine.width) - lg(c + fine.width))
                         count += 1
                     }
@@ -350,7 +350,7 @@ public struct Seams: Sendable {
                         sum += raw[b * look.w + a]; count += 1
                     }
                 }
-                look.detail[v * look.w + u] = log(0.01 + (count > 0 ? sum / count : 0))
+                look.detail[v * look.w + u] = Steady.log(0.01 + (count > 0 ? sum / count : 0))
             }
         }
         return look

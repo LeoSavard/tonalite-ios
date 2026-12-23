@@ -146,7 +146,7 @@ public enum Adjust {
             let t = (a.0 * a.0 + a.1 * a.1 + a.2 * a.2).squareRoot()
             guard t > 1e-15 else { return M3((1, 0, 0, 0, 1, 0, 0, 0, 1)) }
             let (x, y, z) = (a.0 / t, a.1 / t, a.2 / t)
-            let c = cos(t), s = sin(t), C = 1 - c
+            let c = Steady.cos(t), s = Steady.sin(t), C = 1 - c
             return M3((c + x * x * C, x * y * C - z * s, x * z * C + y * s,
                        y * x * C + z * s, c + y * y * C, y * z * C - x * s,
                        z * x * C - y * s, z * y * C + x * s, c + z * z * C))
@@ -258,7 +258,7 @@ public enum Adjust {
 
         @inline(__always)
         func optics(_ i: Int, _ l: (s: Double, k1: Double, k2: Double)) -> Optics {
-            Optics(focal: base[i].focal * exp(l.s), cx: base[i].cx, cy: base[i].cy, lens: Distortion(k1: l.k1, k2: l.k2))
+            Optics(focal: base[i].focal * Steady.exp(l.s), cx: base[i].cx, cy: base[i].cy, lens: Distortion(k1: l.k1, k2: l.k2))
         }
 
         func optics(_ i: Int) -> Optics { optics(i, lenses[lensOf[i]]) }
@@ -814,7 +814,7 @@ public enum Adjust {
         report.after = problem.pixels()
         for i in frames.indices { report.turned[i] = (frames[i].rotation * start[i].transposed).angle * 180 / .pi }
         for (l, name) in names.enumerated() where problem.lensSlot[l] >= 0 {
-            report.lenses[name] = Lens(focal: exp(problem.lenses[l].s), k1: problem.lenses[l].k1, k2: problem.lenses[l].k2)
+            report.lenses[name] = Lens(focal: Steady.exp(problem.lenses[l].s), k1: problem.lenses[l].k1, k2: problem.lenses[l].k2)
         }
         report.remaining = report.after
         guard options.warp else { progress(1); return report }

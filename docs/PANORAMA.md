@@ -586,6 +586,22 @@ in, which changes from one run to the next, and were fixed for it: which of two 
 alike is placed first (`Align.refine`: the first), and which four of five frames about a seam's cell are kept (`Seams`:
 of frames with as many cells, the first).
 
+**One arithmetic.** A machine's maths library is not the next one's: glibc answers with one routine on a processor
+that has fused multiply-add and with another on one that hasn't, Apple's library is a third, and a few of their
+results differ in the last bit. The solve turns such a bit into a focal length that differs in the sixth figure and
+into other seams: on 2026-12-23 the contract below, written on one Linux machine, failed in its second case on a Mac
+and on the server's older processor. So the merge asks no library for a sine, an arctangent, an exponential or a
+logarithm. `Still/Steady.swift` has its own, from additions, multiplications, divisions and square roots alone, which
+every IEEE machine rounds alike, always in the same order: Cody and Waite's reduction, then each function's series,
+within a few units in the last place of the true value. `Rotation` and every file of `Stitch` use them; the server's
+`steady.rs` is the same file in Rust. `contract/phone/steady.json` (made by `StillTests`,
+`steadyFunctionsAreTheOnesInTheContract`) holds 533 values of them to the bit, which the server's test reproduces,
+and a third writing in Python did. With them this engine writes the same `panorama-merge.json` whichever routines
+glibc picks (`GLIBC_TUNABLES=glibc.cpu.hwcaps=-AVX2,-FMA` chooses the others), and the server's test passes with
+both, every number 0.0 apart. A rotation's angle is read from its sine and its cosine both (`Rotation.angle`): the
+cosine alone cannot tell a small turn from none, one step of rounding in the trace reading as 2e-8 radians. The
+merge costs the same time (20.6 s for a 10-frame capture here, 20.8 s before).
+
 **A contract.** `contract/phone/panorama-merge.json`, made by `StitchTests`
 (`theMergeIsTheOneInTheContract`; `TONALITE_CONTRACT_WRITE=1` writes it), holds what the merge decides of two made-up
 panoramas: every frame's rotation, focal length, lens, stand and warp, its gain and tones, the lens's fall-off, the
@@ -621,8 +637,8 @@ pano-package`), on six of the owner's captures from the app's first panorama cod
 The develops themselves (this engine's on the processor, the server's on its card) differ in 0.001 to 0.016 % of a
 capture's codes, a third to a half of them by one of 65 535 and nearly all the rest by two to eight. Not measured: the phone's own GPU develop against either (the app merges
 with `PanoramaIngest`, Metal; it is the same kernels and should differ as little, but no phone has run this), and a
-Mac's arithmetic against Linux's (a sine's last digit: the contract is compared within what that leaves, and the
-Mac's run of `StitchTests` says whether a decision turns on it).
+Mac's or a phone's run of `StitchTests` and `StillTests` with `Steady` in ("One arithmetic", above): nothing in the
+merge asks their library any more, and their run says whether anything else of theirs differs.
 
 `panorama-merge <folder>` (`Sources/panorama-merge`, built on Linux too) is the merge from a command line, with the
 engine's own develop: it writes the merged DNG and `merge.json` in the folder as the app does. `--decided <file>`
