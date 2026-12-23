@@ -101,7 +101,7 @@ private func servers(_ name: String) throws -> JSONValue? {
         switch v {
         case .string("<varies>"):
             switch key {
-            case "updated", "created", "free", "left": return .number(1_766_059_200_000)
+            case "updated", "created", "free", "left", "at": return .number(1_766_059_200_000)
             case "modules": return .array([])
             // The encoders the machine's ffmpeg has (the server's S-32): an array of strings.
             case "codecs": return .array([.string("av1")])
@@ -172,6 +172,24 @@ func theServersPieceLevelsAreRead(_ name: String) throws {
     #expect(capabilities.build?.processVersion.map { Double($0) } == pipeline["process"]?["version"]?.number,
             "process.version: capabilities.json \(capabilities.build?.processVersion ?? 0), pipeline.json \(pipeline["process"]?["version"]?.number ?? .nan)")
     #expect(Capabilities.Build(version: "0.1.0", revision: "abc").processVersionWritten == 12)
+    // The stream carries timelines and photo edits (the server's S-42; TimelineSync.swift hears both).
+    let kinds = try #require(capabilities.events?.kinds, "the capabilities name no event stream")
+    #expect(kinds.contains("timeline") && kinds.contains("edit"), "events.kinds: \(kinds)")
+}
+
+/// The server's `edit` event (its S-42, `contract/server/event-edit.json`), framed as the stream sends it, is read as
+/// the photo's key, head and etag (EditChange; EditorModel's `hearServerEdit`).
+@Test func theServersEditEventIsRead() throws {
+    guard let value = try servers("event-edit.json") else { return }
+    let data = try JSONEncoder().encode(value)
+    var parser = ServerSentEventParser()
+    let framed = Array("id: 3f2a-9\nevent: edit\ndata: ".utf8) + Array(data) + Array("\n\n".utf8)
+    let events = parser.feed(framed)
+    try #require(events.count == 1)
+    guard case .edit(let change) = LibraryEvent(events[0]) else { Issue.record("not an edit event: \(events[0])"); return }
+    #expect(change.key == value["key"]?.string && !change.key.isEmpty)
+    #expect(change.head == value["head"]?.string && change.etag == value["etag"]?.string)
+    #expect(change.at == 1_766_059_200_000 && change.photoKey == change.key)
 }
 
 /// The server's credits (its S-29, `GET /api/device/credits`), read as the credits page reads them, the phone's own

@@ -170,7 +170,9 @@ The server's next answers (tonality-editor `video-prores-raw`: docs/VIDEO.md "A 
   background, opens it again after 1, 2, 4… up to 60 seconds, and keeps the last id heard. A `timeline` event whose
   `head` and `updated` are what the link holds is its own save (or one seen); another pulls the linked timeline, brings
   in a new one, or deletes it here (`deleted`, unless changed here since: then sent again); one heard while a save of
-  it is on its way waits for that save's answer. `reset` lists everything again (`syncAll`). Checked against the
+  it is on its way waits for that save's answer. `reset` lists everything again (`syncAll`). The same stream carries
+  photos' `edit` events (the server's S-42), handed to the editor (docs/SYNC.md, section 3), so it is open with the
+  library grant alone. Checked against the
   owner's server: the capabilities name the stream, it connects with the device's token and says `ready` with its id,
   and picking up from that id brings nothing and no reset.
 - **Export by id.** A timeline linked and with nothing waiting to be sent goes by its id

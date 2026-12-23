@@ -4,7 +4,10 @@
 // loopback, which a debug build may pair with. It answers what the app asks of a server in library mode
 // (tonality-editor, docs/DEVICES.md, "Library mode's routes"): pairing and capabilities with the `library` grant,
 // one root with one folder, a recent photo, its metadata, a made-up proxy and thumbnail, its edit and history, and
-// saves — a conflict when the test asks for one (`conflictNext`); and masks for the phone's own photos (DEVICES.md,
+// saves — a conflict when the test asks for one (`conflictNext`), the connection dropped unanswered when it asks for
+// that (`failSaves`, a server out of reach); the event stream (`GET /api/device/library/events`, the server's S-42),
+// which says `edit` after every write to a photo's history, and which a test may write to as another device would
+// (`editElsewhere`); and masks for the phone's own photos (DEVICES.md,
 // "Order", step 2): claims and their proof, uploads checked by their SHA-1, a subject and a sky. Nothing is a real photo; the shapes are the
 // server's, so the app's screens are walked as they would be against one.
 
@@ -220,6 +223,14 @@ final class StandInServer: @unchecked Sendable {
     private(set) var mergedSaves = 0
     /// Every request's method and path, in order.
     private(set) var requests: [String] = []
+    /// How many `PUT …/edit` to drop the connection of, unanswered, as a server out of reach would (the phone's save
+    /// kept and sent again, EditSaveQueue.swift); how many were.
+    var failSaves = 0
+    private(set) var droppedSaves = 0
+    /// The event streams open (`GET /api/device/library/events`), to push to; the last event's number.
+    private var streams: [NWConnection] = []
+    private var eventSeq = 0
+    private var keepAlive: DispatchSourceTimer?
 
     static let width = 512, height = 384
 
@@ -247,6 +258,9 @@ final class StandInServer: @unchecked Sendable {
     func stop() {
         listener?.cancel()
         listener = nil
+        keepAlive?.cancel()
+        keepAlive = nil
+        lock.withLock { streams.forEach { $0.cancel() }; streams = [] }
     }
 
     private func serve(_ connection: NWConnection) {
@@ -257,6 +271,16 @@ final class StandInServer: @unchecked Sendable {
                 guard let self else { return }
                 if let data { buffer.data.append(data) }
                 if let request = Self.request(from: buffer.data) {
+                    // The event stream stays open; events are pushed to it as they happen.
+                    if request.method == "GET", request.path.hasPrefix("/api/device/library/events") {
+                        self.stream(connection, request)
+                        return
+                    }
+                    // A server out of reach: the connection goes without an answer.
+                    if request.method == "PUT", request.path.hasSuffix("/edit"), self.dropSave() {
+                        connection.cancel()
+                        return
+                    }
                     // A save takes its time, as a server's over the network does: a second save asked meanwhile
                     // must name the version the first one made (the owner's merged saves, 2026-12-19).
                     if request.method == "PUT", request.path.hasSuffix("/edit") { Thread.sleep(forTimeInterval: 1.5) }
@@ -271,6 +295,85 @@ final class StandInServer: @unchecked Sendable {
         }
         read()
     }
+
+    private func dropSave() -> Bool {
+        lock.withLock {
+            guard failSaves > 0 else { return false }
+            failSaves -= 1
+            droppedSaves += 1
+            return true
+        }
+    }
+
+    // MARK: The event stream (the server's S-42; TimelineSync.swift listens)
+
+    /// `GET /api/device/library/events`: the stream's head, `ready` with its id, then each event as it is pushed; a
+    /// keep-alive comment every 25 seconds, as the server's.
+    private func stream(_ connection: NWConnection, _ r: Request) {
+        let bearer = r.headers["authorization"]?.replacingOccurrences(of: "Bearer ", with: "") ?? ""
+        let known = lock.withLock { devices.contains { $0.value.token == bearer } }
+        guard known else {
+            connection.send(content: text(401, "Unauthorized"), completion: .contentProcessed { _ in connection.cancel() })
+            return
+        }
+        lock.lock()
+        requests.append("GET /api/device/library/events")
+        eventSeq += 1
+        let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\n\r\n"
+            + "id: s-\(eventSeq)\nevent: ready\ndata: {}\n\n"
+        streams.append(connection)
+        if keepAlive == nil {
+            let timer = DispatchSource.makeTimerSource(queue: queue)
+            timer.schedule(deadline: .now() + 25, repeating: 25)
+            timer.setEventHandler { [weak self] in
+                guard let self else { return }
+                let open = self.lock.withLock { self.streams }
+                for c in open { c.send(content: Data(": keep-alive\n\n".utf8), completion: .contentProcessed { _ in }) }
+            }
+            timer.resume()
+            keepAlive = timer
+        }
+        lock.unlock()
+        connection.stateUpdateHandler = { [weak self] state in
+            switch state {
+            case .failed, .cancelled:
+                self?.lock.withLock { self?.streams.removeAll { $0 === connection } }
+            default: break
+            }
+        }
+        connection.send(content: Data(head.utf8), completion: .contentProcessed { _ in })
+    }
+
+    /// An `edit` event for `key`'s head, to every stream open: `{key, head, etag, at}` as the server sends it after a
+    /// write to a photo's history (contract/server/event-edit.json). Called under `lock`.
+    private func pushEdit(_ key: String) {
+        let h = head(key)
+        let etag = node(key, h)?["etag"] as? String ?? ""
+        let payload: [String: Any] = ["key": key, "head": h, "etag": etag, "at": Int(Date().timeIntervalSince1970 * 1000)]
+        guard let data = try? JSONSerialization.data(withJSONObject: payload) else { return }
+        eventSeq += 1
+        let frame = Data("id: s-\(eventSeq)\nevent: edit\ndata: ".utf8) + data + Data("\n\n".utf8)
+        for c in streams { c.send(content: frame, completion: .contentProcessed { _ in }) }
+    }
+
+    /// Another device's save of `key` (the browser's, say): the head's edit with its exposure at `exposureEV`, as a
+    /// new version, and its `edit` event to the streams open. The new head's id.
+    @discardableResult
+    func editElsewhere(_ key: String, exposureEV: Double) -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        var edit = node(key, head(key))?["edit"] as? [String: Any] ?? [:]
+        edit["exposure"] = ["ev": exposureEV]
+        let id = commit(key, edit: edit, parent: head(key), kind: "save", session: "web")
+        pushEdit(key)
+        return id
+    }
+
+    /// How many event streams the phone has open.
+    var streamsOpen: Int { lock.withLock { streams.count } }
+    /// How many requests have come, and the ones from the `n`th on.
+    var requestCount: Int { lock.withLock { requests.count } }
+    func requests(from n: Int) -> [String] { lock.withLock { Array(requests.dropFirst(n)) } }
 
     /// What a connection has sent so far. Unchecked Sendable: the connection calls back on the server's queue, and the
     /// next receive is asked for only from the last one's callback, so one callback at a time ever touches it.
@@ -369,6 +472,8 @@ final class StandInServer: @unchecked Sendable {
                 "masks": ["assets": true],
                 "build": ["version": "0.0.0", "revision": "standin"],
                 "library": mosaic == nil && plain == nil ? NSNull() : ["originals": true, "mosaic": true] as Any,
+                // The event stream, with photo edits on it (the server's S-42; contract/server/capabilities.json).
+                "events": ["path": "/api/device/library/events", "kinds": ["timeline", "edit"], "resume": true],
             ])
         case ("DELETE", "/api/device/self"):
             devices[device.key] = nil
@@ -514,7 +619,9 @@ final class StandInServer: @unchecked Sendable {
         case ("GET", "history"):
             return json(200, ["head": head(key), "photoHead": head(key), "nodes": nodes(key), "copies": []])
         case ("PUT", "edit"):
-            return json(200, save(key, body))
+            let answer = json(200, save(key, body))
+            pushEdit(key)
+            return answer
         case ("GET", "render") where renders:
             let edit = node(key, head(key))?["edit"] as? [String: Any] ?? [:]
             let lens = edit["lens"] as? [String: Any]
@@ -546,15 +653,18 @@ final class StandInServer: @unchecked Sendable {
         case ("POST", "history") where parts.count == 7 && parts[6] == "checkout":
             guard let id = body["node"] as? String, node(key, id) != nil else { return text(404, "No such version.") }
             heads[key] = id
+            pushEdit(key)
             return json(200, state(key))
         case ("PUT", "history") where parts.count == 8 && parts[7] == "label":
             guard let i = nodes(key).firstIndex(where: { $0["id"] as? String == parts[6] }) else { return text(404, "No such version.") }
             histories[key]![i]["label"] = body["label"] as? String
+            pushEdit(key)
             return json(200, state(key))
         case ("DELETE", "history") where parts.count == 8 && parts[7] == "after":
             guard let i = nodes(key).firstIndex(where: { $0["id"] as? String == parts[6] }) else { return text(404, "No such version.") }
             histories[key]!.removeSubrange((i + 1)...)
             heads[key] = parts[6]
+            pushEdit(key)
             return json(200, state(key))
         default:
             return text(404, "Not here.")

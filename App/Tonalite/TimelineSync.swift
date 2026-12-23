@@ -16,7 +16,10 @@
 //   timeline page listens the same way, web/src/lib/modules/video/timeline.ts `listen`) says as it happens that a
 //   timeline changed: one whose `head` and `updated` are what the link holds is this iPhone's own save, or seen
 //   already; another is fetched, brought in, or deleted here. A `reset` lists everything again. The stream closes in
-//   the background and picks up from the last id heard, again after a second, two, four… up to a minute.
+//   the background and picks up from the last id heard, again after a second, two, four… up to a minute. The same
+//   stream says a photo's history was written to (`edit`, the server's S-42): that goes to the editor open
+//   (EditorModel's `hearServerEdit`), so the stream is open with the library grant alone, timelines synced or not;
+//   and its `ready` is the moment the saves kept while the server couldn't be reached are sent again (EditSaveQueue).
 // - Items and sounds keep their ids (Cut's `Project.Item.id`), so the server merges item by item; a clash is named
 //   and settled by its path (Server's ServerTimelineConflict.swift, TimelineConflict.swift).
 // - Keys: a clip goes as the server knows it, or will (`serverKey`): your server's clip by its key, a take's film as the
@@ -106,6 +109,9 @@ final class TimelineSync {
     }
 
     private var credentials: (server: URL, token: String)? { enabled ? YourServer.shared.credentials : nil }
+    /// The stream's: it carries photo edits too, so it is open with the library grant alone (a `timeline` event on a
+    /// server whose timelines aren't synced here finds no link and asks nothing).
+    private var streamCredentials: (server: URL, token: String)? { YourServer.shared.hasLibrary ? YourServer.shared.credentials : nil }
 
     private func persist() {
         try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -418,7 +424,7 @@ final class TimelineSync {
 
     /// The stream opened, unless it is already, or can't be.
     func listen() {
-        guard active, listener == nil, enabled, credentials != nil, YourServer.shared.events != nil else { return }
+        guard active, listener == nil, streamCredentials != nil, YourServer.shared.events != nil else { return }
         listenerRun += 1
         let run = listenerRun
         listener = Task { [weak self] in
@@ -438,7 +444,7 @@ final class TimelineSync {
     private func runEvents() async {
         var delay = 1.0
         while !Task.isCancelled, active {
-            guard let (server, token) = credentials, let events = YourServer.shared.events else { return }
+            guard let (server, token) = streamCredentials, let events = YourServer.shared.events else { return }
             do {
                 listening = true
                 for try await e in client.libraryEvents(server: server, token: token, path: events.path, since: lastEventID) {
@@ -459,8 +465,10 @@ final class TimelineSync {
 
     private func handle(_ event: LibraryEvent) async {
         switch event {
-        case .ready, .other: break
+        case .ready: EditSaveQueue.shared.retryAll()
+        case .other: break
         case .timeline(let change): await hear(change)
+        case .edit(let change): EditorModel.current?.hearServerEdit(change)
         case .reset: await syncAll()
         }
     }
