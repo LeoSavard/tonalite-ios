@@ -20,8 +20,9 @@ sheet for a download). The look follows Tonalité's style guide (its docs/STYLE.
   simulator where possible. Keep the app target thin.
 - The regression run (`dev/regress`) and the tests of the screens (`dev/crawl`: the walk, `Regress`, `ScreensCrawl`,
   `Stress`, `Memory`) run for a release tag only, on the Mac before the tag is pushed (the owner, 2026-12-19: they
-  take hours, too long for everyday changes). An everyday change runs the tests of what it touched and no more
-  (`dev/test -only-testing:…`, one crawl test by `TONALITE_CRAWL_ONLY`; docs/TESTING.md).
+  take hours, too long for everyday changes). An everyday change runs the tests of what it touched and no more:
+  `dev/test --changed` (the test targets its diff reaches through the package graph; `--list` shows the plan), one
+  crawl test by `TONALITE_CRAWL_ONLY` where a screen changed (docs/TESTING.md, "An everyday change").
 - Give new controls a name VoiceOver reads and, when repeated, an identifier (`group.light`, `slider.Exposure`).
 
 ## The server's side
@@ -32,6 +33,9 @@ sheet for a download). The look follows Tonalité's style guide (its docs/STYLE.
   blocks the work now or a decision of the owner's that must be acted on today.
 - What the phone sends the server has an example in `contract/phone/`, made by `ContractTests`: a change to that
   JSON is written there again and noted in `docs/PEER.md`.
+- The two pipelines are one (docs/PEER.md, "The rule", 5): the server's constants are `contract/server/pipeline.json`,
+  held to the phone's by `PipelineContractTests`, which writes `contract/phone/pipeline.json` for the server's test;
+  a process version bump or a new constant changes both sides' files in the same PR.
 
 ## Licensing — non-negotiable
 

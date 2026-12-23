@@ -8,7 +8,9 @@ Parity has three sides, and each has its rule:
 
 - **The photo editor.** Every tool of the web editor's phone surface, on the phone, with the same words, order and
   math (PORT.md, "The rule"). Each tool's render is held to the server's by Tonalité's bounds (mean ΔE2000 ≤ 0.5,
-  p99 ≤ 2) through an evidence case (docs/CI.md).
+  p99 ≤ 2) through an evidence case (docs/CI.md), and the whole develop step to the server's own pass, sample by
+  sample (ΔE2000 ≤ 0.1, an edit's mean ≤ 0.02), by the `develop` reference vectors on every machine (docs/TESTING.md,
+  "The whole develop").
 - **The server for the phone.** Every route under `/api/device/` the server offers, used by the app where the
   server's capabilities say it may (DESIGN.md, "Offers follow the server").
 - **Video.** The phone's editor and the server's `video` modules on the same operations, so a cut made on either
@@ -79,6 +81,31 @@ never dropped (DESIGN.md, "The edit format").
 | HEVC encoding, Apple Log 2, ProRes RAW | HEVC through AVFoundation; ProRes RAW through Apple's decoder on the device (tonality-nle's spec, decision O4); the clean-room decoder is the server's (`tonality-nle-prores-raw`) | VIDEO.md step 8 (`video-formats`) |
 | Projects shared | Done (2026-12-16, `TimelineSync.swift`): every timeline shared with your server, merged item by item, live by the event stream | The same timelines, with their history |
 | The phone's editor, by itself | Trimming by dragging, sounds apart, Transform, overlays, titles, the waiting area (2026-12-16); a clip's speed and fades (2026-12-17) | Dissolves between clips; rolling shutter by the motion (VIDEO-EDITOR.md, "Next") |
+
+### Constants held to the server
+
+The server writes its pipeline's constants to `contract/server/pipeline.json` (its worker's `contract` test;
+`dev/peer --contract` copies it here) and `Tests/ServerTests/PipelineContractTests.swift` holds the phone's own to
+it, by path, within 1e-9, each difference named with both values (PEER.md, "The rule", 5; S-42, P-44). The same
+test writes `contract/phone/pipeline.json` from the phone's constants (`TONALITE_CONTRACT_WRITE=1`, as the timeline
+example), only the keys the phone implements, and the server's `the_phones_pipeline_is_the_servers` holds that to
+its own. A process version bump or a new constant changes both files in the same PR, or the other side's test fails.
+
+Held today (all agree with the server at 87c6eea): `process.version`, `process.clarity`, `process.cameraToneMap`;
+`develop.mapLong`; `develop.localContrast` whole; `develop.tone` but `baselineEv`; `develop.light`, `negative`,
+`defringe`, `mixer`, `film`, `masks`, `haze` whole.
+
+The server's keys the phone does not implement, so neither writes nor checks:
+
+| Key | Server | Why not |
+|---|---|---|
+| `process.cameraPoints` | 12 | No constant on the phone marks the camera-points cutover (`ServerEdit.unsaidProcessVersion`, 12, is what an older server writes: another thing). |
+| `ingest.generation`, `ingest.metaRevision`, `ingest.cameraGeneration` | 8, 6, 2 | The worker's caches of proxies and metadata; the phone has none. |
+| `develop.mapLayers` | 4 | The phone binds its whole-frame maps by name, not as a counted set. |
+| `develop.tone.baselineEv` | 1.15 | No such constant on the phone. |
+| `develop.grading.gradeChroma`, `gradeLightness` | 0.06, 0.15 | The phone has the same numbers, as literals in `Develop.swift` (the grade's wheels), not named constants. |
+| `develop.sky.*` (`far`, `farReach`, `rough`, `green`, `skyDrop`, `band`, `neighbourhood`) | | The server's sky found from the depth map (`tonality_engine::sky`); the phone's `SkyMatte` has constants of its own, none of these. |
+| `parity.meanDeltaE2000`, `parity.p99DeltaE2000` | 0.5, 2.0 | The phone's bounds are this document's words (above); its evidence cases carry bounds of their own (`Evidence.swift`), no shared constant. |
 
 ## The steps
 

@@ -64,6 +64,12 @@ final class YourServer {
         return false
     }
 
+    /// The server takes a panorama's package and merges it (Server's Panoramas.swift; ServerPanoramas.swift).
+    var mergesPanoramas: Bool {
+        if case .ready(let capabilities) = state { return capabilities.mergesPanoramas }
+        return false
+    }
+
     /// "Remove from Recent", asked by the person: off the phone's Recent, and a photo on your server off the server's
     /// Recent too, which the browser and every device share (its S-16, 2026-12-19). A server without the route, or not
     /// reached, leaves its own list as it was.
@@ -216,6 +222,10 @@ final class YourServer {
         if case .ready = state, quietly {} else { state = .checking }
         do {
             state = .ready(try await client.capabilities(server: pairing.server, token: token))
+            // The event stream (photo edits, timelines) opens once there is a server to hear: the app's `listen` at
+            // its opening may have run before a pairing or this answer arrived (a phone paired with the app open
+            // heard nothing until it came back to the front). `listen` asks whether the app is in front.
+            TimelineSync.shared.listen()
         } catch let error as ServerError where error.unpaired {
             state = .removed
         } catch {
@@ -226,6 +236,7 @@ final class YourServer {
     /// Forgotten here and, if it can be reached, on the server too.
     func unpair() async {
         guard let pairing else { return }
+        TimelineSync.shared.stopListening()
         await forget(pairing)
         self.pairing = nil
         save()

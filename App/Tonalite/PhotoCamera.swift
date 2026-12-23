@@ -605,33 +605,21 @@ struct PhotoModeView: View {
 
     var body: some View {
         VStack(spacing: 12) {
-            // One row where it fits; else the chips that go with Panorama's on a row of their own, under it (as the
-            // exposure row does with its third chip). Four chips beside Panorama ran off the screen's edge.
+            // One row in every state (the owner, 2026-12-23: "aim for one row only", for a larger picture): close, then
+            // the mode chips as a symbol over its word; where even that does not fit (the largest type), the symbols
+            // alone, VoiceOver reading the words either way. Four word chips needed 445 points of the 370 here.
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) {
-                    closeButton
-                    Spacer(minLength: 0)
-                    panoramaChip
-                    modeChips
-                }
-                VStack(spacing: 8) {
-                    HStack(spacing: 8) {
-                        closeButton
-                        Spacer(minLength: 0)
-                        panoramaChip
-                    }
-                    HStack(spacing: 8) {
-                        Spacer(minLength: 0)
-                        modeChips
-                    }
-                }
+                topRow(words: true)
+                topRow(words: false)
             }
             if panoramaOn, panoramaOptions { optionsRow }
             ExposureControls(seconds: $seconds, iso: $iso, series: panoramaOn ? nil : seriesChosen,
                              longestFrame: model.longestFrame, isoRange: model.isoRange)
                 .disabled(model.state == .exposing || model.state == .taking)
             if panoramaOn { lenses }
-            picture
+            // The picture as wide as the screen: with the top row on one line it is as tall as the width allows, and
+            // the screen's margins went to it rather than to space beside it.
+            picture.padding(.horizontal, -16)
             if panoramaOn {
                 panoramaPanel
             } else {
@@ -717,28 +705,55 @@ struct PhotoModeView: View {
         .accessibilityIdentifier("camera.close")
     }
 
+    /// The top row: close, Panorama, and the chips that go with it.
+    private func topRow(words: Bool) -> some View {
+        HStack(spacing: 8) {
+            closeButton
+            Spacer(minLength: 0)
+            panoramaChip(words: words)
+            modeChips(words: words)
+        }
+    }
+
     /// A chip lit is on; a tap again turns it off.
-    private var panoramaChip: some View {
-        chip("Panorama", on: panoramaOn) { panoramaOn.toggle() }
+    private func panoramaChip(words: Bool) -> some View {
+        modeChip("Panorama", symbol: "pano", on: panoramaOn, words: words) { panoramaOn.toggle() }
             .accessibilityIdentifier("photo.panorama")
     }
 
     /// The chips beside Panorama. With it lit, one: Options, which opens the panorama's three under the row, two taps
     /// deep as the exposure row's values are (Final Cut Camera's menus). Else Three cameras and Depth.
-    @ViewBuilder private var modeChips: some View {
+    @ViewBuilder private func modeChips(words: Bool) -> some View {
         if panoramaOn {
-            chip("Options", on: panoramaOptions) { panoramaOptions.toggle() }
-                .accessibilityLabel("Panorama options")
-                .accessibilityValue(optionsLit)
-                .accessibilityIdentifier("photo.panorama.options")
+            modeChip("Options", symbol: "slider.horizontal.3", name: "Panorama options", on: panoramaOptions, words: words) {
+                panoramaOptions.toggle()
+            }
+            .accessibilityValue(optionsLit)
+            .accessibilityIdentifier("photo.panorama.options")
         } else if series == nil {
             // A bracket or a burst is the main camera's alone: these two are away while one is lit, as with a
             // panorama, and come back as they were.
-            chip("Three cameras", on: threeCameras) { threeCameras.toggle() }
+            modeChip("Three cameras", symbol: "square.3.layers.3d", on: threeCameras, words: words) { threeCameras.toggle() }
                 .accessibilityIdentifier("photo.threeCameras")
-            chip("Depth", on: depth) { depth.toggle() }
+            modeChip("Depth", symbol: "cube.transparent", on: depth, words: words) { depth.toggle() }
                 .accessibilityIdentifier("photo.depth")
         }
+    }
+
+    /// A chip of the top row: its symbol over its word, small, in a chip of the others' height (Final Cut Camera's
+    /// compact controls); or the symbol alone. Its name is the word, whichever shows.
+    private func modeChip(_ title: String, symbol: String, name: String? = nil, on: Bool, words: Bool,
+                          action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 1) {
+                Image(systemName: symbol).font(.system(size: words ? 15 : Metrics.icon)).accessibilityHidden(true)
+                if words { Text(title).font(.caption2) }
+            }
+            .padding(.horizontal, words ? 0 : 2)
+        }
+        .buttonStyle(ControlButtonStyle(tone: .panel, pressed: on, chip: true))
+        .accessibilityLabel(name ?? title)
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 
     /// Which of the panorama's options are lit, as VoiceOver says them of the closed Options chip.

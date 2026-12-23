@@ -178,7 +178,9 @@ public struct DevelopParameters: Sendable {
         clarityCalibrated = r.clarityCalibrated
 
         self.headroom = max(1, headroom)
-        negative = r.negative?.uniform ?? SIMD4(repeating: 0)
+        // A RAW's alone: "A developed file is a picture already, never a negative to invert" (the server's `pack_with`
+        // zeroes it); the phone rendered one inverted until the whole-develop vectors showed it (2026-12-22).
+        negative = isRAW ? r.negative?.uniform ?? SIMD4(repeating: 0) : SIMD4(repeating: 0)
         // A RAW's points in stops, unclamped as the server keeps `black_ev` and `white_ev`: a mask layer's Whites and
         // Blacks add to the global ones past ±100 (`layer_edit`); a developed file's levels stay within ±1.
         black = Tone.cameraBlackEV - r.blacks / 100 * 3

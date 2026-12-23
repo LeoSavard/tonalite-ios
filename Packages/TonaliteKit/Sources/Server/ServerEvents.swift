@@ -3,7 +3,9 @@
 // The person's event stream (tonality-editor docs/DEVICES.md, "The event stream"; crates/api/src/events.rs; the web
 // listens in web/src/lib/modules/video/timeline.ts, `listen`, with an `EventSource`): `GET /api/device/library/events`,
 // Server-Sent Events telling this device, as it happens, that one of the person's timelines changed (here, on another
-// device, or in a browser). An `EventSource` of plain Foundation: the stream read as bytes, its lines parsed as the
+// device, or in a browser), or that a photo's history was written to (`edit`, the server's S-43: a save, a merge, a
+// fork, a version made current, named or cut after, a virtual copy made, renamed or removed). An `EventSource` of
+// plain Foundation: the stream read as bytes, its lines parsed as the
 // HTML standard says (`id`, `event`, `data`, a blank line ending an event, a line from `:` a comment, as the server's
 // `: keep-alive`), resumed from the last id heard (`Last-Event-ID`, which the server prefers to `?since`). Plain
 // Foundation; the parser tests on Linux.
@@ -19,7 +21,7 @@ extension Capabilities {
     public struct Events: Codable, Equatable, Sendable {
         /// Its path, from the server's root (`/api/device/library/events`).
         public let path: String?
-        /// The kinds of event it sends (`timeline`).
+        /// The kinds of event it sends (`timeline`; `edit` from the server's S-43).
         public let kinds: [String]?
         /// It picks up from the last id heard.
         public let resume: Bool?
@@ -134,6 +136,8 @@ public enum LibraryEvent: Equatable, Sendable {
     case ready
     /// One of the person's timelines has a new head, or was deleted.
     case timeline(TimelineChange)
+    /// A photo's history was written to: its head after the write (the server's S-43).
+    case edit(EditChange)
     /// What came after `since` can't be told (`restarted`, `too-old`, `unknown`): fetch everything again.
     case reset(reason: String)
     /// A kind this app doesn't know (photos may join): skipped.
@@ -146,6 +150,8 @@ public enum LibraryEvent: Equatable, Sendable {
         case "ready": self = .ready
         case "timeline":
             if let change = try? JSONDecoder().decode(TimelineChange.self, from: data) { self = .timeline(change) } else { self = .other(e.event) }
+        case "edit":
+            if let change = try? JSONDecoder().decode(EditChange.self, from: data) { self = .edit(change) } else { self = .other(e.event) }
         case "reset":
             struct Reset: Decodable { let reason: String? }
             self = .reset(reason: (try? JSONDecoder().decode(Reset.self, from: data))?.reason ?? "unknown")
@@ -182,6 +188,35 @@ public struct TimelineChange: Codable, Equatable, Sendable {
         deleted = try c.decodeIfPresent(Bool.self, forKey: .deleted) ?? false
         at = try c.decodeIfPresent(Double.self, forKey: .at).map { UInt64(max(0, $0)) }
     }
+}
+
+/// A photo's history written to, as the stream says it (the server's S-43): `key` as the route named it (the photo's
+/// key, or `<photo key>~<copy id>` for a save to a virtual copy), `head` that entry's head after the write and `etag`
+/// its edit's, as `GET …/assets/{key}/edit` answers them. A device tells its own save from another's by the head: its
+/// save's answer carried the same.
+public struct EditChange: Codable, Equatable, Sendable {
+    public var key: String
+    public var head: String
+    public var etag: String
+    /// When the event was made, milliseconds since 1970.
+    public var at: UInt64?
+
+    public init(key: String, head: String, etag: String, at: UInt64? = nil) {
+        (self.key, self.head, self.etag, self.at) = (key, head, etag, at)
+    }
+
+    enum CodingKeys: String, CodingKey { case key, head, etag, at }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        key = try c.decode(String.self, forKey: .key)
+        head = try c.decode(String.self, forKey: .head)
+        etag = try c.decodeIfPresent(String.self, forKey: .etag) ?? ""
+        at = try c.decodeIfPresent(Double.self, forKey: .at).map { UInt64(max(0, $0)) }
+    }
+
+    /// The photo's own key, without a virtual copy's suffix.
+    public var photoKey: String { key.split(separator: "~", maxSplits: 1).first.map(String.init) ?? key }
 }
 
 extension ServerClient {
