@@ -72,7 +72,8 @@ public struct StorylineComposition {
         // early: black to the timeline's end, and overlays and sounds off the cuts they were laid on; 2026-12-18).
         var startS = 0.0
         for item in project.items {
-            let endS = startS + item.duration
+            // Its whole frames, as the server's export and the tracks have it (`Project.shown`).
+            let endS = startS + project.shown(item)
             defer { startS = endS }
             let length = Self.ticks(endS) - cursor
             // Shorter than a tick, and none of its own (a frame at 120 a second, sixteen times faster): nothing to lay.

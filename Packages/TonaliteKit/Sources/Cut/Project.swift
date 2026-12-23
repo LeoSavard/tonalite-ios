@@ -342,24 +342,50 @@ public struct Project: Codable, Equatable, Sendable {
     /// One frame of the project, seconds: the shortest a cut may be.
     public var frame: Double { Double(max(fpsDen, 1)) / Double(max(fpsNum, 1)) }
 
-    public var duration: Double { items.reduce(0) { $0 + $1.duration } }
+    /// The frames an item takes on the storyline: its length at the timeline's rate, to the nearest frame, one at
+    /// least (the server's `Timeline::frames_of`, the web's `framesOf`). The storyline is laid in whole frames
+    /// everywhere, as an export has it: laid in seconds, it drifted from the server's export by a frame every few
+    /// clips where a clip's length was no whole number of frames (23.976 footage on a 24 fps timeline), and a sound
+    /// separated or synced was laid where the seconds said (the review of 2026-12-23; the owner: "yes").
+    public func frames(of item: Item) -> Int {
+        let n = (item.duration * fps - Self.frameHair).rounded()
+        return n.isFinite ? max(1, Int(min(n, 1e12))) : 1
+    }
 
-    /// Where each item starts on the storyline, seconds.
+    /// How far under a half frame a length still rounds down, in frames (the server's `FRAME_HAIR`): a length that
+    /// ends half way through a frame takes the frame before, so a clip cut in two keeps its frames whatever the
+    /// arithmetic (the timeline fuzz found one that lost a frame, 2026-12-23).
+    public static let frameHair = 1e-6
+
+    /// An item's length on the storyline, in seconds: its whole frames (`frames(of:)`). `Item.duration` is its cut's.
+    public func shown(_ item: Item) -> Double { seconds(frames(of: item)) }
+
+    /// `frames` of the timeline, in seconds: divided by its rate, as the web does, so both say the same number.
+    func seconds(_ frames: Int) -> Double { fps > 0 ? Double(frames) / fps : 0 }
+
+    /// The storyline's length: its items one after another, each its whole frames.
+    public var duration: Double { seconds(items.reduce(0) { $0 + frames(of: $1) }) }
+
+    /// Where each item starts on the storyline, seconds: on the frame the items before it end at.
     public var starts: [Double] {
-        var t = 0.0
+        var n = 0
         return items.map { item in
-            defer { t += item.duration }
-            return t
+            defer { n += frames(of: item) }
+            return seconds(n)
         }
     }
 
     /// The item at `time` on the storyline, and how far into it (from its in point); the last item's end is its own.
     public func locate(_ time: Double) -> (index: Int, offset: Double)? {
         guard !items.isEmpty else { return nil }
-        var t = 0.0
+        var n = 0
         for (i, item) in items.enumerated() {
-            if time < t + item.duration || i == items.count - 1 { return (i, min(max(0, time - t), item.duration)) }
-            t += item.duration
+            let (t, own) = (seconds(n), frames(of: item))
+            // How far into it, by the timeline's clock; no further than its cut is long.
+            if time < seconds(n + own) || i == items.count - 1 {
+                return (i, min(max(0, time - t), seconds(own), item.duration))
+            }
+            n += own
         }
         return nil
     }
@@ -652,7 +678,9 @@ public struct Project: Codable, Equatable, Sendable {
         }
     }
 
-    /// Cuts the item at `time` on the storyline in two there; false where it is within a frame of a cut. The clip's
+    /// Cuts the item at `time` on the storyline in two, on the whole frame of the timeline nearest it (so the two
+    /// halves take the frames the item took, and nothing after it moves: `frames(of:)`); false where that is within
+    /// a frame of a cut. The clip's
     /// own fade in stays at the first piece's start and its fade out at the second's end, whatever `fade` is; at the
     /// cut, each piece fades as `fade` says, over the clip's own fade lengths (`cutFades`), never longer than the
     /// piece nor over its fade at its other end. A clip whose sound is apart has its sound cut with it, at the same
@@ -660,8 +688,11 @@ public struct Project: Codable, Equatable, Sendable {
     /// the sound's own fade lengths.
     @discardableResult
     public mutating func split(at time: Double, fade: CutFade = .none) -> Bool {
-        guard let (i, offset) = locate(time), offset >= frame, items[i].duration - offset >= frame else { return false }
+        guard let (i, at) = locate(time) else { return false }
         let whole = items[i]
+        let k = Int((at * fps).rounded())
+        guard k >= 1, k <= frames(of: whole) - 1 else { return false }
+        let offset = seconds(k)
         // The first half keeps the item's id; the second is a new item.
         var second = whole
         second.id = Self.newID()

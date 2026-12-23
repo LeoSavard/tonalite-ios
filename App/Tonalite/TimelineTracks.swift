@@ -479,7 +479,7 @@ struct TimelineTracks: View {
 
     private func itemBlock(_ i: Int, _ it: Project.Item, x: CGFloat) -> some View {
         let target = Target.item(i)
-        let w = max(CGFloat(it.duration) * pps, 6)
+        let w = max(CGFloat(model.project.shown(it)) * pps, 6)
         let clip = it.kind == .video ? library.clip(it.key) : nil
         let picture = it.kind == .picture ? library.pictures[it.key] : nil
         let edited = it.kind == .video && !library.edit(it.key).isEmpty

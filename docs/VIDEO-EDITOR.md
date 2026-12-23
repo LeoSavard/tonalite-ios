@@ -351,6 +351,19 @@ timeline, on the viewer and in the export alike (`Encoding.sdrAsOnSDR`, saved as
 - **History**: "Clip 2 at 2×", "Fades". **Your server**: Export there waits for its capabilities' `video.speed` and
   `video.fades`.
 
+## Whole frames (2026-12-23)
+
+The storyline is laid in whole frames, as the server's export has it (its docs/VIDEO.md, "Whole frames"; S-46,
+P-49): an item takes its length at the timeline's rate to the nearest frame, one at least (`Project.frames(of:)`,
+the server's `frames_of`, the web's `framesOf`), and starts on the frame the items before it end at (`starts`,
+`duration`, `locate`). Before, the phone added up seconds: a sound separated or synced late in a long storyline was
+some frames off in the server's export of the same timeline. A length that ends half way through a frame takes the
+frame before (`Project.frameHair`), and **a cut is on the whole frame nearest the playhead** (`split`), so a clip cut
+in two keeps its frames and nothing after it moves (the timeline fuzz found one that lost a frame). `Item.duration`
+is still the cut's own seconds; `Project.shown` is its length on the storyline, which the tracks draw and the
+composition lays (`StorylineComposition`, one line, not compiled here). `WholeFramesTests` is the web's test, with
+the same answers.
+
 ## Sync audio (the owner, 2026-12-23)
 
 The owner: "Selecting a video and an audio and pressing a sync button runs the two files through a series of checks to

@@ -864,7 +864,7 @@ final class VideoModel {
         switch s {
         case .item(let i):
             guard project.items.indices.contains(i) else { return nil }
-            return (project.starts[i], project.starts[i] + project.items[i].duration)
+            return (project.starts[i], project.starts[i] + project.shown(project.items[i]))
         case .overlay(let k):
             guard let o = project.overlays[safe: k] else { return nil }
             return (o.atS, o.endS)

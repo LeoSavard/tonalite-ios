@@ -169,11 +169,13 @@ public enum TimelineInvariants {
 
         // The timeline's length, its clips' starts, and the clip found at a moment.
         guard all.allSatisfy({ $0.inS.isFinite && $0.outS.isFinite && $0.speed.isFinite && ($0.at ?? 0).isFinite }) else { return out }
-        var end = 0.0, starts: [Double] = []
+        var frames = 0.0, starts: [Double] = []
         for it in p.items {
-            starts.append(end)
-            end += (it.outS - it.inS) / it.speed
+            starts.append(frames / p.fps)
+            // Each its whole frames, one at least (`Project.frames(of:)`).
+            frames += max(1, ((it.outS - it.inS) / it.speed * p.fps - Project.frameHair).rounded())
         }
+        let end = frames / p.fps
         if abs(p.duration - end) > e { broke("length", "the storyline is \(p.duration) s, its clips \(end) s") }
         let latest = max(end, p.sounds.map { $0.atS + ($0.outS - $0.inS) / $0.speed }.max() ?? 0,
                          p.overlays.map { $0.atS + ($0.outS - $0.inS) / $0.speed }.max() ?? 0)
@@ -185,13 +187,16 @@ public enum TimelineInvariants {
             if p.locate(1) != nil { broke("length", "a clip is found on an empty storyline") }
         } else {
             for (i, it) in p.items.enumerated() where it.duration > 4 * e {
-                let found = p.locate(starts[i] + it.duration / 2)
-                if found?.index != i || abs((found?.offset ?? -1) - it.duration / 2) > e {
+                let half = min(p.shown(it), it.duration) / 2
+                let found = p.locate(starts[i] + half)
+                if found?.index != i || abs((found?.offset ?? -1) - half) > e {
                     broke("length", "the middle of clip \(i) is found in clip \(String(describing: found))")
                 }
             }
             if let first = p.locate(-1), first.index != 0 || first.offset != 0 { broke("length", "before the start is \(first)") }
-            if let last = p.locate(end + 10), last.index != p.items.count - 1 || abs(last.offset - p.items[last.index].duration) > e {
+            // Past the end: the last clip, as far in as the timeline shows of it (its whole frames, or its cut where shorter).
+            if let last = p.locate(end + 10),
+               last.index != p.items.count - 1 || abs(last.offset - min(p.shown(p.items[last.index]), p.items[last.index].duration)) > e {
                 broke("length", "past the end is \(last)")
             }
         }
