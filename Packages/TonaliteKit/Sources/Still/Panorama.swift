@@ -192,4 +192,14 @@ public struct Panorama: Codable, Equatable, Sendable {
         }
         return out
     }
+
+    /// What a merge of the package decided, written in its folder once it is merged (Stitch's `Merge.Decided`;
+    /// docs/PANORAMA.md, "The same merge on the server"): with it a server draws the picture the phone made.
+    public static let decidedName = "merge.json"
+
+    /// Every file of the package as it is in `folder`: `files`, and what its merge decided once it was merged.
+    public func files(in folder: URL) -> [String] {
+        let decided = FileManager.default.fileExists(atPath: folder.appendingPathComponent(Self.decidedName).path)
+        return files + (decided ? [Self.decidedName] : [])
+    }
 }

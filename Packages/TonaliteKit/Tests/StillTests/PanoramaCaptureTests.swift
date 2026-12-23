@@ -159,6 +159,10 @@ private func phone(yaw: Double, pitch: Double = 0) -> Rotation {
     let back = try Panorama.read(dir)
     #expect(back == p && back.version == 2)
     #expect(back.files == ["panorama.json", "motion.csv", "001-main.dng", "001-main-b01.dng", "001-main-b02.dng", "001-main-b03.dng"])
+    // Once merged, what the merge decided is in the folder and goes with the package.
+    #expect(back.files(in: dir) == back.files)
+    try Data("{}".utf8).write(to: dir.appendingPathComponent(Panorama.decidedName))
+    #expect(back.files(in: dir) == back.files + ["merge.json"])
     // A version 1 file: none of what version 2 added.
     let old = #"{"version":1,"taken":"2026-12-13T12:00:00Z","lens":"main","exposureHeld":false,"notes":[],"frames":[{"file":"001-main.dng","width":64,"height":48,"time":1,"rotation":{"m":[1,0,0,0,1,0,0,0,1]},"yaw":0,"pitch":0}]}"#
     try Data(old.utf8).write(to: dir.appendingPathComponent(Panorama.fileName))

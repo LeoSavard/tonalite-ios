@@ -197,8 +197,17 @@ public struct Seams: Sendable {
             progress(0.1 + 0.8 * Double(step + 1) / Double(order.count))
         }
 
-        // Softened: each cell's share of each frame, the mean over the cells `blend` around it of those whose frame
-        // covers this cell (a frame never given where it does not see).
+        let (softFrames, softShares) = soften(labels, looks: looks, gw: gw, gh: gh, blend: blend)
+        progress(1)
+        var out = Seams(cell: cell, width: gw, height: gh, labels: labels, softFrames: softFrames, softShares: softShares)
+        out.notes = String(format: "seams cut on a grid of %d × %d (%d px a cell), %d cells seen twice or more, cost %.1f",
+                           gw, gh, cell, shared, Double(cost) / 1000)
+        return out
+    }
+
+    /// Softened: each cell's share of each frame, the mean over the cells `blend` around it of those whose frame
+    /// covers this cell (a frame never given where it does not see).
+    private static func soften(_ labels: [Int16], looks: [Look], gw: Int, gh: Int, blend: Int) -> ([Int16], [Float]) {
         var softFrames = [Int16](repeating: -1, count: gw * gh * kept)
         var softShares = [Float](repeating: 0, count: gw * gh * kept)
         softFrames.withUnsafeMutableBufferPointer { sf in
@@ -216,7 +225,9 @@ public struct Seams: Sendable {
                                 counts[l, default: 0] += 1
                             }
                         }
-                        let top = counts.sorted { $0.value > $1.value }.prefix(kept)
+                        // Of frames with as many cells, the first: a dictionary's own order changes from one run to
+                        // the next, and with it which of five frames about a cell were the four kept.
+                        let top = counts.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }.prefix(kept)
                         let sum = top.reduce(Float(0)) { $0 + $1.value }
                         for (k, e) in top.enumerated() {
                             sf[(y * gw + x) * kept + k] = e.key
@@ -226,11 +237,50 @@ public struct Seams: Sendable {
                 }
             }
         }
-        progress(1)
-        var out = Seams(cell: cell, width: gw, height: gh, labels: labels, softFrames: softFrames, softShares: softShares)
-        out.notes = String(format: "seams cut on a grid of %d × %d (%d px a cell), %d cells seen twice or more, cost %.1f",
-                           gw, gh, cell, shared, Double(cost) / 1000)
+        return (softFrames, softShares)
+    }
+
+    /// Seams already cut, here or elsewhere (`Merge.Decided`): `labels` is the frame each cell of the grid was
+    /// given, and the softening is made again from them. nil when they are not a grid of that size for these frames.
+    public static func decided(_ frames: [Frame], plan: Plan, photometric: Photometric, cell: Int, width gw: Int, height gh: Int,
+                               labels: [Int16], blend: Int = 1) -> Seams? {
+        guard cell > 0, gw == (plan.width + cell - 1) / cell, gh == (plan.height + cell - 1) / cell, labels.count == gw * gh,
+              labels.allSatisfy({ $0 >= -1 && $0 < frames.count }) else { return nil }
+        var looks = [Look](repeating: Look(), count: frames.count)
+        looks.withUnsafeMutableBufferPointer { out in
+            Parallel.each(frames.count) { i in
+                out[i] = Self.look(frames[i], i, plan: plan, cell: cell, gw: gw, gh: gh, photometric: photometric)
+            }
+        }
+        let (softFrames, softShares) = soften(labels, looks: looks, gw: gw, gh: gh, blend: blend)
+        return Seams(cell: cell, width: gw, height: gh, labels: labels, softFrames: softFrames, softShares: softShares)
+    }
+
+    /// The labels as runs, row after row: a frame (-1 none), then how many cells in a row it has, and so on. A cut's
+    /// regions are few and large, and this is how what was decided is written (`Merge.Solution.Cut.runs`).
+    public var runs: [Int] {
+        var out: [Int] = []
+        var i = 0
+        while i < labels.count {
+            var j = i + 1
+            while j < labels.count, labels[j] == labels[i] { j += 1 }
+            out.append(Int(labels[i])); out.append(j - i)
+            i = j
+        }
         return out
+    }
+
+    /// The labels of `runs`; nil when they are not `count` cells' worth.
+    public static func labels(runs: [Int], count: Int) -> [Int16]? {
+        guard runs.count % 2 == 0 else { return nil }
+        var out: [Int16] = []
+        out.reserveCapacity(count)
+        for k in stride(from: 0, to: runs.count, by: 2) {
+            let (label, n) = (runs[k], runs[k + 1])
+            guard label >= -1, label <= Int(Int16.max), n > 0, out.count + n <= count else { return nil }
+            out.append(contentsOf: repeatElement(Int16(label), count: n))
+        }
+        return out.count == count ? out : nil
     }
 
     /// Frame `i` on the grid: for each cell its outline covers, the log of its luminance (corrected by its exposure,

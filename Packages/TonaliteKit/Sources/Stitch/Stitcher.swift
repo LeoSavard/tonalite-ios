@@ -104,6 +104,9 @@ public enum Stitcher {
         public var baselineExposure: Float
         /// The share of the picture no frame saw (black).
         public var empty: Double
+        /// What the frames' values were divided by to fit under the file's white: the brightest a corrected frame
+        /// could be, and a little more. 1 for a merge that says nothing of it.
+        public var headroom: Float = 1
 
         public init(width: Int, height: Int, projection: Projection, baselineExposure: Float, empty: Double) {
             (self.width, self.height, self.projection) = (width, height, projection)
@@ -113,10 +116,12 @@ public enum Stitcher {
 
     /// Renders `frames` through `plan` into a linear DNG at `url`. `baselineExposure` is the reference frame's; the
     /// result's is that plus the stops its brightest possible value needs. `progress` gets the share of rows done.
+    /// `headroom`: what a merge already decided to divide the frames' values by (`Merge.Decided`); nil, found here.
     @discardableResult
     public static func render(_ frames: [Frame], plan: Plan, photometric: Photometric, baselineExposure: Float, to url: URL,
                               make: String? = "Apple", model: String = "iPhone", dateTime: String? = nil, notes: String? = nil,
-                              seams: Seams? = nil, progress: (Double) -> Void = { _ in }) throws -> Result {
+                              seams: Seams? = nil, headroom decided: Float? = nil,
+                              progress: (Double) -> Void = { _ in }) throws -> Result {
         // The brightest a corrected frame can be: its brightest pixel (the sensor's white, or a decoded photo's
         // highlights) over its smallest correction.
         var brightest: Float = 0.05
@@ -126,7 +131,7 @@ public enum Stitcher {
                 brightest = max(brightest, peak / photometric.factor(i, v, x: x, y: y))
             }
         }
-        let headroom = brightest * 1.02
+        let headroom = decided ?? brightest * 1.02
         let writer = try LinearDNGWriter(url: url, width: plan.width, height: plan.height,
                                          baselineExposure: baselineExposure + log2(headroom), orientation: plan.orientation,
                                          make: make, model: model, dateTime: dateTime, notes: notes)
@@ -228,8 +233,10 @@ public enum Stitcher {
             if let seams { try seams.shares { try draw(eyes, $0) } } else { try draw(eyes, nil) }
         }
         try writer.finish()
-        return Result(width: plan.width, height: plan.height, projection: plan.projection,
-                      baselineExposure: baselineExposure + log2(headroom),
-                      empty: Double(emptyCount) / Double(plan.width * plan.height))
+        var result = Result(width: plan.width, height: plan.height, projection: plan.projection,
+                            baselineExposure: baselineExposure + log2(headroom),
+                            empty: Double(emptyCount) / Double(plan.width * plan.height))
+        result.headroom = headroom
+        return result
     }
 }

@@ -280,8 +280,9 @@ public enum Align {
         var placed: [Int] = [first]
         var left = Set(frames.indices).subtracting([first])
         while !left.isEmpty {
-            // The frame that overlaps the placed ones most.
-            guard let next = left.max(by: { a, b in
+            // The frame that overlaps the placed ones most; of two that overlap them alike (frames in the dark, which
+            // see nothing of each other), the first: a set's own order changes from one run to the next.
+            guard let next = left.sorted().max(by: { a, b in
                 placed.reduce(0) { $0 + overlaps[a][$1] + overlaps[$1][a] } < placed.reduce(0) { $0 + overlaps[b][$1] + overlaps[$1][b] }
             }) else { break }
             left.remove(next)
