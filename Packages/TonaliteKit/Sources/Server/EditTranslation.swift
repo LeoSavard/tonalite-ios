@@ -547,9 +547,13 @@ public struct ServerEdit: Codable, Equatable, Sendable {
                 return MixerBand(hue: b?["hue"]?.number ?? 0, saturation: b?["saturation"]?.number ?? 0, luminance: b?["luminance"]?.number ?? 0)
             }
             // An edit whose mixer moves without `scene` keeps its bands after the tones; one that moves nothing yet
-            // goes on the scene's light when first moved, as the web's editor does.
+            // goes on the scene's light when first moved, as the web's editor does. A mask layer's bands follow the
+            // global flag on the web (`mask_add` adds them to `local.mixer`, read where `Mixer::scene` says), so an
+            // edit whose layers move bands without `scene` keeps them after the tones too: the whole-develop vectors
+            // showed the phone putting them on the scene's light (2026-12-22).
             r.mixerScene = mixer["scene"]?.bool == true || r.mixer.isZero
         }
+        if t["mixer"]?["scene"]?.bool != true, r.masks.contains(where: { !$0.mixer.isZero }) { r.mixerScene = false }
         if let p = t["primaries"], !p.isNull {
             let read = Primaries(
                 redHue: p["redHue"]?.number ?? 0, redSaturation: p["redSaturation"]?.number ?? 0,

@@ -99,7 +99,8 @@ let package = Package(
         .testTarget(name: "ColorScienceTests", dependencies: ["ColorScience"]),
         .testTarget(name: "EvidenceTests", dependencies: ["Evidence"]),
         // The fixtures are Tonalité's own (tonality-editor, crates/color/testdata): the synthetic stocks, as they are.
-        .testTarget(name: "DevelopTests", dependencies: ["Develop", "ColorScience"], resources: [.copy("Fixtures")]),
+        // Server: the whole-develop reference test reads the server's edits through the phone's translation.
+        .testTarget(name: "DevelopTests", dependencies: ["Develop", "ColorScience", "Server"], resources: [.copy("Fixtures")]),
         .testTarget(name: "MasksTests", dependencies: ["Masks", "Develop", "ColorScience"]),
         .testTarget(name: "HistoryTests", dependencies: ["History", "Develop", "ColorScience", "Cut"]),
         .testTarget(name: "MatchTests", dependencies: ["Match", "Develop", "ColorScience"]),
