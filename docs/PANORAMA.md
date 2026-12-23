@@ -647,6 +647,76 @@ merge decided laid out to be read, `--pictures <directory>` each frame as it was
 command merges in place of its own (`--pictures` there), so that the two can be compared from the same pictures on.
 A folder that must stay as it is is copied first.
 
+## Sent to your server, and three ways
+
+The owner, 2026-12-23: "I want the best quality possible, so if the phone is limited to what was done tonight, that's
+fine, if the server can do better, then by all means it should", and "Offer a choice to the user after they received
+their render from the server to either have the same, but higher resolution, or the server's better render, at the
+cost of compute that not everyone can afford."
+
+**Where.** From your server → Panoramas (`ServerPanoramas.swift`, the web editor's "Panoramas here" and its Send
+page's sending; `Server/Panoramas.swift` in the engine), shown where the paired server says it merges panoramas
+(`panoramas.merge` in its capabilities). Two lists: the panoramas in this phone's Shots that are not whole on the
+server yet, and those the server holds, newest first, six shown.
+
+**Sending.** Send to your server sends the package whole (`ServerClient.sendPanorama`): the files
+`Panorama.files(in:)` lists (the record, the frames, the motion, what the merge decided), planned with the server
+(`POST /api/device/push/plan`, each file as `Shots/<package>/<name>` with its size, time and day, `panoramaMerge:
+arrival`), then each in pieces of the plan's size from where the server has it (`push/uploads`, `Upload-Offset`).
+What is there already is not sent again, so Pause and a lost connection cost nothing: sending again carries on. A
+plan the server no longer has (it restarted, or a day passed) is made again, twice at most. **The record goes
+last** (`sendingOrder`): the server takes a package for whole, and merges it, once every file `panorama.json` names
+is there, and `merge.json` is not one of them; sent after the record it would arrive at a merge already decided
+without it.
+
+**The first merge is this phone's picture.** With `merge.json` the server searches nothing and draws what this
+phone decided ("The same merge on the server", above), within its own limits; without it (a package not merged
+here yet) it decides by the same method. The picture is filed as a photo of the server's library
+(`merged_<package>.dng`), and Open opens it as any photo there.
+
+**Then two more can be asked for**, each another photo beside the first (`_larger`, `_server`), never in its place:
+
+| Way | What it is | What it costs |
+|---|---|---|
+| As this phone merges it (`phone`) | the first merge | the least: a few gigabytes |
+| The same picture, larger (`larger`) | the same decisions (rotations, lens, seams, tones) drawn from the frames at their own size. This phone writes 150 million pixels at most (`maxPixels`) and draws smaller when the frames hold more; the server draws up to its editor's limit, 16,384 pixels on the long side. Offered only where this phone merged the package and the picture can be larger | about as much as the first |
+| Your server's own merge (`server`) | the frames matched again by the server's own solve (its `pano`), blended across the seams in bands, cut to a rectangle: another picture, not this one made finer | two to four times the memory and the time |
+
+Before a way is asked for, its line says what it would be (the size, how many times this phone's) and the memory it
+takes, with what the server has free for its own merge; where that may not be enough, a caution, and the server
+itself refuses with a sentence before it starts, so nothing is lost by asking. A way under way shows its stage and
+can be stopped; one that failed says why and can be tried again. The words are the web's (`PanoramaWords`), with
+"this phone" and "your server" where the web says "your phone" and "this server".
+
+Measured on the server (tonality-editor `panorama-agree`, an NVIDIA card, 2026-12-23), on three of the captures of
+"The same merge on the server":
+
+| Frames | As the phone merges it | Larger | The server's own |
+|---|---|---|---|
+| 10 | 12,828 × 8,260, 5 s, 2.3 GB | none: already at the frames' size | 12,248 × 7,208, 12 s, 6.4 GB |
+| 17 | 13,846 × 10,832, 7 s, 3.4 GB | 15,987 × 12,507 (1.15 times), 8 s, 4.0 GB | 12,200 × 11,072, 19 s, 11.2 GB |
+| 44 | 15,354 × 9,770, 14 s, 5.5 GB | 16,384 × 10,425 (1.07 times), 14 s, 5.8 GB | 16,384 × 10,296, 48 s, 13.3 GB |
+
+**What limits "larger".** Not the merge: the 44 frames at their own size are 25,633 × 16,310, and the server's
+editor reads a picture longer than 16,384 pixels averaged down by a whole factor, so a larger file would be shown
+smaller than this one. Lifting it is the editor drawing in tiles, on the server's side (its docs/HANDOFF.md).
+
+**The server's own merge is not this one made better.** Its seams follow the nearest frame and are blended across;
+this merge cuts around what moved ("Seams"). On the 17-frame capture, where something moved between frames, the
+server's own left a piece of it apart and this merge kept it whole. What its blend across the seams gains where
+nothing moves has not been judged by eye. Which to keep is the owner's call, picture by picture, and each is there
+to compare: the reason they are a choice and not a replacement. Whether the server's own merge should cut around
+movement too is the owner's to say (docs/PEER.md, P-47).
+
+**Checked, and not (2026-12-23).** On Linux: `PanoramasTests` reads the server's own examples
+(`contract/server/panorama.json`, `panorama-ways.json`, `capabilities-panoramas.json`, `push-plan-panorama.json`),
+holds what the phone sends to `contract/phone/push-plan-panorama.json` and `panorama-merge-way.json`, and sends a
+package to a stand-in that keeps the server's rules (pieces at an offset, a file there already, a plan lost midway,
+a file refused, the record last, a way asked for and stopped, no larger picture of a package not merged here). The server's side ran end to end with two real packages through its
+Send page. **Not run:** the screen (`ServerPanoramas.swift` and its row in `ServerPhotos.swift` were written without
+a Mac: not compiled), this phone against a real server, and a send over a phone's connection going to sleep
+(the sends are plain requests while the screen is open, not a background session).
+
 ## From photos taken before
 
 The owner's request (2026-12-13): "Can you make a panorama tool for images that have been shot beforehand?"
