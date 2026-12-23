@@ -34,25 +34,40 @@ public struct NoiseModel: Sendable, Equatable, Codable {
 
     public func sigma(_ level: Double) -> Double { (gain * max(level, 0) + read).squareRoot() }
 
-    /// The generalized Anscombe transform: unit-variance noise at every level.
-    public func forward(_ y: Double) -> Double {
+    /// The gain the transform is given, and its variance at no light, ⅜·gain² + read.
+    var base: (gain: Double, zero: Double) {
         let a = max(gain, 1e-12)
-        return 2 * max(y / a + 0.375 + read / (a * a), 0).squareRoot()
+        return (a, 0.375 * a * a + max(read, 0))
     }
 
-    /// Mäkitalo and Foi's closed-form approximation of the exact unbiased inverse, for a denoised `forward`. Below
-    /// D = 1 the expansion's negative powers run away and the algebraic inverse takes over; both stop at no light.
-    public func inverse(_ d: Double) -> Double {
-        let a = max(gain, 1e-12)
-        let s2 = read / (a * a)
-        let x: Double
-        if d >= 1 {
+    /// The generalized Anscombe transform, less its value at no light: unit-variance noise at every level. Its own
+    /// form, 2·√(y/a + ⅜ + b/a²), adds b/a² to every level, which for noise that hardly grows with the light (a near
+    /// 0, b not) leaves a 32-bit float nothing for the picture: Detail.metal's came back black. This is the same
+    /// transform moved by a constant, (2/a)·(√(a·y + z) − √z) with z = ⅜·a² + b, written so that it holds there,
+    /// where it is y / √b (tonality-editor's `noise::forward`, its S-50).
+    public func forward(_ y: Double) -> Double {
+        let (a, zero) = base
+        // Under no light by more than the noise's own floor: where the papers' form ends.
+        let under = a * y + zero
+        if under <= 0 { return -2 * zero.squareRoot() / a }
+        return 2 * y / (under.squareRoot() + zero.squareRoot())
+    }
+
+    /// Mäkitalo and Foi's closed-form approximation of the exact unbiased inverse, for a denoised `forward`. With
+    /// D = t + 2·√z / a, the transform as they write it, their a·(¼D² + ¼√(3/2)/D − 11/8/D² + ⅝√(3/2)/D³ − ⅛ − b/a²)
+    /// is t·(¼·a·t + √z) + a·(¼ + …), its large terms cancelled on paper. Below D = 1 the expansion's negative
+    /// powers run away and the algebraic inverse takes over; both stop at no light.
+    public func inverse(_ t: Double) -> Double {
+        let (a, zero) = base
+        let sz = zero.squareRoot()
+        var y = t * (0.25 * a * t + sz)
+        let ad = a * t + 2 * sz
+        if ad >= a {
+            let q = a / ad
             let r = 1.2247449  // √(3/2)
-            x = 0.25 * d * d + 0.25 * r / d - 1.375 / (d * d) + 0.625 * r / (d * d * d) - 0.125 - s2
-        } else {
-            x = 0.25 * d * d - 0.375 - s2
+            y += a * (0.25 + q * (0.25 * r + q * (-1.375 + q * 0.625 * r)))
         }
-        return a * max(x, 0)
+        return max(y, 0)
     }
 }
 
@@ -256,9 +271,10 @@ public enum DetailFilter {
         let lum = max((c.x + c.y + c.z) / 3, 0)
         switch stab {
         case .model(let m, _):
-            let a = max(m.gain, 1e-12)
-            let s = max(lum / a + 0.375 + m.read / (a * a), 0).squareRoot()
-            return SIMD3(2 * s, (c.x - c.y) / (a * s), (c.z - c.y) / (a * s))
+            let (a, zero) = m.base
+            // The noise's standard deviation at this level, as the transform has it.
+            let root = (a * lum + zero).squareRoot()
+            return SIMD3(2 * lum / (root + zero.squareRoot()), (c.x - c.y) / root, (c.z - c.y) / root)
         case .fixed:
             let s = (lum + stabEps).squareRoot()
             return SIMD3(2 * s, (c.x - c.y) / s, (c.z - c.y) / s)
@@ -271,8 +287,10 @@ public enum DetailFilter {
         var lum = s * s - stabEps
         var scale = s
         if case .model(let m, _) = stab {
+            let (a, zero) = m.base
             lum = m.inverse(o.x)
-            scale = max(m.gain, 1e-12) * s
+            // `toOpponent`'s root for the denoised value.
+            scale = max(0.5 * a * o.x + zero.squareRoot(), 0)
         }
         let c1 = o.y * scale, c2 = o.z * scale
         let g = lum - (c1 + c2) / 3
