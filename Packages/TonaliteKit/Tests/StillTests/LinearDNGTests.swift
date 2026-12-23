@@ -66,6 +66,79 @@ private func writeLinear(_ url: URL, w: Int, h: Int, previewEdge: Int = 32) thro
     #expect(try LinearDNGWriter.pixel(url, x: 299, y: 39)[1] == 0 && abs(try LinearDNGWriter.pixel(url, x: 0, y: 0)[1] - 0.2) < 0.0002)
 }
 
+/// A linear DNG of `w` × `h` with a place for its crop, stored turned as `orientation` says, finished with `crop`.
+private func writeCropped(w: Int, h: Int, orientation: UInt16 = 1, crop: (x0: Int, y0: Int, x1: Int, y1: Int)?) throws -> URL {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent("c-\(UUID().uuidString).dng")
+    let writer = try LinearDNGWriter(url: url, width: w, height: h, baselineExposure: 0, orientation: orientation,
+                                     previewEdge: 32, userCrop: true)
+    let rows = [Float](repeating: 0.2, count: w * 3 * h)
+    try rows.withUnsafeBufferPointer { try writer.append($0, rows: h) }
+    try writer.finish(userCrop: crop)
+    return url
+}
+
+@Test func aLinearDNGSaysWhereItsPictureIsWholeAsACropToStartWith() throws {
+    // DNG's DefaultUserCrop: top, left, bottom, right, each the picture's own pixels over its size.
+    let url = try writeCropped(w: 300, h: 40, crop: (30, 4, 270, 38))
+    let r = try TIFF.Reader(Data(contentsOf: url))
+    let e = try #require(try r.directory(r.first)[51125])
+    #expect(e.kind == 5 && e.count == 4)
+    #expect((0..<8).map { r.u32(e.at + 4 * $0) } == [4, 40, 30, 300, 38, 40, 270, 300], "exact, not rounded to six decimals")
+    #expect(LinearDNGWriter.userCrop(url) == UserCrop(left: 0.1, top: 0.1, right: 0.9, bottom: 0.95, width: 300, height: 40))
+    // The picture and its preview are where they were: the crop is said, nothing is cut.
+    let (first, last) = (try LinearDNGWriter.pixel(url, x: 0, y: 0), try LinearDNGWriter.pixel(url, x: 299, y: 39))
+    #expect(abs(first[0] - 0.2) < 0.0002 && abs(last[2] - 0.2) < 0.0002)
+
+    // All of the picture, a crop outside it, or a file with no place for one: none.
+    #expect(LinearDNGWriter.userCrop(try writeCropped(w: 300, h: 40, crop: nil)) == nil)
+    #expect(LinearDNGWriter.userCrop(try writeCropped(w: 300, h: 40, crop: (0, 0, 300, 40))) == nil)
+    #expect(LinearDNGWriter.userCrop(try writeCropped(w: 300, h: 40, crop: (10, 0, 301, 40))) == nil)
+    #expect(LinearDNGWriter.userCrop(try writeCropped(w: 300, h: 40, crop: (10, 30, 20, 30))) == nil)
+    let plain = FileManager.default.temporaryDirectory.appendingPathComponent("l-\(UUID().uuidString).dng")
+    try writeLinear(plain, w: 300, h: 40)
+    #expect(try TIFF.Reader(Data(contentsOf: plain)).directory(8)[51125] == nil && LinearDNGWriter.userCrop(plain) == nil)
+}
+
+@Test func theCropToStartWithIsTurnedAsThePictureIs() throws {
+    // Stored 300 × 40 with a crop off its left and top; shown upright, the crop is where those pixels are then.
+    let stored = (x0: 30, y0: 4, x1: 300, y1: 40)
+    func crop(_ orientation: UInt16) throws -> UserCrop {
+        try #require(LinearDNGWriter.userCrop(try writeCropped(w: 300, h: 40, orientation: orientation, crop: stored)))
+    }
+    func near(_ a: UserCrop, _ l: Double, _ t: Double, _ r: Double, _ b: Double, _ w: Int, _ h: Int) -> Bool {
+        abs(a.left - l) < 1e-12 && abs(a.top - t) < 1e-12 && abs(a.right - r) < 1e-12 && abs(a.bottom - b) < 1e-12
+            && a.width == w && a.height == h
+    }
+    let turned = try (1...8).map { try crop(UInt16($0)) }
+    #expect(near(turned[0], 0.1, 0.1, 1, 1, 300, 40))
+    #expect(near(turned[2], 0, 0, 0.9, 0.9, 300, 40), "half a turn: off its right and bottom")
+    // A quarter turn clockwise to stand upright (6): the stored left is the top, the stored top the right.
+    #expect(near(turned[5], 0, 0.1, 0.9, 1, 40, 300))
+    // A quarter turn the other way (8): the stored left is the bottom, the stored top the left.
+    #expect(near(turned[7], 0.1, 0, 1, 0.9, 40, 300))
+    #expect(near(turned[1], 0, 0.1, 0.9, 1, 300, 40) && near(turned[3], 0.1, 0, 1, 0.9, 300, 40), "mirrored")
+    #expect(near(turned[4], 0.1, 0.1, 1, 1, 40, 300) && near(turned[6], 0, 0, 0.9, 0.9, 40, 300), "mirrored and turned")
+}
+
+@Test func anyFilesFirstBytesMayBeAskedForACrop() {
+    // Not a TIFF, a TIFF cut short, a directory that points past the end, a big-endian DNG: no crop or the crop,
+    // never a crash.
+    #expect(LinearDNGWriter.userCrop(head: []) == nil && LinearDNGWriter.userCrop(head: Array("not a tiff at all".utf8)) == nil)
+    #expect(LinearDNGWriter.userCrop(head: [0x49, 0x49, 42, 0, 8, 0, 0, 0]) == nil)
+    #expect(LinearDNGWriter.userCrop(head: [0x49, 0x49, 42, 0, 0xFF, 0xFF, 0xFF, 0x7F]) == nil)
+    #expect(LinearDNGWriter.userCrop(head: [0x49, 0x49, 42, 0, 8, 0, 0, 0, 0xFF, 0xFF, 1, 1]) == nil, "a count of entries past the end")
+    func be16(_ v: Int) -> [UInt8] { [UInt8(v >> 8), UInt8(v & 0xFF)] }
+    func be32(_ v: Int) -> [UInt8] { be16(v >> 16) + be16(v & 0xFFFF) }
+    func entry(_ tag: Int, _ kind: Int, _ count: Int, _ value: [UInt8]) -> [UInt8] { be16(tag) + be16(kind) + be32(count) + value }
+    // Big-endian: 100 × 50, strips, DNGVersion, and a crop of the lower right quarter held after the directory.
+    let entries = [entry(256, 4, 1, be32(100)), entry(257, 4, 1, be32(50)), entry(273, 4, 1, be32(0)),
+                   entry(50706, 1, 4, [1, 4, 0, 0]), entry(51125, 5, 4, be32(8 + 2 + 5 * 12 + 4))]
+    let values = [1, 2, 1, 2, 1, 1, 1, 1].flatMap(be32)
+    let file = [0x4D, 0x4D] + be16(42) + be32(8) + be16(entries.count) + entries.flatMap { $0 } + be32(0) + values
+    #expect(LinearDNGWriter.userCrop(head: file) == UserCrop(left: 0.5, top: 0.5, right: 1, bottom: 1, width: 100, height: 50))
+    #expect(LinearDNGWriter.userCrop(head: Array(file.dropLast(3))) == nil, "its last value cut off")
+}
+
 @Test func halfFloatsThePredictorAndZlibRoundTrip() {
     for f: Float in [0, 1, 0.2, 0.5, 65504, 1e-5, 6.1e-5, 3e-8, 0.333333, 2.71828] {
         let back = FloatTiles.float(FloatTiles.half(f))

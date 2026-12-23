@@ -49,8 +49,8 @@ Published methods implemented from their papers (no code copied):
 - The Digital Negative (DNG) Specification 1.6 — Adobe: which DNGs hold linear data (PhotometricInterpretation,
   Compression) and their BaselineExposure (Packages/TonaliteKit/Sources/Decode/LinearDNG.swift).
 - The DNG files written (Packages/TonaliteKit/Sources/Still: MosaicDNG.swift, LinearDNG.swift, TIFF.swift) follow
-  the published specifications: Adobe, Digital Negative (DNG) Specification 1.7.1; Adobe, TIFF Revision 6.0;
-  ISO 12234-2 (TIFF/EP); CIPA DC-008-2019, Exif 2.32.
+  the published specifications: Adobe, Digital Negative (DNG) Specification 1.7.1 (its DefaultUserCrop says where a
+  merged panorama's picture is whole); Adobe, TIFF Revision 6.0; ISO 12234-2 (TIFF/EP); CIPA DC-008-2019, Exif 2.32.
 - The RAW unpackers (Packages/TonaliteKit/Sources/RawDecode/Unpack) are written from published specifications alone,
   by a session that has read no other decoder's code (docs/CLEAN-ROOM.md): Adobe, TIFF Revision 6.0 and TIFF Technical
   Note 1, "TIFF Trees" (SubIFDs; TIFFReader.swift); ITU-T Recommendation T.81 (09/92) | ISO/IEC 10918-1, the lossless

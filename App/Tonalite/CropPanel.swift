@@ -110,7 +110,7 @@ struct CropPanel: View {
                 // At the end of this row, which has room for it: the row above is full (the owner, 2026-11-19).
                 Button("Reset") { model.resetGeometry() }
                     .chip()
-                    .disabled(model.recipe.geometry == nil)
+                    .disabled(!(model.recipe.geometry?.isResettable ?? false))
                     .accessibilityLabel("Reset crop and straighten")
                     .accessibilityIdentifier("crop.reset")
             }

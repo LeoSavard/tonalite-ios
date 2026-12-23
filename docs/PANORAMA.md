@@ -345,6 +345,33 @@ and `Merge.shot(folder)`.
    stating +0.10). In another DNG reader, which keeps the frames' `BaselineExposure`, the merge and its frames differ
    by the same amount. A merge of photos taken before keeps 0: its photos were decoded as the editor shows them.
 
+   **Where the picture is whole** (the owner, 2026-12-23: a crop that can be undone, on the phone and the server).
+   A panorama's frames rarely fill a rectangle: its rim is black where no frame looked. Nothing is cut from the
+   file. While the picture is drawn, the merge finds the largest rectangle every pixel of which some frame saw
+   (`Stitch/Whole.swift`: a row at a time, the largest rectangle under the heights of the seen columns, the first
+   met of two as large), and the DNG says it as `DefaultUserCrop` (tag 51125: top, left, bottom, right as shares
+   of the picture, written as exact fractions of its pixels), a tag of the DNG specification for the crop a file
+   asks an editor to start with. `Stitcher.Result.whole` has it; nothing where frames saw all of the picture, or
+   none of it.
+
+   The editor opens such a file cropped to it (`EditRecipe.starting`, `App/Tonalite/FileCrop.swift`): the crop is
+   the photo's first version in its history (`PhotoEdit.start`), an edit like any other. The crop tool shows all of
+   the picture with the crop drawn on it, its Reset gives the rest back, and History's Original is the whole
+   picture. A photo opened before, or edited, is left as the person left it. Tonalité's server writes the same tag
+   in its merges and tells the phone of it for a photo it holds (`ServerPhotoMeta.Info.userCrop`), and its editor
+   opens a merge the same way (docs/PEER.md, P-53 and its S-52). For such a photo the crop tool's Reset keeps
+   "all of the picture" said outright in the edit (`Geometry.kept`), where it leaves nothing for any other photo:
+   with nothing said, a server would take the photo for never edited and crop it again.
+
+   Checked on Linux: the rectangle against every rectangle of 400 made-up pictures, and by one checksum that the
+   server's loop keeps the same one; the tag in a merge's own file, read back; a file turned each of the eight
+   ways; the contract's two panoramas (`whole` in `contract/phone/panorama-merge.json`, which the server's merge
+   is held to within 2 pixels and meets exactly). **Not checked**: the app's side has not been compiled
+   (`FileCrop.swift`, `EditorModel`'s `fileCrop`, the crop tool's Reset), and whether Core Image's RAW decode
+   applies the tag itself is not known: the app takes the crop only when the picture decoded is as large as the
+   file says, so nothing is cropped twice, but if Core Image crops, History's Original would be the cropped
+   picture and the rest out of reach on the phone. Thumbnails of a merge never opened show all of it.
+
 Colour and tone are untouched by all of this: the merge is still linear Rec. 2020 from each frame's own matrix, and
 how it looks is the editor's.
 

@@ -267,6 +267,41 @@ struct HistoryTests {
         #expect(look.lensBlur == nil && look.haze == 0)
     }
 
+    @Test("A file that asks for a crop opens cropped: its first version on this phone, unsaved on a server")
+    func startingCrop() {
+        let crop = Crop(left: 0.1, top: 0.05, right: 0.9, bottom: 0.95)
+        // On this phone, opened for the first time: the original stays all of the picture, its child is cropped.
+        var edit = PhotoEdit(history: History(now: t0))
+        edit.start(cropped: crop, session: "s", now: t0)
+        #expect(edit.history.nodes.count == 2 && edit.history.headNode.parent == History.original)
+        #expect(edit.current.geometry?.crop == crop && edit.current.geometry?.isIdentity == false)
+        #expect(edit.history.node(History.original)?.recipe == EditRecipe())
+        // The crop tool's Reset is a version of its own, even at once: opened again, nothing is cropped anew.
+        var reset = edit.current
+        reset.geometry = Geometry.kept(nil, fileAsksForACrop: true)
+        #expect(edit.history.commit(reset, base: edit.history.head, checkpoint: true, session: "s", now: t0 + 5) == .added(forked: false))
+        let was = edit
+        edit.start(cropped: crop, session: "t", now: t0 + 200)
+        #expect(edit == was && edit.current.geometry == Geometry() && edit.history.nodes.count == 3)
+        // Opened before (a version, or a draft): left as it is. No crop asked, or all of the picture: nothing.
+        var edited = PhotoEdit(history: History(current: recipe(exposure: 1), now: t0))
+        edited.start(cropped: crop, session: "s", now: t0)
+        #expect(edited.current == recipe(exposure: 1))
+        var drafted = PhotoEdit(history: History(now: t0), draft: .init(recipe: recipe(exposure: 2), base: History.original, saved: t0))
+        drafted.start(cropped: crop, session: "s", now: t0)
+        #expect(drafted.history.nodes.count == 1 && drafted.current == recipe(exposure: 2))
+        var none = PhotoEdit(history: History(now: t0))
+        none.start(cropped: nil, session: "s", now: t0)
+        none.start(cropped: Crop(), session: "s", now: t0)
+        none.start(cropped: Crop(left: 0.6, top: 0, right: 0.4, bottom: 1), session: "s", now: t0)
+        #expect(none.history.nodes.count == 1)
+        // On a server: shown cropped while its history is at the original, and nothing added to the history.
+        let server = PhotoEdit(history: History(now: t0))
+        #expect(server.opening(cropped: crop).geometry?.crop == crop && server.history.nodes.count == 1)
+        #expect(server.opening(cropped: nil) == EditRecipe())
+        #expect(edited.opening(cropped: crop) == recipe(exposure: 1), "edited there already: as it was left")
+    }
+
     @Test("The store keeps a history and a draft, and opens the draft only on its own version")
     func store() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("tonalite-store-\(UUID().uuidString)")

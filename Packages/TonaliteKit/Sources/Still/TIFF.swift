@@ -54,6 +54,12 @@ enum TIFF {
                   bytes: v.flatMap { le32(UInt32(max(0, min(Double(UInt32.max), ($0 * 1e6).rounded())))) + le32(1_000_000) })
         }
 
+        /// Rationals said as they are, each a number over another: a place in a picture as its own pixels over its
+        /// size, exact where six decimals are not.
+        static func fractions(_ tag: UInt16, _ v: [(UInt32, UInt32)]) -> Entry {
+            Entry(tag: tag, kind: 5, count: UInt32(v.count), bytes: v.flatMap { le32($0.0) + le32($0.1) })
+        }
+
         static func srational(_ tag: UInt16, _ v: [Double]) -> Entry {
             Entry(tag: tag, kind: 10, count: UInt32(v.count),
                   bytes: v.flatMap { le32(UInt32(bitPattern: Int32(max(-2e9, min(2e9, ($0 * 1e6).rounded()))))) + le32(1_000_000) })

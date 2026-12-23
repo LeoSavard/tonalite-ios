@@ -8,7 +8,9 @@
 // From the DNG specification 1.7.1 (PhotometricInterpretation LinearRaw; floating point and Deflate, DNG 1.4) and
 // TIFF 6.0 (tiles): IFD0 is the picture, with the colour tags, a small sRGB preview its SubIFD, EXIF's directory
 // after it; the directories first, then the preview, then the tiles as each band of 256 rows is complete; the tile
-// tables filled in at the end. Plain Swift, tested on Linux.
+// tables filled in at the end. A merge that leaves part of its picture unseen says where the picture is whole
+// (DNG 1.4's DefaultUserCrop: the crop an editor starts with, which a person can undo), known only once the last
+// row is drawn and so filled in at the end too. Plain Swift, tested on Linux.
 
 import Foundation
 
@@ -36,6 +38,8 @@ public final class LinearDNGWriter {
     private var at: Int
     private let offsetsAt: Int
     private let countsAt: Int
+    /// Where DefaultUserCrop's four rationals are, for a file that keeps a place for them.
+    private let userCropAt: Int?
 
     /// Rec. 2020 (D65) → CIE XYZ.
     public static let rec2020ToXYZ: [Float] = [0.6369580, 0.1446169, 0.1688810,
@@ -47,9 +51,11 @@ public final class LinearDNGWriter {
     /// `make`: the camera's maker, nil where the photos merged come from more than one (TIFF's Make is optional).
     /// `subsecond` and `focalLength35` are EXIF's SubsecTimeOriginal and FocalLenIn35mmFilm, for a photo rather
     /// than a merge (a test set's, `docs/PANORAMA.md`); `uniqueCameraModel` DNG's, "Tonalité merge" for a merge.
+    /// `userCrop`: the file keeps a place for DefaultUserCrop, the whole picture until `finish(userCrop:)` says less.
     public init(url: URL, width: Int, height: Int, baselineExposure: Float, orientation: UInt16 = 1,
                 make: String? = "Apple", model: String = "iPhone", dateTime: String? = nil, notes: String? = nil, previewEdge: Int = 512,
-                subsecond: String? = nil, focalLength35: Int? = nil, uniqueCameraModel: String = "Tonalité merge") throws {
+                subsecond: String? = nil, focalLength35: Int? = nil, uniqueCameraModel: String = "Tonalité merge",
+                userCrop: Bool = false) throws {
         guard width > 0, height > 0, width * height * 6 + width * height / 4 < Int(UInt32.max) else {
             throw MosaicDNG.Failure.shape("a picture of \(width) × \(height) is beyond what a TIFF can address")
         }
@@ -102,6 +108,8 @@ public final class LinearDNGWriter {
         if !exif.isEmpty { ifd0.append(.long(34665, [0])) }
         if let make { ifd0.append(.ascii(271, make)) }
         if let notes { ifd0.append(.ascii(270, notes)) }
+        // DefaultUserCrop (DNG 1.4): top, left, bottom, right as shares of the picture; 0, 0, 1, 1 is all of it.
+        if userCrop { ifd0.append(.fractions(Self.userCropTag, [(0, 1), (0, 1), (1, 1), (1, 1)])) }
         let previewIFD: [TIFF.Entry] = [
             .long(254, [1]),
             .long(256, [UInt32(previewWidth)]),
@@ -129,6 +137,7 @@ public final class LinearDNGWriter {
         let d0 = try r.directory(r.first)
         guard let o = d0[324], let c = d0[325] else { throw MosaicDNG.Failure.shape("no tile tables") }
         (offsetsAt, countsAt) = (o.at, c.at)
+        userCropAt = d0[Self.userCropTag]?.at
         at = previewStart + preview.count
         at += at % 2
         FileManager.default.createFile(atPath: url.path, contents: nil)
@@ -216,8 +225,10 @@ public final class LinearDNGWriter {
         bandRows = 0
     }
 
-    /// The rows not given (black), the tile tables and the preview.
-    public func finish() throws {
+    /// The rows not given (black), the tile tables and the preview. `userCrop`: the part of the picture an editor
+    /// starts cropped to, in its pixels as stored (`x1` and `y1` past its last ones), for a file made to say one;
+    /// nil leaves the whole picture.
+    public func finish(userCrop: (x0: Int, y0: Int, x1: Int, y1: Int)? = nil) throws {
         if rowsWritten < height {
             let empty = [Float](repeating: 0, count: width * 3 * 64)
             while rowsWritten < height {
@@ -232,7 +243,119 @@ public final class LinearDNGWriter {
         try handle.write(contentsOf: le(counts))
         try handle.seek(toOffset: UInt64(previewStart))
         try handle.write(contentsOf: Data(preview))
+        if let at = userCropAt, let c = userCrop, c.x0 >= 0, c.y0 >= 0, c.x0 < c.x1, c.y0 < c.y1, c.x1 <= width, c.y1 <= height {
+            let (w, h) = (UInt32(width), UInt32(height))
+            try handle.seek(toOffset: UInt64(at))
+            try handle.write(contentsOf: le([UInt32(c.y0), h, UInt32(c.x0), w, UInt32(c.y1), h, UInt32(c.x1), w]))
+        }
         try handle.close()
+    }
+}
+
+/// The crop a DNG asks an editor to start with, upright: shares of the picture's width and height once it is turned
+/// as its Orientation says, and that picture's size.
+public struct UserCrop: Sendable, Equatable {
+    public var left: Double
+    public var top: Double
+    public var right: Double
+    public var bottom: Double
+    /// The whole picture's size, upright, in pixels.
+    public var width: Int
+    public var height: Int
+
+    public init(left: Double, top: Double, right: Double, bottom: Double, width: Int, height: Int) {
+        (self.left, self.top, self.right, self.bottom) = (left, top, right, bottom)
+        (self.width, self.height) = (width, height)
+    }
+
+    /// A crop said in a picture as stored (DNG's order: top, left, bottom, right), turned as TIFF's `orientation`
+    /// (1 to 8) turns the picture. nil unless it is four shares in order within the picture and less than all of it.
+    public init?(stored v: [Double], width: Int, height: Int, orientation: Int) {
+        guard v.count == 4, v.allSatisfy(\.isFinite), width > 0, height > 0 else { return nil }
+        let (t, l, b, r) = (v[0], v[1], v[2], v[3])
+        guard t >= 0, l >= 0, b <= 1, r <= 1, t < b, l < r, !(t == 0 && l == 0 && b == 1 && r == 1) else { return nil }
+        switch orientation {
+        case 2: (left, top, right, bottom) = (1 - r, t, 1 - l, b)
+        case 3: (left, top, right, bottom) = (1 - r, 1 - b, 1 - l, 1 - t)
+        case 4: (left, top, right, bottom) = (l, 1 - b, r, 1 - t)
+        case 5: (left, top, right, bottom) = (t, l, b, r)
+        case 6: (left, top, right, bottom) = (1 - b, l, 1 - t, r)
+        case 7: (left, top, right, bottom) = (1 - b, 1 - r, 1 - t, 1 - l)
+        case 8: (left, top, right, bottom) = (t, 1 - r, b, 1 - l)
+        default: (left, top, right, bottom) = (l, t, r, b)
+        }
+        (self.width, self.height) = (5...8).contains(orientation) ? (height, width) : (width, height)
+    }
+}
+
+extension LinearDNGWriter {
+    /// DNG's DefaultUserCrop.
+    static let userCropTag: UInt16 = 51125
+
+    /// The crop the DNG at `url` asks an editor to start with (`UserCrop`), read from its picture's directory: IFD 0
+    /// where that holds the picture, as this writer's files and Tonalité's server's do, else the first SubIFD that
+    /// does. nil where the file says none, or all of the picture, or is no DNG. Any file may be asked: every read
+    /// is checked, and only the file's first mebibyte is read, where a DNG keeps its directories.
+    public static func userCrop(_ url: URL) -> UserCrop? {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        guard let head = try? handle.read(upToCount: 1 << 20) else { return nil }
+        return userCrop(head: [UInt8](head))
+    }
+
+    /// The same of a file's first bytes.
+    static func userCrop(head d: [UInt8]) -> UserCrop? {
+        guard d.count >= 8 else { return nil }
+        let le: Bool
+        switch (d[0], d[1]) {
+        case (0x49, 0x49): le = true
+        case (0x4D, 0x4D): le = false
+        default: return nil
+        }
+        func u16(_ at: Int) -> Int? {
+            guard at >= 0, at + 2 <= d.count else { return nil }
+            return le ? Int(d[at]) | Int(d[at + 1]) << 8 : Int(d[at]) << 8 | Int(d[at + 1])
+        }
+        func u32(_ at: Int) -> Int? {
+            guard let a = u16(at), let b = u16(at + 2) else { return nil }
+            return le ? a | b << 16 : a << 16 | b
+        }
+        // A directory's tags of interest: each one's type, count and where its values are.
+        func directory(_ at: Int?) -> [Int: (kind: Int, count: Int, at: Int)]? {
+            guard let at, let n = u16(at) else { return nil }
+            var out: [Int: (Int, Int, Int)] = [:]
+            for i in 0..<n {
+                let e = at + 2 + 12 * i
+                guard let tag = u16(e), let kind = u16(e + 2), let count = u32(e + 4) else { return nil }
+                guard [254, 256, 257, 273, 274, 324, 330, 50706, Int(userCropTag)].contains(tag) else { continue }
+                let size = [1: 1, 3: 2, 4: 4, 5: 8, 13: 4][kind] ?? 0
+                guard size > 0, let place = size * count <= 4 ? e + 8 : u32(e + 8) else { continue }
+                out[tag] = (kind, count, place)
+            }
+            return out
+        }
+        func numbers(_ e: (kind: Int, count: Int, at: Int)?, most: Int = 16) -> [Double] {
+            guard let e, e.count <= most else { return [] }
+            return (0..<e.count).compactMap { i in
+                switch e.kind {
+                case 1: e.at + i < d.count && e.at + i >= 0 ? Double(d[e.at + i]) : nil
+                case 3: u16(e.at + 2 * i).map(Double.init)
+                case 5: u32(e.at + 8 * i).flatMap { a in u32(e.at + 8 * i + 4).flatMap { $0 > 0 ? Double(a) / Double($0) : nil } }
+                default: u32(e.at + 4 * i).map(Double.init)
+                }
+            }
+        }
+        guard u16(2) == 42, let ifd0 = directory(u32(4)), ifd0[50706] != nil else { return nil }
+        var picture = ifd0
+        if (numbers(ifd0[254]).first ?? 0) != 0 || (ifd0[324] == nil && ifd0[273] == nil) {
+            let subs = numbers(ifd0[330]).compactMap { directory(Int($0)) }
+            guard let main = subs.first(where: { (numbers($0[254]).first ?? 0) == 0 }) else { return nil }
+            picture = main
+        }
+        guard let e = picture[Int(userCropTag)] ?? ifd0[Int(userCropTag)], e.kind == 5, e.count == 4,
+              let w = numbers(picture[256]).first, let h = numbers(picture[257]).first else { return nil }
+        let stored = numbers(e)
+        return UserCrop(stored: stored, width: Int(w), height: Int(h), orientation: Int(numbers(ifd0[274]).first ?? 1))
     }
 }
 
