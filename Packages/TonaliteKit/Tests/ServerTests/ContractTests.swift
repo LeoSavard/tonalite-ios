@@ -172,12 +172,12 @@ func theServersPieceLevelsAreRead(_ name: String) throws {
     #expect(capabilities.build?.processVersion.map { Double($0) } == pipeline["process"]?["version"]?.number,
             "process.version: capabilities.json \(capabilities.build?.processVersion ?? 0), pipeline.json \(pipeline["process"]?["version"]?.number ?? .nan)")
     #expect(Capabilities.Build(version: "0.1.0", revision: "abc").processVersionWritten == 12)
-    // The stream carries timelines and photo edits (the server's S-42; TimelineSync.swift hears both).
+    // The stream carries timelines and photo edits (the server's S-43; TimelineSync.swift hears both).
     let kinds = try #require(capabilities.events?.kinds, "the capabilities name no event stream")
     #expect(kinds.contains("timeline") && kinds.contains("edit"), "events.kinds: \(kinds)")
 }
 
-/// The server's `edit` event (its S-42, `contract/server/event-edit.json`), framed as the stream sends it, is read as
+/// The server's `edit` event (its S-43, `contract/server/event-edit.json`), framed as the stream sends it, is read as
 /// the photo's key, head and etag (EditChange; EditorModel's `hearServerEdit`).
 @Test func theServersEditEventIsRead() throws {
     guard let value = try servers("event-edit.json") else { return }

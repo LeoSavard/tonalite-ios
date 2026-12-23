@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
-// A server photo kept in step (EditSync.swift; the server's S-42, docs/PEER.md P-45): what an `edit` event asks of
+// A server photo kept in step (EditSync.swift; the server's S-43, docs/PEER.md P-45): what an `edit` event asks of
 // the open photo, and the saves kept to be sent again with their backoff.
 
 import Develop

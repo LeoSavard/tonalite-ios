@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
-// A server photo's edit kept in step with the server (docs/SYNC.md; the server's S-42, answered by P-45): what the
+// A server photo's edit kept in step with the server (docs/SYNC.md; the server's S-43, answered by P-45): what the
 // phone does with an `edit` event for the photo it has open, and the saves it could not deliver, kept to be sent
 // again. Plain Swift, so the rules test on Linux; the app (EditorModel.swift, EditSaveQueue.swift) does the
 // fetching, saving and persisting around them.

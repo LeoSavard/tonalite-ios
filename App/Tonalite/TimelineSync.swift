@@ -17,7 +17,7 @@
 //   timeline changed: one whose `head` and `updated` are what the link holds is this iPhone's own save, or seen
 //   already; another is fetched, brought in, or deleted here. A `reset` lists everything again. The stream closes in
 //   the background and picks up from the last id heard, again after a second, two, four… up to a minute. The same
-//   stream says a photo's history was written to (`edit`, the server's S-42): that goes to the editor open
+//   stream says a photo's history was written to (`edit`, the server's S-43): that goes to the editor open
 //   (EditorModel's `hearServerEdit`), so the stream is open with the library grant alone, timelines synced or not;
 //   and its `ready` is the moment the saves kept while the server couldn't be reached are sent again (EditSaveQueue).
 // - Items and sounds keep their ids (Cut's `Project.Item.id`), so the server merges item by item; a clash is named
