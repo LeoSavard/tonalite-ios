@@ -788,8 +788,10 @@ a Mac: not compiled), this phone against a real server, and a send over a phone'
 **A test of the screen (2026-12-23, later).** `ServerPanoramasCrawl` opens the page in the simulator against the
 crawl's stand-in server, which now has the panoramas' routes (docs/CRAWL.md, "The stand-in server"): a package sent
 and merged, and each way asked for, stopped, failing and opened. The routes were run on Linux with the phone's own
-client before the test was written into the app; the test itself was written on Linux and has not yet been run on a
-Mac.
+client before the test was written into the app; the test itself was written on Linux, and both of its tests passed
+on the Mac the same day (the iPhone 17 Pro simulator, 59 s and 74 s, from the first run). So the screen has now been
+compiled and walked in the simulator against a stand-in; what the paragraph above lists after it is still not run:
+this phone against a real server, and a send over a phone's connection going to sleep.
 
 ## From photos taken before
 
