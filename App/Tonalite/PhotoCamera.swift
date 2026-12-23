@@ -606,17 +606,19 @@ struct PhotoModeView: View {
     var body: some View {
         VStack(spacing: 12) {
             // One row in every state (the owner, 2026-12-23: "aim for one row only", for a larger picture): close, then
-            // the mode chips as a symbol over its word; where even that does not fit (the largest type), the symbols
-            // alone, VoiceOver reading the words either way. Four word chips needed 445 points of the 370 here.
+            // the mode chips as a symbol over its word; where that does not fit, the lit ones keep their word and the
+            // others show their symbol alone ("focus on the selected mode and show its whole name", the owner,
+            // 2026-12-23); then (the largest type) the symbols alone. VoiceOver reads the words either way. Four word
+            // chips needed 445 points of the 370 here.
             ViewThatFits(in: .horizontal) {
-                topRow(words: true)
-                topRow(words: false)
+                topRow(words: .all)
+                topRow(words: .lit)
+                topRow(words: .none)
             }
             if panoramaOn, panoramaOptions { optionsRow }
             ExposureControls(seconds: $seconds, iso: $iso, series: panoramaOn ? nil : seriesChosen,
                              longestFrame: model.longestFrame, isoRange: model.isoRange)
                 .disabled(model.state == .exposing || model.state == .taking)
-            if panoramaOn { lenses }
             // The picture as wide as the screen: with the top row on one line it is as tall as the width allows, and
             // the screen's margins went to it rather than to space beside it.
             picture.padding(.horizontal, -16)
@@ -705,25 +707,30 @@ struct PhotoModeView: View {
         .accessibilityIdentifier("camera.close")
     }
 
-    /// The top row: close, Panorama, and the chips that go with it.
-    private func topRow(words: Bool) -> some View {
+    /// Which chips of the top row show their word under the symbol: all, the lit ones, or none.
+    enum Words { case all, lit, none }
+
+    /// The top row: close, a panorama's lenses, Panorama, and the chips that go with it.
+    private func topRow(words: Words) -> some View {
         HStack(spacing: 8) {
-            closeButton
-            Spacer(minLength: 0)
+            // Close at the left, the chips at the right: the room between them is close's own, not a spacer's, so
+            // that no spacing goes to a spacer when the row is full.
+            closeButton.frame(maxWidth: .infinity, alignment: .leading)
+            if panoramaOn { lenses }
             panoramaChip(words: words)
             modeChips(words: words)
         }
     }
 
     /// A chip lit is on; a tap again turns it off.
-    private func panoramaChip(words: Bool) -> some View {
+    private func panoramaChip(words: Words) -> some View {
         modeChip("Panorama", symbol: "pano", on: panoramaOn, words: words) { panoramaOn.toggle() }
             .accessibilityIdentifier("photo.panorama")
     }
 
     /// The chips beside Panorama. With it lit, one: Options, which opens the panorama's three under the row, two taps
     /// deep as the exposure row's values are (Final Cut Camera's menus). Else Three cameras and Depth.
-    @ViewBuilder private func modeChips(words: Bool) -> some View {
+    @ViewBuilder private func modeChips(words: Words) -> some View {
         if panoramaOn {
             modeChip("Options", symbol: "slider.horizontal.3", name: "Panorama options", on: panoramaOptions, words: words) {
                 panoramaOptions.toggle()
@@ -742,16 +749,19 @@ struct PhotoModeView: View {
 
     /// A chip of the top row: its symbol over its word, small, in a chip of the others' height (Final Cut Camera's
     /// compact controls); or the symbol alone. Its name is the word, whichever shows.
-    private func modeChip(_ title: String, symbol: String, name: String? = nil, on: Bool, words: Bool,
+    private func modeChip(_ title: String, symbol: String, name: String? = nil, on: Bool, words: Words,
                           action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+        let word = words == .all || words == .lit && on
+        return Button(action: action) {
             VStack(spacing: 1) {
-                Image(systemName: symbol).font(.system(size: words ? 15 : Metrics.icon)).accessibilityHidden(true)
-                if words { Text(title).font(.caption2) }
+                Image(systemName: symbol).font(.system(size: word ? 15 : Metrics.icon)).accessibilityHidden(true)
+                if word { Text(title).font(.caption2) }
             }
-            .padding(.horizontal, words ? 0 : 2)
+            .padding(.horizontal, word ? 0 : 2)
         }
         .buttonStyle(ControlButtonStyle(tone: .panel, pressed: on, chip: true))
+        // At its own width: the row's HStack would otherwise squeeze one chip to give another its share.
+        .fixedSize()
         .accessibilityLabel(name ?? title)
         .accessibilityAddTraits(on ? .isSelected : [])
     }
@@ -791,19 +801,61 @@ struct PhotoModeView: View {
             .disabled(!model.panorama.frames.isEmpty)
     }
 
-    /// The panorama's lens: one of the three, the main one unless another is lit (a tap again goes back to it).
+    /// The panorama's lens, in the top row: each by its factor as Apple's camera writes it (0.5×, 1×, 4×), the lit one
+    /// with its whole name under its factor (the owner, 2026-12-23: "if icons or short labels are confusing, focus on
+    /// the selected mode and show its whole name"), at every text size. One is always lit: the main lens unless another
+    /// is (a tap again on another goes back to it). VoiceOver reads the whole name always.
     private var lenses: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 4) {
             ForEach([CaptureCamera.ultraWide, .main, .telephoto]) { lens in
-                chip(lens == .ultraWide ? "Ultra wide" : lens == .main ? "Main" : "Telephoto", on: panoramaLens == lens.rawValue) {
-                    panoramaLens = panoramaLens == lens.rawValue ? CaptureCamera.main.rawValue : lens.rawValue
+                let on = panoramaLens == lens.rawValue
+                Button {
+                    panoramaLens = on ? CaptureCamera.main.rawValue : lens.rawValue
+                } label: {
+                    VStack(spacing: 1) {
+                        Text(Self.lensFactors[lens] ?? "").font(.system(size: 15, weight: .semibold))
+                        if on { Text(Self.lensName(lens)).font(.caption2) }
+                    }
+                    // Narrower than the other chips, as Apple's camera's lens buttons are: 6 points a side.
+                    .padding(.horizontal, 6)
+                    .fixedSize()
                 }
+                .buttonStyle(ControlButtonStyle(tone: .panel, pressed: on))
+                // At its own width: the row's HStack would otherwise squeeze the lit chip's name.
+                .fixedSize()
                 .accessibilityLabel("The \(lens.label) lens")
+                .accessibilityAddTraits(on ? .isSelected : [])
                 .accessibilityIdentifier("panorama.lens.\(lens.rawValue)")
             }
         }
         .disabled(!model.panorama.isEmpty || model.state == .starting)
     }
+
+    private static func lensName(_ lens: CaptureCamera) -> String {
+        switch lens {
+        case .ultraWide: "Ultra wide"
+        case .main: "Main"
+        case .telephoto: "Telephoto"
+        }
+    }
+
+    /// Each lens's factor against the main lens, as Apple's camera writes it: from this phone's triple camera (its
+    /// switch-over zoom factors, which StillCamera zooms by, times the factor the system shows the ultra wide's as),
+    /// else the iPhone 17 Pro's (13, 24 and 100 mm: 0.5×, 1×, 4×), as in the simulator.
+    private static let lensFactors: [CaptureCamera: String] = {
+        var factors: [CaptureCamera: Double] = [.ultraWide: 0.5, .main: 1, .telephoto: 4]
+        if let triple = AVCaptureDevice.default(.builtInTripleCamera, for: .video, position: .back) {
+            let switches = triple.virtualDeviceSwitchOverVideoZoomFactors.map(\.doubleValue)
+            let shown = Double(triple.displayVideoZoomFactorMultiplier)
+            if switches.count >= 2, shown > 0 {
+                factors = [.ultraWide: shown, .main: switches[0] * shown, .telephoto: switches[switches.count - 1] * shown]
+            }
+        }
+        return factors.mapValues { value in
+            let tenths = (value * 10).rounded() / 10
+            return (tenths == tenths.rounded() ? String(Int(tenths)) : String(format: "%.1f", tenths)) + "×"
+        }
+    }()
 
     /// What the panorama asks for now, in a line.
     private var panoramaStatus: String {

@@ -99,7 +99,10 @@ The package is everything either side needs: a server that receives it can merge
 
 - **The lens**: Ultra wide, Main or Telephoto, opened alone (`StillCamera.Options.lens`), its 'btp2' frames full
   size; the main lens's chip tapped again stays the main lens, another's tapped again goes back to it. Fixed once a
-  survey has planned or the first frame is taken.
+  survey has planned or the first frame is taken. The three are in the top row, between close and Panorama, by their
+  factors as Apple's camera writes them (0.5×, 1×, 4× on an iPhone 17 Pro), the lit one with its whole name under
+  its factor (docs/PHOTO-MODE.md, "The screen"); they had a row of their own under the exposure row until
+  2026-12-23, and its room went to the picture.
 - **Survey**, under the map (if wanted, before the first frame): sweep the phone over everything the panorama
   should hold, then **End survey** (or the shutter). "The survey" below. The line under it says what was planned.
 - **Options**, beside Panorama, opens the next three under the top row and closes them again (two taps deep, as
