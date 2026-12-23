@@ -88,7 +88,8 @@ if [[ ${#photos[@]} -gt 0 && -n "$files" ]]; then
 fi
 # The stand-in camera's take (App/Tonalite/Camera.swift): a made-up scene recorded as the phone records the mosaic,
 # by take-develop on this Mac: the mosaic as a picture, in HEVC Main 10 (a Mac's encoders lack HEVC 4:2:2, and the
-# simulator has no ProRes decoder).
+# simulator has no ProRes decoder); with a sound as the phone's microphone gives one, a 1 kHz tone at -12 dBFS in AAC
+# (--sound), which the timeline's meter reads (LevelCrawl) and the clip's page draws.
 standin=""
 if (cd Packages/TonaliteKit && swift build --product take-develop >"$out/stand-in.log" 2>&1); then
   td="Packages/TonaliteKit/.build/debug/take-develop"
@@ -96,7 +97,7 @@ if (cd Packages/TonaliteKit && swift build --product take-develop >"$out/stand-i
   "$td" synthetic "$out/stand-in/frame.json" --width 512 --height 384 >>"$out/stand-in.log" 2>&1
   if "$td" synthetic "$out/stand-in/frame.json" --width 512 --height 384 --frames 48 \
       | "$td" mosaic-take "$out/stand-in/frame.json" "$out/stand-in/take" --fps 24 --every 1000 \
-          --arrangement picture --codec hevc >>"$out/stand-in.log" 2>&1; then
+          --arrangement picture --codec hevc --sound aac >>"$out/stand-in.log" 2>&1; then
     standin="$(cd "$out/stand-in/take" && pwd)"
   fi
 fi

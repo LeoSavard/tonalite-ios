@@ -32,9 +32,13 @@
 //       and from the decoded movie, compared; quality.json and HEIC stills into the take (--stills n: the first n pairs)
 //   opengate-develop mosaic-take <frameNNNN.json> <take folder> [--codec proRes422HQ] [--mbps 400] [--fps 30] [--every n]
 //                                [--red-blue values|differences] [--arrangement planes|picture]
+//                                [--sound aac|lpcm [--tone 1000] [--tone-level -12]]
 //       'btp2' frames on standard input → a take of the mosaic as the phone's capture stage writes it (mosaic.mov,
 //       mosaic.json, mosaic-frames.jsonl), every nth frame also kept as a reference (1 by default); on a Mac, whose
-//       encoders lack HEVC 4:2:2, ProRes 422 HQ by default; the mosaic as a picture (4:2:0) in HEVC Main 10
+//       encoders lack HEVC 4:2:2, ProRes 422 HQ by default; the mosaic as a picture (4:2:0) in HEVC Main 10. Without
+//       sound unless --sound: then the stand-in's sound (StandInTone.swift) in the movie as the phone records its
+//       microphone's (AAC 256 kbit/s or 24-bit PCM, 48 kHz stereo), a sine of --tone Hz at --tone-level dB under full
+//       scale for the whole take (dev/crawl's stand-in take, whose sound the timeline's meter reads)
 //   opengate-develop develop-take <take folder> [--codec …] [--mbps 150] [--size …] [--segment-seconds 10] [--stop-after n]
 //                                 [--in-flight 3] [--repeat n]
 //       a take of the mosaic developed as the phone's Develop screen does it, into its developed.mov and develop.json,
@@ -643,11 +647,20 @@ case "movie":
     }
 case "mosaic-take":
     let every = option("--every").flatMap(Int.init) ?? 1
+    var sound = AudioFormat.none
+    var tone: StandInSound?
+    if let s = option("--sound") {
+        guard let a = AudioFormat(rawValue: s), a != .none else { fail("--sound takes aac or lpcm") }
+        sound = a
+        tone = StandInSound(StandInTone(hertz: option("--tone").flatMap(Double.init) ?? 1000,
+                                        level: option("--tone-level").flatMap(Double.init) ?? -12))
+    }
     guard args.count == 3 else { fail("usage: opengate-develop mosaic-take <frame.json> <take folder>") }
     let dev = developer(args[1])
     let take = URL(fileURLWithPath: args[2])
     let size = frameBytes(dev.frame)
     var format = movieFormat
+    format.audio = sound
     // The picture is 4:2:0: HEVC Main 10, which a Mac's encoder has.
     if !codecGiven { format.codec = arrangement == .picture ? .hevc : .proRes422HQ }
     if arrangement == .picture, format.codec.chroma != .c420 { fail("the mosaic as a picture is 4:2:0: --codec hevc") }
@@ -685,7 +698,7 @@ case "mosaic-take":
             if let f = kernels.firstFailure { fail("\(f)") }
             cmd.commit()
             cmd.waitUntilCompleted()
-            try writer.append(pb, index: n)
+            if let tone { try tone.append(pb, index: n, to: writer) } else { try writer.append(pb, index: n) }
             let t = Double(n) / Double(fps)
             log.write(MosaicFrame(t: t, frame: dev.frame))
             if n % every == 0 { try MosaicQuality.write(take: take, n: n, t: t, frame: dev.frame, rows: bytes.prefix(size)) }
@@ -693,8 +706,12 @@ case "mosaic-take":
         n += 1
     }
     log.close()
-    do { try writer.finish() } catch { fail("\(error)") }
-    print("\(n) frames of the mosaic, \(format.codec.label), into \(take.path)")
+    do {
+        if let tone { try tone.finish(writer, frames: n) } else { try writer.finish() }
+    } catch { fail("\(error)") }
+    print("\(n) frames of the mosaic, \(format.codec.label), "
+          + (tone.map { String(format: "with a %.0f Hz tone at %.0f dBFS (%@), ", $0.tone.hertz, $0.tone.level, format.audio.rawValue) } ?? "")
+          + "into \(take.path)")
 case "synthetic":
     let w = option("--width").flatMap(Int.init) ?? 1024
     let h = option("--height").flatMap(Int.init) ?? 768
