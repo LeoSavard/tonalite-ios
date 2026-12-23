@@ -377,9 +377,10 @@ docs/AUDIO-SYNC.md (the plan, and §9, what is built of it).
   under it, at the clip's speed; only where it would begin before the timeline does is its head left out. The clip's
   own sound is muted, kept under it; the sound says what it was lined up with (`sync` in the timeline's JSON: `to`,
   `offset_s`, `rate`, `method`, `verdict`). **A sound already lined up with another clip stays where it is**: a
-  video on a lane is moved to it, to where the sound holds its first moment. A storyline clip can't be moved by
-  time: for it a second sound is laid, whole too, and the two are heard together wherever both run until one is
-  trimmed. A drift of more than 20 ms over the clip is played out through the sound's speed; a smaller one is split
+  the clip is moved to it, to where the sound holds its first moment, a video on a lane along its lane, a storyline
+  clip onto a lane there (the owner, 2026-12-23: "The second clip simply goes into another lane"). To come, the
+  owner's the same day: a wire between the clip and the sound, as Final Cut Pro's, so they move together left and
+  right; not built yet. A drift of more than 20 ms over the clip is played out through the sound's speed; a smaller one is split
   about its middle.
 - **The sheet** after it: each clip, its verdict, every check's sentence; an unsure match is laid only by "Use it".
   Undo takes back all one press laid.

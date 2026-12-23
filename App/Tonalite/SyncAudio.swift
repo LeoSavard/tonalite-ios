@@ -320,7 +320,7 @@ struct SyncSheet: View {
                     .listRowBackground(Color.raised)
                     .accessibilityIdentifier("sync.line")
                 }
-                Text("A synced sound is moved, whole, to line up with its clip; the clip’s own sound stays, muted. A sound already lined up with one clip stays for the next: a clip on a lane moves to it. Undo takes it back.")
+                Text("A synced sound is moved, whole, to line up with its clip; the clip’s own sound stays, muted. A sound already lined up with one clip stays for the next: that clip moves to it, onto a lane if it was in the storyline. Undo takes it back.")
                     .font(.caption).foregroundStyle(Color.fg2).listRowBackground(Color.clear)
             }
             .scrollContentBackground(.hidden)

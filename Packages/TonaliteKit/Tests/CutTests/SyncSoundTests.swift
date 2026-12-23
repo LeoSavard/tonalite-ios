@@ -49,20 +49,20 @@ private func shoot() throws -> Project {
     #expect(late.sounds[0].inS == 0 && late.sounds[0].outS == 600 && late.sounds[0].atS == 1)
 }
 
-@Test func aSoundLinedUpWithOneClipStaysALaneVideoMovesToItAStorylineClipGetsASecondSound() throws {
+@Test func aSoundLinedUpWithOneClipStaysALaneVideoMovesToItAStorylineClipGoesOntoALane() throws {
     var first = try shoot()
     first.syncSound(.item(0), sound: 0, offsetS: 100, method: .waveform, verdict: .sure, soundSeconds: 600)
     // cam3's 1 s is the recording's 151 s, which the sound (from its 102 s at 0) plays at 49 s: the video goes there.
     var lane = first
     #expect(lane.syncSound(.overlay(0), sound: 0, offsetS: 150, method: .waveform, verdict: .sure, soundSeconds: 600) == 0)
     #expect(lane.sounds == first.sounds && lane.overlays[0].atS == 49 && lane.overlays[0].muted)
-    // cam2 in the storyline, at twice the speed after cam1's 4 s, can't move: a second sound, whole, at its speed
-    // (its 0 s is the recording's 200 s, seen at 4 s: the sound's 102 s would be 45 s before the timeline's start).
+    // cam2 in the storyline: its 0 s is the recording's 200 s, which the sound plays at 98 s. It leaves the storyline
+    // for a lane there, with its speed, muted; the sound stays as it is.
     var t = first
-    #expect(t.syncSound(.item(1), sound: 0, offsetS: 200, method: .waveform, verdict: .sure, soundSeconds: 600) == 1)
-    #expect(t.sounds.count == 2 && t.sounds[0] == first.sounds[0])
-    let s = t.sounds[1]
-    #expect(s.inS == 192 && s.outS == 600 && s.atS == 0 && s.speed == 2 && s.synced?.to == "b" && s.id != "s")
+    #expect(t.syncSound(.item(1), sound: 0, offsetS: 200, method: .waveform, verdict: .sure, soundSeconds: 600) == 0)
+    #expect(t.sounds == first.sounds && t.items.map(\.id) == ["a"])
+    let o = try #require(t.overlays.last)
+    #expect(o.key == "cam2" && o.inS == 0 && o.outS == 10 && o.atS == 98 && o.speed == 2 && o.muted && o.kind == .video)
     // A lane video whose first moment the sound doesn't hold (before its in) gets a second sound too.
     var early = first
     #expect(early.syncSound(.overlay(0), sound: 0, offsetS: 50, method: .waveform, verdict: .sure, soundSeconds: 600) == 1)
