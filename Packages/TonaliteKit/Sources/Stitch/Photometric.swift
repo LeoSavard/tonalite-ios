@@ -40,6 +40,51 @@ public struct Photometric: Sendable {
         return Float(exp(log))
     }
 
+    /// One frame's correction with its lens looked up once: what a loop over a merge's pixels divides by. `factor`
+    /// looks the lens up by its name each time, which is most of a merge's time when asked for every pixel.
+    public struct Curve: Sendable {
+        let gain: Double
+        let falloff: (Double, Double)
+        let reach: Double
+        let middle: (Double, Double)
+        let half2: Double
+        let size: (Double, Double)
+        /// Where the frame's tone grid starts in `Photometric.tones`; −1, none.
+        let tone: Int
+
+        /// What a pixel at (x, y) of the frame is divided by; `tones`: the fit's own (`Photometric.tones`).
+        @inline(__always)
+        public func factor(x: Double, y: Double, tones: UnsafeBufferPointer<Float>) -> Float {
+            let dx = x + 0.5 - middle.0, dy = y + 0.5 - middle.1
+            let r2 = min((dx * dx + dy * dy) / half2, reach)
+            var log = gain + falloff.0 * r2 + falloff.1 * r2 * r2
+            if tone >= 0 {
+                let g = Photometric.toneGrid
+                let u = min(max((x + 0.5) / size.0, 0), 1) * Double(g - 1)
+                let v = min(max((y + 0.5) / size.1, 0), 1) * Double(g - 1)
+                let u0 = min(Int(u), g - 2), v0 = min(Int(v), g - 2)
+                let fu = Float(u - Double(u0)), fv = Float(v - Double(v0))
+                let i = tone + v0 * g + u0
+                let upper = tones[i] + (tones[i + 1] - tones[i]) * fu
+                let lower = tones[i + g] + (tones[i + g + 1] - tones[i + g]) * fu
+                log += Double(upper + (lower - upper) * fv)
+            }
+            return Float(exp(log))
+        }
+    }
+
+    /// Every frame's `Curve`, and the tone grids they read, one after the other.
+    public func curves(_ frames: [Frame]) -> (curves: [Curve], tones: [Float]) {
+        let nodes = Self.toneGrid * Self.toneGrid
+        let curves = frames.enumerated().map { i, v in
+            Curve(gain: gains[i], falloff: falloff[v.lens] ?? (0, 0), reach: reach[v.lens] ?? .infinity,
+                  middle: (v.camera.cx, v.camera.cy),
+                  half2: Double(v.picture.width * v.picture.width + v.picture.height * v.picture.height) / 4,
+                  size: (Double(v.picture.width), Double(v.picture.height)), tone: tone.isEmpty ? -1 : i * nodes)
+        }
+        return (curves, tone.flatMap { $0 })
+    }
+
     /// The four grid points around (x, y) in `view`, and their bilinear weights.
     @inline(__always)
     static func toneNodes(_ view: Frame, _ x: Double, _ y: Double, _ each: (Int, Float) -> Void) {

@@ -26,21 +26,41 @@ public struct Seams: Sendable {
     public var notes: String = ""
 
     /// The plan's pixel (x, y)'s share for frame `i`: the softened shares of the four cells around it, bilinear.
-    @inline(__always)
-    public func share(_ i: Int, x: Int, y: Int) -> Float {
-        let fx = (Double(x) + 0.5) / Double(cell) - 0.5, fy = (Double(y) + 0.5) / Double(cell) - 0.5
-        let x0 = max(0, min(width - 1, Int(fx.rounded(.down)))), y0 = max(0, min(height - 1, Int(fy.rounded(.down))))
-        let x1 = min(width - 1, x0 + 1), y1 = min(height - 1, y0 + 1)
-        let tx = Float(max(0, min(1, fx - Double(x0)))), ty = Float(max(0, min(1, fy - Double(y0))))
-        let label = Int16(i)
-        func at(_ cx: Int, _ cy: Int) -> Float {
-            let base = (cy * width + cx) * Self.kept
-            for k in 0..<Self.kept where softFrames[base + k] == label { return softShares[base + k] }
-            return 0
+    public func share(_ i: Int, x: Int, y: Int) -> Float { shares { $0.share(i, x: x, y: y) } }
+
+    /// The shares as a loop over a merge's pixels reads them: where the arrays are, held by whoever loops (`shares`).
+    struct Shares {
+        let cell: Int
+        let width: Int
+        let height: Int
+        let frames: UnsafePointer<Int16>
+        let values: UnsafePointer<Float>
+
+        /// `Seams.share`.
+        @inline(__always)
+        func share(_ i: Int, x: Int, y: Int) -> Float {
+            let fx = (Double(x) + 0.5) / Double(cell) - 0.5, fy = (Double(y) + 0.5) / Double(cell) - 0.5
+            let x0 = max(0, min(width - 1, Int(fx.rounded(.down)))), y0 = max(0, min(height - 1, Int(fy.rounded(.down))))
+            let x1 = min(width - 1, x0 + 1), y1 = min(height - 1, y0 + 1)
+            let tx = Float(max(0, min(1, fx - Double(x0)))), ty = Float(max(0, min(1, fy - Double(y0))))
+            let label = Int16(i)
+            @inline(__always) func at(_ cx: Int, _ cy: Int) -> Float {
+                let base = (cy * width + cx) * Seams.kept
+                for k in 0..<Seams.kept where frames[base + k] == label { return values[base + k] }
+                return 0
+            }
+            let top = at(x0, y0) * (1 - tx) + at(x1, y0) * tx
+            let bottom = at(x0, y1) * (1 - tx) + at(x1, y1) * tx
+            return top * (1 - ty) + bottom * ty
         }
-        let top = at(x0, y0) * (1 - tx) + at(x1, y0) * tx
-        let bottom = at(x0, y1) * (1 - tx) + at(x1, y1) * tx
-        return top * (1 - ty) + bottom * ty
+    }
+
+    func shares<R>(_ body: (Shares) throws -> R) rethrows -> R {
+        try softFrames.withUnsafeBufferPointer { frames in
+            try softShares.withUnsafeBufferPointer { values in
+                try body(Shares(cell: cell, width: width, height: height, frames: frames.baseAddress!, values: values.baseAddress!))
+            }
+        }
     }
 
     /// Each frame as the grid sees it: where it covers, the log of its corrected luminance and how far from its edges.
@@ -245,7 +265,7 @@ public struct Seams: Sendable {
             for cx in x0...x1 {
                 let px = cx * cell + cell / 2, py = cy * cell + cell / 2
                 guard let d = plan.direction(min(px, plan.width - 1), min(py, plan.height - 1)), let p = v.project(d) else { continue }
-                let edge = min(p.0 + 0.5, w - 0.5 - p.0, p.1 + 0.5, h - 0.5 - p.1)
+                let edge = min(p.0 + 0.5, w - 0.5 - p.0, p.1 + 0.5, h - 0.5 - p.1) - Frame.edge
                 guard edge > 0, let l = lum.sample((p.0 + 0.5) / lum.scale - 0.5, (p.1 + 0.5) / lum.scale - 0.5) else { continue }
                 let k = (cy - y0) * look.w + (cx - x0)
                 look.value[k] = log(max(l, 1e-4) / photometric.factor(i, v, x: p.0, y: p.1))

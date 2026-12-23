@@ -83,6 +83,11 @@ public final class MotionLog {
     }()
     private let lock = NSLock()
     private var file: CSVFile?
+    /// What follows the motion as it comes (a panorama's guide and its frames' rotations): every sample's time,
+    /// attitude, gravity and rotation rate, on the log's own queue.
+    public typealias Watcher = @Sendable (_ time: Double, _ quaternion: (w: Double, x: Double, y: Double, z: Double),
+                                          _ gravity: (Double, Double, Double), _ rate: (Double, Double, Double)) -> Void
+    private var watcher: Watcher?
     /// The last second or so of rows, for the start of a take.
     private var recent: [(Double, String)] = []
     // The take's, under `lock`.
@@ -110,24 +115,28 @@ public final class MotionLog {
         _ = end()
     }
 
+    /// Sets what follows the motion as it comes; nil takes it away.
+    public func watch(_ body: Watcher?) { lock.withLock { watcher = body } }
+
     private func add(_ m: CMDeviceMotion, received: Double) {
         let q = m.attitude.quaternion, r = m.rotationRate, g = m.gravity, a = m.userAcceleration
         let v = [m.timestamp, q.w, q.x, q.y, q.z, m.attitude.roll, m.attitude.pitch, m.attitude.yaw, r.x, r.y, r.z,
                  g.x, g.y, g.z, a.x, a.y, a.z]
         let line = String(format: "%.6f", v[0]) + v.dropFirst().map { String(format: ",%.6g", $0) }.joined()
-        let f = lock.withLock { () -> CSVFile? in
+        let (f, follows) = lock.withLock { () -> (CSVFile?, Watcher?) in
             recent.append((m.timestamp, line))
             if let t = recent.first?.0, m.timestamp - t > 1.5 { recent.removeFirst() }
-            guard file != nil else { return nil }
+            guard file != nil else { return (nil, watcher) }
             if samples == 0 { first = m.timestamp } else if m.timestamp - last > 0.025 { gaps += 1 }
             samples += 1
             last = m.timestamp
             // How long Core Motion took to hand the sample over, on the host clock: small and positive if the
             // timestamps are on the frames' clock, as Apple's documentation implies.
             if samples % 10 == 0 { latencies.append((received - m.timestamp) * 1000) }
-            return file
+            return (file, watcher)
         }
         f?.write(line)
+        follows?(m.timestamp, (q.w, q.x, q.y, q.z), (g.x, g.y, g.z), (r.x, r.y, r.z))
     }
 
     /// Starts writing `motion.csv` in `folder`, with the second before.
