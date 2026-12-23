@@ -573,6 +573,8 @@ struct PhotoModeView: View {
     @AppStorage(PanoramaOptions.holdKey) private var hold = true
     @AppStorage(PanoramaOptions.autoKey) private var auto = true
     @AppStorage(PanoramaOptions.keepKey) private var keepFrames = false
+    /// A panorama's options are open under the top row (Options, tapped).
+    @State private var panoramaOptions = false
     @State private var model = PhotoModel()
     @State private var seconds: Double?
     @State private var iso: Float?
@@ -603,37 +605,28 @@ struct PhotoModeView: View {
 
     var body: some View {
         VStack(spacing: 12) {
-            HStack(spacing: 8) {
-                Button { dismiss() } label: {
-                    Label("Close the camera", systemImage: "chevron.backward").labelStyle(.iconOnly)
-                        .font(.system(size: 20, weight: .semibold)).frame(width: 44, height: 44)
+            // One row where it fits; else the chips that go with Panorama's on a row of their own, under it (as the
+            // exposure row does with its third chip). Four chips beside Panorama ran off the screen's edge.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    closeButton
+                    Spacer(minLength: 0)
+                    panoramaChip
+                    modeChips
                 }
-                .accessibilityIdentifier("camera.close")
-                Spacer()
-                // A chip lit is on; a tap again turns it off.
-                chip("Panorama", on: panoramaOn) { panoramaOn.toggle() }
-                    .accessibilityIdentifier("photo.panorama")
-                if panoramaOn {
-                    chip("Hold", on: hold) { hold.toggle() }
-                        .accessibilityLabel("Hold the exposure")
-                        .accessibilityIdentifier("photo.panorama.hold")
-                        .disabled(!model.panorama.isEmpty)
-                    chip("Auto", on: auto) { auto.toggle() }
-                        .accessibilityLabel("Take frames by themselves")
-                        .accessibilityIdentifier("photo.panorama.auto")
-                    chip("Keep frames", on: keepFrames) { keepFrames.toggle() }
-                        .accessibilityLabel("Keep the sensor's frames of each direction, for a server")
-                        .accessibilityIdentifier("photo.panorama.keepFrames")
-                        .disabled(!model.panorama.frames.isEmpty)
-                } else if series == nil {
-                    // A bracket or a burst is the main camera's alone: these two are away while one is lit, as with
-                    // a panorama, and come back as they were.
-                    chip("Three cameras", on: threeCameras) { threeCameras.toggle() }
-                        .accessibilityIdentifier("photo.threeCameras")
-                    chip("Depth", on: depth) { depth.toggle() }
-                        .accessibilityIdentifier("photo.depth")
+                VStack(spacing: 8) {
+                    HStack(spacing: 8) {
+                        closeButton
+                        Spacer(minLength: 0)
+                        panoramaChip
+                    }
+                    HStack(spacing: 8) {
+                        Spacer(minLength: 0)
+                        modeChips
+                    }
                 }
             }
+            if panoramaOn, panoramaOptions { optionsRow }
             ExposureControls(seconds: $seconds, iso: $iso, series: panoramaOn ? nil : seriesChosen,
                              longestFrame: model.longestFrame, isoRange: model.isoRange)
                 .disabled(model.state == .exposing || model.state == .taking)
@@ -691,6 +684,7 @@ struct PhotoModeView: View {
             }
         }
         .onChange(of: opened) { restart() }
+        .onChange(of: panoramaOn) { if !panoramaOn { panoramaOptions = false } }
         .onChange(of: long) { if long { seriesChoice = "" } }
         .onChange(of: model.panorama.looking) {
             if panoramaOn, auto, model.state == .ready, model.panorama.shouldTakeByItself {
@@ -713,6 +707,73 @@ struct PhotoModeView: View {
     private func restart() {
         model.stop()
         start()
+    }
+
+    private var closeButton: some View {
+        Button { dismiss() } label: {
+            Label("Close the camera", systemImage: "chevron.backward").labelStyle(.iconOnly)
+                .font(.system(size: 20, weight: .semibold)).frame(width: 44, height: 44)
+        }
+        .accessibilityIdentifier("camera.close")
+    }
+
+    /// A chip lit is on; a tap again turns it off.
+    private var panoramaChip: some View {
+        chip("Panorama", on: panoramaOn) { panoramaOn.toggle() }
+            .accessibilityIdentifier("photo.panorama")
+    }
+
+    /// The chips beside Panorama. With it lit, one: Options, which opens the panorama's three under the row, two taps
+    /// deep as the exposure row's values are (Final Cut Camera's menus). Else Three cameras and Depth.
+    @ViewBuilder private var modeChips: some View {
+        if panoramaOn {
+            chip("Options", on: panoramaOptions) { panoramaOptions.toggle() }
+                .accessibilityLabel("Panorama options")
+                .accessibilityValue(optionsLit)
+                .accessibilityIdentifier("photo.panorama.options")
+        } else if series == nil {
+            // A bracket or a burst is the main camera's alone: these two are away while one is lit, as with a
+            // panorama, and come back as they were.
+            chip("Three cameras", on: threeCameras) { threeCameras.toggle() }
+                .accessibilityIdentifier("photo.threeCameras")
+            chip("Depth", on: depth) { depth.toggle() }
+                .accessibilityIdentifier("photo.depth")
+        }
+    }
+
+    /// Which of the panorama's options are lit, as VoiceOver says them of the closed Options chip.
+    private var optionsLit: String {
+        let all: [String?] = [hold ? "Hold" : nil, auto ? "Auto" : nil, keepFrames ? "Keep frames" : nil]
+        let lit = all.compactMap { $0 }
+        return lit.isEmpty ? "None lit" : lit.joined(separator: ", ")
+    }
+
+    /// A panorama's options, each lit when on: at the row's far end under Options where they fit, else a row to
+    /// slide (larger type).
+    private var optionsRow: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                Spacer(minLength: 0)
+                optionChips
+            }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) { optionChips }
+            }
+        }
+    }
+
+    @ViewBuilder private var optionChips: some View {
+        chip("Hold", on: hold) { hold.toggle() }
+            .accessibilityLabel("Hold the exposure")
+            .accessibilityIdentifier("photo.panorama.hold")
+            .disabled(!model.panorama.isEmpty)
+        chip("Auto", on: auto) { auto.toggle() }
+            .accessibilityLabel("Take frames by themselves")
+            .accessibilityIdentifier("photo.panorama.auto")
+        chip("Keep frames", on: keepFrames) { keepFrames.toggle() }
+            .accessibilityLabel("Keep the sensor's frames of each direction, for a server")
+            .accessibilityIdentifier("photo.panorama.keepFrames")
+            .disabled(!model.panorama.frames.isEmpty)
     }
 
     /// The panorama's lens: one of the three, the main one unless another is lit (a tap again goes back to it).

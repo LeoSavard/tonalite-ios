@@ -102,6 +102,9 @@ The package is everything either side needs: a server that receives it can merge
   survey has planned or the first frame is taken.
 - **Survey**, under the map (if wanted, before the first frame): sweep the phone over everything the panorama
   should hold, then **End survey** (or the shutter). "The survey" below. The line under it says what was planned.
+- **Options**, beside Panorama, opens the next three under the top row and closes them again (two taps deep, as
+  the exposure row's values are: Final Cut Camera's menus). Each is a chip, lit when on. The three stood in the top
+  row at first, and the fourth ran off the screen's edge on an iPhone 17 Pro.
 - **Hold** (on by default): with no survey, the first frame holds the exposure, white and focus
   (`StillCamera.hold`) until Done. An exposure by hand (Shutter, ISO) holds as it is, after a survey too: the
   survey then holds the focus and the white alone. Off, each frame is exposed on its own and the merge brings them

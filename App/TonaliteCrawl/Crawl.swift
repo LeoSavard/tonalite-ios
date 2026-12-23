@@ -539,6 +539,11 @@ final class Crawler {
                 tapIfThere(app.buttons["camera.close"])
             }
             look("Camera, panorama")
+            // Its options, two taps deep: opened, looked at, closed again.
+            if tap("photo.panorama.options", at: "Camera, panorama") {
+                look("Camera, panorama, options")
+                tap("photo.panorama.options", at: "Camera, panorama")
+            }
             let status = app.staticTexts["panorama.status"]
             for n in 1...3 {
                 guard tap("camera.shutter", at: "Camera, panorama") else { return }

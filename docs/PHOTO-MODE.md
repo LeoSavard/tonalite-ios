@@ -299,9 +299,11 @@ shows of it is for the phone.
 `App/Tonalite/PhotoCamera.swift`. The picture, Panorama, Three cameras and Depth (a chip lit is on; tapped again,
 off), the shutter, the last shot (tapped, its main DNG opens in the editor, or its merge) and Video. A tap on the
 picture focuses and exposes there. A shot of three cameras, or a panorama, has **Merge** under the picture: one linear
-DNG of them all, beside them (docs/PANORAMA.md). Panorama lit, the lens chips, Hold, Auto and Keep frames, the
-survey, the sphere's points over the picture and the map: docs/PANORAMA.md, "Taking one". The merge runs in a
-continued processing task, as a develop does, and goes on off the screen.
+DNG of them all, beside them (docs/PANORAMA.md). Panorama lit, the lens chips, Options (Hold, Auto and Keep frames,
+two taps deep), the survey, the sphere's points over the picture and the map: docs/PANORAMA.md, "Taking one". The
+merge runs in a continued processing task, as a develop does, and goes on off the screen.
+The top row is one row where its chips fit; where they do not (larger type, a narrower phone), Three cameras and
+Depth go on a row of their own under Panorama, as the exposure row's third chip does.
 The exposure row: Shutter, ISO, and what the shutter takes, Single, HDR or Burst ("Brackets and bursts").
 
 ## Next
