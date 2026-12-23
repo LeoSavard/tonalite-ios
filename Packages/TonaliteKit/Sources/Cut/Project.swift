@@ -713,7 +713,40 @@ public struct Project: Codable, Equatable, Sendable {
         if whole.soundApart, whole.kind == .video {
             cutSounds(of: whole, at: second.inS, first: whole.id, second: second.id, fade: fade)
         }
+        cutWire(of: i, fade: fade)
         return true
+    }
+
+    /// The sound item `i` is wired to, cut where the item was just cut (item `i + 1` its second half), at the same
+    /// moment of the timeline: the second half is wired to the new sound, which says it was lined up with it (the
+    /// owner, 2026-12-23: "If a clip gets split, the sound also gets split and the new sound and clip are wired
+    /// together"). The lane videos on the wire that start at the cut or after it go with the second sound. A sound
+    /// that doesn't cross the cut by a frame each side stays whole, with the half on its side, the other half
+    /// unwired. The web's `cutAt`.
+    private mutating func cutWire(of i: Int, fade: CutFade) {
+        guard let wire = items[i].wire, let j = sounds.firstIndex(where: { $0.id == wire }) else { return }
+        let cut = starts[i + 1]
+        var s = sounds[j]
+        guard cut - s.atS >= frame, s.endS - cut >= frame else {
+            // Whole, with the half on its side.
+            items[s.atS >= cut - frame ? i : i + 1].wire = nil
+            return
+        }
+        var rest = s
+        rest.id = Self.newID()
+        rest.inS = s.inS + (cut - s.atS) * s.speed
+        rest.atS = cut
+        rest.synced?.to = items[i + 1].id
+        s.outS = rest.inS
+        let lengths = Self.cutFades(fadeIn: s.fadeIn, fadeOut: s.fadeOut)
+        s.fadeIn = min(s.fadeIn, s.duration)
+        rest.fadeOut = min(rest.fadeOut, rest.duration)
+        s.fadeOut = fade.fadesLeft ? min(lengths.left, s.duration - s.fadeIn) : 0
+        rest.fadeIn = fade.fadesRight ? min(lengths.right, rest.duration - rest.fadeOut) : 0
+        sounds[j] = s
+        sounds.insert(rest, at: j + 1)
+        items[i + 1].wire = rest.id
+        for k in overlays.indices where overlays[k].wire == wire && overlays[k].atS >= cut - 1e-9 { overlays[k].wire = rest.id }
     }
 
     /// The sounds apart of the clip `whole`, cut in two at second `cut` of its clip: one that plays across the cut is

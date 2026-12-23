@@ -400,7 +400,10 @@ docs/AUDIO-SYNC.md (the plan, and §9, what is built of it).
   lane videos wired to it along, and a wired lane video its sound and the others; a lane is changed alone. A sound
   a storyline clip is wired to is held by it: it moves when the storyline moves that clip or its start is trimmed
   (`Project.follow(from:)`, run by `VideoModel.save` on each change kept, so at a drag's end, not through it), and
-  can't be dragged from under it. A wired clip taken onto a lane or back keeps its wire and the rest comes along.
+  can't be dragged from under it (the owner, 2026-12-23: "yes"); a trim of the clip never trims its sound. **Cut
+  in two, the clip's sound is cut with it** at the same moment, and the second half is wired to the new sound (the
+  owner: "If a clip gets split, the sound also gets split and the new sound and clip are wired together";
+  `Project.split`'s `cutWire`, the web's `cutAt`), the cut's fades as the bubble says. A wired clip taken onto a lane or back keeps its wire and the rest comes along.
   The tracks draw each wire as a line from the clip to its sound; the link tool with a minus, shown while what is
   chosen is on a wire, takes it off (`video.unwire`).
 - **Before 0:00** (the owner, 2026-12-23: "the clips don't get cut if they are moved over the 0.0 timecode by
@@ -418,10 +421,9 @@ docs/AUDIO-SYNC.md (the plan, and §9, what is built of it).
   preview. Either is a clip with no picture (`Footage.soundOnly`): a waveform where its thumbnail would be, no clip
   page. Picked for a timeline it does not wait to be placed: it is laid whole as a sound at the playhead, under
   the storyline, and chosen (`VideoModel.wait`, `Project.addSound`, the web's `addSound`), ready for Sync.
-  A sound brought in on the phone is **not sent to your server** yet (`ImportedFootage.isImported` leaves it out:
-  the server's footage uploads take films and pictures), so a timeline that uses one shows it as missing on the web.
-- **Not built:** sending a phone's sound to the server; the thresholds are from synthetic sounds, not real
-  recordings.
+  A sound brought in on the phone **is sent to your server** as a video brought in is (the owner, 2026-12-23), and
+  filed there in the videos folder, never in Immich (S-47): the queue doesn't ask Immich about it.
+- **Not built:** the thresholds are from synthetic sounds, not real recordings.
 - **Not run on a device.** `SyncAudio.swift` and the changes to `VideoEditor.swift`, `TimelineTracks.swift` (the
   wires, the veil), `StorylineComposition.swift` (one line: `fromStart`) and, for a recorder's file,
   `VideoLibrary.swift`, `ServerVideos.swift`, `WaitingArea.swift`, `VideosPage.swift` and `ImportedFootage.swift` were written on a Linux machine

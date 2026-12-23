@@ -12,6 +12,7 @@
 // Either way its key on the server is its content's (`ClipKey`), the key a timeline names it by. Plain Foundation, so
 // it builds and tests on Linux.
 
+import Cut
 import Foundation
 #if canImport(FoundationNetworking)
 import FoundationNetworking
@@ -218,7 +219,8 @@ public actor ImportedQueue {
             e.contentKey = try await Self.detached { try ClipKey.of(file: url) }
             put(e)
         }
-        if inImmich {
+        // A sound (a recorder's file) is never Immich's: the server files it in its videos folder (S-47).
+        if inImmich, !Project.isSoundFile(e.name) {
             if e.sha1 == nil {
                 progress?(Progress(key: key, sent: 0, size: size, doing: "hashing"))
                 e.sha1 = try await Self.detached { try SHA1Hasher.hex(file: url) }

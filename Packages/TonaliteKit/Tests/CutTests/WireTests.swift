@@ -86,12 +86,28 @@ private func cam3(_ t: Project) -> Project.Overlay { t.overlays.first { $0.id ==
     end.items[0].outS = 5
     end.follow(from: t)
     #expect(end.sounds[0].atS == -102)
-    // Cut in two, both halves hold it where it is.
+    // Cut in two at 1 s, its sound is cut there too: the new sound is the second half's, wired to it, and says so;
+    // cam3, which starts after the cut, goes with the second sound. Nothing moves.
     var halves = t
     let cut = halves.split(at: 1)
     #expect(cut)
     halves.follow(from: t)
-    #expect(halves.items.prefix(2).map(\.wire) == ["s", "s"] && halves.sounds[0].atS == -102)
+    let (a1, a2) = (halves.sounds[0], halves.sounds[1])
+    #expect(a1.id == "s" && a1.inS == 0 && a1.outS == 103 && a1.atS == -102)
+    #expect(a2.inS == 103 && a2.outS == 600 && a2.atS == 1 && a2.gainDB == 3 && a2.synced?.offsetS == 100)
+    #expect(halves.items.prefix(2).map(\.wire) == ["s", a2.id])
+    #expect(a1.synced?.to == "a" && a2.synced?.to == halves.items[1].id)
+    #expect(cam3(halves).wire == a2.id && cam3(halves).atS == 49)
+    // Each half holds its own sound from then on: a clip put in between moves the second half's, not the first's.
+    var apart = halves
+    apart.items.insert(Project.Item(key: "cam4", inS: 0, outS: 2), at: 1)
+    apart.follow(from: halves)
+    #expect(apart.sounds[0].atS == -102 && apart.sounds[1].atS == 3 && cam3(apart).atS == 51)
+    // A sound that doesn't reach the cut stays whole with the first half; the second has no wire.
+    var kept = t
+    kept.sounds[0].outS = 102.5
+    let again = kept.split(at: 1)
+    #expect(again && kept.sounds.count == 1 && kept.items[0].wire == "s" && kept.items[1].wire == nil)
     // Taken onto a lane, the clip takes its wire along; put back in the storyline, the wire comes to where it is.
     var lane = t
     let made = lane.itemToLane(0, at: 20, lane: 0)
