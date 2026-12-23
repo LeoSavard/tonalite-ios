@@ -71,6 +71,14 @@ enum MosaicDecode {
     }
     private static let state = State()
 
+    /// Whether the ingest, and so its kernels, has been made in this process: it prepares its kernels before its
+    /// first encode, and keeps them.
+    static var kernelsReady: Bool {
+        state.lock.lock()
+        defer { state.lock.unlock() }
+        return state.ingest != nil
+    }
+
     /// Lets go of the picture kept for the loupe (some hundreds of megabytes for a large sensor).
     static func forget() {
         state.lock.lock()

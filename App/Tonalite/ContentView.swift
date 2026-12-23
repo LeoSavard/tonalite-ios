@@ -467,14 +467,26 @@ struct ContentView: View {
         default: model.matching ? "Matching the camera" : nil
         }
         if let text {
-            HStack(spacing: 8) {
-                ProgressView().controlSize(.mini).tint(Color.fg)
-                Text(text).font(.caption).foregroundStyle(Color.fg)
+            VStack(spacing: 6) {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.mini).tint(Color.fg)
+                    Text(text).font(.caption).foregroundStyle(Color.fg)
+                }
+                .padding(.horizontal, 10)
+                .frame(height: 28)
+                .activityGround()
+                // The first RAW opened with this build compiles its kernels (Decode's FirstOpenNote): said once.
+                if model.phase == .loading && model.firstOpenNote {
+                    Text(FirstOpenNote.text)
+                        .font(.caption2).foregroundStyle(Color.fg2)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 10).padding(.vertical, 6)
+                        .activityGround()
+                        .frame(maxWidth: 320)
+                        .accessibilityIdentifier("editor.firstOpenNote")
+                }
             }
-            .padding(.horizontal, 10)
-            .frame(height: 28)
-            .background(Color.ground.opacity(0.55), in: RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous))
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous))
+            .padding(.horizontal, 16)
             .frame(maxHeight: .infinity, alignment: .bottom)
             .padding(.bottom, 12)
             .transition(.opacity)
@@ -485,6 +497,14 @@ struct ContentView: View {
 
     private func strip(vertical: Bool) -> some View {
         ToolStrip(tool: $tool, toolsHidden: $toolsHidden, clean: $clean, vertical: vertical)
+    }
+}
+
+private extension View {
+    /// The ground of what the photo is doing (`activity`): the photo shows faintly through it.
+    func activityGround() -> some View {
+        background(Color.ground.opacity(0.55), in: RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous))
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous))
     }
 }
 

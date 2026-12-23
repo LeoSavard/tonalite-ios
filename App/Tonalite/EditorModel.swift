@@ -46,7 +46,12 @@ final class EditorModel {
         identifier: EditRecipe.formatIdentifier, version: EditRecipe.formatVersion,
         readableVersions: [EditRecipe.formatVersion])
 
-    private(set) var phase: Phase = .empty
+    private(set) var phase: Phase = .empty {
+        didSet { if phase != .loading { firstOpenNote = false } }
+    }
+    /// Whether the open under way shows the note on the first RAW opened with this build (Decode's FirstOpenNote:
+    /// its kernels are being compiled), under "Opening the photo".
+    private(set) var firstOpenNote = false
     private(set) var info: PhotoInfo?
     /// The photo's file name, as it came into the library.
     private(set) var filename: String?
@@ -2152,6 +2157,7 @@ final class EditorModel {
                 let original = try await PhotoLibrary.original(localIdentifier: id)
                 let photos = storedRecipe(session, key: id)
                 let toneMap = toneMapToOpen(key: id, photos: photos)
+                noteFirstOpen(raw: ImageDecoder.isRAW(original.url))
                 let decoded = try await Task.detached(priority: .userInitiated) {
                     try decoder.decode(original.url, maxDimension: longEdge, toneMap: toneMap)
                 }.value
@@ -2280,6 +2286,7 @@ final class EditorModel {
     private func openFile(_ url: URL, key: String, fileName: String, longEdge: Int, recent: Bool = true) async throws {
         guard let decoder else { return }
         let toneMap = toneMapToOpen(key: key, photos: EditRecipe())
+        noteFirstOpen(raw: ImageDecoder.isRAW(url))
         let decoded = try await Task.detached(priority: .userInitiated) {
             try decoder.decode(url, maxDimension: longEdge, toneMap: toneMap)
         }.value
@@ -2351,7 +2358,18 @@ final class EditorModel {
             fileProfileName = decoded.isRAW ? source.flatMap(Self.dngProfileName) : nil
             if decoded.isRAW, recipe.film?.stock.isEmpty == false { askFilmStock() }
         }
+        // The kernels are made: the note is not shown again with this build.
+        if firstOpenNote, ImageDecoder.kernelsReady { firstOpen.record() }
         phase = .showing
+    }
+
+    /// The note on the first open, for this build of the app (the stamp Settings shows).
+    private var firstOpen: FirstOpenNote { FirstOpenNote(build: SettingsView.build) }
+
+    /// Before a photo is decoded: whether its open shows the note on the first open (`raw`: whether its decode runs
+    /// the kernels).
+    private func noteFirstOpen(raw: Bool) {
+        firstOpenNote = phase == .loading && firstOpen.shows(raw: raw, kernelsReady: ImageDecoder.kernelsReady)
     }
 
     /// The `ProfileName` of the camera profile a DNG carries (DNG 1.7, tag 50936), as ImageIO reads it; nil for any
@@ -2487,6 +2505,8 @@ final class EditorModel {
                 let toneMap = rendered?.cameraToneMap ?? false
                 var decoded: DecodedImage?
                 var loupe: PhotoSource?
+                // The server's mosaic goes through the phone's ingest and its kernels; its proxy runs none.
+                noteFirstOpen(raw: mosaics && m.info.isRAW)
                 if mosaics, m.info.isRAW, let made = await Self.fromMosaic(
                     client: client, server: server, token: token, key: key, decoder: decoder, longEdge: longEdge, name: name) {
                     (decoded, loupe) = made
@@ -2868,6 +2888,7 @@ final class EditorModel {
             // Off the main thread, as a library photo is: a large RAW takes a while on a simulator.
             let toneMap = toneMapToOpen(key: "file:" + path, photos: EditRecipe())
             let url = URL(fileURLWithPath: path)
+            noteFirstOpen(raw: ImageDecoder.isRAW(url))
             let decoded = try await Task.detached(priority: .userInitiated) {
                 try decoder.decode(url, maxDimension: longEdge, toneMap: toneMap)
             }.value
