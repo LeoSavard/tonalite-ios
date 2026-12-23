@@ -637,8 +637,10 @@ pano-package`), on six of the owner's captures from the app's first panorama cod
 The develops themselves (this engine's on the processor, the server's on its card) differ in 0.001 to 0.016 % of a
 capture's codes, a third to a half of them by one of 65 535 and nearly all the rest by two to eight. Not measured: the phone's own GPU develop against either (the app merges
 with `PanoramaIngest`, Metal; it is the same kernels and should differ as little, but no phone has run this), and a
-Mac's or a phone's run of `StitchTests` and `StillTests` with `Steady` in ("One arithmetic", above): nothing in the
-merge asks their library any more, and their run says whether anything else of theirs differs.
+phone's run of `StitchTests` and `StillTests` with `Steady` in ("One arithmetic", above). A Mac's has been: on
+2026-12-23 the Mac's session reported both contracts held there (`steadyFunctionsAreTheOnesInTheContract` and
+`theMergeIsTheOneInTheContract`, in the release run of `release-0.2.4` at abcdb71, Xcode, an Intel Mac), and no
+failure in either suite: the file written on Linux is the Mac's too.
 
 `panorama-merge <folder>` (`Sources/panorama-merge`, built on Linux too) is the merge from a command line, with the
 engine's own develop: it writes the merged DNG and `merge.json` in the folder as the app does. `--decided <file>`
