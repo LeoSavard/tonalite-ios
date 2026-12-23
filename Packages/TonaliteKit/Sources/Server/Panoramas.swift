@@ -32,6 +32,17 @@ public enum PanoramaWay: String, Codable, Sendable, CaseIterable {
     /// The server's own merge of the same frames.
     case server
 
+    /// Where it comes on the screen, the web's order (its `shownWays`): the first merge, then the server's own, then
+    /// the first drawn larger. The owner, 2026-12-23, of the two that can be asked for: the server's own is the
+    /// better picture. The server lists them as its `Way::ALL` does, `larger` before `server`.
+    public var shownOrder: Int {
+        switch self {
+        case .phone: 0
+        case .server: 1
+        case .larger: 2
+        }
+    }
+
     /// Its name on the screen, the web's (Panoramas.svelte) but for whose phone it is.
     public var title: String {
         switch self {
@@ -158,6 +169,8 @@ public struct PanoramaPackage: Decodable, Equatable, Sendable, Identifiable {
 
     /// The way `way` as the server says it, if it does.
     public func standing(_ way: PanoramaWay) -> PanoramaWayStanding? { ways.first { $0.way == way } }
+    /// The ways in the order the screen shows them (`PanoramaWay.shownOrder`).
+    public var shownWays: [PanoramaWayStanding] { ways.sorted { $0.way.shownOrder < $1.way.shownOrder } }
     /// A merge of it is queued or merging, any way: worth asking about again in a moment.
     public var underWay: Bool { state == .queued || state == .merging || ways.contains(where: \.underWay) }
     /// The frames it holds: a direction's is `001-main.dng`; its burst's kept frames, `001-main-b01.dng`, are not

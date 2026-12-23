@@ -65,6 +65,8 @@ private func phones(_ name: String, is now: Data) throws {
     let p = try JSONDecoder().decode(PanoramaPackage.self, from: data)
     #expect(p.state == .merged && p.memoryFree == 8_000_000_000)
     #expect(p.ways.map(\.way) == [.phone, .larger, .server])
+    // Shown with the server's own before the larger: the better picture of the two first.
+    #expect(p.shownWays.map(\.way) == [.phone, .server, .larger])
     let first = try #require(p.standing(.phone)), larger = try #require(p.standing(.larger))
     let own = try #require(p.standing(.server))
     // The first and the larger are made: each a photo of its own, opened by its key.
