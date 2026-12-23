@@ -283,7 +283,11 @@ final class TakesModel {
     /// A continued processing task for the send: true when submitted (`runQueue` then runs in it).
     private func startContinued(title: String) -> Bool {
         let id = "\(Bundle.main.bundleIdentifier ?? "com.leosavard.tonalite").send.\(UUID().uuidString.prefix(8))"
-        let registered = BGTaskScheduler.shared.register(forTaskWithIdentifier: id, using: nil) { task in
+        // The handler is this main-actor type's closure: iOS must call it on the main queue (`using: .main`). With
+        // `nil` it ran on a background queue and Swift 6's isolation check stopped the app the moment a task began
+        // (TestFlight 0.2.4, 2026-12-23: a crash on pressing Merge after a panorama; EXC_BREAKPOINT in
+        // dispatch_assert_queue under BGTaskScheduler._runTask). The work itself still runs in its own Task.
+        let registered = BGTaskScheduler.shared.register(forTaskWithIdentifier: id, using: .main) { task in
             guard let task = task as? BGContinuedProcessingTask else {
                 task.setTaskCompleted(success: false)
                 return
