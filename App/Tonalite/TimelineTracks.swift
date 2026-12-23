@@ -25,6 +25,11 @@
 // - Holding a blank space and dragging draws a box: it chooses every clip, overlay and sound it covers, the timeline
 //   scrolling when it reaches an end (the owner, 2026-12-16). Those chosen are removed together, and move together
 //   when one of them is held.
+// - Every video's sound is drawn, whatever its row (the owner, 2026-12-21; the web's abfb684): a storyline clip's under
+//   its picture where there is room, else along its foot, as a lane clip's is; a sound apart fills its block.
+// - A take's page (ClipEditor.swift) shows the same strip for its clip alone, one clip tall (`VideoModel.take`): it
+//   scrubs, plays and zooms as a timeline's does, and nothing on it is chosen, trimmed or moved (the owner, 2026-12-21:
+//   "one player for a take and a timeline").
 
 import AVFoundation
 import ImageIO
@@ -94,6 +99,11 @@ struct TimelineTracks: View {
     nonisolated static let bracket: CGFloat = 16
     /// The rows in view: two and a part of a third (the owner's words).
     static let height: CGFloat = ruler + gap + 2.3 * (lane + gap)
+    /// A take's strip: the ruler and its one clip, its sound under it.
+    static let takeHeight: CGFloat = ruler + 8 + lane + strip
+
+    /// A take's own page: shown, scrubbed and zoomed, never edited.
+    private var take: Bool { model.take }
 
     typealias Target = VideoModel.Selection
 
@@ -159,7 +169,7 @@ struct TimelineTracks: View {
                                         model.selection = nil
                                         model.chosen = []
                                     }
-                                    .gesture(boxGesture(half: half))
+                                    .gesture(boxGesture(half: half), including: take ? .none : .all)
                                     .accessibilityHidden(true)
                             }
                             .overlay(alignment: .topLeading) { boxView }
@@ -207,7 +217,7 @@ struct TimelineTracks: View {
             }
             .onChange(of: rowsHigh) { _, h in rowsHeight = h }
         }
-        .frame(height: Self.height)
+        .frame(height: take ? Self.takeHeight : Self.height)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { onScreen = $0 }
         // A piece from the waiting area let go: placed where it was let go, if that was on the timeline.
@@ -229,8 +239,8 @@ struct TimelineTracks: View {
         .onChange(of: model.project.overlayLanes) { _, _ in withAnimation { showStoryline() } }
         .sensoryFeedback(.impact(weight: .medium), trigger: fineZoom != nil) { _, now in now }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Timeline")
-        .accessibilityIdentifier("video.timeline")
+        .accessibilityLabel(take ? "The clip's timeline" : "Timeline")
+        .accessibilityIdentifier(take ? "clip.timeline" : "video.timeline")
         .accessibilityScrollAction { edge in
             switch edge {
             case .leading: scrubBy(-Double(width / 2 / pps))
@@ -474,13 +484,16 @@ struct TimelineTracks: View {
         let notOnServer = TimelineSync.shared.missing(in: model.project.id).contains(it.key)
         let name = picture != nil ? library.pictureNames[it.key] ?? it.from?.name ?? "A picture"
             : clip?.name ?? Self.elsewhere(it.from)
+        // Its sound along its foot where there is no room under it (two rows of sounds apart), as a lane clip's.
+        let foot = !stripped && !it.soundApart && heard(clip)
+        let tall = foot ? Self.lane - Self.strip : Self.lane
         return block(target, width: w, height: storyline, x: x) {
             VStack(spacing: 0) {
                 ZStack(alignment: .topLeading) {
                     Color.raised
                     if let clip {
                         ClipThumbnail(clip: clip)
-                            .frame(width: min(w, Self.lane * 16 / 9), height: Self.lane)
+                            .frame(width: min(w, Self.lane * 16 / 9), height: tall)
                             .clipped()
                             .opacity(0.85)
                             .accessibilityHidden(true)
@@ -497,9 +510,10 @@ struct TimelineTracks: View {
                             .padding(4).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
                     }
                 }
-                .frame(height: Self.lane)
-                // Its sound, under its picture, where there is room; flat where it was separated.
-                if stripped {
+                .frame(height: tall)
+                .clipped()
+                // Its sound, under its picture where there is room (flat where it was separated), else along its foot.
+                if stripped || foot {
                     waveform(clip, from: it.inS, to: it.outS, quiet: it.soundApart)
                         .frame(height: Self.strip)
                         .background(Color.strip.opacity(0.85))
@@ -507,19 +521,25 @@ struct TimelineTracks: View {
             }
         }
         .accessibilityLabel(itemLabel(i, it, clip: clip, edited: edited, notOnServer: notOnServer && clip != nil))
+        .accessibilityValue(it.kind == .video && !it.soundApart && heard(clip) ? "Its sound drawn" : "")
         .accessibilityIdentifier("video.item.\(i)")
-        .accessibilityAction(named: "Start a tenth of a second later") { nudge(target, start: true, by: 0.1) }
-        .accessibilityAction(named: "Start a tenth of a second earlier") { nudge(target, start: true, by: -0.1) }
-        .accessibilityAction(named: "End a tenth of a second later") { nudge(target, start: false, by: 0.1) }
-        .accessibilityAction(named: "End a tenth of a second earlier") { nudge(target, start: false, by: -0.1) }
-        .accessibilityAction(named: "Move to a lane over the storyline") {
-            model.moveItemToLane(i, at: model.project.starts[i], lane: model.project.overlayLanes)
+        // A take's strip trims and moves nothing.
+        .accessibilityActions {
+            if !take {
+                Button("Start a tenth of a second later") { nudge(target, start: true, by: 0.1) }
+                Button("Start a tenth of a second earlier") { nudge(target, start: true, by: -0.1) }
+                Button("End a tenth of a second later") { nudge(target, start: false, by: 0.1) }
+                Button("End a tenth of a second earlier") { nudge(target, start: false, by: -0.1) }
+                Button("Move to a lane over the storyline") {
+                    model.moveItemToLane(i, at: model.project.starts[i], lane: model.project.overlayLanes)
+                }
+                Button("Move to a lane under the storyline") {
+                    model.moveItemToLane(i, at: model.project.starts[i], lane: -(model.project.lanesBelow + 1))
+                }
+                Button("Move earlier") { model.moveItem(i, to: i - 1) }
+                Button("Move later") { model.moveItem(i, to: i + 1) }
+            }
         }
-        .accessibilityAction(named: "Move to a lane under the storyline") {
-            model.moveItemToLane(i, at: model.project.starts[i], lane: -(model.project.lanesBelow + 1))
-        }
-        .accessibilityAction(named: "Move earlier") { model.moveItem(i, to: i - 1) }
-        .accessibilityAction(named: "Move later") { model.moveItem(i, to: i + 1) }
     }
 
     /// What VoiceOver says of a storyline clip.
@@ -579,12 +599,17 @@ struct TimelineTracks: View {
             + (o.speed != 1 ? ", at \(TimingRow.speed(o.speed))" : "") + (o.soundApart ? ", its sound separated" : "")
         let where_ = o.lane >= 0 ? "lane \(o.lane + 1)" : "lane \(-o.lane) under the storyline"
         let spoken = "\(what) \(name), \(where_), from \(VideoModel.time(o.atS)), \(VideoModel.time(o.duration))" + opaque
-        return block(target, width: w, height: Self.lane, x: CGFloat(o.atS) * pps) {
+        // A video heard from its lane draws its sound along its foot, the picture giving the room (the web's abfb684;
+        // the owner, 2026-12-21: every clip's sound, whatever its lane).
+        let foot = o.kind == .video && !o.soundApart && heard(clip)
+        let tall: CGFloat = foot ? Self.lane - Self.strip : Self.lane
+        let titled = name + (o.speed != 1 ? " · " + TimingRow.speed(o.speed) : "")
+        let shown = block(target, width: w, height: Self.lane, x: CGFloat(o.atS) * pps) {
             ZStack(alignment: .topLeading) {
                 Color.raised
                 if let clip {
                     ClipThumbnail(clip: clip)
-                        .frame(width: min(w, Self.lane * 16 / 9), height: Self.lane)
+                        .frame(width: min(w, Self.lane * 16 / 9), height: tall)
                         .clipped().opacity(0.85)
                         .accessibilityHidden(true)
                 } else if let picture {
@@ -594,10 +619,13 @@ struct TimelineTracks: View {
                 } else if o.kind == .title {
                     Color.black.opacity(0.6)
                 }
-                title(icon: icon, edited: edited, muted: o.soundApart, name: name + (o.speed != 1 ? " · " + TimingRow.speed(o.speed) : ""))
+                if foot { footBand(clip, from: o.inS, to: o.outS) }
+                title(icon: icon, edited: edited, muted: o.soundApart, name: titled)
             }
         }
         .accessibilityLabel(spoken)
+        .accessibilityValue(foot ? "Its sound drawn" : "")
+        return shown
         .accessibilityIdentifier("video.overlay.\(k)")
         .accessibilityAction(named: "Start a tenth of a second later") { nudge(target, start: true, by: 0.1) }
         .accessibilityAction(named: "Start a tenth of a second earlier") { nudge(target, start: true, by: -0.1) }
@@ -611,6 +639,21 @@ struct TimelineTracks: View {
             let p = model.project
             model.moveOverlayToStoryline(k, at: p.items.indices.filter { p.starts[$0] + p.items[$0].duration / 2 < o.atS }.count)
         }
+    }
+
+    /// A lane clip's sound, in a band along its foot.
+    private func footBand(_ clip: Footage?, from start: Double, to end: Double) -> some View {
+        waveform(clip, from: start, to: end, quiet: false)
+            .frame(height: Self.strip)
+            .background(Color.strip.opacity(0.85))
+            .frame(maxHeight: .infinity, alignment: .bottom)
+    }
+
+    /// Whether the clip's film has sound, once its peaks are read (the web's `laneWave`): none yet, or none at all, and
+    /// no band is drawn along a clip's foot.
+    private func heard(_ clip: Footage?) -> Bool {
+        guard let clip, let peaks = Waveforms.shared.peaks(clip.key, url: clip.url) else { return false }
+        return !peaks.isEmpty
     }
 
     /// A clip's sound from `start` to `end` seconds of it, as its loudest sample in each fiftieth of a second
@@ -684,7 +727,7 @@ struct TimelineTracks: View {
             .offset(x: lifted ? moving?.dx ?? 0 : 0, y: lifted && moves ? moving?.dy ?? 0 : 0)
             // Chosen, above its neighbours, so its brackets (outside its ends) can be taken over theirs.
             .zIndex(lifted ? 2 : chosen ? 1 : 0)
-            .onTapGesture { model.selection = target }
+            .onTapGesture { if !take { model.selection = target } }
             .gesture(
                 LongPressGesture(minimumDuration: 0.35)
                     .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .global))
@@ -707,11 +750,13 @@ struct TimelineTracks: View {
                             }
                         }
                         moving = nil
-                    })
+                    },
+                // A take's strip moves nothing.
+                including: take ? .none : .all)
             .sensoryFeedback(.selection, trigger: lifted) { _, now in now }
             .accessibilityElement(children: .ignore)
-            .accessibilityAddTraits(chosen || boxed ? [.isButton, .isSelected] : .isButton)
-            .accessibilityAction { model.selection = target }
+            .accessibilityAddTraits(take ? [] : chosen || boxed ? [.isButton, .isSelected] : .isButton)
+            .accessibilityAction { if !take { model.selection = target } }
             .accessibilityAction(named: boxed ? "Leave the chosen" : "Choose with the others") {
                 if boxed { model.chosen.remove(target) } else {
                     var all = model.chosen

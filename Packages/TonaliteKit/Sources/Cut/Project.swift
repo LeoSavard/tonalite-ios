@@ -61,6 +61,10 @@ public struct Project: Codable, Equatable, Sendable {
         /// position of clips in the image"; each use, not the clip's own edit), saved as `transform`; none is as
         /// the timeline fits or fills it.
         public var transform: Transform?
+        /// Its own level on top of its clip's (the owner, 2026-12-21: "make the level per piece"; Gain.swift), dB, and
+        /// its own mute, in this use of the clip only. Saved as `gain_db` and `muted`, left out at 0 and false.
+        public var gainDB = 0.0
+        public var muted = false
         /// The item's own id (tonality-editor docs/VIDEO.md, "Item ids"), saved as `id`: made when the item is
         /// made (`Project.newID`), kept through every edit, never reused, so a server merges two devices' changes
         /// item by item. One read from JSON is kept as it came.
@@ -75,7 +79,7 @@ public struct Project: Codable, Equatable, Sendable {
 
         enum CodingKeys: String, CodingKey {
             case id, key, inS = "in_s", outS = "out_s", grade, gradeFrom = "grade_from", soundApart = "sound_apart", from
-            case transform, speed, fadeIn = "fade_in", fadeOut = "fade_out", kind
+            case transform, speed, fadeIn = "fade_in", fadeOut = "fade_out", kind, gainDB = "gain_db", muted
         }
 
         public init(from decoder: Decoder) throws {
@@ -94,6 +98,7 @@ public struct Project: Codable, Equatable, Sendable {
             speed = Project.speeds.clamp((try? c.decodeIfPresent(Double.self, forKey: .speed)) ?? 1)
             fadeIn = max(0, (try? c.decodeIfPresent(Double.self, forKey: .fadeIn)) ?? 0)
             fadeOut = max(0, (try? c.decodeIfPresent(Double.self, forKey: .fadeOut)) ?? 0)
+            level = SoundLevel.read(try? c.decodeIfPresent(Double.self, forKey: .gainDB), try? c.decodeIfPresent(Bool.self, forKey: .muted))
             if kind != .video { Project.still(&inS, &outS, &speed) }
         }
 
@@ -112,6 +117,8 @@ public struct Project: Codable, Equatable, Sendable {
             if speed != 1 { try c.encode(speed, forKey: .speed) }
             if fadeIn > 0 { try c.encode(fadeIn, forKey: .fadeIn) }
             if fadeOut > 0 { try c.encode(fadeOut, forKey: .fadeOut) }
+            if gainDB != 0 { try c.encode(gainDB, forKey: .gainDB) }
+            if muted { try c.encode(true, forKey: .muted) }
         }
 
         public static func == (a: Item, b: Item) -> Bool {
@@ -119,6 +126,7 @@ public struct Project: Codable, Equatable, Sendable {
                 && a.gradeFrom == b.gradeFrom && a.soundApart == b.soundApart && a.from == b.from
                 && (a.transform ?? Transform()) == (b.transform ?? Transform())
                 && a.speed == b.speed && a.fadeIn == b.fadeIn && a.fadeOut == b.fadeOut
+                && a.gainDB == b.gainDB && a.muted == b.muted
         }
     }
 
@@ -170,6 +178,10 @@ public struct Project: Codable, Equatable, Sendable {
         /// removed (the sound plays on, owned by nothing there). None for a sound saved before 2026-12-18, which is
         /// its clip's by key and by the part of the clip it plays, as all were then (`Project.claimSounds`).
         public var owner: String?
+        /// Its own level and mute, as an item's (`Item.gainDB`): a sound separated starts with its clip's, and has its
+        /// own from then on.
+        public var gainDB = 0.0
+        public var muted = false
 
         public init(key: String, inS: Double, outS: Double, atS: Double) {
             (self.key, self.inS, self.outS, self.atS) = (key, inS, outS, atS)
@@ -180,7 +192,7 @@ public struct Project: Codable, Equatable, Sendable {
 
         enum CodingKeys: String, CodingKey {
             case id, key, inS = "in_s", outS = "out_s", atS = "at_s", from, speed, fadeIn = "fade_in", fadeOut = "fade_out"
-            case owner
+            case owner, gainDB = "gain_db", muted
         }
 
         public init(from decoder: Decoder) throws {
@@ -196,6 +208,7 @@ public struct Project: Codable, Equatable, Sendable {
             fadeOut = max(0, (try? c.decodeIfPresent(Double.self, forKey: .fadeOut)) ?? 0)
             // An id as an entry's is (1 to 64 bytes); anything else is no owner.
             owner = (try? c.decodeIfPresent(String.self, forKey: .owner)).flatMap { (1...64).contains($0.utf8.count) ? $0 : nil }
+            level = SoundLevel.read(try? c.decodeIfPresent(Double.self, forKey: .gainDB), try? c.decodeIfPresent(Bool.self, forKey: .muted))
         }
 
         public func encode(to encoder: Encoder) throws {
@@ -210,11 +223,14 @@ public struct Project: Codable, Equatable, Sendable {
             if fadeIn > 0 { try c.encode(fadeIn, forKey: .fadeIn) }
             if fadeOut > 0 { try c.encode(fadeOut, forKey: .fadeOut) }
             try c.encodeIfPresent(owner, forKey: .owner)
+            if gainDB != 0 { try c.encode(gainDB, forKey: .gainDB) }
+            if muted { try c.encode(true, forKey: .muted) }
         }
 
         public static func == (a: Sound, b: Sound) -> Bool {
             a.id == b.id && a.key == b.key && a.inS == b.inS && a.outS == b.outS && a.atS == b.atS && a.from == b.from
                 && a.speed == b.speed && a.fadeIn == b.fadeIn && a.fadeOut == b.fadeOut && a.owner == b.owner
+                && a.gainDB == b.gainDB && a.muted == b.muted
         }
     }
 
@@ -429,6 +445,7 @@ public struct Project: Codable, Equatable, Sendable {
         sound.from = it.from
         (sound.speed, sound.fadeIn, sound.fadeOut) = (it.speed, it.fadeIn, it.fadeOut)
         sound.owner = it.id
+        sound.level = it.level
         sounds.append(sound)
         items[index].soundApart = true
         return sounds.count - 1
@@ -441,6 +458,10 @@ public struct Project: Codable, Equatable, Sendable {
         guard items.indices.contains(index), items[index].soundApart else { return }
         let it = items[index]
         claimSounds(for: it.id, key: it.key, inS: it.inS, outS: it.outS)
+        // Where exactly one goes, the clip takes its level, as the sound was last heard; else it keeps its own (the
+        // web's rule, S-27).
+        let gone = sounds.filter { $0.owner == it.id }
+        if gone.count == 1 { items[index].level = gone[0].level }
         sounds.removeAll { $0.owner == it.id }
         items[index].soundApart = false
     }
@@ -1037,6 +1058,7 @@ extension Project {
         var o = Overlay(kind: it.kind, key: it.key, inS: it.inS, outS: it.outS, atS: max(0, atS))
         (o.speed, o.soundApart, o.transform, o.from) = (it.speed, it.soundApart, it.transform, it.from)
         (o.fadeIn, o.fadeOut) = (it.fadeIn, it.fadeOut)
+        o.level = it.level
         if o.kind != .video {
             Self.still(&o.inS, &o.outS, &o.speed)
             o.soundApart = false
@@ -1078,6 +1100,7 @@ extension Project {
         item.from = o.from
         (item.speed, item.soundApart) = (o.speed, o.soundApart)
         (item.fadeIn, item.fadeOut) = (o.fadeIn, o.fadeOut)
+        item.level = o.level
         // Its sounds apart follow it: they are the storyline clip's now.
         if o.soundApart {
             claimSounds(for: o.id, key: o.key, inS: o.inS, outS: o.outS)

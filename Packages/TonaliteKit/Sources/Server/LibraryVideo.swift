@@ -315,6 +315,8 @@ public struct ServerClipDocument: Codable, Equatable, Sendable {
         } else {
             e.gradeFrom = localStill
         }
+        // A film's frame has no ProRAW tone map: the server's edit at 12 reads it off, which grades nothing.
+        e.grade?.cameraToneMap = EditRecipe().cameraToneMap
         if e.grade == EditRecipe() { e.grade = nil }
         return e
     }

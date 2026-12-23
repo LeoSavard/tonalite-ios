@@ -159,6 +159,7 @@ public enum MosaicQuality {
                 blit.endEncoding()
             }
             #endif
+            try kernels.check()
             cmd.commit()
             cmd.waitUntilCompleted()
             if let e = cmd.error { throw SetupError("GPU: \(e)") }

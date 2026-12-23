@@ -17,6 +17,7 @@ import Cut
 import Export
 import PhotosUI
 import Server
+import History
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -48,6 +49,12 @@ final class VideoModel {
     @ObservationIgnored private var nextSeek: Double?
     /// A trim's edge in the viewer: the clip whole, the playhead left where it was.
     @ObservationIgnored private var previewing = false
+    /// The timeline the player plays, its item and the composition it was made from: the Level slider's sound is set
+    /// on it while dragged (`hear`). Nil while nothing, or a trim's clip, is shown.
+    @ObservationIgnored private var shown: (item: AVPlayerItem, composition: StorylineComposition)?
+    /// The pieces heard at another gain than `shown` was made with, by id: the Level slider dragged, or let go and
+    /// kept without the composition made again. Empty when it is made again.
+    @ObservationIgnored private var heard: [String: Float] = [:]
 
     enum Selection: Hashable {
         case item(Int)
@@ -55,8 +62,13 @@ final class VideoModel {
         case overlay(Int)
     }
 
-    init(project: Project) {
+    /// A take's own timeline (the clip's page, ClipEditor.swift; the owner, 2026-12-21: "one player for a take and a
+    /// timeline"): only shown, never kept in the library, its exports not read.
+    let take: Bool
+
+    init(project: Project, take: Bool = false) {
         self.project = project
+        self.take = take
         clock = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 30), queue: .main) { [weak self] t in
             MainActor.assumeIsolated {
                 guard let self else { return }
@@ -67,10 +79,12 @@ final class VideoModel {
     }
 
     func load() async {
+        guard !take else { return await show() }
         try? FileManager.default.createDirectory(at: exportsFolder, withIntermediateDirectories: true)
         await library.load()
         if let p = library.project(project.id) { project = p }
         kept = project
+        seedUndo()
         loadExports()
         await show()
     }
@@ -96,6 +110,7 @@ final class VideoModel {
     /// its stamp: so each change made here was shown twice and let the box's choice go, which a tap alone should
     /// (the stress test's reading, 2026-12-17; Regress.testTheBoxStaysAfterAMove).
     private func keep() {
+        guard !take else { kept = project; return }
         library.save(project)
         if let saved = library.project(project.id) { project.updated = saved.updated }
         kept = project
@@ -118,6 +133,22 @@ final class VideoModel {
         chooseNothing()
         save()
         showSoon()
+    }
+
+    /// Undo after the page was left and opened again (the web's 5e3dd4a): back along the current version's parents in
+    /// the timeline's history, each step then kept as a change of its own; Redo goes forward again.
+    private func seedUndo() {
+        guard undoStack.isEmpty else { return }
+        let h = library.history(project.id)
+        var chain: [Project] = []
+        var at = h.node(h.head)?.parent
+        while let id = at, let n = h.node(id), chain.count < 100 {
+            var p = n.recipe
+            (p.id, p.updated) = (project.id, project.updated)
+            if p != project, chain.last != p { chain.append(p) }
+            at = n.parent
+        }
+        undoStack = chain.reversed()
     }
 
     var canUndo: Bool { !undoStack.isEmpty }
@@ -181,6 +212,7 @@ final class VideoModel {
     func show() async {
         guard project.length > 0 else {
             player.replaceCurrentItem(with: nil)
+            shown = nil
             time = 0
             return
         }
@@ -193,7 +225,11 @@ final class VideoModel {
             live.clear()
             let s = try await StorylineComposition.make(project, clips: library.clips, edits: library.edits, turns: library.turns,
                                                         scale: 0.5, gaps: true, live: live, pictures: library.pictures)
-            player.replaceCurrentItem(with: s.playerItem())
+            let item = s.playerItem()
+            player.replaceCurrentItem(with: item)
+            (shown, heard) = ((item, s), [:])
+            // The Level slider still held: heard where it stands.
+            if let v = levelDragged { dragLevel(v) }
             await player.seek(to: CMTime(seconds: at, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
             if wasPlaying { player.play() }
         } catch {
@@ -247,6 +283,7 @@ final class VideoModel {
         guard previewing, let s = try? await StorylineComposition.make(whole, clips: library.clips, edits: library.edits,
                                                                         turns: library.turns, scale: 0.5) else { return }
         player.replaceCurrentItem(with: s.playerItem())
+        shown = nil
         previewEdge(project.items[i].inS)
     }
 
@@ -463,6 +500,138 @@ final class VideoModel {
         case .overlay(let k): project.overlays[safe: k].map { ($0.kind == .video ? $0.speed : nil, $0.fadeIn, $0.fadeOut) }
         case nil: nil
         }
+    }
+
+    // MARK: A piece's own level (the owner, 2026-12-21: "make the level per piece"; web cut/editor.svelte.ts, S-27)
+
+    /// Where the Level slider stands while it is dragged, until let go (`keepLevel`).
+    private(set) var levelDragged: Double?
+
+    /// The piece `s` names where it has a sound of its own to set the level of: a storyline clip or a lane clip whose
+    /// sound isn't apart, or a sound apart (the web's `soundPiece`). None for a picture, a title, or a clip whose
+    /// sound plays from its row.
+    func soundPiece(_ s: Selection) -> SoundLevel? {
+        switch s {
+        case .item(let i): project.items[safe: i].flatMap { $0.kind == .video && !$0.soundApart ? $0.level : nil }
+        case .sound(let j): project.sounds[safe: j]?.level
+        case .overlay(let k): project.overlays[safe: k].flatMap { $0.kind == .video && !$0.soundApart ? $0.level : nil }
+        }
+    }
+
+    /// The clip a piece is of.
+    private func pieceKey(_ s: Selection) -> String? {
+        switch s {
+        case .item(let i): project.items[safe: i]?.key
+        case .sound(let j): project.sounds[safe: j]?.key
+        case .overlay(let k): project.overlays[safe: k]?.key
+        }
+    }
+
+    /// A piece's `id`, which the composition knows its sound by.
+    private func pieceID(_ s: Selection) -> String? {
+        switch s {
+        case .item(let i): project.items[safe: i]?.id
+        case .sound(let j): project.sounds[safe: j]?.id
+        case .overlay(let k): project.overlays[safe: k]?.id
+        }
+    }
+
+    /// The pieces with a sound of their own among what is chosen, the Level slider's; the first is the one it shows
+    /// (a box's choice in the timeline's order: the storyline, the sounds, the lanes).
+    var levelSelections: [Selection] {
+        let all = selection.map { [$0] } ?? chosen.sorted { a, b in
+            func rank(_ s: Selection) -> (Int, Int) {
+                switch s { case .item(let i): (0, i); case .sound(let j): (1, j); case .overlay(let k): (2, k) }
+            }
+            return rank(a) < rank(b)
+        }
+        return all.filter { soundPiece($0) != nil }
+    }
+
+    /// Where the Level slider stands: the first chosen piece's own level, Off where it is muted; nil where no chosen
+    /// piece has a sound of its own.
+    var level: Double? {
+        guard let first = levelSelections.first, let l = soundPiece(first) else { return nil }
+        return levelDragged ?? l.slider
+    }
+
+    /// The note beside the slider where the first chosen piece's clip has a level of its own ("File −6 dB").
+    var fileLevel: String? {
+        guard let first = levelSelections.first, let key = pieceKey(first) else { return nil }
+        return SoundLevel.fileNote(library.edits[key])
+    }
+
+    /// The timeline as it is heard now: with the chosen pieces at the Level slider's while it is dragged (the level
+    /// meter's; the web's `live` timeline).
+    @ObservationIgnored private(set) var heardProject: Project?
+
+    /// The Level slider dragged to `v`: shown, and heard at once (the owner, 2026-12-22: "should be heard whilst
+    /// sliding", as the web is): the playing item's mix set again with the chosen pieces at their new gains, the
+    /// composition, the playhead and the playing left as they are. Kept once let go (`keepLevel`), one step of undo
+    /// and one version; nothing kept while it moves.
+    func dragLevel(_ v: Double) {
+        levelDragged = v
+        guard let (sels, next) = moved(to: v) else { return }
+        var p = project
+        Self.set(sels, next, in: &p)
+        heardProject = p
+        hear(sels, next)
+    }
+
+    /// The Level slider let go (or set at once, by VoiceOver or a double tap): the chosen pieces' levels set from
+    /// where they were (`SoundLevel.moved`), kept.
+    func keepLevel() {
+        guard let v = levelDragged else { return }
+        levelDragged = nil
+        heardProject = nil
+        setLevel(v)
+    }
+
+    /// The chosen pieces' levels at `v` (the slider dragged there), from where they are; nil where none has a sound
+    /// of its own.
+    private func moved(to v: Double) -> (sels: [Selection], next: [SoundLevel])? {
+        let sels = levelSelections
+        let base = sels.compactMap(soundPiece)
+        guard !sels.isEmpty, base.count == sels.count else { return nil }
+        return (sels, SoundLevel.moved(base, to: v))
+    }
+
+    private static func set(_ sels: [Selection], _ next: [SoundLevel], in p: inout Project) {
+        for (s, l) in zip(sels, next) {
+            switch s {
+            case .item(let i): p.items[i].level = l
+            case .sound(let j): p.sounds[j].level = l
+            case .overlay(let k): p.overlays[k].level = l
+            }
+        }
+    }
+
+    /// The pieces `sels` heard at the levels `next` in the playing timeline: its item's mix made again from the
+    /// composition's levels with theirs (`StorylineComposition.audioMix(heard:)`: a few volume ramps a track, the
+    /// fades as they are). False where the timeline isn't what plays (nothing yet, a trim's clip).
+    @discardableResult
+    private func hear(_ sels: [Selection], _ next: [SoundLevel]) -> Bool {
+        guard let shown, player.currentItem === shown.item else { return false }
+        var now = heard
+        for (s, l) in zip(sels, next) {
+            guard let id = pieceID(s), let key = pieceKey(s) else { continue }
+            now[id] = (library.edits[key] ?? ClipEdit()).volume(with: l)
+        }
+        guard now != heard else { return true }
+        heard = now
+        shown.item.audioMix = shown.composition.audioMix(heard: now)
+        return true
+    }
+
+    func setLevel(_ v: Double) {
+        guard let (sels, next) = moved(to: v) else { return }
+        let before = project
+        Self.set(sels, next, in: &project)
+        guard project != before else { return }
+        save()
+        // Heard as kept already (the slider was dragged there, or is now): the composition isn't made again, so the
+        // playing goes on without a break. Made again where the timeline isn't what plays.
+        if !hear(sels, next) { showSoon() }
     }
 
     // MARK: Overlays (the owner, 2026-12-16: free lanes above the storyline)
@@ -850,6 +1019,23 @@ final class VideoModel {
         }
     }
 
+    /// The export under way on this iPhone, to cancel.
+    @ObservationIgnored private var exportTask: Task<Void, Never>?
+
+    /// Export pressed: the export, cancellable (`cancelExport`).
+    func startExport() {
+        guard exporting == nil, exportTask == nil else { return }
+        exportTask = Task {
+            await export()
+            exportTask = nil
+        }
+    }
+
+    /// The export under way stopped, its half-made film thrown away (the web's 9ed0231).
+    func cancelExport() {
+        exportTask?.cancel()
+    }
+
     func export() async {
         // One at a time: Export pressed twice before the first press showed began two exports of the same film,
         // each writing over the other's file (the stress test, 2026-12-17; Regress.testExportPressedTwice).
@@ -868,6 +1054,8 @@ final class VideoModel {
             try await s.export(to: out, project: project) { p in Task { @MainActor in if self.exporting != nil { self.exporting = p } } }
             exporting = nil
             loadExports()
+        } catch is CancellationError {
+            exporting = nil
         } catch {
             exporting = nil
             problem = "\(error)"
@@ -1006,6 +1194,9 @@ struct VideoEditorView: View {
             } else if let timing = model.chosenTiming {
                 TimingRow(model: model, timing: timing)
             }
+            if model.transformed == nil, let level = model.level {
+                LevelRow(model: model, value: level)
+            }
             if !model.waiting.isEmpty { WaitingArea(model: model) }
             TimelineTracks(model: model)
             }
@@ -1128,25 +1319,16 @@ struct VideoEditorView: View {
         }
     }
 
-    /// The picture, as large as the screen leaves it, in the timeline's own shape (the page around it, so a portrait
-    /// frame reads as portrait: the owner, 2026-12-16): the timeline below plays and scrubs it, so it has no controls of
-    /// its own; a tap plays or pauses.
+    /// The picture, as large as the screen leaves it (TimelineViewer).
     private var viewer: some View {
-        PlayerLayerView(player: model.player)
-            .aspectRatio(CGFloat(max(model.project.width, 1)) / CGFloat(max(model.project.height, 1)), contentMode: .fit)
-            .background(Color.black, in: RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous))
-            .clipShape(RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous))
-            .contentShape(Rectangle())
-            .onTapGesture { if model.project.length > 0 { model.togglePlay() } }
-            .accessibilityElement()
-            .accessibilityLabel("The timeline's picture")
-            .accessibilityHint("Plays or pauses")
-            .accessibilityAddTraits(.isButton)
-            .accessibilityIdentifier("video.viewer")
-            .overlay {
-                if let t = model.transformed, !model.playing { TransformOverlay(model: model, target: t) }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // The level meter beside it, on the side away from the controls' hand (the web's, 2026-12-21).
+        HStack(spacing: 8) {
+            if AppSettings.shared.hand == .right { LevelMeter(model: model) }
+            TimelineViewer(model: model)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if AppSettings.shared.hand == .left { LevelMeter(model: model) }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     /// Where the playhead is, Play, and Export (or how far the export has gone).
@@ -1189,13 +1371,20 @@ struct VideoEditorView: View {
             .accessibilityHint("The timeline's versions")
             .accessibilityIdentifier("video.history")
             if let e = model.exporting {
-                ProgressView(value: e).frame(width: 90).tint(Color.pick)
+                ProgressView(value: e).frame(width: 60).tint(Color.pick)
                     .accessibilityLabel("Exporting, \(Int(e * 100)) percent")
+                Button { model.cancelExport() } label: {
+                    Image(systemName: "xmark").frame(width: Metrics.control, height: Metrics.control)
+                }
+                .buttonStyle(ControlButtonStyle(tone: .quiet))
+                .accessibilityLabel("Cancel the export")
+                .accessibilityHint("Stops it; the half-made film is thrown away")
+                .accessibilityIdentifier("video.export.cancel")
             } else {
                 if server.exportsTimelines {
                     // On this iPhone, or on your server from its own full-size copies (TimelineOnServer.swift).
                     Menu {
-                        Button("On this iPhone", systemImage: "iphone") { Task { await model.export() } }
+                        Button("On this iPhone", systemImage: "iphone") { model.startExport() }
                             .accessibilityIdentifier("video.export.phone")
                         Button("On your server", systemImage: "server.rack") { exportingOnServer = true }
                             .accessibilityIdentifier("video.export.server")
@@ -1204,7 +1393,7 @@ struct VideoEditorView: View {
                         .disabled(model.project.length == 0)
                         .accessibilityIdentifier("video.export")
                 } else {
-                    Button { Task { await model.export() } } label: { Text("Export").fixedSize().padding(.horizontal, 8) }
+                    Button { model.startExport() } label: { Text("Export").fixedSize().padding(.horizontal, 8) }
                         .buttonStyle(ControlButtonStyle())
                         .disabled(model.project.length == 0)
                         .accessibilityIdentifier("video.export")
@@ -1326,6 +1515,31 @@ struct ExportsSheet: View {
 }
 
 /// A player's picture with no controls, aspect fitted.
+/// The picture, in the timeline's own shape (the page around it, so a portrait frame reads as portrait: the owner,
+/// 2026-12-16): the timeline below plays and scrubs it, so it has no controls of its own; a tap plays or pauses. The
+/// same for a timeline and for a take on its own page (the owner, 2026-12-21: "one player for a take and a timeline").
+struct TimelineViewer: View {
+    let model: VideoModel
+
+    var body: some View {
+        PlayerLayerView(player: model.player)
+            .aspectRatio(CGFloat(max(model.project.width, 1)) / CGFloat(max(model.project.height, 1)), contentMode: .fit)
+            .background(Color.black, in: RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous))
+            .contentShape(Rectangle())
+            .onTapGesture { if model.project.length > 0 { model.togglePlay() } }
+            .accessibilityElement()
+            .accessibilityLabel(model.take ? "The clip's picture" : "The timeline's picture")
+            .accessibilityValue("\(model.playing ? "Playing" : "Paused") at \(VideoModel.time(model.time))")
+            .accessibilityHint("Plays or pauses")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityIdentifier(model.take ? "clip.viewer" : "video.viewer")
+            .overlay {
+                if !model.take, let t = model.transformed, !model.playing { TransformOverlay(model: model, target: t) }
+            }
+    }
+}
+
 struct PlayerLayerView: UIViewRepresentable {
     let player: AVPlayer
 
@@ -1468,4 +1682,25 @@ struct TimingRow: View {
     static func speed(_ s: Double) -> String { Project.speedLabel(s) }
 
     static func seconds(_ s: Double) -> String { "\(s.formatted(.number.precision(.fractionLength(0...2)))) s" }
+}
+
+/// Under the timing row while a piece with a sound of its own is chosen (the owner, 2026-12-21: "make the level per
+/// piece"; web timelines/[id]/+page.svelte's Level slider, S-27): its own level on top of its clip's, Off one step
+/// past the least (muted); several chosen move together. Where the clip itself has a level (its page's), the label
+/// says so ("File −6 dB"). Heard while dragged; kept, one step of undo, once let go.
+struct LevelRow: View {
+    let model: VideoModel
+    let value: Double
+
+    var body: some View {
+        let n = model.levelSelections.count
+        let file = model.fileLevel
+        let label = (n > 1 ? "Level · \(n) pieces" : "Level") + (file.map { " · \($0)" } ?? "")
+        ToneSlider(label: LocalizedStringKey(label), accessibilityName: "Level",
+                   value: Binding(get: { value }, set: { model.dragLevel($0) }),
+                   range: SoundLevel.off...SoundLevel.range.upperBound, step: SoundLevel.step, defaultValue: 0,
+                   bipolar: true, format: SoundLevel.words, onCommit: { model.keepLevel() })
+            .accessibilityHint(n > 1 ? "The first chosen piece's level; the other \(n - 1) move by as much from their own"
+                               : "This piece's own level, on top of its clip's\(file.map { " (\($0))" } ?? ""); Off mutes it")
+    }
 }

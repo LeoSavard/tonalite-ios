@@ -13,6 +13,9 @@
 // own server").
 
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 /// A photo of this device's, as the server holds it.
 public struct DeviceAsset: Codable, Equatable, Sendable {
@@ -95,7 +98,15 @@ extension ServerClient {
         request.timeoutInterval = 900
         let data: Data, response: URLResponse
         do {
+            #if canImport(FoundationNetworking)
+            // Where FoundationNetworking stands in (Linux, where only the tests run), an upload from a file reaches a
+            // `URLProtocol` (the tests' stand-in server) with no body at all: the file is sent as the request's own.
+            var whole = request
+            whole.httpBody = try Data(contentsOf: file)
+            (data, response) = try await session.data(for: whole)
+            #else
             (data, response) = try await session.upload(for: request, fromFile: file)
+            #endif
         } catch {
             throw ServerError.unreachable(error.localizedDescription)
         }

@@ -579,6 +579,7 @@ public final class RawDeveloper {
             }
             body(enc)
             enc.endEncoding()
+            try kernels.check()
             cmd.commit()
             cmd.waitUntilCompleted()
             if let e = cmd.error { throw SetupError("GPU: \(e)") }

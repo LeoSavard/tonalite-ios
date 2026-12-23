@@ -160,14 +160,17 @@ struct RenderTests {
         }
     }
 
-    @Test("Texture and Clarity: both bands of the map and the develop kernel match LocalMap and Develop.apply", arguments: [
-        EvidenceCatalog.developPresence, EvidenceCatalog.developPresenceWide,
+    @Test("Texture and Clarity: the map's bands and the develop kernel match LocalMap and Develop.apply", arguments: [
+        (EvidenceCatalog.developPresence, EvidenceCatalog.presenceRAW),
+        (EvidenceCatalog.developPresenceWide, EvidenceCatalog.presenceRAW),
+        (EvidenceCatalog.developPresenceCalibrated, EvidenceCatalog.presenceCalibratedRAW),
+        (EvidenceCatalog.developPresenceCalibratedWide, EvidenceCatalog.presenceCalibratedRAW),
+        (EvidenceCatalog.developPresenceLowered, EvidenceCatalog.presenceLoweredRAW),
     ])
-    func developPresence(evidenceCase: EvidenceCase) throws {
+    func developPresence(evidenceCase: EvidenceCase, parameters: DevelopParameters) throws {
         let gpu = try GPU()
         let kernel = try DevelopKernel(gpu: gpu)
         let map = try LocalMapKernel(gpu: gpu)
-        let parameters = EvidenceCatalog.presenceRAW
         try run(evidenceCase) { rgb in
             try Self.throughTextures(gpu, rgb, width: evidenceCase.width) { commands, source, destination in
                 let region = map.encode(into: commands, source: source)

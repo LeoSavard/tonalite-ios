@@ -61,6 +61,10 @@ public struct DevelopParameters: Sendable {
     public var texture: Double
     public var clarity: Double
     public var dehaze: Double
+    /// Clarity calibrated to the common range (the server's process version 14, `CLARITY_VERSION`; the recipe's
+    /// process 3): the wide band, `LocalMap.clarityGain` and the midtone weight. False for an edit from before,
+    /// which keeps the Clarity it was made with.
+    public var clarityCalibrated: Bool
     /// A RAW's base curve: black and white points (stops from grey), the toe's steepness and pivot.
     public var black: Double
     public var white: Double
@@ -171,6 +175,7 @@ public struct DevelopParameters: Sendable {
         texture = clamp(r.presence?.texture ?? 0, -100, 100) / 100
         clarity = clamp(r.presence?.clarity ?? 0, -100, 100) / 100
         dehaze = clamp(r.presence?.dehaze ?? 0, -100, 100) / 100
+        clarityCalibrated = r.clarityCalibrated
 
         self.headroom = max(1, headroom)
         negative = r.negative?.uniform ?? SIMD4(repeating: 0)
@@ -281,6 +286,14 @@ public struct DevelopParameters: Sendable {
     public var needsLocalMap: Bool { localContrastOn || regional > 0 }
     /// Whether the develop step reads the frame's haze map (`HazeMap`).
     public var needsHazeMap: Bool { dehaze != 0 }
+    /// The develop uniform's `local` (`LocalMap.uniform`, the server's `Presence::uniform`): Texture, Clarity's gain
+    /// on its band, which Clarity (0 at rest, 1 before process version 14, 2 from it), Dehaze.
+    public var local: SIMD4<Float> {
+        LocalMap.uniform(units: texture, clarity, dehaze, calibrated: clarityCalibrated)
+    }
+    /// Black and white in stops from grey, for Clarity's midtone weight from process version 14: a RAW's points (the
+    /// server's `tone` x and y), a developed file's `LocalMap.clarityDevelopedRange`.
+    public var clarityRange: SIMD2<Double> { isRAW ? SIMD2(black, white) : LocalMap.clarityDevelopedRange }
 
     /// Whether the develop step reads the frame's density map (`DensityMap`): black and white with a developer that
     /// has adjacency, or colour film's halation.
@@ -301,7 +314,8 @@ public enum Develop {
     /// One pixel: linear Rec. 2020 in (scene-referred for a RAW), linear Rec. 2020 out (display-referred, 0 to the
     /// headroom, within Display P3). `detail`: the pixel's detail against its surroundings (`LocalMap.detail`), 0
     /// where there is no map; `local`: both bands' models at the pixel (`LocalMap.model`), which Texture and Clarity
-    /// read, nil without a map; `haze`: the transmission's model at the pixel (`HazeMap.model`) and the airlight,
+    /// read, nil without a map; `wide`: Clarity's wide band's model there (`LocalMap.wideModel`), read from process
+    /// version 14 on; `haze`: the transmission's model at the pixel (`HazeMap.model`) and the airlight,
     /// nil without a map. `place`: where the pixel is in the whole frame, for grain. `around`: the density map at the
     /// pixel (`DensityMap.around`), for a developer's adjacency; without it, there is none. `masks`: what the mask
     /// layers add at the pixel (`MaskParameters.mix`); nil is none. The maps (`detail`, `local`, `haze`, `around`) are
@@ -309,7 +323,7 @@ public enum Develop {
     /// are read against stays the decoded pixel.
     public static func apply(
         _ input: RGB, _ global: DevelopParameters, detail: Double = 0, local: SIMD4<Double>? = nil,
-        haze: (model: SIMD2<Double>, air: RGB)? = nil, at place: FramePlace = .none, around: Double? = nil,
+        wide: SIMD2<Double> = .zero, haze: (model: SIMD2<Double>, air: RGB)? = nil, at place: FramePlace = .none, around: Double? = nil,
         masks: MaskMix? = nil
     ) -> RGB {
         // The camera profile's pass first, on the image as decoded (the server's order: the pass, then the develop).
@@ -329,7 +343,13 @@ public enum Develop {
         // balance don't move the bands. Then Dehaze: the airlight scaled into this pixel's exposure, the transmission
         // at this pixel's own luminance.
         if p.localContrastOn, let local {
-            c = LocalMap.localContrast(plain, c, model: local, texture: p.texture, clarity: p.clarity)
+            if p.clarityCalibrated {
+                // From process version 14: the server's uniform and its black and white, the global edit's as the
+                // server's `tone` is.
+                c = LocalMap.localContrast(plain, c, model: local, wide: wide, amount: p.local, range: global.clarityRange)
+            } else {
+                c = LocalMap.localContrast(plain, c, model: local, texture: p.texture, clarity: p.clarity)
+            }
         }
         if p.dehaze != 0, let haze {
             c = HazeMap.apply(c, air: haze.air * p.gain, t: HazeMap.transmission(plain, model: haze.model), amount: p.dehaze)

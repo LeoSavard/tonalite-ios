@@ -112,13 +112,26 @@ public struct EditRecipe: Codable, Sendable, Hashable {
 
     /// 2 (2026-12-08): white balance in Tonalité's units, as the server reads them (`WhiteBalance`), held on green as
     /// the server balances. A process 1 recipe's white is read in its own units and kept: `init(from:)` converts it.
-    public static let currentProcess = 2
-    public static let processes = 1...2
+    /// 3 (2026-12-22): Clarity calibrated to the common range, as the server's process version 14
+    /// (`CLARITY_VERSION`; `LocalMap.localContrastStops`). A process 2 recipe keeps the Clarity it was made with,
+    /// exactly; the rest of process 3 is process 2's.
+    public static let currentProcess = 3
+    public static let processes = 1...3
+    /// The first process with Clarity calibrated to the common range (the server's `CLARITY_VERSION`, 14).
+    public static let clarityProcess = 3
 
     public init() {}
 
-    /// Whether it changes nothing.
-    public var isDefault: Bool { self == EditRecipe() }
+    /// Whether Clarity is the one calibrated to the common range (process 3 on; the server's 14 on).
+    public var clarityCalibrated: Bool { process >= Self.clarityProcess }
+
+    /// Whether it changes nothing: whatever process it names, as a recipe that sets nothing renders the same under
+    /// any.
+    public var isDefault: Bool {
+        var current = self
+        current.process = Self.currentProcess
+        return current == EditRecipe()
+    }
 
     // MARK: Stored form
 
@@ -197,7 +210,9 @@ public struct EditRecipe: Codable, Sendable, Hashable {
 public struct Presence: Codable, Sendable, Hashable {
     /// Fine detail: what lies within `LocalMap.textureRadiusShare` of the long edge.
     public var texture: Double = 0
-    /// Middle detail: between that and `LocalMap.radiusShare`.
+    /// Middle detail, the midtones' above all: from process 3 (the server's 14), raised between that and
+    /// `LocalMap.wideRadiusShare`, lowered against `LocalMap.radiusShare`'s edge-preserving band, weighted to the
+    /// midtones (`LocalMap.clarityGain`); before, between that and `LocalMap.radiusShare` both ways, in proportion.
     public var clarity: Double = 0
     public var dehaze: Double = 0
 

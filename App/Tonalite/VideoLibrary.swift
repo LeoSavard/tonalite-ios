@@ -63,7 +63,10 @@ final class VideoLibrary {
     /// iPhone leaves that grade without it, as a photo's edit renders without its files.
     func provideGradeFiles(_ project: Project) async {
         guard let grader = GradeCompositor.grader else { return }
+        // The storyline's clips and the videos on lanes: each plays with its grade (the owner, 2026-12-21), a LUT's or
+        // a stock's file given before (a lane clip's were not, so its look was left out).
         let grades = project.items.compactMap { edits[$0.key]?.grade ?? $0.grade }
+            + project.overlays.filter { $0.kind == .video }.compactMap { edits[$0.key]?.grade }
         for recipe in grades where !grader.has(filesFor: recipe) {
             if let l = recipe.lut { grader.provide(lut: l.id, LutLibrary.shared.table(l.id)) }
             if let id = recipe.monochrome?.stock { grader.provide(stock: id, await StockShelf.shared.model(id)) }

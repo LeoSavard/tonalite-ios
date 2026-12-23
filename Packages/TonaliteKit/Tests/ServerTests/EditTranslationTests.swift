@@ -67,7 +67,7 @@ private let serversEdit = """
     #expect(out.tree["tone"]?["whiteEv"]?.number.map { abs($0 - 4.63) < 1e-9 } == true)
     #expect(out.tree["tone"]?["highlights"] == nil)
     #expect(out.tree["monochrome"] == nil)
-    #expect(out.tree["processVersion"] == .number(12))
+    #expect(out.tree["processVersion"] == .number(14))
     // Read again, it is the recipe that was written.
     #expect(out.recipe == r)
 }
@@ -537,4 +537,68 @@ private let serversEdit = """
         #expect(unknown.missing(raw: false, cameraProfile: true) == ["Camera profile"])
         #expect(ServerEdit(unknown.recipe, over: unknown).tree["cameraProfile"] == unknown.tree["cameraProfile"])
     }
+}
+
+/// A ProRAW's own tone map as the server resolves it (its S-25): absent, on from process version 13 and off before; the
+/// edit's own wins. The phone writes 14 (the server's S-30), with the field where it is off, or the edit had it: an edit
+/// read at 12 keeps its picture there.
+@Test func theProRAWToneMapFollowsTheServersProcessVersion() throws {
+    func edit(_ json: String) throws -> ServerEdit { try JSONDecoder().decode(ServerEdit.self, from: Data(json.utf8)) }
+    let at12 = try edit(#"{"processVersion": 12}"#), at13 = try edit(#"{"processVersion": 13}"#)
+    #expect(!at12.cameraToneMap && !at12.recipe.cameraToneMap && at13.cameraToneMap && at13.recipe.cameraToneMap)
+    #expect(ServerEdit(EditRecipe()).recipe == EditRecipe())
+    #expect(try !edit(#"{"processVersion": 13, "cameraToneMap": false}"#).recipe.cameraToneMap)
+    #expect(try edit(#"{"processVersion": 12, "cameraToneMap": true}"#).recipe.cameraToneMap)
+    #expect(!ServerEdit(tree: [:]).cameraToneMap)
+    // An empty edit is a new one: the server's current version's default.
+    #expect(ServerEdit(tree: [:]).recipe.cameraToneMap)
+
+    // Back from 12: at 14, its tone map off written, so the server renders it as before.
+    let back12 = ServerEdit(at12.recipe, over: at12)
+    #expect(back12.processVersionRead == 14 && back12.tree["cameraToneMap"] == .bool(false) && !back12.cameraToneMap)
+    // Turned on by the person: on, at 14, which an absent field resolves to; left out.
+    var on = at12.recipe
+    on.cameraToneMap = true
+    let on14 = ServerEdit(on, over: at12)
+    #expect(on14.processVersionRead == 14 && on14.cameraToneMap)
+    // From 13: at 14, the default left out, off written.
+    let same13 = ServerEdit(at13.recipe, over: at13)
+    #expect(same13.processVersionRead == 14 && same13.tree["cameraToneMap"] == nil)
+    var off = at13.recipe
+    off.cameraToneMap = false
+    let off13 = ServerEdit(off, over: at13)
+    #expect(off13.tree["cameraToneMap"] == .bool(false) && !off13.recipe.cameraToneMap)
+    // A new edit, over nothing: 14.
+    #expect(ServerEdit(EditRecipe()).processVersionRead == ServerEdit.processVersion && ServerEdit.processVersion == 14)
+}
+
+/// Clarity by the edit's version (the server's S-28, S-30): from 14 the new one (the recipe's process 3), before it the
+/// old (process 2). Written at 14, but an edit whose old Clarity isn't 0 keeps the version it was read at, so the
+/// server renders the Clarity the phone shows; with Clarity at 0 the two are the same picture.
+@Test func clarityFollowsTheEditsProcessVersion() throws {
+    func edit(_ json: String) throws -> ServerEdit { try JSONDecoder().decode(ServerEdit.self, from: Data(json.utf8)) }
+    let old12 = try edit(#"{"processVersion": 12, "presence": {"clarity": 40}}"#)
+    let old13 = try edit(#"{"processVersion": 13, "presence": {"clarity": 40}, "cameraToneMap": false}"#)
+    let new14 = try edit(#"{"processVersion": 14, "presence": {"clarity": 40}}"#)
+    let unversioned = try edit(#"{"presence": {"clarity": 40}}"#)
+    #expect(old12.recipe.process == 2 && old13.recipe.process == 2 && unversioned.recipe.process == 2)
+    #expect(new14.recipe.process == 3 && new14.recipe.clarityCalibrated)
+    // Kept at its own version, its Clarity as the phone shows it.
+    #expect(ServerEdit(old12.recipe, over: old12).processVersionRead == 12)
+    let back13 = ServerEdit(old13.recipe, over: old13)
+    #expect(back13.processVersionRead == 13 && back13.tree["cameraToneMap"] == .bool(false))
+    #expect(ServerEdit(old12.recipe, over: old12).recipe == old12.recipe)
+    #expect(ServerEdit(new14.recipe, over: new14).processVersionRead == 14)
+    // An old phone recipe with Clarity, written over nothing: 12, as the phone wrote before.
+    var phone = EditRecipe()
+    phone.process = 2
+    phone.presence = Presence(clarity: 25)
+    #expect(ServerEdit(phone).processVersionRead == 12)
+    // Clarity at 0: 14 whatever the version read; read back, the new process.
+    let still = try edit(#"{"processVersion": 12, "presence": {"texture": 30}}"#)
+    #expect(still.recipe.process == 3)
+    #expect(ServerEdit(still.recipe, over: still).processVersionRead == 14)
+    var cleared = old12.recipe
+    cleared.presence = nil
+    #expect(ServerEdit(cleared, over: old12).processVersionRead == 14)
 }

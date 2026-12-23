@@ -99,8 +99,19 @@ struct HomeView: View {
             if let project = library.project(id) {
                 VideoEditorView(project: project, edit: grade)
             } else {
-                Text("This timeline is gone.").foregroundStyle(Color.fg2)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.ground)
+                // What happened in a sentence, and a way on (the web's 7d4905d).
+                VStack(spacing: 12) {
+                    Text("This timeline isn’t here: it may have been deleted.").foregroundStyle(Color.fg2)
+                        .multilineTextAlignment(.center)
+                    Button("Back to Videos") {
+                        let path = HomeNavigation.shared.path
+                        HomeNavigation.shared.path = Array(path.prefix { $0 != .timeline(id) })
+                    }
+                    .buttonStyle(ControlButtonStyle())
+                    .accessibilityIdentifier("gone.back")
+                }
+                .padding(24)
+                .frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.ground)
             }
         case .clip(let key):
             ClipEditorView(key: key, edit: grade, openServer: openServer)

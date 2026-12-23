@@ -113,17 +113,38 @@ public struct MaskLayer: Codable, Sendable, Hashable {
     /// The masks models make (the web's `MASK_NAMES`, in its order): a layer on one renders where the photo has it.
     public static let modelNames = ["subject", "skin", "face-skin", "body-skin", "hair", "clothes", "depth", "sky"]
 
+    /// A person's own mask, `person-1`, `person-2`… (the server's add-on `segment-sam21`, its S-26; the web's
+    /// `maskLabel`): its number, from 1, or nil for any other name.
+    public static func person(_ name: String) -> Int? {
+        guard name.hasPrefix("person-") else { return nil }
+        let digits = name.dropFirst("person-".count)
+        guard let first = digits.first, first != "0", digits.allSatisfy({ $0.isASCII && $0.isNumber }), digits.count <= 4 else { return nil }
+        return Int(digits)
+    }
+
+    /// A mask a model makes (`modelNames`), or a person's (the server's `is_model_mask`).
+    public static func isModelMask(_ name: String) -> Bool { modelNames.contains(name) || person(name) != nil }
+
+    /// `names` that models make, in the web's order: the people's after clothes (largest first, as the server lists
+    /// them), then depth and sky.
+    public static func ordered(_ names: some Sequence<String>) -> [String] {
+        let all = Set(names)
+        let people = all.compactMap { n in person(n).map { (n, $0) } }.sorted { $0.1 < $1.1 }.map(\.0)
+        let before = ["subject", "skin", "face-skin", "body-skin", "hair", "clothes"]
+        return before.filter(all.contains) + people + ["depth", "sky"].filter(all.contains)
+    }
+
     /// Whether this version renders it, with the photo's model masks named `models` (a depth layer's is the photo's
     /// depth map, `ModelMask(depth:)`).
     public func renders(models: Set<String>) -> Bool {
-        renders || (Self.modelNames.contains(mask) && models.contains(mask))
+        renders || (Self.isModelMask(mask) && models.contains(mask))
     }
 
     /// The model's mask this layer needs from the photo, apart from depth (the photo's own map): a layer on one, or a
     /// colour range kept to one (`ColorRange.within`).
     public var modelMask: String? {
         if mask == Self.colorKind { return color?.within }
-        return mask != "depth" && Self.modelNames.contains(mask) ? mask : nil
+        return mask != "depth" && Self.isModelMask(mask) ? mask : nil
     }
 
     /// "Brush", "Not linear gradient", … as the web names a layer (`MasksPanel`'s `label`), less the number.
@@ -140,7 +161,7 @@ public struct MaskLayer: Codable, Sendable, Hashable {
         case "hair": "Hair"
         case "clothes": "Clothes"
         case "depth": "Depth"
-        default: mask
+        default: Self.person(mask).map { "Person \($0)" } ?? mask
         }
     }
 

@@ -29,6 +29,16 @@ What `dev/regress` runs, in order:
 | The fuzz's soak | The timeline's fuzz for longer: 12 seeds from 20261218, 400 changes each, once from an empty timeline and once from a crowded one (`TONALITE_REGRESS_SOAK="<first seed> <changes> <seeds>"`). | `Tests/FuzzTests` |
 | The memory check | On a Mac with Xcode, alone in its process. | `Tests/RenderTests/CompositionStressTests.swift`, `CompositionMemory` |
 
+### The camera's kernels: a failure and the archive
+
+`dev/test -only-testing:RawIngestTests/KernelsTests` (Mac, the GPU; docs/DESIGN.md, "The camera's kernels"): a kernel
+whose source does not compile, and one without the function its table names, are thrown by `prepare` as a
+`KernelFailure`, `dispatch` into a real encoder encodes nothing and `check` throws, not a crash; a kernel's binary is
+kept in its archive and the next runner reads it back (`archived`); an archive file overwritten with other bytes, cut
+short, or gone with its folder is compiled again and rewritten; a changed source replaces its binary; another key's
+folder is removed. `TONALITE_KERNEL_TIMES=1` adds the build times of every shipped kernel: with nothing cached, with
+the system's Metal cache warm, compiled into an archive, and read from it.
+
 ### Against the server's own code
 
 Where the server's implementation of a step is validated, the phone's is held to it by number (the owner,
@@ -38,12 +48,12 @@ same inputs and measures the difference in ΔE2000, sample by sample.
 
 | Part | Where |
 |---|---|
-| The harness: a small Rust program linked to tonality-editor's crates, one module a case | `dev/reference/` (`src/main.rs`, `src/common.rs`, `src/camera_profile.rs`, `src/dng.rs`, `src/slide.rs`; the `gpu` feature links `tonality-engine`) |
+| The harness: a small Rust program linked to tonality-editor's crates, one module a case | `dev/reference/` (`src/main.rs`, `src/common.rs`, `src/camera_profile.rs`, `src/dng.rs`, `src/slide.rs`, `src/local_contrast.rs`; the `gpu` feature links `tonality-engine` and its `wgpu`) |
 | The server's commit the vectors are made from | `dev/reference/server-commit` |
 | The script: checks that commit out under `~/.cache/tonality-ref` (never another checkout), builds the harness, writes the vectors | `dev/reference-vectors` |
 | The vectors kept in the repository: made of formulas alone, nothing of anyone's | `Packages/TonaliteKit/Tests/DevelopTests/Fixtures/reference/<case>-<name>.json` |
 | What the Swift tests share: finding a case's files, reading one, ΔE2000 over a set of colours (max, mean, 99th percentile, the worst sample) | `Tests/DevelopTests/ReferenceVectors.swift` |
-| A case's test | `Tests/DevelopTests/CameraProfileTests.swift` (`CameraProfileReferenceTests`), `Tests/DevelopTests/SlideTests.swift` (`SlideReferenceTests`) |
+| A case's test | `Tests/DevelopTests/CameraProfileTests.swift` (`CameraProfileReferenceTests`), `Tests/DevelopTests/SlideTests.swift` (`SlideReferenceTests`), `Tests/DevelopTests/ClarityTests.swift` (`LocalContrastReferenceTests`) |
 
 ```sh
 dev/reference-vectors                      # writes the kept vectors again; `git diff` then shows what changed
@@ -137,6 +147,26 @@ No real stock has been tested: the owner's server listed none in colour on 2026-
 at four saturations and four levels, and colours with negative channels. The Metal kernel is held to the Swift in turn
 by evidence: `develop.raw-slide`, `develop.raw-hdr-slide-tungsten`, `develop.raw-slide-white-balance`, max ΔE2000
 0.005 on the Mac that made them.
+
+**Texture and Clarity** (`local-contrast`; docs/DESIGN.md, "Clarity, from process version 14"). The per-pixel change
+is the server's shader `local_contrast`, which its `tonality_color::params::local_contrast_stops` mirrors on the CPU;
+the harness calls that and `Presence::uniform` over a grid: four sets of the map's coefficients (the texture band's,
+the edge-preserving band's, the wide band's) × three black-and-white ranges (a RAW's at the cameras' points, one
+moved, a developed file's) × the source's log luminance from −11 to +2 stops × the exposed pixel 1.5 stops under,
+0.585 over and 2 over, under ten settings on both sides of process version 14 (Clarity ±, Texture with it, at 13 and
+14). With `--gpu` it also makes the map of a 120 × 72 frame of formulas with the server's own passes (`map_source`,
+`local_map`; windows of 1, 3 and 4 texels) and reads its two layers back. The Swift test (`LocalContrastReferenceTests`)
+checks each setting's uniform exactly and each change to within 10⁻⁹ stop, and builds `LocalMap` from the frame as the
+half-precision texture held it, each band's base within 2 × 10⁻⁴ stop of the server's, and the change each map makes
+under Clarity +60, +100 and Texture 60 with Clarity −40 within the same. `ClarityTests` also reproduces the server's
+own test vector (its S-28) within 2 × 10⁻⁶. The Metal kernel is held to the Swift by evidence:
+`develop.texture-clarity-14-64x64`, `-2048x2`, `develop.clarity-14-lowered-64x64` (and the old Clarity's,
+`develop.texture-clarity-*`, unchanged at process 2).
+
+| Vectors (server 69fab25) | Values | Worst difference |
+|---|---|---|
+| `local-contrast-grid` (kept): per pixel | 504 samples × 10 settings | 0.0 stop |
+| the same file's map, the server's GPU (Metal) against `LocalMap` | 120 × 72 texels, three bands | base 2.2 × 10⁻⁵ stop; change 4.2 × 10⁻⁵ stop |
 
 **Adding a case**:
 
@@ -682,6 +712,13 @@ test, and has one now:
 | The camera's settings: Develop where, Reset to defaults | `testTheCameraSettings` |
 | Photos' Recent: a photo held and removed from Recent, one opened and closed, Select and Cancel | `testPhotosRecent` |
 | Videos' Add video (Photos' picker and Files', cancelled); a clip's page: its sound off and on, its menu, the video deleted after a question, and the timeline that used it opened and played | `testAClipsPage` |
+| A clip's page in the timeline's viewer (2026-12-21): no AVKit controls, the strip of the clip alone, a drag seeks, a pinch scales the time (the same drag seeks less), a tap on the picture plays and a second pauses | `ClipPageCrawl.testTheClipPlaysInTheTimelinesViewer` |
+| Every clip's sound drawn: the stand-in timeline's lane video and first storyline clip say "Its sound drawn" | `ClipPageCrawl.testEveryClipsSoundIsDrawn` |
+| A piece's own level (2026-12-22, S-27): a clip chosen, its Level slider dragged down, History says Level; played, the level meter beside the picture reads a level; the slider dragged while it plays, the playing goes on (heard while dragged, P-38; the mix itself is `SoundApartTests.aDraggedLevelIsHeardAsItWouldBeKept`) | `LevelCrawl.testAPiecesLevelAndTheMeter` |
+| Copy look in one tap from a version's menu, then Paste beside Undo saying what it takes | `LookToolsCrawl.testCopyInOneTapPastesFromTheTopBar` |
+| Remove from Recent in the selection bar asks a second tap (not given); a photo opened from Recent steps to the next and back | `SelectionCrawl.testRemoveAsksAgainAndThePhotosNeighbours` |
+| "N faces found." under the credits of your server's masks | `ServerMasksCrawl.testEachPersonHasAMaskOfTheirOwn` |
+| Each person's own mask (the server's S-26), with the stand-in server's `people`: `person-1` and `person-2` read, People offering Subject, Person 1, Person 2 in that order, "each person" credited, a layer named "Person 2" | `ServerMasksCrawl.testEachPersonHasAMaskOfTheirOwn` (a photo given) |
 
 Still reached only at random, by the stress test: Takes' Develop, Play, Delete and Free up space (the stand-in
 library has no take of the camera's); a clip's Clear the grade; Merge photos' cut seams; in the photo editor, Name

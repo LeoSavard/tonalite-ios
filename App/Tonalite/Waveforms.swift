@@ -2,9 +2,11 @@
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
 // A clip's sound as the timeline draws it under its picture (TimelineTracks.swift; the owner, 2026-12-16: "expand the
 // clip's audio under it without detaching it"): its loudest sample in each fiftieth of a second, read once per clip
-// at 8 kHz in mono, off the main thread, and kept while the app runs. No web counterpart yet.
+// at 8 kHz, left and right, off the main thread, and kept while the app runs. The waveform draws the louder side; the
+// timeline's level meter reads each (Cut's Meter.swift). No web counterpart yet.
 
 import AVFoundation
+import Cut
 import Foundation
 
 @MainActor
@@ -17,6 +19,8 @@ final class Waveforms {
 
     /// Each clip's peaks, 0…1, by its key; empty for a clip with no sound.
     private(set) var peaks: [String: [Float]] = [:]
+    /// And each side's, for the level meter.
+    @ObservationIgnored private(set) var sidePeaks: [String: Meter.Peaks] = [:]
     @ObservationIgnored private var reading: Set<String> = []
 
     private init() {}
@@ -27,14 +31,22 @@ final class Waveforms {
         if reading.insert(key).inserted {
             Task {
                 let p = await Task.detached(priority: .utility) { Self.read(url) }.value
-                peaks[key] = p
+                sidePeaks[key] = p
+                peaks[key] = zip(p.left, p.right).map { max($0, $1) }
                 reading.remove(key)
             }
         }
         return nil
     }
 
-    private nonisolated static func read(_ url: URL) -> [Float] {
+    /// The clip's peaks at `url` read already, each side's, for the meter; nil until then (and asked for).
+    func sides(_ key: String, url: URL) -> Meter.Peaks? {
+        if let p = sidePeaks[key] { return p }
+        _ = peaks(key, url: url)
+        return nil
+    }
+
+    private nonisolated static func read(_ url: URL) -> Meter.Peaks {
         let asset = AVURLAsset(url: url)
         let semaphore = DispatchSemaphore(value: 0)
         nonisolated(unsafe) var track: AVAssetTrack?
@@ -43,18 +55,20 @@ final class Waveforms {
             semaphore.signal()
         }
         semaphore.wait()
-        guard let track, let reader = try? AVAssetReader(asset: asset) else { return [] }
+        let none = Meter.Peaks(left: [], right: [])
+        guard let track, let reader = try? AVAssetReader(asset: asset) else { return none }
         let sampleRate = 8000.0
         let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
-            AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: sampleRate, AVNumberOfChannelsKey: 1,
+            AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: sampleRate, AVNumberOfChannelsKey: 2,
             AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: false,
             AVLinearPCMIsNonInterleaved: false,
         ])
         reader.add(output)
-        guard reader.startReading() else { return [] }
+        guard reader.startReading() else { return none }
+        // Frames of two samples, left then right.
         let perPeak = Int(sampleRate / rate)
-        var out: [Float] = []
-        var current: Int16 = 0
+        var (left, right): ([Float], [Float]) = ([], [])
+        var current: (Int16, Int16) = (0, 0)
         var count = 0
         while let sample = output.copyNextSampleBuffer(), let block = CMSampleBufferGetDataBuffer(sample) {
             var length = 0
@@ -62,18 +76,22 @@ final class Waveforms {
             guard CMBlockBufferGetDataPointer(block, atOffset: 0, lengthAtOffsetOut: nil, totalLengthOut: &length, dataPointerOut: &pointer) == noErr,
                   let pointer else { continue }
             pointer.withMemoryRebound(to: Int16.self, capacity: length / 2) { samples in
-                for i in 0..<(length / 2) {
-                    let v = samples[i] == Int16.min ? Int16.max : abs(samples[i])
-                    if v > current { current = v }
+                func size(_ s: Int16) -> Int16 { s == Int16.min ? Int16.max : abs(s) }
+                for i in 0..<(length / 4) {
+                    current = (max(current.0, size(samples[2 * i])), max(current.1, size(samples[2 * i + 1])))
                     count += 1
                     if count == perPeak {
-                        out.append(Float(current) / Float(Int16.max))
-                        (current, count) = (0, 0)
+                        left.append(Float(current.0) / Float(Int16.max))
+                        right.append(Float(current.1) / Float(Int16.max))
+                        (current, count) = ((0, 0), 0)
                     }
                 }
             }
         }
-        if count > 0 { out.append(Float(current) / Float(Int16.max)) }
-        return out
+        if count > 0 {
+            left.append(Float(current.0) / Float(Int16.max))
+            right.append(Float(current.1) / Float(Int16.max))
+        }
+        return Meter.Peaks(left: left, right: right)
     }
 }

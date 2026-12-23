@@ -61,6 +61,8 @@ struct SelectionBar: View {
     let keys: [String]
     let names: [String: String]
     let onDone: () -> Void
+    /// Takes the chosen photos off Recent (the owner, 2026-12-19; the web's 78184a4): nil where they aren't Recent's.
+    var onRemove: (() -> Void)?
 
     private var presets: PresetStore { PresetStore.shared }
     @State private var clipboard = LookClipboard.read()
@@ -69,6 +71,8 @@ struct SelectionBar: View {
     /// What the last run was: the words its results begin with.
     @State private var ran = "Applied to"
     @State private var exporting = false
+    /// Remove from Recent asked once: the next tap removes; a change of the choice asks again.
+    @State private var removing = false
 
     var body: some View {
         let preset = presets.presets.first { $0.id == presetID }
@@ -91,8 +95,15 @@ struct SelectionBar: View {
                     .disabled(clipboard == nil || keys.isEmpty)
                     .accessibilityHint(clipboard.map { "\(EditSection.describe($0.sections)), from \($0.from)" } ?? "Copy a look in the editor first")
                     .accessibilityIdentifier("selection.paste")
+                // A preset is applied as it is chosen (the web's 5e3dd4a: no Apply button).
                 Menu {
-                    ForEach(presets.presets) { p in Button(p.name) { presetID = p.id } }
+                    ForEach(presets.presets) { p in
+                        Button(p.name) {
+                            presetID = p.id
+                            run { p.apply(to: &$0) }
+                        }
+                        .disabled(keys.isEmpty)
+                    }
                 } label: {
                     Text(preset?.name ?? (presets.presets.isEmpty ? "No presets yet" : "Choose a preset…")).lineLimit(1)
                 }
@@ -100,18 +111,29 @@ struct SelectionBar: View {
                 .disabled(presets.presets.isEmpty)
                 .accessibilityLabel("Preset")
                 .accessibilityValue(preset?.name ?? "None")
+                .accessibilityHint("Applies the preset chosen to each photo")
                 .accessibilityIdentifier("selection.preset")
-                Button("Apply preset") { if let preset { run { preset.apply(to: &$0) } } }
-                    .chip()
-                    .disabled(preset == nil || keys.isEmpty)
-                    .accessibilityHint(preset.map { EditSection.describe($0.sections) } ?? "")
-                    .accessibilityIdentifier("selection.apply")
                 Button(exporting ? "Exporting…" : "Export to Photos") { export() }
                     .chip()
                     .disabled(exporting || keys.isEmpty)
                     .accessibilityHint("Each photo through its edit, \(BatchExport.describe(ExportSheet.remembered())), as Export last made")
                     .accessibilityIdentifier("selection.export")
+                if let onRemove {
+                    Button(removing ? "Remove \(keys.count)? Tap again" : "Remove from Recent") {
+                        if removing {
+                            removing = false
+                            onRemove()
+                        } else {
+                            removing = true
+                        }
+                    }
+                    .chip()
+                    .disabled(keys.isEmpty)
+                    .accessibilityHint("Takes them off Recent; the photos and their edits stay")
+                    .accessibilityIdentifier("selection.removeRecent")
+                }
             }
+            .onChange(of: keys) { _, _ in removing = false }
             if let results {
                 Text(exporting
                     ? "Exporting… \(results.count) of \(keys.count)"

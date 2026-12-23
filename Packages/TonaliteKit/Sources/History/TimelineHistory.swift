@@ -31,6 +31,7 @@ extension Project: HistoryDocument {
                 if x.transform != y.transform { out.insert("transform.\(i)") }
                 if x.speed != y.speed { out.insert("speed.\(i)") }
                 if x.fadeIn != y.fadeIn || x.fadeOut != y.fadeOut { out.insert("fade.\(i)") }
+                if x.level != y.level { out.insert("level.\(i)") }
             }
         }
         if a.sounds.count != b.sounds.count || a.sounds.map(\.key) != b.sounds.map(\.key) {
@@ -40,6 +41,7 @@ extension Project: HistoryDocument {
                 if x.atS != y.atS && x.duration == y.duration { out.insert("soundAt.\(j)") }
                 if x.inS != y.inS || x.outS != y.outS { out.insert("soundCut.\(j)") }
                 if x.fadeIn != y.fadeIn || x.fadeOut != y.fadeOut { out.insert("soundFade.\(j)") }
+                if x.level != y.level { out.insert("soundLevel.\(j)") }
             }
         }
         if a.overlays.map(\.id) != b.overlays.map(\.id) {
@@ -53,6 +55,7 @@ extension Project: HistoryDocument {
                 if x.title != y.title { out.insert("overlayTitle.\(k)") }
                 if x.fadeIn != y.fadeIn || x.fadeOut != y.fadeOut { out.insert("overlayFade.\(k)") }
                 if x.speed != y.speed { out.insert("overlaySpeed.\(k)") }
+                if x.level != y.level { out.insert("overlayLevel.\(k)") }
             }
         }
         return out
@@ -100,6 +103,11 @@ public enum TimelineStep {
                 || zip(a.sounds, b.sounds).contains(where: { $0.fadeIn != $1.fadeIn || $0.fadeOut != $1.fadeOut })
                 || zip(a.overlays, b.overlays).contains(where: { $0.fadeIn != $1.fadeIn || $0.fadeOut != $1.fadeOut }) {
                 parts.append("Fades")
+            }
+            // A piece's own level (S-27), in the web's word.
+            if zip(a.items, b.items).contains(where: { $0.level != $1.level }) || zip(a.sounds, b.sounds).contains(where: { $0.level != $1.level })
+                || zip(a.overlays, b.overlays).contains(where: { $0.level != $1.level }) {
+                parts.append("Level")
             }
             let framed = zip(a.items, b.items).enumerated().filter { $1.0.transform != $1.1.transform }.map(\.offset)
             if framed.count == 1 {

@@ -539,7 +539,7 @@ func maskDifferences(from: [MaskLayer], to: [MaskLayer]) -> [Setting.Difference]
         "clothes": "Clothes", "depth": "Depth", "sky": "Sky", "brush": "Brush", "gradient": "Gradient", "color": "Colour range",
     ]
     func name(_ m: MaskLayer) -> String {
-        let n = "\(m.invert ? "not " : "")\((labels[m.mask] ?? m.mask).lowercased())"
+        let n = "\(m.invert ? "not " : "")\((labels[m.mask] ?? MaskLayer.person(m.mask).map { "Person \($0)" } ?? m.mask).lowercased())"
         return n.prefix(1).uppercased() + n.dropFirst()
     }
     func plain(_ v: Double) -> String { String(format: "%.0f", v.rounded()) }

@@ -448,11 +448,19 @@ final class EditorModel {
     /// The edit has a layer on a model's mask, or a colour range kept to one (depth is the photo's own map: `usesDepth`).
     var usesModelMasks: Bool { recipe.masks.contains { $0.modelMask != nil } }
 
+    /// Each mask read with the model that made it, as the server's set credits them; each person's (`person-1`…)
+    /// under `person`, once (the server's S-26), as the web's Notice credits "each person".
+    static func credits(_ names: some Collection<String>, _ madeBy: [String: String]) -> [String: String] {
+        var out = Dictionary(uniqueKeysWithValues: names.map { ($0, madeBy[$0] ?? (MaskLayer.person($0) != nil ? madeBy["person"] : nil) ?? "Your server") })
+        if names.contains(where: { MaskLayer.person($0) != nil }) { out["person"] = madeBy["person"] ?? "Your server" }
+        return out
+    }
+
     /// The names the Add row offers, in the web's order.
     var modelMaskNames: [String] {
         var names: Set<String> = hasDepth ? ["depth"] : []
         if case .made(let made, _) = modelMaskState { names.formUnion(made) }
-        return MaskLayer.modelNames.filter { names.contains($0) }
+        return MaskLayer.ordered(names)
     }
 
     /// The photo's masks from models: for the iPhone's own photo, Vision's subject and the sky, skin and hair the
@@ -524,7 +532,7 @@ final class EditorModel {
                 guard set.available else {
                     throw ServerMaskError("Your server has no models to make masks with. Its Settings → Models installs them.")
                 }
-                let wanted = set.names.filter { MaskLayer.modelNames.contains($0) }
+                let wanted = set.names.filter { MaskLayer.isModelMask($0) }
                 let made = try await ServerMaskFetch.fetch(wanted) {
                     try await client.mask(server: server, token: token, key: key, name: $0, refined: set.refined)
                 }
@@ -537,7 +545,7 @@ final class EditorModel {
                 }
                 renderer?.modelMasks = textures
                 // The credits as the web gives them: the model that made each, by the name the server gives it.
-                let madeBy = Dictionary(uniqueKeysWithValues: made.keys.map { ($0, set.madeBy[$0] ?? "Your server") })
+                let madeBy = Self.credits(made.keys, set.madeBy)
                 modelMaskState = .made(names: Array(made.keys), madeBy: madeBy)
                 // The photo's depth is the server's model's, as the web editor's is: Lens blur and haze read it.
                 if let depth = made["depth"] { takeServerDepth(depth, madeBy: set.madeBy["depth"]) }
@@ -706,7 +714,7 @@ final class EditorModel {
                     modelMaskState = .notAsked
                     return askModelMasks()
                 }
-                var madeBy = Dictionary(uniqueKeysWithValues: made.keys.map { ($0, set.madeBy[$0] ?? "Your server") })
+                var madeBy = Self.credits(made.keys, set.madeBy)
                 var textures: [String: MTLTexture] = [:]
                 if let device = renderer?.gpu.device {
                     for (name, mask) in made { textures[name] = mask.texture(on: device, label: "model mask, \(name)") }
@@ -1268,6 +1276,8 @@ final class EditorModel {
     private var originalTask: Task<Void, Never>?
     private var originalRefused = false
     private var loupeTask: Task<Void, Never>?
+    /// The loupe's decode under way, if one is: the next waits for it.
+    private var loupeDecoding: Task<Void, Never>?
     /// The photo's noise at full size, measured once per photo on its centre when noise reduction first asks for it
     /// while the loupe is open: what the loupe's tile is denoised with (the screen's picture measures its own proxy,
     /// as the web does).
@@ -1326,13 +1336,20 @@ final class EditorModel {
         let lens = loupeRenderer?.recipe.lens ?? recipe.lens
         loupeLens = lens
         let reading = Self.lensReading(profile: lensProfile, lens: lens)
+        // One tile at a time (the web's b14e24d): a decode isn't stopped by a newer move, so moves made while one is
+        // under way wait for it, and only the latest is decoded then.
+        let before = loupeDecoding
         loupeTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(250))
             guard !Task.isCancelled else { return }
-            self?.loupeLoading = true
-            let tile = try? await Task.detached(priority: .userInitiated) {
-                try decoder.decodeRegion(source, center: center, size: size, toneMap: toneMap, reading: reading)
-            }.value
+            await before?.value
+            guard !Task.isCancelled, let me = self else { return }
+            me.loupeLoading = true
+            let decode = Task.detached(priority: .userInitiated) {
+                try? decoder.decodeRegion(source, center: center, size: size, toneMap: toneMap, reading: reading)
+            }
+            me.loupeDecoding = Task { _ = await decode.value }
+            let tile = await decode.value
             guard let self, !Task.isCancelled else { return }
             self.loupeLoading = false
             if let tile, source.id == self.loupeSource?.id {
@@ -1625,6 +1642,12 @@ final class EditorModel {
     var canRedo: Bool { !redoStack.isEmpty && phase == .showing }
 
     /// A gesture ended: what the recipe is now is a step undo can go back from, and, after a pause, a checkpoint.
+    /// A copied look's sections taken into the edit, one step (Paste beside Undo, the web's 818c544).
+    func paste(_ look: LookClipboard) {
+        EditSection.take(look.sections, from: look.edit, into: &recipe)
+        commit()
+    }
+
     func commit() {
         if recipe != committed {
             undoStack.append(committed)
@@ -2150,7 +2173,37 @@ final class EditorModel {
     }
 
     /// Opens what Home lists: a photo in the library, or one shared from another app (while it is kept).
-    func openRecent(_ key: String, longEdge: Int) {
+    /// The list the photo was opened from (Recent, as it was shown), for the previous and next photo (the web's
+    /// 5980102); empty for a photo opened otherwise.
+    private(set) var openedFrom: [String] = []
+    @ObservationIgnored private var openedKey: String?
+    @ObservationIgnored private var openedLongEdge = 0
+
+    /// The photo before (-1) or after (1) this one in the list it was opened from, if there is one.
+    func neighbour(_ by: Int) -> String? {
+        guard let key = openedKey, let i = openedFrom.firstIndex(of: key), openedFrom.indices.contains(i + by) else { return nil }
+        return openedFrom[i + by]
+    }
+
+    /// The previous or next photo opened in place of this one, its edit saved first as on leaving; Back still goes to
+    /// the list.
+    func step(_ by: Int) {
+        guard let key = neighbour(by) else { return }
+        let list = openedFrom
+        closePhoto()
+        openRecent(key, longEdge: openedLongEdge, list: list)
+    }
+
+    /// A photo opened otherwise than from a list: no previous or next.
+    func forgetList() {
+        openedFrom = []
+        openedKey = nil
+    }
+
+    func openRecent(_ key: String, longEdge: Int, list: [String]? = nil) {
+        if let list { openedFrom = list }
+        openedKey = key
+        openedLongEdge = longEdge
         if key.hasPrefix(ServerPhoto.recentPrefix) {
             let name = RecentStore.shared.entries.first { $0.key == key }?.fileName
             openServer(key: String(key.dropFirst(ServerPhoto.recentPrefix.count)), fileName: name, longEdge: longEdge)
@@ -2412,6 +2465,11 @@ final class EditorModel {
                 async let render: ServerRender? = (try? await client.render(server: server, token: token, key: key)) ?? nil
                 let (m, h) = try await (meta, history)
                 let name = fileName ?? m.fileName
+                // A ProRAW's own tone map, as the server resolves it for the edit (its S-25; nil from a server of
+                // process 12, which applies none): the proxy has it unless asked without, and the loupe's tile from
+                // the original follows (`decodedToneMap`).
+                let rendered = await render
+                let toneMap = rendered?.cameraToneMap ?? false
                 var decoded: DecodedImage?
                 var loupe: PhotoSource?
                 if mosaics, m.info.isRAW, let made = await Self.fromMosaic(
@@ -2420,8 +2478,9 @@ final class EditorModel {
                 }
                 if decoded == nil {
                     let p: ServerProxy
-                    if let early { p = try await early.value } else {
-                        p = try await client.proxy(server: server, token: token, key: key, longEdge: longEdge)
+                    if let early, rendered?.cameraToneMap != false { p = try await early.value } else {
+                        p = try await client.proxy(server: server, token: token, key: key, longEdge: longEdge,
+                                                   cameraToneMap: rendered?.cameraToneMap ?? true)
                     }
                     let camera = m.info.color
                     let developed = !m.info.isRAW
@@ -2440,13 +2499,13 @@ final class EditorModel {
                 pendingServerHistory = h
                 recentKey = photo.recentKey
                 show(decoded, key: photo.recentKey, photos: EditRecipe(), fileName: name, source: nil, longEdge: longEdge,
-                     toneMap: false, loupe: loupe)
+                     toneMap: toneMap, loupe: loupe)
                 RecentStore.shared.opened(photo.recentKey, fileName: name)
                 // A RAW's camera, for the camera profile its file may carry: asked once the server has said what
                 // the edit needs (`take`).
                 serverCamera = m.info.isRAW ? m.info.color : nil
                 fileProfileName = m.info.isRAW ? m.info.fileProfile : nil
-                take(await render, key: key)
+                take(rendered, key: key)
             } catch is CancellationError {
             } catch {
                 phase = .failed("\(error)")

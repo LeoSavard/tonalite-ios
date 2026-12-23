@@ -46,6 +46,10 @@ extension Project {
         /// `sound_apart`, left out at 1 and false.
         public var speed = 1.0
         public var soundApart = false
+        /// A video's own level and mute, as a storyline item's (`Item.gainDB`), saved as `gain_db` and `muted`, left out
+        /// at 0 and false.
+        public var gainDB = 0.0
+        public var muted = false
 
         public init(kind: Kind, key: String, inS: Double, outS: Double, atS: Double, lane: Int = 0) {
             (self.kind, self.key, self.inS, self.outS, self.atS, self.lane) = (kind, key, inS, outS, atS, lane)
@@ -57,7 +61,7 @@ extension Project {
 
         enum CodingKeys: String, CodingKey {
             case id, kind, key, inS = "in_s", outS = "out_s", atS = "at_s", lane, transform, opacity, from, title
-            case fadeIn = "fade_in", fadeOut = "fade_out", speed, soundApart = "sound_apart"
+            case fadeIn = "fade_in", fadeOut = "fade_out", speed, soundApart = "sound_apart", gainDB = "gain_db", muted
         }
 
         public init(from decoder: Decoder) throws {
@@ -79,6 +83,7 @@ extension Project {
             // Only a clip has a speed, a cut from later in it, and a sound to separate.
             if kind != .video { Project.still(&inS, &outS, &speed) }
             soundApart = kind == .video && ((try? c.decodeIfPresent(Bool.self, forKey: .soundApart)) ?? false)
+            level = SoundLevel.read(try? c.decodeIfPresent(Double.self, forKey: .gainDB), try? c.decodeIfPresent(Bool.self, forKey: .muted))
         }
 
         public func encode(to encoder: Encoder) throws {
@@ -98,6 +103,8 @@ extension Project {
             if fadeOut > 0 { try c.encode(fadeOut, forKey: .fadeOut) }
             if speed != 1 { try c.encode(speed, forKey: .speed) }
             if soundApart { try c.encode(true, forKey: .soundApart) }
+            if gainDB != 0 { try c.encode(gainDB, forKey: .gainDB) }
+            if muted { try c.encode(true, forKey: .muted) }
         }
 
         public static func == (a: Overlay, b: Overlay) -> Bool {
@@ -105,6 +112,7 @@ extension Project {
                 && a.lane == b.lane && (a.transform ?? Transform()) == (b.transform ?? Transform())
                 && a.opacity == b.opacity && a.from == b.from && a.title == b.title
                 && a.fadeIn == b.fadeIn && a.fadeOut == b.fadeOut && a.speed == b.speed && a.soundApart == b.soundApart
+                && a.gainDB == b.gainDB && a.muted == b.muted
         }
 
         /// It and `other` are on the timeline at the same time, whatever their lanes.

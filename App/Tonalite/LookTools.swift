@@ -16,6 +16,15 @@ import Server
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// The look copied, as state (the web's `$lib/state/look.svelte`, 818c544): while there is one, Paste sits beside Undo
+/// in the editor's top bar.
+@MainActor
+@Observable
+final class CopiedLook {
+    static let shared = CopiedLook()
+    var copied: LookClipboard? = LookClipboard.read()
+}
+
 /// The copied look: a device-local clipboard, as the web's `sidecar:look-clipboard`.
 struct LookClipboard: Codable, Equatable {
     var edit: EditRecipe
@@ -32,10 +41,11 @@ struct LookClipboard: Codable, Equatable {
     }
 
     /// Copies `sections` of `edit`; the choice is remembered for the next copy.
-    static func copy(_ edit: EditRecipe, from: String, sections: [EditSection]) {
+    @MainActor static func copy(_ edit: EditRecipe, from: String, sections: [EditSection]) {
         let entry = LookClipboard(edit: edit, from: from, copiedAt: Date(), sections: sections)
         UserDefaults.standard.set(try? JSONEncoder().encode(entry), forKey: key)
         UserDefaults.standard.set(sections.map(\.rawValue), forKey: choiceKey)
+        CopiedLook.shared.copied = entry
     }
 
     /// Remembers `sections` as the choice for the next copy or preset.
