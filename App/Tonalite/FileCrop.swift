@@ -17,10 +17,11 @@ enum FileCrop {
     /// The crop `url`'s file asks for, while the picture decoded from it (`decoded`, its full size) is all of the
     /// file's. Were a decoder to apply the crop itself the picture would be smaller than the file says, and
     /// nothing is cropped twice.
-    static func asked(by url: URL, decoded: CGSize) -> Develop.Crop? {
+    static func asked(by url: URL, decoded: CGSize) -> Crop? {
         guard let asked = LinearDNGWriter.userCrop(url) else { return nil }
         let (w, h) = (Int(decoded.width.rounded()), Int(decoded.height.rounded()))
         guard (asked.width == w && asked.height == h) || (asked.width == h && asked.height == w) else { return nil }
-        return Develop.Crop(left: asked.left, top: asked.top, right: asked.right, bottom: asked.bottom)
+        // Plain `Crop`: in the app `Develop.Crop` would name a member of the enum `Develop`, not the module's type.
+        return Crop(left: asked.left, top: asked.top, right: asked.right, bottom: asked.bottom)
     }
 }

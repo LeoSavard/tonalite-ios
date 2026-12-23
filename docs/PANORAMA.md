@@ -367,11 +367,13 @@ and `Merge.shot(folder)`.
    Checked on Linux: the rectangle against every rectangle of 400 made-up pictures, and by one checksum that the
    server's loop keeps the same one; the tag in a merge's own file, read back; a file turned each of the eight
    ways; the contract's two panoramas (`whole` in `contract/phone/panorama-merge.json`, which the server's merge
-   is held to within 2 pixels and meets exactly). **Not checked**: the app's side has not been compiled
-   (`FileCrop.swift`, `EditorModel`'s `fileCrop`, the crop tool's Reset), and whether Core Image's RAW decode
-   applies the tag itself is not known: the app takes the crop only when the picture decoded is as large as the
-   file says, so nothing is cropped twice, but if Core Image crops, History's Original would be the cropped
-   picture and the rest out of reach on the phone. Thumbnails of a merge never opened show all of it.
+   is held to within 2 pixels and meets exactly). On the Mac (2026-12-23): the app builds for a device with this
+   in it; the rectangle's checksum is the same; and Core Image does not apply the tag (a 1024 × 768 file asking
+   for a crop decodes at 1024 × 768 through `CIRAWFilter`, and ImageIO says the same size), so the crop is the
+   editor's and History's Original is all of the picture. The app still takes the crop only when the picture
+   decoded is as large as the file says, so nothing would be cropped twice. **Not checked**: any of it on a
+   phone or in the simulator (the crop tool with such a file, a merge opened from a server). Thumbnails of a merge
+   never opened show all of it.
 
 Colour and tone are untouched by all of this: the merge is still linear Rec. 2020 from each frame's own matrix, and
 how it looks is the editor's.
