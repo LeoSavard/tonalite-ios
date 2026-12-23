@@ -266,7 +266,8 @@ and `Merge.shot(folder)`.
    highlights rebuilt, RCD demosaic; in the app the same kernels on the GPU, `RawIngest/MosaicIngest.swift`, and
    the processor's when the GPU refuses, as it may off the screen), through its own matrix to XYZ and linear
    Rec. 2020 (D65), scaled by its `BaselineExposure` against the first frame's. Bilinear until 2026-12-22, soft
-   beside the editor's; kept for a mosaic the ingest refuses. Every frame's sensels count as clipped from the same
+   beside the editor's; kept for a mosaic the ingest refuses. The editor's demosaic stays (the owner's choice,
+   2026-12-23, asked whether to keep it: "Keep it"). Every frame's sensels count as clipped from the same
    level (98.5 % of white): a level measured on each frame would have the ingest rebuild the brightest things of a
    frame that clipped nothing, and not its neighbour's. Kept as 16-bit codes of the square root (up to 8, four stops
    over white): finer than the sensor near black, half a float's memory. And its luminance at full size (or halved
