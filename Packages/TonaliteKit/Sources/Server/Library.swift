@@ -355,6 +355,9 @@ public struct ServerMaskSet: Codable, Equatable, Sendable {
         public var bounds: [Double]
         /// Right eye, left eye, nose tip, right and left mouth corners.
         public var landmarks: [[Double]]
+        /// The person's own mask this face is (`person-1`…), where the server made one (its S-26: the add-on
+        /// `segment-sam21`); none for a face without, or from an older server.
+        public var person: String?
     }
 
     /// False where the server has no models: the phone makes its own then.
@@ -435,8 +438,12 @@ extension ServerClient {
     }
 
     /// The proxy, its long edge at most `longEdge` pixels. A big answer: given a minute.
-    public func proxy(server: URL, token: String, key: String, longEdge: Int) async throws -> ServerProxy {
-        let request = libraryRequest(server, "assets/\(key)/proxy", token: token, query: ["long_edge": String(longEdge)])
+    /// `cameraToneMap: false`: without the tone map the file carries (the server's S-25), for an edit that has it off;
+    /// asked only of a server that said so in `…/render` (`ServerRender.cameraToneMap`), an older one not knowing it.
+    public func proxy(server: URL, token: String, key: String, longEdge: Int, cameraToneMap: Bool = true) async throws -> ServerProxy {
+        var query = ["long_edge": String(longEdge)]
+        if !cameraToneMap { query["camera_tone_map"] = "false" }
+        let request = libraryRequest(server, "assets/\(key)/proxy", token: token, query: query)
         let (http, data) = try await exchange(request, timeout: 60)
         guard (200..<300).contains(http.statusCode) else { throw Self.refusal(http, data) }
         guard let proxy = ServerProxy.parse(http, data) else { throw ServerError.notTonalite }

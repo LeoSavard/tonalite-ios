@@ -195,8 +195,10 @@ public enum EvidenceCatalog {
     /// Texture and Clarity (LocalMap.metal's two bands, then the develop kernel reading both): the develop recipe
     /// with Texture at 60 and Clarity at −40, on an image, Highlights below zero reading the same map. 64 × 64 reads
     /// the map texel for texel; 2048 × 2 averages two pixels into each texel and reads between them.
+    /// At process 2 (the server's 13 and before): Clarity as it was, which an edit from before keeps exactly.
     public static let presenceRecipe: EditRecipe = {
         var r = developRecipe
+        r.process = 2
         r.presence = Presence(texture: 60, clarity: -40)
         return r
     }()
@@ -211,7 +213,7 @@ public enum EvidenceCatalog {
                 let at = LocalMap.position(x: i % width, y: i / width, width: width, height: height)
                 let model = map.model(at: at)
                 let detail = LocalMap.detail(triple(input, i), a: model.z, b: model.w)
-                return Develop.apply(triple(input, i), parameters, detail: detail, local: model)
+                return Develop.apply(triple(input, i), parameters, detail: detail, local: model, wide: map.wideModel(at: at))
             }
         }
     }
@@ -228,10 +230,45 @@ public enum EvidenceCatalog {
         outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
         width: 2048, imageReference: presence(width: 2048, count: 4096))
 
+    /// Clarity from process version 14 (the recipe's process 3): the map's third band, Clarity's gain and its midtone
+    /// weight, raised (Texture 60, Clarity +50: the wide band) and lowered (Clarity −40: the edge-preserving band).
+    public static let presenceCalibratedRecipe: EditRecipe = {
+        var r = developRecipe
+        r.process = 3
+        r.presence = Presence(texture: 60, clarity: 50)
+        return r
+    }()
+    public static let presenceCalibratedRAW = DevelopParameters(
+        presenceCalibratedRecipe, asShot: WhitePoint.d50, headroom: 1, isRAW: true)
+    public static let presenceLoweredRAW: DevelopParameters = {
+        var r = presenceCalibratedRecipe
+        r.presence = Presence(clarity: -40)
+        return DevelopParameters(r, asShot: WhitePoint.d50, headroom: 1, isRAW: true)
+    }()
+    public static let developPresenceCalibrated = EvidenceCase(
+        name: "develop.texture-clarity-14-64x64",
+        count: 4096, seed: 0xDE7E_1401, inputScale: 8,
+        reference: { $0 },
+        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
+        width: 64, imageReference: presence(presenceCalibratedRAW, width: 64, count: 4096))
+    public static let developPresenceCalibratedWide = EvidenceCase(
+        name: "develop.texture-clarity-14-2048x2",
+        count: 4096, seed: 0xDE7E_1402, inputScale: 8,
+        reference: { $0 },
+        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
+        width: 2048, imageReference: presence(presenceCalibratedRAW, width: 2048, count: 4096))
+    public static let developPresenceLowered = EvidenceCase(
+        name: "develop.clarity-14-lowered-64x64",
+        count: 4096, seed: 0xDE7E_1403, inputScale: 8,
+        reference: { $0 },
+        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
+        width: 64, imageReference: presence(presenceLoweredRAW, width: 64, count: 4096))
+
     /// Dehaze (Haze.metal, with LocalMap.metal's guided passes, then the develop kernel reading the haze map and the
     /// airlight): the develop recipe with Dehaze at 70 and Clarity at 20, on an image, so both maps are read at once.
     public static let hazeRecipe: EditRecipe = {
         var r = developRecipe
+        r.process = 2
         r.presence = Presence(clarity: 20, dehaze: 70)
         return r
     }()

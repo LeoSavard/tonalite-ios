@@ -29,7 +29,7 @@ enum ServerMaskFetch {
         guard set.available else {
             throw ServerMaskError("Your server has no models to make masks with. Its Settings → Models installs them.")
         }
-        let wanted = set.names.filter { MaskLayer.modelNames.contains($0) && !(keepDepth && $0 == "depth") }
+        let wanted = set.names.filter { MaskLayer.isModelMask($0) && !(keepDepth && $0 == "depth") }
         let masks = try await fetch(wanted) { try await client.deviceMask(server: server, token: token, key: key, name: $0, refined: set.refined) }
         return Read(key: key, set: set, masks: masks)
     }

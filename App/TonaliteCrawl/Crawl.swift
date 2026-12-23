@@ -502,6 +502,10 @@ final class Crawler {
             guard button.waitForExistence(timeout: 3) else { return problem("Camera, photo", "missing", "no camera button on Home") }
             button.press(forDuration: 1.0)
             guard tap("camera.mode.photo", at: "Camera, photo") else { return }
+            // Panorama is kept between launches: a run that stopped inside the panorama step (a crash, a kill) leaves it
+            // lit, which hides Three cameras and Depth (the 0.2.4 release crawl). Start from it off, as a person would.
+            let panorama = app.buttons["photo.panorama"]
+            if panorama.waitForExistence(timeout: 3), panorama.isSelected { tap("photo.panorama", at: "Camera, photo") }
             look("Camera, photo")
             // Three cameras on, a shot (the simulator's is a made-up chart), then it opens in the editor.
             let three = app.buttons["photo.threeCameras"]
@@ -540,6 +544,11 @@ final class Crawler {
                 tapIfThere(app.buttons["camera.close"])
             }
             look("Camera, panorama")
+            // Its options, two taps deep: opened, looked at, closed again.
+            if tap("photo.panorama.options", at: "Camera, panorama") {
+                look("Camera, panorama, options")
+                tap("photo.panorama.options", at: "Camera, panorama")
+            }
             let status = app.staticTexts["panorama.status"]
             for n in 1...3 {
                 guard tap("camera.shutter", at: "Camera, panorama") else { return }

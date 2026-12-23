@@ -5,7 +5,7 @@
 // project's frame at the project's rate, as the web's export conforms each clip (tonality-nle crates/nle/src/project.rs,
 // `segment_args`: the rate by timestamps, the frame fitted, HLG out). The sound follows its picture; a clip without
 // sound is silence. Each clip's own edit (Cut's `ClipEdit`, made in the clip editor) applies wherever it is used: its
-// grade, its sound's level, its steadying.
+// grade, its sound's level, its steadying; each piece's own level is added to its clip's (Cut's Gain.swift, S-27).
 
 #if canImport(Metal) && canImport(AVFoundation)
 import AVFoundation
@@ -101,7 +101,8 @@ public struct StorylineComposition {
             if !item.soundApart, let sound = try await asset.loadTracks(withMediaType: .audio).first,
                try await Self.lay(sound, from: item.inS, speed: item.speed, on: audio, at: cursor, length: length) {
                 sounded = true
-                levels.append(Level(at: cursor, length: length, volume: edit.volume, fadeIn: item.fadeIn, fadeOut: item.fadeOut))
+                levels.append(Level(at: cursor, length: length, volume: edit.volume(with: item.level), fadeIn: item.fadeIn, fadeOut: item.fadeOut,
+                                    piece: item.id))
             }
             var turn = try await source.load(.preferredTransform)
             if let quarters = turns[item.key], quarters % 4 != 0 {
@@ -153,8 +154,8 @@ public struct StorylineComposition {
                 let length = min(Self.ticks(sound.endS), end) - at
                 guard length > .zero else { continue }
                 guard try await Self.lay(source, from: sound.inS, speed: sound.speed, on: track, at: at, length: length) else { continue }
-                trackLevels.append(Level(at: at, length: length, volume: (edits[sound.key] ?? ClipEdit()).volume,
-                                         fadeIn: sound.fadeIn, fadeOut: sound.fadeOut))
+                trackLevels.append(Level(at: at, length: length, volume: (edits[sound.key] ?? ClipEdit()).volume(with: sound.level),
+                                         fadeIn: sound.fadeIn, fadeOut: sound.fadeOut, piece: sound.id))
                 placed = true
             }
             guard placed else {
@@ -214,7 +215,8 @@ public struct StorylineComposition {
                     }
                     if var lane = laneSound[o.lane],
                        try await Self.lay(sound, from: o.inS, speed: o.speed, on: lane.track, at: at, length: length) {
-                        lane.levels.append(Level(at: at, length: length, volume: edit.volume, fadeIn: o.fadeIn, fadeOut: o.fadeOut))
+                        lane.levels.append(Level(at: at, length: length, volume: edit.volume(with: o.level), fadeIn: o.fadeIn, fadeOut: o.fadeOut,
+                                                 piece: o.id))
                         laneSound[o.lane] = lane
                         sounded = true
                     }
@@ -280,9 +282,12 @@ public struct StorylineComposition {
     struct Level {
         let at: CMTime
         let length: CMTime
-        let volume: Float
+        var volume: Float
         var fadeIn = 0.0
         var fadeOut = 0.0
+        /// The storyline item, sound apart or lane clip it is the sound of (its `id`): what the Level slider, dragged,
+        /// sets the gain of (`audioMix(heard:)`).
+        var piece: String?
         var plain: Bool { volume == 1 && fadeIn == 0 && fadeOut == 0 }
     }
 
@@ -389,8 +394,14 @@ public struct StorylineComposition {
 
     /// The mix's parameters for a track's levels; none where every stretch plays as it is.
     static func mix(_ levels: [Level], on track: AVMutableCompositionTrack) -> AVMutableAudioMixInputParameters? {
+        mix(levels, track: track.trackID)
+    }
+
+    /// The same for the track `id`.
+    static func mix(_ levels: [Level], track id: CMPersistentTrackID) -> AVMutableAudioMixInputParameters? {
         guard levels.contains(where: { !$0.plain }) else { return nil }
-        let parameters = AVMutableAudioMixInputParameters(track: track)
+        let parameters = AVMutableAudioMixInputParameters()
+        parameters.trackID = id
         for r in ramps(levels) {
             if r.from == r.to, r.range.duration == .zero {
                 parameters.setVolume(r.to, at: r.range.start)
@@ -399,6 +410,31 @@ public struct StorylineComposition {
             }
         }
         return parameters
+    }
+
+    /// Each track's levels with the pieces `heard` names (by `id`) at the gain given in place of their own; the rest,
+    /// their fades and every stretch's place as they were made.
+    static func levels(_ levels: [CMPersistentTrackID: [Level]], heard: [String: Float]) -> [CMPersistentTrackID: [Level]] {
+        levels.mapValues { track in
+            track.map { l in
+                guard let piece = l.piece, let gain = heard[piece] else { return l }
+                var out = l
+                out.volume = gain
+                return out
+            }
+        }
+    }
+
+    /// The mix with the pieces `heard` names (by `id`) at the gains given, as `make` would have made it for those
+    /// levels: the Level slider heard while it is dragged (the owner, 2026-12-22: "should be heard whilst sliding"),
+    /// set on the playing item in place of its mix, so the composition, the playhead and the playing stay as they
+    /// are. A handful of volume ramps a track, nothing of the picture's. Nil where every track plays as it is.
+    public func audioMix(heard: [String: Float]) -> AVMutableAudioMix? {
+        let inputs = Self.levels(levels, heard: heard).sorted { $0.key < $1.key }.compactMap { Self.mix($0.value, track: $0.key) }
+        guard !inputs.isEmpty else { return nil }
+        let mix = AVMutableAudioMix()
+        mix.inputParameters = inputs
+        return mix
     }
 
     /// `transform` (a track's, of a picture of `size`) followed by `quarters` quarter turns clockwise of what it
@@ -498,14 +534,26 @@ public struct StorylineComposition {
         writer.startSession(atSourceTime: .zero)
         let duration = try await composition.load(.duration).seconds
         let pump = Pump(reader: reader, writer: writer)
-        try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, Error>) in
-            pump.finish = { error in
-                if let error { done.resume(throwing: error) } else { done.resume() }
+        // Cancelled (the web's 9ed0231: an export can be cancelled): the reading and the writing stop, and the
+        // half-made film is thrown away.
+        do {
+            try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, Error>) in
+                    pump.finish = { error in
+                        if let error { done.resume(throwing: error) } else { done.resume() }
+                    }
+                    pump.run(videoIn, videoOut) { seconds in
+                        if duration > 0 { progress(min(seconds / duration, 1)) }
+                    }
+                    if let audioIn, let audioOut { pump.run(audioIn, audioOut) { _ in } }
+                    if Task.isCancelled { pump.cancel() }
+                }
+            } onCancel: {
+                pump.cancel()
             }
-            pump.run(videoIn, videoOut) { seconds in
-                if duration > 0 { progress(min(seconds / duration, 1)) }
-            }
-            if let audioIn, let audioOut { pump.run(audioIn, audioOut) { _ in } }
+        } catch is CancellationError {
+            try? FileManager.default.removeItem(at: url)
+            throw CancellationError()
         }
         if reader.status == .failed { throw reader.error ?? Failure.write("the export stopped reading the timeline") }
         await writer.finishWriting()
@@ -528,6 +576,7 @@ public struct StorylineComposition {
         private let queue = DispatchQueue(label: "storyline.export")
         private let reader: AVAssetReader
         private let writer: AVAssetWriter
+        private var cancelled = false
 
         init(reader: AVAssetReader, writer: AVAssetWriter) {
             self.reader = reader
@@ -547,7 +596,7 @@ public struct StorylineComposition {
             let lane = Lane(input: input, output: output)
             input.requestMediaDataWhenReady(on: queue) { [self] in
                 let (input, output) = (lane.input, lane.output)
-                while input.isReadyForMoreMediaData {
+                while !isCancelled, input.isReadyForMoreMediaData {
                     if let sample = output.copyNextSampleBuffer() {
                         if !input.append(sample) {
                             // The writer's own error says why (an encoder that failed, a disk that is full).
@@ -567,6 +616,31 @@ public struct StorylineComposition {
                     }
                 }
             }
+        }
+
+        private var isCancelled: Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            return cancelled
+        }
+
+        /// The export cancelled: it ends at once with a `CancellationError`; the reader and the writer are stopped on
+        /// the queue, after the sample being moved, and no lane touches them again.
+        func cancel() {
+            lock.lock()
+            let first = !cancelled
+            cancelled = true
+            // Asked again once the export has begun (cancelled before it was waited on): its end is called then.
+            let callback = finish
+            finish = nil
+            lock.unlock()
+            if first {
+                queue.async { [self] in
+                    reader.cancelReading()
+                    writer.cancelWriting()
+                }
+            }
+            callback?(CancellationError())
         }
 
         private func end(_ error: Error?) {

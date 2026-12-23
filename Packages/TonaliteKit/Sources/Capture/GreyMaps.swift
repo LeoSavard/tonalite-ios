@@ -205,6 +205,7 @@ public final class GreyMaps {
         // One workgroup a tile: the grid is the tiles' invocations.
         dispatch(cmd, input, "grey_stats", [sums, counts], grid: (tiles.0 * 16, tiles.1 * 16))
         Self.synchronize(cmd, [sums, counts])
+        try kernels.check()
         cmd.commit()
         cmd.waitUntilCompleted()
         if let e = cmd.error { throw SetupError("GPU: \(e)") }
@@ -323,6 +324,7 @@ public final class GreyMaps {
             maps.encodeGrey(cmd, input, into: grey)
             maps.encodeColour(cmd, input, into: colour)
             synchronize(cmd, [grey, colour])
+            try kernels.check()
             cmd.commit()
             cmd.waitUntilCompleted()
             if let e = cmd.error { throw SetupError("GPU: \(e)") }

@@ -31,8 +31,15 @@ public struct Rotation: Equatable, Sendable, Codable {
         return Rotation(out)
     }
 
+    @inlinable
     public func apply(_ v: (Double, Double, Double)) -> (Double, Double, Double) {
         (m[0] * v.0 + m[1] * v.1 + m[2] * v.2, m[3] * v.0 + m[4] * v.1 + m[5] * v.2, m[6] * v.0 + m[7] * v.1 + m[8] * v.2)
+    }
+
+    /// The other way: `transposed.apply`, without a rotation made for it (a merge asks for every pixel).
+    @inlinable
+    public func back(_ v: (Double, Double, Double)) -> (Double, Double, Double) {
+        (m[0] * v.0 + m[3] * v.1 + m[6] * v.2, m[1] * v.0 + m[4] * v.1 + m[7] * v.2, m[2] * v.0 + m[5] * v.1 + m[8] * v.2)
     }
 
     public var transposed: Rotation { Rotation([m[0], m[3], m[6], m[1], m[4], m[7], m[2], m[5], m[8]]) }
@@ -43,7 +50,7 @@ public struct Rotation: Equatable, Sendable, Codable {
     public static func camera(yaw: Double, pitch: Double, roll: Double = 0) -> Rotation {
         // Looking along world +x, rows level: camera x = world -y, camera y = world -z, camera z = world +x.
         let base = Rotation([0, -1, 0, 0, 0, -1, 1, 0, 0])
-        let (cy, sy, cp, sp, cr, sr) = (cos(yaw), sin(yaw), cos(pitch), sin(pitch), cos(roll), sin(roll))
+        let (cy, sy, cp, sp, cr, sr) = (Steady.cos(yaw), Steady.sin(yaw), Steady.cos(pitch), Steady.sin(pitch), Steady.cos(roll), Steady.sin(roll))
         let yawW = Rotation([cy, -sy, 0, sy, cy, 0, 0, 0, 1])          // world → world, about z
         let pitchC = Rotation([1, 0, 0, 0, cp, sp, 0, -sp, cp])          // camera → camera, about its x (up is −y)
         let rollC = Rotation([cr, sr, 0, -sr, cr, 0, 0, 0, 1])           // camera → camera, about its z
@@ -56,7 +63,7 @@ public struct Rotation: Equatable, Sendable, Codable {
     /// The camera's yaw (about the world's z, from +x towards +y) and pitch (up from level), radians.
     public var yawPitch: (yaw: Double, pitch: Double) {
         let f = forward
-        return (atan2(f.1, f.0), asin(max(-1, min(1, f.2))))
+        return (Steady.atan2(f.1, f.0), Steady.asin(max(-1, min(1, f.2))))
     }
 
     /// The nearest rotation to a matrix near one (a measured one, scaled or a little skewed): its orthonormal part,
@@ -78,8 +85,58 @@ public struct Rotation: Equatable, Sendable, Codable {
         return det(r) > 0 ? Rotation(r) : nil
     }
 
-    /// The angle of the rotation, radians.
-    public var angle: Double { acos(max(-1, min(1, (m[0] + m[4] + m[8] - 1) / 2))) }
+    /// The angle of the rotation, radians: from its sine and its cosine both. The cosine alone (the trace) cannot tell
+    /// a small turn from none: one step of rounding in a trace of 3 reads as 2e-8 radians.
+    public var angle: Double {
+        let v = (m[7] - m[5], m[2] - m[6], m[3] - m[1])           // the axis times 2 sin(angle)
+        return Steady.atan2((v.0 * v.0 + v.1 * v.1 + v.2 * v.2).squareRoot() / 2, (m[0] + m[4] + m[8] - 1) / 2)
+    }
+
+    /// A turn about an axis (the vector's direction) by an angle (its length, radians), exactly (Rodrigues).
+    public static func turn(_ a: (Double, Double, Double)) -> Rotation {
+        let t = (a.0 * a.0 + a.1 * a.1 + a.2 * a.2).squareRoot()
+        guard t > 1e-15 else { return .identity }
+        let (x, y, z) = (a.0 / t, a.1 / t, a.2 / t)
+        let c = Steady.cos(t), s = Steady.sin(t), C = 1 - c
+        return Rotation([c + x * x * C, x * y * C - z * s, x * z * C + y * s,
+                         y * x * C + z * s, c + y * y * C, y * z * C - x * s,
+                         z * x * C - y * s, z * y * C + x * s, c + z * z * C])
+    }
+
+    /// The turn this rotation is, as `turn` takes it: its axis times its angle (under π).
+    public var vector: (Double, Double, Double) {
+        let v = (m[7] - m[5], m[2] - m[6], m[3] - m[1])           // the axis times 2 sin(angle)
+        let s = (v.0 * v.0 + v.1 * v.1 + v.2 * v.2).squareRoot() / 2
+        let t = angle
+        if t < 1e-7 { return (v.0 / 2, v.1 / 2, v.2 / 2) }
+        if s > 1e-6 { return (v.0 * t / (2 * s), v.1 * t / (2 * s), v.2 * t / (2 * s)) }
+        // Half a turn: the axis from the diagonal, its signs from the largest of them.
+        let d = (max(0, (m[0] + 1) / 2).squareRoot(), max(0, (m[4] + 1) / 2).squareRoot(), max(0, (m[8] + 1) / 2).squareRoot())
+        var axis = d
+        if d.0 >= d.1, d.0 >= d.2 {
+            axis = (d.0, (m[1] + m[3]) / (4 * d.0), (m[2] + m[6]) / (4 * d.0))
+        } else if d.1 >= d.2 {
+            axis = ((m[1] + m[3]) / (4 * d.1), d.1, (m[5] + m[7]) / (4 * d.1))
+        } else {
+            axis = ((m[2] + m[6]) / (4 * d.2), (m[5] + m[7]) / (4 * d.2), d.2)
+        }
+        return (axis.0 * t, axis.1 * t, axis.2 * t)
+    }
+
+    /// Part of the way to `other` along the shortest turn: 0 this rotation, 1 the other.
+    public func towards(_ other: Rotation, _ share: Double) -> Rotation {
+        let v = (other * transposed).vector
+        return Rotation.turn((v.0 * share, v.1 * share, v.2 * share)) * self
+    }
+
+    /// The rotation a unit quaternion (w, x, y, z) is, as a matrix that turns a vector by it.
+    public init(quaternion q: (w: Double, x: Double, y: Double, z: Double)) {
+        let n = max(1e-12, (q.w * q.w + q.x * q.x + q.y * q.y + q.z * q.z).squareRoot())
+        let (w, x, y, z) = (q.w / n, q.x / n, q.y / n, q.z / n)
+        self.init([1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y),
+                   2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x),
+                   2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)])
+    }
 
     static func det(_ m: [Double]) -> Double {
         m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6]) + m[2] * (m[3] * m[7] - m[4] * m[6])
@@ -111,7 +168,7 @@ public struct Intrinsics: Equatable, Sendable, Codable {
 
     /// From the long side's field of view (degrees) of a `width` × `height` frame, centred.
     public init(fieldOfView degrees: Double, width: Int, height: Int) {
-        let f = Double(max(width, height)) / 2 / tan(degrees * .pi / 360)
+        let f = Double(max(width, height)) / 2 / Steady.tan(degrees * .pi / 360)
         self.init(focal: f, cx: Double(width) / 2, cy: Double(height) / 2)
     }
 

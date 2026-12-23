@@ -15,6 +15,15 @@ enum ToolGroup: String, CaseIterable, Identifiable {
 
     var id: Self { self }
 
+    /// The tool last chosen in it while the app runs, which choosing the group opens (the web's 5980102: "groups open
+    /// on their tool"; the web keeps it per device, the phone until the app is closed, so each launch starts as the
+    /// tests know it); its first until one is chosen.
+    @MainActor var lastTool: Tool {
+        get { Self.last[self] ?? tools[0] }
+        nonmutating set { if tools.contains(newValue) { Self.last[self] = newValue } }
+    }
+    @MainActor private static var last: [ToolGroup: Tool] = [:]
+
     var label: String {
         switch self {
         case .crop: "Crop"

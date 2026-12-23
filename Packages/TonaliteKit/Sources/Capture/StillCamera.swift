@@ -1009,6 +1009,78 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         }
     }
 
+    /// `count` frames in a row of the lens open, the first after now, as fast as the camera gives them, and how they
+    /// turn upright: one direction of a panorama, to be merged into one frame (Still's BurstMerge). Fewer if the camera
+    /// stopped giving them. Blocks until they came: call it off the main thread.
+    public func burst(_ count: Int) throws -> (frames: [ShotWriter.Frame], orientation: UInt16) {
+        guard count > 1 else {
+            let one = try grab()
+            return ([one.frame], one.orientation)
+        }
+        let now = CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock()))
+        let angle = rotation.map { Int($0.videoRotationAngleForHorizonLevelCapture.rounded()) } ?? 90
+        let run = SeriesRun { _ in }
+        lock.withLock { seriesRun = run }
+        defer { lock.withLock { seriesRun = nil } }
+        run.want(count, after: now)
+        var frames: [ShotWriter.Frame] = []
+        for _ in 0..<count {
+            guard let got = run.next(seconds: 2) else { break }
+            var f = got.frame
+            f.camera.name = options.lens.rawValue
+            frames.append(f)
+        }
+        guard !frames.isEmpty else { throw err("no frame came from the \(options.lens.label) camera" + run.said) }
+        return (frames, Self.tiffOrientation(rotation: angle))
+    }
+
+    /// What one frame may be exposed with (Still's Bracketing.Limits): the ISOs, the shortest exposure, and the
+    /// longest the stream gives without slowing.
+    public var limits: Bracketing.Limits? {
+        guard let dev = devices[.main] else { return nil }
+        let f = dev.activeFormat
+        return Bracketing.Limits(iso: Double(f.minISO)...Double(f.maxISO), shortest: f.minExposureDuration.seconds,
+                                 longest: min(f.maxExposureDuration.seconds, dev.activeVideoMaxFrameDuration.seconds))
+    }
+
+    /// Holds the exposure a survey chose (`seconds` at `iso`), the white as it is now, and the focus at
+    /// `lensPosition` (0 nearest to 1 farthest; nil, where it is): every frame of a panorama alike.
+    public func hold(seconds: Double, iso: Float, lensPosition: Float?) {
+        guard let dev = devices[.main], (try? dev.lockForConfiguration()) != nil else { return }
+        defer { dev.unlockForConfiguration() }
+        let f = dev.activeFormat
+        if dev.isExposureModeSupported(.custom) {
+            let longest = min(f.maxExposureDuration.seconds, dev.activeVideoMaxFrameDuration.seconds)
+            let s = min(max(seconds, f.minExposureDuration.seconds), longest)
+            dev.setExposureModeCustom(duration: CMTime(seconds: s, preferredTimescale: 1_000_000), iso: min(max(iso, f.minISO), f.maxISO))
+        } else if dev.isExposureModeSupported(.locked) {
+            dev.exposureMode = .locked
+        }
+        if dev.isWhiteBalanceModeSupported(.locked) { dev.whiteBalanceMode = .locked }
+        if let lensPosition, dev.isLockingFocusWithCustomLensPositionSupported {
+            dev.setFocusModeLocked(lensPosition: min(max(lensPosition, 0), 1))
+        } else if dev.isFocusModeSupported(.locked) {
+            dev.focusMode = .locked
+        }
+    }
+
+    /// Lets go of a survey's hold: the camera chooses its exposure, white and focus again.
+    public func letGo() {
+        guard let dev = devices[.main], (try? dev.lockForConfiguration()) != nil else { return }
+        defer { dev.unlockForConfiguration() }
+        if dev.isExposureModeSupported(.continuousAutoExposure) { dev.exposureMode = .continuousAutoExposure }
+        if dev.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance) { dev.whiteBalanceMode = .continuousAutoWhiteBalance }
+        if dev.isFocusModeSupported(.continuousAutoFocus) { dev.focusMode = .continuousAutoFocus }
+    }
+
+    /// The exposure, focus and white the camera has now: what a panorama's frames are held at.
+    public var held: (seconds: Double, iso: Double, lensPosition: Double, whiteBalanceGains: [Double])? {
+        guard let dev = devices[.main] else { return nil }
+        let g = dev.deviceWhiteBalanceGains
+        return (dev.exposureDuration.seconds, Double(dev.iso), Double(dev.lensPosition),
+                [Double(g.redGain), Double(g.greenGain), Double(g.blueGain)])
+    }
+
     /// The frames' size, as the sensor reads them.
     public var frameSize: (width: Int, height: Int) {
         guard let f = devices[.main]?.activeFormat else { return (4032, 3024) }

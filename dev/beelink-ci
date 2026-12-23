@@ -17,6 +17,10 @@ api=https://api.github.com/repos/LeoSavard/tonalite-ios
 image=docker.io/library/swift:6.3-noble
 token_file="$HOME/.config/tonalite-ci/github-token"
 signers="$HOME/.config/tonalite/allowed_signers"
+# The machine-wide lock every CI on the Beelink takes around a run (tonality-editor's PEER S-35), so two runs of
+# 10 GB never share the machine's 12 GB. Waited for up to 6 h; a run that can't get it is retried at the next pass.
+machine_lock="$HOME/ci-machine.lock"
+busy=75
 
 if [[ "${1:-}" == install ]]; then
   # From a checkout: install this script and the systemd units, and start the timer.
@@ -75,7 +79,8 @@ in_container() {  # commit logfile command...
   git -C "$base/repo" worktree prune
   git -C "$base/repo" worktree add -q --detach "$wt" "$commit"
   local rc=0
-  podman run --rm --network=none --memory=10g --cpus=11 \
+  flock -w 21600 -E "$busy" "$machine_lock" \
+    podman run --rm --network=none --memory=10g --cpus=11 \
     -v "$base:$base:z" -v "$HOME/.config/tonalite:/signers:ro,z" \
     -e TONALITE_EVIDENCE_SIGNERS=/signers/allowed_signers \
     -w "$wt" "$image" "$@" > "$logfile" 2>&1 || rc=$?
@@ -98,7 +103,12 @@ for commit in "${heads[@]}"; do
   if [[ ! -e "$base/state/$commit.linux" ]]; then
     status "$commit" pending beelink/linux-tests "Running on the Beelink"
     log "linux $short: start"
-    if in_container "$commit" "$base/logs/$commit.linux.log" ./dev/test; then
+    rc=0
+    in_container "$commit" "$base/logs/$commit.linux.log" ./dev/test || rc=$?
+    if (( rc == busy )); then
+      log "linux $short: the machine stayed busy (ci-machine.lock); again at the next pass"
+      continue
+    elif (( rc == 0 )); then
       echo success > "$base/state/$commit.linux"
       summary="$(grep -E 'Test run with' "$base/logs/$commit.linux.log" | tail -1 | sed 's/^. //')"
       status "$commit" success beelink/linux-tests "${summary:-passed}"
@@ -114,7 +124,12 @@ for commit in "${heads[@]}"; do
   if [[ "$evidence" != success && "$evidence" != failure ]]; then
     if git -C "$base/repo" notes --ref=mac-evidence list "$commit" > /dev/null 2>&1; then
       log "evidence $short: checking"
-      if in_container "$commit" "$base/logs/$commit.evidence.log" ./dev/check-mac-evidence "$commit" --no-fetch; then
+      rc=0
+      in_container "$commit" "$base/logs/$commit.evidence.log" ./dev/check-mac-evidence "$commit" --no-fetch || rc=$?
+      if (( rc == busy )); then
+        log "evidence $short: the machine stayed busy (ci-machine.lock); again at the next pass"
+        continue
+      elif (( rc == 0 )); then
         echo success > "$base/state/$commit.evidence"
         gpu="$(sed -n 's/^evidence: for .*(\(.*\))$/\1/p' "$base/logs/$commit.evidence.log" | head -1)"
         status "$commit" success beelink/mac-evidence "Mac results signed and recomputed${gpu:+: $gpu}"

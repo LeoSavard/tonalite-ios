@@ -412,6 +412,22 @@ extension ServerClient {
         return try decode(data)
     }
 
+    /// A download to a temporary file the caller moves or deletes, as `URLSession.download(for:)` gives it. On Apple
+    /// platforms that call, so a large body goes to disk as it comes. Where FoundationNetworking stands in (Linux,
+    /// where only the tests run), the body is read whole and written to the file here: its `download(for:)` leaves
+    /// no file when a `URLProtocol` answers (the tests' stand-in server) and traps unwrapping the missing location
+    /// (signal 4 on the Beelink, 2026-12-21…22).
+    func downloadToFile(_ request: URLRequest) async throws -> (URL, URLResponse) {
+        #if canImport(FoundationNetworking)
+        let (body, response) = try await session.data(for: request)
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".download")
+        try body.write(to: file)
+        return (file, response)
+        #else
+        return try await session.download(for: request)
+        #endif
+    }
+
     /// The mosaic's samples, inflated, as a file of `samples.length` bytes kept in `cache`: from the cache when
     /// the ETag the description names is the one kept, else asked for (`If-None-Match` with the one kept, a `304`
     /// keeping it). The body comes inflated when URLSession undid the server's `Content-Encoding: deflate`, or as
@@ -427,7 +443,7 @@ extension ServerClient {
         if let kept { request.setValue(kept.etag, forHTTPHeaderField: "If-None-Match") }
         let (file, response): (URL, URLResponse)
         do {
-            (file, response) = try await session.download(for: request)
+            (file, response) = try await downloadToFile(request)
         } catch {
             throw ServerError.unreachable(error.localizedDescription)
         }
@@ -472,7 +488,7 @@ extension ServerClient {
         if let ifNoneMatch { request.setValue(ifNoneMatch, forHTTPHeaderField: "If-None-Match") }
         let (file, response): (URL, URLResponse)
         do {
-            (file, response) = try await session.download(for: request)
+            (file, response) = try await downloadToFile(request)
         } catch {
             throw ServerError.unreachable(error.localizedDescription)
         }

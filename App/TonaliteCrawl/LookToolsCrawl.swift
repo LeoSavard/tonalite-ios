@@ -72,6 +72,32 @@ final class LookToolsCrawl: XCTestCase {
         }
     }
 
+    /// Copy look in one tap, the sections chosen last, and Paste beside Undo (the web's 818c544).
+    @MainActor
+    func testCopyInOneTapPastesFromTheTopBar() throws {
+        let photos = (ProcessInfo.processInfo.environment["TONALITE_CRAWL_PHOTOS"] ?? "").split(separator: ":").map(String.init)
+        guard let photo = photos.first else { throw XCTSkip("no photo given") }
+        let app = XCUIApplication()
+        app.launchArguments = ["-TonaliteOpenFile", photo, "-TonaliteRecipe", #"{"process":2,"exposure":0.6}"#]
+        app.launch()
+        if !app.buttons["group.light"].waitForExistence(timeout: 180) {
+            throw XCTSkip("the photo didn't open in 3 minutes: this simulator is too slow for it")
+        }
+        let group = app.buttons["group.history"]
+        XCTAssertTrue(app.reachGroup(group), "History could not be scrolled into the strip")
+        if !group.isSelected { group.tap() }
+        app.versionMenu(0, choose: "Copy look")
+        XCTAssertFalse(app.buttons["look.copyThese"].waitForExistence(timeout: 2), "Copy look opened the chooser")
+        let paste = app.buttons["topbar.paste"]
+        XCTAssertTrue(paste.waitForExistence(timeout: 3), "no Paste beside Undo after a copy")
+        XCTAssertTrue(paste.label.hasPrefix("Paste "), "the top bar's Paste doesn't say what it takes: \(paste.label)")
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = "Paste beside Undo"
+        shot.lifetime = .keepAlways
+        add(shot)
+        paste.tap()
+    }
+
     @MainActor
     func testSnapshot() throws {
         let photos = (ProcessInfo.processInfo.environment["TONALITE_CRAWL_PHOTOS"] ?? "").split(separator: ":").map(String.init)

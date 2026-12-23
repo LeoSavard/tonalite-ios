@@ -2,12 +2,13 @@
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
 // Sound apart in the storyline's composition (StorylineComposition.make, Cut's Project.sounds; the owner, 2026-12-16):
 // a clip whose sound was separated plays silent in the storyline, and its sound plays from a track of its own, from
-// where it was placed, at the clip's level; sounds that overlap go in tracks of their own.
+// where it was placed, at the clip's level; sounds that overlap go in tracks of their own. Each piece's own level (S-27)
+// is added to its clip's.
 
 #if canImport(AVFoundation)
 import AVFoundation
 import Cut
-import Export
+@testable import Export
 import Foundation
 import Testing
 
@@ -120,5 +121,120 @@ private func soundedRanges(_ composition: AVComposition) -> [[ClosedRange<Double
     let stacked = try await StorylineComposition.make(p, clips: ["a": url])
     #expect(soundedRanges(stacked.composition) == [[0...3], [4...5.5], [5...7]])
     #expect(abs(stacked.composition.duration.seconds - 7) < 0.01)
+}
+
+/// Each piece heard at its clip's level with its own added (the server's S-27): two halves of one clip set apart, a
+/// sound apart muted, a lane clip louder.
+@Test func eachPieceIsHeardAtItsClipsLevelWithItsOwn() async throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("piece-level-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let url = dir.appendingPathComponent("a.mov")
+    try await movieWithSound(url)
+    var p = Project(id: "p2", name: "Levels")
+    p.add(key: "a", duration: 3)
+    p.add(key: "a", duration: 3)
+    p.add(key: "a", duration: 3)
+    p.items[1].gainDB = -14
+    p.items[2].muted = true
+    p.separateSound(2)
+    p.addOverlay(.video, key: "a", inS: 0, outS: 1, at: 0, lane: 0)
+    p.overlays[0].gainDB = 6
+    var edits = ["a": ClipEdit()]
+    edits["a"]?.volumeDB = -6
+    let s = try await StorylineComposition.make(p, clips: ["a": url], edits: edits)
+    func db(_ v: Float) -> Double { v == 0 ? -.infinity : (20 * log10(Double(v)) * 10).rounded() / 10 }
+    let heard = Set(s.levels.values.map { $0.map { db($0.volume) } })
+    // The storyline's two clips with sound; the third's sound apart, muted with it; the lane clip.
+    #expect(heard == [[-6, -20], [-.infinity], [0]] as Set<[Double]>)
+}
+/// The Level slider heard while dragged (the owner, 2026-12-22): the mix made again with the pieces dragged at their new
+/// gains is the mix `make` makes for those levels, ramp for ramp: the other pieces and every fade kept, Off silent.
+@Test func aDraggedLevelIsHeardAsItWouldBeKept() async throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("live-level-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let url = dir.appendingPathComponent("a.mov")
+    try await movieWithSound(url)
+    var p = Project(id: "p4", name: "Live level")
+    p.add(key: "a", duration: 3)
+    p.add(key: "a", duration: 3)
+    p.items[0].fadeIn = 0.5
+    p.items[1].fadeOut = 1
+    p.items[1].gainDB = -3
+    p.separateSound(1)
+    p.addOverlay(.video, key: "a", inS: 0, outS: 2, at: 0.5, lane: 0)
+    p.overlays[0].fadeIn = 0.25
+    var edits = ["a": ClipEdit()]
+    edits["a"]?.volumeDB = -6
+    let shown = try await StorylineComposition.make(p, clips: ["a": url], edits: edits)
+
+    /// Each track's ramps as a mix sets them, by the order of its tracks.
+    func ramps(_ mix: AVAudioMix?) -> [[String]] {
+        (mix?.inputParameters ?? []).sorted { $0.trackID < $1.trackID }.map { input in
+            var out: [String] = []
+            var t = CMTime.zero
+            while t < CMTime(seconds: 7, preferredTimescale: 600) {
+                var start: Float = 0, end: Float = 0, range = CMTimeRange.zero
+                if input.getVolumeRamp(for: t, startVolume: &start, endVolume: &end, timeRange: &range) {
+                    out.append("\(range.start.value)+\(range.duration.value) \(start)→\(end)")
+                }
+                t = t + CMTime(value: 30, timescale: 600)
+            }
+            return Array(NSOrderedSet(array: out)) as! [String]
+        }
+    }
+
+    // Nothing dragged: the mix as made.
+    #expect(ramps(shown.audioMix(heard: [:])) == ramps(shown.audioMix))
+
+    // The first clip at +4 dB, the sound apart Off, the lane clip at −10: as the levels kept would make it.
+    var kept = p
+    kept.items[0].gainDB = 4
+    kept.sounds[0].muted = true
+    kept.overlays[0].gainDB = -10
+    let made = try await StorylineComposition.make(kept, clips: ["a": url], edits: edits)
+    let edit = edits["a"]!
+    let heard = [p.items[0].id: edit.volume(with: kept.items[0].level), p.sounds[0].id: edit.volume(with: kept.sounds[0].level),
+                 p.overlays[0].id: edit.volume(with: kept.overlays[0].level)]
+    let live = shown.audioMix(heard: heard)
+    #expect(ramps(live) == ramps(made.audioMix))
+    #expect(ramps(live) != ramps(shown.audioMix), "the drag changed nothing heard")
+    #expect(ramps(live).count == 3 && ramps(live).allSatisfy { !$0.isEmpty })
+    // The fades kept: the first clip's fade in from silence, the sound apart's fade out; Off silent.
+    let levels = StorylineComposition.levels(shown.levels, heard: heard)
+    let byPiece = Dictionary(uniqueKeysWithValues: levels.values.flatMap { $0 }.compactMap { l in l.piece.map { ($0, l) } })
+    #expect(byPiece[p.items[0].id]?.fadeIn == 0.5)
+    #expect(byPiece[p.sounds[0].id]?.fadeOut == 1)
+    #expect(byPiece[p.sounds[0].id]?.volume == 0)
+    #expect(byPiece[p.overlays[0].id]?.fadeIn == 0.25)
+}
+/// An export cancelled stops, throws `CancellationError` and leaves no half-made film (the web's 9ed0231).
+@Test func aCancelledExportLeavesNoFilm() async throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("cancel-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let url = dir.appendingPathComponent("a.mov")
+    try await movieWithSound(url)
+    var p = Project(id: "p3", name: "Cancel")
+    for _ in 0..<4 { p.add(key: "a", duration: 3) }
+    // Used by one export at a time.
+    nonisolated(unsafe) let s = try await StorylineComposition.make(p, clips: ["a": url])
+    let out = dir.appendingPathComponent("out.mov")
+    let project = p
+    // Cancelled before it begins, and while it runs.
+    for delay in [0.0, 0.2] {
+        let task = Task { try await s.export(to: out, project: project) }
+        if delay > 0 { try await Task.sleep(for: .seconds(delay)) }
+        task.cancel()
+        do {
+            try await task.value
+            // Done before the cancel came: a whole film.
+            #expect(FileManager.default.fileExists(atPath: out.path))
+            try? FileManager.default.removeItem(at: out)
+        } catch is CancellationError {
+            #expect(!FileManager.default.fileExists(atPath: out.path), "a cancelled export left its film")
+        }
+    }
 }
 #endif

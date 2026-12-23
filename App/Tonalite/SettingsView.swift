@@ -2,7 +2,7 @@
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
 // Settings, as Tonalité's page (tonality-editor, web/src/routes/settings/+page.svelte): the output space, the clipping
 // warnings a photo starts with, and the hand. Saved as they change. Then the phone's own: the server it is paired with
-// (ServerSettings.swift), where the web page has Settings → Devices on the server's side.
+// (ServerSettings.swift), where the web page has Settings → Devices on the server's side; then Credits, as the web's.
 
 import Export
 import UniformTypeIdentifiers
@@ -55,6 +55,24 @@ struct SettingsView: View {
                 }
                 LibrarySection()
                 YourServerSection()
+                // The projects Tonalité is built on, as the first start showed them (CreditsView.swift).
+                NavigationLink { CreditsView() } label: {
+                    HStack(spacing: 12) {
+                        Text("Credits").font(.subheadline.weight(.medium)).foregroundStyle(Color.fg)
+                        Spacer(minLength: 0)
+                        Text("The projects Tonalité is built on, and their licences ›")
+                            .font(.caption).foregroundStyle(Color.muted).multilineTextAlignment(.trailing)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .frame(minHeight: Metrics.control)
+                    .background(Color.raised, in: RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous).strokeBorder(Color.line, lineWidth: 1))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("settings.credits")
             }
             .padding(16)
         }
@@ -129,7 +147,7 @@ struct InfoButton: View {
                 .padding(-8)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("About \(label)")
+        .accessibilityLabel("What is \(label)?")
         .accessibilityIdentifier("info.\(term)")
         .sheet(isPresented: $open) {
             GlossaryView(start: term)

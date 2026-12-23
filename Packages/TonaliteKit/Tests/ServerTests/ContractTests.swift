@@ -42,6 +42,9 @@ private func everything() -> Project {
                                              crop: .init(left: 0.02, top: 0, right: 0.02, bottom: 0.1))
     p.setSpeed(0, 2)
     p.setFades(0, in: 0.5, out: 1)
+    // Each piece's own level (the server's S-27): a clip's, and the one whose sound goes apart starts its sound with its.
+    p.items[0].gainDB = -3
+    p.items[1].level = SoundLevel(db: -6, muted: true)
     p.separateSound(1)
     // Lanes: a video above, a picture below, a title above them, a sped-up clip with its sound apart on a lane.
     let video = p.addOverlay(.video, key: "Videos/IMG_2.mov", inS: 1, outS: 3, at: 2, lane: 0)
@@ -49,6 +52,7 @@ private func everything() -> Project {
     p.overlays[video].transform = Project.Transform(x: 0.25, y: 0.25, scale: 0.4)
     p.setOverlayFades(video, in: 0.25, out: 0.25)
     p.setOverlaySpeed(video, 0.5)
+    p.overlays[video].gainDB = 3.5
     let picture = p.addOverlay(.picture, key: String(repeating: "e", count: 40), outS: 3, at: 1, lane: -1)
     p.overlays[picture].lane = -1
     p.addTitle(.lowerThird, at: 0.5, lane: 1)
@@ -88,7 +92,7 @@ private func text(_ value: JSONValue) throws -> String {
 }
 
 /// One of the server's examples (`contract/server/`, copied by `dev/peer --contract`); nil before it is there. What
-/// the server marks `"<varies>"` (ids, heads, times, the disk's room, the build's modules) is given a value of the
+/// the server marks `"<varies>"` (ids, heads, times, the disk's room, the build's modules, the codecs) is given a value of the
 /// kind its name takes.
 private func servers(_ name: String) throws -> JSONValue? {
     let url = contract.appendingPathComponent("server/\(name)")
@@ -99,6 +103,8 @@ private func servers(_ name: String) throws -> JSONValue? {
             switch key {
             case "updated", "created", "free", "left": return .number(1_766_059_200_000)
             case "modules": return .array([])
+            // The encoders the machine's ffmpeg has (the server's S-32): an array of strings.
+            case "codecs": return .array([.string("av1")])
             default: return .string("varies")
             }
         case .array(let a): return .array(a.map { filled($0, key) })
@@ -124,10 +130,31 @@ func theServersTimelinesAreRead(_ name: String) throws {
     #expect(!p.items.isEmpty, "\(name) came back with no clips")
 }
 
+/// Each piece's own level in the server's examples (S-27): read on an item, a sound and an overlay, and sent back as
+/// it came.
+@Test(arguments: ["timeline-everything.json", "timeline-save.json"])
+func theServersPieceLevelsAreRead(_ name: String) throws {
+    guard let value = try servers(name) else { return }
+    var timeline = value
+    if case .object(let top) = value, let inner = top["timeline"] { timeline = inner }
+    let p = try ServerTimeline.local(timeline, id: "from-the-server") { key, _ in key }
+    #expect(p.items.contains { $0.gainDB == -6 })
+    #expect(p.sounds.contains { $0.gainDB == -6 && $0.muted })
+    #expect(p.overlays.contains { $0.gainDB == 3.5 })
+    let keys = Dictionary((p.items.map(\.key) + p.sounds.map(\.key) + p.overlays.map(\.key)).map { ($0, $0) }, uniquingKeysWith: { a, _ in a })
+    guard case .object(let back) = try ServerTimeline.project(p, keys: keys), case .array(let sounds)? = back["audio"],
+          case .object(let sound)? = sounds.first else { Issue.record("no sound sent back"); return }
+    #expect(sound["gain_db"] == .number(-6) && sound["muted"] == .bool(true))
+}
+
 @Test func theServersMasksAnswerIsRead() throws {
     guard let value = try servers("device-masks.json") else { return }
     let set = try read(ServerMaskSet.self, value)
     #expect(set.available && set.names.contains("subject") && set.names.contains("depth"))
+    // Each person's own mask (the server's S-26): named in the set, a face naming its person, the model credited.
+    #expect(set.names.contains("person-1") && set.names.contains("person-2"))
+    #expect(set.faces.first?.person == "person-1" && set.madeBy["person"] != nil)
+    #expect(set.names.filter(MaskLayer.isModelMask) == MaskLayer.ordered(set.names))
 }
 
 @Test func theServersCapabilitiesAreRead() throws {
@@ -137,6 +164,26 @@ func theServersTimelinesAreRead(_ name: String) throws {
     #expect(capabilities.masksForOwnPhotos)
     // Which build runs (the server's S-17).
     #expect(capabilities.build != nil)
+    // The process version it writes (the server's S-30): 14, the phone's own; absent from an older server, 12.
+    #expect(capabilities.build?.processVersion == 14 && !capabilities.writesOlderEdits)
+    #expect(Capabilities.Build(version: "0.1.0", revision: "abc").processVersionWritten == 12)
+}
+
+/// The server's credits (its S-29, `GET /api/device/credits`), read as the credits page reads them, the phone's own
+/// list in the same type (CreditsView.swift's "Your server").
+@Test func theServersCreditsAreRead() throws {
+    guard let value = try servers("credits.json") else { return }
+    let credits = try read(Credits.self, value)
+    #expect(credits.app.name == "Tonalité" && credits.app.licence == "Apache-2.0")
+    #expect(credits.groups.first == "Imaging" && credits.groups.contains("Machine learning"))
+    #expect(!credits.projects.isEmpty && credits.projects.allSatisfy { credits.groups.contains($0.group) })
+    #expect(!(credits.rust ?? []).isEmpty && !(credits.npm ?? []).isEmpty)
+    #expect(credits.moduleNames?["masks"] != nil)
+    // An add-on's mark, in the web's words.
+    if let addOn = credits.projects.first(where: { $0.addOn != nil }) {
+        #expect(credits.marks(addOn).contains { $0.hasPrefix("Add-on: ") && $0.hasSuffix(", built on the server") })
+    }
+    #expect(credits.npm?.contains { $0.app == true } == true)
 }
 
 /// A grade the server saves leaves out fields whose value is 0 (tonality-editor docs/PEER.md, S-10): the phone reads
@@ -166,6 +213,14 @@ func theServersRenderAnswerIsRead(_ name: String) throws {
     default:
         #expect(render.filmStock?.id != nil)
     }
+}
+
+/// A ProRAW's render answer (the server's S-25): its own tone map as the edit resolves it, on for a new edit; `null`
+/// for any other file.
+@Test func theServersProRAWRenderAnswerNamesItsToneMap() throws {
+    guard let proraw = try servers("device-render-proraw.json"), let nef = try servers("device-render.json") else { return }
+    #expect(try read(ServerRender.self, proraw).cameraToneMap == true)
+    #expect(try read(ServerRender.self, nef).cameraToneMap == nil)
 }
 
 /// A lens correction set against a profile the phone has from the server renders; one it hasn't is held back.

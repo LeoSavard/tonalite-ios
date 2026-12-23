@@ -26,21 +26,41 @@ public struct Seams: Sendable {
     public var notes: String = ""
 
     /// The plan's pixel (x, y)'s share for frame `i`: the softened shares of the four cells around it, bilinear.
-    @inline(__always)
-    public func share(_ i: Int, x: Int, y: Int) -> Float {
-        let fx = (Double(x) + 0.5) / Double(cell) - 0.5, fy = (Double(y) + 0.5) / Double(cell) - 0.5
-        let x0 = max(0, min(width - 1, Int(fx.rounded(.down)))), y0 = max(0, min(height - 1, Int(fy.rounded(.down))))
-        let x1 = min(width - 1, x0 + 1), y1 = min(height - 1, y0 + 1)
-        let tx = Float(max(0, min(1, fx - Double(x0)))), ty = Float(max(0, min(1, fy - Double(y0))))
-        let label = Int16(i)
-        func at(_ cx: Int, _ cy: Int) -> Float {
-            let base = (cy * width + cx) * Self.kept
-            for k in 0..<Self.kept where softFrames[base + k] == label { return softShares[base + k] }
-            return 0
+    public func share(_ i: Int, x: Int, y: Int) -> Float { shares { $0.share(i, x: x, y: y) } }
+
+    /// The shares as a loop over a merge's pixels reads them: where the arrays are, held by whoever loops (`shares`).
+    struct Shares {
+        let cell: Int
+        let width: Int
+        let height: Int
+        let frames: UnsafePointer<Int16>
+        let values: UnsafePointer<Float>
+
+        /// `Seams.share`.
+        @inline(__always)
+        func share(_ i: Int, x: Int, y: Int) -> Float {
+            let fx = (Double(x) + 0.5) / Double(cell) - 0.5, fy = (Double(y) + 0.5) / Double(cell) - 0.5
+            let x0 = max(0, min(width - 1, Int(fx.rounded(.down)))), y0 = max(0, min(height - 1, Int(fy.rounded(.down))))
+            let x1 = min(width - 1, x0 + 1), y1 = min(height - 1, y0 + 1)
+            let tx = Float(max(0, min(1, fx - Double(x0)))), ty = Float(max(0, min(1, fy - Double(y0))))
+            let label = Int16(i)
+            @inline(__always) func at(_ cx: Int, _ cy: Int) -> Float {
+                let base = (cy * width + cx) * Seams.kept
+                for k in 0..<Seams.kept where frames[base + k] == label { return values[base + k] }
+                return 0
+            }
+            let top = at(x0, y0) * (1 - tx) + at(x1, y0) * tx
+            let bottom = at(x0, y1) * (1 - tx) + at(x1, y1) * tx
+            return top * (1 - ty) + bottom * ty
         }
-        let top = at(x0, y0) * (1 - tx) + at(x1, y0) * tx
-        let bottom = at(x0, y1) * (1 - tx) + at(x1, y1) * tx
-        return top * (1 - ty) + bottom * ty
+    }
+
+    func shares<R>(_ body: (Shares) throws -> R) rethrows -> R {
+        try softFrames.withUnsafeBufferPointer { frames in
+            try softShares.withUnsafeBufferPointer { values in
+                try body(Shares(cell: cell, width: width, height: height, frames: frames.baseAddress!, values: values.baseAddress!))
+            }
+        }
     }
 
     /// Each frame as the grid sees it: where it covers, the log of its corrected luminance and how far from its edges.
@@ -177,8 +197,17 @@ public struct Seams: Sendable {
             progress(0.1 + 0.8 * Double(step + 1) / Double(order.count))
         }
 
-        // Softened: each cell's share of each frame, the mean over the cells `blend` around it of those whose frame
-        // covers this cell (a frame never given where it does not see).
+        let (softFrames, softShares) = soften(labels, looks: looks, gw: gw, gh: gh, blend: blend)
+        progress(1)
+        var out = Seams(cell: cell, width: gw, height: gh, labels: labels, softFrames: softFrames, softShares: softShares)
+        out.notes = String(format: "seams cut on a grid of %d × %d (%d px a cell), %d cells seen twice or more, cost %.1f",
+                           gw, gh, cell, shared, Double(cost) / 1000)
+        return out
+    }
+
+    /// Softened: each cell's share of each frame, the mean over the cells `blend` around it of those whose frame
+    /// covers this cell (a frame never given where it does not see).
+    private static func soften(_ labels: [Int16], looks: [Look], gw: Int, gh: Int, blend: Int) -> ([Int16], [Float]) {
         var softFrames = [Int16](repeating: -1, count: gw * gh * kept)
         var softShares = [Float](repeating: 0, count: gw * gh * kept)
         softFrames.withUnsafeMutableBufferPointer { sf in
@@ -196,7 +225,9 @@ public struct Seams: Sendable {
                                 counts[l, default: 0] += 1
                             }
                         }
-                        let top = counts.sorted { $0.value > $1.value }.prefix(kept)
+                        // Of frames with as many cells, the first: a dictionary's own order changes from one run to
+                        // the next, and with it which of five frames about a cell were the four kept.
+                        let top = counts.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }.prefix(kept)
                         let sum = top.reduce(Float(0)) { $0 + $1.value }
                         for (k, e) in top.enumerated() {
                             sf[(y * gw + x) * kept + k] = e.key
@@ -206,11 +237,50 @@ public struct Seams: Sendable {
                 }
             }
         }
-        progress(1)
-        var out = Seams(cell: cell, width: gw, height: gh, labels: labels, softFrames: softFrames, softShares: softShares)
-        out.notes = String(format: "seams cut on a grid of %d × %d (%d px a cell), %d cells seen twice or more, cost %.1f",
-                           gw, gh, cell, shared, Double(cost) / 1000)
+        return (softFrames, softShares)
+    }
+
+    /// Seams already cut, here or elsewhere (`Merge.Decided`): `labels` is the frame each cell of the grid was
+    /// given, and the softening is made again from them. nil when they are not a grid of that size for these frames.
+    public static func decided(_ frames: [Frame], plan: Plan, photometric: Photometric, cell: Int, width gw: Int, height gh: Int,
+                               labels: [Int16], blend: Int = 1) -> Seams? {
+        guard cell > 0, gw == (plan.width + cell - 1) / cell, gh == (plan.height + cell - 1) / cell, labels.count == gw * gh,
+              labels.allSatisfy({ $0 >= -1 && $0 < frames.count }) else { return nil }
+        var looks = [Look](repeating: Look(), count: frames.count)
+        looks.withUnsafeMutableBufferPointer { out in
+            Parallel.each(frames.count) { i in
+                out[i] = Self.look(frames[i], i, plan: plan, cell: cell, gw: gw, gh: gh, photometric: photometric)
+            }
+        }
+        let (softFrames, softShares) = soften(labels, looks: looks, gw: gw, gh: gh, blend: blend)
+        return Seams(cell: cell, width: gw, height: gh, labels: labels, softFrames: softFrames, softShares: softShares)
+    }
+
+    /// The labels as runs, row after row: a frame (-1 none), then how many cells in a row it has, and so on. A cut's
+    /// regions are few and large, and this is how what was decided is written (`Merge.Solution.Cut.runs`).
+    public var runs: [Int] {
+        var out: [Int] = []
+        var i = 0
+        while i < labels.count {
+            var j = i + 1
+            while j < labels.count, labels[j] == labels[i] { j += 1 }
+            out.append(Int(labels[i])); out.append(j - i)
+            i = j
+        }
         return out
+    }
+
+    /// The labels of `runs`; nil when they are not `count` cells' worth.
+    public static func labels(runs: [Int], count: Int) -> [Int16]? {
+        guard runs.count % 2 == 0 else { return nil }
+        var out: [Int16] = []
+        out.reserveCapacity(count)
+        for k in stride(from: 0, to: runs.count, by: 2) {
+            let (label, n) = (runs[k], runs[k + 1])
+            guard label >= -1, label <= Int(Int16.max), n > 0, out.count + n <= count else { return nil }
+            out.append(contentsOf: repeatElement(Int16(label), count: n))
+        }
+        return out.count == count ? out : nil
     }
 
     /// Frame `i` on the grid: for each cell its outline covers, the log of its luminance (corrected by its exposure,
@@ -245,10 +315,10 @@ public struct Seams: Sendable {
             for cx in x0...x1 {
                 let px = cx * cell + cell / 2, py = cy * cell + cell / 2
                 guard let d = plan.direction(min(px, plan.width - 1), min(py, plan.height - 1)), let p = v.project(d) else { continue }
-                let edge = min(p.0 + 0.5, w - 0.5 - p.0, p.1 + 0.5, h - 0.5 - p.1)
+                let edge = min(p.0 + 0.5, w - 0.5 - p.0, p.1 + 0.5, h - 0.5 - p.1) - Frame.edge
                 guard edge > 0, let l = lum.sample((p.0 + 0.5) / lum.scale - 0.5, (p.1 + 0.5) / lum.scale - 0.5) else { continue }
                 let k = (cy - y0) * look.w + (cx - x0)
-                look.value[k] = log(max(l, 1e-4) / photometric.factor(i, v, x: p.0, y: p.1))
+                look.value[k] = Steady.log(max(l, 1e-4) / photometric.factor(i, v, x: p.0, y: p.1))
                 look.inner[k] = Float(min(1, edge / half))
                 // The detail: the Laplacian at the finest level, at points a pixel or more apart across the cell.
                 let fx = (p.0 + 0.5) / fine.scale - 0.5, fy = (p.1 + 0.5) / fine.scale - 0.5
@@ -260,7 +330,7 @@ public struct Seams: Sendable {
                         let x = Int(fx.rounded()) + dx, y = Int(fy.rounded()) + dy
                         guard x >= 1, y >= 1, x < fine.width - 1, y < fine.height - 1 else { continue }
                         let c = y * fine.width + x
-                        func lg(_ j: Int) -> Float { log(max(fine.values[j], 1e-4)) }
+                        func lg(_ j: Int) -> Float { Steady.log(max(fine.values[j], 1e-4)) }
                         sum += abs(4 * lg(c) - lg(c - 1) - lg(c + 1) - lg(c - fine.width) - lg(c + fine.width))
                         count += 1
                     }
@@ -280,7 +350,7 @@ public struct Seams: Sendable {
                         sum += raw[b * look.w + a]; count += 1
                     }
                 }
-                look.detail[v * look.w + u] = log(0.01 + (count > 0 ? sum / count : 0))
+                look.detail[v * look.w + u] = Steady.log(0.01 + (count > 0 ? sum / count : 0))
             }
         }
         return look

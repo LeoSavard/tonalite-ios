@@ -27,6 +27,10 @@ public struct ServerRender: Codable, Equatable, Sendable {
     public let filmStock: Route?
     public let lut: RenderLut?
     public let monochromeStock: Route?
+    /// Where the file carries its own tone map (Apple's ProRAW): whether the edit has it on, as the server resolves it
+    /// (its S-25: the edit's `cameraToneMap`, else on from process version 13); nil for every other file and from a
+    /// server older than that. The map is in the proxy: `false` means the proxy asked without it.
+    public let cameraToneMap: Bool?
 
     /// One entry of `tonality_color::needs`: a module (`luts`, `film`, `masks`, `depth`), a LUT, a stock.
     public struct Need: Codable, Equatable, Sendable {

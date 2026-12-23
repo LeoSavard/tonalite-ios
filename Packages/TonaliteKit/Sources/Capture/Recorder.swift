@@ -94,6 +94,8 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
     /// The same frame under the developer's other settings, for comparison.
     private var profileOthers: [String: Any] = [:]
     private var compileSeconds = 0.0
+    /// Whether a kernel's failure (`Kernels.firstFailure`) has been said; frames are dropped while it lasts.
+    private var kernelFailureSaid = false
     private var recording = false
     private var finished = false
     private var start = CMTime.invalid
@@ -403,7 +405,7 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
         if developsPreview { names += LivePreview.kernelNames(chroma: movie.codec.chroma) }
         try kernels.prepare(names)
         compileSeconds = CACurrentMediaTime() - t0
-        for k in kernels.compileTimes { events.write("compile", ["kernel": k.name, "seconds": k.seconds.rounded3]) }
+        for k in kernels.compileTimes { events.write("compile", ["kernel": k.name, "seconds": k.seconds.rounded3, "archived": k.archived]) }
         say(String(format: "%d kernels compiled in %.2f s on %@: %@", names.count, compileSeconds, metal.name, names.joined(separator: ", ")))
         events.write("developer", dev.settings)
         if settings.profileBeforeTake {
@@ -453,7 +455,7 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
         try kernels.prepare(MosaicPacker.kernelNames + (half?.kernelNames(btp2: true, output: movie.codec.chroma) ?? [])
                             + (m == nil ? [] : SensorMonitor.kernelNames))
         compileSeconds = CACurrentMediaTime() - t0
-        for k in kernels.compileTimes { events.write("compile", ["kernel": k.name, "seconds": k.seconds.rounded3]) }
+        for k in kernels.compileTimes { events.write("compile", ["kernel": k.name, "seconds": k.seconds.rounded3, "archived": k.archived]) }
         events.write("packer", ["layout": Json.encodable(layout), "halfBeside": half?.settings ?? NSNull()])
         if settings.profileBeforeTake {
             do { try profilePacker(p) } catch { say("profile: \(error)") }
@@ -1127,6 +1129,15 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
             return drop("noDeveloper")
         }
         guard let last = cmds.last else { return drop("noCommandBuffer") }
+        // A kernel that could not be built encoded nothing: the frame is dropped, and why said once.
+        if let failure = kernels.firstFailure {
+            if !kernelFailureSaid {
+                kernelFailureSaid = true
+                say("\(failure)")
+                events.write("kernel", ["kernel": failure.kernel, "error": failure.reason])
+            }
+            return drop("noKernel")
+        }
         // A reference frame for the quality check: the camera's own, kept once the movie has the frame.
         let reference = take && packer != nil && settings.referenceEvery > 0 && n % settings.referenceEvery == 0 ? takeDir : nil
         lock.withLock { inFlight += 1 }

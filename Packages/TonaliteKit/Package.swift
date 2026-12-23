@@ -1,7 +1,7 @@
 // swift-tools-version: 6.2
 // SPDX-License-Identifier: Apache-2.0
 // The engine of Tonalité for iPhone, as packages that build and test without the app.
-// Plain-Swift modules (ColorScience, Develop, Masks, History, Match, Server, Still, Stitch, MultiFrame, Cut, TimelineFuzz, Evidence, evidence-check) build on Linux too. Render (Metal), Decode (Core
+// Plain-Swift modules (ColorScience, Develop, Masks, History, Match, Server, Still, Stitch, MultiFrame, Cut, TimelineFuzz, Evidence, evidence-check, panorama-merge) build on Linux too. Render (Metal), Decode (Core
 // Image) and Library (PhotoKit) need Apple platforms; on Linux their sources compile to nothing (docs/CI.md).
 // The camera's libraries (MetalKernels, RawIngest, Video, Capture, take-develop) came from Tonalité NLE's NLEKit with
 // their history (docs/ONE-APP.md). Their kernels are Tonalité's WGSL translated by naga (tonality-editor's
@@ -41,6 +41,7 @@ let package = Package(
         .library(name: "Video", targets: ["Video"]),
         .library(name: "Capture", targets: ["Capture"]),
         .executable(name: "take-develop", targets: ["take-develop"]),
+        .executable(name: "panorama-merge", targets: ["panorama-merge"]),
     ],
     targets: [
         .target(name: "ColorScience"),
@@ -66,7 +67,11 @@ let package = Package(
         .target(name: "RawDecode", dependencies: ["ColorScience"], resources: [.copy("Resources/Cameras")],
                 swiftSettings: optimised),
         // Merges: a panorama's frames, or a shot's three cameras, into one linear DNG.
-        .target(name: "Stitch", dependencies: ["Still"], swiftSettings: optimised),
+        // RawDecode: its frames are developed by the editor's own ingest.
+        .target(name: "Stitch", dependencies: ["Still", "RawDecode"], swiftSettings: optimised),
+        // A panorama's folder merged from a command line, with the engine's own develop: what the server's merge of
+        // the same folder is checked against (docs/PANORAMA.md, "The same merge on the server").
+        .executableTarget(name: "panorama-merge", dependencies: ["Stitch", "Still"], swiftSettings: optimised),
         // Merges of frames of one view (tonality-editor's crates/merge): a bracket into one radiance picture, a focus
         // stack into one sharp one; each one linear DNG.
         .target(name: "MultiFrame", dependencies: ["Develop", "Still"], swiftSettings: optimised),
@@ -102,7 +107,8 @@ let package = Package(
         .testTarget(name: "StillTests", dependencies: ["Still"]),
         .testTarget(name: "RawDecodeTests", dependencies: ["RawDecode", "ColorScience", "Still", "RawIngest", "MetalKernels"], resources: [.copy("Fixtures")],
                     swiftSettings: optimised),
-        .testTarget(name: "StitchTests", dependencies: ["Stitch", "Still"]),
+        // Optimised: the contract's pictures are loops over every pixel.
+        .testTarget(name: "StitchTests", dependencies: ["Stitch", "Still"], swiftSettings: optimised),
         // Optimised: its made-up photos are loops over every pixel.
         .testTarget(name: "MultiFrameTests", dependencies: ["MultiFrame", "Still"], swiftSettings: optimised),
         .testTarget(name: "CutTests", dependencies: ["Cut", "Develop"]),

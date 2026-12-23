@@ -212,7 +212,7 @@ struct VideosPage: View {
         VStack(alignment: .leading, spacing: 0) {
             ClipThumbnail(clip: clip)
             VStack(alignment: .leading, spacing: 2) {
-                Text(clip.name).font(.subheadline).foregroundStyle(Color.fg).lineLimit(1)
+                Text(clip.name).font(.subheadline).foregroundStyle(Color.fg).lineLimit(1).truncationMode(.middle)
                 let e = library.edit(clip.key)
                 Text((clip.onServer ? "Your server · " : "") + VideoModel.time(clip.duration)
                      + (e.isEmpty ? "" : " · " + ClipEditorView.summary(e).lowercased()))

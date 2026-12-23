@@ -71,7 +71,7 @@ extension Requests {
         #expect(body["file"] == .string("developed.mp4") && body["day"] == .string("2026-12-13"))
         #expect(body["codec"] == nil, "the server's own codec when none is asked for")
         #expect(body["edit"]?["grade"]?["exposure"]?["ev"] == .number(0.5))
-        #expect(body["edit"]?["grade"]?["processVersion"] == .number(12))
+        #expect(body["edit"]?["grade"]?["processVersion"] == .number(14))
         #expect(Stub.seen.first?.url?.path == "/api/device/video/clips/render")
     }
 

@@ -79,7 +79,7 @@ flowchart LR
 | `Server` | The user's own Tonalité server: the pairing link, pairing, capabilities, unpairing, and footage (a take's files into the server's videos folder, piece by piece, checked by SHA-256; `FootageQueue`) (plain Foundation, tested on Linux with a stand-in `URLProtocol`) | Started: pairing, footage |
 | `Still` | Photo mode's files: the sensor's mosaic as a DNG with the LiDAR's depth inside (`MosaicDNG`, `TIFF`), a shot's description (`Shot`), the frames into a shot's folder (`ShotWriter`), and a made-up chart for where there is no camera (`TestChart`) (plain Swift, tested on Linux; Core Image reads the DNG in the tests on the Mac) | Started: docs/PHOTO-MODE.md |
 | `Cut` | The video editor's projects, as Tonalité NLE's web editor keeps them (`project.rs`'s JSON and checks); each clip's own edit (`ClipEdit`: its grade, a recipe of the photo editor; its sound's level; its steadying, by shifts measured on the picture or by the phone's motion beside a take, `MotionSteadying`) (plain Swift, tested on Linux) | Started: docs/VIDEO-EDITOR.md |
-| `Stitch` | Panoramas and merges: placing frames by the phone's motion or by their pictures alone (`Align`), exposures, fall-off and smoothed tones (`Photometric`), seams cut where frames agree (`Seams`, `MaxFlow`), the render into a linear DNG (`Stitcher`, `Merge`) (plain Swift, tested on Linux) | Started: docs/PANORAMA.md |
+| `Stitch` | Panoramas and merges: each frame developed by the editor's ingest (`Picture`), placed by the phone's motion or by their pictures alone (`Align`), the same things found in two frames (`Match`), the frames, their lens's distortion and each frame's warp fitted together (`Lens`, `Adjust`), exposures, fall-off and smoothed tones (`Photometric`), seams cut where frames agree (`Seams`, `MaxFlow`), the render into a linear DNG (`Stitcher`, `Merge`) (plain Swift, tested on Linux) | Started: docs/PANORAMA.md |
 | `MultiFrame` | Merges of frames of one view, Tonalité's `crates/merge` translated: homography alignment (`Align`), the HDR merge of a bracket (`HDR`, `Bracket`), the focus stack (`Focus`, `Blend`, `FocusStack`), each one linear DNG; a photo is a value that can be read (`Photo`) (plain Swift, tested on Linux) | Started: docs/MERGES.md |
 | `PhotoMerge` | Photos taken before, from any camera, read as the editor decodes them and merged: a panorama by `Stitch`, a bracket or a focus stack by `MultiFrame` | Started: docs/PANORAMA.md, "From photos taken before"; docs/MERGES.md |
 | `RawDecode` | A RAW file to the linear picture, as the server does it: the unpack of a mosaic from the file (`Unpack`: TIFF, lossless JPEG, DNG, an uncompressed NEF, each format a plug-in, with the cameras' entries made from Adobe's DNGs, one file a camera; written from the specifications alone, docs/CLEAN-ROOM.md) and the server's ingest in plain Swift (`Ingest`, `IngestPasses`, `Levels`, `Picture`), the reference `RawIngest`'s `MosaicIngest` is held to. Plain Swift, tested on Linux | Started: DNG mosaics ("The RAW decode, the server's") |
@@ -113,6 +113,33 @@ has. Settings → Camera holds what a person sets (`CameraSettingsView.swift`); 
 The simulator has no camera: there, video mode is a stand-in camera that plays a recorded take (docs/CRAWL.md). The app
 target turns on Swift's member import visibility: Capture's style has the same names as the app's (`Style.swift`), and
 only the files that import Capture see its.
+
+**The camera's kernels** (`MetalKernels/Kernels.swift`) are compiled on the device from their Metal source, when first
+used or ahead by `prepare`. A kernel that cannot be built there (its source does not compile, its function is missing,
+the GPU refuses its pipeline) is an error, never a crash (2026-12-22, redoing PR #8): `prepare` throws it
+(`KernelFailure`, which says the kernel and why), `dispatch` encodes nothing for it and keeps it (`firstFailure`), and
+it is logged once (`os.Logger`, category `kernels`). Whoever commits a command buffer calls `check` first, so a
+frame missing a pass is never committed as if whole: the recorder drops the frame (`noKernel`), says why once and
+writes a `kernel` event; a take's develop stops with the error and the take says it failed, as for any other error; the
+editor's RAW decode (`MosaicIngest`, which prepares its kernels before encoding) throws, and the photo is decoded by
+Core Image instead. A failed kernel is not compiled again at each frame: asked for again, it throws the same failure.
+A binding of a kind the runner does not know is refused when the kernel is built. A missing `kernels.json` stays a
+programmer's error (the bundle is broken), as do uniforms, textures or buffers of the wrong type or count in the Swift
+that dispatches.
+
+Each kernel's GPU binary is kept between launches in a Metal binary archive (on a Mac only for now: in the iOS
+simulator writing one aborts inside Metal, and it is untried on a phone; iOS keeps its own cache), one file a kernel, in the caches
+(`Kernels.archiveRoot`: `tonalite-kernels/<program>/<key>/<kernel>-<hash>.metallib`). The key is a hash of the OS
+version, the GPU's name and the app's version and build: another key's folder is removed when the kernels are first
+made. The file's hash is of the kernel's source and the compile options, so a changed kernel is a binary not found,
+never a stale one. A file missing (the caches emptied), damaged or of another GPU is compiled from the source again and
+rewritten; a file is written under another name and renamed, so a launch never reads half of one. Metal's front end
+still reads the source: the archive saves the back end's work. The `compile` events say which (`archived`).
+Measured on the Intel Mac (AMD Radeon Pro 5500M, 57 kernels, 2026-12-22; `TONALITE_KERNEL_TIMES=1`, docs/TESTING.md):
+nothing cached, 6.4–6.6 s (timed apart in another run, 5.5 s the front end and 3.3 s the back end of 8.8 s); with the system's own Metal
+cache warm, 0.02 s; from the archive, 0.03 s. So the archive matters when the system's cache has not seen a kernel
+(it is the system's, and may be emptied) and saves the back end's share then; the front end remains. Not measured
+on a phone.
 
 ## Milestones
 
@@ -181,6 +208,18 @@ rather than a model's, once the server's per-frame step exists (its docs/VIDEO.m
 - **The edit format.** The edit the server receives is Tonalité's own (`EditParams`), translated from the recipe.
   Process 2 is Tonalité's develop math, so what the phone has maps field for field. Fields the phone doesn't know
   are never dropped.
+- **The process version written** (2026-12-22; the server's S-28 and S-30, "that should be a priority"). The phone
+  writes `processVersion` 14 on every save (`ServerEdit.processVersion`): Blacks and Whites on the cameras' points
+  (12), a ProRAW's own tone map on unless the edit says otherwise (13), Clarity calibrated to the common range (14,
+  "Clarity, from process version 14" below). `cameraToneMap` is written where it is off, or the edit had it; an edit
+  read at 12 without it reads Off, as the server resolves it, so it stays Off at 14. One exception, so the server never
+  renders the phone's edit as something it isn't: an edit whose Clarity is the one from before 14 (the recipe's process
+  2) and not 0 keeps the version it was read at, 13, or else 12. With Clarity at 0 the two Clarities are the same
+  picture, and 14 is written. Read from the server, an edit before 14 with Clarity becomes a process 2 recipe, any
+  other a process 3 one. The capabilities' `build.processVersion` says what a server writes (absent: 12;
+  `Capabilities.writesOlderEdits`). The phone writes 14 to an older server too: such a server opens the edit
+  read-only (its S-28), which keeps it as the phone made it rather than rendering it as something it isn't; updating
+  the server is the remedy. Nothing tells the person yet.
 - **Library mode** (*the phone's half built 2026-12-14*). With the server's `library` grant, Photos → From your
   server browses the server's roots and folders and its recent photos. A photo opened there is developed on the
   phone from the server's proxy — camera-native linear RGB, which `CameraColor` resolves to the working space as the
@@ -237,7 +276,7 @@ weights is unchanged.
 4. Library mode.
 5. Merges, once the server's editor has them.
 
-## The develop step (process 2)
+## The develop step (processes 2 and 3)
 
 Tonalité's own develop math (tonality-editor: crates/color, shaders/develop, DESIGN.md §7), ported to plain Swift
 (`Develop.swift`, `Tone.swift`, `Colour.swift`) and mirrored per pixel in `Develop.metal`; the Mac's evidence holds
@@ -314,6 +353,27 @@ bounded below by the pixel's own constraint (Meng et al., 2013) and by 0.1. The 
 +100 removes what the prior found, −100 doubles it. The haze map depends on the white balance, so it is remade when
 that changes and kept otherwise. The density map's own pass (a developer's adjacency) takes the exposure without these
 three; the web's takes them through its develop shader. Both maps have plain-Swift references and Mac evidence cases.
+
+**Clarity, from process version 14** (2026-12-22; the server's S-28, its DESIGN.md §7, "Local contrast"; the owner,
+2026-12-21: small values gentle, the top of the slider the strong, gritty look). The recipe's process 3 is the
+server's 14: a new recipe is at 3; one saved before (process 2, or none, process 1 becoming 2) keeps the Clarity it
+was made with, pixel for pixel (`Develop.apply` takes the old formula unchanged for it). The map gains a third
+self-guided filter of the same averaged-down frame, the wide band (radius 3 % of the long edge, ε 0.5; `LocalMap`'s
+`wideA`, `wideB`; on the GPU an RG32Float texture beside the map, bound to develop at texture 8). The develop uniform's
+`local` is the server's `Presence::uniform`: before 14 [Texture, Clarity, 1, Dehaze] as always; from 14 [Texture,
+g(Clarity), 2, Dehaze], g(c) = 2.5·r above 0 and r below, r = c·(0.5 + 0.5·|c|) (`LocalMap.clarityGain`). Per pixel
+(`LocalMap.localContrastStops`, the mirror of the server's `local_contrast_stops`; `localContrast` in Develop.metal):
+raised, the band is the fine base less the wide one; lowered, less the edge-preserving one, as before; weighted to
+the midtones by the level of the pixel's surroundings, exposed (after white balance, exposure and the primaries), in
+stops from grey less the pixel's own detail against the wide base: in over the 2.5 stops above black, out over the
+1.5 below white, black and white a RAW's points (`DevelopParameters.clarityRange`: the global edit's, as the server's
+`tone`) and a developed file's −6 and 2.47. Δ is bounded as before: 1.5·tanh(Δ/1.5). A section taken from another
+edit (History, a copied look) brings its Clarity's process with Light (`EditSection`). Held to the server's own code
+at 69fab25 (dev/reference's `local-contrast`, docs/TESTING.md): per pixel exactly (0.0 stop over 5,040 values; the
+server's S-28 vector within 4.6 × 10⁻⁷), the map's three bands within 2.2 × 10⁻⁵ stop of the server's GPU map, and
+the GPU to the reference by the Mac's evidence (`develop.texture-clarity-14-*`, `develop.clarity-14-lowered-64x64`:
+mean ΔE2000 under 0.0001). The wide band costs one more guided filter and a map-sized texture (about 6 MB at
+1,024 × 768) per decoded photo, whatever the edit.
 
 ## The sky's edge
 
@@ -825,6 +885,96 @@ with `If-None-Match` (`ProfileCache`; the server's S-21).
   profile read once into `ProfileCache`, but a colour stock still renders only while the server answers: its model
   (`slide`) is asked of the server at each opening, and keeping it for offline use would mean a kept copy in
   `ColourStocks.stock` (not done). The web imports from local files alone: From the server is a device's.
+
+## One player for a take and a timeline (the owner, 2026-12-21)
+
+The owner's three decisions of 2026-12-21, from a screenshot of a clip's page (DSC_0914.MOV), relayed to the web's clip
+page in docs/PEER.md P-34:
+
+- **One player.** A clip's page (`ClipEditor.swift`) plays the clip in the timeline's own viewer (`TimelineViewer`,
+  VideoEditor.swift): AVKit's controls are gone from over the picture (AirPlay, volume, ±10 s, Play, its scrubber,
+  ⋯), a tap on the picture plays or pauses. Under it, the timeline's strip (`TimelineTracks`) of this clip alone, one
+  clip tall with its sound under it, and its playhead: a drag across it seeks, a pinch scales the time, a scrub held
+  still zooms in fine, as on a timeline. It is a timeline: `ClipModel` holds a `VideoModel` with `take` set, a
+  project of the clip alone, whole, at its own speed, in the clip's own shape (upright, its long side 3840 as a new
+  timeline's, shown at half that), never kept in the library; on its strip nothing is chosen, trimmed or moved
+  (the blocks' gestures and VoiceOver's actions off). The clip's edit (grade, level, steadying) shows it again
+  through `VideoModel.show`, as a timeline's change does. The sections below are the page's as before.
+- **The grade in both viewers.** Both already played each storyline clip through `StorylineComposition` with its
+  clip's edit; a lane video's grade was drawn too but its LUT's and black-and-white stock's files weren't handed to the
+  grader (`provideGradeFiles` read the storyline only), so a lane clip graded with a LUT played without it. Now every
+  video's are. Memory: nothing new is made per frame. The page's player is one `AVPlayer` with one composition at half
+  size, as the page's `VideoPlayer` had; the grader keeps its textures from frame to frame (docs/VIDEO-EDITOR.md, "The
+  grader's textures"), and a clip's page and a timeline share it.
+- **Every clip's sound drawn.** A storyline clip's waveform under its picture where the rows leave room (at most one
+  row of sounds apart), else along its foot; a video on a lane, heard from it, along its foot, the picture shortened by
+  the band, as the web's abfb684 (`laneWave`, `LANE_PICTURE`); a sound apart fills its block. Nothing for a picture, a
+  title, a clip whose sound was separated, or a film without sound (its peaks read and none found). A block whose sound
+  is drawn says so to VoiceOver ("Its sound drawn"), which the crawl reads. The web leaves a storyline clip's out when
+  two rows of sounds apart take the room under it: asked to draw it along the foot too (P-34).
+
+## A piece's own level and the level meter (the owner, 2026-12-21; the server's S-27)
+
+- **The level.** Each storyline clip, sound apart and lane video may carry its own level and mute (`gain_db`,
+  `muted`; Cut's `Gain.swift`, the web's `gain.ts`): heard on top of its clip's own (the clip page's `volumeDB`,
+  wherever the clip is used), silent where either is muted, the sum not clamped. A split copies it to both halves, a
+  sound separated starts with its clip's, a clip brought back takes its one sound's, a move between a lane and the
+  storyline keeps it. The timeline's Level slider, under the timing row, sets the chosen pieces' (Off one step under
+  −40 dB; several chosen move by as much as the first, each kept in range), noting the clip's own ("File −6 dB"); one
+  step of Undo once let go. **Heard while dragged** (the owner, 2026-12-22, S-30: "should be heard whilst sliding", as
+  the web's live timeline is): the composition knows each sound stretch's piece (`StorylineComposition.Level.piece`),
+  and each step of the drag sets the playing item's `audioMix` again from those stretches with the chosen pieces at
+  their new gains (`audioMix(heard:)`; the same ramps `make` would make, fades kept, Off silent). The composition, the
+  playhead and the playing are left alone: a few volume ramps a track are made, nothing of the picture. Let go, the
+  level is kept and, being heard already, the composition is not made again (it is at the next other change, Undo or
+  a version opened). The meter reads the pieces at the dragged level (`VideoModel.heardProject`).
+- **The meter.** Beside the picture, on the side away from the hand. The web reads the mix its page plays; AVPlayer
+  mixes inside itself and offers nothing to read, so the phone adds up, at the playhead, each piece heard there: its
+  clip's peaks (left and right, a fiftieth of a second, read once at 8 kHz for the waveform; `Waveforms.swift`) times
+  the gain it is heard at through its fades (Cut's `Meter.swift`). For one piece that is its peak; for two at once,
+  the most their mix can reach. Bars, hold and fall, the −6 dBFS warning and the clip mark follow `meter.ts`. Read
+  thirty times a second from the playhead, nothing kept per frame but the two bars.
+
+## The web's refinements of 2026-12-17…21, taken up (2026-12-22, P-35)
+
+The loupe decodes one tile at a time; Remove from Recent and presets applied on choosing in the selection bar; a
+timeline's export cancellable (the half-made film thrown away); long clip and folder names cut in the middle; a
+timeline not there says so with a way back; previous and next photo for a photo opened from Recent; a group reopens
+on its last tool while the app runs; Copy look in one tap and Paste beside Undo; a timeline's Undo after it is opened
+again goes back along its versions, each step kept as a change of its own; "N faces found." in Masks.
+
+## Credits (2026-12-22; the server's S-29)
+
+Before the App Store, every third-party work the app ships is credited in the app, with its licence's text where the
+licence asks for it to go with the binary. As the web's /credits: Settings → Credits, and at start on the first start
+and once again after an update that changes the list (`CreditsView.swift`, `CreditsAtStart`).
+
+- **The list** is `App/Tonalite/Resources/credits.json`, in the server's shape (`hash`, `app`, `groups`, `projects`;
+  no `rust` or `npm`: the app has no package dependencies), so one view shows the app's and a server's. A project adds
+  `text`, its licence's text: vkdt's BSD-2-Clause, colour-science's BSD-3-Clause (as NOTICE has them) and Inter's OFL
+  (its `OFL.txt`). Apache-2.0 alone (Tonalité's editor and NLE, ACES) shows the bundled `LICENSE.txt`; NOTICE is
+  bundled as `NOTICE.txt` and shown under Tonalité. Published methods and specifications (DNG, OKLab, Jakob and
+  Hanika) are listed as the server lists them, with no text; tools (naga, Temml) are marked "A tool: not shipped".
+- **It can't drift** (TonaliteKit's `CreditsTests`): no Swift package but TonaliteKit; every SPDX licence other than
+  Apache-2.0 in a shipped source (App/Tonalite, the package's library targets) is a credited project's; every font
+  has its OFL.txt and a Fonts entry; no model, LUT or ICC profile is shipped without teaching the test; a source naming
+  vkdt, colour-science, ACES, Inter, naga, OKLab, Jakob, tonality-editor or tonality-nle has that project listed;
+  each `text` is NOTICE's (or the font's own); `NOTICE.txt` and `LICENSE.txt` are NOTICE and LICENSE. The `hash` is
+  the web's formula (the first 16 hex digits of the SHA-256 of `JSON.stringify` of the projects' `[id, name,
+  licence]` and the libraries' `[name, licence]`), so it changes when who or what is credited changes, not with a
+  version. `TONALITE_CREDITS_WRITE=1` writes the new hash and copies NOTICE and LICENSE after a change that is meant.
+- **The cameras' entries** (`RawDecode/Resources/Cameras`) need no third-party credit: their numbers are read from
+  Adobe's DNGs of the owner's and the server's test files, tag by tag as the DNG specification defines them, and no
+  other program's table is a source ("A file that is not a DNG"); the frames' visible image is what Tonalité's own
+  server read. The DNG specification is credited, and NOTICE says where the numbers come from.
+- **At start**: the hash last shown is kept in UserDefaults (`credits.seen`, the web's `tonality.credits.seen`); the
+  sheet shows over what the app opens on when it differs (`TonaliteApp`), dismissed by Continue or a swipe, and then not again until it changes. Tests:
+  the crawl's bundle adds `-TonaliteCreditsAtStart NO` to every launch (`CrawlStart`, its principal class), as the
+  web's are never shown under automation; `YES` shows them (`CreditsCrawl`).
+- **Your server**: where a server is paired and answers `GET /api/device/credits`, its list follows under "Your
+  server", with its every-library lists (Rust crates, npm) and its notices (`/api/credits/notice`,
+  `/third-party-notices`, `/licence`, which answer without a session), fetched when opened. Absent or failing: not
+  shown. Read through `ServerClient.credits`; `ContractTests` reads `contract/server/credits.json`.
 
 ## Open questions for the owner
 

@@ -32,7 +32,8 @@ struct DevelopUniforms {
     float4 processDark;   // a cyanotype's absorbance per channel, or a tintype's japan; w its luminance
     float4 processLight;  // the paper or the silver; w its luminance
     float4 density;       // the density map: its texels per pixel (x, y), 1 with a map; unused
-    float4 local;         // Texture, Clarity (each band's change in contrast, −1…1), 1 when either is on, Dehaze (−1…1)
+    float4 local;         // Texture's change in contrast (−1…1), Clarity's (before process version 14) or its gain on its
+                          // band (from 14), 0 at rest / 1 before 14 / 2 from it, Dehaze (−1…1)
     float4 haze;          // 1 with a haze map; unused ×3
     float4 negative;      // a film negative's base (xyz) and 1/γ (w); all zero for a positive
     float4 stock;         // a stock's curve: 1 when on, the toe in stops from grey, its width, the shoulder's strength
@@ -41,6 +42,7 @@ struct DevelopUniforms {
     float4 slide;         // a colour stock: the amount 0…1 (0 off), the exposure table's side, the response table's side
     float4 slideLogH;     // where a layer response of 1 lands in the response table (xyz), a decade of log H (w)
     float4 slideTone;     // the slide's grading: Blacks, Whites as a developed file's (−1…1); unused ×2
+    float4 clarityRange;  // Clarity's midtone weight from process version 14: black and white in stops from grey; unused ×2
 };
 
 // The tone map's parameters at one pixel: the uniforms' own, moved by the mask layers there (`MaskMix`).
@@ -380,14 +382,33 @@ static float localDetail(float3 source, float2 model) {
     return 1.5f * tanh(delta / 1.5f);
 }
 
+// Clarity's midtone weight from process version 14 (`LocalMap.localContrastStops`): in over the first 2.5 stops
+// above black, out over the last 1.5 below white, at surroundings `level` stops from grey.
+static float clarityMidtones(float level, float2 range) {
+    const float shadows = smoothstep(range.x, range.x + 2.5f, level);
+    const float highlights = 1.0f - smoothstep(range.y - 1.5f, range.y, level);
+    return shadows * highlights;
+}
+
 // Texture and Clarity: the bands between the pixel and its fine base, and between the fine base and the wide one,
 // each raised or lowered, bounded, as a gain on the colour (`LocalMap.localContrast`). `model` is the map at the
-// pixel: the texture band's (a, b), then the clarity band's; `amount` is `local`.
-static float3 localContrast(float3 c, float3 source, float4 model, float4 amount) {
+// pixel: the texture band's (a, b), then the clarity band's; `wide` Clarity's wide band's (a, b), read from process
+// version 14 on (`amount.z` 2); `amount` is `local`; `range` the picture's black and white in stops from grey.
+static float3 localContrast(float3 c, float3 source, float4 model, float2 wide, float4 amount, float2 range) {
     const float l = mapGuide(source);
     const float fineBase = model.x * l + model.y;
     const float midBase = model.z * l + model.w;
-    const float delta = amount.x * (l - fineBase) + amount.y * (fineBase - midBase);
+    float delta;
+    if (amount.z > 1.5f) {
+        // Raised, the wide band, moderate edges and all; lowered, the edge-preserving one, so edges stay.
+        const float wideBase = wide.x * l + wide.y;
+        const float band = amount.y > 0.0f ? fineBase - wideBase : fineBase - midBase;
+        // The surroundings' level: this pixel's exposed light less its own detail against the wide base.
+        const float level = mapGuide(c) - log2(0.18f) - (l - wideBase);
+        delta = amount.x * (l - fineBase) + amount.y * clarityMidtones(level, range) * band;
+    } else {
+        delta = amount.x * (l - fineBase) + amount.y * (fineBase - midBase);
+    }
     return c * exp2(1.5f * tanh(delta / 1.5f));
 }
 
@@ -703,7 +724,7 @@ static float3 maskUniformity(float3 c, thread const MaskMix &m) {
 // decoded, which the maps are read against.
 static float3 develop(
     float3 input, float3 plain, constant DevelopUniforms &u, constant float *lut, constant float *monoTable, float detail, float4 model,
-    float2 hazeModel, float3 air, int2 at, float around, thread const MaskMix &m, constant MaskUniforms &mu,
+    float2 wideModel, float2 hazeModel, float3 air, int2 at, float around, thread const MaskMix &m, constant MaskUniforms &mu,
     constant float *layerCurves, constant float *slideExposures, constant float *slideResponses)
 {
     const bool raw = u.levels.w > 0.5f;
@@ -722,7 +743,7 @@ static float3 develop(
     // Texture and Clarity, on the scene's light: a gain from the source's own detail, so exposure and white balance
     // don't move the bands. Then Dehaze: the airlight scaled into this pixel's exposure, the transmission at this
     // pixel's own luminance.
-    if (u.local.z > 0.5f && u.region.w > 0.5f) { c = localContrast(c, plain, model, u.local); }
+    if (u.local.z > 0.5f && u.region.w > 0.5f) { c = localContrast(c, plain, model, wideModel, u.local, u.clarityRange.xy); }
     if (u.local.w != 0.0f && u.haze.x > 0.5f) {
         const float t = clamp(hazeModel.x * mapGuide(plain) + hazeModel.y, 0.0f, 1.0f);
         c = hazeApply(c, air * gain, t, u.local.w);
@@ -1054,6 +1075,7 @@ kernel void develop_image(
     constant MaskUniforms &mu [[buffer(3)]],
     constant MaskLayerUniforms *layers [[buffer(4)]],
     texture3d<float, access::read> lookTable [[texture(7)]],
+    texture2d<float, access::read> wideMap [[texture(8)]],
     constant LookUniforms &look [[buffer(5)]],
     constant float *layerCurves [[buffer(6)]],
     constant ProfileUniforms &profile [[buffer(7)]],
@@ -1082,6 +1104,9 @@ kernel void develop_image(
         model = mapModel(map, onMap);
         detail = localDetail(source, model.zw);
     }
+    // Clarity's wide band, from process version 14 on.
+    float2 wideModel = float2(0.0f);
+    if (u.region.w > 0.5f && u.local.z > 1.5f) { wideModel = mapModel(wideMap, onMap).xy; }
     float2 hazeModel = float2(0.0f);
     float3 air = float3(0.0f);
     if (u.haze.x > 0.5f) {
@@ -1134,7 +1159,7 @@ kernel void develop_image(
             }
         }
     }
-    float3 out = develop(input, source, u, lut, monoTable, detail, model, hazeModel, air, at, around, m, mu, layerCurves,
+    float3 out = develop(input, source, u, lut, monoTable, detail, model, wideModel, hazeModel, air, at, around, m, mu, layerCurves,
         slideExposures, slideResponses);
     if (look.size.y > 0.5f) { out = applyLook(out, look, lookTable); }
     dst.write(float4(out, 1.0f), gid);

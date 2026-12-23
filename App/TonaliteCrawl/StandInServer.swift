@@ -36,6 +36,9 @@ final class StandInServer: @unchecked Sendable {
     private var challenges: [String: String] = [:]
     /// Photos whose subject's edge was refined ("Refine edges").
     private var refined: Set<String> = []
+    /// The mask set names two people, each with a mask of their own (`person-1`, `person-2`), the first with a face,
+    /// as the server's add-on `segment-sam21` makes them (its S-26; `contract/server/device-masks.json`).
+    var people = false
     /// Answers `…/render` (the server's S-18): the NEF's lens profile, as the server's example has it, and its LUT's
     /// file. Off, the stand-in is a server older than that.
     var renders = false
@@ -584,9 +587,16 @@ final class StandInServer: @unchecked Sendable {
             return json(201, ["key": key, "uploaded": true, "size": r.body.count, "expiresIn": 604_800])
         case ("GET", ["masks"]):
             guard mine else { return text(404, "Not here.") }
-            return json(200, ["available": true, "names": ["subject", "sky", "depth"], "faces": [], "airlight": NSNull(),
-                              "madeBy": ["subject": refined.contains(key) ? "BiRefNet HR-matting, edges by ViTMatte" : "BiRefNet HR-matting",
-                                         "sky": "Stand-in sky", "depth": "Depth Anything 3 Metric-Large"],
+            var madeBy: [String: Any] = ["subject": refined.contains(key) ? "BiRefNet HR-matting, edges by ViTMatte" : "BiRefNet HR-matting",
+                                         "sky": "Stand-in sky", "depth": "Depth Anything 3 Metric-Large"]
+            var faces: [[String: Any]] = []
+            if people {
+                madeBy["person"] = "SAM 2.1, prompted by each face"
+                madeBy["faces"] = "YuNet"
+                faces = [["score": 0.93, "bounds": [0.2, 0.25, 0.12, 0.16],
+                          "landmarks": [[0.23, 0.3], [0.29, 0.3], [0.26, 0.33], [0.24, 0.36], [0.28, 0.36]], "person": "person-1"]]
+            }
+            return json(200, ["available": true, "names": maskNames, "faces": faces, "airlight": NSNull(), "madeBy": madeBy,
                               "refined": refined.contains(key), "refinable": !refined.contains(key)])
         case ("POST", ["masks", "refine"]):
             guard mine else { return text(404, "Not here.") }
@@ -596,7 +606,7 @@ final class StandInServer: @unchecked Sendable {
                                          "depth": "Depth Anything 3 Metric-Large"],
                               "refined": true, "refinable": false])
         case ("GET", let p) where p.count == 2 && p[0] == "masks":
-            guard mine, ["subject", "sky", "depth"].contains(p[1]) else { return text(404, "Not here.") }
+            guard mine, maskNames.contains(p[1]) else { return text(404, "Not here.") }
             return response(200, Self.mask(p[1]), type: "image/png")
         case ("DELETE", []):
             proved.remove(device + key)
@@ -607,7 +617,11 @@ final class StandInServer: @unchecked Sendable {
         }
     }
 
-    /// A made-up mask, greyscale: the subject an ellipse in the middle, the sky the upper part, depth nearest at the foot.
+    /// The masks the set names, in the server's order (the people's after the parts, before depth and sky).
+    private var maskNames: [String] { people ? ["subject", "person-1", "person-2", "depth", "sky"] : ["subject", "sky", "depth"] }
+
+    /// A made-up mask, greyscale: the subject an ellipse in the middle, the sky the upper part, depth nearest at the
+    /// foot, the first person the left half of the subject and the second its right half.
     private static func mask(_ name: String) -> Data {
         let (w, h) = (256, 192)
         guard let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w,
@@ -621,6 +635,9 @@ final class StandInServer: @unchecked Sendable {
             // Nearness: the foot of the picture nearest, its top farthest.
             let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceGray(), colors: [CGColor(gray: 1, alpha: 1), CGColor(gray: 0, alpha: 1)] as CFArray, locations: nil)!
             c.drawLinearGradient(g, start: .zero, end: CGPoint(x: 0, y: h), options: [])
+        } else if name == "person-1" || name == "person-2" {
+            c.clip(to: CGRect(x: name == "person-1" ? 0 : w / 2, y: 0, width: w / 2, height: h))
+            c.fillEllipse(in: CGRect(x: w / 4, y: h / 5, width: w / 2, height: h * 3 / 5))
         } else {
             c.fillEllipse(in: CGRect(x: w / 4, y: h / 5, width: w / 2, height: h * 3 / 5))
         }

@@ -123,6 +123,45 @@ Published methods implemented from their papers (no code copied):
   Textures: Image and Video Synthesis Using Graph Cuts", ACM Transactions on Graphics 22(3) (SIGGRAPH), 2003.
 - Spherical linear interpolation of rotations (steadying by the phone's motion, Cut/MotionSteadying.swift):
   K. Shoemake, "Animating Rotation with Quaternion Curves", SIGGRAPH 1985.
+- A burst of the sensor's frames merged on the mosaic (a panorama's directions, Still/BurstMerge.swift), written
+  from the papers: S. W. Hasinoff, D. Sharlet, R. Geiss, A. Adams, J. T. Barron, F. Kainz, J. Chen, M. Levoy, "Burst
+  photography for high dynamic range and low-light imaging on mobile cameras", ACM ToG 35(6), 2016 (the reference
+  frame, the alignment of tiles from coarse to fine, exposing for the highlights); A. Monod, J. Delon, T. Veit, "An
+  Analysis and Implementation of the HDR+ Burst Denoising Method", Image Processing On Line 11, 2021 (the pyramid's
+  and the tiles' sizes); B. Wronski, I. Garcia-Dorado, M. Ernst, D. Kelly, M. Krainin, C.-K. Liang, M. Levoy,
+  P. Milanfar, "Handheld Multi-Frame Super-Resolution", ACM ToG 38(4), 2019 (how much a frame counts where it
+  differs from the reference; how far a hand moves between frames); A. Foi, M. Trimeche, V. Katkovnik,
+  K. Egiazarian, "Practical Poissonian-Gaussian Noise Modeling and Fitting for Single-Image Raw-Data", IEEE
+  Transactions on Image Processing 17(10), 2008, and DNG's NoiseProfile (a sensel's variance, a · x + b).
+- A panorama's survey and guide (Still/PanoramaSurvey.swift, Still/PanoramaGuide.swift): Hasinoff et al. 2016 (one
+  exposure for the highlights, frames for the shadows); O. Liba, K. Murthy, Y.-T. Tsai, T. Brooks, T. Xue, N. Karnad,
+  Q. He, J. T. Barron, D. Sharlet, R. Geiss, S. W. Hasinoff, Y. Pritch, M. Levoy, "Handheld Mobile Photography in
+  Very Low Light", ACM ToG 38(6), 2019 (the exposure a turning hand allows); Hugin's manual, "Parallax" (near things
+  against far ones between frames; the manual read, none of Hugin's code).
+- A panorama's frames, lens and warps fitted together (Stitch/Match.swift, Stitch/Lens.swift, Stitch/Adjust.swift),
+  written from the papers: M. Brown, D. G. Lowe, "Automatic Panoramic Image Stitching using Invariant Features",
+  IJCV 74(1), 2007 (bundle adjustment over every pair's matches, with a robust loss); R. Szeliski, "Image Alignment
+  and Stitching: A Tutorial", Foundations and Trends in Computer Graphics and Vision 2(1), 2006; J. Shi, C. Tomasi,
+  "Good Features to Track", CVPR 1994 (the corners); D. C. Brown, "Decentering Distortion of Lenses",
+  Photogrammetric Engineering 32(3), 1966 (the radial terms); J. Kopf, M. Uyttendaele, O. Deussen, M. F. Cohen,
+  "Capturing and Viewing Gigapixel Images", ACM ToG 26(3), 2007 (the lens's distortion fitted with the frames);
+  P. J. Huber, "Robust Estimation of a Location Parameter", Annals of Mathematical Statistics 35(1), 1964;
+  K. Levenberg, "A Method for the Solution of Certain Non-Linear Problems in Least Squares", Quarterly of Applied
+  Mathematics 2(2), 1944; D. W. Marquardt, "An Algorithm for Least-Squares Estimation of Nonlinear Parameters",
+  Journal of the Society for Industrial and Applied Mathematics 11(2), 1963; J. Zaragoza, T.-J. Chin, M. S. Brown,
+  D. Suter, "As-Projective-As-Possible Image Stitching with Moving DLT", CVPR 2013, and F. Zhang, F. Liu,
+  "Parallax-tolerant Image Stitching", CVPR 2014 (a frame warped a little where one point of view does not explain
+  it: the idea; the warp here is a membrane over a grid); B. D. Lucas, T. Kanade, "An Iterative Image Registration
+  Technique with an Application to Stereo Vision", IJCAI 1981, with Shi and Tomasi above (a patch's gradients say
+  how surely its place is known each way: a corner both ways, an edge across itself); M. Irani, P. Anandan, "A
+  Unified Approach to Moving Object Detection in 2D and 3D Scenes", IEEE PAMI 20(6), 1998 (a plane plus parallax:
+  where the camera stood for each frame, before one surface).
+- The merge's own sines, arctangents, exponentials and logarithms (Still/Steady.swift), the same on every machine:
+  the argument reductions after W. J. Cody, W. Waite, *Software Manual for the Elementary Functions*, Prentice-Hall,
+  1980; each function's power series; no library's code read.
+- Cubic resampling (a merge's render, Stitch/Picture.swift): E. Catmull, R. Rom, "A Class of Local Interpolating
+  Splines", Computer Aided Geometric Design, 1974; R. G. Keys, "Cubic Convolution Interpolation for Digital Image
+  Processing", IEEE Transactions on Acoustics, Speech, and Signal Processing 29(6), 1981.
 
 Ported from Tonalité (tonality-editor, the owner's own Apache-2.0 work): its develop math (light and Highlights by
 region, base curve, tone pad, mixer, vibrance, colour grading, output; colour film's curves; black and white's spectral

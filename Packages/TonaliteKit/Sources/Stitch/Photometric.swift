@@ -37,7 +37,52 @@ public struct Photometric: Sendable {
             Self.toneNodes(view, x, y) { n, w in t += w * tone[i][n] }
             log += Double(t)
         }
-        return Float(exp(log))
+        return Float(Steady.exp(log))
+    }
+
+    /// One frame's correction with its lens looked up once: what a loop over a merge's pixels divides by. `factor`
+    /// looks the lens up by its name each time, which is most of a merge's time when asked for every pixel.
+    public struct Curve: Sendable {
+        let gain: Double
+        let falloff: (Double, Double)
+        let reach: Double
+        let middle: (Double, Double)
+        let half2: Double
+        let size: (Double, Double)
+        /// Where the frame's tone grid starts in `Photometric.tones`; −1, none.
+        let tone: Int
+
+        /// What a pixel at (x, y) of the frame is divided by; `tones`: the fit's own (`Photometric.tones`).
+        @inline(__always)
+        public func factor(x: Double, y: Double, tones: UnsafeBufferPointer<Float>) -> Float {
+            let dx = x + 0.5 - middle.0, dy = y + 0.5 - middle.1
+            let r2 = min((dx * dx + dy * dy) / half2, reach)
+            var log = gain + falloff.0 * r2 + falloff.1 * r2 * r2
+            if tone >= 0 {
+                let g = Photometric.toneGrid
+                let u = min(max((x + 0.5) / size.0, 0), 1) * Double(g - 1)
+                let v = min(max((y + 0.5) / size.1, 0), 1) * Double(g - 1)
+                let u0 = min(Int(u), g - 2), v0 = min(Int(v), g - 2)
+                let fu = Float(u - Double(u0)), fv = Float(v - Double(v0))
+                let i = tone + v0 * g + u0
+                let upper = tones[i] + (tones[i + 1] - tones[i]) * fu
+                let lower = tones[i + g] + (tones[i + g + 1] - tones[i + g]) * fu
+                log += Double(upper + (lower - upper) * fv)
+            }
+            return Float(Steady.exp(log))
+        }
+    }
+
+    /// Every frame's `Curve`, and the tone grids they read, one after the other.
+    public func curves(_ frames: [Frame]) -> (curves: [Curve], tones: [Float]) {
+        let nodes = Self.toneGrid * Self.toneGrid
+        let curves = frames.enumerated().map { i, v in
+            Curve(gain: gains[i], falloff: falloff[v.lens] ?? (0, 0), reach: reach[v.lens] ?? .infinity,
+                  middle: (v.camera.cx, v.camera.cy),
+                  half2: Double(v.picture.width * v.picture.width + v.picture.height * v.picture.height) / 4,
+                  size: (Double(v.picture.width), Double(v.picture.height)), tone: tone.isEmpty ? -1 : i * nodes)
+        }
+        return (curves, tone.flatMap { $0 })
     }
 
     /// The four grid points around (x, y) in `view`, and their bilinear weights.
@@ -78,7 +123,7 @@ public struct Photometric: Sendable {
                               let vb = lb.sample((q.0 + 0.5) / lb.scale - 0.5, (q.1 + 0.5) / lb.scale - 0.5) else { continue }
                         let va = la.values[y * la.width + x]
                         guard va > 0.01, vb > 0.01, va < 0.8, vb < 0.8 else { continue }
-                        let d = Foundation.log(va / factor(i, a, x: px, y: py)) - Foundation.log(vb / factor(j, b, x: q.0, y: q.1))
+                        let d = Steady.log(va / factor(i, a, x: px, y: py)) - Steady.log(vb / factor(j, b, x: q.0, y: q.1))
                         // A difference this large is something that moved, not a tone.
                         guard abs(d) < 0.5 else { continue }
                         var coef: [(Int, Float)] = []
@@ -208,7 +253,7 @@ public struct Photometric: Sendable {
                             coef.append((nGains + 2 * lj, -rb)); coef.append((nGains + 2 * lj + 1, -rb * rb))
                             reachOf[b.lens] = max(reachOf[b.lens] ?? 0, rb)
                         }
-                        rows.append((coef, log(Double(va)) - log(Double(vb))))
+                        rows.append((coef, Steady.log(Double(va)) - Steady.log(Double(vb))))
                     }
                 }
             }

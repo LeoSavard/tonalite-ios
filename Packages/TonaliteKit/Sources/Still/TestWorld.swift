@@ -34,9 +34,16 @@ public enum TestWorld {
     /// camera, `camera` its intrinsics, `vignette` how much darker its corners are (0 none; 0.4 is 40 % at a radius
     /// of the half diagonal), `exposure` the brightness of the world's white in the sensor's range. `spot`, a lamp-lit
     /// room: the world's light falling off from one direction, exp(−falloff · angle²), the angle in radians.
+    /// `lens`: the pinhole's point for one the lens drew (both in focal lengths from the middle), for a lens that
+    /// distorts. `position` and `depth`: the camera away from the world's middle, and how far from that middle the
+    /// world is in each direction (it is painted on that surface), for a camera that moved between frames: near
+    /// things then sit elsewhere against far ones.
     public static func frame(name: String, rotation: Rotation, camera k: Intrinsics, width: Int, height: Int,
                              exposure: Double = 0.8, vignette: Double = 0, time: Double = 0,
-                             spot: (direction: (Double, Double, Double), falloff: Double)? = nil) -> ShotWriter.Frame {
+                             spot: (direction: (Double, Double, Double), falloff: Double)? = nil,
+                             lens: (((Double, Double)) -> (Double, Double))? = nil,
+                             position: (Double, Double, Double) = (0, 0, 0),
+                             depth: (((Double, Double, Double)) -> Double)? = nil) -> ShotWriter.Frame {
         let black: Float = 256, white: Float = 4095
         let pattern: [UInt8] = [2, 1, 1, 0]
         let back = rotation.transposed
@@ -50,7 +57,10 @@ public enum TestWorld {
                 for sy in 0..<3 {
                     for sx in 0..<3 {
                         let px = Double(x) + (Double(sx) + 0.5) / 3, py = Double(y) + (Double(sy) + 0.5) / 3
-                        let d = back.apply(((px - k.cx) / k.focal, (py - k.cy) / k.focal, 1))
+                        var point = ((px - k.cx) / k.focal, (py - k.cy) / k.focal)
+                        if let lens { point = lens(point) }
+                        var d = back.apply((point.0, point.1, 1))
+                        if let depth { d = seen(from: position, along: d, depth: depth) }
                         let c = colour(d)
                         v += (colourIndex == 0 ? c.0 : colourIndex == 1 ? c.1 : c.2) / 9 * light(d, spot)
                     }
@@ -69,6 +79,22 @@ public enum TestWorld {
         return ShotWriter.Frame(camera: cam, packed: Data(Btp2.pack(sensels, width: width, height: height)),
                                 bytesPerRow: width * 3 / 2, pattern: pattern, black: black, white: white,
                                 cameraToXYZ: srgbToXYZ, gain: 1)
+    }
+
+    /// The world's direction, from its middle, of what a camera at `c` sees along `r`: where the ray meets the
+    /// surface `depth` away from the middle, found in a few rounds (the surface changes slowly).
+    static func seen(from c: (Double, Double, Double), along r: (Double, Double, Double),
+                     depth: ((Double, Double, Double)) -> Double) -> (Double, Double, Double) {
+        let n = max(1e-12, (r.0 * r.0 + r.1 * r.1 + r.2 * r.2).squareRoot())
+        let u = (r.0 / n, r.1 / n, r.2 / n)
+        let cu = c.0 * u.0 + c.1 * u.1 + c.2 * u.2, cc = c.0 * c.0 + c.1 * c.1 + c.2 * c.2
+        var x = u
+        for _ in 0..<6 {
+            let far = depth(x)
+            let t = -cu + max(0, cu * cu - cc + far * far).squareRoot()
+            x = (c.0 + t * u.0, c.1 + t * u.1, c.2 + t * u.2)
+        }
+        return x
     }
 
     /// How much of the world's light a direction gets: all of it, or a spot's share.

@@ -843,6 +843,7 @@ dependencies = [
  "serde_json",
  "tonality-color",
  "tonality-engine",
+ "wgpu",
 ]
 
 [[package]]

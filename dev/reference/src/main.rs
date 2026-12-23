@@ -16,11 +16,13 @@
 //!                            [--name <name>] <out.json>
 //!   tonalite-reference ingest --made bayer|shifted|xtrans | --mosaic <file.mosaic> [--long-edge <n>]
 //!                             [--name <name>] <out.json>
+//!   tonalite-reference local-contrast [--gpu] [--name <name>] <out.json>
 
 mod camera_profile;
 mod common;
 mod dng;
 mod ingest;
+mod local_contrast;
 mod slide;
 
 fn main() {
@@ -31,6 +33,7 @@ fn main() {
         "camera-profile" => camera_profile::run(rest),
         "slide" => slide::run(rest),
         "ingest" => ingest::run(rest, out),
+        "local-contrast" => local_contrast::run(rest),
         _ => usage(),
     };
     let (name, body) = made.unwrap_or_else(|e| {
@@ -58,6 +61,6 @@ fn main() {
 }
 
 fn usage() -> ! {
-    eprintln!("usage: tonalite-reference <case> [options] <out.json>   (cases: camera-profile, slide, ingest; see src/main.rs)");
+    eprintln!("usage: tonalite-reference <case> [options] <out.json>   (cases: camera-profile, slide, ingest, local-contrast; see src/main.rs)");
     std::process::exit(2)
 }

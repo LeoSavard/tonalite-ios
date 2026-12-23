@@ -132,6 +132,7 @@ func ramp(_ count: Int) -> Data {
         text = text.replacingOccurrences(of: "\"modules\": \"<varies>\"", with: "\"modules\": []")
             .replacingOccurrences(of: "\"free\": \"<varies>\"", with: "\"free\": 1")
             .replacingOccurrences(of: "\"left\": \"<varies>\"", with: "\"left\": 1")
+            .replacingOccurrences(of: "\"codecs\": \"<varies>\"", with: "\"codecs\": [\"av1\"]")
             .replacingOccurrences(of: "\"<varies>\"", with: "\"varies\"")
         let c = try JSONDecoder().decode(Capabilities.self, from: Data(text.utf8))
         #expect(c.sendsMosaics && c.sendsOriginals)

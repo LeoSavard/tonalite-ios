@@ -103,6 +103,24 @@ public struct Capabilities: Codable, Equatable, Sendable {
         /// The commit it was built from: a short hash, `-modified` with changes not committed, `unknown` outside its
         /// installer.
         public let revision: String
+        /// The process version the server writes a new edit at (its S-30: 14 from 2026-12-21); absent from a server
+        /// older than that, which writes 12 (`processVersionWritten`).
+        public let processVersion: Int?
+
+        public init(version: String, revision: String, processVersion: Int? = nil) {
+            (self.version, self.revision, self.processVersion) = (version, revision, processVersion)
+        }
+
+        /// What the server writes, 12 where it doesn't say. The phone writes `ServerEdit.processVersion` (14) whatever
+        /// this is: a server older than the edit opens it read-only (its S-28), which keeps the edit as the phone made
+        /// it rather than rendering it as something it isn't; `writesOlderEdits` tells the person to update it.
+        public var processVersionWritten: Int { processVersion ?? ServerEdit.unsaidProcessVersion }
+    }
+
+    /// The server writes an older process version than the phone: it opens the phone's edits read-only until it is
+    /// updated. A server that doesn't say which build it is writes 12.
+    public var writesOlderEdits: Bool {
+        (build?.processVersionWritten ?? ServerEdit.unsaidProcessVersion) < ServerEdit.processVersion
     }
 
     /// What the server takes from the camera: `POST /api/device/footage/uploads` and the routes after it (Footage.swift).

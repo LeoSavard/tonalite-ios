@@ -1,0 +1,204 @@
+Tonalité for iPhone
+Copyright 2026 Leo Savard (LeoSavard on GitHub: https://github.com/LeoSavard/tonalite-ios)
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Third-party code: none.
+
+Third-party fonts:
+- Inter — Copyright 2016 The Inter Project Authors (https://github.com/rsms/inter), SIL Open Font License 1.1
+  (Packages/TonaliteKit/Sources/Export/Fonts/OFL.txt): Inter Display Regular and Bold 4.001, unchanged, with which a
+  timeline's titles are drawn (Export/TitleRenderer.swift), as your server draws them.
+
+Third-party data:
+- colour-science — Copyright 2013 Colour Developers (BSD-3-Clause, https://github.com/colour-science/colour): the CIE
+  1931 2° colour-matching functions, the D65 illuminant and the CIE daylight basis functions S0, S1, S2 at 380–730 nm
+  in 10 nm steps, as colour-science 0.4.7 distributes the CIE's standard data, and a few of its Jakob 2019 spectra as
+  test references (Packages/TonaliteKit/Sources/Develop/SpectralData.swift,
+  Packages/TonaliteKit/Tests/DevelopTests/MonochromeTests.swift), by way of Tonalité's copy. Its licence:
+
+    Redistribution and use in source and binary forms, with or without modification, are permitted provided that the
+    following conditions are met:
+    1. Redistributions of source code must retain the above copyright notice, this list of conditions and the
+       following disclaimer.
+    2. Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the
+       following disclaimer in the documentation and/or other materials provided with the distribution.
+    3. Neither the name of the copyright holder nor the names of its contributors may be used to endorse or promote
+       products derived from this software without specific prior written permission.
+    THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES,
+    INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+    DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+    SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+    SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY,
+    WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE
+    USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+Published methods implemented from their papers (no code copied):
+- CIEDE2000 colour difference: G. Sharma, W. Wu, E. N. Dalal, "The CIEDE2000 Color-Difference Formula:
+  Implementation Notes, Supplementary Test Data, and Mathematical Observations", Color Research & Application 30(1),
+  2005.
+- SplitMix64 pseudo-random generator: G. L. Steele Jr., D. Lea, C. H. Flood, "Fast Splittable Pseudorandom Number
+  Generators", OOPSLA 2014.
+- Delta debugging (a failing run of changes cut down to the few that still fail;
+  Packages/TonaliteKit/Sources/TimelineFuzz/TimelineFuzzer.swift): A. Zeller, R. Hildebrandt, "Simplifying and
+  Isolating Failure-Inducing Input", IEEE Transactions on Software Engineering 28(2), 2002.
+- Planckian locus approximation: M. Krystek, "An algorithm to calculate correlated colour temperature", Color
+  Research & Application 10(1), 1985; and, to read recipes saved before process 2, B. Kang, O. Moon, C. Hong, H. Lee,
+  B. Cho, Y. Kim, "Design of Advanced Color Temperature Control System for HDTV Applications", Journal of the Korean
+  Physical Society 41(6), 2002.
+- The Digital Negative (DNG) Specification 1.6 — Adobe: which DNGs hold linear data (PhotometricInterpretation,
+  Compression) and their BaselineExposure (Packages/TonaliteKit/Sources/Decode/LinearDNG.swift).
+- The DNG files written (Packages/TonaliteKit/Sources/Still: MosaicDNG.swift, LinearDNG.swift, TIFF.swift) follow
+  the published specifications: Adobe, Digital Negative (DNG) Specification 1.7.1; Adobe, TIFF Revision 6.0;
+  ISO 12234-2 (TIFF/EP); CIPA DC-008-2019, Exif 2.32.
+- The RAW unpackers (Packages/TonaliteKit/Sources/RawDecode/Unpack) are written from published specifications alone,
+  by a session that has read no other decoder's code (docs/CLEAN-ROOM.md): Adobe, TIFF Revision 6.0 and TIFF Technical
+  Note 1, "TIFF Trees" (SubIFDs; TIFFReader.swift); ITU-T Recommendation T.81 (09/92) | ISO/IEC 10918-1, the lossless
+  mode of JPEG (annexes B, C, F.2.2 and H; LosslessJPEG.swift); Adobe, Digital Negative (DNG) Specification 1.7.1,
+  ISO 12234-2 (TIFF/EP) and CIPA DC-008-2026, Exif 3.1 (the LightSource codes; DNG.swift).
+- The NEF unpacker (Packages/TonaliteKit/Sources/RawDecode/Unpack/NEF.swift), written the same way: Adobe, TIFF
+  Revision 6.0; CIPA DC-008-2026, Exif 3.1 (the Exif IFD and the MakerNote's tag); for what Nikon's MakerNote holds,
+  which Nikon does not publish, the tag lists of Exiv2 (https://exiv2.org/tags-nikon.html) and of ExifTool
+  (https://exiftool.org/TagNames/Nikon.html): documentation pages of names and types, read by the specification side
+  alone, neither project's source read by anyone (docs/specs/NEF.md), and each tag used checked on the owner's own
+  files.
+- The ARW unpacker (Packages/TonaliteKit/Sources/RawDecode/Unpack/ARW.swift), written the same way, for Sony's
+  uncompressed file alone: Adobe, TIFF Revision 6.0; ISO 12234-2 (TIFF/EP: the filter array's tags); Adobe, Digital
+  Negative (DNG) Specification 1.7.1 (the WhiteLevel tag, which the file carries); CIPA DC-008-2026, Exif 3.1. None
+  of Sony's private tags is read, and no other program's source was (docs/specs/ARW.md).
+- The cameras' entries (Packages/TonaliteKit/Sources/RawDecode/Resources/Cameras, one file a camera): calibration
+  numbers (colour matrices and their illuminants, black and white levels, the crop and the filter array's pattern)
+  read from DNG files made with Adobe Lightroom or Adobe DNG Converter, of the owner's own photos and of the
+  server's test files, tag by tag as the DNG specification defines them (CameraEntry.swift); each entry names its
+  sources. The camera profile's tables in those files (ProfileHueSatMap, ProfileLookTable, ProfileToneCurve) are
+  not read. No other program's table of cameras is a source. One value of an entry is not a DNG's: the visible image
+  within a raw file that is no DNG (a size and four numbers), which is what Tonalité's own server held when it read
+  one of the owner's files of the camera, kept with that file's name.
+- A merge's DNG (Packages/TonaliteKit/Sources/Still/FloatTiles.swift): IEEE 754 half floats; Adobe, Photoshop TIFF
+  Technical Note 3 (the floating-point predictor); RFC 1950 (zlib) and RFC 1951 (Deflate), with Apple's Compression
+  framework for Deflate itself. Its layout is Tonalité's own (tonality-editor, crates/raw/src/dng_write.rs).
+- The HDR merge and the focus stack (Packages/TonaliteKit/Sources/MultiFrame), translated from Tonalité's own
+  (tonality-editor, crates/merge), which was written from these papers: E. Rosten, T. Drummond, "Machine learning
+  for high-speed corner detection", ECCV 2006 (FAST); M. Calonder, V. Lepetit, C. Strecha, P. Fua, "BRIEF: Binary
+  Robust Independent Elementary Features", ECCV 2010; E. Rublee, V. Rabaud, K. Konolige, G. Bradski, "ORB: an
+  efficient alternative to SIFT or SURF", ICCV 2011 (the orientation by intensity centroid, the steered pattern);
+  D. G. Lowe, "Distinctive Image Features from Scale-Invariant Keypoints", IJCV 60(2), 2004 (the ratio test);
+  M. A. Fischler, R. C. Bolles, "Random Sample Consensus", Communications of the ACM 24(6), 1981; R. Hartley,
+  A. Zisserman, "Multiple View Geometry in Computer Vision", 2nd ed., 2004 (the normalised DLT); M. Brown,
+  D. G. Lowe, "Automatic Panoramic Image Stitching using Invariant Features", IJCV 74(1), 2007 (whether a match is
+  to be believed); B. D. Lucas, T. Kanade, "An Iterative Image Registration Technique with an Application to Stereo
+  Vision", IJCAI 1981; M. Granados, B. Ajdin, M. Wand, C. Theobalt, H.-P. Seidel, H. P. A. Lensch, "Optimal HDR
+  reconstruction with linear digital cameras", CVPR 2010; M. Granados, K. I. Kim, J. Tompkin, C. Theobalt,
+  "Automatic Noise Modeling for Ghost-free HDR Reconstruction", ACM ToG 32(6), 2013; S. W. Hasinoff, D. Sharlet,
+  R. Geiss, A. Adams, J. T. Barron, F. Kainz, J. Chen, M. Levoy, "Burst photography for high dynamic range and
+  low-light imaging on mobile cameras", ACM ToG 35(6), 2016 (a burst merged onto a reference frame: the idea, by
+  the HDR merge's own means); S. K. Nayar, Y. Nakagawa,
+  "Shape from Focus", IEEE PAMI 16(8), 1994; P. J. Burt, E. H. Adelson, "A Multiresolution Spline With Application
+  to Image Mosaics", ACM ToG 2(4), 1983; B. K. P. Horn, "Closed-form solution of absolute orientation using unit
+  quaternions", JOSA A 4(4), 1987.
+- Bradford chromatic adaptation: K. M. Lam, "Metamerism and Colour Constancy", PhD thesis, University of Bradford,
+  1985.
+- OKLab: B. Ottosson, "A perceptual color space for image processing", 2020 (bottosson.github.io/posts/oklab).
+- CAM16 (J, M, h): C. Li, Z. Li, Z. Wang, Y. Xu, M. R. Luo, G. Cui, M. Melgosa, M. H. Brill, M. Pointer,
+  "Comprehensive color solutions: CAM16, CAT16, and CAM16-UCS", Color Research & Application 42(6), 2017.
+- Monotone cubic interpolation: F. N. Fritsch, R. E. Carlson, "Monotone Piecewise Cubic Interpolation", SIAM Journal
+  on Numerical Analysis 17(2), 1980.
+- Pool-adjacent-violators (monotone regression, Match the camera's tone map): M. Ayer, H. D. Brunk, G. M. Ewing,
+  W. T. Reid, E. Silverman, "An Empirical Distribution Function for Sampling with Incomplete Information", Annals of
+  Mathematical Statistics 26(4), 1955.
+- Hue-preserving tone curve (the tone pad's per-channel blend): Adobe, Digital Negative (DNG) Specification 1.7,
+  the "RGBTone" curve.
+- Guided filter (Highlights by region's map, the sky's edge): K. He, J. Sun, X. Tang, "Guided Image Filtering", IEEE
+  Transactions on Pattern Analysis and Machine Intelligence 35(6), 2013.
+- Fast guided filter (the sky's edge): K. He, J. Sun, "Fast Guided Filter", arXiv:1505.00996, 2015.
+- Spectral upsampling (black and white): W. Jakob, J. Hanika, "A Low-Dimensional Function Space for Efficient Spectral
+  Upsampling", Computer Graphics Forum 38(2), 2019.
+- CIE daylight and illuminant A: CIE 15, Colorimetry; Planck's law.
+- PCG hash (grain): M. Jarzynski, M. Olano, "Hash Functions for GPU Rendering", Journal of Computer Graphics Techniques
+  9(3), 2020.
+- Maximum flow (a panorama's seams, Packages/TonaliteKit/Sources/Stitch/MaxFlow.swift): Y. Boykov, V. Kolmogorov,
+  "An Experimental Comparison of Min-Cut/Max-Flow Algorithms for Energy Minimization in Vision", IEEE Transactions on
+  Pattern Analysis and Machine Intelligence 26(9), 2004.
+- Seams cut around what differs (Stitch/Seams.swift): V. Kwatra, A. Schödl, I. Essa, G. Turk, A. Bobick, "Graphcut
+  Textures: Image and Video Synthesis Using Graph Cuts", ACM Transactions on Graphics 22(3) (SIGGRAPH), 2003.
+- Spherical linear interpolation of rotations (steadying by the phone's motion, Cut/MotionSteadying.swift):
+  K. Shoemake, "Animating Rotation with Quaternion Curves", SIGGRAPH 1985.
+- A burst of the sensor's frames merged on the mosaic (a panorama's directions, Still/BurstMerge.swift), written
+  from the papers: S. W. Hasinoff, D. Sharlet, R. Geiss, A. Adams, J. T. Barron, F. Kainz, J. Chen, M. Levoy, "Burst
+  photography for high dynamic range and low-light imaging on mobile cameras", ACM ToG 35(6), 2016 (the reference
+  frame, the alignment of tiles from coarse to fine, exposing for the highlights); A. Monod, J. Delon, T. Veit, "An
+  Analysis and Implementation of the HDR+ Burst Denoising Method", Image Processing On Line 11, 2021 (the pyramid's
+  and the tiles' sizes); B. Wronski, I. Garcia-Dorado, M. Ernst, D. Kelly, M. Krainin, C.-K. Liang, M. Levoy,
+  P. Milanfar, "Handheld Multi-Frame Super-Resolution", ACM ToG 38(4), 2019 (how much a frame counts where it
+  differs from the reference; how far a hand moves between frames); A. Foi, M. Trimeche, V. Katkovnik,
+  K. Egiazarian, "Practical Poissonian-Gaussian Noise Modeling and Fitting for Single-Image Raw-Data", IEEE
+  Transactions on Image Processing 17(10), 2008, and DNG's NoiseProfile (a sensel's variance, a · x + b).
+- A panorama's survey and guide (Still/PanoramaSurvey.swift, Still/PanoramaGuide.swift): Hasinoff et al. 2016 (one
+  exposure for the highlights, frames for the shadows); O. Liba, K. Murthy, Y.-T. Tsai, T. Brooks, T. Xue, N. Karnad,
+  Q. He, J. T. Barron, D. Sharlet, R. Geiss, S. W. Hasinoff, Y. Pritch, M. Levoy, "Handheld Mobile Photography in
+  Very Low Light", ACM ToG 38(6), 2019 (the exposure a turning hand allows); Hugin's manual, "Parallax" (near things
+  against far ones between frames; the manual read, none of Hugin's code).
+- A panorama's frames, lens and warps fitted together (Stitch/Match.swift, Stitch/Lens.swift, Stitch/Adjust.swift),
+  written from the papers: M. Brown, D. G. Lowe, "Automatic Panoramic Image Stitching using Invariant Features",
+  IJCV 74(1), 2007 (bundle adjustment over every pair's matches, with a robust loss); R. Szeliski, "Image Alignment
+  and Stitching: A Tutorial", Foundations and Trends in Computer Graphics and Vision 2(1), 2006; J. Shi, C. Tomasi,
+  "Good Features to Track", CVPR 1994 (the corners); D. C. Brown, "Decentering Distortion of Lenses",
+  Photogrammetric Engineering 32(3), 1966 (the radial terms); J. Kopf, M. Uyttendaele, O. Deussen, M. F. Cohen,
+  "Capturing and Viewing Gigapixel Images", ACM ToG 26(3), 2007 (the lens's distortion fitted with the frames);
+  P. J. Huber, "Robust Estimation of a Location Parameter", Annals of Mathematical Statistics 35(1), 1964;
+  K. Levenberg, "A Method for the Solution of Certain Non-Linear Problems in Least Squares", Quarterly of Applied
+  Mathematics 2(2), 1944; D. W. Marquardt, "An Algorithm for Least-Squares Estimation of Nonlinear Parameters",
+  Journal of the Society for Industrial and Applied Mathematics 11(2), 1963; J. Zaragoza, T.-J. Chin, M. S. Brown,
+  D. Suter, "As-Projective-As-Possible Image Stitching with Moving DLT", CVPR 2013, and F. Zhang, F. Liu,
+  "Parallax-tolerant Image Stitching", CVPR 2014 (a frame warped a little where one point of view does not explain
+  it: the idea; the warp here is a membrane over a grid); B. D. Lucas, T. Kanade, "An Iterative Image Registration
+  Technique with an Application to Stereo Vision", IJCAI 1981, with Shi and Tomasi above (a patch's gradients say
+  how surely its place is known each way: a corner both ways, an edge across itself); M. Irani, P. Anandan, "A
+  Unified Approach to Moving Object Detection in 2D and 3D Scenes", IEEE PAMI 20(6), 1998 (a plane plus parallax:
+  where the camera stood for each frame, before one surface).
+- The merge's own sines, arctangents, exponentials and logarithms (Still/Steady.swift), the same on every machine:
+  the argument reductions after W. J. Cody, W. Waite, *Software Manual for the Elementary Functions*, Prentice-Hall,
+  1980; each function's power series; no library's code read.
+- Cubic resampling (a merge's render, Stitch/Picture.swift): E. Catmull, R. Rom, "A Class of Local Interpolating
+  Splines", Computer Aided Geometric Design, 1974; R. G. Keys, "Cubic Convolution Interpolation for Digital Image
+  Processing", IEEE Transactions on Acoustics, Speech, and Signal Processing 29(6), 1981.
+
+Ported from Tonalité (tonality-editor, the owner's own Apache-2.0 work): its develop math (light and Highlights by
+region, base curve, tone pad, mixer, vibrance, colour grading, output; colour film's curves; black and white's spectral
+model, film types, filters and lights, developers, alternative processes and grain), its histogram, loupe and Match the
+camera.
+Within it:
+- ACES Reference Gamut Compression: Academy Software Foundation (Apache-2.0), as Tonalité credits it.
+
+The camera's libraries (Packages/TonaliteKit/Sources/MetalKernels, RawIngest, Video, Capture, take-develop) come
+from Tonalité NLE (LeoSavard/tonality-nle, the owner's own Apache-2.0 work), with their history. Within them:
+- Tonalité's RAW ingest shaders run as the Metal that naga translated from them
+  (Packages/TonaliteKit/Sources/MetalKernels/Kernels/*.metal; each file names the WGSL it came from).
+- vkdt — Johannes Hanika, hanatos on GitHub (BSD-2-Clause): https://github.com/hanatos/vkdt. Tonalité's WGSL ports
+  of its RCD demosaic and highlight reconstruction (vkdt @ 13756b3e), translated to Metal: MetalKernels/Kernels/
+  hilite_*.metal and rcd_*.metal; and to plain Swift, the reference they are held to:
+  Packages/TonaliteKit/Sources/RawDecode/IngestPasses.swift. The RCD method is by Luis Sanz Rodríguez (LuisSR on
+  GitHub). Its licence:
+
+    Copyright 2019 Johannes Hanika
+
+    Redistribution and use in source and binary forms, with or without modification, are permitted provided that
+    the following conditions are met:
+
+    1. Redistributions of source code must retain the above copyright notice, this list of conditions and the
+       following disclaimer.
+    2. Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the
+       following disclaimer in the documentation and/or other materials provided with the distribution.
+
+    THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED
+    WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A
+    PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY
+    DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
+    PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+    CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR
+    OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH
+    DAMAGE.
+
+- naga — the gfx-rs developers (MIT OR Apache-2.0): https://github.com/gfx-rs/wgpu. Translates the WGSL to the Metal
+  Shading Language, on the developer's machine; the helper functions it writes into each .metal file are its output.
+  It ships in nothing here.

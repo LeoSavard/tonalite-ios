@@ -26,6 +26,7 @@
 // to just above it, over the foot of the photo, its top cut off (the owner's note, 2026-12-10; `ToolSheet`).
 
 import Decode
+import Develop
 import History
 import PhotosUI
 import Render
@@ -115,18 +116,22 @@ struct ContentView: View {
             Group {
                 if model.phase == .empty {
                     HomeView(
-                        choose: { choosing = true }, open: { model.openRecent($0, longEdge: longEdge) },
-                        openFile: { model.receive($0, longEdge: longEdge) },
-                        grade: { model.receive($0, longEdge: longEdge, recent: false) },
-                        openServer: { model.openServer(key: $0, fileName: $1, longEdge: longEdge) })
+                        choose: { choosing = true },
+                        open: { model.openRecent($0, longEdge: longEdge, list: RecentStore.shared.entries.map(\.key)) },
+                        openFile: { model.forgetList(); model.receive($0, longEdge: longEdge) },
+                        grade: { model.forgetList(); model.receive($0, longEdge: longEdge, recent: false) },
+                        openServer: { model.forgetList(); model.openServer(key: $0, fileName: $1, longEdge: longEdge) })
                 } else {
                     editor(geometry)
                 }
             }
             .background(Color.ground.ignoresSafeArea())
+            // The tool last chosen in each group, which the strip opens it on (the web's 5980102).
+            .onChange(of: tool) { _, t in t.group.lastTool = t }
             .onChange(of: selection) { _, item in
                 guard let item else { return }
                 selection = nil
+                model.forgetList()
                 model.open(item, longEdge: longEdge)
             }
             // A photo shared from another app: now, or as the app opens with it.
@@ -159,6 +164,7 @@ struct ContentView: View {
         exporting = false
         viewing = false
         setClean(false)
+        model.forgetList()
         model.receive(url, longEdge: longEdge)
     }
 
@@ -231,6 +237,15 @@ struct ContentView: View {
         HStack(spacing: 4) {
             Button("Back to Tonalité", systemImage: "chevron.backward") { model.closePhoto() }
                 .controlButton(.quiet)
+            // The previous and next photo of the list it was opened from (the web's 5980102).
+            if !model.openedFrom.isEmpty {
+                Button("Previous photo", systemImage: "chevron.left.2") { model.step(-1) }
+                    .controlButton(.quiet).disabled(model.neighbour(-1) == nil)
+                    .accessibilityIdentifier("photo.previous")
+                Button("Next photo", systemImage: "chevron.right.2") { model.step(1) }
+                    .controlButton(.quiet).disabled(model.neighbour(1) == nil)
+                    .accessibilityIdentifier("photo.next")
+            }
             VStack(alignment: .leading, spacing: 0) {
                 Text(model.filename ?? "Tonalité")
                     .font(.subheadline)
@@ -244,6 +259,13 @@ struct ContentView: View {
                     .controlButton(.quiet).disabled(!model.canUndo)
                 Button("Redo", systemImage: "arrow.uturn.forward") { model.redo() }
                     .controlButton(.quiet).disabled(!model.canRedo)
+                // While a look is copied, Paste beside Undo (the web's 818c544).
+                if let look = CopiedLook.shared.copied {
+                    Button("Paste", systemImage: "doc.on.clipboard") { model.paste(look) }
+                        .controlButton(.quiet).disabled(model.phase != .showing)
+                        .accessibilityLabel("Paste \(EditSection.describe(look.sections)), from \(look.from)")
+                        .accessibilityIdentifier("topbar.paste")
+                }
                 Button("Export", systemImage: "square.and.arrow.up") { exporting = true }
                     .controlButton(.quiet).disabled(model.phase != .showing)
             }
@@ -732,7 +754,7 @@ struct ToolStrip: View {
                 if on {
                     toolsHidden = true
                 } else {
-                    if tool.group != g { tool = g.tools[0] }
+                    if tool.group != g { tool = g.lastTool }
                     toolsHidden = false
                     clean = false
                 }

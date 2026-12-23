@@ -376,7 +376,8 @@ final class ScreensCrawl: XCTestCase {
         XCTAssertTrue(s.openTimeline(), "the stand-in timeline didn't open")
         let undo = app.buttons["video.undo"], redo = app.buttons["video.redo"]
         XCTAssertTrue(app.buttons["video.item.2"].waitForExistence(timeout: 10), "the stand-in timeline's clips are not shown")
-        XCTAssertFalse(undo.isEnabled, "Undo is on with nothing done")
+        // Undo may be on with nothing done here: it goes back along the timeline's versions after the page was opened
+        // again (the web's 5e3dd4a, 2026-12-22), and the stand-in timeline has some.
         XCTAssertFalse(redo.isEnabled, "Redo is on with nothing undone")
         // Cut at the very start: refused, in words.
         app.buttons["video.item.0"].tap()

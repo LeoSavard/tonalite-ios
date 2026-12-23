@@ -547,7 +547,7 @@ struct ServerVideoFolderView: View {
                 }
                 ForEach(listing.folders) { folder in
                     NavigationLink(value: ServerBrowser.Place(root: place.root, dir: place.dir.isEmpty ? folder.name : place.dir + "/" + folder.name)) {
-                        Label(folder.name, systemImage: folder.take ? "film.stack" : "folder")
+                        Label(folder.name, systemImage: folder.take ? "film.stack" : "folder").lineLimit(1).truncationMode(.middle)
                     }
                     .accessibilityLabel(folder.take ? "\(folder.name), a take" : folder.name)
                     .accessibilityIdentifier("server.videos.folder.\(folder.name)")

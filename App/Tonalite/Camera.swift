@@ -156,7 +156,9 @@ struct CameraButton: View {
 #if targetEnvironment(simulator)
 /// The simulator's camera, which has none: it plays a recorded take, and Record puts a copy of it where the camera puts
 /// a take, as if just recorded, so that Takes, the develop and sending can be walked (dev/crawl; docs/CRAWL.md). The
-/// take is given with `-TonaliteStandInTake <take folder>`; dev/crawl makes one (take-develop's `synthetic`).
+/// take is given with `-TonaliteStandInTake <take folder>`; dev/crawl makes one (take-develop's `synthetic`, with a
+/// tone for its sound: `mosaic-take --sound`). The copy is the whole folder, its movie's sound with it, as the
+/// camera's take has the microphone's: the develop keeps it in the clip (the timeline's meter, the clip's waveform).
 private struct StandInCamera: View {
     @Environment(\.dismiss) private var dismiss
     @State private var player: AVPlayer?
