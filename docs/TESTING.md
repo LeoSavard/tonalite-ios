@@ -48,12 +48,12 @@ same inputs and measures the difference in ΔE2000, sample by sample.
 
 | Part | Where |
 |---|---|
-| The harness: a small Rust program linked to tonality-editor's crates, one module a case | `dev/reference/` (`src/main.rs`, `src/common.rs`, `src/camera_profile.rs`, `src/dng.rs`, `src/slide.rs`, `src/local_contrast.rs`; the `gpu` feature links `tonality-engine` and its `wgpu`) |
+| The harness: a small Rust program linked to tonality-editor's crates, one module a case | `dev/reference/` (`src/main.rs`, `src/common.rs`, `src/camera_profile.rs`, `src/dng.rs`, `src/slide.rs`, `src/local_contrast.rs`, `src/develop.rs`; the `gpu` feature links `tonality-engine` and its `wgpu`) |
 | The server's commit the vectors are made from | `dev/reference/server-commit` |
 | The script: checks that commit out under `~/.cache/tonality-ref` (never another checkout), builds the harness, writes the vectors | `dev/reference-vectors` |
 | The vectors kept in the repository: made of formulas alone, nothing of anyone's | `Packages/TonaliteKit/Tests/DevelopTests/Fixtures/reference/<case>-<name>.json` |
 | What the Swift tests share: finding a case's files, reading one, ΔE2000 over a set of colours (max, mean, 99th percentile, the worst sample) | `Tests/DevelopTests/ReferenceVectors.swift` |
-| A case's test | `Tests/DevelopTests/CameraProfileTests.swift` (`CameraProfileReferenceTests`), `Tests/DevelopTests/SlideTests.swift` (`SlideReferenceTests`), `Tests/DevelopTests/ClarityTests.swift` (`LocalContrastReferenceTests`) |
+| A case's test | `Tests/DevelopTests/CameraProfileTests.swift` (`CameraProfileReferenceTests`), `Tests/DevelopTests/SlideTests.swift` (`SlideReferenceTests`), `Tests/DevelopTests/ClarityTests.swift` (`LocalContrastReferenceTests`), `Tests/DevelopTests/DevelopReferenceTests.swift` (`DevelopReferenceTests`) |
 
 ```sh
 dev/reference-vectors                      # writes the kept vectors again; `git diff` then shows what changed
@@ -167,6 +167,47 @@ own test vector (its S-28) within 2 × 10⁻⁶. The Metal kernel is held to the
 |---|---|---|
 | `local-contrast-grid` (kept): per pixel | 504 samples × 10 settings | 0.0 stop |
 | the same file's map, the server's GPU (Metal) against `LocalMap` | 120 × 72 texels, three bands | base 2.2 × 10⁻⁵ stop; change 4.2 × 10⁻⁵ stop |
+
+**The whole develop** (`develop`; docs/DESIGN.md, "Checked against the server's shaders"). The owner, 2026-12-22: the
+two pipelines are to agree "in terms of delta E" on every step, "a user must have the exact same result on both
+platforms". The harness runs the server's develop pass itself (`tonality_engine::DevelopPass`, `client/develop.wgsl`
+and every shader it requires) on the GPU over 528 linear Rec. 2020 colours (black; a grey ramp over 15 stops in half
+stops; 18 hues at three strengths over 9 stops; four beyond Display P3; six with a negative channel), the camera's
+matrix Rec. 2020's and its white D65, under 62 edits in six groups, one file each: `tone` (exposure, Blacks and
+Whites, the curve, the pad, Out-of-gamut colour), `light` (white balance and tint, Highlights, Shadows, Contrast,
+Texture, Clarity at process 13 and 14, Dehaze), `colour` (the mixer on the scene and in OKLab, Vibrance, Saturation,
+the primaries, colour grading, two brush layers with the light and a curve and a mixer band, a layer's own white),
+`film` (a negative, colour film with its interlayer and halation, grain and grain per dye layer), `mono` (the
+sensitivities, filters and lights, four developers, the processes, a stock from its file) and `developed` (a developed
+file under the same controls). Each edit is the server's `EditParams` at process version 14, packed by its own
+`pack_with`; the phone's test (`DevelopReferenceTests`) reads it through the phone's translation (`ServerEdit`), so the
+translation is held too. What the pass reads of the whole frame is given to both sides in place of maps made from a
+picture: Texture and Clarity's models (the identity first), Dehaze's transmission and airlight, the density map, each
+layer's weights, cycling by sample; grain is drawn at the sample's column of a 4000-pixel frame, under which the pass
+is given no maps (it would read them at a quarter scale). The output is Display P3, display-linear, clamped, in half
+precision, as the pass writes it; the server's one CPU mirror of a stage, `params::light_stops`, is written beside
+the GPU's result where the light controls move. Limits: 0.1 ΔE2000 for every sample and 0.02 for an edit's mean, the
+rounding of half precision on a light grey being up to 0.09; a sample over it is explained in the test, never hidden.
+
+| Vectors (server 69fab25, NVIDIA RTX 4000 Ada, Vulkan) | Values | Max / mean ΔE2000 | Worst sample |
+|---|---|---|---|
+| `develop-tone` (kept) | 528 × 10 | 0.087 / 0.0065 | grey +1.5 stops under Blacks −100 and Whites +100: half precision's step on a light grey |
+| `develop-light` (kept) | 528 × 14 | 0.049 / 0.0066 | a light, faint orange (+2 stops) under Dehaze −60 |
+| `develop-colour` (kept) | 528 × 11 | 0.233 / 0.0084 | pure Rec. 2020 blue under a layer's own white (`masks-white`, explained below); 0.057 / 0.0067 without it |
+| `develop-film` (kept) | 528 × 6 | 0.044 / 0.0066 | grey +0.5 stop under colour film |
+| `develop-mono` (kept) | 528 × 11 | 0.059 / 0.0054 | a bright yellow-green under the extended-red film at 4000 K |
+| `develop-developed` (kept) | 528 × 10 | 0.086 / 0.0070 | the same light grey as `tone`'s, at the default |
+| `cpu.lightStops`, the server's CPU against `Tone.lightStops` | 3156 values | 2.6 × 10⁻⁷ stop | |
+
+The first run (2026-12-22) found two disagreements, both fixed on the phone: a developed file with a `negative` in its
+edit was inverted (the server's `pack_with` zeroes it: "a developed file is a picture already, never a negative to
+invert"; max 121, mean 74 over the edit), and a mask layer's mixer bands in an edit without `mixer.scene` went on the
+scene's light, where the server reads them in OKLab after the tones, as it does the global ones (max 39, mean 0.28;
+the translation now reads a layer's bands as the web renders them). One stays, explained in the test and the owner's
+to decide: a layer's own white balance is the server's multipliers in camera RGB (`mask_gains`) and the phone's a
+diagonal in Bradford's cone space over the global one, the same on neutrals and apart on saturated colours (max
+0.233, mean 0.025, 15 samples of 528 over 0.1, under the owner's 0.5 mean); the test holds that edit to 0.3 / 0.05.
+The Metal kernel is held to the Swift in turn by the evidence cases (docs/CI.md).
 
 **Adding a case**:
 

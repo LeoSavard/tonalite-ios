@@ -369,6 +369,17 @@ private let serversEdit = """
     // One that moved nothing yet goes on the scene's light when first moved, as the web's editor does.
     let still = try ServerEdit.decoded(Data(#"{"processVersion":12,"mixer":{"orange":{"hue":0}}}"#.utf8))
     #expect(still.recipe.mixerScene)
+    // A mask layer's bands follow the global flag on the web: without `scene`, after the tones, whether the global
+    // mixer moves or not, and whether the edit has a `mixer` at all (the whole-develop vectors, 2026-12-22).
+    let layerOnly = try ServerEdit.decoded(Data(#"""
+    {"processVersion":14,"masks":[{"mask":"brush","mixer":{"blue":{"hue":0,"saturation":60,"luminance":-30}}}]}
+    """#.utf8))
+    #expect(!layerOnly.recipe.mixerScene && layerOnly.recipe.masks[0].mixer.bands[5].saturation == 60)
+    #expect(ServerEdit(layerOnly.recipe, over: layerOnly).tree["mixer"]?["scene"] == nil)
+    let layerScene = try ServerEdit.decoded(Data(#"""
+    {"processVersion":14,"mixer":{"scene":true},"masks":[{"mask":"brush","mixer":{"blue":{"saturation":60}}}]}
+    """#.utf8))
+    #expect(layerScene.recipe.mixerScene)
 }
 
 /// Lens blur and haze by distance (the server's `lensBlur` and `haze`) go both ways; the phone renders them from the

@@ -8,7 +8,9 @@ Parity has three sides, and each has its rule:
 
 - **The photo editor.** Every tool of the web editor's phone surface, on the phone, with the same words, order and
   math (PORT.md, "The rule"). Each tool's render is held to the server's by Tonalité's bounds (mean ΔE2000 ≤ 0.5,
-  p99 ≤ 2) through an evidence case (docs/CI.md).
+  p99 ≤ 2) through an evidence case (docs/CI.md), and the whole develop step to the server's own pass, sample by
+  sample (ΔE2000 ≤ 0.1, an edit's mean ≤ 0.02), by the `develop` reference vectors on every machine (docs/TESTING.md,
+  "The whole develop").
 - **The server for the phone.** Every route under `/api/device/` the server offers, used by the app where the
   server's capabilities say it may (DESIGN.md, "Offers follow the server").
 - **Video.** The phone's editor and the server's `video` modules on the same operations, so a cut made on either

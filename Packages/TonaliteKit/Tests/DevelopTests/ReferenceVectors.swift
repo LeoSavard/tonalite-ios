@@ -49,6 +49,11 @@ enum ReferenceVectors {
     /// A colour as the vectors write it: three numbers.
     static func colour(_ c: [Double]) -> RGB { RGB(c[0], c[1], c[2]) }
 
+    /// How far one colour is from another in ΔE2000: both linear RGB in `space`, 1 its white.
+    static func deltaE(_ got: RGB, _ want: RGB, in space: RGBColorSpace = .rec2020) -> Double {
+        DeltaE.ciede2000(Lab(xyz: space.toXYZ * want), Lab(xyz: space.toXYZ * got))
+    }
+
     /// How far `got` is from `want`, colour by colour, in ΔE2000: both linear RGB in `space`, 1 its white.
     struct Difference: CustomStringConvertible {
         var max = 0.0
