@@ -130,7 +130,8 @@ private func phones(_ name: String, is now: Data) throws {
     let own = PanoramaWayStanding(way: .server, state: .offered, needs: 14_000_000_000, fits: true)
     let said = PanoramaWords.about(own, memoryFree: 124_000_000_000)
     #expect(said.hasSuffix("It takes several times the memory and the time: about 14 GB of memory; 124 GB is free now."))
-    #expect(said.contains("can leave a piece of it behind"), "what it does where something moved is said before it is asked for")
+    #expect(said.hasPrefix("The same frames matched again by your server, its seams cut around what moved and blended across, and the picture cut to a rectangle: another picture, to compare with this phone’s."),
+            "the web's sentence (Panoramas.svelte), but for whose phone and whose server")
     let made = PanoramaWayStanding(way: .larger, state: .merged, result: PanoramaFiled(path: "a", key: "k"),
                                    width: 16384, height: 10425, times: 1.067)
     #expect(PanoramaWords.about(made) == "16,384 × 10,425 · 1.07 times the size")

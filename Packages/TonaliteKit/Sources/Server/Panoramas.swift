@@ -247,9 +247,9 @@ public enum PanoramaWords {
             return s
         case .server:
             if made { return size(w) }
-            var s = "The same frames matched again by your server, blended across their seams and cut to a rectangle: "
-                + "another picture. Where something moved between frames it can leave a piece of it behind, which "
-                + "this phone’s merge cuts around. It takes several times the memory and the time"
+            var s = "The same frames matched again by your server, its seams cut around what moved and blended "
+                + "across, and the picture cut to a rectangle: another picture, to compare with this phone’s. "
+                + "It takes several times the memory and the time"
             if let memory {
                 s += ": \(memory)"
                 if let memoryFree { s += "; \(bytes(memoryFree)) is free now" }
