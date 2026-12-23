@@ -376,6 +376,10 @@ public final class ImageDecoder: @unchecked Sendable {
         return t
     }
 
+    /// Whether this process has made the RAW decode's GPU kernels (MosaicDecode): once it has, a RAW opens without
+    /// compiling them (`FirstOpenNote`).
+    public static var kernelsReady: Bool { MosaicDecode.kernelsReady }
+
     /// Whether the file is a RAW, by its content (ImageIO reads the header), not its name. CIRAWFilter alone won't
     /// tell: it opens ordinary images too.
     public static func isRAW(_ url: URL) -> Bool {
