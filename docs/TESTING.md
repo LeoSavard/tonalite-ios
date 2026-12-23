@@ -79,6 +79,7 @@ same inputs and measures the difference in ΔE2000, sample by sample.
 | The vectors kept in the repository: made of formulas alone, nothing of anyone's | `Packages/TonaliteKit/Tests/DevelopTests/Fixtures/reference/<case>-<name>.json` |
 | What the Swift tests share: finding a case's files, reading one, ΔE2000 over a set of colours (max, mean, 99th percentile, the worst sample) | `Tests/DevelopTests/ReferenceVectors.swift` |
 | A case's test | `Tests/DevelopTests/CameraProfileTests.swift` (`CameraProfileReferenceTests`), `Tests/DevelopTests/SlideTests.swift` (`SlideReferenceTests`), `Tests/DevelopTests/ClarityTests.swift` (`LocalContrastReferenceTests`) |
+| The constants both pipelines share, held by path to the server's `contract/server/pipeline.json` (copied by `dev/peer --contract`), and the phone's `contract/phone/pipeline.json` written for the server's test (`TONALITE_CONTRACT_WRITE=1`); docs/PARITY.md, "Constants held to the server" | `Tests/ServerTests/PipelineContractTests.swift` (`swift test --filter PipelineContract`; plain Swift, runs on Linux) |
 
 ```sh
 dev/reference-vectors                      # writes the kept vectors again; `git diff` then shows what changed

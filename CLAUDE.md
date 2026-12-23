@@ -33,6 +33,9 @@ sheet for a download). The look follows Tonalité's style guide (its docs/STYLE.
   blocks the work now or a decision of the owner's that must be acted on today.
 - What the phone sends the server has an example in `contract/phone/`, made by `ContractTests`: a change to that
   JSON is written there again and noted in `docs/PEER.md`.
+- The two pipelines are one (docs/PEER.md, "The rule", 5): the server's constants are `contract/server/pipeline.json`,
+  held to the phone's by `PipelineContractTests`, which writes `contract/phone/pipeline.json` for the server's test;
+  a process version bump or a new constant changes both sides' files in the same PR.
 
 ## Licensing — non-negotiable
 
