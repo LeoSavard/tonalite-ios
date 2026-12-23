@@ -126,8 +126,10 @@ made, renamed or removed; `key` is `<photo>~<copy>` for a copy's); `capabilities
 (`EditorModel.hearServerEdit`), whose rule is Server's `EditRefresh.decide`, tested on Linux: not the open photo's key
 (a copy's is not the photo's), or the head the phone holds already (its own save's answer, which comes with the head),
 nothing; the head moved with nothing unsaved and no save on its way, the edit and history are read again
-(`GET …/edit`, `…/history`) and the head's recipe shown, the view (zoom, tool) kept and the in-session undo started
-again as on opening; the head moved while a change is unsaved or a save is on its way, only `behindServer` is set (no
+(`GET …/edit`, `…/history`) and the head's recipe shown, the view (zoom, tool) kept, as one undo step back to what was
+shown, the same as a version opened from History (the owner, 2026-12-23: "an undo step, for consistency"; before
+that the in-session undo started again as on opening); the head moved while a change is unsaved or a save is on its
+way, only `behindServer` is set (no
 screen shows it) and the next save's three-way merge puts both sides together, the answer saying `merged` or
 `conflict` as before. The stream is open with the library grant alone now, timelines synced or not. Without a server
 that sends `edit` events, nothing changes.
