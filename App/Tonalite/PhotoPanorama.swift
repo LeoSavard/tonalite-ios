@@ -6,13 +6,16 @@
 // the panorama should hold, and the exposure, the focus, the frames a direction and the part of the sphere to take
 // come from what it saw (Still's PanoramaSurvey); the camera then holds them for every frame. The sphere's points
 // (Still's PanoramaGuide), spaced by the lens, are drawn over the camera's picture where they are in the world, and on
-// a map with the frames taken; each direction is several of the sensor's frames in a row, merged into one mosaic
+// a map with the frames taken: once for each refresh of the screen, in one drawing, for the moment of the frame the
+// picture shows (the motion at that frame's time), so that they move with the picture and nothing else on the screen
+// is laid out again as the phone turns. Each direction is several of the sensor's frames in a row, merged into one mosaic
 // while the phone moves on (Still's BurstMerge, PanoramaCapture) and written to the panorama's folder under
 // Documents/Shots with `panorama.json` (Still's Panorama). With Auto, a direction is taken when the camera is on a
 // point and steady enough for its exposure. The simulator, which has neither camera nor motion, takes a made-up
 // world (Still's TestWorld), each frame turned a step to the left.
 
 import Capture
+import QuartzCore
 import Still
 import SwiftUI
 
@@ -24,6 +27,13 @@ enum PanoramaOptions {
     static let autoKey = "photo.panorama.auto"
     /// The sensor's frames of each direction kept beside the merge of them, for a server to merge again.
     static let keepKey = "photo.panorama.keepFrames"
+    /// Seconds the points are drawn later (or, negative, sooner) than the frame the picture is taken to show: no
+    /// control sets it; given when the app is launched (`-photo.panorama.pointsLater 0.02`) to settle, on a phone and
+    /// by eye, whether the points lead or trail the picture as it turns.
+    static let laterKey = "photo.panorama.pointsLater"
+
+    /// Auto as the camera's screen has it (on until switched off), for the model, which says when a direction is due.
+    static var auto: Bool { UserDefaults.standard.object(forKey: autoKey) as? Bool ?? true }
 }
 
 /// The phone's motion as it comes, kept for the frames' rotations: written on the motion's queue, read from any.
@@ -74,10 +84,17 @@ final class PanoramaModel {
     }
 
     var frames: [Taken] = []
-    /// Where the camera looks now; nil before the motion's first reading.
-    var looking: Rotation?
-    /// How fast the phone turns now, radians a second.
-    var speed = 0.0
+    /// Where the camera looks now, by the motion's newest reading; nil before the first. The screen does not watch
+    /// it: it changes with every reading, and a screen laid out again for each (the whole camera's, every point a view
+    /// of its own, 33 times a second, in no step with the screen's refresh or the picture's frames) did not move
+    /// smoothly (the owner, 2026-12-23). What is drawn from where the camera looks asks `shown` at each refresh.
+    @ObservationIgnored var looking: Rotation?
+    /// How fast the phone turns now, radians a second. Not watched either.
+    @ObservationIgnored var speed = 0.0
+    /// Where the camera looks is being read (a phone's motion; the simulator's stand-in phone).
+    private(set) var reading = false
+    /// Goes up while Auto is on and a direction should be taken by itself: the camera's screen takes it.
+    private(set) var due = 0
     var guide: PanoramaGuide?
     var target: PanoramaGuide.Target?
     var taking = false
@@ -104,8 +121,12 @@ final class PanoramaModel {
     /// What the motion's file held when the camera closed with a panorama not ended yet (`close` before `finish`).
     private var closedStats: [String: Any]?
     #endif
-    private var steadySince: Date?
-    private var aimedSince: Date?
+    @ObservationIgnored private var steadySince: Date?
+    @ObservationIgnored private var aimedSince: Date?
+    /// The camera whose preview the points are drawn over: its newest frame's time says which moment the picture shows.
+    @ObservationIgnored private weak var shownBy: StillCamera?
+    /// `PanoramaOptions.laterKey`.
+    static let pointsLater = UserDefaults.standard.double(forKey: PanoramaOptions.laterKey)
     /// The simulator's stand-in phone: where it looks.
     private var standInYaw = 0.0
 
@@ -144,18 +165,23 @@ final class PanoramaModel {
         plan.map { PanoramaCapture.steady(seconds: $0.exposureSeconds, focal: intrinsics.focal) } ?? 0.06
     }
 
-    func open(lens: CaptureCamera, fieldOfView degrees: Double, size: (width: Int, height: Int)) {
+    /// `camera`: the one whose preview the points are drawn over.
+    func open(lens: CaptureCamera, fieldOfView degrees: Double, size: (width: Int, height: Int), camera: StillCamera? = nil) {
         self.lens = lens
         self.size = size
         rows = degrees * .pi / 180
         columns = 2 * atan(tan(rows / 2) * Double(size.height) / Double(size.width))
+        shownBy = camera
         #if targetEnvironment(simulator)
         looking = Self.standIn(yaw: standInYaw)
+        reading = true
         #else
         guard motion.available else { return }
         let box = box
         box.clear()
-        // On the motion's own queue, a hundred times a second; the screen follows every third sample.
+        reading = true
+        // On the motion's own queue, a hundred times a second. Every third sample, the model says which point is next
+        // and whether a direction is due; what is drawn reads the motion kept by itself (`shown`).
         motion.watch { [weak self] time, quaternion, gravity, rate in
             let n = box.add(time: time, quaternion: quaternion, gravity: gravity, rate: rate)
             if n % 3 == 0 { Task { @MainActor in self?.moved() } }
@@ -172,20 +198,55 @@ final class PanoramaModel {
         if session != nil { closedStats = motion.end() }
         motion.stop()
         #endif
+        reading = false
+        shownBy = nil
         looking = nil
     }
 
+    /// True while what is drawn has a motion to follow that comes by itself: a phone's. The simulator's stand-in phone
+    /// turns only as frames are taken, and what is drawn follows it by what `shown` reads there.
+    var moving: Bool {
+        #if targetEnvironment(simulator)
+        return false
+        #else
+        return reading
+        #endif
+    }
+
+    /// Where the camera looked for the picture on the screen now: the motion kept, at the middle of the exposure of
+    /// the newest frame the camera handed over (`MotionTrack.shownMoment`; the motion and the frames are on one
+    /// clock). The motion's newest reading is some hundredths of a second ahead of the picture: points drawn from it
+    /// ran ahead of the picture as the phone turned and fell back as it stopped. Asked once for each refresh of the
+    /// screen by what is drawn; nil before the motion's first reading.
+    func shown() -> Rotation? {
+        #if targetEnvironment(simulator)
+        // The stand-in phone has no clock to draw by: read here, what is drawn follows it as it turns.
+        return reading ? Self.standIn(yaw: standInYaw) : nil
+        #else
+        guard reading else { return nil }
+        let moment = MotionTrack.shownMoment(now: CACurrentMediaTime(), frame: shownBy?.newest, later: Self.pointsLater)
+        return box.rotation(at: moment) ?? looking
+        #endif
+    }
+
     private func moved() {
-        guard let now = box.last else { return }
+        // A sample that crossed to the main actor after the camera closed is not followed.
+        guard reading, let now = box.last else { return }
         looking = now.rotation
         speed = now.speed
         steadySince = now.speed < steadyLimit ? (steadySince ?? Date()) : nil
         updateTarget()
+        if shouldTakeByItself, PanoramaOptions.auto { due += 1 }
     }
 
     private func updateTarget() {
-        guard let guide, let looking else { target = nil; return }
-        target = guide.next(looking: looking, frames: frames.map(\.rotation))
+        // Set only when it changes: the screen watches it.
+        guard let guide, let looking else {
+            if target != nil { target = nil }
+            return
+        }
+        let next = guide.next(looking: looking, frames: frames.map(\.rotation))
+        if next != target { target = next }
         if let t = target, guide.aimed(looking, at: t, share: 0.05) {
             aimedSince = aimedSince ?? Date()
         } else {
@@ -445,61 +506,86 @@ final class PanoramaModel {
     #endif
 }
 
+/// The square about `middle`, `size` across: a circle's box.
+private func around(_ middle: CGPoint, _ size: CGFloat) -> CGRect {
+    CGRect(x: middle.x - size / 2, y: middle.y - size / 2, width: size, height: size)
+}
+
 /// The sphere's points over the camera's picture, where they are in the world: a ring for each still to take (the
 /// next one filled, to bring into the ring in the middle), a small dot for each taken. `place` turns a point of the
 /// frame as the sensor reads it (0 to 1 across and down) into the picture's own, the picture of the size given.
+///
+/// One drawing, made again at each refresh of the screen while the phone's motion is read, for where the camera
+/// looked in the frame the picture shows (`PanoramaModel.shown`): the points move with the picture, as often as the
+/// screen is drawn, and no view is laid out for it.
 struct PanoramaPoints: View {
     let model: PanoramaModel
     let place: (CGPoint, CGSize) -> CGPoint?
 
-    var body: some View {
-        if let now = model.looking {
-            GeometryReader { geo in
-                let middle = CGPoint(x: geo.size.width / 2, y: geo.size.height / 2)
-                let size = model.size
-                let steady = model.speed < model.steadyLimit
-                // The ring in the middle: whole when the phone is steady enough for the exposure.
-                Circle().stroke(Color.fg.opacity(steady ? 1 : 0.5), style: StrokeStyle(lineWidth: 2, dash: steady ? [] : [4, 4]))
-                    .frame(width: 34, height: 34).position(middle)
-                if let guide = model.guide {
-                    let seen = guide.seen(from: now, camera: model.intrinsics, width: size.width, height: size.height,
-                                          frames: model.frames.map(\.rotation))
-                    ForEach(seen) { s in
-                        if let p = place(CGPoint(x: s.x, y: s.y), geo.size), s.target != model.target,
-                           p.x > -20, p.y > -20, p.x < geo.size.width + 20, p.y < geo.size.height + 20 {
-                            if s.taken {
-                                Circle().fill(Color.fg.opacity(0.45)).frame(width: 6, height: 6).position(p)
-                            } else {
-                                Circle().stroke(Color.fg.opacity(0.8), lineWidth: 1.5).frame(width: 16, height: 16).position(p)
-                            }
-                        }
-                    }
-                    // The next one: kept inside the picture's edge when it is outside, to say which way to turn.
-                    if let target = model.target,
-                       let p = PanoramaGuide.point(target, rotation: now, camera: model.intrinsics, width: size.width, height: size.height)
-                        .flatMap({ place(CGPoint(x: $0.0, y: $0.1), geo.size) }) {
-                        Circle().fill(Color.fg).frame(width: 14, height: 14)
-                            .position(CGPoint(x: min(max(p.x, 12), geo.size.width - 12), y: min(max(p.y, 12), geo.size.height - 12)))
-                    }
-                } else if model.surveying {
-                    // The survey: where it has looked, as the camera sees those places now.
-                    ForEach(Array(model.surveyed.enumerated()), id: \.offset) { _, s in
-                        if let q = PanoramaGuide.point(.init(yaw: s.yaw, pitch: s.pitch), rotation: now, camera: model.intrinsics,
-                                                       width: size.width, height: size.height),
-                           let p = place(CGPoint(x: q.0, y: q.1), geo.size), p.x > 0, p.y > 0, p.x < geo.size.width, p.y < geo.size.height {
-                            Circle().fill(Color.fg.opacity(0.35)).frame(width: 5, height: 5).position(p)
-                        }
-                    }
+    /// What one refresh draws, in the picture's own points.
+    private struct Marks {
+        var steady: Bool
+        var taken: [CGPoint] = []
+        var open: [CGPoint] = []
+        var next: CGPoint?
+        var surveyed: [CGPoint] = []
+    }
+
+    private func marks(in size: CGSize) -> Marks? {
+        guard let now = model.shown() else { return nil }
+        var out = Marks(steady: model.speed < model.steadyLimit)
+        let frame = model.size, camera = model.intrinsics
+        if let guide = model.guide {
+            let target = model.target
+            for s in guide.seen(from: now, camera: camera, width: frame.width, height: frame.height, frames: model.frames.map(\.rotation)) {
+                guard s.target != target, let p = place(CGPoint(x: s.x, y: s.y), size),
+                      p.x > -20, p.y > -20, p.x < size.width + 20, p.y < size.height + 20 else { continue }
+                if s.taken { out.taken.append(p) } else { out.open.append(p) }
+            }
+            // The next one: kept inside the picture's edge when it is outside, to say which way to turn.
+            if let target, let q = PanoramaGuide.point(target, rotation: now, camera: camera, width: frame.width, height: frame.height),
+               let p = place(CGPoint(x: q.0, y: q.1), size) {
+                out.next = CGPoint(x: min(max(p.x, 12), size.width - 12), y: min(max(p.y, 12), size.height - 12))
+            }
+        } else if model.surveying {
+            // The survey: where it has looked, as the camera sees those places now.
+            for s in model.surveyed {
+                if let q = PanoramaGuide.point(.init(yaw: s.yaw, pitch: s.pitch), rotation: now, camera: camera,
+                                               width: frame.width, height: frame.height),
+                   let p = place(CGPoint(x: q.0, y: q.1), size), p.x > 0, p.y > 0, p.x < size.width, p.y < size.height {
+                    out.surveyed.append(p)
                 }
             }
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
         }
+        return out
+    }
+
+    var body: some View {
+        GeometryReader { geo in
+            TimelineView(.animation(paused: !model.moving)) { _ in
+                let drawn = marks(in: geo.size)
+                Canvas { context, size in
+                    guard let drawn else { return }
+                    // The ring in the middle: whole when the phone is steady enough for the exposure.
+                    let middle = CGPoint(x: size.width / 2, y: size.height / 2)
+                    context.stroke(Path(ellipseIn: around(middle, 34)), with: .color(Color.fg.opacity(drawn.steady ? 1 : 0.5)),
+                                   style: StrokeStyle(lineWidth: 2, dash: drawn.steady ? [] : [4, 4]))
+                    for p in drawn.taken { context.fill(Path(ellipseIn: around(p, 6)), with: .color(Color.fg.opacity(0.45))) }
+                    for p in drawn.open { context.stroke(Path(ellipseIn: around(p, 16)), with: .color(Color.fg.opacity(0.8)), lineWidth: 1.5) }
+                    if let p = drawn.next { context.fill(Path(ellipseIn: around(p, 14)), with: .color(Color.fg)) }
+                    for p in drawn.surveyed { context.fill(Path(ellipseIn: around(p, 5)), with: .color(Color.fg.opacity(0.35))) }
+                }
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 
 /// The panorama's map: the frames taken where they looked (yaw across, growing to the left as the phone turns left;
-/// pitch up), the camera's view now, and the targets beside them, the next one lit.
+/// pitch up), the camera's view now, and the targets beside them, the next one lit. One drawing, as the points over
+/// the picture are, made again fifteen times a second while the phone's motion is read: the map is small, and between
+/// frames only the camera's view moves on it.
 struct PanoramaMap: View {
     let model: PanoramaModel
 
@@ -508,19 +594,38 @@ struct PanoramaMap: View {
         var start: Double
     }
 
+    /// What the map draws, in its own points.
+    private struct Marks {
+        struct Frame {
+            var at: CGPoint
+            var roll: Double
+            var image: UIImage?
+        }
+        struct Point {
+            var at: CGPoint
+            var next: Bool
+        }
+        /// A frame's size on the map.
+        var frame: CGSize
+        var frames: [Frame] = []
+        var targets: [Point] = []
+        var surveyed: [CGPoint] = []
+        var view: Frame?
+    }
+
     /// Degrees across the map from the first frame (to the left positive), and up.
     private func place(_ r: Rotation, start: Double) -> (Double, Double) {
         let yp = r.yawPitch
         return (remainder(yp.yaw - start, 2 * .pi) * 180 / .pi, yp.pitch * 180 / .pi)
     }
 
-    private func window() -> Window {
-        let start = model.guide?.start.yaw ?? model.looking?.yawPitch.yaw ?? 0
+    private func window(now: Rotation?) -> Window {
+        let start = model.guide?.start.yaw ?? now?.yawPitch.yaw ?? 0
         let across = model.guide?.across ?? model.columns
         let up = model.guide?.up ?? model.rows
         let half = (max(model.rows, model.columns) * 180 / .pi) / 2
         var xs: [Double] = [], ys: [Double] = []
-        for r in model.frames.map(\.rotation) + (model.looking.map { [$0] } ?? []) {
+        for r in model.frames.map(\.rotation) + (now.map { [$0] } ?? []) {
             let p = place(r, start: start)
             xs += [p.0 - half, p.0 + half]
             ys += [p.1 - half, p.1 + half]
@@ -541,58 +646,68 @@ struct PanoramaMap: View {
         return w
     }
 
+    private func marks(in size: CGSize) -> Marks {
+        let now = model.shown()
+        let w = window(now: now)
+        let scale = min(Double(size.width) / (w.maxX - w.minX), Double(size.height) / (w.maxY - w.minY))
+        let middleX = Double(size.width) / 2, middleY = Double(size.height) / 2
+        let cx = (w.maxX + w.minX) / 2, cy = (w.maxY + w.minY) / 2
+        // Left is positive yaw: the map's x grows the other way.
+        func at(_ x: Double, _ y: Double) -> CGPoint { CGPoint(x: middleX - (x - cx) * scale, y: middleY - (y - cy) * scale) }
+        var out = Marks(frame: CGSize(width: model.rows * 180 / .pi * scale, height: model.columns * 180 / .pi * scale))
+        for f in model.frames {
+            let p = place(f.rotation, start: w.start)
+            out.frames.append(Marks.Frame(at: at(p.0, p.1), roll: f.roll, image: f.image))
+        }
+        if let guide = model.guide {
+            let taken = model.frames.map(\.rotation), next = model.target
+            for t in guide.targets() {
+                let x = remainder(t.yaw - w.start, 2 * .pi) * 180 / .pi, y = t.pitch * 180 / .pi
+                if x > w.minX, x < w.maxX, y > w.minY, y < w.maxY, !guide.taken(t, by: taken) {
+                    out.targets.append(Marks.Point(at: at(x, y), next: t == next))
+                }
+            }
+        } else {
+            for s in model.surveyed {
+                let x = remainder(s.yaw - w.start, 2 * .pi) * 180 / .pi, y = s.pitch * 180 / .pi
+                if x > w.minX, x < w.maxX, y > w.minY, y < w.maxY { out.surveyed.append(at(x, y)) }
+            }
+        }
+        if let now {
+            let p = place(now, start: w.start)
+            out.view = Marks.Frame(at: at(p.0, p.1), roll: PanoramaGuide.roll(now), image: nil)
+        }
+        return out
+    }
+
     var body: some View {
         GeometryReader { geo in
-            let w = window()
-            let scale = min(geo.size.width / (w.maxX - w.minX), geo.size.height / (w.maxY - w.minY))
-            let middle = CGPoint(x: geo.size.width / 2, y: geo.size.height / 2)
-            let cx = (w.maxX + w.minX) / 2, cy = (w.maxY + w.minY) / 2
-            // Left is positive yaw: the map's x grows the other way.
-            let at: (Double, Double) -> CGPoint = { x, y in
-                CGPoint(x: middle.x - (x - cx) * scale, y: middle.y - (y - cy) * scale)
-            }
-            let rowsDeg = model.rows * 180 / .pi, columnsDeg = model.columns * 180 / .pi
-            ZStack {
-                ForEach(model.frames) { f in
-                    let p = place(f.rotation, start: w.start)
-                    Group {
+            TimelineView(.animation(minimumInterval: 1.0 / 15, paused: !model.moving)) { _ in
+                let drawn = marks(in: geo.size)
+                Canvas { context, _ in
+                    // A frame about its own middle, turned as it was held.
+                    let frame = CGRect(x: -drawn.frame.width / 2, y: -drawn.frame.height / 2, width: drawn.frame.width, height: drawn.frame.height)
+                    for f in drawn.frames {
+                        var turned = context
+                        turned.translateBy(x: f.at.x, y: f.at.y)
+                        turned.rotate(by: .radians(f.roll))
                         if let image = f.image {
-                            Image(uiImage: image).resizable()
+                            turned.draw(Image(uiImage: image), in: frame)
                         } else {
-                            Color.raised
+                            turned.fill(Path(frame), with: .color(Color.raised))
                         }
+                        turned.stroke(Path(frame), with: .color(Color.line), lineWidth: 0.5)
                     }
-                    .frame(width: rowsDeg * scale, height: columnsDeg * scale)
-                    .overlay(Rectangle().stroke(Color.line, lineWidth: 0.5))
-                    .rotationEffect(.radians(f.roll))
-                    .position(at(p.0, p.1))
-                    .accessibilityHidden(true)
-                }
-                if let guide = model.guide {
-                    let taken = model.frames.map(\.rotation)
-                    ForEach(guide.targets(), id: \.self) { t in
-                        let x = remainder(t.yaw - w.start, 2 * .pi) * 180 / .pi, y = t.pitch * 180 / .pi
-                        if x > w.minX, x < w.maxX, y > w.minY, y < w.maxY, !guide.taken(t, by: taken) {
-                            Circle().stroke(t == model.target ? Color.fg : Color.muted, lineWidth: t == model.target ? 2 : 1)
-                                .frame(width: 10, height: 10)
-                                .position(at(x, y))
-                        }
+                    for t in drawn.targets {
+                        context.stroke(Path(ellipseIn: around(t.at, 10)), with: .color(t.next ? Color.fg : Color.muted), lineWidth: t.next ? 2 : 1)
                     }
-                }
-                if model.guide == nil {
-                    ForEach(Array(model.surveyed.enumerated()), id: \.offset) { _, s in
-                        let x = remainder(s.yaw - w.start, 2 * .pi) * 180 / .pi, y = s.pitch * 180 / .pi
-                        if x > w.minX, x < w.maxX, y > w.minY, y < w.maxY {
-                            Circle().fill(Color.muted).frame(width: 4, height: 4).position(at(x, y))
-                        }
+                    for p in drawn.surveyed { context.fill(Path(ellipseIn: around(p, 4)), with: .color(Color.muted)) }
+                    if let view = drawn.view {
+                        var turned = context
+                        turned.translateBy(x: view.at.x, y: view.at.y)
+                        turned.rotate(by: .radians(view.roll))
+                        turned.stroke(Path(frame), with: .color(Color.fg), lineWidth: 1.5)
                     }
-                }
-                if let now = model.looking {
-                    let p = place(now, start: w.start)
-                    Rectangle().stroke(Color.fg, lineWidth: 1.5)
-                        .frame(width: rowsDeg * scale, height: columnsDeg * scale)
-                        .rotationEffect(.radians(PanoramaGuide.roll(now)))
-                        .position(at(p.0, p.1))
                 }
             }
         }

@@ -67,6 +67,21 @@ public struct MotionTrack: Sendable {
         return a.rotation.towards(b.rotation, (time - a.time) / max(b.time - a.time, 1e-9))
     }
 
+    /// The moment to draw over the camera's preview for, at `now` (the host clock): the middle of the exposure of the
+    /// newest frame the camera handed over (`frame`: when its exposure began and how long it lasted), since the preview
+    /// shows that frame about then. What is drawn for the motion's newest reading instead runs ahead of the picture as
+    /// the phone turns, by the camera's delay, and falls back when it stops. With no frame, or one older than a quarter
+    /// of a second (the camera busy or stopped while the preview goes on), `usual` seconds before `now`. `later` moves
+    /// the moment (seconds; set on a phone by eye, if the points lead or trail the picture).
+    public static func shownMoment(now: Double, frame: (time: Double, exposureSeconds: Double)?, later: Double = 0,
+                                   usual: Double = 0.07) -> Double {
+        if let frame {
+            let middle = frame.time + max(0, frame.exposureSeconds) / 2
+            if middle <= now, now - middle < 0.25 { return middle + later }
+        }
+        return now - usual + later
+    }
+
     /// The fastest the phone turned from `start` to `end` (radians a second), by its gyroscope; nil with no sample
     /// within a twentieth of a second of the span.
     public func speed(from start: Double, to end: Double) -> Double? {

@@ -46,6 +46,30 @@ private func phone(yaw: Double, pitch: Double = 0) -> Rotation {
     #expect(live.samples.count == 50 && live.rotation(at: 100.2) == nil && live.rotation(at: 101.9) != nil)
 }
 
+@Test func whatIsDrawnOverThePreviewIsForTheFrameItShows() throws {
+    // A phone turning left at 30° a second; the camera hands over a frame a thirtieth of a second, each 60 ms after
+    // its exposure began (1/100 s).
+    var track = MotionTrack()
+    for i in 0...100 {
+        let t = 100 + Double(i) / 100
+        track.add(MotionTrack.Sample(time: t, rotation: Rotation.camera(yaw: 30 * deg * (t - 100), pitch: 0), speed: 30 * deg))
+    }
+    let now = 100.9
+    let frame = (time: 100.84, exposureSeconds: 0.01)
+    let moment = MotionTrack.shownMoment(now: now, frame: frame)
+    #expect(abs(moment - 100.845) < 1e-9)
+    // Drawn for the newest reading, a point would stand 1.65° ahead of the picture: 10 points of a screen 390 wide
+    // showing 65°.
+    let shown = try #require(track.rotation(at: moment)), newest = try #require(track.rotation(at: now))
+    #expect(abs((newest * shown.transposed).angle - 1.65 * deg) < 1e-6)
+    // Set by eye, later or sooner.
+    #expect(abs(MotionTrack.shownMoment(now: now, frame: frame, later: -0.01) - 100.835) < 1e-9)
+    // No frame, a frame from long ago (the camera busy) or one whose time is not on this clock: the usual delay.
+    #expect(abs(MotionTrack.shownMoment(now: now, frame: nil) - 100.83) < 1e-9)
+    #expect(abs(MotionTrack.shownMoment(now: now, frame: (time: 100.5, exposureSeconds: 0.01)) - 100.83) < 1e-9)
+    #expect(abs(MotionTrack.shownMoment(now: now, frame: (time: 250, exposureSeconds: 0.01), usual: 0.05) - 100.85) < 1e-9)
+}
+
 @Test func theSpheresPointsCoverItAndAreSpacedByTheLens() {
     // The main lens upright (50° across, 65° up) and on its side, and a long lens: every direction of the sphere is
     // inside a frame, and farther from a frame's edge than a twentieth of it almost everywhere.

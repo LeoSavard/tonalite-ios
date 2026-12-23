@@ -36,6 +36,13 @@ after it; what has been checked and what has not, "Checked, and not": **none of 
   things are (the LiDAR's depth) and how far the phone itself moves as it turns, for the parallax between frames.
   That survey is designed for (a survey sample's `near` and `far`, the plan's `pivot`, "The survey") and not built:
   the exposure and the focus, which the survey is for, have to come from the camera that takes the frames.
+  ARKit's preview between directions, paused for each direction's frames and run again after (the owner's question,
+  2026-12-23), is possible: an Apple engineer calls pausing, taking with the app's own session and resuming a valid
+  approach ([forum thread 860558](https://developer.apple.com/forums/thread/860558)). The developer asking there
+  measured about a second to hand the camera over and one to 2.3 s for ARKit to find its place again (an iPhone 13
+  Pro Max), which in low light it sometimes never did; `.quality` photos are refused while ARKit runs. Not built:
+  it would cost that wait at every direction, and what it would give, points that stay on the picture, comes from
+  drawing them for the frame the picture shows ("Taking one").
 - **Core Motion** gives the phone's attitude a hundred times a second, the gyroscope's bias taken out, on the same
   clock as the frames' times. It is what places the sphere's points over the picture and what says where each frame
   looked. It measures no position: the phone's own move is left to the merge.
@@ -125,6 +132,19 @@ The package is everything either side needs: a server that receives it can merge
 - **The map** under the picture: each direction's thumbnail where it looked (yaw across, growing to the left as the
   phone turns left; pitch up), turned as it was held, the camera's view now as a frame, the points beside the frames
   as rings, the next one lit. It shows three frames' width at least, the whole way round at most.
+- **How they are drawn.** The points are one drawing (a `Canvas`), made again at each refresh of the screen while
+  the motion is read; the map another, fifteen times a second. Each asks where the camera looked in the frame the
+  picture shows (`PanoramaModel.shown`): the motion kept, at the middle of the exposure of the newest frame the
+  camera handed over (`StillCamera.newest`, `MotionTrack.shownMoment`; the motion and the frames are on one clock),
+  or 70 ms before now when no frame came in the last quarter of a second. The preview is taken to show a frame
+  about when the camera hands it over: that is not measured, and `-photo.panorama.pointsLater <seconds>` given at
+  launch moves the moment, to settle by eye whether the points lead or trail the picture. Nothing else on the
+  screen follows the motion: every third sample the model says which point is next and whether Auto has a
+  direction due, and the screen is laid out again only when one of those changes.
+  Until 2026-12-23 the points were views, laid out with the whole camera screen and the map at every third motion
+  sample (33 times a second, in step with neither the screen nor the picture's 30 frames), from the motion's newest
+  reading, which is ahead of the picture by the camera's delay: they ran ahead of the picture as the phone turned
+  and fell back as it stopped, and the owner found the guide much less smooth than the map alone had been.
 - **Done** ends the panorama: the exposure is the camera's own again, the last directions finish being written,
   and the panorama is the last shot; **Merge the panorama** under the picture merges it, and the thumbnail then opens
   the merge in the editor.
@@ -526,6 +546,15 @@ first build may well stop on them. No frame of a real sensor has gone through th
 the noise measured from a real burst, the motion's and the frames' clocks agreeing to a few milliseconds, the
 rolling shutter over a frame's rows, how far the lens's focus moves its focal length and the time a direction takes
 to merge on the phone are all still to be measured there.
+
+The guide's drawing of 2026-12-23 ("Taking one", "How they are drawn"): the moment it draws for is tested on Linux
+(`whatIsDrawnOverThePreviewIsForTheFrameItShows`); the screen's code builds on the Mac under Swift 6 with no error,
+and the crawl's camera part (`CameraCrawl`: the camera step and the panorama step, three frames taken, merged and
+opened) passes in the simulator, where the drawing stands still between frames (the Mac session's report,
+2026-12-23). Whether the points now stay on the picture as the phone turns has not been seen on a phone, and the
+moment drawn for (`-photo.panorama.pointsLater`) is not set there. What was wrong before was read from the code,
+not measured. Each direction's merge still runs on every core while the phone moves on, which may be felt in the
+guide; not measured either.
 
 ### On real captures (2026-12-22)
 

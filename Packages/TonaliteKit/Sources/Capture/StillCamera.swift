@@ -84,6 +84,8 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     private var ownExposure: (seconds: Double, iso: Float, offset: Float)?
     /// The longest frame time before a hand's exposure lengthened it.
     private var ownLongestFrame: CMTime?
+    /// The newest frame a camera handed over: when its exposure began (the host clock) and how long it lasted.
+    private var newestFrame: (time: Double, exposureSeconds: Double)?
 
     /// The cameras shot each alone after the main one, where the phone runs no two 'btp2' cameras together.
     private var lensesAfter: [CaptureCamera] = []
@@ -100,6 +102,11 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         self.options = options
         self.say = say
     }
+
+    /// The newest frame the camera handed over, whether a shot wanted it or not: when its exposure began (the host
+    /// clock, the motion's too) and how long it lasted. The preview shows the same frames, so what is drawn over it
+    /// for this frame's moment moves with the picture (the panorama's points: `MotionTrack.shownMoment`).
+    public var newest: (time: Double, exposureSeconds: Double)? { lock.withLock { newestFrame } }
 
     private func err(_ s: String) -> NSError { NSError(domain: "Tonalite.StillCamera", code: 1, userInfo: [NSLocalizedDescriptionKey: s]) }
 
@@ -510,7 +517,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     }
 
     public func close() {
-        lock.withLock { running = false; pending = nil }
+        lock.withLock { running = false; pending = nil; newestFrame = nil }
         session.stopRunning()
         for out in videoOutputs { out.setSampleBufferDelegate(nil, queue: nil) }
         depthOut.setDelegate(nil, callbackQueue: nil)
@@ -1422,6 +1429,11 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
 
     public func captureOutput(_ output: AVCaptureOutput, didOutput sb: CMSampleBuffer, from connection: AVCaptureConnection) {
         guard var camera = outputs[ObjectIdentifier(output)] else { return }
+        let began = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sb))
+        if began.isFinite {
+            let exposure = (triple ?? devices[camera]).map { CMTimeGetSeconds($0.exposureDuration) } ?? 0
+            lock.withLock { newestFrame = (began, exposure.isFinite ? exposure : 0) }
+        }
         if let run = lock.withLock({ stacking }) {
             run.take(sb, camera: self)
             return
