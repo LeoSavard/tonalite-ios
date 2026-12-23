@@ -28,8 +28,18 @@ final class VideoModel {
     /// The clip, overlay or sound chosen on the timeline: its brackets trim it, the tools act on it. Choosing one lets
     /// a box's choice go.
     var selection: Selection? {
-        didSet { if selection != nil, !chosen.isEmpty { chosen = [] } }
+        didSet {
+            if selection != nil, !chosen.isEmpty { chosen = [] }
+            // Sync audio waiting for its other half takes the piece chosen (SyncAudio.swift).
+            if syncFrom != nil, selection != oldValue { picked(selection) }
+        }
     }
+    /// Sync audio (SyncAudio.swift): the checks are running; the piece chosen when Sync was pressed with only it
+    /// chosen (its id, and whether it is the sound), waiting for its other half; and what the last Sync found, shown
+    /// until its sheet is closed.
+    var syncing = false
+    var syncFrom: (id: String, sound: Bool)?
+    var synced: [SyncLine]?
     /// Those a box drawn on the timeline took in (the owner, 2026-12-16: "hold a blank space and drag … selects all
     /// the clips in a lane that it covers"): removed together, and moved together when one of them is held.
     var chosen: Set<Selection> = []
@@ -179,6 +189,7 @@ final class VideoModel {
     /// remove clips nobody chose, and stops the app where a place is past its list's end (the stress test's reading,
     /// 2026-12-17; Regress.testTheBoxAfterRedo).
     private func chooseNothing() {
+        syncFrom = nil
         selection = nil
         chosen = []
     }
@@ -1188,6 +1199,10 @@ struct VideoEditorView: View {
                 .accessibilityHint("What isn’t on your server yet, and how it gets there")
                 .accessibilityIdentifier("video.sync")
             }
+            if let line = model.syncLine {
+                Text(line).font(.footnote).foregroundStyle(Color.fg2).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityIdentifier("video.syncAudioLine")
+            }
             tools
             if let t = model.transformed {
                 TransformRow(model: model, target: t)
@@ -1265,6 +1280,9 @@ struct VideoEditorView: View {
         } message: { Text(model.problem ?? "") }
         .sheet(isPresented: $settings) {
             TimelineSettingsView(model: model)
+        }
+        .sheet(isPresented: Binding(get: { model.synced != nil }, set: { if !$0 { model.synced = nil } })) {
+            SyncSheet(model: model).presentationDetents([.medium, .large])
         }
         .sheet(isPresented: $showingVersions) {
             TimelineHistorySheet(model: model)
@@ -1462,6 +1480,14 @@ struct VideoEditorView: View {
                                ? "Under its picture again; its sound apart goes"
                                : "It goes under the storyline, to trim and move on its own")
             .accessibilityIdentifier("video.separate")
+            Button { model.sync() } label: {
+                Image(systemName: "waveform.badge.magnifyingglass").frame(width: Metrics.control, height: Metrics.control)
+            }
+            .buttonStyle(ControlButtonStyle(pressed: model.syncing || model.syncFrom != nil))
+            .disabled(!model.canSync)
+            .accessibilityLabel(model.syncLabel)
+            .accessibilityHint("Matches a clip and a sound recorded at the same time, and lays the sound under the clip")
+            .accessibilityIdentifier("video.syncAudio")
             Button(role: .destructive) { model.removeSelected() } label: {
                 Image(systemName: "trash").frame(width: Metrics.control, height: Metrics.control)
             }

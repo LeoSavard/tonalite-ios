@@ -1,0 +1,119 @@
+// SPDX-License-Identifier: Apache-2.0
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+// Sync audio on the timeline (tonality-editor web/src/lib/modules/video/cut/model.ts: `syncPair`, `syncSound`; its
+// docs/VIDEO.md, "Sync audio"): a sound laid under the clip it was recorded with, where the checks (SoundMatch.swift,
+// or the server's `POST /api/video/sync`) found the two were recorded together. Plain Swift, tested on Linux
+// (SyncSoundTests, the web's scripts/cut.test.mjs).
+
+import Foundation
+
+extension Project.Sound {
+    /// What Sync audio found for a sound (the web's `Synced`, storyline.ts): the piece it was laid under (`to`, its
+    /// id); where in the sound's clip that piece's clip's first moment is heard (`offsetS`) and
+    /// the sound's clock against the clip's (`rate`, left out at 1); how it was found and how sure.
+    public struct Synced: Codable, Equatable, Sendable {
+        public var to: String?
+        public var offsetS: Double
+        public var rate: Double?
+        public var method: SoundMatch.Method
+        public var verdict: SoundMatch.Verdict
+
+        public init(to: String?, offsetS: Double, rate: Double? = nil, method: SoundMatch.Method,
+                    verdict: SoundMatch.Verdict) {
+            (self.to, self.offsetS, self.rate, self.method, self.verdict) = (to, offsetS, rate, method, verdict)
+        }
+
+        enum CodingKeys: String, CodingKey {
+            case to, offsetS = "offset_s", rate, method, verdict
+        }
+    }
+}
+
+extension Project {
+    /// A piece of the timeline, by its index in its list: what Sync audio is given (the app's `Selection`).
+    public enum Piece: Hashable, Sendable {
+        case item(Int)
+        case sound(Int)
+        case overlay(Int)
+    }
+
+    /// A drift that moves the sound less than this over the piece, in seconds, isn't played out: the sound keeps its
+    /// own pace and is laid right at the piece's middle. Over it, the sound plays at the pace that keeps it under the
+    /// picture to the end. Half a frame at 24 a second (the web's `DRIFT_PLAYED`).
+    public static let driftPlayed = 0.02
+
+    /// Whether `piece` has a picture and a clip of its own: a storyline clip, or a video on a lane.
+    public func isClip(_ piece: Piece) -> Bool {
+        switch piece {
+        case .item(let i): return items.indices.contains(i) && items[i].kind == .video
+        case .overlay(let k): return overlays.indices.contains(k) && overlays[k].kind == .video
+        case .sound: return false
+        }
+    }
+
+    /// What Sync audio works on among what is chosen: the clips and the one sound to lay under them. Nil unless
+    /// there is exactly one sound and at least one clip, and nothing else.
+    public func syncPair(_ chosen: [Piece]) -> (videos: [Piece], sound: Int)? {
+        var sounds = [Int]()
+        var videos = [Piece]()
+        for p in chosen {
+            if case .sound(let j) = p, self.sounds.indices.contains(j) { sounds.append(j) } else if isClip(p) { videos.append(p) }
+        }
+        guard sounds.count == 1, !videos.isEmpty, sounds.count + videos.count == chosen.count else { return nil }
+        return (videos, sounds[0])
+    }
+
+    /// Sound `sound` laid under the clip `video` where the two were recorded together: `offsetS` is where in the
+    /// sound's clip the piece's clip begins, `rate` the sound's clock against it. The sound is cut to what the piece
+    /// shows (to what the recording has of it, where it begins later or ends sooner; `soundSeconds` its clip's
+    /// length), starts where that is seen, plays at the piece's speed (and at the drift's, where that matters:
+    /// `driftPlayed`), keeps its level, and says what it was synced to (`Sound.synced`). The piece's own sound is
+    /// muted, kept under it. A sound already synced to another piece that is still there stays as it is, and a new
+    /// one is laid for this piece: one recording chosen once serves every clip of a shoot. Nil where the recording
+    /// has nothing of what the piece shows, or `video` isn't a clip. The sound's index.
+    @discardableResult
+    public mutating func syncSound(_ video: Piece, sound index: Int, offsetS: Double, rate found: Double = 1,
+                                   method: SoundMatch.Method, verdict: SoundMatch.Verdict,
+                                   soundSeconds: Double = .infinity) -> Int? {
+        guard sounds.indices.contains(index), isClip(video) else { return nil }
+        let was = sounds[index]
+        let (id, pin, pout, speed, start): (String, Double, Double, Double, Double)
+        switch video {
+        case .item(let i): (id, pin, pout, speed, start) = (items[i].id, items[i].inS, items[i].outS, items[i].speed, starts[i])
+        case .overlay(let k):
+            let o = overlays[k]
+            (id, pin, pout, speed, start) = (o.id, o.inS, o.outS, o.speed, o.atS)
+        case .sound: return nil
+        }
+        let drift = found - 1
+        // The drift played out, or the sound laid right at the piece's middle.
+        let played = abs(drift) * (pout - pin) > Project.driftPlayed
+        let rate = played ? 1 + drift : 1
+        let offset = played ? offsetS : offsetS + drift * (pin + pout) / 2
+        let (from, to) = (offset + rate * pin, offset + rate * pout)
+        let (lo, hi) = (max(from, 0), min(to, soundSeconds))
+        guard hi - lo >= frame * speed else { return nil }
+        var s = was
+        (s.inS, s.outS, s.atS) = (lo, hi, start + (lo - from) / (rate * speed))
+        s.speed = Project.speeds.clamp(speed * rate)
+        Project.keepFades(&s.fadeIn, &s.fadeOut, within: s.duration)
+        s.synced = Sound.Synced(to: id, offsetS: offsetS, rate: found == 1 ? nil : found, method: method, verdict: verdict)
+        // Synced to another piece that is still there: that one keeps its sound, this one gets its own.
+        var at = index
+        if let other = was.synced?.to, other != id, items.contains(where: { $0.id == other }) || overlays.contains(where: { $0.id == other }) {
+            s.id = Project.newID()
+            s.owner = nil
+            sounds.append(s)
+            at = sounds.count - 1
+        } else {
+            sounds[index] = s
+        }
+        // The piece's own sound stays under it, muted.
+        switch video {
+        case .item(let i): if !items[i].soundApart { items[i].muted = true }
+        case .overlay(let k): if !overlays[k].soundApart { overlays[k].muted = true }
+        case .sound: break
+        }
+        return at
+    }
+}

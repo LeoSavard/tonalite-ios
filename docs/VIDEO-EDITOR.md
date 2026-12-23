@@ -351,6 +351,39 @@ timeline, on the viewer and in the export alike (`Encoding.sdrAsOnSDR`, saved as
 - **History**: "Clip 2 at 2×", "Fades". **Your server**: Export there waits for its capabilities' `video.speed` and
   `video.fades`.
 
+## Sync audio (the owner, 2026-12-23)
+
+The owner: "Selecting a video and an audio and pressing a sync button runs the two files through a series of checks to
+match them", on the web's timeline and here. The server's side is its docs/VIDEO.md, "Sync audio", and
+docs/AUDIO-SYNC.md (the plan, and §9, what is built of it).
+
+- **The method** is the server's, line for line (`Cut/SoundMatch.swift` from its `crates/video/src/sync.rs`): both
+  sounds in mono at 8 kHz; their onsets correlated at every lag; at the best lags, windows correlated with the phase
+  transform; a line through the windows for the clocks' drift; a verdict, *sure*, *likely* or *unsure*. Plain Swift,
+  no Accelerate, so it is tested on Linux, where `SoundMatchTests` makes the server's test sounds again from the
+  numbers in `contract/server/sound-match.json` and must find each where the server did (to half a millisecond; the
+  report's sentences the same).
+- **The checks**, each with its sentence (`SoundMatch.check`): both have sound; the sounds' match; the drift; the
+  timecodes (a film's timecode track, read as a time of day); the files' dates.
+- **On the phone, on the files it plays** (`SyncAudio.swift`): each clip's sound is read by AVFoundation from the
+  file the timeline plays (a server clip's preview among them); nothing is sent. The server has the same checks at
+  `POST /api/device/library/video/sync`, which the phone doesn't call yet.
+- **Choosing the two.** A clip chosen, Sync pressed (the tool lights, a line says "now choose the sound recorded
+  with this clip"), then the sound tapped; or the sound first, then its clip. A box that takes in one sound and one
+  or more clips, then Sync, does all of them.
+- **What a match does** (`Project.syncSound`, the web's `syncSound`, the same tests): the sound is cut to what the
+  clip shows and laid under it, at the clip's speed; the clip's own sound is muted, kept under it; the sound says
+  what it was synced to (`sync` in the timeline's JSON: `to`, `offset_s`, `rate`, `method`, `verdict`). A
+  sound already synced to another clip stays, and a new one is laid: one recording serves every clip. A drift of
+  more than 20 ms over the clip is played out through the sound's speed; a smaller one is split about its middle.
+- **The sheet** after it: each clip, its verdict, every check's sentence; an unsure match is laid only by "Use it".
+  Undo takes back all one press laid.
+- **Not built:** a recorder's own file (a WAV) has no way into the phone's clips or the server's library yet, so
+  today the "sound" is another film's, separated; the thresholds are from synthetic sounds, not real recordings.
+- **Not run on a device.** `SyncAudio.swift` and the changes to `VideoEditor.swift` were written on a Linux machine
+  with no Xcode: they have not been compiled. The reading of a film's sound, its timecode and its date, the tool and
+  the sheet are to be tried on the Mac first. Cut's part (the method, the rule) is tested.
+
 ## Titles (the owner, 2026-12-16)
 
 "Ready-made styles first, then plain text too. Make the pre-made styles as objects that can be moved on the canvas."

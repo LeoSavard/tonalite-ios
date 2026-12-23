@@ -56,6 +56,9 @@ private func everything() -> Project {
     let picture = p.addOverlay(.picture, key: String(repeating: "e", count: 40), outS: 3, at: 1, lane: -1)
     p.overlays[picture].lane = -1
     p.addTitle(.lowerThird, at: 0.5, lane: 1)
+    // A sound laid by Sync audio under the first clip (P-46): what was found is kept with it (`sync`).
+    p.sounds.append(Project.Sound(key: "Videos/IMG_2.mov", inS: 0, outS: 4, atS: 9))
+    p.syncSound(.item(0), sound: p.sounds.count - 1, offsetS: 1.25, rate: 1.00004, method: .waveform, verdict: .sure, soundSeconds: 30)
     p.encoding.fill = true
     for i in p.sounds.indices { p.sounds[i].id = "sound-\(i + 1)" }
     for i in p.overlays.indices { p.overlays[i].id = "overlay-\(i + 1)" }

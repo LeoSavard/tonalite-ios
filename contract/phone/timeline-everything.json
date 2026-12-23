@@ -9,6 +9,21 @@
       "muted" : true,
       "out_s" : 4,
       "owner" : "item-2"
+    },
+    {
+      "at_s" : 0,
+      "id" : "sound-2",
+      "in_s" : 1.2502000000000002,
+      "key" : "cccccccccccccccccccccccccccccccccccccccc",
+      "out_s" : 11.2502,
+      "speed" : 2,
+      "sync" : {
+        "method" : "waveform",
+        "offset_s" : 1.25,
+        "rate" : 1.00004,
+        "to" : "item-1",
+        "verdict" : "sure"
+      }
     }
   ],
   "audio_codec" : "aac",
@@ -123,6 +138,7 @@
       "id" : "item-1",
       "in_s" : 0,
       "key" : "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "muted" : true,
       "out_s" : 10,
       "speed" : 2,
       "transform" : {

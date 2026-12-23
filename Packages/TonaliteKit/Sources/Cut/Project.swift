@@ -182,6 +182,8 @@ public struct Project: Codable, Equatable, Sendable {
         /// own from then on.
         public var gainDB = 0.0
         public var muted = false
+        /// What Sync audio found for it and keeps with it (`Project.syncSound`, SyncSound.swift), saved as `sync`.
+        public var synced: Synced?
 
         public init(key: String, inS: Double, outS: Double, atS: Double) {
             (self.key, self.inS, self.outS, self.atS) = (key, inS, outS, atS)
@@ -192,7 +194,7 @@ public struct Project: Codable, Equatable, Sendable {
 
         enum CodingKeys: String, CodingKey {
             case id, key, inS = "in_s", outS = "out_s", atS = "at_s", from, speed, fadeIn = "fade_in", fadeOut = "fade_out"
-            case owner, gainDB = "gain_db", muted
+            case owner, gainDB = "gain_db", muted, synced = "sync"
         }
 
         public init(from decoder: Decoder) throws {
@@ -202,6 +204,7 @@ public struct Project: Codable, Equatable, Sendable {
             inS = try c.decode(Double.self, forKey: .inS)
             outS = try c.decode(Double.self, forKey: .outS)
             atS = try c.decode(Double.self, forKey: .atS)
+            synced = try? c.decodeIfPresent(Synced.self, forKey: .synced)
             from = try? c.decodeIfPresent(Source.self, forKey: .from)
             speed = Project.speeds.clamp((try? c.decodeIfPresent(Double.self, forKey: .speed)) ?? 1)
             fadeIn = max(0, (try? c.decodeIfPresent(Double.self, forKey: .fadeIn)) ?? 0)
@@ -225,12 +228,13 @@ public struct Project: Codable, Equatable, Sendable {
             try c.encodeIfPresent(owner, forKey: .owner)
             if gainDB != 0 { try c.encode(gainDB, forKey: .gainDB) }
             if muted { try c.encode(true, forKey: .muted) }
+            try c.encodeIfPresent(synced, forKey: .synced)
         }
 
         public static func == (a: Sound, b: Sound) -> Bool {
             a.id == b.id && a.key == b.key && a.inS == b.inS && a.outS == b.outS && a.atS == b.atS && a.from == b.from
                 && a.speed == b.speed && a.fadeIn == b.fadeIn && a.fadeOut == b.fadeOut && a.owner == b.owner
-                && a.gainDB == b.gainDB && a.muted == b.muted
+                && a.gainDB == b.gainDB && a.muted == b.muted && a.synced == b.synced
         }
     }
 
