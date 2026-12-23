@@ -457,7 +457,8 @@ final class ServerPhotoCrawl: XCTestCase {
 
     /// An edit made elsewhere (in the browser, say) while the NEF is open with nothing unsaved here: the server's
     /// `edit` event brings it to the screen (the edit read again, EditorModel's `hearServerEdit`), the view kept,
-    /// and nothing is saved from the phone on hearing it.
+    /// and nothing is saved from the phone on hearing it. It is one undo step, as a version opened is (the owner,
+    /// 2026-12-23): Undo brings back what was shown before.
     @MainActor
     func testAnEditMadeElsewhereComesToTheOpenPhoto() async throws {
         let server = StandInServer()
@@ -481,6 +482,14 @@ final class ServerPhotoCrawl: XCTestCase {
         try await Task.sleep(for: .seconds(6))
         XCTAssertEqual(server.headID(key), head, "the phone saved on hearing the event")
         XCTAssertEqual(server.mergedSaves, 0)
+        // The refresh is one undo step: Undo is on, and one Undo shows the edit as it was before the event.
+        let undo = app.buttons["Undo"].firstMatch
+        XCTAssertTrue(undo.waitForExistence(timeout: 5), "no Undo")
+        XCTAssertTrue(undo.isEnabled, "Undo is off after an edit made elsewhere came to the open photo")
+        undo.tap()
+        try await until(10, { (exposure.value as? String) == before })
+        XCTAssertEqual(exposure.value as? String, before, "one Undo didn't bring the Exposure slider back to the value before the edit made elsewhere")
+        shot("An edit made elsewhere, undone")
     }
 
     /// The same, while the phone has a change unsaved: the event changes nothing on screen (the editor is only marked
