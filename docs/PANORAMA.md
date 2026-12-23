@@ -683,7 +683,7 @@ here yet) it decides by the same method. The picture is filed as a photo of the 
 |---|---|---|
 | As this phone merges it (`phone`) | the first merge | the least: a few gigabytes |
 | The same picture, larger (`larger`) | the same decisions (rotations, lens, seams, tones) drawn from the frames at their own size. This phone writes 150 million pixels at most (`maxPixels`) and draws smaller when the frames hold more; the server draws up to its editor's limit, 16,384 pixels on the long side. Offered only where this phone merged the package and the picture can be larger | about as much as the first |
-| Your server's own merge (`server`) | the frames matched again by the server's own solve (its `pano`), blended across the seams in bands, cut to a rectangle: another picture, not this one made finer | two to four times the memory and the time |
+| Your server's own merge (`server`) | the frames matched again by the server's own solve (its `pano`), its seams cut around what moved and blended across in bands, cut to a rectangle: another picture, not this one made finer | two to four times the memory and the time |
 
 Before a way is asked for, its line says what it would be (the size, how many times this phone's) and the memory it
 takes, with what the server has free for its own merge; where that may not be enough, a caution, and the server
@@ -704,12 +704,15 @@ Measured on the server (tonality-editor `panorama-agree`, an NVIDIA card, 2026-1
 editor reads a picture longer than 16,384 pixels averaged down by a whole factor, so a larger file would be shown
 smaller than this one. Lifting it is the editor drawing in tiles, on the server's side (its docs/HANDOFF.md).
 
-**The server's own merge is not this one made better.** Its seams follow the nearest frame and are blended across;
-this merge cuts around what moved ("Seams"). On the 17-frame capture, where something moved between frames, the
-server's own left a piece of it apart and this merge kept it whole. What its blend across the seams gains where
-nothing moves has not been judged by eye. Which to keep is the owner's call, picture by picture, and each is there
-to compare: the reason they are a choice and not a replacement. Whether the server's own merge should cut around
-movement too is the owner's to say (docs/PEER.md, P-47).
+**The server's own merge is another picture, not this one made finer.** Its frames are matched and placed again
+(other framing, by a few pixels to a few tens), it is cut to a rectangle, and its seams are hidden by a blend across
+them in every band where this merge's are softened over a cell. On the 17-frame capture, where something moved
+between frames, it first left a piece of it apart where this merge kept it whole: its seams then went by the
+nearest frame. Since the same day they are cut around what moved by this merge's own cut ("Seams"; the server's
+`Tonalité pano 2`, its S-46), and the piece is gone. Where the camera moved between frames it still has neither
+this merge's place for where the camera stood nor its warps, so something near can step against something far at
+a seam. Which to keep is the owner's call by eye, picture by picture, and each is there to compare: the reason they
+are a choice and not a replacement.
 
 **Checked, and not (2026-12-23).** On Linux: `PanoramasTests` reads the server's own examples
 (`contract/server/panorama.json`, `panorama-ways.json`, `capabilities-panoramas.json`, `push-plan-panorama.json`),
