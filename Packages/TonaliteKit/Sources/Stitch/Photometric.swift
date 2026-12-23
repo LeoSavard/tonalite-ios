@@ -37,7 +37,7 @@ public struct Photometric: Sendable {
             Self.toneNodes(view, x, y) { n, w in t += w * tone[i][n] }
             log += Double(t)
         }
-        return Float(exp(log))
+        return Float(Steady.exp(log))
     }
 
     /// One frame's correction with its lens looked up once: what a loop over a merge's pixels divides by. `factor`
@@ -69,7 +69,7 @@ public struct Photometric: Sendable {
                 let lower = tones[i + g] + (tones[i + g + 1] - tones[i + g]) * fu
                 log += Double(upper + (lower - upper) * fv)
             }
-            return Float(exp(log))
+            return Float(Steady.exp(log))
         }
     }
 
@@ -123,7 +123,7 @@ public struct Photometric: Sendable {
                               let vb = lb.sample((q.0 + 0.5) / lb.scale - 0.5, (q.1 + 0.5) / lb.scale - 0.5) else { continue }
                         let va = la.values[y * la.width + x]
                         guard va > 0.01, vb > 0.01, va < 0.8, vb < 0.8 else { continue }
-                        let d = Foundation.log(va / factor(i, a, x: px, y: py)) - Foundation.log(vb / factor(j, b, x: q.0, y: q.1))
+                        let d = Steady.log(va / factor(i, a, x: px, y: py)) - Steady.log(vb / factor(j, b, x: q.0, y: q.1))
                         // A difference this large is something that moved, not a tone.
                         guard abs(d) < 0.5 else { continue }
                         var coef: [(Int, Float)] = []
@@ -253,7 +253,7 @@ public struct Photometric: Sendable {
                             coef.append((nGains + 2 * lj, -rb)); coef.append((nGains + 2 * lj + 1, -rb * rb))
                             reachOf[b.lens] = max(reachOf[b.lens] ?? 0, rb)
                         }
-                        rows.append((coef, log(Double(va)) - log(Double(vb))))
+                        rows.append((coef, Steady.log(Double(va)) - Steady.log(Double(vb))))
                     }
                 }
             }

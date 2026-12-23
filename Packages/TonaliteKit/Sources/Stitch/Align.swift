@@ -349,7 +349,7 @@ public enum Align {
                 report.score[i] = best.1
             } else {
                 // Nowhere: beside the one before, to the right, as a panorama is usually taken.
-                let across = 2 * atan(Double(frames[i - 1].picture.width) / 2 / frames[i - 1].camera.focal)
+                let across = 2 * Steady.atan(Double(frames[i - 1].picture.width) / 2 / frames[i - 1].camera.focal)
                 frames[i].rotation = turn((0, -across * 2 / 3, 0)) * frames[i - 1].rotation
                 report.score[i] = best?.1 ?? -2
                 report.kept[i] = true
@@ -371,7 +371,7 @@ public enum Align {
         let la = level(anchor, angle: seen)
         let all = samples(anchor, level: la, step: 4)
         guard all.count >= 30 else { return [] }
-        func half(_ f: Frame, _ size: Int) -> Double { atan(Double(size) / 2 / f.camera.focal) }
+        func half(_ f: Frame, _ size: Int) -> Double { Steady.atan(Double(size) / 2 / f.camera.focal) }
         let reachX = (half(child, child.picture.width) + half(anchor, anchor.picture.width)) * 0.9
         let reachY = (half(child, child.picture.height) + half(anchor, anchor.picture.height)) * 0.9
         let step = 2 * seen

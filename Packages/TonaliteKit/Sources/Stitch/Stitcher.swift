@@ -23,10 +23,10 @@ public enum Projection: String, Sendable, Codable {
     func direction(_ u: Double, _ v: Double) -> (Double, Double, Double)? {
         switch self {
         case .flat: return (u, v, 1)
-        case .cylinder: return (sin(u), v, cos(u))
+        case .cylinder: return (Steady.sin(u), v, Steady.cos(u))
         case .sphere:
             guard abs(v) <= .pi / 2 else { return nil }
-            return (cos(v) * sin(u), sin(v), cos(v) * cos(u))
+            return (Steady.cos(v) * Steady.sin(u), Steady.sin(v), Steady.cos(v) * Steady.cos(u))
         }
     }
 
@@ -40,10 +40,10 @@ public enum Projection: String, Sendable, Codable {
         case .cylinder:
             let r = (d.0 * d.0 + d.2 * d.2).squareRoot()
             guard r > 1e-6 else { return nil }
-            return (atan2(d.0, d.2), d.1 / r)
+            return (Steady.atan2(d.0, d.2), d.1 / r)
         case .sphere:
             let n = (d.0 * d.0 + d.1 * d.1 + d.2 * d.2).squareRoot()
-            return (atan2(d.0, d.2), asin(max(-1, min(1, d.1 / n))))
+            return (Steady.atan2(d.0, d.2), Steady.asin(max(-1, min(1, d.1 / n))))
         }
     }
 }
@@ -133,7 +133,7 @@ public enum Stitcher {
         }
         let headroom = decided ?? brightest * 1.02
         let writer = try LinearDNGWriter(url: url, width: plan.width, height: plan.height,
-                                         baselineExposure: baselineExposure + log2(headroom), orientation: plan.orientation,
+                                         baselineExposure: baselineExposure + Steady.log2(headroom), orientation: plan.orientation,
                                          make: make, model: model, dateTime: dateTime, notes: notes)
         // Each frame's rows of the result, from its outline.
         let spans: [(Int, Int)] = frames.map { v in
@@ -234,7 +234,7 @@ public enum Stitcher {
         }
         try writer.finish()
         var result = Result(width: plan.width, height: plan.height, projection: plan.projection,
-                            baselineExposure: baselineExposure + log2(headroom),
+                            baselineExposure: baselineExposure + Steady.log2(headroom),
                             empty: Double(emptyCount) / Double(plan.width * plan.height))
         result.headroom = headroom
         return result

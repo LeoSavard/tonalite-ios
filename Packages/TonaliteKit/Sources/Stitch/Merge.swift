@@ -268,7 +268,7 @@ public enum Merge {
             let first = reference ?? dng.baselineExposure
             reference = first
             let camera = f.camera ?? Intrinsics(fieldOfView: 70, width: dng.width, height: dng.height)
-            let picture = Picture.develop(dng, scale: pow(2, dng.baselineExposure - first), mapped: mapped, ingest: ingest)
+            let picture = Picture.develop(dng, scale: Steady.exp2(dng.baselineExposure - first), mapped: mapped, ingest: ingest)
             frames.append(Frame(name: f.file, lens: pano.lens, picture: picture, rotation: f.rotation, camera: camera))
         }
         var notes = ["panorama of \(pano.frames.count) frames, \(pano.lens)" + (pano.exposureHeld ? ", exposure held" : "")]
@@ -354,12 +354,15 @@ public enum Merge {
             if let m = c.fromMain, m.count == 12, let r = Rotation.nearest([m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10]]) {
                 rotation = r
             }
-            let picture = Picture.develop(dng, scale: pow(2, dng.baselineExposure - reference), ingest: ingest)
+            let picture = Picture.develop(dng, scale: Steady.exp2(dng.baselineExposure - reference), ingest: ingest)
             frames.append(Frame(name: c.file, lens: c.name, picture: picture, rotation: rotation, camera: camera))
         }
         // A finer lens counts more where it overlaps.
         let coarsest = frames.map(\.camera.focal).min() ?? 1
-        for i in frames.indices { frames[i].priority = Float(pow(frames[i].camera.focal / coarsest, 2)) }
+        for i in frames.indices {
+            let finer = frames[i].camera.focal / coarsest
+            frames[i].priority = Float(finer * finer)
+        }
         let focal = frames.first { $0.lens == resolution }?.camera.focal ?? frames[main].camera.focal
         let orientation = dngs[main].orientation
         let base = (shot.cameras[main].file as NSString).deletingPathExtension.replacingOccurrences(of: "-main", with: "")
@@ -384,9 +387,9 @@ public enum Merge {
         // The middle: the frames' mean direction, by their forward vectors.
         var f = (0.0, 0.0, 0.0)
         for v in frames { let d = v.forward; f = (f.0 + d.0, f.1 + d.1, f.2 + d.2) }
-        let yaw = atan2(f.1, f.0)
+        let yaw = Steady.atan2(f.1, f.0)
         let n = (f.0 * f.0 + f.1 * f.1 + f.2 * f.2).squareRoot()
-        let pitch = asin(max(-1, min(1, f.2 / max(n, 1e-9))))
+        let pitch = Steady.asin(max(-1, min(1, f.2 / max(n, 1e-9))))
         var flat = Rotation.camera(yaw: yaw, pitch: pitch)
         let level = Rotation.camera(yaw: yaw, pitch: 0)
         // A view steeply down or up has no heading to speak of: at the pole the mean direction's yaw turns with the
@@ -424,14 +427,14 @@ public enum Merge {
         let limit = 55 * Double.pi / 180
         let flatFits = corners.allSatisfy { c in
             let d = flat.apply(c)
-            return d.2 > 0 && abs(atan2(d.0, d.2)) < limit && abs(atan2(d.1, d.2)) < limit
+            return d.2 > 0 && abs(Steady.atan2(d.0, d.2)) < limit && abs(Steady.atan2(d.1, d.2)) < limit
         }
         if flatFits { return (.flat, flat) }
         // Wider: a cylinder around the vertical while every corner is within 60° of level, else a sphere.
         var up = 0.0
         for c in corners {
             let d = level.apply(c)
-            up = max(up, abs(asin(max(-1, min(1, d.1 / max(1e-9, (d.0 * d.0 + d.1 * d.1 + d.2 * d.2).squareRoot()))))))
+            up = max(up, abs(Steady.asin(max(-1, min(1, d.1 / max(1e-9, (d.0 * d.0 + d.1 * d.1 + d.2 * d.2).squareRoot()))))))
         }
         return (up < 60 * .pi / 180 ? .cylinder : .sphere, level)
     }
@@ -469,12 +472,12 @@ public enum Merge {
                                     : String(format: "turned %.2f° (%.2f)", $0.element, report.score[$0.offset]) }.joined(separator: ", ")))
         if let adjusted { lines.append(adjusted.notes) }
         lines.append(String(format: "exposures: gains %@ stops; fall-off %@; %d samples, residual %.3f",
-                            photometric.gains.map { String(format: "%+.2f", $0 / log(2)) }.joined(separator: ", "),
+                            photometric.gains.map { String(format: "%+.2f", $0 / Steady.ln2) }.joined(separator: ", "),
                             photometric.falloff.sorted { $0.key < $1.key }.map { String(format: "%@ %.2f, %.2f", $0.key, $0.value.0, $0.value.1) }.joined(separator: "; "),
                             photometric.samples, photometric.residual))
         if !photometric.tone.isEmpty {
             let most = photometric.tone.flatMap { $0 }.map { abs($0) }.max() ?? 0
-            lines.append(String(format: "tones smoothed, at most %.2f stops", Double(most) / log(2)))
+            lines.append(String(format: "tones smoothed, at most %.2f stops", Double(most) / Steady.ln2))
         }
         if let seams { lines.append(seams.notes) }
         lines.append("method: " + method)
