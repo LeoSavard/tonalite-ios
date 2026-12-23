@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
-// The pipeline as a contract (docs/PEER.md, "The rule", item 5; the server's S-41, answered by P-44). The owner
+// The pipeline as a contract (docs/PEER.md, "The rule", item 5; the server's S-42, answered by P-44). The owner
 // (2026-12-22): "Each new feature or process version change is systematically done for both platforms in parallel",
 // a user getting "the exact same result on both platforms". So the server writes `contract/server/pipeline.json`
 // from its constants (tonality-editor, `crates/worker/src/contract.rs`), copied here by `dev/peer --contract`, and
