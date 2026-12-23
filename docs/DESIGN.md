@@ -141,6 +141,19 @@ cache warm, 0.02 s; from the archive, 0.03 s. So the archive matters when the sy
 (it is the system's, and may be emptied) and saves the back end's share then; the front end remains. Not measured
 on a phone.
 
+**The note on the first open** (the owner, 2026-12-23: "When the kernels compile on the phone, leave a small
+message"). With the archive off on iOS, the editor's RAW decode compiles its kernels on the first RAW opened after an
+install or an update of the app, when iOS's own cache is cold for this build, and that open is slow; every one after is
+fast. So while that photo opens, under "Opening the photo", the editor says in small secondary text: "The first time
+opening a photo is longer. It will be faster every time after." (`editor.firstOpenNote`; VoiceOver reads it). The
+rule is Decode's `FirstOpenNote`: shown for a photo whose decode runs the kernels (a RAW by its content, or a server
+photo developed from its mosaic; not a JPEG or HEIC, nor a server proxy), while this process has not made them yet
+(`ImageDecoder.kernelsReady`), with a build not yet recorded; once a photo is shown with the kernels made, the build
+(the stamp Settings shows: version, build number, commit) is kept in UserDefaults under `TonaliteFirstOpenSeen`, and
+the note does not come back until the next build. A RAW that falls back to Core Image (a camera with no entry) shows
+it and records nothing, as its decode compiled nothing. The camera's own kernels (photo and video modes) are another
+instance and do not count.
+
 ## Milestones
 
 1. **Foundation**: repository, rules, `ColorScience` with tests, CI on the Beelink (docs/CI.md).
