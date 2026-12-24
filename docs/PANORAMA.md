@@ -551,10 +551,13 @@ The guide's drawing of 2026-12-23 ("Taking one", "How they are drawn"): the mome
 (`whatIsDrawnOverThePreviewIsForTheFrameItShows`); the screen's code builds on the Mac under Swift 6 with no error,
 and the crawl's camera part (`CameraCrawl`: the camera step and the panorama step, three frames taken, merged and
 opened) passes in the simulator, where the drawing stands still between frames (the Mac session's report,
-2026-12-23). Whether the points now stay on the picture as the phone turns has not been seen on a phone, and the
-moment drawn for (`-photo.panorama.pointsLater`) is not set there. What was wrong before was read from the code,
-not measured. Each direction's merge still runs on every core while the phone moves on, which may be felt in the
-guide; not measured either.
+2026-12-23). On a phone (the owner, TestFlight 0.2.5, 2026-12-23): "The panorama capture and guidance is much better,
+they are in the right place and move in line with the phone for the most part." The moment drawn for stays as
+estimated: nothing is given to `-photo.panorama.pointsLater`. What "for the most part" leaves is not known: a fast
+turn, the moment after a direction is taken (its merge still runs on every core while the phone moves on), or the
+phone moved rather than turned, which points on a sphere do not follow, are the places to look. What was wrong
+before was read from the code, not measured, and nothing of the new drawing is measured either: it is the owner's
+eye that says it holds.
 
 ### On real captures (2026-12-22)
 
