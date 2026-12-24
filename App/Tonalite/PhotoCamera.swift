@@ -175,10 +175,12 @@ final class PhotoModel {
                 }
                 state = .ready
                 if hand.seconds != nil || hand.iso != nil { expose(seconds: hand.seconds, iso: hand.iso) }
-                // The picture in colour, once its kernels are ready; until then the camera's own shows. Off: on the
-                // owner's phone it covered the camera with black (2026-12-24). `-photo.colour YES` turns it on to test.
-                guard UserDefaults.standard.bool(forKey: "photo.colour") else { return }
-                let m = await Task.detached(priority: .userInitiated) { StillMonitor(say: PhotoModel.log) }.value
+                // The picture in colour, once its kernels are ready; until then the camera's own shows (`-photo.colour NO`:
+                // it alone). Seen on the owner's phone, 2026-12-24: through every change of mode and two depth photos,
+                // 44 to 49 of the frames drawn in two seconds shown.
+                guard UserDefaults.standard.object(forKey: "photo.colour") == nil || UserDefaults.standard.bool(forKey: "photo.colour") else { return }
+                let over = StillMonitor.makeLayer()
+                let m = await Self.monitor(on: over)
                 if let m, camera === cam {
                     monitor = m
                     colour = m.layer
@@ -202,6 +204,11 @@ final class PhotoModel {
     }
 
     #if !targetEnvironment(simulator)
+    /// The monitor for a layer made on the main thread, its kernels compiled off it.
+    nonisolated private static func monitor(on layer: StillMonitor.Layer) async -> StillMonitor? {
+        await Task.detached(priority: .userInitiated) { StillMonitor(on: layer, say: PhotoModel.log) }.value
+    }
+
     /// The camera's frames to the monitor, on the frames' queue (made here for the reason `say` is).
     nonisolated private static func draw(_ cam: StillCamera, on m: StillMonitor) { cam.show { m.draw($0) } }
     #endif

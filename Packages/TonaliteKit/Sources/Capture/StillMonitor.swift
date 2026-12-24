@@ -18,8 +18,11 @@ import QuartzCore
 import RawIngest
 
 public final class StillMonitor: @unchecked Sendable {
+    /// Its layer on the way from the main thread to `init`, which only keeps it.
+    public struct Layer: @unchecked Sendable { public let layer: CAMetalLayer }
+
     /// The picture, as the sensor reads it: the view turns it.
-    public let layer = CAMetalLayer()
+    public let layer: CAMetalLayer
     private let kernels: Kernels
     private let say: @Sendable (String) -> Void
     /// Where a drawn frame waits for the screen: never on the camera's queue, which a full screen would hold up.
@@ -30,6 +33,7 @@ public final class StillMonitor: @unchecked Sendable {
     private var ended = false
     private var showing = false
     private var uncovered = false
+    private var sized = false
     private var said: Set<String> = []
     private var size = (width: 0, height: 0)
     // On the frames' queue.
@@ -37,12 +41,11 @@ public final class StillMonitor: @unchecked Sendable {
     private var slot = 0
     private var failed = false
 
-    /// Nil where there is no GPU. Compiles the kernels: call it off the main thread. `say`: the log, each line once.
-    public init?(say: @escaping @Sendable (String) -> Void) {
-        guard let device = MTLCreateSystemDefaultDevice(), let k = try? Kernels(device: device),
-              (try? k.prepare(SensorMonitor.kernelNames)) != nil else { return nil }
-        (kernels, self.say) = (k, say)
-        layer.device = device
+    /// The layer to give `init`. Made on the main thread, whose loop hands its changes to the screen: made on a
+    /// background thread, as the first two versions were, it was drawn thirty times in two seconds and shown never
+    /// (measured on the owner's phone, 2026-12-24).
+    @MainActor public static func makeLayer() -> Layer {
+        let layer = CAMetalLayer()
         layer.pixelFormat = .rgba16Float
         layer.colorspace = CGColorSpace(name: CGColorSpace.itur_2100_HLG)
         layer.wantsExtendedDynamicRangeContent = true
@@ -54,6 +57,14 @@ public final class StillMonitor: @unchecked Sendable {
         layer.backgroundColor = nil
         // Not hidden: a hidden layer's frames are never shown, and nothing would say that one was.
         layer.opacity = 0.01
+        return Layer(layer: layer)
+    }
+
+    /// Nil where there is no GPU. Compiles the kernels: call it off the main thread. `say`: the log, each line once.
+    public init?(on made: Layer, say: @escaping @Sendable (String) -> Void) {
+        guard let device = MTLCreateSystemDefaultDevice(), let k = try? Kernels(device: device),
+              (try? k.prepare(SensorMonitor.kernelNames)) != nil else { return nil }
+        (kernels, self.say, layer) = (k, say, made.layer)
     }
 
     private func once(_ line: String) {
@@ -83,7 +94,11 @@ public final class StillMonitor: @unchecked Sendable {
             monitor = m
             lock.withLock { size = (frame.width, frame.height) }
             let drawn = CGSize(width: m.width, height: m.height)
-            screen.sync { layer.drawableSize = drawn }
+            let device = kernels.device
+            DispatchQueue.main.async { [self] in
+                (layer.device, layer.drawableSize) = (device, drawn)
+                lock.withLock { sized = true }
+            }
         }
         // Another lens's frame in a size of its own (three cameras, one after another): not drawn.
         guard let monitor, lock.withLock({ size == (frame.width, frame.height) }) else { return }
@@ -97,7 +112,7 @@ public final class StillMonitor: @unchecked Sendable {
             _ = (pb, words)
             let go = lock.withLock { () -> Bool in
                 inFlight -= 1
-                guard c.status == .completed, !ended, !showing else { return false }
+                guard c.status == .completed, !ended, sized, !showing else { return false }
                 showing = true
                 return true
             }
