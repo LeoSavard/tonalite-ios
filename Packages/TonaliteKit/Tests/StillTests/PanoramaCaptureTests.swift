@@ -180,6 +180,44 @@ private func phone(yaw: Double, pitch: Double = 0) -> Rotation {
     #expect(PanoramaSurvey().plan(limits: limits, focal: focal, across: 1, up: 1, overlap: 0.3) == nil)
 }
 
+@Test func withNoSurveyTheCamerasOwnExposureIsSplitAgainForAHand() throws {
+    let phone = Bracketing.Limits(iso: 50...5184, shortest: 1.0 / 20000, longest: 1.0 / 15)
+    let focal = 2792.0
+    let pixel = 1 / (0.02 * focal)
+    // A room, as the owner's capture of 2026-12-23 with no survey: the camera by itself at 1/15 s and ISO 640. The
+    // same light in a frame a hand blurs by a pixel, 1/56 s, at ISO 2383, and eight frames a direction for four.
+    let room = PanoramaSurvey.split(seconds: 1.0 / 15, iso: 640, limits: phone, focal: focal, frames: 4)
+    #expect(abs(room.exposureSeconds - pixel) < 1e-12 && abs(room.iso - 640 / 15 / pixel) < 1e-6, "\(room)")
+    #expect(abs(room.exposureSeconds * room.iso - 640.0 / 15) < 1e-9 && abs(room.blurPixels - 1) < 1e-9 && room.burst == 8)
+    let roomNote = try #require(room.note)
+    #expect(roomNote == "the camera's own exposure split again: 1/56 s at ISO 2383 where it chose 1/15 s at ISO 640, 1.0 pixels of blur in a hand held still where it was 3.7; 8 frames a direction")
+    // Daylight: the camera's own frame is short already, and stays.
+    let day = PanoramaSurvey.split(seconds: 1.0 / 1000, iso: 50, limits: phone, focal: focal, frames: 4)
+    #expect(day.exposureSeconds == 1.0 / 1000 && day.iso == 50 && day.burst == 4 && day.note == nil)
+    // A little shorter than the camera's own is not worth a change: 1/60 s stays, where a pixel is 1/56 s.
+    let near = PanoramaSurvey.split(seconds: 1.0 / 53.5, iso: 400, limits: phone, focal: focal, frames: 4)
+    #expect(near.exposureSeconds == 1.0 / 53.5 && near.note == nil)
+    // Dimmer: the ISO ends before a pixel of blur is reached. The frame is as long as the light then asks, the
+    // picture as bright as the camera's own.
+    let dim = PanoramaSurvey.split(seconds: 1.0 / 15, iso: 2000, limits: phone, focal: focal, frames: 4)
+    #expect(dim.iso == 5184 && abs(dim.exposureSeconds - 2000.0 / 15 / 5184) < 1e-12 && dim.burst == 8, "\(dim)")
+    #expect(abs(dim.blurPixels - 0.02 * focal * 2000 / 15 / 5184) < 1e-9)
+    let dimNote = try #require(dim.note)
+    #expect(!dimNote.contains("darker"), "\(dimNote)")
+    // Dark, the camera at its highest ISO already: nothing to split.
+    let dark = PanoramaSurvey.split(seconds: 1.0 / 15, iso: 5184, limits: phone, focal: focal, frames: 4)
+    #expect(dark.exposureSeconds == 1.0 / 15 && dark.iso == 5184 && dark.burst == 4 && dark.note == nil)
+    // A long lens there: four pixels of blur are 1/40 s, and the frames are darker than the camera's own, said.
+    let long = PanoramaSurvey.split(seconds: 1.0 / 15, iso: 5184, limits: phone, focal: 8000, frames: 4)
+    #expect(abs(long.exposureSeconds - 4 / (0.02 * 8000)) < 1e-12 && long.iso == 5184 && abs(long.blurPixels - 4) < 1e-9)
+    let longNote = try #require(long.note)
+    #expect(longNote.contains("1.4 stops darker than the camera's own exposure"), "\(longNote)")
+    // Never longer than the camera's own, and never under the camera's shortest.
+    let quick = Bracketing.Limits(iso: 50...5184, shortest: 1.0 / 30, longest: 1.0 / 15)
+    let held = PanoramaSurvey.split(seconds: 1.0 / 15, iso: 640, limits: quick, focal: focal, frames: 4)
+    #expect(abs(held.exposureSeconds - 1.0 / 30) < 1e-12 && abs(held.iso - 1280) < 1e-9 && held.burst == 8)
+}
+
 @Test func aFramesLevelsAreReadFromItsSensels() {
     // Half the frame at a tenth of the range, half at white.
     let (w, h) = (64, 48)

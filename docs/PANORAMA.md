@@ -90,7 +90,7 @@ The papers are in NOTICE.
 |---|---|---|---|
 | 1 | **Survey** (if wanted): the phone swept over the scene, the camera exposing and focusing by itself; each look kept | `PanoramaModel.startSurvey`, `Still/PanoramaCapture.sample` | the sensor's frames, Core Motion |
 | 2 | **Plan**: one exposure, one focus, the frames a direction, the part of the sphere, the overlap | `Still/PanoramaSurvey.plan` | |
-| 3 | **Hold**: the camera set to the plan until Done (or, with no survey, to what it had at the first frame) | `StillCamera.hold` | AVFoundation |
+| 3 | **Hold**: the camera set to the plan until Done (or, with no survey, to what it had at the first frame, its exposure split again for a hand) | `StillCamera.hold`, `Still/PanoramaSurvey.split` | AVFoundation |
 | 4 | **Guide**: the sphere's points, spaced by the lens, drawn over the picture where they are in the world, and on the map | `Still/PanoramaGuide`, `PanoramaPoints`, `PanoramaMap` | Core Motion |
 | 5 | **Each direction**: a burst of the sensor's frames when the phone is on a point and steady enough | `StillCamera.burst`, `PanoramaModel.take` | AVFoundation, Core Motion |
 | 6 | **Merged on the mosaic** while the phone moves on, written with where the motion says each frame looked | `Still/BurstMerge`, `Still/PanoramaCapture.write` | the processor |
@@ -119,6 +119,27 @@ The package is everything either side needs: a server that receives it can merge
   (`StillCamera.hold`) until Done. An exposure by hand (Shutter, ISO) holds as it is, after a survey too: the
   survey then holds the focus and the white alone. Off, each frame is exposed on its own and the merge brings them
   together.
+
+  **The exposure held with no survey is the camera's own, split again** (`PanoramaSurvey.split`, 2026-12-24). The
+  camera by itself lengthens a frame before it raises the ISO: in a room it holds 1/15 s, and a hand held still
+  blurs that by four pixels. On the owner's capture of 2026-12-23 taken so (21 directions, 1/15 s at ISO 640), read
+  from its motion over each frame's exposure: 4.3 pixels of blur for the middle frame, 7.9 for nine in ten, 15 for
+  the worst; on the one taken after a survey at 1/55 s, 1.3, 2.8 and 4.2. So the same light (seconds × ISO) is
+  split as the survey's plan splits it: a frame no longer than a pixel of blur from a hand held still (0.02 rad/s ×
+  the focal length in pixels: 1/56 s for the main lens), the ISO raised for it; where the ISO ends, the frame as
+  long as the light then asks, up to four pixels of blur and never longer than the camera's own (a long lens in the
+  dark is then darker than the camera's own, and the panorama's notes say by how much). 1/15 s at ISO 640 is held
+  as 1/56 s at ISO 2383. What a shorter frame holds less of is made up by more frames a direction: as many more as
+  the frame is shorter, up to 8 for the 4 (`Bracketing.burstFrames`). Several short frames merged hold the light of
+  one long one, each sharp, and the camera can give them faster at a shorter exposure: a direction need take no
+  longer.
+  Eight frames of 1/56 s hold half the light of four of 1/15 s, so the merged frame's noise is 1.4 times what it
+  was, for a quarter of the blur. Not where the exposure was set by hand, and nothing changes in daylight, where
+  the camera's own frame is short already. What was done is a line of `panorama.json`'s `notes`; `held` says the
+  exposure the frames have, `from` `first` as before. The camera is asked for the exposure and the frames wait
+  until it has it (`StillCamera.settle`). **Not built or run:** the rule is tested on Linux
+  (`withNoSurveyTheCamerasOwnExposureIsSplitAgainForAHand`); `PanoramaModel.take` and `StillCamera.settle` were
+  written on Linux and have not been compiled.
 - **Auto** (on by default): a direction is taken when the camera looks at a point, within 5 % of a frame's width,
   and the phone has turned slower than a pixel of blur at the exposure held allows (between 0.02 and 0.06 rad/s:
   `PanoramaCapture.steady`) for a third of a second. After a survey from the first point; without one, after the
@@ -163,8 +184,8 @@ The overlap, the share of a frame its neighbours see too, is the lens's (`Panora
 for the telephoto, 35 % for the main lens, 30 % for the ultra wide; a survey that measured near and far things 8
 pixels of parallax apart or more asks for a tenth more (at most half).
 
-Each direction is a burst: as many of the sensor's frames in a row as the survey asked for (1 to 8), or 4 with no
-survey (`StillCamera.burst`). The shutter is free again as soon as they have come; they are merged and written
+Each direction is a burst: as many of the sensor's frames in a row as the survey asked for (1 to 8), or with no
+survey 4, more where its exposure was split ("Hold" above; `StillCamera.burst`). The shutter is free again as soon as they have come; they are merged and written
 behind it (`PanoramaCapture.write`), one direction after the other, and the shutter waits when two are still to be
 merged (each holds its frames in memory: 26 MB a frame).
 

@@ -1097,6 +1097,20 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         }
     }
 
+    /// Waits until the camera is exposing as `hold(seconds:iso:lensPosition:)` asked, or for `timeout`: an exposure
+    /// set takes a few frames to be the stream's, and a burst begun at once would have frames of the exposure before
+    /// among its first. Then two frames more, those under way when it changed. Blocks: call it off the main thread.
+    public func settle(seconds: Double, timeout: Double = 0.6) {
+        guard let dev = devices[.main] else { return }
+        let f = dev.activeFormat
+        let asked = min(max(seconds, f.minExposureDuration.seconds), min(f.maxExposureDuration.seconds, dev.activeVideoMaxFrameDuration.seconds))
+        let end = Date().addingTimeInterval(timeout)
+        while Date() < end, dev.isAdjustingExposure || abs(dev.exposureDuration.seconds - asked) > 0.02 * asked {
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        Thread.sleep(forTimeInterval: 2 * max(asked, dev.activeVideoMinFrameDuration.seconds))
+    }
+
     /// Lets go of a survey's hold: the camera chooses its exposure, white and focus again.
     public func letGo() {
         guard let dev = devices[.main], (try? dev.lockForConfiguration()) != nil else { return }

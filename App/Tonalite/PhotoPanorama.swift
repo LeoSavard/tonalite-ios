@@ -113,8 +113,12 @@ final class PanoramaModel {
     private var lens = CaptureCamera.main
     private var survey = PanoramaSurvey()
     private var surveyTask: Task<Void, Never>?
-    /// The camera holds what the survey planned (not the first frame's own exposure).
+    /// The camera holds an exposure set for it: what the survey planned, or the first frame's own split again (not
+    /// that exposure as the camera had it). Let go at the end, where a hold as it was is only unlocked.
     private var heldByPlan = false
+    /// Frames a direction where the first frame's exposure was split again (`PanoramaSurvey.split`); nil, with no
+    /// survey, `burstWithoutSurvey`.
+    private var splitBurst: Int?
     private let box = MotionBox()
     #if !targetEnvironment(simulator)
     private let motion = MotionLog()
@@ -388,10 +392,33 @@ final class PanoramaModel {
         #else
         guard let camera else { taking = false; return }
         let holdFirst = hold && index == 1 && plan == nil
-        let count = plan?.burst ?? Self.burstWithoutSurvey
+        // With no survey and no exposure set by hand, the exposure the camera has is split again for a hand held
+        // still (`PanoramaSurvey.split`): a shorter frame at a higher ISO, and more frames a direction. The camera by
+        // itself holds 1/15 s in a room, which a hand blurs by four pixels.
+        let split: PanoramaSurvey.Split? = {
+            guard holdFirst, !byHand, let has = camera.held, let limits = camera.limits else { return nil }
+            let s = PanoramaSurvey.split(seconds: has.seconds, iso: has.iso, limits: limits, focal: intrinsics.focal,
+                                         frames: Self.burstWithoutSurvey)
+            return s.note == nil ? nil : s
+        }()
+        if let split, let note = split.note {
+            splitBurst = split.burst
+            heldByPlan = true
+            session.pano.notes.append(note)
+            PhotoModel.log("panorama: " + note)
+        }
+        let count = plan?.burst ?? splitBurst ?? Self.burstWithoutSurvey
         let grab: @Sendable () throws -> (frames: [ShotWriter.Frame], orientation: UInt16) = {
-            // With no survey, the first frame is held as it is taken: the exposure, white and focus it has, the others' too.
-            if holdFirst { camera.hold(true) }
+            // With no survey, the first frame is held as it is taken: the white and focus it has, the others' too, and
+            // the exposure it has, or that exposure split again (the frames wait until the camera has it).
+            if holdFirst {
+                if let split {
+                    camera.hold(seconds: split.exposureSeconds, iso: Float(split.iso), lensPosition: nil)
+                    camera.settle(seconds: split.exposureSeconds)
+                } else {
+                    camera.hold(true)
+                }
+            }
             return try camera.burst(count)
         }
         let model = StillCamera.model
@@ -480,6 +507,7 @@ final class PanoramaModel {
         plan = nil
         surveyed = []
         heldByPlan = false
+        splitBurst = nil
         session = nil
         #if targetEnvironment(simulator)
         standInYaw = 0
