@@ -110,6 +110,12 @@ is off until the person turns it on in Settings → Camera, and then follows its
 answer in tonality-nle's APP.md), on Wi-Fi with the phone on its charger, or on any network. Off Wi-Fi, a send the
 person starts asks first. The queue keeps its place in Application Support, and the server says how much of each file it
 has. Settings → Camera holds what a person sets (`CameraSettingsView.swift`); the lab's settings stay with the test app.
+Held sideways, video mode's controls are a narrow column (164 points) against the edge of the hand's side (Settings →
+Hand, as the editor's tools), its eight controls two by two as small chips (the name over the value), the line between
+takes, then the way back and Monitor beside the record button on the edge; the sound's level stands between the column
+and the picture, which takes the whole height and the rest of the width (the owner, 2026-12-23: "make the side
+controls of the video camera stick to the side of the screen using less space"; on an iPhone 17 Pro the picture went
+from 452 × 323 to 511 × 366 points). Upright is as it was.
 The simulator has no camera: there, video mode is a stand-in camera that plays a recorded take (docs/CRAWL.md). The app
 target turns on Swift's member import visibility: Capture's style has the same names as the app's (`Style.swift`), and
 only the files that import Capture see its.
