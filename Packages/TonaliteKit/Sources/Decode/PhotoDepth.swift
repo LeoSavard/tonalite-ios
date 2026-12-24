@@ -9,6 +9,7 @@
 #if canImport(CoreImage)
 import CoreImage
 import Foundation
+import RawDecode
 
 /// A photo's own depth: disparity (1 / metres: larger is nearer) at the map's own resolution, upright.
 public struct PhotoDepth: Sendable, Equatable {
@@ -38,6 +39,10 @@ extension ImageDecoder {
     /// The depth `url` carries, upright; nil for a photo without one.
     public static func photoDepth(_ url: URL) -> PhotoDepth? {
         let raw = isRAW(url)
+        // Photo mode's DNG: ImageIO gives no depth for it, so the file's own map is read (RawDecode's DNGDepth).
+        if raw, let file = try? Data(contentsOf: url, options: .mappedIfSafe), let d = DNGDepth(file) {
+            return PhotoDepth(width: d.width, height: d.height, disparity: d.metres.map { $0 > 0 ? 1 / $0 : 0 }, source: "lidar")
+        }
         // Disparity, which ImageIO makes from depth when the file stores depth.
         guard let image = CIImage(contentsOf: url, options: [.auxiliaryDisparity: true, .applyOrientationProperty: true])
         else { return nil }

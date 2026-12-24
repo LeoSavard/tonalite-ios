@@ -105,6 +105,10 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     /// Called, from any queue, when the cameras could not be brought back (with why, in plain words) and when they
     /// are back (nil).
     public var onLost: (@Sendable (String?) -> Void)?
+    private var shownFrame: ((CVPixelBuffer) -> Void)?
+    /// Given every frame the camera hands over, on the frames' queue, for the picture on the screen (StillMonitor);
+    /// nil: none.
+    public func show(_ frame: ((CVPixelBuffer) -> Void)?) { lock.withLock { shownFrame = frame } }
     /// Why the cameras are not running, while they are not.
     public var lost: String? { lock.withLock { lostReason } }
 
@@ -1543,6 +1547,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
             let exposure = device.map { CMTimeGetSeconds($0.exposureDuration) } ?? 0, iso = device.map { Double($0.iso) } ?? 0
             lock.withLock { newestFrame = (began, exposure.isFinite ? exposure : 0, iso) }
         }
+        if let pb = CMSampleBufferGetImageBuffer(sb), let show = lock.withLock({ shownFrame }) { show(pb) }
         if let run = lock.withLock({ stacking }) {
             run.take(sb, camera: self)
             return
@@ -1643,6 +1648,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     /// none came, and what the cameras did, for the shot's notes.
     private func depthAloneAndBack() -> (depth: ShotWriter.Depth?, notes: [String]) {
         lock.withLock { reviving = true }
+        let format = (session.inputs.first as? AVCaptureDeviceInput).map { CameraFormat($0.device) }
         let swapped = depthSwappedIn()
         if swapped.back {
             lock.withLock { reviving = false }
@@ -1660,7 +1666,12 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
                 said.append("depth: \((error as NSError).localizedDescription)")
             }
         }
-        // The LiDAR's session is gone (released at the end of `depthAlone`) before the cameras' starts again.
+        // The LiDAR's session is gone (released at the end of `depthAlone`) before the cameras' starts again, in the
+        // format they had, their frames 'btp2' again.
+        if depthWay == .after {
+            format?.restore()
+            do { try rawFrames() } catch { said.append("after the depth: \((error as NSError).localizedDescription)") }
+        }
         said.append("after the depth: " + bringBack(why: "after the depth").note)
         return (depth, said)
     }
@@ -1678,6 +1689,9 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         func clock() -> Double { CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock())) }
         let began = clock()
         var notes: [String] = []
+        // The LiDAR camera is the main camera too: the format set for it takes the main camera's own ('btp2') away,
+        // and the main camera came back in one with no 'btp2' (the owner's phone, 2026-12-24).
+        let kept = CameraFormat(camera.device)
         let out = AVCaptureDepthDataOutput()
         let catcher = DepthCatcher()
         if let best = lidar.formats.filter({ Self.largestDepth($0) != nil }).min(by: { Self.area($0) < Self.area($1) }),
@@ -1715,6 +1729,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         if fits { session.addInput(camera) }
         let writes = session.canAddOutput(video)
         if writes { session.addOutput(video) }
+        kept.restore()
         session.commitConfiguration()
         guard fits, writes else { return (depth, false, notes + ["after the depth: the session refuses its camera back"]) }
         if let conn = video.connection(with: .video) {
@@ -1737,6 +1752,26 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
             Thread.sleep(forTimeInterval: 0.01)
         }
         return (depth, false, notes + ["after the depth: swapped back, but no frame in 1.5 s"])
+    }
+
+    /// A camera's format and frame times, to be given back to it.
+    private struct CameraFormat {
+        let device: AVCaptureDevice
+        let format: AVCaptureDevice.Format
+        let shortest: CMTime
+        let longest: CMTime
+
+        init(_ d: AVCaptureDevice) {
+            (device, format, shortest, longest) = (d, d.activeFormat, d.activeVideoMinFrameDuration, d.activeVideoMaxFrameDuration)
+        }
+
+        func restore() {
+            guard (try? device.lockForConfiguration()) != nil else { return }
+            defer { device.unlockForConfiguration() }
+            device.activeFormat = format
+            device.activeVideoMinFrameDuration = shortest
+            device.activeVideoMaxFrameDuration = longest
+        }
     }
 
     /// One map from the LiDAR camera alone, the cameras' session stopped. Its session is let go of, its camera

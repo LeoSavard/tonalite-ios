@@ -93,6 +93,13 @@ final class PhotoModel {
     /// The exposure by hand, applied again when the camera opens.
     private var hand: (seconds: Double?, iso: Float?) = (nil, nil)
     private var camera: StillCamera?
+    #if !targetEnvironment(simulator)
+    /// The picture in colour, over the camera's own preview (Capture's StillMonitor).
+    private var monitor: StillMonitor?
+    #endif
+    /// Its layer, once it is there, and how the preview turns the sensor's frames, in degrees.
+    private(set) var colour: CALayer?
+    private(set) var turned: CGFloat = 90
     private var rotation: AVCaptureDevice.RotationCoordinator?
     private var rotationWatch: NSKeyValueObservation?
 
@@ -147,10 +154,14 @@ final class PhotoModel {
                 if let device = cam.shownDevice {
                     let r = AVCaptureDevice.RotationCoordinator(device: device, previewLayer: layer)
                     rotation = r
-                    layer.connection?.videoRotationAngle = r.videoRotationAngleForHorizonLevelPreview
+                    turned = r.videoRotationAngleForHorizonLevelPreview
+                    layer.connection?.videoRotationAngle = turned
                     rotationWatch = r.observe(\.videoRotationAngleForHorizonLevelPreview) { [weak self] r, _ in
                         let angle = r.videoRotationAngleForHorizonLevelPreview
-                        Task { @MainActor in self?.layer?.connection?.videoRotationAngle = angle }
+                        Task { @MainActor in
+                            self?.layer?.connection?.videoRotationAngle = angle
+                            self?.turned = angle
+                        }
                     }
                 }
                 self.layer = layer
@@ -165,6 +176,13 @@ final class PhotoModel {
                 }
                 state = .ready
                 if hand.seconds != nil || hand.iso != nil { expose(seconds: hand.seconds, iso: hand.iso) }
+                // The picture in colour, once its kernels are ready; until then the camera's own shows.
+                let m = await Task.detached(priority: .userInitiated) { StillMonitor() }.value
+                if let m, camera === cam {
+                    monitor = m
+                    colour = m.layer
+                    Self.draw(cam, on: m)
+                }
             } catch {
                 state = .failed((error as NSError).localizedDescription)
             }
@@ -181,6 +199,11 @@ final class PhotoModel {
             }
         }
     }
+
+    #if !targetEnvironment(simulator)
+    /// The camera's frames to the monitor, on the frames' queue (made here for the reason `say` is).
+    nonisolated private static func draw(_ cam: StillCamera, on m: StillMonitor) { cam.show { m.draw($0) } }
+    #endif
 
     /// What the camera says, into the app's log; from any queue.
     nonisolated static func log(_ line: String) { Takes.shared.say(line) }
@@ -200,8 +223,14 @@ final class PhotoModel {
         rotationWatch = nil
         rotation = nil
         layer = nil
+        colour = nil
+        #if !targetEnvironment(simulator)
+        monitor?.end()
+        monitor = nil
+        #endif
         guard let cam = camera else { return }
         camera = nil
+        cam.show(nil)
         Task.detached { cam.close() }
     }
 
@@ -1166,7 +1195,7 @@ struct PhotoModeView: View {
         ZStack {
             Color.black
             if let layer = model.layer {
-                PhotoPreview(layer: layer) { model.focus(atLayerPoint: $0) }
+                PhotoPreview(layer: layer, colour: model.colour, turned: model.turned) { model.focus(atLayerPoint: $0) }
             }
             #if targetEnvironment(simulator)
             if let thumb = model.thumbnail {
@@ -1279,15 +1308,31 @@ struct PhotoModeView: View {
 /// The camera's picture: its preview layer, a tap focusing and exposing there.
 private struct PhotoPreview: UIViewRepresentable {
     let layer: AVCaptureVideoPreviewLayer
+    /// The same frames in colour, drawn over it where it shows them, turned as it turns them.
+    let colour: CALayer?
+    let turned: CGFloat
     let tap: (CGPoint) -> Void
 
     final class Host: UIView {
-        var shown: CALayer?
+        var shown: AVCaptureVideoPreviewLayer?
+        var colour: CALayer?
+        var turned: CGFloat = 90
         var tap: ((CGPoint) -> Void)?
 
         override func layoutSubviews() {
             super.layoutSubviews()
             shown?.frame = bounds
+            guard let colour, colour.superlayer === layer else { return }
+            // The whole 4:3 frame in the view, as the preview under it fits it.
+            let side = Int(turned.rounded()) % 180 != 0
+            let shape = side ? CGSize(width: 3, height: 4) : CGSize(width: 4, height: 3)
+            let r = AVMakeRect(aspectRatio: shape, insideRect: bounds)
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            colour.bounds = CGRect(x: 0, y: 0, width: side ? r.height : r.width, height: side ? r.width : r.height)
+            colour.position = CGPoint(x: r.midX, y: r.midY)
+            colour.setAffineTransform(CGAffineTransform(rotationAngle: turned * .pi / 180))
+            CATransaction.commit()
         }
 
         @objc func tapped(_ g: UITapGestureRecognizer) { tap?(g.location(in: self)) }
@@ -1302,10 +1347,18 @@ private struct PhotoPreview: UIViewRepresentable {
 
     func updateUIView(_ v: Host, context: Context) {
         v.tap = tap
-        guard v.shown !== layer else { return }
-        v.shown?.removeFromSuperlayer()
-        v.layer.addSublayer(layer)
-        v.shown = layer
-        layer.frame = v.bounds
+        if v.shown !== layer {
+            v.shown?.removeFromSuperlayer()
+            v.layer.insertSublayer(layer, at: 0)
+            v.shown = layer
+            layer.frame = v.bounds
+        }
+        if v.colour !== colour {
+            v.colour?.removeFromSuperlayer()
+            if let colour { v.layer.addSublayer(colour) }
+            v.colour = colour
+        }
+        v.turned = turned
+        v.setNeedsLayout()
     }
 }
