@@ -38,6 +38,9 @@ final class LibraryCrawl: XCTestCase {
         let before = shots.firstMatch.label
         try openAndBack(app, shots.firstMatch)
         XCTAssertTrue(bin.waitForExistence(timeout: 60), "no Delete after the editor")
+        // The newest has its bin once it is merged: until then the first bin is another's.
+        let merged = Date().addingTimeInterval(90)
+        while Date() < merged, app.staticTexts["Merging"].exists || app.staticTexts["Waiting"].exists { RunLoop.current.run(until: Date().addingTimeInterval(0.5)) }
         bin.tap()
         let sure = app.buttons["Delete"].firstMatch
         XCTAssertTrue(sure.waitForExistence(timeout: 5), "deleted without a question")
