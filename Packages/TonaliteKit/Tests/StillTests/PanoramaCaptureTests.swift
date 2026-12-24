@@ -124,6 +124,10 @@ private func phone(yaw: Double, pitch: Double = 0) -> Rotation {
     let plan = try #require(survey.plan(limits: limits, focal: focal, across: 50 * deg, up: 65 * deg, overlap: 0.35))
     // The window just under white: the sample that saw it read 0.7 at 1/2000 s, so 0.8 is 1/1750 s at ISO 50.
     #expect(abs(plan.exposureSeconds - 0.8 / 0.7 / 2000) < 1e-6 && plan.iso == 50, "\(plan.exposureSeconds) s at ISO \(plan.iso)")
+    // The camera's own exposure of the scene is the room's, most of the sweep: the plan is 3.8 stops under it for
+    // the window, and says so (the screen goes that much darker when the survey ends).
+    #expect(abs(try #require(plan.metered) - 50.0 / 125) < 1e-9)
+    #expect(plan.notes.contains { $0.contains("3.8 stops under the camera's own exposure, to keep the brightest parts") }, "\(plan.notes)")
     // The room's shadows are then far down: several frames a direction.
     #expect(plan.burst > 1 && plan.burst <= Bracketing.burstFrames, "\(plan.burst) frames")
     #expect(plan.sceneStops > 8)
@@ -144,6 +148,30 @@ private func phone(yaw: Double, pitch: Double = 0) -> Rotation {
     #expect(abs(night.exposureSeconds - 1 / (0.02 * focal)) < 1e-9 && night.iso > 1600 && abs(night.blurPixels - 1) < 1e-9)
     #expect(night.burst == Bracketing.burstFrames)
     #expect(abs(PanoramaSurvey.gate(seconds: night.exposureSeconds, focal: focal) - 0.02) < 1e-9)
+    // A dark room, as the owner's of 2026-12-23: the camera by itself at 1/15 s and its highest ISO, the brightest
+    // thing at 3 % of the sensor's range. The highest ISO at a pixel of blur (1/57 s) is two stops under the camera's
+    // own exposure and seven under the sensor's white: the frame lengthens to the camera's own instead, 3.8 pixels of
+    // blur in a hand held still, and says so; it is no darker than the screen was.
+    let phone = Bracketing.Limits(iso: 50...5184, shortest: 1.0 / 20000, longest: 1.0 / 15)
+    var dark = PanoramaSurvey()
+    for i in 0..<9 {
+        dark.add(.init(time: Double(i), yaw: Double(i) * 0.2, pitch: 0, exposureSeconds: 1.0 / 15, iso: 5184,
+                       highlight: 0.03, clipped: 0, shadow: 0.002))
+    }
+    let room = try #require(dark.plan(limits: phone, focal: 2863, across: 57 * deg, up: 75 * deg, overlap: 0.35))
+    #expect(abs(room.exposureSeconds - 1.0 / 15) < 1e-9 && room.iso == 5184, "\(room.exposureSeconds) s at ISO \(room.iso)")
+    #expect(abs(room.blurPixels - 0.02 * 2863 / 15) < 1e-9)
+    #expect(abs(try #require(room.metered) - 5184.0 / 15) < 1e-9)
+    #expect(room.notes.contains { $0.contains("little light: frames of 3.8 pixels of blur") }, "\(room.notes)")
+    #expect(!room.notes.contains { $0.contains("darker than") }, "\(room.notes)")
+    // As it was (one pixel of blur and no more): two stops darker than the camera's own, said in those words.
+    let strict = try #require(dark.plan(limits: phone, focal: 2863, across: 57 * deg, up: 75 * deg, overlap: 0.35, loosest: 1))
+    #expect(abs(strict.exposureSeconds - 1 / (0.02 * 2863)) < 1e-9 && strict.iso == 5184)
+    #expect(strict.notes.contains { $0.contains("1.9 stops darker than the camera's own exposure") }, "\(strict.notes)")
+    // A long lens there: four pixels of blur are a shorter frame, and it stays darker than the camera's own.
+    let long = try #require(dark.plan(limits: phone, focal: 8000, across: 20 * deg, up: 27 * deg, overlap: 0.5))
+    #expect(abs(long.exposureSeconds - 4 / (0.02 * 8000)) < 1e-9 && abs(long.blurPixels - 4) < 1e-9)
+    #expect(long.notes.contains { $0.contains("1.4 stops darker than the camera's own exposure") }, "\(long.notes)")
     // A frame that clipped was brighter than it read.
     var bright = PanoramaSurvey()
     bright.add(.init(time: 0, yaw: 0, pitch: 0, exposureSeconds: 1.0 / 100, iso: 50, highlight: 1, clipped: 0.05, shadow: 0.1))

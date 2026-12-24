@@ -184,6 +184,19 @@ the share at the sensor's white, and the level a twentieth are under (its shadow
   sensor's white; a look that clipped is taken a stop brighter than it read, and the notes say so. At the lowest
   ISO while the exposure is no longer than a pixel of blur from a hand held still (0.02 rad/s × the focal length in
   pixels) and than the camera's frames allow; then the ISO rises.
+  **Where the light is short** even at the highest ISO, the frame lengthens: as far as the camera's own exposure
+  of the scene (`metered`: its looks' exposures during the sweep, their middle one), and no further than four
+  pixels of that hand's blur (`loosest`). The plan says which: "little light: frames of 3.8 pixels of blur…", and,
+  where it still ends darker than the camera's own, by how many stops. Where it is darker than the camera's own on
+  purpose (a window in a room), it says that too ("… stops under the camera's own exposure, to keep the brightest
+  parts"): the screen goes that much darker when the survey ends.
+  Until 2026-12-23 it stopped at one pixel of blur whatever the light. The owner's dark room that night (the
+  brightest thing in fifteen frames under 5 % of the sensor's white): held at 1/55 s and ISO 5184, "7.1 stops
+  darker than wanted" in the plan's own words, about two stops darker than the camera had shown it during the
+  sweep ("the survey is a bit too dark"), and so dark that the merge found 112 matches in fifteen frames and left
+  them where the motion had put them. Frames that are merged, and the matches that place them, need the light more
+  than the last pixels of sharpness. Four pixels is a choice made without a picture to judge it by: to be looked
+  at on that capture's frames and on the next taken.
 - **The frames a direction**: enough for the shadows' signal to be 10 times their noise once merged (the sensor's
   noise a · x + b, taken as a phone's main sensor's, binned: about 6 000 electrons at white, 2 of read-out, until a
   burst of the phone's own has been measured), 1 to 8.
@@ -255,7 +268,8 @@ pixels (`blurPixels`, on the direction). The server reads the same file and need
   - `held`: what the camera held (`exposureSeconds`, `iso`, `lensPosition` 0 nearest to 1 farthest,
     `whiteBalanceGains`) and `from` what (`survey`, `first`);
   - `survey`: the plan (`exposureSeconds`, `iso`, `lensPosition`, `burst`, `overlap`, `extent` in radians,
-    `sceneStops`, `blurPixels`, `parallaxPixels`, `notes`);
+    `sceneStops`, `metered` (the camera's own exposure of the scene, seconds × ISO; from 2026-12-23), `blurPixels`,
+    `parallaxPixels`, `notes`);
   - `guide`: what the points were spaced by (`across`, `up` in degrees, `overlap`, the part of the sphere) and the
     points' yaw and pitch (`targets`);
   - `motion`: the file, its clock (`host`: the frames'), its reference frame, the samples and their rate;
