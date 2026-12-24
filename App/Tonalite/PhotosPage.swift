@@ -120,7 +120,7 @@ struct PhotosPage: View {
         .navigationTitle("Photos")
         .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $merging) { MergePhotosView(open: openFile) }
-        .sheet(isPresented: $browsingServer) { ServerBrowser(open: openServer) }
+        .sheet(isPresented: $browsingServer) { ServerBrowser(open: openServer, openFile: openFile) }
         .fileImporter(isPresented: $browsing, allowedContentTypes: [.rawImage, .image]) { result in
             if case .success(let url) = result { openFile(url) }
         }

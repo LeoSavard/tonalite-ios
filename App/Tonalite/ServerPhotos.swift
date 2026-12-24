@@ -62,6 +62,8 @@ extension History {
 struct ServerBrowser: View {
     /// A photo chosen: its key on the server, and its file name.
     let open: (String, String) -> Void
+    /// A panorama merged on this phone from the panoramas' page: its DNG.
+    let openFile: (URL) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var roots: [ServerFolderRoot]?
     @State private var recent: [ServerRecent] = []
@@ -97,7 +99,7 @@ struct ServerBrowser: View {
                         .listRowBackground(Color.clear)
                     }
                 }
-                if YourServer.shared.mergesPanoramas {
+                if YourServer.shared.mergesPanoramas || YourServer.shared.takesFinishedPanoramas {
                     // The phone's panoramas kept there, and what can be made of each (ServerPanoramas.swift).
                     Section {
                         NavigationLink(value: PanoramasPlace()) {
@@ -129,7 +131,7 @@ struct ServerBrowser: View {
                 ServerFolderView(place: place, client: client) { key, name in open(key, name); dismiss() }
             }
             .navigationDestination(for: PanoramasPlace.self) { _ in
-                ServerPanoramas { key, name in open(key, name); dismiss() }
+                ServerPanoramas { key, name in open(key, name); dismiss() } openFile: { url in openFile(url); dismiss() }
             }
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
             .task { await load() }

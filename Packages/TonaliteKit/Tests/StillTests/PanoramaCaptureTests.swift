@@ -251,6 +251,14 @@ private func phone(yaw: Double, pitch: Double = 0) -> Rotation {
     #expect(back.files(in: dir) == back.files)
     try Data("{}".utf8).write(to: dir.appendingPathComponent(Panorama.decidedName))
     #expect(back.files(in: dir) == back.files + ["merge.json"])
+    // What a merge needs: not the burst's kept frames, which the direction's own file was merged from.
+    #expect(back.needed == ["panorama.json", "motion.csv", "001-main.dng"])
+    #expect(back.frames(in: dir) == back.needed + ["merge.json"])
+    // Merged here, the picture goes in place of the frames, the record last.
+    #expect(Panorama.finished(in: dir) == nil)
+    let picture = Shot.mergedName(in: dir)
+    try Data("DNG".utf8).write(to: dir.appendingPathComponent(picture))
+    #expect(Panorama.finished(in: dir) == [picture, "merge.json", "panorama.json"])
     // A version 1 file: none of what version 2 added.
     let old = #"{"version":1,"taken":"2026-12-13T12:00:00Z","lens":"main","exposureHeld":false,"notes":[],"frames":[{"file":"001-main.dng","width":64,"height":48,"time":1,"rotation":{"m":[1,0,0,0,1,0,0,0,1]},"yaw":0,"pitch":0}]}"#
     try Data(old.utf8).write(to: dir.appendingPathComponent(Panorama.fileName))

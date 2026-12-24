@@ -5,11 +5,14 @@
 // S-41 and S-45). The web's own is web/src/lib/modules/push/push.ts and Panoramas.svelte, whose types and words
 // these are.
 //
-// The package goes whole through Send footage's device routes (`push/plan`, then each file in pieces), its record
-// `panorama.json` last: the server takes a package for whole once every file its record names is there, and what
-// this phone's merge decided (`merge.json`) is not one of them. The server merges it first as this phone merges it
-// (drawn as `merge.json` decided: the same picture), and files that as a photo of its library, the master the phone
-// then edits. After that the person may ask for two more from the same frames (the owner, 2026-12-23: "Offer a
+// The package goes through Send footage's device routes (`push/plan`, then each file in pieces), its record
+// `panorama.json` last: the server takes a package for whole once every file its first merge needs is there, and what
+// this phone's merge decided (`merge.json`) is not one of them. One this phone merged goes finished where the server
+// takes that (`panoramas.finished`, its S-59; the owner, 2026-12-24: "I would send the finished panorama and its seam
+// map instead of the original files"): the picture, `merge.json` and the record, and the server files the picture as
+// it is. Else its frames go, and the server merges it first as this phone merges it (drawn as `merge.json` decided:
+// the same picture). Either is a photo of its library, the master the phone then edits. After that, and once the
+// frames are there (`unsent` names those that aren't), the person may ask for two more from the same frames (the owner, 2026-12-23: "Offer a
 // choice to the user after they received their render from the server to either have the same, but higher
 // resolution, or the server's better render, at the cost of compute that not everyone can afford"): `larger`, this
 // phone's merge drawn at the frames' own size, and `server`, the server's own merge, flat wherever this phone's
@@ -156,9 +159,13 @@ public struct PanoramaPackage: Decodable, Equatable, Sendable, Identifiable {
     public let ways: [PanoramaWayStanding]
     /// The memory the server has free now, in bytes, where it says.
     public let memoryFree: Int64?
+    /// This phone's own merge came with it, and is its first merge (its S-59).
+    public let finished: Bool
+    /// The files a merge there would need that were not sent: while there are any, no further way is on offer.
+    public let unsent: [String]
 
     enum CodingKeys: String, CodingKey {
-        case id, merge, state, day, missing, files, progress, stage, error, result, ways, memoryFree
+        case id, merge, state, day, missing, files, progress, stage, error, result, ways, memoryFree, finished, unsent
     }
 
     public init(from decoder: Decoder) throws {
@@ -175,6 +182,8 @@ public struct PanoramaPackage: Decodable, Equatable, Sendable, Identifiable {
         result = try c.decodeIfPresent(PanoramaFiled.self, forKey: .result)
         ways = (try c.decodeIfPresent([Known<PanoramaWayStanding>].self, forKey: .ways) ?? []).compactMap(\.value)
         memoryFree = try c.decodeIfPresent(Int64.self, forKey: .memoryFree)
+        finished = try c.decodeIfPresent(Bool.self, forKey: .finished) ?? false
+        unsent = try c.decodeIfPresent([String].self, forKey: .unsent) ?? []
     }
 
     /// The way `way` as the server says it, if it does.
@@ -208,9 +217,12 @@ extension Capabilities {
         public let merge: Bool
         /// The ways it can, by name; missing on a server older than its S-45, which merges the first way alone.
         public let ways: [String]?
+        /// This phone's own merge is taken in place of the frames, and a burst's kept frames are not waited for (its
+        /// S-59); missing on a server before that, which waits for every file the record names.
+        public let finished: Bool?
 
-        public init(receive: Bool, merge: Bool, ways: [String]? = nil) {
-            (self.receive, self.merge, self.ways) = (receive, merge, ways)
+        public init(receive: Bool, merge: Bool, ways: [String]? = nil, finished: Bool? = nil) {
+            (self.receive, self.merge, self.ways, self.finished) = (receive, merge, ways, finished)
         }
 
         /// The ways this phone knows among the server's: the first where it merges and names none.
@@ -249,6 +261,27 @@ public enum PanoramaWords {
         if v < 1e6 { return "\(max(1, Int((v / 1e3).rounded()))) KB" }
         if v < 1e9 { return String(format: v < 1e7 ? "%.1f MB" : "%.0f MB", v / 1e6) }
         return String(format: v < 1e10 ? "%.1f GB" : "%.0f GB", v / 1e9)
+    }
+
+    /// "1 frame", "12 frames".
+    public static func frames(_ n: Int) -> String { "\(count(n)) \(n == 1 ? "frame" : "frames")" }
+
+    /// A panorama on this phone: its frames, whether it is merged here, `there` where the server has it already, and
+    /// what goes of one merged here: its picture, `finished` where the server takes it, else its frames.
+    public static func here(frames n: Int, merged: Bool, there: Bool, finished: Bool) -> String {
+        guard merged else { return "\(frames(n)) · not merged on this phone yet" + (there ? " · on your server" : "") }
+        return "\(frames(n)) · merged on this phone: \(finished ? "the merged picture is sent, not its frames" : "its frames are sent, and your server draws the same picture from them")"
+    }
+
+    /// The button that sends one, with what goes: "Send to your server · 166 MB".
+    public static func send(_ bytes: Int64) -> String { bytes > 0 ? "Send to your server · \(self.bytes(bytes))" : "Send to your server" }
+
+    /// Of one the server has finished that this phone drew smaller than its frames allow: the button that sends them,
+    /// and why, `times` larger a side.
+    public static func sendFrames(_ bytes: Int64) -> String { bytes > 0 ? "Send its frames · \(self.bytes(bytes))" : "Send its frames" }
+    public static func whyFrames(_ times: Double) -> String {
+        "This phone drew it smaller than its frames allow, for its memory. With them, your server can draw it "
+            + String(format: "%.2f times the size.", times)
     }
 
     /// What a way is, or would be, in a sentence. `memoryFree`: the package's, said with what the server's own
@@ -457,8 +490,8 @@ extension ServerClient {
         return try decode(data)
     }
 
-    /// Sends the package in `folder` (named `pano-…`), the files `names` of it (Still's `Panorama.files(in:)`: its
-    /// record, its frames and what its merge decided), to be merged `when`: planned, then each file in pieces from
+    /// Sends the package in `folder` (named `pano-…`), the files `names` of it (Still's `Panorama.finished(in:)`,
+    /// `frames(in:)` or, for a server before its S-59, `files(in:)`), to be merged `when`: planned, then each file in pieces from
     /// where the server has it, the record last. What is there already is not sent again, so sending again carries
     /// on. Answers the package as the server then has it. `progress` is told on the caller's isolation.
     public func sendPanorama(folder: URL, names: [String], merge when: PanoramaMergeWhen = .arrival,

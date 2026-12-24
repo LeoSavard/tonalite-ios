@@ -132,9 +132,17 @@ private func noise(_ out: Merge.Outcome) throws -> Double {
     defer { try? FileManager.default.removeItem(at: dir) }
     let full = try Merge.panorama(dir)
     let a = try LinearDNGWriter.pixel(full.url, x: full.result.width / 2, y: full.result.height / 2)
+    // Drawn whole, its frames have nothing more to give a server.
+    #expect(try #require(Merge.Decided.read(dir)).larger == nil)
     // A sixth of the pixels (written over the first merge): the frames halved before they are drawn.
     let small = try Merge.panorama(dir, maxPixels: full.result.width * full.result.height / 6)
     #expect(small.result.width < full.result.width * 45 / 100)
+    // What it decided says how many times larger its frames allow: √6 a side.
+    var decided = try #require(Merge.Decided.read(dir))
+    let times = try #require(decided.larger)
+    #expect(abs(times - 6.0.squareRoot()) < 0.02, "\(times)")
+    decided.method = "Tonalité stitch 0"
+    #expect(decided.larger == nil, "another method's is decided again by the server: there is no larger of it")
     // The same place of the small one, within what a blur of a few pixels changes.
     let url = small.url
     let b = try LinearDNGWriter.pixel(url, x: small.result.width / 2, y: small.result.height / 2)

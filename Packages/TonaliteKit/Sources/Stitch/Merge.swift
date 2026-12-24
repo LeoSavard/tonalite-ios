@@ -157,6 +157,18 @@ public enum Merge {
             encoder.outputFormatting = [.sortedKeys]
             try encoder.encode(self).write(to: url, options: .atomic)
         }
+
+        /// How many times larger, a side, the picture would be at its frames' own size, where it was drawn smaller for
+        /// this phone's memory (`maxPixels`) and a server can draw it so: nil where it was drawn whole, by under a
+        /// fiftieth (the server's own rule, its `Decided::larger`), and where another method decided, which a
+        /// server decides again. The owner, 2026-12-24: the frames of a panorama merged here are worth sending "only
+        /// for panoramas that would get a different result on the computer than the phone, I.e. panoramas that are
+        /// larger than the phone's resolution limit".
+        public var larger: Double? {
+            guard method == Merge.method, let first = solution.frames.first, solution.planFocal > 0 else { return nil }
+            let times = first.focal / solution.planFocal
+            return times >= 1.02 ? times : nil
+        }
     }
 
     /// The file a panorama's folder keeps what its merge decided in.

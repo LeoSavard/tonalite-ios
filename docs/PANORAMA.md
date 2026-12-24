@@ -401,7 +401,7 @@ pixels (`blurPixels`, on the direction). The server reads the same file and need
   A version 1 file reads as before: everything added is optional.
 - `merged_<the folder's name>.dng`, once merged (`Shot.mergedName`; `merged.dng` until 2026-12-18).
 - `merge.json`, once merged (`Merge.Decided`): what the merge decided, which goes with the package
-  (`Panorama.files(in:)`): "The same merge on the server".
+  (`Panorama.files(in:)`, `finished(in:)`, `frames(in:)`): "The same merge on the server", "Sent to your server".
 
 ## Directions
 
@@ -1037,35 +1037,64 @@ their render from the server to either have the same, but higher resolution, or 
 cost of compute that not everyone can afford."
 
 **Where.** From your server → Panoramas (`ServerPanoramas.swift`, the web editor's "Panoramas here" and its Send
-page's sending; `Server/Panoramas.swift` in the engine), shown where the paired server says it merges panoramas
-(`panoramas.merge` in its capabilities). Two lists: the panoramas in this phone's Shots that are not whole on the
-server yet, and those the server holds, newest first, six shown.
+page's sending; `Server/Panoramas.swift` in the engine), shown where the paired server says it merges panoramas or
+takes them finished (`panoramas.merge`, `panoramas.finished` in its capabilities). Two lists: the panoramas in this
+phone's Shots that are not whole on the server yet or not merged here, and those the server holds, newest first, six
+shown. The camera's screen offers this phone's own merge alone: it had a button for the server for a day
+(2026-12-23), until the owner, 2026-12-24: "Sending the panorama to the server is much much slower than processing it
+on the phone. So the option does not need to show on the camera screen."
 
-And from the camera, where a panorama is taken: under the picture, **Merge on your server** beside **Merge the
-panorama** (`photo.merge.server`), once Done has ended a panorama and whether or not this phone has merged it, where
-the paired server merges panoramas. It opens the same page over the camera (the camera off meanwhile), with that
-panorama going at once (`ServerPanoramas.sendFirst`); a merge opened there closes the camera for the editor, Done
-goes back to it. The owner, on the phone, 2026-12-23: "I don't see a way to ask the server to merge and render the
-panorama": the page under Photos was the only way in, and nothing where the panorama was made pointed to it. Built
-on Linux and parsed only (2026-12-23): not compiled, its simulator test (`ServerPanoramasCrawl`, the third) not run.
+**Merged here from there.** The owner, the same day: "The panorama page shows only "send to server", it should also
+show "merge locally" if it has not been done yet." A panorama whose folder has no `merged_<package>.dng` has **Merge
+on this phone** (`panorama.<package>.merge`), whether or not the server has it: the same merge as the camera's
+(`ShotMerge.swift`, which both use), on the working screen over the page, with Open the merged photo and Back to the
+panoramas when it ends.
 
-**Sending.** Send to your server sends the package whole (`ServerClient.sendPanorama`): the files
-`Panorama.files(in:)` lists (the record, the frames, the motion, what the merge decided), planned with the server
+**What is sent.** The owner, the same day: "I would send the finished panorama and its seam map instead of the
+original files." To a server that takes it (its S-59), a panorama goes as `merged_<package>.dng`, `merge.json` (what
+the merge decided, the seams included) and `panorama.json` (how each frame was taken, and the noise each burst's merge
+measured): `Panorama.finished(in:)`. The button says how much that is. One not merged here yet has **Merge and send**
+(`panorama.<package>.mergeAndSend`): the merge above, then the sending. The server files the picture as the package's
+first merge, as it is.
+
+**Its frames, where they would give another picture.** Asked whether to keep a way to send the frames, the owner, the
+same day: "Yes, but only for panoramas that would get a different result on the computer than the phone, I.e.
+panoramas that are larger than the phone's resolution limit." This phone writes 150 million pixels at most
+(`maxPixels`), and what a merge decided says when that held it: `Merge.Decided.larger`, the first frame's pixels a
+radian over the picture's, from a fiftieth more, the rule by which the server offers its larger picture. Under such a
+panorama, once it is sent, **Send its frames** (`panorama.<package>.frames`) says how many times larger the server can
+draw it, and sends the motion and each direction's own DNG (`Panorama.frames(in:)`), never a burst's kept frames: each
+direction's DNG was merged from them already. The ways below are on offer once the frames are there. Of six of the
+owner's captures, three were drawn at their frames' size (1.00, 1.00 and 1.01 times) and three smaller than it (1.03,
+1.11 and 1.22 times).
+
+A server before its S-59 waits for every file the record names, so it is sent every file as before
+(`Panorama.files(in:)`), merged here or not, and its panoramas have none of this.
+
+Of the owner's captures, packed as the phone packs them (lossless): the merged pictures 166 to 470 MB, the frames
+without the bursts' 311 to 959 MB, the packages with every burst's kept frames 6.0 to 6.7 GB. So the kept frames were
+most of the wait; the finished picture is about a third smaller again than the frames.
+
+**Sending.** Send to your server sends those files (`ServerClient.sendPanorama`), planned with the server
 (`POST /api/device/push/plan`, each file as `Shots/<package>/<name>` with its size, time and day, `panoramaMerge:
 arrival`), then each in pieces of the plan's size from where the server has it (`push/uploads`, `Upload-Offset`).
 What is there already is not sent again, so Pause and a lost connection cost nothing: sending again carries on. A
-plan the server no longer has (it restarted, or a day passed) is made again, twice at most. **The record goes
-last** (`sendingOrder`): the server takes a package for whole, and merges it, once every file `panorama.json` names
-is there, and `merge.json` is not one of them; sent after the record it would arrive at a merge already decided
-without it.
+plan the server no longer has (it restarted, or a day passed) is made again, twice at most. The screen stays on while
+something goes. **The record goes last** (`sendingOrder`): the server takes a package for whole, and files or merges
+it, once every file its first merge needs is there, and `merge.json` is not one of them; sent after the record it
+would arrive at a merge already decided without it.
 
-**The first merge is this phone's picture.** With `merge.json` the server searches nothing and draws what this
-phone decided ("The same merge on the server", above), within its own limits; without it (a package not merged
-here yet) it decides by the same method. The picture is filed as a photo of the server's library
-(`merged_<package>.dng`), and Open opens it as any photo there.
+**The first merge is this phone's picture**, sent, or drawn there. From the frames with `merge.json` the server
+searches nothing and draws what this phone decided ("The same merge on the server", above), within its own limits;
+without it (a package not merged here, sent whole to a server before its S-59) it decides by the same method. The
+picture is filed as a photo of the server's library (`merged_<package>.dng`), and Open opens it as any photo there.
 
-**Then more can be asked for**, each another photo beside the first (`_server`, `_cylinder`, `_larger`), never in
-its place. The server's own comes first on the screen, then the same on a cylinder where the server offers it
+*Checked on Linux (2026-12-24): the client, the package's lists and how much larger a merge's frames allow it
+(`ServerTests`, `StillTests`, `StitchTests`, the server's example `contract/server/panorama-finished.json`). The app
+is parsed only: not compiled, `ServerPanoramasCrawl` not run since, nothing sent from a phone.*
+
+**Then more can be asked for**, once the frames are there, each another photo beside the first (`_server`,
+`_cylinder`, `_larger`), never in its place. The server's own comes first on the screen, then the same on a cylinder where the server offers it
 (`PanoramaWay.shownOrder`, the web page's order too; the server's answer lists `larger` first and `cylinder`
 last). The owner, 2026-12-23, having looked at three captures merged both ways: "I prefer the server's
 implementation with the crop already done. I wonder if it keeps lines straight? If so, that's the clear winner for

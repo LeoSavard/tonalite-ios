@@ -110,8 +110,6 @@ struct CameraCover: View {
     @Binding var mode: CameraMode
     /// Opens a photo just taken in the editor.
     let edit: (URL) -> Void
-    /// Opens a photo of your server in the editor: a panorama merged there (its key and file name).
-    let openServer: (String, String) -> Void
 
     var body: some View {
         switch mode {
@@ -123,7 +121,7 @@ struct CameraCover: View {
                 .environmentObject(CameraSettings.store)
             #endif
         case .photo:
-            PhotoModeView(mode: $mode, edit: edit, openServer: openServer)
+            PhotoModeView(mode: $mode, edit: edit)
         }
     }
 }
