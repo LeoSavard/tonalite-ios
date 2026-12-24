@@ -49,6 +49,14 @@ struct Refine {
     static let prior: Float = 0.06
     /// How much of nothing at all counts beside the wider kernel's.
     static let low: Float = 0.02
+    /// How much what the three colours say together counts for each, in sensels. Of four sensels one is blue and one
+    /// red: a pixel's blue may be one sensel of one other frame, and that one a part of a pixel off drew blue dots along the edges
+    /// of the owner's brackets. Colours nearly always change together.
+    static let joint: Float = 1
+    /// How far outside its neighbours' range a pixel may be put in one round, as a share of that range; nor
+    /// darker than 0.7 of the darkest of them, beside a lamp twenty times brighter. Either less the noise. Detail a demosaic lost is no
+    /// further out: on the made-up series the bound costs nothing, and it is what keeps dots out.
+    static let beyond: Float = 0.1
     /// What a sensel may be off by for its picture being off a little, not the scene: this share of how much the
     /// picture varies around it. Lenient, and what moves in a wind comes out as coloured dots; strict, and nothing sharp
     /// is ever added to.
@@ -61,11 +69,18 @@ struct Refine {
     /// edge.
     static let placed: Float = 0.05
 
+    /// How far under the most its frame can hold the picture must be at a sensel for it to count whole, as a share of
+    /// how much the picture varies around it. At an edge against a sky a brighter frame lost, what reads bright is
+    /// not there, and what is left, a part of a pixel off, would draw the edge dark.
+    static let headroom: Float = 0.5
+
     let w: Int
     let h: Int
     private(set) var picture: [UInt16]
     private(set) var frames: [Frame]
     private let unit: (gain: Float, read: Float)
+    /// What the reference cannot hold.
+    private let lost: Float
     /// The picture's noise as a share of the reference's.
     private let made: Float
     /// How far the last refining moved each frame, for the notes: the middle, and the most.
@@ -77,6 +92,7 @@ struct Refine {
         (self.w, self.h, self.picture, self.frames) = (w, h, picture, frames)
         let unit = frames[reference].noise
         self.unit = unit
+        lost = 0.9 * frames[reference].nearWhite * frames[reference].scale
         moved = [(Float, Float)](repeating: (0, 0), count: frames.count)
         var some: [Float] = []
         for i in stride(from: 1, to: picture.count, by: 3 * 997) { some.append(Half.float(picture[i])) }
@@ -162,25 +178,38 @@ struct Refine {
                 } }
             } }
         }
-        let prior = Refine.prior * Float(frames.count), low = Refine.low * Float(frames.count)
+        let prior = Refine.prior * Float(frames.count), low = Refine.low * Float(frames.count), joint = Refine.joint
         picture.withUnsafeBufferPointer { pic in Half.values.withUnsafeBufferPointer { values in
             for y in y0..<y1 {
                 for x in 0..<w {
                     let at = (y * w + x) * 3
+                    // The demosaic's outermost pixels are guesses with nothing beside them.
+                    guard x > 1, y > 1, x < w - 2, y < h - 2 else { continue }
+                    @inline(__always) func value(_ u: Int, _ v: Int, _ c: Int) -> Float { values[Int(pic[at + (v * w + u) * 3 + c])] }
+                    var least = SIMD3<Float>(repeating: .infinity), most = -least
+                    for v in -1...1 { for u in -1...1 {
+                        let p = SIMD3(value(u, v, 0), value(u, v, 1), value(u, v, 2))
+                        least = pointwiseMin(least, p); most = pointwiseMax(most, p)
+                    } }
+                    // Beside a light the reference lost, the colours stopped at different places, and what a sensel is off by
+                    // says nothing: the first merge stands.
+                    guard most.max() < lost else { continue }
                     // How much detail there is here: the green's slopes around, against its noise.
-                    var detail: Float = 1
-                    if x > 1, y > 1, x < w - 2, y < h - 2 {
-                        @inline(__always) func g(_ u: Int, _ v: Int) -> Float { values[Int(pic[at + 1 + (v * w + u) * 3])] }
-                        var e: Float = 0
-                        for v in -1...1 { for u in -1...1 { let a = g(u + 1, v) - g(u - 1, v), b = g(u, v + 1) - g(u, v - 1); e += a * a + b * b } }
-                        let l = max(g(0, 0), 0)
-                        detail = min(max(e / 36 / (unit.gain * l + unit.read + 1e-4 * l * l) / 0.3 - 1, 0), 1)
-                    }
+                    var e: Float = 0
+                    for v in -1...1 { for u in -1...1 { let a = value(u + 1, v, 1) - value(u - 1, v, 1), b = value(u, v + 1, 1) - value(u, v - 1, 1); e += a * a + b * b } }
+                    let l = max(value(0, 0, 1), 0), noise = unit.gain * l + unit.read
+                    let detail = min(max(e / 36 / (noise + 1e-4 * l * l) / 0.3 - 1, 0), 1)
+                    let beyond = Refine.beyond * (most - least), grain = 2 * noise.squareRoot()
+                    let floor = pointwiseMax(least - beyond, least * 0.7) - grain, top = most + beyond + grain
+                    // What the sensels of every colour say together.
+                    let here = at - y0 * w * 3, together = sums[here] + sums[here + 1] + sums[here + 2]
+                    let shared = (together.x + prior * together.z / (together.w + low)) / (together.y + prior)
                     for c in 0..<3 {
-                        let s = sums[at - y0 * w * 3 + c]
+                        let s = sums[here + c]
                         guard s.w > 0 else { continue }
                         let sum = s.x * detail + s.z * (1 - detail), weight = s.y * detail + s.w * (1 - detail)
-                        out[at + c] = Half.bits(values[Int(pic[at + c])] + (sum + prior * s.z / (s.w + low)) / (weight + prior))
+                        let v = values[Int(pic[at + c])] + (sum + prior * s.z / (s.w + low) + joint * shared) / (weight + prior + joint)
+                        out[at + c] = Half.bits(min(max(v, floor[c]), top[c]))
                     }
                 }
             }
@@ -216,7 +245,7 @@ struct Refine {
                     var p = toRef.apply(Double(x) + 0.5, Double(y) + 0.5)
                     p = (p.x - 0.5, p.y - 0.5)
                     if beside { for _ in 0..<2 { let q = forth(f, p.x, p.y); p = (p.x + Double(x) - q.x, p.y + Double(y) - q.y) } }
-                    guard p.x >= 1, p.y >= 1, p.x < Double(w - 2), p.y < Double(h - 2) else { continue }
+                    guard p.x >= 2, p.y >= 2, p.x < Double(w - 3), p.y < Double(h - 3) else { continue }
                     let (px, py) = (Int(p.x), Int(p.y)), c = y & 1 == 0 ? (x & 1 == 0 ? colours.0 : colours.1) : (x & 1 == 0 ? colours.2 : colours.3)
                     let wx = Refine.cubic(Float(p.x - Double(px))), wy = Refine.cubic(Float(p.y - Double(py)))
                     @inline(__always) func row(_ v: Int) -> SIMD4<Float> {
@@ -242,6 +271,7 @@ struct Refine {
     /// the picture. Three tests: that it is off by no more than the noise and a little of the detail there explain; that it
     /// is not all off to one side; and that a small move would not explain it.
     private func weigh(_ said: inout Said, _ f: Frame, rows: (Int, Int)) {
+        let top = min((Float(f.mosaic.clip) - f.mosaic.black) * f.mosaic.unit, f.nearWhite) * f.scale
         let mw = f.mosaic.w, held = said.light.count / mw, noise = f.noise, unit = unit, made = made
         let rest = said.rest, light = said.light, rough = said.rough, slopeX = said.slopeX, slopeY = said.slopeY
         // Sums down the column, then along the row: over 5 × 5 of (off², off, variance, how many) and over 7 × 7 of the
@@ -279,6 +309,8 @@ struct Refine {
                         let damp = a[5] / max(a[6], 1) * 20, (p, q) = (a[0] + damp, a[2] + damp), det = p * q - a[1] * a[1]
                         let (mx, my) = ((q * a[3] - a[1] * a[4]) / det, (p * a[4] - a[1] * a[3]) / det)
                         share *= min(max(2 - (mx * mx + my * my).squareRoot() / Refine.beside, 0), 1)
+                        // Near what the frame can hold, only the sensels that read low are left to speak.
+                        share *= min(max((top - light[i]) / (Refine.headroom * rough[i] + 1e-6), 0), 1)
                         let l = light[i], e = Refine.placed * rough[i]
                         weight[i] = share * (unit.gain * l + unit.read + e * e) / (noise.gain * l + noise.read + e * e)
                     }
