@@ -1134,7 +1134,7 @@ final class StandInServer: @unchecked Sendable {
         }
         if state == "merged" {
             let size = Self.made("phone")
-            let made: [String: Any] = ["width": size.width, "height": size.height, "method": "Tonalité stitch 1"]
+            let made: [String: Any] = ["width": size.width, "height": size.height, "method": "Tonalité stitch 3"]
             out["made"] = made
         }
         if offers { out["memoryFree"] = Self.memoryFree }

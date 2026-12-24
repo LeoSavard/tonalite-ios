@@ -62,12 +62,13 @@ enum ContractWorld {
     }
 
     /// A camera's picture of the wall, as a merge keeps a developed frame: `rotation` world → camera, the camera
-    /// standing at `position`, `gain` its exposure, `vignette` how much darker its corners are. Each pixel the mean
+    /// standing at `position`, `gain` its exposure, `tint` what its red, green and blue are each multiplied by besides
+    /// (the light's colour when it was taken), `vignette` how much darker its corners are. Each pixel the mean
     /// of four points across it. `bump`: its middle drawn that many pixels to the side (and half as many up), less
     /// and less towards its edges, as something near the camera sits against what is behind it: what no turn, lens
     /// or place of the camera explains, and a frame's warp takes up.
     static func picture(width: Int, height: Int, focal: Double, rotation: Rotation, position p: (Double, Double, Double),
-                        gain: Double, vignette: Double, bump: Double = 0) -> Picture {
+                        gain: Double, tint: (Double, Double, Double) = (1, 1, 1), vignette: Double, bump: Double = 0) -> Picture {
         var rgb = [UInt16](repeating: 0, count: width * height * 3)
         let r = rotation.m
         let cx = Double(width) / 2, cy = Double(height) / 2
@@ -95,9 +96,9 @@ enum ContractWorld {
                 let dx = Double(x) + 0.5 - cx, dy = Double(y) + 0.5 - cy
                 let k = gain * (1 - vignette * (dx * dx + dy * dy) / half2) / 4
                 let i = (y * width + x) * 3
-                rgb[i] = Picture.code(Float(sum.0 * k))
-                rgb[i + 1] = Picture.code(Float(sum.1 * k))
-                rgb[i + 2] = Picture.code(Float(sum.2 * k))
+                rgb[i] = Picture.code(Float(sum.0 * k * tint.0))
+                rgb[i + 1] = Picture.code(Float(sum.1 * k * tint.1))
+                rgb[i + 2] = Picture.code(Float(sum.2 * k * tint.2))
             }
         }
         return Picture(width: width, height: height, rgb: rgb)
@@ -111,6 +112,7 @@ enum ContractWorld {
         var off: (yaw: Double, pitch: Double) = (0, 0)
         var position: (Double, Double, Double) = (0, 0, 0)
         var gain = 1.0
+        var tint = (1.0, 1.0, 1.0)
         var bump = 0.0
     }
 
@@ -126,11 +128,12 @@ enum ContractWorld {
     static let width = 384, height = 288
 
     /// Four frames, two over two, of a camera that only turned: each a little off where the motion said, the lens a
-    /// hundredth longer than the frames say, each frame its own exposure, the corners darker.
+    /// hundredth longer than the frames say, each frame its own exposure, the corners darker; the third taken when
+    /// the light was half as bright, redder and less blue.
     static let turned = Scene(name: "turned", said: 520, focal: 525.2, vignette: 0.25, shots: [
         Shot(yaw: 0.15, pitch: 0.11, off: (0.002, -0.001), gain: 1),
         Shot(yaw: -0.15, pitch: 0.11, off: (-0.003, 0.002), gain: 1.08),
-        Shot(yaw: 0.15, pitch: -0.11, off: (0.001, 0.003), gain: 0.94),
+        Shot(yaw: 0.15, pitch: -0.11, off: (0.001, 0.003), gain: 0.5, tint: (1.125, 1, 0.75)),
         Shot(yaw: -0.15, pitch: -0.11, off: (-0.002, -0.002), gain: 1.03),
     ])
 
@@ -146,7 +149,7 @@ enum ContractWorld {
         scene.shots.enumerated().map { k, s in
             let picture = picture(width: width, height: height, focal: scene.focal,
                                   rotation: rotation(yaw: s.yaw + s.off.yaw, pitch: s.pitch + s.off.pitch),
-                                  position: s.position, gain: s.gain, vignette: scene.vignette, bump: s.bump)
+                                  position: s.position, gain: s.gain, tint: s.tint, vignette: scene.vignette, bump: s.bump)
             return Frame(name: String(format: "%03d-main.dng", k + 1), lens: "main", picture: picture,
                          rotation: rotation(yaw: s.yaw, pitch: s.pitch),
                          camera: Intrinsics(focal: scene.said, cx: Double(width) / 2, cy: Double(height) / 2))
@@ -159,11 +162,38 @@ struct MergeContract: Codable {
     struct Case: Codable {
         var name: String
         var notes: [String]
-        /// What the merge decided, as a `merge.json` has it, but for its seams' runs.
+        /// What the merge decided, as a `merge.json` has it, but for its seams' runs and, in the file, its frames'
+        /// warps.
         var solution: Merge.Solution
         /// The seams' runs (`Merge.Solution.Cut.runs`) in one line, a space between two numbers: a number a line,
         /// they would be most of this file.
         var seams: String?
+        /// In the file, each frame's warp (`Merge.Solution.Placed.warp`) in one line, a space between two numbers,
+        /// and nothing for a frame that has none: a frame moved to meet its neighbours has 1 682 numbers (`Meet`).
+        var warps: [String?]?
+
+        /// As the file has it: the frames' warps taken out of `solution` into `warps`.
+        func packed() -> Case {
+            var out = self
+            out.warps = solution.frames.map { $0.warp.map { $0.map { "\($0)" }.joined(separator: " ") } }
+            for i in out.solution.frames.indices { out.solution.frames[i].warp = nil }
+            return out
+        }
+
+        /// As a merge has it: the frames' warps put back into `solution`. Nil if they are not numbers.
+        func unpacked() -> Case? {
+            var out = self
+            guard let warps else { return out }
+            guard warps.count == solution.frames.count else { return nil }
+            for (i, line) in warps.enumerated() {
+                guard let line else { continue }
+                let numbers = line.split(separator: " ").map { Float($0) }
+                guard !numbers.contains(where: { $0 == nil }) else { return nil }
+                out.solution.frames[i].warp = numbers.compactMap { $0 }
+            }
+            out.warps = nil
+            return out
+        }
         /// The merged picture at `probes` places across and down (red, green, blue each, 1 the file's white).
         var probes: [[Float]]
         /// Where the picture is whole (`Stitcher.Result.whole`, the crop its file starts with): x0, y0, x1, y1 in
@@ -206,6 +236,8 @@ struct MergeContract: Codable {
             same("\(f.name) warped", f.warp == nil, g.warp == nil)
             near("\(f.name) warp", (f.warp ?? []).map(Double.init), (g.warp ?? []).map(Double.init), 1e-3)
             near("\(f.name) gain", [f.gain], [g.gain], 1e-6)
+            same("\(f.name) coloured", f.colour == nil, g.colour == nil)
+            near("\(f.name) colour", f.colour ?? [], g.colour ?? [], 1e-6)
             near("\(f.name) tone", (f.tone ?? []).map(Double.init), (g.tone ?? []).map(Double.init), 1e-5)
         }
         same("surface", s.surface == nil, t.surface == nil)
@@ -267,20 +299,37 @@ private func merged(_ scene: ContractWorld.Scene) throws -> MergeContract.Case {
 @Test func theMergeIsTheOneInTheContract() throws {
     let now = MergeContract(method: Merge.method, cases: try [ContractWorld.turned, ContractWorld.moved].map(merged))
     for c in now.cases { print(c.name + ": " + c.notes.joined(separator: "\n  ")) }
-    // The cases are what they are for: the first has its lens found (a hundredth longer than its frames say) and
-    // every frame's exposure brought to one's; the second is placed by where the camera stood, and has frames warped.
+    // The cases are what they are for: the first has its lens found (a hundredth longer than its frames say), every
+    // frame's exposure levelled on the middle one's, and the frame taken in another light brought to the others in
+    // brightness and colour; the second is placed by where the camera stood, and has frames warped.
     let (turned, moved) = (now.cases[0].solution, now.cases[1].solution)
     #expect(abs(turned.frames[0].focal / 520 - 1.01) < 0.004 && turned.surface == nil, "\(turned.frames[0].focal)")
     #expect(turned.seams != nil && !turned.falloff.isEmpty)
+    // The gains: the frames' exposures against the middle of them (1 and 1.03: their mean in logs), within a twentieth.
+    let level = (log(1.0) + log(1.03)) / 2
+    for (f, gain) in zip(turned.frames, [1, 1.08, 0.5, 1.03]) {
+        #expect(abs(f.gain + (f.colour?[1] ?? 0) - (log(gain) - level)) < 0.05, "\(f.name): gain \(f.gain), colour \(f.colour ?? [])")
+    }
+    // The third frame's colour: its red an eighth over its green, its blue a quarter under; the others' none.
+    let third = try #require(turned.frames[2].colour)
+    #expect(abs(third[0] - third[1] - log(1.125)) < 0.03 && abs(third[2] - third[1] - log(0.75)) < 0.03, "\(third)")
+    for k in [0, 1, 3] {
+        let c = try #require(turned.frames[k].colour)
+        #expect(abs(c[0] - c[1]) < 0.03 && abs(c[2] - c[1]) < 0.03, "frame \(k): \(c)")
+    }
     #expect(moved.frames.contains { $0.warp != nil }, "no frame of the second case was warped")
+    // Both have their frames made to meet along the seams, and say so; the second's are moved by it, on the finer grid.
+    for c in now.cases { #expect(c.notes.contains { $0.hasPrefix("frames met at the seams") }, "\(c.name): \(c.notes)") }
+    #expect(moved.frames.contains { $0.warp?.count == 2 * 29 * 29 }, "no frame of the second case was moved to meet its neighbours")
     #expect(moved.surface != nil && moved.frames.contains { $0.stand != nil })
     if ProcessInfo.processInfo.environment["TONALITE_CONTRACT_WRITE"] == "1" {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try (encoder.encode(now) + Data("\n".utf8)).write(to: contract)
+        try (encoder.encode(MergeContract(method: now.method, cases: now.cases.map { $0.packed() })) + Data("\n".utf8)).write(to: contract)
         return
     }
-    let kept = try JSONDecoder().decode(MergeContract.self, from: Data(contentsOf: contract))
+    var kept = try JSONDecoder().decode(MergeContract.self, from: Data(contentsOf: contract))
+    kept.cases = try kept.cases.map { try #require($0.unpacked(), "the contract's warps are not numbers") }
     #expect(kept.method == now.method, """
         the merge's method is \(now.method) and the contract's \(kept.method): run this test with \
         TONALITE_CONTRACT_WRITE=1, commit contract/phone/panorama-merge.json and add a line to docs/PEER.md
@@ -299,7 +348,8 @@ private func merged(_ scene: ContractWorld.Scene) throws -> MergeContract.Case {
 @Test func aMergeDrawnAsDecidedIsTheSameFile() throws {
     // What a merge decided is written beside its picture and travels with the package (`Merge.Decided`): from it and
     // the same frames, the picture is drawn again without anything searched or fitted, and is the same file to the
-    // byte. The second case has all there is to carry: where the camera stood, a surface, warps, tones and seams.
+    // byte. The second case has all there is to carry: where the camera stood, a surface, warps (the finer ones of
+    // frames made to meet along the seams among them), tones and seams.
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent("decided-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: dir) }
@@ -311,6 +361,7 @@ private func merged(_ scene: ContractWorld.Scene) throws -> MergeContract.Case {
     let first = try Merge.panorama(developed("first.dng"))
     let solution = try #require(first.solution)
     #expect(solution.seams?.runs != nil && solution.headroom > 0)
+    #expect(solution.frames.contains { $0.warp?.count == 2 * 29 * 29 })
     // Through the file, as it travels.
     let file = dir.appendingPathComponent(Merge.decidedName)
     try Merge.Decided(notes: first.notes, solution: solution).write(to: file)

@@ -348,11 +348,28 @@ and `Merge.shot(folder)`.
    part of that, and a wider search has more places to be wrong in than right ("On real captures", below). What the
    motion leaves, the matches find: they look much farther on their own.
 3. **Matches**, **the lens** and **adjusting them together** (`Match.swift`, `Lens.swift`, `Adjust.swift`): below.
-4. **Exposure** (`Photometric.swift`): each frame a gain, each lens its corners' fall-off (log: a r² + b r⁴, r from
-   the middle to the half diagonal), fitted together by least squares on the logs of the luminance two frames see at
-   the same points, twice, the points off the first fit by more than three times its residual left out the second
-   time (a thing that moved, an edge misplaced). The first frame (or the main
-   camera's) keeps a gain of 1.
+4. **Exposure and colour** (`Photometric.swift`, `Colours.swift`): each frame a gain, each lens its corners' fall-off
+   (log: a r² + b r⁴, r from the middle to the half diagonal), fitted together by least squares on the logs of the
+   luminance two frames see at the same points, twice, the points off the first fit by more than three times its
+   residual left out the second time (a thing that moved, an edge misplaced). A shot's main camera keeps a gain of 1.
+   A panorama's frames, and photos taken before, are **levelled on the middle one of their gains** (the median; of
+   the frames that share a place with another): no frame is the right one more than its neighbours. Until
+   2026-12-24 the frame the others are placed from kept 1, and the picture was as bright as that frame alone.
+
+   Then **each frame a colour**: one more gain for each of red, green and blue (`Photometric.coloured`), fitted on
+   what the gains and the fall-off leave at the places two frames share, read on small pictures of the frames
+   (`Colours`: halved until 400 pixels on the long side, 16 × 16 pixels to one for the main camera, which two
+   frames a few pixels apart still share; about 2 500 places a pair). Least squares on the logs twelve times over,
+   each place weighed by how near the fit before it is (Cauchy's weight, from no colour at all, the middle error's
+   size as its scale, held between 0.04 and 0.15): the fit settles on what most places say, and a thing that moved
+   pulls it little. The middle one of each colour keeps none. The exposure is held through a panorama, and so is
+   the white balance; the light is not. A screen that lights a room, the sun going behind a cloud: the frames taken
+   then are darker or brighter, and of another colour, for the same things. A gain brings their brightness back and
+   leaves them a patch of another colour in the picture ("On real captures", 2026-12-24). Photos taken before each
+   have their own white balance, and gain from the same. (A gain an image, no image the reference: M. Brown and
+   D. Lowe, "Automatic Panoramic Image Stitching using Invariant Features", IJCV 74, 2007, §6. The reweighting:
+   P. Holland and R. Welsch, "Robust regression using iteratively reweighted least-squares", Communications in
+   Statistics 6, 1977.)
 
    A lens's fall-off can only be told from the scene's own light where the lens sees one place at different
    distances from its middle: two frames of it overlapping, a panorama. A shot of three cameras has one frame a lens,
@@ -366,7 +383,8 @@ and `Merge.shot(folder)`.
    (the finest lens's, for a shot of three), at most 150 million. Each pixel is a direction; each frame that sees it
    (through its lens's distortion and its own warp) gives its colour by a cubic through its own pixels
    (`Picture.sampleCubic`, Catmull-Rom's weights, held within the four nearest pixels' values so an edge does not
-   ring), divided by its gain and fall-off, weighed by its distance from its own edges, squared, so that seams fade,
+   ring), its red, green and blue each divided by its gain, fall-off, colour and tones, weighed by its distance from
+   its own edges, squared, so that seams fade,
    and by its priority (a shot's finer lens counts more, as the square of its focal length). Where the panorama's
    pixels are half the frames' size or less (the 150 million reached), the frames are first reduced by whole pixels.
    The picture's rows are level, so the horizon is; but a flat picture of a view more than 60° down or up has no
@@ -399,7 +417,8 @@ and `Merge.shot(folder)`.
    **As bright as Tonalité shows its frames** (the owner's choice, 2026-12-13: "They should match Tonalité"). The
    editor shows the camera's own mosaic DNGs at the stand-in, 1.15 stops, and not at their `BaselineExposure`. A
    panorama's or a shot's merge states the stand-in plus its headroom (`Merge.editorExposure`, tested equal to
-   `ImageDecoder.standInBaselineEV`), so it opens as bright as its first (or main) frame does in the editor. Before,
+   `ImageDecoder.standInBaselineEV`), so it opens as bright as its frames do in the editor (a shot's main frame; a
+   panorama's middle frame by brightness, step 4). Before,
    it stated its frames' own exposure and opened that far from them (the 18:08 shot: a stop darker, its main frame
    stating +0.10). In another DNG reader, which keeps the frames' `BaselineExposure`, the merge and its frames differ
    by the same amount. A merge of photos taken before keeps 0: its photos were decoded as the editor shows them.
@@ -642,6 +661,95 @@ What they still show:
 - Not seen yet: any package of the new capture (bursts, the motion file, the survey's held exposure and focus), so
   nothing of the burst merge on a real sensor, nor of the temporal noise reduction.
 
+### On real captures (2026-12-24)
+
+Two panoramas the owner took with v0.2.5 on an iPhone 17 Pro, the first packages of the new capture seen whole
+(version 2: each direction a burst merged on the phone, the motion file, one with a survey): 21 frames indoors at
+night with no survey (1/15 s at ISO 640, held from the first frame) and 15 frames after a survey in a scene nearly
+dark (1/55 s at ISO 5184). Merged on Linux by the same harness as above, the merged files read by a small script
+kept outside the repository. The captures stay with the owner.
+
+What they showed:
+
+- **Light that changed between frames.** One of the 21 frames reads 1.0 lower in log (1.4 stops) than every frame
+  it overlaps, for the same things, and its blue 0.3 to 0.5 lower again against its green: over 150 to 500 places a
+  pair, half of them within 0.08 of the pair's middle, with the same exposure and the same gain in its record as
+  its neighbours. The light itself had changed for that frame. It was the frame the others are placed from, and
+  every other frame was divided down to it: the picture came out 1.41 stops darker than its frames, with that
+  frame a patch of another colour, hard-edged (its seams 0.3 to 0.55 apart in blue; the others within 0.02). With
+  the gains levelled, a colour a frame and the tones of each colour ("The merge", step 4): the picture as bright
+  as its frames, the patch gone to the eye; the frames 0.020, 0.020 and 0.026 apart in red, green and blue at the
+  middle place they share, where gains alone left 0.031, 0.031 and 0.045. The merge takes the time it took (47.0 s
+  for 46.9; drawing 3.5 s for 3.2). The frames of the row looking down are also about 0.2 under the row above.
+- **The earlier captures** ("On real captures (2026-12-22)": 10, 17 and 44 frames by daylight) merged again: no
+  frame's colour over 0.04 stops, the frames as far apart as before (0.013 to 0.018), the same time.
+- **A scene too dark for a frame held by hand.** The 15 frames are within a few of the sensor's levels of black
+  (the camera's own gain for them, in each DNG's `BaselineExposure`, is 5.3 stops); the merge found 107 matches
+  and no place to compare exposures at, and its picture is black at the editor's exposure. Not the merge's to
+  mend: the survey's plan is what chose 1/55 s there ("The survey").
+- **How steady a hand is**, from the motion files, the turn over each frame's exposure times the focal length: at
+  1/15 s a median 4.3 pixels, nine in ten under 7.9, the worst 14.9; at 1/55 s 1.3, 2.8 and 4.2. The phone turned
+  at a median 0.023 to 0.025 rad/s while a frame was exposed (nine in ten under 0.042 to 0.056): the survey's
+  0.02 rad/s for a hand held still is the middle hand, not a careful bound. A record's `blurPixels` (a median 9.5
+  for the first capture) is the fastest turn in a window padded about the exposure: more than the frame got.
+- **A frame's time may be its exposure's end.** In the first capture (frames 1/15 s long, one after the other
+  with no gap) the frame each burst's merge picked as sharpest is the one the gyroscope says turned least in 12 to
+  14 of the 21 bursts when each frame's exposure is taken to end at its time, and in 2 of 21 when it is taken to
+  start there, as `PanoramaCapture` and the guide take it. One capture, and the second (short exposures, black
+  frames) says nothing either way: to be settled with a burst kept whole (Keep frames), where the shift between
+  frames can be measured against the motion.
+
+What they still show:
+
+- **Near things, a camera at arm's length.** The first capture was placed by where the camera stood too (up to
+  0.28 of the surface's distance), with 7.7 pixels left between matches: where two frames meet across something
+  near, its edge steps by about twenty pixels. (Most of it since closed where the seams run: "Frames made to
+  meet", below.)
+- Frames 1/15 s long are soft beside what the lens can do (the hand's 4 pixels above).
+
+Not run here: the tests of photos taken before (`RenderTests`, which decode with Core Image) and anything on a
+phone. The engine's own tests pass on Linux, with a new one (`MergeTests`,
+`aFrameTakenWhenTheLightHadChangedIsBroughtToTheOthers`: five frames, the one the others are placed from 0.4 as
+bright, redder and less blue; merged with and without the change, the two pictures are 0.001 to 0.003 apart in log
+in each colour, where the merge before came out 0.9 lower).
+
+### Frames made to meet (2026-12-24)
+
+The same day, of the first capture above (21 frames, merged at its frames' own size, 16 942 × 8 558): sixteen
+places along its seams looked at one by one showed things twice (one of them 45 pixels apart), a straight edge as
+two lines, another stepped. Measured along every seam as `Meet` measures ("Seams", step 5): at the 1 128 places of
+16 291 with something to tell the frames by, the two frames were 9.8 pixels apart at the middle place, 33 at one in
+ten, and over 15 at four in ten; the vectors run alike along each seam, largest across what is nearest the camera
+and at the picture's sides, small where the scene is far: near things against far ones, a camera at arm's length.
+
+With the frames made to meet (method 3), the five captures kept here, each merged whole with and without:
+
+| Capture | Places told, of those looked at | Apart before: middle (nine in ten) | After | Largest warp | Time |
+|---|---|---|---|---|---|
+| 21 frames (2026-12-23) | 1 128 of 16 291 | 9.8 px (33.0) | 0.7 (4.3) | 38.9 px | 1.2 s of 49 |
+| 17 frames (2026-12-19) | 673 of 9 167 | 4.7 (19.4) | 0.3 (4.5) | 32.5 | 0.6 s of 36 |
+| 10 frames (2026-12-18) | 823 of 6 241 | 1.5 (4.1) | 0.6 (2.3) | 12.0 | 0.5 s of 24 |
+| 44 frames (2026-12-22) | 2 155 of 9 472 | 0.3 (1.2) | 0.1 (0.4) | 22.2 | 1.0 s of 105 |
+| The scene too dark, 15 frames | 36 of 32 018 | 32.1 (52.2) | 32.1 (52.2) | none | 1.8 s of 35 |
+
+In the first, what showed twice is one thing again and the edges are whole, at the same sixteen places and at the
+twelve where the frames were furthest apart; no straight edge looked at bends for it. What is left there is what
+the step cannot do: where a seam crosses the edge of a thing that stands in front of something far, the edge
+still steps, or follows the seam's cells. In the capture of 44 frames the largest moves are where the scene itself
+drifted between frames; what stands near moved up to 7 pixels with it, with nothing bent that shows. The dark
+capture's frames are not placed at all (107 matches), and nothing is moved: its frames have too few places each to
+say anything. The memory at its most is the same.
+
+How the settings were chosen, on the first: with the warp's points held together eight times as much, each fit went
+half of the way and three left 1.9 pixels (19.8); a grid of 43 points a side did no better than 29, and 15 worse
+(2.4); a search of 96 pixels no better than 48; cutting the seams again after the frames met changed almost
+nothing (their cost 61 164, then 60 787). Places far off the fit counting as two over how far (Huber's weight)
+left one wrong place among right ones a pull of two pixels in the tests; Cauchy's leaves under half of one. Its
+scale at 2 pixels left out places that were right (9.0 at nine in ten), at 4 it does not (4.3).
+
+Not run: any of it on a phone, where the step should take a few seconds (it reads patches of the frames, mapped
+from files for a large panorama, at some 2 000 places four times).
+
 ### On the Mac (2026-12-13)
 
 The tests: three frames 30° apart of the made-up world, the motion off by up to 1.8°: aligned within 0.04°, the
@@ -682,8 +790,12 @@ the phone and server renders to be the same, or have both versions coexist in pe
 (tonality-editor, `crates/merge/src/stitch`: `Align`, `Match`, `Adjust`, `Lens`, `Photometric`, `Seams`, `MaxFlow`,
 `Stitcher`, `Picture` and `Merge.panorama`), in the same order and at the same precision: `f32` where this has
 `Float`, sums added in the same sequence, the first of equals where this takes the first. `Merge.method`
-("Tonalité stitch 1") names it: it is the last of a merge's notes before the picture's size, so in the merged file's
-description, on both sides. The server's own solve (its `pano`) stays beside it for any camera's frames and says
+("Tonalité stitch 3") names it: it is the last of a merge's notes before the picture's size, so in the merged file's
+description, on both sides. A change to what the merge computes is a new number: 2, on 2026-12-24, is the gains
+levelled on their middle one, a colour a frame and the tones of red, green and blue each ("The merge", step 4); 3,
+the same day, the frames made to meet along the seams ("Seams", step 5), with a frame's warp a grid of 8 × 8 points
+or of 29 × 29. What
+a merge of another number decided is not drawn (`Merge.panorama(_:as:)` refuses it; the server decides for itself). The server's own solve (its `pano`) stays beside it for any camera's frames and says
 `method: Tonalité pano 1` in what it makes. Two things here hung on the order a set or a dictionary gives its members
 in, which changes from one run to the next, and were fixed for it: which of two frames that overlap the placed ones
 alike is placed first (`Align.refine`: the first), and which four of five frames about a seam's cell are kept (`Seams`:
@@ -707,14 +819,17 @@ merge costs the same time (20.6 s for a 10-frame capture here, 20.8 s before).
 
 **A contract.** `contract/phone/panorama-merge.json`, made by `StitchTests`
 (`theMergeIsTheOneInTheContract`; `TONALITE_CONTRACT_WRITE=1` writes it), holds what the merge decides of two made-up
-panoramas: every frame's rotation, focal length, lens, stand and warp, its gain and tones, the lens's fall-off, the
+panoramas: every frame's rotation, focal length, lens, stand and warp (in one line a frame: 1 682 numbers for one
+moved to meet its neighbours), its gain, colour and tones, the lens's fall-off, the
 plan, how many cells the seams gave each frame and which (in one line), the headroom, and the merged picture at 48
 places. The pictures are a painted wall seen by pinhole cameras (`ContractWorld`), drawn with additions,
 multiplications, divisions and square roots alone, which every machine rounds alike: the server's test draws the
 same pictures to the bit, merges them with its own writing of the method, and is held to the file. The first case
-(four frames of a camera that only turned, the lens a hundredth longer than the frames say) has the lens found and
-exposures matched; the second (five frames of a camera that stepped along the wall) is placed by where the camera
-stood, with two frames warped. A change in what the merge decides fails the test here: give `Merge.method` a new
+(four frames of a camera that only turned, the lens a hundredth longer than the frames say, the third taken in a
+light half as bright, redder and less blue) has the lens found, the exposures levelled and that frame's colour
+brought to the others'; the second (five frames of a camera that stepped along the wall) is placed by where the camera
+stood, with two frames warped; both have their frames made to meet along the seams (0.3 pixels apart at the middle
+place of the second's, 1.7 at one in ten, then 0.0 and 0.1). A change in what the merge decides fails the test here: give `Merge.method` a new
 number, write the file again and add a line to docs/PEER.md, and the server's test fails until its merge follows.
 
 **What was decided goes with the package.** A merge writes `merge.json` beside its picture (`Merge.Decided`:
@@ -903,15 +1018,16 @@ Two options, on the sheet (the owner's request, 2026-12-13):
   photo was found nowhere, several kept where they were put, and the merge came out in pieces. The test
   (`RenderTests`, `photosWhoseRotationTurnedMidwayArePlacedIgnoringIt`): four DNGs, the last two saying 6 (turned a
   quarter): upright, one is found nowhere; ignoring rotation, all are placed.
-- **Smooth tones** (on unless turned off): after the gains and fall-off, what is left of the photos' differences where
-  they overlap (a phone's own tone curve and local adjustments in a HEIC or JPEG, a fall-off not of the form
-  a r² + b r⁴, light that changed between photos) is taken out by each photo's own smooth correction: a 6 × 6 grid
-  of log gains over the photo, bilinear between, fitted by least squares on the same pairs of points as the exposure,
-  each grid point held to its neighbours and a little towards none, at most a stop either way
-  (`Photometric.smoothed`, conjugate gradients). A pair more than 0.5 apart in log is taken for something that moved
-  and left out. The test: three frames, the middle one 0.5 brighter in log on its right than its left: where they
-  overlap they differ by 0.082 on average with gains alone, 0.021 smoothed. A camera panorama is smoothed too; a
-  shot of three cameras is not (its lenses' differences are fitted as fall-off).
+- **Smooth tones** (on unless turned off): after the gains, the fall-off and the colours, what is left of the photos'
+  differences where they overlap (a phone's own tone curve and local adjustments in a HEIC or JPEG, a fall-off not of
+  the form a r² + b r⁴, light that changed between photos in one part of the view more than another) is taken out by
+  each photo's own smooth correction, for red, green and blue each: three 6 × 6 grids of log gains over the photo,
+  bilinear between, fitted by least squares on the same places as the colours ("The merge", step 4), each grid point
+  held to its neighbours and a little towards none, at most a stop either way (`Photometric.smoothed`, conjugate
+  gradients). A place more than 0.5 apart in log is taken for something that moved and left out. The test: three
+  frames, the middle one 0.5 brighter in log on its right than its left: where they overlap they differ by 0.085 on
+  average with gains alone, 0.024 smoothed. A camera panorama is smoothed too; a shot of three cameras is not (its
+  lenses' differences are fitted as fall-off). One grid for the luminance until 2026-12-24.
 
 - **Cut around moving things** (on unless turned off): seams cut where the photos agree instead of blending every
   overlap ("Seams", below).
@@ -956,10 +1072,41 @@ capacities, checked against brute force on 300 random graphs).
    (where it sees), up to four photos a cell; the render (`Stitcher.render`) takes a place from the photos the seams
    give it, bilinear between cells, and from the old blend only where they give it to none that sees it.
 
+5. **Made to meet** (`Stitch/Meet.swift`; method 3, 2026-12-24; `Merge.panorama`'s and `Merge.photos`'s `meet`, on
+   by default). The adjustment brings the frames together as wholes, and a phone turned at arm's length before
+   things near and far leaves the two frames of a seam some pixels apart right where it runs ("Frames made to
+   meet", below: ten pixels at the middle place of one capture's seams, thirty-three at one in ten). Whatever the seam
+   cannot go around then shows twice, or broken across it. So the frames are compared where it counts. About every
+   18 pixels along each seam, a patch of one frame (25 × 25 of the frames' own pixels) is looked for in the other
+   up to 48 pixels away, both drawn through all the merge knows of them (turn, lens, where the camera stood, warp,
+   exposure and colour): by their correlation about their own means, four times smaller over the whole search,
+   then at full size about the best place, to a fraction of a pixel. A place counts by how well it is told: how
+   much there is in the patch, how alike the two frames are there, how far ahead of the next best place it is (a
+   fold among folds is left out); nothing is taken or left at a threshold outright, so that two machines a last
+   digit apart do not differ by a whole place. A patch that is an edge alone says where it is across the edge and
+   nothing of where along. Each of the two frames is asked for half of what is between them, on a warp of 29 × 29
+   points (which holds the adjustment's 8 × 8 exactly): a membrane as smooth as its places allow and held a
+   little to nothing, solved by conjugate gradients, five times over with the places far off the fit counting less
+   (Cauchy's weight, 4 pixels its scale: a thing that moved, a patch found where it is not). Then the seams are
+   measured again, three times in all. The seams' cells stay where they were cut, and are softened again for the
+   frames as they now are (as whoever draws the merge from what it decided softens them). The idea is Lin, Jiang,
+   Cheong, Do and Lu's ("SEAGULL: seam-guided local alignment for parallax-tolerant image stitching", ECCV 2016):
+   align for the seam, not for the whole overlap.
+
+   What it does not mend: a thing in front of something far (its edge sits elsewhere against what is behind it in
+   each frame, and no smooth move of a frame serves both: the seam has to go around it, "Next"); frames the
+   adjustment left further apart than the search looks; a scene with nothing to tell the frames by. What drifted
+   between two frames (clouds, smoke) is brought together like anything else, and what stands near it moves a few
+   pixels with it.
+
 The tests (`StitchTests/SeamsTests`): a moved thing between two photos, blended, shows at 0.28 and 0.59 of its
 strength in the two places; cut, at 0.00 and 1.00 (no ghost). Two photos overlapping, one shaken (a 9-pixel smear):
 without the detail term, the sharp one is taken in about half the overlap (0.46, 0.54 the two ways round); with it,
-about 0.8 (the seam runs near the sharp photo's edge).
+about 0.8 (the seam runs near the sharp photo's edge). `StitchTests/MeetTests`: two frames whose pictures sit 3 to
+8 pixels apart along their seam (5.4 at the middle place) meet to 0.0 (0.1 at nine in ten), each moved by part of
+it; frames already together are not moved; a warp goes most of the way to its places at once, leaves the frame's
+sides alone, and is moved by under half a pixel by one place that asks for something else altogether; a warp of
+8 × 8 points read on 29 × 29 is the same warp.
 
 ### Placing photos read large (fixed 2026-12-13)
 
@@ -1038,9 +1185,10 @@ steps at the seam (in the middle crop, lower right).
 - **Not run on a phone** ("Checked, and not"): the capture's code has only been parsed.
 - **Parallax**: frames are merged as if taken from one point, or from places before one surface when a turn alone
   leaves them apart ("Where the camera stood"), and what that leaves is taken up by each frame's warp
-  (at most 1.5 % of its short side) and then by the seams. Things at several distances have no one surface ("On
-  real captures"). Things much nearer than the rest still double or step
-  where frames meet: turn the phone about its lens, not the wrist. For three cameras the lenses are a centimetre or
+  (at most 1.5 % of its short side), then by the seams, then by the frames made to meet where the seams run
+  ("Seams", step 5: up to 48 pixels). Things at several distances have no one surface ("On
+  real captures"). A thing much nearer than what is behind it still steps where a seam crosses its edge: turn the
+  phone about its lens, not the wrist. For three cameras the lenses are a centimetre or
   two apart: things nearer than a few metres step at the seams. The depth could place them; later.
 - **No depth in the survey**: ARKit cannot run with the capture ("What the research says"), so the plan knows how
   far things are only from where the lens focused. A survey with ARKit before the camera opens would measure the
@@ -1067,7 +1215,8 @@ steps at the seam (in the middle crop, lower right).
   folder.
 - A survey with ARKit's depth before the camera opens, for the parallax.
 - The seams' costs on gradients as well as luminance (a cut should cross an edge the frames disagree on, not run
-  along it: "On real captures"), and a multi-band blend across them.
+  along it: "On real captures"), and a multi-band blend across them. And the seams told what the frames could not
+  be made to meet on ("Seams", step 5: an edge in front of something far), to go around it.
 - A real package of the new capture through the merge: the burst merge and the survey's held exposure on a sensor.
 - Depth for a scene at several distances: where the camera stood before one surface is as far as the pictures
   alone go.

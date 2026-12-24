@@ -25,9 +25,12 @@ private let deg = Double.pi / 180
     for i in 0..<64 { dx[i] = Float(i % 8) * 0.4 - 1; dy[i] = Float(i / 8) * -0.3 + 0.5 }
     full.warp = Warp(width: 320, height: 240, dx: dx, dy: dy)
     full.stand = Stand((0.03, -0.02, 0.01), surface: Surface(round: 0.6, x: 0.8, y: 0.05, z: -0.1))
-    // A third warped as well: each view reads its own warp.
+    // A third warped as well, on a finer grid (as a frame moved to meet its neighbours has, `Meet`): each view reads
+    // its own warp, whatever its size.
     var third = full
-    third.warp = Warp(width: 320, height: 240, dx: dy, dy: dx)
+    var (fx, fy) = ([Float](repeating: 0, count: 29 * 29), [Float](repeating: 0, count: 29 * 29))
+    for i in 0..<(29 * 29) { fx[i] = Float(i % 29) * -0.11 + 1.2; fy[i] = Float((i / 29) % 7) * 0.25 - 0.6 }
+    third.warp = Warp(width: 320, height: 240, dx: fx, dy: fy)
     third.stand = nil
     let frames = [plain, full, third]
     Frame.eyes(frames) { eyes in
@@ -68,17 +71,25 @@ private let deg = Double.pi / 180
     }
     var fit = Photometric(gains: [0.1, -0.25, 0.03], falloff: ["main": (-0.3, 0.05), "wide": (-0.6, 0.2)])
     fit.reach = ["main": 0.7]
-    for smoothed in [false, true] {
-        if smoothed {
+    // Gains and fall-off alone; then a colour a frame; then three tone grids a frame too.
+    for step in 0..<3 {
+        if step == 1 { fit.colour = [[0.02, -0.01, 0.05], [-0.2, 0, 0.31], [0, 0, 0]] }
+        if step == 2 {
             let nodes = Photometric.toneGrid * Photometric.toneGrid
-            fit.tone = (0..<3).map { f in (0..<nodes).map { Float(sin(Double($0 * (f + 2)) * 0.7)) * 0.05 } }
+            fit.tone = (0..<3).map { f in (0..<3 * nodes).map { Float(sin(Double($0 * (f + 2)) * 0.7)) * 0.05 } }
         }
         let (curves, tones) = fit.curves(frames)
         tones.withUnsafeBufferPointer { tones in
             for i in frames.indices {
                 for (x, y) in [(0.0, 0.0), (17.3, 200.8), (160, 120), (319, 239), (250.5, 3.25)] {
-                    let (a, b) = (fit.factor(i, frames[i], x: x, y: y), curves[i].factor(x: x, y: y, tones: tones))
-                    #expect(abs(a - b) <= 2e-6 * abs(a), "frame \(i) at (\(x), \(y)): \(a) and \(b)")
+                    let (a, b) = (fit.factors(i, frames[i], x: x, y: y), curves[i].factors(x: x, y: y, tones: tones))
+                    for (p, q) in [(a.0, b.0), (a.1, b.1), (a.2, b.2)] {
+                        #expect(abs(p - q) <= 2e-6 * abs(p), "frame \(i) at (\(x), \(y)), step \(step): \(a) and \(b)")
+                    }
+                    // The luminance's is among the three: all of them, where the frame has no colour of its own.
+                    let l = fit.factor(i, frames[i], x: x, y: y)
+                    #expect(l >= min(a.0, a.1, a.2) * (1 - 1e-6) && l <= max(a.0, a.1, a.2) * (1 + 1e-6), "\(l) of \(a)")
+                    if step == 0 { #expect(a.0 == l && a.1 == l && a.2 == l) }
                 }
             }
         }
