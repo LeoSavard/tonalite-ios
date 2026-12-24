@@ -119,11 +119,13 @@ public final class StillMonitor: @unchecked Sendable {
               let cmd = kernels.queue.makeCommandBuffer(), let blit = cmd.makeBlitCommandEncoder() else { return once("the screen gave no room for a frame") }
         blit.copy(from: image, to: to.texture)
         blit.endEncoding()
+        #if !targetEnvironment(simulator)  // which has neither this nor a camera
         to.addPresentedHandler { [weak self] d in
             // Black but for a hundredth: nothing worth covering the camera's own with.
             guard d.presentedTime > 0, dark < 0.99 else { return }
             self?.uncover()
         }
+        #endif
         cmd.present(to)
         cmd.commit()
     }

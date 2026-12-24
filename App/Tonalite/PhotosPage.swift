@@ -67,36 +67,43 @@ struct PhotosPage: View {
                 if recent.entries.isEmpty {
                     Text("The photos you open show here.").font(.footnote).foregroundStyle(Color.fg2)
                 }
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
-                    ForEach(recent.entries) { entry in
-                        let chosen = selected?.contains(entry.key) ?? false
-                        Button {
-                            if var keys = selected {
-                                if let i = keys.firstIndex(of: entry.key) { keys.remove(at: i) } else { keys.append(entry.key) }
-                                selected = keys
-                            } else {
-                                open(entry.key)
-                            }
-                        } label: {
-                            tile(entry)
-                                .overlay(alignment: .topTrailing) {
-                                    if selected != nil {
-                                        Image(systemName: chosen ? "checkmark.circle.fill" : "circle")
-                                            .font(.title3).foregroundStyle(Color.fg)
-                                            .shadow(color: .black.opacity(0.5), radius: 2)
-                                            .padding(8)
+                // One row, slid sideways (the owner, 2026-12-24), the library under it.
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(alignment: .top, spacing: 12) {
+                        ForEach(recent.entries) { entry in
+                            let chosen = selected?.contains(entry.key) ?? false
+                            Button {
+                                if var keys = selected {
+                                    if let i = keys.firstIndex(of: entry.key) { keys.remove(at: i) } else { keys.append(entry.key) }
+                                    selected = keys
+                                } else {
+                                    open(entry.key)
+                                }
+                            } label: {
+                                tile(entry).frame(width: 164)
+                                    .overlay(alignment: .topTrailing) {
+                                        if selected != nil {
+                                            Image(systemName: chosen ? "checkmark.circle.fill" : "circle")
+                                                .font(.title3).foregroundStyle(Color.fg)
+                                                .shadow(color: .black.opacity(0.5), radius: 2)
+                                                .padding(8)
+                                        }
                                     }
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityAddTraits(chosen ? .isSelected : [])
+                            .accessibilityHint(selected == nil ? "Opens it" : "Chooses it")
+                            .accessibilityIdentifier("recent.photo")
+                                .contextMenu {
+                                    Button("Remove from Recent", systemImage: "minus.circle") { YourServer.removeFromRecent(entry.key) }
                                 }
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityAddTraits(chosen ? .isSelected : [])
-                        .accessibilityHint(selected == nil ? "Opens it" : "Chooses it")
-                        .accessibilityIdentifier("recent.photo")
-                            .contextMenu {
-                                Button("Remove from Recent", systemImage: "minus.circle") { YourServer.removeFromRecent(entry.key) }
-                            }
                     }
+                    .padding(.horizontal, 16)
                 }
+                .padding(.horizontal, -16)
+                ShotLibraryGrid(open: openFile)
+                    .padding(.top, 32)
             }
             .padding(16)
             .padding(.bottom, 76)

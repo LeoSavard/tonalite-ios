@@ -307,10 +307,11 @@ final class EditorModel {
 
     /// A point of the photo as decoded (0…1) on what is shown (0…1): `picturePoint` the other way, through the lens
     /// correction (the web's `sourceToScreen`), for marks drawn over the photo (the retouch spots, the gradients'
-    /// handles). A point the correction doesn't reach stays where it is before the crop.
-    func shownPoint(_ picture: CGPoint) -> CGPoint {
+    /// handles). A point the correction doesn't reach stays where it is before the crop. `lens: false`: a point of the
+    /// corrected picture, as the loupe's centre is.
+    func shownPoint(_ picture: CGPoint, lens: Bool = true) -> CGPoint {
         var p = SIMD2(Double(picture.x), Double(picture.y))
-        if let renderer, let q = renderer.afterLens(p) { p = q }
+        if lens, let renderer, let q = renderer.afterLens(p) { p = q }
         guard let size = pictureSize, let g = renderer?.geometry, !g.isIdentity else { return CGPoint(x: p.x, y: p.y) }
         p = Geometry.map(g.toPicture(Double(size.x) / Double(max(1, size.y))).inverse, p)
         return CGPoint(x: p.x, y: p.y)

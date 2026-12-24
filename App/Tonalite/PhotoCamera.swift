@@ -321,7 +321,13 @@ final class PhotoModel {
             state = .ready
             guard let taken else { return }
             thumbnail = await Task.detached(priority: .utility) { Self.thumbnail(taken.edit) }.value
-            if last?.folder == folder { merge() }
+            // Merged behind the camera, which can take the next at once (MergeQueue.swift).
+            MergeQueue.shared.add(folder, kind: taken.kind) { [weak self] made in
+                guard let self, last?.folder == folder else { return }
+                last?.edit = made
+                last?.merged = true
+                thumbnail = await Task.detached(priority: .utility) { Self.thumbnail(made) }.value
+            }
         }
     }
 
@@ -496,16 +502,18 @@ final class PhotoModel {
         return UIImage(cgImage: image)
     }
 
-    func focus(atLayerPoint p: CGPoint) {
-        guard let layer, let cam = camera else { return }
+    /// True when the camera was asked to focus there.
+    func focus(atLayerPoint p: CGPoint) -> Bool {
+        guard let layer, let cam = camera else { return false }
         // A panorama under way: its first photo's focus is every frame's. Its survey done: the focus alone, for the
         // subject; the exposure is the survey's.
-        guard panorama.frames.isEmpty else { return }
+        guard panorama.frames.isEmpty else { return false }
         let point = layer.captureDevicePointConverted(fromLayerPoint: p)
         // On the black above or below the picture: no place of the frame.
-        guard (0...1).contains(point.x), (0...1).contains(point.y) else { return }
+        guard (0...1).contains(point.x), (0...1).contains(point.y) else { return false }
         let exposing = panorama.plan == nil
         Task.detached { cam.focus(at: point, exposing: exposing) }
+        return true
     }
 }
 
@@ -549,6 +557,10 @@ struct PhotoModeView: View {
     @AppStorage(PanoramaOptions.keepKey) private var keepFrames = false
     /// A panorama's options are open under the top row (Options, tapped).
     @State private var panoramaOptions = false
+    /// The exposure row's menu, if one is open.
+    @State private var exposureMenu: ExposureControls.Menu?
+    /// Where a tap focused, on the picture, until its mark goes.
+    @State private var focused: FocusMark.Place?
     @State private var model = PhotoModel()
     @State private var seconds: Double?
     @State private var iso: Float?
@@ -582,10 +594,14 @@ struct PhotoModeView: View {
             if panoramaOn { panoramaScreen } else { photoScreen }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color.ground)
+        // A tap outside an open menu closes it (the owner, 2026-12-24).
+        .background(Color.ground.onTapGesture { closeMenus() })
         .foregroundStyle(Color.fg)
         .onAppear { start() }
-        .onDisappear { model.stop() }
+        .onDisappear {
+            model.stop()
+            MergeGate.shared.capturing(false)
+        }
         // A camera mode keeps the screen on (the owner, 2026-12-19).
         .keepsScreenOn("photo camera", while: !merging)
         // The merge with the camera off, on the low-energy screen (WorkingScreen.swift).
@@ -607,7 +623,12 @@ struct PhotoModeView: View {
             }
         }
         .onChange(of: opened) { restart() }
-        .onChange(of: panoramaOn) { if !panoramaOn { panoramaOptions = false } }
+        .onChange(of: panoramaOn) {
+            exposureMenu = nil
+            if !panoramaOn { panoramaOptions = false }
+        }
+        // A merge behind the camera waits while it takes something (MergeQueue.swift).
+        .onChange(of: model.state == .taking || model.state == .exposing || model.panorama.taking) { _, on in MergeGate.shared.capturing(on) }
         .onChange(of: long) { if long { seriesChoice = "" } }
         // Auto: the model says when a direction is due (`due` goes up); the screen does not follow the phone's motion.
         .onChange(of: model.panorama.due) {
@@ -639,7 +660,8 @@ struct PhotoModeView: View {
     private var photoScreen: some View {
         VStack(spacing: 12) {
             top
-            ExposureControls(seconds: $seconds, iso: $iso, series: seriesChosen, longestFrame: model.longestFrame, isoRange: model.isoRange)
+            ExposureControls(seconds: $seconds, iso: $iso, series: seriesChosen, longestFrame: model.longestFrame, isoRange: model.isoRange,
+                             open: $exposureMenu)
                 .disabled(model.state == .exposing || model.state == .taking)
             // The picture as wide as the screen: with the top row on one line it is as tall as the width allows, and
             // the screen's margins went to it rather than to space beside it.
@@ -736,7 +758,15 @@ struct PhotoModeView: View {
         }
     }
 
+    /// Closes the menus open; true if one was.
+    @discardableResult private func closeMenus() -> Bool {
+        guard exposureMenu != nil || panoramaOptions else { return false }
+        (exposureMenu, panoramaOptions) = (nil, false)
+        return true
+    }
+
     private func start() {
+        focused = nil
         model.start(threeCameras: series == nil && threeCameras, depth: series == nil && depth,
                     panoramaLens: panoramaOn ? CaptureCamera(rawValue: panoramaLens) ?? .main : nil)
     }
@@ -835,7 +865,8 @@ struct PhotoModeView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("panorama.varies")
             }
-            ExposureControls(seconds: $seconds, iso: $iso, series: nil, longestFrame: model.longestFrame, isoRange: model.isoRange)
+            ExposureControls(seconds: $seconds, iso: $iso, series: nil, longestFrame: model.longestFrame, isoRange: model.isoRange,
+                             open: $exposureMenu)
                 .disabled(model.state == .exposing || model.state == .taking)
             if let plan = panoramaPlan {
                 Text(plan).font(.caption).foregroundStyle(Color.fg2)
@@ -1015,6 +1046,13 @@ struct PhotoModeView: View {
             }
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("photo.merging")
+        } else if let last = model.last, MergeQueue.shared.has(last.folder) {
+            HStack(spacing: 8) {
+                ProgressView(value: MergeQueue.shared.share(last.folder) ?? 0).tint(Color.fg).frame(width: 80)
+                Text("Merging, you can go on").font(.footnote).foregroundStyle(Color.fg2)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("photo.merging.behind")
         } else if let last = model.last, model.panorama.isEmpty, last.mergeable {
             Button(Self.mergeTitle(last.kind)) {
                 // The camera off while the phone merges: the screen stays on, the camera doesn't (the owner, 2026-12-19).
@@ -1066,7 +1104,12 @@ struct PhotoModeView: View {
         ZStack {
             Color.black
             if let layer = model.layer {
-                PhotoPreview(layer: layer, colour: model.colour, turned: model.turned) { model.focus(atLayerPoint: $0) }
+                PhotoPreview(layer: layer, colour: model.colour, turned: model.turned) { p in
+                    // With a menu open the tap closes it, and focuses nothing.
+                    if closeMenus() { return }
+                    if model.focus(atLayerPoint: p) { focused = .init(point: p) }
+                }
+                if let focused { FocusMark(place: focused) { self.focused = nil }.id(focused.id) }
             }
             #if targetEnvironment(simulator)
             if let thumb = model.thumbnail {
@@ -1130,6 +1173,7 @@ struct PhotoModeView: View {
             .accessibilityIdentifier("camera.shutter")
         } else {
             Button {
+                closeMenus()
                 if panoramaOn {
                     model.panoramaShutter(hold: hold, vary: vary, keep: keepFrames)
                 } else {
@@ -1173,6 +1217,38 @@ struct PhotoModeView: View {
         Button(action: action) { Text(title).padding(.horizontal, 10) }
             .buttonStyle(ControlButtonStyle(tone: .panel, pressed: on, chip: true)) // the app's (Capture has one too)
             .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+/// Where a tap focused: a square closing on the place, then gone (the owner, 2026-12-24: "visual confirmation that
+/// pressing the display has selected this point").
+private struct FocusMark: View {
+    struct Place: Equatable {
+        let id = UUID()
+        let point: CGPoint
+    }
+
+    let place: Place
+    let gone: () -> Void
+    @State private var settled = false
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: 10, style: .continuous)
+            .stroke(Color.pick, lineWidth: 2)
+            .frame(width: 76, height: 76)
+            .shadow(color: .black.opacity(0.5), radius: 2)
+            .scaleEffect(settled ? 1 : 1.4)
+            .opacity(settled ? 1 : 0.4)
+            .position(place.point)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .sensoryFeedback(.selection, trigger: settled)
+            .task {
+                withAnimation(.easeOut(duration: 0.2)) { settled = true }
+                try? await Task.sleep(for: .seconds(1.6))
+                guard !Task.isCancelled else { return }
+                gone()
+            }
     }
 }
 

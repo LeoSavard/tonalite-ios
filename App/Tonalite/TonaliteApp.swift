@@ -31,6 +31,9 @@ struct TonaliteApp: App {
     @State private var credits = false
 
     init() {
+        // The camera opens on a photo, not on the panorama it was left in, after the app starts again (the owner,
+        // 2026-12-24). Turned on, Panorama stays on until then.
+        UserDefaults.standard.removeObject(forKey: PanoramaOptions.onKey)
         // Black and white's spectra, fitted once in the background, so the first photo turned black and white
         // doesn't wait for them.
         Task.detached(priority: .utility) { Spectral.prepare() }
