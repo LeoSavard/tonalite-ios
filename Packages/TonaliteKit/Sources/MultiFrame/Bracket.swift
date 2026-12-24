@@ -3,30 +3,33 @@
 // A bracket merged into one linear DNG (tonality-editor, crates/devtools/src/merge.rs: `hdr` and `merge_bracket`,
 // the owner's Apache-2.0 work, translated; docs/MERGES.md). The reference is the median exposure; every frame is
 // aligned to it on proxies, its exposure step measured against its neighbour a step nearer the reference, its
-// noise measured, and it is merged in two streaming passes, the second dropping samples that disagree beyond their
-// noise.
+// noise measured, and it is merged in one streaming pass, samples that disagree with the reference beyond their noise
+// left out.
 //
 // What differs from the server's, and why (docs/MERGES.md has the whole of it):
 // - The photos are the editor's decode, not the camera's own mosaic: each states its white and where it stops
 //   measuring (`Photo`), and the merge is linear Rec. 2020 as the panorama's.
 // - The exposure steps are measured on the proxies, which are in memory anyway, where the server reads every frame
-//   at full size once more for it: two full reads of each frame, not three.
-// - The reference is read again in each pass, like the others, not kept: one frame in memory at a time.
+//   at full size once more for it.
+// - Every frame is held against the reference frame (`HDR.Anchor`), the darker frames first, where the server holds
+//   it against a first pass's mean: one full read of each frame, not three, and one in memory at a time.
+// - What a frame states of the gain its values still want is counted in its exposure (`Photo.light`), and a step most
+//   of the picture agrees on is believed whatever EXIF says. A frame is measured up to where it bends
+//   (`HDR.linearTo`), and placed beside its homography (`HDR.moves`).
 // - An alignment few matches agree on is not taken (the test the server keeps for a stack's neighbours), and a
 //   frame is aligned at a half and a quarter of the proxies' size too, where more matches agree there.
 // - The result is at most `maxPixels(budget:)`: the photos are read smaller, all alike, when they are larger.
 // - A burst, frames of one exposure (`burstStops`), is merged by rules of its own, which the server has not: the
 //   reference is the sharpest of its first three frames, each frame's step is measured against the reference itself,
-//   and one pass tests every sample against the reference frame (`HDR.anchor`) in place of a first pass's mean. Its
-//   noise is measured once, on the reference.
+//   and its noise is measured once, on the reference.
 // Plain Swift, tested on Linux.
 
 import Foundation
 import Still
 
 public enum Bracket {
-    /// The merge's own memory for each pixel of its result, at its most (the second pass), in bytes: the sums (24),
-    /// the first pass's estimate (6) and the frame being added (6).
+    /// The merge's own memory for each pixel of its result, in bytes: the sums (24), what the frames are held
+    /// against (6) and the frame being added (6).
     public static let bytesPerPixel = 36
 
     /// The largest result, in pixels, whose merge fits the memory a panorama of `budget` pixels takes (six bytes a
@@ -54,11 +57,10 @@ public enum Bracket {
         public var scales: [Double]
         /// Whether each photo was aligned on its picture (the reference is; one that was not is taken as it is).
         public var aligned: [Bool]
-        /// Pixels that fell back to the darkest frame's value (the server's `fell`), those of them that no frame
-        /// measured (every frame saturated there: the rest are where the second pass dropped every sample), and the
+        /// Pixels no sample was kept for: every frame saturated there (the darkest frame's value, saturated too), or
+        /// the reference was and what the others measured had moved there since (the reference's value). And the
         /// largest scale from a frame into the reference's radiance.
         public var fell: Int
-        public var unmeasured: Int
         public var darkest: Double
         /// Samples (a pixel of a frame) that measured the light, and those dropped as ghosts.
         public var measured: Int
@@ -119,8 +121,11 @@ public enum Bracket {
             var scale = 1.0
             var aligned = false
             var noise = HDR.standInNoise
+            /// The share of its white at or above which it measured nothing: the photo's own, or where it bends.
+            var nearWhite: Float = HDR.nearWhite
         }
         var plan = [Placed](repeating: Placed(), count: n)
+        for i in 0..<n { plan[i].nearWhite = photos[i].nearWhite }
         var (pw, ph) = (1, 1)
         // The proxies live here only: they go before the frames come.
         do {
@@ -131,7 +136,7 @@ public enum Bracket {
             plan[reference].aligned = true
             let referencePyramid = Align.Pyramid(referenceProxy.grey)
             func proxyFrame(_ i: Int, _ picture: Decoded, _ h: Homography) -> HDR.Frame {
-                HDR.Frame(picture: picture, unit: photos[i].unit, nearWhite: photos[i].nearWhite, clipSpace: photos[i].clipSpace,
+                HDR.Frame(picture: picture, unit: photos[i].unit, nearWhite: plan[i].nearWhite, clipSpace: photos[i].clipSpace,
                           scale: 1, gain: 0, read: 0, fromRef: h.betweenCentres)
             }
             let rp = order.firstIndex(of: reference)!
@@ -160,19 +165,31 @@ public enum Bracket {
                     }
                     // How many times more light the neighbour recorded: EXIF's word first, then what the pictures say.
                     let guess = light[neighbour.i] / light[i]
-                    let measured = HDR.measuredRatio(proxyFrame(neighbour.i, neighbour.picture, neighbour.h),
+                    // Up to where the brighter of the two is linear: what it read above is not a measurement.
+                    if !burst, photos[i].linear, photos[neighbour.i].linear {
+                        let brighter = light[i] > light[neighbour.i]
+                        let two = (proxyFrame(neighbour.i, neighbour.picture, neighbour.h), proxyFrame(i, proxy.picture, plan[i].h))
+                        if let to = brighter ? HDR.linearTo(two.1, two.0, w: pw, h: ph) : HDR.linearTo(two.0, two.1, w: pw, h: ph) {
+                            let bends = brighter ? i : neighbour.i
+                            plan[bends].nearWhite = min(plan[bends].nearWhite, to)
+                            notes.append(String(format: "%@: bends from %.2f of its white, measured up to there", photos[bends].name, to))
+                        }
+                    }
+                    let measured = HDR.measuredStep(proxyFrame(neighbour.i, neighbour.picture, neighbour.h),
                                                      proxyFrame(i, proxy.picture, plan[i].h), w: pw, h: ph)
-                    // Half a stop from EXIF is not a bracket's rounding but a failed measurement: EXIF it is. A
-                    // rendered photo's values went through its camera's tone curve: its measured step stands further
-                    // from EXIF.
+                    // Half a stop from EXIF is not a bracket's rounding: a failed measurement, and EXIF it is, unless
+                    // most of the picture says it. (The owner's first brackets, 2026-12-24: 0.6 and 1.5 stops from
+                    // EXIF, which says nothing of the gain a camera gives each frame. Merged by EXIF, nine samples of
+                    // ten were dropped as ghosts.) A rendered photo's values went through its camera's tone curve: its
+                    // measured step stands further from EXIF.
                     let tolerance = photos[i].linear && photos[neighbour.i].linear ? 0.5 : 1.5
                     var step = guess
-                    if let m = measured, !byExif || abs(log2(m) - log2(guess)) < tolerance { step = m }
+                    if let m = measured, !byExif || m.share > 0.5 || abs(log2(m.ratio) - log2(guess)) < tolerance { step = m.ratio }
                     if !(step.isFinite && step > 0) { step = 1 }
                     plan[i].scale = neighbour.scale * step
                     note += String(format: "; %+.2f EV from the %@ %@, %@, %+.2f EV from the reference",
                                    -log2(guess), burst ? "reference" : "frame before", byExif ? "by EXIF" : "by the pictures' brightness",
-                                   measured.map { String(format: "%+.2f measured", -log2($0)) } ?? "not measured",
+                                   measured.map { String(format: "%+.2f measured", -log2($0.ratio)) } ?? "not measured",
                                    -log2(plan[i].scale))
                     notes.append(note)
                     if !burst { neighbour = (i, proxy.picture, plan[i].h, plan[i].scale) }
@@ -188,54 +205,36 @@ public enum Bracket {
         let edges = full.map { max(64, Int((Double(max($0.width, $0.height)) * reduce).rounded())) }
         if reduce < 1 { notes[0] += String(format: ", read at %.0f %% of their size", reduce * 100) }
 
-        // Two streaming passes, one frame in memory at a time: the reference first (its size is the result's), then
-        // from the most light to the least.
-        let sequence = [reference] + (burst ? (0..<n).filter { $0 != reference } : order.reversed().filter { $0 != reference })
+        // One frame in memory at a time: the reference first (its size is the result's, and it is what the others are
+        // held against), then the darker ones, nearest first, which measured what the reference is saturated at, then
+        // the brighter ones.
+        let at = order.firstIndex(of: reference)!
+        let sequence = [reference] + (burst ? (0..<n).filter { $0 != reference } : order[..<at].reversed() + order[(at + 1)...])
         var accum: HDR.Accum?
-        var first: [UInt16]?
-        var unmeasured = 0
-        if burst {
-            // A burst: one pass. The reference is added as it is, and is what every other frame's samples are
-            // tested against; one exposure and one ISO, the frames share the noise measured on it.
-            var noise = HDR.standInNoise
-            for (k, i) in sequence.enumerated() {
-                progress("Merging", Double(k) / Double(n))
-                let picture = try photos[i].decoded(longEdge: edges[i])
-                if accum == nil { accum = HDR.Accum(w: picture.w, h: picture.h) }
-                if k == 0 { noise = picture.noise(unit: photos[i].unit) }
-                plan[i].noise = noise
-                let fromRef = plan[i].h.carried(from: Double(accum!.w) / Double(pw), to: Double(picture.w) / Double(plan[i].proxyWidth))
-                let frame = HDR.Frame(picture: picture, unit: photos[i].unit, nearWhite: photos[i].nearWhite,
-                                      clipSpace: photos[i].clipSpace, scale: plan[i].scale, gain: noise.gain,
-                                      read: noise.read, fromRef: fromRef.betweenCentres)
-                if k == 0 {
-                    accum!.add(frame)
-                    first = HDR.anchor(frame)
-                } else {
-                    accum!.add(frame, estimate: first, anchorNoise: noise)
-                }
-            }
-            unmeasured = accum?.fell ?? 0
-        }
-        for pass in 0..<(burst ? 0 : 2) {
-            for (k, i) in sequence.enumerated() {
-                progress(pass == 0 ? "Merging" : "Removing ghosts", Double(k) / Double(n))
-                let picture = try photos[i].decoded(longEdge: edges[i])
-                if accum == nil { accum = HDR.Accum(w: picture.w, h: picture.h) }
-                if pass == 0 { plan[i].noise = picture.noise(unit: photos[i].unit) }
-                // Proxy → full: the homography carried to each frame's own pixels.
-                let fromRef = plan[i].h.carried(from: Double(accum!.w) / Double(pw), to: Double(picture.w) / Double(plan[i].proxyWidth))
-                accum!.add(HDR.Frame(picture: picture, unit: photos[i].unit, nearWhite: photos[i].nearWhite,
-                                     clipSpace: photos[i].clipSpace, scale: plan[i].scale, gain: plan[i].noise.gain,
-                                     read: plan[i].noise.read, fromRef: fromRef.betweenCentres), estimate: first)
-            }
-            if pass == 0 {
-                unmeasured = accum!.fell
-                first = accum!.estimate()
-                accum!.reset()
+        var anchor: HDR.Anchor?
+        for (k, i) in sequence.enumerated() {
+            progress("Merging", Double(k) / Double(n))
+            let picture = try photos[i].decoded(longEdge: edges[i])
+            if accum == nil { accum = HDR.Accum(w: picture.w, h: picture.h) }
+            // One exposure and one ISO: a burst's frames share the noise measured on its reference.
+            plan[i].noise = burst && k > 0 ? plan[reference].noise : picture.noise(unit: photos[i].unit)
+            // Proxy → full: the homography carried to each frame's own pixels.
+            let fromRef = plan[i].h.carried(from: Double(accum!.w) / Double(pw), to: Double(picture.w) / Double(plan[i].proxyWidth))
+            let frame = HDR.Frame(picture: picture, unit: photos[i].unit, nearWhite: plan[i].nearWhite,
+                                  clipSpace: photos[i].clipSpace, scale: plan[i].scale, gain: plan[i].noise.gain,
+                                  read: plan[i].noise.read, fromRef: fromRef.betweenCentres)
+            if k == 0 {
+                accum!.add(frame)
+                anchor = HDR.Anchor(frame)
+            } else {
+                let moves = HDR.moves(frame, anchor: anchor!)
+                let l = moves.lengths
+                notes.append(photos[i].name + String(format: ": moved %.2f px beside it, %.2f at most", l.middle, l.most))
+                accum!.add(frame, anchor: &anchor!, moves: moves)
+                anchor!.measures(frame)
             }
         }
-        first = nil
+        anchor = nil
         guard let accum else { throw MergeFailure.unreadable(photos[reference].name) }
         let (w, h) = (accum.w, accum.h)
         let fell = accum.fell
@@ -254,11 +253,7 @@ public enum Bracket {
         } else {
             notes.append("no sample dropped as a ghost")
         }
-        if unmeasured > 0 {
-            notes.append("\(unmeasured) pixels measured by no frame (every one saturated there): "
-                         + (burst ? "a frame's value, saturated too" : "the darkest frame's value, saturated too"))
-        }
-        if fell > unmeasured { notes.append("\(fell - unmeasured) pixels where every frame's sample was dropped: the darkest frame's value") }
+        if fell > 0 { notes.append("\(fell) pixels measured by no frame: saturated in every one, or in the reference and something else in the others") }
         notes.append(String(format: "peak %.1f × the reference's white (%+.1f EV)", peak, log2(max(peak, 1e-6))))
         if peak > headroom { notes.append(String(format: "kept up to %.0f × the reference's white", headroom)) }
         notes.append("\(w) × \(h)")
@@ -281,7 +276,7 @@ public enum Bracket {
         try writer.finish()
         progress("Writing", 1)
         return Merged(width: w, height: h, burst: burst, reference: reference, scales: plan.map(\.scale), aligned: plan.map(\.aligned),
-                      fell: fell, unmeasured: unmeasured, darkest: darkest, measured: accum.measured, dropped: accum.dropped, peak: peak,
+                      fell: fell, darkest: darkest, measured: accum.measured, dropped: accum.dropped, peak: peak,
                       baselineExposure: baseline, notes: notes)
     }
 

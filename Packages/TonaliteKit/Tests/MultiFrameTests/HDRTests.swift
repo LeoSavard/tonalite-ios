@@ -34,14 +34,17 @@ import Testing
     func frame(_ f: (rgb: [Float], scale: Double)) -> HDR.Frame {
         HDR.Frame(picture: Decoded(w: w, h: h, rgb: f.rgb), scale: f.scale, gain: gain, read: read)
     }
+    // The middle frame is the reference, then the darker one, then the brighter.
     var acc = HDR.Accum(w: w, h: h)
-    for f in frames { acc.add(frame(f)) }
-    #expect(acc.fell == 0, "every pixel was measured by some frame")
-    let first = acc.estimate()
-    acc.reset()
-    for f in frames { acc.add(frame(f), estimate: first) }
+    acc.add(frame(frames[1]))
+    var anchor = HDR.Anchor(frame(frames[1]))
+    for f in [frames[0], frames[2]] {
+        acc.add(frame(f), anchor: &anchor)
+        anchor.measures(frame(f))
+    }
     let (merged, fell) = acc.finish()
-    #expect(fell == 0)
+    #expect(fell == 0, "every pixel was measured by some frame")
+    #expect(Double(acc.dropped) < 0.005 * Double(acc.measured), "nothing moved: \(acc.dropped) of \(acc.measured) dropped")
     // Columns: mean and spread of green over the rows, against the truth.
     func col(_ img: [Float], _ x: Int) -> (mean: Double, spread: Double) {
         let v = (0..<h).map { Double(img[($0 * w + x) * 3 + 1]) }
@@ -60,33 +63,105 @@ import Testing
     print("bracket: highlight \(col(merged, xHi).mean / radiance(xHi)), shadow \(m / radiance(xLo)) of the truth, noise \(s) against \(bright.spread / 4)")
 }
 
-/// Something that moved in one frame is taken from the others.
-@Test func aGhostIsDropped() {
+/// The picture is the reference's moment: what is in another frame only is left out, whole, and what is in the
+/// reference stays, whole. Where the reference is blown out, a darker frame gives what was there, unless something
+/// else was before it by then.
+@Test func aPlaceIsTheReferencesMoment() {
     let n = 64
     let (gain, read) = (1e-4, 1e-7)
-    func make(_ k: Double, ghost: Bool) -> [Float] {
-        var rgb = [Float](repeating: Float(0.2 * k), count: n * n * 3)
-        if ghost {
-            for y in 20..<40 { for x in 20..<40 { for c in 0..<3 { rgb[(y * n + x) * 3 + c] = Float(0.6 * k) } } }
-        }
-        return rgb
+    /// `level` everywhere, and `thing` in a square: what a frame of exposure `k` made of them.
+    func make(_ k: Double, _ level: Double, thing: Double? = nil) -> HDR.Frame {
+        var rgb = [Float](repeating: Float(min(level * k, 1)), count: n * n * 3)
+        if let thing { for y in 20..<40 { for x in 20..<40 { for c in 0..<3 { rgb[(y * n + x) * 3 + c] = Float(min(thing * k * (c == 0 ? 1 : 0.9), 1)) } } } }
+        return HDR.Frame(picture: Decoded(w: n, h: n, rgb: rgb), scale: 1 / k, gain: gain, read: read)
     }
-    let frames = [(make(0.5, ghost: false), 2.0), (make(1, ghost: true), 1.0), (make(2, ghost: false), 0.5)]
-        .map { HDR.Frame(picture: Decoded(w: n, h: n, rgb: $0.0), scale: $0.1, gain: gain, read: read) }
-    var acc = HDR.Accum(w: n, h: n)
-    for f in frames { acc.add(f) }
-    let (first, _) = acc.finish()
-    let estimate = acc.estimate()
-    acc.reset()
-    for f in frames { acc.add(f, estimate: estimate) }
-    let (merged, _) = acc.finish()
-    func at(_ img: [Float], _ x: Int, _ y: Int) -> Float { img[(y * n + x) * 3 + 1] }
-    #expect(at(first, 30, 30) > 0.22, "the first pass is pulled by the ghost: \(at(first, 30, 30))")
-    #expect(abs(at(merged, 30, 30) - 0.2) < 0.01, "the second drops it: \(at(merged, 30, 30))")
-    #expect(abs(at(merged, 5, 5) - 0.2) < 1e-3)
-    // Where the ghost was, every frame's sample disagrees with the smeared first pass: 400 pixels of three frames.
-    #expect(acc.dropped == 3 * 400, "\(acc.dropped) samples dropped")
-    #expect(acc.measured == 3 * n * n)
+    func merge(_ reference: HDR.Frame, _ others: [HDR.Frame]) -> (rgb: [Float], accum: HDR.Accum) {
+        var acc = HDR.Accum(w: n, h: n)
+        acc.add(reference)
+        var anchor = HDR.Anchor(reference)
+        for f in others { acc.add(f, anchor: &anchor); anchor.measures(f) }
+        return (acc.finish().rgb, acc)
+    }
+    func all(_ rgb: [Float], _ want: (Int, Int, Int) -> Double, within: Double) -> Bool {
+        (0..<(n * n * 3)).allSatisfy { abs(Double(rgb[$0]) - want($0 / 3 % n, $0 / 3 / n, $0 % 3)) < within * want($0 / 3 % n, $0 / 3 / n, $0 % 3) }
+    }
+    func inside(_ x: Int, _ y: Int) -> Bool { x >= 20 && x < 40 && y >= 20 && y < 40 }
+
+    // In the darker frame, and in the brighter one: nothing of it in any pixel, in any colour.
+    for (dark, bright) in [(0.5, nil), (nil, 0.4), (0.5, 0.1)] as [(Double?, Double?)] {
+        let (rgb, acc) = merge(make(1, 0.2), [make(0.5, 0.2, thing: dark), make(2, 0.2, thing: bright)])
+        #expect(all(rgb, { _, _, _ in 0.2 }, within: 1e-3))
+        #expect(acc.dropped >= 400 * ((dark != nil ? 1 : 0) + (bright != nil ? 1 : 0)) && acc.fell == 0, "\(acc.dropped) dropped")
+    }
+    // In the reference: there, its edges and its colours as they were.
+    let (kept, _) = merge(make(1, 0.2, thing: 0.6), [make(0.5, 0.2), make(2, 0.2)])
+    #expect(all(kept, { x, y, c in inside(x, y) ? 0.6 * (c == 0 ? 1 : 0.9) : 0.2 }, within: 1e-3))
+    // A sky at three times the reference's white: the darker frame's, whose own white is over it.
+    let (sky, blown) = merge(make(1, 3), [make(0.25, 3)])
+    #expect(all(sky, { _, _, _ in 3 }, within: 1e-3) && blown.fell == 0 && blown.dropped == 0)
+    // Something dark before it in the darker frame only: not that, the reference's white; the sky around it.
+    let (bird, held) = merge(make(1, 3), [make(0.25, 3, thing: 0.1)])
+    #expect(bird[(30 * n + 30) * 3 + 1] == 1 && abs(bird[(5 * n + 5) * 3 + 1] - 3) < 3e-3, "\(bird[(30 * n + 30) * 3 + 1])")
+    #expect(held.fell >= 400 && held.fell < 600, "\(held.fell) pixels fell back")
+    // What the darker frame measured there is what a frame darker still is held against.
+    let (third, _) = merge(make(1, 3), [make(0.25, 3), make(0.0625, 3, thing: 8)])
+    #expect(all(third, { _, _, _ in 3 }, within: 2e-3))
+}
+
+/// A frame that lies a pixel or two off its homography, more on one side than on the other, is placed: what a hand
+/// does to a scene that is not all as far away.
+@Test func aFrameIsPlacedBesideItsHomography() {
+    let (w, h, fine) = (640, 448, 2)
+    let scene = gauss(card(w * fine, h * fine, seed: 41, count: 1500, radius: (4, 30)).map { 0.05 + 0.4 * $0 }, w * fine, h * fine, sigma: 2)
+    func shift(_ x: Int) -> Double { 0.4 + 1.8 * Double(x) / Double(w) }
+    var rng = Rng(s: 3)
+    let (gain, read) = (1e-4, 1e-7)
+    func noisy(_ v: Float) -> Float { v + Float((gain * Double(v) + read).squareRoot() * rng.n()) }
+    func at(_ x: Double, _ y: Double) -> Float { bilinear(scene, w * fine, h * fine, x * Double(fine) + 0.5, y * Double(fine) + 0.5) }
+    var (still, moved) = ([Float](repeating: 0, count: w * h), [Float](repeating: 0, count: w * h))
+    for y in 0..<h {
+        for x in 0..<w {
+            still[y * w + x] = noisy(at(Double(x), Double(y)))
+            // What the reference has at x, this frame has at x + the shift there.
+            moved[y * w + x] = noisy(at(Double(x) - shift(x), Double(y) + 0.7))
+        }
+    }
+    let reference = HDR.Frame(picture: Decoded(w: w, h: h, rgb: grey3(still)), scale: 1, gain: gain, read: read)
+    let other = HDR.Frame(picture: Decoded(w: w, h: h, rgb: grey3(moved)), scale: 1, gain: gain, read: read)
+    let anchor = HDR.Anchor(reference)
+    let moves = HDR.moves(other, anchor: anchor)
+    var off: [Double] = []
+    for y in stride(from: 30, to: h - 30, by: 20) {
+        for x in stride(from: 30, to: w - 30, by: 20) {
+            let m = moves.at(x, y)
+            off.append(hypot(Double(m.x) - shift(x), Double(m.y) + 0.7))
+        }
+    }
+    off.sort()
+    print("moves off by \(off[off.count / 2]) px in the middle, \(off[off.count * 95 / 100]) at the 95th centile")
+    // To a sixth of a pixel, and towards whole pixels: the bowls are read at whole-pixel moves.
+    #expect(off[off.count / 2] < 0.15 && off[off.count * 95 / 100] < 0.2)
+    // So far fewer of its samples are taken for a thing that moved.
+    func dropped(_ moves: HDR.Moves?) -> Int {
+        var acc = HDR.Accum(w: w, h: h), held = anchor
+        acc.add(reference)
+        acc.add(other, anchor: &held, moves: moves)
+        return acc.dropped
+    }
+    #expect(dropped(moves) * 4 < dropped(nil), "\(dropped(moves)) against \(dropped(nil))")
+}
+
+/// A sensor that bends from 0.7 of its white is found out by the frame that let in less, and one that doesn't is not.
+@Test func whereAFrameStopsBeingLinearIsMeasured() {
+    let (w, h) = (400, 300)
+    let scene = card(w, h, seed: 13, count: 900, radius: (4, 30)).map { 0.03 + 0.95 * $0 }
+    func bent(_ v: Float) -> Float { v < 0.7 ? v : 0.7 + (v - 0.7) * 0.4 }
+    let dark = HDR.Frame(picture: Decoded(w: w, h: h, rgb: grey3(scene.map { $0 / 4 })), scale: 4, gain: 0, read: 0)
+    let bright = HDR.Frame(picture: Decoded(w: w, h: h, rgb: grey3(scene.map(bent))), scale: 1, gain: 0, read: 0)
+    let straight = HDR.Frame(picture: Decoded(w: w, h: h, rgb: grey3(scene)), scale: 1, gain: 0, read: 0)
+    let from = HDR.linearTo(bright, dark, w: w, h: h)
+    #expect(from != nil && abs(from! - 0.7) < 0.051, "\(String(describing: from))")
+    #expect(HDR.linearTo(straight, dark, w: w, h: h) == nil)
 }
 
 /// A frame's saturation is read off its values, where the server's demosaic flags it: at or above near-white of
@@ -207,6 +282,10 @@ import Testing
     let b = HDR.Frame(picture: Decoded(w: w, h: h, rgb: grey3(dark)), scale: 1, gain: 0, read: 0, fromRef: shift.betweenCentres)
     let measured = try #require(HDR.measuredRatio(a, b, w: w, h: h))
     #expect(abs(log2(measured) - 1.9) < 0.02, "\(log2(measured)) stops measured")
+    // Nearly all of the picture says it; of two pictures that have nothing to do with each other, no such part does.
+    #expect(try #require(HDR.measuredStep(a, b, w: w, h: h)).share > 0.8)
+    let another = HDR.Frame(picture: Decoded(w: w, h: h, rgb: grey3(card(w, h, seed: 77).map { $0 / Float(step) })), scale: 1, gain: 0, read: 0)
+    #expect(try #require(HDR.measuredStep(a, another, w: w, h: h)).share < 0.5)
     // Too few pixels well exposed in both: no measurement.
     let black = HDR.Frame(picture: Decoded(w: w, h: h, rgb: [Float](repeating: 0.001, count: w * h * 3)), scale: 1, gain: 0, read: 0)
     #expect(HDR.measuredRatio(a, black, w: w, h: h) == nil)

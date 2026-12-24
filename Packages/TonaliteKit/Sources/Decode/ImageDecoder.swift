@@ -269,6 +269,10 @@ public final class ImageDecoder: @unchecked Sendable {
     /// server decodes itself (ProRAW, a merge), the stand-in for any other. A RAW's white decodes to 2 to this.
     public static func baselineExposure(_ url: URL) -> Double { LinearDNG.baselineExposure(url) ?? standInBaselineEV }
 
+    /// The BaselineExposure a DNG states, whether the decode takes it or not: what its values still want of gain, which
+    /// a camera may give each frame of a bracket another of.
+    public static func statedBaselineExposure(_ url: URL) -> Double? { LinearDNG.statedBaselineExposure(url) }
+
     // MARK: Into memory, for merging
 
     private static let memoryContext = CIContext(options: [

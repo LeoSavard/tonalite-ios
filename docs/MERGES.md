@@ -33,8 +33,7 @@ PhotoMerge.series(_ folder: URL, budget: Int = 120_000_000, progress:) throws ->
 - `Outcome.notes` say what was done: the reference, how each photo aligned and was exposed against it, the samples
   dropped as ghosts, the pixels no frame measured, the crop, the size. They are the DNG's ImageDescription too.
 - `Outcome.result`: the size, `.flat`, the DNG's BaselineExposure, nothing unseen.
-- `progress` gets "Reading the photos", "Aligning", then "Merging", "Removing ghosts" (a bracket; a burst has
-  "Merging" alone) or "Finding what is sharp", "Blending" (a stack), then "Writing".
+- `progress` gets "Reading the photos", "Aligning", then "Merging" (a bracket or a burst) or "Finding what is sharp", "Blending" (a stack), then "Writing".
 - A bracket's order does not matter: its photos are ordered by what each let in. A stack's photos are taken in the
   order they were shot (`PhotoMerge.ordered`, by EXIF's time), whatever order they are given in: neighbours in
   focus align best.
@@ -49,7 +48,7 @@ PhotoMerge.series(_ folder: URL, budget: Int = 120_000_000, progress:) throws ->
 |---|---|
 | `Sources/MultiFrame/` | The merges, plain Swift, tested on Linux (`Tests/MultiFrameTests`): no Core Image, a photo is a value that can be read (`Photo`). A new module rather than part of Stitch or PhotoMerge: Stitch already has an `Align`, a `Frame` and a `Merge` that mean other things (rotations, a panorama's frame), and the server's names are kept; PhotoMerge needs Core Image, so nothing in it is tested on Linux. |
 | `Align.swift` | `align.rs`: `Grey`, `Feature`, `Homography` (the server's `H`), `Alignment`, `Align.features`, `matches`, `dlt`, `homography`, `refine`, `overlap`, `align`. And the phone's `Align.Pyramid`, `trusted`. |
-| `HDR.swift` | `hdr.rs`: `HDR.Frame`, `HDR.Accum`, `HDR.nearWhite`, `ghostSigma`, `measuredRatio`. |
+| `HDR.swift` | `hdr.rs`: `HDR.Frame`, `HDR.Accum`, `HDR.nearWhite`, `measuredRatio`. And the phone's `HDR.Anchor`, `agreement`, `moves`, `linearTo`, `measuredStep`. |
 | `Focus.swift` | `focus.rs`: `Focus` (`add`, `depth`), `Focus.warp`, `measure`, `coarseDifference`, `moved`, `weights`; and `largestRectangle`, from `pano.rs`. |
 | `Blend.swift` | `blend.rs`: `Plane`, `Blend.reduce`, `expand`, `fill`, `Bands`. |
 | `Linalg.swift` | `linalg.rs`: rotations, Horn's absolute orientation, the Jacobi eigensolver, Gaussian elimination. Nothing of the two merges uses it yet (the server's panorama and HDRI do); translated with the rest. |
@@ -73,20 +72,29 @@ stating 0.7 decode alike); the file's own for a linear DNG the server decodes it
 
 - `Photo.white` is 2 to that: 2.22 for a camera's RAW. Divided by it, a frame's values are the sensor's own, as the
   server's are, proportional to what the frame let in: shutter × ISO / f².
-- The baseline exposure is the same for every frame of a camera's bracket and falls out of their ratios. A ProRAW's
-  is its own, a different one each photo: dividing by each photo's white takes it out.
+- The baseline exposure the decode applies is the same for every frame of a camera's bracket and falls out of their
+  ratios. A ProRAW's is its own, a different one each photo: dividing by each photo's white takes it out.
+- **The BaselineExposure a file states is part of what the frame recorded.** An iPhone's sensor gives a frame a part
+  of its ISO and leaves the rest to that tag, another part each time: a bracket's three frames, at 0, −2.1 and +2.0 EV by
+  shutter and ISO, stated 1.94, 0.59 and 1.41 stops and had recorded 0, −0.63 and +2.58 (the owner's first real one,
+  2026-12-24). So `Photo.light` is shutter × ISO / f² over 2 to it: 0, −0.76 and +2.51 there.
 - A rendered photo (HEIC, JPEG, TIFF) has its white at 1 and went through its camera's tone curve: its values are
   not proportional to the light (`Photo.linear` is false). Its merge is as good as that allows: right where the
   frames' tones agree, which the measured step makes them do in the mid-tones.
 
 **The scale of each frame** is measured, as the server's is, EXIF only the starting guess:
 
-1. The reference is the median of what each photo let in by its EXIF (`Photo.light`; the aperture counts only where
-   every photo states one). Where a photo states no exposure, the photos are ordered by how bright their proxies are.
+1. The reference is the median of what each photo recorded by its EXIF and its BaselineExposure (`Photo.light`; the
+   aperture counts only where every photo states one). Where a photo states no exposure, the photos are ordered by how bright their proxies are.
 2. Outward from the reference, each frame against its neighbour a step nearer: the median ratio of their greens
-   over what both expose well (`HDR.measuredRatio`).
-3. A step measured more than half a stop from EXIF's is a failed measurement: EXIF's it is. For rendered photos, a
+   over what both expose well (`HDR.measuredStep`).
+3. A step more than half of those places are within a tenth of a stop of is the frames', whatever EXIF says.
+   Otherwise one more than half a stop from EXIF's is a failed measurement, and EXIF's it is. For rendered photos, a
    stop and a half: their tone curves move the tones further. With no EXIF, the measurement stands.
+4. **How far up a frame is linear** is measured on the same pair (`HDR.linearTo`): from which level of the brighter
+   one the step is no longer what it is lower down, by 3 % or more. From there on the frame measured nothing
+   (`nearWhite`), and the notes say so. The iPhone's main camera bends from about 0.7 of its white: 6 % low at 0.75,
+   12 % at 0.80, 25 % at 0.86 (both of the owner's first brackets, 2026-12-24).
 
 A focus stack's frames are scaled the same way: a phone exposes each photo on its own (its exposure follows the
 point tapped to focus), where the server's stacks come from a camera held at one exposure. The step is taken out
@@ -170,15 +178,24 @@ reason: the editor opens it through Core Image, which would take the top tenth o
    luminance an exposure difference is an offset, which corners and comparisons ignore. A frame whose alignment is
    not to be believed is taken as it is, and the notes say so.
 3. **Its exposure step** measured (above), on the proxies.
-4. **First pass**: each frame read at full size, one at a time, its noise measured (σ² = gain·v + read, `Develop`'s
-   `NoiseEstimate` on the luminance of its centre, three times that for a channel; the server's stand-in where no
-   line fits), and added to the running sums: every reference pixel's sample of the frame through the homography,
-   scaled into the reference's radiance, weighted by the inverse of its variance (Granados et al. 2010). A saturated
-   sample weighs nothing.
-5. **Second pass**: the same again, each sample further than 4 standard deviations from the first pass's estimate
-   dropped (a ghost: something that moved).
-6. Where no frame measured a channel (or every sample was dropped), the darkest frame's scaled value.
-7. **Written** as a linear DNG, a band at a time from the sums.
+4. **One pass, the reference first**, then the darker frames, nearest first, then the brighter ones: each read at full
+   size, one at a time, its noise measured (σ² = gain·v + read, `Develop`'s `NoiseEstimate` on the luminance of its
+   centre, three times that for a channel; the server's stand-in where no line fits), and added to the running sums:
+   every reference pixel's sample of the frame, scaled into the reference's radiance, weighted by the inverse of its
+   variance (Granados et al. 2010). A saturated sample weighs nothing.
+5. **Each frame placed beside its homography** (`HDR.moves`): on a grid of 64 pixels, the move of up to 4 pixels its
+   greens agree best with the reference's by, to a part of a pixel, each place drawn to its neighbours as far as it says
+   little itself. One homography, found on proxies, leaves a full-size frame a pixel or two off, and nothing in it
+   follows what is near when the hand moved. On the two real brackets: 0.24 to 0.29 pixels in the middle, 7 at most.
+6. **What moved is left out** (`HDR.Anchor`, `agreement`): a sample is held against the reference frame's, in the
+   noise of both and 2 % of the light besides, its three colours together, over the 5 × 5 pixels around it. Where they
+   are apart, squared and on average, by up to twice that noise's square it counts whole, from four times not at all;
+   nor where its own pixel is 4 standard deviations off. Where the reference is saturated it says only
+   "at least this": a darker frame is taken there unless it saw less than 85 % of that, judged by the saturated pixels
+   around alone, and is then what the brighter ones are held against. So the picture is of the reference's moment,
+   the shutter's: what is in another frame only is not there, and what is in the reference is.
+7. Where no frame was kept: the reference's value (saturated), or the darkest's that sees the place.
+8. **Written** as a linear DNG, a band at a time from the sums.
 
 ## The focus stack
 
@@ -223,25 +240,41 @@ burst: the same view several times, merged for its noise, which is one frame's o
 number. The server has no such case; the phone's camera takes bursts (docs/PHOTO-MODE.md). The notes begin "Burst
 merge of 8 photos of one exposure".
 
-The bracket's rules fail on equal exposures in one place, the ghost pass. Its first pass averages every frame, so
-where a thing crossed one frame of eight the estimate holds an eighth of it; in the second pass every sample there,
-the seven that saw the scene too, can be further from that estimate than its noise allows, and the pixel falls back
-to one frame's value, which may be the one with the thing in it. In `whatMovedInABurstIsLeftOutWhateverItsContrast`
-that loses 609 of a dark thing's 615 pixels at a low ISO. So a burst has rules of its own:
+It is merged as a bracket is, against its reference, but for this:
 
 1. **The reference is the sharpest of the first three frames** (`Bracket.detail`, the mean square Laplacian of the
    proxy's log luminance): a hand shakes each frame differently, and every other frame is resampled onto the
    reference, so the reference's sharpness is the merge's. Of the first three, to stay near the moment of the press.
 2. **Every frame is aligned and its step measured against the reference itself**, not its neighbour: all are of
    one exposure, so none is nearer the reference than another.
-3. **One pass.** The reference is added as it is; each other frame's sample is compared to the reference's, and
-   left out where the two differ by more than 4 standard deviations of their noises together (both are single
-   samples, so both noises count: `HDR.Accum.add`'s `anchorNoise`). Where the reference is saturated, nothing is
-   left out.
-4. **The noise is measured once**, on the reference: one exposure and one ISO.
+3. **The noise is measured once**, on the reference: one exposure and one ISO.
 
-Each frame is read once, not twice, and the estimate of the first pass is the reference's own values (Hasinoff et
-al. 2016 merge a burst onto a reference frame likewise, by other means).
+(Until 2026-12-24 a bracket was held against a first pass's mean, the server's rule, and only a burst against its
+reference: "What the bracket's ghosts were", below.)
+
+## What the bracket's ghosts were (2026-12-24)
+
+The owner, of the first real brackets: "the hdr de-ghosting needs some work". Merged as the phone had, on a Linux
+machine, frame by frame:
+
+| | First bracket | Second |
+|---|---|---|
+| As the phone did: EXIF's steps | 87 % of the samples dropped | 79 % |
+| The files' BaselineExposure counted | 22.9 %, 2.0 million pixels with no sample kept | 28.4 %, 2.7 million |
+| Held against the reference, placed | 17.0 % | 20.4 % |
+| And each frame measured to where it bends | 11.8 %, 62 pixels | 13.9 %, 299 |
+
+1. **The steps were wrong.** The measured step was more than half a stop from EXIF's and so not believed, though it was
+   right: EXIF does not say what gain a frame was given. Nearly every sample then disagreed, and most of the picture was
+   the darkest frame alone.
+2. **The mean is no frame's.** Where a thing moved, the first pass's estimate lay between what the frames saw, and
+   samples of the thing and of what it hid were dropped alike, a colour at a time: speckles and coloured edges.
+3. **A bend taken for a measurement**: the brightest frame's sky, between 0.7 and 0.85 of its white, was up to a
+   quarter low, and pulled the merge with it or was dropped in patches.
+
+What is still dropped is mostly fine detail that did move, or that a frame moved by part of a pixel can't say. The
+burst of the same day: 16.1 % dropped where the 4 standard deviations of before dropped 9.8 %; its noise in plain
+places is the same but for the brightest, 0.03 % of the light there, and by eye the two are alike.
 
 ## Memory
 
@@ -250,7 +283,7 @@ six bytes, 120 million by default (720 MB). The merges' own memory, for each pix
 
 | | Bytes | What | Result at the default budget |
 |---|---|---|---|
-| A bracket (`Bracket.bytesPerPixel`) | 36 | The sums, floats (24); the first pass's estimate, half floats (6); the frame being added, half floats as decoded (6). In the second pass. | 20 million pixels |
+| A bracket (`Bracket.bytesPerPixel`) | 36 | The sums, floats (24); what the frames are held against, half floats (6); the frame being added, half floats as decoded (6). | 20 million pixels |
 | A stack (`FocusStack.bytesPerPixel`) | 48 | The blend's sums over its bands (21); the depth map (4); the frame as decoded (6), warped (12) and where it has data (4). In the second pass, while a frame is warped. | 15 million pixels |
 
 Photos larger than that are read smaller, all by one factor, and the notes say ("read at 82 % of their size").
@@ -263,8 +296,8 @@ How it is kept down:
 - A frame stays as Core Image gave it, three half floats a pixel, read through a table of every half's value.
 - The sums are floats. What a pixel no frame measured falls back to lives in the weighted sum's own place while
   its weight is still zero.
-- The first pass's estimate is kept as half floats: a quarter of the sums it came from.
-- The exposure steps are measured on the proxies: two full reads of each frame, not three.
+- What a bracket's frames are held against is kept as half floats: a quarter of the sums.
+- The exposure steps are measured on the proxies: one full read of each of a bracket's frames.
 - A stack's first pass warps only the frame's luminance; its second warps the frame straight onto the blend's
   canvas. REDUCE and EXPAND work a row at a time; a frame's bands, its filling and the final collapse are made in
   place.
@@ -290,8 +323,12 @@ Not measured on the phone.
 | A frame | The RAW's mosaic, demosaicked: camera-native RGB, the sensor's white at 1, clip flags | The editor's decode: linear Rec. 2020, times 2 to a baseline exposure; the ingest's clip flags where the decode is the server's (a RAW the phone unpacks), none through Core Image; `Photo.white` and `nearWhite` say what its values mean | The editor's picture is what the phone has. Any photo the editor opens can be merged, rendered ones too. |
 | Saturated | The flag, or any channel at 95 % of white | The ingest's flag where the phone decoded the RAW as the server does, or any channel at 85 % of the decoded white (a RAW), or at 95 % in the photo's own primaries (rendered); each of a sample's four pixels | "Clipped samples". |
 | The exposure step | Measured on the full frames, on a grid of 400 | Measured on the proxies | A full read less of every frame. The proxy is an average over each of its pixels, so less noisy; a patch part saturated reads under saturation there, which the median over the well exposed leaves out. |
-| The step's tolerance | Half a stop from EXIF | The same for RAWs; a stop and a half for rendered photos; none without EXIF | A tone curve moves a rendered photo's steps. |
-| The reference | Kept in memory | Read again in each pass | One frame at a time. |
+| What a frame let in | Shutter × ISO / f² | The same over 2 to the BaselineExposure its DNG states | An iPhone gives each frame a gain of its own and says it there only. |
+| The step's tolerance | Half a stop from EXIF | The same for RAWs, unless more than half of the picture agrees on the step; a stop and a half for rendered photos; none without EXIF | "What the bracket's ghosts were". A tone curve moves a rendered photo's steps. |
+| Ghosts | A sample 4 standard deviations from a first pass's mean, channel by channel | Held against the reference frame, over 5 × 5 pixels, the three colours together | The same. The picture is the moment of the shutter. |
+| Where a frame bends | 95 % of white is measured | Measured on each pair of frames | An iPhone's main camera bends from 0.7 of its white. |
+| Where a frame lies | Its homography | And up to 4 pixels beside it, on a grid | A hand held bracket's parallax, and what a homography found on proxies leaves. |
+| The reference | Kept in memory | Its values kept as half floats | One frame at a time. |
 | Where the darkest frame does not see a pixel no frame measured | Nothing (black) | The next darkest frame that sees it | A frame held by hand does not cover the reference's borders. Found in the bracket test: 1 200 border pixels. |
 | An alignment few matches agree on | Taken (a bracket) | Not taken: the frame as it is | A dark frame's few corners can agree on a wrong homography. The test the server asks of a stack's neighbours. |
 | The size aligned at | The proxy's, 1600 pixels | Also half and a quarter of it; the largest at which half as many matches agree as at the best | Frames focused far apart, as a phone's two or three are, show no corner alike at 1600 pixels: a blur of 2 pixels there loses them (`framesFocusedFarApartAlignOnSmallerPictures`). At a quarter, a blur of 8 pixels still aligns, to 3 pixels at the corners. Sharp frames align at the proxy's size as before. |
@@ -302,11 +339,11 @@ Not measured on the phone.
 | The file | Camera-native, the reference's matrices, `LinearResponseLimit` where no frame measured | Linear Rec. 2020 with `BaselineExposure`, as the panorama's; the peak at 85 % of its white | The phone's linear DNG writer, and Core Image opening it. |
 | The noise | Measured on the demosaic | On the decode (after white balance and the matrix to Rec. 2020), by the same estimate | The frame the phone has. A channel's is taken as three times the luminance's, as the server takes it; after a matrix the channels' noise is no longer independent, so this is rougher here. |
 | The result's size | The frames' | At most what the budget holds | "Memory". |
-| Frames of one exposure | A bracket like any other | A burst: the reference the sharpest of the first three, one pass against it | "A burst". |
+| Frames of one exposure | A bracket like any other | A burst: the reference the sharpest of the first three | "A burst". |
 
 ## Tests
 
-`cd Packages/TonaliteKit && swift test --filter MultiFrameTests` (33 tests, plain Swift) and, on a Mac, the seven of
+`cd Packages/TonaliteKit && swift test --filter MultiFrameTests` (36 tests, plain Swift) and, on a Mac, the seven of
 `RenderTests/MergesTests.swift`.
 
 On Linux (the CI's `swift:6.3-noble`, Swift 6.3.3, 2026-12-17): the merges' tests pass with Still's and Stitch's,
@@ -330,11 +367,16 @@ The phone's, on made-up photos:
 - **A bracket held by hand** (`aBracketHeldByHandMergesBackToItsRadiance`): 640 × 448, a radiance over 11 stops,
   frames at −2, 0, +2 EV clipped at their white, the outer two 3 to 4 pixels off (one turned 0.2°, one 0.2 %
   larger), their real steps 0.26 and 3.8 where they state 0.25 and 4. Merged: the steps measured within 1.5 %; the
-  lit part 0.7 % from the radiance (median), 4.7 % at the 90th centile; the highlights the middle frame clipped
+  lit part 0.7 % from the radiance (median), 2.5 % at the 90th centile, 6.4 % at the 95th; the highlights the middle frame clipped
   0.6 %; the shadows 3 % where the middle frame alone is 8 %. Its edges are as hard as a pixel: the brighter frame
   resampled alone is 23 % off at the 90th centile.
-- **What moved** (`whatMovedBetweenFramesIsLeftOut`): a thing in one frame only, the darkest, the reference or the
-  brightest, is left out each time.
+- **What moved** (`whatMovedBetweenFramesIsLeftOut`, `aPlaceIsTheReferencesMoment`): a thing in the darkest frame
+  only, or in the brightest, is left out; one in the reference is there, its edges and colours as they were; a sky the
+  reference clipped is the darker frame's, but for what was before it by then.
+- **A gain a frame** (`aBracketWhoseFramesHaveAGainOfTheirOwn`): the first real bracket's figures; the steps come out
+  within 1 % with the files' BaselineExposure counted, and without it.
+- **Moves and bends** (`aFrameIsPlacedBesideItsHomography`: within a sixth of a pixel, and under a quarter of the
+  samples dropped; `whereAFrameStopsBeingLinearIsMeasured`).
 - **Without EXIF, within a budget** (`aBracketWithoutEXIFAndABudget`).
 - **Two half-focused frames** (`twoHalfFocusedFramesComeOutSharpEverywhere`): each sharp over half the view and
   blurred (2 pixels) over the other, one 0.8 % larger, 3 pixels off and a third of a stop brighter. Stacked: 0.0126
@@ -342,10 +384,10 @@ The phone's, on made-up photos:
   its own half; cropped by a block where the other frame did not see.
 - **Not a stack** (`photosThatAreNotOneStackAreRefused`), **a stack within a budget**.
 - **A burst** (`BurstTests`): eight frames of 640 × 448 with a sensor's noise, two of the first three blurred. On a
-  tripod the merge's noise is 0.348 of one frame's (1/√8 is 0.354); held by hand, each frame a pixel or two off,
-  0.256 (a resampled frame averages its own noise: √((1 + 7 × 0.444) / 64) is 0.253). The reference is the sharp
-  one of the first three. A bright thing in one frame and a dark one in another are left out, 0.8 to 0.9 % of the
-  samples dropped in all. Each frame's step is measured within 0.15 % of none. Frames whose stated exposures drift
+  tripod the merge's noise is 0.352 of one frame's (1/√8 is 0.354); held by hand, each frame a pixel or two off,
+  0.264 (a resampled frame averages its own noise: √((1 + 7 × 0.444) / 64) is 0.253). The reference is the sharp
+  one of the first three. A bright thing in one frame and a dark one in another are left out; 3.4 to 3.8 % of the
+  samples are dropped in all, nearly all of them the two blurred frames' along edges. Each frame's step is measured within 0.15 % of none. Frames whose stated exposures drift
   by a quarter of a stop are still a burst (the limit is a third); two stops apart, a bracket; stating none, a
   bracket.
 - Through Core Image: **what it does to highlights**; **a bracket of RAWs** (14-bit mosaics, its greens the first to
@@ -359,25 +401,24 @@ aSeriesOfTheChartAtACamerasSize` (`SERIES_KIND=bracket` or `burst`): docs/PHOTO-
 
 ## Limits
 
-- **Not tried on the phone, nor on a real bracket or stack.** There were none on the Mac: the made-up photos, and
-  one real RAW given twice for time and memory.
-- **A ghost's place is one frame's.** Where a thing moved, the first pass's estimate lies between what the frames
-  saw, and often every sample is further than its noise allows: the pixel is then the darkest frame's value alone
-  (the server's rule), noisier than a mean of the frames that agree. In the test a thing in one frame only is left
-  out whichever frame it is in; a thing in two frames of three was not tried.
+- **Two real brackets and one burst** (2026-12-24, an iPhone 17 Pro's), merged on Linux as the phone would; not yet on
+  the phone with these rules. No real stack.
+- **A ghost's place is one frame's.** Where a thing moved the picture is the reference's alone: as noisy as that frame,
+  and clipped where it is, if what the darker frame saw there had moved.
+- **A bracket's darker frame may hold little more** than the reference: 0.63 and 1.45 stops in the two real ones, asked
+  for two, since the camera had given the reference less gain than its ISO says.
 - **Hard edges** of a bracket held by hand: a frame moved by part of a pixel cannot say what the reference's pixel
-  held, and its samples there are dropped as ghosts (4.6 % of the samples in the hand-held test, 18 % through Core
-  Image's demosaic of pixel-hard edges). A real lens leaves fewer.
-- **A burst's faint ghosts stay.** A thing that moved by less than 4 standard deviations of the noise is averaged
-  in, as noise is: a faint trail in a noisy burst. And where something crossed, fewer frames are averaged, so the
+  held, and its samples there are dropped as ghosts (15 % of the samples in the hand-held test, whose edges are all as hard as a
+  pixel). A real lens leaves fewer.
+- **Faint ghosts stay.** A thing that differs by less than about one and a half times the noise and 2 % of the light is
+  averaged in, as noise is: a faint trail in a noisy burst. And where something crossed, fewer frames are averaged, so the
   place is noisier than the rest.
 - **A burst is as sharp as its reference**, less what resampling takes: each other frame is resampled once
-  (bilinear) onto it, which softens it a little. No finer alignment than one homography a frame, and no
-  alignment before the demosaic.
+  (bilinear) onto it, which softens it a little. No alignment before the demosaic.
 - **Rendered photos** merge as far as their tone curves agree.
 - **White balance** is each photo's as shot, in both merges.
-- **One homography a frame**: a camera that moved sideways before a near subject (a stack by hand, close up) shows
-  parallax, which no homography takes out.
+- **One homography a frame** in a stack: a camera that moved sideways before a near subject (by hand, close up) shows
+  parallax, which no homography takes out. A bracket's frames may lie 4 pixels beside theirs.
 - **Frames focused far apart** align less exactly: within 0.3 to 0.6 pixels of the proxy at its corners where
   their blurs differ by 2 or 3 pixels there, 1.4 at 5, 2.8 at 8 (a made-up card, each frame sharp over half).
   `Align.refine` (patches, Lucas and Kanade) is translated and could tighten it; it is not used yet.
@@ -397,5 +438,5 @@ aSeriesOfTheChartAtACamerasSize` (`SERIES_KIND=bracket` or `burst`): docs/PHOTO-
 - Alignment at a half and a quarter of the proxy's size, for frames focused far apart.
 - A stack's exposure steps, and the step taken out of `coarse_difference`.
 - The trust test for a bracket's frames.
-- A burst's rules: the server merges frames of one exposure as a bracket, whose ghost pass can keep the one frame
-  a thing crossed ("A burst").
+- A bracket's: the gain a file states, the step the picture agrees on, the frames held against the reference, where a
+  frame bends, and its moves ("What the bracket's ghosts were"). And a burst's, which the server merges as a bracket.

@@ -129,15 +129,14 @@ func aBurstComesOutWithItsNoiseOverTheRootOfItsFrames(heldByHand: Bool) throws {
         for y in (t.y - 9)..<(t.y + 9) { for x in (t.x - 9)..<(t.x + 9) { sum += Double(file.rgb[(y * w + x) * 3 + 1] * unit / (truth[y * w + x] * tint[1])); m += 1 } }
         #expect(abs(sum / Double(m) - 1) < 0.01, "where frame \(t.frame)'s thing was (× \(t.factor)): \(sum / Double(m)) of what was behind it")
     }
-    // The things' own samples, and little else: a soft edge a frame saw from part of a pixel away.
-    #expect(merged.dropped > 2 * 600 && Double(merged.dropped) < 0.02 * Double(merged.measured), "\(merged.dropped) of \(merged.measured) samples dropped")
+    // The things' own samples, and the two shaken frames' along the scene's edges, which are not what the sharp reference
+    // saw. The other frames lose next to none, moved or not.
+    #expect(merged.dropped > 2 * 600 && Double(merged.dropped) < 0.05 * Double(merged.measured), "\(merged.dropped) of \(merged.measured) samples dropped")
 }
 
-/// At a low ISO a thing in one frame of eight moves the frames' mean by more than a frame's noise allows: tested
-/// against the mean (the bracket's two passes), every frame's sample is dropped there, the thing's and the others'
-/// alike, and the pixel is left to whichever frame the merge falls back to. (A dark thing most of all: the mean
-/// weighs each sample by the inverse of its variance, which is least for the darkest.) A burst is tested against
-/// its reference frame: the thing in another frame is left out, and the thing in the reference frame stays, whole.
+/// At a low ISO a thing in one frame of eight moves the frames' mean by more than a frame's noise allows. Held against
+/// the reference frame, a thing in another frame is left out whatever its contrast, and the thing in the reference
+/// frame stays, whole.
 @Test func whatMovedInABurstIsLeftOutWhateverItsContrast() throws {
     let (w, h, n) = (480, 320, 8)
     let scene = gauss(card(w, h, seed: 23, count: 300, radius: (6, 40)).map { 0.05 + 0.4 * $0 }, w, h, sigma: 1)
@@ -159,26 +158,6 @@ func aBurstComesOutWithItsNoiseOverTheRootOfItsFrames(heldByHand: Bool) throws {
         for y in (t.y - 8)..<(t.y + 8) { for x in (t.x - 8)..<(t.x + 8) { sum += Double(rgb[(y * w + x) * 3 + 1] * k); m += 1 } }
         return sum / Double(m)
     }
-
-    // As a bracket's two passes would have it: every sample against the frames' mean.
-    var mean = HDR.Accum(w: w, h: h)
-    let frames = pictures.map { HDR.Frame(picture: Decoded(w: w, h: h, rgb: $0), scale: 1, gain: gain, read: read) }
-    for f in frames { mean.add(f) }
-    let estimate = mean.estimate()
-    mean.reset()
-    for f in frames { mean.add(f, estimate: estimate) }
-    // Of the dark thing's 615 pixels, how many no frame is kept for.
-    let (against, _) = mean.finish()
-    var lost = 0
-    let dark = things[2]
-    for y in (dark.y - 14)..<(dark.y + 14) {
-        for x in (dark.x - 14)..<(dark.x + 14) where (x - dark.x) * (x - dark.x) + (y - dark.y) * (y - dark.y) < 196 {
-            // Fallen back to one frame: the first's value, exactly.
-            if against[(y * w + x) * 3 + 1] == Half.float(Half.bits(pictures[0][(y * w + x) * 3 + 1])) { lost += 1 }
-        }
-    }
-    print("against the mean: \(lost) of the dark thing's pixels are one frame's alone, every sample dropped")
-    #expect(lost > 500, "\(lost) pixels fell back")
 
     let photos = pictures.enumerated().map { Photo(name: "frame \($0)", width: w, height: h, rgb: $1, light: 100.0 / 250) }
     let dir = try scratch("burst-ghosts")
@@ -223,17 +202,20 @@ func aBurstComesOutWithItsNoiseOverTheRootOfItsFrames(heldByHand: Bool) throws {
     #expect(!bracket.burst && bracket.notes[0].contains("HDR merge of 3 photos"))
     #expect(try !Bracket.merge(photos([nil, nil, nil]), to: out).burst)
 
-    // The anchor: the reference's own values, and infinity where it is saturated; a sample there is kept.
-    var first = [Float](repeating: 0.5, count: 4 * 4 * 3)
+    // The anchor: the reference's own values, and at least them where it is saturated; a sample there is kept.
+    var first = [Float](repeating: 0.5, count: 12 * 12 * 3)
     for c in 0..<3 { first[c] = 0.99 }
-    let reference = HDR.Frame(picture: Decoded(w: 4, h: 4, rgb: first), scale: 1, gain: 1e-4, read: 1e-7)
-    let anchor = HDR.anchor(reference)
-    #expect(anchor[0] == 0x7C00 && Half.float(anchor[3]) == 0.5)
-    var accum = HDR.Accum(w: 4, h: 4)
+    let reference = HDR.Frame(picture: Decoded(w: 12, h: 12, rgb: first), scale: 1, gain: 1e-4, read: 1e-7)
+    var anchor = HDR.Anchor(reference)
+    #expect(Half.float(anchor.rgb[0]) < -0.98 && Half.float(anchor.rgb[3]) == 0.5)
+    var accum = HDR.Accum(w: 12, h: 12)
     accum.add(reference)
-    var other = [Float](repeating: 0.5, count: 4 * 4 * 3)
-    for c in 0..<3 { (other[c], other[3 + c]) = (0.9, 0.9) }     // under white where the reference clipped; and a ghost
-    accum.add(HDR.Frame(picture: Decoded(w: 4, h: 4, rgb: other), scale: 1, gain: 1e-4, read: 1e-7), estimate: anchor, anchorNoise: (1e-4, 1e-7))
+    var other = [Float](repeating: 0.5, count: 12 * 12 * 3)
+    // Under white where the reference clipped; and, away from it, a ghost of one pixel: that one is dropped, and not
+    // those around it.
+    for c in 0..<3 { (other[c], other[(6 * 12 + 6) * 3 + c]) = (0.9, 0.9) }
+    accum.add(HDR.Frame(picture: Decoded(w: 12, h: 12, rgb: other), scale: 1, gain: 1e-4, read: 1e-7), anchor: &anchor)
     let (rgb, fell) = accum.finish()
-    #expect(fell == 0 && abs(rgb[0] - 0.9) < 1e-3 && abs(rgb[3] - 0.5) < 1e-3 && accum.dropped == 1, "\(rgb[0]), \(rgb[3]), \(accum.dropped) dropped")
+    #expect(fell == 0 && abs(rgb[0] - 0.9) < 1e-3 && abs(rgb[(6 * 12 + 6) * 3] - 0.5) < 1e-3 && accum.dropped == 1, "\(rgb[0]), \(rgb[(6 * 12 + 6) * 3]), \(accum.dropped) dropped")
+    #expect(abs(Half.float(anchor.rgb[0]) - 0.9) < 1e-3, "and is what the next is held against")
 }

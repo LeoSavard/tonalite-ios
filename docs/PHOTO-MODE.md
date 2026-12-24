@@ -209,7 +209,7 @@ each is. The lit one tapped again is a single photo as before. Lit, the chip rea
 
 While the frames are taken the picture says how many so far ("2 of 3 frames"), then how many are written ("8 of 8
 frames, 3 saved"). The merge starts by itself, its words under the picture as a panorama's ("Reading the photos",
-"Aligning", "Merging", "Removing ghosts", "Writing"), and the shutter waits for it. The thumbnail then opens the
+"Aligning", "Merging", "Writing"), and the shutter waits for it. The thumbnail then opens the
 merge. Should the merge fail, the frames stay, with **Merge the bracket** (or **the burst**) to try again.
 
 ### The shot
@@ -241,7 +241,11 @@ A folder `Shots/bracket-<yyyyMMdd-HHmmss>/` or `Shots/burst-…/`:
   (how many is not measured yet), and the bracket is held by hand.
 - The first frame is the camera's own exposure (or the hand's), taken at the press with nothing to wait for, as a
   photo is: the moment chosen. It is what the others are exposed from (its own metadata's time and ISO), the merge's
-  reference (the median exposure), and what the shot is until it is merged.
+  reference (the median exposure), and what the shot is until it is merged. What moved in the others is left out.
+- **Two stops by shutter and ISO are not two on the sensor** (the owner's first two brackets, 2026-12-24): the camera
+  gives each frame a gain of its own, stated only as the DNG's BaselineExposure. The frame under held highlights
+  0.63 and 1.45 stops brighter than the first did, not 2; the one over got 2.58 stops more light. The merge counts it (docs/MERGES.md); asking for
+  what the sensor gets is not built.
 - **Under: the ISO lowered first, then the shutter shortened.** A lower ISO lets the same light in and clips two
   stops later, so the highlights are held with nothing lost in the shadows; a shorter shutter holds them by letting
   less in. In daylight, already at the lowest ISO, it is the shutter.
@@ -279,10 +283,10 @@ On the Mac (an Intel MacBook Pro, a debug build), on made-up frames:
 
 | | |
 |---|---|
-| A burst's noise, plain Swift (`BurstTests`) | 0.348 of one frame's on a tripod, 0.256 held by hand (1/√8 is 0.354; a frame resampled onto the reference averages its own noise a little) |
+| A burst's noise, plain Swift (`BurstTests`) | 0.352 of one frame's on a tripod, 0.264 held by hand (1/√8 is 0.354; a frame resampled onto the reference averages its own noise a little) |
 | A burst of eight RAWs through the editor's decode (`aBurstOfRAWsMergesBesideThemWithItsGrainDown`) | 0.30 of one frame's grain; as bright within 0.13 %; a thing that crossed one frame left out (0.997 of the scene there) |
 | The main camera's burst, 8 × 4224 × 3024 (`aSeriesOfTheChartAtACamerasSize`) | Merged whole, 4224 × 3024, in 18 s; the process held 504 MB at most |
-| The main camera's bracket, 3 × 4224 × 3024 | Merged whole in 36 s: the first pass 31 s, the second, over the same frames, 2 s. The difference is the three frames' noise being measured, slow in a debug build (docs/MERGES.md, "Limits"). 467 MB at most |
+| The main camera's bracket, 3 × 4224 × 3024 | Merged whole in 36 s, in the two passes of before 2026-12-24: the first 31 s, the second, over the same frames, 2 s. The difference is the three frames' noise being measured, slow in a debug build (docs/MERGES.md, "Limits"). 467 MB at most |
 | A frame written (`ShotWriter.Series.add`) | 0.3 s; 6 to 9 s before the sensels' bytes were written in place (the Mac busy with a build each time) |
 
 The memory is the merge's own 36 bytes for each pixel of the result (460 MB for 12.8 million), whatever the number

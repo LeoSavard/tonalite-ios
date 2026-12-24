@@ -90,8 +90,8 @@ extension PhotoMerge {
             let raw = ImageDecoder.isRAW(url)
             var light: Double?
             if let s = t.exposureSeconds, let iso = t.iso, s > 0, iso > 0 {
-                // What it let in: shutter × ISO / f² (the server's, its aperture no wider than f/0.7).
-                light = s * iso / (apertures ? pow(max(t.fNumber!, 0.7), 2) : 1)
+                light = Photo.light(seconds: s, iso: iso, fNumber: apertures ? t.fNumber : nil,
+                                    baselineExposure: raw ? ImageDecoder.statedBaselineExposure(url) : nil)
             }
             photos.append(Photo(
                 name: source.name, light: light,
