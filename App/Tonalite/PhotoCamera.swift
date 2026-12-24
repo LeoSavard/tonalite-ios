@@ -9,12 +9,10 @@
 // TestChart), so that dev/crawl walks photo mode to the editor.
 
 import AVFoundation
-import BackgroundTasks
 import Capture
 import ImageIO
 import Metal
 import MetalKernels
-import PhotoMerge
 import RawDecode
 import RawIngest
 import Stitch
@@ -42,6 +40,8 @@ final class PhotoModel {
         var edit: URL
         let kind: Kind
         var merged = false
+        /// What each projection would make of a panorama.
+        var choices: [Merge.Choice] = []
         /// Frames of several cameras, a panorama's, a bracket's or a burst's, not merged yet.
         var mergeable: Bool { kind != .single && !merged }
 
@@ -55,8 +55,9 @@ final class PhotoModel {
             }
         }
 
-        init(panorama folder: URL, first: URL, frames: Int) {
-            (self.folder, edit, kind) = (folder, first, frames > 1 ? .panorama : .single)
+        init(panorama folder: URL, first: URL, _ pano: Panorama) {
+            (self.folder, edit, kind) = (folder, first, pano.frames.count > 1 ? .panorama : .single)
+            choices = Merge.choices(pano)
         }
     }
 
@@ -69,6 +70,9 @@ final class PhotoModel {
     var last: LastShot?
     var thumbnail: UIImage?
     var problem: String?
+    /// The camera stopped and could not be brought back (after the depth, an error): why, in plain words, with a
+    /// way back beside it (Start the camera again).
+    var lost: String?
     /// The longest one frame may be, and the ISOs: what the exposure controls offer.
     var longestFrame = 1.0 / 15
     var isoRange: ClosedRange<Float> = 25...12800
@@ -83,13 +87,21 @@ final class PhotoModel {
     var seriesOf = 0
     /// The guided panorama, when a lens is open for one.
     let panorama = PanoramaModel()
-    /// A merge under way: what it does, and its share done.
-    var merging: String?
-    var mergeShare = 0.0
+    /// The last shot's frames merged (ShotMerge.swift); what it does now, and its share done.
+    private let shotMerge = ShotMerge()
+    var merging: String? { shotMerge.step }
+    var mergeShare: Double { shotMerge.share }
     private let stopFlag = StopFlag()
     /// The exposure by hand, applied again when the camera opens.
     private var hand: (seconds: Double?, iso: Float?) = (nil, nil)
     private var camera: StillCamera?
+    #if !targetEnvironment(simulator)
+    /// The picture in colour, over the camera's own preview (Capture's StillMonitor).
+    private var monitor: StillMonitor?
+    #endif
+    /// Its layer, once it is there, and how the preview turns the sensor's frames, in degrees.
+    private(set) var colour: CALayer?
+    private(set) var turned: CGFloat = 90
     private var rotation: AVCaptureDevice.RotationCoordinator?
     private var rotationWatch: NSKeyValueObservation?
 
@@ -119,6 +131,7 @@ final class PhotoModel {
     func start(threeCameras: Bool, depth: Bool, panoramaLens: CaptureCamera? = nil) {
         state = .starting
         notes = []
+        lost = nil
         #if targetEnvironment(simulator)
         if let lens = panoramaLens {
             summary = "Stand-in camera: a made-up world all around, the \(lens.label) lens"
@@ -132,19 +145,25 @@ final class PhotoModel {
         let options = panoramaLens.map { StillCamera.Options(threeCameras: false, depth: false, lens: $0) }
             ?? .init(threeCameras: threeCameras, depth: depth)
         let cam = StillCamera(options: options, say: PhotoModel.log)
+        cam.onLost = Self.lostHandler(self, cam)
         Task {
             do {
                 try await Task.detached(priority: .userInitiated) { try cam.open() }.value
                 camera = cam
                 let layer = cam.previewLayer()
+                // The whole frame, a panorama's too: as wide as the screen, nothing of it cut off.
                 layer.videoGravity = .resizeAspect
                 if let device = cam.shownDevice {
                     let r = AVCaptureDevice.RotationCoordinator(device: device, previewLayer: layer)
                     rotation = r
-                    layer.connection?.videoRotationAngle = r.videoRotationAngleForHorizonLevelPreview
+                    turned = r.videoRotationAngleForHorizonLevelPreview
+                    layer.connection?.videoRotationAngle = turned
                     rotationWatch = r.observe(\.videoRotationAngleForHorizonLevelPreview) { [weak self] r, _ in
                         let angle = r.videoRotationAngleForHorizonLevelPreview
-                        Task { @MainActor in self?.layer?.connection?.videoRotationAngle = angle }
+                        Task { @MainActor in
+                            self?.layer?.connection?.videoRotationAngle = angle
+                            self?.turned = angle
+                        }
                     }
                 }
                 self.layer = layer
@@ -159,12 +178,43 @@ final class PhotoModel {
                 }
                 state = .ready
                 if hand.seconds != nil || hand.iso != nil { expose(seconds: hand.seconds, iso: hand.iso) }
+                // The picture in colour, once its kernels are ready; until then the camera's own shows (`-photo.colour NO`:
+                // it alone). Seen on the owner's phone, 2026-12-24: through every change of mode and two depth photos,
+                // 44 to 49 of the frames drawn in two seconds shown.
+                guard UserDefaults.standard.object(forKey: "photo.colour") == nil || UserDefaults.standard.bool(forKey: "photo.colour") else { return }
+                let over = StillMonitor.makeLayer()
+                let m = await Self.monitor(on: over)
+                if let m, camera === cam {
+                    monitor = m
+                    colour = m.layer
+                    Self.draw(cam, on: m)
+                }
             } catch {
                 state = .failed((error as NSError).localizedDescription)
             }
         }
         #endif
     }
+
+    /// The camera lost or back, from its queue, into the model (made here for the reason `say` is).
+    nonisolated private static func lostHandler(_ model: PhotoModel, _ cam: StillCamera) -> @Sendable (String?) -> Void {
+        { [weak model, weak cam] why in
+            Task { @MainActor in
+                guard let model, let cam, model.camera === cam else { return }
+                model.lost = why
+            }
+        }
+    }
+
+    #if !targetEnvironment(simulator)
+    /// The monitor for a layer made on the main thread, its kernels compiled off it.
+    nonisolated private static func monitor(on layer: StillMonitor.Layer) async -> StillMonitor? {
+        await Task.detached(priority: .userInitiated) { StillMonitor(on: layer, say: PhotoModel.log) }.value
+    }
+
+    /// The camera's frames to the monitor, on the frames' queue (made here for the reason `say` is).
+    nonisolated private static func draw(_ cam: StillCamera, on m: StillMonitor) { cam.show { m.draw($0) } }
+    #endif
 
     /// What the camera says, into the app's log; from any queue.
     nonisolated static func log(_ line: String) { Takes.shared.say(line) }
@@ -184,8 +234,14 @@ final class PhotoModel {
         rotationWatch = nil
         rotation = nil
         layer = nil
+        colour = nil
+        #if !targetEnvironment(simulator)
+        monitor?.end()
+        monitor = nil
+        #endif
         guard let cam = camera else { return }
         camera = nil
+        cam.show(nil)
         Task.detached { cam.close() }
     }
 
@@ -231,6 +287,9 @@ final class PhotoModel {
                 problem = (error as NSError).localizedDescription
                 try? FileManager.default.removeItem(at: folder)
             }
+            #if !targetEnvironment(simulator)
+            if let why = cam.lost { lost = why }
+            #endif
             state = .ready
         }
     }
@@ -272,7 +331,13 @@ final class PhotoModel {
             state = .ready
             guard let taken else { return }
             thumbnail = await Task.detached(priority: .utility) { Self.thumbnail(taken.edit) }.value
-            if last?.folder == folder { merge() }
+            // Merged behind the camera, which can take the next at once (MergeQueue.swift).
+            MergeQueue.shared.add(folder, kind: taken.kind) { [weak self] made in
+                guard let self, last?.folder == folder else { return }
+                last?.edit = made
+                last?.merged = true
+                thumbnail = await Task.detached(priority: .utility) { Self.thumbnail(made) }.value
+            }
         }
     }
 
@@ -289,20 +354,20 @@ final class PhotoModel {
 
     // MARK: Panoramas and merges
 
-    /// A panorama's direction where the camera looks now (with no survey, the first holds the exposure, if `hold`);
-    /// `keep`: the sensor's frames kept beside the merge of them.
-    func panoramaShutter(hold: Bool, keep: Bool) {
+    /// A panorama's direction where the camera looks now (with no survey, the first holds the exposure, if `hold`;
+    /// with `vary`, each has its own); `keep`: the sensor's frames kept beside the merge of them.
+    func panoramaShutter(hold: Bool, vary: Bool, keep: Bool) {
         guard state == .ready else { return }
-        panorama.take(camera: camera, hold: hold, keep: keep, byHand: hand.seconds != nil || hand.iso != nil) {
+        panorama.take(camera: camera, hold: hold, vary: vary, keep: keep, byHand: hand.seconds != nil || hand.iso != nil) {
             Self.newFolder($0, kind: "pano")
         }
     }
 
-    /// Starts the panorama's survey, or ends it: the camera then holds what it planned.
-    func panoramaSurvey() {
+    /// Starts the panorama's survey, or ends it: the camera then holds what it planned (not with `vary`).
+    func panoramaSurvey(vary: Bool) {
         guard state == .ready else { return }
         if panorama.surveying {
-            panorama.endSurvey(camera: camera, byHand: hand.seconds != nil || hand.iso != nil)
+            panorama.endSurvey(camera: camera, vary: vary, byHand: hand.seconds != nil || hand.iso != nil)
         } else {
             panorama.startSurvey(camera: camera)
         }
@@ -313,7 +378,7 @@ final class PhotoModel {
         let cam = camera
         Task {
             guard let folder = await panorama.finish(camera: cam), let pano = try? Panorama.read(folder), let first = pano.frames.first else { return }
-            let taken = LastShot(panorama: folder, first: folder.appendingPathComponent(first.file), frames: pano.frames.count)
+            let taken = LastShot(panorama: folder, first: folder.appendingPathComponent(first.file), pano)
             last = taken
             Takes.shared.say("panorama: \(folder.lastPathComponent), \(pano.frames.count) frames, \(pano.lens)"
                              + (pano.exposureHeld ? ", exposure held" : ""))
@@ -322,99 +387,19 @@ final class PhotoModel {
     }
 
     /// Merges the last shot's frames (three cameras', a panorama's, a bracket's or a burst's) into one linear DNG
-    /// beside them (Stitch; PhotoMerge for a bracket or a burst). In a continued processing task where the system
-    /// gives one, so that it goes on when the app leaves the screen: with the GPU in the background on the devices
-    /// that have it there, else without (the develop then runs on the processor while the app is away).
-    func merge() {
+    /// beside them (ShotMerge.swift), which the thumbnail then opens. `projection`: a panorama's, where one is asked for.
+    func merge(as projection: Projection? = nil) {
         guard let taken = last, taken.mergeable, merging == nil else { return }
-        merging = "Merging"
-        mergeShare = 0
         problem = nil
-        let folder = taken.folder, kind = taken.kind
-        for gpu in BGTaskScheduler.supportedResources.contains(.gpu) ? [true, false] : [false] {
-            let id = "\(Bundle.main.bundleIdentifier ?? "com.leosavard.tonalite").merge.\(UUID().uuidString.prefix(8))"
-            // The handler is this main-actor type's closure: iOS must call it on the main queue (`using: .main`). With
-            // `nil` it ran on a background queue and Swift 6's isolation check stopped the app the moment a task began
-            // (TestFlight 0.2.4, 2026-12-23: a crash on pressing Merge after a panorama; EXC_BREAKPOINT in
-            // dispatch_assert_queue under BGTaskScheduler._runTask). The work itself still runs in its own Task.
-            let registered = BGTaskScheduler.shared.register(forTaskWithIdentifier: id, using: .main) { [weak self] task in
-                guard let continued = task as? BGContinuedProcessingTask else {
-                    task.setTaskCompleted(success: false)
-                    return
-                }
-                let box = MergeTask(continued)
-                Task { @MainActor in
-                    let ok = await self?.runMerge(folder: folder, kind: kind, task: box) ?? false
-                    box.task.setTaskCompleted(success: ok)
-                }
-            }
-            guard registered else {
-                Takes.shared.say("merge: the Info.plist does not permit \(id): merging while the app is open")
-                break
-            }
-            let request = BGContinuedProcessingTaskRequest(identifier: id, title: Self.workingTitle(kind), subtitle: "Starting")
-            request.strategy = .fail
-            if gpu { request.requiredResources = .gpu }
-            do {
-                try BGTaskScheduler.shared.submit(request)
-                Takes.shared.say("merge: in a continued processing task, \(gpu ? "with" : "without") the GPU in the background")
-                return
-            } catch {
-                Takes.shared.say("merge: no continued processing task\(gpu ? " with the GPU" : "") (\(error))")
-            }
-        }
-        Task { _ = await runMerge(folder: folder, kind: kind, task: nil) }
-    }
-
-    /// The merge itself; true when it made its DNG.
-    private func runMerge(folder: URL, kind: LastShot.Kind, task: MergeTask?) async -> Bool {
-        let shown = Self.mergeProgress(self)
-        task?.task.progress.totalUnitCount = 1000
-        task?.task.expirationHandler = { Takes.shared.say("merge: the system stopped the background task") }
-        let progress: @Sendable (String, Double) -> Void = { what, share in
-            shown(what, share)
-            guard let task else { return }
-            task.task.progress.completedUnitCount = Int64(share * 1000)
-            task.task.updateTitle(task.task.title, subtitle: what)
-        }
-        defer { merging = nil }
-        do {
-            let out = try await Task.detached(priority: .userInitiated) {
-                switch kind {
-                case .panorama: try Merge.panorama(folder, ingest: PanoramaIngest.make(), progress: progress)
-                case .bracket, .burst: try PhotoMerge.series(folder, progress: progress)
-                case .cameras, .single: try Merge.shot(folder, ingest: PanoramaIngest.make(), progress: progress)
-                }
-            }.value
-            if last?.folder == folder {
-                last?.edit = out.url
+        shotMerge.start(folder: taken.folder, kind: taken.kind, projection: projection) { [weak self] made in
+            guard let self else { return }
+            if last?.folder == taken.folder {
+                last?.edit = made
                 last?.merged = true
             }
-            Takes.shared.say("merge: \(folder.lastPathComponent)/\(out.url.lastPathComponent); " + out.notes.joined(separator: "; "))
-            thumbnail = await Task.detached(priority: .utility) { Self.thumbnail(out.url) }.value
-            return true
-        } catch {
-            problem = "The merge failed: " + (error as NSError).localizedDescription
-            return false
-        }
-    }
-
-    /// What a merge under way is called, for the screen and the system's own view of the task.
-    nonisolated static func workingTitle(_ kind: LastShot.Kind?) -> String {
-        switch kind {
-        case .panorama?: "Merging the panorama"
-        case .bracket?: "Merging the bracket"
-        case .burst?: "Merging the burst"
-        case .cameras?, .single?, nil: "Merging the three cameras"
-        }
-    }
-
-    nonisolated private static func mergeProgress(_ model: PhotoModel) -> @Sendable (String, Double) -> Void {
-        { [weak model] what, share in
-            Task { @MainActor in
-                guard let model, model.merging != nil else { return }
-                (model.merging, model.mergeShare) = (what, share)
-            }
+            thumbnail = await Task.detached(priority: .utility) { Self.thumbnail(made) }.value
+        } failed: { [weak self] in
+            self?.problem = $0
         }
     }
 
@@ -527,17 +512,19 @@ final class PhotoModel {
         return UIImage(cgImage: image)
     }
 
-    func focus(atLayerPoint p: CGPoint) {
-        guard let layer, let cam = camera else { return }
+    /// True when the camera was asked to focus there.
+    func focus(atLayerPoint p: CGPoint) -> Bool {
+        guard let layer, let cam = camera else { return false }
+        // A panorama under way: its first photo's focus is every frame's. Its survey done: the focus alone, for the
+        // subject; the exposure is the survey's.
+        guard panorama.frames.isEmpty else { return false }
         let point = layer.captureDevicePointConverted(fromLayerPoint: p)
-        Task.detached { cam.focus(at: point) }
+        // On the black above or below the picture: no place of the frame.
+        guard (0...1).contains(point.x), (0...1).contains(point.y) else { return false }
+        let exposing = panorama.plan == nil
+        Task.detached { cam.focus(at: point, exposing: exposing) }
+        return true
     }
-}
-
-/// The system's continued processing task for a merge, handed from its handler's queue to the merge.
-private final class MergeTask: @unchecked Sendable {
-    let task: BGContinuedProcessingTask
-    init(_ task: BGContinuedProcessingTask) { self.task = task }
 }
 
 /// The merge's develop of each frame on the GPU, as the editor's (RawIngest's MosaicIngest); the same on the processor
@@ -575,10 +562,15 @@ struct PhotoModeView: View {
     @AppStorage(PanoramaOptions.onKey) private var panoramaOn = false
     @AppStorage(PanoramaOptions.lensKey) private var panoramaLens = CaptureCamera.main.rawValue
     @AppStorage(PanoramaOptions.holdKey) private var hold = true
+    @AppStorage(PanoramaOptions.varyKey) private var vary = false
     @AppStorage(PanoramaOptions.autoKey) private var auto = true
     @AppStorage(PanoramaOptions.keepKey) private var keepFrames = false
     /// A panorama's options are open under the top row (Options, tapped).
     @State private var panoramaOptions = false
+    /// The exposure row's menu, if one is open.
+    @State private var exposureMenu: ExposureControls.Menu?
+    /// Where a tap focused, on the picture, until its mark goes.
+    @State private var focused: FocusMark.Place?
     @State private var model = PhotoModel()
     @State private var seconds: Double?
     @State private var iso: Float?
@@ -608,60 +600,23 @@ struct PhotoModeView: View {
     }
 
     var body: some View {
-        VStack(spacing: 12) {
-            // One row in every state (the owner, 2026-12-23: "aim for one row only", for a larger picture): close, then
-            // the mode chips as a symbol over its word; where that does not fit, the lit ones keep their word and the
-            // others show their symbol alone ("focus on the selected mode and show its whole name", the owner,
-            // 2026-12-23); then (the largest type) the symbols alone. VoiceOver reads the words either way. Four word
-            // chips needed 445 points of the 370 here.
-            ViewThatFits(in: .horizontal) {
-                topRow(words: .all)
-                topRow(words: .lit)
-                topRow(words: .none)
-            }
-            if panoramaOn, panoramaOptions { optionsRow }
-            ExposureControls(seconds: $seconds, iso: $iso, series: panoramaOn ? nil : seriesChosen,
-                             longestFrame: model.longestFrame, isoRange: model.isoRange)
-                .disabled(model.state == .exposing || model.state == .taking)
-            // The picture as wide as the screen: with the top row on one line it is as tall as the width allows, and
-            // the screen's margins went to it rather than to space beside it.
-            picture.padding(.horizontal, -16)
-            if panoramaOn {
-                panoramaPanel
-            } else {
-                VStack(spacing: 4) {
-                    Text(model.summary).font(.footnote).foregroundStyle(Color.fg2)
-                    ForEach(model.notes, id: \.self) { Text($0).font(.caption).foregroundStyle(Color.muted) }
-                    if let problem = model.problem { Text(problem).font(.caption).foregroundStyle(Color.danger) }
-                }
-                .multilineTextAlignment(.center)
-            }
-            mergeRow
-            Spacer(minLength: 0)
-            HStack {
-                lastShot
-                Spacer()
-                shutter
-                Spacer()
-                Button { mode = .video } label: {
-                    Label("Video", systemImage: "video").labelStyle(.iconOnly)
-                        .font(.system(size: 20, weight: .medium)).frame(width: 60, height: 60)
-                }
-                .accessibilityLabel("Video mode")
-                .accessibilityIdentifier("camera.mode.video")
-            }
+        ZStack {
+            if panoramaOn { panoramaScreen } else { photoScreen }
         }
-        .padding(16)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color.ground)
+        // A tap outside an open menu closes it (the owner, 2026-12-24).
+        .background(Color.ground.onTapGesture { closeMenus() })
         .foregroundStyle(Color.fg)
         .onAppear { start() }
-        .onDisappear { model.stop() }
+        .onDisappear {
+            model.stop()
+            MergeGate.shared.capturing(false)
+        }
         // A camera mode keeps the screen on (the owner, 2026-12-19).
         .keepsScreenOn("photo camera", while: !merging)
         // The merge with the camera off, on the low-energy screen (WorkingScreen.swift).
         .fullScreenCover(isPresented: $merging) {
-            WorkingScreen(title: Self.workingTitle(model.last?.kind), step: model.merging, fraction: model.mergeShare,
+            WorkingScreen(title: ShotMerge.title(model.last?.kind), step: model.merging, fraction: model.mergeShare,
                           failed: model.merging == nil ? model.problem : nil) {
                 if let last = model.last, last.merged {
                     WorkingButton("Open the merged photo") {
@@ -678,12 +633,17 @@ struct PhotoModeView: View {
             }
         }
         .onChange(of: opened) { restart() }
-        .onChange(of: panoramaOn) { if !panoramaOn { panoramaOptions = false } }
+        .onChange(of: panoramaOn) {
+            exposureMenu = nil
+            if !panoramaOn { panoramaOptions = false }
+        }
+        // A merge behind the camera waits while it takes something (MergeQueue.swift).
+        .onChange(of: model.state == .taking || model.state == .exposing || model.panorama.taking) { _, on in MergeGate.shared.capturing(on) }
         .onChange(of: long) { if long { seriesChoice = "" } }
         // Auto: the model says when a direction is due (`due` goes up); the screen does not follow the phone's motion.
         .onChange(of: model.panorama.due) {
             if panoramaOn, auto, model.state == .ready, model.panorama.shouldTakeByItself {
-                model.panoramaShutter(hold: hold, keep: keepFrames)
+                model.panoramaShutter(hold: hold, vary: vary, keep: keepFrames)
             }
         }
         .onChange(of: seconds) { model.expose(seconds: seconds, iso: iso) }
@@ -694,7 +654,129 @@ struct PhotoModeView: View {
         }
     }
 
+    /// The top row, one line in every state (the owner, 2026-12-23: "aim for one row only", for a larger picture):
+    /// close, then the mode chips as a symbol over its word; where that does not fit, the lit ones keep their word and
+    /// the others show their symbol alone ("focus on the selected mode and show its whole name", the owner,
+    /// 2026-12-23); then (the largest type) the symbols alone. VoiceOver reads the words either way. Four word chips
+    /// needed 445 points of the 370 here.
+    private var top: some View {
+        ViewThatFits(in: .horizontal) {
+            topRow(words: .all)
+            topRow(words: .lit)
+            topRow(words: .none)
+        }
+    }
+
+    private var photoScreen: some View {
+        VStack(spacing: 12) {
+            top
+            ExposureControls(seconds: $seconds, iso: $iso, series: seriesChosen, longestFrame: model.longestFrame, isoRange: model.isoRange,
+                             open: $exposureMenu)
+                .disabled(model.state == .exposing || model.state == .taking)
+            // The picture as wide as the screen: with the top row on one line it is as tall as the width allows, and
+            // the screen's margins went to it rather than to space beside it.
+            picture
+                .aspectRatio(3 / 4, contentMode: .fit)
+                .clipShape(RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous))
+                .padding(.horizontal, -16)
+            VStack(spacing: 4) {
+                Text(model.summary).font(.footnote).foregroundStyle(Color.fg2)
+                ForEach(model.notes, id: \.self) { Text($0).font(.caption).foregroundStyle(Color.muted) }
+                trouble
+            }
+            .multilineTextAlignment(.center)
+            mergeRow
+            Spacer(minLength: 0)
+            bottomRow
+        }
+        .padding(16)
+    }
+
+    /// A panorama's screen: the camera's picture from wall to wall and all of it ("the preview should be shown
+    /// entirely", the owner, 2026-12-24), on black; the frames taken floating where they were taken, over the picture
+    /// and past its top and bottom (PhotoPanorama.swift); the controls above and below it, a word or two each.
+    private var panoramaScreen: some View {
+        ZStack {
+            // A little above the middle: what is under the picture is taller than what is over it.
+            picture.padding(.bottom, 24).background(Color.black).ignoresSafeArea()
+            VStack(spacing: 12) {
+                top
+                if panoramaOptions { optionsPanel }
+                Spacer(minLength: 0)
+                VStack(spacing: 12) {
+                    VStack(spacing: 6) { trouble }
+                        .multilineTextAlignment(.center)
+                    panoramaRow
+                    mergeRow
+                    bottomRow
+                }
+                .frame(maxWidth: .infinity)
+            }
+            .padding(16)
+        }
+        // A direction taken is felt: the eyes are on the next point.
+        .sensoryFeedback(trigger: model.panorama.frames.count) { before, now in now > before ? SensoryFeedback.impact : nil }
+    }
+
+    /// What went wrong, and the way back from a camera that stopped.
+    @ViewBuilder private var trouble: some View {
+        if let lost = model.lost {
+            overPicture(Text(lost).font(.caption).foregroundStyle(Color.danger)).accessibilityIdentifier("photo.lost")
+            Button("Start the camera again") { restart() }
+                .buttonStyle(ControlButtonStyle(tone: tone, pressed: false, chip: true))
+                .accessibilityIdentifier("photo.restart")
+        } else if let problem = (panoramaOn ? model.panorama.problem : nil) ?? model.problem {
+            overPicture(Text(problem).font(.caption).foregroundStyle(Color.danger))
+        }
+    }
+
+    /// Words on a dark ground of their own where they stand over the picture.
+    @ViewBuilder private func overPicture(_ words: some View) -> some View {
+        if panoramaOn {
+            words.padding(.horizontal, 12).padding(.vertical, 6)
+                .background(Color.ground.opacity(0.7), in: RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous))
+        } else {
+            words
+        }
+    }
+
+    /// The controls' look: on the panorama's picture, or beside a photo's.
+    private var tone: ControlButtonStyle.Tone { panoramaOn ? .overPhoto : .panel }
+
+    /// The last shot, the shutter, and Video, or Done while a panorama is under way.
+    private var bottomRow: some View {
+        HStack {
+            lastShot
+            Spacer()
+            shutter
+            Spacer()
+            if panoramaOn, !model.panorama.isEmpty, !model.panorama.surveying {
+                Button("Done") { model.finishPanorama() }
+                    .buttonStyle(ControlButtonStyle(tone: .overPhoto, pressed: false, chip: true))
+                    .frame(minWidth: 60, minHeight: 60)
+                    .accessibilityLabel("End the panorama")
+                    .accessibilityIdentifier("panorama.done")
+                    .disabled(model.panorama.taking)
+            } else {
+                Button { mode = .video } label: {
+                    Label("Video", systemImage: "video").labelStyle(.iconOnly)
+                        .font(.system(size: 20, weight: .medium)).frame(width: 60, height: 60)
+                }
+                .accessibilityLabel("Video mode")
+                .accessibilityIdentifier("camera.mode.video")
+            }
+        }
+    }
+
+    /// Closes the menus open; true if one was.
+    @discardableResult private func closeMenus() -> Bool {
+        guard exposureMenu != nil || panoramaOptions else { return false }
+        (exposureMenu, panoramaOptions) = (nil, false)
+        return true
+    }
+
     private func start() {
+        focused = nil
         model.start(threeCameras: series == nil && threeCameras, depth: series == nil && depth,
                     panoramaLens: panoramaOn ? CaptureCamera(rawValue: panoramaLens) ?? .main : nil)
     }
@@ -708,6 +790,7 @@ struct PhotoModeView: View {
         Button { dismiss() } label: {
             Label("Close the camera", systemImage: "chevron.backward").labelStyle(.iconOnly)
                 .font(.system(size: 20, weight: .semibold)).frame(width: 44, height: 44)
+                .shadow(color: .black.opacity(panoramaOn ? 0.6 : 0), radius: 3)
         }
         .accessibilityIdentifier("camera.close")
     }
@@ -733,8 +816,8 @@ struct PhotoModeView: View {
             .accessibilityIdentifier("photo.panorama")
     }
 
-    /// The chips beside Panorama. With it lit, one: Options, which opens the panorama's three under the row, two taps
-    /// deep as the exposure row's values are (Final Cut Camera's menus). Else Three cameras and Depth.
+    /// The chips beside Panorama. With it lit, one: Options, which opens the panorama's own and the exposure by hand
+    /// under the row, two taps deep (Final Cut Camera's menus). Else Three cameras and Depth.
     @ViewBuilder private func modeChips(words: Words) -> some View {
         if panoramaOn {
             modeChip("Options", symbol: "slider.horizontal.3", name: "Panorama options", on: panoramaOptions, words: words) {
@@ -742,12 +825,18 @@ struct PhotoModeView: View {
             }
             .accessibilityValue(optionsLit)
             .accessibilityIdentifier("photo.panorama.options")
-        } else if series == nil {
-            // A bracket or a burst is the main camera's alone: these two are away while one is lit, as with a
-            // panorama, and come back as they were.
-            modeChip("Three cameras", symbol: "square.3.layers.3d", on: threeCameras, words: words) { threeCameras.toggle() }
+        } else {
+            // A bracket or a burst is the main camera's alone: these two are unlit while one is, and one of them tapped
+            // is a single photo again with it. They were away then, and the owner could not find them (2026-12-24).
+            modeChip("Three cameras", symbol: "square.3.layers.3d", on: threeCameras && series == nil, words: words) {
+                threeCameras = series != nil || !threeCameras
+                seriesChoice = ""
+            }
                 .accessibilityIdentifier("photo.threeCameras")
-            modeChip("Depth", symbol: "cube.transparent", on: depth, words: words) { depth.toggle() }
+            modeChip("Depth", symbol: "cube.transparent", on: depth && series == nil, words: words) {
+                depth = series != nil || !depth
+                seriesChoice = ""
+            }
                 .accessibilityIdentifier("photo.depth")
         }
     }
@@ -764,7 +853,7 @@ struct PhotoModeView: View {
             }
             .padding(.horizontal, word ? 0 : 2)
         }
-        .buttonStyle(ControlButtonStyle(tone: .panel, pressed: on, chip: true))
+        .buttonStyle(ControlButtonStyle(tone: tone, pressed: on, chip: true))
         // At its own width: the row's HStack would otherwise squeeze one chip to give another its share.
         .fixedSize()
         .accessibilityLabel(name ?? title)
@@ -773,9 +862,36 @@ struct PhotoModeView: View {
 
     /// Which of the panorama's options are lit, as VoiceOver says them of the closed Options chip.
     private var optionsLit: String {
-        let all: [String?] = [hold ? "Hold" : nil, auto ? "Auto" : nil, keepFrames ? "Keep frames" : nil]
+        let all: [String?] = [hold && !varies ? "Hold" : nil, varies ? "Vary" : nil, auto ? "Auto" : nil, keepFrames ? "Keep frames" : nil,
+                              seconds.map { "Shutter " + HandExposure.label(seconds: $0) }, iso.map { "ISO " + HandExposure.label(iso: $0) }]
         let lit = all.compactMap { $0 }
         return lit.isEmpty ? "None lit" : lit.joined(separator: ", ")
+    }
+
+    /// Each direction is exposed on its own: asked for, with Hold, and no exposure set by hand.
+    private var varies: Bool { hold && vary && seconds == nil && iso == nil }
+
+    /// What Options opens over the picture: the panorama's chips, the exposure by hand, and what a survey planned.
+    private var optionsPanel: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            optionsRow
+            if varies {
+                Text("Each direction is exposed for what it sees; the merge evens them out. Focus and white stay the first photo's.")
+                    .font(.caption).foregroundStyle(Color.fg2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("panorama.varies")
+            }
+            ExposureControls(seconds: $seconds, iso: $iso, series: nil, longestFrame: model.longestFrame, isoRange: model.isoRange,
+                             open: $exposureMenu)
+                .disabled(model.state == .exposing || model.state == .taking)
+            if let plan = panoramaPlan {
+                Text(plan).font(.caption).foregroundStyle(Color.fg2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("panorama.plan")
+            }
+        }
+        .padding(12)
+        .background(Color.ground.opacity(0.7), in: RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous))
     }
 
     /// A panorama's options, each lit when on: at the row's far end under Options where they fit, else a row to
@@ -793,10 +909,16 @@ struct PhotoModeView: View {
     }
 
     @ViewBuilder private var optionChips: some View {
-        chip("Hold", on: hold) { hold.toggle() }
-            .accessibilityLabel("Hold the exposure")
+        // One or the other (the owner, 2026-12-24): one exposure held for all, or each direction's own; neither, the
+        // camera's as it goes. Vary holds the focus and the white itself, and tapped again goes back to Hold.
+        chip("Hold", on: hold && !varies) { (hold, vary) = varies ? (true, false) : (!hold, false) }
+            .accessibilityLabel("Hold one exposure for all")
             .accessibilityIdentifier("photo.panorama.hold")
             .disabled(!model.panorama.isEmpty)
+        chip("Vary", on: varies) { (hold, vary) = (true, !varies) }
+            .accessibilityLabel("Expose each direction on its own")
+            .accessibilityIdentifier("photo.panorama.vary")
+            .disabled(!model.panorama.isEmpty || seconds != nil || iso != nil)
         chip("Auto", on: auto) { auto.toggle() }
             .accessibilityLabel("Take frames by themselves")
             .accessibilityIdentifier("photo.panorama.auto")
@@ -825,7 +947,7 @@ struct PhotoModeView: View {
                     .padding(.horizontal, 6)
                     .fixedSize()
                 }
-                .buttonStyle(ControlButtonStyle(tone: .panel, pressed: on))
+                .buttonStyle(ControlButtonStyle(tone: tone, pressed: on))
                 // At its own width: the row's HStack would otherwise squeeze the lit chip's name.
                 .fixedSize()
                 .accessibilityLabel("The \(lens.label) lens")
@@ -862,63 +984,74 @@ struct PhotoModeView: View {
         }
     }()
 
-    /// What the panorama asks for now, in a line.
+    /// What the panorama asks for now, in a word or two.
     private var panoramaStatus: String {
         let p = model.panorama
+        if p.surveying { return "Sweep over the scene" }
+        // The last one's directions still being merged and written after Done.
+        if p.frames.isEmpty { return p.writing > 0 ? "Saving \(p.writing)" : "Take your subject first" }
+        if let points = p.points, points.taken.count > 1, points.open.isEmpty { return "All \(points.taken.count) taken" }
+        // Of how many, where a survey said what the panorama holds; without one the points go all the way round.
+        if p.plan?.extent != nil, let points = p.points { return "\(points.taken.count) of \(points.taken.count + points.open.count)" }
+        return framesTaken
+    }
+
+    private var framesTaken: String {
+        let n = model.panorama.frames.count
+        return "\(n) frame\(n == 1 ? "" : "s")"
+    }
+
+    /// The same as VoiceOver says it, in full.
+    private var panoramaSpoken: String {
+        let p = model.panorama
         if p.surveying { return "Sweep the phone over everything the panorama should hold, then end the survey" }
-        var line: String
         if p.frames.isEmpty {
-            line = p.plan == nil ? "Survey the scene, or take the first frame" + (hold ? ": it sets the exposure" : "")
-                : "Bring a ring into the middle" + (auto ? "" : " and take it")
-        } else {
-            line = "\(p.frames.count) frame\(p.frames.count == 1 ? "" : "s")"
-            if let all = p.guide?.progress(frames: p.frames.map(\.rotation)), all.all > 1 { line += ", \(all.taken) of \(all.all) points" }
-            if auto { line += "; bring the dot into the ring" }
+            return (p.writing > 0 ? "Saving the last panorama, \(p.writing) to go. " : "")
+                + "Take a photo of your subject first: the others keep its focus" + (hold && !varies && p.plan == nil ? " and its exposure" : "")
         }
-        if p.writing > 0 { line += "; merging \(p.writing)" }
+        var line = framesTaken
+        if let points = p.points, points.taken.count + points.open.count > 1 {
+            line += ", \(points.taken.count) of \(points.taken.count + points.open.count) points"
+            if !points.holes.isEmpty { line += ", \(points.holes.count) left out between them: the dot leads back" }
+        }
+        if auto { line += "; bring the dot into the ring" }
+        if p.writing > 0 { line += "; saving \(p.writing)" }
         return line
     }
 
     /// What the survey planned, in a line.
     private var panoramaPlan: String? {
         guard let plan = model.panorama.plan else { return nil }
+        // Its exposure is not used where each direction has its own, nor is what it says of it.
+        if varies { return String(format: "%.1f stops of scene", plan.sceneStops) }
         return HandExposure.label(seconds: plan.exposureSeconds)
             + String(format: " at ISO %.0f, %d frame%@ a direction, %.1f stops of scene", plan.iso, plan.burst, plan.burst == 1 ? "" : "s", plan.sceneStops)
             + (plan.notes.isEmpty ? "" : "; " + plan.notes.joined(separator: "; "))
     }
 
-    /// The panorama's map, what it has, the survey, and Done.
-    private var panoramaPanel: some View {
-        VStack(spacing: 6) {
-            PanoramaMap(model: model.panorama).frame(height: 120)
-            HStack {
+    /// Over the shutter: what the panorama asks for, under the frames taken once there are some ("a small dark squircle
+    /// just above the camera button with the scaled-down set of images", the owner, 2026-12-24), and the survey before
+    /// its first photo.
+    private var panoramaRow: some View {
+        let taken = !model.panorama.frames.isEmpty
+        return HStack(spacing: 8) {
+            VStack(spacing: 5) {
+                if taken { PanoramaMap(model: model.panorama) }
                 Text(panoramaStatus)
-                    .font(.footnote).foregroundStyle(Color.fg2)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .font((taken ? Font.caption : .subheadline).weight(.medium).monospacedDigit())
+                    .accessibilityLabel(panoramaSpoken)
                     .accessibilityIdentifier("panorama.status")
-                Spacer()
-                if model.panorama.frames.isEmpty, model.panorama.plan == nil || model.panorama.surveying {
-                    Button(model.panorama.surveying ? "End survey" : "Survey") { model.panoramaSurvey() }
-                        .buttonStyle(ControlButtonStyle(tone: .panel, pressed: model.panorama.surveying, chip: true))
-                        .accessibilityLabel(model.panorama.surveying ? "End the survey and hold what it found" : "Survey the scene before the first frame")
-                        .accessibilityIdentifier("panorama.survey")
-                        .disabled(model.state != .ready)
-                }
-                if !model.panorama.isEmpty, !model.panorama.surveying {
-                    Button("Done") { model.finishPanorama() }
-                        .buttonStyle(ControlButtonStyle(tone: .panel, pressed: false, chip: true))
-                        .accessibilityLabel("End the panorama")
-                        .accessibilityIdentifier("panorama.done")
-                        .disabled(model.panorama.taking)
-                }
             }
-            if let plan = panoramaPlan {
-                Text(plan).font(.caption).foregroundStyle(Color.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityIdentifier("panorama.plan")
-            }
-            if let problem = model.panorama.problem ?? model.problem {
-                Text(problem).font(.caption).foregroundStyle(Color.danger)
+            .padding(.horizontal, taken ? PanoramaMap.margin : 14).padding(.vertical, PanoramaMap.margin)
+            .frame(minWidth: taken ? 72 : nil)
+            .background(Color.ground.opacity(0.7), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+            if model.panorama.frames.isEmpty, model.panorama.plan == nil || model.panorama.surveying {
+                Button(model.panorama.surveying ? "End survey" : "Survey") { model.panoramaSurvey(vary: varies) }
+                    .buttonStyle(ControlButtonStyle(tone: .overPhoto, pressed: model.panorama.surveying, chip: true))
+                    .accessibilityLabel(model.panorama.surveying ? "End the survey and hold what it found" : "Survey the scene before the first photo")
+                    .accessibilityIdentifier("panorama.survey")
+                    .disabled(model.state != .ready)
             }
         }
     }
@@ -932,19 +1065,35 @@ struct PhotoModeView: View {
             }
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("photo.merging")
-        } else if let last = model.last, last.mergeable, model.panorama.isEmpty {
-            Button(Self.mergeTitle(last.kind)) {
-                // The camera off while the phone merges: the screen stays on, the camera doesn't (the owner, 2026-12-19).
-                model.stop()
-                merging = true
-                model.merge()
+        } else if let last = model.last, MergeQueue.shared.has(last.folder) {
+            HStack(spacing: 8) {
+                ProgressView(value: MergeQueue.shared.share(last.folder) ?? 0).tint(Color.fg).frame(width: 80)
+                Text("Merging, you can go on").font(.footnote).foregroundStyle(Color.fg2)
             }
-                .buttonStyle(ControlButtonStyle(tone: .panel, pressed: false, chip: true))
-                .accessibilityIdentifier("photo.merge")
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("photo.merging.behind")
+        } else if let last = model.last, model.panorama.isEmpty, last.mergeable {
+            HStack(spacing: 8) {
+                Button(Self.mergeTitle(last.kind)) { merge() }
+                    .buttonStyle(ControlButtonStyle(tone: tone, pressed: false, chip: true))
+                    .accessibilityIdentifier("photo.merge")
+                if last.kind == .panorama, !last.choices.isEmpty {
+                    Menu("Merge as…") { ProjectionItems(choices: last.choices, automatic: true) { merge(as: $0) } }
+                        .menuStyle(.button)
+                        .buttonStyle(ControlButtonStyle(tone: tone, pressed: false, chip: true))
+                        .accessibilityLabel("Merge the panorama as a flat picture, a cylinder or a sphere")
+                        .accessibilityIdentifier("photo.merge.as")
+                }
+            }
         }
     }
 
-    private static func workingTitle(_ kind: PhotoModel.LastShot.Kind?) -> String { PhotoModel.workingTitle(kind) }
+    private func merge(as projection: Projection? = nil) {
+        // The camera off while the phone merges: the screen stays on, the camera doesn't (the owner, 2026-12-19).
+        model.stop()
+        merging = true
+        model.merge(as: projection)
+    }
 
     private static func mergeTitle(_ kind: PhotoModel.LastShot.Kind) -> String {
         switch kind {
@@ -955,17 +1104,28 @@ struct PhotoModeView: View {
         }
     }
 
-    /// In the picture: the sphere's points where they are in the world, a ring in the middle, and the next point's
-    /// dot to bring into it (PhotoPanorama.swift).
+    /// In the picture: the frames taken and the sphere's points where they are in the world, a ring in the middle, the
+    /// next point's dot to bring into it (PhotoPanorama.swift), and under the ring why a direction is not taken yet.
     @ViewBuilder private var aim: some View {
         if panoramaOn {
             PanoramaPoints(model: model.panorama) { point, size in
                 #if targetEnvironment(simulator)
-                // The stand-in's frames stand upright turned a quarter clockwise: the sensor's rows run down the picture.
-                return CGPoint(x: (1 - point.y) * size.width, y: point.x * size.height)
+                // The stand-in's frames stand upright turned a quarter clockwise: the sensor's rows run down the picture,
+                // a 3:4 one, all of it in view.
+                let wide = min(size.width, size.height * 3 / 4), high = wide * 4 / 3
+                return CGPoint(x: size.width / 2 + (0.5 - point.y) * wide, y: size.height / 2 + (point.x - 0.5) * high)
                 #else
                 return model.layer?.layerPointConverted(fromCaptureDevicePoint: point)
                 #endif
+            }
+            if let waiting = model.panorama.waiting {
+                Text(waiting.words)
+                    .font(.subheadline.weight(.semibold))
+                    .padding(.horizontal, 12).padding(.vertical, 6)
+                    .background(Color.ground.opacity(0.7), in: Capsule())
+                    .offset(y: 52)
+                    .allowsHitTesting(false)
+                    .accessibilityIdentifier("panorama.waiting")
             }
         }
     }
@@ -974,7 +1134,12 @@ struct PhotoModeView: View {
         ZStack {
             Color.black
             if let layer = model.layer {
-                PhotoPreview(layer: layer) { model.focus(atLayerPoint: $0) }
+                PhotoPreview(layer: layer, colour: model.colour, turned: model.turned) { p in
+                    // With a menu open the tap closes it, and focuses nothing.
+                    if closeMenus() { return }
+                    if model.focus(atLayerPoint: p) { focused = .init(point: p) }
+                }
+                if let focused { FocusMark(place: focused) { self.focused = nil }.id(focused.id) }
             }
             #if targetEnvironment(simulator)
             if let thumb = model.thumbnail {
@@ -1022,8 +1187,6 @@ struct PhotoModeView: View {
             }
             aim
         }
-        .aspectRatio(3 / 4, contentMode: .fit)
-        .clipShape(RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous))
     }
 
     @ViewBuilder private var shutter: some View {
@@ -1040,14 +1203,16 @@ struct PhotoModeView: View {
             .accessibilityIdentifier("camera.shutter")
         } else {
             Button {
+                closeMenus()
                 if panoramaOn {
-                    model.panoramaShutter(hold: hold, keep: keepFrames)
+                    model.panoramaShutter(hold: hold, vary: vary, keep: keepFrames)
                 } else {
                     model.shutter(threeCameras: threeCameras, depth: depth, series: series)
                 }
             } label: {
                 Circle().fill(Color.fg).frame(width: 64, height: 64)
                     .overlay(Circle().stroke(Color.fg, lineWidth: 3).padding(-6))
+                    .shadow(color: .black.opacity(panoramaOn ? 0.35 : 0), radius: 4)
                     .opacity(model.state == .ready && !model.panorama.taking ? 1 : 0.4)
             }
             .disabled(model.state != .ready || model.panorama.taking || model.merging != nil)
@@ -1085,18 +1250,66 @@ struct PhotoModeView: View {
     }
 }
 
+/// Where a tap focused: a square closing on the place, then gone (the owner, 2026-12-24: "visual confirmation that
+/// pressing the display has selected this point").
+private struct FocusMark: View {
+    struct Place: Equatable {
+        let id = UUID()
+        let point: CGPoint
+    }
+
+    let place: Place
+    let gone: () -> Void
+    @State private var settled = false
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: 10, style: .continuous)
+            .stroke(Color.pick, lineWidth: 2)
+            .frame(width: 76, height: 76)
+            .shadow(color: .black.opacity(0.5), radius: 2)
+            .scaleEffect(settled ? 1 : 1.4)
+            .opacity(settled ? 1 : 0.4)
+            .position(place.point)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .sensoryFeedback(.selection, trigger: settled)
+            .task {
+                withAnimation(.easeOut(duration: 0.2)) { settled = true }
+                try? await Task.sleep(for: .seconds(1.6))
+                guard !Task.isCancelled else { return }
+                gone()
+            }
+    }
+}
+
 /// The camera's picture: its preview layer, a tap focusing and exposing there.
 private struct PhotoPreview: UIViewRepresentable {
     let layer: AVCaptureVideoPreviewLayer
+    /// The same frames in colour, drawn over it where it shows them, turned as it turns them.
+    let colour: CALayer?
+    let turned: CGFloat
     let tap: (CGPoint) -> Void
 
     final class Host: UIView {
-        var shown: CALayer?
+        var shown: AVCaptureVideoPreviewLayer?
+        var colour: CALayer?
+        var turned: CGFloat = 90
         var tap: ((CGPoint) -> Void)?
 
         override func layoutSubviews() {
             super.layoutSubviews()
             shown?.frame = bounds
+            guard let colour, colour.superlayer === layer else { return }
+            // The whole frame in the view, as the preview under it fits it: 4224 × 3024, a little longer than 4:3.
+            let side = Int(turned.rounded()) % 180 != 0
+            let shape = side ? CGSize(width: 3024, height: 4224) : CGSize(width: 4224, height: 3024)
+            let r = AVMakeRect(aspectRatio: shape, insideRect: bounds)
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            colour.bounds = CGRect(x: 0, y: 0, width: side ? r.height : r.width, height: side ? r.width : r.height)
+            colour.position = CGPoint(x: r.midX, y: r.midY)
+            colour.setAffineTransform(CGAffineTransform(rotationAngle: turned * .pi / 180))
+            CATransaction.commit()
         }
 
         @objc func tapped(_ g: UITapGestureRecognizer) { tap?(g.location(in: self)) }
@@ -1111,10 +1324,18 @@ private struct PhotoPreview: UIViewRepresentable {
 
     func updateUIView(_ v: Host, context: Context) {
         v.tap = tap
-        guard v.shown !== layer else { return }
-        v.shown?.removeFromSuperlayer()
-        v.layer.addSublayer(layer)
-        v.shown = layer
-        layer.frame = v.bounds
+        if v.shown !== layer {
+            v.shown?.removeFromSuperlayer()
+            v.layer.insertSublayer(layer, at: 0)
+            v.shown = layer
+            layer.frame = v.bounds
+        }
+        if v.colour !== colour {
+            v.colour?.removeFromSuperlayer()
+            if let colour { v.layer.addSublayer(colour) }
+            v.colour = colour
+        }
+        v.turned = turned
+        v.setNeedsLayout()
     }
 }

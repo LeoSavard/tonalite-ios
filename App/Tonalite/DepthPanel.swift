@@ -57,13 +57,15 @@ struct DepthPanel: View {
             }
             ToneSlider(
                 label: "Focus distance", accessibilityName: "Focus distance",
-                value: Binding(get: { blur.focus }, set: { v in setBlur { $0.focus = v } }),
-                range: 0...100, defaultValue: 100, format: { "\(Int($0.rounded()))" }, onCommit: model.commit)
+                // The edit keeps nearness (100 the nearest), as the web's; a distance grows to the right (the owner,
+                // 2026-12-24: "the slider to adjust the focus distance is backwards").
+                value: Binding(get: { 100 - blur.focus }, set: { v in setBlur { $0.focus = 100 - v } }),
+                range: 0...100, defaultValue: 0, format: { "\(Int($0.rounded()))" }, onCommit: model.commit)
             ToneSlider(
                 label: "Depth of field", accessibilityName: "Depth of field",
                 value: Binding(get: { blur.range }, set: { v in setBlur { $0.range = v } }),
                 range: 0...100, defaultValue: 10, format: { "\(Int($0.rounded()))" }, onCommit: model.commit)
-            Caption(text: "Focus distance runs from the farthest part of the photo (0) to the nearest (100). Depth of field is how much around it stays sharp.")
+            Caption(text: "Focus distance runs from the nearest part of the photo (0) to the farthest (100). Depth of field is how much around it stays sharp.")
                 .padding(.top, 4)
         }
         SectionLabel(text: "Atmosphere")

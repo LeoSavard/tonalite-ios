@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
-// The merge's contract (docs/PEER.md, "The rule"; docs/PANORAMA.md, "The same merge on the server"): two made-up
+// The merge's contract (docs/PEER.md, "The rule"; docs/PANORAMA.md, "The same merge on the server"): three made-up
 // panoramas merged, and what the merge decided of each kept in `contract/phone/panorama-merge.json`. Tonalité's server
 // merges a panorama's package by the same method written again (tonality-editor, crates/merge/src/stitch); its own
 // test draws the same pictures, merges them and is held to the same file. A change to what the merge computes fails
@@ -66,9 +66,10 @@ enum ContractWorld {
     /// (the light's colour when it was taken), `vignette` how much darker its corners are. Each pixel the mean
     /// of four points across it. `bump`: its middle drawn that many pixels to the side (and half as many up), less
     /// and less towards its edges, as something near the camera sits against what is behind it: what no turn, lens
-    /// or place of the camera explains, and a frame's warp takes up.
+    /// or place of the camera explains, and a frame's warp takes up. `clipped`: nothing over 1, the sensor's white.
     static func picture(width: Int, height: Int, focal: Double, rotation: Rotation, position p: (Double, Double, Double),
-                        gain: Double, tint: (Double, Double, Double) = (1, 1, 1), vignette: Double, bump: Double = 0) -> Picture {
+                        gain: Double, tint: (Double, Double, Double) = (1, 1, 1), vignette: Double, bump: Double = 0,
+                        clipped: Bool = false) -> Picture {
         var rgb = [UInt16](repeating: 0, count: width * height * 3)
         let r = rotation.m
         let cx = Double(width) / 2, cy = Double(height) / 2
@@ -96,9 +97,10 @@ enum ContractWorld {
                 let dx = Double(x) + 0.5 - cx, dy = Double(y) + 0.5 - cy
                 let k = gain * (1 - vignette * (dx * dx + dy * dy) / half2) / 4
                 let i = (y * width + x) * 3
-                rgb[i] = Picture.code(Float(sum.0 * k * tint.0))
-                rgb[i + 1] = Picture.code(Float(sum.1 * k * tint.1))
-                rgb[i + 2] = Picture.code(Float(sum.2 * k * tint.2))
+                let most: Float = clipped ? 1 : .infinity
+                rgb[i] = Picture.code(min(most, Float(sum.0 * k * tint.0)))
+                rgb[i + 1] = Picture.code(min(most, Float(sum.1 * k * tint.1)))
+                rgb[i + 2] = Picture.code(min(most, Float(sum.2 * k * tint.2)))
             }
         }
         return Picture(width: width, height: height, rgb: rgb)
@@ -114,6 +116,8 @@ enum ContractWorld {
         var gain = 1.0
         var tint = (1.0, 1.0, 1.0)
         var bump = 0.0
+        /// The light its exposure is said to have given it against the first's (seconds × ISO); 1, one exposure.
+        var light = 1.0
     }
 
     struct Scene {
@@ -123,6 +127,8 @@ enum ContractWorld {
         var focal: Double
         var vignette: Double
         var shots: [Shot]
+        /// Its pictures end at the sensor's white, 1.
+        var clipped = false
     }
 
     static let width = 384, height = 288
@@ -144,21 +150,57 @@ enum ContractWorld {
         return Shot(yaw: -0.12 * step, pitch: 0.01 * step, position: (0.03 * step, 0.02 * step, 0), bump: k == 1 ? 3 : 0)
     })
 
-    /// The scene's frames as a panorama's come in: looking where the motion said.
+    /// Four frames in a row, each given its own exposure and saying it, near enough: four times the first's light, twice
+    /// and half. What is brightest in the second is lost there, and whole in the frames beside it where they see it.
+    static let exposed = Scene(name: "exposed", said: 520, focal: 520, vignette: 0.2, shots: [
+        Shot(yaw: 0.3, pitch: 0, off: (0.001, -0.002), gain: 0.4),
+        Shot(yaw: 0.1, pitch: 0.01, off: (-0.002, 0.001), gain: 1.65, light: 4),
+        Shot(yaw: -0.1, pitch: -0.01, off: (0.002, 0.001), gain: 0.78, light: 2),
+        Shot(yaw: -0.3, pitch: 0, off: (-0.001, 0.002), gain: 0.2, light: 0.5),
+    ], clipped: true)
+
+    /// The scene's frames as a panorama's come in: looking where the motion said, and lost light as `Merge.develop` has
+    /// it.
     static func frames(_ scene: Scene) -> [Frame] {
         scene.shots.enumerated().map { k, s in
             let picture = picture(width: width, height: height, focal: scene.focal,
                                   rotation: rotation(yaw: s.yaw + s.off.yaw, pitch: s.pitch + s.off.pitch),
-                                  position: s.position, gain: s.gain, tint: s.tint, vignette: scene.vignette, bump: s.bump)
-            return Frame(name: String(format: "%03d-main.dng", k + 1), lens: "main", picture: picture,
-                         rotation: rotation(yaw: s.yaw, pitch: s.pitch),
-                         camera: Intrinsics(focal: scene.said, cx: Double(width) / 2, cy: Double(height) / 2))
+                                  position: s.position, gain: s.gain, tint: s.tint, vignette: scene.vignette, bump: s.bump,
+                                  clipped: scene.clipped)
+            picture.whiten(by: Float(s.light))
+            var frame = Frame(name: String(format: "%03d-main.dng", k + 1), lens: "main", picture: picture,
+                              rotation: rotation(yaw: s.yaw, pitch: s.pitch),
+                              camera: Intrinsics(focal: scene.said, cx: Double(width) / 2, cy: Double(height) / 2))
+            frame.exposure = Steady.log(s.light)
+            return frame
         }
     }
 }
 
 /// `contract/phone/panorama-merge.json`.
 struct MergeContract: Codable {
+    /// Frames that look somewhere, no pictures in them, and what each projection would make of them: which one the
+    /// panorama takes by itself, and where each one's picture ends.
+    struct View: Codable {
+        struct Picture: Codable {
+            var projection: Projection
+            /// The share of what the frames saw that is beyond its edges.
+            var leaves: Double
+            var origin: [Double]
+            var width: Int
+            var height: Int
+        }
+        var name: String
+        /// Each frame's size and focal length, pixels.
+        var width: Int
+        var height: Int
+        var focal: Double
+        /// Where each frame looks: yaw, pitch and roll, degrees.
+        var frames: [[Double]]
+        var own: Projection
+        var pictures: [Picture]
+    }
+
     struct Case: Codable {
         var name: String
         var notes: [String]
@@ -203,6 +245,7 @@ struct MergeContract: Codable {
 
     var method: String
     var cases: [Case]
+    var views: [View]
 
     /// The places read: eight across, six down, each the middle of its part of the picture.
     static func places(width: Int, height: Int) -> [(Int, Int)] {
@@ -296,8 +339,44 @@ private func merged(_ scene: ContractWorld.Scene) throws -> MergeContract.Case {
                               whole: outcome.result.whole.map { [$0.x0, $0.y0, $0.x1, $0.y1] })
 }
 
+/// The contract's views, each frame 80° by 64°: what a panorama takes by itself on either side of each rule, and
+/// pictures whose ends an outline's points do not say (all the way round, with a pole in it, cut).
+private func views() -> [MergeContract.View] {
+    let (width, height, focal) = (400, 298, 238.0)
+    func rows(_ yaws: [Double], _ pitches: [Double]) -> [[Double]] { pitches.flatMap { p in yaws.map { [$0, p, 0] } } }
+    let round = (0..<8).map { Double($0) * 45 - 170 }
+    let looks: [(String, [[Double]])] = [
+        ("narrow", rows([12, -8], [3])),
+        ("cut", rows([48, 0, -48], [28, -20])),
+        ("wide", rows([74, 37, 0, -37, -74], [2])),
+        ("tall", rows([75, 25, -25, -75], [55, 0, -55])),
+        ("round", rows(round, [4])),
+        ("all", rows(round, [45, 0, -45]) + [[0, 90, 0], [0, -90, 0]]),
+        ("up", rows([80, 0, -80], [5, 50]) + [[0, 88, 0]]),
+        ("down", [[20, -88, 0], [20, -60, 0]]),
+    ]
+    return looks.map { name, looks in
+        let frames = looks.enumerated().map { i, l in
+            Frame(outline: "\(i)", lens: "main", width: width, height: height,
+                  rotation: .camera(yaw: l[0] * .pi / 180, pitch: l[1] * .pi / 180, roll: l[2] * .pi / 180),
+                  camera: Intrinsics(focal: focal, cx: Double(width) / 2, cy: Double(height) / 2))
+        }
+        let pictures = Projection.allCases.map { p in
+            let plan = Merge.panoramaPlan(frames, as: p, focal: focal, maxPixels: .max)
+            return MergeContract.View.Picture(projection: p, leaves: Merge.leftOut(frames, of: plan), origin: [plan.origin.x, plan.origin.y],
+                                              width: plan.width, height: plan.height)
+        }
+        return .init(name: name, width: width, height: height, focal: focal, frames: looks, own: Merge.own(frames), pictures: pictures)
+    }
+}
+
 @Test func theMergeIsTheOneInTheContract() throws {
-    let now = MergeContract(method: Merge.method, cases: try [ContractWorld.turned, ContractWorld.moved].map(merged))
+    let now = MergeContract(method: Merge.method, cases: try [ContractWorld.turned, ContractWorld.moved, ContractWorld.exposed].map(merged),
+                            views: views())
+    for v in now.views {
+        print("\(v.name): \(v.own.rawValue); " + v.pictures.map { "\($0.projection.rawValue) \($0.width) × \($0.height), leaves \($0.leaves)" }.joined(separator: "; "))
+    }
+    #expect(now.views.map(\.own) == [.flat, .flat, .cylinder, .sphere, .cylinder, .sphere, .sphere, .flat])
     for c in now.cases { print(c.name + ": " + c.notes.joined(separator: "\n  ")) }
     // The cases are what they are for: the first has its lens found (a hundredth longer than its frames say), every
     // frame's exposure levelled on the middle one's, and the frame taken in another light brought to the others in
@@ -318,14 +397,20 @@ private func merged(_ scene: ContractWorld.Scene) throws -> MergeContract.Case {
         #expect(abs(c[0] - c[1]) < 0.03 && abs(c[2] - c[1]) < 0.03, "frame \(k): \(c)")
     }
     #expect(moved.frames.contains { $0.warp != nil }, "no frame of the second case was warped")
-    // Both have their frames made to meet along the seams, and say so; the second's are moved by it, on the finer grid.
+    // The third's frames, each exposed on its own, are brought to the first's brightness, and not to the middle one's:
+    // each frame's gain is the light it had over the first's.
+    let exposed = now.cases[2].solution
+    let spread = zip(exposed.frames, [0.4, 1.65, 0.78, 0.2]).map { $0.gain + ($0.colour?[1] ?? 0) - log($1 / 0.4) }
+    #expect((spread.max() ?? 0) - (spread.min() ?? 0) < 0.06, "\(spread)")
+    #expect(abs(spread[0]) < 0.06, "\(spread)")
+    // All have their frames made to meet along the seams, and say so; the second's are moved by it, on the finer grid.
     for c in now.cases { #expect(c.notes.contains { $0.hasPrefix("frames met at the seams") }, "\(c.name): \(c.notes)") }
     #expect(moved.frames.contains { $0.warp?.count == 2 * 29 * 29 }, "no frame of the second case was moved to meet its neighbours")
     #expect(moved.surface != nil && moved.frames.contains { $0.stand != nil })
     if ProcessInfo.processInfo.environment["TONALITE_CONTRACT_WRITE"] == "1" {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try (encoder.encode(MergeContract(method: now.method, cases: now.cases.map { $0.packed() })) + Data("\n".utf8)).write(to: contract)
+        try (encoder.encode(MergeContract(method: now.method, cases: now.cases.map { $0.packed() }, views: now.views)) + Data("\n".utf8)).write(to: contract)
         return
     }
     var kept = try JSONDecoder().decode(MergeContract.self, from: Data(contentsOf: contract))
@@ -335,6 +420,14 @@ private func merged(_ scene: ContractWorld.Scene) throws -> MergeContract.Case {
         TONALITE_CONTRACT_WRITE=1, commit contract/phone/panorama-merge.json and add a line to docs/PEER.md
         """)
     #expect(kept.cases.map(\.name) == now.cases.map(\.name))
+    #expect(kept.views.map(\.name) == now.views.map(\.name))
+    for (a, b) in zip(kept.views, now.views) {
+        #expect(a.own == b.own && a.frames == b.frames, "\(a.name)")
+        for (p, q) in zip(a.pictures, b.pictures) {
+            #expect((p.projection, p.width, p.height) == (q.projection, q.width, q.height), "\(a.name)")
+            #expect(abs(p.leaves - q.leaves) < 3e-4 && abs(p.origin[0] - q.origin[0]) < 1e-3 && abs(p.origin[1] - q.origin[1]) < 1e-3, "\(a.name)")
+        }
+    }
     for (a, b) in zip(kept.cases, now.cases) {
         let differences = MergeContract.differences(a, b)
         #expect(differences.isEmpty, """

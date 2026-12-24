@@ -110,6 +110,12 @@ is off until the person turns it on in Settings → Camera, and then follows its
 answer in tonality-nle's APP.md), on Wi-Fi with the phone on its charger, or on any network. Off Wi-Fi, a send the
 person starts asks first. The queue keeps its place in Application Support, and the server says how much of each file it
 has. Settings → Camera holds what a person sets (`CameraSettingsView.swift`); the lab's settings stay with the test app.
+Held sideways, video mode's controls are a narrow column (164 points) against the edge of the hand's side (Settings →
+Hand, as the editor's tools), its eight controls two by two as small chips (the name over the value), the line between
+takes, then the way back and Monitor beside the record button on the edge; the sound's level stands between the column
+and the picture, which takes the whole height and the rest of the width (the owner, 2026-12-23: "make the side
+controls of the video camera stick to the side of the screen using less space"; on an iPhone 17 Pro the picture went
+from 452 × 323 to 511 × 366 points). Upright is as it was.
 The simulator has no camera: there, video mode is a stand-in camera that plays a recorded take (docs/CRAWL.md). The app
 target turns on Swift's member import visibility: Capture's style has the same names as the app's (`Style.swift`), and
 only the files that import Capture see its.
@@ -944,7 +950,8 @@ page in docs/PEER.md P-34:
   playhead and the playing are left alone: a few volume ramps a track are made, nothing of the picture. Let go, the
   level is kept and, being heard already, the composition is not made again (it is at the next other change, Undo or
   a version opened). The meter reads the pieces at the dragged level (`VideoModel.heardProject`).
-- **The meter.** Beside the picture, on the side away from the hand. The web reads the mix its page plays; AVPlayer
+- **The meter.** Beside the timeline, as tall as it, on the side away from the hand: left for the right hand (the
+  owner, 2026-12-23: "left of the timeline, not the video player"; beside the picture until then). The web reads the mix its page plays; AVPlayer
   mixes inside itself and offers nothing to read, so the phone adds up, at the playhead, each piece heard there: its
   clip's peaks (left and right, a fiftieth of a second, read once at 8 kHz for the waveform; `Waveforms.swift`) times
   the gain it is heard at through its fades (Cut's `Meter.swift`). For one piece that is its peak; for two at once,

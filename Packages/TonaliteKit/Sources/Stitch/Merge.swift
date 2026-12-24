@@ -22,7 +22,20 @@ public enum Merge {
     ///
     /// 3 (2026-12-24): once the seams are cut, the frames are made to meet along them (`Meet`); a frame's warp is a
     /// grid as fine as whoever fitted it made it, 8 × 8 points or 29 × 29.
-    public static let method = "Tonalité stitch 3"
+    ///
+    /// 4 (2026-12-24): the fits read the dark places two frames share, each believed by its light, where they read
+    /// only what is over a hundredth of white; the tone smoothing gives way to what moved and is held less; the seams
+    /// take the noise of a dark place for detail no more (`Sight.weight`, `Tones`, `Seams.Look.light`).
+    ///
+    /// 5 (2026-12-24): frames exposed each on its own begin from what their exposures gave them (`Frame.exposure`), their
+    /// lost light is the reference's white (`Picture.whiten`), and a frame whose light is lost somewhere gives way there
+    /// to one that has it (`Seams.Look.blown`); a frame claims detail less near its own end, where its noise is most
+    /// (`Seams.claimed`).
+    ///
+    /// 6 (2026-12-24): a view too wide for a flat picture is drawn flat all the same, its far edges cut, where that leaves
+    /// out under a third of it (`own`), chosen before the frames are aligned; a picture all the way round, or up to a
+    /// pole, is whole, where it ended 8° short of each end (`Plan.bounds`).
+    public static let method = "Tonalité stitch 6"
 
     public struct Outcome: Sendable {
         public var url: URL
@@ -31,6 +44,13 @@ public enum Merge {
         public var notes: [String]
         /// What it decided, as numbers; nil for a merge made elsewhere.
         public var solution: Solution?
+        /// The photos that share nothing with the others, by name: not in the picture (`photos`).
+        public var leftOut: [String] = []
+        /// The projection asked for; nil, the merge chose (`panoramaShape`).
+        public var asked: Projection?
+        /// Each frame's warp before the frames were made to meet along the seams, as `Solution.Placed.warp`, empty for
+        /// none (`Decided.unmet`).
+        public var unmet: [[Float]]?
 
         /// For a merge made elsewhere (PhotoMerge's HDR merge and focus stack).
         public init(url: URL, result: Stitcher.Result, notes: [String]) {
@@ -130,14 +150,22 @@ public enum Merge {
         /// The merge's notes, the last of them the picture's size.
         public var notes: [String]
         public var solution: Solution
+        /// The projection that was asked for; nil, the merge chose the one `solution` has.
+        public var asked: Projection?
+        /// Each frame's warp as the adjustment left it, before the frames were made to meet along this picture's seams
+        /// (`Meet`): empty for a frame with none. Another projection has other seams, and its frames are made to meet
+        /// from here (`again`). Nil from a merge that did not write it: that one is merged again from the beginning.
+        public var unmet: [[Float]]?
 
-        public init(notes: [String], solution: Solution) {
+        public init(notes: [String], solution: Solution, asked: Projection? = nil, unmet: [[Float]]? = nil) {
             (method, self.notes, self.solution) = (solution.method, notes, solution)
+            (self.asked, self.unmet) = (asked, unmet)
         }
 
-        /// What `folder`'s merge decided, if it was written there and reads.
-        public static func read(_ folder: URL) -> Decided? {
-            guard let data = try? Data(contentsOf: folder.appendingPathComponent(decidedName)) else { return nil }
+        /// What `folder`'s merge decided, if it was written there and reads; `projection`, what the one merged again as
+        /// that decided (`again`).
+        public static func read(_ folder: URL, as projection: Projection? = nil) -> Decided? {
+            guard let data = try? Data(contentsOf: folder.appendingPathComponent(Panorama.decidedName(as: projection?.rawValue))) else { return nil }
             return try? JSONDecoder().decode(Decided.self, from: data)
         }
 
@@ -145,6 +173,18 @@ public enum Merge {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.sortedKeys]
             try encoder.encode(self).write(to: url, options: .atomic)
+        }
+
+        /// How many times larger, a side, the picture would be at its frames' own size, where it was drawn smaller for
+        /// this phone's memory (`maxPixels`) and a server can draw it so: nil where it was drawn whole, by under a
+        /// fiftieth (the server's own rule, its `Decided::larger`), and where another method decided, which a
+        /// server decides again. The owner, 2026-12-24: the frames of a panorama merged here are worth sending "only
+        /// for panoramas that would get a different result on the computer than the phone, I.e. panoramas that are
+        /// larger than the phone's resolution limit".
+        public var larger: Double? {
+            guard method == Merge.method, let first = solution.frames.first, solution.planFocal > 0 else { return nil }
+            let times = first.focal / solution.planFocal
+            return times >= 1.02 ? times : nil
         }
     }
 
@@ -168,13 +208,16 @@ public enum Merge {
     /// their lens and what the camera's own move left, fitted together (`Adjust`). `budget`: the pixels of developed
     /// frames kept in memory; a panorama of more keeps them in files mapped into memory, which the system can put
     /// away and bring back. `ingest`: the develop to use (the app's, on the GPU); nil, the engine's own. `meet`: once
-    /// the seams are cut, the frames are made to meet along them (`Meet`).
-    public static func panorama(_ folder: URL, smoothTones: Bool = true, cutSeams: Bool = true, adjust: Bool = true,
+    /// the seams are cut, the frames are made to meet along them (`Meet`). `projection`: the one asked for; nil, the
+    /// one its view takes (`panoramaShape`). One that would leave out most of the view is refused before anything is
+    /// developed (`Unfit`), never drawn as another.
+    public static func panorama(_ folder: URL, projection: Projection? = nil, smoothTones: Bool = true, cutSeams: Bool = true, adjust: Bool = true,
                                 meet: Bool = true, maxPixels: Int = 150_000_000, budget: Int = 120_000_000,
                                 ingest: Picture.Ingester? = nil,
                                 progress: @escaping (String, Double) -> Void = { _, _ in }) throws -> Outcome {
+        if projection != nil { try fits(outlines(Panorama.read(folder)), projection) }
         let developed = try develop(folder, budget: budget, ingest: ingest, progress: progress)
-        var outcome = try panorama(developed, smoothTones: smoothTones, cutSeams: cutSeams, adjust: adjust, meet: meet,
+        var outcome = try panorama(developed, projection: projection, smoothTones: smoothTones, cutSeams: cutSeams, adjust: adjust, meet: meet,
                                    maxPixels: maxPixels, progress: progress)
         keep(&outcome, in: folder)
         return outcome
@@ -182,11 +225,13 @@ public enum Merge {
 
     /// Writes what `outcome`'s merge decided in its panorama's `folder`, beside the picture (`decidedName`): it
     /// travels with the package, and a server that has it draws this picture and no other. A merge is not lost for
-    /// it: one that cannot be written is said in the notes and no more.
-    public static func keep(_ outcome: inout Outcome, in folder: URL) {
+    /// it: one that cannot be written is said in the notes and no more. `projection`: beside the picture merged again as
+    /// that (`again`).
+    public static func keep(_ outcome: inout Outcome, in folder: URL, as projection: Projection? = nil) {
         guard let solution = outcome.solution else { return }
         do {
-            try Decided(notes: outcome.notes, solution: solution).write(to: folder.appendingPathComponent(decidedName))
+            try Decided(notes: outcome.notes, solution: solution, asked: outcome.asked, unmet: outcome.unmet)
+                .write(to: folder.appendingPathComponent(Panorama.decidedName(as: projection?.rawValue)))
         } catch {
             outcome.notes.append("what was decided could not be written beside the picture: \(error.localizedDescription)")
         }
@@ -199,6 +244,40 @@ public enum Merge {
     /// frames.
     public static func panorama(_ developed: Developed, as decided: Decided,
                                 progress: @escaping (String, Double) -> Void = { _, _ in }) throws -> Outcome {
+        let s = decided.solution
+        var (frames, photometric) = try placed(developed, as: decided)
+        let plan = Plan(projection: s.projection, middle: Rotation(s.middle), focal: s.planFocal, origin: (s.origin[0], s.origin[1]),
+                        width: s.width, height: s.height)
+        var seams: Seams?
+        if let cut = s.seams {
+            progress("Cutting seams", 0)
+            guard let runs = cut.runs, let labels = Seams.labels(runs: runs, count: cut.width * cut.height),
+                  let made = Seams.decided(frames, plan: plan, photometric: photometric, cell: cut.cell, width: cut.width,
+                                           height: cut.height, labels: labels) else {
+                throw MosaicDNG.Failure.shape("what was decided does not say where its seams are")
+            }
+            seams = made
+        }
+        progress("Merging", 0)
+        var lines = Array(decided.notes.dropLast())
+        let exifDate = ISO8601DateFormatter().date(from: developed.taken).map { Shot.exifDate($0, timeZone: .current) }
+        let whole = frames
+        frames = frames.map { $0.reduced(by: Int($0.camera.focal / plan.focal), mapped: developed.mapped) }
+        let result = try Stitcher.render(frames, plan: plan, photometric: photometric, baselineExposure: editorExposure,
+                                         to: developed.url, dateTime: exifDate, notes: lines.joined(separator: "; "),
+                                         seams: seams, headroom: s.headroom) { progress("Merging", $0) }
+        lines.append(String(format: "%d × %d, %@, %.1f %% unseen", result.width, result.height, result.projection.rawValue, result.empty * 100))
+        var outcome = Outcome(url: developed.url, result: result, notes: lines)
+        var solution = Solution(root: s.root, frames: whole, photometric: photometric, plan: plan, seams: seams, result: result)
+        solution.baselineExposure = s.baselineExposure
+        outcome.solution = solution
+        (outcome.asked, outcome.unmet) = (decided.asked, decided.unmet)
+        return outcome
+    }
+
+    /// `developed`'s frames where `decided` found them to look, each with its lens, its stand and its warp, and what
+    /// they are divided by. Throws when what was decided is another method's or of other frames.
+    static func placed(_ developed: Developed, as decided: Decided) throws -> ([Frame], Photometric) {
         let s = decided.solution
         guard s.method == method else {
             throw MosaicDNG.Failure.shape("decided by \(s.method): this merge is \(method)")
@@ -226,32 +305,7 @@ public enum Merge {
         photometric.reach = s.falloff.compactMapValues { $0.count >= 3 ? $0[2] : nil }
         if s.frames.allSatisfy({ $0.colour != nil }) { photometric.colour = s.frames.map { $0.colour ?? [] } }
         if s.frames.allSatisfy({ $0.tone != nil }) { photometric.tone = s.frames.map { $0.tone ?? [] } }
-        let plan = Plan(projection: s.projection, middle: Rotation(s.middle), focal: s.planFocal, origin: (s.origin[0], s.origin[1]),
-                        width: s.width, height: s.height)
-        var seams: Seams?
-        if let cut = s.seams {
-            progress("Cutting seams", 0)
-            guard let runs = cut.runs, let labels = Seams.labels(runs: runs, count: cut.width * cut.height),
-                  let made = Seams.decided(frames, plan: plan, photometric: photometric, cell: cut.cell, width: cut.width,
-                                           height: cut.height, labels: labels) else {
-                throw MosaicDNG.Failure.shape("what was decided does not say where its seams are")
-            }
-            seams = made
-        }
-        progress("Merging", 0)
-        var lines = Array(decided.notes.dropLast())
-        let exifDate = ISO8601DateFormatter().date(from: developed.taken).map { Shot.exifDate($0, timeZone: .current) }
-        let placed = frames
-        frames = frames.map { $0.reduced(by: Int($0.camera.focal / plan.focal), mapped: developed.mapped) }
-        let result = try Stitcher.render(frames, plan: plan, photometric: photometric, baselineExposure: editorExposure,
-                                         to: developed.url, dateTime: exifDate, notes: lines.joined(separator: "; "),
-                                         seams: seams, headroom: s.headroom) { progress("Merging", $0) }
-        lines.append(String(format: "%d × %d, %@, %.1f %% unseen", result.width, result.height, result.projection.rawValue, result.empty * 100))
-        var outcome = Outcome(url: developed.url, result: result, notes: lines)
-        var solution = Solution(root: s.root, frames: placed, photometric: photometric, plan: plan, seams: seams, result: result)
-        solution.baselineExposure = s.baselineExposure
-        outcome.solution = solution
-        return outcome
+        return (frames, photometric)
     }
 
     /// The first half of `panorama(_:)`: the folder read, each direction's mosaic developed.
@@ -261,6 +315,14 @@ public enum Merge {
         guard pano.frames.count >= 2 else { throw MosaicDNG.Failure.shape("a panorama needs two frames") }
         progress("Developing", 0)
         let mapped = pano.frames.reduce(0) { $0 + $1.width * $1.height } > budget
+        // The light each frame recorded, against the first's, where the record says every one's exposure: each is
+        // developed as its own exposure made it. That is its seconds × ISO over the gain its DNG states
+        // (`BaselineExposure`): an iPhone's sensor gives a frame a part of its ISO and leaves the rest to that, another
+        // part from one exposure to the next (docs/MERGES.md, "The photos, as the phone decodes them"). Where the record
+        // says no exposure, that gain alone.
+        let given = pano.frames.map { ($0.exposureSeconds ?? 0) * ($0.iso ?? 0) }
+        let said = given.allSatisfy { $0 > 0 && $0.isFinite }
+        var firstLight: Double?
         var reference: Float?
         var frames: [Frame] = []
         var bursts = 0, burstFrames = 0, light = 0.0
@@ -280,13 +342,23 @@ public enum Merge {
             let first = reference ?? dng.baselineExposure
             reference = first
             let camera = f.camera ?? Intrinsics(fieldOfView: 70, width: dng.width, height: dng.height)
-            let picture = Picture.develop(dng, scale: Steady.exp2(dng.baselineExposure - first), mapped: mapped, ingest: ingest)
-            frames.append(Frame(name: f.file, lens: pano.lens, picture: picture, rotation: f.rotation, camera: camera))
+            let picture = Picture.develop(dng, scale: said ? 1 : Steady.exp2(dng.baselineExposure - first), mapped: mapped, ingest: ingest)
+            let recorded = given[k] / Steady.exp2(Double(dng.baselineExposure))
+            let share = recorded / (firstLight ?? recorded)
+            firstLight = firstLight ?? recorded
+            if said { picture.whiten(by: Float(share)) }
+            var frame = Frame(name: f.file, lens: pano.lens, picture: picture, rotation: f.rotation, camera: camera)
+            if said { frame.exposure = Steady.log(share) }
+            frames.append(frame)
         }
         var notes = ["panorama of \(pano.frames.count) frames, \(pano.lens)" + (pano.exposureHeld ? ", exposure held" : "")]
         if bursts > 0 {
             notes.append(String(format: "%d directions merged from %d of the sensor's frames, %.1f frames' light each on average",
                                 bursts, burstFrames, light / Double(bursts)))
+        }
+        let most = frames.map(\.exposure).max() ?? 0, least = frames.map(\.exposure).min() ?? 0
+        if most - least > 0.1 * Steady.ln2 {
+            notes.append(String(format: "each direction exposed on its own, %+.1f to %+.1f stops from the first", least / Steady.ln2, most / Steady.ln2))
         }
         if mapped { notes.append("frames kept in files mapped into memory") }
         return Developed(frames: frames, url: folder.appendingPathComponent(Shot.mergedName(in: folder)), taken: pano.taken,
@@ -294,33 +366,36 @@ public enum Merge {
     }
 
     /// The second half: a panorama's developed frames, each looking where the phone's motion said, merged into one
-    /// DNG at `developed.url`.
-    public static func panorama(_ developed: Developed, smoothTones: Bool = true, cutSeams: Bool = true, adjust: Bool = true,
+    /// DNG at `developed.url`. `projection`: the one asked for, refused where it would leave out most of the view (`Unfit`).
+    public static func panorama(_ developed: Developed, projection: Projection? = nil, smoothTones: Bool = true, cutSeams: Bool = true, adjust: Bool = true,
                                 meet: Bool = true, maxPixels: Int = 150_000_000,
                                 progress: @escaping (String, Double) -> Void = { _, _ in }) throws -> Outcome {
+        try fits(developed.frames, projection)
+        // Chosen from where the motion said the frames look, as the choice shown before the merge is (`choices`).
+        let drawn = projection ?? own(developed.frames)
         // The search about where the motion said is half a degree wide, no more: the phone's motion is right between
         // neighbours to a small part of that, and a wider search has more places to be wrong in than right (a plain
         // wall, the arcs of a round thing: the owner's own captures had frames turned 4° to 9° to a better score
         // and a broken picture). What the motion leaves, the matches find, which look much farther on their own
         // (`Match.pair`) and are weighed by how surely each is known.
-        return try finish(developed.frames, reference: editorExposure, plan: { frames in
-            let (projection, middle) = panoramaShape(frames)
-            var plan = Plan.covering(frames, projection: projection, middle: middle, focal: frames[0].camera.focal, maxPixels: maxPixels)
-            plan.orientation = 1
-            return plan
-        }, root: nil, range: panoramaRange, url: developed.url,
+        return try finish(developed.frames, reference: editorExposure, plan: {
+            panoramaPlan($0, as: drawn, focal: $0[0].camera.focal, maxPixels: maxPixels)
+        }, asked: projection, root: nil, range: panoramaRange, url: developed.url,
            date: developed.taken, notes: developed.notes, progress: progress, smoothTones: smoothTones, seamCells: cutSeams ? 2_000_000 : nil,
            adjust: adjust ? Adjust.Options() : nil, motion: developed.frames.map(\.rotation), mapped: developed.mapped, level: true,
            meet: meet ? Meet.Options() : nil)
     }
 
-    /// Photos taken beforehand, in their order, into one DNG at `url`: placed against each other without any motion
-    /// (`Align.chain`), then refined, matched and merged as a panorama's frames. Each frame's `rotation` is ignored;
+    /// Photos taken beforehand, in any order, into one DNG at `url`: placed against each other without any motion, by
+    /// the details they share (`Align.photos`), then adjusted and merged as a panorama's frames. One that shares
+    /// nothing with the others is left out (`Outcome.leftOut`). Each frame's `rotation` is ignored;
     /// its `lens` groups frames whose corners darken alike (the same camera and focal length).
     /// `orientation` is the result's (TIFF's, 1 upright); `smoothTones` adds the tone smoothing pass
     /// (`Photometric.smoothed`); `cutSeams` takes each place from one photo, the seams cut where they agree
     /// (`Seams`), on a grid of at most `seamCells` cells; `meet` then makes the photos meet along them (`Meet`).
-    public static func photos(_ frames: [Frame], to url: URL, date: Date, notes: [String] = [], make: String? = nil,
+    /// `projection`: the one asked for; nil, the one the photos' view takes. Where the photos look is not known before
+    /// they are placed, and one that would leave out most of their view is refused then (`Unfit`).
+    public static func photos(_ frames: [Frame], to url: URL, date: Date, projection: Projection? = nil, notes: [String] = [], make: String? = nil,
                               model: String = "Tonalite merge", orientation: UInt16 = 1, smoothTones: Bool = true,
                               cutSeams: Bool = true, seamCells: Int = 2_000_000, maxPixels: Int = 150_000_000,
                               adjust: Bool = true, meet: Bool = true,
@@ -328,20 +403,29 @@ public enum Merge {
         guard frames.count >= 2 else { throw MosaicDNG.Failure.shape("a panorama needs two photos") }
         var frames = frames
         progress("Placing", 0)
-        let placing = Align.chain(&frames) { progress("Placing", $0) }
-        let lost = placing.kept.enumerated().filter(\.element).map { frames[$0.offset].name }
-        var lines = notes + ["\(frames.count) photos placed by their pictures alone"]
-        if !lost.isEmpty { lines.append("found nowhere, put beside the one before: " + lost.joined(separator: ", ")) }
+        let placing = Align.photos(&frames) { progress("Placing", $0) }
+        func names(_ photos: [Int]) -> String { photos.map { frames[$0].name }.joined(separator: ", ") }
+        var lines = notes + ["\(frames.count) photos placed by their pictures alone"
+                             + (placing.chained ? "" : ", by the details \(placing.pairs) pairs of them share")]
+        if !placing.nowhere.isEmpty {
+            lines.append((placing.chained ? "found nowhere, put beside the one before: " : "found nowhere, left out: ") + names(placing.nowhere))
+        }
+        // One that shares nothing with the others would be drawn over what is there.
+        let leftOut = placing.chained ? [] : placing.nowhere.map { frames[$0].name }
+        if !placing.chained { frames = frames.indices.filter { !placing.nowhere.contains($0) }.map { frames[$0] } }
+        try fits(frames, projection)
+        let drawn = projection ?? own(frames)
         let focal = frames.map(\.camera.focal).sorted()[frames.count / 2]
-        return try finish(frames, reference: 0, plan: { frames in
-            let (projection, middle) = panoramaShape(frames)
-            var plan = Plan.covering(frames, projection: projection, middle: middle, focal: focal, maxPixels: maxPixels)
+        var out = try finish(frames, reference: 0, plan: { frames in
+            var plan = panoramaPlan(frames, as: drawn, focal: focal, maxPixels: maxPixels)
             plan.orientation = orientation
             return plan
-        }, root: nil, range: 2 * .pi / 180, url: url, date: ISO8601DateFormatter().string(from: date), notes: lines,
+        }, asked: projection, root: nil, range: placing.chained || !adjust ? 2 * .pi / 180 : nil, url: url, date: ISO8601DateFormatter().string(from: date), notes: lines,
            progress: progress, said: "placed", make: make, model: model, smoothTones: smoothTones,
            seamCells: cutSeams ? seamCells : nil, adjust: adjust ? Adjust.Options.photos : nil, level: true,
            meet: meet ? Meet.Options() : nil)
+        out.leftOut = leftOut
+        return out
     }
 
     /// The shot of several cameras in `folder` (Shot.swift) into `<its name>-merged.dng`: the main camera's frame in
@@ -394,85 +478,49 @@ public enum Merge {
     /// The pitch past which a panorama's view counts as steep, radians (`panoramaShape`).
     static let steep = 60 * Double.pi / 180
 
-    /// The projection for a panorama, and its middle: flat if every frame is within 55° of the middle, else a
-    /// cylinder if within 60° up and down, else a sphere. The middle's rows level: the horizon stays level; but a
-    /// flat picture of a steep view (over 60° down or up) has the frames' own rows.
-    static func panoramaShape(_ frames: [Frame]) -> (Projection, Rotation) {
-        // The middle: the frames' mean direction, by their forward vectors.
-        var f = (0.0, 0.0, 0.0)
-        for v in frames { let d = v.forward; f = (f.0 + d.0, f.1 + d.1, f.2 + d.2) }
-        let yaw = Steady.atan2(f.1, f.0)
-        let n = (f.0 * f.0 + f.1 * f.1 + f.2 * f.2).squareRoot()
-        let pitch = Steady.asin(max(-1, min(1, f.2 / max(n, 1e-9))))
-        var flat = Rotation.camera(yaw: yaw, pitch: pitch)
-        let level = Rotation.camera(yaw: yaw, pitch: 0)
-        // A view steeply down or up has no heading to speak of: at the pole the mean direction's yaw turns with the
-        // slightest lean, and the picture with it, at any angle to the frames (the owner's captures straight down
-        // came out a quarter and more unseen, the frames askew in them). There the picture's rows are the frames'
-        // own, by the quarter turn nearest the level picture.
-        if abs(pitch) > steep, n > 1e-9 {
-            let z = (f.0 / n, f.1 / n, f.2 / n)
-            var r = (0.0, 0.0, 0.0)
-            for v in frames { let m = v.rotation.m; r = (r.0 + m[0], r.1 + m[1], r.2 + m[2]) }
-            let along = r.0 * z.0 + r.1 * z.1 + r.2 * z.2
-            r = (r.0 - along * z.0, r.1 - along * z.1, r.2 - along * z.2)
-            let length = (r.0 * r.0 + r.1 * r.1 + r.2 * r.2).squareRoot()
-            // Frames held every which way have no rows in common: the level picture stays.
-            if length > 0.5 * Double(frames.count) {
-                let x = (r.0 / length, r.1 / length, r.2 / length)
-                let y = (z.1 * x.2 - z.2 * x.1, z.2 * x.0 - z.0 * x.2, z.0 * x.1 - z.1 * x.0)
-                let heading = flat
-                var best = -Double.infinity
-                for quarter in 0..<4 {
-                    let (c, s) = ([1.0, 0, -1, 0][quarter], [0.0, 1, 0, -1][quarter])
-                    let own = Rotation([c * x.0 + s * y.0, c * x.1 + s * y.1, c * x.2 + s * y.2,
-                                        c * y.0 - s * x.0, c * y.1 - s * x.1, c * y.2 - s * x.2, z.0, z.1, z.2])
-                    let agrees = (0..<6).reduce(0.0) { $0 + own.m[$1] * heading.m[$1] }
-                    if agrees > best { (best, flat) = (agrees, own) }
-                }
-            }
-        }
-        let corners = frames.flatMap { v in
-            [(0.0, 0.0), (Double(v.picture.width), 0), (0, Double(v.picture.height)), (Double(v.picture.width), Double(v.picture.height))]
-                .map { v.direction($0.0, $0.1) }
-        }
-        // Flat if every corner is within 55° of the middle, across and up, seen from the middle itself (a view
-        // straight down or up as well as one at the horizon).
-        let limit = 55 * Double.pi / 180
-        let flatFits = corners.allSatisfy { c in
-            let d = flat.apply(c)
-            return d.2 > 0 && abs(Steady.atan2(d.0, d.2)) < limit && abs(Steady.atan2(d.1, d.2)) < limit
-        }
-        if flatFits { return (.flat, flat) }
-        // Wider: a cylinder around the vertical while every corner is within 60° of level, else a sphere.
-        var up = 0.0
-        for c in corners {
-            let d = level.apply(c)
-            up = max(up, abs(Steady.asin(max(-1, min(1, d.1 / max(1e-9, (d.0 * d.0 + d.1 * d.1 + d.2 * d.2).squareRoot()))))))
-        }
-        return (up < 60 * .pi / 180 ? .cylinder : .sphere, level)
-    }
-
-    static func finish(_ frames: [Frame], reference: Float, plan makePlan: ([Frame]) -> Plan, root: Int?, range: Double,
+    /// The frames placed roughly, made one picture. `range` is how far from there each is looked for by how it looks as
+    /// a whole (`Align.refine`), radians: nil for frames placed by the details they share, which are finer than that
+    /// already and go straight to `adjust`.
+    static func finish(_ frames: [Frame], reference: Float, plan: ([Frame]) -> Plan, asked: Projection? = nil, root: Int?, range: Double?,
                        url: URL, date: String, notes: [String], progress: @escaping (String, Double) -> Void,
                        said: String = "where the motion said", make: String? = "Apple", model: String = "iPhone",
                        smoothTones: Bool = false, seamCells: Int? = nil, adjust: Adjust.Options? = nil,
                        motion: [Rotation]? = nil, mapped: Bool = false, level: Bool = false,
                        meet: Meet.Options? = nil) throws -> Outcome {
+        let solved = solve(frames, root: root, range: range, notes: notes, progress: progress, said: said, smoothTones: smoothTones,
+                           adjust: adjust, motion: motion, level: level)
+        return try draw(solved, reference: reference, plan: plan, asked: asked, url: url, date: date, progress: progress, make: make,
+                        model: model, seamCells: seamCells, mapped: mapped, meet: meet, level: level)
+    }
+
+    /// What a merge finds before it has a picture in mind: nothing of it hangs on the projection.
+    struct Solved {
+        var frames: [Frame]
+        var photometric: Photometric
+        /// The frame the others were placed from.
+        var root: Int
+        /// The notes so far.
+        var notes: [String]
+    }
+
+    /// The first half of `finish`: where each frame looks and through what lens, and what it is divided by.
+    static func solve(_ frames: [Frame], root: Int?, range: Double?, notes: [String], progress: @escaping (String, Double) -> Void,
+                      said: String, smoothTones: Bool, adjust: Adjust.Options?, motion: [Rotation]?, level: Bool) -> Solved {
         var frames = frames
         progress("Aligning", 0)
-        let report = Align.refine(&frames, root: root, range: range)
+        let report = range.map { Align.refine(&frames, root: root, range: $0) }
+        let first = report?.root ?? root ?? Align.middle(Align.overlaps(frames))
         var adjusted: Adjust.Report?
         if let adjust {
             progress("Adjusting", 0)
-            adjusted = Adjust.run(&frames, root: report.root, said: motion, options: adjust) { progress("Adjusting", $0) }
+            adjusted = Adjust.run(&frames, root: first, said: motion, options: adjust) { progress("Adjusting", $0) }
         }
         progress("Matching exposures", 0)
         // `level`: frames that are one camera's, of one exposure or each brought to the first's (a panorama, photos
         // taken before): their gains are levelled on the middle one, and each has its colour found.
-        var photometric = Photometric.fit(frames, reference: report.root, level: level)
+        let sights = Photometric.sights(frames)
+        var photometric = Photometric.fit(frames, reference: first, level: level, sights: sights)
         if level || smoothTones {
-            let sights = Photometric.sights(frames)
             if level {
                 progress("Matching colours", 0)
                 photometric = photometric.coloured(frames, sights: sights)
@@ -482,31 +530,13 @@ public enum Merge {
                 photometric = photometric.smoothed(frames, sights: sights)
             }
         }
-        let plan = makePlan(frames)
-        var seams: Seams?
-        if let seamCells {
-            progress("Cutting seams", 0)
-            seams = Seams.cut(frames, plan: plan, photometric: photometric, cells: seamCells) { progress("Cutting seams", $0) }
-        }
-        // Where the seams run, the frames are made to meet (`Meet`); the seams' cells stay, softened again for the
-        // frames as they now are, as whoever draws this merge from what it decided softens them.
-        var met: Meet.Report?
-        if let meet, let cut = seams {
-            progress("Closing seams", 0)
-            let report = Meet.run(&frames, plan: plan, seams: cut, photometric: photometric, options: meet) { progress("Closing seams", $0) }
-            if report.measured > 0, var again = Seams.decided(frames, plan: plan, photometric: photometric, cell: cut.cell, width: cut.width,
-                                                              height: cut.height, labels: cut.labels) {
-                again.notes = cut.notes
-                seams = again
-            }
-            met = report
-        }
-        progress("Merging", 0)
         var lines = notes
-        lines.append(String(format: "aligned from %@: %@", frames[report.root].name,
-                            report.turned.enumerated().filter { $0.offset != report.root }
-                                .map { report.kept[$0.offset] ? String(format: "kept %@ (%.2f)", said, report.score[$0.offset])
-                                    : String(format: "turned %.2f° (%.2f)", $0.element, report.score[$0.offset]) }.joined(separator: ", ")))
+        if let report {
+            lines.append(String(format: "aligned from %@: %@", frames[first].name,
+                                report.turned.enumerated().filter { $0.offset != first }
+                                    .map { report.kept[$0.offset] ? String(format: "kept %@ (%.2f)", said, report.score[$0.offset])
+                                        : String(format: "turned %.2f° (%.2f)", $0.element, report.score[$0.offset]) }.joined(separator: ", ")))
+        }
         if let adjusted { lines.append(adjusted.notes) }
         lines.append(String(format: "exposures: gains %@ stops; fall-off %@; %d samples, residual %.3f",
                             photometric.gains.map { String(format: "%+.2f", $0 / Steady.ln2) }.joined(separator: ", "),
@@ -520,8 +550,43 @@ public enum Merge {
             let most = photometric.tone.flatMap { $0 }.map { abs($0) }.max() ?? 0
             lines.append(String(format: "tones smoothed, at most %.2f stops", Double(most) / Steady.ln2))
         }
+        return Solved(frames: frames, photometric: photometric, root: first, notes: lines)
+    }
+
+    /// The second half: the picture's plan, the seams cut on it, the frames made to meet along them, and the picture.
+    static func draw(_ solved: Solved, reference: Float, plan makePlan: ([Frame]) -> Plan, asked: Projection?, url: URL, date: String,
+                     progress: @escaping (String, Double) -> Void, make: String? = "Apple", model: String = "iPhone",
+                     seamCells: Int?, mapped: Bool, meet: Meet.Options?, level: Bool = true) throws -> Outcome {
+        var (frames, lines) = (solved.frames, solved.notes)
+        let photometric = solved.photometric
+        let plan = makePlan(frames)
+        var seams: Seams?
+        if let seamCells {
+            progress("Cutting seams", 0)
+            seams = Seams.cut(frames, plan: plan, photometric: photometric, cells: seamCells) { progress("Cutting seams", $0) }
+        }
+        // Where the seams run, the frames are made to meet (`Meet`); the seams' cells stay, softened again for the
+        // frames as they now are, as whoever draws this merge from what it decided softens them.
+        let unmet = frames.map { $0.warp.map { $0.dx + $0.dy } ?? [] }
+        var met: Meet.Report?
+        if let meet, let cut = seams {
+            progress("Closing seams", 0)
+            let report = Meet.run(&frames, plan: plan, seams: cut, photometric: photometric, options: meet) { progress("Closing seams", $0) }
+            if report.measured > 0, var again = Seams.decided(frames, plan: plan, photometric: photometric, cell: cut.cell, width: cut.width,
+                                                              height: cut.height, labels: cut.labels) {
+                again.notes = cut.notes
+                seams = again
+            }
+            met = report
+        }
+        progress("Merging", 0)
         if let seams { lines.append(seams.notes) }
         if let met { lines.append(met.notes) }
+        if let asked { lines.append("asked for: " + asked.rawValue) }
+        if level {
+            let out = leftOut(solved.frames, of: plan)
+            if out >= 0.005 { lines.append(String(format: "beyond its edges: %.0f %% of what the frames saw", out * 100)) }
+        }
         lines.append("method: " + method)
         let placed = frames
         let formatter = ISO8601DateFormatter()
@@ -535,7 +600,8 @@ public enum Merge {
                                          seams: seams) { progress("Merging", $0) }
         lines.append(String(format: "%d × %d, %@, %.1f %% unseen", result.width, result.height, result.projection.rawValue, result.empty * 100))
         var outcome = Outcome(url: url, result: result, notes: lines)
-        outcome.solution = Solution(root: report.root, frames: placed, photometric: photometric, plan: plan, seams: seams, result: result)
+        outcome.solution = Solution(root: solved.root, frames: placed, photometric: photometric, plan: plan, seams: seams, result: result)
+        (outcome.asked, outcome.unmet) = (asked, unmet)
         return outcome
     }
 }

@@ -48,7 +48,35 @@ public struct ServerRecent: Codable, Equatable, Sendable, Identifiable {
     public let assetKey: String
     public let fileName: String
     public let openedAt: String
+    /// When its version now was saved, and by whom, on a server that says so; nil for a photo never edited.
+    public let lastEdit: LastEdit?
     public var id: String { assetKey }
+
+    public struct LastEdit: Codable, Equatable, Sendable {
+        public struct Editor: Codable, Equatable, Sendable {
+            /// `device` or `web`.
+            public let kind: String
+            public let name: String?
+            /// This device.
+            public let isSelf: Bool?
+            enum CodingKeys: String, CodingKey { case kind, name, isSelf = "self" }
+        }
+        public let at: String
+        /// Nil for a version saved before the server kept it.
+        public let by: Editor?
+    }
+
+    public init(assetKey: String, fileName: String, openedAt: String, lastEdit: LastEdit? = nil) {
+        (self.assetKey, self.fileName, self.openedAt, self.lastEdit) = (assetKey, fileName, openedAt, lastEdit)
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        (assetKey, fileName) = (try c.decode(String.self, forKey: .assetKey), try c.decode(String.self, forKey: .fileName))
+        openedAt = try c.decode(String.self, forKey: .openedAt)
+        // One in a form this phone does not know leaves the photo listed without it.
+        lastEdit = (try? c.decodeIfPresent(LastEdit.self, forKey: .lastEdit)) ?? nil
+    }
 }
 
 /// What the server knows of a photo (the worker's `Meta`): the parts the phone develops with.

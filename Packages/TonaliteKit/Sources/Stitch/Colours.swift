@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
-// What the colour fits read (docs/PANORAMA.md, "Exposure"): each frame's colours on a small picture, and the places
-// two frames both see, with what each has there. A frame's gain and its lens's fall-off are fitted on its luminance
-// (`Photometric.fit`); what they leave is fitted for red, green and blue each, on these. Plain Swift, tested on Linux.
+// What the brightness and colour fits read (docs/PANORAMA.md, "Exposure"): each frame's colours on a small picture,
+// and the places two frames both see, with what each has there and how far that is to be believed: less, the darker
+// it is. Plain Swift, tested on Linux.
 
 import Foundation
 import Still
@@ -16,9 +16,10 @@ struct Colours: Sendable {
     /// Red, green and blue a pixel, row-major.
     let values: [Float]
 
-    /// The picture halved until at most `largest` on the long side: for a frame of the main camera, each pixel the
-    /// mean of 16 × 16, which two frames a few pixels apart still share.
-    init(_ p: Picture, largest: Int = 400) {
+    /// The picture halved until at most `largest` on the long side: for a frame of the phone's, each pixel the mean
+    /// of 32 × 32, which two frames a few pixels apart still share, and whose noise is a thirtieth of a pixel's: what is
+    /// thousands of times under white can still be compared.
+    init(_ p: Picture, largest: Int = 200) {
         var f = 1
         while max(p.width, p.height) / f > largest { f *= 2 }
         let w = max(1, p.width / f), h = max(1, p.height / f)
@@ -70,23 +71,53 @@ struct Sight: Sendable {
     var va: (Float, Float, Float)
     var vb: (Float, Float, Float)
 
-    /// The log of what `a` has over what `b` has, for red (0), green (1) or blue (2).
+    /// What `a` and `b` have, of red (0), green (1), blue (2) or the luminance (3).
+    @inline(__always)
+    func pair(_ c: Int) -> (Double, Double) {
+        @inline(__always) func value(_ v: (Float, Float, Float)) -> Double {
+            let (r, g, b) = (Double(v.0), Double(v.1), Double(v.2))
+            return switch c {
+            case 0: r
+            case 1: g
+            case 2: b
+            default: Double(Picture.luma.0) * r + Double(Picture.luma.1) * g + Double(Picture.luma.2) * b
+            }
+        }
+        return (max(value(va), Self.least), max(value(vb), Self.least))
+    }
+
+    /// The log of what `a` has over what `b` has.
     @inline(__always)
     func apart(_ c: Int) -> Double {
-        let (x, y) = c == 0 ? (va.0, vb.0) : c == 1 ? (va.1, vb.1) : (va.2, vb.2)
-        return Steady.log(Double(x)) - Steady.log(Double(y))
+        let (x, y) = pair(c)
+        return Steady.log(x) - Steady.log(y)
     }
+
+    /// How far the two's log is to be believed, up to 1: by half where the noise and what the sensor's black is off
+    /// by are as large as what two frames of a brighter place differ by anyway. By the two together, never by each:
+    /// a limit each must pass keeps, of the places near it, those where chance made both bright, and a frame known
+    /// by such places alone is given a gain that is chance's (the owner's captures of 2026-12-24: 4 places in
+    /// 700 passed, and frames of one exposure were given gains two stops apart: patches).
+    @inline(__always)
+    func weight(_ c: Int) -> Double {
+        let (x, y) = pair(c)
+        let level = x * y
+        return level / (level + Self.faint * Self.faint)
+    }
+
+    /// The level of half belief, of white 1.
+    static let faint = 8e-4
+    /// The least a value is taken for: a log needs one.
+    static let least = 1e-5
 }
 
 extension Photometric {
-    /// Neither dark nor near white in any of the three, where a log means something.
+    /// Not near white in any of the three, where a value is no longer the light's.
     @inline(__always)
-    static func usable(_ v: (Float, Float, Float)) -> Bool {
-        min(v.0, v.1, v.2) > 0.004 && max(v.0, v.1, v.2) < 0.8
-    }
+    static func usable(_ v: (Float, Float, Float)) -> Bool { max(v.0, v.1, v.2) < 0.8 }
 
     /// The places frames share: for every two frames, about `each` points over the first's small picture, kept where
-    /// the second sees them too. In the frames' order, then row by row.
+    /// the second sees them too and there is light to tell anything by. In the frames' order, then row by row.
     static func sights(_ frames: [Frame], each: Int = 2500) -> [Sight] {
         let colours = frames.map { Colours($0.picture) }
         var out: [Sight] = []
@@ -101,7 +132,8 @@ extension Photometric {
                         let k = (y * ca.width + x) * 3
                         let va = (ca.values[k], ca.values[k + 1], ca.values[k + 2])
                         guard usable(va), usable(vb) else { continue }
-                        out.append(Sight(a: i, b: j, pa: (px, py), pb: q, va: va, vb: vb))
+                        let sight = Sight(a: i, b: j, pa: (px, py), pb: q, va: va, vb: vb)
+                        if sight.weight(3) > 0.004 { out.append(sight) }
                     }
                 }
             }

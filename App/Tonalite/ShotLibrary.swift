@@ -1,0 +1,314 @@
+// SPDX-License-Identifier: Apache-2.0
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+// The library of what this phone's camera took (the owner, 2026-12-24: "There is no library with the images that have
+// been taken recently […] have the library underneath with a small chin with the details of the image, especially if it
+// has not been merged yet"): on the Photos page under Recent, a tile a shot, panorama, bracket or burst of the Shots
+// folder (Storage.swift), newest first; under its picture what it is, and whether it still waits to be merged, with
+// Merge there (MergeQueue.swift). No web counterpart: its folders are the server's.
+
+import ImageIO
+import Server
+import Still
+import Stitch
+import SwiftUI
+
+@MainActor
+@Observable
+final class ShotLibrary {
+    static let shared = ShotLibrary()
+
+    struct Item: Identifiable, Equatable, Sendable {
+        let folder: URL
+        let kind: ShotMerge.Kind
+        /// The merge, once there is one, else the frame that stands for the shot.
+        let picture: URL
+        let merged: Bool
+        let title: String
+        let details: String
+        let taken: Date
+        /// A panorama's merges, the last made first, and what each projection would make of it.
+        var made: [Merge.Made] = []
+        var choices: [Merge.Choice] = []
+        var id: String { folder.path }
+        var mergeable: Bool { kind != .single && !merged }
+    }
+
+    private(set) var items: [Item] = []
+    private(set) var read = false
+
+    func refresh() async {
+        let folders = Storage.shared.folders("Shots")
+        items = await Task.detached(priority: .userInitiated) { Self.list(folders) }.value
+        read = true
+    }
+
+    nonisolated private static func list(_ roots: [URL]) -> [Item] {
+        roots.flatMap { (try? FileManager.default.contentsOfDirectory(at: $0, includingPropertiesForKeys: [.creationDateKey])) ?? [] }
+            .compactMap(item)
+            .sorted { $0.taken > $1.taken }
+    }
+
+    nonisolated private static func item(_ folder: URL) -> Item? {
+        let taken = (try? folder.resourceValues(forKeys: [.creationDateKey]))?.creationDate ?? .distantPast
+        let when = taken.formatted(date: .abbreviated, time: .shortened)
+        func there(_ name: String) -> URL? {
+            let url = folder.appendingPathComponent(name)
+            return FileManager.default.fileExists(atPath: url.path) ? url : nil
+        }
+        let whole = there(Shot.mergedName(in: folder))
+        if let p = try? Panorama.read(folder), let first = p.frames.first {
+            let n = p.frames.count
+            let made = Merge.made(in: folder)
+            guard let picture = made.first?.picture ?? there(first.file) else { return nil }
+            let drawn = made.first?.projection.map { ", " + $0.title.lowercased() } ?? ""
+            return Item(folder: folder, kind: n > 1 ? .panorama : .single, picture: picture, merged: !made.isEmpty,
+                        title: n > 1 ? "Panorama" : "Photo", details: "\(n) frame\(n == 1 ? "" : "s"), \(lens(p.lens))\(drawn) · \(when)", taken: taken,
+                        made: made, choices: Merge.choices(p))
+        }
+        if let s = try? Shot.read(folder), let main = s.cameras.first(where: { $0.name == "main" }) ?? s.cameras.first {
+            let last = PhotoModel.LastShot(folder: folder, shot: s)
+            // Three cameras' merge is named after its main frame (Stitch's Merge.shot).
+            let base = main.file.replacingOccurrences(of: "-\(main.name).dng", with: "")
+            let made = whole ?? there(base + "-merged.dng")
+            guard let picture = made ?? there(last.edit.lastPathComponent) else { return nil }
+            let (title, what): (String, String) = switch last.kind {
+            case .bracket: ("HDR", "\(s.frames?.count ?? s.cameras.count) exposures")
+            case .burst: ("Burst", "\(s.frames?.count ?? s.cameras.count) frames")
+            case .cameras: ("Three cameras", "\(s.cameras.count) frames")
+            case .panorama, .single: ("Photo", lens(main.name))
+            }
+            return Item(folder: folder, kind: last.kind, picture: picture, merged: made != nil, title: title,
+                        details: what + (s.depth == nil ? "" : ", depth") + " · " + when, taken: taken)
+        }
+        // Photos taken before, merged into one (MergePhotos.swift): the merge alone.
+        if let merge = ((try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [])
+            .first(where: { $0.lastPathComponent.hasPrefix("merged_") && $0.pathExtension == "dng" }) {
+            return Item(folder: folder, kind: .single, picture: merge, merged: true, title: "Merged photos", details: when, taken: taken)
+        }
+        return nil
+    }
+
+    nonisolated private static func lens(_ name: String) -> String {
+        switch name {
+        case "ultraWide": "ultra wide"
+        case "telephoto": "telephoto"
+        default: "main camera"
+        }
+    }
+}
+
+/// The library's tiles, two across.
+struct ShotLibraryGrid: View {
+    let open: (URL) -> Void
+    /// A photo of your server: its key and file name.
+    let openServer: (String, String) -> Void
+    @State private var sender = PanoramaSender.shared
+    @State private var library = ShotLibrary.shared
+    @State private var queue = MergeQueue.shared
+    @State private var navigation = HomeNavigation.shared
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Library").font(.subheadline.weight(.medium)).foregroundStyle(Color.fg2)
+                .accessibilityAddTraits(.isHeader)
+            if library.read, library.items.isEmpty {
+                Text("What you take with Tonalité’s camera shows here.").font(.footnote).foregroundStyle(Color.fg2)
+            }
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 12, alignment: .top), GridItem(.flexible(), spacing: 12, alignment: .top)], spacing: 12) {
+                ForEach(library.items) { item in
+                    ShotTile(item: item, waiting: queue.has(item.folder), share: queue.share(item.folder),
+                             failed: queue.failures[item.folder.lastPathComponent], open: { open(item.picture) },
+                             openMade: open,
+                             merge: { queue.add(item.folder, kind: item.kind, projection: $0, again: item.merged) }, openServer: openServer)
+                }
+            }
+        }
+        .task(id: "\(queue.ended) \(navigation.camera)") { await library.refresh() }
+        .task(id: sender.ended) { await sender.look() }
+    }
+}
+
+private struct ShotTile: View {
+    let item: ShotLibrary.Item
+    let waiting: Bool
+    let share: Double?
+    let failed: String?
+    let open: () -> Void
+    /// Another of a panorama's merges than the last.
+    let openMade: (URL) -> Void
+    /// Merges it, a panorama as a projection where one is asked for; one merged already, again.
+    let merge: (Projection?) -> Void
+    let openServer: (String, String) -> Void
+    @State private var image: UIImage?
+    @State private var sender = PanoramaSender.shared
+    @State private var bytes: Int64 = 0
+    private var package: String { item.folder.lastPathComponent }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button(action: open) {
+                VStack(alignment: .leading, spacing: 0) {
+                    Color.raised
+                        .aspectRatio(3 / 2, contentMode: .fit)
+                        .overlay {
+                            if let image {
+                                Image(uiImage: image).resizable().scaledToFill().allowsHitTesting(false).accessibilityHidden(true)
+                            }
+                        }
+                        .clipped()
+                        .overlay(alignment: .topTrailing) {
+                            // The server's picture of it is there, not opened yet (the owner, 2026-12-24).
+                            if item.kind == .panorama, sender.news(package) {
+                                Image(systemName: "exclamationmark.circle.fill").font(.title3)
+                                    .foregroundStyle(Color.black, Color.warning)
+                                    .shadow(color: .black.opacity(0.5), radius: 2).padding(8)
+                                    .accessibilityLabel("Back from your server")
+                            }
+                        }
+                        .contentShape(Rectangle())
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(item.title).font(.subheadline).foregroundStyle(Color.fg)
+                        Text(item.details).font(.caption).foregroundStyle(Color.fg2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .multilineTextAlignment(.leading)
+                    .padding(8)
+                }
+            }
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("library.shot")
+            if item.mergeable {
+                HStack(spacing: 8) {
+                    if waiting {
+                        ProgressView(value: share ?? 0).tint(Color.fg)
+                        Text(share == nil ? "Waiting" : "Merging").font(.caption).foregroundStyle(Color.fg2)
+                    } else {
+                        Text(failed ?? "Not merged yet").font(.caption).foregroundStyle(Color.warning)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
+                        if item.choices.isEmpty {
+                            Button("Merge") { merge(nil) }
+                                .controlButton(.quiet)
+                                .accessibilityLabel("Merge this \(item.title.lowercased())")
+                                .accessibilityIdentifier("library.merge")
+                        } else {
+                            Menu("Merge") { ProjectionItems(choices: item.choices, automatic: true, merge: merge) }
+                                .menuStyle(.button)
+                                .controlButton(.quiet)
+                                .accessibilityLabel("Merge this panorama")
+                                .accessibilityIdentifier("library.merge")
+                        }
+                    }
+                }
+                .padding(.horizontal, 8).padding(.bottom, 8)
+            } else if item.kind == .panorama {
+                again.padding(.horizontal, 8).padding(.bottom, 8)
+                if YourServer.shared.mergesPanoramas || YourServer.shared.takesFinishedPanoramas {
+                    server.padding(.horizontal, 8).padding(.bottom, 8)
+                }
+            }
+        }
+        .background(Color.panel)
+        .clipShape(RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous))
+        .task(id: item.picture) {
+            let url = item.picture
+            image = await Task.detached(priority: .utility) { Self.preview(url) }.value
+        }
+    }
+
+    /// A merged panorama merged again as another projection, beside what it has, and its other merges to open.
+    @ViewBuilder private var again: some View {
+        let others = item.choices.filter { c in !item.made.contains { $0.projection == c.projection } }
+        if waiting {
+            HStack(spacing: 8) {
+                ProgressView(value: share ?? 0).tint(Color.fg)
+                Text(share == nil ? "Waiting" : "Merging").font(.caption).foregroundStyle(Color.fg2)
+            }
+        } else if !others.isEmpty || item.made.count > 1 {
+            VStack(alignment: .leading, spacing: 4) {
+                if let failed {
+                    Text(failed).font(.caption).foregroundStyle(Color.warning).fixedSize(horizontal: false, vertical: true)
+                }
+                Menu("Merge again as…") {
+                    ProjectionItems(choices: others, merge: merge)
+                    if item.made.count > 1 {
+                        Section("Merged already") {
+                            ForEach(item.made.dropFirst()) { m in
+                                Button("Open the \(m.projection?.title.lowercased() ?? "first") one") { openMade(m.picture) }
+                                    .accessibilityIdentifier("library.open.\(m.projection?.rawValue ?? "first")")
+                            }
+                        }
+                    }
+                }
+                .menuStyle(.button)
+                .controlButton(.quiet)
+                .accessibilityLabel("Merge this panorama again as another projection")
+                .accessibilityIdentifier("library.merge.again")
+            }
+        }
+    }
+
+    /// A merged panorama and your server: sent from here, on its way, or there, with what the server has made of it.
+    @ViewBuilder private var server: some View {
+        let pictures = sender.pictures(package)
+        HStack(spacing: 8) {
+            if let going = sender.going[package] {
+                ProgressView(value: going.share).tint(Color.pick)
+                Button("Pause") { sender.pause(package) }
+                    .controlButton(.quiet)
+                    .accessibilityLabel("Pause sending this panorama")
+                    .accessibilityIdentifier("library.pause")
+            } else if !pictures.isEmpty {
+                Text(sender.news(package) ? "Back from your server" : "On your server").font(.caption)
+                    .foregroundStyle(sender.news(package) ? Color.warning : Color.fg2)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                Menu("Open") {
+                    ForEach(pictures) { p in
+                        Button(p.name) {
+                            sender.opened(p)
+                            openServer(p.key, p.fileName)
+                        }
+                    }
+                }
+                .font(.subheadline.weight(.medium)).foregroundStyle(Color.fg).frame(minHeight: 44)
+                .accessibilityLabel("Open your server’s picture of it")
+                .accessibilityIdentifier("library.server.open")
+            } else if let there = sender.there[package], there.state != .receiving {
+                Text(there.underWay ? "Your server is merging it" : "On your server").font(.caption).foregroundStyle(Color.fg2)
+                Spacer(minLength: 0)
+            } else {
+                Text(sender.failures[package] ?? (bytes > 0 ? PanoramaWords.bytes(bytes) : "")).font(.caption)
+                    .foregroundStyle(sender.failures[package] == nil ? Color.fg2 : Color.warning)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                Button("Send") {
+                    let folder = item.folder, finished = YourServer.shared.takesFinishedPanoramas
+                    Task {
+                        guard let files = await Task.detached(operation: { ServerPanoramas.local(folder, finished: finished)?.sent }).value else { return }
+                        sender.send(folder, names: files.names)
+                    }
+                }
+                .controlButton(.quiet)
+                .accessibilityLabel("Send this panorama to your server")
+                .accessibilityIdentifier("library.send")
+            }
+        }
+        .task(id: item.picture) {
+            let folder = item.folder, finished = YourServer.shared.takesFinishedPanoramas
+            bytes = await Task.detached { ServerPanoramas.local(folder, finished: finished)?.sent?.bytes ?? 0 }.value
+        }
+    }
+
+    /// The preview inside the DNG: a panorama's own picture may be half a gigabyte.
+    nonisolated private static func preview(_ url: URL) -> UIImage? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                  kCGImageSourceCreateThumbnailFromImageIfAbsent: true,
+                  kCGImageSourceCreateThumbnailWithTransform: true,
+                  kCGImageSourceThumbnailMaxPixelSize: 480,
+              ] as CFDictionary) else { return nil }
+        return UIImage(cgImage: image)
+    }
+}

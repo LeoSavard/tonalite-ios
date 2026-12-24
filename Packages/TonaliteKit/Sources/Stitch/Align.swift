@@ -20,6 +20,10 @@ public struct Frame: Sendable {
     public var camera: Intrinsics
     /// How much this frame counts where frames overlap: a finer one more.
     public var priority: Float = 1
+    /// The light it recorded against the reference frame's (seconds × ISO, over the gain its file states), as a log, where it is known: its
+    /// picture is as its own exposure made it, 1 the sensor's white, and its gain begins from this. 0, the
+    /// reference's own, or a picture brought to it already.
+    public var exposure = 0.0
     /// Its luminance, smaller and smaller, for the alignment and the exposure fit.
     public var levels: [Luminance]
 
@@ -37,6 +41,14 @@ public struct Frame: Sendable {
     public init(name: String, lens: String, picture: Picture, rotation: Rotation, camera: Intrinsics) {
         (self.name, self.lens, self.picture, self.rotation, self.camera) = (name, lens, picture, rotation, camera)
         levels = Luminance.levels(picture)
+    }
+
+    /// A frame with no picture in it, only its size: where it looks and where its corners are can be asked of it, and
+    /// nothing that reads a pixel.
+    init(outline name: String, lens: String, width: Int, height: Int, rotation: Rotation, camera: Intrinsics) {
+        (self.name, self.lens, self.rotation, self.camera) = (name, lens, rotation, camera)
+        picture = Picture(outline: width, height)
+        levels = []
     }
 
     /// Matched on `small`, the same picture read smaller (its own decode, filtered as the decoder filters): its levels
@@ -73,6 +85,12 @@ public struct Frame: Sendable {
             p = (p.0 - w.0, p.1 - w.1)
         }
         return p
+    }
+
+    /// Whether a world direction falls on the frame.
+    func sees(_ d: (Double, Double, Double)) -> Bool {
+        guard let p = project(d) else { return false }
+        return p.0 >= 0 && p.1 >= 0 && p.0 <= Double(picture.width - 1) && p.1 <= Double(picture.height - 1)
     }
 
     /// A world direction as a camera that stood at `stand` sees the surface's point along it: (d / nearness − centre),
@@ -275,9 +293,8 @@ public enum Align {
         report.score = Array(repeating: 1, count: frames.count)
         report.kept = Array(repeating: false, count: frames.count)
         guard frames.count > 1 else { return report }
-        var overlaps = [[Double]](repeating: [Double](repeating: 0, count: frames.count), count: frames.count)
-        for i in frames.indices { for j in frames.indices where i != j { overlaps[i][j] = overlap(frames[i], frames[j]) } }
-        let first = root ?? frames.indices.max { overlaps[$0].reduce(0, +) < overlaps[$1].reduce(0, +) }!
+        let overlaps = overlaps(frames)
+        let first = root ?? middle(overlaps)
         report.root = first
         var placed: [Int] = [first]
         var left = Set(frames.indices).subtracting([first])
@@ -304,7 +321,48 @@ public enum Align {
         return report
     }
 
+    /// How much of each frame each other one sees (`overlap`).
+    static func overlaps(_ frames: [Frame]) -> [[Double]] {
+        frames.indices.map { i in frames.indices.map { j in i == j ? 0 : overlap(frames[i], frames[j]) } }
+    }
+
+    /// The frame the others overlap most.
+    static func middle(_ overlaps: [[Double]]) -> Int {
+        overlaps.indices.max { overlaps[$0].reduce(0, +) < overlaps[$1].reduce(0, +) } ?? 0
+    }
+
     // MARK: Photos taken beforehand
+
+    /// How photos with no motion were placed (`photos`).
+    struct Photos: Sendable {
+        /// The pairs that share details.
+        var pairs = 0
+        /// Found nowhere.
+        var nowhere: [Int] = []
+        /// None shares details with another: placed one after the other (`chain`), and those found nowhere beside the
+        /// one before.
+        var chained = false
+    }
+
+    /// Places photos that come with no rotation, whatever their order: by the details they share (`Details`). One that
+    /// shares none is found nowhere, and not looked for by how it looks as a whole: of 28 photos put among photos of
+    /// another place, one correlated at 0.78 somewhere, where two that belonged, blurred until they shared no detail,
+    /// did at 0.65 and 0.70. Photos of which no two share a detail are placed as `chain` does.
+    static func photos(_ frames: inout [Frame], progress: (Double) -> Void = { _ in }) -> Photos {
+        let found = Details.place(frames, progress: progress)
+        var out = Photos(pairs: found.pairs.count)
+        guard !found.pairs.isEmpty else {
+            let report = chain(&frames, progress: progress)
+            out.nowhere = report.kept.indices.filter { report.kept[$0] }
+            out.chained = true
+            return out
+        }
+        for i in frames.indices {
+            if let r = found.rotations[i] { frames[i].rotation = r } else { out.nowhere.append(i) }
+        }
+        progress(1)
+        return out
+    }
 
     /// Places frames that come with no rotation (photos chosen afterwards), in their order: the first looks ahead and
     /// level; each next one is looked for anywhere it would still overlap one of the last `anchors` frames placed
@@ -322,29 +380,14 @@ public enum Align {
         frames[0].rotation = Rotation.camera(yaw: 0, pitch: 0)
         for i in 1..<max(1, frames.count) {
             progress(Double(i - 1) / Double(frames.count - 1))
-            // The best few places against any of the anchors, then the best six of them refined (three were too few
-            // for a photo of the trees read at half its size: its place was the search's fourth).
-            func place(against anchors: [Int], keep: Int, refining: Int) -> (Rotation, Double)? {
-                var candidates: [(rotation: Rotation, score: Double, anchor: Int)] = []
-                for j in anchors { candidates += search(frames[i], from: frames[j], keep: keep).map { ($0.0, $0.1, j) } }
-                candidates.sort { $0.score > $1.score }
-                var best: (Rotation, Double)?
-                for c in candidates.prefix(refining) {
-                    var child = frames[i]
-                    child.rotation = c.rotation
-                    let refined = refine(child, against: [frames[c.anchor]], range: 2 * coarse(frames[i]), grid: false)
-                    if refined.1 > (best?.1 ?? -2) { best = refined }
-                }
-                return best
-            }
-            var best = place(against: Array((max(0, i - anchors)..<i).reversed()), keep: 3, refining: 6)
+            var best = place(frames[i], against: (max(0, i - anchors)..<i).reversed().map { frames[$0] }, keep: 3, refining: 6)
             if (best?.1 ?? -2) < trust {
                 // Not beside the last few: against every frame placed so far (those found nowhere aside), more places
                 // each (the photos of a panorama taken back and forth overlap ones taken long before).
                 // Many more places tried, so more chances of a false one: it must correlate better (a photo turned a
                 // quarter, which no roll tried can match, was placed at 0.4 somewhere wrong).
                 let placed = (0..<i).filter { !report.kept[$0] }
-                if let again = place(against: placed, keep: 6, refining: 12), again.1 >= max(trust, 0.55) { best = again }
+                if let again = place(frames[i], against: placed.map { frames[$0] }, keep: 6, refining: 12), again.1 >= max(trust, 0.55) { best = again }
             }
             if let best, best.1 >= trust {
                 frames[i].rotation = best.0
@@ -359,6 +402,23 @@ public enum Align {
         }
         progress(1)
         return report
+    }
+
+    /// Where `child` looks, by its picture alone, against any of `anchors`: the best few places against each (`search`),
+    /// then the best of all those refined (six: three were too few for a photo of the trees read at half its size, whose
+    /// place was the search's fourth); and how well it correlates there.
+    static func place(_ child: Frame, against anchors: [Frame], keep: Int, refining: Int) -> (Rotation, Double)? {
+        var candidates: [(rotation: Rotation, score: Double, anchor: Int)] = []
+        for (j, anchor) in anchors.enumerated() { candidates += search(child, from: anchor, keep: keep).map { ($0.0, $0.1, j) } }
+        candidates.sort { $0.score > $1.score }
+        var best: (Rotation, Double)?
+        for c in candidates.prefix(refining) {
+            var there = child
+            there.rotation = c.rotation
+            let refined = refine(there, against: [anchors[c.anchor]], range: 2 * coarse(child), grid: false)
+            if refined.1 > (best?.1 ?? -2) { best = refined }
+        }
+        return best
     }
 
     /// The angle a pixel of a frame's smallest picture spans.

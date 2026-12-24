@@ -79,10 +79,10 @@ struct HomeView: View {
             Task { await TakesModel.shared.sendIfAllowed() }
             Task { await library.rescan() }
         }) {
-            CameraCover(mode: $cameraMode) { url in
+            CameraCover(mode: $cameraMode, edit: { url in
                 navigation.camera = false
                 openFile(url)
-            }
+            })
         }
     }
 

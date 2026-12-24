@@ -593,9 +593,12 @@ public struct CameraView: View {
     @State private var open: ControlPanel?
     /// The recorder's own figures (the GPU, frames, the meter) under the controls, for tests; off for shooting.
     @AppStorage("camera.details") private var details = false
+    /// Held sideways, the controls against the left edge rather than the right (Settings → Hand, left-handed), as the
+    /// editor's tools are.
+    public var controlsOnLeft: Bool
 
-    public init(lab: CameraHost, script: CameraScript? = nil, settingsSheet: @escaping () -> AnyView) {
-        (self.lab, self.script, self.settingsSheet) = (lab, script, settingsSheet)
+    public init(lab: CameraHost, script: CameraScript? = nil, controlsOnLeft: Bool = false, settingsSheet: @escaping () -> AnyView) {
+        (self.lab, self.script, self.controlsOnLeft, self.settingsSheet) = (lab, script, controlsOnLeft, settingsSheet)
     }
 
     public var body: some View {
@@ -606,17 +609,18 @@ public struct CameraView: View {
                 // and more contrasty than it is.
                 Color.ground.ignoresSafeArea()
                 VStack(spacing: 4) {
-                levelMeter
+                if !wide || monitorView { levelMeter }
                 if monitorView {
                     monitoring(CGSize(width: g.size.width, height: g.size.height - 14), wide: wide)
                 } else if wide {
-                    HStack(spacing: 12) {
+                    // Sideways (the owner, 2026-12-23: "make the side controls of the video camera stick to the side of
+                    // the screen using less space"): the controls in a narrow column against the hand's edge, the
+                    // sound's level standing between it and the picture, and the picture as large as the rest allows,
+                    // the whole height with no strip above it. It was a 340-point block with the meter over the top.
+                    HStack(spacing: 8) {
+                        if controlsOnLeft { sideControls; levelMeterStanding }
                         preview.frame(maxWidth: .infinity, maxHeight: .infinity)
-                        VStack(spacing: 8) {
-                            Spacer(minLength: 0)
-                            controls
-                        }
-                        .frame(width: min(340, g.size.width * 0.36))
+                        if !controlsOnLeft { levelMeterStanding; sideControls }
                     }
                 } else {
                     VStack(spacing: 8) {
@@ -792,6 +796,83 @@ public struct CameraView: View {
         .accessibilityValue(channels.map { String(format: "%.0f dB", $0.peak) }.joined(separator: ", "))
     }
 
+    /// The sound's level standing up beside the picture, held sideways: the same bars as `levelMeter`, from the
+    /// bottom; its name over them. Nothing without a microphone.
+    @ViewBuilder private var levelMeterStanding: some View {
+        let channels = model.levels.count == 1 ? [model.levels[0], model.levels[0]] : Array(model.levels.prefix(2))
+        VStack(spacing: 4) {
+            Text(model.levels.count == 1 ? "M" : "LR").font(.caption2).foregroundStyle(Color.muted).fixedSize()
+            HStack(spacing: 2) {
+                ForEach(channels.indices, id: \.self) { i in
+                    GeometryReader { g in
+                        let at = { (db: Float) in g.size.height * CGFloat(min(max((db + 60) / 60, 0), 1)) }
+                        let mean = channels[i].average, peak = channels[i].peak
+                        ZStack(alignment: .bottom) {
+                            Rectangle().fill(Color.raised)
+                            Rectangle().fill(mean > -3 ? Color.danger : mean > -12 ? Color.warning : Color(red: 0.3, green: 0.8, blue: 0.4))
+                                .frame(height: at(mean))
+                            Rectangle().fill(peak > -3 ? Color.danger : Color.fg).frame(height: 2).offset(y: -max(0, at(peak) - 2))
+                        }
+                    }
+                    .frame(width: 3)
+                }
+            }
+            .frame(height: 160)
+        }
+        .frame(width: 16)
+        .opacity(model.levels.isEmpty ? 0 : 1)
+        .accessibilityElement()
+        .accessibilityLabel("Sound level")
+        .accessibilityValue(channels.map { String(format: "%.0f dB", $0.peak) }.joined(separator: ", "))
+    }
+
+    /// The full view's controls held sideways: a narrow column against the screen's edge (the hand's), the controls
+    /// two by two as small chips, the line between takes, then the way back and Monitor beside the record button,
+    /// which is on the edge.
+    private var sideControls: some View {
+        VStack(spacing: 8) {
+            CameraControlsGrid(model: model, open: $open, onSettings: script == nil ? { openSettings() } : nil, columns: 2)
+            Text(details ? hud : summary).font(.caption2.monospacedDigit()).foregroundStyle(Color.muted)
+                .lineLimit(details ? nil : 3)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: controlsOnLeft ? .trailing : .leading)
+                .multilineTextAlignment(controlsOnLeft ? .trailing : .leading)
+            Spacer(minLength: 0)
+            HStack(spacing: 8) {
+                if controlsOnLeft { recordButton }
+                VStack(spacing: 8) {
+                    closeOrStop.frame(maxWidth: .infinity, alignment: controlsOnLeft ? .trailing : .leading)
+                    monitorButton.frame(maxWidth: .infinity, alignment: controlsOnLeft ? .trailing : .leading)
+                }
+                if !controlsOnLeft { recordButton }
+            }
+        }
+        .frame(width: Self.sideWidth)
+    }
+
+    /// The column's width held sideways: two small chips side by side.
+    static let sideWidth: CGFloat = 164
+
+    /// Back to Home, or a plan's Stop.
+    @ViewBuilder private var closeOrStop: some View {
+        if let script {
+            Button("Stop plan") { script.stop() }.chip()
+        } else {
+            Button { model.close { dismiss() } } label: {
+                Label("Close the camera", systemImage: "chevron.backward").labelStyle(.iconOnly)
+                    .font(.system(size: 20, weight: .semibold))
+            }
+            .controlButton()
+            .disabled(model.state == .busy)
+        }
+    }
+
+    private var monitorButton: some View {
+        Button("Monitor") { withAnimation(.easeOut(duration: 0.15)) { open = nil; monitorView = true } }
+            .chip()
+            .accessibilityHint("The picture in the middle, with the shutter, what clips and a short waveform beside it")
+    }
+
     private var toolsButton: some View {
         Button("Tools") { withAnimation(.easeOut(duration: 0.15)) { open = open == .tools ? nil : .tools } }
             .chip(pressed: open == .tools)
@@ -927,26 +1008,11 @@ public struct CameraView: View {
         Text(details ? hud : summary).font(.caption.monospacedDigit()).foregroundStyle(Color.muted)
             .frame(maxWidth: .infinity, alignment: .leading)
         HStack {
-            Group {
-                if let script {
-                    Button("Stop plan") { script.stop() }.chip()
-                } else {
-                    Button { model.close { dismiss() } } label: {
-                        Label("Close the camera", systemImage: "chevron.backward").labelStyle(.iconOnly)
-                            .font(.system(size: 20, weight: .semibold))
-                    }
-                    .controlButton()
-                    .disabled(model.state == .busy)
-                }
-            }
-            .frame(width: 110, alignment: .leading)
+            closeOrStop.frame(width: 110, alignment: .leading)
             Spacer(minLength: 0)
             recordButton
             Spacer(minLength: 0)
-            Button("Monitor") { withAnimation(.easeOut(duration: 0.15)) { open = nil; monitorView = true } }
-                .chip()
-                .accessibilityHint("The picture in the middle, with the shutter, what clips and a short waveform beside it")
-                .frame(width: 110, alignment: .trailing)
+            monitorButton.frame(width: 110, alignment: .trailing)
         }
     }
 

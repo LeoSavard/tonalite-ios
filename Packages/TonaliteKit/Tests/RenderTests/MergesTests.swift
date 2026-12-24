@@ -274,6 +274,14 @@ private func decodedByCoreImage(_ url: URL) throws -> (w: Int, h: Int, rgb: [Flo
     #expect(photos.allSatisfy { $0.linear && $0.clipSpace == nil && $0.nearWhite == PhotoMerge.rawNearWhite })
     #expect(photos.allSatisfy { abs($0.white - Float(pow(2, 1.15))) < 1e-5 })
     #expect(file.make == "Apple" && file.model == "iPhone")
+    // One whose file states a stop of gain to come recorded half of what its shutter and its ISO say.
+    var other = Random(s: 18)
+    var gained = raw(truth, w: w, h: h, tint: tint, k: 0.5, seconds: 1.0 / 100, rng: &other)
+    gained.baselineExposure = 1
+    let gainedURL = dir.appendingPathComponent("gained.dng")
+    try gained.write(to: gainedURL)
+    #expect(abs((ImageDecoder.statedBaselineExposure(gainedURL) ?? 0) - 1) < 1e-4)
+    #expect(abs((PhotoMerge.describe([PhotoMerge.Source(url: gainedURL, name: "gained.dng")]).0[0].light ?? 0) - 0.5) < 1e-4)
 
     let out = dir.appendingPathComponent("merged.dng")
     var said: [String] = []
@@ -281,7 +289,7 @@ private func decodedByCoreImage(_ url: URL) throws -> (w: Int, h: Int, rgb: [Flo
     let outcome = try PhotoMerge.hdr(sources, to: out) { what, _ in if said.last != what { said.append(what) } }
     print(String(format: "RAW bracket merged in %.1f s", Date().timeIntervalSince(start)))
     print(outcome.notes.joined(separator: "\n"))
-    #expect(said == ["Reading the photos", "Aligning", "Merging", "Removing ghosts", "Writing"])
+    #expect(said == ["Reading the photos", "Aligning", "Merging", "Writing"])
     #expect(outcome.notes[0].contains("the reference middle.dng"))
     #expect(outcome.notes.contains { $0.hasPrefix("dark.dng: aligned") } && outcome.notes.contains { $0.hasPrefix("bright.dng: aligned") })
     #expect(outcome.result.width == w && outcome.result.height == h && outcome.result.projection == .flat && outcome.result.empty == 0)
@@ -351,8 +359,8 @@ private func decodedByCoreImage(_ url: URL) throws -> (w: Int, h: Int, rgb: [Flo
     }
     // At the 90th centile, the edges. The frames are the server's demosaic (RCD), as sharp as a pixel's edge allows;
     // the frames held off are put in place by a bilinear sample, and at a hard edge the middle frame's sample is
-    // dropped (one of its four taps near white, though weighed 0; or a ghost against the softer estimate), leaving
-    // the dark frame's (the server's rules too: crates/merge's `sample`, `Accum::add`). So: where the bright frame measured, the merge is as near the radiance as the middle frame
+    // dropped (one of its four taps near white, though weighed 0; until 2026-12-24 also as a ghost against the softer
+    // estimate), leaving the dark frame's (crates/merge's `sample`). The figures are of before that day. So: where the bright frame measured, the merge is as near the radiance as the middle frame
     // alone (6.0 % against 5.3 % with the ingest's clip flags, 5.3 % before them, 2026-12-21: a flagged pixel and
     // the samples that touch it are dropped too); where only the dark one did, no further than that frame put in
     // place (21.7 % against 26.3 %; the middle frame alone, 9.3 %). Through Core Image's softer demosaic, until v0.2.2, the merge was

@@ -10,7 +10,7 @@
 import Foundation
 import Still
 
-public enum Projection: String, Sendable, Codable {
+public enum Projection: String, Sendable, Codable, CaseIterable {
     /// A pinhole's, around the middle: straight lines stay straight, for up to about 120°.
     case flat
     /// Around the vertical: verticals stay vertical, as wide as wanted, not too tall.
@@ -68,21 +68,60 @@ public struct Plan: Sendable {
         return middle.back(d)
     }
 
-    /// The plan that holds every frame: `middle` the view's middle and up, `focal` the pixels per radian wanted,
-    /// at most `maxPixels` (the focal smaller if more).
-    public static func covering(_ frames: [Frame], projection: Projection, middle: Rotation, focal: Double,
-                                maxPixels: Int = 150_000_000, limit: Double = 3) -> Plan {
+    /// The rectangle frame `v` is in, in units of the focal length from the middle, from its outline read at `steps`
+    /// places a side; nil for one a flat picture has no place for. Three things an outline's points alone do not say:
+    /// a frame across the direction opposite the middle is at both ends of a cylinder or a sphere, and so all the way
+    /// from one to the other; one with straight up or straight down in it reaches it, whatever its outline does, and
+    /// has every heading; and one partly beside or behind the middle has no end in a flat picture.
+    static func bounds(_ v: Frame, projection: Projection, middle: Rotation, steps n: Int) -> (lo: (Double, Double), hi: (Double, Double))? {
         var lo = (Double.infinity, Double.infinity), hi = (-Double.infinity, -Double.infinity)
-        for v in frames {
-            let w = Double(v.picture.width), h = Double(v.picture.height)
-            let n = 24
+        func add(_ p: (Double, Double)) { lo = (min(lo.0, p.0), min(lo.1, p.1)); hi = (max(hi.0, p.0), max(hi.1, p.1)) }
+        func round() { lo.0 = -.pi; hi.0 = .pi }
+        let w = Double(v.picture.width), h = Double(v.picture.height)
+        for side in 0..<4 {
+            var before: ((Double, Double, Double), (Double, Double)?)?
             for k in 0...n {
                 let t = Double(k) / Double(n)
-                for (x, y) in [(t * w, 0.0), (t * w, h), (0, t * h), (w, t * h), (w / 2, h / 2)] {
-                    guard let p = projection.place(middle.apply(v.direction(x - 0.5, y - 0.5))) else { continue }
-                    let q = (max(-limit, min(limit, p.0)), max(-limit, min(limit, p.1)))
-                    lo = (min(lo.0, q.0), min(lo.1, q.1)); hi = (max(hi.0, q.0), max(hi.1, q.1))
+                let (x, y) = [(t * w, 0.0), (t * w, h), (0, t * h), (w, t * h)][side]
+                let d = middle.apply(v.direction(x - 0.5, y - 0.5))
+                let p = projection.place(d)
+                if let p { add(p) }
+                if let before {
+                    if projection == .flat {
+                        // From before the middle's plane to beside it: where it crosses, all but.
+                        if (p == nil) != (before.1 == nil) {
+                            let near = 2e-3, s = (near - before.0.2) / (d.2 - before.0.2)
+                            if s >= 0, s <= 1, let q = projection.place((before.0.0 + s * (d.0 - before.0.0), before.0.1 + s * (d.1 - before.0.1), near)) { add(q) }
+                        }
+                    } else if let p, let q = before.1, abs(p.0 - q.0) > .pi {
+                        round()
+                    }
                 }
+                before = (d, p)
+            }
+        }
+        if let p = projection.place(middle.apply(v.direction(w / 2 - 0.5, h / 2 - 0.5))) { add(p) }
+        if projection != .flat {
+            for end in [-1.0, 1] {
+                guard v.sees(middle.back((0, end, 0))) else { continue }
+                round()
+                add((0, end * (projection == .sphere ? .pi / 2 : 1e6)))
+            }
+        }
+        return lo.0 <= hi.0 ? (lo, hi) : nil
+    }
+
+    /// The plan that holds every frame: `middle` the view's middle and up, `focal` the pixels per radian wanted,
+    /// at most `maxPixels` (the focal smaller if more), nothing drawn farther than `limit` from the middle, across and
+    /// up, in units of the focal length.
+    public static func covering(_ frames: [Frame], projection: Projection, middle: Rotation, focal: Double,
+                                maxPixels: Int = 150_000_000, limit: (x: Double, y: Double) = (.pi, 3)) -> Plan {
+        var lo = (Double.infinity, Double.infinity), hi = (-Double.infinity, -Double.infinity)
+        for v in frames {
+            guard let b = bounds(v, projection: projection, middle: middle, steps: 24) else { continue }
+            for p in [b.lo, b.hi] {
+                let q = (max(-limit.x, min(limit.x, p.0)), max(-limit.y, min(limit.y, p.1)))
+                lo = (min(lo.0, q.0), min(lo.1, q.1)); hi = (max(hi.0, q.0), max(hi.1, q.1))
             }
         }
         guard lo.0 < hi.0, lo.1 < hi.1 else { return Plan(projection: projection, middle: middle, focal: focal, origin: (0, 0), width: 1, height: 1) }
@@ -141,17 +180,8 @@ public enum Stitcher {
                                          make: make, model: model, dateTime: dateTime, notes: notes, userCrop: true)
         // Each frame's rows of the result, from its outline.
         let spans: [(Int, Int)] = frames.map { v in
-            var top = Int.max, bottom = Int.min
-            let w = Double(v.picture.width), h = Double(v.picture.height), n = 32
-            for k in 0...n {
-                let t = Double(k) / Double(n)
-                for (x, y) in [(t * w, 0.0), (t * w, h), (0, t * h), (w, t * h)] {
-                    guard let p = plan.projection.place(plan.middle.apply(v.direction(x - 0.5, y - 0.5))) else { continue }
-                    let row = Int(p.1 * plan.focal + plan.origin.y)
-                    top = min(top, row); bottom = max(bottom, row)
-                }
-            }
-            return (top - 2, bottom + 2)
+            guard let b = Plan.bounds(v, projection: plan.projection, middle: plan.middle, steps: 32) else { return (Int.max, Int.min) }
+            return (Int(b.lo.1 * plan.focal + plan.origin.y) - 2, Int(b.hi.1 * plan.focal + plan.origin.y) + 2)
         }
         let (curves, tones) = photometric.curves(frames)
         let band = 32

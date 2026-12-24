@@ -4,8 +4,10 @@
 // will hold, the camera exposing and focusing by itself; each moment is kept as a sample (where it looked, how bright
 // the sensor's own values were, how it was exposed, where the lens focused, how far things were). From the samples:
 // one exposure for every frame (the brightest part of the scene just under the sensor's white, the most light a hand
-// can hold still for), how many frames of it each direction needs for its shadows, one focus (half way, in what the
-// lens moves by, between the nearest and the farthest things), and the part of the sphere that was looked at.
+// can hold still for; where the light is short, as much as the camera's own exposure of the scene, at the cost of a
+// few pixels of blur), how many frames of it each direction needs for its shadows, one focus (half way, in what the
+// lens moves by, between the nearest and the farthest things), and the part of the sphere that was looked at. With no
+// survey, the camera's own exposure at the first frame is split the same way (`split`).
 // Plain Swift, tested on Linux.
 //
 // From the published methods: exposing to the right and merging frames of one exposure (Hasinoff et al., "Burst
@@ -116,6 +118,9 @@ public struct PanoramaSurvey: Sendable, Equatable {
         public var extent: PanoramaGuide.Extent?
         /// Stops between the scene's brightest and its shadows, as the survey saw them.
         public var sceneStops: Double
+        /// The camera's own exposure of the scene as it was swept, seconds × ISO: its looks' exposures, their middle
+        /// one. What the plan is not darker than for want of light; nil in a plan made before 2026-12-23.
+        public var metered: Double?
         /// The blur a frame of this exposure gets from a hand held as still as the plan assumes, in pixels.
         public var blurPixels: Double
         /// Pixels the nearest things move against the farthest between neighbouring frames, when both distances
@@ -135,9 +140,10 @@ public struct PanoramaSurvey: Sendable, Equatable {
     ///   multi-frame super-resolution", SIGGRAPH 2019, §4). The shutter waits for it (`gate`).
     /// - `most`: the most frames in a direction.
     /// - `pivot`: how far from the lens the phone turns about, metres (a wrist).
+    /// - `loosest`: the pixels of blur a frame may have from that hand where the light is short.
     public func plan(limits: Bracketing.Limits, focal: Double, across: Double, up: Double, overlap: Double,
                      sensor: Sensor = Sensor(), steady: Double = 0.02, most: Int = Bracketing.burstFrames,
-                     pivot: Double = 0.08) -> Plan? {
+                     pivot: Double = 0.08, loosest: Double = 4) -> Plan? {
         guard !samples.isEmpty, focal > 0 else { return nil }
         var notes: [String] = []
         // The scene's light in each sample, per unit of exposure (seconds × ISO). A sample that clipped was brighter
@@ -152,6 +158,9 @@ public struct PanoramaSurvey: Sendable, Equatable {
             darkest.append(max(s.shadow, 1.0 / 2048) / exposure)
         }
         darkest.sort()
+        // The camera's own exposure of the scene: its looks', their middle one.
+        let exposures = samples.map { $0.exposureSeconds * $0.iso }.sorted()
+        let metered = exposures[exposures.count / 2]
         // The shadows: the darkest tenth of the samples' own shadows, their middle one.
         let shadows = darkest[min(darkest.count - 1, darkest.count / 20)]
         // White less a third of a stop: room for the thousandth above, and for what the sweep did not look at.
@@ -168,6 +177,20 @@ public struct PanoramaSurvey: Sendable, Equatable {
             seconds = limits.shortest
             notes.append("brighter than the shortest exposure holds: the brightest parts will clip")
         }
+        // The light short even at the highest ISO: the frame lengthens, up to the camera's own exposure of the scene
+        // and to `loosest` pixels of blur. A plan that stopped at one pixel held a dark room two stops under what the
+        // camera itself gave it, at its highest ISO, and seven under what the plan wanted: too dark on the screen (the
+        // owner, on the phone, 2026-12-23) and too dark for the merge to find a match in (112 in 15 frames). Frames that
+        // are merged, and the matches that place them, need the light more than the last pixels of sharpness.
+        let enough = min(wanted, metered)
+        if iso >= limits.iso.upperBound, seconds * iso < enough * 0.99 {
+            let longer = min(limits.longest, blurLimit * max(loosest, 1), enough / iso)
+            if longer > seconds * 1.01 {
+                seconds = longer
+                notes.append(String(format: "little light: frames of %.1f pixels of blur in a hand held still, to be as bright as the camera's own",
+                                    steady * seconds * focal))
+            }
+        }
         if clippedSamples > 0 {
             notes.append("\(clippedSamples) of \(samples.count) survey frames clipped: exposed a stop under what they read")
         }
@@ -178,7 +201,15 @@ public struct PanoramaSurvey: Sendable, Equatable {
         let gain = iso / limits.iso.lowerBound
         let ratio = sensor.ratio(shadowLevel, gain: gain)
         let burst = max(1, min(most, Int((pow(10 / max(ratio, 1e-6), 2)).rounded(.up))))
-        if got < wanted * 0.9 { notes.append(String(format: "%.1f stops darker than wanted at the highest ISO", log2(wanted / got))) }
+        // Said against the camera's own exposure, which is what the screen showed until now: against the sensor's
+        // white ("7.1 stops darker than wanted", of a dark room) it said nothing a person could use.
+        if got < enough * 0.9 {
+            notes.append(String(format: "%.1f stops darker than %@: the light is short for a frame held by hand", log2(enough / got),
+                                wanted < metered ? "the brightest parts allow" : "the camera's own exposure"))
+        } else if got < metered / 1.4 {
+            // Darker than the screen was during the sweep, on purpose: said, so that the screen's going dark is understood.
+            notes.append(String(format: "%.1f stops under the camera's own exposure, to keep the brightest parts", log2(metered / got)))
+        }
         if burst == most, ratio * Double(most).squareRoot() < 10 {
             notes.append(String(format: "the shadows stay noisy: %.0f stops of scene", sceneStops))
         }
@@ -213,8 +244,53 @@ public struct PanoramaSurvey: Sendable, Equatable {
             }
         }
         return Plan(exposureSeconds: seconds, iso: iso, lensPosition: lensPosition, burst: burst, overlap: planned,
-                    extent: extent, sceneStops: sceneStops, blurPixels: steady * seconds * focal, parallaxPixels: parallax,
-                    notes: notes)
+                    extent: extent, sceneStops: sceneStops, metered: metered, blurPixels: steady * seconds * focal,
+                    parallaxPixels: parallax, notes: notes)
+    }
+
+    /// The camera's own exposure, split again for a panorama taken with no survey.
+    public struct Split: Sendable, Equatable {
+        public var exposureSeconds: Double
+        public var iso: Double
+        /// Frames a direction.
+        public var burst: Int
+        /// The blur a frame of this exposure gets from a hand held as still as assumed, in pixels.
+        public var blurPixels: Double
+        /// What was done, for the panorama's notes; nil where the camera's own exposure stays as it is.
+        public var note: String?
+    }
+
+    /// With no survey, the first frame held the exposure the camera had, and the camera by itself lengthens a frame
+    /// before it raises the ISO: in a room, 1/15 s, which a hand held still blurs by four pixels (on a capture of
+    /// 2026-12-23, read from its motion: 4.3 pixels for the middle frame and 15 for the worst; at 1/55 s, 1.3 and
+    /// 4.2). So the same light (seconds × ISO) is split again as the survey's plan splits it: a frame no longer than
+    /// a pixel of blur from that hand, the ISO raised for it; where the ISO ends, the frame as long as the light
+    /// then asks, up to `loosest` pixels of blur and never longer than the camera's own. What a shorter frame holds
+    /// less of is made up by more frames a direction, `frames` of the camera's own up to `most`: several short
+    /// frames merged hold the light of one long one, each of them sharp (Hasinoff et al., §3), and at a shorter
+    /// exposure the camera can give them faster, so a direction need take no longer.
+    public static func split(seconds: Double, iso: Double, limits: Bracketing.Limits, focal: Double, frames: Int,
+                             steady: Double = 0.02, most: Int = Bracketing.burstFrames, loosest: Double = 4) -> Split {
+        let asItIs = Split(exposureSeconds: seconds, iso: iso, burst: frames, blurPixels: steady * seconds * focal, note: nil)
+        guard seconds > 0, iso > 0, focal > 0, steady > 0 else { return asItIs }
+        let blurLimit = 1 / (steady * focal)
+        let light = seconds * iso
+        var shorter = max(limits.shortest, blurLimit)
+        var higher = light / shorter
+        if higher > limits.iso.upperBound {
+            higher = limits.iso.upperBound
+            shorter = min(seconds, blurLimit * max(loosest, 1), max(shorter, light / higher))
+        }
+        // Nothing worth a change of the camera's own: within a twentieth.
+        guard shorter < seconds / 1.05 else { return asItIs }
+        let burst = max(frames, min(most, Int((Double(frames) * seconds / shorter).rounded(.up))))
+        let blur = steady * shorter * focal
+        var note = String(format: "the camera's own exposure split again: 1/%.0f s at ISO %.0f where it chose 1/%.0f s at ISO %.0f, %.1f pixels of blur in a hand held still where it was %.1f; %d frames a direction",
+                          1 / shorter, higher, 1 / seconds, iso, blur, steady * seconds * focal, burst)
+        if shorter * higher < light * 0.9 {
+            note += String(format: "; %.1f stops darker than the camera's own exposure: the light is short for a frame held by hand", log2(light / (shorter * higher)))
+        }
+        return Split(exposureSeconds: shorter, iso: higher, burst: burst, blurPixels: blur, note: note)
     }
 
     /// How fast the phone may still turn for a frame of `seconds` to blur by `pixels` at most, radians a second: what

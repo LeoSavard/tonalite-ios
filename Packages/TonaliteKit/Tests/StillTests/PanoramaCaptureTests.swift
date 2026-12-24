@@ -99,9 +99,7 @@ private func phone(yaw: Double, pitch: Double = 0) -> Rotation {
     // Before any frame, the nearest point to where the camera looks; and the points as the camera sees them.
     let looking = Rotation.camera(yaw: 0.1, pitch: 0.05)
     #expect(part.next(looking: looking, frames: []) != nil)
-    let seen = part.seen(from: looking, camera: Intrinsics(fieldOfView: 65, width: 400, height: 300), width: 400, height: 300, frames: [looking])
-    #expect(seen.contains { $0.taken && abs($0.x - 0.5) < 0.2 } && seen.contains { !$0.taken })
-    #expect(part.progress(frames: [looking]).taken == 1)
+    #expect(PanoramaGuide.Points(part, frames: [looking]).taken.count == 1)
 }
 
 @Test func aSurveyGivesOneExposureAFocusAndThePartOfTheSphereLookedAt() throws {
@@ -124,6 +122,10 @@ private func phone(yaw: Double, pitch: Double = 0) -> Rotation {
     let plan = try #require(survey.plan(limits: limits, focal: focal, across: 50 * deg, up: 65 * deg, overlap: 0.35))
     // The window just under white: the sample that saw it read 0.7 at 1/2000 s, so 0.8 is 1/1750 s at ISO 50.
     #expect(abs(plan.exposureSeconds - 0.8 / 0.7 / 2000) < 1e-6 && plan.iso == 50, "\(plan.exposureSeconds) s at ISO \(plan.iso)")
+    // The camera's own exposure of the scene is the room's, most of the sweep: the plan is 3.8 stops under it for
+    // the window, and says so (the screen goes that much darker when the survey ends).
+    #expect(abs(try #require(plan.metered) - 50.0 / 125) < 1e-9)
+    #expect(plan.notes.contains { $0.contains("3.8 stops under the camera's own exposure, to keep the brightest parts") }, "\(plan.notes)")
     // The room's shadows are then far down: several frames a direction.
     #expect(plan.burst > 1 && plan.burst <= Bracketing.burstFrames, "\(plan.burst) frames")
     #expect(plan.sceneStops > 8)
@@ -144,12 +146,74 @@ private func phone(yaw: Double, pitch: Double = 0) -> Rotation {
     #expect(abs(night.exposureSeconds - 1 / (0.02 * focal)) < 1e-9 && night.iso > 1600 && abs(night.blurPixels - 1) < 1e-9)
     #expect(night.burst == Bracketing.burstFrames)
     #expect(abs(PanoramaSurvey.gate(seconds: night.exposureSeconds, focal: focal) - 0.02) < 1e-9)
+    // A dark room, as the owner's of 2026-12-23: the camera by itself at 1/15 s and its highest ISO, the brightest
+    // thing at 3 % of the sensor's range. The highest ISO at a pixel of blur (1/57 s) is two stops under the camera's
+    // own exposure and seven under the sensor's white: the frame lengthens to the camera's own instead, 3.8 pixels of
+    // blur in a hand held still, and says so; it is no darker than the screen was.
+    let phone = Bracketing.Limits(iso: 50...5184, shortest: 1.0 / 20000, longest: 1.0 / 15)
+    var dark = PanoramaSurvey()
+    for i in 0..<9 {
+        dark.add(.init(time: Double(i), yaw: Double(i) * 0.2, pitch: 0, exposureSeconds: 1.0 / 15, iso: 5184,
+                       highlight: 0.03, clipped: 0, shadow: 0.002))
+    }
+    let room = try #require(dark.plan(limits: phone, focal: 2863, across: 57 * deg, up: 75 * deg, overlap: 0.35))
+    #expect(abs(room.exposureSeconds - 1.0 / 15) < 1e-9 && room.iso == 5184, "\(room.exposureSeconds) s at ISO \(room.iso)")
+    #expect(abs(room.blurPixels - 0.02 * 2863 / 15) < 1e-9)
+    #expect(abs(try #require(room.metered) - 5184.0 / 15) < 1e-9)
+    #expect(room.notes.contains { $0.contains("little light: frames of 3.8 pixels of blur") }, "\(room.notes)")
+    #expect(!room.notes.contains { $0.contains("darker than") }, "\(room.notes)")
+    // As it was (one pixel of blur and no more): two stops darker than the camera's own, said in those words.
+    let strict = try #require(dark.plan(limits: phone, focal: 2863, across: 57 * deg, up: 75 * deg, overlap: 0.35, loosest: 1))
+    #expect(abs(strict.exposureSeconds - 1 / (0.02 * 2863)) < 1e-9 && strict.iso == 5184)
+    #expect(strict.notes.contains { $0.contains("1.9 stops darker than the camera's own exposure") }, "\(strict.notes)")
+    // A long lens there: four pixels of blur are a shorter frame, and it stays darker than the camera's own.
+    let long = try #require(dark.plan(limits: phone, focal: 8000, across: 20 * deg, up: 27 * deg, overlap: 0.5))
+    #expect(abs(long.exposureSeconds - 4 / (0.02 * 8000)) < 1e-9 && abs(long.blurPixels - 4) < 1e-9)
+    #expect(long.notes.contains { $0.contains("1.4 stops darker than the camera's own exposure") }, "\(long.notes)")
     // A frame that clipped was brighter than it read.
     var bright = PanoramaSurvey()
     bright.add(.init(time: 0, yaw: 0, pitch: 0, exposureSeconds: 1.0 / 100, iso: 50, highlight: 1, clipped: 0.05, shadow: 0.1))
     let held = try #require(bright.plan(limits: limits, focal: focal, across: 50 * deg, up: 65 * deg, overlap: 0.35))
     #expect(abs(held.exposureSeconds - 0.4 / 100) < 1e-9 && held.notes.contains { $0.contains("clipped") })
     #expect(PanoramaSurvey().plan(limits: limits, focal: focal, across: 1, up: 1, overlap: 0.3) == nil)
+}
+
+@Test func withNoSurveyTheCamerasOwnExposureIsSplitAgainForAHand() throws {
+    let phone = Bracketing.Limits(iso: 50...5184, shortest: 1.0 / 20000, longest: 1.0 / 15)
+    let focal = 2792.0
+    let pixel = 1 / (0.02 * focal)
+    // A room, as the owner's capture of 2026-12-23 with no survey: the camera by itself at 1/15 s and ISO 640. The
+    // same light in a frame a hand blurs by a pixel, 1/56 s, at ISO 2383, and eight frames a direction for four.
+    let room = PanoramaSurvey.split(seconds: 1.0 / 15, iso: 640, limits: phone, focal: focal, frames: 4)
+    #expect(abs(room.exposureSeconds - pixel) < 1e-12 && abs(room.iso - 640 / 15 / pixel) < 1e-6, "\(room)")
+    #expect(abs(room.exposureSeconds * room.iso - 640.0 / 15) < 1e-9 && abs(room.blurPixels - 1) < 1e-9 && room.burst == 8)
+    let roomNote = try #require(room.note)
+    #expect(roomNote == "the camera's own exposure split again: 1/56 s at ISO 2383 where it chose 1/15 s at ISO 640, 1.0 pixels of blur in a hand held still where it was 3.7; 8 frames a direction")
+    // Daylight: the camera's own frame is short already, and stays.
+    let day = PanoramaSurvey.split(seconds: 1.0 / 1000, iso: 50, limits: phone, focal: focal, frames: 4)
+    #expect(day.exposureSeconds == 1.0 / 1000 && day.iso == 50 && day.burst == 4 && day.note == nil)
+    // A little shorter than the camera's own is not worth a change: 1/60 s stays, where a pixel is 1/56 s.
+    let near = PanoramaSurvey.split(seconds: 1.0 / 53.5, iso: 400, limits: phone, focal: focal, frames: 4)
+    #expect(near.exposureSeconds == 1.0 / 53.5 && near.note == nil)
+    // Dimmer: the ISO ends before a pixel of blur is reached. The frame is as long as the light then asks, the
+    // picture as bright as the camera's own.
+    let dim = PanoramaSurvey.split(seconds: 1.0 / 15, iso: 2000, limits: phone, focal: focal, frames: 4)
+    #expect(dim.iso == 5184 && abs(dim.exposureSeconds - 2000.0 / 15 / 5184) < 1e-12 && dim.burst == 8, "\(dim)")
+    #expect(abs(dim.blurPixels - 0.02 * focal * 2000 / 15 / 5184) < 1e-9)
+    let dimNote = try #require(dim.note)
+    #expect(!dimNote.contains("darker"), "\(dimNote)")
+    // Dark, the camera at its highest ISO already: nothing to split.
+    let dark = PanoramaSurvey.split(seconds: 1.0 / 15, iso: 5184, limits: phone, focal: focal, frames: 4)
+    #expect(dark.exposureSeconds == 1.0 / 15 && dark.iso == 5184 && dark.burst == 4 && dark.note == nil)
+    // A long lens there: four pixels of blur are 1/40 s, and the frames are darker than the camera's own, said.
+    let long = PanoramaSurvey.split(seconds: 1.0 / 15, iso: 5184, limits: phone, focal: 8000, frames: 4)
+    #expect(abs(long.exposureSeconds - 4 / (0.02 * 8000)) < 1e-12 && long.iso == 5184 && abs(long.blurPixels - 4) < 1e-9)
+    let longNote = try #require(long.note)
+    #expect(longNote.contains("1.4 stops darker than the camera's own exposure"), "\(longNote)")
+    // Never longer than the camera's own, and never under the camera's shortest.
+    let quick = Bracketing.Limits(iso: 50...5184, shortest: 1.0 / 30, longest: 1.0 / 15)
+    let held = PanoramaSurvey.split(seconds: 1.0 / 15, iso: 640, limits: quick, focal: focal, frames: 4)
+    #expect(abs(held.exposureSeconds - 1.0 / 30) < 1e-12 && abs(held.iso - 1280) < 1e-9 && held.burst == 8)
 }
 
 @Test func aFramesLevelsAreReadFromItsSensels() {
@@ -187,6 +251,14 @@ private func phone(yaw: Double, pitch: Double = 0) -> Rotation {
     #expect(back.files(in: dir) == back.files)
     try Data("{}".utf8).write(to: dir.appendingPathComponent(Panorama.decidedName))
     #expect(back.files(in: dir) == back.files + ["merge.json"])
+    // What a merge needs: not the burst's kept frames, which the direction's own file was merged from.
+    #expect(back.needed == ["panorama.json", "motion.csv", "001-main.dng"])
+    #expect(back.frames(in: dir) == back.needed + ["merge.json"])
+    // Merged here, the picture goes in place of the frames, the record last.
+    #expect(Panorama.finished(in: dir) == nil)
+    let picture = Shot.mergedName(in: dir)
+    try Data("DNG".utf8).write(to: dir.appendingPathComponent(picture))
+    #expect(Panorama.finished(in: dir) == [picture, "merge.json", "panorama.json"])
     // A version 1 file: none of what version 2 added.
     let old = #"{"version":1,"taken":"2026-12-13T12:00:00Z","lens":"main","exposureHeld":false,"notes":[],"frames":[{"file":"001-main.dng","width":64,"height":48,"time":1,"rotation":{"m":[1,0,0,0,1,0,0,0,1]},"yaw":0,"pitch":0}]}"#
     try Data(old.utf8).write(to: dir.appendingPathComponent(Panorama.fileName))
@@ -217,46 +289,56 @@ private func phone(yaw: Double, pitch: Double = 0) -> Rotation {
     }
     let one = try PanoramaCapture.write([frames[0]], index: 1, lens: "main", orientation: 6, looking: looking, track: track,
                                         target: 3, fieldOfView: 60, folder: dir, date: Date())
-    #expect(one.frame.merged == nil && one.frame.burst == nil && one.frame.target == 3)
-    #expect(one.frame.lensPosition == 0.7)
-    #expect(one.thumbnail.rgb.count == one.thumbnail.width * one.thumbnail.height * 3)
-    let single = try MosaicDNG.read(dir.appendingPathComponent(one.frame.file))
+    #expect(one.merged == nil && one.burst == nil && one.target == 3)
+    #expect(one.lensPosition == 0.7)
+    // The frame as it came, small, for the screen: brightened to a middle grey, and the next by as much; one given half
+    // the light, by twice as much, so that the two are as bright.
+    let glance = PanoramaCapture.glance(frames[0], edge: 80)
+    #expect(glance.width == 80 && glance.height == 60 && glance.rgb.count == 80 * 60 * 3)
+    let light = try #require(frames[0].light)
+    #expect(glance.level / light >= 1 && glance.level / light <= 64)
+    #expect(PanoramaCapture.glance(frames[1], level: glance.level, edge: 80) == PanoramaCapture.glance(frames[1], edge: 80))
+    func brightness(_ g: PanoramaCapture.Glance) -> Double { g.rgb.reduce(0.0) { $0 + Double($1) } / Double(g.rgb.count) }
+    #expect(brightness(PanoramaCapture.glance(frames[0], level: 2 * glance.level, edge: 80)) > 1.1 * brightness(glance))
+    var less = TestWorld.frame(name: "main", rotation: looking, camera: k, width: 320, height: 240, exposure: 0.8 / 2)
+    less.camera.exposureSeconds = 1.0 / 200
+    #expect(abs(brightness(PanoramaCapture.glance(less, level: glance.level, edge: 80)) / brightness(glance) - 1) < 0.02)
+    // As much light by its shutter and its ISO, half of it left to a gain: as bright too.
+    less.camera.exposureSeconds = 1.0 / 100
+    less.gain = 2 * frames[0].gain
+    #expect(abs(brightness(PanoramaCapture.glance(less, level: glance.level, edge: 80)) / brightness(glance) - 1) < 0.02)
+    let single = try MosaicDNG.read(dir.appendingPathComponent(one.file))
     #expect(single.white == 4095)
 
     let four = try PanoramaCapture.write(frames, index: 2, lens: "main", orientation: 6, looking: looking, track: track,
                                          fieldOfView: 60, keep: true, folder: dir, date: Date())
-    #expect(four.frame.file == "002-main.dng")
-    #expect(four.frame.merged?.frames == 4)
-    #expect((four.frame.merged?.effective ?? 0) > 2.5, "\(four.frame.merged?.effective ?? 0) frames' light")
-    #expect(four.frame.burst?.count == 4)
-    #expect(four.frame.burst?.compactMap(\.file) == (1...4).map { Panorama.fileName(2, lens: "main", burst: $0) })
+    #expect(four.file == "002-main.dng")
+    #expect(four.merged?.frames == 4)
+    #expect((four.merged?.effective ?? 0) > 2.5, "\(four.merged?.effective ?? 0) frames' light")
+    #expect(four.burst?.count == 4)
+    #expect(four.burst?.compactMap(\.file) == (1...4).map { Panorama.fileName(2, lens: "main", burst: $0) })
     // The merge holds sixteen times the sensor's levels; the frames kept are the sensor's own.
-    #expect(try MosaicDNG.read(dir.appendingPathComponent(four.frame.file)).white == 4095 * 16)
+    #expect(try MosaicDNG.read(dir.appendingPathComponent(four.file)).white == 4095 * 16)
     #expect(try MosaicDNG.read(dir.appendingPathComponent("002-main-b03.dng")).white == 4095)
     // Each frame's rotation is the motion's at the middle of its exposure; the direction's, its reference frame's.
-    let reference = four.frame.merged!.reference
-    for (i, b) in four.frame.burst!.enumerated() {
+    let reference = four.merged!.reference
+    for (i, b) in four.burst!.enumerated() {
         let middle = track.rotation(at: frames[i].camera.time + 0.005)!
         #expect((b.rotation! * middle.transposed).angle < 1e-9)
         #expect(abs((b.angularSpeed ?? 0) - 0.02) < 1e-9)
-        if i == reference { #expect((four.frame.rotation * middle.transposed).angle < 1e-9) }
+        if i == reference { #expect((four.rotation * middle.transposed).angle < 1e-9) }
     }
     // The blur the gyroscope measured: 0.02 rad/s over a hundredth of a second through the lens.
-    #expect(abs((four.frame.blurPixels ?? 0) - 0.02 * 0.01 * k.focal) < 1e-6)
+    #expect(abs((four.blurPixels ?? 0) - 0.02 * 0.01 * k.focal) < 1e-6)
     // Without the motion, the frame is where the shutter found the camera.
     let blind = try PanoramaCapture.write([frames[0]], index: 3, lens: "main", orientation: 6, looking: looking, track: nil,
                                           fieldOfView: 60, folder: dir, date: Date())
-    #expect(blind.frame.rotation == looking && blind.frame.blurPixels == nil)
+    #expect(blind.rotation == looking && blind.blurPixels == nil)
 
     // A frame of the survey: its exposure, where it looked and how bright the scene read.
     let s = try #require(PanoramaCapture.sample(frames[0], looking: looking))
     #expect(abs(s.yaw - 0.4) < 1e-9 && abs(s.pitch - 0.1) < 1e-9 && s.exposureSeconds == 0.01 && s.lensPosition == 0.7)
     #expect(s.highlight > 0.3 && s.highlight < 0.9 && s.clipped == 0, "highlight \(s.highlight), clipped \(s.clipped)")
-
-    // The shutter's steadiness: a pixel of blur, between what a hand can hold and the guide's own.
-    #expect(PanoramaCapture.steady(seconds: 1.0 / 30, focal: 3000) == 0.02)
-    #expect(abs(PanoramaCapture.steady(seconds: 1.0 / 120, focal: 3000) - 0.04) < 1e-9)
-    #expect(PanoramaCapture.steady(seconds: 1.0 / 1000, focal: 3000) == 0.06)
 }
 
 // MARK: The contract (docs/PEER.md, "The rule"): what a server reads of a panorama's package

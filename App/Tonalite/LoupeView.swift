@@ -22,10 +22,13 @@ struct LoupeOverlay: View {
                 let placement = model.viewport.placement(
                     of: model.shownSize ?? CGSize(width: info.aspect, height: 1), in: g.size).rect
                 let side = Self.side(in: g.size)
-                let center = moving ?? model.loupeCenter
+                // The loupe's centre is a point of the whole picture; its mark goes where the crop shows that point (a
+                // merged panorama opens cropped, and its mark was off what the loupe showed: the owner, 2026-12-24).
+                let mark = model.shownPoint(model.loupeCenter, lens: false)
+                let center = moving ?? mark
                 // Placed by where the loupe looks once the finger has lifted (`loupeCenter`), so it doesn't jump
                 // while a finger is moving.
-                let corner = Self.corner(side: side, in: g.size, photo: placement, mark: model.loupeCenter,
+                let corner = Self.corner(side: side, in: g.size, photo: placement, mark: mark,
                                          histogram: model.showHistogram)
                 ZStack(alignment: .topLeading) {
                     // Where the loupe looks.

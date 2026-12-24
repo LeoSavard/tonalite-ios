@@ -124,8 +124,10 @@ public struct Shot: Codable, Equatable, Sendable {
     /// A merge of a shot's frames, in the shot's folder: `merged_` and the folder's name, which says what it is and
     /// when (`merged_panorama-20261218-093015.dng`). Every merge was `merged.dng` before, and two of them shared or
     /// exported could not be told apart (the owner, 2026-12-18).
-    public static func mergedName(in folder: URL) -> String {
-        "merged_" + folder.lastPathComponent + ".dng"
+    /// `way`: one of the same frames merged again another way, kept beside the first
+    /// (`merged_panorama-20261218-093015-flat.dng`).
+    public static func mergedName(in folder: URL, as way: String? = nil) -> String {
+        "merged_" + folder.lastPathComponent + (way.map { "-" + $0 } ?? "") + ".dng"
     }
 
     /// A merge of photos taken before, named for the first and the last of them: `merged_IMG_0412-0419.dng` for

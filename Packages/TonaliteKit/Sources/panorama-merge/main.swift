@@ -7,13 +7,15 @@
 //
 //   panorama-merge <folder> [--decided <file.json>] [--solution <file.json>] [--pictures <directory>]
 //                  [--no-tones] [--no-seams] [--no-adjust] [--max-pixels <count>]
+//                  [--projection flat|cylinder|sphere] [--again flat|cylinder|sphere]
 //
 // `--decided`: nothing is searched or fitted, the picture is drawn as that file says a merge decided (a `merge.json`,
 // the phone's or the server's: `Merge.Decided`). `--solution`: what this merge decided, written there too, laid out
 // to be read. `--pictures`: each frame as it was developed, one file a frame, `<its name>.rgb16`: the width and the
 // height (32 bits each, the low byte first), then red, green and blue a pixel as the merge keeps them (16 bits each,
 // `Picture.code`). The server's command reads them in place of its own develop, so that the two merges can be
-// compared from the same pictures on.
+// compared from the same pictures on. `--projection`: what the panorama is drawn on, in place of what its view takes
+// by itself. `--again`: a folder merged already, merged again as that beside its first merge (`Merge.again`).
 
 import Foundation
 import Still
@@ -29,6 +31,8 @@ var solution: URL?
 var decided: URL?
 var pictures: URL?
 var (tones, seams, adjust, maxPixels) = (true, true, true, 150_000_000)
+var projection: Projection?
+var again: Projection?
 var arguments = CommandLine.arguments.dropFirst().makeIterator()
 while let a = arguments.next() {
     func value() -> String {
@@ -42,6 +46,9 @@ while let a = arguments.next() {
     case "--no-tones": tones = false
     case "--no-seams": seams = false
     case "--no-adjust": adjust = false
+    case "--projection", "--again":
+        guard let p = Projection(rawValue: value()) else { fail("\(a) takes flat, cylinder or sphere") }
+        if a == "--again" { again = p } else { projection = p }
     case "--max-pixels":
         guard let count = Int(value()) else { fail("--max-pixels takes a count of pixels") }
         maxPixels = count
@@ -51,7 +58,7 @@ while let a = arguments.next() {
     }
 }
 guard let folder else {
-    fail("usage: panorama-merge <folder> [--decided <file.json>] [--solution <file.json>] [--pictures <directory>] [--no-tones] [--no-seams] [--no-adjust] [--max-pixels <count>]")
+    fail("usage: panorama-merge <folder> [--decided <file.json>] [--solution <file.json>] [--pictures <directory>] [--no-tones] [--no-seams] [--no-adjust] [--max-pixels <count>] [--projection flat|cylinder|sphere] [--again flat|cylinder|sphere]")
 }
 
 /// One line a stage, as it begins.
@@ -70,6 +77,18 @@ final class Stages: @unchecked Sendable {
 do {
     let stages = Stages()
     let started = Date()
+    if let pano = try? Panorama.read(folder) {
+        for c in Merge.choices(pano, maxPixels: maxPixels) {
+            print(c.projection.rawValue + (c.own ? " (its own)" : "") + ": "
+                  + String(format: "%d × %d, %.2f times smaller than its frames, %.1f %% left out", c.width, c.height, c.smaller, c.leaves * 100))
+        }
+    }
+    if let again {
+        let outcome = try Merge.again(folder, as: again, maxPixels: maxPixels, progress: { stage, _ in stages.say(stage) })
+        for line in outcome.notes { print(line) }
+        print(String(format: "%@ in %.1f s", outcome.url.path, Date().timeIntervalSince(started)))
+        exit(0)
+    }
     let developed = try Merge.develop(folder, progress: { stage, _ in stages.say(stage) })
     if let pictures {
         try FileManager.default.createDirectory(at: pictures, withIntermediateDirectories: true)
@@ -88,7 +107,7 @@ do {
         outcome = try Merge.panorama(developed, as: made, progress: { stage, _ in stages.say(stage) })
         print("drawn as \(decided.lastPathComponent) says a merge decided")
     } else {
-        outcome = try Merge.panorama(developed, smoothTones: tones, cutSeams: seams, adjust: adjust, maxPixels: maxPixels,
+        outcome = try Merge.panorama(developed, projection: projection, smoothTones: tones, cutSeams: seams, adjust: adjust, maxPixels: maxPixels,
                                      progress: { stage, _ in stages.say(stage) })
     }
     Merge.keep(&outcome, in: folder)

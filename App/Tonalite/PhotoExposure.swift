@@ -33,7 +33,8 @@ struct ExposureControls: View {
     /// The longest one frame may be: longer shutters are long exposures (marked so).
     let longestFrame: Double
     let isoRange: ClosedRange<Float>
-    @State private var open: Menu?
+    /// The menu open, the screen's: a tap outside closes it.
+    @Binding var open: Menu?
 
     enum Menu { case shutter, iso, series }
 

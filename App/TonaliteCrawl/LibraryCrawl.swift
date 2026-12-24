@@ -1,0 +1,98 @@
+// SPDX-License-Identifier: Apache-2.0
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+// The library of the camera's shots on the Photos page (ShotLibrary.swift): a burst taken on the stand-in camera merges
+// behind it, the shutter offered again before the merge has ended; the library then lists it, and opens it.
+//   TONALITE_CRAWL_ONLY=LibraryCrawl dev/crawl
+
+import XCTest
+
+final class LibraryCrawl: XCTestCase {
+    @MainActor
+    func testABurstMergesBehindTheCameraAndIsInTheLibrary() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-camera.mode", "photo", "-photo.series", "burst", "-photo.panorama", "NO"]
+        app.launch()
+        let camera = app.buttons["camera.open"]
+        XCTAssertTrue(camera.waitForExistence(timeout: 20), "no camera button")
+        camera.tap()
+        let shutter = app.buttons["camera.shutter"]
+        XCTAssertTrue(shutter.waitForExistence(timeout: 15), "no shutter")
+        shutter.tap()
+        let last = app.buttons["photo.last"]
+        XCTAssertTrue(last.waitForExistence(timeout: 60), "no burst came")
+        XCTAssertTrue(shutter.isEnabled, "the shutter waits for the merge")
+        XCTAssertNotEqual(last.label, "Open the merged photo", "merged before the shutter came back")
+        keep(app, "the camera, the burst merging behind it")
+        app.buttons["camera.close"].tap()
+        let photos = app.buttons["home.photos"]
+        XCTAssertTrue(photos.waitForExistence(timeout: 10), "no Photos on Home")
+        photos.tap()
+        let shots = app.buttons.matching(identifier: "library.shot")
+        XCTAssertTrue(shots.firstMatch.waitForExistence(timeout: 15), "the library lists nothing")
+        keep(app, "the library")
+        XCTAssertTrue(shots.firstMatch.label.contains("Burst"), "the newest is “\(shots.firstMatch.label)”")
+        shots.firstMatch.tap()
+        XCTAssertTrue(app.buttons["Back to Tonalité"].waitForExistence(timeout: 30), "it did not open in the editor")
+    }
+
+    /// A panorama of the stand-in camera merged as a sphere from the camera's menu, then again as a cylinder from the
+    /// library's (ProjectionMenu.swift): the tile says which it shows, and offers the first to open.
+    @MainActor
+    func testAPanoramaIsMergedAsTheProjectionAskedForAndAgainAsAnother() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-camera.mode", "photo", "-photo.panorama", "YES"]
+        app.launch()
+        let camera = app.buttons["camera.open"]
+        XCTAssertTrue(camera.waitForExistence(timeout: 20), "no camera button")
+        camera.tap()
+        let status = app.staticTexts["panorama.status"], shutter = app.buttons["camera.shutter"]
+        XCTAssertTrue(shutter.waitForExistence(timeout: 15), "no shutter")
+        for n in 1...2 {
+            shutter.tap()
+            let came = expectation(for: NSPredicate(format: "label BEGINSWITH %@", "\(n) frame"), evaluatedWith: status)
+            wait(for: [came], timeout: 30)
+        }
+        app.buttons["panorama.done"].tap()
+        let mergeAs = app.buttons["photo.merge.as"]
+        XCTAssertTrue(mergeAs.waitForExistence(timeout: 30), "the camera offers no projection")
+        mergeAs.tap()
+        let sphere = app.buttons["merge.as.sphere"]
+        XCTAssertTrue(sphere.waitForExistence(timeout: 5), "no sphere in the menu")
+        XCTAssertTrue(app.buttons["merge.as.automatic"].exists, "no Automatic in the menu")
+        keep(app, "the camera's projections")
+        sphere.tap()
+        XCTAssertTrue(app.buttons["working.edit"].waitForExistence(timeout: 120), "no merge within 120 s")
+        app.terminate()
+        app.launchArguments = []
+        app.launch()
+        let photos = app.buttons["home.photos"]
+        XCTAssertTrue(photos.waitForExistence(timeout: 20), "no Photos on Home")
+        photos.tap()
+        let shot = app.buttons.matching(identifier: "library.shot").firstMatch
+        XCTAssertTrue(shot.waitForExistence(timeout: 15), "the library lists nothing")
+        XCTAssertTrue(shot.label.contains("sphere"), "the newest is “\(shot.label)”")
+        let again = app.buttons.matching(identifier: "library.merge.again").firstMatch
+        for _ in 0..<3 where !(again.exists && again.isHittable) { app.swipeUp() }
+        again.tap()
+        let cylinder = app.buttons["merge.as.cylinder"]
+        XCTAssertTrue(cylinder.waitForExistence(timeout: 5), "no cylinder to merge it again as")
+        XCTAssertFalse(app.buttons["merge.as.sphere"].exists, "it is a sphere already")
+        keep(app, "the library's projections")
+        cylinder.tap()
+        let drawn = expectation(for: NSPredicate(format: "label CONTAINS %@", "cylinder"), evaluatedWith: shot)
+        wait(for: [drawn], timeout: 120)
+        again.tap()
+        XCTAssertTrue(app.buttons["library.open.sphere"].waitForExistence(timeout: 5), "the first merge is not offered")
+        keep(app, "merged twice")
+    }
+
+    @MainActor
+    private func keep(_ app: XCUIApplication, _ name: String) {
+        let a = XCTAttachment(screenshot: app.screenshot())
+        a.name = name
+        a.lifetime = .keepAlways
+        add(a)
+    }
+}

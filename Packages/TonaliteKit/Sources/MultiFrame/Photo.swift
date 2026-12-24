@@ -88,7 +88,8 @@ public struct Decoded: Sendable {
 public struct Photo {
     /// What the person knows it by.
     public var name: String
-    /// What it let in, by its EXIF: shutter × ISO / f² (the server's `light`); nil where the file doesn't say.
+    /// What it recorded of the light, by what its file states: shutter × ISO / f² (the server's `light`), over the
+    /// gain its values still want (`Photo.light`); nil where the file doesn't say.
     public var light: Double?
     /// The decoded value of the photo's white: what the decode multiplies the sensor's white by (2 to the baseline
     /// exposure it applied, for a RAW), 1 for a photo already rendered.
@@ -158,6 +159,14 @@ public struct Photo {
                 y += n
             }
         })
+    }
+
+    /// What a frame recorded of the light: shutter × ISO / f² (its aperture no wider than f/0.7; nil, one lens that
+    /// states none), over 2 to the BaselineExposure its DNG states. An iPhone's sensor gives a frame a part of its ISO
+    /// and leaves the rest to that tag, another part each time: three frames at 0, −2 and +2 EV had recorded 0, −0.6
+    /// and +2.6 (2026-12-24, 1.94, 0.59 and 1.41 stops stated). A camera that states one number for all is as it was.
+    public static func light(seconds: Double, iso: Double, fNumber: Double? = nil, baselineExposure: Double? = nil) -> Double {
+        seconds * iso / (fNumber.map { pow(max($0, 0.7), 2) } ?? 1) / pow(2, baselineExposure ?? 0)
     }
 
     /// What multiplies a decoded value into the photo's own units, its white at 1.

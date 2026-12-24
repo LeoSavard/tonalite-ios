@@ -380,13 +380,13 @@ final class Crawler {
                 look(at + ", its menu")
                 guard app.buttons[value].waitForExistence(timeout: 3) else { return problem(at, "missing", "the menu has no “\(value)”") }
                 if !app.buttons[value].isSelected, !tap(value, at: at) { return }
-                // Lit, the chip says which; the menu is closed; Three cameras and Depth are away.
+                // Lit, the chip says which; the menu is closed; Three cameras and Depth are there, unlit.
                 if !waitUntil(3, { chip.isSelected && chip.label.hasPrefix("The shutter takes ") && !app.buttons[value].exists }) {
                     problem(at, "chip", "“\(title)” chosen: the chip is “\(chip.label)”, \(chip.isSelected ? "lit" : "not lit")"
                             + (app.buttons[value].exists ? ", its menu still open" : ""))
                 }
-                if app.buttons["photo.threeCameras"].exists || app.buttons["photo.depth"].exists {
-                    problem(at, "chips", "Three cameras or Depth is offered beside a \(what)")
+                if !app.buttons["photo.threeCameras"].exists || app.buttons["photo.threeCameras"].isSelected || app.buttons["photo.depth"].isSelected {
+                    problem(at, "chips", "beside a \(what), Three cameras is away, or it or Depth is lit")
                 }
                 // The camera is opened again as the main one alone: the stand-in's line names neither.
                 if !app.staticTexts["Stand-in camera: a made-up chart"].waitForExistence(timeout: 3) {
@@ -506,6 +506,8 @@ final class Crawler {
             // lit, which hides Three cameras and Depth (the 0.2.4 release crawl). Start from it off, as a person would.
             let panorama = app.buttons["photo.panorama"]
             if panorama.waitForExistence(timeout: 3), panorama.isSelected { tap("photo.panorama", at: "Camera, photo") }
+            // So is HDR or Burst, which hides them too (a run cut off inside the series step).
+            singleAgain("Camera, photo")
             look("Camera, photo")
             // Three cameras on, a shot (the simulator's is a made-up chart), then it opens in the editor.
             let three = app.buttons["photo.threeCameras"]
@@ -546,6 +548,10 @@ final class Crawler {
             look("Camera, panorama")
             // Its options, two taps deep: opened, looked at, closed again.
             if tap("photo.panorama.options", at: "Camera, panorama") {
+                // Each direction exposed on its own, for the three taken below (the simulator's have the first's light,
+                // twice and half of it): the panorama of one exposure is ServerPanoramasCrawl's.
+                let vary = app.buttons["photo.panorama.vary"]
+                if vary.exists, !vary.isSelected { tap("photo.panorama.vary", at: "Camera, panorama, options") }
                 look("Camera, panorama, options")
                 tap("photo.panorama.options", at: "Camera, panorama")
             }
@@ -555,6 +561,9 @@ final class Crawler {
                 if !waitUntil(20, { status.label.hasPrefix("\(n) frame") }) {
                     return problem("Camera, panorama", "shutter", "frame \(n) did not come (\(status.label))")
                 }
+            }
+            if !app.descendants(matching: .any)["panorama.map"].exists {
+                problem("Camera, panorama, three frames", "content", "the overview of the frames taken is missing")
             }
             look("Camera, panorama, three frames")
             guard tap("panorama.done", at: "Camera, panorama"), tap("photo.merge", at: "Camera, panorama") else { return }

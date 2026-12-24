@@ -193,13 +193,41 @@ public struct Panorama: Codable, Equatable, Sendable {
         return out
     }
 
+    /// The files a merge of the package needs: those, but for the bursts' kept frames, which each direction's own file
+    /// was merged from already (the owner, 2026-12-24: "Once the noise reduction has been calculated, the frames can
+    /// be discarded").
+    public var needed: [String] {
+        [Self.fileName] + (motion.map { [$0.file] } ?? []) + frames.map(\.file)
+    }
+
     /// What a merge of the package decided, written in its folder once it is merged (Stitch's `Merge.Decided`;
     /// docs/PANORAMA.md, "The same merge on the server"): with it a server draws the picture the phone made.
     public static let decidedName = "merge.json"
+
+    /// What a merge again another way decided, beside its own picture (`Shot.mergedName(in:as:)`): `merge-flat.json`. It
+    /// stays in the folder: the package's own is the first merge's.
+    public static func decidedName(as way: String?) -> String { way.map { "merge-\($0).json" } ?? decidedName }
 
     /// Every file of the package as it is in `folder`: `files`, and what its merge decided once it was merged.
     public func files(in folder: URL) -> [String] {
         let decided = FileManager.default.fileExists(atPath: folder.appendingPathComponent(Self.decidedName).path)
         return files + (decided ? [Self.decidedName] : [])
+    }
+
+    /// What a server that takes a finished panorama is sent of one not merged here: the files a merge needs, and what
+    /// a merge decided where there was one.
+    public func frames(in folder: URL) -> [String] {
+        let kept = Set(needed + [Self.decidedName])
+        return files(in: folder).filter(kept.contains)
+    }
+
+    /// What such a server is sent of one merged here (the owner, 2026-12-24: "I would send the finished panorama and
+    /// its seam map instead of the original files"): the picture, what its merge decided, the seams included, and the
+    /// record, which says how each frame was taken and the noise its burst's merge measured. Nil until it is merged.
+    public static func finished(in folder: URL) -> [String]? {
+        func there(_ name: String) -> Bool { FileManager.default.fileExists(atPath: folder.appendingPathComponent(name).path) }
+        let picture = Shot.mergedName(in: folder)
+        guard there(picture), there(fileName) else { return nil }
+        return [picture] + (there(decidedName) ? [decidedName] : []) + [fileName]
     }
 }

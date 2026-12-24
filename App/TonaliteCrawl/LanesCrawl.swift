@@ -55,9 +55,12 @@ final class LanesCrawl: XCTestCase {
         XCTAssertFalse(app.buttons["video.item.1"].exists, "the clip stayed in the storyline")
         keep(app, "A clip under the storyline")
         // Back onto the storyline, at its end.
-        // From where it is drawn, on the lane under the storyline, to the storyline.
-        timeline.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.8))
-            .press(forDuration: 0.6, thenDragTo: timeline.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.36)))
+        // From where it is drawn, on the lane under the storyline, to the storyline's row: by their frames, the
+        // timeline's height being what the picture leaves it (2026-12-23).
+        let row = app.buttons["video.item.0"].frame
+        let storylineY = (row.midY - timeline.frame.minY) / timeline.frame.height
+        under.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .press(forDuration: 0.6, thenDragTo: timeline.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: storylineY)))
         RunLoop.current.run(until: Date().addingTimeInterval(1.5))
         XCTAssertTrue(app.buttons["video.item.1"].waitForExistence(timeout: 5), "the clip didn't go back into the storyline")
         XCTAssertTrue(app.buttons["video.item.1"].label.contains("at 2×"), "the clip lost its speed: \(app.buttons["video.item.1"].label)")

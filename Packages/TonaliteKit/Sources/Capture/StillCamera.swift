@@ -85,10 +85,32 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     /// The longest frame time before a hand's exposure lengthened it.
     private var ownLongestFrame: CMTime?
     /// The newest frame a camera handed over: when its exposure began (the host clock) and how long it lasted.
-    private var newestFrame: (time: Double, exposureSeconds: Double)?
+    private var newestFrame: (time: Double, exposureSeconds: Double, iso: Double)?
 
     /// The cameras shot each alone after the main one, where the phone runs no two 'btp2' cameras together.
     private var lensesAfter: [CaptureCamera] = []
+
+    // Bringing the cameras back (Still's SessionRestart), under `lock`.
+    /// The frames handed over since the camera opened, whatever wanted them.
+    private var frameCount = 0
+    /// The session is stopped on purpose (the depth alone) or being brought back: what it says meanwhile is ours.
+    private var reviving = false
+    /// Why the cameras are not back, while they are not.
+    private var lostReason: String?
+    /// What happened to the session between shots (an error, an interruption, a restart), for the next shot's notes.
+    private var events: [String] = []
+    private var observers: [NSObjectProtocol] = []
+    private let revival = DispatchQueue(label: "still.revival", qos: .userInitiated)
+
+    /// Called, from any queue, when the cameras could not be brought back (with why, in plain words) and when they
+    /// are back (nil).
+    public var onLost: (@Sendable (String?) -> Void)?
+    private var shownFrame: ((CVPixelBuffer) -> Void)?
+    /// Given every frame the camera hands over, on the frames' queue, for the picture on the screen (StillMonitor);
+    /// nil: none.
+    public func show(_ frame: ((CVPixelBuffer) -> Void)?) { lock.withLock { shownFrame = frame } }
+    /// Why the cameras are not running, while they are not.
+    public var lost: String? { lock.withLock { lostReason } }
 
     private struct Pending {
         var after: Double
@@ -106,7 +128,12 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     /// The newest frame the camera handed over, whether a shot wanted it or not: when its exposure began (the host
     /// clock, the motion's too) and how long it lasted. The preview shows the same frames, so what is drawn over it
     /// for this frame's moment moves with the picture (the panorama's points: `MotionTrack.shownMoment`).
-    public var newest: (time: Double, exposureSeconds: Double)? { lock.withLock { newestFrame } }
+    public var newest: (time: Double, exposureSeconds: Double)? { lock.withLock { newestFrame.map { ($0.time, $0.exposureSeconds) } } }
+
+    /// The newest frame's exposure: how long it lasted, and its light (seconds × ISO).
+    public var newestExposure: (seconds: Double, light: Double)? {
+        lock.withLock { newestFrame.map { ($0.exposureSeconds, $0.exposureSeconds * $0.iso) } }
+    }
 
     private func err(_ s: String) -> NSError { NSError(domain: "Tonalite.StillCamera", code: 1, userInfo: [NSLocalizedDescriptionKey: s]) }
 
@@ -254,6 +281,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         rotation = AVCaptureDevice.RotationCoordinator(device: main, previewLayer: nil)
         session.startRunning()
         lock.withLock { running = true }
+        watchSession()
     }
 
     /// The triple camera in 'btp2': one session, the main lens shown; the shutter switches lens by zoom.
@@ -282,6 +310,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         rotation = AVCaptureDevice.RotationCoordinator(device: t, previewLayer: nil)
         session.startRunning()
         lock.withLock { running = true }
+        watchSession()
     }
 
     private static func runTogether(_ devices: [AVCaptureDevice]) -> Bool {
@@ -503,21 +532,35 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     }
 
     /// Focus and expose the main camera at `point` (0 to 1 across and down the frame as the sensor reads it).
-    public func focus(at point: CGPoint) {
+    /// `exposing`: the exposure chosen there too; false leaves it as it is held.
+    public func focus(at point: CGPoint, exposing: Bool = true) {
         guard let dev = devices[.main], (try? dev.lockForConfiguration()) != nil else { return }
         if dev.isFocusPointOfInterestSupported, dev.isFocusModeSupported(.continuousAutoFocus) {
             dev.focusPointOfInterest = point
             dev.focusMode = .continuousAutoFocus
         }
-        if dev.isExposurePointOfInterestSupported, dev.isExposureModeSupported(.continuousAutoExposure) {
+        if exposing, dev.isExposurePointOfInterestSupported, dev.isExposureModeSupported(.continuousAutoExposure) {
             dev.exposurePointOfInterest = point
             dev.exposureMode = .continuousAutoExposure
         }
         dev.unlockForConfiguration()
     }
 
+    /// Holds the focus where the autofocus has it, once the lens has stopped moving (or after `timeout`): what the
+    /// panorama's first photo is focused on, its others are.
+    public func holdFocus(timeout: Double = 1) {
+        guard let dev = devices[.main] else { return }
+        let end = Date().addingTimeInterval(timeout)
+        while Date() < end, dev.isAdjustingFocus { Thread.sleep(forTimeInterval: 0.01) }
+        guard (try? dev.lockForConfiguration()) != nil else { return }
+        defer { dev.unlockForConfiguration() }
+        if dev.isFocusModeSupported(.locked) { dev.focusMode = .locked }
+    }
+
     public func close() {
         lock.withLock { running = false; pending = nil; newestFrame = nil }
+        for o in lock.withLock({ observers }) { NotificationCenter.default.removeObserver(o) }
+        lock.withLock { observers = [] }
         session.stopRunning()
         for out in videoOutputs { out.setSampleBufferDelegate(nil, queue: nil) }
         depthOut.setDelegate(nil, callbackQueue: nil)
@@ -596,6 +639,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
                              progress: @escaping @Sendable (_ share: Double, _ frames: Int, _ width: Int, _ height: Int, _ rgb: Data) -> Void,
                              stopped: @escaping @Sendable () -> Bool) throws -> Shot {
         guard let dev = devices[.main] else { throw err("no main camera") }
+        let live = try ensureLive()
         let angle = rotation.map { Int($0.videoRotationAngleForHorizonLevelCapture.rounded()) } ?? 90
         let orientation = Self.tiffOrientation(rotation: angle)
         let started = CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock()))
@@ -655,7 +699,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
             throw err((stoppedShort ? "the long exposure was stopped before its first frame" : "no frame came for the long exposure")
                       + " (\(result.early) before its exposure was in place)")
         }
-        var notes = notes + setup
+        var notes = notes + setup + live
         let each = hand.seconds >= 1 ? String(format: "%.1f s", hand.seconds) : String(format: "1/%.0f s", 1 / hand.seconds)
         notes.append(String(format: "long exposure: %d frames of %@ at ISO %.0f, %.2f s in all, asked %.2f s",
                             stack.count, each, hand.iso, stack.seconds, seconds))
@@ -758,12 +802,13 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     public func series(_ kind: Shot.Series, into folder: URL, date: Date = Date(),
                        progress: @escaping @Sendable (_ taken: Int, _ written: Int, _ of: Int) -> Void = { _, _, _ in }) throws -> Shot {
         guard triple == nil, let dev = devices[.main] else { throw err("a \(kind.rawValue) needs the main camera running by itself") }
+        let live = try ensureLive()
         func clock() -> Double { CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock())) }
         let started = clock()
         let angle = rotation.map { Int($0.videoRotationAngleForHorizonLevelCapture.rounded()) } ?? 90
         let steps: [Double?] = kind == .bracket ? Bracketing.steps.map { $0 } : [Double?](repeating: nil, count: Bracketing.burstFrames)
         let count = steps.count
-        var shotNotes = notes + setup
+        var shotNotes = notes + setup + live
 
         // The exposure, white and focus held, to be as they were after the last frame.
         let before = (exposure: dev.exposureMode, duration: dev.exposureDuration, iso: dev.iso, white: dev.whiteBalanceMode, focus: dev.focusMode)
@@ -984,6 +1029,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     /// One frame, the first after now, of the lens open (`Options.lens`, by its name), and how it turns upright.
     /// Blocks for a frame or two: call it off the main thread.
     public func grab() throws -> (frame: ShotWriter.Frame, orientation: UInt16) {
+        _ = try ensureLive()
         let now = CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock()))
         let angle = rotation.map { Int($0.videoRotationAngleForHorizonLevelCapture.rounded()) } ?? 90
         lock.withLock { pending = Pending(after: now, wantsDepth: false) }
@@ -1002,13 +1048,14 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
 
     /// Holds the exposure, white and focus as they are now (a panorama's frames alike), or lets the camera choose
     /// them again (an exposure by hand stays as it was set).
-    public func hold(_ on: Bool) {
+    /// `focusing`: the autofocus goes on (held later, by `holdFocus`).
+    public func hold(_ on: Bool, focusing: Bool = false) {
         guard let dev = devices[.main], (try? dev.lockForConfiguration()) != nil else { return }
         defer { dev.unlockForConfiguration() }
         if on {
             if dev.exposureMode != .custom, dev.isExposureModeSupported(.locked) { dev.exposureMode = .locked }
             if dev.isWhiteBalanceModeSupported(.locked) { dev.whiteBalanceMode = .locked }
-            if dev.isFocusModeSupported(.locked) { dev.focusMode = .locked }
+            if !focusing, dev.isFocusModeSupported(.locked) { dev.focusMode = .locked }
         } else {
             if dev.exposureMode == .locked, dev.isExposureModeSupported(.continuousAutoExposure) { dev.exposureMode = .continuousAutoExposure }
             if dev.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance) { dev.whiteBalanceMode = .continuousAutoWhiteBalance }
@@ -1024,12 +1071,41 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
             let one = try grab()
             return ([one.frame], one.orientation)
         }
+        return try burst(count) { run, now in run.want(count, after: now) }
+    }
+
+    /// The same, each exposed `seconds` at `iso`, the white and the focus held as they are: a direction of a panorama
+    /// whose directions are each exposed on their own. As a bracket's, a frame is one of them only once its own metadata
+    /// shows that exposure (or, where it shows none, once the camera says it is in place).
+    public func burst(_ count: Int, seconds: Double, iso: Float) throws -> (frames: [ShotWriter.Frame], orientation: UInt16) {
+        guard let dev = devices[.main], dev.isExposureModeSupported(.custom) else {
+            hold(true)
+            return try burst(count)
+        }
+        return try burst(count) { run, now in
+            let f = dev.activeFormat
+            let wanted = CMTime(seconds: min(seconds, max(dev.activeVideoMaxFrameDuration.seconds, f.minExposureDuration.seconds)),
+                                preferredTimescale: 1_000_000_000)
+            let duration = min(max(wanted, f.minExposureDuration), f.maxExposureDuration)
+            let iso = min(max(iso, f.minISO), f.maxISO)
+            try dev.lockForConfiguration()
+            defer { dev.unlockForConfiguration() }
+            if dev.isWhiteBalanceModeSupported(.locked) { dev.whiteBalanceMode = .locked }
+            if dev.isFocusModeSupported(.locked) { dev.focusMode = .locked }
+            dev.setExposureModeCustom(duration: duration, iso: iso) { sync in run.inPlace(from: CMTimeGetSeconds(sync)) }
+            run.want(count, after: now, asked: (duration.seconds, Double(iso)), giveUp: now + 0.8)
+        }
+    }
+
+    /// `count` frames of the lens open as `ask`, given the host clock's time, asks the run for them.
+    private func burst(_ count: Int, ask: (SeriesRun, Double) throws -> Void) throws -> (frames: [ShotWriter.Frame], orientation: UInt16) {
+        _ = try ensureLive()
         let now = CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock()))
         let angle = rotation.map { Int($0.videoRotationAngleForHorizonLevelCapture.rounded()) } ?? 90
         let run = SeriesRun { _ in }
         lock.withLock { seriesRun = run }
         defer { lock.withLock { seriesRun = nil } }
-        run.want(count, after: now)
+        try ask(run, now)
         var frames: [ShotWriter.Frame] = []
         for _ in 0..<count {
             guard let got = run.next(seconds: 2) else { break }
@@ -1051,8 +1127,9 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     }
 
     /// Holds the exposure a survey chose (`seconds` at `iso`), the white as it is now, and the focus at
-    /// `lensPosition` (0 nearest to 1 farthest; nil, where it is): every frame of a panorama alike.
-    public func hold(seconds: Double, iso: Float, lensPosition: Float?) {
+    /// `lensPosition` (0 nearest to 1 farthest; nil, where it is): every frame of a panorama alike. `focusing`: the
+    /// autofocus goes on (held later, by `holdFocus`).
+    public func hold(seconds: Double, iso: Float, lensPosition: Float?, focusing: Bool = false) {
         guard let dev = devices[.main], (try? dev.lockForConfiguration()) != nil else { return }
         defer { dev.unlockForConfiguration() }
         let f = dev.activeFormat
@@ -1064,11 +1141,50 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
             dev.exposureMode = .locked
         }
         if dev.isWhiteBalanceModeSupported(.locked) { dev.whiteBalanceMode = .locked }
+        if focusing { return }
         if let lensPosition, dev.isLockingFocusWithCustomLensPositionSupported {
             dev.setFocusModeLocked(lensPosition: min(max(lensPosition, 0), 1))
         } else if dev.isFocusModeSupported(.locked) {
             dev.focusMode = .locked
         }
+    }
+
+    /// Waits until the camera is exposing as `hold(seconds:iso:lensPosition:)` asked, or for `timeout`: an exposure
+    /// set takes a few frames to be the stream's, and a burst begun at once would have frames of the exposure before
+    /// among its first. Then two frames more, those under way when it changed. Blocks: call it off the main thread.
+    public func settle(seconds: Double, timeout: Double = 0.6) {
+        guard let dev = devices[.main] else { return }
+        let f = dev.activeFormat
+        let asked = min(max(seconds, f.minExposureDuration.seconds), min(f.maxExposureDuration.seconds, dev.activeVideoMaxFrameDuration.seconds))
+        let end = Date().addingTimeInterval(timeout)
+        while Date() < end, dev.isAdjustingExposure || abs(dev.exposureDuration.seconds - asked) > 0.02 * asked {
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        Thread.sleep(forTimeInterval: 2 * max(asked, dev.activeVideoMinFrameDuration.seconds))
+    }
+
+    /// The camera chooses its exposure again, by the whole of what it sees, the white and the focus staying as they are:
+    /// between the directions of a panorama each exposed on its own.
+    public func meter() {
+        guard let dev = devices[.main], (try? dev.lockForConfiguration()) != nil else { return }
+        defer { dev.unlockForConfiguration() }
+        guard dev.isExposureModeSupported(.continuousAutoExposure) else { return }
+        // Not where a tap put it for the first photo.
+        if dev.isExposurePointOfInterestSupported { dev.exposurePointOfInterest = CGPoint(x: 0.5, y: 0.5) }
+        dev.exposureMode = .continuousAutoExposure
+    }
+
+    /// The exposure the camera chose for what it sees, once it has settled on it (or after `timeout`): how long its
+    /// frame is, and the light it aims at (seconds × ISO), which in the dark is more than it gives. Blocks: call it off
+    /// the main thread.
+    public func metered(timeout: Double = 0.5) -> (seconds: Double, light: Double)? {
+        guard let dev = devices[.main] else { return nil }
+        let end = Date().addingTimeInterval(timeout)
+        while Date() < end, dev.isAdjustingExposure { Thread.sleep(forTimeInterval: 0.01) }
+        let own = Self.own(dev)
+        let light = own.seconds * Double(own.iso) * pow(2, -Double(own.offset))
+        guard light > 0, light.isFinite else { return nil }
+        return (own.seconds, light)
     }
 
     /// Lets go of a survey's hold: the camera chooses its exposure, white and focus again.
@@ -1103,8 +1219,9 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     /// Takes a shot into `folder`: the first frame of each camera after now, the depth, and `shot.json`. Blocks for
     /// as long as it takes (a frame or two, the depth alone a second more, then the files): call it off the main thread.
     public func take(into folder: URL, date: Date = Date()) throws -> Shot {
-        if triple != nil { return try takeSequence(into: folder, date: date) }
-        if !lensesAfter.isEmpty { return try takeSwapping(into: folder, date: date) }
+        let live = try ensureLive()
+        if triple != nil { return try takeSequence(into: folder, date: date, live: live) }
+        if !lensesAfter.isEmpty { return try takeSwapping(into: folder, date: date, live: live) }
         let now = CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock()))
         let angle = rotation.map { Int($0.videoRotationAngleForHorizonLevelCapture.rounded()) } ?? 90
         let orientation = Self.tiffOrientation(rotation: angle)
@@ -1120,7 +1237,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
             if got != nil { break }
             Thread.sleep(forTimeInterval: 0.02)
         }
-        var shotNotes = notes + setup
+        var shotNotes = notes + setup + live
         if got == nil {
             // Two seconds: what came, and a note of what did not.
             got = lock.withLock { () -> Pending? in
@@ -1134,12 +1251,9 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         var p = got!
         shotNotes += p.failures
         if depthWay == .after {
-            do {
-                p.depth = try depthAlone()
-                shotNotes.append("depth: the LiDAR camera alone, just after the frames")
-            } catch {
-                shotNotes.append("depth: \((error as NSError).localizedDescription)")
-            }
+            let after = depthAloneAndBack()
+            p.depth = after.depth
+            shotNotes += after.notes
         }
         var frames = cameras.compactMap { p.frames[$0] }
         // Where each camera sits against the main one.
@@ -1170,7 +1284,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     /// The lenses one after another in the one session, each one's input swapped in: the telephoto, the main lens,
     /// the ultra wide, all at the exposure and white the main camera had when the shutter was pressed; then the main
     /// camera back on its own, and the depth.
-    private func takeSwapping(into folder: URL, date: Date) throws -> Shot {
+    private func takeSwapping(into folder: URL, date: Date, live: [String]) throws -> Shot {
         guard let main = devices[.main], let out = videoOutputs.first,
               let mainInput = session.inputs.compactMap({ $0 as? AVCaptureDeviceInput }).first(where: { $0.device == main }) else {
             throw err("no main camera in the session")
@@ -1179,7 +1293,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         let now = clock()
         let angle = rotation.map { Int($0.videoRotationAngleForHorizonLevelCapture.rounded()) } ?? 90
         let orientation = Self.tiffOrientation(rotation: angle)
-        var shotNotes = notes + setup
+        var shotNotes = notes + setup + live
         // What the main camera has now. Its gains are 0 until it has found a white: up to half a second for it.
         let seconds = main.exposureDuration.seconds, iso = main.iso
         let most = main.maxWhiteBalanceGain
@@ -1321,13 +1435,13 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
 
     /// Through the triple camera: the telephoto, the main lens, the ultra wide, each the first frame it gives once
     /// the zoom has switched to it; then the depth, the LiDAR camera alone.
-    private func takeSequence(into folder: URL, date: Date) throws -> Shot {
+    private func takeSequence(into folder: URL, date: Date, live: [String]) throws -> Shot {
         guard let t = triple else { throw err("no triple camera") }
         func clock() -> Double { CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock())) }
         let now = clock()
         let angle = rotation.map { Int($0.videoRotationAngleForHorizonLevelCapture.rounded()) } ?? 90
         let orientation = Self.tiffOrientation(rotation: angle)
-        var shotNotes = notes + setup
+        var shotNotes = notes + setup + live
         var frames: [ShotWriter.Frame] = []
         defer {
             lock.withLock { sequenceLens = nil; pending = nil }
@@ -1386,12 +1500,9 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         guard frames.contains(where: { $0.camera.name == CaptureCamera.main.rawValue }) else { throw err("no frame came from the main camera") }
         var depth: ShotWriter.Depth?
         if depthWay == .after {
-            do {
-                depth = try depthAlone()
-                shotNotes.append("depth: the LiDAR camera alone, just after the frames")
-            } catch {
-                shotNotes.append("depth: \((error as NSError).localizedDescription)")
-            }
+            let after = depthAloneAndBack()
+            depth = after.depth
+            shotNotes += after.notes
         }
         placeAgainstMain(&frames)
         let times = frames.map(\.camera.time)
@@ -1430,10 +1541,13 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     public func captureOutput(_ output: AVCaptureOutput, didOutput sb: CMSampleBuffer, from connection: AVCaptureConnection) {
         guard var camera = outputs[ObjectIdentifier(output)] else { return }
         let began = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sb))
+        lock.withLock { frameCount += 1 }
         if began.isFinite {
-            let exposure = (triple ?? devices[camera]).map { CMTimeGetSeconds($0.exposureDuration) } ?? 0
-            lock.withLock { newestFrame = (began, exposure.isFinite ? exposure : 0) }
+            let device = triple ?? devices[camera]
+            let exposure = device.map { CMTimeGetSeconds($0.exposureDuration) } ?? 0, iso = device.map { Double($0.iso) } ?? 0
+            lock.withLock { newestFrame = (began, exposure.isFinite ? exposure : 0, iso) }
         }
+        if let pb = CMSampleBufferGetImageBuffer(sb), let show = lock.withLock({ shownFrame }) { show(pb) }
         if let run = lock.withLock({ stacking }) {
             run.take(sb, camera: self)
             return
@@ -1530,11 +1644,140 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
 
     // MARK: Depth alone
 
-    /// One map from the LiDAR camera alone: the cameras' session stops for it and starts again after.
+    /// The depth just after the frames (`DepthWay.after`), and the cameras brought back after it: the map, or why
+    /// none came, and what the cameras did, for the shot's notes.
+    private func depthAloneAndBack() -> (depth: ShotWriter.Depth?, notes: [String]) {
+        lock.withLock { reviving = true }
+        let format = (session.inputs.first as? AVCaptureDeviceInput).map { CameraFormat($0.device) }
+        let swapped = depthSwappedIn()
+        if swapped.back {
+            lock.withLock { reviving = false }
+            for line in swapped.notes { say("photo: " + line) }
+            return (swapped.depth, swapped.notes)
+        }
+        var said = swapped.notes
+        var depth = swapped.depth
+        session.stopRunning()
+        if depth == nil {
+            do {
+                depth = try depthAlone()
+                said.append("depth: the LiDAR camera alone, just after the frames")
+            } catch {
+                said.append("depth: \((error as NSError).localizedDescription)")
+            }
+        }
+        // The LiDAR's session is gone (released at the end of `depthAlone`) before the cameras' starts again, in the
+        // format they had, their frames 'btp2' again.
+        if depthWay == .after {
+            format?.restore()
+            do { try rawFrames() } catch { said.append("after the depth: \((error as NSError).localizedDescription)") }
+        }
+        said.append("after the depth: " + bringBack(why: "after the depth").note)
+        return (depth, said)
+    }
+
+    /// The LiDAR camera swapped into the running session in the camera's place, as the lenses are (`takeSwapping`),
+    /// for one map, then the camera and its output put back. The session never stops: on the owner's phone
+    /// (2026-12-24) one stopped for the LiDAR camera did not start again in five shots of five, where every lens
+    /// swapped in came back in under half a second. `back`: the camera gives frames again.
+    private func depthSwappedIn() -> (depth: ShotWriter.Depth?, back: Bool, notes: [String]) {
+        guard !(session is AVCaptureMultiCamSession), session.isRunning, let lidar, videoOutputs.count == 1, let video = videoOutputs.first,
+              session.inputs.count == 1, let camera = session.inputs.first as? AVCaptureDeviceInput,
+              let input = try? AVCaptureDeviceInput(device: lidar) else {
+            return (nil, false, ["depth: the LiDAR camera could not be swapped in"])
+        }
+        func clock() -> Double { CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock())) }
+        let began = clock()
+        var notes: [String] = []
+        // The LiDAR camera is the main camera too: the format set for it takes the main camera's own ('btp2') away,
+        // and the main camera came back in one with no 'btp2' (the owner's phone, 2026-12-24).
+        let kept = CameraFormat(camera.device)
+        let out = AVCaptureDepthDataOutput()
+        let catcher = DepthCatcher()
+        if let best = lidar.formats.filter({ Self.largestDepth($0) != nil }).min(by: { Self.area($0) < Self.area($1) }),
+           let format = Self.largestDepth(best), (try? lidar.lockForConfiguration()) != nil {
+            lidar.activeFormat = best
+            lidar.activeDepthDataFormat = format
+            lidar.unlockForConfiguration()
+        }
+        // The camera's own output goes too: the LiDAR camera's format has no 'btp2' for it.
+        session.beginConfiguration()
+        session.removeOutput(video)
+        session.removeInput(camera)
+        var asked = false
+        if session.canAddInput(input) {
+            session.addInput(input)
+            if session.canAddOutput(out) {
+                session.addOutput(out)
+                out.isFilteringEnabled = false
+                out.alwaysDiscardsLateDepthData = true
+                out.setDelegate(catcher, callbackQueue: catcher.queue)
+                asked = true
+            }
+        }
+        session.commitConfiguration()
+        var depth: ShotWriter.Depth?
+        if asked, catcher.done.wait(timeout: .now() + 3) == .success { depth = catcher.queue.sync { catcher.kept } }
+        notes.append(depth != nil ? "depth: the LiDAR camera swapped into the session, just after the frames"
+                     : asked ? "depth: no map came from the LiDAR camera swapped in" : "depth: the session refuses the LiDAR camera")
+
+        out.setDelegate(nil, callbackQueue: nil)
+        session.beginConfiguration()
+        if session.outputs.contains(out) { session.removeOutput(out) }
+        if session.inputs.contains(input) { session.removeInput(input) }
+        let fits = session.canAddInput(camera)
+        if fits { session.addInput(camera) }
+        let writes = session.canAddOutput(video)
+        if writes { session.addOutput(video) }
+        kept.restore()
+        session.commitConfiguration()
+        guard fits, writes else { return (depth, false, notes + ["after the depth: the session refuses its camera back"]) }
+        if let conn = video.connection(with: .video) {
+            if conn.isVideoStabilizationSupported { conn.preferredVideoStabilizationMode = .off }
+            if conn.isCameraIntrinsicMatrixDeliverySupported { conn.isCameraIntrinsicMatrixDeliveryEnabled = true }
+        }
+        if (video.videoSettings?[kCVPixelBufferPixelFormatTypeKey as String] as? OSType) != Self.btp2 {
+            guard video.availableVideoPixelFormatTypes.contains(Self.btp2) else {
+                return (depth, false, notes + ["after the depth: 'btp2' not offered"])
+            }
+            video.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: Self.btp2]
+        }
+        let before = lock.withLock { frameCount }
+        let put = clock()
+        while clock() - put < 1.5 {
+            if lock.withLock({ frameCount }) > before {
+                notes.append(String(format: "after the depth: the camera swapped back, frames again %.0f ms after it left", (clock() - began) * 1000))
+                return (depth, true, notes)
+            }
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        return (depth, false, notes + ["after the depth: swapped back, but no frame in 1.5 s"])
+    }
+
+    /// A camera's format and frame times, to be given back to it.
+    private struct CameraFormat {
+        let device: AVCaptureDevice
+        let format: AVCaptureDevice.Format
+        let shortest: CMTime
+        let longest: CMTime
+
+        init(_ d: AVCaptureDevice) {
+            (device, format, shortest, longest) = (d, d.activeFormat, d.activeVideoMinFrameDuration, d.activeVideoMaxFrameDuration)
+        }
+
+        func restore() {
+            guard (try? device.lockForConfiguration()) != nil else { return }
+            defer { device.unlockForConfiguration() }
+            device.activeFormat = format
+            device.activeVideoMinFrameDuration = shortest
+            device.activeVideoMaxFrameDuration = longest
+        }
+    }
+
+    /// One map from the LiDAR camera alone, the cameras' session stopped. Its session is let go of, its camera
+    /// taken out, before this returns.
     private func depthAlone() throws -> ShotWriter.Depth {
         guard let lidar else { throw err("no LiDAR camera") }
-        session.stopRunning()
-        defer { session.startRunning() }
         let alone = AVCaptureSession()
         let out = AVCaptureDepthDataOutput()
         let catcher = DepthCatcher()
@@ -1562,12 +1805,103 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         defer {
             alone.stopRunning()
             out.setDelegate(nil, callbackQueue: nil)
+            // The LiDAR camera (and the main camera inside it) let go of before the cameras' session starts again.
+            alone.beginConfiguration()
+            alone.removeOutput(out)
+            alone.removeInput(input)
+            alone.commitConfiguration()
         }
         // The scanner's first maps are thin: the fourth is kept.
         guard catcher.done.wait(timeout: .now() + 3) == .success, let d = catcher.queue.sync(execute: { catcher.kept }) else {
             throw err("no map came from the LiDAR camera alone")
         }
         return d
+    }
+
+    // MARK: The cameras back
+
+    /// Starts the cameras' session and waits for a frame; once more if none came (Still's SessionRestart). Says what
+    /// happened in the log, keeps it for the next shot's notes, and tells `onLost`. Blocks up to about 3.5 s.
+    @discardableResult
+    private func bringBack(why: String) -> SessionRestart.Outcome {
+        lock.withLock { reviving = true }
+        let s = session
+        let hooks = SessionRestart.Hooks(
+            // Never started again once the camera is closed (photo mode left mid-shot).
+            start: { if self.lock.withLock({ self.running }) { s.startRunning() } }, stop: { s.stopRunning() },
+            isRunning: { s.isRunning },
+            frames: { self.lock.withLock { self.frameCount } },
+            clock: { CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock())) },
+            sleep: { Thread.sleep(forTimeInterval: $0) })
+        let out = SessionRestart.run(hooks, wait: 1.5, pause: 0.3, tries: 2)
+        let reason = out.back ? nil
+            : "The camera did not come back \(why). Tap Start the camera again, or leave photo mode and come back to it."
+        let (open, wasLost) = lock.withLock { () -> (Bool, Bool) in
+            reviving = false
+            let was = lostReason != nil
+            lostReason = running ? reason : nil
+            return (running, was)
+        }
+        say("photo: \(why): " + out.note)
+        if open, reason != nil || wasLost { onLost?(reason) }
+        return out
+    }
+
+    /// Before a shot: a session that stopped giving frames (stopped, interrupted, an error) brought back first; if
+    /// it cannot be, a plain error rather than a shutter that waits for nothing. Returns what to note in the shot.
+    private func ensureLive() throws -> [String] {
+        let now = CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock()))
+        // A frame may be as long as the format allows (a hand's exposure): stalled only well past that.
+        let stale = max(1.0, 3 * longestFrame)
+        var said = lock.withLock { () -> [String] in
+            defer { events = [] }
+            return events
+        }
+        let (newest, wasLost) = lock.withLock { (newestFrame?.time, lostReason != nil) }
+        guard wasLost || !session.isRunning || SessionRestart.stalled(newest: newest, now: now, stale: stale) else { return said }
+        let out = bringBack(why: "before the shot")
+        said.append("before the shot: " + out.note)
+        guard out.back else { throw err(lost ?? "the camera did not come back: " + out.note) }
+        return said
+    }
+
+    /// Watches the cameras' session: after an error, or an interruption's end, while the camera is open and no one is
+    /// bringing it back, it is brought back; what happened goes in the log and the next shot's notes.
+    private func watchSession() {
+        let center = NotificationCenter.default
+        var added: [NSObjectProtocol] = []
+        let names: [Notification.Name] = [AVCaptureSession.runtimeErrorNotification, AVCaptureSession.wasInterruptedNotification,
+                                          AVCaptureSession.interruptionEndedNotification]
+        for name in names {
+            added.append(center.addObserver(forName: name, object: nil, queue: nil) { [weak self] note in
+                guard let self, let s = note.object as? AVCaptureSession, s === self.session else { return }
+                var line: String
+                switch note.name {
+                case AVCaptureSession.runtimeErrorNotification:
+                    let e = note.userInfo?[AVCaptureSessionErrorKey] as? NSError
+                    line = "the session stopped on an error: " + (e?.localizedDescription ?? "no reason given")
+                        + (e.map { " (\($0.code))" } ?? "")
+                case AVCaptureSession.wasInterruptedNotification:
+                    let r = (note.userInfo?[AVCaptureSessionInterruptionReasonKey] as? NSNumber)?.intValue
+                    line = "the session was interrupted" + (r.map { " (reason \($0))" } ?? "")
+                default:
+                    line = "the session's interruption ended"
+                }
+                let (open, busy) = self.lock.withLock { () -> (Bool, Bool) in
+                    self.events.append(line)
+                    return (self.running, self.reviving)
+                }
+                self.say("photo: " + line + (busy ? ", while it was being brought back" : ""))
+                // An interruption is iOS's to end (a call, another app on the camera): only the error and the end.
+                guard open, !busy, note.name != AVCaptureSession.wasInterruptedNotification else { return }
+                self.revival.async { [weak self] in
+                    guard let self, self.lock.withLock({ self.running && !self.reviving }) else { return }
+                    let out = self.bringBack(why: note.name == AVCaptureSession.runtimeErrorNotification ? "after an error" : "after an interruption")
+                    self.lock.withLock { self.events.append("brought back: " + out.note) }
+                }
+            })
+        }
+        lock.withLock { observers = added }
     }
 
     private final class DepthCatcher: NSObject, AVCaptureDepthDataOutputDelegate, @unchecked Sendable {

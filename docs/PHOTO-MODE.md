@@ -97,6 +97,32 @@ The depth, the first way the phone allows:
 
 The notes in `shot.json` say what was asked, what ran and why.
 
+### The cameras back after the depth
+
+The owner, 2026-12-23 (iPhone 17 Pro, three cameras and Depth): "the preview completely stopped moving every time I
+tried a depth photo […] pressing the shutter again does not seem to work". The depth was saved; the cameras' session,
+started again after the LiDAR's with nothing to check it, had not come back. Now (`Still/SessionRestart.swift`, tested
+on a stand-in camera; `StillCamera.depthAloneAndBack`):
+
+- First (2026-12-24, `StillCamera.depthSwappedIn`), the session is not stopped at all: the LiDAR camera is swapped into
+  it in the camera's place, as the lenses are one after another, and swapped back after its fourth map. With the stop
+  and start below, five shots of five on the owner's phone said "the cameras did not come back: start 1: not running in
+  1.5 s; start 2: not running in 1.5 s", while each lens swapped in was there in under half a second. The notes say
+  `after the depth: the camera swapped back, frames again … ms after it left`. Not yet seen on a phone. What follows is
+  for when the swap is refused or gives no frame.
+- The LiDAR's session is stopped and its camera taken out of it before the cameras' session starts again.
+- The cameras' session is started and must run and hand over a frame within 1.5 s; if not, it is stopped, left 0.3 s,
+  and started once more. The shot's notes say how it went: `after the depth: the cameras back in 240 ms`, or
+  `start 1: running, but no frame in 1.5 s; then back in 2100 ms, at start 2`, or `the cameras did not come back: …`.
+  The app's log has the same line (`photo: after the depth: …`).
+- The session is watched (`AVCaptureSessionRuntimeError`, interruptions): after an error or an interruption's end
+  it is brought back the same way; what happened goes in the log and the next shot's notes.
+- Before every shutter (photo, three cameras, bracket, burst, long exposure, a panorama's direction) a session that
+  has given no frame for a second (or three frames' time) is brought back first, noted `before the shot: …`.
+- When it cannot be, the screen says so under the picture ("The camera did not come back after the depth. Tap Start
+  the camera again, or leave photo mode and come back to it.") with **Start the camera again** (`photo.restart`),
+  which opens the camera afresh. The shot already taken is kept.
+
 ### On the iPhone 17 Pro (2026-12-13, `App/TonaliteCrawl/PhotoOnPhone.swift`)
 
 The UI test shoots three times on the phone (main and depth; three cameras and depth; three cameras alone) and prints
@@ -126,6 +152,25 @@ The simulator has no camera: its shutter writes a made-up chart (`Still/TestChar
 ramp, mosaicked as the phone's sensor is, the ultra wide's twice as wide and the telephoto's three times closer, a depth
 slope), so that dev/crawl takes a shot and opens it in the editor. Its bracket and its burst are the chart's too
 (`TestChart.series`, below).
+
+## The picture in colour
+
+`Capture/StillMonitor.swift` (the owner, 2026-12-24: "I would like the photo camera to show the colours too rather than
+the flat image"). In 'btp2' the camera's own preview is flat and grey; each frame is drawn as the video camera's screen
+draws it (`SensorMonitor`, in the look last chosen there) on a layer over that preview, which stays under it, shows until
+the first of ours has been on the screen, and says where a point of the frame is. What the phone taught, the same day:
+
+- The layer is made on the main thread. Made on another it was drawn thirty times in two seconds and shown never: black
+  over a working camera.
+- The telephoto's and the ultra wide's frames start with red, the main camera's with blue (`Btp2Frame.readAsBGGR`).
+- `-photo.colour NO` leaves the camera's own preview alone.
+
+## The library
+
+`App/Tonalite/ShotLibrary.swift`, on the Photos page under Recent: everything in the Shots folder, newest first, each with
+what it is and whether it waits to be merged. A bracket or a burst merges by itself behind the camera (`MergeQueue.swift`),
+one at a time; while the camera takes something the merge stops at its next step (`MergeGate`), and goes on a second after.
+A panorama is sent from its tile (`PanoramaSender.swift`); one the server has made a picture of has a mark until it is opened.
 
 ## Exposure by hand
 
@@ -169,8 +214,8 @@ The exposure row has a third chip, at its far end, which says what the shutter t
 its two values is lit. It opens them as Shutter and ISO open theirs: **HDR** and **Burst**, with a line saying what
 each is. The lit one tapped again is a single photo as before. Lit, the chip reads HDR or Burst.
 
-- A series is the main camera's alone: while one is lit, Three cameras and Depth are away, as they are with a
-  panorama, and come back as they were. The camera is opened again for it, the main one by itself and without
+- A series is the main camera's alone: while one is lit, Three cameras and Depth are there, unlit, and either one
+  tapped is a single photo again with it (they were away until 2026-12-24, and the owner could not find them). The camera is opened again for it, the main one by itself and without
   depth, so that its frames are the full size and rate whichever way this phone gives depth; lighting HDR or Burst
   with Depth lit (as it is at first) therefore costs the picture a moment, and so does putting it out.
 - Not with a panorama: the chip is away then, and back as it was after.
@@ -183,7 +228,7 @@ each is. The lit one tapped again is a single photo as before. Lit, the chip rea
 
 While the frames are taken the picture says how many so far ("2 of 3 frames"), then how many are written ("8 of 8
 frames, 3 saved"). The merge starts by itself, its words under the picture as a panorama's ("Reading the photos",
-"Aligning", "Merging", "Removing ghosts", "Writing"), and the shutter waits for it. The thumbnail then opens the
+"Aligning", "Merging", "Writing"), and the shutter waits for it. The thumbnail then opens the
 merge. Should the merge fail, the frames stay, with **Merge the bracket** (or **the burst**) to try again.
 
 ### The shot
@@ -215,7 +260,11 @@ A folder `Shots/bracket-<yyyyMMdd-HHmmss>/` or `Shots/burst-…/`:
   (how many is not measured yet), and the bracket is held by hand.
 - The first frame is the camera's own exposure (or the hand's), taken at the press with nothing to wait for, as a
   photo is: the moment chosen. It is what the others are exposed from (its own metadata's time and ISO), the merge's
-  reference (the median exposure), and what the shot is until it is merged.
+  reference (the median exposure), and what the shot is until it is merged. What moved in the others is left out.
+- **Two stops by shutter and ISO are not two on the sensor** (the owner's first two brackets, 2026-12-24): the camera
+  gives each frame a gain of its own, stated only as the DNG's BaselineExposure. The frame under held highlights
+  0.63 and 1.45 stops brighter than the first did, not 2; the one over got 2.58 stops more light. The merge counts it (docs/MERGES.md); asking for
+  what the sensor gets is not built.
 - **Under: the ISO lowered first, then the shutter shortened.** A lower ISO lets the same light in and clips two
   stops later, so the highlights are held with nothing lost in the shadows; a shorter shutter holds them by letting
   less in. In daylight, already at the lowest ISO, it is the shutter.
@@ -253,10 +302,10 @@ On the Mac (an Intel MacBook Pro, a debug build), on made-up frames:
 
 | | |
 |---|---|
-| A burst's noise, plain Swift (`BurstTests`) | 0.348 of one frame's on a tripod, 0.256 held by hand (1/√8 is 0.354; a frame resampled onto the reference averages its own noise a little) |
+| A burst's noise, plain Swift (`BurstTests`) | 0.352 of one frame's on a tripod, 0.264 held by hand (1/√8 is 0.354; a frame resampled onto the reference averages its own noise a little) |
 | A burst of eight RAWs through the editor's decode (`aBurstOfRAWsMergesBesideThemWithItsGrainDown`) | 0.30 of one frame's grain; as bright within 0.13 %; a thing that crossed one frame left out (0.997 of the scene there) |
 | The main camera's burst, 8 × 4224 × 3024 (`aSeriesOfTheChartAtACamerasSize`) | Merged whole, 4224 × 3024, in 18 s; the process held 504 MB at most |
-| The main camera's bracket, 3 × 4224 × 3024 | Merged whole in 36 s: the first pass 31 s, the second, over the same frames, 2 s. The difference is the three frames' noise being measured, slow in a debug build (docs/MERGES.md, "Limits"). 467 MB at most |
+| The main camera's bracket, 3 × 4224 × 3024 | Merged whole in 36 s, in the two passes of before 2026-12-24: the first 31 s, the second, over the same frames, 2 s. The difference is the three frames' noise being measured, slow in a debug build (docs/MERGES.md, "Limits"). 467 MB at most |
 | A frame written (`ShotWriter.Series.add`) | 0.3 s; 6 to 9 s before the sensels' bytes were written in place (the Mac busy with a build each time) |
 
 The memory is the merge's own 36 bytes for each pixel of the result (460 MB for 12.8 million), whatever the number
@@ -300,8 +349,9 @@ shows of it is for the phone.
 off), the shutter, the last shot (tapped, its main DNG opens in the editor, or its merge) and Video. A tap on the
 picture focuses and exposes there. A shot of three cameras, or a panorama, has **Merge** under the picture: one linear
 DNG of them all, beside them (docs/PANORAMA.md). Panorama lit, the lenses in the top row, Options (Hold, Auto and Keep
-frames, two taps deep), the survey, the sphere's points over the picture and the map: docs/PANORAMA.md, "Taking one". The
-merge runs in a continued processing task, as a develop does, and goes on off the screen.
+frames, and the exposure by hand, two taps deep), the survey, the picture wall to wall with the sphere's points and
+the frames taken floating in it: docs/PANORAMA.md, "Taking one". The merge runs in a continued processing task, as a
+develop does, and goes on off the screen.
 The top row is one row in every state (the owner, 2026-12-23: "aim for one row only", for a larger picture): close,
 then Panorama, Three cameras and Depth (or, Panorama lit, the three lenses, Panorama and Options), each a symbol over
 its word in small type, in a chip of the other chips' height, as Final Cut Camera's compact controls are. Where that

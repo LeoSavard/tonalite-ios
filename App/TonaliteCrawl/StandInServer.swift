@@ -769,12 +769,14 @@ final class StandInServer: @unchecked Sendable {
     /// What the server holds of the phone's photos, by key, and each one's size.
     var heldSizes: [String: Int] { lock.withLock { held.mapValues(\.count) } }
 
-    // MARK: Panoramas (the server's S-41 and S-45; Server's Panoramas.swift, ServerPanoramas.swift)
+    // MARK: Panoramas (the server's S-41, S-45 and S-59; Server's Panoramas.swift, ServerPanoramas.swift)
 
     /// Takes a panorama's package and merges it: `panoramas` in the capabilities, `push/plan` and `push/uploads`, and
     /// `library/panoramas` (the rules of tonality-editor's crates/api/src/push.rs and panoramas.rs, as the engine's own
     /// stand-in keeps them: Tests/ServerTests/PanoramasTests.swift). Off, the stand-in is a server older than that.
     var panoramas = false
+    /// It takes the phone's own merge in place of the frames (its S-59). Off, it waits for every file a record names.
+    var finishedPanoramas = true
     /// How long a merge asked for from now on takes here, in seconds: its first quarter waiting its turn, the rest
     /// merging. A test that stops a merge makes it long first.
     var mergeSeconds = 4.0
@@ -807,6 +809,19 @@ final class StandInServer: @unchecked Sendable {
     /// two frames, the first with its burst's three, and the motion).
     static let panoramaRecord: Data = (try? Data(contentsOf: contract.appendingPathComponent("phone/panorama.json"))) ?? Data()
 
+    /// What a merge decided, as this phone writes it (`merge.json`): the first of the merges its own tests keep
+    /// (`contract/phone/panorama-merge.json`), as though drawn at `share` of its frames' own size.
+    static func decided(at share: Double) throws -> Data {
+        let kept = try Data(contentsOf: contract.appendingPathComponent("phone/panorama-merge.json"))
+        guard let all = try JSONSerialization.jsonObject(with: kept) as? [String: Any],
+              let method = all["method"] as? String, let one = (all["cases"] as? [[String: Any]])?.first,
+              var solution = one["solution"] as? [String: Any], let frame = (solution["frames"] as? [[String: Any]])?.first,
+              let focal = (frame["focal"] as? NSNumber)?.doubleValue else { throw CocoaError(.fileReadCorruptFile) }
+        solution["planFocal"] = focal * share
+        let decided: [String: Any] = ["version": 1, "method": method, "notes": [String](), "solution": solution]
+        return try JSONSerialization.data(withJSONObject: decided)
+    }
+
     /// The files a record names beside itself: its motion, its frames and their bursts' kept frames
     /// (Still's `Panorama.files`).
     static func named(by record: Data) -> [String] {
@@ -820,6 +835,11 @@ final class StandInServer: @unchecked Sendable {
             }
         }
         return names
+    }
+
+    /// The files a merge needs of those: a burst's kept frames aside (Still's `Panorama.needed`, but for the record).
+    static func needed(by record: Data) -> [String] {
+        named(by: record).filter { $0.range(of: #"-b[0-9]+\.dng$"#, options: .regularExpression) == nil }
     }
 
     /// A file being sent: where it goes, and what has arrived of it.
@@ -850,6 +870,8 @@ final class StandInServer: @unchecked Sendable {
 
     // The panoramas' state, under `lock`.
     private var plans: [String: [[String: Any]]] = [:]
+    /// The names the last plan listed for a package: its picture or its bursts' kept frames are waited for only then.
+    private var announced: [String: Set<String>] = [:]
     private var uploads: [String: Upload] = [:]
     private var packages: [String: Package] = [:]
     private var arrived: [String] = []
@@ -858,7 +880,7 @@ final class StandInServer: @unchecked Sendable {
     /// `panoramas` in the capabilities (`contract/server/capabilities-panoramas.json`).
     private var panoramaOffer: Any {
         guard panoramas else { return NSNull() }
-        let offer: [String: Any] = ["receive": true, "merge": true, "ways": Self.panoramaWays]
+        let offer: [String: Any] = ["receive": true, "finished": finishedPanoramas, "merge": true, "ways": Self.panoramaWays]
         return offer
     }
 
@@ -955,6 +977,9 @@ final class StandInServer: @unchecked Sendable {
         }
         let id = "plan-" + Self.hex(12)
         plans[id] = files
+        for (package, listed) in Dictionary(grouping: files, by: { $0["package"] as? String ?? "" }) {
+            announced[package] = Set(listed.compactMap { $0["name"] as? String })
+        }
         let counts: [String: Int] = [
             "panoramas": Set(files.compactMap { $0["package"] as? String }).count,
             "here": files.count { $0["state"] as? String == "here" },
@@ -1011,13 +1036,14 @@ final class StandInServer: @unchecked Sendable {
             return json(200, standing(upload))
         }
         uploads[id] = nil
-        // Filed. Once every file its record names is here the package is whole, and merged the first way where it
-        // was sent to be merged on arrival.
+        // Filed. Once every file it waits for is here the package is whole, and merged the first way where it was
+        // sent to be merged on arrival; a picture the phone made is that merge as it is, filed at once.
         var p = packages[package] ?? Package(merge: upload.merge, day: upload.day.isEmpty ? "2026-12-20" : upload.day, owner: device)
         p.files[name] = upload.data
         arrived.append(name)
-        if p.asked["phone"] == nil, p.merge == "arrival", Self.missing(p).isEmpty {
-            p.asked["phone"] = Asked(at: Date(), seconds: mergeSeconds)
+        if p.asked["phone"] == nil, p.merge == "arrival", missing(p, of: package).isEmpty {
+            p.asked["phone"] = p.files[Self.mergeFile(package, "phone")] == nil ? Asked(at: Date(), seconds: mergeSeconds)
+                : Asked(at: .distantPast, seconds: 1)
         }
         packages[package] = p
         var answer = standing(upload)
@@ -1027,11 +1053,23 @@ final class StandInServer: @unchecked Sendable {
         return json(200, answer)
     }
 
-    /// The files a package still waits for: its record, then whatever its record names that isn't here. What the
-    /// phone's merge decided (`merge.json`) is not one of them.
-    private static func missing(_ p: Package) -> [String] {
-        guard let record = p.files[recordName] else { return [recordName] }
-        return named(by: record).filter { p.files[$0] == nil }
+    /// The files a package still waits for: its record; then the picture the phone made of it, where the last plan
+    /// listed it, and nothing else; else whatever its record names that a merge needs, a burst's kept frames only
+    /// where that plan listed them. What the phone's merge decided (`merge.json`) is not one of them.
+    private func missing(_ p: Package, of id: String) -> [String] {
+        guard let record = p.files[Self.recordName] else { return [Self.recordName] }
+        guard finishedPanoramas else { return Self.named(by: record).filter { p.files[$0] == nil } }
+        let picture = Self.mergeFile(id, "phone"), coming = announced[id] ?? []
+        if p.files[picture] != nil { return [] }
+        if coming.contains(picture) { return [picture] }
+        let needed = Set(Self.needed(by: record))
+        return Self.named(by: record).filter { p.files[$0] == nil && (needed.contains($0) || coming.contains($0)) }
+    }
+
+    /// Of a package sent finished, the files a merge here would need that the phone still has.
+    private static func unsent(_ p: Package) -> [String] {
+        guard let record = p.files[recordName] else { return [] }
+        return needed(by: record).filter { p.files[$0] == nil }
     }
 
     /// What a way would be, as the server says it of one on offer: the size where it is known before the merge, how
@@ -1106,14 +1144,15 @@ final class StandInServer: @unchecked Sendable {
     /// memory free.
     private func packageView(_ id: String, offers: Bool, now: Date) -> [String: Any] {
         guard let p = packages[id] else { return [:] }
-        let missing = Self.missing(p)
+        let missing = self.missing(p, of: id)
+        let unsent = missing.isEmpty ? Self.unsent(p) : []
         var ways: [[String: Any]] = []
         if missing.isEmpty {
             let firstFiled = p.asked["phone"].map { wayView($0, "phone", of: id, p, now: now)["state"] as? String == "merged" } ?? false
             for way in Self.panoramaWays {
                 if let asked = p.asked[way] {
                     ways.append(wayView(asked, way, of: id, p, now: now))
-                } else if offers, way == "phone" || firstFiled, var offer = Self.offer(way, of: p) {
+                } else if offers, way == "phone" || (firstFiled && unsent.isEmpty), var offer = Self.offer(way, of: p) {
                     offer["way"] = way
                     offer["state"] = "offered"
                     ways.append(offer)
@@ -1134,9 +1173,11 @@ final class StandInServer: @unchecked Sendable {
         }
         if state == "merged" {
             let size = Self.made("phone")
-            let made: [String: Any] = ["width": size.width, "height": size.height, "method": "Tonalité stitch 3"]
+            let made: [String: Any] = ["width": size.width, "height": size.height, "method": "Tonalité stitch 5"]
             out["made"] = made
         }
+        if p.files[Self.mergeFile(id, "phone")] != nil { out["finished"] = true }
+        if !unsent.isEmpty { out["unsent"] = unsent }
         if offers { out["memoryFree"] = Self.memoryFree }
         return out
     }
@@ -1149,7 +1190,7 @@ final class StandInServer: @unchecked Sendable {
             return text(422, "The way to merge it is one of \(Self.panoramaWays.joined(separator: ", ")).")
         }
         let now = Date()
-        let missing = Self.missing(p)
+        let missing = self.missing(p, of: id)
         guard missing.isEmpty else {
             return text(409, "It isn't all here yet: \(missing.count) of its files are still to come.")
         }
@@ -1167,6 +1208,9 @@ final class StandInServer: @unchecked Sendable {
             let standing = state(way)
             if standing == "queued" || standing == "merging" { return text(409, "It is being merged that way already.") }
             if standing == "merged" { return text(409, "It is merged that way already.") }
+            guard Self.unsent(p).isEmpty else {
+                return text(409, "The phone sent the picture it made, not its frames: send them from the phone first.")
+            }
             guard Self.offer(way, of: p) != nil else {
                 return text(409, "There is no larger picture to make of it: the phone decided nothing of it.")
             }

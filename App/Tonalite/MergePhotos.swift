@@ -75,6 +75,8 @@ final class MergePhotosModel {
     var smoothTones = true
     /// Each place from one photo, the seams cut where the photos agree (Stitch's Seams): no ghosts of what moved.
     var cutSeams = true
+    /// What a panorama is drawn on; nil, what its view takes by itself.
+    var projection: Projection?
     /// Where the chosen photos are copied while they are merged: gone when the sheet closes.
     private let work = FileManager.default.temporaryDirectory.appendingPathComponent("merge-\(UUID().uuidString)", isDirectory: true)
 
@@ -139,8 +141,9 @@ final class MergePhotosModel {
         sources = await Task.detached(priority: .userInitiated) { PhotoMerge.ordered(all) }.value
     }
 
-    /// Merges the photos into Shots/<kind>-…/merged_<first>-<last>.dng (`Shot.mergedName`); `done` gets the DNG.
-    func merge(done: @escaping (URL) -> Void) {
+    /// Merges the photos into Shots/<kind>-…/merged_<first>-<last>.dng (`Shot.mergedName`); `done` gets the DNG,
+    /// and the names of the photos that share nothing with the others and are not in it.
+    func merge(done: @escaping (URL, [String]) -> Void) {
         guard sources.count >= 2, merging == nil else { return }
         merging = "Reading the photos"
         share = 0
@@ -149,7 +152,7 @@ final class MergePhotosModel {
         let folder = PhotoModel.newFolder(Date(), kind: kind.folder)
         let sources = sources
         let url = folder.appendingPathComponent(Shot.mergedName(of: sources.map(\.name)))
-        let (ignoreRotation, smoothTones, cutSeams) = (self.ignoreRotation, self.smoothTones, self.cutSeams)
+        let (projection, ignoreRotation, smoothTones, cutSeams) = (self.projection, self.ignoreRotation, self.smoothTones, self.cutSeams)
         let progress = Self.progress(self)
         Task {
             do {
@@ -157,7 +160,7 @@ final class MergePhotosModel {
                 let out = try await Task.detached(priority: .userInitiated) {
                     switch kind {
                     case .panorama:
-                        try PhotoMerge.merge(sources, to: url, ignoreRotation: ignoreRotation, smoothTones: smoothTones,
+                        try PhotoMerge.merge(sources, to: url, projection: projection, ignoreRotation: ignoreRotation, smoothTones: smoothTones,
                                              cutSeams: cutSeams, progress: progress)
                     case .hdr: try PhotoMerge.hdr(sources, to: url, progress: progress)
                     case .focusStack: try PhotoMerge.focusStack(sources, to: url, progress: progress)
@@ -166,7 +169,7 @@ final class MergePhotosModel {
                 Takes.shared.say("\(kind.title) of photos: \(folder.lastPathComponent)/\(out.url.lastPathComponent); "
                                  + out.notes.joined(separator: "; "))
                 merging = nil
-                done(out.url)
+                done(out.url, out.leftOut)
             } catch {
                 try? FileManager.default.removeItem(at: folder)
                 problem = "The merge failed: " + (error as NSError).localizedDescription
@@ -195,6 +198,8 @@ struct MergePhotosView: View {
     @Environment(\.dismiss) private var dismiss
     /// The merge on its own low-energy screen with the screen kept on (WorkingScreen.swift; the owner, 2026-12-19).
     @State private var working = false
+    /// A panorama merged without some of its photos: said before it opens.
+    @State private var partial: (url: URL, leftOut: [String])?
 
     var body: some View {
         NavigationStack {
@@ -246,10 +251,11 @@ struct MergePhotosView: View {
                     } else {
                         Button("Merge") {
                             working = true
-                            model.merge { url in
+                            model.merge { url, leftOut in
                                 working = false
                                 // The cover gone first, then the sheet, then the editor.
                                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                                    guard leftOut.isEmpty else { return partial = (url, leftOut) }
                                     dismiss()
                                     open(url)
                                 }
@@ -282,6 +288,16 @@ struct MergePhotosView: View {
                         .accessibilityIdentifier("working.back")
                 }
             }
+            .alert(partial?.leftOut.count == 1 ? "1 photo left out" : "\(partial?.leftOut.count ?? 0) photos left out",
+                   isPresented: Binding(get: { partial != nil }, set: { if !$0 { partial = nil } }), presenting: partial) { merged in
+                Button("Open the panorama") {
+                    dismiss()
+                    open(merged.url)
+                }
+                .accessibilityIdentifier("merge.open")
+            } message: { merged in
+                Text("Nothing in \(Self.named(merged.leftOut)) was found in the other photos, so the panorama was made without \(merged.leftOut.count == 1 ? "it" : "them").")
+            }
             .photosPicker(isPresented: $choosing, selection: $picked, matching: .images, photoLibrary: .shared())
             .onChange(of: picked) { _, items in
                 guard !items.isEmpty else { return }
@@ -296,9 +312,19 @@ struct MergePhotosView: View {
         .onDisappear { model.discard() }
     }
 
+    /// The photos by name, the first three of many.
+    private static func named(_ photos: [String]) -> String {
+        (photos.count > 4 ? photos.prefix(3) + ["\(photos.count - 3) others"] : photos).formatted()
+    }
+
     /// A panorama's own choices.
     private var panoramaOptions: some View {
         Section {
+            Picker("Projection", selection: $model.projection) {
+                Text("Automatic").tag(Projection?.none)
+                ForEach(Projection.allCases, id: \.self) { Text($0.title).tag(Projection?.some($0)) }
+            }
+            .accessibilityIdentifier("merge.projection")
             Toggle("Ignore each photo's rotation", isOn: $model.ignoreRotation)
                 .accessibilityIdentifier("merge.ignoreRotation")
             Toggle("Smooth tones", isOn: $model.smoothTones)
@@ -306,7 +332,7 @@ struct MergePhotosView: View {
             Toggle("Cut around moving things", isOn: $model.cutSeams)
                 .accessibilityIdentifier("merge.cutSeams")
         } footer: {
-            Text("Ignore rotation when the phone pointed up or down: it can't tell which way it is held there, and may say it turned between photos when it didn't. Smooth tones evens out the light where the photos meet, past what one brightness for each can. Cut around moving things takes each place from one photo, the seams where the photos agree, so that branches or people that moved don't show twice.")
+            Text("A flat picture keeps straight lines straight and cuts off what is far to the sides; a cylinder or a sphere holds more and bows the lines. Automatic is flat unless that would cut off a third or more. Ignore rotation when the phone pointed up or down: it can't tell which way it is held there, and may say it turned between photos when it didn't. Smooth tones evens out the light where the photos meet, past what one brightness for each can. Cut around moving things takes each place from one photo, the seams where the photos agree, so that branches or people that moved don't show twice.")
         }
         .disabled(model.merging != nil)
     }

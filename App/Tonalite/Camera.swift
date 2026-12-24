@@ -117,7 +117,7 @@ struct CameraCover: View {
             #if targetEnvironment(simulator)
             StandInCamera()
             #else
-            CameraView(lab: Takes.shared, settingsSheet: { AnyView(CameraSettingsView(inCamera: true)) })
+            CameraView(lab: Takes.shared, controlsOnLeft: AppSettings.shared.hand == .left, settingsSheet: { AnyView(CameraSettingsView(inCamera: true)) })
                 .environmentObject(CameraSettings.store)
             #endif
         case .photo:

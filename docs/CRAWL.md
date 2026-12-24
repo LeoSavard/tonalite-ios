@@ -64,7 +64,7 @@ audit.
 | `ScreensCrawl` | The screens, sheets and menus the walk and the tests above don't reach, on a library of its own: the import menu's sources, the waiting area, the timeline's settings and History, an export and the exports list, the Videos page's names and menus, Settings' Library with a drive, the camera's settings, Photos' Recent, a clip's page. `TONALITE_CRAWL_ONLY=ScreensCrawl`. |
 | `Regress` | The bugs found on the screens, each as the fewest steps that show it; each fails on the app before its fix. `TONALITE_CRAWL_ONLY=Regress`. |
 | `Pairing` | With `--server`: a code from the server, the `tonalite://pair` link opened, confirmed; Settings → Your server ready; unpaired, and gone from the server's list. |
-| `ServerPanoramasCrawl` | Panoramas on your server (docs/PANORAMA.md, "The same merge on the server"), against the stand-in server with its `panoramas` on, the app on a library of its own and paired by its link. A package in the library's Shots is listed, sent in pieces with its record last, merged there as it arrives and opened in the editor; and of a package the server already holds, each way is asked for: the server's own merge given up and asked for again, the one the stand-in hasn't the memory for failing in the server's words with Try again, the larger made and opened. `TONALITE_CRAWL_ONLY=ServerPanoramasCrawl`, no photo needed. Written on Linux; run on the Mac the same day (2026-12-23, the iPhone 17 Pro simulator): both pass, in about a minute each. |
+| `ServerPanoramasCrawl` | Panoramas on your server (docs/PANORAMA.md, "The same merge on the server"), against the stand-in server with its `panoramas` on, the app on a library of its own and paired by its link. A package in the library's Shots is listed, sent in pieces with its record last, merged there as it arrives and opened in the editor, as a server before S-59 has it; and of a package the server already holds, each way is asked for: the server's own merge given up and asked for again, the one the stand-in hasn't the memory for failing in the server's words with Try again, the larger made and opened. `TONALITE_CRAWL_ONLY=ServerPanoramasCrawl`, no photo needed. Written on Linux; run on the Mac the same day (2026-12-23, the iPhone 17 Pro simulator): both pass, in about a minute each. Two more (2026-12-24, in place of the one for the camera's button for the server; written on Linux, not yet run, nor the first since it changed): a panorama of two frames taken in the stand-in camera, whose screen offers the phone's merge alone, is merged on this phone from the page and sent as its picture with what the merge decided and its record, no frame going nor offered (`testAPanoramaMergedHereFromThePageIsSentFinished`); and of one the phone drew at 0.6 of its frames' size, the frames are offered, sent after, and the larger comes on offer (`testTheFramesOfAPanoramaDrawnSmallerAreSentAfterIt`). |
 
 ## The walk
 
@@ -118,12 +118,15 @@ and unpairing, is still to write in `Crawl.swift` (run when `TONALITE_SERVER` is
 simulator.
 
 Its panorama routes (2026-12-23; `panoramas`, off unless a test asks, so that the other tests' server stays one
-older than them) are the server's S-41 and S-45 in miniature, with the rules the engine's own stand-in keeps
+older than them) are the server's S-41, S-45 and S-59 in miniature, with the rules the engine's own stand-in keeps
 (`Tests/ServerTests/PanoramasTests.swift`): `push/plan`, `push/uploads` and each file's pieces at `Upload-Offset`,
 the packages it holds, one package with the ways on offer and the memory free, a way asked for and a way given up.
-A package is whole once every file its record names is there, and is then merged the first way; a merge goes by
-the clock (`mergeSeconds`: a quarter of it waiting its turn, the rest merging, then filed), so a test that stops one
-makes it long first. The ways are the ones the server's example in this repository names
+A package is whole once every file its record names is there, a burst's kept frames waited for only where the plan
+listed them, and is then merged the first way; one whose plan lists the picture the phone made is whole with that,
+filed at once, and its further ways wait for its frames (`finishedPanoramas`; off, it waits for every file, as a server
+before S-59). A merge goes by the clock (`mergeSeconds`: a quarter of it
+waiting its turn, the rest merging, then filed), so a test that stops one makes it long first. The ways are the ones
+the server's example in this repository names
 (`contract/server/capabilities-panoramas.json`), so the stand-in follows the server the phone was written against
 whatever that server calls them; the fourth needs more memory than the stand-in says is free, and fails when its
 turn comes. A merge filed is a photo like the stand-in's others, and its metadata says where it is whole

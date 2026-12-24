@@ -97,8 +97,13 @@ struct TimelineTracks: View {
     static let gap: CGFloat = 6
     static let ruler: CGFloat = 18
     nonisolated static let bracket: CGFloat = 16
-    /// The rows in view: two and a part of a third (the owner's words).
-    static let height: CGFloat = ruler + gap + 2.3 * (lane + gap)
+    /// The rows in view at the least: the storyline and one row under it, more scrolled to (the owner, 2026-12-23:
+    /// the picture as large as it can be, the timeline the rest). Where the page leaves more, the timeline takes it.
+    static let least: CGFloat = ruler + gap + 2 * (lane + gap)
+    /// Sideways, beside the picture, where a chosen clip's rows take the column's height: one row.
+    static let leastBeside: CGFloat = ruler + gap + lane + gap
+    /// The least this page lays it out at: `least`, or `leastBeside` sideways.
+    var leastHeight: CGFloat = Self.least
     /// A take's strip: the ruler and its one clip, its sound under it.
     static let takeHeight: CGFloat = ruler + 8 + lane + strip
 
@@ -217,7 +222,7 @@ struct TimelineTracks: View {
             }
             .onChange(of: rowsHigh) { _, h in rowsHeight = h }
         }
-        .frame(height: take ? Self.takeHeight : Self.height)
+        .frame(minHeight: take ? Self.takeHeight : leastHeight, maxHeight: take ? Self.takeHeight : .infinity)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { onScreen = $0 }
         // A piece from the waiting area let go: placed where it was let go, if that was on the timeline.

@@ -25,32 +25,44 @@ public struct CameraControlsGrid: View {
     @Binding var open: ControlPanel?
     /// The settings sheet, or nil where it may not open (a plan runs the screen).
     public var onSettings: (() -> Void)?
+    /// Four across (under the picture), or two (beside it, held sideways: smaller, the label over the value).
+    public var columns = 4
+
+    public init(model: CameraModel, open: Binding<ControlPanel?>, onSettings: (() -> Void)?, columns: Int = 4) {
+        (self.model, self._open, self.onSettings, self.columns) = (model, open, onSettings, columns)
+    }
+
+    private var compact: Bool { columns < 4 }
 
     public var body: some View {
+        let cells: [AnyView] = [
+            AnyView(cell(.shutter, "Shutter", shutterText)), AnyView(cell(.iso, "ISO", isoText)),
+            AnyView(cell(.whiteBalance, "WB", whiteBalanceText)), AnyView(cell(.focus, "Focus", focusText)),
+            AnyView(cell(.exposure, "Exposure", String(format: "%+.1f", model.bias))), AnyView(cell(.take, "Take", rateText)),
+            AnyView(cell(.tools, "Tools", toolsText)), AnyView(moreButton),
+        ]
+        let across = max(1, columns)
         VStack(spacing: 6) {
-            HStack(spacing: 6) {
-                cell(.shutter, "Shutter", shutterText)
-                cell(.iso, "ISO", isoText)
-                cell(.whiteBalance, "WB", whiteBalanceText)
-                cell(.focus, "Focus", focusText)
-            }
-            HStack(spacing: 6) {
-                cell(.exposure, "Exposure", String(format: "%+.1f", model.bias))
-                cell(.take, "Take", rateText)
-                cell(.tools, "Tools", toolsText)
-                Button { onSettings?() } label: {
-                    VStack(spacing: 1) {
-                        Text("More").font(.caption2).foregroundStyle(Color.muted)
-                        Image(systemName: "gearshape").font(.system(size: 16))
-                    }
-                    .frame(maxWidth: .infinity, minHeight: 44)
+            ForEach(Array(stride(from: 0, to: cells.count, by: across)), id: \.self) { row in
+                HStack(spacing: 6) {
+                    ForEach(row..<min(row + across, cells.count), id: \.self) { cells[$0] }
                 }
-                .controlButton()
-                .disabled(onSettings == nil || model.state != .standby)
-                .accessibilityLabel("Settings")
-                .accessibilityHint("Recording, the picture on this screen, the developed movie; the camera opens again if they change")
             }
         }
+    }
+
+    private var moreButton: some View {
+        Button { onSettings?() } label: {
+            VStack(spacing: compact ? 0 : 1) {
+                Text("More").font(.caption2).foregroundStyle(Color.muted)
+                Image(systemName: "gearshape").font(.system(size: compact ? 13 : 16))
+            }
+            .frame(maxWidth: .infinity, minHeight: compact ? 38 : 44)
+        }
+        .controlButton()
+        .disabled(onSettings == nil || model.state != .standby)
+        .accessibilityLabel("Settings")
+        .accessibilityHint("Recording, the picture on this screen, the developed movie; the camera opens again if they change")
     }
 
     // MARK: What each is now
@@ -97,12 +109,12 @@ public struct CameraControlsGrid: View {
         Button {
             withAnimation(.easeOut(duration: 0.15)) { open = open == p ? nil : p }
         } label: {
-            VStack(spacing: 1) {
+            VStack(spacing: compact ? 0 : 1) {
                 Text(title).font(.caption2).foregroundStyle(Color.muted)
-                Text(value).font(.subheadline.monospacedDigit()).foregroundStyle(Color.fg)
+                Text(value).font(compact ? .footnote.monospacedDigit() : .subheadline.monospacedDigit()).foregroundStyle(Color.fg)
                     .lineLimit(1).minimumScaleFactor(0.7)
             }
-            .frame(maxWidth: .infinity, minHeight: 44)
+            .frame(maxWidth: .infinity, minHeight: compact ? 38 : 44)
         }
         .controlButton(pressed: open == p)
         .accessibilityLabel("\(title), \(value)")
