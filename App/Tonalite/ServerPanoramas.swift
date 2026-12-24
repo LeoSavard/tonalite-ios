@@ -16,6 +16,10 @@ import Still
 import SwiftUI
 
 struct ServerPanoramas: View {
+    /// A panorama of this phone to send as the screen opens, by its folder's name: the one the camera's screen was
+    /// asked to merge on the server (`PhotoModeView`, "Merge on your server"). Sent once, if it is not there already;
+    /// the others listed wait to be asked.
+    var sendFirst: String? = nil
     /// A merge chosen: its key on the server, and its file name.
     let open: (String, String) -> Void
 
@@ -44,6 +48,8 @@ struct ServerPanoramas: View {
     @State private var senders: [String: Task<Void, Never>] = [:]
     /// Counted up when something was asked or sent: the server is read again.
     @State private var changes = 0
+    /// `sendFirst` has been looked for.
+    @State private var sentFirst = false
 
     private let client = ServerClient()
 
@@ -231,6 +237,11 @@ struct ServerPanoramas: View {
             there = now
             // What is whole there needs no sending; one still arriving can be carried on from here.
             here = Self.local(without: Set(all.filter { $0.state != .receiving }.map(\.id)))
+            // The one the camera asked for goes at once; already there, its ways are listed above.
+            if !sentFirst {
+                sentFirst = true
+                if let asked = here.first(where: { $0.id == sendFirst }) { send(asked) }
+            }
         } catch {
             failure = "\(error)"
             if there == nil { there = [] }

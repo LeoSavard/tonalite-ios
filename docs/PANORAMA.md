@@ -726,6 +726,14 @@ page's sending; `Server/Panoramas.swift` in the engine), shown where the paired 
 (`panoramas.merge` in its capabilities). Two lists: the panoramas in this phone's Shots that are not whole on the
 server yet, and those the server holds, newest first, six shown.
 
+And from the camera, where a panorama is taken: under the picture, **Merge on your server** beside **Merge the
+panorama** (`photo.merge.server`), once Done has ended a panorama and whether or not this phone has merged it, where
+the paired server merges panoramas. It opens the same page over the camera (the camera off meanwhile), with that
+panorama going at once (`ServerPanoramas.sendFirst`); a merge opened there closes the camera for the editor, Done
+goes back to it. The owner, on the phone, 2026-12-23: "I don't see a way to ask the server to merge and render the
+panorama": the page under Photos was the only way in, and nothing where the panorama was made pointed to it. Built
+on Linux and parsed only (2026-12-23): not compiled, its simulator test (`ServerPanoramasCrawl`, the third) not run.
+
 **Sending.** Send to your server sends the package whole (`ServerClient.sendPanorama`): the files
 `Panorama.files(in:)` lists (the record, the frames, the motion, what the merge decided), planned with the server
 (`POST /api/device/push/plan`, each file as `Shots/<package>/<name>` with its size, time and day, `panoramaMerge:

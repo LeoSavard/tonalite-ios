@@ -565,8 +565,14 @@ struct PhotoModeView: View {
     @Binding var mode: CameraMode
     /// Opens a DNG in the editor (the camera closes).
     let edit: (URL) -> Void
+    /// Opens a photo of your server in the editor (the camera closes): a panorama merged there.
+    let openServer: (String, String) -> Void
     /// The merge is under way, or has just ended, on its own screen with the camera off.
     @State private var merging = false
+    /// The last panorama on your server's page (ServerPanoramas.swift), the camera off; and a merge of it chosen
+    /// there, which closes the camera instead of starting it again.
+    @State private var onServer = false
+    @State private var leaving = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage(PhotoOptions.threeCamerasKey) private var threeCameras = false
@@ -677,6 +683,23 @@ struct PhotoModeView: View {
                 .accessibilityIdentifier("working.camera")
             }
         }
+        // The last panorama sent to your server and merged there (the owner, 2026-12-23: "I don't see a way to ask
+        // the server to merge and render the panorama"; the page was only under Photos, From your server).
+        .sheet(isPresented: $onServer, onDismiss: { if !leaving { start() } }) {
+            NavigationStack {
+                ServerPanoramas(sendFirst: model.last?.folder.lastPathComponent) { key, name in
+                    leaving = true
+                    onServer = false
+                    openServer(key, name)
+                }
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Done") { onServer = false }.accessibilityIdentifier("panoramas.done")
+                    }
+                }
+            }
+            .tint(Color.pick)
+        }
         .onChange(of: opened) { restart() }
         .onChange(of: panoramaOn) { if !panoramaOn { panoramaOptions = false } }
         .onChange(of: long) { if long { seriesChoice = "" } }
@@ -690,7 +713,7 @@ struct PhotoModeView: View {
         .onChange(of: iso) { model.expose(seconds: seconds, iso: iso) }
         .onChange(of: scenePhase) {
             if scenePhase == .background { model.stop() }
-            if scenePhase == .active, model.layer == nil, model.state != .starting, !merging { restart() }
+            if scenePhase == .active, model.layer == nil, model.state != .starting, !merging, !onServer { restart() }
         }
     }
 
@@ -932,7 +955,23 @@ struct PhotoModeView: View {
             }
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("photo.merging")
-        } else if let last = model.last, last.mergeable, model.panorama.isEmpty {
+        } else if let last = model.last, model.panorama.isEmpty, last.mergeable || serverMerges(last) {
+            // Side by side where they fit, one under the other in large type.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { mergeButtons(last) }
+                VStack(spacing: 6) { mergeButtons(last) }
+            }
+        }
+    }
+
+    /// Your server merges panoramas and the last shot is one, merged on this phone or not: it can be sent there and
+    /// merged there, the server's own way and larger than this phone makes it.
+    private func serverMerges(_ last: PhotoModel.LastShot) -> Bool {
+        last.kind == .panorama && YourServer.shared.mergesPanoramas
+    }
+
+    @ViewBuilder private func mergeButtons(_ last: PhotoModel.LastShot) -> some View {
+        if last.mergeable {
             Button(Self.mergeTitle(last.kind)) {
                 // The camera off while the phone merges: the screen stays on, the camera doesn't (the owner, 2026-12-19).
                 model.stop()
@@ -941,6 +980,17 @@ struct PhotoModeView: View {
             }
                 .buttonStyle(ControlButtonStyle(tone: .panel, pressed: false, chip: true))
                 .accessibilityIdentifier("photo.merge")
+        }
+        if serverMerges(last) {
+            Button("Merge on your server") {
+                // The camera off while the page is up, as for a merge here.
+                model.stop()
+                leaving = false
+                onServer = true
+            }
+                .buttonStyle(ControlButtonStyle(tone: .panel, pressed: false, chip: true))
+                .accessibilityLabel("Send this panorama to your server and merge it there")
+                .accessibilityIdentifier("photo.merge.server")
         }
     }
 

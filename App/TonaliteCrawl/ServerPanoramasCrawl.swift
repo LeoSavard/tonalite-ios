@@ -6,7 +6,9 @@
 // record last, merged there as it arrives and opened from the page; and of a package the server already holds,
 // each way is asked for: the server's own merge given up and asked for again, the one it hasn't the memory for
 // failing in the server's words, the larger made and opened. Nothing is a real photo: the package is the record
-// the phone's own tests keep (`contract/phone/panorama.json`) with a made-up file for each file it names.
+// the phone's own tests keep (`contract/phone/panorama.json`) with a made-up file for each file it names. And from
+// the camera: a panorama just taken there (the simulator's made-up world) goes from the camera's own screen, "Merge
+// on your server" beside "Merge the panorama", is merged there and opened.
 //
 //   TONALITE_CRAWL_ONLY=ServerPanoramasCrawl dev/crawl
 
@@ -74,6 +76,60 @@ final class ServerPanoramasCrawl: XCTestCase {
                       "the photo opened isn't the merge the server filed")
         s.pause(3)
         s.keep(self, "The first merge, opened from Panoramas")
+        s.app.buttons["Back to Tonalité"].firstMatch.tap()
+    }
+
+    /// From the camera's screen: a panorama just taken (two frames of the simulator's made-up world) has "Merge on
+    /// your server" beside "Merge the panorama" where the paired server merges panoramas; it opens the panoramas'
+    /// page with that panorama going at once, sent whole with its record last, merged there and opened in the editor,
+    /// the camera closed behind it. (The owner, 2026-12-23: "I don't see a way to ask the server to merge and render
+    /// the panorama": the page was only under Photos, From your server.)
+    @MainActor
+    func testAPanoramaJustTakenIsMergedOnYourServerFromTheCamera() async throws {
+        let server = StandInServer()
+        server.panoramas = true
+        server.mergeSeconds = 3
+        let base = try server.start()
+        defer { server.stop() }
+        let s = try StandIn(self, "panoramas-camera",
+                            arguments: ["-camera.mode", "photo", "-photo.panorama", "YES", "-photo.panorama.auto", "NO"], timeline: false)
+        try await pair(s, with: base)
+        defer { unpair(s) }
+
+        // The camera, Panorama lit: two frames, Done.
+        try need(s.tap("camera.open", within: 40), "no camera button on Home")
+        let status = s.element("panorama.status")
+        try need(status.waitForExistence(timeout: 30), "the camera didn't open on Panorama")
+        for n in 1...2 {
+            try need(s.tap("camera.shutter", within: 20), "no shutter")
+            try need(waitFor(30) { status.label.hasPrefix("\(n) frame") }, "frame \(n) did not come (\(status.label))")
+        }
+        try need(s.tap("panorama.done"), "no Done after two frames")
+
+        // Beside the phone's own merge.
+        let onServer = s.element("photo.merge.server")
+        try need(onServer.waitForExistence(timeout: 30),
+                 "the camera doesn't offer to merge the panorama on the server, although the server paired merges them")
+        XCTAssertTrue(s.element("photo.merge").exists, "the phone's own merge isn't offered beside it")
+        s.keep(self, "Camera: a panorama taken, Merge on your server beside Merge the panorama")
+        onServer.tap()
+
+        // The panoramas' page, this one going without being asked again; whole there, merged, and opened.
+        let ours = "identifier BEGINSWITH 'panorama.pano-' AND identifier ENDSWITH "
+        let open = s.app.descendants(matching: .any).matching(NSPredicate(format: ours + "'.phone.open'")).firstMatch
+        let send = s.app.descendants(matching: .any).matching(NSPredicate(format: ours + "'.send'")).firstMatch
+        try need(open.waitForExistence(timeout: 90),
+                 "the panorama wasn't sent and merged from the camera's page: \(failure(s))"
+                 + (send.exists ? " (it still waits to be sent)" : "")
+                 + " \(server.requests(from: 0).filter { $0.contains("/push/") || $0.contains("/panoramas") })")
+        XCTAssertEqual(server.panoramaArrivals.last, StandInServer.recordName, "the record didn't go last: \(server.panoramaArrivals)")
+        XCTAssertEqual(Set(server.panoramaArrivals.filter { $0.hasSuffix(".dng") }).count, 2, "its two frames didn't both go: \(server.panoramaArrivals)")
+        s.keep(self, "Panoramas, from the camera: sent and its first merge filed")
+        open.tap()
+        try need(s.app.buttons["group.light"].waitForExistence(timeout: 60), "the merge didn't open in the editor")
+        XCTAssertFalse(s.element("camera.shutter").exists, "the camera is still up behind the merge opened")
+        s.pause(2)
+        s.keep(self, "The server's merge of a panorama just taken, opened from the camera")
         s.app.buttons["Back to Tonalité"].firstMatch.tap()
     }
 
