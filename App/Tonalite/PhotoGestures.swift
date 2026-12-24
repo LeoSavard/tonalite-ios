@@ -5,7 +5,8 @@
 // 100 % and back to fit, press and hold to see the photo as shot (or the version compared, as the web's `setBefore`).
 // With the loupe on, a tap puts it there, as on the web; at fit, where a finger has nothing to pan, a drag also takes
 // it along (the owner asked for a loupe that moves, 2026-12-07). With the masks' brush on, one finger paints instead
-// (the web's `startStroke`): a tap is a dab, a drag a stroke; a second finger makes it a pinch.
+// (the web's `startStroke`): a tap is a dab, a drag a stroke; a second finger makes it a pinch. Looking around a
+// panorama, a drag turns the view and a pinch widens or narrows it, instead of moving a picture that lies flat.
 
 import Render
 import SwiftUI
@@ -16,6 +17,8 @@ struct PhotoGestures: View {
     @Binding var loupeMoving: CGPoint?
     @Environment(\.displayScale) private var displayScale
     @State private var pinchFrom: Viewport?
+    /// The same, looking around.
+    @State private var gazeFrom: Gaze?
     @State private var dragged: CGSize?
     /// A finger has held the photo still long enough (the web's 450 ms): the compared version shows until it lifts.
     @GestureState private var held = false
@@ -31,6 +34,10 @@ struct PhotoGestures: View {
                 .gesture(drag(g.size))
                 .simultaneousGesture(pinch(g.size))
                 .simultaneousGesture(SpatialTapGesture(count: 2).onEnded { v in
+                    if model.looking {
+                        if let around = model.around { model.gaze = nearer(model.gaze).kept(around) }
+                        return
+                    }
                     guard let image = model.shownSize else { return }
                     model.viewport = model.viewport.doubleTapped(
                         at: v.location, image: image, in: g.size, pixelsPerPoint: displayScale)
@@ -68,9 +75,19 @@ struct PhotoGestures: View {
                 .accessibilityElement()
                 .accessibilityLabel("Photo")
                 .accessibilityValue(zoomDescription(g.size))
-                .accessibilityHint("Pinch or double-tap to zoom; press and hold to see it \(model.comparedName.lowercased())")
+                .accessibilityHint(model.looking
+                    ? "Drag to look around, pinch to look closer; press and hold to see it \(model.comparedName.lowercased())"
+                    : "Pinch or double-tap to zoom; press and hold to see it \(model.comparedName.lowercased())")
                 .accessibilityAction(named: "Show \(model.comparedName.lowercased())") {
                     model.holding.toggle()
+                }
+                .accessibilityActions {
+                    if model.looking {
+                        Button("Look left") { turn(0.5, 0) }
+                        Button("Look right") { turn(-0.5, 0) }
+                        Button("Look up") { turn(0, 0.3) }
+                        Button("Look down") { turn(0, -0.3) }
+                    }
                 }
                 .accessibilityAddTraits(.allowsDirectInteraction)
                 .accessibilityIdentifier("photo")
@@ -81,7 +98,7 @@ struct PhotoGestures: View {
     private func drag(_ size: CGSize) -> some Gesture {
         DragGesture(minimumDistance: 4)
             .onChanged { v in
-                guard pinchFrom == nil else { return }
+                guard pinchFrom == nil, gazeFrom == nil else { return }
                 if model.painting || stroking {
                     guard let at = photoPoint(v.location, size) else { return }
                     if !stroking, let start = photoPoint(v.startLocation, size) {
@@ -89,6 +106,10 @@ struct PhotoGestures: View {
                         stroking = true
                     }
                     model.extendStroke(to: model.picturePoint(at))
+                } else if model.looking {
+                    let last = dragged ?? .zero
+                    turn((v.translation.width - last.width) / max(size.width, 1), (v.translation.height - last.height) / max(size.height, 1))
+                    dragged = v.translation
                 } else if model.viewport.isZoomed {
                     let last = dragged ?? .zero
                     model.viewport = model.viewport.panned(
@@ -115,16 +136,40 @@ struct PhotoGestures: View {
     private func pinch(_ size: CGSize) -> some Gesture {
         MagnifyGesture()
             .onChanged { v in
-                let from = pinchFrom ?? model.viewport
-                pinchFrom = from
                 if stroking {
                     stroking = false
                     model.cancelStroke()
                 }
                 dragged = nil
+                if model.looking, let around = model.around {
+                    let from = gazeFrom ?? model.gaze
+                    gazeFrom = from
+                    var next = from.zoomed(by: v.magnification, around)
+                    (next.yaw, next.pitch) = (model.gaze.yaw, model.gaze.pitch)
+                    model.gaze = next
+                    return
+                }
+                let from = pinchFrom ?? model.viewport
+                pinchFrom = from
                 model.viewport = from.zoomed(to: from.zoom * v.magnification, around: v.startLocation, in: size)
             }
-            .onEnded { _ in pinchFrom = nil }
+            .onEnded { _ in
+                pinchFrom = nil
+                gazeFrom = nil
+            }
+    }
+
+    /// Turns the view as a finger that moved by these shares of the canvas does.
+    private func turn(_ x: Double, _ y: Double) {
+        guard let around = model.around else { return }
+        model.gaze = model.gaze.dragged(by: SIMD2(x, y), around, aspect: model.lookAspect)
+    }
+
+    /// What a double tap does while looking around: closer, or back to the usual view.
+    private func nearer(_ gaze: Gaze) -> Gaze {
+        var next = gaze
+        next.field = abs(gaze.field - Gaze().field) < 1 ? 35 : Gaze().field
+        return next
     }
 
     /// The point of what is shown under `p` (0…1), not kept on it.
@@ -144,6 +189,10 @@ struct PhotoGestures: View {
     }
 
     private func zoomDescription(_ size: CGSize) -> String {
+        if model.looking {
+            func side(_ v: Double, _ plus: String, _ minus: String) -> String { "\(Int(abs(v).rounded()))° \(v < 0 ? minus : plus)" }
+            return "Looking \(side(model.gaze.yaw, "right", "left")), \(side(model.gaze.pitch, "up", "down"))"
+        }
         guard let image = model.shownSize else { return "" }
         let percent = model.viewport.percent(image: image, in: size, pixelsPerPoint: displayScale)
         return percent == 0 ? "Fitted" : "Zoomed to \(percent) %"

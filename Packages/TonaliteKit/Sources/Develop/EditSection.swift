@@ -38,7 +38,9 @@ public enum EditSection: String, CaseIterable, Codable, Sendable {
             target.lens = source.lens
             target.defringe = source.defringe
         case .geometry:
-            target.geometry = source.geometry
+            // A pane is held before one panorama, and a crop made through it is of what it shows: neither means
+            // anything on another photo, which keeps its own.
+            if source.geometry?.pane == nil, target.geometry?.pane == nil { target.geometry = source.geometry }
         case .wb:
             target.whiteBalance = source.whiteBalance
             // Apple's ProRAW tone map is the phone's camera profile, which the web keeps with the white balance.

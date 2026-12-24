@@ -186,6 +186,22 @@ struct HistoryTests {
         #expect(Setting.summary(from: cropped, to: turned, limit: 4) == "Turned")
         #expect(Setting.changed(from: cropped, to: turned) == ["geometry"])
         #expect(Setting.summary(from: turned, to: EditRecipe()) == "Crop and straighten reset")
+        // A frame placed in a panorama's view, sized, curved and taken away.
+        let around = Surround(projection: .sphere, left: -2, top: -1, right: 2, bottom: 1)
+        var framed = EditRecipe(), wider = EditRecipe(), curved = EditRecipe()
+        framed.geometry = Geometry().with(pane: Pane(around: around, yaw: 0, across: 70, top: 20, bottom: -15))
+        wider.geometry = Geometry().with(pane: Pane(around: around, yaw: 5, across: 80, top: 20, bottom: -15))
+        curved.geometry = Geometry().with(pane: Pane(around: around, yaw: 5, across: 80, top: 20, bottom: -15, arc: 40))
+        #expect(Setting.summary(from: cropped, to: framed) == "Cropped with a frame in the view")
+        #expect(Setting.summary(from: framed, to: wider) == "Frame changed")
+        #expect(Setting.summary(from: wider, to: curved) == "Arc +40" && Setting.summary(from: curved, to: wider) == "Arc automatic")
+        var flat = curved
+        flat.geometry?.pane?.arc = 0
+        #expect(Setting.summary(from: curved, to: flat) == "Frame flat")
+        flat.geometry?.pane?.arc = 100
+        #expect(Setting.summary(from: curved, to: flat) == "Frame curved")
+        #expect(Setting.summary(from: framed, to: cropped) == "Frame removed")
+        #expect(Setting.summary(from: framed, to: EditRecipe()) == "Crop and straighten reset")
     }
 
     @Test("A mask layer's curve, mixer, detail and edge in the web's words")

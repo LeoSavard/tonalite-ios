@@ -77,6 +77,38 @@ private let wide = [(74.0, 2.0), (37, -1), (0, 1), (-37, 0), (-74, 0)]
     let made = Merge.made(in: dir)
     #expect(made.map(\.projection) == [.flat, .cylinder] && made.map(\.first) == [false, true])
     #expect(made.map(\.picture.lastPathComponent) == [again.url.lastPathComponent, first.url.lastPathComponent])
+    // Each picture's file says how it lies around the camera, and what its merge decided says the same of it, found by
+    // the picture's name wherever a copy of it is; of another size, or another name, it says nothing.
+    let root = dir.deletingLastPathComponent()
+    for (one, projection) in [(first, "cylinder"), (again, "flat")] {
+        let (w, h) = (one.result.width, one.result.height)
+        let said = try #require(PanoramaPlace(of: one.url)), decided = try #require(Merge.place(of: one.url.lastPathComponent, in: root, width: w, height: h))
+        #expect(said.projection == projection && decided.projection == projection)
+        for side in [\PanoramaPlace.left, \.top, \.right, \.bottom] { #expect(abs(said[keyPath: side] - decided[keyPath: side]) < 1e-6) }
+        #expect(said.left < 0 && said.right > 0 && abs((said.right - said.left) / (said.bottom - said.top) - Double(w) / Double(h)) < 1e-4)
+        #expect(Merge.place(of: one.url.lastPathComponent, in: root, width: w + 1, height: h) == nil)
+    }
+    #expect(Merge.place(of: "merged_nowhere.dng", in: root, width: 1, height: 1) == nil)
+    #expect(Merge.place(of: "merged_../x.dng", in: root, width: 1, height: 1) == nil)
+}
+
+@Test func howAPictureLiesAroundTheCameraIsReadBackFromWhatItSaysAndNothingElseIs() throws {
+    let place = try #require(PanoramaPlace(projection: "sphere", focal: 1000, origin: (3000, 800.5), width: 6200, height: 1500))
+    #expect(place.left == -3 && place.right == 3.2)
+    let back = try #require(PanoramaPlace(in: "method: stitch 6; " + place.said))
+    #expect(abs(back.bottom - place.bottom) < 1e-8 && back.projection == "sphere" && back.left == -3)
+    #expect(PanoramaPlace(in: "sphere, 10 × 20") == nil && PanoramaPlace(in: PanoramaPlace.word) == nil)
+    #expect(PanoramaPlace(in: PanoramaPlace.word + "cone, left -1, top -1, right 1, bottom 1") == nil)
+    #expect(PanoramaPlace(in: PanoramaPlace.word + "flat, left 1, top -1, right -1, bottom 1") == nil)
+    #expect(PanoramaPlace(in: PanoramaPlace.word + "flat, left nan, top -1, right 1, bottom 1") == nil)
+    // Cut short anywhere, a file is read as far as it goes and no further.
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent("place-\(UUID().uuidString).dng")
+    defer { try? FileManager.default.removeItem(at: file) }
+    let writer = try LinearDNGWriter(url: file, width: 8, height: 4, baselineExposure: 0, notes: place.said)
+    try writer.finish()
+    #expect(PanoramaPlace(of: file) == back)
+    let bytes = [UInt8](try Data(contentsOf: file))
+    for n in 0..<min(bytes.count, 2000) { _ = PanoramaPlace.description(head: Array(bytes[..<n])) }
 }
 
 @Test func aMergeThatDidNotWriteAllIsMergedAgainFromTheBeginning() throws {

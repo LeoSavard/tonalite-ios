@@ -507,6 +507,14 @@ public enum Setting {
     static func geometryWords(from a: Geometry, to b: Geometry) -> [String] {
         var out: [String] = []
         if b.isIdentity && !a.isIdentity { return ["Crop and straighten reset"] }
+        if a.pane != b.pane {
+            // What the crop, the straighten and the rest do around a pane placed or taken away is part of it.
+            guard let was = a.pane else { return ["Cropped with a frame in the view"] }
+            guard let now = b.pane else { return ["Frame removed"] }
+            var same = now
+            same.arc = was.arc
+            return [same == was ? now.arc.map { $0 == 0 ? "Frame flat" : $0 == 100 ? "Frame curved" : "Arc \(signed($0, decimals: 0))" } ?? "Arc automatic" : "Frame changed"]
+        }
         if a.rotate % 4 != b.rotate % 4 { out.append("Turned") }
         if a.flip != b.flip { out.append(b.flip ? "Mirrored" : "Mirroring undone") }
         if a.angle != b.angle { out.append("Straightened \(signed(b.angle, decimals: 1))°") }

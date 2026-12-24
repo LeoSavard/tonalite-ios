@@ -1255,6 +1255,59 @@ on the Mac the same day (the iPhone 17 Pro simulator, 59 s and 74 s, from the fi
 compiled and walked in the simulator against a stand-in; what the paragraph above lists after it is still not run:
 this phone against a real server, and a send over a phone's connection going to sleep.
 
+## Looking around
+
+The owner, 2026-12-24, of panoramas too wide to lie flat: "is it possible to visualize those images that are not flat in a way
+that deforms them less?", then: "a crop mode that allows me to place a rectangle between the camera and the scene and crop the
+outside non-destructively. The "rectangle" would have to arc in the same way as the projection, but closer to camera, so it keeps
+lines straight once the crop area has been selected".
+
+A cylinder or a sphere is a picture on the inside of one, with the camera at its middle. Laid flat on a screen it bends every
+straight line that is not upright (or, on a cylinder, at eye level). The editor can stand where the camera stood instead: **Look
+around**, a button on the photo, shows a flat view, up to 110° of it, of wherever the person turns to. A drag turns, a pinch looks
+closer, a double tap goes between 75° and 35°, and every tool works in it. It is a way of seeing the photo and no part of its edit.
+It is offered for a cylinder, a sphere, and a flat picture more than 100° across.
+
+**The frame** (Crop, while looking around: *Place a frame*) is a pane of glass between the camera and the scene
+(`Develop/Pane.swift`). What is seen through it is the photo from then on; nothing outside it is lost, and Reset or undo gives it all
+back. It is a step of `Geometry` before the others, so the ordinary crop, Straighten, the keystone, the turns and the mirror go on
+working on what it shows.
+
+- **Its curve.** Through a flat pane every straight line stays straight, but it stretches its
+  sides: three times as wide as its middle at 110° across, eight at 140°.
+  Up to 110° across the frame is flat. From there to 190° it curves around the camera by itself, as the panorama does but nearer, as
+  the Pannini projection does (Sharpless, Postle and German, "Pannini: A New Projection for Rendering Wide Angle Perspective Images",
+  2010): uprights and lines toward its middle stay straight at any width, and level lines above and below eye level bow a
+  little. No picture as wide as that keeps every line straight. The owner, 2026-12-24, on seeing both: "I think both
+  should make it into the editor since they can both be a desired behaviour". So **Flat** and **Curved** are each a choice at any
+  width (a flat frame ends at 140° across; asked of a wider one, it is narrowed to that), **Automatic**, which a new frame starts
+  with, is what is described here, and **Arc** sets anything between. All of its curve is still gentler than a cylinder's: a cylinder
+  bows every line but uprights and eye level.
+- **Upright.** It stands upright, so that uprights stay parallel, for as long as its edges are within 50° of level, and leans by
+  as little as it has to past that.
+- **Sizing it.** An edge or a corner goes where the finger takes it, and the one across stays where it is in the scene. The
+  handle in its middle moves it; a finger held at the canvas's edge turns the view on. It stops at the picture's edge and slides along
+  it; on a panorama that goes all the way round there is no side to stop at. Proportions hold it to a shape.
+- **Its pixels.** As many to a degree at its middle as the merge has, but never more in all than the merge, nor a side past the
+  16,384 a texture holds. (An export of a merge wider than that, 17,610 for a whole turn, is now made at 16,384.)
+
+The screen's decode of a panorama is the screen's size for all of it, of which a view shows a fifth: looking around, or with a frame,
+it is decoded again larger, up to 8192 across on a phone with 12 GB of memory, 6144 with 8, else 4096. For finer than that there is
+the loupe.
+
+**What the editor has to know** is how the picture lies around the camera: its projection, and where its edges are in the projection's
+units. A merge now writes that in its file, after the notes in ImageDescription ("lies around the camera as sphere, left −3.14…":
+`PanoramaPlace`); the notes in `merge.json` are as they were. For a panorama merged before, it is worked out from the `merge.json` in the
+shot's folder, found by the picture's name (`Merge.place`); one whose folder is gone is not offered the view.
+
+The shaders do in single precision what `Pane.Map` does in double: compiled as C++ on Linux and run beside it, within 0.00003 of the
+picture's width on 720 points of all three projections. On a real sphere all the way round (the owner's, drawn on Linux through the
+same maps): a frame 100° across and one 170° across came out as described above. The shaders themselves, the editor's screen and
+its gestures are written and parsed on Linux, and wait for the Mac.
+
+Not yet: the server and the web have no frame, and are sent none (PEER.md, P-68); a server's photo is not looked around in; a
+brush's size is measured on the picture, so far from the view's middle its mark is not a circle.
+
 ## From photos taken before
 
 The owner's request (2026-12-13): "Can you make a panorama tool for images that have been shot beforehand?"

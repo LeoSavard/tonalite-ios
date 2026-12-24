@@ -4,6 +4,9 @@
 // web/src/lib/ui/sections/CropSection.svelte). The geometry is fitted by the model, which has the picture's size, so
 // this panel only asks for changes; the crop itself is drawn on the photo (CropOverlay). Upright (Level, Vertical,
 // Full) asks the model, which has the developed picture to find lines in (`EditorModel.upright`).
+//
+// A panorama is cropped in the view too (`EditorModel.looking`): a frame placed between the camera and the scene, whose
+// controls are here in place of the straighten's and the keystone's, which it needs none of (FrameOverlay.swift).
 
 import Develop
 import SwiftUI
@@ -50,6 +53,7 @@ struct CropPanel: View {
     var body: some View {
         let g = geometry
         VStack(alignment: .leading, spacing: 8) {
+            if model.canLook { frameRow }
             Wrap(spacing: 6) {
                 Button {
                     choosing.toggle()
@@ -69,18 +73,20 @@ struct CropPanel: View {
                     .disabled(g.ratio == 0 || g.ratio == 1)
                     .accessibilityLabel("Swap portrait and landscape")
                     .accessibilityIdentifier("crop.swap")
-                Button("⟲ Left") { model.turn(by: -1) }
-                    .chip()
-                    .accessibilityLabel("Turn left")
-                    .accessibilityIdentifier("crop.left")
-                Button("⟳ Right") { model.turn(by: 1) }
-                    .chip()
-                    .accessibilityLabel("Turn right")
-                    .accessibilityIdentifier("crop.right")
-                Button("Mirror") { once { $0.flip.toggle() } }
-                    .chip(pressed: g.flip)
-                    .accessibilityAddTraits(g.flip ? .isSelected : [])
-                    .accessibilityIdentifier("crop.mirror")
+                if !model.looking {
+                    Button("⟲ Left") { model.turn(by: -1) }
+                        .chip()
+                        .accessibilityLabel("Turn left")
+                        .accessibilityIdentifier("crop.left")
+                    Button("⟳ Right") { model.turn(by: 1) }
+                        .chip()
+                        .accessibilityLabel("Turn right")
+                        .accessibilityIdentifier("crop.right")
+                    Button("Mirror") { once { $0.flip.toggle() } }
+                        .chip(pressed: g.flip)
+                        .accessibilityAddTraits(g.flip ? .isSelected : [])
+                        .accessibilityIdentifier("crop.mirror")
+                }
             }
             if choosing {
                 Wrap(spacing: 6) {
@@ -99,13 +105,16 @@ struct CropPanel: View {
                 .accessibilityLabel("Crop proportions")
             }
             Wrap(spacing: 6) {
-                Text("Upright").font(.caption).foregroundStyle(Color.fg2)
-                ForEach(Upright.Mode.allCases, id: \.self) { mode in
-                    Button(mode.rawValue.capitalized) { upright(mode) }
-                        .chip()
-                        .disabled(model.uprighting)
-                        .accessibilityLabel("Upright: \(mode.rawValue.capitalized)")
-                        .accessibilityIdentifier("crop.upright.\(mode.rawValue)")
+                // A frame stands upright by itself, and what it shows is no photo to find lines in.
+                if g.pane == nil, !model.looking {
+                    Text("Upright").font(.caption).foregroundStyle(Color.fg2)
+                    ForEach(Upright.Mode.allCases, id: \.self) { mode in
+                        Button(mode.rawValue.capitalized) { upright(mode) }
+                            .chip()
+                            .disabled(model.uprighting)
+                            .accessibilityLabel("Upright: \(mode.rawValue.capitalized)")
+                            .accessibilityIdentifier("crop.upright.\(mode.rawValue)")
+                    }
                 }
                 // At the end of this row, which has room for it: the row above is full (the owner, 2026-11-19).
                 Button("Reset") { model.resetGeometry() }
@@ -115,20 +124,83 @@ struct CropPanel: View {
                     .accessibilityIdentifier("crop.reset")
             }
             .accessibilityElement(children: .contain)
-            .accessibilityLabel("Upright")
+            .accessibilityLabel(g.pane == nil && !model.looking ? "Upright" : "Reset")
             if model.uprighting {
                 Text("Finding the photo's lines…").font(.footnote).foregroundStyle(Color.fg2)
             } else if !uprightNote.isEmpty {
                 Text(uprightNote).font(.footnote).foregroundStyle(Color.fg2)
             }
-            slider("Straighten", range: -45...45, step: 0.1, format: { "\(signed($0, decimals: 1))°" }, \.angle)
-            slider("Vertical", range: -100...100, step: 1, format: { signed($0, decimals: 0) }, \.vertical)
-            slider("Horizontal", range: -100...100, step: 1, format: { signed($0, decimals: 0) }, \.horizontal)
-            slider("Aspect", range: -100...100, step: 1, format: { signed($0, decimals: 0) }, \.aspect)
-            Text("Drag the frame's corners and edges to crop, or inside it to move it. Straighten and keystone keep the crop inside the photo.")
-                .font(.footnote).foregroundStyle(Color.fg2).fixedSize(horizontal: false, vertical: true)
+            if model.looking {
+                looking
+            } else {
+                slider("Straighten", range: -45...45, step: 0.1, format: { "\(signed($0, decimals: 1))°" }, \.angle)
+                slider("Vertical", range: -100...100, step: 1, format: { signed($0, decimals: 0) }, \.vertical)
+                slider("Horizontal", range: -100...100, step: 1, format: { signed($0, decimals: 0) }, \.horizontal)
+                slider("Aspect", range: -100...100, step: 1, format: { signed($0, decimals: 0) }, \.aspect)
+                Text("Drag the frame's corners and edges to crop, or inside it to move it. Straighten and keystone keep the crop inside the photo.")
+                    .font(.footnote).foregroundStyle(Color.fg2).fixedSize(horizontal: false, vertical: true)
+            }
         }
         .padding(.vertical, 6)
+    }
+
+    /// The frame in a panorama's view: placed, found again, taken away; or the way there.
+    private var frameRow: some View {
+        Wrap(spacing: 6) {
+            if !model.looking {
+                Button(geometry.pane == nil ? "Look around to crop" : "Adjust the frame in the view") {
+                    model.looking = true
+                    model.faceFrame()
+                }
+                .chip()
+                .accessibilityIdentifier("crop.look")
+            } else if geometry.pane == nil {
+                Button("Place a frame") { model.placeFrame() }
+                    .chip()
+                    .accessibilityIdentifier("frame.place")
+            } else {
+                Button("Find the frame") { model.faceFrame() }
+                    .chip()
+                    .accessibilityIdentifier("frame.find")
+                Button("Remove the frame") { model.removeFrame() }
+                    .chip()
+                    .accessibilityIdentifier("frame.remove")
+                Button("Show the result") { model.looking = false }
+                    .chip()
+                    .accessibilityIdentifier("frame.result")
+            }
+        }
+    }
+
+    /// The frame's curve, and what to do, while looking around.
+    @ViewBuilder private var looking: some View {
+        if let pane = geometry.pane {
+            Wrap(spacing: 6) {
+                shape("Flat", id: "flat", on: pane.arc == 0, hint: "Every straight line stays straight") { model.shapeFrame(flat: true) }
+                shape("Curved", id: "curved", on: pane.arc == 100, hint: "Curves around you, as the panorama does") { model.shapeFrame(flat: false) }
+                shape("Automatic", id: "auto", on: pane.arc == nil, hint: "Flat, and curved when it is very wide") { model.shapeFrame(flat: nil) }
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("The frame's shape")
+            ToneSlider(
+                label: "Arc", accessibilityName: "Arc",
+                value: Binding(get: { pane.curve * 100 }, set: { model.setArc($0) }),
+                range: 0...100, step: 1, defaultValue: 0, format: { signed($0, decimals: 0) }, onCommit: model.commit)
+            Text("Drag the frame's corners and edges to size it, its middle to move it, and anywhere else to look around. Flat keeps every straight line straight, up to 140° across. Curved goes wider and bows level lines, as the panorama does. Arc is anything between.")
+                .font(.footnote).foregroundStyle(Color.fg2).fixedSize(horizontal: false, vertical: true)
+        } else {
+            Text("Look where you want the picture, then place a frame: what is outside it is cropped, and what is inside is drawn with its lines straight. Reset gives it all back.")
+                .font(.footnote).foregroundStyle(Color.fg2).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func shape(_ name: String, id: String, on: Bool, hint: String, _ choose: @escaping () -> Void) -> some View {
+        Button(name, action: choose)
+            .chip(pressed: on)
+            .accessibilityLabel("Frame: \(name)")
+            .accessibilityHint(hint)
+            .accessibilityAddTraits(on ? .isSelected : [])
+            .accessibilityIdentifier("frame.shape.\(id)")
     }
 
     private func upright(_ mode: Upright.Mode) {

@@ -76,9 +76,11 @@ public final class ImageDecoder: @unchecked Sendable {
 
     /// Decodes `url`, reduced so that its long edge is at most `maxDimension` pixels (never enlarged). With
     /// `toneMap`, a file that carries its own local tone map has it applied (`DecodedImage.carriesToneMap`). With
-    /// `skyMatte`, Apple's sky matte comes too where the file has one (`DecodedImage.skyMatte`).
+    /// `skyMatte`, Apple's sky matte comes too where the file has one (`DecodedImage.skyMatte`). Never wider or higher
+    /// than a texture holds: a panorama all the way round is.
     public func decode(_ url: URL, maxDimension: Int, toneMap: Bool = false, skyMatte: Bool = false) throws -> DecodedImage {
-        let ((image, isRAW, fullSize, asShot, carries), rawDecode) = try Self.loadTelling(url, maxDimension: CGFloat(maxDimension), toneMap: toneMap)
+        let ((image, isRAW, fullSize, asShot, carries), rawDecode) = try Self.loadTelling(
+            url, maxDimension: CGFloat(min(maxDimension, Pane.longestSide)), toneMap: toneMap)
         let texture = try render(image, label: url.lastPathComponent)
         var decoded = DecodedImage(texture: texture, isRAW: isRAW, fullSize: fullSize, asShot: asShot, carriesToneMap: carries)
         decoded.rawDecode = rawDecode

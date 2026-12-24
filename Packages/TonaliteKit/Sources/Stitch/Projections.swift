@@ -238,6 +238,36 @@ extension Merge {
         return out.sorted { $0.1 > $1.1 }.map(\.0)
     }
 
+    /// How the merged picture called `name` (`merged_<its folder>.dng`, or with a projection after the folder) lies
+    /// around the camera, as what its merge decided says, in its folder under `root`; for a picture whose own file does
+    /// not (`PanoramaPlace.init(of:)`): one merged before files said it. `width` and `height`, the picture's: a folder
+    /// merged another way since says nothing of it.
+    public static func place(of name: String, in root: URL, width: Int, height: Int) -> PanoramaPlace? {
+        struct Brief: Decodable {
+            struct Solution: Decodable {
+                var projection: Projection
+                var planFocal: Double
+                var origin: [Double]
+                var width: Int
+                var height: Int
+            }
+            var solution: Solution
+        }
+        guard name.hasPrefix("merged_"), name.hasSuffix(".dng"), !name.contains("/") else { return nil }
+        let stem = String(name.dropFirst("merged_".count).dropLast(".dng".count))
+        var tries = [(stem, String?.none)]
+        for p in Projection.allCases where stem.hasSuffix("-" + p.rawValue) {
+            tries.append((String(stem.dropLast(p.rawValue.count + 1)), p.rawValue))
+        }
+        for (folder, way) in tries where !folder.isEmpty && !folder.hasPrefix(".") {
+            let file = root.appendingPathComponent(folder).appendingPathComponent(Panorama.decidedName(as: way))
+            guard let data = try? Data(contentsOf: file), let s = (try? JSONDecoder().decode(Brief.self, from: data))?.solution,
+                  s.width == width, s.height == height, s.origin.count == 2 else { continue }
+            return PanoramaPlace(projection: s.projection.rawValue, focal: s.planFocal, origin: (s.origin[0], s.origin[1]), width: width, height: height)
+        }
+        return nil
+    }
+
     /// The panorama in `folder`, merged already, merged again as another projection, beside the first merge and never
     /// in its place: `merged_<the folder>-flat.dng`, and what it decided in `merge-flat.json`. An edit made on the first
     /// stays on it, and what a server was sent stays what it is.

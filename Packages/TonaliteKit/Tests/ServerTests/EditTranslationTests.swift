@@ -264,6 +264,10 @@ private let serversEdit = """
     let fromServer = try ServerEdit.decoded(Data(#"{"processVersion":12,"geometry":{"rotate":1,"crop":{"right":0.5}}}"#.utf8))
     #expect(fromServer.recipe.geometry?.rotate == 1 && fromServer.recipe.geometry?.crop.right == 0.5 && fromServer.recipe.geometry?.flip == false)
     #expect(ServerEdit(EditRecipe(), over: fromServer).tree["geometry"] == nil)
+    // A frame in a panorama's view is this phone's alone (P-68), and the crop beside it would be another on the server.
+    let around = Surround(projection: .sphere, left: -2, top: -1, right: 2, bottom: 1)
+    r.geometry = g.with(pane: Pane(around: around, yaw: 0, across: 70, top: 20, bottom: -15))
+    #expect(ServerEdit(r, over: fromServer).tree["geometry"] == nil)
 }
 
 @Test func aClipsEditGoesInTheServersWords() throws {
