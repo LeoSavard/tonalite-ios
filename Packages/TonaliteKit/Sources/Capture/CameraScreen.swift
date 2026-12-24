@@ -197,6 +197,10 @@ public final class CameraModel: ObservableObject {
     @Published public var headphones: String?
     @Published public var microphones: [Microphone] = []
     @Published public var microphone: Microphone?
+    /// What is wrong with the external microphone, said on the screen: silent, or gone and the phone's recorded.
+    @Published public var microphoneTrouble: String?
+    /// The external microphone the phone's own took over from in this take.
+    private var fellBackFrom: Microphone?
     /// The one chosen, kept; nil, iOS's choice.
     @Published public var chosenMicrophone = UserDefaults.standard.string(forKey: SoundMonitor.microphoneKey)
     private let work = DispatchQueue(label: "camera.work")
@@ -226,6 +230,7 @@ public final class CameraModel: ObservableObject {
                 r.screenStats = { [weak self] in self?.screen.stats() ?? [:] }
                 let heard = SoundMonitor(say: lab.say)
                 r.soundMonitor = heard
+                r.onSilence = { [weak self] silent in DispatchQueue.main.async { self?.externalSilent(silent) } }
                 try r.open()
                 let range = r.biasRange
                 DispatchQueue.main.async { [self] in
@@ -283,8 +288,50 @@ public final class CameraModel: ObservableObject {
     }
 
     private func routeChanged() {
+        let before = microphone
         (microphones, microphone, headphones) = (SoundMonitor.microphones, SoundMonitor.current, SoundMonitor.headphones)
         sound?.routeChanged()
+        if before != microphone { record?.recordsExternal(microphone.map { !$0.builtIn } ?? false) }
+        // Unplugged in a take: iOS goes to the phone's own by itself.
+        if state == .recording, fellBackFrom == nil, let before, !before.builtIn, let now = microphone, now.builtIn {
+            fellBackFrom = before
+            record?.note(microphone: before.name, to: now.name, why: "disconnected")
+            microphoneTrouble = "\(before.name) disconnected: recording this iPhone"
+        } else if state == .standby, before != microphone {
+            microphoneTrouble = nil
+        }
+    }
+
+    /// The external microphone gives nothing but zeros, or is heard again. In a take the phone's own takes over, and
+    /// stays to its end (the owner, 2026-12-24: "a fallback method in case the signal from the external mic drops").
+    private func externalSilent(_ silent: Bool) {
+        guard let m = microphone, !m.builtIn else { return }
+        externalIsSilent = silent
+        guard silent else { return microphoneTrouble = nil }
+        guard state == .recording else { return microphoneTrouble = "No sound from \(m.name)" }
+        takeOver(from: m)
+    }
+
+    private var externalIsSilent = false
+
+    private func takeOver(from m: Microphone) {
+        guard fellBackFrom == nil, sound?.fallBack() == true else { return }
+        fellBackFrom = m
+        record?.note(microphone: m.name, to: "the phone's own", why: "silent")
+        microphoneTrouble = "\(m.name) silent: recording this iPhone"
+    }
+
+    /// A take began, or ended: one that begins with a silent microphone begins on the phone's; after it, the chosen again.
+    private func takeChanged(_ recording: Bool) {
+        if recording {
+            if externalIsSilent, let m = microphone, !m.builtIn { takeOver(from: m) }
+        } else if fellBackFrom != nil {
+            fellBackFrom = nil
+            externalIsSilent = false
+            microphoneTrouble = nil
+            sound?.choose(chosenMicrophone)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.routeChanged() }
+        }
     }
 
     /// Hears the sound recorded, in headphones, or not.
@@ -328,7 +375,10 @@ public final class CameraModel: ObservableObject {
                     // The session's log so far, in case the app is stopped before the screen closes.
                     lab?.writeLog(to: dir, from: logMark)
                 }
-                DispatchQueue.main.async { self.state = starting ? .recording : .standby }
+                DispatchQueue.main.async {
+                    self.state = starting ? .recording : .standby
+                    self.takeChanged(starting)
+                }
             } catch {
                 lab?.say("take FAILED: \(error)")
                 DispatchQueue.main.async { self.state = .standby }
@@ -964,6 +1014,7 @@ public struct CameraView: View {
                 t.append(Reading(text: "phone \(model.thermal)", colour: Color.warning))
             }
             if s.stopped != nil { t.append(Reading(text: "take stopped", colour: Color.warning)) }
+            if let trouble = model.microphoneTrouble { t.append(Reading(text: trouble, colour: Color.warning)) }
             return t
         }()
         let row = { (r: Reading) in

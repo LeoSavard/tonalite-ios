@@ -169,6 +169,13 @@ public final class SoundMonitor: @unchecked Sendable {
         }
     }
 
+    /// Records the phone's own microphones, the one chosen gone: until `choose` again.
+    @discardableResult
+    public func fallBack() -> Bool {
+        guard let own = Self.microphones.first(where: \.builtIn) else { return false }
+        return choose(own.id)
+    }
+
     /// What the sound comes from and goes to, for the log.
     public static func route() -> String {
         let s = AVAudioSession.sharedInstance()

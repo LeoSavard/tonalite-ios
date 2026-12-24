@@ -476,6 +476,8 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
 
     /// Starts writing a take into `dir`, for `seconds` at most.
     public func beginTake(in dir: URL, seconds: Int) throws {
+        sound.sync { steady.reset() }
+        lock.withLock { microphoneChanges = [] }
         if let p = frames.sync(execute: { packer }) { return try beginMosaicTake(p, in: dir, seconds: seconds) }
         guard let dev = frames.sync(execute: { developer }), let cam = camera else { throw err("the recorder is not open") }
         let controls = startControls(cam)
@@ -835,6 +837,36 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
         events.write("control", ["waveform": mode.rawValue])
     }
 
+    // On the sound's queue.
+    private let steady = SteadySound()
+    private var silence = SilenceWatch()
+    /// An external microphone is recorded: its silence is told (`onSilence`). Under `lock`.
+    private var externalMicrophone = false
+    private var microphoneChanges: [[String: Any]] = []
+
+    /// The external microphone has gone silent (true), or is heard again; from the sound's queue.
+    public var onSilence: ((Bool) -> Void)?
+
+    public func recordsExternal(_ on: Bool) {
+        lock.withLock { externalMicrophone = on }
+        sound.async { [self] in silence.reset() }
+    }
+
+    private func listenForSilence(_ sb: CMSampleBuffer) {
+        guard lock.withLock({ externalMicrophone }), let peak = SteadySound.peak(sb) else { return }
+        let was = silence.gone
+        let gone = silence.hear(peak: peak, seconds: CMSampleBufferGetDuration(sb).seconds)
+        if gone { onSilence?(true) } else if was, !silence.gone { onSilence?(false) }
+    }
+
+    /// A change of microphone during a take, for its record.
+    public func note(microphone from: String, to: String, why: String) {
+        let e: [String: Any] = ["from": from, "to": to, "why": why, "hostTime": CACurrentMediaTime()]
+        lock.withLock { microphoneChanges.append(e) }
+        events.write("microphone", e)
+        say("sound: \(from) \(why): recording \(to)")
+    }
+
     /// The sound in headphones and the microphone recorded (SoundMonitor.swift): the camera screen's, set before `open`.
     public var soundMonitor: SoundMonitor?
 
@@ -1013,11 +1045,15 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
     public func captureOutput(_ output: AVCaptureOutput, didOutput sb: CMSampleBuffer, from connection: AVCaptureConnection) {
         if output === audio {
             soundMonitor?.hear(sb)
+            listenForSilence(sb)
             guard lock.withLock({ recording && !finished }) else { return }
-            writes.async { [self] in
-                if halfWriter?.appendAudio(sb) == true { lock.withLock { halfAudio += 1 } }
-                guard let ok = writer?.appendAudio(sb) else { return }
-                lock.withLock { if ok { audioAppended += 1 } else { audioRefused += 1 } }
+            // As the take's sound began, whatever the microphone now (SteadySound).
+            for whole in steady.take(sb) {
+                writes.async { [self] in
+                    if halfWriter?.appendAudio(whole) == true { lock.withLock { halfAudio += 1 } }
+                    guard let ok = writer?.appendAudio(whole) else { return }
+                    lock.withLock { if ok { audioAppended += 1 } else { audioRefused += 1 } }
+                }
             }
             return
         }
@@ -1421,7 +1457,8 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
                 "received": received, "developed": developed, "written": written, "dropped": drops,
                 "gpuMs": stats(gpuMs), "appendMs": stats(appendMs), "finishSeconds": finishSeconds,
                 "passMs": passMs.mapValues(stats),
-                "audio": ["appended": audioAppended, "refused": audioRefused],
+                "audio": ["appended": audioAppended, "refused": audioRefused, "microphones": microphoneChanges,
+                          "silenceFilled": steady.filled, "converted": steady.converted] as [String: Any],
                 "inputTextures": ["iosurface": surfaceBound, "copied": copied],
                 "thermalStateFrames": thermal,
                 "phone": telemetry?.summary ?? [:],
