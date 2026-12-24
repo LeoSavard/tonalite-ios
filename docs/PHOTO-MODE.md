@@ -97,6 +97,26 @@ The depth, the first way the phone allows:
 
 The notes in `shot.json` say what was asked, what ran and why.
 
+### The cameras back after the depth
+
+The owner, 2026-12-23 (iPhone 17 Pro, three cameras and Depth): "the preview completely stopped moving every time I
+tried a depth photo […] pressing the shutter again does not seem to work". The depth was saved; the cameras' session,
+started again after the LiDAR's with nothing to check it, had not come back. Now (`Still/SessionRestart.swift`, tested
+on a stand-in camera; `StillCamera.depthAloneAndBack`):
+
+- The LiDAR's session is stopped and its camera taken out of it before the cameras' session starts again.
+- The cameras' session is started and must run and hand over a frame within 1.5 s; if not, it is stopped, left 0.3 s,
+  and started once more. The shot's notes say how it went: `after the depth: the cameras back in 240 ms`, or
+  `start 1: running, but no frame in 1.5 s; then back in 2100 ms, at start 2`, or `the cameras did not come back: …`.
+  The app's log has the same line (`photo: after the depth: …`).
+- The session is watched (`AVCaptureSessionRuntimeError`, interruptions): after an error or an interruption's end
+  it is brought back the same way; what happened goes in the log and the next shot's notes.
+- Before every shutter (photo, three cameras, bracket, burst, long exposure, a panorama's direction) a session that
+  has given no frame for a second (or three frames' time) is brought back first, noted `before the shot: …`.
+- When it cannot be, the screen says so under the picture ("The camera did not come back after the depth. Tap Start
+  the camera again, or leave photo mode and come back to it.") with **Start the camera again** (`photo.restart`),
+  which opens the camera afresh. The shot already taken is kept.
+
 ### On the iPhone 17 Pro (2026-12-13, `App/TonaliteCrawl/PhotoOnPhone.swift`)
 
 The UI test shoots three times on the phone (main and depth; three cameras and depth; three cameras alone) and prints

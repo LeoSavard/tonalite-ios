@@ -69,6 +69,9 @@ final class PhotoModel {
     var last: LastShot?
     var thumbnail: UIImage?
     var problem: String?
+    /// The camera stopped and could not be brought back (after the depth, an error): why, in plain words, with a
+    /// way back beside it (Start the camera again).
+    var lost: String?
     /// The longest one frame may be, and the ISOs: what the exposure controls offer.
     var longestFrame = 1.0 / 15
     var isoRange: ClosedRange<Float> = 25...12800
@@ -119,6 +122,7 @@ final class PhotoModel {
     func start(threeCameras: Bool, depth: Bool, panoramaLens: CaptureCamera? = nil) {
         state = .starting
         notes = []
+        lost = nil
         #if targetEnvironment(simulator)
         if let lens = panoramaLens {
             summary = "Stand-in camera: a made-up world all around, the \(lens.label) lens"
@@ -132,6 +136,7 @@ final class PhotoModel {
         let options = panoramaLens.map { StillCamera.Options(threeCameras: false, depth: false, lens: $0) }
             ?? .init(threeCameras: threeCameras, depth: depth)
         let cam = StillCamera(options: options, say: PhotoModel.log)
+        cam.onLost = Self.lostHandler(self, cam)
         Task {
             do {
                 try await Task.detached(priority: .userInitiated) { try cam.open() }.value
@@ -164,6 +169,16 @@ final class PhotoModel {
             }
         }
         #endif
+    }
+
+    /// The camera lost or back, from its queue, into the model (made here for the reason `say` is).
+    nonisolated private static func lostHandler(_ model: PhotoModel, _ cam: StillCamera) -> @Sendable (String?) -> Void {
+        { [weak model, weak cam] why in
+            Task { @MainActor in
+                guard let model, let cam, model.camera === cam else { return }
+                model.lost = why
+            }
+        }
     }
 
     /// What the camera says, into the app's log; from any queue.
@@ -231,6 +246,9 @@ final class PhotoModel {
                 problem = (error as NSError).localizedDescription
                 try? FileManager.default.removeItem(at: folder)
             }
+            #if !targetEnvironment(simulator)
+            if let why = cam.lost { lost = why }
+            #endif
             state = .ready
         }
     }
@@ -638,7 +656,14 @@ struct PhotoModeView: View {
                 VStack(spacing: 4) {
                     Text(model.summary).font(.footnote).foregroundStyle(Color.fg2)
                     ForEach(model.notes, id: \.self) { Text($0).font(.caption).foregroundStyle(Color.muted) }
-                    if let problem = model.problem { Text(problem).font(.caption).foregroundStyle(Color.danger) }
+                    if let lost = model.lost {
+                        Text(lost).font(.caption).foregroundStyle(Color.danger).accessibilityIdentifier("photo.lost")
+                        Button("Start the camera again") { restart() }
+                            .buttonStyle(ControlButtonStyle(tone: .panel, pressed: false, chip: true))
+                            .accessibilityIdentifier("photo.restart")
+                    } else if let problem = model.problem {
+                        Text(problem).font(.caption).foregroundStyle(Color.danger)
+                    }
                 }
                 .multilineTextAlignment(.center)
             }
