@@ -16,7 +16,10 @@ public enum Merge {
     /// by the same method written again (tonality-editor, crates/merge/src/stitch), and the two are held to each
     /// other by `contract/phone/panorama-merge.json` (docs/PEER.md): a change to what a merge computes is a new
     /// number here, and the server's follows.
-    public static let method = "Tonalité stitch 1"
+    ///
+    /// 2 (2026-12-24): the frames' gains are levelled on the middle one of them, not on the frame the others are
+    /// placed from; each frame has a colour; the tone smoothing is of red, green and blue each (`Photometric`).
+    public static let method = "Tonalité stitch 2"
 
     public struct Outcome: Sendable {
         public var url: URL
@@ -49,8 +52,10 @@ public enum Merge {
             public var stand: [Double]?
             /// The frame's warp: every node's displacement across, then every node's down (`Warp`).
             public var warp: [Float]?
-            /// The log of what its picture is divided by, and its tone grid's (`Photometric`).
+            /// The log of what its picture is divided by; what its red, green and blue are each divided by besides;
+            /// and its three tone grids', red's, green's then blue's (`Photometric`).
             public var gain: Double
+            public var colour: [Double]?
             public var tone: [Float]?
         }
 
@@ -91,6 +96,7 @@ public enum Merge {
                 Placed(name: f.name, rotation: f.rotation.m, focal: f.camera.focal, cx: f.camera.cx, cy: f.camera.cy,
                        k1: f.distortion.k1, k2: f.distortion.k2, stand: f.stand.map { [$0.x, $0.y, $0.z] },
                        warp: f.warp.map { $0.dx + $0.dy }, gain: photometric.gains[i],
+                       colour: photometric.colour.isEmpty ? nil : photometric.colour[i],
                        tone: photometric.tone.isEmpty ? nil : photometric.tone[i])
             }
             surface = frames.compactMap(\.stand).first.map { [$0.surface.round, $0.surface.x, $0.surface.y, $0.surface.z] }
@@ -195,7 +201,7 @@ public enum Merge {
         guard s.frames.map(\.name) == frames.map(\.name), s.middle.count == 9, s.origin.count == 2,
               s.frames.allSatisfy({ $0.rotation.count == 9 && ($0.stand?.count ?? 3) == 3
                   && ($0.warp?.count ?? 2 * Warp.nodes * Warp.nodes) == 2 * Warp.nodes * Warp.nodes
-                  && ($0.tone?.count ?? Photometric.toneGrid * Photometric.toneGrid) == Photometric.toneGrid * Photometric.toneGrid }),
+                  && ($0.colour?.count ?? 3) == 3 && ($0.tone?.count ?? 3 * Photometric.nodes) == 3 * Photometric.nodes }),
               (s.surface?.count ?? 4) == 4, s.headroom > 0, s.width > 0, s.height > 0 else {
             throw MosaicDNG.Failure.shape("what was decided is not of these frames")
         }
@@ -213,6 +219,7 @@ public enum Merge {
         }
         var photometric = Photometric(gains: s.frames.map(\.gain), falloff: s.falloff.compactMapValues { $0.count >= 2 ? ($0[0], $0[1]) : nil })
         photometric.reach = s.falloff.compactMapValues { $0.count >= 3 ? $0[2] : nil }
+        if s.frames.allSatisfy({ $0.colour != nil }) { photometric.colour = s.frames.map { $0.colour ?? [] } }
         if s.frames.allSatisfy({ $0.tone != nil }) { photometric.tone = s.frames.map { $0.tone ?? [] } }
         let plan = Plan(projection: s.projection, middle: Rotation(s.middle), focal: s.planFocal, origin: (s.origin[0], s.origin[1]),
                         width: s.width, height: s.height)
@@ -298,7 +305,7 @@ public enum Merge {
             return plan
         }, root: nil, range: panoramaRange, url: developed.url,
            date: developed.taken, notes: developed.notes, progress: progress, smoothTones: smoothTones, seamCells: cutSeams ? 2_000_000 : nil,
-           adjust: adjust ? Adjust.Options() : nil, motion: developed.frames.map(\.rotation), mapped: developed.mapped)
+           adjust: adjust ? Adjust.Options() : nil, motion: developed.frames.map(\.rotation), mapped: developed.mapped, level: true)
     }
 
     /// Photos taken beforehand, in their order, into one DNG at `url`: placed against each other without any motion
@@ -327,7 +334,7 @@ public enum Merge {
             return plan
         }, root: nil, range: 2 * .pi / 180, url: url, date: ISO8601DateFormatter().string(from: date), notes: lines,
            progress: progress, said: "placed", make: make, model: model, smoothTones: smoothTones,
-           seamCells: cutSeams ? seamCells : nil, adjust: adjust ? Adjust.Options.photos : nil)
+           seamCells: cutSeams ? seamCells : nil, adjust: adjust ? Adjust.Options.photos : nil, level: true)
     }
 
     /// The shot of several cameras in `folder` (Shot.swift) into `<its name>-merged.dng`: the main camera's frame in
@@ -443,7 +450,7 @@ public enum Merge {
                        url: URL, date: String, notes: [String], progress: @escaping (String, Double) -> Void,
                        said: String = "where the motion said", make: String? = "Apple", model: String = "iPhone",
                        smoothTones: Bool = false, seamCells: Int? = nil, adjust: Adjust.Options? = nil,
-                       motion: [Rotation]? = nil, mapped: Bool = false) throws -> Outcome {
+                       motion: [Rotation]? = nil, mapped: Bool = false, level: Bool = false) throws -> Outcome {
         var frames = frames
         progress("Aligning", 0)
         let report = Align.refine(&frames, root: root, range: range)
@@ -453,10 +460,19 @@ public enum Merge {
             adjusted = Adjust.run(&frames, root: report.root, said: motion, options: adjust) { progress("Adjusting", $0) }
         }
         progress("Matching exposures", 0)
-        var photometric = Photometric.fit(frames, reference: report.root)
-        if smoothTones {
-            progress("Smoothing tones", 0)
-            photometric = photometric.smoothed(frames)
+        // `level`: frames that are one camera's, of one exposure or each brought to the first's (a panorama, photos
+        // taken before): their gains are levelled on the middle one, and each has its colour found.
+        var photometric = Photometric.fit(frames, reference: report.root, level: level)
+        if level || smoothTones {
+            let sights = Photometric.sights(frames)
+            if level {
+                progress("Matching colours", 0)
+                photometric = photometric.coloured(frames, sights: sights)
+            }
+            if smoothTones {
+                progress("Smoothing tones", 0)
+                photometric = photometric.smoothed(frames, sights: sights)
+            }
         }
         let plan = makePlan(frames)
         var seams: Seams?
@@ -475,6 +491,10 @@ public enum Merge {
                             photometric.gains.map { String(format: "%+.2f", $0 / Steady.ln2) }.joined(separator: ", "),
                             photometric.falloff.sorted { $0.key < $1.key }.map { String(format: "%@ %.2f, %.2f", $0.key, $0.value.0, $0.value.1) }.joined(separator: "; "),
                             photometric.samples, photometric.residual))
+        if !photometric.colour.isEmpty {
+            let most = photometric.colour.flatMap { $0 }.map { abs($0) }.max() ?? 0
+            lines.append(String(format: "colours matched, at most %.2f stops", most / Steady.ln2))
+        }
         if !photometric.tone.isEmpty {
             let most = photometric.tone.flatMap { $0 }.map { abs($0) }.max() ?? 0
             lines.append(String(format: "tones smoothed, at most %.2f stops", Double(most) / Steady.ln2))

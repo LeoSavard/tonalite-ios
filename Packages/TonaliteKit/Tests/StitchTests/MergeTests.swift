@@ -86,6 +86,81 @@ private func worldLuminance(_ d: (Double, Double, Double)) -> Double {
     #expect(median < 0.06, "the median error \(median) over \(errors.count) points")
 }
 
+@Test func aFrameTakenWhenTheLightHadChangedIsBroughtToTheOthers() throws {
+    // Five frames in a row, 22° apart, one exposure. The middle one, which the others are placed from, was taken when
+    // the light was down: 0.4 of the others' brightness, redder and less blue (a screen that lit the room went dark).
+    // Until 2026-12-24 every frame was brought to the one the others are placed from: the picture came out as dark
+    // as that frame (the owner's capture of 2026-12-23: a stop and a half), and a gain alone left the frame a patch
+    // of another colour in it. Merged twice, in the steady light and with the change: the same picture.
+    let dir = try folder()
+    let k = Intrinsics(fieldOfView: 60, width: 320, height: 240)
+    let light: (Float, Float, Float) = (0.4 * 1.2, 0.4, 0.4 * 0.7)
+    func merged(changed: Bool, _ name: String) throws -> (Merge.Outcome, [Frame]) {
+        let frames = [44.0, 22, 0, -22, -44].enumerated().map { i, yaw -> Frame in
+            let rotation = Rotation.camera(yaw: yaw * deg, pitch: 0.03)
+            let f = TestWorld.frame(name: "main", rotation: rotation, camera: k, width: 320, height: 240, exposure: 0.8)
+            var picture = Picture.develop(ShotWriter.dng(f, orientation: 1, date: Date()))
+            if changed, i == 2 {
+                var rgb = picture.rgb
+                for j in stride(from: 0, to: rgb.count, by: 3) {
+                    rgb[j] = Picture.code(Picture.value(rgb[j]) * light.0)
+                    rgb[j + 1] = Picture.code(Picture.value(rgb[j + 1]) * light.1)
+                    rgb[j + 2] = Picture.code(Picture.value(rgb[j + 2]) * light.2)
+                }
+                picture = Picture(width: 320, height: 240, rgb: rgb)
+            }
+            return Frame(name: String(format: "%03d-main.dng", i + 1), lens: "main", picture: picture, rotation: rotation, camera: k)
+        }
+        let developed = Merge.Developed(frames: frames, url: dir.appendingPathComponent(name), taken: "2026-12-24T10:00:00Z",
+                                        notes: ["panorama of 5 frames, main, exposure held"], mapped: false)
+        return (try Merge.panorama(developed), frames)
+    }
+    let (steady, frames) = try merged(changed: false, "steady.dng")
+    let (changed, _) = try merged(changed: true, "changed.dng")
+    print(changed.notes.joined(separator: "\n"))
+    let (s, t) = (try #require(steady.solution), try #require(changed.solution))
+    // The frame the others are placed from is the one whose light changed.
+    #expect(t.root == 2)
+    // What each frame's red, green and blue are divided by: the others' nothing, the middle one's what the light did.
+    for (i, f) in t.frames.enumerated() {
+        let c = try #require(f.colour)
+        let wanted = i == 2 ? [log(Double(light.0)), log(Double(light.1)), log(Double(light.2))] : [0, 0, 0]
+        for n in 0..<3 { #expect(abs(f.gain + c[n] - wanted[n]) < 0.04, "frame \(i): gain \(f.gain), colour \(c)") }
+    }
+    // The two pictures, where the frames look: red, green and blue the same within a few hundredths.
+    func plan(_ s: Merge.Solution) -> Plan {
+        Plan(projection: s.projection, middle: Rotation(s.middle), focal: s.planFocal, origin: (s.origin[0], s.origin[1]),
+             width: s.width, height: s.height)
+    }
+    func read(_ out: Merge.Outcome, _ plan: Plan, _ d: (Double, Double, Double)) throws -> [Double]? {
+        guard let p = plan.projection.place(plan.middle.apply(d)) else { return nil }
+        let x = Int(p.0 * plan.focal + plan.origin.x), y = Int(p.1 * plan.focal + plan.origin.y)
+        guard x >= 2, y >= 2, x < plan.width - 2, y < plan.height - 2 else { return nil }
+        let rgb = try LinearDNGWriter.pixel(out.url, x: x, y: y).map { Double($0) * pow(2, Double(out.result.baselineExposure)) }
+        return rgb.min()! > 0.02 ? rgb : nil
+    }
+    var apart: [[Double]] = [[], [], []], inside: [Double] = []
+    for (i, f) in frames.enumerated() {
+        for y in stride(from: 20.0, to: 220, by: 22) {
+            for x in stride(from: 20.0, to: 300, by: 27) {
+                let d = f.direction(x, y)
+                guard let a = try read(steady, plan(s), d), let b = try read(changed, plan(t), d) else { continue }
+                for n in 0..<3 { apart[n].append(abs(log(b[n] / a[n]))) }
+                if i == 2 { inside.append(abs(log(b[1] / a[1]))) }
+            }
+        }
+    }
+    #expect(inside.count > 40, "\(inside.count) places read in the middle frame")
+    for n in 0..<3 {
+        let sorted = apart[n].sorted()
+        let (median, most) = (sorted[sorted.count / 2], sorted[sorted.count * 95 / 100])
+        print(String(format: "colour %d: the two pictures %.3f apart at the middle place of %d, %.3f at 95 %%", n, median, sorted.count, most))
+        #expect(median < 0.03 && most < 0.12, "colour \(n): \(median), \(most)")
+    }
+    // (Each value read is the file's times its `BaselineExposure`: the picture is as bright as its frames in the
+    // steady light, not as the one frame whose light was down, 0.9 lower in log.)
+}
+
 @Test func aShotOfThreeLensesIsMergedAtTheMainLenssResolution() throws {
     let dir = try folder()
     let date = Date(timeIntervalSince1970: 1_800_000_000)
