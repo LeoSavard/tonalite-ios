@@ -156,6 +156,11 @@ Published methods implemented from their papers (no code copied):
   how surely its place is known each way: a corner both ways, an edge across itself); M. Irani, P. Anandan, "A
   Unified Approach to Moving Object Detection in 2D and 3D Scenes", IEEE PAMI 20(6), 1998 (a plane plus parallax:
   where the camera stood for each frame, before one surface).
+- Photos taken before placed by the details they share (Stitch/Details.swift), written from the papers: M. Brown,
+  D. G. Lowe, "Automatic Panoramic Image Stitching using Invariant Features", IJCV 74(1), 2007 (the whole, and when a
+  pair of photos is believed); D. G. Lowe, "Distinctive Image Features from Scale-Invariant Keypoints", IJCV 60(2),
+  2004 (a detail's description and the ratio test); J. Shi, C. Tomasi, "Good Features to Track", CVPR 1994 (the
+  corners); M. A. Fischler, R. C. Bolles, "Random Sample Consensus", Communications of the ACM 24(6), 1981.
 - A merge's frames brought together in brightness and colour (Stitch/Photometric.swift, Stitch/Colours.swift),
   written from the papers: M. Brown, D. G. Lowe, "Automatic Panoramic Image Stitching using Invariant Features",
   IJCV 74(1), 2007 (§6: a gain an image, fitted over every overlap, no image the reference); P. W. Holland,
