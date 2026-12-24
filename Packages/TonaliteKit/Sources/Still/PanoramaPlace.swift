@@ -51,13 +51,18 @@ public struct PanoramaPlace: Sendable, Equatable {
         self.init(projection: words[0], left: l, top: t, right: r, bottom: b)
     }
 
-    /// What the TIFF or DNG at `url` says of it. Any file may be asked: only its first mebibyte is read, where a
-    /// DNG keeps its directory and this writer its description, and every read is checked.
+    /// What the TIFF or DNG at `url` says of it.
     public init?(of url: URL) {
+        guard let text = Self.description(of: url) else { return nil }
+        self.init(in: text)
+    }
+
+    /// The description of the TIFF or DNG at `url`. Any file may be asked: only its first mebibyte is read, where a
+    /// DNG keeps its directory and this writer its description, and every read is checked.
+    public static func description(of url: URL) -> String? {
         guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
         defer { try? handle.close() }
-        guard let head = try? handle.read(upToCount: 1 << 20), let text = Self.description(head: [UInt8](head)) else { return nil }
-        self.init(in: text)
+        return (try? handle.read(upToCount: 1 << 20)).flatMap { description(head: [UInt8]($0)) }
     }
 
     /// IFD 0's ImageDescription, of a little-endian TIFF's first bytes (as this app writes its own).

@@ -88,6 +88,10 @@ private let wide = [(74.0, 2.0), (37, -1), (0, 1), (-37, 0), (-74, 0)]
         #expect(said.left < 0 && said.right > 0 && abs((said.right - said.left) / (said.bottom - said.top) - Double(w) / Double(h)) < 1e-4)
         #expect(Merge.place(of: one.url.lastPathComponent, in: root, width: w + 1, height: h) == nil)
     }
+    // Both, listed from the shots' folder, and still known from the book once it is gone.
+    let all = Merge.places(in: root).filter { $0.name.hasPrefix("merged_" + dir.lastPathComponent) }
+    #expect(all.map(\.name) == [first, again].map(\.url.lastPathComponent) && all.map(\.width) == [first, again].map(\.result.width))
+    #expect(all.map(\.place.projection) == ["cylinder", "flat"] && Merge.places(in: root.appendingPathComponent("nowhere")).isEmpty)
     #expect(Merge.place(of: "merged_nowhere.dng", in: root, width: 1, height: 1) == nil)
     #expect(Merge.place(of: "merged_../x.dng", in: root, width: 1, height: 1) == nil)
 }

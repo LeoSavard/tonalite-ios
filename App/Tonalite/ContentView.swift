@@ -421,7 +421,7 @@ struct ContentView: View {
                             .disabled(!model.hasLoupe)
                             .accessibilityHint("The detail at full resolution; tap or drag on the photo to move it")
                         if model.canLook {
-                            Button("Look around", systemImage: "rotate.3d") { model.looking.toggle() }
+                            Button("Look around", systemImage: "rotate.3d") { model.lookAround(!model.looking) }
                                 .controlButton(.overPhoto, pressed: model.looking)
                                 .accessibilityAddTraits(model.looking ? .isSelected : [])
                                 .accessibilityHint("The panorama from where it was taken: drag to look around")

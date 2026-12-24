@@ -243,6 +243,22 @@ extension Merge {
     /// not (`PanoramaPlace.init(of:)`): one merged before files said it. `width` and `height`, the picture's: a folder
     /// merged another way since says nothing of it.
     public static func place(of name: String, in root: URL, width: Int, height: Int) -> PanoramaPlace? {
+        guard name.hasPrefix("merged_"), name.hasSuffix(".dng"), !name.contains("/") else { return nil }
+        let stem = String(name.dropFirst("merged_".count).dropLast(".dng".count))
+        var tries = [(stem, String?.none)]
+        for p in Projection.allCases where stem.hasSuffix("-" + p.rawValue) {
+            tries.append((String(stem.dropLast(p.rawValue.count + 1)), p.rawValue))
+        }
+        for (folder, way) in tries where !folder.isEmpty && !folder.hasPrefix(".") {
+            let file = root.appendingPathComponent(folder).appendingPathComponent(Panorama.decidedName(as: way))
+            guard let (w, h, place) = lies(file), w == width, h == height else { continue }
+            return place
+        }
+        return nil
+    }
+
+    /// What `merge.json` at `file` says of its picture: its size, and how it lies.
+    private static func lies(_ file: URL) -> (width: Int, height: Int, place: PanoramaPlace)? {
         struct Brief: Decodable {
             struct Solution: Decodable {
                 var projection: Projection
@@ -253,19 +269,23 @@ extension Merge {
             }
             var solution: Solution
         }
-        guard name.hasPrefix("merged_"), name.hasSuffix(".dng"), !name.contains("/") else { return nil }
-        let stem = String(name.dropFirst("merged_".count).dropLast(".dng".count))
-        var tries = [(stem, String?.none)]
-        for p in Projection.allCases where stem.hasSuffix("-" + p.rawValue) {
-            tries.append((String(stem.dropLast(p.rawValue.count + 1)), p.rawValue))
+        guard let data = try? Data(contentsOf: file), let s = (try? JSONDecoder().decode(Brief.self, from: data))?.solution, s.origin.count == 2,
+              let place = PanoramaPlace(projection: s.projection.rawValue, focal: s.planFocal, origin: (s.origin[0], s.origin[1]), width: s.width, height: s.height)
+        else { return nil }
+        return (s.width, s.height, place)
+    }
+
+    /// Every merged panorama in the shots' folder `root`: its picture's name and size, and how it lies; so that it is
+    /// still known once its folder is gone (Still's `PlaceBook`). A picture deleted since counts: it may be in Photos.
+    public static func places(in root: URL) -> [(name: String, width: Int, height: Int, place: PanoramaPlace)] {
+        let folders = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
+        return folders.sorted { $0.path < $1.path }.flatMap { folder in
+            ([nil] + Projection.allCases.map(\.rawValue)).compactMap { way in
+                lies(folder.appendingPathComponent(Panorama.decidedName(as: way))).map {
+                    (Shot.mergedName(in: folder, as: way), $0.width, $0.height, $0.place)
+                }
+            }
         }
-        for (folder, way) in tries where !folder.isEmpty && !folder.hasPrefix(".") {
-            let file = root.appendingPathComponent(folder).appendingPathComponent(Panorama.decidedName(as: way))
-            guard let data = try? Data(contentsOf: file), let s = (try? JSONDecoder().decode(Brief.self, from: data))?.solution,
-                  s.width == width, s.height == height, s.origin.count == 2 else { continue }
-            return PanoramaPlace(projection: s.projection.rawValue, focal: s.planFocal, origin: (s.origin[0], s.origin[1]), width: width, height: height)
-        }
-        return nil
     }
 
     /// The panorama in `folder`, merged already, merged again as another projection, beside the first merge and never

@@ -1283,6 +1283,13 @@ working on what it shows.
   width (a flat frame ends at 140° across; asked of a wider one, it is narrowed to that), **Automatic**, which a new frame starts
   with, is what is described here, and **Arc** sets anything between. All of its curve is still gentler than a cylinder's: a cylinder
   bows every line but uprights and eye level.
+- **Its curve up and down.** The owner, 2026-12-24: "The curvature should apply to the horizontal axis for cylindrical projections and
+  to both axes for spherical projection". So before a cylinder (and a flat picture) the frame curves from side to side only, as above,
+  and before a sphere as much up and down. The first is a cylinder around the camera drawn as seen from a little behind it; the second is
+  the same of a sphere: flat at 0, and at 100 the stereographic projection, in which every small thing keeps its shape, so that what is
+  round stays round out to the corners, and uprights away from the middle bow as level lines do. Such a frame covers up to 210° up and
+  down too, where a flat one ends at 140°; Automatic goes by the longer of its two sides; and as it curves it stands upright up to 90°
+  above or below level before it leans, not 50°.
 - **Upright.** It stands upright, so that uprights stay parallel, for as long as its edges are within 50° of level, and leans by
   as little as it has to past that.
 - **Sizing it.** An edge or a corner goes where the finger takes it, and the one across stays where it is in the scene. The
@@ -1298,10 +1305,34 @@ the loupe.
 **What the editor has to know** is how the picture lies around the camera: its projection, and where its edges are in the projection's
 units. A merge now writes that in its file, after the notes in ImageDescription ("lies around the camera as sphere, left −3.14…":
 `PanoramaPlace`); the notes in `merge.json` are as they were. For a panorama merged before, it is worked out from the `merge.json` in the
-shot's folder, found by the picture's name (`Merge.place`); one whose folder is gone is not offered the view.
+shot's folder, found by the picture's name (`Merge.place`); one whose folder is gone is below.
+
+**A panorama that does not say.** The owner, 2026-12-24: "can you figure out a way to offer that type of editing even for panoramas that
+have already been merged and that don't have the original picture folder anymore? It could be a tag in the image metadata or a line in the
+shot.json file?" The tag is in the file of every merge from now on; a line in `shot.json` goes with the folder. A picture merged already is
+not written to: an edit is kept under what the file holds, and would be lost with the first byte changed. For those:
+
+1. **Noted while the folder is there.** As the app starts, how every panorama merged on this phone lies is noted from its `merge.json`,
+   in one small file of the app's own (`PanoramaPlaces.json`; Still's `PlaceBook`), by its picture's name and size. Deleting the folder
+   later loses nothing.
+2. **Kept with the frame.** A frame holds how the panorama it was placed in lies.
+3. **Worked out from the picture** (`Develop/SurroundFinder.swift`), when it is first looked around in, for a merge whose notes say it is
+   a panorama and any picture twice as wide as high (another app's, or the camera's own). A cylinder or a sphere bends the scene's
+   straight lines, and only the right one, at the right width and with level at the right height, bends them back. The picture's long
+   smooth edges are traced, and each guess is judged by how far, in the picture's pixels, each edge is from a plane through the
+   camera. The lens named in the notes says the likely width (2815 pixels to a radian for the main one, 11,750 for the telephoto),
+   unless the merge was made smaller to keep to 150 million pixels; sides that meet say a whole turn.
+4. **Set by hand.** For these the crop tool has, while looking around, the panorama's projection, its width in degrees and its horizon,
+   to be moved until straight things look straight; a frame follows. It is kept for the photo.
+
+On the owner's five merges known to be round ones (three spheres, two cylinders; from the pictures alone, then compared): the projection
+right in all five, at the size the editor looks at (1350 pixels across). Level was within 2 % of the picture's height. The width was
+exact for the whole turn, and 3 % and 6 % off in the two others with more than 140 edges. Two are dark, with 22 and 24 edges: 1 % off,
+and said to be guesses. That was on the merges' linear values, on Linux: the app gives it the picture as developed. A flat
+picture's lines are straight whatever its width, so of one whose lens is not known the width is a guess too (100°), and said to be.
 
 The shaders do in single precision what `Pane.Map` does in double: compiled as C++ on Linux and run beside it, within 0.00003 of the
-picture's width on 720 points of all three projections. On a real sphere all the way round (the owner's, drawn on Linux through the
+picture's width on 720 points of all three projections (of those in the picture; a frame curved both ways too). On a real sphere all the way round (the owner's, drawn on Linux through the
 same maps): a frame 100° across and one 170° across came out as described above. The shaders themselves, the editor's screen and
 its gestures are written and parsed on Linux, and wait for the Mac.
 

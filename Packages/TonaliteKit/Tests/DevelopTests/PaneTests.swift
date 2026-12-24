@@ -86,11 +86,40 @@ struct PaneTests {
             // The panorama itself bends them.
             if line != upright { #expect(Self.bend(try line.map { try #require(Self.sphere.point($0)) }) > 0.02) }
         }
-        let wide = Pane(around: Self.sphere, yaw: 0, across: 190, top: 30, bottom: -30)
+        let round = Surround(projection: .cylinder, left: -.pi, top: -1, right: .pi, bottom: 1)
+        let wide = Pane(around: round, yaw: 0, across: 190, top: 30, bottom: -30)
         #expect(wide.curve == 1)
         #expect(Self.bend(try upright.map { try #require(wide.map.point($0)) }) < 1e-9)
         #expect(Self.bend(try deep.map { try #require(wide.map.point($0)) }) < 1e-9)
         #expect(Self.bend(try level.map { try #require(wide.map.point($0)) }) > 0.01)
+    }
+
+    @Test("Before a cylinder it curves from side to side; before a sphere up and down as well, as much, and small things keep their shape")
+    func bothAxes() throws {
+        let round = Surround(projection: .cylinder, left: -.pi, top: -1, right: .pi, bottom: 1)
+        let level = (0...20).map { SIMD3(-2 + 4 * Double($0) / 20, -0.8, 1) }
+        let upright = level.map { SIMD3($0.y, $0.x, $0.z) }
+        let (c, s) = (Pane(around: round, yaw: 0, across: 80, top: 40, bottom: -40, arc: 100), Pane(around: Self.sphere, yaw: 0, across: 80, top: 40, bottom: -40, arc: 100))
+        func bend(_ p: Pane, _ line: [SIMD3<Double>]) throws -> Double { Self.bend(try line.map { try #require(p.map.point($0)) }) }
+        #expect(!c.curvesBothWays && s.curvesBothWays)
+        #expect(try bend(c, upright) < 1e-9 && bend(c, level) > 0.03)
+        #expect(try bend(s, upright) > 0.03 && abs(bend(s, level) - bend(s, upright)) < 1e-9)
+        #expect(abs(s.aspect - 1) < 1e-9)
+        // All of its curve: a small square looks square wherever it is.
+        let m = s.map
+        for (x, y) in [(0.1, 0.1), (0.5, 0.9), (0.9, 0.4)] {
+            let e = 1e-4, at = m.direction(SIMD2(x, y))
+            #expect(abs(Self.angle(at, m.direction(SIMD2(x + e, y))) / Self.angle(at, m.direction(SIMD2(x, y + e))) - 1) < 1e-3)
+        }
+        // Without a curve the two are one flat pane.
+        let (a, b) = (c.flattened().map, s.flattened().map)
+        for p in [SIMD2(0.1, 0.2), SIMD2(0.8, 0.9)] { #expect(Self.angle(a.direction(p), b.direction(p)) < 1e-6) }
+        // Its height asks for a curve as its width does, and then it goes higher than a flat one, and leans less.
+        let dome = Surround(projection: .sphere, left: -.pi, top: -.pi / 2, right: .pi, bottom: .pi / 2)
+        let high = Pane(around: dome, yaw: 0, across: 60, top: 85, bottom: -85)
+        #expect(high.curve > 0.5 && high.isSound && high.lean == 0 && high.fits())
+        #expect(high.flattened().curve == 0 && abs(high.flattened().top - high.flattened().bottom - 140) < 1e-6 && high.leastArc > 0)
+        #expect(!Pane(around: round, yaw: 0, across: 60, top: 85, bottom: -85).isSound)
     }
 
     @Test("Its curve and its lean come by themselves, smoothly, and it widens as it covers more")
@@ -167,6 +196,19 @@ struct PaneTests {
             for (now, was) in [(n.direction(across), m.direction(across)), (n.direction(g), to)] {
                 // To the side exactly; up and down a little of what a pane turned another way has at its sides.
                 #expect(abs(side(now) - side(was)) < 1e-6 && Self.angle(now, was) < 1, "\(grip)")
+            }
+        }
+        // On a bowl too, curved, high up and leaning.
+        for p in [Self.pane(across: 150, top: 40, bottom: -30), Self.pane(across: 90, top: 60, bottom: -20).curved(100), Self.pane(across: 60, top: 65, bottom: 10)] {
+            let m = p.map
+            for (grip, place) in [(Pane.Grip.e, SIMD2(1.05, 0.5)), (.w, SIMD2(0.2, 0.5)), (.n, SIMD2(0.5, 0.2)), (.s, SIMD2(0.5, 1.05)), (.ne, SIMD2(0.9, 0.1)), (.sw, SIMD2(0.1, 0.8))] {
+                let to = m.direction(place), q = try #require(p.dragged(grip, to: to)), n = q.map
+                let at = try #require(n.point(to)), g = Pane.place(of: grip)
+                let name = grip.rawValue
+                if name.contains("e") || name.contains("w") { #expect(abs(at.x - g.x) < 0.005, "\(grip) \(p) \(at)") }
+                if name.contains("n") || name.contains("s") { #expect(abs(at.y - g.y) < 0.005, "\(grip) \(p) \(at)") }
+                let across = SIMD2(1 - g.x, 1 - g.y)
+                #expect(Self.angle(n.direction(across), m.direction(across)) < 6, "\(grip) \(p)")
             }
         }
         // Taken where it is and not moved, it is what it was.

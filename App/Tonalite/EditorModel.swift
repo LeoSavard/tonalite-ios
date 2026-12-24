@@ -77,6 +77,11 @@ final class EditorModel {
                 serverMasksMissing = nil
                 if modelMaskState != .making { askModelMasks() }
             }
+            // A frame says how the panorama lies: after an undo of that being set, as it was.
+            if !aroundIsSaid, let lies = recipe.geometry?.pane?.around, lies != around {
+                lie(as: lies, byHand: true)
+                keepLying()
+            }
             // An edit with lens blur or haze by distance reads the photo's depth map.
             if depthState == .notRead, usesDepth { readDepth() }
             if recipe.lut?.id != oldValue.lut?.id { loadLookTable() }
@@ -162,10 +167,79 @@ final class EditorModel {
 
     // MARK: Looking around a panorama (docs/PANORAMA.md, "Looking around"; the math is Develop's Pane)
 
-    /// How the open photo lies around the camera; nil for one that isn't a panorama of this phone's, or doesn't say.
+    /// How the open photo lies around the camera; nil for one that isn't a panorama, or doesn't say and hasn't been
+    /// worked out.
     private(set) var around: Surround?
-    /// Whether looking around is offered: a cylinder or a sphere, or a flat picture wide enough to look about in.
-    var canLook: Bool { around.map { $0.projection != .flat || $0.degreesAcross > 100 } ?? false }
+    /// Whether its file, or its merge, says so. Otherwise it is worked out from the picture when first looked around
+    /// in, and the person can set it (CropPanel).
+    private(set) var aroundIsSaid = false
+    /// How much of it is known when it is not said: worked out with enough straight lines to go by, too few, or set.
+    enum Lying { case found, unsure, byHand }
+    private(set) var lying = Lying.found
+    /// It doesn't say, and may be a panorama: its notes say so, or its shape does.
+    private(set) var mayLie = false
+    @ObservationIgnored private var likelyFocal: Double?
+    /// Working it out (the crop panel says so).
+    private(set) var workingOut = false
+    /// Whether looking around is offered: a cylinder or a sphere, or a flat picture wide enough to look about in; and
+    /// one that may be any of these.
+    var canLook: Bool { mayLie || (around.map { $0.projection != .flat || $0.degreesAcross > 100 } ?? false) }
+
+    /// Looks around, or stops: how the photo lies is worked out first where nothing says.
+    func lookAround(_ on: Bool, atFrame: Bool = false) {
+        guard on, around == nil else {
+            looking = on
+            if on, atFrame { faceFrame() }
+            return
+        }
+        guard mayLie, !workingOut, let read = renderer?.luminance(edge: 1600), let size = info.map({ $0.pixelWidth }), size > 0 else { return }
+        workingOut = true
+        let key = photoKey, focal = likelyFocal.map { $0 * Double(read.width) / Double(size) }
+        Task {
+            let found = await Task.detached(priority: .userInitiated) {
+                SurroundFinder.find(read.lum, width: read.width, height: read.height, focal: focal)
+            }.value
+            workingOut = false
+            guard key == photoKey, around == nil else { return }
+            guard let found else {
+                notice = "This photo couldn’t be read as a panorama."
+                return
+            }
+            lie(as: found.around, byHand: false)
+            lying = found.isSure ? .found : .unsure
+            keepLying()
+            looking = true
+        }
+    }
+
+    /// How the photo lies, where nothing says.
+    private func lie(as next: Surround, byHand: Bool) {
+        around = next
+        if byHand { lying = .byHand }
+        gaze = gaze.kept(next)
+    }
+
+    /// Keeps it for the next time the photo is opened.
+    func keepLying() {
+        guard !aroundIsSaid, let around, let photoKey else { return }
+        FileSurround.remember(around, byHand: lying == .byHand, of: photoKey)
+    }
+
+    /// Set by hand: another projection, width or level; the frame goes with it, narrower where it would not fit.
+    /// Ignored where there would be no room for the frame at all.
+    func setLying(_ projection: Surround.Projection? = nil, degrees: Double? = nil, level: Double? = nil) {
+        guard !aroundIsSaid, let around else { return }
+        let next = around.changed(projection: projection, degrees: degrees, level: level)
+        guard next != around else { return }
+        if let g = recipe.geometry, let pane = g.pane {
+            guard let moved = (committed.geometry?.pane ?? pane).before(next, ratio: g.paneRatio) else { return }
+            lie(as: next, byHand: true)
+            setPane(moved)
+        } else {
+            lie(as: next, byHand: true)
+        }
+        if looking { renderer?.geometry = shownGeometry }
+    }
     /// The canvas shows the panorama from where it was taken, the way the person has turned to: a drag looks around
     /// and a pinch closer. A way of seeing it, no part of the edit.
     var looking = false {
@@ -2282,7 +2356,7 @@ final class EditorModel {
                 let shots = Storage.shared.folders("Shots")
                 let (decoded, around) = try await Task.detached(priority: .userInitiated) {
                     let decoded = try decoder.decode(original.url, maxDimension: longEdge, toneMap: toneMap)
-                    return (decoded, FileSurround.read(original.url, fileName: original.filename, size: decoded.fullSize, shots: shots))
+                    return (decoded, FileSurround.read(original.url, fileName: original.filename, size: decoded.fullSize, shots: shots, key: id))
                 }.value
                 if Task.isCancelled {
                     try? FileManager.default.removeItem(at: original.url)
@@ -2414,7 +2488,7 @@ final class EditorModel {
         let shots = Storage.shared.folders("Shots")
         let (decoded, around) = try await Task.detached(priority: .userInitiated) {
             let decoded = try decoder.decode(url, maxDimension: longEdge, toneMap: toneMap)
-            return (decoded, FileSurround.read(url, fileName: fileName, size: decoded.fullSize, shots: shots))
+            return (decoded, FileSurround.read(url, fileName: fileName, size: decoded.fullSize, shots: shots, key: key))
         }.value
         try Task.checkCancellation()
         close()
@@ -2437,7 +2511,7 @@ final class EditorModel {
     /// file). `toneMap`: whether it was decoded with its own tone map.
     private func show(
         _ decoded: DecodedImage, key: String, photos: EditRecipe, fileName: String, source: URL?, longEdge: Int,
-        toneMap: Bool, loupe: PhotoSource? = nil, crop: Crop? = nil, around: Surround? = nil
+        toneMap: Bool, loupe: PhotoSource? = nil, crop: Crop? = nil, around: FileSurround? = nil
     ) {
         renderer?.asShot = decoded.asShot
         renderer?.isRAW = decoded.isRAW
@@ -2445,7 +2519,11 @@ final class EditorModel {
         renderer?.image = decoded.texture
         shownLongEdge = longEdge
         openedAt = longEdge
-        self.around = around
+        self.around = around?.around
+        aroundIsSaid = around?.isSaid ?? true
+        lying = around?.byHand == true ? .byHand : .found
+        mayLie = around?.mayLie ?? false
+        likelyFocal = around?.focal
         carriesToneMap = decoded.carriesToneMap
         decodedToneMap = toneMap
         // Before the edit is set: should it differ from the decode after all, the photo is decoded again from here.
@@ -3273,6 +3351,9 @@ final class EditorModel {
         looked = false
         gaze = Gaze()
         around = nil
+        aroundIsSaid = true
+        mayLie = false
+        likelyFocal = nil
         loupeSource = nil
         originalTask?.cancel()
         originalTask = nil
