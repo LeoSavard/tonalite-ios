@@ -170,6 +170,8 @@ public struct Capabilities: Codable, Equatable, Sendable {
     public var footageLeft: Int64? { footage?.space?.left }
     /// The server takes a panorama's package and merges it.
     public var mergesPanoramas: Bool { panoramas?.receive == true && panoramas?.merge == true }
+    /// The server takes a panorama this phone merged in place of its frames, whether or not it merges any itself.
+    public var takesFinishedPanoramas: Bool { panoramas?.receive == true && panoramas?.finished == true }
 }
 
 /// A paired device's token and who it is, as `POST /api/device/pair` answers.

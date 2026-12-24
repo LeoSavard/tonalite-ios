@@ -82,9 +82,6 @@ struct HomeView: View {
             CameraCover(mode: $cameraMode, edit: { url in
                 navigation.camera = false
                 openFile(url)
-            }, openServer: { key, name in
-                navigation.camera = false
-                openServer(key, name)
             })
         }
     }

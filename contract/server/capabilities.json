@@ -45,6 +45,12 @@
     "assets": true
   },
   "modules": "<varies>",
+  "panoramas": {
+    "finished": true,
+    "merge": false,
+    "receive": true,
+    "ways": []
+  },
   "server": "tonality",
   "version": "<varies>",
   "video": {

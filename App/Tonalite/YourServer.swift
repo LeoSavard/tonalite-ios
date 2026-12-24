@@ -70,6 +70,12 @@ final class YourServer {
         return false
     }
 
+    /// The server takes a panorama this phone merged in place of its frames.
+    var takesFinishedPanoramas: Bool {
+        if case .ready(let capabilities) = state { return capabilities.takesFinishedPanoramas }
+        return false
+    }
+
     /// "Remove from Recent", asked by the person: off the phone's Recent, and a photo on your server off the server's
     /// Recent too, which the browser and every device share (its S-16, 2026-12-19). A server without the route, or not
     /// reached, leaves its own list as it was.

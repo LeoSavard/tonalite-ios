@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
 // The phone's side of the server's panoramas (Panoramas.swift): the server's own examples read as the phone reads
-// them (`contract/server/panorama.json`, `panorama-ways.json`, `capabilities-panoramas.json`,
-// `push-plan-panorama.json`), what the phone sends held to `contract/phone/` (run with TONALITE_CONTRACT_WRITE=1 to
+// them (`contract/server/panorama.json`, `panorama-ways.json`, `panorama-finished.json`,
+// `capabilities-panoramas.json`, `push-plan-panorama.json`), what the phone sends held to `contract/phone/` (run with TONALITE_CONTRACT_WRITE=1 to
 // write them again after a change that is meant, and say so in docs/PEER.md), and a package sent to a stand-in that
 // keeps the rules of tonality-editor's crates/api/src/push.rs and panoramas.rs: a plan, each file in pieces at
 // `Upload-Offset`, the package whole once the files its record names are there, a way merged when asked.
@@ -82,10 +82,27 @@ private func phones(_ name: String, is now: Data) throws {
     #expect(cylinder.state == .offered && cylinder.canBeAsked && cylinder.needs == 7_000_000_000 && cylinder.fits == true)
 }
 
+/// One this phone sent merged: its picture is the first merge, the frames said to be missing, and no further way
+/// on offer until they are there.
+@Test func aPanoramaSentFinishedIsRead() throws {
+    guard let data = try servers("panorama-finished.json") else { return }
+    let p = try JSONDecoder().decode(PanoramaPackage.self, from: data)
+    #expect(p.state == .merged && p.finished && p.missing.isEmpty && !p.underWay)
+    #expect(p.unsent == ["motion.csv", "001-main.dng", "002-main.dng"], "a burst's kept frames are not asked for")
+    #expect(p.ways.map(\.way) == [.phone] && p.standing(.phone)?.state == .merged)
+    #expect(p.result?.key != nil && p.result?.path.hasSuffix("merged_\(p.id).dng") == true)
+    #expect(p.frames == 0, "no frame of it is there")
+    // Any other package says neither.
+    guard let other = try servers("panorama-ways.json") else { return }
+    let whole = try JSONDecoder().decode(PanoramaPackage.self, from: other)
+    #expect(!whole.finished && whole.unsent.isEmpty)
+}
+
 @Test func theCapabilitiesSayWhichWaysTheServerMerges() throws {
     if let data = try servers("capabilities-panoramas.json") {
         let offer = try JSONDecoder().decode(Capabilities.Panoramas.self, from: data)
         #expect(offer.receive && offer.merge && offer.known == [.phone, .larger, .server, .cylinder])
+        #expect(offer.finished == true)
     }
     func known(_ json: String) throws -> [PanoramaWay] {
         try JSONDecoder().decode(Capabilities.Panoramas.self, from: Data(json.utf8)).known
@@ -93,6 +110,8 @@ private func phones(_ name: String, is now: Data) throws {
     // A server before its S-45 names no way: it merges the first. One that merges none offers none. A way this
     // phone doesn't know is not offered.
     #expect(try known(#"{"receive":true,"merge":true}"#) == [.phone])
+    // One before its S-59 doesn't say it takes a finished panorama: it waits for every file.
+    #expect(try JSONDecoder().decode(Capabilities.Panoramas.self, from: Data(#"{"receive":true,"merge":true}"#.utf8)).finished == nil)
     #expect(try known(#"{"receive":true,"merge":false,"ways":[]}"#) == [])
     #expect(try known(#"{"receive":true,"merge":true,"ways":["phone","finer","server"]}"#) == [.phone, .server])
 }
@@ -155,6 +174,21 @@ private func phones(_ name: String, is now: Data) throws {
     #expect(PanoramaWords.ask(PanoramaWayStanding(way: .phone, state: .offered)) == "Merge it")
 }
 
+@Test func whatGoesOfAPanoramaIsSaid() {
+    #expect(PanoramaWords.frames(1) == "1 frame" && PanoramaWords.frames(12) == "12 frames")
+    #expect(PanoramaWords.here(frames: 12, merged: false, there: false, finished: true) == "12 frames · not merged on this phone yet")
+    #expect(PanoramaWords.here(frames: 12, merged: false, there: true, finished: true) ==
+        "12 frames · not merged on this phone yet · on your server")
+    #expect(PanoramaWords.here(frames: 12, merged: true, there: false, finished: true) ==
+        "12 frames · merged on this phone: the merged picture is sent, not its frames")
+    #expect(PanoramaWords.here(frames: 1, merged: true, there: false, finished: false) ==
+        "1 frame · merged on this phone: its frames are sent, and your server draws the same picture from them")
+    #expect(PanoramaWords.send(166_000_000) == "Send to your server · 166 MB" && PanoramaWords.send(0) == "Send to your server")
+    #expect(PanoramaWords.sendFrames(544_000_000) == "Send its frames · 544 MB")
+    #expect(PanoramaWords.whyFrames(1.2217) ==
+        "This phone drew it smaller than its frames allow, for its memory. With them, your server can draw it 1.22 times the size.")
+}
+
 // MARK: - What the phone sends
 
 @Test func whatThePhoneSendsIsTheContracts() throws {
@@ -191,6 +225,8 @@ final class PanoramaServer: URLProtocol, @unchecked Sendable {
     nonisolated(unsafe) static var asked: [String: [String: String]] = [:]
     nonisolated(unsafe) static var requests: [String] = []
     nonisolated(unsafe) static var piece = 1 << 20
+    /// What a merge of the made-up package needs (`packageFolder`).
+    static let frames = ["motion.csv", "001-main.dng", "002-main.dng"]
     /// The plan is forgotten once, as after a restart.
     nonisolated(unsafe) static var forgetPlan = false
     static let lock = NSLock()
@@ -328,6 +364,9 @@ final class PanoramaServer: URLProtocol, @unchecked Sendable {
     private static func package(_ id: String, offers: Bool) -> [String: Any] {
         let files = filed[id] ?? [:]
         let whole = files["panorama.json"] != nil
+        // Sent finished: the frames it was made from are said until they are there.
+        let finished = files["merged_\(id).dng"] != nil
+        let unsent = finished ? frames.filter { files[$0] == nil } : []
         var out: [String: Any] = [
             "id": id, "merge": "arrival", "day": "2026-12-20", "progress": whole ? 1 : 0,
             "state": whole ? "merged" : "receiving", "missing": whole ? [] : ["panorama.json"],
@@ -339,11 +378,14 @@ final class PanoramaServer: URLProtocol, @unchecked Sendable {
         }
         let first: [String: Any] = ["path": "2026/2026-12-20/merged_\(id).dng", "key": "key-phone"]
         out["result"] = first
+        if finished { out["finished"] = true }
+        if !unsent.isEmpty { out["unsent"] = unsent }
         var ways: [[String: Any]] = [["way": "phone", "state": "merged", "width": 4000, "height": 2000, "result": first]]
         for (way, offer) in [("larger", ["width": 6000, "height": 3000, "times": 1.5, "needs": 2_000_000_000, "fits": true] as [String: Any]),
                              ("server", ["needs": 9_000_000_000, "fits": false])] {
             // The larger is on offer only where this phone's merge decided.
             if way == "larger", files["merge.json"] == nil { continue }
+            if !unsent.isEmpty { continue }
             switch asked[id]?[way] {
             case "merging": ways.append(["way": way, "state": "merging", "progress": 0.3, "stage": "Blending"])
             case "merged":
@@ -366,6 +408,9 @@ final class PanoramaServer: URLProtocol, @unchecked Sendable {
         guard let files = filed[id] else { return (404, Data("No such panorama.".utf8)) }
         let way = ((try? JSONSerialization.jsonObject(with: body)) as? [String: Any])?["way"] as? String ?? "phone"
         guard files["panorama.json"] != nil else { return (409, Data("It isn't all here yet: 1 of its files are still to come.".utf8)) }
+        if way != "phone", files["merged_\(id).dng"] != nil, frames.contains(where: { files[$0] == nil }) {
+            return (409, Data("The phone sent the picture it made, not its frames: send them from the phone first.".utf8))
+        }
         switch way {
         case "phone": return (409, Data("It is merged already.".utf8))
         case "larger" where files["merge.json"] == nil:
@@ -495,6 +540,31 @@ private func packageFolder(_ name: String = "pano-20261220-101010", decided: Boo
         await #expect(throws: ServerError.refused(status: 404, message: "No such panorama.")) {
             _ = try await client.panorama(server: server, token: token, id: "pano-nothing")
         }
+    }
+
+    /// One this phone merged goes finished: the picture, what its merge decided, then the record, and no frame. It is
+    /// the first merge there; the further ways wait for the frames, which go after by themselves.
+    @Test func aPanoramaMergedHereIsSentFinishedAndItsFramesAfter() async throws {
+        let client = ServerClient(session: PanoramaServer.session())
+        let (folder, names) = try packageFolder("pano-20261220-171717")
+        defer { try? FileManager.default.removeItem(at: folder.deletingLastPathComponent()) }
+        let picture = "merged_pano-20261220-171717.dng"
+        try Data((0..<(5 << 19)).map { UInt8(truncatingIfNeeded: $0 &* 7) }).write(to: folder.appendingPathComponent(picture))
+        let sent = try await client.sendPanorama(folder: folder, names: [picture, "merge.json", "panorama.json"], server: server, token: token)
+        #expect(PanoramaServer.lock.withLock { PanoramaServer.arrived } == [picture, "merge.json", "panorama.json"])
+        #expect(sent.state == .merged && sent.finished && sent.unsent == PanoramaServer.frames)
+        let p = try await client.panorama(server: server, token: token, id: sent.id)
+        #expect(p.ways.map(\.way) == [.phone], "nothing further is on offer without the frames")
+        await #expect(throws: ServerError.refused(status: 409, message: "The phone sent the picture it made, not its frames: send them from the phone first.")) {
+            _ = try await client.mergePanorama(server: server, token: token, id: p.id, way: .larger)
+        }
+
+        // Its frames after: what is there already does not go again.
+        let whole = try await client.sendPanorama(folder: folder, names: names, server: server, token: token)
+        #expect(PanoramaServer.lock.withLock { Array(PanoramaServer.arrived.dropFirst(3)) } == PanoramaServer.frames)
+        #expect(whole.finished && whole.unsent.isEmpty && whole.result?.key == sent.result?.key)
+        let ways = try await client.panorama(server: server, token: token, id: p.id).ways
+        #expect(ways.map(\.way) == [.phone, .larger, .server])
     }
 
     /// A package this phone has not merged has no larger picture to ask for: it is not on offer, and asked for all

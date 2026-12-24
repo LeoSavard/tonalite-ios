@@ -9,12 +9,10 @@
 // TestChart), so that dev/crawl walks photo mode to the editor.
 
 import AVFoundation
-import BackgroundTasks
 import Capture
 import ImageIO
 import Metal
 import MetalKernels
-import PhotoMerge
 import RawDecode
 import RawIngest
 import Stitch
@@ -86,9 +84,10 @@ final class PhotoModel {
     var seriesOf = 0
     /// The guided panorama, when a lens is open for one.
     let panorama = PanoramaModel()
-    /// A merge under way: what it does, and its share done.
-    var merging: String?
-    var mergeShare = 0.0
+    /// The last shot's frames merged (ShotMerge.swift); what it does now, and its share done.
+    private let shotMerge = ShotMerge()
+    var merging: String? { shotMerge.step }
+    var mergeShare: Double { shotMerge.share }
     private let stopFlag = StopFlag()
     /// The exposure by hand, applied again when the camera opens.
     private var hand: (seconds: Double?, iso: Float?) = (nil, nil)
@@ -372,99 +371,19 @@ final class PhotoModel {
     }
 
     /// Merges the last shot's frames (three cameras', a panorama's, a bracket's or a burst's) into one linear DNG
-    /// beside them (Stitch; PhotoMerge for a bracket or a burst). In a continued processing task where the system
-    /// gives one, so that it goes on when the app leaves the screen: with the GPU in the background on the devices
-    /// that have it there, else without (the develop then runs on the processor while the app is away).
+    /// beside them (ShotMerge.swift), which the thumbnail then opens.
     func merge() {
         guard let taken = last, taken.mergeable, merging == nil else { return }
-        merging = "Merging"
-        mergeShare = 0
         problem = nil
-        let folder = taken.folder, kind = taken.kind
-        for gpu in BGTaskScheduler.supportedResources.contains(.gpu) ? [true, false] : [false] {
-            let id = "\(Bundle.main.bundleIdentifier ?? "com.leosavard.tonalite").merge.\(UUID().uuidString.prefix(8))"
-            // The handler is this main-actor type's closure: iOS must call it on the main queue (`using: .main`). With
-            // `nil` it ran on a background queue and Swift 6's isolation check stopped the app the moment a task began
-            // (TestFlight 0.2.4, 2026-12-23: a crash on pressing Merge after a panorama; EXC_BREAKPOINT in
-            // dispatch_assert_queue under BGTaskScheduler._runTask). The work itself still runs in its own Task.
-            let registered = BGTaskScheduler.shared.register(forTaskWithIdentifier: id, using: .main) { [weak self] task in
-                guard let continued = task as? BGContinuedProcessingTask else {
-                    task.setTaskCompleted(success: false)
-                    return
-                }
-                let box = MergeTask(continued)
-                Task { @MainActor in
-                    let ok = await self?.runMerge(folder: folder, kind: kind, task: box) ?? false
-                    box.task.setTaskCompleted(success: ok)
-                }
-            }
-            guard registered else {
-                Takes.shared.say("merge: the Info.plist does not permit \(id): merging while the app is open")
-                break
-            }
-            let request = BGContinuedProcessingTaskRequest(identifier: id, title: Self.workingTitle(kind), subtitle: "Starting")
-            request.strategy = .fail
-            if gpu { request.requiredResources = .gpu }
-            do {
-                try BGTaskScheduler.shared.submit(request)
-                Takes.shared.say("merge: in a continued processing task, \(gpu ? "with" : "without") the GPU in the background")
-                return
-            } catch {
-                Takes.shared.say("merge: no continued processing task\(gpu ? " with the GPU" : "") (\(error))")
-            }
-        }
-        Task { _ = await runMerge(folder: folder, kind: kind, task: nil) }
-    }
-
-    /// The merge itself; true when it made its DNG.
-    private func runMerge(folder: URL, kind: LastShot.Kind, task: MergeTask?) async -> Bool {
-        let shown = Self.mergeProgress(self)
-        task?.task.progress.totalUnitCount = 1000
-        task?.task.expirationHandler = { Takes.shared.say("merge: the system stopped the background task") }
-        let progress: @Sendable (String, Double) -> Void = { what, share in
-            shown(what, share)
-            guard let task else { return }
-            task.task.progress.completedUnitCount = Int64(share * 1000)
-            task.task.updateTitle(task.task.title, subtitle: what)
-        }
-        defer { merging = nil }
-        do {
-            let out = try await Task.detached(priority: .userInitiated) {
-                switch kind {
-                case .panorama: try Merge.panorama(folder, ingest: PanoramaIngest.make(), progress: progress)
-                case .bracket, .burst: try PhotoMerge.series(folder, progress: progress)
-                case .cameras, .single: try Merge.shot(folder, ingest: PanoramaIngest.make(), progress: progress)
-                }
-            }.value
-            if last?.folder == folder {
-                last?.edit = out.url
+        shotMerge.start(folder: taken.folder, kind: taken.kind) { [weak self] made in
+            guard let self else { return }
+            if last?.folder == taken.folder {
+                last?.edit = made
                 last?.merged = true
             }
-            Takes.shared.say("merge: \(folder.lastPathComponent)/\(out.url.lastPathComponent); " + out.notes.joined(separator: "; "))
-            thumbnail = await Task.detached(priority: .utility) { Self.thumbnail(out.url) }.value
-            return true
-        } catch {
-            problem = "The merge failed: " + (error as NSError).localizedDescription
-            return false
-        }
-    }
-
-    /// What a merge under way is called, for the screen and the system's own view of the task.
-    nonisolated static func workingTitle(_ kind: LastShot.Kind?) -> String {
-        switch kind {
-        case .panorama?: "Merging the panorama"
-        case .bracket?: "Merging the bracket"
-        case .burst?: "Merging the burst"
-        case .cameras?, .single?, nil: "Merging the three cameras"
-        }
-    }
-
-    nonisolated private static func mergeProgress(_ model: PhotoModel) -> @Sendable (String, Double) -> Void {
-        { [weak model] what, share in
-            Task { @MainActor in
-                guard let model, model.merging != nil else { return }
-                (model.merging, model.mergeShare) = (what, share)
-            }
+            thumbnail = await Task.detached(priority: .utility) { Self.thumbnail(made) }.value
+        } failed: { [weak self] in
+            self?.problem = $0
         }
     }
 
@@ -590,12 +509,6 @@ final class PhotoModel {
     }
 }
 
-/// The system's continued processing task for a merge, handed from its handler's queue to the merge.
-private final class MergeTask: @unchecked Sendable {
-    let task: BGContinuedProcessingTask
-    init(_ task: BGContinuedProcessingTask) { self.task = task }
-}
-
 /// The merge's develop of each frame on the GPU, as the editor's (RawIngest's MosaicIngest); the same on the processor
 /// (RawDecode's Ingest) when the GPU refuses: the app away from the screen on a phone that gives it no GPU there.
 enum PanoramaIngest {
@@ -621,14 +534,8 @@ struct PhotoModeView: View {
     @Binding var mode: CameraMode
     /// Opens a DNG in the editor (the camera closes).
     let edit: (URL) -> Void
-    /// Opens a photo of your server in the editor (the camera closes): a panorama merged there.
-    let openServer: (String, String) -> Void
     /// The merge is under way, or has just ended, on its own screen with the camera off.
     @State private var merging = false
-    /// The last panorama on your server's page (ServerPanoramas.swift), the camera off; and a merge of it chosen
-    /// there, which closes the camera instead of starting it again.
-    @State private var onServer = false
-    @State private var leaving = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage(PhotoOptions.threeCamerasKey) private var threeCameras = false
@@ -683,7 +590,7 @@ struct PhotoModeView: View {
         .keepsScreenOn("photo camera", while: !merging)
         // The merge with the camera off, on the low-energy screen (WorkingScreen.swift).
         .fullScreenCover(isPresented: $merging) {
-            WorkingScreen(title: Self.workingTitle(model.last?.kind), step: model.merging, fraction: model.mergeShare,
+            WorkingScreen(title: ShotMerge.title(model.last?.kind), step: model.merging, fraction: model.mergeShare,
                           failed: model.merging == nil ? model.problem : nil) {
                 if let last = model.last, last.merged {
                     WorkingButton("Open the merged photo") {
@@ -699,23 +606,6 @@ struct PhotoModeView: View {
                 .accessibilityIdentifier("working.camera")
             }
         }
-        // The last panorama sent to your server and merged there (the owner, 2026-12-23: "I don't see a way to ask
-        // the server to merge and render the panorama"; the page was only under Photos, From your server).
-        .sheet(isPresented: $onServer, onDismiss: { if !leaving { start() } }) {
-            NavigationStack {
-                ServerPanoramas(sendFirst: model.last?.folder.lastPathComponent) { key, name in
-                    leaving = true
-                    onServer = false
-                    openServer(key, name)
-                }
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("Done") { onServer = false }.accessibilityIdentifier("panoramas.done")
-                    }
-                }
-            }
-            .tint(Color.pick)
-        }
         .onChange(of: opened) { restart() }
         .onChange(of: panoramaOn) { if !panoramaOn { panoramaOptions = false } }
         .onChange(of: long) { if long { seriesChoice = "" } }
@@ -729,7 +619,7 @@ struct PhotoModeView: View {
         .onChange(of: iso) { model.expose(seconds: seconds, iso: iso) }
         .onChange(of: scenePhase) {
             if scenePhase == .background { model.stop() }
-            if scenePhase == .active, model.layer == nil, model.state != .starting, !merging, !onServer { restart() }
+            if scenePhase == .active, model.layer == nil, model.state != .starting, !merging { restart() }
         }
     }
 
@@ -1125,46 +1015,17 @@ struct PhotoModeView: View {
             }
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("photo.merging")
-        } else if let last = model.last, model.panorama.isEmpty, last.mergeable || serverMerges(last) {
-            // Side by side where they fit, one under the other in large type.
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) { mergeButtons(last) }
-                VStack(spacing: 6) { mergeButtons(last) }
-            }
-        }
-    }
-
-    /// Your server merges panoramas and the last shot is one, merged on this phone or not: it can be sent there and
-    /// merged there, the server's own way and larger than this phone makes it.
-    private func serverMerges(_ last: PhotoModel.LastShot) -> Bool {
-        last.kind == .panorama && YourServer.shared.mergesPanoramas
-    }
-
-    @ViewBuilder private func mergeButtons(_ last: PhotoModel.LastShot) -> some View {
-        if last.mergeable {
+        } else if let last = model.last, model.panorama.isEmpty, last.mergeable {
             Button(Self.mergeTitle(last.kind)) {
                 // The camera off while the phone merges: the screen stays on, the camera doesn't (the owner, 2026-12-19).
                 model.stop()
                 merging = true
                 model.merge()
             }
-                .buttonStyle(ControlButtonStyle(tone: tone, pressed: false, chip: true))
-                .accessibilityIdentifier("photo.merge")
-        }
-        if serverMerges(last) {
-            Button("Merge on your server") {
-                // The camera off while the page is up, as for a merge here.
-                model.stop()
-                leaving = false
-                onServer = true
-            }
-                .buttonStyle(ControlButtonStyle(tone: tone, pressed: false, chip: true))
-                .accessibilityLabel("Send this panorama to your server and merge it there")
-                .accessibilityIdentifier("photo.merge.server")
+            .buttonStyle(ControlButtonStyle(tone: tone, pressed: false, chip: true))
+            .accessibilityIdentifier("photo.merge")
         }
     }
-
-    private static func workingTitle(_ kind: PhotoModel.LastShot.Kind?) -> String { PhotoModel.workingTitle(kind) }
 
     private static func mergeTitle(_ kind: PhotoModel.LastShot.Kind) -> String {
         switch kind {
