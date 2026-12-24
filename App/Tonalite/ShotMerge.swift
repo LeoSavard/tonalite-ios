@@ -28,8 +28,9 @@ final class ShotMerge {
     /// said to have ended. In a continued processing task where the system gives one, so that it goes on when the app leaves the screen: with
     /// the GPU in the background on the devices that have it there, else without (the develop then runs on the
     /// processor while the app is away).
-    /// `behind`: it gives way to the camera (MergeQueue.swift).
-    func start(folder: URL, kind: Kind, behind: Bool = false, done: @escaping @MainActor (URL) async -> Void,
+    /// `behind`: it gives way to the camera (MergeQueue.swift). `projection`: a panorama's, where one is asked for; one
+    /// merged already is merged `again` as that, beside its first merge.
+    func start(folder: URL, kind: Kind, projection: Projection? = nil, again: Bool = false, behind: Bool = false, done: @escaping @MainActor (URL) async -> Void,
                failed: @escaping @MainActor (String) -> Void = { _ in }) {
         guard step == nil else { return }
         step = "Merging"
@@ -49,7 +50,7 @@ final class ShotMerge {
                 }
                 let box = MergeTask(continued)
                 Task { @MainActor in
-                    let ok = await self?.run(folder: folder, kind: kind, behind: behind, task: box, done: done, failed: failed) ?? false
+                    let ok = await self?.run(folder: folder, kind: kind, projection: projection, again: again, behind: behind, task: box, done: done, failed: failed) ?? false
                     box.task.setTaskCompleted(success: ok)
                 }
             }
@@ -68,11 +69,11 @@ final class ShotMerge {
                 Takes.shared.say("merge: no continued processing task\(gpu ? " with the GPU" : "") (\(error))")
             }
         }
-        Task { _ = await run(folder: folder, kind: kind, behind: behind, task: nil, done: done, failed: failed) }
+        Task { _ = await run(folder: folder, kind: kind, projection: projection, again: again, behind: behind, task: nil, done: done, failed: failed) }
     }
 
     /// The merge itself; true when it made its DNG.
-    private func run(folder: URL, kind: Kind, behind: Bool, task: MergeTask?, done: @MainActor (URL) async -> Void,
+    private func run(folder: URL, kind: Kind, projection: Projection?, again: Bool, behind: Bool, task: MergeTask?, done: @MainActor (URL) async -> Void,
                      failed: @MainActor (String) -> Void) async -> Bool {
         let shown = Self.showing(self)
         task?.task.progress.totalUnitCount = 1000
@@ -90,7 +91,12 @@ final class ShotMerge {
             let out = try await Task.detached(priority: behind ? .utility : .userInitiated) {
                 if behind { MergeGate.shared.wait() }
                 return switch kind {
-                case .panorama: try Merge.panorama(folder, ingest: PanoramaIngest.make(), progress: progress)
+                case .panorama:
+                    if again, let projection {
+                        try Merge.again(folder, as: projection, ingest: PanoramaIngest.make(), progress: progress)
+                    } else {
+                        try Merge.panorama(folder, projection: projection, ingest: PanoramaIngest.make(), progress: progress)
+                    }
                 case .bracket, .burst: try PhotoMerge.series(folder, progress: progress)
                 case .cameras, .single: try Merge.shot(folder, ingest: PanoramaIngest.make(), progress: progress)
                 }

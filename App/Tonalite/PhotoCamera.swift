@@ -40,6 +40,8 @@ final class PhotoModel {
         var edit: URL
         let kind: Kind
         var merged = false
+        /// What each projection would make of a panorama.
+        var choices: [Merge.Choice] = []
         /// Frames of several cameras, a panorama's, a bracket's or a burst's, not merged yet.
         var mergeable: Bool { kind != .single && !merged }
 
@@ -53,8 +55,9 @@ final class PhotoModel {
             }
         }
 
-        init(panorama folder: URL, first: URL, frames: Int) {
-            (self.folder, edit, kind) = (folder, first, frames > 1 ? .panorama : .single)
+        init(panorama folder: URL, first: URL, _ pano: Panorama) {
+            (self.folder, edit, kind) = (folder, first, pano.frames.count > 1 ? .panorama : .single)
+            choices = Merge.choices(pano)
         }
     }
 
@@ -375,7 +378,7 @@ final class PhotoModel {
         let cam = camera
         Task {
             guard let folder = await panorama.finish(camera: cam), let pano = try? Panorama.read(folder), let first = pano.frames.first else { return }
-            let taken = LastShot(panorama: folder, first: folder.appendingPathComponent(first.file), frames: pano.frames.count)
+            let taken = LastShot(panorama: folder, first: folder.appendingPathComponent(first.file), pano)
             last = taken
             Takes.shared.say("panorama: \(folder.lastPathComponent), \(pano.frames.count) frames, \(pano.lens)"
                              + (pano.exposureHeld ? ", exposure held" : ""))
@@ -384,11 +387,11 @@ final class PhotoModel {
     }
 
     /// Merges the last shot's frames (three cameras', a panorama's, a bracket's or a burst's) into one linear DNG
-    /// beside them (ShotMerge.swift), which the thumbnail then opens.
-    func merge() {
+    /// beside them (ShotMerge.swift), which the thumbnail then opens. `projection`: a panorama's, where one is asked for.
+    func merge(as projection: Projection? = nil) {
         guard let taken = last, taken.mergeable, merging == nil else { return }
         problem = nil
-        shotMerge.start(folder: taken.folder, kind: taken.kind) { [weak self] made in
+        shotMerge.start(folder: taken.folder, kind: taken.kind, projection: projection) { [weak self] made in
             guard let self else { return }
             if last?.folder == taken.folder {
                 last?.edit = made
@@ -1070,15 +1073,26 @@ struct PhotoModeView: View {
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("photo.merging.behind")
         } else if let last = model.last, model.panorama.isEmpty, last.mergeable {
-            Button(Self.mergeTitle(last.kind)) {
-                // The camera off while the phone merges: the screen stays on, the camera doesn't (the owner, 2026-12-19).
-                model.stop()
-                merging = true
-                model.merge()
+            HStack(spacing: 8) {
+                Button(Self.mergeTitle(last.kind)) { merge() }
+                    .buttonStyle(ControlButtonStyle(tone: tone, pressed: false, chip: true))
+                    .accessibilityIdentifier("photo.merge")
+                if last.kind == .panorama, !last.choices.isEmpty {
+                    Menu("Merge as…") { ProjectionItems(choices: last.choices, automatic: true) { merge(as: $0) } }
+                        .menuStyle(.button)
+                        .buttonStyle(ControlButtonStyle(tone: tone, pressed: false, chip: true))
+                        .accessibilityLabel("Merge the panorama as a flat picture, a cylinder or a sphere")
+                        .accessibilityIdentifier("photo.merge.as")
+                }
             }
-            .buttonStyle(ControlButtonStyle(tone: tone, pressed: false, chip: true))
-            .accessibilityIdentifier("photo.merge")
         }
+    }
+
+    private func merge(as projection: Projection? = nil) {
+        // The camera off while the phone merges: the screen stays on, the camera doesn't (the owner, 2026-12-19).
+        model.stop()
+        merging = true
+        model.merge(as: projection)
     }
 
     private static func mergeTitle(_ kind: PhotoModel.LastShot.Kind) -> String {

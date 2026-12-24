@@ -9,6 +9,7 @@
 import ImageIO
 import Server
 import Still
+import Stitch
 import SwiftUI
 
 @MainActor
@@ -25,6 +26,9 @@ final class ShotLibrary {
         let title: String
         let details: String
         let taken: Date
+        /// A panorama's merges, the last made first, and what each projection would make of it.
+        var made: [Merge.Made] = []
+        var choices: [Merge.Choice] = []
         var id: String { folder.path }
         var mergeable: Bool { kind != .single && !merged }
     }
@@ -54,9 +58,12 @@ final class ShotLibrary {
         let whole = there(Shot.mergedName(in: folder))
         if let p = try? Panorama.read(folder), let first = p.frames.first {
             let n = p.frames.count
-            guard let picture = whole ?? there(first.file) else { return nil }
-            return Item(folder: folder, kind: n > 1 ? .panorama : .single, picture: picture, merged: whole != nil,
-                        title: n > 1 ? "Panorama" : "Photo", details: "\(n) frame\(n == 1 ? "" : "s"), \(lens(p.lens)) · \(when)", taken: taken)
+            let made = Merge.made(in: folder)
+            guard let picture = made.first?.picture ?? there(first.file) else { return nil }
+            let drawn = made.first?.projection.map { ", " + $0.title.lowercased() } ?? ""
+            return Item(folder: folder, kind: n > 1 ? .panorama : .single, picture: picture, merged: !made.isEmpty,
+                        title: n > 1 ? "Panorama" : "Photo", details: "\(n) frame\(n == 1 ? "" : "s"), \(lens(p.lens))\(drawn) · \(when)", taken: taken,
+                        made: made, choices: Merge.choices(p))
         }
         if let s = try? Shot.read(folder), let main = s.cameras.first(where: { $0.name == "main" }) ?? s.cameras.first {
             let last = PhotoModel.LastShot(folder: folder, shot: s)
@@ -111,7 +118,8 @@ struct ShotLibraryGrid: View {
                 ForEach(library.items) { item in
                     ShotTile(item: item, waiting: queue.has(item.folder), share: queue.share(item.folder),
                              failed: queue.failures[item.folder.lastPathComponent], open: { open(item.picture) },
-                             merge: { queue.add(item.folder, kind: item.kind) }, openServer: openServer)
+                             openMade: open,
+                             merge: { queue.add(item.folder, kind: item.kind, projection: $0, again: item.merged) }, openServer: openServer)
                 }
             }
         }
@@ -126,7 +134,10 @@ private struct ShotTile: View {
     let share: Double?
     let failed: String?
     let open: () -> Void
-    let merge: () -> Void
+    /// Another of a panorama's merges than the last.
+    let openMade: (URL) -> Void
+    /// Merges it, a panorama as a projection where one is asked for; one merged already, again.
+    let merge: (Projection?) -> Void
     let openServer: (String, String) -> Void
     @State private var image: UIImage?
     @State private var sender = PanoramaSender.shared
@@ -176,15 +187,26 @@ private struct ShotTile: View {
                         Text(failed ?? "Not merged yet").font(.caption).foregroundStyle(Color.warning)
                             .fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 0)
-                        Button("Merge", action: merge)
-                            .controlButton(.quiet)
-                            .accessibilityLabel("Merge this \(item.title.lowercased())")
-                            .accessibilityIdentifier("library.merge")
+                        if item.choices.isEmpty {
+                            Button("Merge") { merge(nil) }
+                                .controlButton(.quiet)
+                                .accessibilityLabel("Merge this \(item.title.lowercased())")
+                                .accessibilityIdentifier("library.merge")
+                        } else {
+                            Menu("Merge") { ProjectionItems(choices: item.choices, automatic: true, merge: merge) }
+                                .menuStyle(.button)
+                                .controlButton(.quiet)
+                                .accessibilityLabel("Merge this panorama")
+                                .accessibilityIdentifier("library.merge")
+                        }
                     }
                 }
                 .padding(.horizontal, 8).padding(.bottom, 8)
-            } else if item.kind == .panorama, YourServer.shared.mergesPanoramas || YourServer.shared.takesFinishedPanoramas {
-                server.padding(.horizontal, 8).padding(.bottom, 8)
+            } else if item.kind == .panorama {
+                again.padding(.horizontal, 8).padding(.bottom, 8)
+                if YourServer.shared.mergesPanoramas || YourServer.shared.takesFinishedPanoramas {
+                    server.padding(.horizontal, 8).padding(.bottom, 8)
+                }
             }
         }
         .background(Color.panel)
@@ -192,6 +214,38 @@ private struct ShotTile: View {
         .task(id: item.picture) {
             let url = item.picture
             image = await Task.detached(priority: .utility) { Self.preview(url) }.value
+        }
+    }
+
+    /// A merged panorama merged again as another projection, beside what it has, and its other merges to open.
+    @ViewBuilder private var again: some View {
+        let others = item.choices.filter { c in !item.made.contains { $0.projection == c.projection } }
+        if waiting {
+            HStack(spacing: 8) {
+                ProgressView(value: share ?? 0).tint(Color.fg)
+                Text(share == nil ? "Waiting" : "Merging").font(.caption).foregroundStyle(Color.fg2)
+            }
+        } else if !others.isEmpty || item.made.count > 1 {
+            VStack(alignment: .leading, spacing: 4) {
+                if let failed {
+                    Text(failed).font(.caption).foregroundStyle(Color.warning).fixedSize(horizontal: false, vertical: true)
+                }
+                Menu("Merge again as…") {
+                    ProjectionItems(choices: others, merge: merge)
+                    if item.made.count > 1 {
+                        Section("Merged already") {
+                            ForEach(item.made.dropFirst()) { m in
+                                Button("Open the \(m.projection?.title.lowercased() ?? "first") one") { openMade(m.picture) }
+                                    .accessibilityIdentifier("library.open.\(m.projection?.rawValue ?? "first")")
+                            }
+                        }
+                    }
+                }
+                .menuStyle(.button)
+                .controlButton(.quiet)
+                .accessibilityLabel("Merge this panorama again as another projection")
+                .accessibilityIdentifier("library.merge.again")
+            }
         }
     }
 

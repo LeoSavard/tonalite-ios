@@ -204,6 +204,10 @@ public struct Panorama: Codable, Equatable, Sendable {
     /// docs/PANORAMA.md, "The same merge on the server"): with it a server draws the picture the phone made.
     public static let decidedName = "merge.json"
 
+    /// What a merge again another way decided, beside its own picture (`Shot.mergedName(in:as:)`): `merge-flat.json`. It
+    /// stays in the folder: the package's own is the first merge's.
+    public static func decidedName(as way: String?) -> String { way.map { "merge-\($0).json" } ?? decidedName }
+
     /// Every file of the package as it is in `folder`: `files`, and what its merge decided once it was merged.
     public func files(in folder: URL) -> [String] {
         let decided = FileManager.default.fileExists(atPath: folder.appendingPathComponent(Self.decidedName).path)

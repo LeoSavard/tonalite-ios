@@ -75,6 +75,8 @@ final class MergePhotosModel {
     var smoothTones = true
     /// Each place from one photo, the seams cut where the photos agree (Stitch's Seams): no ghosts of what moved.
     var cutSeams = true
+    /// What a panorama is drawn on; nil, what its view takes by itself.
+    var projection: Projection?
     /// Where the chosen photos are copied while they are merged: gone when the sheet closes.
     private let work = FileManager.default.temporaryDirectory.appendingPathComponent("merge-\(UUID().uuidString)", isDirectory: true)
 
@@ -150,7 +152,7 @@ final class MergePhotosModel {
         let folder = PhotoModel.newFolder(Date(), kind: kind.folder)
         let sources = sources
         let url = folder.appendingPathComponent(Shot.mergedName(of: sources.map(\.name)))
-        let (ignoreRotation, smoothTones, cutSeams) = (self.ignoreRotation, self.smoothTones, self.cutSeams)
+        let (projection, ignoreRotation, smoothTones, cutSeams) = (self.projection, self.ignoreRotation, self.smoothTones, self.cutSeams)
         let progress = Self.progress(self)
         Task {
             do {
@@ -158,7 +160,7 @@ final class MergePhotosModel {
                 let out = try await Task.detached(priority: .userInitiated) {
                     switch kind {
                     case .panorama:
-                        try PhotoMerge.merge(sources, to: url, ignoreRotation: ignoreRotation, smoothTones: smoothTones,
+                        try PhotoMerge.merge(sources, to: url, projection: projection, ignoreRotation: ignoreRotation, smoothTones: smoothTones,
                                              cutSeams: cutSeams, progress: progress)
                     case .hdr: try PhotoMerge.hdr(sources, to: url, progress: progress)
                     case .focusStack: try PhotoMerge.focusStack(sources, to: url, progress: progress)
@@ -318,6 +320,11 @@ struct MergePhotosView: View {
     /// A panorama's own choices.
     private var panoramaOptions: some View {
         Section {
+            Picker("Projection", selection: $model.projection) {
+                Text("Automatic").tag(Projection?.none)
+                ForEach(Projection.allCases, id: \.self) { Text($0.title).tag(Projection?.some($0)) }
+            }
+            .accessibilityIdentifier("merge.projection")
             Toggle("Ignore each photo's rotation", isOn: $model.ignoreRotation)
                 .accessibilityIdentifier("merge.ignoreRotation")
             Toggle("Smooth tones", isOn: $model.smoothTones)
@@ -325,7 +332,7 @@ struct MergePhotosView: View {
             Toggle("Cut around moving things", isOn: $model.cutSeams)
                 .accessibilityIdentifier("merge.cutSeams")
         } footer: {
-            Text("Ignore rotation when the phone pointed up or down: it can't tell which way it is held there, and may say it turned between photos when it didn't. Smooth tones evens out the light where the photos meet, past what one brightness for each can. Cut around moving things takes each place from one photo, the seams where the photos agree, so that branches or people that moved don't show twice.")
+            Text("A flat picture keeps straight lines straight and cuts off what is far to the sides; a cylinder or a sphere holds more and bows the lines. Automatic takes the first of them that holds the whole view. Ignore rotation when the phone pointed up or down: it can't tell which way it is held there, and may say it turned between photos when it didn't. Smooth tones evens out the light where the photos meet, past what one brightness for each can. Cut around moving things takes each place from one photo, the seams where the photos agree, so that branches or people that moved don't show twice.")
         }
         .disabled(model.merging != nil)
     }

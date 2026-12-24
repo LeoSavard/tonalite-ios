@@ -48,7 +48,9 @@ public enum PhotoMerge {
     /// of one panorama while the phone did not. The result then shows the way most of the photos said.
     /// `smoothTones`: the tone smoothing pass (`Photometric.smoothed`). `cutSeams`: each place from one photo, the
     /// seams cut where the photos agree (Stitch's `Seams`), on a grid of at most `seamCells` cells.
-    public static func merge(_ sources: [Source], to url: URL, ignoreRotation: Bool = false, smoothTones: Bool = true,
+    /// `projection`: what the panorama is drawn on; nil, what its view takes by itself. One that would leave out
+    /// most of the view is refused once the photos are placed (`Merge.Unfit`).
+    public static func merge(_ sources: [Source], to url: URL, projection: Projection? = nil, ignoreRotation: Bool = false, smoothTones: Bool = true,
                              cutSeams: Bool = true, seamCells: Int = 2_000_000, budget: Int = 120_000_000,
                              progress: @escaping (String, Double) -> Void = { _, _ in }) throws -> Merge.Outcome {
         guard sources.count >= 2 else { throw MosaicDNG.Failure.shape("a panorama needs two photos") }
@@ -118,7 +120,7 @@ public enum PhotoMerge {
             let turned = orientations.filter { $0 != orientations[0] }.count
             notes.append("each photo as its sensor read it" + (turned > 0 ? ", \(turned) said to be held otherwise than the first" : ""))
         }
-        return try Merge.photos(frames, to: url, date: first ?? Date(), notes: notes, make: one ? cameras[0].make : nil,
+        return try Merge.photos(frames, to: url, date: first ?? Date(), projection: projection, notes: notes, make: one ? cameras[0].make : nil,
                                 model: one ? (cameras[0].model ?? "Tonalite merge") : "Tonalite merge", orientation: shown,
                                 smoothTones: smoothTones, cutSeams: cutSeams, seamCells: seamCells, progress: progress)
     }

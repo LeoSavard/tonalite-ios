@@ -10,7 +10,7 @@
 import Foundation
 import Still
 
-public enum Projection: String, Sendable, Codable {
+public enum Projection: String, Sendable, Codable, CaseIterable {
     /// A pinhole's, around the middle: straight lines stay straight, for up to about 120°.
     case flat
     /// Around the vertical: verticals stay vertical, as wide as wanted, not too tall.
@@ -69,9 +69,10 @@ public struct Plan: Sendable {
     }
 
     /// The plan that holds every frame: `middle` the view's middle and up, `focal` the pixels per radian wanted,
-    /// at most `maxPixels` (the focal smaller if more).
+    /// at most `maxPixels` (the focal smaller if more), nothing drawn farther than `limit` from the middle, across and
+    /// up, in units of the focal length.
     public static func covering(_ frames: [Frame], projection: Projection, middle: Rotation, focal: Double,
-                                maxPixels: Int = 150_000_000, limit: Double = 3) -> Plan {
+                                maxPixels: Int = 150_000_000, limit: (x: Double, y: Double) = (3, 3)) -> Plan {
         var lo = (Double.infinity, Double.infinity), hi = (-Double.infinity, -Double.infinity)
         for v in frames {
             let w = Double(v.picture.width), h = Double(v.picture.height)
@@ -80,7 +81,7 @@ public struct Plan: Sendable {
                 let t = Double(k) / Double(n)
                 for (x, y) in [(t * w, 0.0), (t * w, h), (0, t * h), (w, t * h), (w / 2, h / 2)] {
                     guard let p = projection.place(middle.apply(v.direction(x - 0.5, y - 0.5))) else { continue }
-                    let q = (max(-limit, min(limit, p.0)), max(-limit, min(limit, p.1)))
+                    let q = (max(-limit.x, min(limit.x, p.0)), max(-limit.y, min(limit.y, p.1)))
                     lo = (min(lo.0, q.0), min(lo.1, q.1)); hi = (max(hi.0, q.0), max(hi.1, q.1))
                 }
             }

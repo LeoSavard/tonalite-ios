@@ -7,6 +7,7 @@
 // library says so.
 
 import Foundation
+import Stitch
 
 /// Shut while the camera is taking something; a merge waits here between its steps, on its own thread.
 final class MergeGate: @unchecked Sendable {
@@ -45,6 +46,8 @@ final class MergeQueue {
     struct Item: Identifiable {
         let folder: URL
         let kind: ShotMerge.Kind
+        let projection: Projection?
+        let again: Bool
         let done: @MainActor (URL) async -> Void
         var id: String { folder.lastPathComponent }
     }
@@ -61,10 +64,11 @@ final class MergeQueue {
     /// The share done of the one under way, if it is `folder`'s.
     func share(_ folder: URL) -> Double? { current?.id == folder.lastPathComponent ? merge?.share : nil }
 
-    func add(_ folder: URL, kind: ShotMerge.Kind, done: @escaping @MainActor (URL) async -> Void = { _ in }) {
+    /// `projection`, `again`: a panorama's (`ShotMerge.start`).
+    func add(_ folder: URL, kind: ShotMerge.Kind, projection: Projection? = nil, again: Bool = false, done: @escaping @MainActor (URL) async -> Void = { _ in }) {
         guard kind != .single, !has(folder) else { return }
         failures[folder.lastPathComponent] = nil
-        waiting.append(Item(folder: folder, kind: kind, done: done))
+        waiting.append(Item(folder: folder, kind: kind, projection: projection, again: again, done: done))
         next()
     }
 
@@ -73,7 +77,7 @@ final class MergeQueue {
         let item = waiting.removeFirst()
         let m = ShotMerge()
         (current, merge) = (item, m)
-        m.start(folder: item.folder, kind: item.kind, behind: true) { [weak self] made in
+        m.start(folder: item.folder, kind: item.kind, projection: item.projection, again: item.again, behind: true) { [weak self] made in
             await item.done(made)
             self?.end()
         } failed: { [weak self] why in

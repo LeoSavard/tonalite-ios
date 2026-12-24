@@ -296,6 +296,9 @@ public struct Picture: Sendable {
         public func build() -> Picture { Picture(width: width, height: height, store: store) }
     }
 
+    /// A size with no pixels behind it (`Frame.init(outline:)`).
+    init(outline width: Int, _ height: Int) { self.init(width: width, height: height, store: Store(count: 0, mapped: false)) }
+
     private init(width: Int, height: Int, store: Store) { (self.width, self.height, self.store) = (width, height, store) }
 
     /// An IEEE half float's value from its bits (Float16 itself is not on every platform this builds for).

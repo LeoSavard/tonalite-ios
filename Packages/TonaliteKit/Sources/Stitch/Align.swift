@@ -43,6 +43,14 @@ public struct Frame: Sendable {
         levels = Luminance.levels(picture)
     }
 
+    /// A frame with no picture in it, only its size: where it looks and where its corners are can be asked of it, and
+    /// nothing that reads a pixel.
+    init(outline name: String, lens: String, width: Int, height: Int, rotation: Rotation, camera: Intrinsics) {
+        (self.name, self.lens, self.rotation, self.camera) = (name, lens, rotation, camera)
+        picture = Picture(outline: width, height)
+        levels = []
+    }
+
     /// Matched on `small`, the same picture read smaller (its own decode, filtered as the decoder filters): its levels
     /// in this picture's pixels. A merge read large places best matched at about the size it was designed for: the
     /// trees' 39 photos read at 56 % matched on their own levels left nine of them misplaced, and read at 25 % none.

@@ -586,6 +586,45 @@ A shot of three cameras: the main camera's frame in the middle, the others place
 (`fromMain`), then aligned on the pictures (the calibration is a degree out or so); a flat view at the finest lens's
 pixels, turned as the shot was. Written as `<shot>-merged.dng` beside the frames.
 
+### Which projection
+
+The owner, 2026-12-24, of panoramas that came out bowed: "I couldn't find an option to decide for which type of
+projection I wanted before merging, and after they had merged I couldn't seem to find a way to ask for a different
+projection." The four they meant were spheres: 9 and 10 frames of the main lens, their middles 75° apart across and 98°
+up and down, corners up to 117° from the middle. By itself a merge is flat only while every corner is within 55°
+(step 5 above), and nothing on the screen said so. `Stitch/Projections.swift`:
+
+- **Before a merge**: Merge as… beside the camera's Merge the panorama, Merge in the library's tile, and Projection in
+  Merge photos offer Automatic (the rule of step 5, unchanged, and still what plain Merge does), Flat, Cylinder and
+  Sphere. In the first two each says what it does to this panorama, worked out from `panorama.json` alone in some
+  milliseconds (`Merge.choices`): how much of what the frames saw it cuts off, and how much less fine it is where the
+  150 million pixels do not hold it whole.
+- **Flat, of a view too wide for it**: a flat picture asked for ends 65° from its middle, across and up, and so does a
+  cylinder up and down (`Merge.widest`). At 65° a flat picture draws a thing 2.4 times larger across its way out than in
+  the middle and 5.6 times along it, and it grows without end from there. What is beyond is left out: about 27 % of what
+  the frames saw, for each of the owner's four. On a capture like them of 12 frames the flat picture was seen by some
+  frame at every pixel, where the sphere was 26 % unseen and opens cropped to 54 % of itself. The 65° is a first
+  choice, to be settled by the owner's eye.
+- **Refused, and why said** (`Merge.Unfit`), where it would leave out more than half: before anything is developed (for
+  photos, once they are placed). It is never drawn as another. The share is of the frames as the motion had them;
+  where the merge then finds that the camera moved near a wall it may be another (41 % said and 54 % in the end, for one
+  capture), and that no longer stops it: the notes say what it was.
+- **After a merge**: Merge again as… on the library's tile (`Merge.again`), from the frames, beside the first merge and
+  never in its place: `merged_<folder>-flat.dng`, with `merge-flat.json`. The editor keeps an edit by its file's path, and
+  one made on a sphere would fall elsewhere on a flat picture put in its place. The tile shows the one made last, and
+  its menu opens the others. Where the frames look, their lens, exposures, colours and tones hang on no projection and
+  are the first merge's; the seams are cut again and the frames made to meet along them. The file is, to the byte, the
+  one a merge asked for as that from the beginning makes (`ProjectionTests`). On Linux it took 26 s where the first
+  took 29: developing the frames and drawing the picture are most of a merge.
+- **Written down**: `merge.json` has two more fields, both optional. `asked`: the projection asked for, left out where the
+  merge chose. `unmet`: each frame's warp before the frames were made to meet, which a merge again begins from. One merged
+  before this has no `unmet`, and is merged again from the beginning.
+- **Your server** is sent the first merge and its `merge.json`, as before: a merge again stays on the phone.
+
+Found on the way and not fixed: the automatic plan draws nothing farther than 3 radians from the middle
+(`Plan.covering`), so a panorama all the way round loses the 16° opposite its middle. It changes what a merge computes,
+which is a new method's number.
+
 ### Matches
 
 `Stitch/Match.swift`. The alignment brings whole frames together to a fraction of a pixel on average; what the
