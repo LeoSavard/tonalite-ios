@@ -139,8 +139,9 @@ final class MergePhotosModel {
         sources = await Task.detached(priority: .userInitiated) { PhotoMerge.ordered(all) }.value
     }
 
-    /// Merges the photos into Shots/<kind>-…/merged_<first>-<last>.dng (`Shot.mergedName`); `done` gets the DNG.
-    func merge(done: @escaping (URL) -> Void) {
+    /// Merges the photos into Shots/<kind>-…/merged_<first>-<last>.dng (`Shot.mergedName`); `done` gets the DNG,
+    /// and the names of the photos that share nothing with the others and are not in it.
+    func merge(done: @escaping (URL, [String]) -> Void) {
         guard sources.count >= 2, merging == nil else { return }
         merging = "Reading the photos"
         share = 0
@@ -166,7 +167,7 @@ final class MergePhotosModel {
                 Takes.shared.say("\(kind.title) of photos: \(folder.lastPathComponent)/\(out.url.lastPathComponent); "
                                  + out.notes.joined(separator: "; "))
                 merging = nil
-                done(out.url)
+                done(out.url, out.leftOut)
             } catch {
                 try? FileManager.default.removeItem(at: folder)
                 problem = "The merge failed: " + (error as NSError).localizedDescription
@@ -195,6 +196,8 @@ struct MergePhotosView: View {
     @Environment(\.dismiss) private var dismiss
     /// The merge on its own low-energy screen with the screen kept on (WorkingScreen.swift; the owner, 2026-12-19).
     @State private var working = false
+    /// A panorama merged without some of its photos: said before it opens.
+    @State private var partial: (url: URL, leftOut: [String])?
 
     var body: some View {
         NavigationStack {
@@ -246,10 +249,11 @@ struct MergePhotosView: View {
                     } else {
                         Button("Merge") {
                             working = true
-                            model.merge { url in
+                            model.merge { url, leftOut in
                                 working = false
                                 // The cover gone first, then the sheet, then the editor.
                                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                                    guard leftOut.isEmpty else { return partial = (url, leftOut) }
                                     dismiss()
                                     open(url)
                                 }
@@ -282,6 +286,16 @@ struct MergePhotosView: View {
                         .accessibilityIdentifier("working.back")
                 }
             }
+            .alert(partial?.leftOut.count == 1 ? "1 photo left out" : "\(partial?.leftOut.count ?? 0) photos left out",
+                   isPresented: Binding(get: { partial != nil }, set: { if !$0 { partial = nil } }), presenting: partial) { merged in
+                Button("Open the panorama") {
+                    dismiss()
+                    open(merged.url)
+                }
+                .accessibilityIdentifier("merge.open")
+            } message: { merged in
+                Text("Nothing in \(Self.named(merged.leftOut)) was found in the other photos, so the panorama was made without \(merged.leftOut.count == 1 ? "it" : "them").")
+            }
             .photosPicker(isPresented: $choosing, selection: $picked, matching: .images, photoLibrary: .shared())
             .onChange(of: picked) { _, items in
                 guard !items.isEmpty else { return }
@@ -294,6 +308,11 @@ struct MergePhotosView: View {
         }
         .interactiveDismissDisabled(model.merging != nil)
         .onDisappear { model.discard() }
+    }
+
+    /// The photos by name, the first three of many.
+    private static func named(_ photos: [String]) -> String {
+        (photos.count > 4 ? photos.prefix(3) + ["\(photos.count - 3) others"] : photos).formatted()
     }
 
     /// A panorama's own choices.
