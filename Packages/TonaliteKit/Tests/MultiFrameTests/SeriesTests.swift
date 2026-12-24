@@ -140,6 +140,41 @@ private func off(_ url: URL, _ truth: [[Float]], from o: Int, where at: (Float) 
     #expect(abs(sum / wanted - 1) < 0.03, "\(sum / wanted) of the scene where something was in one frame")
 }
 
+/// Lamps that move by a part of a pixel from frame to frame, twenty times brighter than what is beside them: no dot is drawn
+/// at their edges, in one colour or in all (the owner's first brackets and burst had some, 2026-12-24).
+@Test func noDotsAreDrawnBesideLampsThatMove() throws {
+    let dir = try scratch("series-lamps")
+    defer { try? FileManager.default.removeItem(at: dir) }
+    var lamps = Rng(s: 41)
+    let places = (0..<60).map { _ in (x: 30 + lamps.u() * Double(w - 60), y: 30 + lamps.u() * Double(h - 60), r: 2 + 4 * lamps.u()) }
+    _ = try series(.bracket, scene(13), lights: [1, 5.6, 0.4], in: dir) { k, planes in
+        for p in places {
+            let q = view(k).inverse!.apply(p.x + 0.4 * Double(k), p.y - 0.3 * Double(k))
+            for y in Int(q.y - p.r - 2)...Int(q.y + p.r + 2) { for x in Int(q.x - p.r - 2)...Int(q.x + p.r + 2) {
+                let part = Float(min(max(p.r + 0.5 - ((Double(x) - q.x) * (Double(x) - q.x) + (Double(y) - q.y) * (Double(y) - q.y)).squareRoot(), 0), 1))
+                for c in 0..<3 { planes[c][y * w + x] += part * (0.6 - 0.1 * Float(c) - planes[c][y * w + x]) }
+            } }
+        }
+    }
+    let url = dir.appendingPathComponent("merged.dng"), one = dir.appendingPathComponent("one.dng")
+    let merged = try Bracket.series(dir, to: url, white: 1)
+    #expect(merged.reference == 0)
+    let file = dir.appendingPathComponent(try #require(Shot.read(dir).frames)[0].file)
+    let own = Photo(name: "own", light: 1, iso: 80) { try MosaicDNG.read(file) }
+    _ = try Bracket.merge([own, own], to: one)
+    let (a, b) = (try readLinearDNG(url), try readLinearDNG(one)), (ka, kb) = (pow(2, a.baselineExposure), pow(2, b.baselineExposure))
+    // A colour far under, or far over, all the frame itself has around.
+    var dots = 0
+    for y in 8..<(h - 8) { for x in 8..<(w - 8) { for c in 0..<3 {
+        let v = a.rgb[((y - 1) * a.w + x - 1) * 3 + c] * ka
+        var (least, most) = (Float.infinity, -Float.infinity)
+        for j in -1...1 { for i in -1...1 { let u = b.rgb[((y + j) * b.w + x + i) * 3 + c] * kb; least = min(least, u); most = max(most, u) } }
+        if v < 0.4 * least - 0.003 || v > most + 0.3 * (most - least) + 0.006 { dots += 1 }
+    } } }
+    print("\(dots) dots")
+    #expect(dots < 3, "\(dots) dots")
+}
+
 /// Nearly all of the brighter frames white, nothing says where they lie: they are left out, and spoil nothing.
 @Test func aBrighterFrameThatCannotBePlacedIsLeftOut() throws {
     let dir = try scratch("series-lost")

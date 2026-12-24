@@ -277,6 +277,12 @@ what each had to guess.
    than 0.1 to 0.2 pixels may explain what it is off by. That last is for what moves in a wind: without it, it came out
    as coloured dots, while a test strict enough by itself took the gain away where nothing moved. At an edge a frame's
    error is its place's and not its noise's, so there a frame of six times the light counts as any other.
+5. **What keeps dots out.** One sensel in four is blue, and one red: with three frames a pixel's blue may be one sensel of
+   one other frame, and where that was a part of a pixel off it drew blue and black dots along hard edges (the owner's
+   brackets, merged by the first version of this). So each colour counts what all three say together beside its own; a
+   pixel is put no further than a tenth outside the range of its neighbours, nor darker than 0.7 of the darkest,
+   less the noise; what a frame reads near the most it can hold counts for little, since there only what reads low is
+   left; and beside a light the reference lost the first merge stands. On the made-up frames none of it costs anything.
 
 **The sensor's noise** is measured from the sensels alone (`Mosaic.plain`, `noise`): in tiles of 16, how far each is
 from the mean of the two of its colour beside it. Texture only adds to that, so the noise is the highest straight line under
@@ -288,15 +294,16 @@ picture moving in a wind of a pixel or so in the last two):
 
 | | One frame | Merged as before | From the sensels |
 |---|---|---|---|
-| A burst of eight | 45.9 | 46.6 | 49.8 |
-| Three as metered, five of four times the light | 45.9 | | 50.1 |
+| A burst of eight | 45.9 | 46.6 | 49.7 |
+| Three as metered, five of four times the light | 45.9 | | 50.0 |
 | A bracket of three (1, 0.4, 5.6 times the light) | 45.9 | 46.4 | 47.9 |
-| Three as metered, two at 5.6, one at 0.4 | 45.9 | 46.5 | 49.4 |
-| A burst, where it moves (and where not) | 46.1 (45.8) | 46.1 (47.1) | 45.9 (50.3) |
-| A bracket of three, the same | 46.1 (45.8) | 46.1 (46.7) | 46.0 (48.0) |
+| Three as metered, two at 5.6, one at 0.4 | 45.9 | 46.5 | 49.3 |
+| A burst, where it moves (and where not) | 46.1 (45.8) | 46.1 (47.1) | 46.1 (50.4) |
+| A bracket of three, the same | 46.1 (45.8) | 46.1 (46.7) | 46.1 (48.3) |
 
 On the owner's burst and two brackets, by eye: the false colours along fine lines mostly gone, the lines whole, the burst more
-than the brackets, whose three frames are few. Nothing doubled, no dots.
+than the brackets, whose three frames are few. Nothing doubled; the places furthest from one frame's, looked at one by one, have no dots but
+a faint dark pixel or two at a moving lamp's edge.
 
 **The reference** is the shot's own frame, or the sharpest of the first three at its exposure. **A brighter frame that
 nothing places is left out**: it would count for more than the reference in the shadows, and blur them. When little
