@@ -506,6 +506,8 @@ final class Crawler {
             // lit, which hides Three cameras and Depth (the 0.2.4 release crawl). Start from it off, as a person would.
             let panorama = app.buttons["photo.panorama"]
             if panorama.waitForExistence(timeout: 3), panorama.isSelected { tap("photo.panorama", at: "Camera, photo") }
+            // So is HDR or Burst, which hides them too (a run cut off inside the series step).
+            singleAgain("Camera, photo")
             look("Camera, photo")
             // Three cameras on, a shot (the simulator's is a made-up chart), then it opens in the editor.
             let three = app.buttons["photo.threeCameras"]
