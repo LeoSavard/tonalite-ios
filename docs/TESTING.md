@@ -199,7 +199,7 @@ two pipelines are to agree "in terms of delta E" on every step, "a user must hav
 platforms". The harness runs the server's develop pass itself (`tonality_engine::DevelopPass`, `client/develop.wgsl`
 and every shader it requires) on the GPU over 528 linear Rec. 2020 colours (black; a grey ramp over 15 stops in half
 stops; 18 hues at three strengths over 9 stops; four beyond Display P3; six with a negative channel), the camera's
-matrix Rec. 2020's and its white D65, under 62 edits in six groups, one file each: `tone` (exposure, Blacks and
+matrix Rec. 2020's and its white D65, under 70 edits in seven groups, one file each: `tone` (exposure, Blacks and
 Whites, the curve, the pad, Out-of-gamut colour), `light` (white balance and tint, Highlights, Shadows, Contrast,
 Texture, Clarity at process 13 and 14, Dehaze), `colour` (the mixer on the scene and in OKLab, Vibrance, Saturation,
 the primaries, colour grading, two brush layers with the light and a curve and a mixer band, a layer's own white),
@@ -214,6 +214,13 @@ is given no maps (it would read them at a quarter scale). The output is Display 
 precision, as the pass writes it; the server's one CPU mirror of a stage, `params::light_stops`, is written beside
 the GPU's result where the light controls move. Limits: 0.1 ΔE2000 for every sample and 0.02 for an edit's mean, the
 rounding of half precision on a light grey being up to 0.09; a sample over it is explained in the test, never hidden.
+
+The seventh group, `channels` (2026-12-24), is the channels' tool on the photosites and on the finished picture, over a
+colour and over nothing, its opacity compared too. Its limits are 0.15 and 0.025: the server makes that picture in a pass
+of its own, so it is rounded to half precision twice. The other files were kept as they were when it was added
+(`server-commit` moved to the commit that has the tool): made again there, they differ slightly, the ingest's enough to
+fail `IngestReferenceTests`, by what the server's `main` changed since 69fab25, not by the tool (made at 5598057 and at
+the tool's commit, all fourteen are the same to the digit).
 
 | Vectors (server 69fab25, NVIDIA RTX 4000 Ada, Vulkan) | Values | Max / mean ΔE2000 | Worst sample |
 |---|---|---|---|

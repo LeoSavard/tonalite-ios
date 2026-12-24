@@ -86,6 +86,13 @@ public enum DNGFile {
         return raws.max(by: { pixels($0) < pixels($1) })
     }
 
+    /// The camera's colour a DNG states (`cameraColour`), whatever its raw image; nil for a file that isn't one, or that
+    /// states none.
+    public static func camera(_ file: Data) -> CameraColor? {
+        guard let tiff = try? TIFFReader(file), let ifd0 = try? tiff.directory(at: tiff.first), ifd0.fields[dngVersion] != nil else { return nil }
+        return try? cameraColour(tiff, ifd0)
+    }
+
     /// Whether `unpack` reads the file, as far as its directories tell (nothing is decoded): a DNG whose raw image
     /// is a mosaic stored in a way this code has a decoder for, with the colour the develop needs.
     public static func reads(_ file: Data) -> Bool { mosaicSize(file) != nil }

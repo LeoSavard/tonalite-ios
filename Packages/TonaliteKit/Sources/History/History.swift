@@ -451,6 +451,21 @@ public enum Setting {
         }
         number("grading.blending", "Grade blending", a.grading.blending, b.grading.blending) { "\(Int($0.rounded()))" }
         number("grading.balance", "Grade balance", a.grading.balance, b.grading.balance, plain)
+        // The channels, in the web's words (state/channels.ts).
+        let (fromChannels, toChannels) = (a.channels ?? Channels(), b.channels ?? Channels())
+        if fromChannels.sentence != toChannels.sentence {
+            let words = toChannels.sentence.joined(separator: ", ")
+            out.append(Difference(setting: "channels", text: words.isEmpty ? "Channels in their places" : words))
+        }
+        if fromChannels.stage != toChannels.stage {
+            out.append(Difference(
+                setting: "channels.stage",
+                text: toChannels.stage == .photosites ? "Channels on the photosites" : "Channels on the finished picture"))
+        }
+        if fromChannels.fill != toChannels.fill || fromChannels.background != toChannels.background {
+            let gone = fromChannels.fill && !toChannels.fill
+            out.append(Difference(setting: "channels.background", text: gone ? "No background fill" : "Background colour"))
+        }
         number("grain", "Grain", a.grain?.amount ?? 0, b.grain?.amount ?? 0) { "\(Int($0.rounded()))" }
         number("grain.size", "Grain size", a.grain?.size ?? 50, b.grain?.size ?? 50) {
             "\(Int(Grain.microns(size: $0).rounded())) µm"

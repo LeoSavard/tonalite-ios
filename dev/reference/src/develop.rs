@@ -18,7 +18,8 @@
 //! renders, in groups (`--group`, one file each): the tone map, the pad and the output; white balance, the light
 //! controls, Texture, Clarity and Dehaze; the mixer, Vibrance, Saturation, the primaries, colour grading and mask
 //! layers; film rendering, negatives and grain; black and white, its filters, lights, developers, processes and a
-//! stock; a developed file's rendering of all of it.
+//! stock; a developed file's rendering of all of it; the channels' tool on the
+//! photosites and on the finished picture, over a colour and over nothing (`opacity`, the pass's alpha).
 //!
 //! What the pass reads of the whole frame is given, the same to both sides, in place of maps made from a real picture:
 //! Texture and Clarity's map holds `MODELS` in turn (sample i reads entry i mod n; the first is the identity, a = 1,
@@ -29,13 +30,13 @@
 //! none (`maps` false), and a developer's adjacency under grain is read nowhere on either side. The server's one CPU mirror of a stage of the pass, `params::light_stops`, is written beside the GPU's result
 //! where the light controls move (`cpu.lightStops`); the rest of the pass has none, and the GPU is the vector.
 //!
-//!   tonalite-reference develop --group tone|light|colour|film|mono|developed [--name <name>] --gpu <out.json>
+//!   tonalite-reference develop --group tone|light|colour|film|mono|developed|channels [--name <name>] --gpu <out.json>
 
 use serde_json::Value;
 
 use crate::common::option;
 
-pub const GROUPS: [&str; 6] = ["tone", "light", "colour", "film", "mono", "developed"];
+pub const GROUPS: [&str; 7] = ["tone", "light", "colour", "film", "mono", "developed", "channels"];
 
 pub fn run(args: &[String]) -> Result<(String, Value), String> {
     let group = option(args, "--group").unwrap_or("tone");
@@ -60,6 +61,7 @@ mod gpu {
 mod gpu {
     use serde_json::{Value, json};
     use tonality_color::camera::{Calibration, CameraColor};
+    use tonality_color::channels::{Backdrop, Channel, ChannelStage, Channels};
     use tonality_color::mat;
     use tonality_color::params::{
         ColorGrading, DevelopParams, EditParams, Exposure, Film, GradeWheel, Grain, MaskAdjustment, Mixer, MixerBand,
@@ -479,6 +481,41 @@ mod gpu {
                     ..base()
                 }),
             ],
+            "channels" => {
+                let swapped = Channels { red: Channel::Blue, blue: Channel::Red, ..Default::default() };
+                let sites = Channels { stage: ChannelStage::Photosites, ..swapped.clone() };
+                let blue = Backdrop { hue: 250.0, saturation: 70.0, luminance: 40.0 };
+                let on = |c: Channels| EditParams { channels: Some(c), ..base() };
+                vec![
+                    raw("channels-picture", on(swapped.clone())),
+                    raw("channels-picture-green-off", on(Channels { off: vec![Channel::Green], ..swapped.clone() })),
+                    raw("channels-picture-alpha-red-clear", on(Channels {
+                        alpha: Channel::Red,
+                        red: Channel::Alpha,
+                        fill: false,
+                        ..Default::default()
+                    })),
+                    raw("channels-picture-alpha-green-blue-behind", on(Channels {
+                        alpha: Channel::Green,
+                        green: Channel::Alpha,
+                        background: blue,
+                        ..Default::default()
+                    })),
+                    raw("channels-sites", on(sites.clone())),
+                    raw("channels-sites-white-balance-dehaze-mono", EditParams {
+                        white_balance: custom_white(3600.0, 15.0),
+                        presence: Some(Presence { texture: 20.0, clarity: 30.0, dehaze: 50.0 }),
+                        monochrome: Some(mono("panchromatic", "none")),
+                        ..on(sites.clone())
+                    }),
+                    raw("channels-sites-alpha-green-clear", EditParams {
+                        white_balance: custom_white(7000.0, -10.0),
+                        ..on(Channels { alpha: Channel::Green, green: Channel::Alpha, fill: false, ..sites.clone() })
+                    }),
+                    // A developed file has no photosites: its finished picture's channels change places.
+                    developed("developed-channels-sites", on(Channels { background: blue, ..sites })),
+                ]
+            }
             _ => vec![],
         }
     }
@@ -599,6 +636,7 @@ mod gpu {
                 local: Some(&local_tex).filter(|_| maps),
                 haze: Some((&haze_tex, &air_tex)).filter(|_| maps),
                 density: Some(&density_tex).filter(|_| maps),
+                channels: packed.channels.as_deref(),
                 ..Masks::none()
             };
             let out = pass.render(&gpu, &tex, &packed.uniform, &packed.lut, &masks).map_err(e)?;
@@ -620,6 +658,9 @@ mod gpu {
                 },
                 "gpu": colours(&rendered),
             });
+            if spec.edit.channels.is_some() {
+                edit["opacity"] = json!(img.data.chunks(4).map(|c| short(c[3])).collect::<Vec<_>>());
+            }
             if spec.stock {
                 edit["stock"] = json!(SYNTHETIC_STOCK_ID);
             }

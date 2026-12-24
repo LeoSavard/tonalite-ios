@@ -54,6 +54,8 @@ struct DevelopReferenceTests {
             let stock: String?
             /// Each sample through the server's develop pass: display-linear Display P3, clamped, in half precision.
             let gpu: [[Double]]
+            /// The pass's alpha at each sample, where the edit has the channels' tool: the picture's opacity.
+            let opacity: [Double]?
             /// The server's CPU mirror of a stage, where it has one.
             let cpu: CPU?
 
@@ -68,7 +70,7 @@ struct DevelopReferenceTests {
     }
 
     static let files = ReferenceVectors.files(case: "develop")
-    static let groups = ["tone", "light", "colour", "film", "mono", "developed"]
+    static let groups = ["tone", "light", "colour", "film", "mono", "developed", "channels"]
 
     @Test("The vectors kept in the repository are found")
     func found() {
@@ -91,26 +93,43 @@ struct DevelopReferenceTests {
     /// 0.025 over the 528 samples, 15 over 0.1), under the owner's 0.5 mean; which model the phone keeps is the owner's
     /// to decide (docs/TESTING.md, "The whole develop").
     static let explained: [String: (max: Double, mean: Double)] = ["masks-white": (0.3, 0.05)]
+    /// The channels' tool: the server makes it in a pass of its own after the develop's, so its picture is rounded to half
+    /// precision twice where the phone's is worked out at once: two steps apart on a grey instead of one (the worst,
+    /// 0.130 at [0.509, 0.509, 0.509]: 0.5083 for 0.5093 in blue; the largest mean 0.022, 2026-12-24).
+    static let channels = (max: 0.15, mean: 0.025)
 
     /// The phone's develop of one sample under an edit, given what the server's pass was given of the whole frame.
     static func develop(
         _ v: Vectors, _ i: Int, _ p: DevelopParameters, masks: MaskParameters?, edit: Vectors.Edit
-    ) -> RGB {
+    ) -> (colour: RGB, opacity: Double) {
         let input = ReferenceVectors.colour(v.samples[i])
         let place = FramePlace(x: Int32(i), y: 0, longEdge: Double(edit.frame[0]))
-        guard edit.maps else { return p.toDisplay * Develop.apply(input, p, at: place) }
+        // The channels on the finished picture, and their background, come after the develop (and a LUT).
+        func finished(_ d: (colour: RGB, opacity: Double)) -> (colour: RGB, opacity: Double) {
+            let f = p.finish?.apply(d.colour, opacity: d.opacity, p) ?? d
+            return (p.toDisplay * f.colour, f.opacity)
+        }
+        guard edit.maps else { return finished(Develop.develop(input, p, at: place)) }
         // The maps are read against the source as the pass reads it: a negative, inverted.
         let plain = Develop.invert(input, p.negative)
         let m = v.models[i % v.models.count]
         let h = v.hazeModels[i % v.hazeModels.count]
         let mix = masks.map { $0.mix(v.weights.map { $0[i % $0.count] }) }
-        let out = Develop.apply(
+        let out = Develop.develop(
             input, p, detail: LocalMap.detail(plain, a: m[2], b: m[3]), local: SIMD4(m[0], m[1], m[2], m[3]),
             wide: SIMD2(m[4], m[5]), haze: (model: SIMD2(h[0], h[1]), air: ReferenceVectors.colour(v.air)),
             at: place, around: v.around[i % v.around.count], masks: mix)
         // What the pass wrote: the display's linear light, which the phone's output stage carried back to Rec. 2020.
-        return p.toDisplay * out
+        return finished(out)
     }
+
+    /// The vectors' camera: its matrix is Rec. 2020's, its white D65.
+    static let camera: CameraColor = {
+        let m = RGBColorSpace.rec2020.fromXYZ
+        return CameraColor(asShotMul: [1, 1, 1], calibrations: [
+            .init(temperatureK: 6504, xyzToCamera: (0..<3).map { r in (0..<3).map { m[r, $0] } }),
+        ])
+    }()
 
     /// The phone's parameters for an edit: the server's JSON through the translation, then `DevelopParameters` as
     /// the app makes them for a photo whose decoder made D65 neutral, on an SDR screen.
@@ -118,7 +137,7 @@ struct DevelopReferenceTests {
         let recipe = edit.edit.recipe
         #expect(edit.edit.missing.isEmpty, "\(edit.label): the phone renders all of it")
         let given = try edit.stock.map { id in try #require(stock.flatMap { $0.id == id ? $0 : nil }, "the stock \(id)") }
-        let p = DevelopParameters(recipe, asShot: WhitePoint.d65, headroom: 1, isRAW: edit.isRAW, stock: given)
+        let p = DevelopParameters(recipe, asShot: WhitePoint.d65, headroom: 1, isRAW: edit.isRAW, stock: given, sensor: Self.camera, opaque: false)
         let masks = recipe.masks.isEmpty
             ? nil : MaskParameters(recipe, global: p, asShot: WhitePoint.d65, headroom: 1, isRAW: edit.isRAW)
         return (p, masks)
@@ -132,10 +151,16 @@ struct DevelopReferenceTests {
         var all: (got: [RGB], want: [RGB]) = ([], [])
         for edit in v.edits {
             let (p, masks) = try Self.parameters(edit, stock: stock)
-            let got = v.samples.indices.map { Self.develop(v, $0, p, masks: masks, edit: edit) }
+            let both = v.samples.indices.map { Self.develop(v, $0, p, masks: masks, edit: edit) }
+            let got = both.map(\.colour)
+            if let opacity = edit.opacity {
+                let worst = zip(both, opacity).map { abs($0.opacity - $1) }.max() ?? 0
+                print("develop, \(v.name), \(edit.label), opacity: worst \(worst)")
+                #expect(worst < 1e-3, "\(edit.label): opacity \(worst) apart")
+            }
             let want = edit.gpu.map(ReferenceVectors.colour)
             let d = ReferenceVectors.Difference(got, want, in: .displayP3)
-            let (limit, meanLimit) = Self.explained[edit.label] ?? (Self.limit, Self.meanLimit)
+            let (limit, meanLimit) = Self.explained[edit.label] ?? (v.group == "channels" ? Self.channels : (Self.limit, Self.meanLimit))
             print("develop, \(v.name), \(edit.label): \(d)")
             if d.max >= Self.limit {
                 // The samples over the limit, to explain: which they are, what each side made of them.

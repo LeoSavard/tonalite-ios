@@ -8,7 +8,7 @@
 import Foundation
 
 public enum EditSection: String, CaseIterable, Codable, Sendable {
-    case lens, geometry, wb, grading, light, film, curve, rendering, depth, color, detail, masks
+    case lens, geometry, wb, grading, light, film, channels, curve, rendering, depth, color, detail, masks
 
     public var label: String {
         switch self {
@@ -18,6 +18,7 @@ public enum EditSection: String, CaseIterable, Codable, Sendable {
         case .grading: "Colour grading"
         case .light: "Light"
         case .film: "Black & white, film, grain"
+        case .channels: "Channels"
         case .curve: "Curve"
         case .rendering: "Tone rendering"
         case .depth: "Depth"
@@ -64,6 +65,8 @@ public enum EditSection: String, CaseIterable, Codable, Sendable {
             target.grain = source.grain
             // A roll's base and contrast are the same frame to frame.
             target.negative = source.negative
+        case .channels:
+            target.channels = source.channels
         case .curve:
             target.curve = source.curve
         case .rendering:

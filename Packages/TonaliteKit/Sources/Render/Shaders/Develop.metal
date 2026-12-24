@@ -43,6 +43,13 @@ struct DevelopUniforms {
     float4 slideLogH;     // where a layer response of 1 lands in the response table (xyz), a decade of log H (w)
     float4 slideTone;     // the slide's grading: Blacks, Whites as a developed file's (−1…1); unused ×2
     float4 clarityRange;  // Clarity's midtone weight from process version 14: black and white in stops from grey; unused ×2
+    float4 sites[5];      // the channels' tool on the photosites: red's, green's, blue's and alpha's rows over the working
+                          // colour, each with a constant; then x 1 when on
+    float4 toSRGB[3];     // Rec. 2020 → linear sRGB, columns, and back
+    float4 fromSRGB[3];
+    float4 channelRows[4]; // the tool on the finished picture: the same four rows, over linear sRGB
+    float4 channelBack;   // the background, sRGB-encoded; w 1, or 0 for no fill
+    float4 channelFlags;  // 1 when the tool is on; 1 when the channels change places here; unused ×2
 };
 
 // The tone map's parameters at one pixel: the uniforms' own, moved by the mask layers there (`MaskMix`).
@@ -720,12 +727,50 @@ static float3 maskUniformity(float3 c, thread const MaskMix &m) {
     return fromOKLab(lab);
 }
 
+// The channels' tool on the photosites (`ChannelSites`).
+static float3 siteChannels(float3 c, constant DevelopUniforms &u) {
+    const float4 v = float4(c, 1.0f);
+    return float3(dot(u.sites[0], v), dot(u.sites[1], v), dot(u.sites[2], v));
+}
+
+// The sRGB curve carried past 0 and 1, for colours outside sRGB and an HDR screen's.
+static float encodeAny(float x) {
+    const float v = abs(x);
+    return v <= 0.0031308f ? 12.92f * x : sign(x) * (1.055f * pow(v, 1.0f / 2.4f) - 0.055f);
+}
+
+static float decodeAny(float x) {
+    const float v = abs(x);
+    return v <= 0.04045f ? x / 12.92f : sign(x) * pow((v + 0.055f) / 1.055f, 2.4f);
+}
+
+// The tool on the finished picture and the background (`ChannelFinish.apply`); w the opacity.
+static float4 finishChannels(float3 colour, float opacity, constant DevelopUniforms &u) {
+    float3 c = colour;
+    float a = clamp(opacity, 0.0f, 1.0f);
+    if (u.channelFlags.y > 0.5f) {
+        const float4 v = float4(mat(u.toSRGB) * c, 1.0f);
+        c = mat(u.fromSRGB) * float3(dot(u.channelRows[0], v), dot(u.channelRows[1], v), dot(u.channelRows[2], v));
+        a = clamp(encodeAny(dot(u.channelRows[3], v)), 0.0f, 1.0f);
+    }
+    if (u.channelBack.w > 0.5f) {
+        if (a < 1.0f) {
+            const float3 s = mat(u.toSRGB) * c;
+            const float3 e = mix(u.channelBack.xyz, float3(encodeAny(s.x), encodeAny(s.y), encodeAny(s.z)), a);
+            c = mat(u.fromSRGB) * float3(decodeAny(e.x), decodeAny(e.y), decodeAny(e.z));
+        }
+        a = 1.0f;
+    }
+    const float3 d = clamp(mat(u.toDisplay) * c, 0.0f, u.shoulder.z);
+    return float4(mat(u.fromDisplay) * d, a);
+}
+
 // `input`: the pixel the develop renders, through the camera profile's pass where there is one; `plain`: the pixel as
 // decoded, which the maps are read against.
 static float3 develop(
     float3 input, float3 plain, constant DevelopUniforms &u, constant float *lut, constant float *monoTable, float detail, float4 model,
     float2 wideModel, float2 hazeModel, float3 air, int2 at, float around, thread const MaskMix &m, constant MaskUniforms &mu,
-    constant float *layerCurves, constant float *slideExposures, constant float *slideResponses)
+    constant float *layerCurves, constant float *slideExposures, constant float *slideResponses, thread float &opacity)
 {
     const bool raw = u.levels.w > 0.5f;
     // The mixer's bands at this pixel: the global ones and what the layers add (`MaskMix.shape`).
@@ -747,6 +792,11 @@ static float3 develop(
     if (u.local.w != 0.0f && u.haze.x > 0.5f) {
         const float t = clamp(hazeModel.x * mapGuide(plain) + hazeModel.y, 0.0f, 1.0f);
         c = hazeApply(c, air * gain, t, u.local.w);
+    }
+    // The photosites' channels changed places: every tool after this one works on what they became.
+    if (u.sites[4].x > 0.5f) {
+        opacity = encodeAny(clamp(dot(u.sites[3], float4(c, 1.0f)), 0.0f, 1.0f));
+        c = siteChannels(c, u);
     }
     c = lightApply(c, u.light, u.region.x, detail);
     if (mono) {
@@ -854,6 +904,7 @@ kernel void density_exposure(
         }
     }
     float3 c = mat(u.primaries) * (mat(u.wb) * (sum / max(n, 1.0f))) * u.light.w;
+    if (u.sites[4].x > 0.5f) { c = siteChannels(c, u); }
     c = lightApply(c, u.light, u.region.x, 0.0f);
     // Colour film's halation: the red layer's exposure, after the scene's look as the develop step has it there.
     if (u.mono.x < 0.5f) {
@@ -1159,8 +1210,9 @@ kernel void develop_image(
             }
         }
     }
+    float opacity = 1.0f;
     float3 out = develop(input, source, u, lut, monoTable, detail, model, wideModel, hazeModel, air, at, around, m, mu, layerCurves,
-        slideExposures, slideResponses);
+        slideExposures, slideResponses, opacity);
     if (look.size.y > 0.5f) { out = applyLook(out, look, lookTable); }
-    dst.write(float4(out, 1.0f), gid);
+    dst.write(u.channelFlags.x > 0.5f ? finishChannels(out, opacity, u) : float4(out, 1.0f), gid);
 }

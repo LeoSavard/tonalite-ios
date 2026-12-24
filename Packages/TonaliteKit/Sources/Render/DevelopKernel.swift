@@ -238,6 +238,12 @@ struct DevelopUniforms {
     var slideLogH = F4(0, 0, 0, 0)
     var slideTone = F4(0, 0, 0, 0)
     var clarityRange = F4(0, 0, 0, 0)
+    var sites: (F4, F4, F4, F4, F4) = (.zero, .zero, .zero, .zero, .zero)
+    var toSRGB: (F4, F4, F4)
+    var fromSRGB: (F4, F4, F4)
+    var channelRows: (F4, F4, F4, F4) = (.zero, .zero, .zero, .zero)
+    var channelBack = F4(0, 0, 0, 0)
+    var channelFlags = F4(0, 0, 0, 0)
 
     init(_ p: DevelopParameters) {
         func columns(_ m: Matrix3) -> (F4, F4, F4) {
@@ -247,6 +253,15 @@ struct DevelopUniforms {
         func f4(_ v: SIMD3<Double>) -> F4 { F4(Float(v.x), Float(v.y), Float(v.z), 0) }
         wb = columns(p.whiteBalance)
         primaries = columns(p.primaries)
+        func row(_ v: SIMD4<Double>) -> F4 { F4(Float(v.x), Float(v.y), Float(v.z), Float(v.w)) }
+        toSRGB = columns(ChannelFinish.toSRGB)
+        fromSRGB = columns(ChannelFinish.fromSRGB)
+        if let s = p.sites { sites = (row(s.rows[0]), row(s.rows[1]), row(s.rows[2]), row(s.rows[3]), F4(1, 0, 0, 0)) }
+        if let f = p.finish {
+            channelRows = (row(f.rows[0]), row(f.rows[1]), row(f.rows[2]), row(f.rows[3]))
+            channelBack = f.background.map { F4(Float($0.x), Float($0.y), Float($0.z), 1) } ?? .zero
+            channelFlags = F4(1, f.swaps ? 1 : 0, 0, 0)
+        }
         toDisplay = columns(p.toDisplay)
         fromDisplay = columns(p.fromDisplay)
         light = F4(Float(p.lightH), Float(p.lightS), Float(p.lightK), Float(p.gain))

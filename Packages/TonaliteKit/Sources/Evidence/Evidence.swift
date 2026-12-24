@@ -406,6 +406,42 @@ public enum EvidenceCatalog {
         outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
         width: 64, imageReference: presence(profilePresenceRAW, width: 64, count: 4096))
 
+    /// The channels' tool on the photosites: red and blue in each other's place, alpha fed by green, over a colour.
+    public static let channelSitesRAW: DevelopParameters = {
+        var r = developRecipe
+        var c = Channels()
+        c.trade(.red, .blue)
+        c.trade(.alpha, .green)
+        c.stage = .photosites
+        c.background = Backdrop(hue: 250, saturation: 70, luminance: 40)
+        r.channels = c
+        return DevelopParameters(r, asShot: profileCamera.asShot, headroom: 1, isRAW: true, sensor: profileCamera)
+    }()
+    /// The same on the finished picture, with green off.
+    public static let channelPictureRAW: DevelopParameters = {
+        var r = developRecipe
+        var c = Channels()
+        c.trade(.red, .blue)
+        c.toggle(.green)
+        c.background = Backdrop(hue: 30, saturation: 50, luminance: 70)
+        r.channels = c
+        return DevelopParameters(r, asShot: WhitePoint.d50, headroom: 1, isRAW: true)
+    }()
+    private static func channels(_ c: SIMD3<Double>, _ p: DevelopParameters) -> SIMD3<Double> {
+        let d = Develop.develop(c, p)
+        return p.finish?.apply(d.colour, opacity: d.opacity, p).colour ?? d.colour
+    }
+    public static let developChannelSites = EvidenceCase(
+        name: "develop.raw-channels-photosites",
+        count: 4096, seed: 0xDE7E_1080, inputScale: 1.5,
+        reference: { channels($0, channelSitesRAW) },
+        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1)
+    public static let developChannelPicture = EvidenceCase(
+        name: "develop.raw-channels-picture",
+        count: 4096, seed: 0xDE7E_1081, inputScale: 8,
+        reference: { channels($0, channelPictureRAW) },
+        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1)
+
     /// A colour stock of formulas (Develop's `SlideStock`): no maker's film and no standard. Sensitivities a Gaussian
     /// per layer; a response table 17 on a side whose slide darkens each channel along its own layer's log H, with
     /// some of the other layers' density in it, as dyes have, and a base that isn't white.
@@ -1546,7 +1582,7 @@ public enum EvidenceCatalog {
         skyEdge, skyEdgeWide, developFilm, developMono, developMonoDeveloped, developStock, developStockMask, developAdjacency,
         developAdjacencyWide, developHalation, developHalationWide, developFilmGrain,
         developProfile, developProfileValues, developProfileNegative, developProfilePresence,
-        developSlide, developSlideTungsten, developSlideWhiteBalance,
+        developSlide, developSlideTungsten, developSlideWhiteBalance, developChannelSites, developChannelPicture,
         detailDenoise, detailSharpen, detailBoth, lensRemap, lensDefringe, retouch, masks, masksEdge, masksModel, masksDepth, masksSkin, masksLens,
         masksTone, masksToneFile, depthWhole, depthTile, depthFocus, focusEnergy, focusPooled,
     ]

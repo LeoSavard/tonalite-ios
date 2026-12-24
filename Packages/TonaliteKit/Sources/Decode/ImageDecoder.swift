@@ -56,6 +56,9 @@ public struct DecodedImage: @unchecked Sendable {
     /// For a RAW decoded from a file: which decode made the picture (MosaicDecode.swift). Nil for a developed file,
     /// and for a server's proxy, which is the server's decode by its nature.
     public var rawDecode: RawDecodeKind?
+    /// A RAW's camera, where it is known: its own file's colour (`RawFile.camera`) or the server's. With it the working
+    /// image can be taken back to the photosites' red, green and blue (`DevelopParameters.sites`).
+    public var camera: CameraColor?
 }
 
 /// Decodes files with Core Image on the shared GPU. Core Image contexts are thread-safe (`@unchecked Sendable`).
@@ -82,6 +85,7 @@ public final class ImageDecoder: @unchecked Sendable {
         let texture = try render(image, label: url.lastPathComponent)
         var decoded = DecodedImage(texture: texture, isRAW: isRAW, fullSize: fullSize, asShot: asShot, carriesToneMap: carries)
         decoded.rawDecode = rawDecode
+        if isRAW { decoded.camera = MosaicDecode.camera(url) }
         if skyMatte, let matte = Self.appleSkyMatte(url) {
             decoded.skyMatte = try render(matte, label: "Apple's sky matte", format: .r8Unorm, managed: false)
         }

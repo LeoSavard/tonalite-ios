@@ -26,6 +26,19 @@ struct PresentParams {
     float4 peak;       // focus peaking: the peaking colour (linear, the display's), and the threshold (0: off)
 };
 
+// Behind a transparent picture (the channels' tool with no fill): two encoded greys in squares, on the screen's own
+// pixels, so they stay one size at every zoom (Tonalité's view.wgsl, `BOARD`).
+constant float2 kBoard = float2(0.45f, 0.6f);
+constant uint kBoardSide = 16;
+
+static float3 overBoard(float3 c, float opacity, uint2 at) {
+    const uint2 square = at / kBoardSide;
+    const float grey = ((square.x + square.y) & 1u) == 1u ? kBoard.y : kBoard.x;
+    const float3 v = max(c, 0.0f);
+    const float3 e = mix(float3(grey), select(1.055f * pow(v, float3(1.0f / 2.4f)) - 0.055f, 12.92f * v, v <= 0.0031308f), opacity);
+    return select(pow((e + 0.055f) / 1.055f, float3(2.4f)), e / 12.92f, e <= 0.04045f);
+}
+
 kernel void present_linear(
     texture2d<float, access::sample> src [[texture(0)]],
     texture2d<float, access::write> dst [[texture(1)]],
@@ -46,7 +59,8 @@ kernel void present_linear(
     if (all(o >= 0.0f) && all(o <= 1.0f) && h.z > 0.0f && all(uv >= 0.0f) && all(uv <= 1.0f)) {
         constexpr sampler bilinear(filter::linear, address::clamp_to_edge, coord::normalized);
         constexpr sampler pixels(filter::nearest, address::clamp_to_edge, coord::normalized);
-        float3 rgb = p.nearest > 0.5f ? src.sample(pixels, uv).rgb : src.sample(bilinear, uv).rgb;
+        const float4 picture = p.nearest > 0.5f ? src.sample(pixels, uv) : src.sample(bilinear, uv);
+        float3 rgb = picture.rgb;
         if (p.mask.x > 0.5f) {
             float w = saturate(masks.sample(bilinear, p.maskPlace.xy + uv * p.maskPlace.zw, uint(p.mask.z)).r);
             if (p.mask.y > 0.5f) {
@@ -62,6 +76,8 @@ kernel void present_linear(
             colour = float3(0.0f, 0.0f, 1.0f);
         } else if (p.peak.w > 0.0f && focus.sample(bilinear, uv).r >= p.peak.w) {
             colour = p.peak.rgb;
+        } else if (picture.a < 1.0f) {
+            colour = overBoard(colour, max(picture.a, 0.0f), gid);
         }
     }
     dst.write(float4(colour, 1.0f), gid);

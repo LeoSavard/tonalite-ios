@@ -451,6 +451,27 @@ with a colour range among the layers the masks are made once more for them, the 
 passes. Without one the develop's masks are used and nothing is made twice. The strengths cost one more texture of a
 tile's size (two 32-bit channels, 9 MB at the largest margin), made only when a layer asks.
 
+## Channels
+
+*The owner, 2026-12-24, from a fault that had red and blue in each other's place; tonality-editor's DESIGN.md §7,
+"Channels", which this follows (its S-63).* Each channel of the picture, red, green, blue and alpha, fed by a channel of
+one's choice or by nothing (`EditRecipe.channels`, `Develop/Channels.swift`), over a background colour or over nothing.
+
+- **On the finished picture** (`ChannelFinish`): after the LUT, at the end of `develop_image`; the server has a pass of its
+  own for it. sRGB's channels, whatever the screen's.
+- **On the photosites** (`ChannelSites`): after Dehaze. The phone's working image is Rec. 2020 already, made by its own
+  ingest or by Core Image, so the camera's own red, green and blue are reached through its matrix: K takes white-balanced
+  camera RGB to the working colour through the working image (`CameraColor.proxyMatrix`), and the swap S is K·S·K⁻¹. That
+  needs the camera's colour (`DecodedImage.camera`): any DNG's own tags, a maker's file the phone unpacks, or the server's
+  for its photos. Without it (a RAW only Core Image reads) the panel offers the finished picture alone, and an edit that
+  asks for the photosites renders on the finished picture.
+- **Transparency**: the develop's alpha is the picture's opacity. The screen shows a board of two greys behind it
+  (`Present.metal`), a TIFF keeps it, and what holds none is over black (`DevelopParameters(opaque:)`): a JPEG, a HEIC for
+  Photos, a thumbnail, a film's frame.
+
+`Develop.develop` gives the opacity beside the colour, `Develop.apply` the colour alone; both stop before the LUT, and
+`DevelopParameters.finish` is what comes after it.
+
 ## Depth effects
 
 Lens blur and haze by distance (2026-12-15; tonality-editor DESIGN.md §15, "Depth effects"). The same passes as the
