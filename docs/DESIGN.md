@@ -944,7 +944,8 @@ page in docs/PEER.md P-34:
   playhead and the playing are left alone: a few volume ramps a track are made, nothing of the picture. Let go, the
   level is kept and, being heard already, the composition is not made again (it is at the next other change, Undo or
   a version opened). The meter reads the pieces at the dragged level (`VideoModel.heardProject`).
-- **The meter.** Beside the picture, on the side away from the hand. The web reads the mix its page plays; AVPlayer
+- **The meter.** Beside the timeline, as tall as it, on the side away from the hand: left for the right hand (the
+  owner, 2026-12-23: "left of the timeline, not the video player"; beside the picture until then). The web reads the mix its page plays; AVPlayer
   mixes inside itself and offers nothing to read, so the phone adds up, at the playhead, each piece heard there: its
   clip's peaks (left and right, a fiftieth of a second, read once at 8 kHz for the waveform; `Waveforms.swift`) times
   the gain it is heard at through its fades (Cut's `Meter.swift`). For one piece that is its peak; for two at once,

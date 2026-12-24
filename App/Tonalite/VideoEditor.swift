@@ -1211,7 +1211,7 @@ struct VideoEditorView: View {
             // the right hand (the owner, 2026-12-23: "left of the timeline, not the video player").
             HStack(alignment: .top, spacing: 8) {
                 if AppSettings.shared.hand == .right { LevelMeter(model: model) }
-                TimelineTracks(model: model)
+                TimelineTracks(model: model, leastHeight: sideways ? TimelineTracks.leastBeside : TimelineTracks.least)
                 if AppSettings.shared.hand == .left { LevelMeter(model: model) }
             }
             }

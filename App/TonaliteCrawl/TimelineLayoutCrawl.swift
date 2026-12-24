@@ -85,6 +85,9 @@ final class TimelineLayoutCrawl: XCTestCase {
         note(chosen, "Sideways, a clip chosen: sizes")
         keep("The timeline page, sideways, a clip chosen")
         XCTAssertTrue(timeline.isHittable, "the timeline is out of reach sideways with a clip chosen:\n\(chosen)")
+        // All of the column on the screen: Play under the bar, the timeline's foot above the screen's.
+        XCTAssertGreaterThan(s.element("video.play").frame.minY, 40, "Play is under the bar with a clip chosen:\n\(chosen)")
+        XCTAssertLessThanOrEqual(timeline.frame.maxY, wide.height, "the timeline runs off the screen with a clip chosen:\n\(chosen)")
         XCUIDevice.shared.orientation = .portrait
         s.pause(1)
         if item.exists, item.isSelected { item.tap() }

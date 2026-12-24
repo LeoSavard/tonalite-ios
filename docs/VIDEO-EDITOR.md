@@ -137,7 +137,22 @@ edited on. The sounds apart (`audio`, `sound_apart`, below) the server reads and
 
 The page never scrolls (`VideoEditor.swift`, `TimelineTracks.swift`). From the top:
 - **The picture**, in the timeline's own shape (the page around it, so portrait reads as portrait), with no
-  controls of its own: a tap plays or pauses.
+  controls of its own: a tap plays or pauses. As large as its shape can use (the owner, 2026-12-23: "always favour
+  the biggest player possible"): upright, its height is the least of the page's width over the timeline's aspect and
+  what is left once the controls and the timeline at its least are laid out (the picture is laid out first, by its
+  layout priority); sideways, beside the rest, its width is the least of the page's height times the aspect and the
+  page's width less 340 points for the controls beside it (`besideLeast`, the transport row's width). The timeline
+  takes what is left. On an iPhone 17 Pro, a 16:9 timeline: upright 370 × 208 (it was 334 × 188, the meter beside
+  it), sideways 366 × 206 (it was 317 × 178, half and half). A portrait timeline upright is as tall as the page
+  leaves it with the timeline at its least.
+- **Full screen** (the owner, 2026-12-23: "a way to watch full screen and have play controls in that mode";
+  `FullScreenPlayer.swift`): the sign in the picture's corner (`video.fullscreen`, "Full screen"; `clip.fullscreen` on
+  a clip's page) shows the picture over the whole screen on black, in the timeline's shape, turning with the phone.
+  It is the page's own player, so the same composition plays, graded, from the same playhead, and the page is where
+  full screen left it. Over it: leave (the collapse sign, top left, or a swipe down), Play or Pause in the middle, and
+  a scrubber between the playhead's time and the length (let go, it plays on if it was playing). While it plays, the
+  controls go after 3 seconds; a tap brings them back, a tap while they show hides them; with VoiceOver on they stay.
+  Not while a clip is being transformed on the picture (its handles have the corners).
 - **Undo, redo, the time, Play, History and Export.** History is the photo editor's tree (`TimelineHistory.swift` on
   `VersionTreeList`), each version named by what changed. Its first version is the timeline as it was made (its name,
   frame and settings, nothing in it), so opening it brings back that frame and adds no step; a tree begun from the
@@ -160,7 +175,12 @@ The page never scrolls (`VideoEditor.swift`, `TimelineTracks.swift`). From the t
     frame, and goes back half a second after letting go; while trimming, the picture shows the frame at the edge.
   - The storyline is the first row; where the rows leave room (one row of sounds apart at most), each clip's sound
     is drawn under its picture as a waveform, without being separated. A clip's sound separated from its picture goes
-    in the rows below, overlapping sounds stacked. Two rows and a part of a third are in view; more scroll within the timeline.
+    in the rows below, overlapping sounds stacked. The storyline and one row are in view at the least
+    (`TimelineTracks.least`; sideways one row, `leastBeside`, so a chosen clip's timing and Level rows still fit
+    the column); the timeline takes what the picture leaves (2026-12-23), and more scroll within it.
+  - **The level meter** beside it, as tall as it (the clip mark by the ruler, the bars by the rows), on the side away
+    from the controls' hand: left for the right hand (the owner, 2026-12-23: "left of the timeline, not the video
+    player"; it was beside the picture). Its reading as before (docs/DESIGN.md, "A piece's own level and the level meter").
   - A tap chooses a clip or a sound: a yellow outline, with a bracket at each end. Dragging a bracket trims (a clip's
     in or out, the clips after it following; a sound's start or end). Holding a bracket still for a moment makes the
     drag fine, a tenth as far, with a tap felt.
