@@ -25,9 +25,12 @@ private let deg = Double.pi / 180
     for i in 0..<64 { dx[i] = Float(i % 8) * 0.4 - 1; dy[i] = Float(i / 8) * -0.3 + 0.5 }
     full.warp = Warp(width: 320, height: 240, dx: dx, dy: dy)
     full.stand = Stand((0.03, -0.02, 0.01), surface: Surface(round: 0.6, x: 0.8, y: 0.05, z: -0.1))
-    // A third warped as well: each view reads its own warp.
+    // A third warped as well, on a finer grid (as a frame moved to meet its neighbours has, `Meet`): each view reads
+    // its own warp, whatever its size.
     var third = full
-    third.warp = Warp(width: 320, height: 240, dx: dy, dy: dx)
+    var (fx, fy) = ([Float](repeating: 0, count: 29 * 29), [Float](repeating: 0, count: 29 * 29))
+    for i in 0..<(29 * 29) { fx[i] = Float(i % 29) * -0.11 + 1.2; fy[i] = Float((i / 29) % 7) * 0.25 - 0.6 }
+    third.warp = Warp(width: 320, height: 240, dx: fx, dy: fy)
     third.stand = nil
     let frames = [plain, full, third]
     Frame.eyes(frames) { eyes in

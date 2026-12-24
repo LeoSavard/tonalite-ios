@@ -162,11 +162,38 @@ struct MergeContract: Codable {
     struct Case: Codable {
         var name: String
         var notes: [String]
-        /// What the merge decided, as a `merge.json` has it, but for its seams' runs.
+        /// What the merge decided, as a `merge.json` has it, but for its seams' runs and, in the file, its frames'
+        /// warps.
         var solution: Merge.Solution
         /// The seams' runs (`Merge.Solution.Cut.runs`) in one line, a space between two numbers: a number a line,
         /// they would be most of this file.
         var seams: String?
+        /// In the file, each frame's warp (`Merge.Solution.Placed.warp`) in one line, a space between two numbers,
+        /// and nothing for a frame that has none: a frame moved to meet its neighbours has 1 682 numbers (`Meet`).
+        var warps: [String?]?
+
+        /// As the file has it: the frames' warps taken out of `solution` into `warps`.
+        func packed() -> Case {
+            var out = self
+            out.warps = solution.frames.map { $0.warp.map { $0.map { "\($0)" }.joined(separator: " ") } }
+            for i in out.solution.frames.indices { out.solution.frames[i].warp = nil }
+            return out
+        }
+
+        /// As a merge has it: the frames' warps put back into `solution`. Nil if they are not numbers.
+        func unpacked() -> Case? {
+            var out = self
+            guard let warps else { return out }
+            guard warps.count == solution.frames.count else { return nil }
+            for (i, line) in warps.enumerated() {
+                guard let line else { continue }
+                let numbers = line.split(separator: " ").map { Float($0) }
+                guard !numbers.contains(where: { $0 == nil }) else { return nil }
+                out.solution.frames[i].warp = numbers.compactMap { $0 }
+            }
+            out.warps = nil
+            return out
+        }
         /// The merged picture at `probes` places across and down (red, green, blue each, 1 the file's white).
         var probes: [[Float]]
         /// Where the picture is whole (`Stitcher.Result.whole`, the crop its file starts with): x0, y0, x1, y1 in
@@ -291,14 +318,18 @@ private func merged(_ scene: ContractWorld.Scene) throws -> MergeContract.Case {
         #expect(abs(c[0] - c[1]) < 0.03 && abs(c[2] - c[1]) < 0.03, "frame \(k): \(c)")
     }
     #expect(moved.frames.contains { $0.warp != nil }, "no frame of the second case was warped")
+    // Both have their frames made to meet along the seams, and say so; the second's are moved by it, on the finer grid.
+    for c in now.cases { #expect(c.notes.contains { $0.hasPrefix("frames met at the seams") }, "\(c.name): \(c.notes)") }
+    #expect(moved.frames.contains { $0.warp?.count == 2 * 29 * 29 }, "no frame of the second case was moved to meet its neighbours")
     #expect(moved.surface != nil && moved.frames.contains { $0.stand != nil })
     if ProcessInfo.processInfo.environment["TONALITE_CONTRACT_WRITE"] == "1" {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try (encoder.encode(now) + Data("\n".utf8)).write(to: contract)
+        try (encoder.encode(MergeContract(method: now.method, cases: now.cases.map { $0.packed() })) + Data("\n".utf8)).write(to: contract)
         return
     }
-    let kept = try JSONDecoder().decode(MergeContract.self, from: Data(contentsOf: contract))
+    var kept = try JSONDecoder().decode(MergeContract.self, from: Data(contentsOf: contract))
+    kept.cases = try kept.cases.map { try #require($0.unpacked(), "the contract's warps are not numbers") }
     #expect(kept.method == now.method, """
         the merge's method is \(now.method) and the contract's \(kept.method): run this test with \
         TONALITE_CONTRACT_WRITE=1, commit contract/phone/panorama-merge.json and add a line to docs/PEER.md
@@ -317,7 +348,8 @@ private func merged(_ scene: ContractWorld.Scene) throws -> MergeContract.Case {
 @Test func aMergeDrawnAsDecidedIsTheSameFile() throws {
     // What a merge decided is written beside its picture and travels with the package (`Merge.Decided`): from it and
     // the same frames, the picture is drawn again without anything searched or fitted, and is the same file to the
-    // byte. The second case has all there is to carry: where the camera stood, a surface, warps, tones and seams.
+    // byte. The second case has all there is to carry: where the camera stood, a surface, warps (the finer ones of
+    // frames made to meet along the seams among them), tones and seams.
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent("decided-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: dir) }
@@ -329,6 +361,7 @@ private func merged(_ scene: ContractWorld.Scene) throws -> MergeContract.Case {
     let first = try Merge.panorama(developed("first.dng"))
     let solution = try #require(first.solution)
     #expect(solution.seams?.runs != nil && solution.headroom > 0)
+    #expect(solution.frames.contains { $0.warp?.count == 2 * 29 * 29 })
     // Through the file, as it travels.
     let file = dir.appendingPathComponent(Merge.decidedName)
     try Merge.Decided(notes: first.notes, solution: solution).write(to: file)

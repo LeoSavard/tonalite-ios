@@ -19,7 +19,10 @@ public enum Merge {
     ///
     /// 2 (2026-12-24): the frames' gains are levelled on the middle one of them, not on the frame the others are
     /// placed from; each frame has a colour; the tone smoothing is of red, green and blue each (`Photometric`).
-    public static let method = "Tonalité stitch 2"
+    ///
+    /// 3 (2026-12-24): once the seams are cut, the frames are made to meet along them (`Meet`); a frame's warp is a
+    /// grid as fine as whoever fitted it made it, 8 × 8 points or 29 × 29.
+    public static let method = "Tonalité stitch 3"
 
     public struct Outcome: Sendable {
         public var url: URL
@@ -50,7 +53,8 @@ public enum Merge {
             public var k2: Double
             /// Where the camera stood, if it was found to have moved between frames (`Stand`).
             public var stand: [Double]?
-            /// The frame's warp: every node's displacement across, then every node's down (`Warp`).
+            /// The frame's warp: every point's displacement across, then every point's down, of a square grid
+            /// (`Warp`: the adjustment's 8 × 8 points, or the 29 × 29 of a frame moved to meet its neighbours, `Meet`).
             public var warp: [Float]?
             /// The log of what its picture is divided by; what its red, green and blue are each divided by besides;
             /// and its three tone grids', red's, green's then blue's (`Photometric`).
@@ -163,13 +167,15 @@ public enum Merge {
     /// A direction whose burst was kept and not merged yet is merged here (Still's BurstMerge). `adjust`: the frames,
     /// their lens and what the camera's own move left, fitted together (`Adjust`). `budget`: the pixels of developed
     /// frames kept in memory; a panorama of more keeps them in files mapped into memory, which the system can put
-    /// away and bring back. `ingest`: the develop to use (the app's, on the GPU); nil, the engine's own.
+    /// away and bring back. `ingest`: the develop to use (the app's, on the GPU); nil, the engine's own. `meet`: once
+    /// the seams are cut, the frames are made to meet along them (`Meet`).
     public static func panorama(_ folder: URL, smoothTones: Bool = true, cutSeams: Bool = true, adjust: Bool = true,
-                                maxPixels: Int = 150_000_000, budget: Int = 120_000_000, ingest: Picture.Ingester? = nil,
+                                meet: Bool = true, maxPixels: Int = 150_000_000, budget: Int = 120_000_000,
+                                ingest: Picture.Ingester? = nil,
                                 progress: @escaping (String, Double) -> Void = { _, _ in }) throws -> Outcome {
         let developed = try develop(folder, budget: budget, ingest: ingest, progress: progress)
-        var outcome = try panorama(developed, smoothTones: smoothTones, cutSeams: cutSeams, adjust: adjust, maxPixels: maxPixels,
-                                   progress: progress)
+        var outcome = try panorama(developed, smoothTones: smoothTones, cutSeams: cutSeams, adjust: adjust, meet: meet,
+                                   maxPixels: maxPixels, progress: progress)
         keep(&outcome, in: folder)
         return outcome
     }
@@ -200,7 +206,7 @@ public enum Merge {
         var frames = developed.frames
         guard s.frames.map(\.name) == frames.map(\.name), s.middle.count == 9, s.origin.count == 2,
               s.frames.allSatisfy({ $0.rotation.count == 9 && ($0.stand?.count ?? 3) == 3
-                  && ($0.warp?.count ?? 2 * Warp.nodes * Warp.nodes) == 2 * Warp.nodes * Warp.nodes
+                  && ($0.warp.map { $0.count % 2 == 0 && Warp.side(of: $0.count / 2) != nil } ?? true)
                   && ($0.colour?.count ?? 3) == 3 && ($0.tone?.count ?? 3 * Photometric.nodes) == 3 * Photometric.nodes }),
               (s.surface?.count ?? 4) == 4, s.headroom > 0, s.width > 0, s.height > 0 else {
             throw MosaicDNG.Failure.shape("what was decided is not of these frames")
@@ -211,10 +217,9 @@ public enum Merge {
             frames[i].camera = Intrinsics(focal: p.focal, cx: p.cx, cy: p.cy)
             frames[i].distortion = Distortion(k1: p.k1, k2: p.k2)
             frames[i].stand = p.stand.flatMap { c in surface.map { Stand((c[0], c[1], c[2]), surface: $0) } }
-            let n = Warp.nodes * Warp.nodes
             frames[i].warp = p.warp.map {
                 Warp(width: Double(frames[i].picture.width), height: Double(frames[i].picture.height),
-                     dx: Array($0[..<n]), dy: Array($0[n...]))
+                     dx: Array($0[..<($0.count / 2)]), dy: Array($0[($0.count / 2)...]))
             }
         }
         var photometric = Photometric(gains: s.frames.map(\.gain), falloff: s.falloff.compactMapValues { $0.count >= 2 ? ($0[0], $0[1]) : nil })
@@ -291,7 +296,7 @@ public enum Merge {
     /// The second half: a panorama's developed frames, each looking where the phone's motion said, merged into one
     /// DNG at `developed.url`.
     public static func panorama(_ developed: Developed, smoothTones: Bool = true, cutSeams: Bool = true, adjust: Bool = true,
-                                maxPixels: Int = 150_000_000,
+                                meet: Bool = true, maxPixels: Int = 150_000_000,
                                 progress: @escaping (String, Double) -> Void = { _, _ in }) throws -> Outcome {
         // The search about where the motion said is half a degree wide, no more: the phone's motion is right between
         // neighbours to a small part of that, and a wider search has more places to be wrong in than right (a plain
@@ -305,7 +310,8 @@ public enum Merge {
             return plan
         }, root: nil, range: panoramaRange, url: developed.url,
            date: developed.taken, notes: developed.notes, progress: progress, smoothTones: smoothTones, seamCells: cutSeams ? 2_000_000 : nil,
-           adjust: adjust ? Adjust.Options() : nil, motion: developed.frames.map(\.rotation), mapped: developed.mapped, level: true)
+           adjust: adjust ? Adjust.Options() : nil, motion: developed.frames.map(\.rotation), mapped: developed.mapped, level: true,
+           meet: meet ? Meet.Options() : nil)
     }
 
     /// Photos taken beforehand, in their order, into one DNG at `url`: placed against each other without any motion
@@ -313,11 +319,11 @@ public enum Merge {
     /// its `lens` groups frames whose corners darken alike (the same camera and focal length).
     /// `orientation` is the result's (TIFF's, 1 upright); `smoothTones` adds the tone smoothing pass
     /// (`Photometric.smoothed`); `cutSeams` takes each place from one photo, the seams cut where they agree
-    /// (`Seams`), on a grid of at most `seamCells` cells.
+    /// (`Seams`), on a grid of at most `seamCells` cells; `meet` then makes the photos meet along them (`Meet`).
     public static func photos(_ frames: [Frame], to url: URL, date: Date, notes: [String] = [], make: String? = nil,
                               model: String = "Tonalite merge", orientation: UInt16 = 1, smoothTones: Bool = true,
                               cutSeams: Bool = true, seamCells: Int = 2_000_000, maxPixels: Int = 150_000_000,
-                              adjust: Bool = true,
+                              adjust: Bool = true, meet: Bool = true,
                               progress: @escaping (String, Double) -> Void = { _, _ in }) throws -> Outcome {
         guard frames.count >= 2 else { throw MosaicDNG.Failure.shape("a panorama needs two photos") }
         var frames = frames
@@ -334,7 +340,8 @@ public enum Merge {
             return plan
         }, root: nil, range: 2 * .pi / 180, url: url, date: ISO8601DateFormatter().string(from: date), notes: lines,
            progress: progress, said: "placed", make: make, model: model, smoothTones: smoothTones,
-           seamCells: cutSeams ? seamCells : nil, adjust: adjust ? Adjust.Options.photos : nil, level: true)
+           seamCells: cutSeams ? seamCells : nil, adjust: adjust ? Adjust.Options.photos : nil, level: true,
+           meet: meet ? Meet.Options() : nil)
     }
 
     /// The shot of several cameras in `folder` (Shot.swift) into `<its name>-merged.dng`: the main camera's frame in
@@ -450,7 +457,8 @@ public enum Merge {
                        url: URL, date: String, notes: [String], progress: @escaping (String, Double) -> Void,
                        said: String = "where the motion said", make: String? = "Apple", model: String = "iPhone",
                        smoothTones: Bool = false, seamCells: Int? = nil, adjust: Adjust.Options? = nil,
-                       motion: [Rotation]? = nil, mapped: Bool = false, level: Bool = false) throws -> Outcome {
+                       motion: [Rotation]? = nil, mapped: Bool = false, level: Bool = false,
+                       meet: Meet.Options? = nil) throws -> Outcome {
         var frames = frames
         progress("Aligning", 0)
         let report = Align.refine(&frames, root: root, range: range)
@@ -480,6 +488,19 @@ public enum Merge {
             progress("Cutting seams", 0)
             seams = Seams.cut(frames, plan: plan, photometric: photometric, cells: seamCells) { progress("Cutting seams", $0) }
         }
+        // Where the seams run, the frames are made to meet (`Meet`); the seams' cells stay, softened again for the
+        // frames as they now are, as whoever draws this merge from what it decided softens them.
+        var met: Meet.Report?
+        if let meet, let cut = seams {
+            progress("Closing seams", 0)
+            let report = Meet.run(&frames, plan: plan, seams: cut, photometric: photometric, options: meet) { progress("Closing seams", $0) }
+            if report.measured > 0, var again = Seams.decided(frames, plan: plan, photometric: photometric, cell: cut.cell, width: cut.width,
+                                                              height: cut.height, labels: cut.labels) {
+                again.notes = cut.notes
+                seams = again
+            }
+            met = report
+        }
         progress("Merging", 0)
         var lines = notes
         lines.append(String(format: "aligned from %@: %@", frames[report.root].name,
@@ -500,6 +521,7 @@ public enum Merge {
             lines.append(String(format: "tones smoothed, at most %.2f stops", Double(most) / Steady.ln2))
         }
         if let seams { lines.append(seams.notes) }
+        if let met { lines.append(met.notes) }
         lines.append("method: " + method)
         let placed = frames
         let formatter = ISO8601DateFormatter()
