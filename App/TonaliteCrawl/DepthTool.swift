@@ -37,7 +37,7 @@ final class DepthTool: XCTestCase {
             let track = amount.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75))
             // The blur a run before this one left on the same photo: its edit is kept.
             if app.buttons["depth.pick"].exists {
-                track.press(forDuration: 0.02, thenDragTo: track.withOffset(CGVector(dx: -amount.frame.width, dy: 0)))
+                track.doubleTap()
                 RunLoop.current.run(until: Date().addingTimeInterval(1))
             }
             XCTAssertFalse(app.buttons["depth.pick"].exists, "Tap to focus showed without a blur")
