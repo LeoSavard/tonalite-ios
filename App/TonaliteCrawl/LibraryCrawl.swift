@@ -30,7 +30,6 @@ final class LibraryCrawl: XCTestCase {
         photos.tap()
         let shots = app.buttons.matching(identifier: "library.shot")
         XCTAssertTrue(shots.firstMatch.waitForExistence(timeout: 15), "the library lists nothing")
-        app.swipeUp()
         keep(app, "the library")
         XCTAssertTrue(shots.firstMatch.label.contains("Burst"), "the newest is “\(shots.firstMatch.label)”")
         shots.firstMatch.tap()
