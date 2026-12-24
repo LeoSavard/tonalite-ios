@@ -106,11 +106,11 @@ struct ExposureControls: View {
 
     /// Shutter and ISO, each opening its values.
     @ViewBuilder private var own: some View {
-        chip("Shutter " + (seconds.map { HandExposure.label(seconds: $0) } ?? "auto"), on: open == .shutter || seconds != nil) {
+        stacked("Shutter", seconds.map { HandExposure.label(seconds: $0) } ?? "auto", on: open == .shutter || seconds != nil) {
             open = open == .shutter ? nil : .shutter
         }
         .accessibilityIdentifier("photo.shutterSpeed")
-        chip("ISO " + (iso.map { HandExposure.label(iso: $0) } ?? "auto"), on: open == .iso || iso != nil) {
+        stacked("ISO", iso.map { HandExposure.label(iso: $0) } ?? "auto", on: open == .iso || iso != nil) {
             open = open == .iso ? nil : .iso
         }
         .accessibilityIdentifier("photo.iso")
@@ -159,6 +159,21 @@ struct ExposureControls: View {
                 }
             }
         }
+    }
+
+    /// A control over its value, small, as the top row's chips and the video camera's are: four fit in one row, the picture
+    /// keeping its size.
+    private func stacked(_ title: String, _ value: String, on: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 1) {
+                Text(title).font(.caption2).foregroundStyle(Color.fg2)
+                Text(value).font(.subheadline.weight(.medium).monospacedDigit())
+            }
+            .lineLimit(1).fixedSize().frame(minWidth: 52).padding(.horizontal, 6)
+        }
+        .buttonStyle(ControlButtonStyle(tone: .panel, pressed: on, chip: true))
+        .accessibilityLabel(title + " " + value)
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 
     private func chip(_ title: String, on: Bool, action: @escaping () -> Void) -> some View {
