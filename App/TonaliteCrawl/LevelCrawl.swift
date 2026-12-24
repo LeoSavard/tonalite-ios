@@ -2,7 +2,7 @@
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
 // A piece's own level and the timeline's level meter (the owner, 2026-12-21; VideoEditor.swift's LevelRow,
 // LevelMeter.swift; the server's S-27): a clip in the storyline, chosen, its Level slider dragged down and
-// History naming it "Level"; played, the meter beside the picture reads a level; dragged again while playing, the
+// History naming it "Level"; played, the meter beside the timeline (the owner, 2026-12-23) reads a level; dragged again while playing, the
 // playing goes on (heard while sliding, 2026-12-22: the mix set again, not the timeline). The timeline is deleted after.
 
 import XCTest
@@ -46,7 +46,11 @@ final class LevelCrawl: XCTestCase {
         }
         XCTAssertTrue(TimelineImport.intoStoryline(app, [0]), "the clip couldn't be put in the storyline")
         let meter = app.descendants(matching: .any)["video.meter"].firstMatch
-        XCTAssertTrue(meter.waitForExistence(timeout: 5), "no level meter beside the picture")
+        XCTAssertTrue(meter.waitForExistence(timeout: 5), "no level meter beside the timeline")
+        // Beside the timeline, not the picture (the owner, 2026-12-23): level with its rows.
+        let rows = app.descendants(matching: .any)["video.timeline"].firstMatch
+        XCTAssertTrue(meter.frame.midY > rows.frame.minY && meter.frame.midY < rows.frame.maxY,
+                      "the meter isn't beside the timeline: \(meter.frame) against \(rows.frame)")
         let item = app.buttons["video.item.0"]
         if !item.isSelected { item.tap() }
         let level = app.descendants(matching: .any)["slider.Level"].firstMatch

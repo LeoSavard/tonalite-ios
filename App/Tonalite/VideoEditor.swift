@@ -44,6 +44,9 @@ final class VideoModel {
     /// Exports: on the drive while it is there, else on the phone (Storage.swift).
     private var exportsFolder: URL { Storage.shared.folder("Exports") }
     @ObservationIgnored private var clock: Any?
+    /// The player's own word on playing: the clock goes quiet where the timeline ends, so `playing` stayed true there
+    /// and Play said Pause (and did nothing) until something else moved (found with full screen, 2026-12-23).
+    @ObservationIgnored private var status: NSKeyValueObservation?
     @ObservationIgnored private var rebuild: Task<Void, Never>?
     @ObservationIgnored private var seeking = false
     @ObservationIgnored private var nextSeek: Double?
@@ -75,6 +78,10 @@ final class VideoModel {
                 if !self.seeking, !self.previewing, t.seconds.isFinite { self.time = t.seconds }
                 self.playing = self.player.timeControlStatus == .playing
             }
+        }
+        status = player.observe(\.timeControlStatus) { [weak self] p, _ in
+            let now = p.timeControlStatus == .playing
+            Task { @MainActor in self?.playing = now }
         }
     }
 
@@ -1151,6 +1158,8 @@ struct VideoEditorView: View {
     @Environment(\.dismiss) private var dismiss
 
     @Environment(\.verticalSizeClass) private var verticalSizeClass
+    /// The page's room inside its margins, for the picture's share sideways.
+    @State private var room: CGSize = .zero
 
     init(project: Project, edit: @escaping (URL) -> Void) {
         self.edit = edit
@@ -1158,12 +1167,12 @@ struct VideoEditorView: View {
     }
 
     var body: some View {
-        // Sideways, the picture beside the rest, half and half: in one column a phone's height left it none (the
-        // owner, 2026-12-19).
+        // Sideways, the picture beside the rest: in one column a phone's height left it none (the owner, 2026-12-19).
+        // Either way the picture is as large as its shape can use and the rest has what is left, the timeline down to
+        // its least (the owner, 2026-12-23: "always favour the biggest player possible"; `viewer`).
         let sideways = verticalSizeClass == .compact
-        (sideways ? AnyLayout(HStackLayout(alignment: .top, spacing: 12)) : AnyLayout(VStackLayout(spacing: 10))) {
-            viewer
-                .padding(.top, sideways ? 8 : 0)
+        (sideways ? AnyLayout(HStackLayout(alignment: .top, spacing: Self.besideGap)) : AnyLayout(VStackLayout(spacing: 10))) {
+            viewer(sideways: sideways)
             VStack(spacing: 10) {
             transport
             // An export on your server, while it runs and when it ends; else where the timeline stands there.
@@ -1198,10 +1207,17 @@ struct VideoEditorView: View {
                 LevelRow(model: model, value: level)
             }
             if !model.waiting.isEmpty { WaitingArea(model: model) }
-            TimelineTracks(model: model)
+            // The level meter beside the timeline, as tall as it, on the side away from the controls' hand: left for
+            // the right hand (the owner, 2026-12-23: "left of the timeline, not the video player").
+            HStack(alignment: .top, spacing: 8) {
+                if AppSettings.shared.hand == .right { LevelMeter(model: model) }
+                TimelineTracks(model: model, leastHeight: sideways ? TimelineTracks.leastBeside : TimelineTracks.least)
+                if AppSettings.shared.hand == .left { LevelMeter(model: model) }
+            }
             }
             .frame(maxWidth: .infinity)
         }
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { room = $0 }
         .padding(.horizontal, 16)
         .padding(.bottom, 8)
         .background(Color.ground)
@@ -1319,16 +1335,24 @@ struct VideoEditorView: View {
         }
     }
 
-    /// The picture, as large as the screen leaves it (TimelineViewer).
-    private var viewer: some View {
-        // The level meter beside it, on the side away from the controls' hand (the web's, 2026-12-21).
-        HStack(spacing: 8) {
-            if AppSettings.shared.hand == .right { LevelMeter(model: model) }
-            TimelineViewer(model: model)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            if AppSettings.shared.hand == .left { LevelMeter(model: model) }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    /// Sideways, the least the controls and the timeline beside the picture take: the transport row's width.
+    static let besideLeast: CGFloat = 340
+    static let besideGap: CGFloat = 12
+
+    /// The picture, as large as its shape can use (TimelineViewer; the owner, 2026-12-23). Upright, it is laid out
+    /// before the rest (its layout priority): it takes the page's width, or the height the controls and the timeline at
+    /// its least leave if that is less; the timeline below takes the rest. Sideways, it takes the height, or the width
+    /// the controls beside it leave at their least (`besideLeast`) if that is less.
+    /// One view either way, so turning the phone keeps it (and full screen open on it).
+    private func viewer(sideways: Bool) -> some View {
+        let aspect = CGFloat(max(model.project.width, 1)) / CGFloat(max(model.project.height, 1))
+        let top: CGFloat = sideways ? 8 : 0
+        let width = sideways && room.width > 0
+            ? max(120, min((room.height - top) * aspect, room.width - Self.besideGap - Self.besideLeast)) : nil
+        return TimelineViewer(model: model)
+            .frame(width: width)
+            .padding(.top, top)
+            .layoutPriority(sideways ? 0 : 1)
     }
 
     /// Where the playhead is, Play, and Export (or how far the export has gone).
@@ -1518,8 +1542,10 @@ struct ExportsSheet: View {
 /// The picture, in the timeline's own shape (the page around it, so a portrait frame reads as portrait: the owner,
 /// 2026-12-16): the timeline below plays and scrubs it, so it has no controls of its own; a tap plays or pauses. The
 /// same for a timeline and for a take on its own page (the owner, 2026-12-21: "one player for a take and a timeline").
+/// In its corner, Full screen (the owner, 2026-12-23; FullScreenPlayer.swift).
 struct TimelineViewer: View {
     let model: VideoModel
+    @State private var fullScreen = false
 
     var body: some View {
         PlayerLayerView(player: model.player)
@@ -1537,6 +1563,21 @@ struct TimelineViewer: View {
             .overlay {
                 if !model.take, let t = model.transformed, !model.playing { TransformOverlay(model: model, target: t) }
             }
+            .overlay(alignment: .bottomTrailing) {
+                // Not while a clip is being placed on the picture: its handles have the corners.
+                if model.project.length > 0, model.take || model.transformed == nil {
+                    Button { fullScreen = true } label: {
+                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                            .font(.footnote.weight(.semibold))
+                            .frame(width: Metrics.control, height: Metrics.control)
+                    }
+                    .buttonStyle(ControlButtonStyle(tone: .overPhoto))
+                    .padding(6)
+                    .accessibilityLabel("Full screen")
+                    .accessibilityIdentifier(model.take ? "clip.fullscreen" : "video.fullscreen")
+                }
+            }
+            .fullScreenCover(isPresented: $fullScreen) { FullScreenPlayer(model: model) }
     }
 }
 
