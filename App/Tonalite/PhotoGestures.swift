@@ -8,6 +8,7 @@
 // (the web's `startStroke`): a tap is a dab, a drag a stroke; a second finger makes it a pinch. Looking around a
 // panorama, a drag turns the view and a pinch widens or narrows it, instead of moving a picture that lies flat.
 
+import Develop
 import Render
 import SwiftUI
 
