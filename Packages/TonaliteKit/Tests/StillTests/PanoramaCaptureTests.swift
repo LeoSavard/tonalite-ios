@@ -295,6 +295,10 @@ private func phone(yaw: Double, pitch: Double = 0) -> Rotation {
     var less = TestWorld.frame(name: "main", rotation: looking, camera: k, width: 320, height: 240, exposure: 0.8 / 2)
     less.camera.exposureSeconds = 1.0 / 200
     #expect(abs(brightness(PanoramaCapture.glance(less, level: glance.level, edge: 80)) / brightness(glance) - 1) < 0.02)
+    // As much light by its shutter and its ISO, half of it left to a gain: as bright too.
+    less.camera.exposureSeconds = 1.0 / 100
+    less.gain = 2 * frames[0].gain
+    #expect(abs(brightness(PanoramaCapture.glance(less, level: glance.level, edge: 80)) / brightness(glance) - 1) < 0.02)
     let single = try MosaicDNG.read(dir.appendingPathComponent(one.file))
     #expect(single.white == 4095)
 

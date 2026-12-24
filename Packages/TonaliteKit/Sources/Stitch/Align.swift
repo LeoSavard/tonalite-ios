@@ -20,7 +20,7 @@ public struct Frame: Sendable {
     public var camera: Intrinsics
     /// How much this frame counts where frames overlap: a finer one more.
     public var priority: Float = 1
-    /// The light its exposure gave it against the reference frame's (seconds × ISO), as a log, where it is known: its
+    /// The light it recorded against the reference frame's (seconds × ISO, over the gain its file states), as a log, where it is known: its
     /// picture is as its own exposure made it, 1 the sensor's white, and its gain begins from this. 0, the
     /// reference's own, or a picture brought to it already.
     public var exposure = 0.0
