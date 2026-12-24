@@ -2,7 +2,7 @@
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
 // Photo mode's exposure by hand (docs/PHOTO-MODE.md, "Exposure by hand"). No web counterpart. Two chips, Shutter and
 // ISO, each opening its row of values, as Final Cut Camera's two-tap menus do; a value tapped again is the camera's
-// own again (no Auto chip). A shutter alone keeps the brightness the camera had by its ISO, an ISO alone by the
+// own again, and so is Auto, the first of each row (the owner, 2026-12-24: "it's not as obvious in this context"). A shutter alone keeps the brightness the camera had by its ISO, an ISO alone by the
 // shutter. A shutter longer than one frame may be is a long exposure: its frames are added while the picture shows the
 // sum growing brighter, and the shutter button stops it short. A third chip, at the row's far end, says what the
 // shutter takes, a single photo unless one of its two values is lit: HDR, a bracket, or Burst ("Brackets and bursts").
@@ -35,8 +35,10 @@ struct ExposureControls: View {
     let isoRange: ClosedRange<Float>
     /// The menu open, the screen's: a tap outside closes it.
     @Binding var open: Menu?
+    /// The histogram or the waveform over the picture, or neither.
+    @Binding var scope: ScopeTool?
 
-    enum Menu { case shutter, iso, series }
+    enum Menu { case shutter, iso, series, scope }
 
     var body: some View {
         VStack(spacing: 8) {
@@ -63,7 +65,7 @@ struct ExposureControls: View {
             case .shutter:
                 values(HandExposure.shutters, chosen: seconds, label: { s in
                     HandExposure.label(seconds: s) + (s > longestFrame * 1.01 ? " ⧗" : "")
-                }, id: { "photo.shutterSpeed." + HandExposure.label(seconds: $0) }) { s in
+                }, id: { "photo.shutterSpeed." + HandExposure.label(seconds: $0) }, auto: ("photo.shutterSpeed.auto", { seconds = nil; open = nil })) { s in
                     seconds = seconds == s ? nil : s
                     open = nil
                 }
@@ -73,7 +75,7 @@ struct ExposureControls: View {
                 }
             case .iso:
                 values(HandExposure.isos.filter { isoRange.contains($0) }, chosen: iso, label: HandExposure.label(iso:),
-                       id: { "photo.iso." + HandExposure.label(iso: $0) }) { i in
+                       id: { "photo.iso." + HandExposure.label(iso: $0) }, auto: ("photo.iso.auto", { iso = nil; open = nil })) { i in
                     iso = iso == i ? nil : i
                     open = nil
                 }
@@ -89,6 +91,12 @@ struct ExposureControls: View {
                          + "Burst: \(Bracketing.burstFrames) photos of one exposure, merged for less grain. The main camera alone.")
                         .font(.caption).foregroundStyle(Color.muted).frame(maxWidth: .infinity, alignment: .leading)
                         .fixedSize(horizontal: false, vertical: true)
+                }
+            case .scope:
+                // The lit one tapped again: neither, and nothing is read for them.
+                values(ScopeTool.allCases, chosen: scope, label: \.label, id: { "photo.scope." + $0.rawValue }) { t in
+                    scope = scope == t ? nil : t
+                    open = nil
                 }
             case nil:
                 EmptyView()
@@ -106,6 +114,14 @@ struct ExposureControls: View {
             open = open == .iso ? nil : .iso
         }
         .accessibilityIdentifier("photo.iso")
+        Button { open = open == .scope ? nil : .scope } label: {
+            Image(systemName: "waveform.path.ecg.rectangle").padding(.horizontal, 6)
+        }
+        .buttonStyle(ControlButtonStyle(tone: .panel, pressed: open == .scope || scope != nil, chip: true))
+        .accessibilityLabel("Histogram and waveform")
+        .accessibilityValue(scope?.label ?? "None")
+        .accessibilityAddTraits(scope != nil ? .isSelected : [])
+        .accessibilityIdentifier("photo.scopes")
     }
 
     /// What the shutter takes: "Single", or the series lit. It opens HDR and Burst.
@@ -131,9 +147,14 @@ struct ExposureControls: View {
     private static var stopsApart: String { String(format: "%g", Bracketing.steps.map(abs).max() ?? 0) }
 
     private func values<V: Equatable & Hashable>(_ all: [V], chosen: V?, label: @escaping (V) -> String, id: @escaping (V) -> String,
-                                                 name: ((V) -> String)? = nil, pick: @escaping (V) -> Void) -> some View {
+                                                 name: ((V) -> String)? = nil, auto: (id: String, pick: () -> Void)? = nil, pick: @escaping (V) -> Void) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
+                if let auto {
+                    chip("Auto", on: chosen == nil, action: auto.pick)
+                        .accessibilityLabel("Auto, the camera's own")
+                        .accessibilityIdentifier(auto.id)
+                }
                 ForEach(all, id: \.self) { v in
                     chip(label(v), on: v == chosen) { pick(v) }
                         .accessibilityLabel(name?(v) ?? label(v))

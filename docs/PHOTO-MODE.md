@@ -165,6 +165,14 @@ the first of ours has been on the screen, and says where a point of the frame is
 - The telephoto's and the ultra wide's frames start with red, the main camera's with blue (`Btp2Frame.readAsBGGR`).
 - `-photo.colour NO` leaves the camera's own preview alone.
 
+## Histogram and waveform
+
+A chip in the exposure row (the owner, 2026-12-24: "so I can tune the exposure manually if needed […] Don't load the
+monitoring tool by default"). Neither shows when the camera opens, and nothing is read for them until one is chosen; the
+lit one tapped again puts it out. `Still/SensorScope.swift` reads one block of the mosaic in 256 ten times a second: the
+scale is stops under the sensor's clip, as the video camera's waveform's, with middle grey marked, so what it says does not
+depend on the look. The waveform's left is the picture's as the phone is held.
+
 ## The library
 
 `App/Tonalite/ShotLibrary.swift`, on the Photos page under Recent: everything in the Shots folder, newest first, each with

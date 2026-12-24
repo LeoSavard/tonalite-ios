@@ -99,9 +99,34 @@ final class PhotoModel {
     /// The picture in colour, over the camera's own preview (Capture's StillMonitor).
     private var monitor: StillMonitor?
     #endif
+    /// What the histogram and the waveform show, while one does.
+    private(set) var scope: SensorScope?
+    #if !targetEnvironment(simulator)
+    private let stillScope = StillScope()
+    #endif
+
+    /// Reads the frames for the histogram and the waveform, or stops.
+    func watch(_ on: Bool) {
+        scope = nil
+        #if !targetEnvironment(simulator)
+        stillScope.watch(on ? Self.scoped(self) : nil)
+        #endif
+    }
+
+    /// A reading into the model, from the frames' queue (made here for the reason `say` is).
+    nonisolated private static func scoped(_ model: PhotoModel) -> @Sendable (SensorScope) -> Void {
+        { [weak model] s in Task { @MainActor in model?.scope = s } }
+    }
+
     /// Its layer, once it is there, and how the preview turns the sensor's frames, in degrees.
     private(set) var colour: CALayer?
-    private(set) var turned: CGFloat = 90
+    private(set) var turned: CGFloat = 90 {
+        didSet {
+            #if !targetEnvironment(simulator)
+            stillScope.turned(Int(turned.rounded()))
+            #endif
+        }
+    }
     private var rotation: AVCaptureDevice.RotationCoordinator?
     private var rotationWatch: NSKeyValueObservation?
 
@@ -178,6 +203,7 @@ final class PhotoModel {
                 }
                 state = .ready
                 if hand.seconds != nil || hand.iso != nil { expose(seconds: hand.seconds, iso: hand.iso) }
+                Self.draw(cam, on: nil, stillScope)
                 // The picture in colour, once its kernels are ready; until then the camera's own shows (`-photo.colour NO`:
                 // it alone). Seen on the owner's phone, 2026-12-24: through every change of mode and two depth photos,
                 // 44 to 49 of the frames drawn in two seconds shown.
@@ -187,7 +213,7 @@ final class PhotoModel {
                 if let m, camera === cam {
                     monitor = m
                     colour = m.layer
-                    Self.draw(cam, on: m)
+                    Self.draw(cam, on: m, stillScope)
                 }
             } catch {
                 state = .failed((error as NSError).localizedDescription)
@@ -213,7 +239,12 @@ final class PhotoModel {
     }
 
     /// The camera's frames to the monitor, on the frames' queue (made here for the reason `say` is).
-    nonisolated private static func draw(_ cam: StillCamera, on m: StillMonitor) { cam.show { m.draw($0) } }
+    nonisolated private static func draw(_ cam: StillCamera, on m: StillMonitor?, _ scope: StillScope) {
+        cam.show {
+            m?.draw($0)
+            scope.read($0)
+        }
+    }
     #endif
 
     /// What the camera says, into the app's log; from any queue.
@@ -569,6 +600,8 @@ struct PhotoModeView: View {
     @State private var panoramaOptions = false
     /// The exposure row's menu, if one is open.
     @State private var exposureMenu: ExposureControls.Menu?
+    /// The histogram or the waveform over the picture; neither each time the camera opens.
+    @State private var scope: ScopeTool?
     /// Where a tap focused, on the picture, until its mark goes.
     @State private var focused: FocusMark.Place?
     @State private var model = PhotoModel()
@@ -639,6 +672,7 @@ struct PhotoModeView: View {
         }
         // A merge behind the camera waits while it takes something (MergeQueue.swift).
         .onChange(of: model.state == .taking || model.state == .exposing || model.panorama.taking) { _, on in MergeGate.shared.capturing(on) }
+        .onChange(of: scope) { model.watch(scope != nil) }
         .onChange(of: long) { if long { seriesChoice = "" } }
         // Auto: the model says when a direction is due (`due` goes up); the screen does not follow the phone's motion.
         .onChange(of: model.panorama.due) {
@@ -671,12 +705,13 @@ struct PhotoModeView: View {
         VStack(spacing: 12) {
             top
             ExposureControls(seconds: $seconds, iso: $iso, series: seriesChosen, longestFrame: model.longestFrame, isoRange: model.isoRange,
-                             open: $exposureMenu)
+                             open: $exposureMenu, scope: $scope)
                 .disabled(model.state == .exposing || model.state == .taking)
             // The picture as wide as the screen: with the top row on one line it is as tall as the width allows, and
             // the screen's margins went to it rather than to space beside it.
             picture
                 .aspectRatio(3 / 4, contentMode: .fit)
+                .overlay(alignment: .topLeading) { if let scope { ScopePanel(tool: scope, scope: model.scope).padding(10) } }
                 .clipShape(RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous))
                 .padding(.horizontal, -16)
             VStack(spacing: 4) {
@@ -702,6 +737,7 @@ struct PhotoModeView: View {
             VStack(spacing: 12) {
                 top
                 if panoramaOptions { optionsPanel }
+                if let scope { ScopePanel(tool: scope, scope: model.scope).frame(maxWidth: .infinity, alignment: .leading) }
                 Spacer(minLength: 0)
                 VStack(spacing: 12) {
                     VStack(spacing: 6) { trouble }
@@ -882,7 +918,7 @@ struct PhotoModeView: View {
                     .accessibilityIdentifier("panorama.varies")
             }
             ExposureControls(seconds: $seconds, iso: $iso, series: nil, longestFrame: model.longestFrame, isoRange: model.isoRange,
-                             open: $exposureMenu)
+                             open: $exposureMenu, scope: $scope)
                 .disabled(model.state == .exposing || model.state == .taking)
             if let plan = panoramaPlan {
                 Text(plan).font(.caption).foregroundStyle(Color.fg2)
