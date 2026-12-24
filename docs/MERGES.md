@@ -272,6 +272,12 @@ machine, frame by frame:
 3. **A bend taken for a measurement**: the brightest frame's sky, between 0.7 and 0.85 of its white, was up to a
    quarter low, and pulled the merge with it or was dropped in patches.
 
+So the merge is its reference frame, cleaner and with more light held: over 64 × 64 blocks of the first bracket, within
+half a hundredth of that frame alone (merged with itself) at every level and in every colour. The old one was not: the
+wrong steps made it 1.5 and 0.65 stops brighter than its reference in the lit part, and in the darks, where noise hid
+the disagreement and the frames were averaged at the wrong scales, up to 56 % darker beside that and tinted. **A bracket
+therefore opens darker than it did**, as bright as its middle frame, which is what "As bright as its reference" says.
+
 What is still dropped is mostly fine detail that did move, or that a frame moved by part of a pixel can't say. The
 burst of the same day: 16.1 % dropped where the 4 standard deviations of before dropped 9.8 %; its noise in plain
 places is the same but for the brightest, 0.03 % of the light there, and by eye the two are alike.
