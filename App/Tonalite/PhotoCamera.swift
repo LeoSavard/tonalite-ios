@@ -994,6 +994,7 @@ struct PhotoModeView: View {
         var line = framesTaken
         if let points = p.points, points.taken.count + points.open.count > 1 {
             line += ", \(points.taken.count) of \(points.taken.count + points.open.count) points"
+            if !points.holes.isEmpty { line += ", \(points.holes.count) left out between them: the dot leads back" }
         }
         if auto { line += "; bring the dot into the ring" }
         if p.writing > 0 { line += "; saving \(p.writing)" }

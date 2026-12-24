@@ -271,7 +271,10 @@ final class PanoramaModel {
         looking = now.rotation
         updateTarget()
         var aimed = false
-        if let guide, let target { aimed = guide.aimed(now.rotation, at: target, share: 0.05) }
+        // Any point still to take, not only the one aimed for: that one may be a point left out, elsewhere.
+        if let guide, !frames.isEmpty, let point = points?.nearest(looking: now.rotation) {
+            aimed = guide.aimed(now.rotation, at: point, share: 0.05)
+        }
         auto.sees(time: now.time, speed: now.speed, aimed: aimed, seconds: frameSeconds, focal: intrinsics.focal)
         say()
         if shouldTakeByItself, PanoramaOptions.auto { due += 1 }
@@ -677,7 +680,7 @@ private func around(_ middle: CGPoint, _ size: CGFloat) -> CGRect {
 
 /// Over the camera's picture, where they are in the world: the frames taken, as the sensor gave them, at three tenths
 /// of their strength; over them the sphere's points, a ring for each still to take (the next one filled, to bring into
-/// the ring in the middle) and a small dot for each taken. `place` turns a point of the frame as the sensor reads it (0
+/// the ring in the middle; those left out between points taken in yellow) and a small dot for each taken. `place` turns a point of the frame as the sensor reads it (0
 /// to 1 across and down) into the picture's own, the picture of the size given.
 ///
 /// Drawn again at each refresh of the screen while the phone's motion is read, for where the camera looked in the frame
@@ -691,7 +694,10 @@ struct PanoramaPoints: View {
     private struct Marks {
         var taken: [CGPoint] = []
         var open: [CGPoint] = []
+        /// Left out between points taken.
+        var holes: [CGPoint] = []
         var next: CGPoint?
+        var nextIsHole = false
         var surveyed: [CGPoint] = []
     }
 
@@ -709,7 +715,9 @@ struct PanoramaPoints: View {
         if let points = model.points {
             let target = model.target
             out.taken = points.taken.compactMap(inside)
-            out.open = points.open.compactMap { $0 == target ? nil : inside($0) }
+            out.holes = points.holes.compactMap { $0 == target ? nil : inside($0) }
+            out.open = points.open.compactMap { $0 == target || points.holes.contains($0) ? nil : inside($0) }
+            out.nextIsHole = target.map(points.holes.contains) ?? false
             // The next one: kept inside the picture's edge when it is outside, to say which way to turn.
             if let target, let p = at(target) {
                 out.next = CGPoint(x: min(max(p.x, 16), size.width - 16), y: min(max(p.y, 16), size.height - 16))
@@ -745,9 +753,10 @@ struct PanoramaPoints: View {
                         guard let drawn else { return }
                         for p in drawn.taken { context.fill(Path(ellipseIn: around(p, 6)), with: .color(Color.fg.opacity(0.6))) }
                         for p in drawn.open { ring(context, around(p, 16), Color.fg.opacity(0.85), width: 1.5) }
+                        for p in drawn.holes { ring(context, around(p, 16), Color.warning, width: 2.5) }
                         if let p = drawn.next {
                             context.fill(Path(ellipseIn: around(p, 20)), with: .color(.black.opacity(0.35)))
-                            context.fill(Path(ellipseIn: around(p, 16)), with: .color(Color.pick))
+                            context.fill(Path(ellipseIn: around(p, 16)), with: .color(drawn.nextIsHole ? Color.warning : Color.pick))
                         }
                         for p in drawn.surveyed { context.fill(Path(ellipseIn: around(p, 5)), with: .color(Color.fg.opacity(0.5))) }
                         // The ring in the middle: dashed while the phone turns too fast, lit with the point in it.
@@ -768,8 +777,8 @@ struct PanoramaPoints: View {
     }
 }
 
-/// The frames taken, small and whole, each where it was taken (Still's PanoramaOverview), not merged; over them the
-/// outline of what the camera sees now, held at the side when it looks past them. The pictures are drawn again when
+/// The frames taken, small and whole, each where it was taken (Still's PanoramaOverview), not merged; over them a
+/// yellow dot for each point left out between those taken, and the outline of what the camera sees now, held at the side when it looks past them. The pictures are drawn again when
 /// one more is taken; the outline alone follows the phone.
 struct PanoramaMap: View {
     let model: PanoramaModel
@@ -788,6 +797,7 @@ struct PanoramaMap: View {
 
     var body: some View {
         let frames = model.frames
+        let holes = model.points?.holes ?? []
         let map = PanoramaOverview(frames: frames.map(\.rotation), camera: model.intrinsics,
                                    width: model.size.width, height: model.size.height, within: Self.within)
         ZStack {
@@ -802,6 +812,11 @@ struct PanoramaMap: View {
                         turned.fill(Path(Self.picture), with: .color(Color.raised))
                     }
                     context.stroke(Path(Self.picture).applying(there), with: .color(.black.opacity(0.6)), lineWidth: 0.5)
+                }
+                for t in holes {
+                    let p = map.place(.camera(yaw: t.yaw, pitch: t.pitch)).middle
+                    context.fill(Path(ellipseIn: around(CGPoint(x: p.x, y: p.y), 9)), with: .color(.black.opacity(0.6)))
+                    context.fill(Path(ellipseIn: around(CGPoint(x: p.x, y: p.y), 6)), with: .color(Color.warning))
                 }
             }
             TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !model.moving)) { _ in
@@ -822,7 +837,7 @@ struct PanoramaMap: View {
         .allowsHitTesting(false)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Where the frames were taken")
-        .accessibilityValue("\(frames.count) frame\(frames.count == 1 ? "" : "s")")
+        .accessibilityValue("\(frames.count) frame\(frames.count == 1 ? "" : "s")" + (holes.isEmpty ? "" : ", \(holes.count) left out between them"))
         .accessibilityIdentifier("panorama.map")
     }
 }
