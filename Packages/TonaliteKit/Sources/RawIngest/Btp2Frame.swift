@@ -28,6 +28,18 @@ public struct Btp2Frame {
     /// Where Tonalité's ingest starts reading: the first red sensel (it expects the RGGB phase).
     public var origin: (x: Int, y: Int) { (1, 1) }
 
+    /// This frame described for a kernel that takes the first sensel for blue (BGGR, the main camera's), whichever lens
+    /// it is from. The ultra wide's and the telephoto's start with red (pattern 0, RGGB): the kernel's red is then their
+    /// blue and its blue their red, so the matrix takes them in that order. The monitor alone, which adds each colour
+    /// over a block; the develop reads where a sensel is.
+    public var readAsBGGR: Btp2Frame {
+        guard pattern == 0, cameraToXYZ.count == 9 else { return self }
+        var f = self
+        for r in 0..<3 { f.cameraToXYZ.swapAt(3 * r, 3 * r + 2) }
+        f.pattern = 3
+        return f
+    }
+
     /// The developed frame's size: the sensor's from `origin`, even in both directions.
     public var developedSize: (width: Int, height: Int) {
         ((width - origin.x) / 2 * 2, (height - origin.y) / 2 * 2)

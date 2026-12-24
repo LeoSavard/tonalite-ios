@@ -82,6 +82,7 @@ struct TonaliteApp: App {
                     TimelineSync.shared.listen()
                 }
                 .onChange(of: phase) { _, now in
+                    if now == .active { PanoramaSender.shared.resume() }
                     if now == .active {
                         TimelineSync.shared.setActive(true)
                         EditSaveQueue.shared.setActive(true)

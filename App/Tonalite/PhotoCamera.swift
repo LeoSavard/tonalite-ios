@@ -822,12 +822,18 @@ struct PhotoModeView: View {
             }
             .accessibilityValue(optionsLit)
             .accessibilityIdentifier("photo.panorama.options")
-        } else if series == nil {
-            // A bracket or a burst is the main camera's alone: these two are away while one is lit, as with a
-            // panorama, and come back as they were.
-            modeChip("Three cameras", symbol: "square.3.layers.3d", on: threeCameras, words: words) { threeCameras.toggle() }
+        } else {
+            // A bracket or a burst is the main camera's alone: these two are unlit while one is, and one of them tapped
+            // is a single photo again with it. They were away then, and the owner could not find them (2026-12-24).
+            modeChip("Three cameras", symbol: "square.3.layers.3d", on: threeCameras && series == nil, words: words) {
+                threeCameras = series != nil || !threeCameras
+                seriesChoice = ""
+            }
                 .accessibilityIdentifier("photo.threeCameras")
-            modeChip("Depth", symbol: "cube.transparent", on: depth, words: words) { depth.toggle() }
+            modeChip("Depth", symbol: "cube.transparent", on: depth && series == nil, words: words) {
+                depth = series != nil || !depth
+                seriesChoice = ""
+            }
                 .accessibilityIdentifier("photo.depth")
         }
     }
@@ -853,7 +859,7 @@ struct PhotoModeView: View {
 
     /// Which of the panorama's options are lit, as VoiceOver says them of the closed Options chip.
     private var optionsLit: String {
-        let all: [String?] = [hold ? "Hold" : nil, varies ? "Vary" : nil, auto ? "Auto" : nil, keepFrames ? "Keep frames" : nil,
+        let all: [String?] = [hold && !varies ? "Hold" : nil, varies ? "Vary" : nil, auto ? "Auto" : nil, keepFrames ? "Keep frames" : nil,
                               seconds.map { "Shutter " + HandExposure.label(seconds: $0) }, iso.map { "ISO " + HandExposure.label(iso: $0) }]
         let lit = all.compactMap { $0 }
         return lit.isEmpty ? "None lit" : lit.joined(separator: ", ")
@@ -900,14 +906,16 @@ struct PhotoModeView: View {
     }
 
     @ViewBuilder private var optionChips: some View {
-        chip("Hold", on: hold) { hold.toggle() }
-            .accessibilityLabel("Hold the exposure")
+        // One or the other (the owner, 2026-12-24): one exposure held for all, or each direction's own; neither, the
+        // camera's as it goes. Vary holds the focus and the white itself, and tapped again goes back to Hold.
+        chip("Hold", on: hold && !varies) { (hold, vary) = varies ? (true, false) : (!hold, false) }
+            .accessibilityLabel("Hold one exposure for all")
             .accessibilityIdentifier("photo.panorama.hold")
             .disabled(!model.panorama.isEmpty)
-        chip("Vary", on: varies) { vary.toggle() }
+        chip("Vary", on: varies) { (hold, vary) = (true, !varies) }
             .accessibilityLabel("Expose each direction on its own")
             .accessibilityIdentifier("photo.panorama.vary")
-            .disabled(!model.panorama.isEmpty || !hold || seconds != nil || iso != nil)
+            .disabled(!model.panorama.isEmpty || seconds != nil || iso != nil)
         chip("Auto", on: auto) { auto.toggle() }
             .accessibilityLabel("Take frames by themselves")
             .accessibilityIdentifier("photo.panorama.auto")

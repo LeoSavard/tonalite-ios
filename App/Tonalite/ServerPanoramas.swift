@@ -56,9 +56,8 @@ struct ServerPanoramas: View {
     @State private var failure: String?
     /// The ways just asked for or stopped, `id/way`, until the server answers.
     @State private var asking: Set<String> = []
-    /// The packages going, by name: how far, and the task that sends.
-    @State private var sending: [String: PanoramaSendProgress] = [:]
-    @State private var senders: [String: Task<Void, Never>] = [:]
+    /// What goes to the server, this page open or not.
+    @State private var sender = PanoramaSender.shared
     /// Counted up when something was asked or sent: the server is read again.
     @State private var changes = 0
     /// The panorama being merged here, or just merged, on the working screen over this one; and its merge.
@@ -115,12 +114,10 @@ struct ServerPanoramas: View {
         .navigationTitle("Panoramas")
         .navigationBarTitleDisplayMode(.inline)
         .task(id: changes) { await follow() }
-        .onDisappear {
-            // What has arrived stays on the server: sending again carries on from there. Not under the merge's screen.
-            if merging == nil { for task in senders.values { task.cancel() } }
+        .onChange(of: sender.ended) {
+            changes += 1
+            if let (id, why) = sender.failures.first { failure = "\(id): \(why)" }
         }
-        // The screen going dark would stop what is being sent.
-        .keepsScreenOn("sending a panorama", while: !senders.isEmpty)
         .fullScreenCover(item: $merging) { _ in
             WorkingScreen(title: ShotMerge.title(.panorama), step: shotMerge.step, fraction: shotMerge.share,
                           failed: shotMerge.step == nil ? shotMerge.problem : nil,
@@ -146,7 +143,7 @@ struct ServerPanoramas: View {
             Text(PanoramaWords.here(frames: l.frames, merged: l.merged, there: whole.contains(l.id),
                                     finished: YourServer.shared.takesFinishedPanoramas))
                 .font(.footnote).foregroundStyle(Color.fg2)
-            if let going = sending[l.id] {
+            if let going = sender.going[l.id] {
                 sendingRow(l.id, going)
             } else {
                 // Side by side where they fit, one under the other in large type.
@@ -187,7 +184,7 @@ struct ServerPanoramas: View {
             Text("Sending · \(Int((going.share * 100).rounded(.down))) %").font(.footnote.monospacedDigit())
         }
         .tint(Color.pick)
-        Button("Pause") { senders[id]?.cancel() }
+        Button("Pause") { sender.pause(id) }
             .buttonStyle(ControlButtonStyle(tone: .panel, chip: true))
             .accessibilityLabel("Pause sending \(id)")
             .accessibilityIdentifier("panorama.\(id).pause")
@@ -211,7 +208,7 @@ struct ServerPanoramas: View {
     @ViewBuilder private func framesRow(_ l: Local, _ frames: Local.Files, times: Double) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(PanoramaWords.whyFrames(times)).font(.footnote).foregroundStyle(Color.fg2)
-            if let going = sending[l.id] {
+            if let going = sender.going[l.id] {
                 sendingRow(l.id, going)
             } else {
                 Button(PanoramaWords.sendFrames(frames.bytes)) { send(l, frames) }
@@ -223,22 +220,7 @@ struct ServerPanoramas: View {
         .padding(.vertical, 4)
     }
 
-    private func send(_ l: Local, _ files: Local.Files) {
-        guard senders[l.id] == nil, let (server, token) = YourServer.shared.credentials else { return }
-        failure = nil
-        sending[l.id] = PanoramaSendProgress(file: "", sent: 0, total: 0)
-        senders[l.id] = Task {
-            do {
-                _ = try await client.sendPanorama(folder: l.folder, names: files.names, server: server, token: token) { sending[l.id] = $0 }
-            } catch {
-                // Paused (the task cancelled, however the request under way says it): what arrived stays there.
-                if !Task.isCancelled { failure = "\(l.id): \(error)" }
-            }
-            sending[l.id] = nil
-            senders[l.id] = nil
-            changes += 1
-        }
-    }
+    private func send(_ l: Local, _ files: Local.Files) { sender.send(l.folder, names: files.names) }
 
     // MARK: A way of a panorama on the server
 
@@ -355,7 +337,7 @@ struct ServerPanoramas: View {
 
     /// The panorama in `folder`, if it holds one of two frames or more; `finished` where the server takes this phone's
     /// own merge, else every file goes.
-    nonisolated private static func local(_ folder: URL, finished: Bool) -> Local? {
+    nonisolated static func local(_ folder: URL, finished: Bool) -> Local? {
         guard let panorama = try? Panorama.read(folder), panorama.frames.count > 1 else { return nil }
         func files(_ names: [String]) -> Local.Files {
             let sizes = names.map { name in

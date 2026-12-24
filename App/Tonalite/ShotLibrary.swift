@@ -7,6 +7,7 @@
 // Merge there (MergeQueue.swift). No web counterpart: its folders are the server's.
 
 import ImageIO
+import Server
 import Still
 import SwiftUI
 
@@ -92,6 +93,9 @@ final class ShotLibrary {
 /// The library's tiles, two across.
 struct ShotLibraryGrid: View {
     let open: (URL) -> Void
+    /// A photo of your server: its key and file name.
+    let openServer: (String, String) -> Void
+    @State private var sender = PanoramaSender.shared
     @State private var library = ShotLibrary.shared
     @State private var queue = MergeQueue.shared
     @State private var navigation = HomeNavigation.shared
@@ -107,11 +111,12 @@ struct ShotLibraryGrid: View {
                 ForEach(library.items) { item in
                     ShotTile(item: item, waiting: queue.has(item.folder), share: queue.share(item.folder),
                              failed: queue.failures[item.folder.lastPathComponent], open: { open(item.picture) },
-                             merge: { queue.add(item.folder, kind: item.kind) })
+                             merge: { queue.add(item.folder, kind: item.kind) }, openServer: openServer)
                 }
             }
         }
         .task(id: "\(queue.ended) \(navigation.camera)") { await library.refresh() }
+        .task(id: sender.ended) { await sender.look() }
     }
 }
 
@@ -122,7 +127,11 @@ private struct ShotTile: View {
     let failed: String?
     let open: () -> Void
     let merge: () -> Void
+    let openServer: (String, String) -> Void
     @State private var image: UIImage?
+    @State private var sender = PanoramaSender.shared
+    @State private var bytes: Int64 = 0
+    private var package: String { item.folder.lastPathComponent }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -136,6 +145,15 @@ private struct ShotTile: View {
                             }
                         }
                         .clipped()
+                        .overlay(alignment: .topTrailing) {
+                            // The server's picture of it is there, not opened yet (the owner, 2026-12-24).
+                            if item.kind == .panorama, sender.news(package) {
+                                Image(systemName: "exclamationmark.circle.fill").font(.title3)
+                                    .foregroundStyle(Color.black, Color.warning)
+                                    .shadow(color: .black.opacity(0.5), radius: 2).padding(8)
+                                    .accessibilityLabel("Back from your server")
+                            }
+                        }
                         .contentShape(Rectangle())
                     VStack(alignment: .leading, spacing: 2) {
                         Text(item.title).font(.subheadline).foregroundStyle(Color.fg)
@@ -165,6 +183,8 @@ private struct ShotTile: View {
                     }
                 }
                 .padding(.horizontal, 8).padding(.bottom, 8)
+            } else if item.kind == .panorama, YourServer.shared.mergesPanoramas || YourServer.shared.takesFinishedPanoramas {
+                server.padding(.horizontal, 8).padding(.bottom, 8)
             }
         }
         .background(Color.panel)
@@ -172,6 +192,58 @@ private struct ShotTile: View {
         .task(id: item.picture) {
             let url = item.picture
             image = await Task.detached(priority: .utility) { Self.preview(url) }.value
+        }
+    }
+
+    /// A merged panorama and your server: sent from here, on its way, or there, with what the server has made of it.
+    @ViewBuilder private var server: some View {
+        let pictures = sender.pictures(package)
+        HStack(spacing: 8) {
+            if let going = sender.going[package] {
+                ProgressView(value: going.share).tint(Color.pick)
+                Button("Pause") { sender.pause(package) }
+                    .controlButton(.quiet)
+                    .accessibilityLabel("Pause sending this panorama")
+                    .accessibilityIdentifier("library.pause")
+            } else if !pictures.isEmpty {
+                Text(sender.news(package) ? "Back from your server" : "On your server").font(.caption)
+                    .foregroundStyle(sender.news(package) ? Color.warning : Color.fg2)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                Menu("Open") {
+                    ForEach(pictures) { p in
+                        Button(p.name) {
+                            sender.opened(p)
+                            openServer(p.key, p.fileName)
+                        }
+                    }
+                }
+                .font(.subheadline.weight(.medium)).foregroundStyle(Color.fg).frame(minHeight: 44)
+                .accessibilityLabel("Open your server’s picture of it")
+                .accessibilityIdentifier("library.server.open")
+            } else if let there = sender.there[package], there.state != .receiving {
+                Text(there.underWay ? "Your server is merging it" : "On your server").font(.caption).foregroundStyle(Color.fg2)
+                Spacer(minLength: 0)
+            } else {
+                Text(sender.failures[package] ?? (bytes > 0 ? PanoramaWords.bytes(bytes) : "")).font(.caption)
+                    .foregroundStyle(sender.failures[package] == nil ? Color.fg2 : Color.warning)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                Button("Send") {
+                    let folder = item.folder, finished = YourServer.shared.takesFinishedPanoramas
+                    Task {
+                        guard let files = await Task.detached(operation: { ServerPanoramas.local(folder, finished: finished)?.sent }).value else { return }
+                        sender.send(folder, names: files.names)
+                    }
+                }
+                .controlButton(.quiet)
+                .accessibilityLabel("Send this panorama to your server")
+                .accessibilityIdentifier("library.send")
+            }
+        }
+        .task(id: item.picture) {
+            let folder = item.folder, finished = YourServer.shared.takesFinishedPanoramas
+            bytes = await Task.detached { ServerPanoramas.local(folder, finished: finished)?.sent?.bytes ?? 0 }.value
         }
     }
 

@@ -260,6 +260,8 @@ struct ServerTile: View {
     let key: String
     let name: String
     let client: ServerClient
+    /// A small line under the name: where it was last open.
+    var note: String?
     @State private var image: UIImage?
 
     var body: some View {
@@ -277,9 +279,12 @@ struct ServerTile: View {
                 }
                 .clipped()
                 .contentShape(Rectangle())
-            Text(name).font(.subheadline).foregroundStyle(Color.fg)
-                .lineLimit(1).truncationMode(.middle)
-                .padding(8)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name).font(.subheadline).foregroundStyle(Color.fg)
+                    .lineLimit(1).truncationMode(.middle)
+                if let note { Text(note).font(.caption).foregroundStyle(Color.fg2).lineLimit(1) }
+            }
+            .padding(8)
         }
         .background(Color.panel)
         .clipShape(RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous))

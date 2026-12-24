@@ -79,7 +79,7 @@ public final class StillMonitor: @unchecked Sendable {
         let frame: Btp2Frame
         do {
             frame = try Btp2Frame(width: CVPixelBufferGetWidth(pb), height: CVPixelBufferGetHeight(pb),
-                                  bytesPerRow: CVPixelBufferGetBytesPerRow(pb), attachments: attachments, stills: true)
+                                  bytesPerRow: CVPixelBufferGetBytesPerRow(pb), attachments: attachments, stills: true).readAsBGGR
         } catch {
             return once("a frame it cannot draw: \(error)")
         }
