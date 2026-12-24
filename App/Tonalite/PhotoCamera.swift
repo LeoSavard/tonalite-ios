@@ -179,7 +179,7 @@ final class PhotoModel {
                 // The picture in colour, once its kernels are ready; until then the camera's own shows. Off: on the
                 // owner's phone it covered the camera with black (2026-12-24). `-photo.colour YES` turns it on to test.
                 guard UserDefaults.standard.bool(forKey: "photo.colour") else { return }
-                let m = await Task.detached(priority: .userInitiated) { StillMonitor() }.value
+                let m = await Task.detached(priority: .userInitiated) { StillMonitor(say: PhotoModel.log) }.value
                 if let m, camera === cam {
                     monitor = m
                     colour = m.layer
@@ -1333,9 +1333,9 @@ private struct PhotoPreview: UIViewRepresentable {
             super.layoutSubviews()
             shown?.frame = bounds
             guard let colour, colour.superlayer === layer else { return }
-            // The whole 4:3 frame in the view, as the preview under it fits it.
+            // The whole frame in the view, as the preview under it fits it: 4224 × 3024, a little longer than 4:3.
             let side = Int(turned.rounded()) % 180 != 0
-            let shape = side ? CGSize(width: 3, height: 4) : CGSize(width: 4, height: 3)
+            let shape = side ? CGSize(width: 3024, height: 4224) : CGSize(width: 4224, height: 3024)
             let r = AVMakeRect(aspectRatio: shape, insideRect: bounds)
             CATransaction.begin()
             CATransaction.setDisableActions(true)
