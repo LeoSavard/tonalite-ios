@@ -181,6 +181,15 @@ preview should be shown entirely".) The frames taken float past its top and bott
   take, a small dot for each taken, the next one filled and kept at the picture's edge when it is outside it, to say
   which way to turn. The ring in its middle, there from the first photo on, is lit when the point is in it and dashed
   while the phone turns too fast: bring the dot into the ring and hold. During a survey, the places looked at.
+- **A point left out** (the owner, 2026-12-24: "If a point in the panorama has not had a photo taken and its surrounded
+  by points that have had their photo taken, it should show up in yellow in the hud and guide the user back to it"):
+  yellow, over the picture and in the overview, and the next point before any other, so the dot at the picture's edge
+  leads back to it (`PanoramaGuide.holes`). Left out is a point with the ones on either side of it round its ring
+  taken, or the ones above and below it; two side by side in a ring, both; a pole once the ring beside it is taken all
+  the way round. A row's end and a corner are not, since the panorama may stop there, nor is a point a frame looked at
+  within half the way to the next one. Auto still takes any other point the camera is held on. Played over ten captures
+  of 2026-12-18 to 24, frame by frame: two ended with a point left out, one of them since its third frame; in the
+  others there was none at the end. Not run on a phone yet.
 - **The frames taken float under their points**, where they were taken, at 30 % of their strength (the owner,
   2026-12-24, in place of the map under the picture, which showed each direction's merge): one of the burst's frames
   as the sensor gave it, no merge, no noise taken out (`PanoramaCapture.glance`), with its edge drawn. There about a

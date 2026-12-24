@@ -126,9 +126,7 @@ public struct PanoramaGuide: Sendable, Equatable {
             let pitch = start.pitch + Double(k) * stepUp
             guard abs(pitch) < .pi / 2 - up / 4 else { continue }
             (top, bottom) = (max(top, pitch), min(bottom, pitch))
-            let edge = max(0, abs(pitch) - up / 2)
-            let span = across * (1 - overlap) / max(cos(edge), 0.15)
-            let count = max(1, Int((2 * .pi / span).rounded(.up)))
+            let count = around(pitch)
             let step = 2 * .pi / Double(count)
             for i in 0..<count {
                 out.append(Target(yaw: remainder(start.yaw + Double(i) * step, 2 * .pi), pitch: pitch, ring: k))
@@ -144,6 +142,14 @@ public struct PanoramaGuide: Sendable, Equatable {
         return out.filter { extent.contains(yaw: $0.yaw, pitch: $0.pitch, margin: margin) }
     }
 
+    /// How many points go round the ring at `pitch`; one at a pole.
+    func around(_ pitch: Double) -> Int {
+        guard abs(pitch) < .pi / 2 - 1e-9 else { return 1 }
+        let edge = max(0, abs(pitch) - up / 2)
+        let span = across * (1 - overlap) / max(cos(edge), 0.15)
+        return max(1, Int((2 * .pi / span).rounded(.up)))
+    }
+
     /// True when an upright frame at `t` sees the direction (yaw, pitch) inside its picture shrunk by `shrink` of its
     /// width and height (0, the whole frame).
     public func sees(_ t: Target, yaw: Double, pitch: Double, shrink: Double = 0) -> Bool {
@@ -157,8 +163,52 @@ public struct PanoramaGuide: Sendable, Equatable {
         frames.contains { Self.angle($0.forward, t.direction) < across * 0.2 }
     }
 
+    /// Those of `targets` left out between points that were taken ("surrounded by points that have had their photo
+    /// taken", the owner, 2026-12-24): the points on either side of it round its ring taken, or the ones above and
+    /// below it. Of two left out side by side in a ring, both. A point at a pole, once the ring next to it is taken all
+    /// the way round. Neither a point that a frame looked at within half the way to the next one (the frames are where
+    /// a hand took them) is left out, nor a row's end or a corner, where the panorama may stop.
+    func holes(_ targets: [Target], frames: [Rotation]) -> [Target] {
+        guard frames.count > 1 else { return [] }
+        let near = across * max(0.2, (1 - overlap) / 2)
+        let looked = frames.map(\.forward)
+        let filled = targets.map { t in looked.contains { Self.angle($0, t.direction) < near } }
+        let rings = Dictionary(grouping: targets.indices) { targets[$0].ring }
+        let order = rings.keys.sorted()
+        // A ring's points that are taken, and how far apart its points are.
+        let taken = order.map { k in rings[k]!.filter { filled[$0] }.map { targets[$0].yaw } }
+        let count = order.map { around(targets[rings[$0]![0]].pitch) }
+        func away(_ a: Double, _ b: Double) -> Double { abs(remainder(a - b, 2 * .pi)) }
+        func covered(_ yaw: Double, from r: Int, by other: Int) -> Bool {
+            guard order.indices.contains(other) else { return false }
+            if count[other] == 1 { return !taken[other].isEmpty }
+            let half = .pi / Double(min(count[r], count[other])) + 1e-6
+            return taken[other].contains { away($0, yaw) <= half }
+        }
+        var out: [Target] = []
+        for (r, k) in order.enumerated() {
+            for i in rings[k]! where !filled[i] {
+                let t = targets[i], n = count[r]
+                if n == 1 {
+                    // A pole: all of the ring beside it.
+                    let beside = r == 0 ? 1 : r - 1
+                    if order.indices.contains(beside), count[beside] > 1, taken[beside].count == count[beside] { out.append(t) }
+                    continue
+                }
+                // How many points to the first one taken, either way round; not the same one both ways.
+                let steps = taken[r].map { Int((remainder($0 - t.yaw, 2 * .pi) / (2 * .pi) * Double(n)).rounded() + Double(n)) % n }
+                if let left = steps.min(), let most = steps.max() {
+                    let apart = left + n - most
+                    if apart < n, apart == 2 || (apart == 3 && n >= 6) { out.append(t); continue }
+                }
+                if covered(t.yaw, from: r, by: r - 1), covered(t.yaw, from: r, by: r + 1) { out.append(t) }
+            }
+        }
+        return out
+    }
+
     /// The target to aim for: untaken, beside a frame already taken (within a frame and a half), the nearest to where
-    /// the camera looks now.
+    /// the camera looks now; one left out between points taken before any other.
     public func next(looking now: Rotation, frames: [Rotation], rings: Int? = nil) -> Target? {
         Points(self, frames: frames, rings: rings).next(looking: now)
     }
@@ -172,20 +222,30 @@ public struct PanoramaGuide: Sendable, Equatable {
         /// Those of `open` that may be next: beside a frame taken (within a frame and a half); before the first frame
         /// (a guide made from a survey), all of them.
         public var beside: [Target]
+        /// Those of `open` left out between points taken: they come before the others.
+        public var holes: [Target]
 
         public init(_ guide: PanoramaGuide, frames: [Rotation], rings: Int? = nil) {
             let reach = max(guide.across, guide.up) * 1.5
             (taken, open) = ([], [])
-            for t in guide.targets(rings: rings) {
+            let all = guide.targets(rings: rings)
+            for t in all {
                 if guide.taken(t, by: frames) { taken.append(t) } else { open.append(t) }
             }
             beside = frames.isEmpty ? open : open.filter { t in frames.contains { PanoramaGuide.angle($0.forward, t.direction) < reach } }
+            holes = guide.holes(all, frames: frames)
         }
 
-        /// The one to aim for: of those that may be next, the nearest to where the camera looks.
-        public func next(looking now: Rotation) -> Target? {
+        /// The one to aim for: of those left out between points taken, or else of those that may be next, the nearest
+        /// to where the camera looks.
+        public func next(looking now: Rotation) -> Target? { Self.nearest(holes.isEmpty ? beside : holes, to: now) }
+
+        /// The one the camera is on or nearest to, of all that may be taken now, whichever is aimed for.
+        public func nearest(looking now: Rotation) -> Target? { Self.nearest(beside, to: now) }
+
+        private static func nearest(_ targets: [Target], to now: Rotation) -> Target? {
             let f = now.forward
-            return beside.min { PanoramaGuide.angle($0.direction, f) < PanoramaGuide.angle($1.direction, f) }
+            return targets.min { PanoramaGuide.angle($0.direction, f) < PanoramaGuide.angle($1.direction, f) }
         }
     }
 

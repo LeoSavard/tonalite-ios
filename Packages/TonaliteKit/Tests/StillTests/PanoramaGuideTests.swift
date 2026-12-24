@@ -78,6 +78,57 @@ private func uprightPhone(yaw: Double) -> Rotation {
     #expect(PanoramaGuide.Points(guide, frames: []).beside.count == all.count)
 }
 
+/// The main lens held upright, its points all the way round.
+private let sphere = PanoramaGuide(across: 57 * deg, up: 75 * deg, start: .init(yaw: 0.4, pitch: 0), overlap: 0.35)
+
+private func points(_ guide: PanoramaGuide, taken: [PanoramaGuide.Target]) -> PanoramaGuide.Points {
+    .init(guide, frames: taken.map { .camera(yaw: $0.yaw, pitch: $0.pitch) })
+}
+
+@Test func aPointLeftOutBetweenPointsTakenComesFirst() {
+    let row = sphere.targets().filter { $0.ring == 0 }
+    #expect(row.count == 10)
+    // The third left out: known as soon as the fourth is taken, and aimed for from there though the fifth is as near.
+    #expect(points(sphere, taken: [row[0], row[1]]).holes.isEmpty)
+    let skipped = points(sphere, taken: [row[0], row[1], row[3]])
+    #expect(skipped.holes == [row[2]] && skipped.beside.contains(row[4]) && skipped.open.contains(row[2]))
+    let now = Rotation.camera(yaw: row[4].yaw, pitch: 0)
+    #expect(skipped.next(looking: now) == row[2])
+    // The camera may still take the one it is on.
+    #expect(skipped.nearest(looking: now) == row[4])
+    #expect(points(sphere, taken: [row[0], row[1], row[2], row[3]]).next(looking: now) == row[4])
+    // Two side by side, both; three are not surrounded: the panorama may go on from either end.
+    #expect(points(sphere, taken: [row[0], row[3]]).holes == [row[1], row[2]])
+    #expect(points(sphere, taken: [row[0], row[4]]).holes.isEmpty)
+    // Over the turn's end too, and the last of a ring all the way round.
+    #expect(points(sphere, taken: Array(row.dropLast())).holes == [row[9]])
+}
+
+@Test func aRowsEndAndACornerAreNotLeftOut() {
+    let all = sphere.targets(), row = all.filter { $0.ring == 0 }, above = all.filter { $0.ring == 1 }, below = all.filter { $0.ring == -1 }
+    // The row above begun over a whole row: where it stops, nothing is left out.
+    #expect(points(sphere, taken: row + above.prefix(2)).holes.isEmpty)
+    // A column with its middle left out.
+    #expect(points(sphere, taken: [above[0], below[0]]).holes == [row[0]])
+    // A frame taken by hand between two points: neither point is left out.
+    let between = Rotation.camera(yaw: (row[1].yaw + row[2].yaw) / 2, pitch: 0)
+    let hand = PanoramaGuide.Points(sphere, frames: [row[0], row[3]].map { .camera(yaw: $0.yaw, pitch: 0) } + [between])
+    #expect(hand.open.contains(row[1]) && hand.holes.isEmpty)
+}
+
+@Test func aPoleIsLeftOutOnceItsRingIsTaken() {
+    let tele = PanoramaGuide(across: 40 * deg, up: 30 * deg, start: .init(yaw: 0, pitch: 0), overlap: 0.3)
+    let all = tele.targets(), top = all.map(\.ring).max()!, pole = all.first { $0.ring == top }!
+    #expect(pole.pitch == .pi / 2)
+    let last = all.map(\.ring).filter { $0 < top }.max()!, ring = all.filter { $0.ring == last }
+    #expect(points(tele, taken: ring).holes == [pole])
+    #expect(!points(tele, taken: Array(ring.dropLast(3))).holes.contains(pole))
+    // Every point taken in turn, the nearest first: at the end none is open.
+    var taken = [all.first { $0.ring == 0 }!]
+    while let next = points(tele, taken: taken).next(looking: .camera(yaw: taken.last!.yaw, pitch: taken.last!.pitch)), taken.count <= all.count { taken.append(next) }
+    #expect(taken.count == all.count && Set(taken).count == all.count)
+}
+
 @Test func aSurveysPartGrowsToHoldAFirstPhotoBesideIt() {
     let part = PanoramaGuide.Extent(yaw: 170 * deg, halfAcross: 30 * deg, low: -20 * deg, high: 20 * deg)
     // Inside it: as it was.
