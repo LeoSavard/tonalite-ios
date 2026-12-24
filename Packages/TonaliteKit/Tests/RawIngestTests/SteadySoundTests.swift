@@ -93,7 +93,8 @@ private func seconds(_ sb: CMSampleBuffer) -> (from: Double, to: Double) {
 
 @Test func silenceCallsForAnotherMicrophoneOnce() {
     var w = SilenceWatch(limit: 2)
-    #expect(!w.hear(peak: 0.001, seconds: 5), "a quiet room is not silence")
+    let room = w.hear(peak: 0.001, seconds: 5)
+    #expect(!room, "a quiet room is not silence")
     var calls = 0
     for _ in 0..<300 where w.hear(peak: 0, seconds: 0.01) { calls += 1 }
     #expect(calls == 1 && w.gone)

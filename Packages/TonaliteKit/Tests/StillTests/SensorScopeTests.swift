@@ -24,7 +24,7 @@ private func scope(_ d: Data, _ w: Int, _ h: Int, pattern: [UInt8] = [2, 1, 1, 0
 
 @Test func theScopeReadsWhatThePackingHolds() throws {
     let d = packed(64, 32) { x, y in 300 + x * 7 + y }
-    let sensels = d.withUnsafeBytes { MosaicDNG.unpack($0, width: 64, height: 32, bytesPerRow: 96) }
+    let sensels = d.withUnsafeBytes { Btp2.unpack($0, width: 64, height: 32, bytesPerRow: 96) }
     #expect(sensels[0] == 300 && sensels[64 * 5 + 9] == 300 + 63 + 5, "packed here as the camera packs")
     let s = try scope(d, 64, 32)
     #expect(s.red.reduce(0, +) == 16 * 32 && s.clipped == 0)
@@ -50,6 +50,7 @@ private func scope(_ d: Data, _ w: Int, _ h: Int, pattern: [UInt8] = [2, 1, 1, 0
     }
     let upright = try scope(d, 64, 32, turn: 90)
     #expect(bright(upright).min()! >= SensorScope.columns / 2 && abs(upright.clipped - 0.5) < 1e-9)
-    #expect(bright(try scope(d, 64, 32, turn: 270)).max()! < SensorScope.columns / 2)
-    #expect(bright(try scope(d, 64, 32)).min()! == 0 && bright(try scope(d, 64, 32)).max()! > SensorScope.columns / 2)
+    let other = try scope(d, 64, 32, turn: 270), flat = try scope(d, 64, 32)
+    #expect(bright(other).max()! < SensorScope.columns / 2)
+    #expect(bright(flat).min()! == 0 && bright(flat).max()! > SensorScope.columns / 2)
 }

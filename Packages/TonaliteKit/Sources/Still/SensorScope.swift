@@ -27,7 +27,7 @@ public struct SensorScope: Equatable, Sendable {
     /// Where `v`, 1 at the clip, falls on the scale.
     public static func place(_ v: Double) -> Double { min(1, max(0, (log2(max(v, 1e-9)) + stops) / stops)) }
 
-    /// Reads a packed 'btp2' frame (two 12-bit sensels in three bytes, as `MosaicDNG.unpack`). `pattern`: the colours of
+    /// Reads a packed 'btp2' frame (two 12-bit sensels in three bytes, as `Btp2.unpack`). `pattern`: the colours of
     /// a block's four sensels, 0 red, 1 green, 2 blue. `turn`: the degrees clockwise the frame is turned to stand upright on
     /// the screen. `every`: one block in this many, each way.
     public init?(_ bytes: UnsafeRawBufferPointer, width: Int, height: Int, bytesPerRow: Int, pattern: [UInt8], black: Double, white: Double,
