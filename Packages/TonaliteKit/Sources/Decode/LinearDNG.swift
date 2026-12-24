@@ -22,6 +22,17 @@ enum LinearDNG {
         return ev
     }
 
+    /// The BaselineExposure any DNG states, a mosaic's too, in stops, when it is finite and within ±8.
+    static func statedBaselineExposure(_ url: URL) -> Double? {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        guard let head = try? handle.read(upToCount: 1 << 20), let tiff = Tiff(Array(head)),
+              let ifd0 = tiff.ifd(at: tiff.u32(4)), ifd0[50706] != nil,
+              let ev = ifd0[50730]?.first, ev.isFinite, abs(ev) <= 8
+        else { return nil }
+        return ev
+    }
+
     /// Linear RGB the server decodes: JPEG XL tiles, or float samples in Deflate tiles.
     static func decodable(_ main: [UInt16: [Double]]) -> Bool {
         guard main[262]?.first == 34892 else { return false }  // PhotometricInterpretation: LinearRaw

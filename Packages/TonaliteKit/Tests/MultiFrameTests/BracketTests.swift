@@ -58,7 +58,7 @@ private func exposed(_ radiance: [Float], tint: [Float], k: Double, white: Float
     }
     print(String(format: "bracket merged in %.1f s", Date().timeIntervalSince(start)))
     print(merged.notes.joined(separator: "\n"))
-    #expect(said == ["Reading the photos", "Aligning", "Merging", "Removing ghosts", "Writing"])
+    #expect(said == ["Reading the photos", "Aligning", "Merging", "Writing"])
     #expect(merged.reference == 1 && merged.aligned == [true, true, true])
     #expect(merged.width == w && merged.height == h)
     // Each frame's scale is what it recorded, not what it stated.
@@ -94,27 +94,28 @@ private func exposed(_ radiance: [Float], tint: [Float], k: Double, white: Float
     }
     lit.sort(); highlights.sort(); shadows.sort(); shadowsAlone.sort()
     func centile(_ v: [Double], _ p: Int) -> Double { v[min(v.count - 1, v.count * p / 100)] }
-    print(String(format: "bracket: lit, median error %.2f %%, 90th centile %.1f %%, 95th %.1f %%; %d highlights over white, median %.2f %%; shadows %.1f %% (the middle frame alone %.1f %%); %d fell back (%d unmeasured), %d of %d samples dropped",
+    print(String(format: "bracket: lit, median error %.2f %%, 90th centile %.1f %%, 95th %.1f %%; %d highlights over white, median %.2f %%; shadows %.1f %% (the middle frame alone %.1f %%); %d fell back, %d of %d samples dropped",
                  100 * centile(lit, 50), 100 * centile(lit, 90), 100 * centile(lit, 95), highlights.count, 100 * centile(highlights, 50),
-                 100 * centile(shadows, 50), 100 * centile(shadowsAlone, 50), merged.fell, merged.unmeasured, merged.dropped, merged.measured))
+                 100 * centile(shadows, 50), 100 * centile(shadowsAlone, 50), merged.fell, merged.dropped, merged.measured))
     // Within a hundredth for most of the picture. Its edges (a dark thing against one three hundred times
     // brighter) are where a frame moved by part of a pixel can't say what the reference's pixel held: resampled
     // alone, the brighter frame is 23 % off at the 90th centile of these pixels and 110 % at the 95th; merged, the
     // samples that disagree are dropped and the reference's own kept.
     #expect(centile(lit, 50) < 0.01, "the median is \(centile(lit, 50)) off")
     #expect(centile(lit, 90) < 0.06, "the 90th centile is \(centile(lit, 90)) off")
-    #expect(centile(lit, 95) < 0.2, "the 95th centile is \(centile(lit, 95)) off")
+    #expect(centile(lit, 95) < 0.1, "the 95th centile is \(centile(lit, 95)) off")
     // The middle frame alone clips these: it could not have said.
     #expect(highlights.count > 500 && centile(highlights, 50) < 0.01, "highlights \(centile(highlights, 50)) off")
     // And the shadows are the brighter frame's, cleaner than the middle frame's.
     #expect(shadows.count > 500 && centile(shadows, 50) < 0.6 * centile(shadowsAlone, 50), "shadows \(centile(shadows, 50)) off")
-    // Unmeasured: only along the borders the darkest frame, moved, doesn't see, where the others saturated. Where
-    // every sample was dropped is a small part, along edges.
-    #expect(merged.unmeasured < w * h / 100 && merged.fell < w * h * 3 / 100, "\(merged.fell) pixels fell back, \(merged.unmeasured) unmeasured")
+    // Unmeasured: along the borders the darkest frame, moved, doesn't see, where the others saturated; and along the
+    // edges of what the reference is saturated at (a quarter of this picture, in a few hundred pieces), where a pixel is
+    // part highlight and the darkest frame, between its pixels, says less than the reference's white: that stays.
+    #expect(merged.fell < w * h * 4 / 100, "\(merged.fell) pixels fell back")
 }
 
-/// A thing that is in one frame only, wherever (the darkest, the reference or the brightest), is left out: the
-/// merge shows what the other frames saw there.
+/// A thing that is in the darkest frame only, or in the brightest, is left out: the merge shows what the reference
+/// saw there. One in the reference is there: the picture is of its moment.
 @Test func whatMovedBetweenFramesIsLeftOut() throws {
     let (w, h) = (480, 320)
     var scene = card(w, h, seed: 21, count: 500, radius: (3, 20)).map { 0.2 * $0 }
@@ -144,12 +145,41 @@ private func exposed(_ radiance: [Float], tint: [Float], k: Double, white: Float
         var (sum, n) = (0.0, 0)
         for y in (py - 8)..<(py + 8) { for x in (px - 8)..<(px + 8) { sum += Double(file.rgb[(y * w + x) * 3 + 1] * unit); n += 1 } }
         // 0.02 is what was behind it; the thing was at 0.2.
-        #expect(abs(sum / Double(n) - 0.02) < 0.004, "where frame \(i)'s thing was: \(sum / Double(n))")
+        let want = i == 1 ? 0.2 : 0.02
+        #expect(abs(sum / Double(n) - want) < 0.02 * want, "where frame \(i)'s thing was: \(sum / Double(n))")
     }
-    #expect(merged.dropped > 3 * 400, "\(merged.dropped) samples dropped")
+    #expect(merged.dropped > 4 * 600, "\(merged.dropped) samples dropped")
     #expect(merged.notes.contains { $0.contains("dropped as ghosts") })
     // Away from them the frames agree: next to nothing is dropped.
     #expect(Double(merged.dropped) < 0.03 * Double(merged.measured))
+}
+
+/// An iPhone gives each frame of a bracket a part of its ISO on the sensor and states the rest (DNG's
+/// BaselineExposure): what a frame recorded is not what its shutter and its ISO say. Counted, the steps are the
+/// frames'; and not stated, the pictures say them, being a stop and a half from what EXIF does.
+@Test func aBracketWhoseFramesHaveAGainOfTheirOwn() throws {
+    // The owner's of 2026-12-24: 1/362 s at ISO 80, 1/980 at 50, 1/91 at 80, with these BaselineExposures.
+    let shots = [(1 / 362.0, 80.0, 1.93607), (1 / 980.0, 50.0, 0.585802), (1 / 91.0, 80.0, 1.413229)]
+    let recorded = shots.map { Photo.light(seconds: $0.0, iso: $0.1, baselineExposure: $0.2) }
+    let exif = shots.map { Photo.light(seconds: $0.0, iso: $0.1) }
+    #expect(abs(log2(recorded[1] / recorded[0]) + 0.76) < 0.01 && abs(log2(recorded[2] / recorded[0]) - 2.51) < 0.01)
+    #expect(abs(log2(exif[1] / exif[0]) + 2.12) < 0.02 && abs(Photo.light(seconds: 0.01, iso: 100, fNumber: 2) - 0.25) < 1e-12)
+
+    let (w, h) = (480, 320)
+    let scene = gauss(card(w, h, seed: 61, count: 700, radius: (3, 25)).map { 0.004 + 0.3 * $0 }, w, h, sigma: 0.8)
+    let measured = [1, 0.646, 6.0]
+    var rng = Rng(s: 12)
+    let frames = measured.map { exposed(scene, tint: [1, 1, 1], k: $0, white: 1, rng: &rng, gain: 5e-5, read: 1e-7) }
+    let dir = try scratch("gains")
+    defer { try? FileManager.default.removeItem(at: dir) }
+    for light in [recorded, exif] {
+        let photos = (0..<3).map { Photo(name: "frame \($0)", width: w, height: h, rgb: frames[$0], light: light[$0]) }
+        let merged = try Bracket.merge(photos, to: dir.appendingPathComponent("merged.dng"))
+        print(merged.notes.joined(separator: "\n"))
+        #expect(merged.reference == 0 && !merged.burst)
+        #expect((0..<3).allSatisfy { abs(merged.scales[$0] * measured[$0] - 1) < 0.01 }, "\(merged.scales)")
+        #expect(Double(merged.dropped) < 0.01 * Double(merged.measured) && merged.fell == 0, "\(merged.dropped) of \(merged.measured) samples dropped")
+    }
 }
 
 /// Photos that state no exposure are ordered and scaled by their pictures; fewer than two are refused; a result
