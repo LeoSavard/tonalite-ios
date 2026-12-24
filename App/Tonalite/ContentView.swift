@@ -337,8 +337,13 @@ struct ContentView: View {
             if let renderer = model.renderer, editing || model.phase == .loading {
                 PhotoCanvas(renderer: renderer)
             }
-            if editing { PhotoGestures(model: model, loupeMoving: $loupeMoving) }
-            if cropping && !model.holding { CropOverlay(model: model) }
+            if editing {
+                PhotoGestures(model: model, loupeMoving: $loupeMoving)
+                    .onGeometryChange(for: Double.self) { $0.size.height > 0 ? $0.size.width / $0.size.height : 1 } action: { model.lookAspect = $0 }
+            }
+            if cropping && !model.holding {
+                if model.looking { FrameOverlay(model: model) } else { CropOverlay(model: model) }
+            }
             if retouching && !model.holding { RetouchOverlay(model: model) }
             if masking && !model.holding, !model.painting, let i = model.maskSelected { MaskOverlay(model: model, index: i) }
             if editing && !clean { LoupeOverlay(model: model, moving: loupeMoving) }
@@ -415,6 +420,13 @@ struct ContentView: View {
                             .accessibilityAddTraits(model.loupeOn ? .isSelected : [])
                             .disabled(!model.hasLoupe)
                             .accessibilityHint("The detail at full resolution; tap or drag on the photo to move it")
+                        if model.canLook {
+                            Button("Look around", systemImage: "rotate.3d") { model.looking.toggle() }
+                                .controlButton(.overPhoto, pressed: model.looking)
+                                .accessibilityAddTraits(model.looking ? .isSelected : [])
+                                .accessibilityHint("The panorama from where it was taken: drag to look around")
+                                .accessibilityIdentifier("photo.look")
+                        }
                         Button("View", systemImage: "eye") { viewing = true }
                             .controlButton(.overPhoto, pressed: viewing)
                     }

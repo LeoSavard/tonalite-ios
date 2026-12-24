@@ -88,6 +88,66 @@ final class LibraryCrawl: XCTestCase {
         keep(app, "merged twice")
     }
 
+    /// A panorama merged as a sphere, opened in the editor and looked around in; a frame placed in the view, sized by a
+    /// corner and moved, then the result, and Reset, which gives the whole picture back (FrameOverlay.swift).
+    @MainActor
+    func testAPanoramaIsLookedAroundInAndCroppedWithAFrameInTheView() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-camera.mode", "photo", "-photo.panorama", "YES"]
+        app.launch()
+        let camera = app.buttons["camera.open"]
+        XCTAssertTrue(camera.waitForExistence(timeout: 20), "no camera button")
+        camera.tap()
+        let status = app.staticTexts["panorama.status"], shutter = app.buttons["camera.shutter"]
+        XCTAssertTrue(shutter.waitForExistence(timeout: 15), "no shutter")
+        for n in 1...3 {
+            shutter.tap()
+            let came = expectation(for: NSPredicate(format: "label BEGINSWITH %@", "\(n) frame"), evaluatedWith: status)
+            wait(for: [came], timeout: 30)
+        }
+        app.buttons["panorama.done"].tap()
+        let mergeAs = app.buttons["photo.merge.as"]
+        XCTAssertTrue(mergeAs.waitForExistence(timeout: 30), "the camera offers no projection")
+        mergeAs.tap()
+        let sphere = app.buttons["merge.as.sphere"]
+        XCTAssertTrue(sphere.waitForExistence(timeout: 5), "no sphere in the menu")
+        sphere.tap()
+        let edit = app.buttons["working.edit"]
+        XCTAssertTrue(edit.waitForExistence(timeout: 120), "no merge within 120 s")
+        edit.tap()
+        let look = app.buttons["photo.look"]
+        XCTAssertTrue(look.waitForExistence(timeout: 60), "the editor doesn't offer to look around")
+        look.tap()
+        let photo = app.descendants(matching: .any)["photo"].firstMatch
+        let before = photo.value as? String ?? ""
+        XCTAssertTrue(before.hasPrefix("Looking"), "it says “\(before)”")
+        photo.swipeLeft()
+        XCTAssertNotEqual(photo.value as? String, before, "a drag turned nothing")
+        keep(app, "looking around")
+        app.buttons["group.crop"].tap()
+        let place = app.buttons["frame.place"]
+        XCTAssertTrue(place.waitForExistence(timeout: 5), "no frame to place")
+        XCTAssertFalse(app.descendants(matching: .any)["frame.grip.move"].exists, "a frame nobody placed")
+        place.tap()
+        let corner = app.descendants(matching: .any)["frame.grip.se"].firstMatch
+        XCTAssertTrue(corner.waitForExistence(timeout: 5), "the frame has no corners")
+        keep(app, "a frame in the view")
+        let was = corner.frame
+        corner.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .press(forDuration: 0.1, thenDragTo: corner.coordinate(withNormalizedOffset: CGVector(dx: -0.5, dy: -0.5)))
+        XCTAssertLessThan(corner.frame.midX, was.midX - 10, "the corner stayed")
+        keep(app, "the frame made smaller")
+        app.buttons["frame.result"].tap()
+        XCTAssertTrue(app.buttons["crop.look"].waitForExistence(timeout: 5), "the result is not shown")
+        keep(app, "what the frame keeps")
+        let reset = app.buttons["crop.reset"]
+        XCTAssertTrue(reset.isEnabled, "nothing to reset")
+        reset.tap()
+        app.buttons["crop.look"].tap()
+        XCTAssertTrue(place.waitForExistence(timeout: 5), "the frame outlived Reset")
+    }
+
     @MainActor
     private func keep(_ app: XCUIApplication, _ name: String) {
         let a = XCTAttachment(screenshot: app.screenshot())

@@ -12,6 +12,10 @@
 // The maps are written output → picture, the direction a renderer samples in. Distances are isotropic in between:
 // one unit is the picture's height, so a rotation is a rotation however wide the picture is. Plain Swift, so it
 // tests on Linux; the matrices are ColorScience's `Matrix3`.
+//
+// A panorama cropped from where it was taken (`Pane`) has one step before these, and the one that is no projective
+// map: what is seen through the pane is then "the picture" of the frames above, its size and its shape the pane's
+// (`seen`, `seenAspect`), and `Pane.Map` takes a point of it to the decoded photo's.
 
 import ColorScience
 import Foundation
@@ -109,6 +113,9 @@ public struct Geometry: Codable, Sendable, Hashable {
     /// Width ÷ height the crop is held to, in the output's orientation; 0 leaves it free. Kept so the lock is still
     /// on when the photo is opened again.
     public var ratio: Double = 0
+    /// The pane a panorama is cropped with from where it was taken; nil for every other photo, and for a panorama
+    /// kept as it was merged. This phone's own so far: a server is not sent it (`EditTranslation`).
+    public var pane: Pane?
 
     public init() {}
 
@@ -122,6 +129,7 @@ public struct Geometry: Codable, Sendable, Hashable {
         aspect = try c.decodeIfPresent(Double.self, forKey: .aspect) ?? 0
         crop = try c.decodeIfPresent(Crop.self, forKey: .crop) ?? Crop()
         ratio = try c.decodeIfPresent(Double.self, forKey: .ratio) ?? 0
+        pane = try c.decodeIfPresent(Pane.self, forKey: .pane)
     }
 
     /// Virtual tilt at ±100 on Vertical or Horizontal, degrees.
@@ -136,7 +144,7 @@ public struct Geometry: Codable, Sendable, Hashable {
     /// Nothing to do: the output is the picture. The ratio lock alone is a preference, not a change to the picture
     /// (the web's `isNoGeometry`).
     public var isIdentity: Bool {
-        rotate % 4 == 0 && !flip && angle == 0 && vertical == 0 && horizontal == 0 && aspect == 0 && crop.near(Crop())
+        pane == nil && rotate % 4 == 0 && !flip && angle == 0 && vertical == 0 && horizontal == 0 && aspect == 0 && crop.near(Crop())
     }
 
     /// Whether the plane's frame keeps its shape: no straighten or keystone, so any crop of 0…1 is inside.
@@ -146,6 +154,25 @@ public struct Geometry: Codable, Sendable, Hashable {
     var turns: Int { ((rotate % 4) + 4) % 4 }
 
     // MARK: The maps
+
+    /// The size of the picture the crop works on, for a decoded photo of `size`: the photo's, or what is seen of it
+    /// through the pane.
+    public func seen(_ size: SIMD2<Int>) -> SIMD2<Int> { pane?.pixels(size) ?? size }
+
+    /// That picture's width ÷ height, which the maps below are given as `a`; the pane's own, not its rounded pixels'.
+    public func seenAspect(_ size: SIMD2<Int>) -> Double { pane?.aspect ?? Double(size.x) / Double(max(size.y, 1)) }
+
+    /// The point of the decoded photo (0…1 within it) that the output's `p` shows; nil where a pane sees nothing.
+    public func picturePoint(_ p: SIMD2<Double>, _ size: SIMD2<Int>) -> SIMD2<Double>? {
+        let q = Self.map(toPicture(seenAspect(size)), p)
+        return pane.map { $0.map.toPicture(q) } ?? q
+    }
+
+    /// Where on the output (0…1 on it) a point of the decoded photo is; nil for one a pane does not face.
+    public func shownPoint(_ p: SIMD2<Double>, _ size: SIMD2<Int>) -> SIMD2<Double>? {
+        let q: SIMD2<Double>? = pane.map { $0.map.fromPicture(p) } ?? p
+        return q.map { Self.map(toPicture(seenAspect(size)).inverse, $0) }
+    }
 
     /// Plane coordinates (0…1 of the picture) → isotropic, centred, in picture heights. `a` is width ÷ height.
     static func toIso(_ a: Double) -> Matrix3 {
@@ -193,7 +220,8 @@ public struct Geometry: Codable, Sendable, Hashable {
         return unturn * unflip
     }
 
-    /// Output (0…1) → picture (0…1), projective. `a` is the picture's width ÷ height.
+    /// Output (0…1) → picture (0…1), projective. `a` is the picture's width ÷ height (`seenAspect`: with a pane, this
+    /// ends on the pane, and `Pane.Map` goes on from there).
     public func toPicture(_ a: Double) -> Matrix3 {
         let c = crop
         let cropMap = Matrix3(rows: SIMD3(c.width, 0, c.left), SIMD3(0, c.height, c.top), SIMD3(0, 0, 1))
@@ -248,8 +276,9 @@ public struct Geometry: Codable, Sendable, Hashable {
         c.corners.allSatisfy { inside(quad, $0) }
     }
 
-    /// The picture's output size in pixels, for a picture of `size`.
+    /// The picture's output size in pixels, for a decoded photo of `size`.
     public func outputSize(_ size: SIMD2<Int>) -> SIMD2<Int> {
+        let size = seen(size)
         let w = max(1, Int((crop.width * Double(size.x)).rounded()))
         let h = max(1, Int((crop.height * Double(size.y)).rounded()))
         return turns % 2 == 1 ? SIMD2(h, w) : SIMD2(w, h)
@@ -343,7 +372,7 @@ public struct Geometry: Codable, Sendable, Hashable {
     }
 
     public func frame(_ size: SIMD2<Int>) -> Frame {
-        let a = Double(size.x) / Double(max(size.y, 1))
+        let a = seenAspect(size)
         let m = toPicture(a)
         let q = quad(a)
         return Frame(toPicture: m, fromPicture: m.inverse, size: outputSize(size), quad: q, bounds: Self.bounds(q), auto: autoCrop(a))
@@ -351,13 +380,36 @@ public struct Geometry: Codable, Sendable, Hashable {
 
     /// The warp's map for an export: an output pixel's centre → the picture's texel coordinates, for a picture of
     /// `picture` pixels (upright, as decoded) and an output of `output` pixels (the server's `warp_params`, with
-    /// nothing pending on the input's orientation and the whole output at once).
+    /// nothing pending on the input's orientation and the whole output at once). With a pane, → the pane's 0…1, from
+    /// which the warp goes on to the texel itself.
     public func warpMatrix(picture: SIMD2<Int>, output: SIMD2<Int>) -> Matrix3 {
-        let a = Double(picture.x) / Double(picture.y)
+        let a = seenAspect(picture)
         let outPx = Matrix3(rows: SIMD3(1 / Double(output.x), 0, 0), SIMD3(0, 1 / Double(output.y), 0), SIMD3(0, 0, 1))
-        let inPx = Matrix3(diagonal: SIMD3(Double(picture.x), Double(picture.y), 1))
+        let inPx = pane == nil ? Matrix3(diagonal: SIMD3(Double(picture.x), Double(picture.y), 1)) : .identity
         return inPx * (toPicture(a) * outPx)
     }
+
+    /// This geometry with another pane, or none (`whole`, the crop the photo's file asks for, is then its crop again:
+    /// the crop there was of what the pane showed). The crop within the pane follows, as it does any other change;
+    /// the first pane starts with all of itself.
+    public func with(pane next: Pane?, whole: Crop? = nil) -> Geometry {
+        var out = self
+        out.pane = next
+        guard let next else {
+            if pane != nil { out.crop = whole ?? Crop() }
+            return out
+        }
+        guard pane != nil else {
+            // Straightened and keystoned for the panorama as it lay flat: the pane needs neither.
+            (out.angle, out.vertical, out.horizontal, out.aspect) = (0, 0, 0, 0)
+            out.crop = Crop()
+            return out
+        }
+        return crop.near(Crop()) && isSquareOn ? out : out.fitted(from: self, next.aspect)
+    }
+
+    /// The shape a pane is held to by the ratio, before the turn; 0 leaves it free.
+    public var paneRatio: Double { ratio > 0 ? (turns % 2 == 1 ? 1 / ratio : ratio) : 0 }
 
     // MARK: The crop tool's own coordinates (the web's edit-view.ts)
 

@@ -84,5 +84,40 @@ struct WarpTests {
         #expect(at(9, 0) == [10, 0])
         #expect(at(0, 19) == [29, 9])
     }
+
+    @Test("Through a pane before a panorama, both read where the pane says, and go on past the join of a whole turn")
+    func throughAPane() throws {
+        let gpu = try GPU()
+        let warp = try WarpKernel(gpu: gpu), present = try PresentKernel(gpu: gpu)
+        let picture = SIMD2(720, 240)
+        let src = try Self.ramp(gpu, picture.x, picture.y)
+        let sphere = Surround(projection: .sphere, left: -.pi, top: -.pi / 3, right: .pi, bottom: .pi / 3)
+        let cylinder = Surround(projection: .cylinder, left: -2, top: -0.7, right: 2, bottom: 0.7)
+        let flat = Surround(projection: .flat, left: -1.8, top: -0.6, right: 1.8, bottom: 0.6)
+        for (around, yaw, across) in [(sphere, 20.0, 80.0), (sphere, 180, 160), (cylinder, -10, 120), (flat, 5, 70)] {
+            var g = Geometry().with(pane: Pane(around: around, yaw: yaw, across: across, top: 20, bottom: -12))
+            g.crop = Crop(left: 0.1, top: 0.1, right: 0.95, bottom: 0.9)
+            let size = g.outputSize(picture)
+            let (a, b) = (try Self.texture(gpu, size.x, size.y), try Self.texture(gpu, size.x, size.y))
+            let warped = try Self.read(gpu, a) { warp.encode(into: $0, source: src, destination: a, geometry: g) }
+            let shown = try Self.read(gpu, b) {
+                present.encode(
+                    into: $0, source: src, destination: b, placement: CGRect(x: 0, y: 0, width: size.x, height: size.y),
+                    geometry: g.toPicture(g.seenAspect(picture)), pane: g.pane?.map, displaySpace: .rec2020)
+            }
+            for y in stride(from: 3, to: size.y - 3, by: 11) {
+                for x in stride(from: 3, to: size.x - 3, by: 11) {
+                    let p = SIMD2((Double(x) + 0.5) / Double(size.x), (Double(y) + 0.5) / Double(size.y))
+                    let q = try #require(g.picturePoint(p, picture))
+                    let (u, v) = (q.x * Double(picture.x) - 0.5, q.y * Double(picture.y) - 0.5)
+                    // Beside the join the ramp jumps from its last column to its first.
+                    guard u > 3, u < Double(picture.x) - 4, v > 2, v < Double(picture.y) - 3 else { continue }
+                    let i = (y * size.x + x) * 4
+                    #expect(abs(Double(warped[i]) - u) < 0.05 && abs(Double(warped[i + 1]) - v) < 0.05, "\(around.projection) \(x) \(y)")
+                    #expect(abs(Double(shown[i]) - u) < 0.05 && abs(Double(shown[i + 1]) - v) < 0.05, "\(around.projection) \(x) \(y)")
+                }
+            }
+        }
+    }
 }
 #endif

@@ -275,7 +275,7 @@ public struct ServerEdit: Codable, Equatable, Sendable {
         } else {
             t["grain"] = nil
         }
-        if let g = r.geometry {
+        if let g = r.geometry, g.pane == nil {
             // Field for field: the names and units are the server's (`Geometry`).
             t["geometry"] = .object([
                 "rotate": .number(Double(g.rotate)), "flip": .bool(g.flip), "angle": .number(g.angle),
@@ -284,6 +284,8 @@ public struct ServerEdit: Codable, Equatable, Sendable {
                 "ratio": .number(g.ratio),
             ])
         } else {
+            // Nor a crop made in the view of a panorama (`Pane`, docs/PEER.md P-68): the server has no such pane yet,
+            // and the crop beside it is of what the pane shows, not of the picture. The server's copy stays whole.
             t["geometry"] = nil
         }
         // A ProRAW's own tone map: written to an edit at 13 or later, whose server knows the field (its S-25), where it

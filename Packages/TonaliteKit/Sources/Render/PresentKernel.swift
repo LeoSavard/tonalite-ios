@@ -60,19 +60,21 @@ public final class PresentKernel {
     }
 
     /// Encodes the draw. `placement` is where the output goes, in destination pixels; `geometry` takes the output
-    /// (0…1) to the source's uv (the crop's map, `Geometry.Frame.toPicture`; the identity shows the whole source);
+    /// (0…1) to the source's uv (the crop's map, `Geometry.Frame.toPicture`; the identity shows the whole source), or,
+    /// with a `pane`, to the pane's, which goes on from there (`Pane.Map`);
     /// `stops` is an exposure gain; `columns`, the destination's columns written (all by default); `focus`, the focus
     /// mask over the source (one channel, 0…1) for focus peaking: where it is `FocusMeasure.inFocus` or above the
     /// peaking colour is drawn, unless a clipping mark is.
     public func encode(
         into commands: MTLCommandBuffer, source: MTLTexture, destination: MTLTexture, placement: CGRect,
-        geometry: Matrix3 = .identity, stops: Float = 0, displaySpace: RGBColorSpace = .displayP3,
+        geometry: Matrix3 = .identity, pane: Pane.Map? = nil, stops: Float = 0, displaySpace: RGBColorSpace = .displayP3,
         background: SIMD3<Float> = SIMD3(0.02, 0.02, 0.02), clip: Clipping = Clipping(), nearest: Bool = false,
         columns: Range<Float>? = nil, mask: ShownMask? = nil, focus: MTLTexture? = nil
     ) {
         guard let encoder = commands.makeComputeCommandEncoder() else { return }
         var matrix = RGBColorSpace.rec2020.conversion(to: displaySpace).metalFloat3x3
         var map = geometry.metalFloat3x3
+        var through = Pane.Map.metal(pane)
         var params = PresentParams(
             origin: SIMD2(Float(placement.minX), Float(placement.minY)),
             size: SIMD2(Float(placement.width), Float(placement.height)),
@@ -91,12 +93,20 @@ public final class PresentKernel {
         encoder.setBytes(&matrix, length: matrix.count * MemoryLayout<Float>.stride, index: 0)
         encoder.setBytes(&params, length: MemoryLayout<PresentParams>.stride, index: 1)
         encoder.setBytes(&map, length: map.count * MemoryLayout<Float>.stride, index: 2)
+        encoder.setBytes(&through, length: through.count * MemoryLayout<Float>.stride, index: 3)
         let w = pipeline.threadExecutionWidth
         let h = max(1, pipeline.maxTotalThreadsPerThreadgroup / w)
         encoder.dispatchThreads(
             MTLSize(width: destination.width, height: destination.height, depth: 1),
             threadsPerThreadgroup: MTLSize(width: w, height: h, depth: 1))
         encoder.endEncoding()
+    }
+}
+
+extension Pane.Map {
+    /// `PaneParams` in Present.metal and Warp.metal: a pane's numbers, or none's.
+    static func metal(_ pane: Pane.Map?) -> [Float] {
+        pane?.numbers ?? [Float](repeating: 0, count: 20) + [-1, 0, 0, 0]
     }
 }
 

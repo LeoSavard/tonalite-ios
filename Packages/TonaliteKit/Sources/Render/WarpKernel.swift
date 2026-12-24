@@ -33,11 +33,13 @@ public final class WarpKernel {
         guard let encoder = commands.makeComputeCommandEncoder() else { return }
         var m = geometry.warpMatrix(
             picture: SIMD2(source.width, source.height), output: SIMD2(destination.width, destination.height)).metalFloat3x3
+        var through = Pane.Map.metal(geometry.pane?.map)
         encoder.label = "warp"
         encoder.setComputePipelineState(pipeline)
         encoder.setTexture(source, index: 0)
         encoder.setTexture(destination, index: 1)
         encoder.setBytes(&m, length: m.count * MemoryLayout<Float>.stride, index: 0)
+        encoder.setBytes(&through, length: through.count * MemoryLayout<Float>.stride, index: 1)
         let w = pipeline.threadExecutionWidth
         let h = max(1, pipeline.maxTotalThreadsPerThreadgroup / w)
         encoder.dispatchThreads(
