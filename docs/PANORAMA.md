@@ -91,7 +91,7 @@ The papers are in NOTICE.
 |---|---|---|---|
 | 1 | **Survey** (if wanted): the phone swept over the scene, the camera exposing and focusing by itself; each look kept | `PanoramaModel.startSurvey`, `Still/PanoramaCapture.sample` | the sensor's frames, Core Motion |
 | 2 | **Plan**: one exposure, one focus, the frames a direction, the part of the sphere, the overlap | `Still/PanoramaSurvey.plan` | |
-| 3 | **Hold**: the first photo is the person's, of their subject, and its focus every frame's until Done; the exposure is the plan's (or, with no survey, the first photo's, split again for a hand) | `StillCamera.holdFocus`, `hold`, `Still/PanoramaSurvey.split` | AVFoundation |
+| 3 | **Hold**: the first photo is the person's, of their subject, and its focus every frame's until Done; the exposure is the plan's (or, with no survey, the first photo's, split again for a hand); or, with **Vary**, each direction has its own | `StillCamera.holdFocus`, `hold`, `Still/PanoramaSurvey.split`, `Still/PanoramaExposures` | AVFoundation |
 | 4 | **Guide**: the sphere's points, spaced by the lens, and the frames taken, drawn over the picture where they are in the world | `Still/PanoramaGuide`, `PanoramaPoints` | Core Motion |
 | 5 | **Each direction**: a burst of the sensor's frames when the phone is on a point and steady enough | `Still/PanoramaAuto`, `StillCamera.burst`, `PanoramaModel.take` | AVFoundation, Core Motion |
 | 6 | **Merged on the mosaic** while the phone moves on, written with where the motion says each frame looked | `Still/BurstMerge`, `Still/PanoramaCapture.write` | the processor |
@@ -122,8 +122,8 @@ preview should be shown entirely".) The frames taken float past its top and bott
   2026-12-23, and its room went to the picture.
 - **Survey**, over the shutter (if wanted, before the first photo): sweep the phone over everything the panorama
   should hold, then **End survey** (or the shutter). "The survey" below. What was planned is a line under Options.
-- **Options**, beside Panorama, opens the next three and the exposure by hand (Shutter, ISO) under the top row and
-  closes them again (two taps deep, as the exposure row's values are: Final Cut Camera's menus). Each of the three is
+- **Options**, beside Panorama, opens the next four and the exposure by hand (Shutter, ISO) under the top row and
+  closes them again (two taps deep, as the exposure row's values are: Final Cut Camera's menus). Each of the four is
   a chip, lit when on. They stood in the top row at first, and the fourth ran off the screen's edge on an iPhone 17
   Pro.
 - **Hold** (on by default): with no survey, the first frame holds the exposure, white and focus
@@ -150,6 +150,9 @@ preview should be shown entirely".) The frames taken float past its top and bott
   exposure the frames have, `from` `first` as before. The camera is asked for the exposure and the frames wait
   until it has it (`StillCamera.settle`). The rule is tested on Linux
   (`withNoSurveyTheCamerasOwnExposureIsSplitAgainForAHand`), and the owner's captures of 2026-12-24 were taken with it.
+- **Vary** (off by default; with Hold, and no exposure set by hand): the focus and the white are held as above, and
+  each direction is exposed for what it sees ("Each direction exposed on its own", below). Chosen before the first
+  photo, for the whole panorama.
 - **Auto** (on by default): after the first photo, a direction is taken when the camera has looked at a point, within
   5 % of a frame's width, and turned slowly enough, for 0.15 s (`Still/PanoramaAuto`). Slowly enough is at first a
   pixel of blur over the exposure the camera's frames have, and twice as fast for every quarter of a second the camera
@@ -185,8 +188,9 @@ preview should be shown entirely".) The frames taken float past its top and bott
   (`PanoramaGuide.floating`: the homography of a turn), as a layer's transform, which the graphics processor applies;
   a wide lens's frame in tiles, so that the part of it beside the camera can be left out. The strength is of all of
   them together: where they lie over one another the camera's picture shows through as much. They are shown brighter
-  than their exposure, all as much as brings the first one's mean to a middle grey (64 times at most): a frame held
-  for its highlights, or taken in the dark, is nearly black as it is.
+  than their exposure, the scene in all of them as much as brings the first one's mean to a middle grey (64 times at
+  most): a frame held for its highlights, or taken in the dark, is nearly black as it is. One given more light than
+  another is shown as bright as it (`PanoramaCapture.Glance.level`).
 - **How they are drawn.** The points are one drawing (a `Canvas`), made again at each refresh of the screen while
   the motion is read, and the frames' transforms are set with it, for the same moment: where the camera looked in the
   frame the picture shows (`PanoramaModel.shown`): the motion kept, at the middle of the exposure of the newest frame the
@@ -271,6 +275,50 @@ the share at the sensor's white, and the level a twentieth are under (its shadow
   to turn the phone about its camera.
 
 The plan is kept in `panorama.json` (`survey`), and what the camera then held (`held`).
+
+## Each direction exposed on its own
+
+The owner, 2026-12-24: the iPhone's own panorama camera "exposes the photos for a different amount of time depending on
+the darkness of the scene, but it matches the overall brightness very well". Asked, the owner chose to have it behind a
+switch, one exposure staying the default until the same scene taken both ways has been compared. **Vary** is that
+switch (`Still/PanoramaExposures.swift`, `StillCamera.meter`, `metered` and `burst(_:seconds:iso:)`).
+
+- **Between directions the camera meters** by itself, by the whole of what it sees; its white and its focus stay the
+  first photo's. A survey's exposure is then not used (its part of the sphere, overlap and points are).
+- **At the shutter** the light it settled on (seconds × ISO, with what it says it is short of) is the direction's, but
+  no more than **two stops** (`apart`) from what each neighbour was given: the directions already taken that look
+  within a frame of it. What two frames share has to be there in both, under white in the one and over the noise in the
+  other, for the merge to match them and to pass from one to the other without a step. Where the neighbours are too far
+  apart for both to be kept to, half way between the two limits. Two stops is a choice made without a picture to
+  judge it by.
+- **The light is split** as the first photo's is with one exposure ("Taking one", Hold): a pixel of a hand's blur, the
+  ISO for the rest, longer only where the ISO ends, and 4 to 8 frames.
+- **A frame is taken only once its own metadata shows the exposure asked for**, as a bracket's.
+- **In the package**, `exposureHeld` is false, `held` has the focus and the white alone, each frame its
+  `exposureSeconds` and `iso`, and `notes` a line that says how it was taken.
+
+What it can give: highlights kept in the bright directions and more light in the dark ones. What it can't: where
+the frames are already as long as a hand allows, more light is a higher ISO, which takes little noise out.
+
+**The merge** (method 5) brings them to the first photo's exposure ("The merge", steps 1 and 4; "Seams", step 3):
+
+- A frame begins from what its record says its exposure gave it (`Frame.exposure`: seconds × ISO against the first
+  frame's), and what the fits find is added to it. A frame that shares nothing with another still has its own.
+- Where a frame given more light than the first lost it in all three colours, what is left is a white, and brought down
+  it would be a grey: it is made the first's white instead (`Picture.whiten`).
+- Where one of two frames was given more light and lost it there, and the other has it, the seam takes the other
+  (`Seams.lost`).
+
+The tests (`StitchTests/ExposedTests`, `StillTests/PanoramaExposuresTests`): four directions given 1, 4, 2 and 0.5
+times the light merge as the same four of one exposure do, within 0.001 of a value at the middle place and 0.007 at 95
+in a hundred; of 14 402 of the seams' cells lost in one frame and whole in another, one is taken from the frame that
+lost it. Captures of one exposure, their sensels multiplied and clipped as if each direction had had its own, merged on
+the server with this method, look as they did with one.
+
+**Not verified**: none of it has run on a phone, and no capture exists whose directions truly had different exposures.
+That the raw's values follow seconds × ISO is assumed (the fits take up what they don't, as they do the light's own
+changes). To be looked at on the first one taken: the gains the merge finds against the exposures (`merge.json`),
+Auto's pace with the camera metering between directions, and the same scene both ways, by the owner.
 
 ## Each direction's frames
 
@@ -367,7 +415,10 @@ and `Merge.shot(folder)`.
 1. **Develop** (`Picture.swift`): each DNG through the editor's own ingest (`RawDecode/Ingest.swift`, the server's:
    highlights rebuilt, RCD demosaic; in the app the same kernels on the GPU, `RawIngest/MosaicIngest.swift`, and
    the processor's when the GPU refuses, as it may off the screen), through its own matrix to XYZ and linear
-   Rec. 2020 (D65), scaled by its `BaselineExposure` against the first frame's. Bilinear until 2026-12-22, soft
+   Rec. 2020 (D65). A frame is kept as its own exposure made it, 1 the sensor's white, where the record says every
+   frame's seconds and ISO (method 5; its gain begins from them, step 4); else it is scaled by its `BaselineExposure`
+   against the first frame's, as all were until 2026-12-24. That is what the camera would brighten the frame by for a
+   normal picture, and no measure of the light it was given. Bilinear until 2026-12-22, soft
    beside the editor's; kept for a mosaic the ingest refuses. The editor's demosaic stays (the owner's choice,
    2026-12-23, asked whether to keep it: "Keep it"). Every frame's sensels count as clipped from the same
    level (98.5 % of white): a level measured on each frame would have the ingest rebuild the brightest things of a
@@ -402,7 +453,9 @@ and `Merge.shot(folder)`.
    0.04 and 0.15): a thing that moved, or an edge misplaced, pulls it little. A shot's main camera keeps a gain of 1.
    A panorama's frames, and photos taken before, are **levelled on the middle one of their gains** (the median; of
    the frames that share a place with another): no frame is the right one more than its neighbours. Until
-   2026-12-24 the frame the others are placed from kept 1, and the picture was as bright as that frame alone.
+   2026-12-24 the frame the others are placed from kept 1, and the picture was as bright as that frame alone. Frames
+   that say how they were exposed begin from that (`Frame.exposure`, method 5): the fit is of what is left, and so is
+   the levelling, and the picture is as bright as the first photo's exposure made it.
 
    Then **each frame a colour**: one more gain for each of red, green and blue (`Photometric.coloured`), fitted on
    what the gains and the fall-off leave at the same places, each colour believed by its own light, in the same way.
@@ -887,11 +940,12 @@ the phone and server renders to be the same, or have both versions coexist in pe
 (tonality-editor, `crates/merge/src/stitch`: `Align`, `Match`, `Adjust`, `Lens`, `Photometric`, `Seams`, `MaxFlow`,
 `Stitcher`, `Picture` and `Merge.panorama`), in the same order and at the same precision: `f32` where this has
 `Float`, sums added in the same sequence, the first of equals where this takes the first. `Merge.method`
-("Tonalité stitch 4") names it: it is the last of a merge's notes before the picture's size, so in the merged file's
+("Tonalité stitch 5") names it: it is the last of a merge's notes before the picture's size, so in the merged file's
 description, on both sides. A change to what the merge computes is a new number: 2, on 2026-12-24, is the gains
 levelled on their middle one, a colour a frame and the tones of red, green and blue each ("The merge", step 4); 3,
 the same day, the frames made to meet along the seams ("Seams", step 5), with a frame's warp a grid of 8 × 8 points
-or of 29 × 29; 4, the same day, the fits and the seams in the dark ("In a dark scene"). What
+or of 29 × 29; 4, the same day, the fits and the seams in the dark ("In a dark scene"); 5, the same day, frames each exposed on its
+own ("Each direction exposed on its own"). What
 a merge of another number decided is not drawn (`Merge.panorama(_:as:)` refuses it; the server decides for itself). The server's own solve (its `pano`) stays beside it for any camera's frames and says
 `method: Tonalité pano 1` in what it makes. Two things here hung on the order a set or a dictionary gives its members
 in, which changes from one run to the next, and were fixed for it: which of two frames that overlap the placed ones
@@ -915,7 +969,7 @@ cosine alone cannot tell a small turn from none, one step of rounding in the tra
 merge costs the same time (20.6 s for a 10-frame capture here, 20.8 s before).
 
 **A contract.** `contract/phone/panorama-merge.json`, made by `StitchTests`
-(`theMergeIsTheOneInTheContract`; `TONALITE_CONTRACT_WRITE=1` writes it), holds what the merge decides of two made-up
+(`theMergeIsTheOneInTheContract`; `TONALITE_CONTRACT_WRITE=1` writes it), holds what the merge decides of three made-up
 panoramas: every frame's rotation, focal length, lens, stand and warp (in one line a frame: 1 682 numbers for one
 moved to meet its neighbours), its gain, colour and tones, the lens's fall-off, the
 plan, how many cells the seams gave each frame and which (in one line), the headroom, and the merged picture at 48
@@ -926,7 +980,8 @@ same pictures to the bit, merges them with its own writing of the method, and is
 light half as bright, redder and less blue) has the lens found, the exposures levelled and that frame's colour
 brought to the others'; the second (five frames of a camera that stepped along the wall) is placed by where the camera
 stood, with two frames warped; both have their frames made to meet along the seams (0.3 pixels apart at the middle
-place of the second's, 1.7 at one in ten, then 0.0 and 0.1). A change in what the merge decides fails the test here: give `Merge.method` a new
+place of the second's, 1.7 at one in ten, then 0.0 and 0.1); the third (four frames in a row, given 1, 4, 2 and 0.5
+times the light and clipped at the sensor's white) has the exposures its record says, and what they lost. A change in what the merge decides fails the test here: give `Merge.method` a new
 number, write the file again and add a line to docs/PEER.md, and the server's test fails until its merge follows.
 
 **What was decided goes with the package.** A merge writes `merge.json` beside its picture (`Merge.Decided`:
@@ -1165,7 +1220,13 @@ capacities, checked against brute force on 300 random graphs).
    floor of 0.02 (shorter seams). Each cell's own cost of either side: 0.05 × how near its photo's edge it is, and
    0.1 for each unit of log detail the photo lacks against the other (at most 2 units): a shaken or out-of-focus
    photo gives way to a sharp one where the seam allows. That counts by the light there, l² / (l² + 0.01²) of the
-   darker of the two photos (`Look.light`, method 4): in the dark what is fine is noise. Cells beside the laid photo alone, or this photo alone,
+   darker of the two photos (`Look.light`, method 4): in the dark what is fine is noise. What a photo was given beyond
+   the reference's exposure is not counted as light there: it may be the sensor's gain, which brightens the noise too.
+   Within an eighth of a frame of its ends, a photo's claim to more detail counts for less, by how near they are
+   (`claimed`, method 5): the sensor's first and last rows have two to four times the noise of its middle ones. And a
+   photo given more light than the other, whose light is lost where the other's is not, pays for the cell: 1 where all
+   of it is lost and it was given twice as much or more, in proportion below (`lost`; nothing between photos of one
+   exposure). Cells beside the laid photo alone, or this photo alone,
    pay the seam cost to leave them.
 4. **Softened**: each cell's share of each photo, the mean over the cells one around it of those given to that photo
    (where it sees), up to four photos a cell; the render (`Stitcher.render`) takes a place from the photos the seams

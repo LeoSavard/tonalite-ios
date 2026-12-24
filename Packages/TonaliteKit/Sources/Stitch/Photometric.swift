@@ -12,7 +12,8 @@ import Foundation
 import Still
 
 public struct Photometric: Sendable {
-    /// Each frame's gain, as a log: its picture divided by exp(gain) matches the others'.
+    /// Each frame's gain, as a log: its picture divided by exp(gain) matches the others'. What its exposure was
+    /// known to give it (`Frame.exposure`) is in it.
     public var gains: [Double]
     /// Each lens's fall-off, as the log: (a, b) of a r² + b r⁴.
     public var falloff: [String: (Double, Double)]
@@ -267,6 +268,10 @@ public struct Photometric: Sendable {
     /// owner's capture of 2026-12-23 had it taken when the room's light was down: every other frame was brought down
     /// to it, and the picture came out a stop and a half dark). Without enough overlap, no change.
     ///
+    /// Frames exposed each on its own (`Frame.exposure`) begin from what their exposures gave them: what is fitted, and
+    /// levelled, is what is left. So the picture is as bright as the reference exposure made it, however many frames
+    /// were given more light or less, and a frame that shares no place with another still has its own.
+    ///
     /// A lens's fall-off can be told from the scene's own light only where the lens sees one place at different
     /// distances from its middle: two frames of it that overlap (a panorama). Frames of different lenses all looking
     /// one way (a shot of three cameras) share their middles, and a light falling off from the middle fits every
@@ -299,7 +304,9 @@ public struct Photometric: Sendable {
         // Unknowns: a gain for each frame, then a and b for each lens.
         let nGains = frames.count
         let nUnknowns = nGains + 2 * lenses.count
-        guard nGains >= 2, sights.count >= 20 * nUnknowns else { return none(frames.count) }
+        var known = none(frames.count)
+        known.gains = frames.map(\.exposure)
+        guard nGains >= 2, sights.count >= 20 * nUnknowns else { return known }
         var reachOf: [String: Double] = [:]
         // The frames that share a place with another.
         var shares = [Bool](repeating: false, count: frames.count)
@@ -317,13 +324,13 @@ public struct Photometric: Sendable {
                 coef.append((nGains + 2 * lj, -rb)); coef.append((nGains + 2 * lj + 1, -rb * rb))
                 reachOf[b.lens] = max(reachOf[b.lens] ?? 0, rb)
             }
-            rows.append(Row(coef: coef, value: s.apart(3), weight: s.weight(3)))
+            rows.append(Row(coef: coef, value: s.apart(3) - (a.exposure - b.exposure), weight: s.weight(3)))
             shares[s.a] = true; shares[s.b] = true
         }
-        guard let (solution, residual) = settle(rows, unknowns: nUnknowns) else { return none(frames.count) }
+        guard let (solution, residual) = settle(rows, unknowns: nUnknowns) else { return known }
         // The others' against the reference's; or against the middle one of those that share places.
         let zero = level ? middle(frames.indices.filter { shares[$0] }.map { solution[$0] }) : solution[reference]
-        let gains = frames.indices.map { shares[$0] ? solution[$0] - zero : 0 }
+        let gains = frames.indices.map { frames[$0].exposure + (shares[$0] ? solution[$0] - zero : 0) }
         var falloff: [String: (Double, Double)] = [:]
         for (k, lens) in lenses.enumerated() { falloff[lens] = (solution[nGains + 2 * k], solution[nGains + 2 * k + 1]) }
         var out = Photometric(gains: gains, falloff: falloff)

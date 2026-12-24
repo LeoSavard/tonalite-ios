@@ -123,6 +123,34 @@ public struct Picture: Sendable {
         }
     }
 
+    /// The levels, of the sensor's white, between which a pixel's light is taken as lost: not at all, and whole.
+    static let white: (from: Float, whole: Float) = (0.8, 0.95)
+
+    /// How far a pixel's light is lost whose channel is `v`, 0 to 1.
+    @inline(__always)
+    static func lost(_ v: Float) -> Float { min(1, max(0, (v - white.from) / (white.whole - white.from))) }
+
+    /// The light lost in all three channels made `by` times brighter, in place: for a frame that was given `by` times
+    /// the reference's light, so that its white, once it is brought to the reference's brightness, is the reference's
+    /// white and not a grey (a lamp in a dark corner that was given two stops more). What was there is not known, but
+    /// that it was at least this bright.
+    func whiten(by k: Float) {
+        guard k > 1 else { return }
+        let p = Values(base: store.base)
+        let w = width
+        Parallel.each(height) { y in
+            for i in stride(from: y * w * 3, to: (y + 1) * w * 3, by: 3) {
+                let c = (Picture.value(p.base[i]), Picture.value(p.base[i + 1]), Picture.value(p.base[i + 2]))
+                let t = Picture.lost(min(c.0, c.1, c.2))
+                guard t > 0 else { continue }
+                let f = 1 + t * t * (3 - 2 * t) * (k - 1)
+                p.base[i] = Picture.code(c.0 * f); p.base[i + 1] = Picture.code(c.1 * f); p.base[i + 2] = Picture.code(c.2 * f)
+            }
+        }
+    }
+
+    private struct Values: @unchecked Sendable { let base: UnsafeMutablePointer<UInt16> }
+
     /// The orientation that undoes `orientation`: a quarter turn the other way, the others their own.
     public static func inverse(_ orientation: UInt16) -> UInt16 {
         orientation == 6 ? 8 : orientation == 8 ? 6 : orientation

@@ -283,13 +283,18 @@ private func phone(yaw: Double, pitch: Double = 0) -> Rotation {
                                         target: 3, fieldOfView: 60, folder: dir, date: Date())
     #expect(one.merged == nil && one.burst == nil && one.target == 3)
     #expect(one.lensPosition == 0.7)
-    // The frame as it came, small, for the screen: brightened to a middle grey, and the next by as much.
+    // The frame as it came, small, for the screen: brightened to a middle grey, and the next by as much; one given half
+    // the light, by twice as much, so that the two are as bright.
     let glance = PanoramaCapture.glance(frames[0], edge: 80)
     #expect(glance.width == 80 && glance.height == 60 && glance.rgb.count == 80 * 60 * 3)
-    #expect(glance.gain >= 1 && glance.gain <= 64)
-    #expect(PanoramaCapture.glance(frames[1], gain: glance.gain, edge: 80).gain == glance.gain)
-    let plain = PanoramaCapture.glance(frames[0], gain: 1, edge: 80), brighter = PanoramaCapture.glance(frames[0], gain: 2, edge: 80)
-    #expect(brighter.rgb.reduce(0) { $0 + Int($1) } > plain.rgb.reduce(0) { $0 + Int($1) })
+    let light = try #require(frames[0].light)
+    #expect(glance.level / light >= 1 && glance.level / light <= 64)
+    #expect(PanoramaCapture.glance(frames[1], level: glance.level, edge: 80) == PanoramaCapture.glance(frames[1], edge: 80))
+    func brightness(_ g: PanoramaCapture.Glance) -> Double { g.rgb.reduce(0.0) { $0 + Double($1) } / Double(g.rgb.count) }
+    #expect(brightness(PanoramaCapture.glance(frames[0], level: 2 * glance.level, edge: 80)) > 1.1 * brightness(glance))
+    var less = TestWorld.frame(name: "main", rotation: looking, camera: k, width: 320, height: 240, exposure: 0.8 / 2)
+    less.camera.exposureSeconds = 1.0 / 200
+    #expect(abs(brightness(PanoramaCapture.glance(less, level: glance.level, edge: 80)) / brightness(glance) - 1) < 0.02)
     let single = try MosaicDNG.read(dir.appendingPathComponent(one.file))
     #expect(single.white == 4095)
 

@@ -5,7 +5,8 @@
 // it looks, and is written beside the frames (`motion.csv`). A survey first, if wanted: the phone is swept over what
 // the panorama should hold, and the exposure, the frames a direction and the part of the sphere to take come from what
 // it saw (Still's PanoramaSurvey). The first photo is the person's, of their subject: what it is focused on, every
-// other frame is, and with no survey its exposure is theirs too. The sphere's points (Still's PanoramaGuide), spaced by
+// other frame is, and with no survey its exposure is theirs too; or, with Vary, each direction is exposed for what it
+// sees (Still's PanoramaExposures). The sphere's points (Still's PanoramaGuide), spaced by
 // the lens, are drawn over the camera's picture where they are in the world, and under them the frames taken, as the
 // sensor gave them, where they were taken: once for each refresh of the screen, for the moment of the frame the picture
 // shows (the motion at that frame's time), so that they move with the picture and nothing else on the screen is laid
@@ -26,6 +27,8 @@ enum PanoramaOptions {
     static let onKey = "photo.panorama"
     static let lensKey = "photo.panorama.lens"
     static let holdKey = "photo.panorama.hold"
+    /// Each direction exposed for what it sees, the focus and the white held: off, one exposure for all of them.
+    static let varyKey = "photo.panorama.vary"
     static let autoKey = "photo.panorama.auto"
     /// The sensor's frames of each direction kept beside the merge of them, for a server to merge again.
     static let keepKey = "photo.panorama.keepFrames"
@@ -98,6 +101,10 @@ final class PanoramaModel {
         var count = 0
         /// The last direction's write: the next waits for it.
         var last: Task<Void, Never>?
+        /// The light each direction was given, where each is exposed on its own; nil, one exposure for all.
+        var exposures: PanoramaExposures?
+        /// What one frame of the camera's may be exposed with.
+        var limits: Bracketing.Limits?
 
         init(folder: URL, pano: Panorama) { (self.folder, self.pano) = (folder, pano) }
     }
@@ -157,8 +164,8 @@ final class PanoramaModel {
 
     /// Frames a direction when no survey said: enough to halve the sensor's noise.
     static let burstWithoutSurvey = 4
-    /// How many times brighter than its exposure the first frame is shown over the picture, and so the others.
-    @ObservationIgnored private var glanceGain: Double?
+    /// How bright the scene is shown in the first frame over the picture, and so in the others (`Glance.level`).
+    @ObservationIgnored private var glanceLevel: Double?
     /// Directions that may wait to be merged before the shutter waits for them: each holds its frames in memory, 26 MB
     /// a frame. Two; up to four while the app may still take a gigabyte and a half.
     static var mostWriting: Int {
@@ -265,10 +272,19 @@ final class PanoramaModel {
         updateTarget()
         var aimed = false
         if let guide, let target { aimed = guide.aimed(now.rotation, at: target, share: 0.05) }
-        // The exposure the camera's frames have now, whoever chose it.
-        auto.sees(time: now.time, speed: now.speed, aimed: aimed, seconds: shownBy?.newest?.exposureSeconds ?? 0, focal: intrinsics.focal)
+        auto.sees(time: now.time, speed: now.speed, aimed: aimed, seconds: frameSeconds, focal: intrinsics.focal)
         say()
         if shouldTakeByItself, PanoramaOptions.auto { due += 1 }
+    }
+
+    /// How long a frame taken now would be: as the camera's frames are, whoever chose it; where each direction is
+    /// exposed on its own, as the camera's exposure of this one would be split.
+    private var frameSeconds: Double {
+        if session?.exposures != nil, let limits = session?.limits, let now = shownBy?.newestExposure, now.light > 0 {
+            return PanoramaExposures.split(light: now.light, own: now.seconds, limits: limits, focal: intrinsics.focal,
+                                           frames: Self.burstWithoutSurvey).exposureSeconds
+        }
+        return shownBy?.newest?.exposureSeconds ?? 0
     }
 
     /// Sorts the guide's points again: a frame or the guide changed.
@@ -347,8 +363,9 @@ final class PanoramaModel {
     }
 
     /// Ends the survey: the camera holds the exposure it asked for (`byHand`: the one set by hand stays, the white
-    /// alone is held), and the guide's points cover what was looked at. The autofocus goes on until the first photo.
-    func endSurvey(camera: StillCamera?, byHand: Bool) {
+    /// alone is held; `vary`: nothing is held yet, each direction will be exposed on its own), and the guide's points
+    /// cover what was looked at. The autofocus goes on until the first photo.
+    func endSurvey(camera: StillCamera?, vary: Bool, byHand: Bool) {
         guard surveying else { return }
         surveying = false
         surveyTask?.cancel()
@@ -367,7 +384,7 @@ final class PanoramaModel {
         self.plan = plan
         heldByPlan = !byHand
         #if !targetEnvironment(simulator)
-        if let camera {
+        if let camera, byHand || !vary {
             Task.detached {
                 if byHand {
                     camera.hold(true, focusing: true)
@@ -383,8 +400,9 @@ final class PanoramaModel {
             ?? PanoramaGuide.Target(yaw: yp.yaw, pitch: yp.pitch)
         guide = PanoramaGuide(across: across, up: up, start: start, overlap: plan.overlap, extent: plan.extent)
         sort()
-        PhotoModel.log(String(format: "panorama survey: %d looks, %.1f stops of scene; held 1/%.0f s at ISO %.0f, %d frames a direction, %d points",
-                              surveyed.count, plan.sceneStops, 1 / plan.exposureSeconds, plan.iso, plan.burst, guide?.targets().count ?? 0)
+        PhotoModel.log(String(format: "panorama survey: %d looks, %.1f stops of scene; %@ 1/%.0f s at ISO %.0f, %d frames a direction, %d points",
+                              surveyed.count, plan.sceneStops, vary && !byHand ? "each direction on its own, for all of them" : "held",
+                              1 / plan.exposureSeconds, plan.iso, plan.burst, guide?.targets().count ?? 0)
                        + (plan.notes.isEmpty ? "" : "; " + plan.notes.joined(separator: "; ")))
     }
 
@@ -392,10 +410,11 @@ final class PanoramaModel {
 
     /// Takes a direction: its frames now, merged and written while the phone moves on. The first, the person's photo of
     /// their subject, makes the panorama's folder and holds the focus it has for the others; with no survey, its
-    /// exposure too. `keep`: the sensor's frames kept too.
-    func take(camera: StillCamera?, hold: Bool, keep: Bool, byHand: Bool, newFolder: (Date) -> URL) {
+    /// exposure too. `vary`: held but for the exposure, which each direction has its own of (not one set by hand).
+    /// `keep`: the sensor's frames kept too.
+    func take(camera: StillCamera?, hold: Bool, vary: Bool, keep: Bool, byHand: Bool, newFolder: (Date) -> URL) {
         guard !taking else { return }
-        if surveying { endSurvey(camera: camera, byHand: byHand) }
+        if surveying { endSurvey(camera: camera, vary: hold && vary, byHand: byHand) }
         guard writing < Self.mostWriting else { problem = "Saving the last frames: a moment."; return }
         guard let rotation = looking else { problem = "The phone's motion is not read yet."; return }
         taking = true
@@ -404,9 +423,15 @@ final class PanoramaModel {
         if session == nil {
             let url = newFolder(date)
             try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-            var pano = Panorama(taken: ISO8601DateFormatter().string(from: date), lens: lens.rawValue, exposureHeld: hold || plan != nil)
+            // For the whole of this panorama, whatever is chosen on the screen meanwhile.
+            let each = hold && vary && !byHand
+            var pano = Panorama(taken: ISO8601DateFormatter().string(from: date), lens: lens.rawValue, exposureHeld: !each && (hold || plan != nil))
             pano.survey = plan
             pano.notes = ["the frames' rotations from the phone's motion (Core Motion) at the middle of each exposure, refined by the merge"]
+            if each {
+                pano.notes.append(String(format: "each direction exposed for what it sees, at most %.0f stops from its neighbours; the focus and the white held",
+                                         log2(PanoramaExposures.apart)) + (plan == nil ? "" : "; the survey's exposure not used"))
+            }
             #if !targetEnvironment(simulator)
             pano.device = StillCamera.model
             // The motion from a second before the first frame, beside the frames.
@@ -414,6 +439,12 @@ final class PanoramaModel {
             pano.motion = Panorama.Motion()
             #endif
             session = Session(folder: url, pano: pano)
+            if each {
+                session?.exposures = PanoramaExposures()
+                session?.limits = camera?.limits
+                // What it holds, the white and the focus, is let go at the end as a plan's is.
+                heldByPlan = true
+            }
         }
         guard let session else { taking = false; return }
         session.count += 1
@@ -426,15 +457,22 @@ final class PanoramaModel {
         let box = box
         #if targetEnvironment(simulator)
         let k = intrinsics
+        // Each its own: the first's light, then twice and half of it in turn.
+        let more = session.exposures == nil ? 1 : [0.5, 1, 2][index % 3], white = session.exposures == nil ? 0.8 : 0.4
         let grab: @Sendable () throws -> (frames: [ShotWriter.Frame], orientation: UInt16) = {
-            ([TestWorld.frame(name: "main", rotation: rotation, camera: k, width: Int(k.cx * 2), height: Int(k.cy * 2),
-                              exposure: 0.8, vignette: 0.25, time: date.timeIntervalSince1970)], 6)
+            var f = TestWorld.frame(name: "main", rotation: rotation, camera: k, width: Int(k.cx * 2), height: Int(k.cy * 2),
+                                    exposure: white * more, vignette: 0.25, time: date.timeIntervalSince1970)
+            f.camera.iso = f.camera.iso.map { $0 * more }
+            return ([f], 6)
         }
         let model = "iPhone"
         #else
         guard let camera else { taking = false; return }
-        let holdFirst = hold && first && plan == nil
+        // Not once an exposure is set by hand, which is then every direction's.
+        let exposures = byHand ? nil : session.exposures
+        let holdFirst = hold && first && plan == nil && exposures == nil
         let holdFocus = first && (hold || plan != nil)
+        let reach = max(rows, columns), focal = intrinsics.focal, usual = Self.burstWithoutSurvey
         // With no survey and no exposure set by hand, the exposure the camera has is split again for a hand held
         // still (`PanoramaSurvey.split`): a shorter frame at a higher ISO, and more frames a direction. The camera by
         // itself holds 1/15 s in a room, which a hand blurs by four pixels.
@@ -454,6 +492,15 @@ final class PanoramaModel {
         let grab: @Sendable () throws -> (frames: [ShotWriter.Frame], orientation: UInt16) = {
             // The first photo's focus, once the lens has stopped moving, is every other frame's.
             if holdFocus { camera.holdFocus() }
+            // Each direction on its own: what the camera chose for it, no further from its neighbours than they may be,
+            // split for a hand held still (and the first's white and focus, for all of them); then the camera chooses
+            // again as the phone turns.
+            if let exposures, let own = camera.metered(), let limits = camera.limits {
+                let light = exposures.light(metered: own.light, looking: rotation, reach: reach)
+                let s = PanoramaExposures.split(light: light, own: own.seconds, limits: limits, focal: focal, frames: usual)
+                defer { camera.meter() }
+                return try camera.burst(s.burst, seconds: s.exposureSeconds, iso: Float(s.iso))
+            }
             // With no survey, the first frame is held as it is taken: the white and focus it has, the others' too, and
             // the exposure it has, or that exposure split again (the frames wait until the camera has it).
             if holdFirst {
@@ -478,6 +525,7 @@ final class PanoramaModel {
                 var point = aimedAt
                 if self.session === session {
                     frames.append(Taken(id: index, rotation: seen, image: nil))
+                    if let light = shot.light { session.exposures?.add(seen, light: light) }
                     if first {
                         // The points begin at the subject; after a survey, over the part it saw, and the subject.
                         let yp = seen.yawPitch
@@ -497,7 +545,8 @@ final class PanoramaModel {
                     #else
                     if first, let h = camera.held {
                         var held = Panorama.Held(from: plan != nil ? "survey" : "first")
-                        (held.exposureSeconds, held.iso, held.lensPosition, held.whiteBalanceGains) = (h.seconds, h.iso, h.lensPosition, h.whiteBalanceGains)
+                        (held.lensPosition, held.whiteBalanceGains) = (h.lensPosition, h.whiteBalanceGains)
+                        if session.exposures == nil { (held.exposureSeconds, held.iso) = (h.seconds, h.iso) }
                         session.pano.held = held
                     }
                     #endif
@@ -542,14 +591,14 @@ final class PanoramaModel {
 
     /// One of a direction's frames as the sensor gave it, small, for the picture: made aside, there a moment later.
     private func show(_ shot: ShotWriter.Frame, for index: Int, of session: Session) {
-        let gain = glanceGain
+        let level = glanceLevel
         Task {
-            let made = await Task.detached(priority: .userInitiated) { () -> (image: UIImage?, gain: Double) in
-                let glance = PanoramaCapture.glance(shot, gain: gain)
-                return (Self.edged(glance), glance.gain)
+            let made = await Task.detached(priority: .userInitiated) { () -> (image: UIImage?, level: Double) in
+                let glance = PanoramaCapture.glance(shot, level: level)
+                return (Self.edged(glance), glance.level)
             }.value
             guard self.session === session, let i = frames.firstIndex(where: { $0.id == index }) else { return }
-            if glanceGain == nil { glanceGain = made.gain }
+            if glanceLevel == nil { glanceLevel = made.level }
             frames[i].image = made.image
         }
     }
@@ -590,7 +639,7 @@ final class PanoramaModel {
         sort()
         auto = PanoramaAuto()
         waiting = nil
-        glanceGain = nil
+        glanceLevel = nil
         plan = nil
         surveyed = []
         heldByPlan = false

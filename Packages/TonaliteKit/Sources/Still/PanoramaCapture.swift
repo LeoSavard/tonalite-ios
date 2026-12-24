@@ -24,24 +24,27 @@ public enum PanoramaCapture {
     }
 
     /// One of the sensor's frames as it came, small, for the screen: no merge, no noise taken out.
-    public struct Glance: Sendable {
+    public struct Glance: Sendable, Equatable {
         public var width: Int
         public var height: Int
         /// sRGB, three bytes a pixel, as the sensor reads the frame (not turned upright).
         public var rgb: Data
-        /// How many times brighter than the frame's own exposure it is shown.
-        public var gain: Double
+        /// How bright a scene that fills the sensor in a second at ISO 1 is shown: the same for every frame of a
+        /// panorama, however each was exposed. The frame's own values are shown this many times over its light brighter.
+        public var level: Double
     }
 
-    /// `f` for the screen, its long side at most `edge`. `gain`: how many times brighter it is shown, the same for
-    /// every frame of a panorama so that they compare; nil, for the first of them, what brings this frame's mean to a
-    /// middle grey (a frame held for its highlights, or taken in the dark, is nearly black as it is).
-    public static func glance(_ f: ShotWriter.Frame, gain: Double? = nil, edge: Int = 512) -> Glance {
+    /// `f` for the screen, its long side at most `edge`. `level`: how bright the scene is shown (`Glance.level`), the
+    /// first frame's for every other of its panorama, so that they compare, one given more light than another too; nil, for
+    /// the first of them, what brings this frame's mean to a middle grey (a frame held for its highlights, or taken in
+    /// the dark, is nearly black as it is).
+    public static func glance(_ f: ShotWriter.Frame, level: Double? = nil, edge: Int = 512) -> Glance {
         var dng = ShotWriter.dng(f, orientation: 1, date: Date(timeIntervalSince1970: 0), model: "")
-        let gain = gain ?? min(64, max(1, 0.15 / max(mean(dng) * pow(2, Double(dng.baselineExposure)), 1e-6)))
-        dng.baselineExposure += Float(log2(gain))
+        let light = f.light ?? 1
+        let level = level ?? min(64, max(1, 0.15 / max(mean(dng), 1e-6))) * light
+        dng.baselineExposure = Float(log2(level / light))
         let small = dng.thumbnail(edge: edge)
-        return Glance(width: small.width, height: small.height, rgb: small.rgb, gain: gain)
+        return Glance(width: small.width, height: small.height, rgb: small.rgb, level: level)
     }
 
     /// The mean of a frame's sensels above black over its range (0 to 1), one block of the mosaic in 256.

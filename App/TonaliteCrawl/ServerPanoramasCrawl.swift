@@ -92,7 +92,7 @@ final class ServerPanoramasCrawl: XCTestCase {
         let base = try server.start()
         defer { server.stop() }
         let s = try StandIn(self, "panoramas-camera",
-                            arguments: ["-camera.mode", "photo", "-photo.panorama", "YES", "-photo.panorama.auto", "NO"], timeline: false)
+                            arguments: ["-camera.mode", "photo", "-photo.panorama", "YES", "-photo.panorama.auto", "NO", "-photo.panorama.vary", "NO"], timeline: false)
         try await pair(s, with: base)
         defer { unpair(s) }
 

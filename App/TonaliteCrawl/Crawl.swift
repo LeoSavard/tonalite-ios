@@ -548,6 +548,10 @@ final class Crawler {
             look("Camera, panorama")
             // Its options, two taps deep: opened, looked at, closed again.
             if tap("photo.panorama.options", at: "Camera, panorama") {
+                // Each direction exposed on its own, for the three taken below (the simulator's have the first's light,
+                // twice and half of it): the panorama of one exposure is ServerPanoramasCrawl's.
+                let vary = app.buttons["photo.panorama.vary"]
+                if vary.exists, !vary.isSelected { tap("photo.panorama.vary", at: "Camera, panorama, options") }
                 look("Camera, panorama, options")
                 tap("photo.panorama.options", at: "Camera, panorama")
             }

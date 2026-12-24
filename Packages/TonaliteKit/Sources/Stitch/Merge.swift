@@ -26,7 +26,12 @@ public enum Merge {
     /// 4 (2026-12-24): the fits read the dark places two frames share, each believed by its light, where they read
     /// only what is over a hundredth of white; the tone smoothing gives way to what moved and is held less; the seams
     /// take the noise of a dark place for detail no more (`Sight.weight`, `Tones`, `Seams.Look.light`).
-    public static let method = "Tonalité stitch 4"
+    ///
+    /// 5 (2026-12-24): frames exposed each on its own begin from what their exposures gave them (`Frame.exposure`), their
+    /// lost light is the reference's white (`Picture.whiten`), and a frame whose light is lost somewhere gives way there
+    /// to one that has it (`Seams.Look.blown`); a frame claims detail less near its own end, where its noise is most
+    /// (`Seams.claimed`).
+    public static let method = "Tonalité stitch 5"
 
     public struct Outcome: Sendable {
         public var url: URL
@@ -265,6 +270,11 @@ public enum Merge {
         guard pano.frames.count >= 2 else { throw MosaicDNG.Failure.shape("a panorama needs two frames") }
         progress("Developing", 0)
         let mapped = pano.frames.reduce(0) { $0 + $1.width * $1.height } > budget
+        // The light each frame's exposure gave it, against the first's, where the record says every one's: each is
+        // developed as its own exposure made it. Else the DNG's own gain (`BaselineExposure`), which is what the camera
+        // would brighten the frame by for a normal picture, and no measure of the light.
+        let lights = pano.frames.map { ($0.exposureSeconds ?? 0) * ($0.iso ?? 0) }
+        let said = lights.allSatisfy { $0 > 0 && $0.isFinite }
         var reference: Float?
         var frames: [Frame] = []
         var bursts = 0, burstFrames = 0, light = 0.0
@@ -284,13 +294,20 @@ public enum Merge {
             let first = reference ?? dng.baselineExposure
             reference = first
             let camera = f.camera ?? Intrinsics(fieldOfView: 70, width: dng.width, height: dng.height)
-            let picture = Picture.develop(dng, scale: Steady.exp2(dng.baselineExposure - first), mapped: mapped, ingest: ingest)
-            frames.append(Frame(name: f.file, lens: pano.lens, picture: picture, rotation: f.rotation, camera: camera))
+            let picture = Picture.develop(dng, scale: said ? 1 : Steady.exp2(dng.baselineExposure - first), mapped: mapped, ingest: ingest)
+            if said { picture.whiten(by: Float(lights[k] / lights[0])) }
+            var frame = Frame(name: f.file, lens: pano.lens, picture: picture, rotation: f.rotation, camera: camera)
+            if said { frame.exposure = Steady.log(lights[k] / lights[0]) }
+            frames.append(frame)
         }
         var notes = ["panorama of \(pano.frames.count) frames, \(pano.lens)" + (pano.exposureHeld ? ", exposure held" : "")]
         if bursts > 0 {
             notes.append(String(format: "%d directions merged from %d of the sensor's frames, %.1f frames' light each on average",
                                 bursts, burstFrames, light / Double(bursts)))
+        }
+        let most = frames.map(\.exposure).max() ?? 0, least = frames.map(\.exposure).min() ?? 0
+        if most - least > 0.1 * Steady.ln2 {
+            notes.append(String(format: "each direction exposed on its own, %+.1f to %+.1f stops from the first", least / Steady.ln2, most / Steady.ln2))
         }
         if mapped { notes.append("frames kept in files mapped into memory") }
         return Developed(frames: frames, url: folder.appendingPathComponent(Shot.mergedName(in: folder)), taken: pano.taken,

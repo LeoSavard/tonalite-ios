@@ -167,7 +167,7 @@ final class PhotoOnPhone: XCTestCase {
             let name = "panorama, \(lens)"
             app = XCUIApplication()
             app.launchArguments = ["-camera.mode", "photo", "-photo.panorama", "YES", "-photo.panorama.lens", lens,
-                                   "-photo.panorama.auto", "NO", "-photo.panorama.hold", "YES"]
+                                   "-photo.panorama.auto", "NO", "-photo.panorama.hold", "YES", "-photo.panorama.vary", "NO"]
             app.launch()
             let open = app.buttons["camera.open"]
             XCTAssertTrue(open.waitForExistence(timeout: 20), "\(name): no camera button")

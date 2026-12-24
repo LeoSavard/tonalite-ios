@@ -85,7 +85,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     /// The longest frame time before a hand's exposure lengthened it.
     private var ownLongestFrame: CMTime?
     /// The newest frame a camera handed over: when its exposure began (the host clock) and how long it lasted.
-    private var newestFrame: (time: Double, exposureSeconds: Double)?
+    private var newestFrame: (time: Double, exposureSeconds: Double, iso: Double)?
 
     /// The cameras shot each alone after the main one, where the phone runs no two 'btp2' cameras together.
     private var lensesAfter: [CaptureCamera] = []
@@ -124,7 +124,12 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     /// The newest frame the camera handed over, whether a shot wanted it or not: when its exposure began (the host
     /// clock, the motion's too) and how long it lasted. The preview shows the same frames, so what is drawn over it
     /// for this frame's moment moves with the picture (the panorama's points: `MotionTrack.shownMoment`).
-    public var newest: (time: Double, exposureSeconds: Double)? { lock.withLock { newestFrame } }
+    public var newest: (time: Double, exposureSeconds: Double)? { lock.withLock { newestFrame.map { ($0.time, $0.exposureSeconds) } } }
+
+    /// The newest frame's exposure: how long it lasted, and its light (seconds × ISO).
+    public var newestExposure: (seconds: Double, light: Double)? {
+        lock.withLock { newestFrame.map { ($0.exposureSeconds, $0.exposureSeconds * $0.iso) } }
+    }
 
     private func err(_ s: String) -> NSError { NSError(domain: "Tonalite.StillCamera", code: 1, userInfo: [NSLocalizedDescriptionKey: s]) }
 
@@ -1062,13 +1067,41 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
             let one = try grab()
             return ([one.frame], one.orientation)
         }
+        return try burst(count) { run, now in run.want(count, after: now) }
+    }
+
+    /// The same, each exposed `seconds` at `iso`, the white and the focus held as they are: a direction of a panorama
+    /// whose directions are each exposed on their own. As a bracket's, a frame is one of them only once its own metadata
+    /// shows that exposure (or, where it shows none, once the camera says it is in place).
+    public func burst(_ count: Int, seconds: Double, iso: Float) throws -> (frames: [ShotWriter.Frame], orientation: UInt16) {
+        guard let dev = devices[.main], dev.isExposureModeSupported(.custom) else {
+            hold(true)
+            return try burst(count)
+        }
+        return try burst(count) { run, now in
+            let f = dev.activeFormat
+            let wanted = CMTime(seconds: min(seconds, max(dev.activeVideoMaxFrameDuration.seconds, f.minExposureDuration.seconds)),
+                                preferredTimescale: 1_000_000_000)
+            let duration = min(max(wanted, f.minExposureDuration), f.maxExposureDuration)
+            let iso = min(max(iso, f.minISO), f.maxISO)
+            try dev.lockForConfiguration()
+            defer { dev.unlockForConfiguration() }
+            if dev.isWhiteBalanceModeSupported(.locked) { dev.whiteBalanceMode = .locked }
+            if dev.isFocusModeSupported(.locked) { dev.focusMode = .locked }
+            dev.setExposureModeCustom(duration: duration, iso: iso) { sync in run.inPlace(from: CMTimeGetSeconds(sync)) }
+            run.want(count, after: now, asked: (duration.seconds, Double(iso)), giveUp: now + 0.8)
+        }
+    }
+
+    /// `count` frames of the lens open as `ask`, given the host clock's time, asks the run for them.
+    private func burst(_ count: Int, ask: (SeriesRun, Double) throws -> Void) throws -> (frames: [ShotWriter.Frame], orientation: UInt16) {
         _ = try ensureLive()
         let now = CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock()))
         let angle = rotation.map { Int($0.videoRotationAngleForHorizonLevelCapture.rounded()) } ?? 90
         let run = SeriesRun { _ in }
         lock.withLock { seriesRun = run }
         defer { lock.withLock { seriesRun = nil } }
-        run.want(count, after: now)
+        try ask(run, now)
         var frames: [ShotWriter.Frame] = []
         for _ in 0..<count {
             guard let got = run.next(seconds: 2) else { break }
@@ -1124,6 +1157,30 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
             Thread.sleep(forTimeInterval: 0.01)
         }
         Thread.sleep(forTimeInterval: 2 * max(asked, dev.activeVideoMinFrameDuration.seconds))
+    }
+
+    /// The camera chooses its exposure again, by the whole of what it sees, the white and the focus staying as they are:
+    /// between the directions of a panorama each exposed on its own.
+    public func meter() {
+        guard let dev = devices[.main], (try? dev.lockForConfiguration()) != nil else { return }
+        defer { dev.unlockForConfiguration() }
+        guard dev.isExposureModeSupported(.continuousAutoExposure) else { return }
+        // Not where a tap put it for the first photo.
+        if dev.isExposurePointOfInterestSupported { dev.exposurePointOfInterest = CGPoint(x: 0.5, y: 0.5) }
+        dev.exposureMode = .continuousAutoExposure
+    }
+
+    /// The exposure the camera chose for what it sees, once it has settled on it (or after `timeout`): how long its
+    /// frame is, and the light it aims at (seconds × ISO), which in the dark is more than it gives. Blocks: call it off
+    /// the main thread.
+    public func metered(timeout: Double = 0.5) -> (seconds: Double, light: Double)? {
+        guard let dev = devices[.main] else { return nil }
+        let end = Date().addingTimeInterval(timeout)
+        while Date() < end, dev.isAdjustingExposure { Thread.sleep(forTimeInterval: 0.01) }
+        let own = Self.own(dev)
+        let light = own.seconds * Double(own.iso) * pow(2, -Double(own.offset))
+        guard light > 0, light.isFinite else { return nil }
+        return (own.seconds, light)
     }
 
     /// Lets go of a survey's hold: the camera chooses its exposure, white and focus again.
@@ -1482,8 +1539,9 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         let began = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sb))
         lock.withLock { frameCount += 1 }
         if began.isFinite {
-            let exposure = (triple ?? devices[camera]).map { CMTimeGetSeconds($0.exposureDuration) } ?? 0
-            lock.withLock { newestFrame = (began, exposure.isFinite ? exposure : 0) }
+            let device = triple ?? devices[camera]
+            let exposure = device.map { CMTimeGetSeconds($0.exposureDuration) } ?? 0, iso = device.map { Double($0.iso) } ?? 0
+            lock.withLock { newestFrame = (began, exposure.isFinite ? exposure : 0, iso) }
         }
         if let run = lock.withLock({ stacking }) {
             run.take(sb, camera: self)

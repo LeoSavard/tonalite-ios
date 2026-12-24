@@ -308,20 +308,20 @@ final class PhotoModel {
 
     // MARK: Panoramas and merges
 
-    /// A panorama's direction where the camera looks now (with no survey, the first holds the exposure, if `hold`);
-    /// `keep`: the sensor's frames kept beside the merge of them.
-    func panoramaShutter(hold: Bool, keep: Bool) {
+    /// A panorama's direction where the camera looks now (with no survey, the first holds the exposure, if `hold`;
+    /// with `vary`, each has its own); `keep`: the sensor's frames kept beside the merge of them.
+    func panoramaShutter(hold: Bool, vary: Bool, keep: Bool) {
         guard state == .ready else { return }
-        panorama.take(camera: camera, hold: hold, keep: keep, byHand: hand.seconds != nil || hand.iso != nil) {
+        panorama.take(camera: camera, hold: hold, vary: vary, keep: keep, byHand: hand.seconds != nil || hand.iso != nil) {
             Self.newFolder($0, kind: "pano")
         }
     }
 
-    /// Starts the panorama's survey, or ends it: the camera then holds what it planned.
-    func panoramaSurvey() {
+    /// Starts the panorama's survey, or ends it: the camera then holds what it planned (not with `vary`).
+    func panoramaSurvey(vary: Bool) {
         guard state == .ready else { return }
         if panorama.surveying {
-            panorama.endSurvey(camera: camera, byHand: hand.seconds != nil || hand.iso != nil)
+            panorama.endSurvey(camera: camera, vary: vary, byHand: hand.seconds != nil || hand.iso != nil)
         } else {
             panorama.startSurvey(camera: camera)
         }
@@ -606,6 +606,7 @@ struct PhotoModeView: View {
     @AppStorage(PanoramaOptions.onKey) private var panoramaOn = false
     @AppStorage(PanoramaOptions.lensKey) private var panoramaLens = CaptureCamera.main.rawValue
     @AppStorage(PanoramaOptions.holdKey) private var hold = true
+    @AppStorage(PanoramaOptions.varyKey) private var vary = false
     @AppStorage(PanoramaOptions.autoKey) private var auto = true
     @AppStorage(PanoramaOptions.keepKey) private var keepFrames = false
     /// A panorama's options are open under the top row (Options, tapped).
@@ -690,7 +691,7 @@ struct PhotoModeView: View {
         // Auto: the model says when a direction is due (`due` goes up); the screen does not follow the phone's motion.
         .onChange(of: model.panorama.due) {
             if panoramaOn, auto, model.state == .ready, model.panorama.shouldTakeByItself {
-                model.panoramaShutter(hold: hold, keep: keepFrames)
+                model.panoramaShutter(hold: hold, vary: vary, keep: keepFrames)
             }
         }
         .onChange(of: seconds) { model.expose(seconds: seconds, iso: iso) }
@@ -894,16 +895,25 @@ struct PhotoModeView: View {
 
     /// Which of the panorama's options are lit, as VoiceOver says them of the closed Options chip.
     private var optionsLit: String {
-        let all: [String?] = [hold ? "Hold" : nil, auto ? "Auto" : nil, keepFrames ? "Keep frames" : nil,
+        let all: [String?] = [hold ? "Hold" : nil, varies ? "Vary" : nil, auto ? "Auto" : nil, keepFrames ? "Keep frames" : nil,
                               seconds.map { "Shutter " + HandExposure.label(seconds: $0) }, iso.map { "ISO " + HandExposure.label(iso: $0) }]
         let lit = all.compactMap { $0 }
         return lit.isEmpty ? "None lit" : lit.joined(separator: ", ")
     }
 
+    /// Each direction is exposed on its own: asked for, with Hold, and no exposure set by hand.
+    private var varies: Bool { hold && vary && seconds == nil && iso == nil }
+
     /// What Options opens over the picture: the panorama's chips, the exposure by hand, and what a survey planned.
     private var optionsPanel: some View {
         VStack(alignment: .leading, spacing: 10) {
             optionsRow
+            if varies {
+                Text("Each direction is exposed for what it sees; the merge evens them out. Focus and white stay the first photo's.")
+                    .font(.caption).foregroundStyle(Color.fg2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("panorama.varies")
+            }
             ExposureControls(seconds: $seconds, iso: $iso, series: nil, longestFrame: model.longestFrame, isoRange: model.isoRange)
                 .disabled(model.state == .exposing || model.state == .taking)
             if let plan = panoramaPlan {
@@ -935,6 +945,10 @@ struct PhotoModeView: View {
             .accessibilityLabel("Hold the exposure")
             .accessibilityIdentifier("photo.panorama.hold")
             .disabled(!model.panorama.isEmpty)
+        chip("Vary", on: varies) { vary.toggle() }
+            .accessibilityLabel("Expose each direction on its own")
+            .accessibilityIdentifier("photo.panorama.vary")
+            .disabled(!model.panorama.isEmpty || !hold || seconds != nil || iso != nil)
         chip("Auto", on: auto) { auto.toggle() }
             .accessibilityLabel("Take frames by themselves")
             .accessibilityIdentifier("photo.panorama.auto")
@@ -1023,7 +1037,7 @@ struct PhotoModeView: View {
         if p.surveying { return "Sweep the phone over everything the panorama should hold, then end the survey" }
         if p.frames.isEmpty {
             return (p.writing > 0 ? "Saving the last panorama, \(p.writing) to go. " : "")
-                + "Take a photo of your subject first: the others keep its focus" + (hold && p.plan == nil ? " and its exposure" : "")
+                + "Take a photo of your subject first: the others keep its focus" + (hold && !varies && p.plan == nil ? " and its exposure" : "")
         }
         var line = framesTaken
         if let points = p.points, points.taken.count + points.open.count > 1 {
@@ -1037,6 +1051,8 @@ struct PhotoModeView: View {
     /// What the survey planned, in a line.
     private var panoramaPlan: String? {
         guard let plan = model.panorama.plan else { return nil }
+        // Its exposure is not used where each direction has its own, nor is what it says of it.
+        if varies { return String(format: "%.1f stops of scene", plan.sceneStops) }
         return HandExposure.label(seconds: plan.exposureSeconds)
             + String(format: " at ISO %.0f, %d frame%@ a direction, %.1f stops of scene", plan.iso, plan.burst, plan.burst == 1 ? "" : "s", plan.sceneStops)
             + (plan.notes.isEmpty ? "" : "; " + plan.notes.joined(separator: "; "))
@@ -1052,7 +1068,7 @@ struct PhotoModeView: View {
                 .accessibilityLabel(panoramaSpoken)
                 .accessibilityIdentifier("panorama.status")
             if model.panorama.frames.isEmpty, model.panorama.plan == nil || model.panorama.surveying {
-                Button(model.panorama.surveying ? "End survey" : "Survey") { model.panoramaSurvey() }
+                Button(model.panorama.surveying ? "End survey" : "Survey") { model.panoramaSurvey(vary: varies) }
                     .buttonStyle(ControlButtonStyle(tone: .overPhoto, pressed: model.panorama.surveying, chip: true))
                     .accessibilityLabel(model.panorama.surveying ? "End the survey and hold what it found" : "Survey the scene before the first photo")
                     .accessibilityIdentifier("panorama.survey")
@@ -1215,7 +1231,7 @@ struct PhotoModeView: View {
         } else {
             Button {
                 if panoramaOn {
-                    model.panoramaShutter(hold: hold, keep: keepFrames)
+                    model.panoramaShutter(hold: hold, vary: vary, keep: keepFrames)
                 } else {
                     model.shutter(threeCameras: threeCameras, depth: depth, series: series)
                 }
