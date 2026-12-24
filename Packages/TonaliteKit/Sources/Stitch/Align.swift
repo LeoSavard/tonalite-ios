@@ -107,7 +107,7 @@ public struct Frame: Sendable {
         let camera: Intrinsics
         let lens: Distortion
         let stand: Stand?
-        let warp: (dx: UnsafePointer<Float>, dy: UnsafePointer<Float>, width: Double, height: Double)?
+        let warp: (dx: UnsafePointer<Float>, dy: UnsafePointer<Float>, width: Double, height: Double, side: Int)?
         let pixels: Picture.Pixels
         let priority: Float
 
@@ -116,7 +116,7 @@ public struct Frame: Sendable {
         func project(_ d: (Double, Double, Double)) -> (Double, Double)? {
             guard let from = Frame.seen(d, from: stand), var p = Frame.drawn(turn.apply(from), camera: camera, lens: lens) else { return nil }
             if let warp {
-                let w = Warp.at(p.0, p.1, dx: warp.dx, dy: warp.dy, width: warp.width, height: warp.height)
+                let w = Warp.at(p.0, p.1, dx: warp.dx, dy: warp.dy, width: warp.width, height: warp.height, side: warp.side)
                 p = (p.0 - w.0, p.1 - w.1)
             }
             return p
@@ -125,17 +125,19 @@ public struct Frame: Sendable {
 
     /// `frames` as a loop reads them, for as long as `body` runs.
     static func eyes<R>(_ frames: [Frame], _ body: (UnsafeBufferPointer<Eye>) throws -> R) rethrows -> R {
-        // Every warp's grid in one array: the eyes point into it.
-        let nodes = Warp.nodes * Warp.nodes
-        var grids = [Float](repeating: 0, count: frames.count * nodes * 2)
-        for (i, f) in frames.enumerated() {
-            guard let w = f.warp else { continue }
-            for k in 0..<nodes { (grids[i * nodes * 2 + k], grids[i * nodes * 2 + nodes + k]) = (w.dx[k], w.dy[k]) }
+        // Every warp's grid in one array, one after the other (a grid is as fine as whoever fitted it made it): the
+        // eyes point into it.
+        var starts: [Int] = []
+        var grids: [Float] = []
+        for f in frames {
+            starts.append(grids.count)
+            if let w = f.warp { grids += w.dx; grids += w.dy }
         }
+        if grids.isEmpty { grids = [0] }
         return try grids.withUnsafeBufferPointer { grids in
             let eyes = frames.enumerated().map { i, f in
                 Eye(turn: Adjust.M3(f.rotation), camera: f.camera, lens: f.distortion, stand: f.stand,
-                    warp: f.warp.map { (grids.baseAddress! + i * nodes * 2, grids.baseAddress! + i * nodes * 2 + nodes, $0.width, $0.height) },
+                    warp: f.warp.map { (grids.baseAddress! + starts[i], grids.baseAddress! + starts[i] + $0.side * $0.side, $0.width, $0.height, $0.side) },
                     pixels: f.picture.view, priority: f.priority)
             }
             return try eyes.withUnsafeBufferPointer(body)
