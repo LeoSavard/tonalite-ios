@@ -332,7 +332,7 @@ struct MergePhotosView: View {
             Toggle("Cut around moving things", isOn: $model.cutSeams)
                 .accessibilityIdentifier("merge.cutSeams")
         } footer: {
-            Text("A flat picture keeps straight lines straight and cuts off what is far to the sides; a cylinder or a sphere holds more and bows the lines. Automatic takes the first of them that holds the whole view. Ignore rotation when the phone pointed up or down: it can't tell which way it is held there, and may say it turned between photos when it didn't. Smooth tones evens out the light where the photos meet, past what one brightness for each can. Cut around moving things takes each place from one photo, the seams where the photos agree, so that branches or people that moved don't show twice.")
+            Text("A flat picture keeps straight lines straight and cuts off what is far to the sides; a cylinder or a sphere holds more and bows the lines. Automatic is flat unless that would cut off a third or more. Ignore rotation when the phone pointed up or down: it can't tell which way it is held there, and may say it turned between photos when it didn't. Smooth tones evens out the light where the photos meet, past what one brightness for each can. Cut around moving things takes each place from one photo, the seams where the photos agree, so that branches or people that moved don't show twice.")
         }
         .disabled(model.merging != nil)
     }

@@ -31,7 +31,11 @@ public enum Merge {
     /// lost light is the reference's white (`Picture.whiten`), and a frame whose light is lost somewhere gives way there
     /// to one that has it (`Seams.Look.blown`); a frame claims detail less near its own end, where its noise is most
     /// (`Seams.claimed`).
-    public static let method = "Tonalité stitch 5"
+    ///
+    /// 6 (2026-12-24): a view too wide for a flat picture is drawn flat all the same, its far edges cut, where that leaves
+    /// out under a third of it (`own`), chosen before the frames are aligned; a picture all the way round, or up to a
+    /// pole, is whole, where it ended 8° short of each end (`Plan.bounds`).
+    public static let method = "Tonalité stitch 6"
 
     public struct Outcome: Sendable {
         public var url: URL
@@ -367,13 +371,15 @@ public enum Merge {
                                 meet: Bool = true, maxPixels: Int = 150_000_000,
                                 progress: @escaping (String, Double) -> Void = { _, _ in }) throws -> Outcome {
         try fits(developed.frames, projection)
+        // Chosen from where the motion said the frames look, as the choice shown before the merge is (`choices`).
+        let drawn = projection ?? own(developed.frames)
         // The search about where the motion said is half a degree wide, no more: the phone's motion is right between
         // neighbours to a small part of that, and a wider search has more places to be wrong in than right (a plain
         // wall, the arcs of a round thing: the owner's own captures had frames turned 4° to 9° to a better score
         // and a broken picture). What the motion leaves, the matches find, which look much farther on their own
         // (`Match.pair`) and are weighed by how surely each is known.
         return try finish(developed.frames, reference: editorExposure, plan: {
-            panoramaPlan($0, as: projection, focal: $0[0].camera.focal, maxPixels: maxPixels)
+            panoramaPlan($0, as: drawn, focal: $0[0].camera.focal, maxPixels: maxPixels)
         }, asked: projection, root: nil, range: panoramaRange, url: developed.url,
            date: developed.taken, notes: developed.notes, progress: progress, smoothTones: smoothTones, seamCells: cutSeams ? 2_000_000 : nil,
            adjust: adjust ? Adjust.Options() : nil, motion: developed.frames.map(\.rotation), mapped: developed.mapped, level: true,
@@ -408,9 +414,10 @@ public enum Merge {
         let leftOut = placing.chained ? [] : placing.nowhere.map { frames[$0].name }
         if !placing.chained { frames = frames.indices.filter { !placing.nowhere.contains($0) }.map { frames[$0] } }
         try fits(frames, projection)
+        let drawn = projection ?? own(frames)
         let focal = frames.map(\.camera.focal).sorted()[frames.count / 2]
         var out = try finish(frames, reference: 0, plan: { frames in
-            var plan = panoramaPlan(frames, as: projection, focal: focal, maxPixels: maxPixels)
+            var plan = panoramaPlan(frames, as: drawn, focal: focal, maxPixels: maxPixels)
             plan.orientation = orientation
             return plan
         }, asked: projection, root: nil, range: placing.chained || !adjust ? 2 * .pi / 180 : nil, url: url, date: ISO8601DateFormatter().string(from: date), notes: lines,
@@ -483,7 +490,7 @@ public enum Merge {
         let solved = solve(frames, root: root, range: range, notes: notes, progress: progress, said: said, smoothTones: smoothTones,
                            adjust: adjust, motion: motion, level: level)
         return try draw(solved, reference: reference, plan: plan, asked: asked, url: url, date: date, progress: progress, make: make,
-                        model: model, seamCells: seamCells, mapped: mapped, meet: meet)
+                        model: model, seamCells: seamCells, mapped: mapped, meet: meet, level: level)
     }
 
     /// What a merge finds before it has a picture in mind: nothing of it hangs on the projection.
@@ -549,7 +556,7 @@ public enum Merge {
     /// The second half: the picture's plan, the seams cut on it, the frames made to meet along them, and the picture.
     static func draw(_ solved: Solved, reference: Float, plan makePlan: ([Frame]) -> Plan, asked: Projection?, url: URL, date: String,
                      progress: @escaping (String, Double) -> Void, make: String? = "Apple", model: String = "iPhone",
-                     seamCells: Int?, mapped: Bool, meet: Meet.Options?) throws -> Outcome {
+                     seamCells: Int?, mapped: Bool, meet: Meet.Options?, level: Bool = true) throws -> Outcome {
         var (frames, lines) = (solved.frames, solved.notes)
         let photometric = solved.photometric
         let plan = makePlan(frames)
@@ -575,9 +582,10 @@ public enum Merge {
         progress("Merging", 0)
         if let seams { lines.append(seams.notes) }
         if let met { lines.append(met.notes) }
-        if let asked {
+        if let asked { lines.append("asked for: " + asked.rawValue) }
+        if level {
             let out = leftOut(solved.frames, of: plan)
-            lines.append("asked for: " + asked.rawValue + (out >= 0.005 ? String(format: ", %.0f %% of what the frames saw beyond its edges", out * 100) : ""))
+            if out >= 0.005 { lines.append(String(format: "beyond its edges: %.0f %% of what the frames saw", out * 100)) }
         }
         lines.append("method: " + method)
         let placed = frames

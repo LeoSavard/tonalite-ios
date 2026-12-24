@@ -18,15 +18,16 @@ extension Merge {
         /// How far the farthest corner is from the flat picture's middle, across or up as a flat picture lays it,
         /// radians: infinite where a corner is beside the middle or behind it.
         var wide: Double
-        /// How far the farthest corner is above or below the horizon, radians.
+        /// How far the frames see above or below the horizon, radians: by their outlines, a frame that looks up
+        /// having the middle of its top edge far above its corners, and a quarter turn where one sees straight up or
+        /// down.
         var high: Double
 
-        /// The projection such a view takes by itself: flat while every corner is within 55° of the middle, across and
-        /// up, seen from the middle itself (a view straight down or up as well as one at the horizon); wider, a
-        /// cylinder around the vertical while every corner is within 60° of level, else a sphere.
-        var own: Projection {
-            wide < 55 * Double.pi / 180 ? .flat : high < 60 * .pi / 180 ? .cylinder : .sphere
-        }
+        /// A flat picture holds it whole and stretches it little: every corner is within 55° of the middle, across and
+        /// up, seen from the middle itself (a view straight down or up as well as one at the horizon).
+        var narrow: Bool { wide < 55 * Double.pi / 180 }
+        /// A cylinder around the vertical holds it: all of it is within 60° of level.
+        var low: Bool { high < 60 * Double.pi / 180 }
 
         func middle(_ projection: Projection) -> Rotation { projection == .flat ? flat : level }
 
@@ -72,25 +73,39 @@ extension Merge {
                     let c = v.direction(corner.0, corner.1)
                     let d = flat.apply(c)
                     wide = d.2 > 0 ? max(wide, abs(Steady.atan2(d.0, d.2)), abs(Steady.atan2(d.1, d.2))) : .infinity
-                    let l = level.apply(c)
-                    high = max(high, abs(Steady.asin(max(-1, min(1, l.1 / max(1e-9, (l.0 * l.0 + l.1 * l.1 + l.2 * l.2).squareRoot()))))))
                 }
+                if let b = Plan.bounds(v, projection: .sphere, middle: level, steps: 24) { high = max(high, -b.lo.1, b.hi.1) }
             }
             (self.flat, self.level, self.wide, self.high) = (flat, level, wide, high)
         }
     }
 
-    /// The projection a panorama takes by itself, and its middle (`View`).
-    static func panoramaShape(_ frames: [Frame]) -> (Projection, Rotation) {
+    /// The projection a panorama takes by itself: flat, also where the view is too wide for all of it, as long as that
+    /// leaves out under a third of what the frames saw (`flatLeaves`); else a cylinder for a view that is not tall, and
+    /// a sphere for one that is. A merge asks before it aligns the frames, as `choices` does before the merge: what was
+    /// said is what is made.
+    static func own(_ frames: [Frame]) -> Projection {
         let view = View(frames)
-        return (view.own, view.middle(view.own))
+        if view.narrow { return .flat }
+        guard let focal = frames.first?.camera.focal else { return .flat }
+        if leftOut(frames, of: plan(frames, view, as: .flat, focal: focal, maxPixels: .max)) < flatLeaves { return .flat }
+        return view.low ? .cylinder : .sphere
     }
 
-    /// How far from its middle a flat picture asked for is drawn, across and up, and a cylinder's up and down, in units
-    /// of the focal length: 65°. There a flat picture draws a thing 2.4 times larger across its way out than in its
-    /// middle and 5.6 times along it, and from there on it grows without end. What the frames saw beyond is left out,
-    /// and how much that is is said before the merge (`Choice.leaves`) and in its notes.
+    /// The projection a panorama takes by itself, and its middle (`View`).
+    static func panoramaShape(_ frames: [Frame]) -> (Projection, Rotation) {
+        let own = own(frames)
+        return (own, View(frames).middle(own))
+    }
+
+    /// How far from its middle a flat picture is drawn, across and up, and a cylinder up and down, in units of the focal
+    /// length: 65° (the owner's choice, 2026-12-24, of 60°, 65° and 70° drawn side by side). There a flat picture draws a
+    /// thing 2.4 times larger across its way out than in its middle and 5.6 times along it, and from there on it grows
+    /// without end. What the frames saw beyond is left out, and how much that is is said before the merge
+    /// (`Choice.leaves`) and in its notes.
     static let widest = 2.1445069
+    /// A flat picture that leaves out less than this is what a panorama takes by itself (the owner, 2026-12-24).
+    static let flatLeaves = 1.0 / 3
     /// The most a projection asked for may leave out of what the frames saw: more, and it is refused (`Unfit`).
     static let mostLeft = 0.5
 
@@ -106,26 +121,19 @@ extension Merge {
         public var errorDescription: String? { description }
     }
 
-    /// The picture's plan for a panorama's frames: `asked`, drawn as far out as it goes (`widest`), or the projection
-    /// their view takes by itself.
-    static func panoramaPlan(_ frames: [Frame], as asked: Projection?, focal: Double, maxPixels: Int) -> Plan {
-        let view = View(frames)
-        return plan(frames, view, as: asked ?? view.own, focal: focal, maxPixels: maxPixels)
+    /// The picture's plan for a panorama's frames on `projection`, drawn as far out as it goes (`widest`).
+    static func panoramaPlan(_ frames: [Frame], as projection: Projection, focal: Double, maxPixels: Int) -> Plan {
+        plan(frames, View(frames), as: projection, focal: focal, maxPixels: maxPixels)
     }
 
     private static func plan(_ frames: [Frame], _ view: View, as projection: Projection, focal: Double, maxPixels: Int) -> Plan {
-        let middle = view.middle(projection)
-        // The one it takes by itself is the same picture asked for or not.
-        if projection == view.own {
-            return Plan.covering(frames, projection: projection, middle: middle, focal: focal, maxPixels: maxPixels)
-        }
         // A cylinder goes all the way round, and a sphere up and down too.
         let limit = switch projection {
         case .flat: (widest, widest)
         case .cylinder: (Double.pi, widest)
         case .sphere: (Double.pi, Double.pi / 2)
         }
-        return Plan.covering(frames, projection: projection, middle: middle, focal: focal, maxPixels: maxPixels, limit: limit)
+        return Plan.covering(frames, projection: projection, middle: view.middle(projection), focal: focal, maxPixels: maxPixels, limit: limit)
     }
 
     /// The share of what `frames` saw that is beyond the edges of `plan`'s picture: of the sphere's directions, one
@@ -138,10 +146,7 @@ extension Merge {
             let z = 1 - (2 * Double(i) + 1) / Double(count), r = max(0, 1 - z * z).squareRoot()
             let a = Double(i) * .pi * (3 - 5.0.squareRoot())
             let d = (r * Steady.cos(a), r * Steady.sin(a), z)
-            guard frames.contains(where: { f in
-                guard let p = f.project(d) else { return false }
-                return p.0 >= 0 && p.1 >= 0 && p.0 <= Double(f.picture.width - 1) && p.1 <= Double(f.picture.height - 1)
-            }) else { continue }
+            guard frames.contains(where: { $0.sees(d) }) else { continue }
             seen += 1
             guard let p = plan.projection.place(plan.middle.apply(d)) else { out += 1; continue }
             let (x, y) = (p.0 * plan.focal + plan.origin.x, p.1 * plan.focal + plan.origin.y)
@@ -191,10 +196,10 @@ extension Merge {
     public static func choices(_ pano: Panorama, maxPixels: Int = 150_000_000) -> [Choice] {
         let frames = outlines(pano)
         guard frames.count >= 2 else { return [] }
-        let view = View(frames), focal = frames[0].camera.focal
+        let view = View(frames), focal = frames[0].camera.focal, own = own(frames)
         return Projection.allCases.map { p in
             let plan = plan(frames, view, as: p, focal: focal, maxPixels: maxPixels)
-            return Choice(projection: p, own: p == view.own, leaves: leftOut(frames, of: plan),
+            return Choice(projection: p, own: p == own, leaves: leftOut(frames, of: plan),
                           width: plan.width, height: plan.height, smaller: focal / plan.focal)
         }
     }
@@ -271,7 +276,7 @@ extension Merge {
                                                     dx: Array(w[..<(w.count / 2)]), dy: Array(w[(w.count / 2)...]))
         }
         // The notes up to the seams: the others are of the picture it drew.
-        let after = ["seams cut on", "frames met at", "frames not moved", "asked for: ", "method: "]
+        let after = ["seams cut on", "frames met at", "frames not moved", "asked for: ", "beyond its edges: ", "method: "]
         let notes = Array(decided.notes.prefix { note in !after.contains { note.hasPrefix($0) } })
         return Solved(frames: frames, photometric: photometric, root: decided.solution.root, notes: notes)
     }

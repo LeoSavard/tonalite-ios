@@ -90,7 +90,7 @@ private func tried(_ mask: [[UInt8]]) -> Stitcher.Rectangle? {
         pano.frames.append(frame)
     }
     try pano.write(dir)
-    let out = try Merge.panorama(dir)
+    let out = try Merge.panorama(dir, projection: .cylinder)
     let (w, h) = (out.result.width, out.result.height)
     let kept = try #require(out.result.whole, "\(out.notes)")
     #expect(out.result.empty > 0.02 && kept.x0 >= 0 && kept.y0 >= 0 && kept.x1 <= w && kept.y1 <= h)
