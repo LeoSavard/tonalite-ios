@@ -73,6 +73,9 @@ public struct Seams: Sendable {
         /// its finest level, over the cell and the cells around. Where two frames see the same, the one with less is
         /// blurred: shaken, or out of focus.
         var detail: [Float] = []
+        /// How far that is to be believed, up to 1: in the dark the noise is what is fine, and the frame with more of
+        /// it is the worse one.
+        var light: [Float] = []
 
         @inline(__always) func index(_ x: Int, _ y: Int) -> Int? {
             let u = x - x0, v = y - y0
@@ -84,6 +87,8 @@ public struct Seams: Sendable {
 
     /// What a frame costs a cell for each unit of the log of detail it lacks against the other (`Look.detail`).
     static let sharpness = 0.1
+    /// The level, of white 1, where the detail is believed by half (`Look.light`).
+    static let dim: Float = 0.01
 
     /// The seams for `frames` through `plan`, on a grid of at most `cells` cells. `order` is the order the frames are
     /// laid in (each cut against those before); by default, the frame the others overlap most first, then each the
@@ -128,6 +133,7 @@ public struct Seams: Sendable {
         var laidValue = [Float](repeating: 0, count: gw * gh)
         var laidInner = [Float](repeating: 0, count: gw * gh)
         var laidDetail = [Float](repeating: 0, count: gw * gh)
+        var laidLight = [Float](repeating: 0, count: gw * gh)
         var cost: Int64 = 0
         var shared = 0
         for (step, k) in order.enumerated() {
@@ -140,7 +146,7 @@ public struct Seams: Sendable {
                     let x = look.x0 + u, y = look.y0 + v, g = y * gw + x
                     if labels[g] < 0 {
                         labels[g] = Int16(k); laidValue[g] = look.value[v * look.w + u]; laidInner[g] = look.inner[v * look.w + u]
-                        laidDetail[g] = look.detail[v * look.w + u]
+                        laidDetail[g] = look.detail[v * look.w + u]; laidLight[g] = look.light[v * look.w + u]
                     } else {
                         node[v * look.w + u] = Int32(cells.count)
                         cells.append((x, y))
@@ -165,8 +171,10 @@ public struct Seams: Sendable {
                 var keep = 0.05 * Double(1 - laidInner[g])
                 var take = 0.05 * Double(1 - look.inner[i])
                 // A frame blurred where the other is sharp is worse, by how much detail it lacks (the trees' set
-                // has five photos shaken all over; without this, the cut took whole regions from them).
-                let sharper = Double(max(-2, min(2, look.detail[i] - laidDetail[g])))
+                // has five photos shaken all over; without this, the cut took whole regions from them). Only where
+                // there is light: in a dark scene the cut ran along the frames' very ends, where their noise is most
+                // (the owner's capture of 2026-12-24).
+                let sharper = Double(max(-2, min(2, look.detail[i] - laidDetail[g])) * min(look.light[i], laidLight[g]))
                 if sharper > 0 { keep += Self.sharpness * sharper } else { take -= Self.sharpness * sharper }
                 // Neighbours not in the graph: the laid alone (the cut must not take this frame beside it without
                 // paying) or this frame alone (the same, the other way).
@@ -192,7 +200,8 @@ public struct Seams: Sendable {
             cost += graph.solve()
             for (n, (x, y)) in cells.enumerated() where !graph.onSourceSide(n) {
                 let i = look.index(x, y)!, g = y * gw + x
-                labels[g] = Int16(k); laidValue[g] = look.value[i]; laidInner[g] = look.inner[i]; laidDetail[g] = look.detail[i]
+                labels[g] = Int16(k); laidValue[g] = look.value[i]; laidInner[g] = look.inner[i]
+                laidDetail[g] = look.detail[i]; laidLight[g] = look.light[i]
             }
             progress(0.1 + 0.8 * Double(step + 1) / Double(order.count))
         }
@@ -303,6 +312,7 @@ public struct Seams: Sendable {
         var look = Look(x0: x0, y0: y0, w: x1 - x0 + 1, h: y1 - y0 + 1)
         look.value = Array(repeating: 0, count: look.w * look.h)
         look.inner = Array(repeating: -1, count: look.w * look.h)
+        look.light = Array(repeating: 0, count: look.w * look.h)
         // The level whose pixels are nearest a cell's size in the frame: the frame's pixels a plan pixel, at its middle.
         let ratio = v.camera.focal / plan.focal * Double(cell)
         var level = 0
@@ -320,6 +330,7 @@ public struct Seams: Sendable {
                 let k = (cy - y0) * look.w + (cx - x0)
                 look.value[k] = Steady.log(max(l, 1e-4) / photometric.factor(i, v, x: p.0, y: p.1))
                 look.inner[k] = Float(min(1, edge / half))
+                look.light[k] = l * l / (l * l + Self.dim * Self.dim)
                 // The detail: the Laplacian at the finest level, at points a pixel or more apart across the cell.
                 let fx = (p.0 + 0.5) / fine.scale - 0.5, fy = (p.1 + 0.5) / fine.scale - 0.5
                 let reach = max(1, Int((ratio / fine.scale / 2).rounded()))

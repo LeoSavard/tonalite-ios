@@ -271,3 +271,71 @@ private func worldLuminance(_ d: (Double, Double, Double)) -> Double {
     let (_, flat) = Merge.panoramaShape(tilted)
     #expect(abs(flat.m[2]) < 1e-9, "the picture's rows are not level")
 }
+
+@Test func aDarkScenesFramesAgreeAndItsSeamsKeepFromTheirNoise() throws {
+    // Six frames in two rows, one exposure, everything they see hundreds of times under white, as in the owner's
+    // captures of 2026-12-24: each frame darker towards its first and last rows, by as much
+    // as a stop and by less in some frames than in others, and noisier there. Until then no place under a hundredth
+    // of white was read: the frames had gains of chance or none, and showed as patches; and the cut took the noise
+    // for detail and ran along the frames' ends.
+    let k = Intrinsics(fieldOfView: 60, width: 320, height: 240)
+    var seed: UInt64 = 0x9E3779B97F4A7C15
+    func random() -> Double {
+        seed = seed &* 6364136223846793005 &+ 1442695040888963407
+        return Double(seed >> 33) / Double(1 << 31)
+    }
+    let strength = [0.0, 0.5, 1, 1, 0.3, 0]
+    var frames: [Frame] = []
+    for i in 0..<6 {
+        let rotation = Rotation.camera(yaw: [24.0, 0, -24][i % 3] * deg, pitch: (i < 3 ? 10.0 : -10) * deg)
+        let f = TestWorld.frame(name: "main", rotation: rotation, camera: k, width: 320, height: 240, exposure: 0.8)
+        var rgb = Picture.develop(ShotWriter.dng(f, orientation: 1, date: Date())).rgb
+        for y in 0..<240 {
+            let t = abs(Double(y) / 119.5 - 1)
+            let shade = exp(-strength[i] * M_LN2 * t * t), noise = 6e-5 * (1 + 3 * t * t)
+            for j in y * 320 * 3..<(y + 1) * 320 * 3 {
+                let chance = (random() + random() + random() - 1.5) * 2
+                rgb[j] = Picture.code(Float(Double(Picture.value(rgb[j])) * 0.003 * shade + chance * noise))
+            }
+        }
+        frames.append(Frame(name: "\(i)", lens: "main", picture: Picture(width: 320, height: 240, rgb: rgb), rotation: rotation, camera: k))
+    }
+    let sights = Photometric.sights(frames)
+    #expect(sights.count > 3000, "\(sights.count) places")
+    let fit = Photometric.fit(frames, reference: 0, level: true, sights: sights).coloured(frames, sights: sights).smoothed(frames, sights: sights)
+    // What is left between every two frames, over what they share, by thirds of the first's rows: a step a seam there
+    // would show.
+    func steps(_ p: Photometric) -> Double {
+        var parts: [Int: [Double]] = [:]
+        for s in sights {
+            let (a, b) = s.pair(3)
+            let fa = Double(p.factor(s.a, frames[s.a], x: s.pa.0, y: s.pa.1)), fb = Double(p.factor(s.b, frames[s.b], x: s.pb.0, y: s.pb.1))
+            parts[(s.a * 6 + s.b) * 3 + min(2, Int(s.pa.1 / 80)), default: []].append(log(a / fa) - log(b / fb))
+        }
+        let each = parts.values.filter { $0.count >= 40 }.map { abs(Photometric.middle($0)) }
+        #expect(each.count > 15)
+        return each.max() ?? 0
+    }
+    let (before, after) = (steps(.none(6)), steps(fit))
+    print(String(format: "a dark scene: the largest step %.3f, then %.3f", before, after))
+    #expect(before > 0.3 && after < 0.08, "\(before), \(after)")
+
+    // The seams: where a frame sees a place near its end and another well inside, the other has it.
+    let shape = Merge.panoramaShape(frames)
+    let plan = Plan.covering(frames, projection: shape.0, middle: shape.1, focal: k.focal)
+    let seams = Seams.cut(frames, plan: plan, photometric: fit, cells: 40_000)
+    let looks = frames.enumerated().map { Seams.look($1, $0, plan: plan, cell: seams.cell, gw: seams.width, gh: seams.height, photometric: fit) }
+    var (poor, all) = (0, 0)
+    for y in 0..<seams.height {
+        for x in 0..<seams.width {
+            let label = Int(seams.labels[y * seams.width + x])
+            guard label >= 0, let mine = looks[label].index(x, y) else { continue }
+            let best = looks.compactMap { l in l.index(x, y).map { l.inner[$0] } }.max() ?? 0
+            guard best > 0.4 else { continue }
+            all += 1
+            if looks[label].inner[mine] < 0.1 { poor += 1 }
+        }
+    }
+    print("a dark scene: \(poor) of \(all) cells taken from a frame's very end")
+    #expect(Double(poor) < 0.03 * Double(all), "\(poor) of \(all)")
+}

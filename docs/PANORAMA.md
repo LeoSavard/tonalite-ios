@@ -350,19 +350,22 @@ and `Merge.shot(folder)`.
 3. **Matches**, **the lens** and **adjusting them together** (`Match.swift`, `Lens.swift`, `Adjust.swift`): below.
 4. **Exposure and colour** (`Photometric.swift`, `Colours.swift`): each frame a gain, each lens its corners' fall-off
    (log: a r² + b r⁴, r from the middle to the half diagonal), fitted together by least squares on the logs of the
-   luminance two frames see at the same points, twice, the points off the first fit by more than three times its
-   residual left out the second time (a thing that moved, an edge misplaced). A shot's main camera keeps a gain of 1.
+   luminance two frames see at the same places. The places are read on small pictures of the frames (`Colours`:
+   halved until 200 pixels on the long side, 32 × 32 pixels to one for the phone's frames, which two frames a few
+   pixels apart still share and whose noise is a thirtieth of a pixel's), about 2 500 a pair. Each place is believed
+   by its light (`Sight.weight`): l² / (l² + 0.0008²), l² the product of what the two frames have there, white 1. No
+   place is left out for being dark, and never for being dark in one of the two: a limit each must pass keeps, of the
+   places near it, those that chance made bright in both. Until 2026-12-24 (method 3) a place counted from a
+   hundredth of white and not below ("In a dark scene", below). The least squares are twelve times over, each place
+   weighed too by how near the fit before it is (Cauchy's weight, the middle error's size as its scale, held between
+   0.04 and 0.15): a thing that moved, or an edge misplaced, pulls it little. A shot's main camera keeps a gain of 1.
    A panorama's frames, and photos taken before, are **levelled on the middle one of their gains** (the median; of
    the frames that share a place with another): no frame is the right one more than its neighbours. Until
    2026-12-24 the frame the others are placed from kept 1, and the picture was as bright as that frame alone.
 
    Then **each frame a colour**: one more gain for each of red, green and blue (`Photometric.coloured`), fitted on
-   what the gains and the fall-off leave at the places two frames share, read on small pictures of the frames
-   (`Colours`: halved until 400 pixels on the long side, 16 × 16 pixels to one for the main camera, which two
-   frames a few pixels apart still share; about 2 500 places a pair). Least squares on the logs twelve times over,
-   each place weighed by how near the fit before it is (Cauchy's weight, from no colour at all, the middle error's
-   size as its scale, held between 0.04 and 0.15): the fit settles on what most places say, and a thing that moved
-   pulls it little. The middle one of each colour keeps none. The exposure is held through a panorama, and so is
+   what the gains and the fall-off leave at the same places, each colour believed by its own light, in the same way.
+   The middle one of each colour keeps none. The exposure is held through a panorama, and so is
    the white balance; the light is not. A screen that lights a room, the sun going behind a cloud: the frames taken
    then are darker or brighter, and of another colour, for the same things. A gain brings their brightness back and
    leaves them a patch of another colour in the picture ("On real captures", 2026-12-24). Photos taken before each
@@ -377,6 +380,10 @@ and `Merge.shot(folder)`.
    lenses differ is known. There the main camera's lens keeps none and the others are fitted to agree with it. Each
    lens's correction is held beyond the farthest point the overlap measured, never extrapolated; and a fall-off of
    more than 3 stops down or half a stop up there is not believed: gains alone instead.
+
+   Last, **each frame's tones** (`Photometric.smoothed`, `Tones.swift`; "From photos taken before"): what is left,
+   where it is smooth over a frame, on the same places. The phone's own frames need it: their raw is not one
+   exposure's all over, whatever is held ("In a dark scene").
 5. **The picture** (`Stitcher.swift`): a projection, flat for a view within 55° of its middle every way (seen from
    the middle, so a view straight down or up is flat too), a cylinder
    around the vertical for a wider one, a sphere for one also more than 60° up or down from level; its pixels as fine as the frames' at their middle
@@ -781,6 +788,55 @@ telephoto (900 MB, hence its 45 s), where a flat view fits (the telephoto's now 
 Mac); and the alignment turned black frames by up to 2.9° on correlations of 0.01 to 0.36, where it now keeps the
 motion's. Pictures with something in them, by hand: next.
 
+### In a dark scene (2026-12-24)
+
+Three captures the owner took with the engine of "Frames made to meet": something bright in a dark place, 12 frames of
+the main camera and 25 and 37 of the telephoto, one exposure held through each. The owner: "the guided panorama's end
+result got worse … there are a lot of different colour patches". The two of the telephoto are exposed for what is
+bright (the owner opened them 4 and 5 stops), and most of what they hold is under a hundredth of white. What was found:
+
+- **The fits did not read the dark.** The gains came from places over a hundredth of white, the colours and tones
+  from places over four thousandths: of 300 to 700 places two frames of the dark part share, none to four. A frame
+  with none kept a gain of 1; one with a few was given what chance made of them: gains from −2.08 to +0.52 stops, of
+  frames of one exposure. Those were the patches.
+- **The raw's own shading changes from frame to frame.** What two frames differ by there is neither a gain nor an
+  amount added: it runs along the sensor's rows, the same in the raw sensels as in the developed picture. Over the
+  frames of a capture it is one shape (two thirds of the variation, the same shape in both captures): the middle rows
+  brightest, the first and last darker by up to a stop, and stronger the darker the direction (−0.77 with the log of
+  a frame's light, 0.88 with the first number of its `ColorMatrix1`, which the camera also changes by what it sees
+  with the white balance held). The noise at the first and last rows is 2 to 4 times the middle's. All of it is what
+  a correction of the lens's fall-off, made before the app has the frame and by less where there is less light, would
+  do; Apple says nothing of one that was found. So a held exposure is not enough for a telephoto's frames to agree,
+  and the tones must be fitted in the dark as elsewhere. Lamps' flicker was looked for and is not it: the shape does
+  not move from one frame to the next.
+- **The seams took the noise for detail.** Each cell prefers the frame with more fine detail (a shaken photo gives
+  way to a sharp one). In the dark what is fine is noise, and the cut ran along the frames' very ends, where it is
+  most: strips of coarse noise along every seam. Now the preference counts by the light ("Seams", step 3).
+
+Measured along the seams of the merged files by a script kept outside the repository: over each stretch of a seam, the
+step in brightness at the middle stretch, in stops, less the scene's own slope; inside, the same measured 12 cells
+into the frames, which is what the scene and the noise make of it.
+
+| Capture | Method 3 | Method 4 | Inside |
+|---|---|---|---|
+| 37 frames, telephoto | 0.221 | 0.044 | 0.034 to 0.045 |
+| 25 frames, telephoto | 0.187 | 0.055 | 0.046 |
+| 12 frames, main | 0.019 | 0.014 | 0.007 |
+| 21 frames (2026-12-23) | 0.018 | 0.015 | 0.010 |
+| 17 frames (2026-12-19) | 0.017 | 0.015 | 0.010 |
+| 10 frames (2026-12-18) | 0.029 | 0.025 | 0.015 |
+| 44 frames (2026-12-22) | 0.024 | 0.023 | 0.014 |
+
+By eye, opened five stops, the patches and the strips are gone from the telephoto's two. The three fits take two
+seconds of the 37 frames' merge on Linux (145 000 places where there were 10 000), and the memory at its most is the
+same. How the tones' settings were chosen, on the 37 frames: held as before (a tenth, a hundredth), 0.084; as they are
+now, 0.066, and a grid of 10 × 10 points 0.065 (all three with the seams as they were); places believed by half at
+0.0003 of white and not 0.0008, the same 0.066. The light at which detail is believed by half: 0.003 of white left
+0.057, 0.01 0.044, 0.03 0.046.
+
+Not run: any of it on a phone. What is left: a frame's darkest places are lifted a little by its noise (a developed
+value under black is kept as black), and more in a noisier frame.
+
 ## The same merge on the server
 
 The owner, 2026-12-22: "get the server and phone to agree completely in how they merge images … I would like to get
@@ -790,11 +846,11 @@ the phone and server renders to be the same, or have both versions coexist in pe
 (tonality-editor, `crates/merge/src/stitch`: `Align`, `Match`, `Adjust`, `Lens`, `Photometric`, `Seams`, `MaxFlow`,
 `Stitcher`, `Picture` and `Merge.panorama`), in the same order and at the same precision: `f32` where this has
 `Float`, sums added in the same sequence, the first of equals where this takes the first. `Merge.method`
-("Tonalité stitch 3") names it: it is the last of a merge's notes before the picture's size, so in the merged file's
+("Tonalité stitch 4") names it: it is the last of a merge's notes before the picture's size, so in the merged file's
 description, on both sides. A change to what the merge computes is a new number: 2, on 2026-12-24, is the gains
 levelled on their middle one, a colour a frame and the tones of red, green and blue each ("The merge", step 4); 3,
 the same day, the frames made to meet along the seams ("Seams", step 5), with a frame's warp a grid of 8 × 8 points
-or of 29 × 29. What
+or of 29 × 29; 4, the same day, the fits and the seams in the dark ("In a dark scene"). What
 a merge of another number decided is not drawn (`Merge.panorama(_:as:)` refuses it; the server decides for itself). The server's own solve (its `pano`) stays beside it for any camera's frames and says
 `method: Tonalité pano 1` in what it makes. Two things here hung on the order a set or a dictionary gives its members
 in, which changes from one run to the next, and were fixed for it: which of two frames that overlap the placed ones
@@ -1023,10 +1079,11 @@ Two options, on the sheet (the owner's request, 2026-12-13):
   the form a r² + b r⁴, light that changed between photos in one part of the view more than another) is taken out by
   each photo's own smooth correction, for red, green and blue each: three 6 × 6 grids of log gains over the photo,
   bilinear between, fitted by least squares on the same places as the colours ("The merge", step 4), each grid point
-  held to its neighbours and a little towards none, at most a stop either way (`Photometric.smoothed`, conjugate
-  gradients). A place more than 0.5 apart in log is taken for something that moved and left out. The test: three
+  held to its neighbours and a little towards none, by its own photo's light, at most two stops either way
+  (`Photometric.smoothed`, `Tones`: conjugate gradients, eight times over with the places far off the fit counting
+  less). Until 2026-12-24 a place more than 0.5 apart in log was taken for something that moved and left out. The test: three
   frames, the middle one 0.5 brighter in log on its right than its left: where they overlap they differ by 0.085 on
-  average with gains alone, 0.024 smoothed. A camera panorama is smoothed too; a shot of three cameras is not (its
+  average with gains alone, 0.019 smoothed. A camera panorama is smoothed too; a shot of three cameras is not (its
   lenses' differences are fitted as fall-off). One grid for the luminance until 2026-12-24.
 
 - **Cut around moving things** (on unless turned off): seams cut where the photos agree instead of blending every
@@ -1066,7 +1123,8 @@ capacities, checked against brute force on 300 random graphs).
    photos are in log luminance at both cells (at most 1: a moved branch is as bad as can be wherever it is) plus a
    floor of 0.02 (shorter seams). Each cell's own cost of either side: 0.05 × how near its photo's edge it is, and
    0.1 for each unit of log detail the photo lacks against the other (at most 2 units): a shaken or out-of-focus
-   photo gives way to a sharp one where the seam allows. Cells beside the laid photo alone, or this photo alone,
+   photo gives way to a sharp one where the seam allows. That counts by the light there, l² / (l² + 0.01²) of the
+   darker of the two photos (`Look.light`, method 4): in the dark what is fine is noise. Cells beside the laid photo alone, or this photo alone,
    pay the seam cost to leave them.
 4. **Softened**: each cell's share of each photo, the mean over the cells one around it of those given to that photo
    (where it sees), up to four photos a cell; the render (`Stitcher.render`) takes a place from the photos the seams

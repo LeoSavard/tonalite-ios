@@ -22,7 +22,11 @@ public enum Merge {
     ///
     /// 3 (2026-12-24): once the seams are cut, the frames are made to meet along them (`Meet`); a frame's warp is a
     /// grid as fine as whoever fitted it made it, 8 × 8 points or 29 × 29.
-    public static let method = "Tonalité stitch 3"
+    ///
+    /// 4 (2026-12-24): the fits read the dark places two frames share, each believed by its light, where they read
+    /// only what is over a hundredth of white; the tone smoothing gives way to what moved and is held less; the seams
+    /// take the noise of a dark place for detail no more (`Sight.weight`, `Tones`, `Seams.Look.light`).
+    public static let method = "Tonalité stitch 4"
 
     public struct Outcome: Sendable {
         public var url: URL
@@ -470,9 +474,9 @@ public enum Merge {
         progress("Matching exposures", 0)
         // `level`: frames that are one camera's, of one exposure or each brought to the first's (a panorama, photos
         // taken before): their gains are levelled on the middle one, and each has its colour found.
-        var photometric = Photometric.fit(frames, reference: report.root, level: level)
+        let sights = Photometric.sights(frames)
+        var photometric = Photometric.fit(frames, reference: report.root, level: level, sights: sights)
         if level || smoothTones {
-            let sights = Photometric.sights(frames)
             if level {
                 progress("Matching colours", 0)
                 photometric = photometric.coloured(frames, sights: sights)

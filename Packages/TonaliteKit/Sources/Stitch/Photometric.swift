@@ -145,8 +145,8 @@ public struct Photometric: Sendable {
         each((v0 + 1) * g + u0 + 1, fu * fv)
     }
 
-    /// The most the tone smoothing may change a point: a stop either way.
-    static let toneLimit: Float = Float(M_LN2)
+    /// The most the tone smoothing may change a point: two stops either way.
+    static let toneLimit: Float = Float(2 * M_LN2)
 
     /// The middle one of `values`: of an even number, the mean of the two in the middle.
     static func middle(_ values: [Double]) -> Double {
@@ -159,9 +159,10 @@ public struct Photometric: Sendable {
     /// of the frames' differences at `sights`, as one more gain a frame. Light that changed between frames changes
     /// their colour too (a screen that lit the room went dark, the sun went behind a cloud; photos taken before each
     /// have their own white balance): with a gain alone such a frame is a patch of another colour in the picture.
-    /// Least squares on the logs, twelve times over, each sample weighed by how near the fit before it is (Cauchy's
-    /// weight, from no colour at all): the fit settles on what most samples say, and a thing that moved or a place
-    /// seen past another pulls it little. Of the frames that share places, the middle one of each colour keeps none.
+    /// Least squares on the logs, twelve times over, each sample weighed by its light (`Sight.weight`) and by how near
+    /// the fit before it is (Cauchy's weight, from no colour at all): the fit settles on what most samples say, and a
+    /// thing that moved or a place seen past another pulls it little. Of the frames that share places, the middle one
+    /// of each colour keeps none.
     func coloured(_ frames: [Frame], sights: [Sight]) -> Photometric {
         var out = self
         out.colour = []
@@ -170,23 +171,12 @@ public struct Photometric: Sendable {
         for s in sights { shares[s.a] = true; shares[s.b] = true }
         var colour = [[Double]](repeating: [0, 0, 0], count: frames.count)
         for c in 0..<3 {
-            let rows = sights.map { s -> (coef: [(Int, Double)], value: Double) in
-                ([(s.a, 1), (s.b, -1)],
-                 s.apart(c) - plain(s.a, frames[s.a], x: s.pa.0, y: s.pa.1) + plain(s.b, frames[s.b], x: s.pb.0, y: s.pb.1))
+            let rows = sights.map { s in
+                Row(coef: [(s.a, 1), (s.b, -1)],
+                    value: s.apart(c) - plain(s.a, frames[s.a], x: s.pa.0, y: s.pa.1) + plain(s.b, frames[s.b], x: s.pb.0, y: s.pb.1),
+                    weight: s.weight(c))
             }
-            var x = [Double](repeating: 0, count: frames.count)
-            for _ in 0..<12 {
-                let errors = rows.map { r in r.value - r.coef.reduce(0) { $0 + $1.1 * x[$1.0] } }
-                // How far off a sample still counts for half: the middle error's size, as a deviation, between 0.04
-                // and 0.15.
-                let scale = min(0.15, max(0.04, 1.4826 * Self.middle(errors.map { abs($0) })))
-                let weighed = zip(rows, errors).map { r, e -> (coef: [(Int, Double)], value: Double) in
-                    let w = (1 / (1 + (e / scale) * (e / scale))).squareRoot()
-                    return (r.coef.map { ($0.0, $0.1 * w) }, r.value * w)
-                }
-                guard let next = Self.solve(weighed, unknowns: frames.count) else { return out }
-                x = next
-            }
+            guard let x = Self.settle(rows, unknowns: frames.count)?.solution else { return out }
             let middle = Self.middle(frames.indices.filter { shares[$0] }.map { x[$0] })
             for i in frames.indices where shares[i] { colour[i][c] = x[i] - middle }
         }
@@ -194,74 +184,65 @@ public struct Photometric: Sendable {
         return out
     }
 
+    /// One sample of a fit: `coef`'s unknowns make `value`, believed by `weight`.
+    struct Row {
+        var coef: [(Int, Double)]
+        var value: Double
+        var weight: Double
+    }
+
+    /// How far off a sample still counts for half (Cauchy's weight): the middle error's size, as a deviation,
+    /// between 0.04 and 0.15.
+    static func scale(_ errors: [Double]) -> Double { min(0.15, max(0.04, 1.4826 * middle(errors.map { abs($0) }))) }
+
+    /// Least squares twelve times over, each row weighed by its own weight and by how near the fit before it is:
+    /// what most rows say. Its residual is of the rows as weighed at the end.
+    static func settle(_ rows: [Row], unknowns: Int) -> (solution: [Double], residual: Double)? {
+        var x = [Double](repeating: 0, count: unknowns)
+        var residual = 0.0
+        for _ in 0..<12 {
+            let errors = rows.map { r in r.value - r.coef.reduce(0) { $0 + $1.1 * x[$1.0] } }
+            let scale = scale(errors)
+            let weighed = zip(rows, errors).map { r, e -> (coef: [(Int, Double)], value: Double) in
+                let w = (r.weight / (1 + (e / scale) * (e / scale))).squareRoot()
+                return (r.coef.map { ($0.0, $0.1 * w) }, r.value * w)
+            }
+            guard let next = solve(weighed, unknowns: unknowns) else { return nil }
+            x = next
+            var sum = 0.0, all = 0.0
+            for (r, e) in zip(rows, errors) {
+                let w = r.weight / (1 + (e / scale) * (e / scale))
+                let left = r.value - r.coef.reduce(0) { $0 + $1.1 * x[$1.0] }
+                sum += w * left * left; all += w
+            }
+            residual = all > 0 ? (sum / all).squareRoot() : 0
+        }
+        return (x, residual)
+    }
+
     /// A tone smoothing pass over this fit: what the gains, the fall-off and the colours leave of the frames'
     /// differences where they overlap (a phone's own tone curve, a lens's fall-off not of the form a r² + b r⁴, light
     /// that changed between photos, in one part of a frame more than another), taken out gently by each frame's own
-    /// smooth correction for each of red, green and blue (`tone`). Least squares on the logs, as the fit, each grid
-    /// point held to its neighbours and towards none, by conjugate gradients (the unknowns are many).
+    /// smooth correction for each of red, green and blue (`tone`). The phone's own raw frames need it as much: the
+    /// lens's fall-off is corrected in them before the app has them, and by less in a dark direction than in a bright
+    /// one, whatever is held (measured on the owner's captures of 2026-12-24: one shape, up to a stop darker towards
+    /// the frame's ends, whose strength follows what the camera metered). Least squares on the logs, each sample
+    /// weighed as the colours', each grid point held to its neighbours and towards none, by conjugate gradients (the
+    /// unknowns are many).
     public func smoothed(_ frames: [Frame]) -> Photometric { smoothed(frames, sights: Self.sights(frames)) }
 
     func smoothed(_ frames: [Frame], sights: [Sight]) -> Photometric {
-        let g = Self.toneGrid, nodes = Self.nodes
-        let n = frames.count * nodes
+        guard sights.count >= 2 * Self.nodes else { return self }
         var grids = [[Float]](repeating: [], count: frames.count)
+        let system = Tones(frames, sights: sights)
         for c in 0..<3 {
-            // Samples: each a pair of points, one in each frame, where both see the same place.
-            var rows: [(coef: [(Int, Float)], value: Float)] = []
-            for s in sights {
-                let d = s.apart(c) - plain(s.a, frames[s.a], x: s.pa.0, y: s.pa.1) + plain(s.b, frames[s.b], x: s.pb.0, y: s.pb.1)
+            let values = sights.map { s in
+                s.apart(c) - plain(s.a, frames[s.a], x: s.pa.0, y: s.pa.1) + plain(s.b, frames[s.b], x: s.pb.0, y: s.pb.1)
                     - (colour.isEmpty ? 0 : colour[s.a][c] - colour[s.b][c])
-                // A difference this large is something that moved, not a tone.
-                guard abs(d) < 0.5 else { continue }
-                var coef: [(Int, Float)] = []
-                Self.toneNodes(frames[s.a], s.pa.0, s.pa.1) { k, w in coef.append((s.a * nodes + k, w)) }
-                Self.toneNodes(frames[s.b], s.pb.0, s.pb.1) { k, w in coef.append((s.b * nodes + k, -w)) }
-                rows.append((coef, Float(d)))
             }
-            guard rows.count >= 2 * nodes else { return self }
-            // Each grid point held to its neighbours (smoothness) as strongly as a tenth of the samples a point has,
-            // and towards none by a hundredth.
-            let perNode = Float(rows.count * 8) / Float(n)
-            let smooth = max(1, perNode * 0.1), ridge = max(0.1, perNode * 0.01)
-            func normal(_ x: [Float]) -> [Float] {
-                var out = [Float](repeating: 0, count: n)
-                for r in rows {
-                    var ax: Float = 0
-                    for (k, c) in r.coef { ax += c * x[k] }
-                    for (k, c) in r.coef { out[k] += c * ax }
-                }
-                for f in frames.indices {
-                    for v in 0..<g {
-                        for u in 0..<g {
-                            let k = f * nodes + v * g + u
-                            out[k] += ridge * x[k]
-                            if u + 1 < g { let d = smooth * (x[k] - x[k + 1]); out[k] += d; out[k + 1] -= d }
-                            if v + 1 < g { let d = smooth * (x[k] - x[k + g]); out[k] += d; out[k + g] -= d }
-                        }
-                    }
-                }
-                return out
-            }
-            var rhs = [Float](repeating: 0, count: n)
-            for r in rows { for (k, c) in r.coef { rhs[k] += c * r.value } }
-            // Conjugate gradients from none.
-            var x = [Float](repeating: 0, count: n)
-            var r = rhs, p = rhs
-            var rr = r.reduce(0) { $0 + $1 * $1 }
-            let stop = rr * 1e-8
-            for _ in 0..<300 where rr > stop {
-                let ap = normal(p)
-                let pap = zip(p, ap).reduce(0) { $0 + $1.0 * $1.1 }
-                guard pap > 0 else { break }
-                let alpha = rr / pap
-                for k in 0..<n { x[k] += alpha * p[k]; r[k] -= alpha * ap[k] }
-                let next = r.reduce(0) { $0 + $1 * $1 }
-                let beta = next / rr
-                for k in 0..<n { p[k] = r[k] + beta * p[k] }
-                rr = next
-            }
+            let x = system.settle(values, weights: sights.map { $0.weight(c) })
             for f in frames.indices {
-                grids[f] += (0..<nodes).map { min(max(x[f * nodes + $0], -Self.toneLimit), Self.toneLimit) }
+                grids[f] += (0..<Self.nodes).map { min(max(Float(x[f * Self.nodes + $0]), -Self.toneLimit), Self.toneLimit) }
             }
         }
         var out = self
@@ -292,12 +273,16 @@ public struct Photometric: Sendable {
     /// lens's fall-off at once: only how the lenses differ can be found. There the reference's lens keeps none, and
     /// the others are fitted to agree with it.
     public static func fit(_ frames: [Frame], reference: Int, fitFalloff: Bool = true, level: Bool = false) -> Photometric {
-        let fitted = fit(frames, reference: reference, falloffOf: fitFalloff ? lensesToFit(frames, reference: reference) : [], level: level)
+        fit(frames, reference: reference, fitFalloff: fitFalloff, level: level, sights: sights(frames))
+    }
+
+    static func fit(_ frames: [Frame], reference: Int, fitFalloff: Bool = true, level: Bool = false, sights: [Sight]) -> Photometric {
+        let fitted = fit(frames, reference: reference, falloffOf: fitFalloff ? lensesToFit(frames, reference: reference) : [], level: level, sights: sights)
         guard !fitted.falloff.isEmpty else { return fitted }
         // Each lens's fall-off, at the farthest it was measured, believable; else gains alone.
         for (lens, (a, b)) in fitted.falloff {
             let r2 = fitted.reach[lens] ?? 1
-            if !believable.contains(a * r2 + b * r2 * r2) { return fit(frames, reference: reference, falloffOf: [], level: level) }
+            if !believable.contains(a * r2 + b * r2 * r2) { return fit(frames, reference: reference, falloffOf: [], level: level, sights: sights) }
         }
         return fitted
     }
@@ -310,76 +295,40 @@ public struct Photometric: Sendable {
         return lenses.filter { $0 != frames[reference].lens }
     }
 
-    static func fit(_ frames: [Frame], reference: Int, falloffOf lenses: [String], level: Bool = false) -> Photometric {
-        let fitFalloff = !lenses.isEmpty
-        // Unknowns: a gain for each frame but the reference, then a and b for each lens.
-        func gainIndex(_ i: Int) -> Int? { i == reference ? nil : (i < reference ? i : i - 1) }
-        let nGains = frames.count - 1
-        let nUnknowns = nGains + (fitFalloff ? 2 * lenses.count : 0)
-        guard nUnknowns > 0 else { return none(frames.count) }
-        var rows: [(coef: [(Int, Double)], value: Double)] = []
+    static func fit(_ frames: [Frame], reference: Int, falloffOf lenses: [String], level: Bool = false, sights: [Sight]) -> Photometric {
+        // Unknowns: a gain for each frame, then a and b for each lens.
+        let nGains = frames.count
+        let nUnknowns = nGains + 2 * lenses.count
+        guard nGains >= 2, sights.count >= 20 * nUnknowns else { return none(frames.count) }
         var reachOf: [String: Double] = [:]
         // The frames that share a place with another.
         var shares = [Bool](repeating: false, count: frames.count)
-        for i in frames.indices {
-            for j in frames.indices where j > i {
-                let a = frames[i], b = frames[j]
-                let la = a.levels[min(1, a.levels.count - 1)], lb = b.levels[min(1, b.levels.count - 1)]
-                let step = max(1, Int((Double(la.width * la.height) / 1500).squareRoot()))
-                for y in stride(from: step / 2, to: la.height, by: step) {
-                    for x in stride(from: step / 2, to: la.width, by: step) {
-                        let px = (Double(x) + 0.5) * la.scale - 0.5, py = (Double(y) + 0.5) * la.scale - 0.5
-                        guard let q = b.project(a.direction(px, py)),
-                              let vb = lb.sample((q.0 + 0.5) / lb.scale - 0.5, (q.1 + 0.5) / lb.scale - 0.5) else { continue }
-                        let va = la.values[y * la.width + x]
-                        // Neither dark nor near white, where a log means something.
-                        guard va > 0.01, vb > 0.01, va < 0.8, vb < 0.8 else { continue }
-                        let ra = radius2(a, px, py), rb = radius2(b, q.0, q.1)
-                        var coef: [(Int, Double)] = []
-                        if let gi = gainIndex(i) { coef.append((gi, 1)) }
-                        if let gj = gainIndex(j) { coef.append((gj, -1)) }
-                        if let li = lenses.firstIndex(of: a.lens) {
-                            coef.append((nGains + 2 * li, ra)); coef.append((nGains + 2 * li + 1, ra * ra))
-                            reachOf[a.lens] = max(reachOf[a.lens] ?? 0, ra)
-                        }
-                        if let lj = lenses.firstIndex(of: b.lens) {
-                            coef.append((nGains + 2 * lj, -rb)); coef.append((nGains + 2 * lj + 1, -rb * rb))
-                            reachOf[b.lens] = max(reachOf[b.lens] ?? 0, rb)
-                        }
-                        rows.append((coef, Steady.log(Double(va)) - Steady.log(Double(vb))))
-                        shares[i] = true; shares[j] = true
-                    }
-                }
+        var rows: [Row] = []
+        rows.reserveCapacity(sights.count + frames.count)
+        for s in sights {
+            let a = frames[s.a], b = frames[s.b]
+            let ra = radius2(a, s.pa.0, s.pa.1), rb = radius2(b, s.pb.0, s.pb.1)
+            var coef: [(Int, Double)] = [(s.a, 1), (s.b, -1)]
+            if let li = lenses.firstIndex(of: a.lens) {
+                coef.append((nGains + 2 * li, ra)); coef.append((nGains + 2 * li + 1, ra * ra))
+                reachOf[a.lens] = max(reachOf[a.lens] ?? 0, ra)
             }
-        }
-        guard rows.count >= 20 * nUnknowns else { return none(frames.count) }
-        // Least squares twice, the second without the samples far off the first (a moving thing, a misplaced edge).
-        var keep = rows
-        var solution = [Double](repeating: 0, count: nUnknowns)
-        var residual = 0.0
-        for pass in 0..<2 {
-            guard let x = solve(keep, unknowns: nUnknowns) else { return none(frames.count) }
-            solution = x
-            let errors = keep.map { r in r.value - r.coef.reduce(0) { $0 + $1.1 * x[$1.0] } }
-            residual = (errors.reduce(0) { $0 + $1 * $1 } / Double(max(errors.count, 1))).squareRoot()
-            if pass == 0 {
-                let limit = max(3 * residual, 0.02)
-                keep = zip(keep, errors).filter { abs($0.1) < limit }.map(\.0)
+            if let lj = lenses.firstIndex(of: b.lens) {
+                coef.append((nGains + 2 * lj, -rb)); coef.append((nGains + 2 * lj + 1, -rb * rb))
+                reachOf[b.lens] = max(reachOf[b.lens] ?? 0, rb)
             }
+            rows.append(Row(coef: coef, value: s.apart(3), weight: s.weight(3)))
+            shares[s.a] = true; shares[s.b] = true
         }
-        var gains = [Double](repeating: 0, count: frames.count)
-        for i in frames.indices { if let g = gainIndex(i) { gains[i] = solution[g] } }
-        if level {
-            let middle = Self.middle(frames.indices.filter { shares[$0] }.map { gains[$0] })
-            for i in frames.indices where shares[i] { gains[i] -= middle }
-        }
+        guard let (solution, residual) = settle(rows, unknowns: nUnknowns) else { return none(frames.count) }
+        // The others' against the reference's; or against the middle one of those that share places.
+        let zero = level ? middle(frames.indices.filter { shares[$0] }.map { solution[$0] }) : solution[reference]
+        let gains = frames.indices.map { shares[$0] ? solution[$0] - zero : 0 }
         var falloff: [String: (Double, Double)] = [:]
-        if fitFalloff {
-            for (k, lens) in lenses.enumerated() { falloff[lens] = (solution[nGains + 2 * k], solution[nGains + 2 * k + 1]) }
-        }
+        for (k, lens) in lenses.enumerated() { falloff[lens] = (solution[nGains + 2 * k], solution[nGains + 2 * k + 1]) }
         var out = Photometric(gains: gains, falloff: falloff)
         out.reach = reachOf.filter { falloff[$0.key] != nil }
-        out.samples = keep.count
+        out.samples = sights.count
         out.residual = residual
         return out
     }
