@@ -183,6 +183,8 @@ public final class CameraControl {
     private var exposureHeld = false
     private var focusHeld = false
     private var takeWhiteBalance = false
+    /// The last white balance the camera gave (`whiteNow`); daylight before any.
+    private var lastWhite: (kelvin: Float, tint: Float) = (5500, 0)
     // On `queue`.
     private var meter: DispatchSourceTimer?
     private var drifts = 0
@@ -390,9 +392,23 @@ public final class CameraControl {
         return g
     }
 
+    /// The camera's white balance now, or the last it had: its gains are 0 while it is interrupted (a screenshot's
+    /// preview, a call) and until it has found a white, and AVFoundation raises an exception, which ends the app, for
+    /// gains outside 1 to the most (the owner's phone, 2026-12-24: a screenshot of the video camera).
+    private func whiteNow() -> AVCaptureDevice.WhiteBalanceTemperatureAndTintValues {
+        let g = cam.deviceWhiteBalanceGains, top = cam.maxWhiteBalanceGain
+        guard [g.redGain, g.greenGain, g.blueGain].allSatisfy({ $0 >= 1 && $0 <= top }) else {
+            let last = lock.withLock { lastWhite }
+            return .init(temperature: last.kelvin, tint: last.tint)
+        }
+        let t = cam.temperatureAndTintValues(for: g)
+        lock.withLock { lastWhite = (t.temperature, t.tint) }
+        return t
+    }
+
     /// The camera's white balance now, as a colour temperature (to 50 K) and a tint: what holding it by hand starts from.
     public func whiteBalanceNow() -> (kelvin: Int, tint: Int) {
-        let t = cam.temperatureAndTintValues(for: cam.deviceWhiteBalanceGains)
+        let t = whiteNow()
         let k = Int((t.temperature / 50).rounded()) * 50
         return (min(max(k, 2000), 10000), Int(t.tint.rounded()))
     }
@@ -429,7 +445,7 @@ public final class CameraControl {
     public func reading() -> Reading {
         var r = Reading()
         (r.iso, r.exposureSeconds, r.offset, r.bias) = (cam.iso, CMTimeGetSeconds(cam.exposureDuration), cam.exposureTargetOffset, cam.exposureTargetBias)
-        let t = cam.temperatureAndTintValues(for: cam.deviceWhiteBalanceGains)
+        let t = whiteNow()
         (r.kelvin, r.tint, r.lensPosition) = (t.temperature, t.tint, cam.lensPosition)
         let c = current
         lock.withLock {
