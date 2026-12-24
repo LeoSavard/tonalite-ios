@@ -153,6 +153,25 @@ ramp, mosaicked as the phone's sensor is, the ultra wide's twice as wide and the
 slope), so that dev/crawl takes a shot and opens it in the editor. Its bracket and its burst are the chart's too
 (`TestChart.series`, below).
 
+## The picture in colour
+
+`Capture/StillMonitor.swift` (the owner, 2026-12-24: "I would like the photo camera to show the colours too rather than
+the flat image"). In 'btp2' the camera's own preview is flat and grey; each frame is drawn as the video camera's screen
+draws it (`SensorMonitor`, in the look last chosen there) on a layer over that preview, which stays under it, shows until
+the first of ours has been on the screen, and says where a point of the frame is. What the phone taught, the same day:
+
+- The layer is made on the main thread. Made on another it was drawn thirty times in two seconds and shown never: black
+  over a working camera.
+- The telephoto's and the ultra wide's frames start with red, the main camera's with blue (`Btp2Frame.readAsBGGR`).
+- `-photo.colour NO` leaves the camera's own preview alone.
+
+## The library
+
+`App/Tonalite/ShotLibrary.swift`, on the Photos page under Recent: everything in the Shots folder, newest first, each with
+what it is and whether it waits to be merged. A bracket or a burst merges by itself behind the camera (`MergeQueue.swift`),
+one at a time; while the camera takes something the merge stops at its next step (`MergeGate`), and goes on a second after.
+A panorama is sent from its tile (`PanoramaSender.swift`); one the server has made a picture of has a mark until it is opened.
+
 ## Exposure by hand
 
 `App/Tonalite/PhotoExposure.swift`, `StillCamera.expose` and `handExposure`. Two chips, Shutter and ISO, each opening
@@ -195,8 +214,8 @@ The exposure row has a third chip, at its far end, which says what the shutter t
 its two values is lit. It opens them as Shutter and ISO open theirs: **HDR** and **Burst**, with a line saying what
 each is. The lit one tapped again is a single photo as before. Lit, the chip reads HDR or Burst.
 
-- A series is the main camera's alone: while one is lit, Three cameras and Depth are away, as they are with a
-  panorama, and come back as they were. The camera is opened again for it, the main one by itself and without
+- A series is the main camera's alone: while one is lit, Three cameras and Depth are there, unlit, and either one
+  tapped is a single photo again with it (they were away until 2026-12-24, and the owner could not find them). The camera is opened again for it, the main one by itself and without
   depth, so that its frames are the full size and rate whichever way this phone gives depth; lighting HDR or Burst
   with Depth lit (as it is at first) therefore costs the picture a moment, and so does putting it out.
 - Not with a panorama: the chip is away then, and back as it was after.
