@@ -1087,15 +1087,23 @@ struct PhotoModeView: View {
             + (plan.notes.isEmpty ? "" : "; " + plan.notes.joined(separator: "; "))
     }
 
-    /// Over the shutter: what the panorama asks for, and the survey before its first photo.
+    /// Over the shutter: what the panorama asks for, under the frames taken once there are some ("a small dark squircle
+    /// just above the camera button with the scaled-down set of images", the owner, 2026-12-24), and the survey before
+    /// its first photo.
     private var panoramaRow: some View {
-        HStack(spacing: 8) {
-            Text(panoramaStatus)
-                .font(.subheadline.weight(.medium).monospacedDigit())
-                .padding(.horizontal, 14).padding(.vertical, 8)
-                .background(Color.ground.opacity(0.7), in: Capsule())
-                .accessibilityLabel(panoramaSpoken)
-                .accessibilityIdentifier("panorama.status")
+        let taken = !model.panorama.frames.isEmpty
+        return HStack(spacing: 8) {
+            VStack(spacing: 5) {
+                if taken { PanoramaMap(model: model.panorama) }
+                Text(panoramaStatus)
+                    .font((taken ? Font.caption : .subheadline).weight(.medium).monospacedDigit())
+                    .accessibilityLabel(panoramaSpoken)
+                    .accessibilityIdentifier("panorama.status")
+            }
+            .padding(.horizontal, taken ? PanoramaMap.margin : 14).padding(.vertical, PanoramaMap.margin)
+            .frame(minWidth: taken ? 72 : nil)
+            .background(Color.ground.opacity(0.7), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
             if model.panorama.frames.isEmpty, model.panorama.plan == nil || model.panorama.surveying {
                 Button(model.panorama.surveying ? "End survey" : "Survey") { model.panoramaSurvey(vary: varies) }
                     .buttonStyle(ControlButtonStyle(tone: .overPhoto, pressed: model.panorama.surveying, chip: true))

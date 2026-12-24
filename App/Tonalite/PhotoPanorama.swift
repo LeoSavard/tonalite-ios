@@ -768,6 +768,65 @@ struct PanoramaPoints: View {
     }
 }
 
+/// The frames taken, small and whole, each where it was taken (Still's PanoramaOverview), not merged; over them the
+/// outline of what the camera sees now, held at the side when it looks past them. The pictures are drawn again when
+/// one more is taken; the outline alone follows the phone.
+struct PanoramaMap: View {
+    let model: PanoramaModel
+
+    /// As large as it gets: a panorama all the way round is this wide, one or two frames this high.
+    private static let within = (width: 240.0, height: 72.0)
+    /// The outline may be drawn this far past the frames: the panel's own edge.
+    static let margin: CGFloat = 8
+    /// A picture's own size: any will do, its place's transform takes it there.
+    private static let picture = CGRect(x: 0, y: 0, width: 100, height: 75)
+
+    private static func transform(_ p: PanoramaOverview.Place) -> CGAffineTransform {
+        let (w, h) = (Double(picture.width), Double(picture.height))
+        return CGAffineTransform(a: p.along.x / w, b: p.along.y / w, c: p.down.x / h, d: p.down.y / h, tx: p.corner.x, ty: p.corner.y)
+    }
+
+    var body: some View {
+        let frames = model.frames
+        let map = PanoramaOverview(frames: frames.map(\.rotation), camera: model.intrinsics,
+                                   width: model.size.width, height: model.size.height, within: Self.within)
+        ZStack {
+            Canvas { context, _ in
+                for (frame, place) in zip(frames, map.places) {
+                    let there = Self.transform(place)
+                    var turned = context
+                    turned.concatenate(there)
+                    if let image = frame.image {
+                        turned.draw(Image(uiImage: image).interpolation(.medium), in: Self.picture)
+                    } else {
+                        turned.fill(Path(Self.picture), with: .color(Color.raised))
+                    }
+                    context.stroke(Path(Self.picture).applying(there), with: .color(.black.opacity(0.6)), lineWidth: 0.5)
+                }
+            }
+            TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !model.moving)) { _ in
+                let now = model.shown()
+                Canvas { context, _ in
+                    guard let now else { return }
+                    var place = map.place(now)
+                    place.middle = (min(max(place.middle.x, 0), map.width), min(max(place.middle.y, 0), map.height))
+                    let outline = Path(Self.picture)
+                        .applying(Self.transform(place).concatenating(CGAffineTransform(translationX: Self.margin, y: Self.margin)))
+                    context.stroke(outline, with: .color(.black.opacity(0.5)), lineWidth: 3)
+                    context.stroke(outline, with: .color(Color.pick), lineWidth: 1.5)
+                }
+            }
+            .padding(-Self.margin)
+        }
+        .frame(width: map.width, height: map.height)
+        .allowsHitTesting(false)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Where the frames were taken")
+        .accessibilityValue("\(frames.count) frame\(frames.count == 1 ? "" : "s")")
+        .accessibilityIdentifier("panorama.map")
+    }
+}
+
 /// The frames taken, floating in the camera's picture where they were taken: each a flat picture seen from where the
 /// camera looks now, which the graphics processor turns (a layer's own transform), in tiles where the lens is wide
 /// (`PanoramaGuide.floating`). All of them together at three tenths of their strength, so that where they lie over one

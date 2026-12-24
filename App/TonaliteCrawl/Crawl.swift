@@ -562,6 +562,9 @@ final class Crawler {
                     return problem("Camera, panorama", "shutter", "frame \(n) did not come (\(status.label))")
                 }
             }
+            if !app.descendants(matching: .any)["panorama.map"].exists {
+                problem("Camera, panorama, three frames", "content", "the overview of the frames taken is missing")
+            }
             look("Camera, panorama, three frames")
             guard tap("panorama.done", at: "Camera, panorama"), tap("photo.merge", at: "Camera, panorama") else { return }
             // The merge on its own screen, the camera off (WorkingScreen.swift), then Open the merged photo there.
