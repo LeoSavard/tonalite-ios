@@ -835,6 +835,9 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
         events.write("control", ["waveform": mode.rawValue])
     }
 
+    /// The sound in headphones and the microphone recorded (SoundMonitor.swift): the camera screen's, set before `open`.
+    public var soundMonitor: SoundMonitor?
+
     /// The microphone's level now, a pair a channel: its mean and its peak held, in dB under full scale.
     public func audioLevels() -> [(average: Float, peak: Float)] {
         audio.connection(with: .audio)?.audioChannels.map { ($0.averagePowerLevel, $0.peakHoldLevel) } ?? []
@@ -1009,6 +1012,7 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
 
     public func captureOutput(_ output: AVCaptureOutput, didOutput sb: CMSampleBuffer, from connection: AVCaptureConnection) {
         if output === audio {
+            soundMonitor?.hear(sb)
             guard lock.withLock({ recording && !finished }) else { return }
             writes.async { [self] in
                 if halfWriter?.appendAudio(sb) == true { lock.withLock { halfAudio += 1 } }

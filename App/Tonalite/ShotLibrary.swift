@@ -42,6 +42,24 @@ final class ShotLibrary {
         read = true
     }
 
+    /// Deletes what was taken, its frames and its merges: for good, the app has no bin. What the server has stays there,
+    /// and a photo opened from it keeps its own copy and edit.
+    func delete(_ item: Item) async {
+        let folder = item.folder
+        // Only a folder of the library itself.
+        guard Storage.shared.folders("Shots").contains(where: { $0.standardizedFileURL == folder.deletingLastPathComponent().standardizedFileURL }) else { return }
+        do {
+            try await Task.detached(priority: .userInitiated) { try FileManager.default.removeItem(at: folder) }.value
+            problem = nil
+        } catch {
+            problem = "\(item.title) could not be deleted: \(error.localizedDescription)"
+        }
+        await refresh()
+    }
+
+    /// Why the last deletion failed.
+    private(set) var problem: String?
+
     nonisolated private static func list(_ roots: [URL]) -> [Item] {
         roots.flatMap { (try? FileManager.default.contentsOfDirectory(at: $0, includingPropertiesForKeys: [.creationDateKey])) ?? [] }
             .compactMap(item)
@@ -111,6 +129,7 @@ struct ShotLibraryGrid: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Library").font(.subheadline.weight(.medium)).foregroundStyle(Color.fg2)
                 .accessibilityAddTraits(.isHeader)
+            if let problem = library.problem { Text(problem).font(.footnote).foregroundStyle(Color.warning) }
             if library.read, library.items.isEmpty {
                 Text("What you take with Tonalité’s camera shows here.").font(.footnote).foregroundStyle(Color.fg2)
             }
@@ -119,7 +138,8 @@ struct ShotLibraryGrid: View {
                     ShotTile(item: item, waiting: queue.has(item.folder), share: queue.share(item.folder),
                              failed: queue.failures[item.folder.lastPathComponent], open: { open(item.picture) },
                              openMade: open,
-                             merge: { queue.add(item.folder, kind: item.kind, projection: $0, again: item.merged) }, openServer: openServer)
+                             merge: { queue.add(item.folder, kind: item.kind, projection: $0, again: item.merged) }, openServer: openServer,
+                             delete: { Task { await library.delete(item) } })
                 }
             }
         }
@@ -139,6 +159,8 @@ private struct ShotTile: View {
     /// Merges it, a panorama as a projection where one is asked for; one merged already, again.
     let merge: (Projection?) -> Void
     let openServer: (String, String) -> Void
+    let delete: () -> Void
+    @State private var deleting = false
     @State private var image: UIImage?
     @State private var sender = PanoramaSender.shared
     @State private var bytes: Int64 = 0
@@ -173,11 +195,29 @@ private struct ShotTile: View {
                     }
                     .multilineTextAlignment(.leading)
                     .padding(8)
+                    .padding(.trailing, 32)
                 }
             }
             .buttonStyle(.plain)
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("library.shot")
+            .overlay(alignment: .bottomTrailing) {
+                // Not while it is being merged or sent.
+                if !waiting, sender.going[package] == nil {
+                    Button { deleting = true } label: {
+                        Image(systemName: "trash").font(.subheadline).foregroundStyle(Color.fg2)
+                            .frame(width: 44, height: 44).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Delete this \(item.title.lowercased())")
+                    .accessibilityIdentifier("library.delete")
+                }
+            }
+            .confirmationDialog("Delete this \(item.title.lowercased())?", isPresented: $deleting, titleVisibility: .visible) {
+                Button("Delete", role: .destructive, action: delete)
+            } message: {
+                Text("Its files leave this iPhone for good, its merges too." + (sender.there[package] == nil ? "" : " Your server keeps its copy."))
+            }
             if item.mergeable {
                 HStack(spacing: 8) {
                     if waiting {

@@ -32,8 +32,28 @@ final class LibraryCrawl: XCTestCase {
         XCTAssertTrue(shots.firstMatch.waitForExistence(timeout: 15), "the library lists nothing")
         keep(app, "the library")
         XCTAssertTrue(shots.firstMatch.label.contains("Burst"), "the newest is “\(shots.firstMatch.label)”")
-        shots.firstMatch.tap()
+        // Deleted once it is merged, after the question; the others stay.
+        let bin = app.buttons["library.delete"].firstMatch
+        XCTAssertTrue(bin.waitForExistence(timeout: 60), "no Delete")
+        let before = shots.firstMatch.label
+        try openAndBack(app, shots.firstMatch)
+        XCTAssertTrue(bin.waitForExistence(timeout: 60), "no Delete after the editor")
+        bin.tap()
+        let sure = app.buttons["Delete"].firstMatch
+        XCTAssertTrue(sure.waitForExistence(timeout: 5), "deleted without a question")
+        keep(app, "the question before a deletion")
+        sure.tap()
+        let gone = Date().addingTimeInterval(15)
+        while Date() < gone, shots.firstMatch.exists, shots.firstMatch.label == before { RunLoop.current.run(until: Date().addingTimeInterval(0.3)) }
+        XCTAssertFalse(shots.firstMatch.exists && shots.firstMatch.label == before, "still there: “\(before)”")
+    }
+
+    @MainActor
+    private func openAndBack(_ app: XCUIApplication, _ shot: XCUIElement) throws {
+        shot.tap()
         XCTAssertTrue(app.buttons["Back to Tonalité"].waitForExistence(timeout: 30), "it did not open in the editor")
+        app.buttons["Back to Tonalité"].tap()
+        XCTAssertTrue(app.buttons.matching(identifier: "library.shot").firstMatch.waitForExistence(timeout: 20), "not back on the library")
     }
 
     /// A panorama of the stand-in camera merged as a sphere from the camera's menu, then again as a cylinder from the

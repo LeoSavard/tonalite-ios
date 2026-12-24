@@ -189,6 +189,16 @@ public final class CameraModel: ObservableObject {
     /// What the preview's view shows.
     public var shownLayer: CALayer { cameraLayer ?? screen.image }
     private var record: Recorder?
+    /// Hearing the sound in headphones, and the microphone (SoundMonitor.swift).
+    private var sound: SoundMonitor?
+    private var routeWatch: NSObjectProtocol?
+    @Published public var listening = UserDefaults.standard.bool(forKey: SoundMonitor.listenKey)
+    /// The headphones it is heard in; nil while there are none.
+    @Published public var headphones: String?
+    @Published public var microphones: [Microphone] = []
+    @Published public var microphone: Microphone?
+    /// The one chosen, kept; nil, iOS's choice.
+    @Published public var chosenMicrophone = UserDefaults.standard.string(forKey: SoundMonitor.microphoneKey)
     private let work = DispatchQueue(label: "camera.work")
     private var lab: CameraHost?
     private var dir: URL?
@@ -214,6 +224,8 @@ public final class CameraModel: ObservableObject {
                 let r = Recorder(dir: d, settings: settings, cameraScreen: true, say: lab.say)
                 r.onPreview = { [weak self] slot in self?.screen.frameReady(slot) }
                 r.screenStats = { [weak self] in self?.screen.stats() ?? [:] }
+                let heard = SoundMonitor(say: lab.say)
+                r.soundMonitor = heard
                 try r.open()
                 let range = r.biasRange
                 DispatchQueue.main.async { [self] in
@@ -242,6 +254,7 @@ public final class CameraModel: ObservableObject {
                         screen.attach(r.preview, fps: settings.fps)
                     }
                     monitoring = r.monitor != nil
+                    if settings.movie.audio != .none { startSound(heard) }
                     state = .standby
                     timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.refresh() }
                     meterTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 15, repeats: true) { [weak self] _ in
@@ -254,6 +267,42 @@ public final class CameraModel: ObservableObject {
                 DispatchQueue.main.async { self.state = .failed("\(error)") }
             }
         }
+    }
+
+    // MARK: Sound
+
+    private func startSound(_ heard: SoundMonitor) {
+        sound = heard
+        routeWatch = NotificationCenter.default.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.routeChanged()
+        }
+        if let chosenMicrophone { heard.choose(chosenMicrophone) }
+        if listening { heard.listen(true) }
+        routeChanged()
+        lab?.say("sound: " + SoundMonitor.route())
+    }
+
+    private func routeChanged() {
+        (microphones, microphone, headphones) = (SoundMonitor.microphones, SoundMonitor.current, SoundMonitor.headphones)
+        sound?.routeChanged()
+    }
+
+    /// Hears the sound recorded, in headphones, or not.
+    public func toggleListening() {
+        listening.toggle()
+        UserDefaults.standard.set(listening, forKey: SoundMonitor.listenKey)
+        sound?.listen(listening)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.routeChanged() }
+    }
+
+    /// Records this microphone; the chosen one again, iOS's choice. Between takes.
+    public func chooseMicrophone(_ m: Microphone) {
+        guard state == .standby, let sound else { return }
+        let id = chosenMicrophone == m.id ? nil : m.id
+        guard sound.choose(id) else { return }
+        chosenMicrophone = id
+        UserDefaults.standard.set(id, forKey: SoundMonitor.microphoneKey)
+        routeChanged()
     }
 
     private func refresh() {
@@ -294,14 +343,18 @@ public final class CameraModel: ObservableObject {
         timer?.invalidate()
         meterTimer?.invalidate()
         screen.detach()
-        let (record, dir, lab, mark) = (record, dir, lab, logMark)
+        let (record, dir, lab, mark, heard) = (record, dir, lab, logMark, sound)
         self.record = nil
+        sound = nil
+        if let routeWatch { NotificationCenter.default.removeObserver(routeWatch) }
+        routeWatch = nil
         state = .busy
         work.async {
             if let record {
                 do { try record.endTake() } catch { lab?.say("take FAILED: \(error)") }
                 record.close()
             }
+            heard?.close()
             lab?.endSession(log: dir, from: mark)
             DispatchQueue.main.async {
                 ScreenAwake.set("video camera", false)
@@ -1064,6 +1117,21 @@ public struct CameraView: View {
                     choice("SDR", model.look == .standard) { model.setMonitor(look: .standard) }
                     choice("Final", model.look == .rendered) { model.setMonitor(look: .rendered) }
                 }
+            }
+            if !model.levels.isEmpty {
+                toolRow("Listen") {
+                    choice("Headphones", model.listening) { model.toggleListening() }
+                        .accessibilityIdentifier("camera.listen")
+                    Text(model.headphones ?? "none connected").font(.caption).foregroundStyle(Color.muted)
+                }
+                toolRow("Sound") {
+                    ForEach(model.microphones) { m in
+                        // Lit: the one recorded now.
+                        choice(m.name, model.microphone?.id == m.id) { model.chooseMicrophone(m) }
+                            .accessibilityIdentifier("camera.microphone.\(m.builtIn ? "phone" : "external")")
+                    }
+                }
+                .disabled(model.state != .standby)
             }
             if script == nil {
                 toolRow("Picture") {
