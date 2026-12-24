@@ -1623,7 +1623,9 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         lock.withLock { reviving = true }
         let s = session
         let hooks = SessionRestart.Hooks(
-            start: { s.startRunning() }, stop: { s.stopRunning() }, isRunning: { s.isRunning },
+            // Never started again once the camera is closed (photo mode left mid-shot).
+            start: { if self.lock.withLock({ self.running }) { s.startRunning() } }, stop: { s.stopRunning() },
+            isRunning: { s.isRunning },
             frames: { self.lock.withLock { self.frameCount } },
             clock: { CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock())) },
             sleep: { Thread.sleep(forTimeInterval: $0) })
