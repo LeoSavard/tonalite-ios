@@ -95,7 +95,7 @@ func photosFromAnywhereMerge() throws {
 }
 
 /// Pointed up, a phone can't tell which way it is held: half the photos say it turned a quarter while it did not.
-/// Ignoring their rotation, all are placed, and the result shows the way the first said.
+/// All are placed whether that is ignored or not; ignored, the result shows the way the first said.
 @Test func photosWhoseRotationTurnedMidwayArePlacedIgnoringIt() throws {
     let deg = Double.pi / 180
     let k = Intrinsics(fieldOfView: 60, width: 320, height: 240)
@@ -115,10 +115,11 @@ func photosFromAnywhereMerge() throws {
     #expect(!out.notes.contains { $0.hasPrefix("found nowhere") })
     #expect(out.notes.contains { $0.contains("2 said to be held otherwise") })
     #expect(out.result.width > 3 * 320 / 2)
-    // As they said they were held, the turned ones are found nowhere.
+    // As they said they were held, the turned ones are found too, a quarter turned.
     let upright = try PhotoMerge.merge(sources, to: dir.appendingPathComponent("upright.dng"))
     print(upright.notes.joined(separator: "\n"))
-    #expect(upright.notes.contains { $0.hasPrefix("found nowhere") })
+    #expect(upright.leftOut.isEmpty && !upright.notes.contains { $0.hasPrefix("found nowhere") })
+    #expect(upright.result.width > 3 * 320 / 2 || upright.result.height > 3 * 320 / 2)
 }
 #endif
 

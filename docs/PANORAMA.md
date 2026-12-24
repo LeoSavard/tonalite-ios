@@ -1163,12 +1163,12 @@ number; the owner, 2026-12-18), which then opens in the editor. The engine is `P
    floats. All together at most 120 million pixels, every photo reduced alike.
 2. **The lens**: the focal length from EXIF's `FocalLenIn35mmFilm` (35 mm film's half diagonal, 21.63 mm, to the
    photo's); 28 mm where a photo doesn't say (the notes say so).
-3. **Placing, with no motion**: each photo after the first is searched for among those placed (`Align.chain`): at
-   the coarsest level, every turn that leaves a tenth of it overlapping, two pixels a step, rolled −4°, 0° or +4°;
-   the three best then refined as a panorama's frames are, at every level. A photo whose best is under a correlation
-   of 0.4 is put beside the one before, and the notes say so.
-4. Then as a panorama's frames: exposures matched, flat, cylinder or sphere, seams cut, one linear DNG with the
-   camera named where all came from one (DNG's `Make`, `Model`), its notes saying where each photo went.
+3. **Placing, with no motion**: by the details the photos share (`Stitch/Details.swift`; "Placed by the details they
+   share" below), in whatever order they were taken and however each was held. A photo that shares none with the others
+   is left out, and the app names it before the panorama opens (`Merge.Outcome.leftOut`).
+4. Then as a panorama's frames, from the matches on (`Adjust`; the search by correlation, `Align.refine`, has nothing
+   left to find): exposures matched, flat, cylinder or sphere, seams cut, one linear DNG with the
+   camera named where all came from one (DNG's `Make`, `Model`), its notes saying how the photos were placed.
 
 Two options, on the sheet (the owner's request, 2026-12-13):
 
@@ -1177,9 +1177,10 @@ Two options, on the sheet (the owner's request, 2026-12-13):
   at trees or down at the ground, a phone can't tell which way it is held, and the way it says can turn between two
   photos of one panorama while the phone did not: the owner's 39 photos of trees overhead (13 December) were decoded
   upright, so half of them were turned a quarter against the rest, and placing searches rolls of ±4° only. One
-  photo was found nowhere, several kept where they were put, and the merge came out in pieces. The test
-  (`RenderTests`, `photosWhoseRotationTurnedMidwayArePlacedIgnoringIt`): four DNGs, the last two saying 6 (turned a
-  quarter): upright, one is found nowhere; ignoring rotation, all are placed.
+  photo was found nowhere, several kept where they were put, and the merge came out in pieces. Placed by their
+  details (2026-12-24), photos a quarter turned against each other are found all the same, and the option decides which
+  way the result is shown. The test (`RenderTests`, `photosWhoseRotationTurnedMidwayArePlacedIgnoringIt`): four DNGs,
+  the last two saying 6 (turned a quarter): all are placed, rotation ignored or not.
 - **Smooth tones** (on unless turned off): after the gains, the fall-off and the colours, what is left of the photos'
   differences where they overlap (a phone's own tone curve and local adjustments in a HEIC or JPEG, a fall-off not of
   the form a r² + b r⁴, light that changed between photos in one part of the view more than another) is taken out by
@@ -1278,7 +1279,52 @@ it; frames already together are not moved; a warp goes most of the way to its pl
 sides alone, and is moved by under half a pixel by one place that asks for something else altogether; a warp of
 8 × 8 points read on 29 × 29 is the same warp.
 
+### Placed by the details they share (2026-12-24)
+
+Until now each photo was looked for beside the last three placed, by how alike they look as a whole (`Align.chain`),
+and only if that failed among all of them. A panorama taken in rows, back and forth, breaks that: one photo of a plain
+part, found nowhere, was put beside the one before, the next ones were placed against it, and what they saw was drawn
+twice. The owner's merge of 45 photos did this, on the phone and again here.
+
+`Stitch/Details.swift`, written from the papers (NOTICE):
+
+- **The details**: the corners (Shi and Tomasi) of the log of each photo's luminance, spread over the photo, each
+  described by the gradients around it, turned to the way most of them point (Lowe's descriptor, 128 numbers). All
+  photos are read at one angle a pixel, at most 1000 pixels long, and at a half and a quarter of that for what was
+  shaken. So nothing hangs on the exposure, the order or how the phone was held.
+- **The pairs**: every photo against every other: a detail's nearest, both ways, and clearly nearer than the next one
+  (0.8). The lens is known, so two details give the turn between two photos; the turn that most agree on, of 600 tried,
+  is believed when more than 8 + 0.22 of the matched details both photos would see agree with it (Brown and Lowe's
+  test).
+- **The places**: from the photo that shares the most, outwards, each against all of its neighbours placed so far, then
+  each again against all of them, 20 times over: a wrong pair is outvoted.
+
+A photo that shares nothing is **left out** rather than looked for by how it looks as a whole. 28 photos of somewhere
+else were put among those of the two sets below: by correlation one of them fitted somewhere at 0.78, better than two
+photos of the set blurred until they shared no detail (0.65, 0.70). By details, none of the 28 was placed, and the
+merges came out the same with them as without.
+
+Only photos of which no two share a detail are still placed by `chain`.
+
+Placed so, photos are within the reach of the matching (`Match.pair`), and refining them by correlation first changed
+nothing (the 45: 14913 matches kept of 16147 and 1.31 px left with it, 14896 of 16124 and 1.31 px without), so it is
+left out. On a Linux machine of 24 threads, the photos at a quarter of their size:
+
+| | Placed | Placing and aligning | Unseen |
+|---|---|---|---|
+| 45 photos in rows, before | 44, some in the wrong place | 45.6 s | 25.3 % |
+| after | all 45 | 1.1 s | 15.9 % |
+| `pano-trees`, 39 photos, as their sensor read them, before | 38, some in the wrong place | 31.8 s | 70.4 % |
+| after | all 39 | 0.9 s | 28.4 % |
+
+The tests (`StitchTests/DetailsTests`): two rows of four in no order, exposed over three stops, one turned a quarter,
+each placed within 0.2°, and one of elsewhere left out; a merge with a photo of elsewhere is the merge without it, and
+names it. Not run on a phone yet.
+
 ### Placing photos read large (fixed 2026-12-13)
+
+(How `Align.chain` was mended; since 2026-12-24 photos are placed by their details, above, and `chain` is what is left
+when they share none.)
 
 Merged on the Mac "sparing no compute" (all 39 read at 56 % of their size, 600 million pixels), 17 of the 39 were
 found nowhere and the merge came apart, where the phone, at 25 %, had placed all but one. Not the rotation (honouring

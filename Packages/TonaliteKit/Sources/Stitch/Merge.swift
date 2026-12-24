@@ -40,6 +40,8 @@ public enum Merge {
         public var notes: [String]
         /// What it decided, as numbers; nil for a merge made elsewhere.
         public var solution: Solution?
+        /// The photos that share nothing with the others, by name: not in the picture (`photos`).
+        public var leftOut: [String] = []
 
         /// For a merge made elsewhere (PhotoMerge's HDR merge and focus stack).
         public init(url: URL, result: Stitcher.Result, notes: [String]) {
@@ -335,8 +337,9 @@ public enum Merge {
            meet: meet ? Meet.Options() : nil)
     }
 
-    /// Photos taken beforehand, in their order, into one DNG at `url`: placed against each other without any motion
-    /// (`Align.chain`), then refined, matched and merged as a panorama's frames. Each frame's `rotation` is ignored;
+    /// Photos taken beforehand, in any order, into one DNG at `url`: placed against each other without any motion, by
+    /// the details they share (`Align.photos`), then adjusted and merged as a panorama's frames. One that shares
+    /// nothing with the others is left out (`Outcome.leftOut`). Each frame's `rotation` is ignored;
     /// its `lens` groups frames whose corners darken alike (the same camera and focal length).
     /// `orientation` is the result's (TIFF's, 1 upright); `smoothTones` adds the tone smoothing pass
     /// (`Photometric.smoothed`); `cutSeams` takes each place from one photo, the seams cut where they agree
@@ -349,20 +352,28 @@ public enum Merge {
         guard frames.count >= 2 else { throw MosaicDNG.Failure.shape("a panorama needs two photos") }
         var frames = frames
         progress("Placing", 0)
-        let placing = Align.chain(&frames) { progress("Placing", $0) }
-        let lost = placing.kept.enumerated().filter(\.element).map { frames[$0.offset].name }
-        var lines = notes + ["\(frames.count) photos placed by their pictures alone"]
-        if !lost.isEmpty { lines.append("found nowhere, put beside the one before: " + lost.joined(separator: ", ")) }
+        let placing = Align.photos(&frames) { progress("Placing", $0) }
+        func names(_ photos: [Int]) -> String { photos.map { frames[$0].name }.joined(separator: ", ") }
+        var lines = notes + ["\(frames.count) photos placed by their pictures alone"
+                             + (placing.chained ? "" : ", by the details \(placing.pairs) pairs of them share")]
+        if !placing.nowhere.isEmpty {
+            lines.append((placing.chained ? "found nowhere, put beside the one before: " : "found nowhere, left out: ") + names(placing.nowhere))
+        }
+        // One that shares nothing with the others would be drawn over what is there.
+        let leftOut = placing.chained ? [] : placing.nowhere.map { frames[$0].name }
+        if !placing.chained { frames = frames.indices.filter { !placing.nowhere.contains($0) }.map { frames[$0] } }
         let focal = frames.map(\.camera.focal).sorted()[frames.count / 2]
-        return try finish(frames, reference: 0, plan: { frames in
+        var out = try finish(frames, reference: 0, plan: { frames in
             let (projection, middle) = panoramaShape(frames)
             var plan = Plan.covering(frames, projection: projection, middle: middle, focal: focal, maxPixels: maxPixels)
             plan.orientation = orientation
             return plan
-        }, root: nil, range: 2 * .pi / 180, url: url, date: ISO8601DateFormatter().string(from: date), notes: lines,
+        }, root: nil, range: placing.chained || !adjust ? 2 * .pi / 180 : nil, url: url, date: ISO8601DateFormatter().string(from: date), notes: lines,
            progress: progress, said: "placed", make: make, model: model, smoothTones: smoothTones,
            seamCells: cutSeams ? seamCells : nil, adjust: adjust ? Adjust.Options.photos : nil, level: true,
            meet: meet ? Meet.Options() : nil)
+        out.leftOut = leftOut
+        return out
     }
 
     /// The shot of several cameras in `folder` (Shot.swift) into `<its name>-merged.dng`: the main camera's frame in
@@ -474,7 +485,10 @@ public enum Merge {
         return (up < 60 * .pi / 180 ? .cylinder : .sphere, level)
     }
 
-    static func finish(_ frames: [Frame], reference: Float, plan makePlan: ([Frame]) -> Plan, root: Int?, range: Double,
+    /// The frames placed roughly, made one picture. `range` is how far from there each is looked for by how it looks as
+    /// a whole (`Align.refine`), radians: nil for frames placed by the details they share, which are finer than that
+    /// already and go straight to `adjust`.
+    static func finish(_ frames: [Frame], reference: Float, plan makePlan: ([Frame]) -> Plan, root: Int?, range: Double?,
                        url: URL, date: String, notes: [String], progress: @escaping (String, Double) -> Void,
                        said: String = "where the motion said", make: String? = "Apple", model: String = "iPhone",
                        smoothTones: Bool = false, seamCells: Int? = nil, adjust: Adjust.Options? = nil,
@@ -482,17 +496,18 @@ public enum Merge {
                        meet: Meet.Options? = nil) throws -> Outcome {
         var frames = frames
         progress("Aligning", 0)
-        let report = Align.refine(&frames, root: root, range: range)
+        let report = range.map { Align.refine(&frames, root: root, range: $0) }
+        let first = report?.root ?? root ?? Align.middle(Align.overlaps(frames))
         var adjusted: Adjust.Report?
         if let adjust {
             progress("Adjusting", 0)
-            adjusted = Adjust.run(&frames, root: report.root, said: motion, options: adjust) { progress("Adjusting", $0) }
+            adjusted = Adjust.run(&frames, root: first, said: motion, options: adjust) { progress("Adjusting", $0) }
         }
         progress("Matching exposures", 0)
         // `level`: frames that are one camera's, of one exposure or each brought to the first's (a panorama, photos
         // taken before): their gains are levelled on the middle one, and each has its colour found.
         let sights = Photometric.sights(frames)
-        var photometric = Photometric.fit(frames, reference: report.root, level: level, sights: sights)
+        var photometric = Photometric.fit(frames, reference: first, level: level, sights: sights)
         if level || smoothTones {
             if level {
                 progress("Matching colours", 0)
@@ -524,10 +539,12 @@ public enum Merge {
         }
         progress("Merging", 0)
         var lines = notes
-        lines.append(String(format: "aligned from %@: %@", frames[report.root].name,
-                            report.turned.enumerated().filter { $0.offset != report.root }
-                                .map { report.kept[$0.offset] ? String(format: "kept %@ (%.2f)", said, report.score[$0.offset])
-                                    : String(format: "turned %.2f° (%.2f)", $0.element, report.score[$0.offset]) }.joined(separator: ", ")))
+        if let report {
+            lines.append(String(format: "aligned from %@: %@", frames[first].name,
+                                report.turned.enumerated().filter { $0.offset != first }
+                                    .map { report.kept[$0.offset] ? String(format: "kept %@ (%.2f)", said, report.score[$0.offset])
+                                        : String(format: "turned %.2f° (%.2f)", $0.element, report.score[$0.offset]) }.joined(separator: ", ")))
+        }
         if let adjusted { lines.append(adjusted.notes) }
         lines.append(String(format: "exposures: gains %@ stops; fall-off %@; %d samples, residual %.3f",
                             photometric.gains.map { String(format: "%+.2f", $0 / Steady.ln2) }.joined(separator: ", "),
@@ -556,7 +573,7 @@ public enum Merge {
                                          seams: seams) { progress("Merging", $0) }
         lines.append(String(format: "%d × %d, %@, %.1f %% unseen", result.width, result.height, result.projection.rawValue, result.empty * 100))
         var outcome = Outcome(url: url, result: result, notes: lines)
-        outcome.solution = Solution(root: report.root, frames: placed, photometric: photometric, plan: plan, seams: seams, result: result)
+        outcome.solution = Solution(root: first, frames: placed, photometric: photometric, plan: plan, seams: seams, result: result)
         return outcome
     }
 }
