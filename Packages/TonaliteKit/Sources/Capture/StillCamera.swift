@@ -791,11 +791,11 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     /// one after another, each a DNG in `folder`, and `shot.json` with each one's time and exposure. The focus and
     /// white are held meanwhile, and the exposure, focus and white are as they were after the last frame.
     ///
-    /// A bracket: the first frame as the camera has it (its own exposure, or the hand's), then each of
-    /// `Bracketing.steps` from that frame's own time and ISO, set by the camera's custom exposure; a frame is taken
-    /// only once its own metadata shows the exposure asked for (`Bracketing.shows`), and each is written while the
-    /// camera changes to the next. A burst: `Bracketing.burstFrames` frames in a row at the exposure held, as fast
-    /// as the camera gives them, each written as it comes.
+    /// The first frames as the camera has them (its own exposure, or the hand's), in a row from the press; then what
+    /// `Bracketing.Plan` asks for from what the first of them shows, set by the camera's custom exposure: a bracket's
+    /// darker frames while something is too bright, and its brighter ones; a burst's brighter ones, where nothing is too
+    /// bright for them. The first frame of an exposure asked for is taken only once its own metadata shows it
+    /// (`Bracketing.shows`), and the frames are written as the camera goes on.
     ///
     /// `progress` has the frames taken and written so far and how many there will be, from the camera's queue and
     /// the caller's. Blocks for as long as it takes: call it off the main thread.
@@ -806,8 +806,6 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         func clock() -> Double { CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock())) }
         let started = clock()
         let angle = rotation.map { Int($0.videoRotationAngleForHorizonLevelCapture.rounded()) } ?? 90
-        let steps: [Double?] = kind == .bracket ? Bracketing.steps.map { $0 } : [Double?](repeating: nil, count: Bracketing.burstFrames)
-        let count = steps.count
         var shotNotes = notes + setup + live
 
         // The exposure, white and focus held, to be as they were after the last frame.
@@ -829,10 +827,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
             }
             dev.unlockForConfiguration()
         }
-        // The last frame taken: the camera is the screen's again while the files are written.
-        let run = SeriesRun { taken in
-            if taken == count { restore() }
-        }
+        let run = SeriesRun()
         lock.withLock { seriesRun = run }
         defer {
             lock.withLock { seriesRun = nil }
@@ -840,78 +835,80 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         }
 
         var writer = try ShotWriter.Series(kind, into: folder, date: date, orientation: Self.tiffOrientation(rotation: angle), model: Self.model)
-        var times: [Double] = []
-        switch kind {
-        case .burst:
-            run.want(count, after: started)
-            for k in 0..<count {
-                progress(min(max(run.count, k), count), k, count)
-                guard let got = run.next(seconds: 3) else {
-                    throw err("frame \(k + 1) of the burst's \(count) did not come" + run.said)
-                }
-                times.append(got.frame.camera.time)
-                progress(max(run.count, k + 1), k, count)
-                try writer.add(got.frame)
-            }
-            let first = writer.frames[0]
-            shotNotes.append(String(format: "burst: %d frames of %@ at ISO %.0f in %.0f ms, the first %.0f ms after the shutter", count,
-                                    Self.shutterLabel(first.exposureSeconds ?? 0), first.iso ?? 0,
-                                    ((times.last ?? started) - (times.first ?? started)) * 1000, ((times.first ?? started) - started) * 1000))
-        case .bracket:
-            // The first frame as the camera has it: the moment the shutter was pressed, and what the others are
-            // exposed from.
-            run.want(1, after: started)
-            guard let own = run.next(seconds: 3) else { throw err("no frame came from the main camera" + run.said) }
-            // Its own metadata's time and ISO, or else what the camera said it held (`copyFrame`).
-            guard let seconds = own.frame.camera.exposureSeconds, let iso = own.frame.camera.iso, seconds > 0, iso > 0 else {
-                throw err("the camera does not say how its frame was exposed")
-            }
-            let format = dev.activeFormat
-            let limits = Bracketing.Limits(
-                iso: Double(format.minISO)...Double(format.maxISO), shortest: format.minExposureDuration.seconds,
-                longest: max(seconds, min(format.maxExposureDuration.seconds, dev.activeVideoMaxFrameDuration.seconds)))
-            var waiting: (frame: ShotWriter.Frame, step: Double?) = (own.frame, steps[0])
-            times.append(own.frame.camera.time)
-            var said = [String(format: "%@ at ISO %.0f", Self.shutterLabel(seconds), iso)]
-            for k in 1..<count {
-                let stops = steps[k] ?? 0
-                let asked = Bracketing.exposure(seconds: seconds, iso: iso, stops: stops, limits: limits)
-                // Within what the camera takes, exactly: it refuses any other.
-                let duration = min(max(CMTime(seconds: asked.seconds, preferredTimescale: 1_000_000_000), format.minExposureDuration), format.maxExposureDuration)
-                let askedISO = min(max(Float(asked.iso), format.minISO), format.maxISO)
-                let at = clock()
-                try dev.lockForConfiguration()
-                dev.setExposureModeCustom(duration: duration, iso: askedISO) { sync in run.inPlace(from: CMTimeGetSeconds(sync)) }
-                dev.unlockForConfiguration()
-                run.want(1, after: at, asked: (duration.seconds, Double(askedISO)), giveUp: at + 1.5)
-                // The frame before, written while the camera changes.
-                progress(k, k - 1, count)
-                try writer.add(waiting.frame, step: waiting.step)
-                progress(k, k, count)
-                guard let got = run.next(seconds: 4) else {
-                    throw err("frame \(k + 1) of the bracket's \(count) did not come" + run.said)
-                }
-                let f = got.frame.camera
-                times.append(f.time)
-                var line = String(format: "%+.0f EV: %@ at ISO %.0f, %.0f ms after it was asked", stops, Self.shutterLabel(f.exposureSeconds ?? 0),
-                                  f.iso ?? 0, (f.time - at) * 1000)
-                if got.passed > 0 { line += ", \(got.passed) frames let go before" }
-                if !got.stated { line += "; the frame does not say its exposure: taken once the camera said it was in place" }
-                if got.stated, !got.shown {
-                    line += String(format: "; asked %@ at ISO %.0f, which no frame showed in time", Self.shutterLabel(duration.seconds), Double(askedISO))
-                }
-                let reached = log2(max(asked.seconds * asked.iso, 1e-12) / (seconds * iso))
-                if abs(reached - stops) > 0.05 { line += String(format: "; the camera's limits allow %+.1f EV", reached) }
-                said.append(line)
-                waiting = (got.frame, steps[k])
-            }
-            restore()
-            progress(count, count - 1, count)
-            try writer.add(waiting.frame, step: waiting.step)
-            shotNotes.append("bracket: " + said.joined(separator: "; "))
-            shotNotes.append(String(format: "%.0f ms from the shutter to the last frame", ((times.last ?? started) - started) * 1000))
+        // The first frame as the camera has it: the moment the shutter was pressed, and what the others are exposed
+        // from and held against. Those after it are asked for with it, so that none is missed while it is looked at.
+        run.want(Bracketing.burstFrames, after: started)
+        guard let first = run.next(seconds: 3) else { throw err("no frame came from the main camera" + run.said) }
+        // Its own metadata's time and ISO, or else what the camera said it held (`copyFrame`).
+        guard let seconds = first.frame.camera.exposureSeconds, let iso = first.frame.camera.iso, seconds > 0, iso > 0 else {
+            throw err("the camera does not say how its frame was exposed")
         }
-        progress(count, count, count)
+        let format = dev.activeFormat
+        let limits = Bracketing.Limits(
+            iso: Double(format.minISO)...Double(format.maxISO), shortest: format.minExposureDuration.seconds,
+            longest: max(seconds, min(format.maxExposureDuration.seconds, dev.activeVideoMaxFrameDuration.seconds)))
+        let seen = Bracketing.Seen(first.frame)
+        // The main lens's 24 mm in a frame's pixels, where the frame does not say.
+        let focal = first.frame.camera.intrinsics?.first ?? 0.7 * Double(first.frame.camera.width)
+        var plan = Bracketing.Plan(kind, seconds: seconds, iso: iso, recorded: first.frame.recorded ?? seconds * iso, seen: seen, limits: limits,
+                                   focal: focal, byHand: before.exposure == .custom)
+        let own = run.settle(plan.own)
+        var said = [String(format: "%d frames of %@ at ISO %.0f, the first %.0f ms after the shutter; its brightest at %.2f of white, %.3f %% of it lost",
+                           own, Self.shutterLabel(seconds), iso, (first.frame.camera.time - started) * 1000, seen.bright, seen.lost * 100)]
+        // Taken and still to be written, in order, each with the stops it was asked for.
+        var ready: [(frame: ShotWriter.Frame, step: Double?)] = [(first.frame, kind == .bracket ? 0 : nil)]
+        var written = 0, last = first.frame.camera.time
+        func write(_ most: Int) throws {
+            for f in ready.prefix(most) {
+                progress(min(max(run.count, written + 1), plan.count), written, plan.count)
+                try writer.add(f.frame, step: f.step)
+                written += 1
+                progress(min(max(run.count, written), plan.count), written, plan.count)
+            }
+            ready.removeFirst(min(most, ready.count))
+        }
+        func fetch(_ step: Double?) throws -> SeriesRun.Taken {
+            guard let got = run.next(seconds: 4) else {
+                throw err("frame \(written + ready.count + 1) of the \(kind.rawValue)'s \(plan.count) did not come" + run.said)
+            }
+            ready.append((got.frame, step))
+            last = got.frame.camera.time
+            progress(min(max(run.count, written), plan.count), written, plan.count)
+            return got
+        }
+        for _ in 1..<own { _ = try fetch(kind == .bracket ? 0 : nil) }
+        var next = plan.next()
+        while let ask = next {
+            // Within what the camera takes, exactly: it refuses any other.
+            let duration = min(max(CMTime(seconds: ask.seconds, preferredTimescale: 1_000_000_000), format.minExposureDuration), format.maxExposureDuration)
+            let askedISO = min(max(Float(ask.iso), format.minISO), format.maxISO)
+            let at = clock()
+            try dev.lockForConfiguration()
+            dev.setExposureModeCustom(duration: duration, iso: askedISO) { sync in run.inPlace(from: CMTimeGetSeconds(sync)) }
+            dev.unlockForConfiguration()
+            run.want(ask.frames, after: at, asked: (duration.seconds, Double(askedISO)), giveUp: at + 1.5)
+            // One of those before it, written while the camera changes.
+            try write(1)
+            let got = try fetch(ask.stops), f = got.frame.camera, shows = Bracketing.Seen(got.frame)
+            plan.came(recorded: got.frame.recorded, seen: shows)
+            var line = String(format: "%d at %+.1f EV: %@ at ISO %.0f, %.0f ms after it was asked", ask.frames, ask.stops,
+                              Self.shutterLabel(f.exposureSeconds ?? 0), f.iso ?? 0, (f.time - at) * 1000)
+            if let r = got.frame.recorded, let r0 = first.frame.recorded { line += String(format: ", %+.1f EV of light", log2(r / r0)) }
+            line += String(format: ", its brightest at %.2f of white", shows.bright)
+            if got.passed > 0 { line += ", \(got.passed) frames let go before" }
+            if !got.stated { line += "; the frame does not say its exposure: taken once the camera said it was in place" }
+            if got.stated, !got.shown {
+                line += String(format: "; asked %@ at ISO %.0f, which no frame showed in time", Self.shutterLabel(duration.seconds), Double(askedISO))
+            }
+            said.append(line)
+            for _ in 1..<max(ask.frames, 1) { _ = try fetch(ask.stops) }
+            next = plan.next()
+        }
+        // The camera is the screen's again while the files are written.
+        restore()
+        try write(ready.count)
+        shotNotes.append("\(kind.rawValue): " + said.joined(separator: "; "))
+        shotNotes.append(String(format: "%.0f ms from the shutter to the last frame", (last - started) * 1000))
         if run.failures.count > 0 { shotNotes += run.failures }
         shotNotes.append("thermal state: \(Phone.thermal)")
         return try writer.finish(reference: 0, notes: shotNotes)
@@ -943,7 +940,6 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
 
         private let lock = NSLock()
         private let came = DispatchSemaphore(value: 0)
-        private let onTaken: @Sendable (Int) -> Void
         private var left = 0
         private var after = 0.0
         private var asked: (seconds: Double, iso: Double)?
@@ -954,8 +950,6 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         private var taken: [Taken] = []
         private var total = 0
         private var problems: [String] = []
-
-        init(onTaken: @escaping @Sendable (Int) -> Void) { self.onTaken = onTaken }
 
         /// How many frames have been taken in all.
         var count: Int { lock.withLock { total } }
@@ -970,6 +964,14 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
                 (left, self.after, self.asked, self.giveUp, passed) = (n, after, asked, giveUp, 0)
                 // The camera may have answered before this: what it said then stands if it is of this change.
                 if let t = placed, t < after { placed = nil }
+            }
+        }
+
+        /// No more than `n` frames in all of what was asked for, or as many as were taken already: how many it will be.
+        func settle(_ n: Int) -> Int {
+            lock.withLock {
+                left = min(left, max(0, n - total))
+                return max(n, total)
             }
         }
 
@@ -1001,13 +1003,11 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
             guard let pb = CMSampleBufferGetImageBuffer(sb) else { return }
             do {
                 let frame = try camera.copyFrame(pb, sb: sb, camera: .main, time: t)
-                let n = lock.withLock { () -> Int in
+                lock.withLock {
                     taken.append((frame, stated, shown, passed))
                     left -= 1
                     total += 1
-                    return total
                 }
-                onTaken(n)
                 came.signal()
             } catch {
                 lock.withLock { problems.append("a frame could not be kept: \((error as NSError).localizedDescription)") }
@@ -1102,7 +1102,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         _ = try ensureLive()
         let now = CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock()))
         let angle = rotation.map { Int($0.videoRotationAngleForHorizonLevelCapture.rounded()) } ?? 90
-        let run = SeriesRun { _ in }
+        let run = SeriesRun()
         lock.withLock { seriesRun = run }
         defer { lock.withLock { seriesRun = nil } }
         try ask(run, now)

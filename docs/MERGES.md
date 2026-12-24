@@ -52,6 +52,7 @@ PhotoMerge.series(_ folder: URL, budget: Int = 120_000_000, progress:) throws ->
 | `Focus.swift` | `focus.rs`: `Focus` (`add`, `depth`), `Focus.warp`, `measure`, `coarseDifference`, `moved`, `weights`; and `largestRectangle`, from `pano.rs`. |
 | `Blend.swift` | `blend.rs`: `Plane`, `Blend.reduce`, `expand`, `fill`, `Bands`. |
 | `Linalg.swift` | `linalg.rs`: rotations, Horn's absolute orientation, the Jacobi eigensolver, Gaussian elimination. Nothing of the two merges uses it yet (the server's panorama and HDRI do); translated with the rest. |
+| `Sensels.swift`, `Refine.swift`, `Series.swift` | The phone's own: photo mode's frames as the sensor gave them, the merge corrected by them, and a folder's series into one DNG ("From the sensels"). |
 | `Bracket.swift`, `FocusStack.swift` | `merge.rs`'s `hdr` with `merge_bracket`, and `stack`: the merges whole, to a DNG. |
 | `Photo.swift` | A photo as the merges read it, half floats (`Half`, `Decoded`), `MergeFailure`. |
 | `Sources/PhotoMerge/Merges.swift` | The entry points: the phone's decode into `Photo`s. |
@@ -252,6 +253,64 @@ It is merged as a bracket is, against its reference, but for this:
 (Until 2026-12-24 a bracket was held against a first pass's mean, the server's rule, and only a burst against its
 reference: "What the bracket's ghosts were", below.)
 
+## From the sensels
+
+Photo mode's own bracket and burst (`Bracket.series`), since 2026-12-24. The owner: "Can you look at the hdr and burst
+modes too and refine them like you have with the panoramas?"
+
+**What limited them.** Each frame was demosaicked, then read between its pixels to lie on the reference. Both soften,
+and what a demosaic guesses wrong, a fine line's colour above all, was averaged in with the rest: on eight made-up
+frames of a real scene the merge was 0.6 dB nearer the scene than one frame of it, and kept less of its detail. But a
+hand's shake puts every frame's red, green and blue sensels somewhere else on the scene. Together the frames measured
+what each had to guess.
+
+**What is done.** The merge above, in the camera's own colours, is only the start. Then, twice (`Refine`):
+
+1. **Each frame's place is refined** against the picture on its slopes (Lucas and Kanade 1981), on the grid of
+   `HDR.moves`, each place drawn to its neighbours. What is left is about a hundredth of a pixel.
+2. **Every sensel is held against the picture where it falls** (Catmull and Rom's cubic), in its own colour.
+3. **What the picture is off by there is gathered** into the pixels around (Irani and Peleg 1991), by a kernel 0.4
+   pixels wide where there is detail and 0.85 where it is plain (Takeda, Farsiu and Milanfar 2007; for a phone's burst,
+   Wronski et al. 2019). Each colour from its own sensels: there is no demosaic to guess.
+4. **Each sensel counts by its noise and by how well its place agrees.** Its place, over 5 × 5 sensels, may be off by
+   the noise and 15 % of how much the picture varies there, and not all to one side; and over 7 × 7, no move of more
+   than 0.1 to 0.2 pixels may explain what it is off by. That last is for what moves in a wind: without it, it came out
+   as coloured dots, while a test strict enough by itself took the gain away where nothing moved. At an edge a frame's
+   error is its place's and not its noise's, so there a frame of six times the light counts as any other.
+
+**The sensor's noise** is measured from the sensels alone (`Mosaic.plain`, `noise`): in tiles of 16, how far each is
+from the mean of the two of its colour beside it. Texture only adds to that, so the noise is the highest straight line under
+the plainest tiles of every brightness; one line for all the frames, each at its ISO. On the owner's: σ² = 1.6 to
+2.9 × 10⁻⁶ v + 1.4 to 2.6 × 10⁻⁷ at ISO 80, white at 1: two levels of the 4,079 in the dark.
+
+**How near the scene** (dB, more is nearer; made-up handheld frames of a real scene with that noise, half of the
+picture moving in a wind of a pixel or so in the last two):
+
+| | One frame | Merged as before | From the sensels |
+|---|---|---|---|
+| A burst of eight | 45.9 | 46.6 | 49.8 |
+| Three as metered, five of four times the light | 45.9 | | 50.1 |
+| A bracket of three (1, 0.4, 5.6 times the light) | 45.9 | 46.4 | 47.9 |
+| Three as metered, two at 5.6, one at 0.4 | 45.9 | 46.5 | 49.4 |
+| A burst, where it moves (and where not) | 46.1 (45.8) | 46.1 (47.1) | 45.9 (50.3) |
+| A bracket of three, the same | 46.1 (45.8) | 46.1 (46.7) | 46.0 (48.0) |
+
+On the owner's burst and two brackets, by eye: the false colours along fine lines mostly gone, the lines whole, the burst more
+than the brackets, whose three frames are few. Nothing doubled, no dots.
+
+**The reference** is the shot's own frame, or the sharpest of the first three at its exposure. **A brighter frame that
+nothing places is left out**: it would count for more than the reference in the shadows, and blur them. When little
+matches because one frame is white where the other shows something, both are compared again only as far up as both
+measured.
+
+**The colours** go to Rec. 2020 by the frames' matrix at the end, upright, the size a frame opens at in the editor, as
+bright as the reference opens. Frames that are not the phone's own mosaics are merged as any photos (`hdr`).
+
+**Its memory**: after the sums are let go, the picture before and after (12 bytes a pixel) and every frame's sensels
+(2 bytes each a sensel, so 16 a pixel for eight), under the first merge's 36; a band of 96 rows at a time for each processor. On the
+owner's burst and on a bracket, on Linux with the processor's demosaic, the process held 1.1 GB at most, while a frame was
+demosaicked in the first merge. The burst took 27 s on six cores, 12 of them for the correction; a bracket 10 s.
+
 ## What the bracket's ghosts were (2026-12-24)
 
 The owner, of the first real brackets: "the hdr de-ghosting needs some work". Merged as the phone had, on a Linux
@@ -408,7 +467,7 @@ aSeriesOfTheChartAtACamerasSize` (`SERIES_KIND=bracket` or `burst`): docs/PHOTO-
 ## Limits
 
 - **Two real brackets and one burst** (2026-12-24, an iPhone 17 Pro's), merged on Linux as the phone would; not yet on
-  the phone with these rules. No real stack.
+  the phone with these rules, nor any series exposed as docs/PHOTO-MODE.md now has it. No real stack.
 - **A ghost's place is one frame's.** Where a thing moved the picture is the reference's alone: as noisy as that frame,
   and clipped where it is, if what the darker frame saw there had moved.
 - **A bracket's darker frame may hold little more** than the reference: 0.63 and 1.45 stops in the two real ones, asked
@@ -419,8 +478,10 @@ aSeriesOfTheChartAtACamerasSize` (`SERIES_KIND=bracket` or `burst`): docs/PHOTO-
 - **Faint ghosts stay.** A thing that differs by less than about one and a half times the noise and 2 % of the light is
   averaged in, as noise is: a faint trail in a noisy burst. And where something crossed, fewer frames are averaged, so the
   place is noisier than the rest.
-- **A burst is as sharp as its reference**, less what resampling takes: each other frame is resampled once
-  (bilinear) onto it, which softens it a little. No alignment before the demosaic.
+- **A burst of any other camera's photos is as sharp as its reference**, less what resampling takes: each other frame is
+  resampled once (bilinear) onto it, which softens it a little. Photo mode's own are not ("From the sensels").
+- **Where things move, a series is one frame**: what a wind moves is the reference's, with its noise and its
+  demosaic's false colours. Following each on a finer grid (8 and 16 pixels) was tried and gained nothing worth it.
 - **Rendered photos** merge as far as their tone curves agree.
 - **White balance** is each photo's as shot, in both merges.
 - **One homography a frame** in a stack: a camera that moved sideways before a near subject (by hand, close up) shows
@@ -446,3 +507,4 @@ aSeriesOfTheChartAtACamerasSize` (`SERIES_KIND=bracket` or `burst`): docs/PHOTO-
 - The trust test for a bracket's frames.
 - A bracket's: the gain a file states, the step the picture agrees on, the frames held against the reference, where a
   frame bends, and its moves ("What the bracket's ghosts were"). And a burst's, which the server merges as a bracket.
+- The merge from the sensels, should a server ever merge photo mode's series.

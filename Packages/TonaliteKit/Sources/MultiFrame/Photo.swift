@@ -103,6 +103,8 @@ public struct Photo {
     /// Whether its values are proportional to the light (a RAW). A rendered photo's (HEIC, JPEG) went through its
     /// camera's tone curve: its exposure step against another is what is measured, further from EXIF's.
     public var linear = true
+    /// Its sensels, where it is one of the phone's own frames, in the camera's own colours.
+    var mosaic: (() throws -> Mosaic)?
     /// Its size when read with `longEdge` on its long side at most.
     public var size: (_ longEdge: Int) throws -> (width: Int, height: Int)
     /// Reads it with `longEdge` on its long side at most (never enlarged): `begin` is told the size, then `band`

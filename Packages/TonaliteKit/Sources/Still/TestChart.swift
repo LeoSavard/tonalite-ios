@@ -105,9 +105,9 @@ public enum TestChart {
         return d
     }
 
-    /// A bracket (`Bracketing.steps`) or a burst (`Bracketing.burstFrames`) of the chart, as the camera takes one:
-    /// each frame a DNG, and `shot.json`. A bracket's frames are exposed as the camera would expose them
-    /// (`Bracketing.exposure`, within a made-up camera's limits); a burst's are each a pixel or two off the first.
+    /// A bracket or a burst of the chart, as the camera takes one: each frame a DNG, and `shot.json`. Its frames are
+    /// those `Bracketing.Plan` asks for, within a made-up camera's limits; a burst's are each a pixel or two off the
+    /// first.
     /// `progress` has the frames taken and written so far, and how many there will be.
     @discardableResult
     public static func series(_ kind: Shot.Series, into folder: URL, date: Date, width: Int = 1024, height: Int = 768,
@@ -115,18 +115,35 @@ public enum TestChart {
                               progress: (_ taken: Int, _ written: Int, _ of: Int) -> Void = { _, _, _ in }) throws -> Shot {
         let limits = Bracketing.Limits(iso: 25...6400, shortest: 1.0 / 8000, longest: 1.0 / 15)
         let moves: [(x: Double, y: Double)] = [(0, 0), (1.3, -0.6), (-0.8, 1.7), (2.1, 0.9), (-1.6, -1.2), (0.4, 2.2), (-2.3, 0.3), (1.1, -1.9)]
-        let steps: [Double?] = kind == .bracket ? Bracketing.steps.map { $0 } : [Double?](repeating: nil, count: Bracketing.burstFrames)
         var writer = try ShotWriter.Series(kind, into: folder, date: date, orientation: 1, model: "Simulator", timeZone: timeZone)
-        for (k, step) in steps.enumerated() {
-            let asked = Bracketing.exposure(seconds: exposure.seconds, iso: exposure.iso, stops: step ?? 0, limits: limits)
+        func taken(_ k: Int, seconds: Double, iso: Double) -> ShotWriter.Frame {
             // What that exposure lets in, against the chart's own.
-            let light = asked.seconds * asked.iso / (exposure.seconds * exposure.iso)
-            var f = frame(camera: "main", width: width, height: height, zoom: 1, time: Double(k) / 30, light: light,
+            var f = frame(camera: "main", width: width, height: height, zoom: 1, time: Double(k) / 30,
+                          light: seconds * iso / (exposure.seconds * exposure.iso),
                           shift: kind == .burst ? moves[k % moves.count] : (0, 0), seed: UInt64(k + 1))
-            (f.camera.exposureSeconds, f.camera.iso) = (asked.seconds, asked.iso)
-            progress(k + 1, k, steps.count)
+            (f.camera.exposureSeconds, f.camera.iso) = (seconds, iso)
+            return f
+        }
+        let first = taken(0, seconds: exposure.seconds, iso: exposure.iso)
+        // The made-up camera gives every frame the same gain, as a real one does those whose exposure is set.
+        var plan = Bracketing.Plan(kind, seconds: exposure.seconds, iso: exposure.iso, recorded: first.recorded ?? 1, seen: Bracketing.Seen(first),
+                                   limits: limits, focal: first.camera.intrinsics?.first ?? Double(width), byHand: kind == .bracket)
+        var k = 0
+        func add(_ f: ShotWriter.Frame, step: Double?) throws {
+            progress(k + 1, k, plan.count)
             try writer.add(f, step: step)
-            progress(k + 1, k + 1, steps.count)
+            k += 1
+            progress(k, k, plan.count)
+        }
+        for n in 0..<plan.own {
+            try add(n == 0 ? first : taken(n, seconds: exposure.seconds, iso: exposure.iso), step: kind == .bracket ? 0 : nil)
+        }
+        while let ask = plan.next() {
+            for n in 0..<ask.frames {
+                let f = taken(k, seconds: ask.seconds, iso: ask.iso)
+                if n == 0 { plan.came(recorded: f.recorded, seen: Bracketing.Seen(f)) }
+                try add(f, step: ask.stops)
+            }
         }
         return try writer.finish(notes: ["a made-up \(kind.rawValue): no camera here"])
     }

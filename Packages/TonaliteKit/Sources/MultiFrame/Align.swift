@@ -27,6 +27,9 @@ public struct Grey: Sendable {
         (self.w, self.h, self.data) = (w, h, data)
     }
 
+    /// The picture with nothing above `top`.
+    func under(_ top: Float) -> Grey { Grey(w: w, h: h, data: data.map { min($0, top) }) }
+
     /// The value at (x, y), the edges repeated.
     @inline(__always)
     public func at(_ x: Int, _ y: Int) -> Float {

@@ -74,7 +74,7 @@ let package = Package(
         .executableTarget(name: "panorama-merge", dependencies: ["Stitch", "Still"], swiftSettings: optimised),
         // Merges of frames of one view (tonality-editor's crates/merge): a bracket into one radiance picture, a focus
         // stack into one sharp one; each one linear DNG.
-        .target(name: "MultiFrame", dependencies: ["Develop", "Still"], swiftSettings: optimised),
+        .target(name: "MultiFrame", dependencies: ["Develop", "Still", "RawDecode"], swiftSettings: optimised),
         .target(name: "PhotoMerge", dependencies: ["Decode", "Stitch", "Still", "MultiFrame"], swiftSettings: optimised),
         // The video editor's projects: the web NLE's, each clip graded by the photo editor's recipe.
         .target(name: "Cut", dependencies: ["Develop"]),
