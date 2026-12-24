@@ -103,11 +103,11 @@ The package is everything either side needs: a server that receives it can merge
 
 ## Taking one
 
-`App/Tonalite/PhotoPanorama.swift`, in photo mode (docs/PHOTO-MODE.md). Panorama lit, the camera's picture fills the
-screen from wall to wall, the controls over it, a word or two each (the owner, 2026-12-24: "a wall to wall camera
-view", and of the screen before it, "a lot of text below the image"). A frame is 3:4 and the screen is narrower: the
-picture's sides are beyond it (on an iPhone 17 Pro about three fifths of a frame's short side shows), and what they
-hold is taken all the same.
+`App/Tonalite/PhotoPanorama.swift`, in photo mode (docs/PHOTO-MODE.md). Panorama lit, the camera's picture goes from
+wall to wall, the controls above and below it, a word or two each (the owner, 2026-12-24: "a wall to wall camera
+view", and of the screen before it, "a lot of text below the image"). All of the frame shows: it is 3:4, as wide as the
+screen, on black. (For a few hours it filled the screen's height with its sides cut off; the owner, the same day: "the
+preview should be shown entirely".) The frames taken float past its top and bottom, over the black.
 
 - **The first photo is the person's**, of their subject, by the shutter, never Auto (the owner, 2026-12-24: "so that
   it's the correct item in focus"). A tap on the picture before it focuses there. Once the lens has stopped moving

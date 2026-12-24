@@ -142,8 +142,8 @@ final class PhotoModel {
                 try await Task.detached(priority: .userInitiated) { try cam.open() }.value
                 camera = cam
                 let layer = cam.previewLayer()
-                // A panorama's picture fills the screen, its frames' ends beyond the screen's sides.
-                layer.videoGravity = panoramaLens == nil ? .resizeAspect : .resizeAspectFill
+                // The whole frame, a panorama's too: as wide as the screen, nothing of it cut off.
+                layer.videoGravity = .resizeAspect
                 if let device = cam.shownDevice {
                     let r = AVCaptureDevice.RotationCoordinator(device: device, previewLayer: layer)
                     rotation = r
@@ -552,6 +552,8 @@ final class PhotoModel {
         // subject; the exposure is the survey's.
         guard panorama.frames.isEmpty else { return }
         let point = layer.captureDevicePointConverted(fromLayerPoint: p)
+        // On the black above or below the picture: no place of the frame.
+        guard (0...1).contains(point.x), (0...1).contains(point.y) else { return }
         let exposing = panorama.plan == nil
         Task.detached { cam.focus(at: point, exposing: exposing) }
     }
@@ -736,11 +738,13 @@ struct PhotoModeView: View {
         .padding(16)
     }
 
-    /// A panorama's screen: the camera's picture wall to wall (the owner, 2026-12-24), the frames taken floating in it
-    /// where they were taken (PhotoPanorama.swift), and over it the controls, a word or two each.
+    /// A panorama's screen: the camera's picture from wall to wall and all of it ("the preview should be shown
+    /// entirely", the owner, 2026-12-24), on black; the frames taken floating where they were taken, over the picture
+    /// and past its top and bottom (PhotoPanorama.swift); the controls above and below it, a word or two each.
     private var panoramaScreen: some View {
         ZStack {
-            picture.ignoresSafeArea()
+            // A little above the middle: what is under the picture is taller than what is over it.
+            picture.padding(.bottom, 24).background(Color.black).ignoresSafeArea()
             VStack(spacing: 12) {
                 top
                 if panoramaOptions { optionsPanel }
@@ -753,13 +757,6 @@ struct PhotoModeView: View {
                     bottomRow
                 }
                 .frame(maxWidth: .infinity)
-                // Under the shutter, for a bright scene.
-                .background(alignment: .bottom) {
-                    LinearGradient(colors: [.clear, .black.opacity(0.5)], startPoint: .top, endPoint: .bottom)
-                        .padding(.horizontal, -16)
-                        .ignoresSafeArea()
-                        .allowsHitTesting(false)
-                }
             }
             .padding(16)
         }
@@ -1130,8 +1127,8 @@ struct PhotoModeView: View {
             PanoramaPoints(model: model.panorama) { point, size in
                 #if targetEnvironment(simulator)
                 // The stand-in's frames stand upright turned a quarter clockwise: the sensor's rows run down the picture,
-                // a 3:4 one filling the screen.
-                let high = max(size.height, size.width * 4 / 3), wide = high * 3 / 4
+                // a 3:4 one, all of it in view.
+                let wide = min(size.width, size.height * 3 / 4), high = wide * 4 / 3
                 return CGPoint(x: size.width / 2 + (0.5 - point.y) * wide, y: size.height / 2 + (point.x - 0.5) * high)
                 #else
                 return model.layer?.layerPointConverted(fromCaptureDevicePoint: point)
@@ -1156,11 +1153,7 @@ struct PhotoModeView: View {
                 PhotoPreview(layer: layer) { model.focus(atLayerPoint: $0) }
             }
             #if targetEnvironment(simulator)
-            if let thumb = model.thumbnail, panoramaOn {
-                Color.clear.overlay { Image(uiImage: thumb).resizable().scaledToFill().opacity(0.6) }.clipped()
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("The last shot")
-            } else if let thumb = model.thumbnail {
+            if let thumb = model.thumbnail {
                 Image(uiImage: thumb).resizable().scaledToFit().opacity(0.6)
                     .accessibilityLabel("The last shot")
             } else {
