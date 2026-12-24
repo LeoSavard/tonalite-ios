@@ -4,7 +4,7 @@
 // sending of its Send.svelte; its docs/DEVICES.md, "Panoramas" and "Three ways"; Server's Panoramas.swift, whose
 // words these are): the panoramas this phone holds that are not there yet, each sent whole, and those there, each
 // with a line a way. The first way is this phone's own picture, made there from the same frames and decisions;
-// once it is filed, the server's own merge, that merge with its lines kept straight (where the server offers it) and
+// once it is filed, the server's own merge, that merge on a cylinder (where the server offers it) and
 // the same picture larger can each be asked for, said with the memory it takes before it is asked for, and each is
 // another photo beside the first. A way made opens in the editor as any photo on the server does
 // (ServerPhotos.swift).
