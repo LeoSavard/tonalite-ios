@@ -1569,19 +1569,101 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     /// The depth just after the frames (`DepthWay.after`), and the cameras brought back after it: the map, or why
     /// none came, and what the cameras did, for the shot's notes.
     private func depthAloneAndBack() -> (depth: ShotWriter.Depth?, notes: [String]) {
-        var said: [String] = []
         lock.withLock { reviving = true }
+        let swapped = depthSwappedIn()
+        if swapped.back {
+            lock.withLock { reviving = false }
+            for line in swapped.notes { say("photo: " + line) }
+            return (swapped.depth, swapped.notes)
+        }
+        var said = swapped.notes
+        var depth = swapped.depth
         session.stopRunning()
-        var depth: ShotWriter.Depth?
-        do {
-            depth = try depthAlone()
-            said.append("depth: the LiDAR camera alone, just after the frames")
-        } catch {
-            said.append("depth: \((error as NSError).localizedDescription)")
+        if depth == nil {
+            do {
+                depth = try depthAlone()
+                said.append("depth: the LiDAR camera alone, just after the frames")
+            } catch {
+                said.append("depth: \((error as NSError).localizedDescription)")
+            }
         }
         // The LiDAR's session is gone (released at the end of `depthAlone`) before the cameras' starts again.
         said.append("after the depth: " + bringBack(why: "after the depth").note)
         return (depth, said)
+    }
+
+    /// The LiDAR camera swapped into the running session in the camera's place, as the lenses are (`takeSwapping`),
+    /// for one map, then the camera and its output put back. The session never stops: on the owner's phone
+    /// (2026-12-24) one stopped for the LiDAR camera did not start again in five shots of five, where every lens
+    /// swapped in came back in under half a second. `back`: the camera gives frames again.
+    private func depthSwappedIn() -> (depth: ShotWriter.Depth?, back: Bool, notes: [String]) {
+        guard !(session is AVCaptureMultiCamSession), session.isRunning, let lidar, videoOutputs.count == 1, let video = videoOutputs.first,
+              session.inputs.count == 1, let camera = session.inputs.first as? AVCaptureDeviceInput,
+              let input = try? AVCaptureDeviceInput(device: lidar) else {
+            return (nil, false, ["depth: the LiDAR camera could not be swapped in"])
+        }
+        func clock() -> Double { CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock())) }
+        let began = clock()
+        var notes: [String] = []
+        let out = AVCaptureDepthDataOutput()
+        let catcher = DepthCatcher()
+        if let best = lidar.formats.filter({ Self.largestDepth($0) != nil }).min(by: { Self.area($0) < Self.area($1) }),
+           let format = Self.largestDepth(best), (try? lidar.lockForConfiguration()) != nil {
+            lidar.activeFormat = best
+            lidar.activeDepthDataFormat = format
+            lidar.unlockForConfiguration()
+        }
+        // The camera's own output goes too: the LiDAR camera's format has no 'btp2' for it.
+        session.beginConfiguration()
+        session.removeOutput(video)
+        session.removeInput(camera)
+        var asked = false
+        if session.canAddInput(input) {
+            session.addInput(input)
+            if session.canAddOutput(out) {
+                session.addOutput(out)
+                out.isFilteringEnabled = false
+                out.alwaysDiscardsLateDepthData = true
+                out.setDelegate(catcher, callbackQueue: catcher.queue)
+                asked = true
+            }
+        }
+        session.commitConfiguration()
+        var depth: ShotWriter.Depth?
+        if asked, catcher.done.wait(timeout: .now() + 3) == .success { depth = catcher.queue.sync { catcher.kept } }
+        notes.append(depth != nil ? "depth: the LiDAR camera swapped into the session, just after the frames"
+                     : asked ? "depth: no map came from the LiDAR camera swapped in" : "depth: the session refuses the LiDAR camera")
+
+        out.setDelegate(nil, callbackQueue: nil)
+        session.beginConfiguration()
+        if session.outputs.contains(out) { session.removeOutput(out) }
+        if session.inputs.contains(input) { session.removeInput(input) }
+        let fits = session.canAddInput(camera)
+        if fits { session.addInput(camera) }
+        let writes = session.canAddOutput(video)
+        if writes { session.addOutput(video) }
+        session.commitConfiguration()
+        guard fits, writes else { return (depth, false, notes + ["after the depth: the session refuses its camera back"]) }
+        if let conn = video.connection(with: .video) {
+            if conn.isVideoStabilizationSupported { conn.preferredVideoStabilizationMode = .off }
+            if conn.isCameraIntrinsicMatrixDeliverySupported { conn.isCameraIntrinsicMatrixDeliveryEnabled = true }
+        }
+        if (video.videoSettings?[kCVPixelBufferPixelFormatTypeKey as String] as? OSType) != Self.btp2 {
+            guard video.availableVideoPixelFormatTypes.contains(Self.btp2) else {
+                return (depth, false, notes + ["after the depth: 'btp2' not offered"])
+            }
+            video.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: Self.btp2]
+        }
+        let before = lock.withLock { frameCount }
+        let put = clock()
+        while clock() - put < 1.5 {
+            if lock.withLock({ frameCount }) > before {
+                notes.append(String(format: "after the depth: the camera swapped back, frames again %.0f ms after it left", (clock() - began) * 1000))
+                return (depth, true, notes)
+            }
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        return (depth, false, notes + ["after the depth: swapped back, but no frame in 1.5 s"])
     }
 
     /// One map from the LiDAR camera alone, the cameras' session stopped. Its session is let go of, its camera

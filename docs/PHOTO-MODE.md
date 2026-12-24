@@ -104,6 +104,12 @@ tried a depth photo […] pressing the shutter again does not seem to work". The
 started again after the LiDAR's with nothing to check it, had not come back. Now (`Still/SessionRestart.swift`, tested
 on a stand-in camera; `StillCamera.depthAloneAndBack`):
 
+- First (2026-12-24, `StillCamera.depthSwappedIn`), the session is not stopped at all: the LiDAR camera is swapped into
+  it in the camera's place, as the lenses are one after another, and swapped back after its fourth map. With the stop
+  and start below, five shots of five on the owner's phone said "the cameras did not come back: start 1: not running in
+  1.5 s; start 2: not running in 1.5 s", while each lens swapped in was there in under half a second. The notes say
+  `after the depth: the camera swapped back, frames again … ms after it left`. Not yet seen on a phone. What follows is
+  for when the swap is refused or gives no frame.
 - The LiDAR's session is stopped and its camera taken out of it before the cameras' session starts again.
 - The cameras' session is started and must run and hand over a frame within 1.5 s; if not, it is stopped, left 0.3 s,
   and started once more. The shot's notes say how it went: `after the depth: the cameras back in 240 ms`, or
