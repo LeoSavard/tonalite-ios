@@ -176,7 +176,9 @@ final class PhotoModel {
                 }
                 state = .ready
                 if hand.seconds != nil || hand.iso != nil { expose(seconds: hand.seconds, iso: hand.iso) }
-                // The picture in colour, once its kernels are ready; until then the camera's own shows.
+                // The picture in colour, once its kernels are ready; until then the camera's own shows. Off: on the
+                // owner's phone it covered the camera with black (2026-12-24). `-photo.colour YES` turns it on to test.
+                guard UserDefaults.standard.bool(forKey: "photo.colour") else { return }
                 let m = await Task.detached(priority: .userInitiated) { StillMonitor() }.value
                 if let m, camera === cam {
                     monitor = m
