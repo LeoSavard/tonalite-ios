@@ -191,6 +191,16 @@ preview should be shown entirely".) The frames taken float past its top and bott
   than their exposure, the scene in all of them as much as brings the first one's mean to a middle grey (64 times at
   most): a frame held for its highlights, or taken in the dark, is nearly black as it is. One given more light than
   another is shown as bright as it (`PanoramaCapture.Glance.level`).
+- **The overview** (the owner, 2026-12-24: "I find it difficult to know where I've been already. Can we try to overlay
+  a small dark squircle just above the camera button with the scaled-down set of images? Without merging them"): over
+  the shutter once a frame is taken, every frame's small picture whole, where it was taken (`Still/PanoramaOverview`,
+  drawn by `PanoramaMap`), at most 240 points wide and 72 high, the count under it. Laid out as a map is, the way
+  round across and the height up, scaled to fit as the set grows, a frame off the horizon drawn wider so that its row
+  has no gaps, and cut where nothing was taken: a panorama taken from its left end to its right reads from left to
+  right, whatever it began at. The pictures are those that float in the camera's, unmerged, and are drawn again only
+  when there is one more. An outline says what the camera sees now, held at the side when it looks past the frames:
+  it alone follows the phone, at most 30 times a second. That part was not asked for. It stands over the last 55
+  points or so of the camera's picture on an iPhone 17 Pro.
 - **How they are drawn.** The points are one drawing (a `Canvas`), made again at each refresh of the screen while
   the motion is read, and the frames' transforms are set with it, for the same moment: where the camera looked in the
   frame the picture shows (`PanoramaModel.shown`): the motion kept, at the middle of the exposure of the newest frame the
