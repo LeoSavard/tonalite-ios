@@ -328,6 +328,16 @@ public enum HDR {
             return (out, fell)
         }
 
+        /// The estimate as half floats' bits, three a pixel.
+        func halves() -> [UInt16] {
+            var out = [UInt16](repeating: 0, count: sumW.count)
+            let row = w * 3
+            sumWX.withUnsafeBufferPointer { swx in sumW.withUnsafeBufferPointer { sw in out.withUnsafeMutableBufferPointer { out in
+                Parallel.each(h) { y in for i in (y * row)..<((y + 1) * row) { out[i] = Half.bits(Accum.value(swx[i], sw[i])) } }
+            } } }
+            return out
+        }
+
         /// The pixels no frame measured: a third for each channel.
         public var fell: Int {
             var n = 0

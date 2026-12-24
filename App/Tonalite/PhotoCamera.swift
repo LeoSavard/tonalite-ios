@@ -333,7 +333,7 @@ final class PhotoModel {
         guard state == .ready, merging == nil else { return }
         state = .taking
         problem = nil
-        (seriesTaken, seriesWritten, seriesOf) = (0, 0, kind == .bracket ? Bracketing.steps.count : Bracketing.burstFrames)
+        (seriesTaken, seriesWritten, seriesOf) = (0, 0, kind == .bracket ? Bracketing.ownFrames + Bracketing.brighterFrames : Bracketing.burstFrames)
         let date = Date()
         let folder = Self.newFolder(date, kind: kind.rawValue)
         let progress = Self.seriesProgress(self)

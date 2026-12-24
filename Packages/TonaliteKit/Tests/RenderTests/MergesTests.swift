@@ -503,7 +503,7 @@ private func decodedByCoreImage(_ url: URL) throws -> (w: Int, h: Int, rgb: [Flo
     let outcome = try PhotoMerge.series(dir) { what, _ in if said.last != what { said.append(what) } }
     print(String(format: "RAW burst merged in %.1f s", Date().timeIntervalSince(start)))
     print(outcome.notes.joined(separator: "\n"))
-    #expect(said == ["Reading the photos", "Aligning", "Merging", "Writing"])
+    #expect(said == ["Reading the photos", "Aligning", "Merging", "Sharpening", "Writing"])
     #expect(outcome.url == dir.appendingPathComponent(Shot.mergedName(in: dir)) && FileManager.default.fileExists(atPath: outcome.url.path))
     #expect(outcome.notes[0].hasPrefix("Burst merge of 8 photos of one exposure, the reference burst-main-"))
     #expect(outcome.result.width == w && outcome.result.height == h)
@@ -576,7 +576,7 @@ private func decodedByCoreImage(_ url: URL) throws -> (w: Int, h: Int, rgb: [Flo
         #expect(one.w == 1022 && one.h == 766, "the chart's frame opens at \(one.w) × \(one.h)")
         #expect(outcome.result.width == one.w && outcome.result.height == one.h, "the merge is \(outcome.result.width) × \(outcome.result.height)")
         if kind == .bracket {
-            #expect(outcome.notes[0].hasPrefix("HDR merge of 3 photos") && outcome.notes[0].contains("the reference \(own.file)"), "\(outcome.notes[0])")
+            #expect(outcome.notes[0].hasPrefix("HDR merge of 6 photos") && outcome.notes[0].contains("the sharpest of the first 3"), "\(outcome.notes[0])")
         } else {
             #expect(outcome.notes[0].hasPrefix("Burst merge of 8 photos of one exposure"), "\(outcome.notes[0])")
         }

@@ -28,8 +28,7 @@ import Testing
     // Against the limits, what can be reached: a stop of the two.
     #expect(near(Bracketing.exposure(seconds: 1.0 / 15, iso: 3200, stops: 2, limits: limits), 1.0 / 15, 6400))
     #expect(near(Bracketing.exposure(seconds: 1.0 / 4000, iso: 50, stops: -2, limits: limits), 1.0 / 8000, 50))
-    // The steps are the shot's own exposure first, and what is asked is what the light then is.
-    #expect(Bracketing.steps == [0, -2, 2] && Bracketing.burstFrames == 8)
+    // What is asked is what the light then is.
     for stops in [-2.0, 2] {
         let e = Bracketing.exposure(seconds: 1.0 / 100, iso: 200, stops: stops, limits: limits)
         #expect(abs(log2(e.seconds * e.iso / (200.0 / 100)) - stops) < 1e-9)
@@ -39,6 +38,82 @@ import Testing
     #expect(!Bracketing.shows(seconds: 1.0 / 60, iso: 400, asked: (1.0 / 60, 100)))
     #expect(!Bracketing.shows(seconds: 1.0 / 30, iso: 100, asked: (1.0 / 15, 100)))
     #expect(!Bracketing.shows(seconds: nil, iso: 100, asked: (1.0 / 15, 100)))
+}
+
+/// What a series asks the camera for, from what its first frame shows (the owner's first brackets' and burst's figures,
+/// 2026-12-24: 1/370 s at ISO 80, the brightest at 0.22 of white, the sensor's own light a stop and a half to two under
+/// what the time and the ISO say).
+@Test func aSeriesIsExposedByWhatItsFirstFrameShows() {
+    let limits = Bracketing.Limits(iso: 50...6400, shortest: 1.0 / 20000, longest: 1.0 / 30)
+    func plan(_ kind: Shot.Series, seconds: Double = 1.0 / 370, bright: Double, lost: Double = 0, byHand: Bool = false) -> Bracketing.Plan {
+        Bracketing.Plan(kind, seconds: seconds, iso: 80, recorded: seconds * 80 / 3.8, seen: .init(bright: bright, lost: lost), limits: limits, focal: 2950,
+                        byHand: byHand)
+    }
+    // A burst with room above its brightest: three frames as they are, then five brighter by the shutter alone, up to
+    // 0.65 of white with what an exposure set gives of itself.
+    var burst = plan(.burst, bright: 0.22)
+    #expect(burst.own == 3 && burst.count == 8)
+    let brighter = burst.next()
+    #expect(brighter?.frames == 5 && brighter?.iso == 80)
+    #expect(abs((brighter?.stops ?? 0) + Bracketing.setGives - log2(0.65 / 0.22)) < 1e-9)
+    burst.came(recorded: 1, seen: .init(bright: 0.6, lost: 0))
+    #expect(burst.next() == nil && burst.count == 8)
+    // None: with no room, with an exposure set by hand, or where the hand's shake allows no longer shutter.
+    for var p in [plan(.burst, bright: 0.5), plan(.burst, bright: 0.22, byHand: true), plan(.burst, seconds: 1.0 / 60, bright: 0.05)] {
+        #expect(p.own == 8 && p.count == 8)
+        #expect(p.next() == nil)
+    }
+    // Never longer than a pixel of the hand's shake (1/59 s here).
+    var dim = plan(.burst, seconds: 1.0 / 200, bright: 0.02)
+    #expect(abs((dim.next()?.seconds ?? 0) - 1 / (0.02 * 2950)) < 1e-9)
+
+    // A bracket with nothing too bright: no darker frame, two brighter.
+    var bracket = plan(.bracket, bright: 0.22)
+    #expect(bracket.own == 3 && bracket.count == 5)
+    let over = bracket.next()
+    #expect(over?.frames == 2 && abs((over?.stops ?? 0) - 2) < 1e-9)
+    #expect(bracket.next() == nil)
+    // Something too bright: a darker frame first, and as it came only 0.6 stops darker and still lost some, another,
+    // asked for from what that one showed; then the brighter ones.
+    bracket = plan(.bracket, bright: 0.9, lost: 0.01)
+    #expect(bracket.count == 6)
+    let own = 1.0 / 370 * 80 / 3.8
+    let under = bracket.next()
+    #expect(under?.frames == 1 && abs((under?.stops ?? 0) + 2.5) < 1e-9 && under?.iso == 50)
+    bracket.came(recorded: own * pow(2, -0.6), seen: .init(bright: 0.9, lost: 0.005))
+    #expect(bracket.count == 7)
+    let again = bracket.next()
+    #expect(again?.frames == 1 && abs((again?.stops ?? 0) + 4.5) < 1e-9, "\(again?.stops ?? 0)")
+    bracket.came(recorded: own * pow(2, -2.6), seen: .init(bright: 0.9, lost: 0.001))
+    // Two at most.
+    #expect(bracket.next()?.frames == 2 && bracket.count == 7)
+    #expect(bracket.next() == nil)
+    // One was enough.
+    bracket = plan(.bracket, bright: 0.9, lost: 0.01)
+    _ = bracket.next()
+    bracket.came(recorded: own / 4, seen: .init(bright: 0.5, lost: 0))
+    #expect(bracket.next()?.frames == 2 && bracket.count == 6)
+    // In the dark, the shutter as long as the hand allows: more frames as they are, since a higher ISO is no more light.
+    bracket = plan(.bracket, seconds: 1.0 / 30, bright: 0.1)
+    #expect(bracket.own == 8 && bracket.count == 8)
+    #expect(bracket.next() == nil)
+    // By hand, a long one: half a second of them and no more, but two to merge.
+    #expect(plan(.bracket, seconds: 0.1, bright: 0.1, byHand: true).own == 4)
+    #expect(plan(.bracket, seconds: 0.3, bright: 0.1, byHand: true).count == 2)
+}
+
+/// What a frame's sensels show is read off its packed rows.
+@Test func aFramesBrightestAndWhatItLostAreReadOffItsSensels() {
+    var sensels = [UInt16](repeating: 416, count: 640 * 480)
+    for y in 0..<480 { for x in 0..<640 where y < 48 { sensels[y * 640 + x] = x < 32 ? 4095 : 2056 } }
+    let camera = Shot.Camera(name: "main", file: "", width: 640, height: 480, time: 0)
+    let seen = Bracketing.Seen(ShotWriter.Frame(camera: camera, packed: Data(Btp2.pack(sensels, width: 640, height: 480)), bytesPerRow: 960,
+                                                pattern: [2, 1, 1, 0], black: 16, white: 4095, cameraToXYZ: TestChart.cameraToXYZ, gain: 1))
+    // A twentieth of a tenth of them at white: the brightest thousandth is there.
+    #expect(abs(seen.lost - 0.005) < 1e-6 && seen.bright > 0.99, "\(seen)")
+    let plain = Bracketing.Seen(ShotWriter.Frame(camera: camera, packed: Data(Btp2.pack([UInt16](repeating: 416, count: 640 * 480), width: 640, height: 480)),
+                                                 bytesPerRow: 960, pattern: [2, 1, 1, 0], black: 16, white: 4095, cameraToXYZ: TestChart.cameraToXYZ, gain: 1))
+    #expect(plain.lost == 0 && abs(plain.bright - 400.0 / 4079) < 1e-9)
 }
 
 @Test func aSeriesIsADNGAFrameAndTheirTimesAndExposures() throws {
@@ -92,13 +167,13 @@ import Testing
     let bracket = try TestChart.series(.bracket, into: dir.appendingPathComponent("bracket"), date: Date(), width: 128, height: 96) {
         said.append([$0, $1, $2])
     }
-    #expect(said == [[1, 0, 3], [1, 1, 3], [2, 1, 3], [2, 2, 3], [3, 2, 3], [3, 3, 3]])
+    #expect(said == (1...6).flatMap { [[$0, $0 - 1, 6], [$0, $0, 6]] })
     let frames = try #require(bracket.frames)
-    #expect(bracket.series == .bracket && frames.map(\.step) == [0, -2, 2])
-    // Two stops under by the ISO, two over by the shutter.
-    #expect(frames.map(\.iso) == [100, 25, 100])
+    #expect(bracket.series == .bracket && frames.map(\.step) == [0, 0, 0, -2, 2, 2])
+    // Two stops under by the ISO, two over by the shutter, as far as it goes.
+    #expect(frames.map(\.iso) == [100, 100, 100, 25, 100, 100])
     let shutters: [Double] = frames.map { (1 / ($0.exposureSeconds ?? 1)).rounded() }
-    #expect(shutters == [60, 60, 15])
+    #expect(shutters == [60, 60, 60, 60, 15, 15])
     // The sensels follow: a patch of the chart four times lower, and four times higher or clipped.
     func sensels(_ shot: Shot, _ k: Int, in folder: String) throws -> [UInt16] {
         let r = try TIFF.Reader(Data(contentsOf: dir.appendingPathComponent(folder).appendingPathComponent(shot.frames![k].file)))
@@ -107,7 +182,7 @@ import Testing
         let at = Int(r.numbers(raw[273])[0])
         return (0..<(128 * 96)).map { UInt16(r.data[r.data.startIndex + at + 2 * $0]) | UInt16(r.data[r.data.startIndex + at + 2 * $0 + 1]) << 8 }
     }
-    let (own, under, over) = (try sensels(bracket, 0, in: "bracket"), try sensels(bracket, 1, in: "bracket"), try sensels(bracket, 2, in: "bracket"))
+    let (own, under, over) = (try sensels(bracket, 0, in: "bracket"), try sensels(bracket, 3, in: "bracket"), try sensels(bracket, 4, in: "bracket"))
     func mean(_ s: [UInt16]) -> Double { s.reduce(0.0) { $0 + Double($1) } / Double(s.count) - 256 }
     #expect(abs(mean(under) / mean(own) - 0.25) < 0.02, "\(mean(under) / mean(own))")
     func clipped(_ s: [UInt16]) -> Int { s.filter { $0 == 4095 }.count }

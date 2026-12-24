@@ -97,7 +97,7 @@ final class ShotMerge {
                     } else {
                         try Merge.panorama(folder, projection: projection, ingest: PanoramaIngest.make(), progress: progress)
                     }
-                case .bracket, .burst: try PhotoMerge.series(folder, progress: progress)
+                case .bracket, .burst: try PhotoMerge.series(folder, progress: progress, ingest: PanoramaIngest.make())
                 case .cameras, .single: try Merge.shot(folder, ingest: PanoramaIngest.make(), progress: progress)
                 }
             }.value

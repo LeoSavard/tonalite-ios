@@ -244,9 +244,10 @@ merge. Should the merge fail, the frames stay, with **Merge the bracket** (or **
 A folder `Shots/bracket-<yyyyMMdd-HHmmss>/` or `Shots/burst-…/`:
 
 - `<yyyyMMdd-HHmmss>-main-1.dng`, `-2`, …: each frame in the order taken, the sensor's whole mosaic as any shot's,
-  without depth. 26 MB each from the iPhone 17 Pro's main camera: 78 MB a bracket, 207 MB a burst.
+  without depth. 26 MB each from the iPhone 17 Pro's main camera: 130 to 260 MB a bracket, 207 MB a burst.
 - `shot.json`: `series` (`bracket` or `burst`) and `frames`, each frame's file, time (the camera's clock, seconds),
-  exposure time and ISO as its own metadata says, and a bracket's `step`, the stops asked for. `cameras` has the one
+  exposure time and ISO as its own metadata says, and `step`, the stops of time and ISO asked for (0 for a bracket's
+  own; none for a burst's own). `cameras` has the one
   frame the shot is until it is merged: the first. The notes say how each frame came: what it got, how long after it
   was asked, how many frames were let go meanwhile, what the camera's limits allowed.
 - `merged_<the folder's name>.dng`: the merge. A linear DNG (Rec. 2020, half floats) as every merge here is, not a mosaic: the frames
@@ -257,56 +258,62 @@ A folder `Shots/bracket-<yyyyMMdd-HHmmss>/` or `Shots/burst-…/`:
 `Still/Bracketing.swift` (plain Swift: the camera and the simulator's stand-in both take theirs from it), and
 `StillCamera.series`.
 
-**A bracket: three frames, at the shot's own exposure, then two stops under, then two over.**
+**What the sensor gets is not what the time and ISO say** (the owner's first two brackets and burst, 2026-12-24). The
+camera gives each frame a part of its ISO and leaves the rest to the DNG's BaselineExposure, another part from one
+exposure to the next. By itself it had left nearly two stops: the brightest thousandth of a bright scene stood at 0.22 of the
+sensor's white, and nothing was lost there. So of a bracket asked at −2 and +2 stops, the darker frame was 0.63 and 1.45
+stops darker and held nothing the first had lost, and a burst's eight frames each used a fifth of the sensor's range. Since then
+a series is exposed by **what its first frame's sensels show** (`Bracketing.Seen`: the brightest thousandth, and the
+share from 0.8 of white, where this sensor stops being linear) and what each frame after it did (`Bracketing.Plan`).
 
-- The main camera's frames are 12 bits, 4224 × 3024 at 30 a second (above). Two stops under holds highlights four
-  times brighter than the shot clips at; two over puts four times the light in the shadows, their noise halved. Four
-  stops more in all, from three frames.
-- Two stops, not three: neighbours two stops apart still expose most of a picture well together, which is what the
-  merge measures each frame's real step on and tells a thing that moved from noise by. It is also the step the
-  merge is tested at (docs/MERGES.md). Three frames, not five: each change of exposure costs the camera some frames
-  (how many is not measured yet), and the bracket is held by hand.
-- The first frame is the camera's own exposure (or the hand's), taken at the press with nothing to wait for, as a
-  photo is: the moment chosen. It is what the others are exposed from (its own metadata's time and ISO), the merge's
-  reference (the median exposure), and what the shot is until it is merged. What moved in the others is left out.
-- **Two stops by shutter and ISO are not two on the sensor** (the owner's first two brackets, 2026-12-24): the camera
-  gives each frame a gain of its own, stated only as the DNG's BaselineExposure. The frame under held highlights
-  0.63 and 1.45 stops brighter than the first did, not 2; the one over got 2.58 stops more light. The merge counts it (docs/MERGES.md); asking for
-  what the sensor gets is not built.
+**A bracket: three frames at the shot's own exposure, then a darker one or two only if something is too bright, then
+two brighter.**
+
+- **The first frame** is the camera's own exposure (or the hand's), taken at the press with nothing to wait for, as a
+  photo is: the moment chosen. It is what the others are exposed from, and what the shot is until it is merged. **The two after it**
+  cost 67 ms and no change of exposure; the merge's reference is the sharpest of the three, and frames like the
+  reference say the most about its edges (docs/MERGES.md, "From the sensels": with two brighter frames after them,
+  1.5 dB nearer the scene than one of each).
+- **A darker frame** two stops under, by what the sensor got: an exposure set gives half a stop more than was asked, until
+  one has shown what it gives. Should it still lose something, another, two stops under that, asked by what the first
+  showed. None where nothing is lost: it would hold only noise.
+- **Two brighter** by two and a half stops: six times the light in the shadows. By the shutter alone, no longer than two
+  pixels of a held phone's shake (1/30 s) nor than a frame may be. Where that is less than a stop (a dim room, where the
+  camera is there already) there are eight frames of the shot's own instead: a higher ISO is the same light.
+- Of a long exposure by hand, as many frames as 0.4 s holds, two at least.
 - **Under: the ISO lowered first, then the shutter shortened.** A lower ISO lets the same light in and clips two
   stops later, so the highlights are held with nothing lost in the shadows; a shorter shutter holds them by letting
   less in. In daylight, already at the lowest ISO, it is the shutter.
-- **Over: the shutter lengthened first, then the ISO raised.** A longer shutter is more light, which is what the
-  shadows lack. No longer than a frame may already be (1/15 s with one camera, `activeVideoMaxFrameDuration`; a
-  hand's longer shutter if set): the stream is not slowed further. In the dark, where the camera is at 1/15 s
-  already, the brighter frame is the ISO's: the same light read with a little less noise. The notes say so.
 - Each change is the camera's custom exposure (`setExposureModeCustom`), and **a frame is taken only once its own
   metadata shows the exposure asked for** (the frame's EXIF time and ISO, each within a sixth of a stop:
   `Bracketing.shows`). A frame that states no exposure is taken from the moment the camera says the change is in
   place (the call's completion time); should no frame show the exposure within 1.5 s, the first after that moment
   is taken, and the notes say what it shows. The merge measures every step on the pictures in any case.
-- The focus and the white balance are locked at the press, and the exposure too until the first frame. After the
+- The focus and the white balance are locked at the press, and the exposure too until the first change. After the
   last frame all three are as they were: the camera's own again, or the hand's.
-- Each frame is written while the camera changes to the next exposure.
+- One frame is written while the camera changes to the next exposure, the rest after the last is taken.
 
-**A burst: eight frames of one exposure, in a row.**
+**A burst: eight frames in a row, the last five brighter where there is room.**
 
 - Eight frames have one frame's noise over √8: a stop and a half less. Sixteen would gain half a stop more for
   twice the time, the files and the merge.
-- At 30 frames a second, 0.27 s from the first to the last; 0.53 s in the dark, at 15. The first is the frame after
-  the press.
-- The exposure, the focus and the white are locked at the press (a hand's exposure stays as set), and are as they
-  were after the eighth frame. The frames are written as they come: at most the eight as the camera gave them are
-  held, 153 MB.
+- Where the brightest thousandth leaves room under 0.65 of the sensor's white, and a pixel of a held phone's shake (1/60 s)
+  allows a longer shutter, five of the eight get up to that much more light, a stop at least, by the shutter alone: a third
+  less noise in the dark places. What that makes too bright, the first three hold. Not with an exposure set by hand,
+  which the whole burst then has; and not where there is no room: eight alike.
+- At 30 frames a second, 0.27 s from the first to the last; 0.53 s in the dark, at 15. A change of exposure adds a tenth or so. The first is
+  the frame after the press.
+- The focus and the white are locked at the press, the exposure until it is changed (a hand's stays as set), and are as
+  they were after the eighth frame. At most the eight as the camera gave them are held, 153 MB.
 
 ### The merge
 
 `PhotoMerge.series(folder)` reads `shot.json`'s frames and merges them with the HDR merge (docs/MERGES.md), each
-frame decoded as the editor decodes it. Frames of one exposure are a burst there, with rules of their own: the
-reference is the sharpest of the first three frames, every other frame is aligned and compared to it, and a sample
-too far from the reference's for their noise is left out (something moved), in one pass.
+frame demosaicked as the editor does it: the reference is the sharpest of the first three frames, every other frame is
+aligned and compared to it, and a sample too far from the reference's for their noise is left out (something moved).
+Then the picture is corrected twice by the frames' own sensels (docs/MERGES.md, "From the sensels").
 
-On the Mac (an Intel MacBook Pro, a debug build), on made-up frames:
+On the Mac (an Intel MacBook Pro, a debug build), on made-up frames, before the merge from the sensels:
 
 | | |
 |---|---|
@@ -324,7 +331,7 @@ last frame is written, when the camera holds none.
 ### The simulator
 
 No camera: the shutter writes the chart's bracket or burst (`TestChart.series`), exposed by `Bracketing` within a
-made-up camera's limits (the under frame at ISO 25, the over at 1/15 s, clipped at the sensor's white), a burst's
+made-up camera's limits (the under frame at ISO 25, the two over at 1/15 s, clipped at the sensor's white), a burst's
 frames each a pixel or two off the first with a sensor's noise of their own. They merge as the camera's would.
 dev/crawl takes one of each and opens each merge in the editor, then tries a series beside a long exposure;
 `TONALITE_CRAWL_ONLY=SeriesCrawl dev/crawl` walks those steps alone.
@@ -342,8 +349,9 @@ shows of it is for the phone.
   the bracket's notes in `shot.json` say both for every shot. If the frames state none, they are taken on the
   camera's word (above), and that is to be checked against the pictures: the merge's notes give each step as
   measured beside the step by EXIF.
-- **How long a bracket takes** (three frames and two changes of exposure), and whether the picture shows the
-  exposures changing meanwhile.
+- **How long a series takes now**: 0.35 s for the bracket of before, three frames and two changes of 0.13 s each; and whether
+  the picture shows the exposures changing meanwhile.
+- **Frames exposed by the plan**: what an exposure set gives was seen on two brackets only; the notes say what each got.
 - **The memory on the phone**, where Core Image decodes on the GPU: 504 MB is the Mac's.
 - **The time**: a frame written, and the merge.
 - **Core Image's own noise reduction** on these DNGs. On the made-up ones a decoded frame's grain is the sensor's

@@ -87,8 +87,8 @@ struct ExposureControls: View {
                         series.wrappedValue = series.wrappedValue == kind ? nil : kind
                         open = nil
                     }
-                    Text("HDR: \(Bracketing.steps.count) photos, \(Self.stopsApart) stops apart, merged into one. "
-                         + "Burst: \(Bracketing.burstFrames) photos of one exposure, merged for less grain. The main camera alone.")
+                    Text("HDR: a few photos, some brighter and some darker, merged into one. "
+                         + "Burst: \(Bracketing.burstFrames) photos merged for less grain. The main camera alone.")
                         .font(.caption).foregroundStyle(Color.muted).frame(maxWidth: .infinity, alignment: .leading)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -140,11 +140,8 @@ struct ExposureControls: View {
 
     /// A series as VoiceOver says it.
     static func name(_ series: Shot.Series) -> String {
-        series == .bracket ? "HDR, a bracket of \(Bracketing.steps.count) photos" : "a burst of \(Bracketing.burstFrames) photos"
+        series == .bracket ? "HDR, a few photos brighter and darker" : "a burst of \(Bracketing.burstFrames) photos"
     }
-
-    /// How far a bracket's frames are from the shot's own exposure, as the screen writes it.
-    private static var stopsApart: String { String(format: "%g", Bracketing.steps.map(abs).max() ?? 0) }
 
     private func values<V: Equatable & Hashable>(_ all: [V], chosen: V?, label: @escaping (V) -> String, id: @escaping (V) -> String,
                                                  name: ((V) -> String)? = nil, auto: (id: String, pick: () -> Void)? = nil, pick: @escaping (V) -> Void) -> some View {
