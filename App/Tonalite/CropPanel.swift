@@ -127,6 +127,8 @@ struct CropPanel: View {
             .accessibilityLabel(g.pane == nil && !model.looking ? "Upright" : "Reset")
             if model.uprighting {
                 Text("Finding the photo's lines…").font(.footnote).foregroundStyle(Color.fg2)
+            } else if model.workingOut {
+                Text("Finding how the panorama lies from its straight lines…").font(.footnote).foregroundStyle(Color.fg2)
             } else if !uprightNote.isEmpty {
                 Text(uprightNote).font(.footnote).foregroundStyle(Color.fg2)
             }
@@ -149,10 +151,10 @@ struct CropPanel: View {
         Wrap(spacing: 6) {
             if !model.looking {
                 Button(geometry.pane == nil ? "Look around to crop" : "Adjust the frame in the view") {
-                    model.looking = true
-                    model.faceFrame()
+                    model.lookAround(true, atFrame: true)
                 }
                 .chip()
+                .disabled(model.workingOut)
                 .accessibilityIdentifier("crop.look")
             } else if geometry.pane == nil {
                 Button("Place a frame") { model.placeFrame() }
@@ -177,7 +179,7 @@ struct CropPanel: View {
         if let pane = geometry.pane {
             Wrap(spacing: 6) {
                 shape("Flat", id: "flat", on: pane.arc == 0, hint: "Every straight line stays straight") { model.shapeFrame(flat: true) }
-                shape("Curved", id: "curved", on: pane.arc == 100, hint: "Curves around you, as the panorama does") { model.shapeFrame(flat: false) }
+                shape("Curved", id: "curved", on: pane.arc == 100, hint: pane.curvesBothWays ? "Curves around you, sideways and up and down" : "Curves around you, sideways") { model.shapeFrame(flat: false) }
                 shape("Automatic", id: "auto", on: pane.arc == nil, hint: "Flat, and curved when it is very wide") { model.shapeFrame(flat: nil) }
             }
             .accessibilityElement(children: .contain)
@@ -186,12 +188,53 @@ struct CropPanel: View {
                 label: "Arc", accessibilityName: "Arc",
                 value: Binding(get: { pane.curve * 100 }, set: { model.setArc($0) }),
                 range: 0...100, step: 1, defaultValue: 0, format: { signed($0, decimals: 0) }, onCommit: model.commit)
-            Text("Drag the frame's corners and edges to size it, its middle to move it, and anywhere else to look around. Flat keeps every straight line straight, up to 140° across. Curved goes wider and bows level lines, as the panorama does. Arc is anything between.")
+            Text("Drag the frame's corners and edges to size it, its middle to move it, and anywhere else to look around. Flat keeps every straight line straight, up to 140° across. \(pane.curvesBothWays ? "Curved goes wider and higher and bows every line gently, sideways and up and down, as this sphere does." : "Curved goes wider and bows level lines, as the panorama does.") Arc is anything between.")
                 .font(.footnote).foregroundStyle(Color.fg2).fixedSize(horizontal: false, vertical: true)
         } else {
             Text("Look where you want the picture, then place a frame: what is outside it is cropped, and what is inside is drawn with its lines straight. Reset gives it all back.")
                 .font(.footnote).foregroundStyle(Color.fg2).fixedSize(horizontal: false, vertical: true)
         }
+        if !model.aroundIsSaid, let around = model.around { lying(around) }
+    }
+
+    /// How the panorama lies, for one whose file doesn't say: as worked out, and set by hand until straight things look
+    /// straight.
+    @ViewBuilder private func lying(_ around: Surround) -> some View {
+        Wrap(spacing: 6) {
+            Text("Panorama").font(.caption).foregroundStyle(Color.fg2)
+            ForEach(Surround.Projection.allCases, id: \.self) { p in
+                Button(p.rawValue.capitalized) {
+                    model.setLying(p)
+                    lies()
+                }
+                .chip(pressed: around.projection == p)
+                .accessibilityLabel("Panorama: \(p.rawValue)")
+                .accessibilityAddTraits(around.projection == p ? .isSelected : [])
+                .accessibilityIdentifier("lies.\(p.rawValue)")
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("The panorama's projection")
+        ToneSlider(
+            label: "Width", accessibilityName: "Width of the panorama",
+            value: Binding(get: { around.degreesAcross }, set: { model.setLying(degrees: $0) }),
+            range: 20...360, step: 1, defaultValue: 360, format: { "\(Int($0.rounded()))°" }, onCommit: lies)
+        ToneSlider(
+            label: "Horizon", accessibilityName: "Horizon of the panorama",
+            value: Binding(get: { (1 - around.level) * 100 }, set: { model.setLying(level: 1 - $0 / 100) }),
+            range: 5...95, step: 0.5, defaultValue: 50, format: { "\($0.formatted(.number.precision(.fractionLength(1)))) %" }, onCommit: lies)
+        Text(model.lying == .unsure
+            ? "This photo doesn’t say how it was merged, and has too few straight lines to tell: this is a guess. Change these until straight things look straight."
+            : model.lying == .found
+                ? "This photo doesn’t say how it was merged: this was worked out from its straight lines. Change these if straight things don’t look straight."
+                : "Set by you, and kept for this photo.")
+            .font(.footnote).foregroundStyle(Color.fg2).fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// The panorama's projection, width or horizon was set: kept with the photo, and the frame it moved with the edit.
+    private func lies() {
+        model.keepLying()
+        model.commit()
     }
 
     private func shape(_ name: String, id: String, on: Bool, hint: String, _ choose: @escaping () -> Void) -> some View {

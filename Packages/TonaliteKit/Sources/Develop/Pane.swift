@@ -6,9 +6,11 @@
 // A cylinder or a sphere bends the scene's straight lines: a rectangle cropped out of one is bent too. What is seen
 // through a pane is the scene as a camera there would draw it. A flat pane keeps every straight line straight; past
 // some 110° across it would stretch its sides out of shape, so a wider one curves around the viewer, as the panorama
-// itself does, only nearer. Its curve is the Pannini projection (T. K. Sharpless, B. Postle, D. M. German, "Pannini:
-// A New Projection for Rendering Wide Angle Perspective Images", 2010): verticals, and every line toward the
-// middle, stay straight however wide it is.
+// itself does, only nearer: from side to side before a cylinder, and up and down as well before a sphere. Side to side
+// its curve is the Pannini projection (T. K. Sharpless, B. Postle, D. M. German, "Pannini: A New Projection for
+// Rendering Wide Angle Perspective Images", 2010): a cylinder around the camera drawn as seen from up to its own radius
+// behind it; verticals, and every line toward the middle, stay straight however wide it is. Both ways it is the same of
+// a sphere: flat, then ever nearer to the stereographic projection, which keeps the shape of every small thing.
 //
 // Three frames, in the order a renderer goes through them: the *pane*, (u, v) in 0…1, which is the picture the rest
 // of `Geometry` (crop, straighten, keystone, turns) works on; the *direction* it is seen in, x to the right, y down
@@ -123,22 +125,30 @@ public struct Pane: Codable, Sendable, Hashable {
     public static let mostCurved = 35.0
     /// Upright, it goes no further up or down than this; past it, it leans.
     public static let uprightTo = 50.0
+    /// What all of a curve up and down adds to that: a bowl stretches no more at 90° than a flat pane at 45°.
+    public static let curvedUprightBy = 40.0
     /// The least it covers, either way.
     public static let least = 4.0
     /// The longest side a texture has.
     public static let longestSide = 16384
 
-    /// Its curve, 0…1: the one set, or the one its width asks for.
+    /// Whether it curves up and down as it does from side to side: before a sphere, which does.
+    public var curvesBothWays: Bool { around.projection == .sphere }
+
+    /// Its curve, 0…1: the one set, or the one what it covers asks for, the way or ways it curves.
     public var curve: Double {
         if let arc { return min(max(arc / 100, 0), 1) }
-        let t = min(max((across / 2 - Self.flatTo) / (Self.curvedFrom - Self.flatTo), 0), 1)
+        let spread = curvesBothWays ? max(across, top - bottom) : across
+        let t = min(max((spread / 2 - Self.flatTo) / (Self.curvedFrom - Self.flatTo), 0), 1)
         return t * t * (3 - 2 * t)
     }
 
-    /// How far it leans back, degrees: the tilt set, or as little as keeps both of its edges within `uprightTo`.
+    /// How far it leans back, degrees: the tilt set, or as little as keeps both of its edges within `uprightTo`, or
+    /// further where its curve goes up and down too.
     public var lean: Double {
         if let tilt { return tilt }
-        let (least, most) = (top - Self.uprightTo, bottom + Self.uprightTo)
+        let reach = Self.uprightTo + (curvesBothWays ? Self.curvedUprightBy * curve : 0)
+        let (least, most) = (top - reach, bottom + reach)
         if least > most { return (top + bottom) / 2 }
         return min(max(0, least), most)
     }
@@ -152,13 +162,16 @@ public struct Pane: Codable, Sendable, Hashable {
     /// Its width over its height.
     public var aspect: Double { let m = map; return m.size.x / m.size.y }
 
+    /// The most it covers above or below where it faces.
+    private var mostHigh: Double { Self.mostFlat + (curvesBothWays ? Self.mostCurved * curve : 0) }
+
     /// Whether it is a pane at all: angles a curve like its own can cover.
     public var isSound: Bool {
-        let (p, half) = (lean, across / 2)
+        let (p, half, high) = (lean, across / 2, mostHigh)
         return [yaw, across, top, bottom, p].allSatisfy(\.isFinite) && around.width > 0 && around.height > 0
             && across >= Self.least - 1e-9 && top - bottom >= Self.least - 1e-9
             && half <= Self.mostFlat + Self.mostCurved * curve + 1e-9
-            && top - p <= Self.mostFlat + 1e-9 && p - bottom <= Self.mostFlat + 1e-9
+            && top - p <= high + 1e-9 && p - bottom <= high + 1e-9
     }
 
     /// The size of what is seen through it, for a picture of `size` pixels: as many to a degree at its middle as the
@@ -178,6 +191,8 @@ public struct Pane: Codable, Sendable, Hashable {
         /// The pane's own axes (right, down, ahead) → the panorama's.
         public var turn: Matrix3
         public var curve: Double
+        /// Whether it curves up and down too.
+        public var bothWays: Bool
         /// Its top-left corner and its size, on a pane at distance one.
         public var corner: SIMD2<Double>
         public var size: SIMD2<Double>
@@ -185,11 +200,13 @@ public struct Pane: Codable, Sendable, Hashable {
         init(_ pane: Pane) {
             around = pane.around
             curve = pane.curve
+            bothWays = pane.curvesBothWays
             let r = Double.pi / 180
             let (sy, cy, sp, cp) = (sin(pane.yaw * r), cos(pane.yaw * r), sin(pane.lean * r), cos(pane.lean * r))
             turn = Matrix3(columns: SIMD3(cy, 0, -sy), SIMD3(sy * sp, cp, cy * sp), SIMD3(sy * cp, -sp, cy * cp))
             let half = Self.across(pane.across / 2 * r, curve)
-            let (t, b) = (-tan((pane.top - pane.lean) * r), -tan((pane.bottom - pane.lean) * r))
+            let (up, down) = ((pane.top - pane.lean) * r, (pane.bottom - pane.lean) * r)
+            let (t, b) = bothWays ? (-Self.across(up, curve), -Self.across(down, curve)) : (-tan(up), -tan(down))
             corner = SIMD2(-half, t)
             size = SIMD2(2 * half, b - t)
         }
@@ -197,11 +214,25 @@ public struct Pane: Codable, Sendable, Hashable {
         /// How far from its middle a pane curved by `d` shows what is `a` radians to the side.
         static func across(_ a: Double, _ d: Double) -> Double { (d + 1) * sin(a) / (d + cos(a)) }
 
+        /// The angle's cosine `across` is the way back from, by the square of how far from the middle, over (d + 1)².
+        private static func cosine(_ k: Double, _ d: Double) -> Double {
+            (-k * d + max(0, k * k * d * d - (k + 1) * (k * d * d - 1)).squareRoot()) / (k + 1)
+        }
+
+        /// How far to the right of where it faces, and how far below, the point `p` is on the lines through there:
+        /// degrees.
+        func angles(_ p: SIMD2<Double>) -> SIMD2<Double> {
+            func angle(_ v: Double, _ d: Double) -> Double {
+                let u = v / (d + 1), c = Self.cosine(u * u, d)
+                return atan2(u * (d + c), c) * 180 / .pi
+            }
+            return SIMD2(angle(corner.x + p.x * size.x, curve), angle(corner.y + p.y * size.y, bothWays ? curve : 0))
+        }
+
         /// The direction seen through the pane's point `p`, 0…1 across and down (and past its edges).
         public func direction(_ p: SIMD2<Double>) -> SIMD3<Double> {
             let (x, y, d) = (corner.x + p.x * size.x, corner.y + p.y * size.y, curve)
-            let k = x * x / ((d + 1) * (d + 1))
-            let c = (-k * d + max(0, k * k * d * d - (k + 1) * (k * d * d - 1)).squareRoot()) / (k + 1)
+            let c = Self.cosine((bothWays ? x * x + y * y : x * x) / ((d + 1) * (d + 1)), d)
             let s = (d + 1) / (d + c)
             return turn * SIMD3(x / s, y / s, c)
         }
@@ -209,7 +240,7 @@ public struct Pane: Codable, Sendable, Hashable {
         /// Where on the pane a direction is seen, 0…1 on it; nil for one it does not face.
         public func point(_ d: SIMD3<Double>) -> SIMD2<Double>? {
             let l = turn.transposed * d
-            let across = (l.x * l.x + l.z * l.z).squareRoot()
+            let across = (l.x * l.x + (bothWays ? l.y * l.y : 0) + l.z * l.z).squareRoot()
             guard across > 1e-12, curve + l.z / across > 1e-6 else { return nil }
             let s = (curve + 1) / (curve + l.z / across)
             return SIMD2((s * l.x / across - corner.x) / size.x, (s * l.y / across - corner.y) / size.y)
@@ -222,7 +253,8 @@ public struct Pane: Codable, Sendable, Hashable {
         public func fromPicture(_ p: SIMD2<Double>) -> SIMD2<Double>? { point(around.direction(p)) }
 
         /// What a renderer is given, as floats: the turn's three columns, the pane's corner and size, the picture's
-        /// left and top and one over its width and height, then its projection (0 flat, 1 cylinder, 2 sphere),
+        /// left and top and one over its width and height, then its projection (0 flat, 1 cylinder, 2 sphere, before
+        /// which the pane curves both ways),
         /// whether it goes all the way round, the middle a turn is brought nearest to, and the curve.
         public var numbers: [Float] {
             let c = turn.transposed.rows
@@ -414,59 +446,80 @@ extension Pane {
             return ratio > 0 ? out.with(spread: out.across, ratio: ratio) : out
         }
         guard let q = m.point(d) else { return nil }
-        let l = m.turn.transposed * d
-        let side = atan2(l.x, l.z) * deg
-        let up = lean - atan(m.corner.y + q.y * m.size.y) * deg
         let name = grip.rawValue
-        let (half, most) = (across / 2, 2 * (Self.mostFlat + Self.mostCurved * (arc.map { min(max($0 / 100, 0), 1) } ?? 1)))
-        if name.contains("e") { out.across = min(max(side + half, Self.least), most) }
-        if name.contains("w") { out.across = min(max(half - side, Self.least), most) }
-        if name.contains("n") { out.top = max(up, bottom + Self.least) }
-        if name.contains("s") { out.bottom = min(up, top - Self.least) }
+        let most = 2 * (Self.mostFlat + Self.mostCurved * (arc.map { min(max($0 / 100, 0), 1) } ?? 1))
+        // What stays: the middle of the edge across from it, or the corner; how far to the side that is.
+        let g = Self.place(of: grip), anchor = SIMD2(1 - g.x, 1 - g.y)
+        func side(_ p: Pane) -> Double {
+            let a = p.map.direction(anchor)
+            return atan2(a.x, a.z) * deg
+        }
+        let stays = side(self)
+        /// `p` with its finger's edges where the finger is on it, at `q`, and the side across from it where it was.
+        func reached(_ p: Pane, _ m: Map, _ q: SIMD2<Double>) -> Pane {
+            var out = p
+            let at = m.angles(q)
+            if name.contains("e") { out.across = min(max(p.across / 2 + at.x, Self.least), most) }
+            if name.contains("w") { out.across = min(max(p.across / 2 - at.x, Self.least), most) }
+            if name.contains("n") { out.top = max(p.lean - at.y, bottom + Self.least) }
+            if name.contains("s") { out.bottom = min(p.lean - at.y, top - Self.least) }
+            return out
+        }
+        func held(_ p: Pane) -> Pane {
+            var out = p
+            guard name.contains("e") || name.contains("w") else { return out }
+            let off = stays - side(p)
+            out.yaw += off - (off / 360).rounded() * 360
+            return out
+        }
+        out = reached(self, m, q)
         if ratio > 0 {
-            let size = out.map.size
             switch grip {
             case .e, .w: out = out.with(spread: out.across, ratio: ratio)
-            case .n, .s: out.across = out.across(for: size.y * ratio)
+            case .n, .s: out.across = out.across { $0.x < $0.y * ratio }
             default:
                 // The larger of the two sizes the finger asks for, from the corner across.
-                out.across = out.across(for: max(size.x, size.y * ratio))
-                let h = out.map.size.x / ratio
-                if name.contains("n") { out.top = out.edge(for: h, from: bottom, up: 1) } else { out.bottom = out.edge(for: h, from: top, up: -1) }
+                let size = out.map.size, wide = max(size.x, size.y * ratio)
+                out.across = out.across { $0.x < wide }
+                if name.contains("n") { out.top = out.edge(ratio, from: bottom, up: 1) } else { out.bottom = out.edge(ratio, from: top, up: -1) }
             }
+            return held(out)
         }
-        // The side across from the finger stays: its middle moves half of what its width changed by.
-        let shift = name.contains("e") ? (out.across - across) / 2 : name.contains("w") ? (across - out.across) / 2 : 0
-        if shift != 0 {
-            let aim = m.turn * SIMD3(sin(shift / deg), 0, cos(shift / deg))
-            out.yaw = atan2(aim.x, aim.z) * deg
+        out = held(out)
+        // On a bowl what is a level or an upright moves as the bowl turns: its edges are brought to the finger again.
+        if curvesBothWays {
+            for _ in 0..<6 {
+                let n = out.map
+                guard let at = n.point(d) else { break }
+                out = held(reached(out, n, at))
+            }
         }
         return out
     }
 
-    /// How much a pane like this one covers, side to side, to be `width` wide.
-    private func across(for width: Double) -> Double {
+    /// The most a pane like this one covers from side to side whose size is still one that `isLess`.
+    private func across(_ isLess: (SIMD2<Double>) -> Bool) -> Double {
         var p = self
         var lo = 0.0, hi = 2 * (Self.mostFlat + Self.mostCurved)
         for _ in 0..<48 {
             p.across = (lo + hi) / 2
-            if Map.across(p.across / 2 * .pi / 180, p.curve) < width / 2, p.across / 2 <= Self.mostFlat + Self.mostCurved * p.curve {
-                lo = p.across
-            } else {
-                hi = p.across
-            }
+            if p.across / 2 <= Self.mostFlat + Self.mostCurved * p.curve, isLess(p.map.size) { lo = p.across } else { hi = p.across }
         }
         return (lo + hi) / 2
     }
 
-    /// Where its other edge is for it to be `height` high with one at `fixed`, that way up from it.
-    private func edge(for height: Double, from fixed: Double, up: Double) -> Double {
+    /// The most a pane could cover above or below where it faces, whatever its curve.
+    private var highest: Double { Self.mostFlat + (curvesBothWays ? Self.mostCurved : 0) }
+
+    /// Where its other edge is for it to be `ratio` wide for its height with one at `fixed`, that way up from it.
+    private func edge(_ ratio: Double, from fixed: Double, up: Double) -> Double {
         var p = self
-        var lo = 0.0, hi = 2 * Self.mostFlat
+        var lo = 0.0, hi = 2 * highest
         for _ in 0..<48 {
             let mid = (lo + hi) / 2
             (p.top, p.bottom) = up > 0 ? (fixed + mid, fixed) : (fixed, fixed - mid)
-            if p.map.size.y < height { lo = mid } else { hi = mid }
+            let size = p.map.size
+            if size.y * ratio < size.x { lo = mid } else { hi = mid }
         }
         return fixed + up * (lo + hi) / 2
     }
@@ -475,12 +528,12 @@ extension Pane {
     private func with(spread: Double, ratio: Double) -> Pane {
         var out = self
         out.across = spread
-        let height = out.map.size.x / ratio
-        var lo = 0.0, hi = Self.mostFlat
+        var lo = 0.0, hi = highest
         for _ in 0..<48 {
             let mid = (lo + hi) / 2
             (out.top, out.bottom) = (middle + mid, middle - mid)
-            if out.map.size.y < height { lo = mid } else { hi = mid }
+            let size = out.map.size
+            if size.y * ratio < size.x { lo = mid } else { hi = mid }
         }
         return out
     }
@@ -490,8 +543,14 @@ extension Pane {
     public func shaped(_ ratio: Double, within: Crop = Crop()) -> Pane {
         guard ratio > 0 else { return self }
         let size = map.size
-        let wanted = across(for: (size.x * size.y * ratio).squareRoot())
-        let whole = with(spread: wanted, ratio: ratio)
+        let wide = (size.x * size.y * ratio).squareRoot()
+        // Its curve goes by its height too, before a sphere: the width is found with the height that goes with it.
+        var start = self
+        var whole = with(spread: across { $0.x < wide }, ratio: ratio)
+        for _ in 0..<(curvesBothWays && arc == nil ? 8 : 0) {
+            (start.top, start.bottom) = (whole.top, whole.bottom)
+            whole = with(spread: start.across { $0.x < wide }, ratio: ratio)
+        }
         return whole.shrunk(ratio: ratio, within: within) ?? whole
     }
 
@@ -520,7 +579,7 @@ extension Pane {
     }
 
     /// This pane, or as much of it about its middle as is in the picture; nil where not even a little is.
-    private func shrunk(ratio: Double, within: Crop) -> Pane? {
+    func shrunk(ratio: Double, within: Crop) -> Pane? {
         if fits(within: within) { return self }
         let half = (top - bottom) / 2
         var lo = 0.0, hi = 1.0
@@ -602,7 +661,10 @@ extension Pane.Map {
 
 extension Pane {
     /// The least curve (0…100) this much of the scene fits on: a flat pane ends before a half turn does.
-    public var leastArc: Double { min(max((across / 2 - Self.mostFlat) / Self.mostCurved * 100, 0), 100) }
+    public var leastArc: Double {
+        let half = curvesBothWays ? max(across, top - bottom) / 2 : across / 2
+        return min(max((half - Self.mostFlat) / Self.mostCurved * 100, 0), 100)
+    }
 
     /// This pane with its curve set, or left to its width (nil): never less than what it covers needs, and covering
     /// less where its sides would then be past the picture's edge.
@@ -618,6 +680,8 @@ extension Pane {
     public func flattened(ratio: Double = 0) -> Pane {
         var out = self
         out.across = min(across, 2 * Self.mostFlat)
+        let half = min((top - bottom) / 2, Self.mostFlat)
+        (out.top, out.bottom) = (middle + half, middle - half)
         return out.curved(0, ratio: ratio)
     }
 }

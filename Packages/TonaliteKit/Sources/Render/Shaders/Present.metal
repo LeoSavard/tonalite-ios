@@ -40,7 +40,8 @@ struct PaneParams {
 static inline float3 through_pane(constant PaneParams &q, float2 p) {
     const float2 at = q.rect.xy + p * q.rect.zw;
     const float d = q.kind.w;
-    const float k = at.x * at.x / ((d + 1.0f) * (d + 1.0f));
+    // Before a sphere the pane curves both ways; before the others from side to side.
+    const float k = (at.x * at.x + (q.kind.x > 1.5f ? at.y * at.y : 0.0f)) / ((d + 1.0f) * (d + 1.0f));
     const float c = (-k * d + sqrt(max(0.0f, k * k * d * d - (k + 1.0f) * (k * d * d - 1.0f)))) / (k + 1.0f);
     const float s = (d + 1.0f) / (d + c);
     const float3 l = float3(at / s, c);
