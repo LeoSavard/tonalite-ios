@@ -62,12 +62,13 @@ enum ContractWorld {
     }
 
     /// A camera's picture of the wall, as a merge keeps a developed frame: `rotation` world → camera, the camera
-    /// standing at `position`, `gain` its exposure, `vignette` how much darker its corners are. Each pixel the mean
+    /// standing at `position`, `gain` its exposure, `tint` what its red, green and blue are each multiplied by besides
+    /// (the light's colour when it was taken), `vignette` how much darker its corners are. Each pixel the mean
     /// of four points across it. `bump`: its middle drawn that many pixels to the side (and half as many up), less
     /// and less towards its edges, as something near the camera sits against what is behind it: what no turn, lens
     /// or place of the camera explains, and a frame's warp takes up.
     static func picture(width: Int, height: Int, focal: Double, rotation: Rotation, position p: (Double, Double, Double),
-                        gain: Double, vignette: Double, bump: Double = 0) -> Picture {
+                        gain: Double, tint: (Double, Double, Double) = (1, 1, 1), vignette: Double, bump: Double = 0) -> Picture {
         var rgb = [UInt16](repeating: 0, count: width * height * 3)
         let r = rotation.m
         let cx = Double(width) / 2, cy = Double(height) / 2
@@ -95,9 +96,9 @@ enum ContractWorld {
                 let dx = Double(x) + 0.5 - cx, dy = Double(y) + 0.5 - cy
                 let k = gain * (1 - vignette * (dx * dx + dy * dy) / half2) / 4
                 let i = (y * width + x) * 3
-                rgb[i] = Picture.code(Float(sum.0 * k))
-                rgb[i + 1] = Picture.code(Float(sum.1 * k))
-                rgb[i + 2] = Picture.code(Float(sum.2 * k))
+                rgb[i] = Picture.code(Float(sum.0 * k * tint.0))
+                rgb[i + 1] = Picture.code(Float(sum.1 * k * tint.1))
+                rgb[i + 2] = Picture.code(Float(sum.2 * k * tint.2))
             }
         }
         return Picture(width: width, height: height, rgb: rgb)
@@ -111,6 +112,7 @@ enum ContractWorld {
         var off: (yaw: Double, pitch: Double) = (0, 0)
         var position: (Double, Double, Double) = (0, 0, 0)
         var gain = 1.0
+        var tint = (1.0, 1.0, 1.0)
         var bump = 0.0
     }
 
@@ -126,11 +128,12 @@ enum ContractWorld {
     static let width = 384, height = 288
 
     /// Four frames, two over two, of a camera that only turned: each a little off where the motion said, the lens a
-    /// hundredth longer than the frames say, each frame its own exposure, the corners darker.
+    /// hundredth longer than the frames say, each frame its own exposure, the corners darker; the third taken when
+    /// the light was half as bright, redder and less blue.
     static let turned = Scene(name: "turned", said: 520, focal: 525.2, vignette: 0.25, shots: [
         Shot(yaw: 0.15, pitch: 0.11, off: (0.002, -0.001), gain: 1),
         Shot(yaw: -0.15, pitch: 0.11, off: (-0.003, 0.002), gain: 1.08),
-        Shot(yaw: 0.15, pitch: -0.11, off: (0.001, 0.003), gain: 0.94),
+        Shot(yaw: 0.15, pitch: -0.11, off: (0.001, 0.003), gain: 0.5, tint: (1.125, 1, 0.75)),
         Shot(yaw: -0.15, pitch: -0.11, off: (-0.002, -0.002), gain: 1.03),
     ])
 
@@ -146,7 +149,7 @@ enum ContractWorld {
         scene.shots.enumerated().map { k, s in
             let picture = picture(width: width, height: height, focal: scene.focal,
                                   rotation: rotation(yaw: s.yaw + s.off.yaw, pitch: s.pitch + s.off.pitch),
-                                  position: s.position, gain: s.gain, vignette: scene.vignette, bump: s.bump)
+                                  position: s.position, gain: s.gain, tint: s.tint, vignette: scene.vignette, bump: s.bump)
             return Frame(name: String(format: "%03d-main.dng", k + 1), lens: "main", picture: picture,
                          rotation: rotation(yaw: s.yaw, pitch: s.pitch),
                          camera: Intrinsics(focal: scene.said, cx: Double(width) / 2, cy: Double(height) / 2))
@@ -206,6 +209,8 @@ struct MergeContract: Codable {
             same("\(f.name) warped", f.warp == nil, g.warp == nil)
             near("\(f.name) warp", (f.warp ?? []).map(Double.init), (g.warp ?? []).map(Double.init), 1e-3)
             near("\(f.name) gain", [f.gain], [g.gain], 1e-6)
+            same("\(f.name) coloured", f.colour == nil, g.colour == nil)
+            near("\(f.name) colour", f.colour ?? [], g.colour ?? [], 1e-6)
             near("\(f.name) tone", (f.tone ?? []).map(Double.init), (g.tone ?? []).map(Double.init), 1e-5)
         }
         same("surface", s.surface == nil, t.surface == nil)
@@ -267,11 +272,24 @@ private func merged(_ scene: ContractWorld.Scene) throws -> MergeContract.Case {
 @Test func theMergeIsTheOneInTheContract() throws {
     let now = MergeContract(method: Merge.method, cases: try [ContractWorld.turned, ContractWorld.moved].map(merged))
     for c in now.cases { print(c.name + ": " + c.notes.joined(separator: "\n  ")) }
-    // The cases are what they are for: the first has its lens found (a hundredth longer than its frames say) and
-    // every frame's exposure brought to one's; the second is placed by where the camera stood, and has frames warped.
+    // The cases are what they are for: the first has its lens found (a hundredth longer than its frames say), every
+    // frame's exposure levelled on the middle one's, and the frame taken in another light brought to the others in
+    // brightness and colour; the second is placed by where the camera stood, and has frames warped.
     let (turned, moved) = (now.cases[0].solution, now.cases[1].solution)
     #expect(abs(turned.frames[0].focal / 520 - 1.01) < 0.004 && turned.surface == nil, "\(turned.frames[0].focal)")
     #expect(turned.seams != nil && !turned.falloff.isEmpty)
+    // The gains: the frames' exposures against the middle of them (1 and 1.03: their mean in logs), within a twentieth.
+    let level = (log(1.0) + log(1.03)) / 2
+    for (f, gain) in zip(turned.frames, [1, 1.08, 0.5, 1.03]) {
+        #expect(abs(f.gain + (f.colour?[1] ?? 0) - (log(gain) - level)) < 0.05, "\(f.name): gain \(f.gain), colour \(f.colour ?? [])")
+    }
+    // The third frame's colour: its red an eighth over its green, its blue a quarter under; the others' none.
+    let third = try #require(turned.frames[2].colour)
+    #expect(abs(third[0] - third[1] - log(1.125)) < 0.03 && abs(third[2] - third[1] - log(0.75)) < 0.03, "\(third)")
+    for k in [0, 1, 3] {
+        let c = try #require(turned.frames[k].colour)
+        #expect(abs(c[0] - c[1]) < 0.03 && abs(c[2] - c[1]) < 0.03, "frame \(k): \(c)")
+    }
     #expect(moved.frames.contains { $0.warp != nil }, "no frame of the second case was warped")
     #expect(moved.surface != nil && moved.frames.contains { $0.stand != nil })
     if ProcessInfo.processInfo.environment["TONALITE_CONTRACT_WRITE"] == "1" {

@@ -131,7 +131,8 @@ public enum Stitcher {
         for (i, v) in frames.enumerated() {
             let peak = v.picture.peak
             for (x, y) in [(0.0, 0.0), (Double(v.picture.width) / 2, Double(v.picture.height) / 2)] {
-                brightest = max(brightest, peak / photometric.factor(i, v, x: x, y: y))
+                let f = photometric.factors(i, v, x: x, y: y)
+                brightest = max(brightest, peak / min(f.0, f.1, f.2))
             }
         }
         let headroom = decided ?? brightest * 1.02
@@ -195,15 +196,15 @@ public enum Stitcher {
                                                         guard edge > 0, let c = v.pixels.sampleCubic(p.0, p.1) else { continue }
                                                         let feather = Float(min(1, edge / (0.5 * min(w, h))))
                                                         let weight = feather * feather * v.priority
-                                                        let factor = curves[i].factor(x: p.0, y: p.1, tones: tones)
-                                                        let k = weight / factor
-                                                        sum.0 += c.0 * k; sum.1 += c.1 * k; sum.2 += c.2 * k
+                                                        let factor = curves[i].factors(x: p.0, y: p.1, tones: tones)
+                                                        sum.0 += c.0 * (weight / factor.0); sum.1 += c.1 * (weight / factor.1)
+                                                        sum.2 += c.2 * (weight / factor.2)
                                                         weights += weight
                                                         if let shares {
                                                             let share = shares.share(i, x: x, y: y)
                                                             if share > 0 {
-                                                                let ks = share / factor
-                                                                cutSum.0 += c.0 * ks; cutSum.1 += c.1 * ks; cutSum.2 += c.2 * ks
+                                                                cutSum.0 += c.0 * (share / factor.0); cutSum.1 += c.1 * (share / factor.1)
+                                                                cutSum.2 += c.2 * (share / factor.2)
                                                                 cutWeights += share
                                                             }
                                                         }
