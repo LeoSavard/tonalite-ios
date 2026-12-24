@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
 // The timeline's level meter (tonality-editor web/src/lib/modules/video/cut/LevelMeter.svelte; the owner, 2026-12-21):
-// the whole timeline's sound as it plays, left and right, beside the picture on the side away from the hand that holds
-// the controls (Settings, Handedness). Each bar is the sound's peak in dBFS, −60 at its foot to 0 at its head, in the
+// the whole timeline's sound as it plays, left and right, beside the timeline on the side away from the hand that holds
+// the controls (Settings, Handedness), as tall as it: the clip mark beside the ruler, the bars beside the rows (the
+// owner, 2026-12-23: "left of the timeline, not the video player"). Each bar is the sound's peak in dBFS, −60 at its foot to 0 at its head, in the
 // warning colour over −6; a line holds its highest peak a moment, then falls; the mark over the bars lights where the
 // sound reached full scale (it would distort in the export), until tapped. Under them, the higher held peak. The web
 // reads its page's mix; the phone adds up its pieces' peaks at their levels (Cut's Meter.swift), read as the playhead
@@ -24,7 +25,7 @@ struct LevelMeter: View {
                 for i in channels.indices { channels[i].clear() }
             } label: {
                 Circle().fill(clipped ? Color.danger : Color.raised).frame(width: 10, height: 10)
-                    .frame(width: 28, height: 22).contentShape(Rectangle())
+                    .frame(width: 28, height: TimelineTracks.ruler).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel(clipped ? "The sound clipped: tap to clear" : "The sound hasn’t clipped")
@@ -51,7 +52,8 @@ struct LevelMeter: View {
                 .accessibilityHidden(true)
         }
         .frame(width: 28)
-        .padding(.vertical, 4)
+        .frame(maxHeight: .infinity)
+        .padding(.bottom, 4)
         .onChange(of: model.time) { _, t in read(t) }
         .onChange(of: model.playing) { _, playing in
             guard !playing else { return }
