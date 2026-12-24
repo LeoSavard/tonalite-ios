@@ -321,8 +321,8 @@ the frames are already as long as a hand allows, more light is a higher ISO, whi
 
 **The merge** (method 5) brings them to the first photo's exposure ("The merge", steps 1 and 4; "Seams", step 3):
 
-- A frame begins from what its record says its exposure gave it (`Frame.exposure`: seconds × ISO against the first
-  frame's), and what the fits find is added to it. A frame that shares nothing with another still has its own.
+- A frame begins from what its record says its sensor recorded (`Frame.exposure`: seconds × ISO over the gain its DNG
+  states, against the first frame's), and what the fits find is added to it. A frame that shares nothing with another still has its own.
 - Where a frame given more light than the first lost it in all three colours, what is left is a white, and brought down
   it would be a grey: it is made the first's white instead (`Picture.whiten`).
 - Where one of two frames was given more light and lost it there, and the other has it, the seam takes the other
@@ -335,8 +335,15 @@ lost it. Captures of one exposure, their sensels multiplied and clipped as if ea
 the server with this method, look as they did with one.
 
 **Not verified**: none of it has run on a phone, and no capture exists whose directions truly had different exposures.
-That the raw's values follow seconds × ISO is assumed (the fits take up what they don't, as they do the light's own
-changes). To be looked at on the first one taken: the gains the merge finds against the exposures (`merge.json`),
+**The raw's values follow seconds × ISO over the gain the DNG states** (`BaselineExposure`), not seconds × ISO alone, as
+was assumed until later on 2026-12-24: an iPhone gives a frame's sensor a part of its ISO and leaves the rest to that
+number, another part from one exposure to the next. Seen on the owner's first two brackets, the only real frames given
+each its own exposure: by seconds × ISO alone 0.6 to 1.5 stops from what was recorded, with the gain counted 0.07 to
+0.16. The two brackets merged as panoramas of three frames looking one way: the fits found the same steps between the
+frames either way, and the picture came out half a stop from its first frame's brightness without the gain, 0.07 and
+0.09 with it. The overview's frames are shown by the same light (`ShotWriter.Frame.recorded`). What a direction is
+given is still counted in seconds × ISO, which is what the camera is asked for. The fits take up what is left, as they
+do the light's own changes. To be looked at on the first panorama taken so: the gains the merge finds against the exposures (`merge.json`),
 Auto's pace with the camera metering between directions, and the same scene both ways, by the owner.
 
 ## Each direction's frames
@@ -437,7 +444,7 @@ and `Merge.shot(folder)`.
    Rec. 2020 (D65). A frame is kept as its own exposure made it, 1 the sensor's white, where the record says every
    frame's seconds and ISO (method 5; its gain begins from them, step 4); else it is scaled by its `BaselineExposure`
    against the first frame's, as all were until 2026-12-24. That is what the camera would brighten the frame by for a
-   normal picture, and no measure of the light it was given. Bilinear until 2026-12-22, soft
+   normal picture; the light a frame recorded is its seconds × ISO over that. Bilinear until 2026-12-22, soft
    beside the editor's; kept for a mosaic the ingest refuses. The editor's demosaic stays (the owner's choice,
    2026-12-23, asked whether to keep it: "Keep it"). Every frame's sensels count as clipped from the same
    level (98.5 % of white): a level measured on each frame would have the ingest rebuild the brightest things of a

@@ -40,7 +40,7 @@ public enum PanoramaCapture {
     /// the dark, is nearly black as it is).
     public static func glance(_ f: ShotWriter.Frame, level: Double? = nil, edge: Int = 512) -> Glance {
         var dng = ShotWriter.dng(f, orientation: 1, date: Date(timeIntervalSince1970: 0), model: "")
-        let light = f.light ?? 1
+        let light = f.recorded ?? 1
         let level = level ?? min(64, max(1, 0.15 / max(mean(dng), 1e-6))) * light
         dng.baselineExposure = Float(log2(level / light))
         let small = dng.thumbnail(edge: edge)

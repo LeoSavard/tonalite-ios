@@ -32,6 +32,10 @@ public enum ShotWriter {
             guard let seconds = camera.exposureSeconds, let iso = camera.iso, seconds > 0, iso > 0 else { return nil }
             return seconds * iso
         }
+
+        /// The light its sensor recorded, as `light` counts it: that over the gain the camera left to be applied. Two frames
+        /// of one `light` may have recorded as much as a stop and a half apart.
+        public var recorded: Double? { light.map { gain > 0 ? $0 / Double(gain) : $0 } }
     }
 
     /// The depth for the main camera's frame, with what places it.

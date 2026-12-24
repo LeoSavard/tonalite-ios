@@ -13,17 +13,19 @@ private let camera = Intrinsics(fieldOfView: 60, width: 320, height: 240)
 private let yaws = [33.0, 11, -11, -33]
 
 /// A panorama's folder of four directions in a row, 22° apart: `light`, each one's exposure against the first's, which
-/// has the world's white at `white` of the sensor's; its record says it where `said`.
-private func package(light: [Double], white: Double, said: Bool = true) throws -> URL {
+/// has the world's white at `white` of the sensor's; its record says it where `said`, with an ISO `gains` times what its
+/// sensor was given, the rest stated in its DNG.
+private func package(light: [Double], white: Double, said: Bool = true, gains: [Double] = [1, 1, 1, 1]) throws -> URL {
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent("exposed-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     var pano = Panorama(taken: "2026-12-24T12:00:00Z", lens: "main", exposureHeld: false)
     for (i, yaw) in yaws.enumerated() {
         let rotation = Rotation.camera(yaw: yaw * deg, pitch: 0.02)
-        let f = TestWorld.frame(name: "main", rotation: rotation, camera: camera, width: 320, height: 240, exposure: white * light[i])
+        var f = TestWorld.frame(name: "main", rotation: rotation, camera: camera, width: 320, height: 240, exposure: white * light[i])
         var frame = Panorama.Frame(file: Panorama.fileName(i + 1, lens: "main"), width: 320, height: 240, time: Double(i), rotation: rotation)
         frame.intrinsics = f.camera.intrinsics
-        if said { (frame.exposureSeconds, frame.iso) = (1.0 / 60, 100 * light[i]) }
+        if said { (frame.exposureSeconds, frame.iso) = (1.0 / 60, 100 * light[i] * gains[i]) }
+        f.gain = Float(gains[i])
         try ShotWriter.dng(f, orientation: 1, date: Date()).write(to: dir.appendingPathComponent(frame.file))
         pano.frames.append(frame)
     }
@@ -66,6 +68,19 @@ private func read(_ out: Merge.Outcome) throws -> [Int: [Double]] {
     print(String(format: "one exposure and each its own: %.3f apart at the middle place of %d, %.3f at 95 %%",
                  apart[apart.count / 2], apart.count, apart[apart.count * 95 / 100]))
     #expect(apart.count > 500 && apart[apart.count / 2] < 0.03 && apart[apart.count * 95 / 100] < 0.15)
+}
+
+/// An iPhone gives a frame's sensor a part of its ISO and states the rest: what a frame recorded is the one over the other.
+@Test func aGainStatedInAFramesFileIsNoLight() throws {
+    let dir = try package(light: [1, 4, 2, 0.5], white: 0.2, gains: [4, 1.5, 2.5, 4])
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let frames = try Merge.develop(dir).frames
+    for (f, light) in zip(frames, [1.0, 4, 2, 0.5]) { #expect(abs(f.exposure - log(light)) < 1e-5, "\(f.name): \(f.exposure)") }
+    let merged = try Merge.panorama(dir)
+    #expect(merged.notes.contains("each direction exposed on its own, -1.0 to +2.0 stops from the first"), "\(merged.notes)")
+    for (f, light) in zip(try #require(merged.solution).frames, [1.0, 4, 2, 0.5]) {
+        #expect(abs(f.gain + (f.colour?[1] ?? 0) - log(light)) < 0.05, "\(f.name): \(f.gain)")
+    }
 }
 
 @Test func whatAFrameLostIsTakenFromAnotherThatHasIt() throws {
