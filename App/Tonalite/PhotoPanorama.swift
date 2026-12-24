@@ -3,21 +3,23 @@
 // Photo mode's guided panorama (docs/PANORAMA.md, "Taking one"). It has no web counterpart. One lens (ultra wide,
 // main or telephoto) alone. The phone's motion (Core Motion, a hundred times a second, Capture's MotionLog) says where
 // it looks, and is written beside the frames (`motion.csv`). A survey first, if wanted: the phone is swept over what
-// the panorama should hold, and the exposure, the focus, the frames a direction and the part of the sphere to take
-// come from what it saw (Still's PanoramaSurvey); the camera then holds them for every frame. The sphere's points
-// (Still's PanoramaGuide), spaced by the lens, are drawn over the camera's picture where they are in the world, and on
-// a map with the frames taken: once for each refresh of the screen, in one drawing, for the moment of the frame the
-// picture shows (the motion at that frame's time), so that they move with the picture and nothing else on the screen
-// is laid out again as the phone turns. Each direction is several of the sensor's frames in a row, merged into one mosaic
-// while the phone moves on (Still's BurstMerge, PanoramaCapture) and written to the panorama's folder under
-// Documents/Shots with `panorama.json` (Still's Panorama). With Auto, a direction is taken when the camera is on a
-// point and steady enough for its exposure. The simulator, which has neither camera nor motion, takes a made-up
-// world (Still's TestWorld), each frame turned a step to the left.
+// the panorama should hold, and the exposure, the frames a direction and the part of the sphere to take come from what
+// it saw (Still's PanoramaSurvey). The first photo is the person's, of their subject: what it is focused on, every
+// other frame is, and with no survey its exposure is theirs too. The sphere's points (Still's PanoramaGuide), spaced by
+// the lens, are drawn over the camera's picture where they are in the world, and under them the frames taken, as the
+// sensor gave them, where they were taken: once for each refresh of the screen, for the moment of the frame the picture
+// shows (the motion at that frame's time), so that they move with the picture and nothing else on the screen is laid
+// out again as the phone turns. Each direction is several of the sensor's frames in a row, merged into one mosaic while
+// the phone moves on (Still's BurstMerge, PanoramaCapture), behind everything the screen needs, and written to the
+// panorama's folder under Documents/Shots with `panorama.json` (Still's Panorama). With Auto, a direction is taken when
+// the camera is on a point and steady enough for its exposure (Still's PanoramaAuto). The simulator, which has neither
+// camera nor motion, takes a made-up world (Still's TestWorld), each frame turned a step to the left.
 
 import Capture
 import QuartzCore
 import Still
 import SwiftUI
+import os
 
 /// The panorama's choices, kept in the app's defaults.
 enum PanoramaOptions {
@@ -65,9 +67,26 @@ final class PanoramaModel {
     struct Taken: Identifiable {
         let id: Int
         let rotation: Rotation
+        /// One of its frames as the sensor gave it, small, its edge drawn; nil for the moment it takes to make.
         var image: UIImage?
-        /// How far the frame turns clockwise to stand upright (radians).
-        let roll: Double
+    }
+
+    /// What a direction waits for while the camera is on its point, said in the picture.
+    enum Waiting {
+        /// The phone turns too fast for the exposure.
+        case still
+        /// The directions before it are still being merged and written, as many as may wait.
+        case saving
+        /// Auto is off.
+        case shutter
+
+        var words: String {
+            switch self {
+            case .still: "Hold still"
+            case .saving: "Saving, a moment"
+            case .shutter: "Take it"
+            }
+        }
     }
 
     /// A panorama being taken: its folder and its record, which the directions' writes add to one after another.
@@ -89,14 +108,18 @@ final class PanoramaModel {
     /// of its own, 33 times a second, in no step with the screen's refresh or the picture's frames) did not move
     /// smoothly (the owner, 2026-12-23). What is drawn from where the camera looks asks `shown` at each refresh.
     @ObservationIgnored var looking: Rotation?
-    /// How fast the phone turns now, radians a second. Not watched either.
-    @ObservationIgnored var speed = 0.0
+    /// Auto's reading of the motion: whether the camera is on the next point, and still enough. Not watched either.
+    @ObservationIgnored private(set) var auto = PanoramaAuto()
+    /// Why a direction the camera looks at is not taken yet; nil when there is nothing to say.
+    private(set) var waiting: Waiting?
     /// Where the camera looks is being read (a phone's motion; the simulator's stand-in phone).
     private(set) var reading = false
     /// Goes up while Auto is on and a direction should be taken by itself: the camera's screen takes it.
     private(set) var due = 0
-    var guide: PanoramaGuide?
-    var target: PanoramaGuide.Target?
+    private(set) var guide: PanoramaGuide?
+    /// The guide's points, those taken and those still open, sorted when a frame or the guide changes (`sort`).
+    private(set) var points: PanoramaGuide.Points?
+    private(set) var target: PanoramaGuide.Target?
     var taking = false
     var problem: String?
     /// The survey under way, where it has looked, and what it asked for once done.
@@ -125,8 +148,6 @@ final class PanoramaModel {
     /// What the motion's file held when the camera closed with a panorama not ended yet (`close` before `finish`).
     private var closedStats: [String: Any]?
     #endif
-    @ObservationIgnored private var steadySince: Date?
-    @ObservationIgnored private var aimedSince: Date?
     /// The camera whose preview the points are drawn over: its newest frame's time says which moment the picture shows.
     @ObservationIgnored private weak var shownBy: StillCamera?
     /// `PanoramaOptions.laterKey`.
@@ -136,8 +157,17 @@ final class PanoramaModel {
 
     /// Frames a direction when no survey said: enough to halve the sensor's noise.
     static let burstWithoutSurvey = 4
-    /// Directions that may wait to be merged before the shutter waits for them: each holds its frames in memory.
-    static let mostWriting = 2
+    /// How many times brighter than its exposure the first frame is shown over the picture, and so the others.
+    @ObservationIgnored private var glanceGain: Double?
+    /// Directions that may wait to be merged before the shutter waits for them: each holds its frames in memory, 26 MB
+    /// a frame. Two; up to four while the app may still take a gigabyte and a half.
+    static var mostWriting: Int {
+        #if targetEnvironment(simulator)
+        return 2
+        #else
+        return os_proc_available_memory() > 1_500_000_000 ? 4 : 2
+        #endif
+    }
 
     /// Nothing under way: no frame, no survey, no plan held.
     var isEmpty: Bool { frames.isEmpty && session == nil && plan == nil && !surveying }
@@ -162,11 +192,6 @@ final class PanoramaModel {
     /// The lens's fields of view across and up as the phone is held now (upright or on its side).
     private func held(_ now: Rotation) -> (across: Double, up: Double) {
         abs(sin(PanoramaGuide.roll(now))) > 0.7 ? (columns, rows) : (rows, columns)
-    }
-
-    /// How fast the phone may turn for the shutter to go by itself: a pixel of blur at the exposure held.
-    var steadyLimit: Double {
-        plan.map { PanoramaCapture.steady(seconds: $0.exposureSeconds, focal: intrinsics.focal) } ?? 0.06
     }
 
     /// `camera`: the one whose preview the points are drawn over.
@@ -237,33 +262,46 @@ final class PanoramaModel {
         // A sample that crossed to the main actor after the camera closed is not followed.
         guard reading, let now = box.last else { return }
         looking = now.rotation
-        speed = now.speed
-        steadySince = now.speed < steadyLimit ? (steadySince ?? Date()) : nil
         updateTarget()
+        var aimed = false
+        if let guide, let target { aimed = guide.aimed(now.rotation, at: target, share: 0.05) }
+        // The exposure the camera's frames have now, whoever chose it.
+        auto.sees(time: now.time, speed: now.speed, aimed: aimed, seconds: shownBy?.newest?.exposureSeconds ?? 0, focal: intrinsics.focal)
+        say()
         if shouldTakeByItself, PanoramaOptions.auto { due += 1 }
     }
 
-    private func updateTarget() {
-        // Set only when it changes: the screen watches it.
-        guard let guide, let looking else {
-            if target != nil { target = nil }
-            return
-        }
-        let next = guide.next(looking: looking, frames: frames.map(\.rotation))
-        if next != target { target = next }
-        if let t = target, guide.aimed(looking, at: t, share: 0.05) {
-            aimedSince = aimedSince ?? Date()
-        } else {
-            aimedSince = nil
-        }
+    /// Sorts the guide's points again: a frame or the guide changed.
+    private func sort() {
+        points = guide.map { PanoramaGuide.Points($0, frames: frames.map(\.rotation)) }
+        updateTarget()
     }
 
-    /// True when Auto should take a direction now: on a point, steady enough for the exposure, for a third of a
-    /// second; and no more than two directions still being merged.
+    /// The next point, once the first photo is taken: that one is where the person wants it.
+    private func updateTarget() {
+        var next: PanoramaGuide.Target?
+        if let points, let looking, !frames.isEmpty { next = points.next(looking: looking) }
+        // Set only when it changes: the screen watches it.
+        if next != target { target = next }
+    }
+
+    /// Says why the direction the camera looks at is not taken; set only when it changes, as the target is.
+    private func say() {
+        var now: Waiting?
+        if !frames.isEmpty, !taking, !surveying {
+            switch auto.state {
+            case .away, .settling: now = nil
+            case .unsteady: now = .still
+            case .due: now = writing >= Self.mostWriting ? .saving : PanoramaOptions.auto ? nil : .shutter
+            }
+        }
+        if now != waiting { waiting = now }
+    }
+
+    /// True when Auto should take a direction now: the first photo taken, the camera on a point and steady enough for
+    /// the exposure (PanoramaAuto), and room for its frames beside those still being merged.
     var shouldTakeByItself: Bool {
-        guard !taking, !surveying, writing < Self.mostWriting, plan != nil || !frames.isEmpty,
-              let a = aimedSince, let s = steadySince else { return false }
-        return Date().timeIntervalSince(a) > 0.3 && Date().timeIntervalSince(s) > 0.3
+        !taking && !surveying && !frames.isEmpty && auto.state == .due && writing < Self.mostWriting
     }
 
     // MARK: The survey
@@ -276,6 +314,7 @@ final class PanoramaModel {
         surveyed = []
         plan = nil
         guide = nil
+        sort()
         problem = nil
         surveying = true
         #if targetEnvironment(simulator)
@@ -307,8 +346,8 @@ final class PanoramaModel {
         #endif
     }
 
-    /// Ends the survey: the camera holds what it asked for (`byHand`: the exposure set by hand stays, the focus and
-    /// white alone are held), and the guide's points cover what was looked at.
+    /// Ends the survey: the camera holds the exposure it asked for (`byHand`: the one set by hand stays, the white
+    /// alone is held), and the guide's points cover what was looked at. The autofocus goes on until the first photo.
     func endSurvey(camera: StillCamera?, byHand: Bool) {
         guard surveying else { return }
         surveying = false
@@ -331,9 +370,9 @@ final class PanoramaModel {
         if let camera {
             Task.detached {
                 if byHand {
-                    camera.hold(true)
+                    camera.hold(true, focusing: true)
                 } else {
-                    camera.hold(seconds: plan.exposureSeconds, iso: Float(plan.iso), lensPosition: plan.lensPosition.map { Float($0) })
+                    camera.hold(seconds: plan.exposureSeconds, iso: Float(plan.iso), lensPosition: nil, focusing: true)
                 }
             }
         }
@@ -343,7 +382,7 @@ final class PanoramaModel {
         let start = plan.extent.map { PanoramaGuide.Target(yaw: $0.yaw, pitch: ($0.low + $0.high) / 2) }
             ?? PanoramaGuide.Target(yaw: yp.yaw, pitch: yp.pitch)
         guide = PanoramaGuide(across: across, up: up, start: start, overlap: plan.overlap, extent: plan.extent)
-        updateTarget()
+        sort()
         PhotoModel.log(String(format: "panorama survey: %d looks, %.1f stops of scene; held 1/%.0f s at ISO %.0f, %d frames a direction, %d points",
                               surveyed.count, plan.sceneStops, 1 / plan.exposureSeconds, plan.iso, plan.burst, guide?.targets().count ?? 0)
                        + (plan.notes.isEmpty ? "" : "; " + plan.notes.joined(separator: "; ")))
@@ -351,12 +390,13 @@ final class PanoramaModel {
 
     // MARK: The frames
 
-    /// Takes a direction: its frames now, merged and written while the phone moves on. The first makes the
-    /// panorama's folder and, held with no survey, holds the exposure it has. `keep`: the sensor's frames kept too.
+    /// Takes a direction: its frames now, merged and written while the phone moves on. The first, the person's photo of
+    /// their subject, makes the panorama's folder and holds the focus it has for the others; with no survey, its
+    /// exposure too. `keep`: the sensor's frames kept too.
     func take(camera: StillCamera?, hold: Bool, keep: Bool, byHand: Bool, newFolder: (Date) -> URL) {
         guard !taking else { return }
         if surveying { endSurvey(camera: camera, byHand: byHand) }
-        guard writing < Self.mostWriting else { problem = "Merging the last frames: a moment."; return }
+        guard writing < Self.mostWriting else { problem = "Saving the last frames: a moment."; return }
         guard let rotation = looking else { problem = "The phone's motion is not read yet."; return }
         taking = true
         problem = nil
@@ -378,9 +418,11 @@ final class PanoramaModel {
         guard let session else { taking = false; return }
         session.count += 1
         let index = session.count
+        // The person's own: none taken yet, or none that came.
+        let first = frames.isEmpty
         let folder = session.folder, lensName = lens.rawValue
         let fieldOfView = rows * 180 / .pi
-        let point = guide.flatMap { g in target.flatMap { g.targets().firstIndex(of: $0) } }
+        let aimedAt = guide.flatMap { g in target.flatMap { g.targets().firstIndex(of: $0) } }
         let box = box
         #if targetEnvironment(simulator)
         let k = intrinsics
@@ -391,7 +433,8 @@ final class PanoramaModel {
         let model = "iPhone"
         #else
         guard let camera else { taking = false; return }
-        let holdFirst = hold && index == 1 && plan == nil
+        let holdFirst = hold && first && plan == nil
+        let holdFocus = first && (hold || plan != nil)
         // With no survey and no exposure set by hand, the exposure the camera has is split again for a hand held
         // still (`PanoramaSurvey.split`): a shorter frame at a higher ISO, and more frames a direction. The camera by
         // itself holds 1/15 s in a room, which a hand blurs by four pixels.
@@ -409,6 +452,8 @@ final class PanoramaModel {
         }
         let count = plan?.burst ?? splitBurst ?? Self.burstWithoutSurvey
         let grab: @Sendable () throws -> (frames: [ShotWriter.Frame], orientation: UInt16) = {
+            // The first photo's focus, once the lens has stopped moving, is every other frame's.
+            if holdFocus { camera.holdFocus() }
             // With no survey, the first frame is held as it is taken: the white and focus it has, the others' too, and
             // the exposure it has, or that exposure split again (the frames wait until the camera has it).
             if holdFirst {
@@ -426,52 +471,64 @@ final class PanoramaModel {
         Task {
             do {
                 let got = try await Task.detached(priority: .userInitiated) { try grab() }.value
-                // Where the first of them looked: the direction's place on the map until its merge says which frame the
-                // others were brought to.
-                let first = got.frames[0].camera
-                let seen = box.rotation(at: first.time + (first.exposureSeconds ?? 0) / 2) ?? rotation
+                // Where the first of them looked: the direction's place on the screen, whichever frame its merge brings
+                // the others to.
+                let shot = got.frames[0]
+                let seen = box.rotation(at: shot.camera.time + (shot.camera.exposureSeconds ?? 0) / 2) ?? rotation
+                var point = aimedAt
                 if self.session === session {
-                    frames.append(Taken(id: index, rotation: seen, image: nil, roll: PanoramaGuide.roll(seen)))
-                    if guide == nil { guide = PanoramaGuide(first: seen, rows: rows, columns: columns, overlap: Self.overlap(lens)) }
+                    frames.append(Taken(id: index, rotation: seen, image: nil))
+                    if first {
+                        // The points begin at the subject; after a survey, over the part it saw, and the subject.
+                        let yp = seen.yawPitch
+                        if var g = guide {
+                            g.start = PanoramaGuide.Target(yaw: yp.yaw, pitch: yp.pitch)
+                            g.extent = g.extent?.including(yaw: yp.yaw, pitch: yp.pitch, across: g.across, up: g.up)
+                            guide = g
+                            point = g.targets().firstIndex { PanoramaGuide.angle($0.direction, seen.forward) < 1e-6 }
+                        } else {
+                            guide = PanoramaGuide(first: seen, rows: rows, columns: columns, overlap: Self.overlap(lens))
+                        }
+                    }
                     #if targetEnvironment(simulator)
                     // The stand-in phone turns to the next target, as a hand would.
                     standInYaw += (guide?.across ?? 0.8) * 0.7
                     looking = Self.standIn(yaw: standInYaw)
                     #else
-                    if index == 1, let h = camera.held {
+                    if first, let h = camera.held {
                         var held = Panorama.Held(from: plan != nil ? "survey" : "first")
                         (held.exposureSeconds, held.iso, held.lensPosition, held.whiteBalanceGains) = (h.seconds, h.iso, h.lensPosition, h.whiteBalanceGains)
                         session.pano.held = held
                     }
                     #endif
-                    aimedSince = nil
-                    updateTarget()
+                    auto.taken()
+                    sort()
+                    show(shot, for: index, of: session)
                 }
-                // The frames merged and written after the direction before them, while the phone moves on.
+                // The frames merged and written after the direction before them, while the phone moves on: on every core,
+                // but behind the motion, the camera's frames and the screen. Beside them, as it was until 2026-12-24, it
+                // held them up for as long as it ran, and the points trailed the picture after each direction.
                 writing += 1
                 let before = session.last
-                let track = box.copy
-                session.last = Task {
+                let track = box.copy, target = point
+                session.last = Task(priority: .utility) {
                     _ = await before?.value
                     do {
-                        let out = try await Task.detached(priority: .userInitiated) {
+                        let frame = try await Task.detached(priority: .utility) {
                             try PanoramaCapture.write(got.frames, index: index, lens: lensName, orientation: got.orientation, looking: seen,
-                                                      track: track.isEmpty ? nil : track, target: point, fieldOfView: fieldOfView,
+                                                      track: track.isEmpty ? nil : track, target: target, fieldOfView: fieldOfView,
                                                       keep: keep, folder: folder, date: date, model: model)
                         }.value
-                        session.pano.frames.append(out.frame)
+                        session.pano.frames.append(frame)
                         try? session.pano.write(folder)
-                        if self.session === session, let i = frames.firstIndex(where: { $0.id == index }) {
-                            frames[i].image = PhotoModel.picture(width: out.thumbnail.width, height: out.thumbnail.height, rgb: out.thumbnail.rgb)
-                                .map { UIImage(cgImage: $0) }
-                        }
-                        PhotoModel.log(String(format: "panorama: %@, yaw %.1f°, pitch %.1f°", out.frame.file, out.frame.yaw, out.frame.pitch)
-                                       + (out.frame.merged.map { String(format: ", %d frames merged (%.1f frames' light)", $0.frames, $0.effective) } ?? "")
-                                       + (out.frame.blurPixels.map { String(format: ", %.1f px of blur", $0) } ?? ""))
+                        PhotoModel.log(String(format: "panorama: %@, yaw %.1f°, pitch %.1f°", frame.file, frame.yaw, frame.pitch)
+                                       + (frame.merged.map { String(format: ", %d frames merged (%.1f frames' light)", $0.frames, $0.effective) } ?? "")
+                                       + (frame.blurPixels.map { String(format: ", %.1f px of blur", $0) } ?? ""))
                     } catch {
                         if self.session === session {
                             problem = (error as NSError).localizedDescription
                             frames.removeAll { $0.id == index }
+                            sort()
                         }
                     }
                     writing -= 1
@@ -481,6 +538,33 @@ final class PanoramaModel {
             }
             taking = false
         }
+    }
+
+    /// One of a direction's frames as the sensor gave it, small, for the picture: made aside, there a moment later.
+    private func show(_ shot: ShotWriter.Frame, for index: Int, of session: Session) {
+        let gain = glanceGain
+        Task {
+            let made = await Task.detached(priority: .userInitiated) { () -> (image: UIImage?, gain: Double) in
+                let glance = PanoramaCapture.glance(shot, gain: gain)
+                return (Self.edged(glance), glance.gain)
+            }.value
+            guard self.session === session, let i = frames.firstIndex(where: { $0.id == index }) else { return }
+            if glanceGain == nil { glanceGain = made.gain }
+            frames[i].image = made.image
+        }
+    }
+
+    /// The small picture of a frame with its edge drawn, to tell it from the camera's picture under it.
+    nonisolated private static func edged(_ glance: PanoramaCapture.Glance) -> UIImage? {
+        guard let picture = PhotoModel.picture(width: glance.width, height: glance.height, rgb: glance.rgb),
+              let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(data: nil, width: glance.width, height: glance.height, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+        let whole = CGRect(x: 0, y: 0, width: glance.width, height: glance.height)
+        context.draw(picture, in: whole)
+        context.setStrokeColor(red: 1, green: 1, blue: 1, alpha: 1)
+        context.stroke(whole.insetBy(dx: 1, dy: 1), width: 2)
+        return context.makeImage().map { UIImage(cgImage: $0) }
     }
 
     /// Ends the panorama: what the camera held let go; once its last directions are written, its folder, if it has a
@@ -503,7 +587,10 @@ final class PanoramaModel {
         #endif
         frames = []
         guide = nil
-        target = nil
+        sort()
+        auto = PanoramaAuto()
+        waiting = nil
+        glanceGain = nil
         plan = nil
         surveyed = []
         heldByPlan = false
@@ -539,69 +626,91 @@ private func around(_ middle: CGPoint, _ size: CGFloat) -> CGRect {
     CGRect(x: middle.x - size / 2, y: middle.y - size / 2, width: size, height: size)
 }
 
-/// The sphere's points over the camera's picture, where they are in the world: a ring for each still to take (the
-/// next one filled, to bring into the ring in the middle), a small dot for each taken. `place` turns a point of the
-/// frame as the sensor reads it (0 to 1 across and down) into the picture's own, the picture of the size given.
+/// Over the camera's picture, where they are in the world: the frames taken, as the sensor gave them, at three tenths
+/// of their strength; over them the sphere's points, a ring for each still to take (the next one filled, to bring into
+/// the ring in the middle) and a small dot for each taken. `place` turns a point of the frame as the sensor reads it (0
+/// to 1 across and down) into the picture's own, the picture of the size given.
 ///
-/// One drawing, made again at each refresh of the screen while the phone's motion is read, for where the camera
-/// looked in the frame the picture shows (`PanoramaModel.shown`): the points move with the picture, as often as the
-/// screen is drawn, and no view is laid out for it.
+/// Drawn again at each refresh of the screen while the phone's motion is read, for where the camera looked in the frame
+/// the picture shows (`PanoramaModel.shown`), the frames and the points for the same moment: they move with the
+/// picture, as often as the screen is drawn, and no view is laid out for it.
 struct PanoramaPoints: View {
     let model: PanoramaModel
     let place: (CGPoint, CGSize) -> CGPoint?
 
     /// What one refresh draws, in the picture's own points.
     private struct Marks {
-        var steady: Bool
         var taken: [CGPoint] = []
         var open: [CGPoint] = []
         var next: CGPoint?
         var surveyed: [CGPoint] = []
     }
 
-    private func marks(in size: CGSize) -> Marks? {
-        guard let now = model.shown() else { return nil }
-        var out = Marks(steady: model.speed < model.steadyLimit)
+    private func marks(for now: Rotation, in size: CGSize) -> Marks {
+        var out = Marks()
         let frame = model.size, camera = model.intrinsics
-        if let guide = model.guide {
+        func at(_ t: PanoramaGuide.Target) -> CGPoint? {
+            guard let q = PanoramaGuide.point(t, rotation: now, camera: camera, width: frame.width, height: frame.height) else { return nil }
+            return place(CGPoint(x: q.0, y: q.1), size)
+        }
+        func inside(_ t: PanoramaGuide.Target) -> CGPoint? {
+            guard let p = at(t), p.x > -20, p.y > -20, p.x < size.width + 20, p.y < size.height + 20 else { return nil }
+            return p
+        }
+        if let points = model.points {
             let target = model.target
-            for s in guide.seen(from: now, camera: camera, width: frame.width, height: frame.height, frames: model.frames.map(\.rotation)) {
-                guard s.target != target, let p = place(CGPoint(x: s.x, y: s.y), size),
-                      p.x > -20, p.y > -20, p.x < size.width + 20, p.y < size.height + 20 else { continue }
-                if s.taken { out.taken.append(p) } else { out.open.append(p) }
-            }
+            out.taken = points.taken.compactMap(inside)
+            out.open = points.open.compactMap { $0 == target ? nil : inside($0) }
             // The next one: kept inside the picture's edge when it is outside, to say which way to turn.
-            if let target, let q = PanoramaGuide.point(target, rotation: now, camera: camera, width: frame.width, height: frame.height),
-               let p = place(CGPoint(x: q.0, y: q.1), size) {
-                out.next = CGPoint(x: min(max(p.x, 12), size.width - 12), y: min(max(p.y, 12), size.height - 12))
+            if let target, let p = at(target) {
+                out.next = CGPoint(x: min(max(p.x, 16), size.width - 16), y: min(max(p.y, 16), size.height - 16))
             }
         } else if model.surveying {
             // The survey: where it has looked, as the camera sees those places now.
-            for s in model.surveyed {
-                if let q = PanoramaGuide.point(.init(yaw: s.yaw, pitch: s.pitch), rotation: now, camera: camera,
-                                               width: frame.width, height: frame.height),
-                   let p = place(CGPoint(x: q.0, y: q.1), size), p.x > 0, p.y > 0, p.x < size.width, p.y < size.height {
-                    out.surveyed.append(p)
-                }
-            }
+            out.surveyed = model.surveyed.compactMap { inside(PanoramaGuide.Target(yaw: $0.yaw, pitch: $0.pitch)) }
         }
         return out
+    }
+
+    /// A ring's line over a darker one, to be seen on a bright picture too.
+    private func ring(_ context: GraphicsContext, _ box: CGRect, _ colour: Color, width: CGFloat, dash: [CGFloat] = []) {
+        let path = Path(ellipseIn: box)
+        context.stroke(path, with: .color(.black.opacity(0.35)), style: StrokeStyle(lineWidth: width + 2, dash: dash))
+        context.stroke(path, with: .color(colour), style: StrokeStyle(lineWidth: width, dash: dash))
     }
 
     var body: some View {
         GeometryReader { geo in
             TimelineView(.animation(paused: !model.moving)) { _ in
-                let drawn = marks(in: geo.size)
-                Canvas { context, size in
-                    guard let drawn else { return }
-                    // The ring in the middle: whole when the phone is steady enough for the exposure.
-                    let middle = CGPoint(x: size.width / 2, y: size.height / 2)
-                    context.stroke(Path(ellipseIn: around(middle, 34)), with: .color(Color.fg.opacity(drawn.steady ? 1 : 0.5)),
-                                   style: StrokeStyle(lineWidth: 2, dash: drawn.steady ? [] : [4, 4]))
-                    for p in drawn.taken { context.fill(Path(ellipseIn: around(p, 6)), with: .color(Color.fg.opacity(0.45))) }
-                    for p in drawn.open { context.stroke(Path(ellipseIn: around(p, 16)), with: .color(Color.fg.opacity(0.8)), lineWidth: 1.5) }
-                    if let p = drawn.next { context.fill(Path(ellipseIn: around(p, 14)), with: .color(Color.fg)) }
-                    for p in drawn.surveyed { context.fill(Path(ellipseIn: around(p, 5)), with: .color(Color.fg.opacity(0.35))) }
+                let now = model.shown()
+                let drawn = now.map { marks(for: $0, in: geo.size) }
+                // The middle's ring is there once there is a point to bring into it.
+                let state = model.frames.isEmpty ? nil : model.auto.state
+                ZStack {
+                    if let now, let corner = place(.zero, geo.size), let along = place(CGPoint(x: 1, y: 0), geo.size),
+                       let down = place(CGPoint(x: 0, y: 1), geo.size) {
+                        FloatingFrames(frames: model.frames, now: now, camera: model.intrinsics, size: model.size,
+                                       corner: corner, along: along, down: down)
+                    }
+                    Canvas { context, size in
+                        guard let drawn else { return }
+                        for p in drawn.taken { context.fill(Path(ellipseIn: around(p, 6)), with: .color(Color.fg.opacity(0.6))) }
+                        for p in drawn.open { ring(context, around(p, 16), Color.fg.opacity(0.85), width: 1.5) }
+                        if let p = drawn.next {
+                            context.fill(Path(ellipseIn: around(p, 20)), with: .color(.black.opacity(0.35)))
+                            context.fill(Path(ellipseIn: around(p, 16)), with: .color(Color.pick))
+                        }
+                        for p in drawn.surveyed { context.fill(Path(ellipseIn: around(p, 5)), with: .color(Color.fg.opacity(0.5))) }
+                        // The ring in the middle: dashed while the phone turns too fast, lit with the point in it.
+                        if let state {
+                            let middle = CGPoint(x: size.width / 2, y: size.height / 2)
+                            switch state {
+                            case .away: ring(context, around(middle, 40), Color.fg.opacity(0.85), width: 2)
+                            case .unsteady: ring(context, around(middle, 40), Color.pick, width: 2.5, dash: [5, 5])
+                            case .settling, .due: ring(context, around(middle, 40), Color.pick, width: 3.5)
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -610,140 +719,92 @@ struct PanoramaPoints: View {
     }
 }
 
-/// The panorama's map: the frames taken where they looked (yaw across, growing to the left as the phone turns left;
-/// pitch up), the camera's view now, and the targets beside them, the next one lit. One drawing, as the points over
-/// the picture are, made again fifteen times a second while the phone's motion is read: the map is small, and between
-/// frames only the camera's view moves on it.
-struct PanoramaMap: View {
-    let model: PanoramaModel
+/// The frames taken, floating in the camera's picture where they were taken: each a flat picture seen from where the
+/// camera looks now, which the graphics processor turns (a layer's own transform), in tiles where the lens is wide
+/// (`PanoramaGuide.floating`). All of them together at three tenths of their strength, so that where they lie over one
+/// another the camera's picture shows through as much. `corner`, `along`, `down`: where the picture has the sensor's
+/// first corner, the end of its first row and of its first column.
+private struct FloatingFrames: UIViewRepresentable {
+    let frames: [PanoramaModel.Taken]
+    let now: Rotation
+    let camera: Intrinsics
+    let size: (width: Int, height: Int)
+    let corner: CGPoint
+    let along: CGPoint
+    let down: CGPoint
 
-    private struct Window {
-        var minX: Double, maxX: Double, minY: Double, maxY: Double
-        var start: Double
+    static let strength: Float = 0.3
+
+    final class Host: UIView {
+        /// Each frame's tiles, by the frame's number.
+        var tiles: [Int: [CALayer]] = [:]
     }
 
-    /// What the map draws, in its own points.
-    private struct Marks {
-        struct Frame {
-            var at: CGPoint
-            var roll: Double
-            var image: UIImage?
-        }
-        struct Point {
-            var at: CGPoint
-            var next: Bool
-        }
-        /// A frame's size on the map.
-        var frame: CGSize
-        var frames: [Frame] = []
-        var targets: [Point] = []
-        var surveyed: [CGPoint] = []
-        var view: Frame?
+    /// A tile's own size: any will do, its transform takes it to the screen.
+    private static let tile = CGSize(width: 100, height: 75)
+
+    func makeUIView(context: Context) -> Host {
+        let v = Host()
+        v.isUserInteractionEnabled = false
+        v.clipsToBounds = true
+        v.layer.opacity = Self.strength
+        v.layer.allowsGroupOpacity = true
+        return v
     }
 
-    /// Degrees across the map from the first frame (to the left positive), and up.
-    private func place(_ r: Rotation, start: Double) -> (Double, Double) {
-        let yp = r.yawPitch
-        return (remainder(yp.yaw - start, 2 * .pi) * 180 / .pi, yp.pitch * 180 / .pi)
-    }
-
-    private func window(now: Rotation?) -> Window {
-        let start = model.guide?.start.yaw ?? now?.yawPitch.yaw ?? 0
-        let across = model.guide?.across ?? model.columns
-        let up = model.guide?.up ?? model.rows
-        let half = (max(model.rows, model.columns) * 180 / .pi) / 2
-        var xs: [Double] = [], ys: [Double] = []
-        for r in model.frames.map(\.rotation) + (now.map { [$0] } ?? []) {
-            let p = place(r, start: start)
-            xs += [p.0 - half, p.0 + half]
-            ys += [p.1 - half, p.1 + half]
+    func updateUIView(_ v: Host, context: Context) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        let kept = Set(frames.map(\.id))
+        for (id, layers) in v.tiles where !kept.contains(id) {
+            layers.forEach { $0.removeFromSuperlayer() }
+            v.tiles[id] = nil
         }
-        for s in model.surveyed {
-            let x = remainder(s.yaw - start, 2 * .pi) * 180 / .pi, y = s.pitch * 180 / .pi
-            xs += [x - half, x + half]
-            ys += [y - half, y + half]
-        }
-        if xs.isEmpty { xs = [-half, half]; ys = [-half, half] }
-        var w = Window(minX: xs.min()!, maxX: xs.max()!, minY: ys.min()!, maxY: ys.max()!, start: start)
-        // At least three frames across and two up, at most the whole way round.
-        let wantX = 3 * across * 180 / .pi, wantY = 2 * up * 180 / .pi
-        if w.maxX - w.minX < wantX { let c = (w.maxX + w.minX) / 2; (w.minX, w.maxX) = (c - wantX / 2, c + wantX / 2) }
-        if w.maxY - w.minY < wantY { let c = (w.maxY + w.minY) / 2; (w.minY, w.maxY) = (c - wantY / 2, c + wantY / 2) }
-        w.minX = max(w.minX, -190); w.maxX = min(w.maxX, 190)
-        w.minY = max(w.minY, -95); w.maxY = min(w.maxY, 95)
-        return w
-    }
-
-    private func marks(in size: CGSize) -> Marks {
-        let now = model.shown()
-        let w = window(now: now)
-        let scale = min(Double(size.width) / (w.maxX - w.minX), Double(size.height) / (w.maxY - w.minY))
-        let middleX = Double(size.width) / 2, middleY = Double(size.height) / 2
-        let cx = (w.maxX + w.minX) / 2, cy = (w.maxY + w.minY) / 2
-        // Left is positive yaw: the map's x grows the other way.
-        func at(_ x: Double, _ y: Double) -> CGPoint { CGPoint(x: middleX - (x - cx) * scale, y: middleY - (y - cy) * scale) }
-        var out = Marks(frame: CGSize(width: model.rows * 180 / .pi * scale, height: model.columns * 180 / .pi * scale))
-        for f in model.frames {
-            let p = place(f.rotation, start: w.start)
-            out.frames.append(Marks.Frame(at: at(p.0, p.1), roll: f.roll, image: f.image))
-        }
-        if let guide = model.guide {
-            let taken = model.frames.map(\.rotation), next = model.target
-            for t in guide.targets() {
-                let x = remainder(t.yaw - w.start, 2 * .pi) * 180 / .pi, y = t.pitch * 180 / .pi
-                if x > w.minX, x < w.maxX, y > w.minY, y < w.maxY, !guide.taken(t, by: taken) {
-                    out.targets.append(Marks.Point(at: at(x, y), next: t == next))
-                }
-            }
-        } else {
-            for s in model.surveyed {
-                let x = remainder(s.yaw - w.start, 2 * .pi) * 180 / .pi, y = s.pitch * 180 / .pi
-                if x > w.minX, x < w.maxX, y > w.minY, y < w.maxY { out.surveyed.append(at(x, y)) }
+        for frame in frames {
+            guard let image = frame.image?.cgImage else { continue }
+            let layers = v.tiles[frame.id] ?? make(image, in: v)
+            v.tiles[frame.id] = layers
+            let places = PanoramaGuide.floating(frame: frame.rotation, now: now, camera: camera, width: size.width, height: size.height,
+                                                corner: (Double(corner.x), Double(corner.y)), along: (Double(along.x), Double(along.y)),
+                                                down: (Double(down.x), Double(down.y)))
+            for (layer, m) in zip(layers, places) {
+                guard let m else { layer.isHidden = true; continue }
+                layer.isHidden = false
+                layer.transform = Self.transform(m)
             }
         }
-        if let now {
-            let p = place(now, start: w.start)
-            out.view = Marks.Frame(at: at(p.0, p.1), roll: PanoramaGuide.roll(now), image: nil)
+    }
+
+    /// A frame's tiles, each with its part of the picture, in the view.
+    private func make(_ image: CGImage, in v: Host) -> [CALayer] {
+        let (across, down) = PanoramaGuide.tiles(camera: camera, width: size.width, height: size.height)
+        var out: [CALayer] = []
+        for j in 0..<down {
+            for i in 0..<across {
+                let layer = CALayer()
+                layer.anchorPoint = .zero
+                layer.bounds = CGRect(origin: .zero, size: Self.tile)
+                layer.position = .zero
+                layer.contents = image
+                layer.contentsGravity = .resize
+                layer.contentsRect = CGRect(x: CGFloat(i) / CGFloat(across), y: CGFloat(j) / CGFloat(down),
+                                            width: 1 / CGFloat(across), height: 1 / CGFloat(down))
+                layer.isHidden = true
+                v.layer.addSublayer(layer)
+                out.append(layer)
+            }
         }
         return out
     }
 
-    var body: some View {
-        GeometryReader { geo in
-            TimelineView(.animation(minimumInterval: 1.0 / 15, paused: !model.moving)) { _ in
-                let drawn = marks(in: geo.size)
-                Canvas { context, _ in
-                    // A frame about its own middle, turned as it was held.
-                    let frame = CGRect(x: -drawn.frame.width / 2, y: -drawn.frame.height / 2, width: drawn.frame.width, height: drawn.frame.height)
-                    for f in drawn.frames {
-                        var turned = context
-                        turned.translateBy(x: f.at.x, y: f.at.y)
-                        turned.rotate(by: .radians(f.roll))
-                        if let image = f.image {
-                            turned.draw(Image(uiImage: image), in: frame)
-                        } else {
-                            turned.fill(Path(frame), with: .color(Color.raised))
-                        }
-                        turned.stroke(Path(frame), with: .color(Color.line), lineWidth: 0.5)
-                    }
-                    for t in drawn.targets {
-                        context.stroke(Path(ellipseIn: around(t.at, 10)), with: .color(t.next ? Color.fg : Color.muted), lineWidth: t.next ? 2 : 1)
-                    }
-                    for p in drawn.surveyed { context.fill(Path(ellipseIn: around(p, 4)), with: .color(Color.muted)) }
-                    if let view = drawn.view {
-                        var turned = context
-                        turned.translateBy(x: view.at.x, y: view.at.y)
-                        turned.rotate(by: .radians(view.roll))
-                        turned.stroke(Path(frame), with: .color(Color.fg), lineWidth: 1.5)
-                    }
-                }
-            }
-        }
-        .clipped()
-        .background(Color.panel, in: RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous))
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("The panorama's map")
-        .accessibilityValue(model.frames.isEmpty ? (model.surveying ? "Surveying" : "No frame yet") : "\(model.frames.count) frames")
-        .accessibilityIdentifier("panorama.map")
+    /// The 3 × 3 that takes a tile's place (0 to 1) to the screen as a layer's transform, of the tile's own points.
+    private static func transform(_ m: [Double]) -> CATransform3D {
+        let (w, h) = (Double(tile.width), Double(tile.height))
+        var t = CATransform3DIdentity
+        (t.m11, t.m12, t.m14) = (CGFloat(m[0] / w), CGFloat(m[3] / w), CGFloat(m[6] / w))
+        (t.m21, t.m22, t.m24) = (CGFloat(m[1] / h), CGFloat(m[4] / h), CGFloat(m[7] / h))
+        (t.m41, t.m42, t.m44) = (CGFloat(m[2]), CGFloat(m[5]), CGFloat(m[8]))
+        return t
     }
 }

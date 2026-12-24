@@ -326,8 +326,9 @@ shows of it is for the phone.
 off), the shutter, the last shot (tapped, its main DNG opens in the editor, or its merge) and Video. A tap on the
 picture focuses and exposes there. A shot of three cameras, or a panorama, has **Merge** under the picture: one linear
 DNG of them all, beside them (docs/PANORAMA.md). Panorama lit, the lenses in the top row, Options (Hold, Auto and Keep
-frames, two taps deep), the survey, the sphere's points over the picture and the map: docs/PANORAMA.md, "Taking one". The
-merge runs in a continued processing task, as a develop does, and goes on off the screen.
+frames, and the exposure by hand, two taps deep), the survey, the picture wall to wall with the sphere's points and
+the frames taken floating in it: docs/PANORAMA.md, "Taking one". The merge runs in a continued processing task, as a
+develop does, and goes on off the screen.
 The top row is one row in every state (the owner, 2026-12-23: "aim for one row only", for a larger picture): close,
 then Panorama, Three cameras and Depth (or, Panorama lit, the three lenses, Panorama and Options), each a symbol over
 its word in small type, in a chip of the other chips' height, as Final Cut Camera's compact controls are. Where that

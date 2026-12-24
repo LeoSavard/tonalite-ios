@@ -49,6 +49,19 @@ public struct PanoramaGuide: Sendable, Equatable {
             if abs(p) > .pi / 2 - 0.02 || halfAcross + margin >= .pi { return true }
             return abs(remainder(y - yaw, 2 * .pi)) <= halfAcross + margin / max(cos(p), 0.15)
         }
+
+        /// This part grown to hold a frame, `across` by `up`, looking at (yaw, pitch): the first photo of a panorama
+        /// may look beside what its survey saw.
+        public func including(yaw y: Double, pitch p: Double, across: Double, up: Double) -> Extent {
+            var out = self
+            (out.low, out.high) = (min(low, p - up / 2), max(high, p + up / 2))
+            let away = remainder(y - yaw, 2 * .pi), half = across / 2 / max(cos(p), 0.15)
+            // Either edge moved out as far as the frame's, the other left where it is.
+            let left = max(halfAcross, away + half), right = max(halfAcross, half - away)
+            out.halfAcross = min(.pi, (left + right) / 2)
+            out.yaw = remainder(yaw + (left - right) / 2, 2 * .pi)
+            return out
+        }
     }
 
     public init(across: Double, up: Double, start: Target, overlap: Double = 0.3, extent: Extent? = nil) {
@@ -147,42 +160,33 @@ public struct PanoramaGuide: Sendable, Equatable {
     /// The target to aim for: untaken, beside a frame already taken (within a frame and a half), the nearest to where
     /// the camera looks now.
     public func next(looking now: Rotation, frames: [Rotation], rings: Int? = nil) -> Target? {
-        let reach = max(across, up) * 1.5
-        let f = now.forward
-        // Before the first frame (a guide made from a survey): any of them.
-        return targets(rings: rings)
-            .filter { t in !taken(t, by: frames) && (frames.isEmpty || frames.contains { Self.angle($0.forward, t.direction) < reach }) }
-            .min { Self.angle($0.direction, f) < Self.angle($1.direction, f) }
+        Points(self, frames: frames, rings: rings).next(looking: now)
     }
 
-    /// A point of the sphere as the camera sees it now, for drawing over its picture.
-    public struct Seen: Sendable, Equatable, Identifiable {
-        public var target: Target
-        /// 0 to 1 across and down the frame as the sensor reads it (a capture device's point).
-        public var x: Double
-        public var y: Double
-        public var taken: Bool
-        /// The angle from the middle of the picture, radians.
-        public var away: Double
-        public var id: Target { target }
-    }
+    /// The points sorted by what the frames taken so far leave, worked out once when a frame or the guide changes:
+    /// what is drawn over the picture at each refresh and the next point, asked for with the motion, then only look
+    /// through them (a telephoto's sphere has hundreds of points, each held against every frame).
+    public struct Points: Sendable, Equatable {
+        public var taken: [Target]
+        public var open: [Target]
+        /// Those of `open` that may be next: beside a frame taken (within a frame and a half); before the first frame
+        /// (a guide made from a survey), all of them.
+        public var beside: [Target]
 
-    /// The sphere's points in front of the camera at `rotation`, with where each falls in its picture (inside it or
-    /// up to half a frame outside, for points coming into view).
-    public func seen(from rotation: Rotation, camera k: Intrinsics, width: Int, height: Int, frames: [Rotation],
-                     rings: Int? = nil) -> [Seen] {
-        let f = rotation.forward
-        return targets(rings: rings).compactMap { t in
-            guard let p = Self.point(t, rotation: rotation, camera: k, width: width, height: height),
-                  p.0 > -0.5, p.0 < 1.5, p.1 > -0.5, p.1 < 1.5 else { return nil }
-            return Seen(target: t, x: p.0, y: p.1, taken: taken(t, by: frames), away: Self.angle(f, t.direction))
+        public init(_ guide: PanoramaGuide, frames: [Rotation], rings: Int? = nil) {
+            let reach = max(guide.across, guide.up) * 1.5
+            (taken, open) = ([], [])
+            for t in guide.targets(rings: rings) {
+                if guide.taken(t, by: frames) { taken.append(t) } else { open.append(t) }
+            }
+            beside = frames.isEmpty ? open : open.filter { t in frames.contains { PanoramaGuide.angle($0.forward, t.direction) < reach } }
         }
-    }
 
-    /// The share of the points taken: how far along the panorama is.
-    public func progress(frames: [Rotation], rings: Int? = nil) -> (taken: Int, all: Int) {
-        let all = targets(rings: rings)
-        return (all.filter { taken($0, by: frames) }.count, all.count)
+        /// The one to aim for: of those that may be next, the nearest to where the camera looks.
+        public func next(looking now: Rotation) -> Target? {
+            let f = now.forward
+            return beside.min { PanoramaGuide.angle($0.direction, f) < PanoramaGuide.angle($1.direction, f) }
+        }
     }
 
     /// True when the camera looks at `t`, closer than `share` of a frame's width.
@@ -196,5 +200,49 @@ public struct PanoramaGuide: Sendable, Equatable {
         let v = rotation.apply(t.direction)
         guard v.2 > 0.05 else { return nil }
         return ((k.focal * v.0 / v.2 + k.cx) / Double(width), (k.focal * v.1 / v.2 + k.cy) / Double(height))
+    }
+
+    /// Where a frame taken at `frame` lies in the picture of the camera at `now`, both with `camera`'s intrinsics: the
+    /// 3 × 3 (row-major) that takes a place of the frame (0 to 1 across and down it as the sensor reads it, and 1) to
+    /// that place in the camera's picture, times how far it is in front of the camera: divide by the third, and a
+    /// third of nothing or less is beside or behind the camera. Turning about one point, no distance is needed.
+    public static func placing(frame: Rotation, now: Rotation, camera k: Intrinsics, width: Int, height: Int) -> [Double] {
+        let (w, h) = (Double(width), Double(height))
+        // A place of the frame to its ray; the ray turned with the camera; the ray to the picture.
+        let ray = Rotation([w / k.focal, 0, -k.cx / k.focal, 0, h / k.focal, -k.cy / k.focal, 0, 0, 1])
+        let picture = Rotation([k.focal / w, 0, k.cx / w, 0, k.focal / h, k.cy / h, 0, 0, 1])
+        return (picture * (now * frame.transposed) * ray).m
+    }
+
+    /// Into how many tiles, across and down, a frame is cut to be drawn over the picture: none wider or higher than
+    /// about thirty degrees, so that what is beside the camera of a wide lens's frame can be left out and the rest of
+    /// the frame stay.
+    public static func tiles(camera k: Intrinsics, width: Int, height: Int) -> (across: Int, down: Int) {
+        func count(_ size: Int) -> Int { max(1, Int((2 * atan(Double(size) / 2 / k.focal) / (.pi / 6) - 0.05).rounded(.up))) }
+        return (count(width), count(height))
+    }
+
+    /// The tiles of a frame taken at `frame` as they lie on the screen now, row after row: for each the 3 × 3
+    /// (row-major) that takes a place of the tile (0 to 1 across and down it, and 1) to the screen, divided by its
+    /// third; nil for a tile not wholly in front of the camera. `corner`, `along` and `down`: where the screen shows
+    /// the first corner of the camera's picture as the sensor reads it, the end of its first row and the end of its
+    /// first column.
+    public static func floating(frame: Rotation, now: Rotation, camera k: Intrinsics, width: Int, height: Int,
+                                corner: (Double, Double), along: (Double, Double), down: (Double, Double)) -> [[Double]?] {
+        let screen = Rotation([along.0 - corner.0, down.0 - corner.0, corner.0, along.1 - corner.1, down.1 - corner.1, corner.1, 0, 0, 1])
+        let whole = screen * Rotation(placing(frame: frame, now: now, camera: k, width: width, height: height))
+        let (across, high) = tiles(camera: k, width: width, height: height)
+        var out: [[Double]?] = []
+        for j in 0..<high {
+            for i in 0..<across {
+                let (w, h) = (1 / Double(across), 1 / Double(high))
+                let tile = whole * Rotation([w, 0, Double(i) * w, 0, h, Double(j) * h, 0, 0, 1])
+                // How far in front each corner is; near nothing, the picture of it runs off without end.
+                let least = [(0.0, 0.0), (1, 0), (0, 1), (1, 1)].map { tile.apply(($0.0, $0.1, 1)).2 }.min() ?? 0
+                let middle = tile.apply((0.5, 0.5, 1)).2
+                out.append(least > 0.15 && middle > 0 ? tile.m.map { $0 / middle } : nil)
+            }
+        }
+        return out
     }
 }

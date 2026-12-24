@@ -523,17 +523,29 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     }
 
     /// Focus and expose the main camera at `point` (0 to 1 across and down the frame as the sensor reads it).
-    public func focus(at point: CGPoint) {
+    /// `exposing`: the exposure chosen there too; false leaves it as it is held.
+    public func focus(at point: CGPoint, exposing: Bool = true) {
         guard let dev = devices[.main], (try? dev.lockForConfiguration()) != nil else { return }
         if dev.isFocusPointOfInterestSupported, dev.isFocusModeSupported(.continuousAutoFocus) {
             dev.focusPointOfInterest = point
             dev.focusMode = .continuousAutoFocus
         }
-        if dev.isExposurePointOfInterestSupported, dev.isExposureModeSupported(.continuousAutoExposure) {
+        if exposing, dev.isExposurePointOfInterestSupported, dev.isExposureModeSupported(.continuousAutoExposure) {
             dev.exposurePointOfInterest = point
             dev.exposureMode = .continuousAutoExposure
         }
         dev.unlockForConfiguration()
+    }
+
+    /// Holds the focus where the autofocus has it, once the lens has stopped moving (or after `timeout`): what the
+    /// panorama's first photo is focused on, its others are.
+    public func holdFocus(timeout: Double = 1) {
+        guard let dev = devices[.main] else { return }
+        let end = Date().addingTimeInterval(timeout)
+        while Date() < end, dev.isAdjustingFocus { Thread.sleep(forTimeInterval: 0.01) }
+        guard (try? dev.lockForConfiguration()) != nil else { return }
+        defer { dev.unlockForConfiguration() }
+        if dev.isFocusModeSupported(.locked) { dev.focusMode = .locked }
     }
 
     public func close() {
@@ -1027,13 +1039,14 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
 
     /// Holds the exposure, white and focus as they are now (a panorama's frames alike), or lets the camera choose
     /// them again (an exposure by hand stays as it was set).
-    public func hold(_ on: Bool) {
+    /// `focusing`: the autofocus goes on (held later, by `holdFocus`).
+    public func hold(_ on: Bool, focusing: Bool = false) {
         guard let dev = devices[.main], (try? dev.lockForConfiguration()) != nil else { return }
         defer { dev.unlockForConfiguration() }
         if on {
             if dev.exposureMode != .custom, dev.isExposureModeSupported(.locked) { dev.exposureMode = .locked }
             if dev.isWhiteBalanceModeSupported(.locked) { dev.whiteBalanceMode = .locked }
-            if dev.isFocusModeSupported(.locked) { dev.focusMode = .locked }
+            if !focusing, dev.isFocusModeSupported(.locked) { dev.focusMode = .locked }
         } else {
             if dev.exposureMode == .locked, dev.isExposureModeSupported(.continuousAutoExposure) { dev.exposureMode = .continuousAutoExposure }
             if dev.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance) { dev.whiteBalanceMode = .continuousAutoWhiteBalance }
@@ -1077,8 +1090,9 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     }
 
     /// Holds the exposure a survey chose (`seconds` at `iso`), the white as it is now, and the focus at
-    /// `lensPosition` (0 nearest to 1 farthest; nil, where it is): every frame of a panorama alike.
-    public func hold(seconds: Double, iso: Float, lensPosition: Float?) {
+    /// `lensPosition` (0 nearest to 1 farthest; nil, where it is): every frame of a panorama alike. `focusing`: the
+    /// autofocus goes on (held later, by `holdFocus`).
+    public func hold(seconds: Double, iso: Float, lensPosition: Float?, focusing: Bool = false) {
         guard let dev = devices[.main], (try? dev.lockForConfiguration()) != nil else { return }
         defer { dev.unlockForConfiguration() }
         let f = dev.activeFormat
@@ -1090,6 +1104,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
             dev.exposureMode = .locked
         }
         if dev.isWhiteBalanceModeSupported(.locked) { dev.whiteBalanceMode = .locked }
+        if focusing { return }
         if let lensPosition, dev.isLockingFocusWithCustomLensPositionSupported {
             dev.setFocusModeLocked(lensPosition: min(max(lensPosition, 0), 1))
         } else if dev.isFocusModeSupported(.locked) {

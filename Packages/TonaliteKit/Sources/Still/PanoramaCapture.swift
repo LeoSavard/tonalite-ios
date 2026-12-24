@@ -23,10 +23,37 @@ public enum PanoramaCapture {
         return s
     }
 
-    /// A direction written: its record for `panorama.json`, and its small picture for the screen.
-    public struct Direction: Sendable {
-        public var frame: Panorama.Frame
-        public var thumbnail: (width: Int, height: Int, rgb: Data)
+    /// One of the sensor's frames as it came, small, for the screen: no merge, no noise taken out.
+    public struct Glance: Sendable {
+        public var width: Int
+        public var height: Int
+        /// sRGB, three bytes a pixel, as the sensor reads the frame (not turned upright).
+        public var rgb: Data
+        /// How many times brighter than the frame's own exposure it is shown.
+        public var gain: Double
+    }
+
+    /// `f` for the screen, its long side at most `edge`. `gain`: how many times brighter it is shown, the same for
+    /// every frame of a panorama so that they compare; nil, for the first of them, what brings this frame's mean to a
+    /// middle grey (a frame held for its highlights, or taken in the dark, is nearly black as it is).
+    public static func glance(_ f: ShotWriter.Frame, gain: Double? = nil, edge: Int = 512) -> Glance {
+        var dng = ShotWriter.dng(f, orientation: 1, date: Date(timeIntervalSince1970: 0), model: "")
+        let gain = gain ?? min(64, max(1, 0.15 / max(mean(dng) * pow(2, Double(dng.baselineExposure)), 1e-6)))
+        dng.baselineExposure += Float(log2(gain))
+        let small = dng.thumbnail(edge: edge)
+        return Glance(width: small.width, height: small.height, rgb: small.rgb, gain: gain)
+    }
+
+    /// The mean of a frame's sensels above black over its range (0 to 1), one block of the mosaic in 256.
+    private static func mean(_ d: MosaicDNG) -> Double {
+        var sum = 0.0, count = 0.0
+        for y in stride(from: 0, to: d.height - 1, by: 32) {
+            for x in stride(from: 0, to: d.width - 1, by: 32) {
+                for k in 0..<4 { sum += Double(d.sensels[(y + k / 2) * d.width + x + k % 2]) }
+                count += 4
+            }
+        }
+        return (sum / max(count, 1) - Double(d.black)) / Double(max(d.white - d.black, 1))
     }
 
     /// One direction's frames, in the order taken, into `folder`: one frame as it is; several merged into one mosaic of
@@ -38,7 +65,7 @@ public enum PanoramaCapture {
     ///   its exposure, and its blur what the gyroscope measured over it.
     public static func write(_ frames: [ShotWriter.Frame], index: Int, lens: String, orientation: UInt16, looking: Rotation,
                              track: MotionTrack?, target: Int? = nil, fieldOfView: Double, keep: Bool = false, folder: URL,
-                             date: Date, model: String = "iPhone") throws -> Direction {
+                             date: Date, model: String = "iPhone") throws -> Panorama.Frame {
         guard !frames.isEmpty else { throw MosaicDNG.Failure.shape("a direction needs a frame") }
         let dngs = frames.map { ShotWriter.dng($0, orientation: orientation, date: date, model: model) }
         var dng = dngs[0]
@@ -86,13 +113,6 @@ public enum PanoramaCapture {
             frame.burst = burst
             frame.merged = merged
         }
-        return Direction(frame: frame, thumbnail: dng.thumbnail(edge: 200))
-    }
-
-    /// How fast the phone may still turn for the shutter to go by itself, radians a second: a pixel of blur at most
-    /// over `seconds` through a lens of `focal` pixels, but no stiller than a hand can be held (two hundredths) and no
-    /// looser than the guide's own steadiness (six).
-    public static func steady(seconds: Double, focal: Double) -> Double {
-        min(0.06, max(0.02, PanoramaSurvey.gate(seconds: seconds, focal: focal)))
+        return frame
     }
 }

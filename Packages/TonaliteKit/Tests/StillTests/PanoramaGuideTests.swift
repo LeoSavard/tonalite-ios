@@ -63,3 +63,134 @@ private func uprightPhone(yaw: Double) -> Rotation {
                                 width: 400, height: 300)!
     #expect(abs(p.0 - 0.5) < 1e-9 && abs(p.1 - 0.5) < 1e-9)
 }
+
+@Test func thePointsSortedOnceSayWhatTheGuideSays() {
+    let first = PanoramaGuide.camera(worldToPhone: uprightPhone(yaw: 0))
+    let guide = PanoramaGuide(first: first, rows: 20 * deg, columns: 15 * deg, overlap: 0.5)
+    let frames = [first, .camera(yaw: 7.4 * deg, pitch: 0.3 * deg), .camera(yaw: 0, pitch: 10 * deg)]
+    let points = PanoramaGuide.Points(guide, frames: frames)
+    let all = guide.targets()
+    #expect(points.taken == all.filter { guide.taken($0, by: frames) } && points.taken.count == 3)
+    #expect(points.open.count + points.taken.count == all.count)
+    #expect(!points.beside.isEmpty && points.beside.count < points.open.count)
+    #expect(points.next(looking: .camera(yaw: 12 * deg, pitch: 0))?.yaw ?? 0 > 10 * deg)
+    // Before the first frame (a survey's guide), any point may be next.
+    #expect(PanoramaGuide.Points(guide, frames: []).beside.count == all.count)
+}
+
+@Test func aSurveysPartGrowsToHoldAFirstPhotoBesideIt() {
+    let part = PanoramaGuide.Extent(yaw: 170 * deg, halfAcross: 30 * deg, low: -20 * deg, high: 20 * deg)
+    // Inside it: as it was.
+    #expect(part.including(yaw: 170 * deg, pitch: 0, across: 20 * deg, up: 20 * deg) == part)
+    // To its left, over the turn's end, and higher: its other edges stay.
+    let grown = part.including(yaw: -140 * deg, pitch: 30 * deg, across: 20 * deg, up: 20 * deg)
+    let half = 10 * deg / cos(30 * deg)
+    #expect(abs(grown.halfAcross - (50 * deg + half + 30 * deg) / 2) < 1e-9)
+    #expect(abs(remainder(grown.yaw - grown.halfAcross - 140 * deg, 2 * .pi)) < 1e-9)
+    #expect(grown.low == part.low && abs(grown.high - 40 * deg) < 1e-9)
+    #expect(grown.contains(yaw: -140 * deg, pitch: 30 * deg))
+    // Never more than the whole way round.
+    #expect(PanoramaGuide.Extent(yaw: 0, halfAcross: 175 * deg, low: 0, high: 1).including(yaw: .pi, pitch: 0, across: 1, up: 1).halfAcross <= .pi)
+}
+
+@Test func aFrameIsPlacedInThePictureWhereItWasTaken() {
+    let k = Intrinsics(fieldOfView: 65, width: 400, height: 300)
+    let frame = Rotation.camera(yaw: 0.2, pitch: 0.1, roll: 0.05), now = Rotation.camera(yaw: -0.15, pitch: 0.05, roll: -0.1)
+    func place(_ m: [Double], _ x: Double, _ y: Double) -> (Double, Double, Double) {
+        let v = Rotation(m).apply((x, y, 1))
+        return (v.0 / v.2, v.1 / v.2, v.2)
+    }
+    // Where the camera looks as it did: every place where it was.
+    let still = PanoramaGuide.placing(frame: frame, now: frame, camera: k, width: 400, height: 300)
+    let corner = place(still, 0.1, 0.9)
+    #expect(abs(corner.0 - 0.1) < 1e-9 && abs(corner.1 - 0.9) < 1e-9 && abs(corner.2 - 1) < 1e-9)
+    // Turned: the frame's middle is where the guide draws the point it looked at, and a direction seen in both falls
+    // on itself.
+    let m = PanoramaGuide.placing(frame: frame, now: now, camera: k, width: 400, height: 300)
+    let yp = frame.yawPitch
+    let point = PanoramaGuide.point(.init(yaw: yp.yaw, pitch: yp.pitch), rotation: now, camera: k, width: 400, height: 300)!
+    let middle = place(m, 0.5, 0.5)
+    #expect(abs(middle.0 - point.0) < 1e-9 && abs(middle.1 - point.1) < 1e-9 && middle.2 > 0)
+    let seen = PanoramaGuide.Target(yaw: 0.05, pitch: 0.12)
+    let there = PanoramaGuide.point(seen, rotation: frame, camera: k, width: 400, height: 300)!
+    let here = PanoramaGuide.point(seen, rotation: now, camera: k, width: 400, height: 300)!
+    let carried = place(m, there.0, there.1)
+    #expect(abs(carried.0 - here.0) < 1e-9 && abs(carried.1 - here.1) < 1e-9)
+    // Behind the camera, the third is under nothing.
+    #expect(place(PanoramaGuide.placing(frame: frame, now: .camera(yaw: 0.2 + .pi, pitch: 0), camera: k, width: 400, height: 300), 0.5, 0.5).2 < 0)
+}
+
+@Test func autoTakesADirectionAHandCanHold() {
+    // A pixel of blur through 3000 pixels at 1/17 s is 0.0057 rad/s, stiller than a hand: the limit begins there,
+    // doubles each quarter of a second on the point, and stops at the loosest.
+    #expect(abs(PanoramaAuto.limit(seconds: 1.0 / 17, focal: 3000, aimed: 0) - 17.0 / 3000) < 1e-9)
+    #expect(abs(PanoramaAuto.limit(seconds: 1.0 / 17, focal: 3000, aimed: 0.5) - 4 * 17.0 / 3000) < 1e-9)
+    #expect(PanoramaAuto.limit(seconds: 1.0 / 17, focal: 3000, aimed: 5) == PanoramaAuto.loosest)
+    #expect(PanoramaAuto.limit(seconds: 1.0 / 1000, focal: 3000, aimed: 0) == PanoramaAuto.loosest)
+
+    /// Seconds on the point until a direction is due, turning at `speed`; nil, never in five seconds.
+    func waits(_ speed: Double, seconds: Double, says: inout Bool) -> Double? {
+        var auto = PanoramaAuto()
+        for i in 0..<150 {
+            auto.sees(time: Double(i) * 0.03, speed: speed, aimed: true, seconds: seconds, focal: 3000)
+            if auto.state == .unsteady { says = true }
+            if auto.state == .due { return Double(i) * 0.03 }
+        }
+        return nil
+    }
+    var says = false
+    // Still enough at once: the hold alone.
+    #expect(abs((waits(0.004, seconds: 1.0 / 60, says: &says) ?? 9) - 0.15) < 0.031 && !says)
+    // A hand's usual turn, three hundredths, through frames of 1/60 s: within the second.
+    #expect((waits(0.03, seconds: 1.0 / 60, says: &says) ?? 9) < 0.5 && !says)
+    // Longer frames wait longer for it, and the screen says why.
+    #expect((waits(0.05, seconds: 1.0 / 15, says: &says) ?? 9) < 1.2 && says)
+    // Sweeping past a point: never.
+    #expect(waits(0.2, seconds: 1.0 / 60, says: &says) == nil)
+
+    // Off the point, or a direction taken: from the beginning.
+    var auto = PanoramaAuto()
+    for i in 0..<10 { auto.sees(time: Double(i) * 0.03, speed: 0.001, aimed: true, seconds: 0.01, focal: 3000) }
+    #expect(auto.state == .due)
+    auto.taken()
+    #expect(auto.state == .away)
+    auto.sees(time: 1, speed: 0.001, aimed: true, seconds: 0.01, focal: 3000)
+    #expect(auto.state == .settling)
+    auto.sees(time: 2, speed: 0.001, aimed: false, seconds: 0.01, focal: 3000)
+    #expect(auto.state == .away && auto.limit == PanoramaAuto.loosest)
+}
+
+@Test func aFramesTilesLieOnTheScreenWhereThePictureShowsThem() {
+    // The main lens's frame in two by two, the telephoto's whole, the ultra wide's in four by three.
+    let main = Intrinsics(fieldOfView: 57, width: 400, height: 300)
+    #expect(PanoramaGuide.tiles(camera: main, width: 400, height: 300) == (2, 2))
+    #expect(PanoramaGuide.tiles(camera: Intrinsics(fieldOfView: 20, width: 400, height: 300), width: 400, height: 300) == (1, 1))
+    let wide = Intrinsics(fieldOfView: 106, width: 400, height: 300)
+    #expect(PanoramaGuide.tiles(camera: wide, width: 400, height: 300) == (4, 3))
+
+    // Held upright: the sensor's rows run down the screen, its columns from right to left.
+    let corner = (390.0, 0.0), along = (390.0, 520.0), down = (0.0, 0.0)
+    func on(_ m: [Double], _ x: Double, _ y: Double) -> (Double, Double) {
+        let v = Rotation(m).apply((x, y, 1))
+        return (v.0 / v.2, v.1 / v.2)
+    }
+    let frame = Rotation.camera(yaw: 0.2, pitch: 0.1, roll: .pi / 2)
+    // Not moved: the second tile of the second row covers the end of the rows and of the columns.
+    let still = PanoramaGuide.floating(frame: frame, now: frame, camera: main, width: 400, height: 300, corner: corner, along: along, down: down)
+    #expect(still.count == 4)
+    let last = on(still[3]!, 1, 1), first = on(still[0]!, 0, 0)
+    #expect(abs(last.0) < 1e-6 && abs(last.1 - 520) < 1e-6 && abs(first.0 - 390) < 1e-6 && abs(first.1) < 1e-6)
+    // Turned: the tiles still meet, and their shared corner is the frame's middle, where its point is drawn.
+    let now = Rotation.camera(yaw: 0.6, pitch: -0.1, roll: 1.4)
+    let moved = PanoramaGuide.floating(frame: frame, now: now, camera: main, width: 400, height: 300, corner: corner, along: along, down: down)
+    let q = PanoramaGuide.point(.init(yaw: 0.2, pitch: 0.1), rotation: now, camera: main, width: 400, height: 300)!
+    let meet = on(moved[0]!, 1, 1), also = on(moved[3]!, 0, 0)
+    #expect(abs(meet.0 - 390 * (1 - q.1)) < 1e-6 && abs(meet.1 - 520 * q.0) < 1e-6)
+    #expect(abs(meet.0 - also.0) < 1e-6 && abs(meet.1 - also.1) < 1e-6)
+    // The ultra wide turned half a frame: the tiles beside the camera are left out, those in view stay.
+    let half = PanoramaGuide.floating(frame: .camera(yaw: 0, pitch: 0), now: .camera(yaw: 1.0, pitch: 0), camera: wide, width: 400, height: 300,
+                                      corner: (0, 0), along: (1, 0), down: (0, 1))
+    #expect(half.contains { $0 == nil } && half.contains { $0 != nil })
+    #expect(PanoramaGuide.floating(frame: .camera(yaw: 0, pitch: 0), now: .camera(yaw: .pi, pitch: 0), camera: main, width: 400, height: 300,
+                                   corner: (0, 0), along: (1, 0), down: (0, 1)).allSatisfy { $0 == nil })
+}

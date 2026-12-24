@@ -656,7 +656,7 @@ final class Monkey {
     /// Elements the fingers work on: the timeline and what lies on it, the pictures, the sliders, the handles.
     private static let grips = ["video.waiting.", "video.item.", "video.overlay.", "video.sound.", "video.handle.", "slider.", "crop.",
                                 "transform.", "gradient.", "pad.", "spot.", "photo", "histogram", "video.timeline", "video.viewer",
-                                "panorama.map", "version.row", "recent.photo", "videos.timeline.", "videos.clip."]
+                                "version.row", "recent.photo", "videos.timeline.", "videos.clip."]
 
     private func denied(_ e: Look.Element, in look: Look) -> Bool {
         if e.inWeb && e.type == .link { return true }

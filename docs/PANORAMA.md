@@ -16,9 +16,10 @@ full resolution and bit depth. Integrate temporal noise-reduction, without reusi
 already include tone curves that are detrimental to the blending of the frames."
 
 The second replaced how a panorama is taken and how its frames are brought together; what was there stays: the three
-lenses, the map with its thumbnails, photos taken before, the seams cut around what moved, the memory held to a
-budget. What was found before building is "What the research says"; what was built, "The pipeline" and the sections
-after it; what has been checked and what has not, "Checked, and not": **none of it has run on a phone yet.**
+lenses, the frames taken shown where they were taken, photos taken before, the seams cut around what moved, the
+memory held to a budget. What was found before building is "What the research says"; what was built, "The pipeline" and
+the sections after it; what has been checked and what has not, "Checked, and not". It has run on the owner's iPhone 17
+Pro since 2026-12-23; the screen and Auto of 2026-12-24 ("Taking one") have not been compiled yet.
 
 ## What the research says
 
@@ -90,9 +91,9 @@ The papers are in NOTICE.
 |---|---|---|---|
 | 1 | **Survey** (if wanted): the phone swept over the scene, the camera exposing and focusing by itself; each look kept | `PanoramaModel.startSurvey`, `Still/PanoramaCapture.sample` | the sensor's frames, Core Motion |
 | 2 | **Plan**: one exposure, one focus, the frames a direction, the part of the sphere, the overlap | `Still/PanoramaSurvey.plan` | |
-| 3 | **Hold**: the camera set to the plan until Done (or, with no survey, to what it had at the first frame, its exposure split again for a hand) | `StillCamera.hold`, `Still/PanoramaSurvey.split` | AVFoundation |
-| 4 | **Guide**: the sphere's points, spaced by the lens, drawn over the picture where they are in the world, and on the map | `Still/PanoramaGuide`, `PanoramaPoints`, `PanoramaMap` | Core Motion |
-| 5 | **Each direction**: a burst of the sensor's frames when the phone is on a point and steady enough | `StillCamera.burst`, `PanoramaModel.take` | AVFoundation, Core Motion |
+| 3 | **Hold**: the first photo is the person's, of their subject, and its focus every frame's until Done; the exposure is the plan's (or, with no survey, the first photo's, split again for a hand) | `StillCamera.holdFocus`, `hold`, `Still/PanoramaSurvey.split` | AVFoundation |
+| 4 | **Guide**: the sphere's points, spaced by the lens, and the frames taken, drawn over the picture where they are in the world | `Still/PanoramaGuide`, `PanoramaPoints` | Core Motion |
+| 5 | **Each direction**: a burst of the sensor's frames when the phone is on a point and steady enough | `Still/PanoramaAuto`, `StillCamera.burst`, `PanoramaModel.take` | AVFoundation, Core Motion |
 | 6 | **Merged on the mosaic** while the phone moves on, written with where the motion says each frame looked | `Still/BurstMerge`, `Still/PanoramaCapture.write` | the processor |
 | 7 | **The package**: the DNGs, `motion.csv`, `panorama.json` | `Still/Panorama` | |
 | 8 | **The merge**, on the phone or on the person's server from the same package: developed, placed, matched, adjusted with the lens, exposures matched, seams cut, one linear DNG | `Stitch/Merge.panorama`; tonality-editor's `crates/merge` | the GPU for the develop, in a continued processing task |
@@ -102,22 +103,32 @@ The package is everything either side needs: a server that receives it can merge
 
 ## Taking one
 
-`App/Tonalite/PhotoPanorama.swift`, in photo mode (docs/PHOTO-MODE.md). Panorama lit:
+`App/Tonalite/PhotoPanorama.swift`, in photo mode (docs/PHOTO-MODE.md). Panorama lit, the camera's picture fills the
+screen from wall to wall, the controls over it, a word or two each (the owner, 2026-12-24: "a wall to wall camera
+view", and of the screen before it, "a lot of text below the image"). A frame is 3:4 and the screen is narrower: the
+picture's sides are beyond it (on an iPhone 17 Pro about three fifths of a frame's short side shows), and what they
+hold is taken all the same.
 
+- **The first photo is the person's**, of their subject, by the shutter, never Auto (the owner, 2026-12-24: "so that
+  it's the correct item in focus"). A tap on the picture before it focuses there. Once the lens has stopped moving
+  (`StillCamera.holdFocus`, a second at most) its focus is held for every other frame, and the points begin where it
+  looked: after a survey, over the part the survey saw, grown to hold the subject where that is beside it
+  (`PanoramaGuide.Extent.including`). Once it is taken a tap on the picture does nothing: it would move the focus.
 - **The lens**: Ultra wide, Main or Telephoto, opened alone (`StillCamera.Options.lens`), its 'btp2' frames full
   size; the main lens's chip tapped again stays the main lens, another's tapped again goes back to it. Fixed once a
   survey has planned or the first frame is taken. The three are in the top row, between close and Panorama, by their
   factors as Apple's camera writes them (0.5×, 1×, 4× on an iPhone 17 Pro), the lit one with its whole name under
   its factor (docs/PHOTO-MODE.md, "The screen"); they had a row of their own under the exposure row until
   2026-12-23, and its room went to the picture.
-- **Survey**, under the map (if wanted, before the first frame): sweep the phone over everything the panorama
-  should hold, then **End survey** (or the shutter). "The survey" below. The line under it says what was planned.
-- **Options**, beside Panorama, opens the next three under the top row and closes them again (two taps deep, as
-  the exposure row's values are: Final Cut Camera's menus). Each is a chip, lit when on. The three stood in the top
-  row at first, and the fourth ran off the screen's edge on an iPhone 17 Pro.
+- **Survey**, over the shutter (if wanted, before the first photo): sweep the phone over everything the panorama
+  should hold, then **End survey** (or the shutter). "The survey" below. What was planned is a line under Options.
+- **Options**, beside Panorama, opens the next three and the exposure by hand (Shutter, ISO) under the top row and
+  closes them again (two taps deep, as the exposure row's values are: Final Cut Camera's menus). Each of the three is
+  a chip, lit when on. They stood in the top row at first, and the fourth ran off the screen's edge on an iPhone 17
+  Pro.
 - **Hold** (on by default): with no survey, the first frame holds the exposure, white and focus
   (`StillCamera.hold`) until Done. An exposure by hand (Shutter, ISO) holds as it is, after a survey too: the
-  survey then holds the focus and the white alone. Off, each frame is exposed on its own and the merge brings them
+  survey then holds the white alone, and the first photo the focus. Off, each frame is exposed on its own and the merge brings them
   together.
 
   **The exposure held with no survey is the camera's own, split again** (`PanoramaSurvey.split`, 2026-12-24). The
@@ -137,25 +148,48 @@ The package is everything either side needs: a server that receives it can merge
   was, for a quarter of the blur. Not where the exposure was set by hand, and nothing changes in daylight, where
   the camera's own frame is short already. What was done is a line of `panorama.json`'s `notes`; `held` says the
   exposure the frames have, `from` `first` as before. The camera is asked for the exposure and the frames wait
-  until it has it (`StillCamera.settle`). **Not built or run:** the rule is tested on Linux
-  (`withNoSurveyTheCamerasOwnExposureIsSplitAgainForAHand`); `PanoramaModel.take` and `StillCamera.settle` were
-  written on Linux and have not been compiled.
-- **Auto** (on by default): a direction is taken when the camera looks at a point, within 5 % of a frame's width,
-  and the phone has turned slower than a pixel of blur at the exposure held allows (between 0.02 and 0.06 rad/s:
-  `PanoramaCapture.steady`) for a third of a second. After a survey from the first point; without one, after the
-  first frame.
+  until it has it (`StillCamera.settle`). The rule is tested on Linux
+  (`withNoSurveyTheCamerasOwnExposureIsSplitAgainForAHand`), and the owner's captures of 2026-12-24 were taken with it.
+- **Auto** (on by default): after the first photo, a direction is taken when the camera has looked at a point, within
+  5 % of a frame's width, and turned slowly enough, for 0.15 s (`Still/PanoramaAuto`). Slowly enough is at first a
+  pixel of blur over the exposure the camera's frames have, and twice as fast for every quarter of a second the camera
+  stays on the point, to 0.06 rad/s at most: short frames go at once, long ones wait for the hand's stillest moment,
+  but not for ever.
+  Until 2026-12-24 the limit stayed at a pixel after a survey (no less than 0.02 rad/s), for a third of a second, and
+  the owner found that "it is not obvious why the tool did not capture the shots automatically when the point was under
+  the circle". Read from the motion of five captures taken by hand (110 directions; each played again from when the
+  direction before it was done until the hand took it):
+
+  | Capture | Points | The limit at a pixel, 0.3 s | The rule now | Its blur, middle (nine in ten) | By hand |
+  |---|---|---|---|---|---|
+  | main, 1/15 s | 20 | 0 | 18 | 5.3 px (9.0) | 9.5 px (14.1) |
+  | main, 1/55 s | 14 | 0 | 11 | 1.8 (2.7) | 2.0 (4.1) |
+  | main, 1/55 s | 11 | 0 | 11 | 1.5 (2.5) | 2.3 (2.8) |
+  | telephoto, 1/241 s | 24 | 0 | 22 | 1.2 (2.1) | 1.5 (2.6) |
+  | telephoto, 1/241 s | 36 | 0 | 35 | 1.3 (2.1) | 1.7 (2.7) |
+
+  It goes half a second to a second after the camera comes on the point, before the hand did each time. With no survey
+  the limit was 0.06 rad/s before, and Auto did go then.
+- **Why it waits** is said under the ring while the camera is on a point: **Hold still** (turning too fast for half a
+  second), **Saving, a moment** (as many directions as may wait are still being merged), **Take it** (Auto is off).
 - **Keep frames** (off by default): the sensor's frames of each direction are written beside the merge of them
   (`001-main-b01.dng`, …), for a server to merge again. Four times the room or more.
 - **The picture** has the sphere's points where they are in the world (`PanoramaPoints`): a ring for each still to
   take, a small dot for each taken, the next one filled and kept at the picture's edge when it is outside it, to say
-  which way to turn. The ring in its middle is whole when the phone is steady enough, dashed when it is not: bring
-  the dot into the ring and hold. During a survey, the places looked at.
-- **The map** under the picture: each direction's thumbnail where it looked (yaw across, growing to the left as the
-  phone turns left; pitch up), turned as it was held, the camera's view now as a frame, the points beside the frames
-  as rings, the next one lit. It shows three frames' width at least, the whole way round at most.
+  which way to turn. The ring in its middle, there from the first photo on, is lit when the point is in it and dashed
+  while the phone turns too fast: bring the dot into the ring and hold. During a survey, the places looked at.
+- **The frames taken float under their points**, where they were taken, at 30 % of their strength (the owner,
+  2026-12-24, in place of the map under the picture, which showed each direction's merge): one of the burst's frames
+  as the sensor gave it, no merge, no noise taken out (`PanoramaCapture.glance`), with its edge drawn. There about a
+  tenth of a second after the shutter. Each is a flat picture seen from where the camera looks now
+  (`PanoramaGuide.floating`: the homography of a turn), as a layer's transform, which the graphics processor applies;
+  a wide lens's frame in tiles, so that the part of it beside the camera can be left out. The strength is of all of
+  them together: where they lie over one another the camera's picture shows through as much. They are shown brighter
+  than their exposure, all as much as brings the first one's mean to a middle grey (64 times at most): a frame held
+  for its highlights, or taken in the dark, is nearly black as it is.
 - **How they are drawn.** The points are one drawing (a `Canvas`), made again at each refresh of the screen while
-  the motion is read; the map another, fifteen times a second. Each asks where the camera looked in the frame the
-  picture shows (`PanoramaModel.shown`): the motion kept, at the middle of the exposure of the newest frame the
+  the motion is read, and the frames' transforms are set with it, for the same moment: where the camera looked in the
+  frame the picture shows (`PanoramaModel.shown`): the motion kept, at the middle of the exposure of the newest frame the
   camera handed over (`StillCamera.newest`, `MotionTrack.shownMoment`; the motion and the frames are on one clock),
   or 70 ms before now when no frame came in the last quarter of a second. The preview is taken to show a frame
   about when the camera hands it over: that is not measured, and `-photo.panorama.pointsLater <seconds>` given at
@@ -166,8 +200,13 @@ The package is everything either side needs: a server that receives it can merge
   sample (33 times a second, in step with neither the screen nor the picture's 30 frames), from the motion's newest
   reading, which is ahead of the picture by the camera's delay: they ran ahead of the picture as the phone turned
   and fell back as it stopped, and the owner found the guide much less smooth than the map alone had been.
+  Just after a direction they still trailed the picture for some seconds (the owner, 2026-12-24: "just after taking a
+  picture, the preview at the bottom merges the shots and its causing a processing spike"). The direction's merge runs
+  on every core, and ran at the priority of the queues the motion and the camera's frames come on: those waited their
+  turn, and the points were drawn for an older frame than the picture's. The merges now run behind them
+  (`.utility`); pressing Done, which waits for them, brings them forward again. Not measured on a phone.
 - **Done** ends the panorama: the exposure is the camera's own again, the last directions finish being written,
-  and the panorama is the last shot; **Merge the panorama** under the picture merges it, and the thumbnail then opens
+  and the panorama is the last shot; **Merge the panorama** over the shutter merges it, and the thumbnail then opens
   the merge in the editor.
 
 The points (`Still/PanoramaGuide.swift`) are on the inside of a sphere around the phone: rings around the world's
@@ -187,7 +226,7 @@ pixels of parallax apart or more asks for a tenth more (at most half).
 Each direction is a burst: as many of the sensor's frames in a row as the survey asked for (1 to 8), or with no
 survey 4, more where its exposure was split ("Hold" above; `StillCamera.burst`). The shutter is free again as soon as they have come; they are merged and written
 behind it (`PanoramaCapture.write`), one direction after the other, and the shutter waits when two are still to be
-merged (each holds its frames in memory: 26 MB a frame).
+merged, or four while the app may still take a gigabyte and a half (each holds its frames in memory: 26 MB a frame).
 
 The simulator has no camera and no motion: its stand-in phone turns a step to the left after each frame, and each
 frame is a made-up world all around (`Still/TestWorld.swift`), so that dev/crawl takes three frames, merges them and
@@ -224,6 +263,8 @@ the share at the sensor's white, and the level a twentieth are under (its shadow
 - **The focus**: half way, in what the lens moves by, between where it focused nearest and farthest (the 5th and
   95th of a hundred looks). A lens moves by the difference of the reciprocals of the distances, so half way holds
   the nearest and the farthest equally. More than a quarter of its travel apart: "one focus cannot hold both sharp".
+  Since 2026-12-24 it is only written down (`survey.lensPosition`): the autofocus goes on after the survey, and what
+  the first photo is focused on is held ("Taking one").
 - **The part of the sphere**: the smallest arc of yaw that holds every look, and their pitches, a frame around each.
 - **Parallax**, when the looks say how far things are (`near`, `far`: nothing fills them yet; an ARKit survey
   would): the formula above with the phone turning 8 cm from its lens; over 8 pixels, more overlap and the advice
@@ -1240,7 +1281,6 @@ steps at the seam (in the middle crop, lower right).
 
 ## Limits
 
-- **Not run on a phone** ("Checked, and not"): the capture's code has only been parsed.
 - **Parallax**: frames are merged as if taken from one point, or from places before one surface when a turn alone
   leaves them apart ("Where the camera stood"), and what that leaves is taken up by each frame's warp
   (at most 1.5 % of its short side), then by the seams, then by the frames made to meet where the seams run
@@ -1257,7 +1297,7 @@ steps at the seam (in the middle crop, lower right).
   pixels); past 120 million pixels in all (more than nine main frames) they are kept in files mapped into memory,
   which the system can put away and bring back, and the merge is written band by band. The develop of one frame
   needs its half floats (about 100 MB) and the ingest's working pictures besides, let go before the next. While
-  taking, at most two directions' bursts wait to be merged.
+  taking, at most two directions' bursts wait to be merged, four where the phone has the room.
 - **Movement** between frames (people, water, leaves): within a direction's burst, what moved is taken from one
   frame; between directions, cut around where the photos agree ("Seams"); where they disagree everywhere (a whole
   tree swaying across the overlap), the cut takes the cheapest path through it and a branch can still step at the

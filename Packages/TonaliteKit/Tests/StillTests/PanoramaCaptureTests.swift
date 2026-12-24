@@ -99,9 +99,7 @@ private func phone(yaw: Double, pitch: Double = 0) -> Rotation {
     // Before any frame, the nearest point to where the camera looks; and the points as the camera sees them.
     let looking = Rotation.camera(yaw: 0.1, pitch: 0.05)
     #expect(part.next(looking: looking, frames: []) != nil)
-    let seen = part.seen(from: looking, camera: Intrinsics(fieldOfView: 65, width: 400, height: 300), width: 400, height: 300, frames: [looking])
-    #expect(seen.contains { $0.taken && abs($0.x - 0.5) < 0.2 } && seen.contains { !$0.taken })
-    #expect(part.progress(frames: [looking]).taken == 1)
+    #expect(PanoramaGuide.Points(part, frames: [looking]).taken.count == 1)
 }
 
 @Test func aSurveyGivesOneExposureAFocusAndThePartOfTheSphereLookedAt() throws {
@@ -283,46 +281,47 @@ private func phone(yaw: Double, pitch: Double = 0) -> Rotation {
     }
     let one = try PanoramaCapture.write([frames[0]], index: 1, lens: "main", orientation: 6, looking: looking, track: track,
                                         target: 3, fieldOfView: 60, folder: dir, date: Date())
-    #expect(one.frame.merged == nil && one.frame.burst == nil && one.frame.target == 3)
-    #expect(one.frame.lensPosition == 0.7)
-    #expect(one.thumbnail.rgb.count == one.thumbnail.width * one.thumbnail.height * 3)
-    let single = try MosaicDNG.read(dir.appendingPathComponent(one.frame.file))
+    #expect(one.merged == nil && one.burst == nil && one.target == 3)
+    #expect(one.lensPosition == 0.7)
+    // The frame as it came, small, for the screen: brightened to a middle grey, and the next by as much.
+    let glance = PanoramaCapture.glance(frames[0], edge: 80)
+    #expect(glance.width == 80 && glance.height == 60 && glance.rgb.count == 80 * 60 * 3)
+    #expect(glance.gain >= 1 && glance.gain <= 64)
+    #expect(PanoramaCapture.glance(frames[1], gain: glance.gain, edge: 80).gain == glance.gain)
+    let plain = PanoramaCapture.glance(frames[0], gain: 1, edge: 80), brighter = PanoramaCapture.glance(frames[0], gain: 2, edge: 80)
+    #expect(brighter.rgb.reduce(0) { $0 + Int($1) } > plain.rgb.reduce(0) { $0 + Int($1) })
+    let single = try MosaicDNG.read(dir.appendingPathComponent(one.file))
     #expect(single.white == 4095)
 
     let four = try PanoramaCapture.write(frames, index: 2, lens: "main", orientation: 6, looking: looking, track: track,
                                          fieldOfView: 60, keep: true, folder: dir, date: Date())
-    #expect(four.frame.file == "002-main.dng")
-    #expect(four.frame.merged?.frames == 4)
-    #expect((four.frame.merged?.effective ?? 0) > 2.5, "\(four.frame.merged?.effective ?? 0) frames' light")
-    #expect(four.frame.burst?.count == 4)
-    #expect(four.frame.burst?.compactMap(\.file) == (1...4).map { Panorama.fileName(2, lens: "main", burst: $0) })
+    #expect(four.file == "002-main.dng")
+    #expect(four.merged?.frames == 4)
+    #expect((four.merged?.effective ?? 0) > 2.5, "\(four.merged?.effective ?? 0) frames' light")
+    #expect(four.burst?.count == 4)
+    #expect(four.burst?.compactMap(\.file) == (1...4).map { Panorama.fileName(2, lens: "main", burst: $0) })
     // The merge holds sixteen times the sensor's levels; the frames kept are the sensor's own.
-    #expect(try MosaicDNG.read(dir.appendingPathComponent(four.frame.file)).white == 4095 * 16)
+    #expect(try MosaicDNG.read(dir.appendingPathComponent(four.file)).white == 4095 * 16)
     #expect(try MosaicDNG.read(dir.appendingPathComponent("002-main-b03.dng")).white == 4095)
     // Each frame's rotation is the motion's at the middle of its exposure; the direction's, its reference frame's.
-    let reference = four.frame.merged!.reference
-    for (i, b) in four.frame.burst!.enumerated() {
+    let reference = four.merged!.reference
+    for (i, b) in four.burst!.enumerated() {
         let middle = track.rotation(at: frames[i].camera.time + 0.005)!
         #expect((b.rotation! * middle.transposed).angle < 1e-9)
         #expect(abs((b.angularSpeed ?? 0) - 0.02) < 1e-9)
-        if i == reference { #expect((four.frame.rotation * middle.transposed).angle < 1e-9) }
+        if i == reference { #expect((four.rotation * middle.transposed).angle < 1e-9) }
     }
     // The blur the gyroscope measured: 0.02 rad/s over a hundredth of a second through the lens.
-    #expect(abs((four.frame.blurPixels ?? 0) - 0.02 * 0.01 * k.focal) < 1e-6)
+    #expect(abs((four.blurPixels ?? 0) - 0.02 * 0.01 * k.focal) < 1e-6)
     // Without the motion, the frame is where the shutter found the camera.
     let blind = try PanoramaCapture.write([frames[0]], index: 3, lens: "main", orientation: 6, looking: looking, track: nil,
                                           fieldOfView: 60, folder: dir, date: Date())
-    #expect(blind.frame.rotation == looking && blind.frame.blurPixels == nil)
+    #expect(blind.rotation == looking && blind.blurPixels == nil)
 
     // A frame of the survey: its exposure, where it looked and how bright the scene read.
     let s = try #require(PanoramaCapture.sample(frames[0], looking: looking))
     #expect(abs(s.yaw - 0.4) < 1e-9 && abs(s.pitch - 0.1) < 1e-9 && s.exposureSeconds == 0.01 && s.lensPosition == 0.7)
     #expect(s.highlight > 0.3 && s.highlight < 0.9 && s.clipped == 0, "highlight \(s.highlight), clipped \(s.clipped)")
-
-    // The shutter's steadiness: a pixel of blur, between what a hand can hold and the guide's own.
-    #expect(PanoramaCapture.steady(seconds: 1.0 / 30, focal: 3000) == 0.02)
-    #expect(abs(PanoramaCapture.steady(seconds: 1.0 / 120, focal: 3000) - 0.04) < 1e-9)
-    #expect(PanoramaCapture.steady(seconds: 1.0 / 1000, focal: 3000) == 0.06)
 }
 
 // MARK: The contract (docs/PEER.md, "The rule"): what a server reads of a panorama's package
