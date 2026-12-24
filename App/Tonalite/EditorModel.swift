@@ -225,6 +225,15 @@ final class EditorModel {
         setPane((committed.geometry?.pane ?? pane).curved(arc, ratio: g.paneRatio))
     }
 
+    /// The frame flat, which keeps every straight line straight, or curved, which keeps the panorama's own look (the
+    /// owner, 2026-12-24: "both should make it into the editor since they can both be a desired behaviour"); nil lets
+    /// its width say.
+    func shapeFrame(flat: Bool?) {
+        guard let g = recipe.geometry, let pane = g.pane else { return }
+        setPane(flat == true ? pane.flattened(ratio: g.paneRatio) : pane.curved(flat == nil ? nil : 100, ratio: g.paneRatio))
+        commit()
+    }
+
     /// The panorama decoded larger for looking around in it, or for what a frame keeps of it: the screen's own size
     /// is all of it, and only a part is seen. As many pixels as fill the screen with a usual view, as far as this
     /// phone's memory goes (a picture 8192 across is some 250 MB in each texture it goes through). It stays so until

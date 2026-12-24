@@ -612,4 +612,12 @@ extension Pane {
         if ratio > 0 { out = out.with(spread: out.across, ratio: ratio) }
         return out.shrunk(ratio: ratio, within: Crop()) ?? self
     }
+
+    /// This pane flat and kept so, however wide it is asked to be: one that covers more than a flat pane can is
+    /// narrowed to the most it can.
+    public func flattened(ratio: Double = 0) -> Pane {
+        var out = self
+        out.across = min(across, 2 * Self.mostFlat)
+        return out.curved(0, ratio: ratio)
+    }
 }

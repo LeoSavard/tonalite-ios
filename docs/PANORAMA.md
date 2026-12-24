@@ -1278,7 +1278,11 @@ working on what it shows.
   Up to 110° across the frame is flat. From there to 190° it curves around the camera by itself, as the panorama does but nearer, as
   the Pannini projection does (Sharpless, Postle and German, "Pannini: A New Projection for Rendering Wide Angle Perspective Images",
   2010): uprights and lines toward its middle stay straight at any width, and level lines above and below eye level bow a
-  little. No picture as wide as that keeps every line straight. **Arc** sets the curve by hand; Auto gives it back to the width.
+  little. No picture as wide as that keeps every line straight. The owner, 2026-12-24, on seeing both: "I think both
+  should make it into the editor since they can both be a desired behaviour". So **Flat** and **Curved** are each a choice at any
+  width (a flat frame ends at 140° across; asked of a wider one, it is narrowed to that), **Automatic**, which a new frame starts
+  with, is what is described here, and **Arc** sets anything between. All of its curve is still gentler than a cylinder's: a cylinder
+  bows every line but uprights and eye level.
 - **Upright.** It stands upright, so that uprights stay parallel, for as long as its edges are within 50° of level, and leans by
   as little as it has to past that.
 - **Sizing it.** An edge or a corner goes where the finger takes it, and the one across stays where it is in the scene. The

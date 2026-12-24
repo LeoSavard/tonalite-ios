@@ -175,26 +175,32 @@ struct CropPanel: View {
     /// The frame's curve, and what to do, while looking around.
     @ViewBuilder private var looking: some View {
         if let pane = geometry.pane {
-            HStack(alignment: .bottom, spacing: 8) {
-                ToneSlider(
-                    label: "Arc", accessibilityName: "Arc",
-                    value: Binding(get: { pane.curve * 100 }, set: { model.setArc($0) }),
-                    range: 0...100, step: 1, defaultValue: 0, format: { signed($0, decimals: 0) }, onCommit: model.commit)
-                Button("Auto") {
-                    model.setArc(nil)
-                    model.commit()
-                }
-                .chip(pressed: pane.arc == nil)
-                .accessibilityLabel("Arc: automatic")
-                .accessibilityAddTraits(pane.arc == nil ? .isSelected : [])
-                .accessibilityIdentifier("frame.arc.auto")
+            Wrap(spacing: 6) {
+                shape("Flat", id: "flat", on: pane.arc == 0, hint: "Every straight line stays straight") { model.shapeFrame(flat: true) }
+                shape("Curved", id: "curved", on: pane.arc == 100, hint: "Curves around you, as the panorama does") { model.shapeFrame(flat: false) }
+                shape("Automatic", id: "auto", on: pane.arc == nil, hint: "Flat, and curved when it is very wide") { model.shapeFrame(flat: nil) }
             }
-            Text("Drag the frame's corners and edges to size it, its middle to move it, and anywhere else to look around. At Arc 0 every straight line stays straight; a very wide frame needs some arc, which keeps uprights straight.")
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("The frame's shape")
+            ToneSlider(
+                label: "Arc", accessibilityName: "Arc",
+                value: Binding(get: { pane.curve * 100 }, set: { model.setArc($0) }),
+                range: 0...100, step: 1, defaultValue: 0, format: { signed($0, decimals: 0) }, onCommit: model.commit)
+            Text("Drag the frame's corners and edges to size it, its middle to move it, and anywhere else to look around. Flat keeps every straight line straight, up to 140° across. Curved goes wider and bows level lines, as the panorama does. Arc is anything between.")
                 .font(.footnote).foregroundStyle(Color.fg2).fixedSize(horizontal: false, vertical: true)
         } else {
             Text("Look where you want the picture, then place a frame: what is outside it is cropped, and what is inside is drawn with its lines straight. Reset gives it all back.")
                 .font(.footnote).foregroundStyle(Color.fg2).fixedSize(horizontal: false, vertical: true)
         }
+    }
+
+    private func shape(_ name: String, id: String, on: Bool, hint: String, _ choose: @escaping () -> Void) -> some View {
+        Button(name, action: choose)
+            .chip(pressed: on)
+            .accessibilityLabel("Frame: \(name)")
+            .accessibilityHint(hint)
+            .accessibilityAddTraits(on ? .isSelected : [])
+            .accessibilityIdentifier("frame.shape.\(id)")
     }
 
     private func upright(_ mode: Upright.Mode) {

@@ -120,6 +120,11 @@ struct PaneTests {
         #expect(Self.pane().curved(60).curve == 0.6 && Self.pane().curved(60).across == 70 && Self.pane().curved(60).curved(nil) == Self.pane())
         let held = Self.pane().shaped(1.5).curved(100, ratio: 1.5)
         #expect(held.curve == 1 && abs(held.aspect - 1.5) < 1e-6)
+        // Flat and curved are each a choice at any width: a flat one stays flat, and is as wide as a flat one can be.
+        let flat = wide.flattened()
+        #expect(flat.arc == 0 && flat.curve == 0 && flat.across == 140 && flat.fits())
+        #expect(Self.pane().flattened().across == 70 && Self.pane().curved(100).curve == 1)
+        #expect(flat.dragged(.e, to: flat.map.direction(SIMD2(1.3, 0.5)))?.curve == 0)
     }
 
     @Test("Its picture has the panorama's pixels to a degree at its middle, and never more than there are or a texture holds")

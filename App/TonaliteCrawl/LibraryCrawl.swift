@@ -138,7 +138,16 @@ final class LibraryCrawl: XCTestCase {
             .press(forDuration: 0.1, thenDragTo: corner.coordinate(withNormalizedOffset: CGVector(dx: -0.5, dy: -0.5)))
         XCTAssertLessThan(corner.frame.midX, was.midX - 10, "the corner stayed")
         keep(app, "the frame made smaller")
-        app.buttons["frame.result"].tap()
+        for shape in ["flat", "curved"] {
+            let chip = app.buttons["frame.shape.\(shape)"]
+            for _ in 0..<3 where !chip.isHittable { app.swipeUp() }
+            chip.tap()
+            XCTAssertTrue(chip.isSelected, "the frame is not \(shape)")
+            keep(app, "the frame \(shape)")
+        }
+        let result = app.buttons["frame.result"]
+        for _ in 0..<3 where !result.isHittable { app.swipeDown() }
+        result.tap()
         XCTAssertTrue(app.buttons["crop.look"].waitForExistence(timeout: 5), "the result is not shown")
         keep(app, "what the frame keeps")
         let reset = app.buttons["crop.reset"]

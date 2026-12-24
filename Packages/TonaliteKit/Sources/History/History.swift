@@ -513,7 +513,7 @@ public enum Setting {
             guard let now = b.pane else { return ["Frame removed"] }
             var same = now
             same.arc = was.arc
-            return [same == was ? now.arc.map { "Arc \(signed($0, decimals: 0))" } ?? "Arc automatic" : "Frame changed"]
+            return [same == was ? now.arc.map { $0 == 0 ? "Frame flat" : $0 == 100 ? "Frame curved" : "Arc \(signed($0, decimals: 0))" } ?? "Arc automatic" : "Frame changed"]
         }
         if a.rotate % 4 != b.rotate % 4 { out.append("Turned") }
         if a.flip != b.flip { out.append(b.flip ? "Mirrored" : "Mirroring undone") }

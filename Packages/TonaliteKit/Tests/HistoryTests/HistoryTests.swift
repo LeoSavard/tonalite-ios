@@ -195,6 +195,11 @@ struct HistoryTests {
         #expect(Setting.summary(from: cropped, to: framed) == "Cropped with a frame in the view")
         #expect(Setting.summary(from: framed, to: wider) == "Frame changed")
         #expect(Setting.summary(from: wider, to: curved) == "Arc +40" && Setting.summary(from: curved, to: wider) == "Arc automatic")
+        var flat = curved
+        flat.geometry?.pane?.arc = 0
+        #expect(Setting.summary(from: curved, to: flat) == "Frame flat")
+        flat.geometry?.pane?.arc = 100
+        #expect(Setting.summary(from: curved, to: flat) == "Frame curved")
         #expect(Setting.summary(from: framed, to: cropped) == "Frame removed")
         #expect(Setting.summary(from: framed, to: EditRecipe()) == "Crop and straighten reset")
     }
